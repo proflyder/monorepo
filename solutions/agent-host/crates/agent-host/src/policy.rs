@@ -86,6 +86,46 @@ fn resolve_channel(
     })
 }
 
+pub const SERVER_TOOLS_PLACEHOLDER: &str = "{server_tools}";
+
+pub fn server_tools(policy: &ChannelPolicy, server: &str) -> Result<Option<Vec<String>>, String> {
+    let prefix = format!("mcp__{server}__");
+    let whole = format!("{prefix}*");
+    let targets_server = |pattern: &String| pattern.starts_with(&prefix);
+    if policy.allow.contains(&whole) {
+        if policy.deny.iter().any(targets_server) {
+            return Err(format!(
+                "MCP server {server}: deny patterns need exact allowed tool names instead of {whole}"
+            ));
+        }
+        return Ok(None);
+    }
+    let mut names = Vec::new();
+    for pattern in policy
+        .allow
+        .iter()
+        .filter(|pattern| targets_server(pattern))
+    {
+        let name = &pattern[prefix.len()..];
+        if name.contains('*') {
+            return Err(format!(
+                "MCP server {server}: {pattern} must be an exact tool name or {whole}"
+            ));
+        }
+        if policy.allows(pattern) {
+            names.push(name.to_owned());
+        }
+    }
+    Ok(Some(names))
+}
+
+#[must_use]
+pub fn server_tools_value(tools: Option<&[String]>) -> String {
+    tools.map_or_else(String::new, |tools| {
+        serde_json::to_string(tools).unwrap_or_else(|_| "[]".to_owned())
+    })
+}
+
 fn dedup(values: &mut Vec<String>) {
     let mut seen = std::collections::BTreeSet::new();
     values.retain(|value| seen.insert(value.clone()));
@@ -103,6 +143,42 @@ mod tests {
         assert!(!matches("shell", "shell_exec"));
         assert!(!matches("mcp__home__*", "mcp__infra__restart"));
         assert!(matches("*", "anything"));
+    }
+
+    #[test]
+    fn server_tools_are_exact_or_unrestricted() {
+        let policy = ChannelPolicy {
+            allow: vec![
+                "mcp__home__*".into(),
+                "mcp__infra__status".into(),
+                "mcp__infra__logs".into(),
+            ],
+            deny: vec!["mcp__infra__logs".into()],
+            mcp_servers: vec![],
+        };
+        assert_eq!(server_tools(&policy, "home"), Ok(None));
+        assert_eq!(
+            server_tools(&policy, "infra"),
+            Ok(Some(vec!["status".into()]))
+        );
+        assert_eq!(server_tools(&policy, "music"), Ok(Some(vec![])));
+        assert_eq!(
+            server_tools_value(Some(&["status".to_owned()])),
+            "[\"status\"]"
+        );
+        assert_eq!(server_tools_value(Some(&[])), "[]");
+        assert_eq!(server_tools_value(None), "");
+        let partial = ChannelPolicy {
+            allow: vec!["mcp__infra__get_*".into()],
+            ..ChannelPolicy::default()
+        };
+        assert!(server_tools(&partial, "infra").is_err());
+        let denied = ChannelPolicy {
+            allow: vec!["mcp__infra__*".into()],
+            deny: vec!["mcp__infra__restart".into()],
+            mcp_servers: vec![],
+        };
+        assert!(server_tools(&denied, "infra").is_err());
     }
 
     #[test]

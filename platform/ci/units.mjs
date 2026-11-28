@@ -1072,12 +1072,18 @@ export const config = {
       id: "agent-host",
       platform: "bazel",
       title: "solutions/agent-host (Rust assistant host over a CLI agent)",
-      paths: ["solutions/agent-host/**"],
+      paths: [
+        "solutions/agent-host/**",
+        "solutions/mcp-gateway/crates/mcp-gateway/src/chat/hermes.rs",
+        "solutions/mcp-gateway/crates/mcp-gateway/src/hermes/**",
+        "solutions/voice-proxy/crates/voice-proxy/src/**",
+      ],
       bazel: {
         roots: ["//solutions/agent-host"],
         test_targets: [
           "//solutions/agent-host/crates/agent-host:unit_tests",
           "//solutions/agent-host/crates/agent-host:runner_tests",
+          "//solutions/agent-host/crates/agent-host:api_tests",
           "//solutions/agent-host/crates/agent-host:clippy",
           "//solutions/agent-host/crates/agent-host:rustfmt",
         ],

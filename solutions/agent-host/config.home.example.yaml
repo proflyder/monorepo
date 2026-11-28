@@ -21,8 +21,8 @@ mcp_servers:
 toolsets:
   home: ["mcp__home__*"]
   music: ["mcp__music__*"]
-  infra-read: ["mcp__infra__get_*", "mcp__infra__list_*", "mcp__infra__logs_*"]
-  infra-write: ["mcp__infra__restart_*"]
+  infra-read: ["mcp__infra__infra_status", "mcp__infra__infra_report", "mcp__infra__infra_alert"]
+  infra-write: ["mcp__infra__infra_restart"]
 channels:
   telegram:
     prompt_file: prompts/telegram.md
@@ -50,15 +50,28 @@ runner:
   mcp_server_args:
     - ["--config", "tool_servers.{name}.url={url}"]
     - ["--config", "tool_servers.{name}.bearer_token_env={token_env}"]
+    - ["--config", "tool_servers.{name}.enabled_tools={server_tools}"]
   thread_params:
     model: "{model}"
     developerInstructions: "{system_prompt}"
-    approvalPolicy: on-request
+    approvalPolicy: untrusted
     sandbox: read-only
+  guarantees:
+    config_dir_env: AGENT_CLI_HOME
+    params:
+      approvalPolicy: untrusted
+      sandbox: read-only
   process:
     program: /opt/agent-cli/bin/agent-cli
     model: example-model
     env_passthrough: [AGENT_CLI_LOGIN_TOKEN, MCP_GATEWAY_TOKEN]
     env:
       HOME: /data/agent-host/home/home
+      AGENT_CLI_HOME: /data/agent-host/home/agent-config
     default_deny_tools: [shell, edit]
+api:
+  listen: 0.0.0.0:8642
+  key_env: AGENT_HOST_API_KEY
+  model_id: hermes-agent
+  completions_channel: voice
+  sessions_channel: api

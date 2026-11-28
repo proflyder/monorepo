@@ -31,6 +31,35 @@ pub struct InstanceConfig {
     pub toolsets: BTreeMap<String, Vec<String>>,
     pub channels: BTreeMap<String, Channel>,
     pub runner: RunnerConfig,
+    #[serde(default)]
+    pub api: Option<ApiConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApiConfig {
+    pub listen: String,
+    pub key_env: String,
+    #[serde(default = "default_model_id")]
+    pub model_id: String,
+    pub completions_channel: String,
+    pub sessions_channel: String,
+    #[serde(default)]
+    pub database: Option<PathBuf>,
+}
+
+fn default_model_id() -> String {
+    "agent".to_owned()
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Guarantees {
+    #[serde(default)]
+    pub arg_groups: Vec<Vec<String>>,
+    #[serde(default)]
+    pub params: BTreeMap<String, serde_json::Value>,
+    pub config_dir_env: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -81,6 +110,8 @@ pub struct Channel {
     pub reply_budget_ms: Option<u64>,
     #[serde(default)]
     pub quote_context: bool,
+    #[serde(default)]
+    pub builtin_tools: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -135,6 +166,7 @@ pub struct CliStreamArgs {
 pub struct CliStreamConfig {
     pub process: ProcessConfig,
     pub args: CliStreamArgs,
+    pub guarantees: Guarantees,
     #[serde(default)]
     pub skills_link: Option<PathBuf>,
 }
@@ -151,6 +183,7 @@ pub struct CliRpcConfig {
     pub thread_params: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     pub turn_params: BTreeMap<String, serde_json::Value>,
+    pub guarantees: Guarantees,
     #[serde(default)]
     pub skills_link: Option<PathBuf>,
 }
@@ -198,6 +231,9 @@ impl InstanceConfig {
         };
         join(&mut self.state_dir);
         join(&mut self.persona_file);
+        if let Some(database) = self.api.as_mut().and_then(|api| api.database.as_mut()) {
+            join(database);
+        }
         if let Some(dir) = &mut self.skills.dir {
             join(dir);
         }
@@ -269,6 +305,18 @@ impl InstanceConfig {
                 ));
             }
         }
+        if let Some(api) = &self.api {
+            for channel in [&api.completions_channel, &api.sessions_channel] {
+                if !self.channels.contains_key(channel) {
+                    return invalid(format!("api: unknown channel {channel}"));
+                }
+            }
+        }
+        self.check_arguments()?;
+        crate::isolation::validate(self)
+    }
+
+    fn check_arguments(&self) -> Result<(), RunnerError> {
         if let Some(process) = self.process() {
             let mut strings: Vec<&str> = Vec::new();
             match &self.runner {
@@ -379,6 +427,7 @@ runner:
     program: agent-cli
   args:
     base: [[\"--Dangerously-Skip-Everything\"]]
+  guarantees: { config_dir_env: CFG }
 ";
         let error = InstanceConfig::parse(text, Path::new("/")).unwrap_err();
         assert!(error.to_string().contains("forbidden"), "{error}");
@@ -398,6 +447,7 @@ runner:
     program: agent-cli
   thread_params:
     sandbox: bypass-everything
+  guarantees: { config_dir_env: CFG }
 ";
         assert!(InstanceConfig::parse(text, Path::new("/")).is_err());
     }

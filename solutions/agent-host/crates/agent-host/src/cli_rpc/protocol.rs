@@ -67,6 +67,7 @@ pub fn canonical_tool_name(item: &Value) -> Option<String> {
         "commandExecution" => Some("shell".to_owned()),
         "fileChange" => Some("edit".to_owned()),
         "webSearch" => Some("web_search".to_owned()),
+        "dynamicToolCall" => Some(item["tool"].as_str().unwrap_or("dynamic").to_owned()),
         _ => None,
     }
 }
@@ -83,6 +84,13 @@ fn approval_tool_name(method: &str, params: &Value) -> String {
     }
 }
 
+pub const PERMISSIONS_APPROVAL: &str = "item/permissions/requestApproval";
+pub const ELICITATION_REQUEST: &str = "mcpServer/elicitation/request";
+pub const USER_INPUT_REQUEST: &str = "item/tool/requestUserInput";
+const LEGACY_EXEC_APPROVAL: &str = "execCommandApproval";
+const LEGACY_PATCH_APPROVAL: &str = "applyPatchApproval";
+const DENIAL_REASON: &str = "not allowed by the channel policy";
+
 #[must_use]
 pub fn approval(
     method: &str,
@@ -90,22 +98,72 @@ pub fn approval(
     id: &Value,
     policy: &ChannelPolicy,
 ) -> (String, Option<String>) {
-    if !method.ends_with("requestApproval") {
-        let reply = json!({ "id": id, "error": { "code": -32601, "message": "method not supported by host" } });
-        return (reply.to_string(), None);
+    let reply = |result: Value| json!({ "id": id, "result": result }).to_string();
+    match method {
+        ELICITATION_REQUEST => {
+            let server = params["serverName"].as_str().unwrap_or_default();
+            let allowed = policy.mcp_servers.iter().any(|name| name == server);
+            let action = if allowed { "accept" } else { "decline" };
+            (
+                reply(json!({ "action": action, "content": null, "_meta": null })),
+                (!allowed).then(|| format!("mcp__{server}")),
+            )
+        }
+        PERMISSIONS_APPROVAL => (
+            reply(json!({ "permissions": {}, "scope": "turn" })),
+            Some("permissions".to_owned()),
+        ),
+        USER_INPUT_REQUEST => (reply(json!({ "answers": {} })), None),
+        LEGACY_EXEC_APPROVAL | LEGACY_PATCH_APPROVAL => {
+            let name = if method == LEGACY_EXEC_APPROVAL {
+                "shell"
+            } else {
+                "edit"
+            };
+            if policy.allows(name) {
+                (reply(json!({ "decision": "approved" })), None)
+            } else {
+                (
+                    reply(json!({ "decision": { "denied": { "rejection": DENIAL_REASON } } })),
+                    Some(name.to_owned()),
+                )
+            }
+        }
+        _ if method.ends_with("requestApproval") => {
+            let name = approval_tool_name(method, params);
+            if policy.allows(&name) {
+                (reply(json!({ "decision": "accept" })), None)
+            } else {
+                (reply(json!({ "decision": "decline" })), Some(name))
+            }
+        }
+        _ => {
+            let error = json!({ "id": id, "error": { "code": -32601, "message": format!("Unsupported method: {method}") } });
+            (error.to_string(), None)
+        }
     }
-    let name = approval_tool_name(method, params);
-    if policy.allows(&name) {
-        (
-            json!({ "id": id, "result": { "decision": "accept" } }).to_string(),
-            None,
-        )
-    } else {
-        (
-            json!({ "id": id, "result": { "decision": "decline" } }).to_string(),
-            Some(name),
-        )
-    }
+}
+
+#[must_use]
+pub fn thread_id(result: &Value) -> Option<String> {
+    [
+        &result["thread"]["id"],
+        &result["thread"]["sessionId"],
+        &result["sessionId"],
+        &result["threadId"],
+    ]
+    .into_iter()
+    .find_map(Value::as_str)
+    .map(str::to_owned)
+}
+
+#[must_use]
+pub fn belongs_to(params: &Value, thread: &str) -> bool {
+    let observed = params["threadId"]
+        .as_str()
+        .or_else(|| params["turn"]["threadId"].as_str())
+        .or_else(|| params["item"]["threadId"].as_str());
+    observed.is_none_or(|observed| observed == thread)
 }
 
 #[derive(Default)]
@@ -162,7 +220,7 @@ impl TurnTracker {
                 };
                 let count = |key: &str| counters[key].as_u64().unwrap_or(0);
                 self.usage = Some(Usage {
-                    input_tokens: count("inputTokens"),
+                    input_tokens: count("inputTokens").saturating_sub(count("cachedInputTokens")),
                     output_tokens: count("outputTokens"),
                     cache_read_tokens: count("cachedInputTokens"),
                     cache_write_tokens: 0,
@@ -275,7 +333,12 @@ mod tests {
             panic!("{events:?}")
         };
         assert_eq!(text, "Hi there");
-        assert_eq!(usage.as_ref().map(|usage| usage.input_tokens), Some(5));
+        assert_eq!(
+            usage
+                .as_ref()
+                .map(|usage| (usage.input_tokens, usage.cache_read_tokens)),
+            Some((4, 1))
+        );
     }
 
     #[test]
@@ -318,5 +381,55 @@ mod tests {
         assert_eq!(denied, None);
         let (reply, _) = approval("account/login", &json!({}), &json!(9), &policy);
         assert!(reply.contains("-32601"));
+        let (reply, denied) = approval(PERMISSIONS_APPROVAL, &json!({}), &json!(10), &policy);
+        assert!(reply.contains("\"permissions\":{}"));
+        assert_eq!(denied.as_deref(), Some("permissions"));
+        let scoped = ChannelPolicy {
+            mcp_servers: vec!["home".into()],
+            ..policy
+        };
+        let (reply, denied) = approval(
+            ELICITATION_REQUEST,
+            &json!({ "serverName": "home" }),
+            &json!(11),
+            &scoped,
+        );
+        assert!(reply.contains("\"action\":\"accept\""));
+        assert_eq!(denied, None);
+        let (reply, denied) = approval(
+            ELICITATION_REQUEST,
+            &json!({ "serverName": "other" }),
+            &json!(12),
+            &scoped,
+        );
+        assert!(reply.contains("\"action\":\"decline\""));
+        assert_eq!(denied.as_deref(), Some("mcp__other"));
+    }
+
+    #[test]
+    fn legacy_approvals_use_review_decisions() {
+        let policy = ChannelPolicy::default();
+        let (reply, denied) = approval("execCommandApproval", &json!({}), &json!(1), &policy);
+        assert!(reply.contains("\"denied\":{\"rejection\""), "{reply}");
+        assert_eq!(denied.as_deref(), Some("shell"));
+        let (reply, _) = approval(USER_INPUT_REQUEST, &json!({}), &json!(2), &policy);
+        assert!(reply.contains("\"answers\":{}"));
+    }
+
+    #[test]
+    fn thread_ids_and_scoping_follow_wire_variants() {
+        assert_eq!(
+            thread_id(&json!({ "thread": { "id": "a" } })).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            thread_id(&json!({ "thread": { "sessionId": "b" } })).as_deref(),
+            Some("b")
+        );
+        assert_eq!(thread_id(&json!({ "threadId": "c" })).as_deref(), Some("c"));
+        assert_eq!(thread_id(&json!({})), None);
+        assert!(belongs_to(&json!({ "threadId": "t" }), "t"));
+        assert!(belongs_to(&json!({}), "t"));
+        assert!(!belongs_to(&json!({ "turn": { "threadId": "x" } }), "t"));
     }
 }

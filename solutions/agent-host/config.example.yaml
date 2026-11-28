@@ -30,6 +30,8 @@ runner:
     base:
       - ["--non-interactive", "--output", "stream-json", "--partial-messages"]
       - ["--permission-mode", "deny-unlisted"]
+      - ["--setting-sources", ""]
+      - ["--builtin-tools", "{builtin_tools}"]
       - ["--tool-config", "{mcp_config}", "--tool-config-only"]
       - ["--allow-tools", "{allowed_tools}"]
       - ["--deny-tools", "{denied_tools}"]
@@ -38,6 +40,13 @@ runner:
     new_session: [["--session-id", "{session_id}"]]
     resume_session: [["--resume", "{session_id}"]]
     warm: [["--input", "stream-json"]]
+  guarantees:
+    config_dir_env: AGENT_CLI_CONFIG_DIR
+    arg_groups:
+      - ["--permission-mode", "deny-unlisted"]
+      - ["--setting-sources", ""]
+      - ["--builtin-tools", "{builtin_tools}"]
+      - ["--tool-config", "{mcp_config}", "--tool-config-only"]
   process:
     program: /opt/agent-cli/bin/agent-cli
     model: example-model
@@ -49,3 +58,9 @@ runner:
     turn_timeout_ms: 300000
     idle_timeout_ms: 600000
     cancel_grace_ms: 3000
+api:
+  listen: 0.0.0.0:8642
+  key_env: AGENT_HOST_API_KEY
+  model_id: agent
+  completions_channel: telegram
+  sessions_channel: telegram

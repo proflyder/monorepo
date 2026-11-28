@@ -901,7 +901,7 @@ test("deploy: voice-proxy solution change runs its bazel unit and deploys hermes
     ["solutions/voice-proxy/crates/voice-proxy/src/api.rs"],
     { root: REPO, base: "b", graph: { affectedRules: () => new Set() } },
   );
-  assert.deepEqual(result.routes.bazel.units.map((unit) => unit.id), ["voice-proxy"]);
+  assert.deepEqual(result.routes.bazel.units.map((unit) => unit.id), ["voice-proxy", "agent-host"]);
   const entries = affected.deployEntries(result, config);
   assert.deepEqual(entries.map((entry) => entry.id), ["hermes"]);
 });

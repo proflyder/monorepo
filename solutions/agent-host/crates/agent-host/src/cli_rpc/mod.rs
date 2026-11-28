@@ -45,6 +45,7 @@ pub struct CliRpcRunner {
 
 impl CliRpcRunner {
     pub fn new(config: &InstanceConfig, runner: &CliRpcConfig) -> Result<Arc<Self>, RunnerError> {
+        crate::isolation::prepare(config)?;
         let policies = policy::resolve(config, &runner.process.default_deny_tools)?;
         let prompts = prepare_prompts(config)?;
         if let (Some(link), Some(dir)) = (&runner.skills_link, &config.skills.dir) {
@@ -74,6 +75,8 @@ impl CliRpcRunner {
                     "token_env",
                     definition.token_env.clone().unwrap_or_default(),
                 );
+                let tools = policy::server_tools(&policy, server).map_err(RunnerError::Config)?;
+                server_vars.insert("server_tools", policy::server_tools_value(tools.as_deref()));
                 args.extend(process::expand(&runner.mcp_server_args, &server_vars));
             }
             channels.insert(
@@ -220,8 +223,9 @@ impl Shared {
                 Err(event)
             }
             Err(Failure::Lost(event)) => {
-                let tail = agent.stderr.text();
+                let stderr = agent.stderr.clone();
                 agent.stop(self.grace()).await;
+                let tail = stderr.final_text(self.grace()).await;
                 Err(match event {
                     Event::Failed { kind, message } if !tail.is_empty() => Event::failed(
                         match process::classify(&tail) {
@@ -243,8 +247,10 @@ impl Shared {
         guard: &mut TurnGuard,
         deadline: tokio::time::Instant,
     ) -> Result<(), Failure> {
-        let client =
-            json!({ "clientInfo": { "name": "agent-host", "version": env!("CARGO_PKG_VERSION") } });
+        let client = json!({
+            "clientInfo": { "name": "agent-host", "title": "agent-host", "version": env!("CARGO_PKG_VERSION") },
+            "capabilities": {},
+        });
         self.request(agent, channel, "initialize", client, deadline)
             .await?;
         let _ = agent
@@ -261,13 +267,13 @@ impl Shared {
         let result = self
             .request(agent, channel, method, Value::Object(params), deadline)
             .await?;
-        let thread = result["thread"]["id"].as_str().ok_or_else(|| {
+        let thread = protocol::thread_id(&result).ok_or_else(|| {
             Failure::Event(Event::failed(
                 FailureKind::Protocol,
                 format!("{method} returned no thread id"),
             ))
         })?;
-        guard.established(Some(thread.to_owned()));
+        guard.established(Some(thread));
         Ok(())
     }
 
@@ -334,6 +340,11 @@ impl Shared {
                 return agent.exit_failure(self.grace()).await;
             };
             let incoming = protocol::parse(&line);
+            if let Incoming::Notification { params, .. } = &incoming
+                && !protocol::belongs_to(params, &thread)
+            {
+                continue;
+            }
             if let Incoming::ServerRequest {
                 id: request,
                 method,

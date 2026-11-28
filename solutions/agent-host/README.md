@@ -7,9 +7,9 @@
 входа CLI попадает только в окружение дочернего процесса через
 `env_passthrough`; оболочка его не читает, не разбирает и не логирует.
 
-Этап 1: ядро, интерфейс исполнителя, исполнители `cli-stream`, `cli-rpc` и
-`fake`, контрактные тесты, утилита для локального хода и замер задержек.
-HTTP API, Telegram, cron и деплой — следующие этапы.
+Сделано: ядро, исполнители `cli-stream`, `cli-rpc` и `fake`, контрактные
+тесты, гарантии изоляции прав, хранилище сессий и HTTP API, совместимое с
+Hermes (`agent-host serve`). Telegram, cron и деплой — следующие этапы.
 
 ## Состав
 
@@ -27,8 +27,14 @@ solutions/agent-host/
     src/cli_rpc/               исполнитель для CLI с JSON-RPC app-server по stdio
     src/fake.rs                сценарный исполнитель для тестов
     src/contract.rs            контрактные проверки, общие для всех исполнителей
-    src/main.rs                agent-host check | turn
+    src/isolation.rs           гарантии изоляции: проверка конфига и подготовка каталогов
+    src/store.rs               SQLite: сессии, сообщения, SessionHandle, ключ продолжения
+    src/host.rs                ход поверх исполнителя с записью истории
+    src/api/                   HTTP API: health, models, capabilities, skills, toolsets,
+                               chat completions (SSE), сессии и chat/stream
+    src/main.rs                agent-host serve | check | turn
     tests/runners.rs           контракт и тесты cli-stream/cli-rpc на фейковых CLI
+    tests/api.rs               контракт API с клиентами mcp-gateway и voice-proxy
     testdata/                  фейковые CLI (sh) и фикстура экземпляра
 ```
 
@@ -76,21 +82,62 @@ session id, каталог состояния задаётся `state_dir`. Кл
   исполнителя — куда CLI ждёт каталог навыков (символическая ссылка).
 - `channels.<name>.process: cold | warm`, `reply_budget_ms` (только с `warm`,
   для голоса), `quote_context`.
-- `bb_profile` — профиль bb экземпляра; на этапе 1 только читается, понадобится
+- `channels.<name>.builtin_tools` — встроенные инструменты CLI, доступные
+  каналу (по умолчанию ни одного); каждый обязан проходить политику канала.
+- `bb_profile` — профиль bb экземпляра; пока только читается, понадобится
   инструментам диспетчера.
+- `api` — адрес, имя переменной с bearer-ключом, id модели, каналы для chat
+  completions и для сессий приложения, путь к SQLite.
 - `runner.kind: cli-stream | cli-rpc | fake`. Бинарник, модель, флаги и
   окружение — только здесь (values и секреты деплоя), в коде их нет.
 
 Аргументы CLI — группы шаблонов. Плейсхолдеры: `{session_id}`, `{mcp_config}`,
 `{system_prompt_file}`, `{system_prompt}`, `{persona_file}`, `{allowed_tools}`,
 `{denied_tools}`, `{model}`, `{state_dir}`, `{instance}`, `{channel}`; для
-`mcp_server_args` ещё `{name}`, `{url}`, `{token_env}`. Группа целиком
-выпадает, если её плейсхолдер пуст: пустой allowlist не превращается в
-`--allow ""`.
+`mcp_server_args` ещё `{name}`, `{url}`, `{token_env}`, `{server_tools}`.
+Группа целиком выпадает, если её плейсхолдер пуст: пустой allowlist не
+превращается в `--allow ""`. Исключение — `{builtin_tools}`: пустой набор
+передаётся явно пустой строкой, то есть «ни одного встроенного инструмента».
 
 Проверка конфига отклоняет аргументы и параметры, совпадающие с
 `forbidden_arg_patterns` (по умолчанию `dangerously`, `skip-permissions`,
 `bypass`): режим пропуска прав включить нельзя, а пустой список запрещён.
+
+## Гарантии изоляции прав
+
+Блок `runner.guarantees` обязателен для `cli-stream` и `cli-rpc`, без него
+конфиг не загружается. Проверка (`src/isolation.rs`) не пропускает экземпляр,
+где изоляция не обеспечена:
+
+- `arg_groups` — группы аргументов, которые обязаны стоять в базовых
+  аргументах как есть: режим «отклонять неразрешённое без вопроса», отключение
+  пользовательских и проектных источников настроек, строгий MCP-конфиг. Для
+  `cli-stream` одна из групп обязана содержать `{builtin_tools}`: набор
+  встроенных инструментов задаётся на каждый канал, по умолчанию пустой.
+- `params` (`cli-rpc`) — пары ключ/значение, которые обязаны совпадать в
+  `thread_params` (политика согласований, песочница только для чтения).
+- `config_dir_env` — переменная, через которую CLI берёт каталог настроек.
+  Она и `HOME` обязаны быть заданы в `process.env` абсолютными путями внутри
+  `state_dir` и не могут приходить из окружения хоста. Каталоги создаются с
+  правами 0700 при старте.
+- `cli-rpc`: если у канала есть MCP-серверы, `mcp_server_args` обязан
+  содержать `{server_tools}`, точный список разрешённых инструментов сервера.
+  У этого CLI MCP-вызовы не проходят через согласование. Поэтому шаблоны MCP в
+  политике канала должны быть точными именами или `mcp__<server>__*` без deny по
+  этому серверу; частичный шаблон (`mcp__infra__get_*`) отклоняется.
+- Встроенный инструмент из `builtin_tools` обязан проходить политику канала.
+
+Проверено вживую 2026-11-28:
+
+- CLI со stream-json, флаги гарантий и пустой набор встроенных: в сессии нет
+  ни поиска файлов, ни веба. MCP-инструмент вне allowlist отклонён
+  (`permission_denials`), до MCP-сервера вызов не дошёл.
+- CLI с app-server: shell отклонён через согласование (`tool_denied`).
+  MCP-инструмент вне allowlist без `{server_tools}` выполнялся, с ним CLI его
+  не видит, вызова на сервере нет.
+- Изолированный каталог настроек локально не может войти: подписочный вход
+  привязан к стандартному каталогу. Ошибка распознаётся как `auth`. На деплое
+  вход идёт токеном из окружения дочернего процесса.
 
 ## cli-stream
 
@@ -103,7 +150,8 @@ session id, каталог состояния задаётся `state_dir`. Кл
   `result`. Простой дольше `idle_timeout_ms` — процесс останавливается; после
   отмены, таймаута или падения следующий ход поднимает новый процесс с resume.
 - MCP: `state_dir/mcp/<channel>.json` только с серверами канала; токен
-  записан ссылкой `${TOKEN_ENV}`, не значением.
+  записан ссылкой `${TOKEN_ENV}`, не значением. CLI подставляет переменную
+  сам: проверено на локальном MCP-сервере, заголовок пришёл со значением.
 - Права: режим «отклонять неразрешённое без вопроса» и allow/deny задаются
   группами `base`; `permission_denials` из `result` превращаются в `ToolDenied`.
 - Отмена и таймаут: SIGINT группе процессов, через `cancel_grace_ms` — SIGKILL.
@@ -113,34 +161,32 @@ session id, каталог состояния задаётся `state_dir`. Кл
 ## cli-rpc
 
 Для CLI, у которого вместо stream-json долгоживущий JSON-RPC app-server по
-stdio (строка JSON на сообщение). Реализовано:
+stdio (строка JSON на сообщение). Протокол сверен с тем, как Hermes вызывает
+внешний app-server на закреплённой ревизии (транспорт и сессия рядом с
+`agent/conversation_loop.py`), и со схемой, которую выдаёт сам CLI
+(`app-server generate-json-schema`).
 
-- `initialize` → `initialized` → `thread/start` (новая) или `thread/resume`
-  с `threadId` из `native_id`; параметры треда — `thread_params` конфига с
-  плейсхолдерами (модель, системный промпт, политика согласований).
-- `turn/start` с `threadId` и текстом; уведомления
+- `initialize` с `clientInfo` и `capabilities` → `initialized` →
+  `thread/start` или `thread/resume` с `threadId` из `native_id` и теми же
+  параметрами треда. id треда берётся из `thread.id`, `thread.sessionId`,
+  `sessionId` или `threadId`.
+- `turn/start` с `threadId` и `input: [{type: text}]`; уведомления
   `item/agentMessage/delta`, `item/started`, `item/completed`,
-  `thread/tokenUsage/updated`, `error`, `turn/completed` → `Event`.
-  Инструменты нормализуются в те же имена, что у политики:
-  `mcp__<server>__<tool>`, `shell`, `edit`, `web_search`.
-- Запросы согласования от сервера (`*requestApproval`) решает политика канала:
-  разрешено — `accept`, иначе `decline` и `ToolDenied`. Прочие запросы сервера
-  получают ошибку `-32601`.
+  `thread/tokenUsage/updated` (`inputTokens` включает `cachedInputTokens`),
+  `error`, `turn/completed` → `Event`. Уведомления чужого треда пропускаются.
+  Инструменты нормализуются в имена политики: `mcp__<server>__<tool>`, `shell`,
+  `edit`, `web_search`, `dynamicToolCall` — по имени инструмента.
+- Запросы сервера:
+  - `item/commandExecution/requestApproval`, `item/fileChange/requestApproval` —
+    `decision: accept | decline` по политике канала;
+  - устаревшие `execCommandApproval`, `applyPatchApproval` — `approved` или
+    `{denied: {rejection}}`;
+  - `item/permissions/requestApproval` — пустой набор прав (`permissions: {}`);
+  - `mcpServer/elicitation/request` — `accept` только для серверов канала;
+  - `item/tool/requestUserInput` — пустые ответы;
+  - прочее — ошибка `-32601`.
 - Отмена — `turn/interrupt`, через `cancel_grace_ms` — остановка процесса.
 - `process: warm` держит процесс на сессию в пуле, `cold` поднимает его на ход.
-- MCP-серверы канала передаются шаблоном `mcp_server_args` на каждый сервер.
-
-Осталось до боевого использования:
-
-- Сверить имена методов и полей с закреплённой ревизией CLI и с тем, как Hermes
-  вызывает внешний app-server (`agent/conversation_loop.py` закреплённой ревизии).
-  Исходников Hermes в окружении этапа 1 не было, поэтому протокол реализован по
-  описанию в исследовании; расхождения правятся в `cli_rpc/protocol.rs` и в
-  `thread_params`/`turn_params` конфига.
-- Формат ответа на согласование (`decision: accept/decline`) и точные имена
-  методов согласования для MCP-вызовов.
-- Живой прогон с настоящим CLI и замер задержки (метод тот же, что ниже).
-- Нативная история: `thread/resume` после рестарта проверен только на фейке.
 
 ## Локальный ход и замер задержки
 
@@ -169,12 +215,64 @@ target/debug/agent-host turn --config <instance.yaml> --channel <name> \
 `result`, а не по выходу процесса.
 
 Около 1.5 с холодного хода — старт процесса и загрузка сессии; остальное —
-модель. С MCP-серверами старт дольше: CLI ждёт подключения серверов (до своего
-таймаута MCP). Для голоса с бюджетом в несколько секунд нужен тёплый процесс.
+модель. Для голоса с бюджетом в несколько секунд нужен тёплый процесс.
+
+Замер 2026-11-28 с локальным MCP-сервером (HTTP, bearer через `${VAR}`), флаги
+гарантий включены, короткий ответ, по 4 хода:
+
+| Исполнитель и путь | Первый текст | Весь ход |
+|---|---|---|
+| cli-stream, холодный | 2.1–2.3 с | 2.1–2.4 с |
+| cli-stream, тёплый, первый ход | 2.0 с | 2.0 с |
+| cli-stream, тёплый, следующие | 0.81–0.97 с | 0.83–0.99 с |
+| cli-rpc, холодный | 4.6–5.4 с | 4.8–5.5 с |
+| cli-rpc, тёплый, первый ход | 4.4 с | 4.5 с |
+| cli-rpc, тёплый, следующие | 1.4–2.0 с | 1.6–2.0 с |
+| API: chat/stream, cli-rpc, тёплый, второй ход | — | 1.8 с |
+
+cli-stream в этом замере запускался напрямую с флагами и файлами, которые
+отрисовал сервис, но со стандартным каталогом настроек: изолированный локально
+не может войти. Локальный MCP-сервер отвечает мгновенно, поэтому его вклад в
+старт здесь мал; удалённые серверы добавят своё время подключения.
 
 Проверка прав с тем же CLI: в режиме «отклонять неразрешённое» инструмент вне
 allowlist отклоняется (`tool_denied`, итог хода при этом `completed`), ошибка
 входа классифицируется как `auth`.
+
+## HTTP API
+
+`agent-host serve --config <instance.yaml>`. Bearer-ключ — из переменной
+`api.key_env`, без него сервис не стартует. Без ключа открыты только `/health`
+и `/v1/health`. Тело запроса — до 12 MiB. Формы ответов повторяют Hermes
+`api_server` закреплённой ревизии, а `tests/api.rs` гоняет против сервиса
+настоящие клиенты: `RelayClient` и `chat::hermes::Client` из mcp-gateway и
+`Proxy` из voice-proxy.
+
+| Эндпоинт | Ответ |
+|---|---|
+| `GET /health`, `GET /v1/health` | `{status: ok, platform, version}` |
+| `GET /v1/models` | `{object: list, data: [{id: api.model_id, object: model, ...}]}` |
+| `GET /v1/capabilities` | `features`: `chat_completions`, `sessions`, `session_chat_stream`, ...; `run_submission: false` |
+| `GET /v1/skills` | `{object: list, data: [{name, description, category?}]}` из `SKILL.md` (front matter или первая строка текста) |
+| `GET /v1/toolsets` | наборы конфига и `mcp-<server>` с `enabled` для канала сессий |
+| `POST /v1/chat/completions` | формат chat completions, SSE-чанки и `[DONE]` при `stream: true` |
+| `GET /api/sessions?source=&limit=&offset=` | `{object: list, data: [session]}` |
+| `POST /api/sessions` | `201 {object: hermes.session, session}`; занятый id — `409`, неверный — `400` |
+| `GET/PATCH/DELETE /api/sessions/{id}` | `hermes.session` / `hermes.session.deleted`; нет — `404`, идёт ход — `409` на DELETE |
+| `GET /api/sessions/{id}/messages` | `{object: list, session_id, data: [message]}` |
+| `POST /api/sessions/{id}/chat/stream` | SSE: `run.started`, `message.started`, `assistant.delta`, `tool.started/completed/failed`, `assistant.completed`, `run.completed/failed/cancelled`, `done` |
+
+Chat completions без состояния на стороне клиента: каждый запрос приносит всю
+историю. Оболочка хранит ключ продолжения — UUIDv5 от истории вместе с
+последним ответом. Следующий запрос с той же историей продолжает ту же сессию
+(и тот же тёплый процесс), в CLI уходит только новое сообщение. Иначе
+создаётся новая сессия, а прежние сообщения и `system` идут в первый ход
+текстом. Сессии completions видны с `source=api_server`, как у Hermes.
+Ошибка хода (лимит, вход, таймаут) возвращается текстом ответа, без
+автоповторов.
+
+`system_message` в `chat/stream` игнорируется: промпт канала — из конфига.
+Картинки в сообщениях пока не передаются, учитывается только текст.
 
 ## Заметки к коду
 
@@ -188,24 +286,27 @@ allowlist отклоняется (`tool_denied`, итог хода при это
 - Сессия считается созданной (`established`), когда CLI прислал `init` или
   `result` (cli-stream) или вернул id треда (cli-rpc). От этого зависит выбор
   new/resume, поэтому неудачный первый ход без `init` повторяется как новый.
+- Отключение клиента от SSE отменяет ход (`Host` вызывает `cancel`), история
+  при этом дописывается до конца хода.
 - Фейковые CLI в `testdata/` распознают нейтральные флаги `--new-session`,
   `--resume-session`, `--stream-input` и слова-триггеры в промпте (`hold`,
   `tool`, `forbidden`, `ratelimit`, `crash`, `expired`, `approval`, `failing`).
 
 ## Открытые вопросы
 
-- Встроенные инструменты только для чтения (поиск файлов) CLI со stream-json
-  выполнял без allowlist даже в режиме «отклонять неразрешённое», а личные
-  настройки CLI на машине добавляли свои разрешения. На деплое: чистый каталог
-  настроек CLI на PVC, отключение пользовательских источников настроек и явный
-  deny или ограничение набора встроенных инструментов в values экземпляра.
-- Подстановка `${VAR}` в заголовках MCP-конфига должна поддерживаться CLI;
-  проверить с настоящим MCP-сервером на этапе деплоя.
-- Навыки на канал: CLI видит весь каталог `skills_link`; разделение по каналам
-  потребует отдельного каталога настроек на канал.
-- Семафор между сессиями (общий лимит подписки) — в ядре этапа 2.
-- Хранилище сессий (SQLite: conversation → `SessionHandle`) — этап 2; сейчас
-  таблица в памяти, `session()`/`resume()` уже дают всё для сохранения.
+- Вход CLI с изолированным каталогом настроек проверяется только на деплое с
+  токеном из окружения: локальный подписочный вход привязан к стандартному
+  каталогу.
+- cli-rpc: MCP-политика выражается только точными именами или целым сервером.
+  Частичные шаблоны потребуют списка инструментов сервера (опрос MCP
+  `tools/list` оболочкой).
+- MCP-инструменты вне allowlist у CLI со stream-json видны модели (вызов
+  отклоняется). Скрыть их можно, передав такие инструменты в deny.
+- Навыки на канал: CLI видит весь каталог `skills_link`.
+- Семафор между сессиями (общий лимит подписки) и заранее прогретый процесс
+  для новых голосовых разговоров не сделаны.
+- `/v1/capabilities` честно отдаёт `run_submission: false`; e2e
+  `live_hermes.py` ждёт `true` и для нового экземпляра его нужно поправить.
 
 ## План миграции личного экземпляра (без реализации)
 
@@ -225,9 +326,9 @@ allowlist отклоняется (`tool_denied`, итог хода при это
      разговора добавляется короткая сводка из истории (механизм ротации этапа 2).
    - Ответы на алерты: Telegram-канал передаёт цитируемое сообщение в
      `TurnInput.quoted`, навык разбора алертов описан в skills.
-2. Контракты: HTTP API этапа 2 совместим с текущим (`/v1/chat/completions`
-   SSE, `/v1/models`, `/v1/health`, `/v1/skills`, `/v1/toolsets`,
-   `/api/sessions*`) и проверяется на фикстурах mcp-gateway и voice-proxy.
+2. Контракты: HTTP API совместим с текущим (`/v1/chat/completions` SSE,
+   `/v1/models`, `/v1/health`, `/v1/skills`, `/v1/toolsets`, `/api/sessions*`)
+   и проверяется клиентами mcp-gateway и voice-proxy в `tests/api.rs`.
 3. Переключение:
    - voice-proxy: адрес бэкенда агента меняется на сервис экземпляра `home`,
      канал `voice` с тёплым процессом и `reply_budget_ms`; откат — вернуть адрес.

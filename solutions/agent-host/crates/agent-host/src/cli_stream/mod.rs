@@ -44,6 +44,7 @@ impl CliStreamRunner {
         config: &InstanceConfig,
         runner: &CliStreamConfig,
     ) -> Result<Arc<Self>, RunnerError> {
+        crate::isolation::prepare(config)?;
         let policies = policy::resolve(config, &runner.process.default_deny_tools)?;
         let prompts = prepare_prompts(config)?;
         if let (Some(link), Some(dir)) = (&runner.skills_link, &config.skills.dir) {
@@ -66,6 +67,7 @@ impl CliStreamRunner {
             vars.insert("denied_tools", policy.deny.join(","));
             vars.insert("state_dir", path_string(&config.state_dir));
             vars.insert("model", runner.process.model.clone().unwrap_or_default());
+            vars.insert("builtin_tools", channel.builtin_tools.join(","));
             channels.insert(
                 name.clone(),
                 ChannelSetup {
