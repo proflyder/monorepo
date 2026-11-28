@@ -51,7 +51,7 @@ rust_test(
     crate = ":agent_host",
     edition = "2024",
     lint_config = ":workspace_lints",
-    deps = DEPS,
+    deps = DEPS + ["@crates//:tempfile"],
 )
 
 filegroup(

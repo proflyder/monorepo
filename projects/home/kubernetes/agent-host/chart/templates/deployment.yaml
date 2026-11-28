@@ -73,9 +73,6 @@ spec:
             - {name: data, mountPath: /data}
             - {name: tmp, mountPath: /tmp}
             - {name: config, mountPath: /etc/agent-host, readOnly: true}
-            {{- range .Values.secretFiles }}
-            - {name: {{ .volume }}, mountPath: {{ .mountPath }}, readOnly: true}
-            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -92,11 +89,3 @@ spec:
         - name: config
           configMap:
             name: {{ required "instanceConfigMap is required" .Values.instanceConfigMap | quote }}
-        {{- range .Values.secretFiles }}
-        - name: {{ .volume }}
-          secret:
-            secretName: {{ .secret }}
-            defaultMode: 0400
-            items:
-              - {key: {{ .key }}, path: {{ .path }}}
-        {{- end }}

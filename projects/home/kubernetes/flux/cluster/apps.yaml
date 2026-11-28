@@ -375,10 +375,6 @@ spec:
       kind: ExternalSecret
       name: agent-host-api
       namespace: agent-host-work
-    - apiVersion: external-secrets.io/v1
-      kind: ExternalSecret
-      name: agent-host-cli
-      namespace: agent-host-work
     - apiVersion: apps/v1
       kind: Deployment
       name: agent-host-work

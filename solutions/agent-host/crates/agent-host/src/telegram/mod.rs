@@ -28,6 +28,7 @@ pub const NEW_TEXT: &str = "Started a new conversation.";
 pub const CANCELLED_TEXT: &str = "Cancelling the current answer.";
 pub const IDLE_TEXT: &str = "Nothing to cancel.";
 pub const EMPTY_TEXT: &str = "(empty reply)";
+pub const LOGIN_TEXT: &str = "The assistant is not signed in yet. Run agent-host login in the pod (see the deployment README).";
 
 pub struct BotOptions {
     pub owner: i64,
@@ -253,6 +254,13 @@ impl TelegramBot {
         text: String,
         quoted: Option<QuotedMessage>,
     ) {
+        if self.host.login.status() == crate::login::LoginStatus::Required {
+            let _ = self
+                .client
+                .send_message(chat, LOGIN_TEXT, Some(message))
+                .await;
+            return;
+        }
         let Ok(session) = self.session(chat) else {
             return;
         };

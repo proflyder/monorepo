@@ -61,6 +61,21 @@ pub fn allowed(config: &EgressConfig, target: &Target) -> bool {
         })
 }
 
+pub async fn ensure(config: &crate::InstanceConfig) -> std::io::Result<Option<CancellationToken>> {
+    let Some(egress) = config.egress.clone() else {
+        return Ok(None);
+    };
+    match bind(&egress).await {
+        Ok((listener, _)) => {
+            let stop = CancellationToken::new();
+            tokio::spawn(serve(listener, Arc::new(egress), stop.clone()));
+            Ok(Some(stop))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub async fn bind(config: &EgressConfig) -> std::io::Result<(TcpListener, SocketAddr)> {
     let listener = TcpListener::bind(&config.listen).await?;
     let address = listener.local_addr()?;

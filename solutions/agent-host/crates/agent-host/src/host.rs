@@ -21,6 +21,7 @@ pub enum HostError {
 }
 
 pub struct Host {
+    pub login: Arc<crate::login::LoginState>,
     pub config: Arc<InstanceConfig>,
     pub runner: Arc<dyn Runner>,
     pub store: Arc<Store>,
@@ -45,6 +46,7 @@ impl Host {
     #[must_use]
     pub fn new(config: Arc<InstanceConfig>, runner: Arc<dyn Runner>, store: Arc<Store>) -> Self {
         Self {
+            login: Arc::new(crate::login::LoginState::new(&config)),
             config,
             runner,
             store,
@@ -110,6 +112,7 @@ impl Host {
         let (sender, receiver) = mpsc::channel(FORWARD_BUFFER);
         let store = Arc::clone(&self.store);
         let runner = Arc::clone(&self.runner);
+        let login = Arc::clone(&self.login);
         let session = session.to_owned();
         tokio::spawn(async move {
             let _mark = mark;
@@ -126,6 +129,10 @@ impl Host {
                             None,
                         );
                     }
+                    Event::Failed {
+                        kind: crate::runner::FailureKind::Auth,
+                        ..
+                    } => login.auth_failed(),
                     Event::Completed { text, .. } => {
                         let _ = store.append(
                             &session,

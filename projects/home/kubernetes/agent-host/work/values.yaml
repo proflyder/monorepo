@@ -4,8 +4,6 @@ secretEnv:
   - {name: TELEGRAM_BOT_TOKEN, secret: agent-host-telegram, key: TELEGRAM_BOT_TOKEN}
   - {name: TELEGRAM_OWNER_ID, secret: agent-host-telegram, key: TELEGRAM_OWNER_ID}
   - {name: AGENT_HOST_API_KEY, secret: agent-host-api, key: AGENT_HOST_API_KEY}
-secretFiles:
-  - {volume: cli-login, secret: agent-host-cli, key: token, path: token, mountPath: /run/secrets/agent-cli}
 smoke:
   enabled: true
   keySecret: agent-host-api

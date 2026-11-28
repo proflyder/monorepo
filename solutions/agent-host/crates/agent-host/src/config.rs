@@ -177,8 +177,6 @@ pub struct ProcessConfig {
     pub env_passthrough: Vec<String>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
-    #[serde(default)]
-    pub env_files: BTreeMap<String, PathBuf>,
     #[serde(default = "default_turn_timeout")]
     pub turn_timeout_ms: u64,
     #[serde(default = "default_idle_timeout")]
@@ -214,6 +212,15 @@ pub struct CliStreamConfig {
     pub guarantees: Guarantees,
     #[serde(default)]
     pub skills_link: Option<PathBuf>,
+    #[serde(default)]
+    pub login: Option<LoginConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginConfig {
+    pub args: Vec<Vec<String>>,
+    pub credentials_file: PathBuf,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -231,6 +238,8 @@ pub struct CliRpcConfig {
     pub guarantees: Guarantees,
     #[serde(default)]
     pub skills_link: Option<PathBuf>,
+    #[serde(default)]
+    pub login: Option<LoginConfig>,
 }
 
 const fn default_turn_timeout() -> u64 {
@@ -308,9 +317,6 @@ impl InstanceConfig {
             }
             if let Some(dir) = &mut process.working_dir {
                 join(dir);
-            }
-            for path in process.env_files.values_mut() {
-                join(path);
             }
         }
     }
@@ -417,6 +423,15 @@ impl InstanceConfig {
             return check_forbidden(process, strings.into_iter());
         }
         Ok(())
+    }
+
+    #[must_use]
+    pub const fn login(&self) -> Option<&LoginConfig> {
+        match &self.runner {
+            RunnerConfig::Fake => None,
+            RunnerConfig::CliStream(runner) => runner.login.as_ref(),
+            RunnerConfig::CliRpc(runner) => runner.login.as_ref(),
+        }
     }
 
     #[must_use]

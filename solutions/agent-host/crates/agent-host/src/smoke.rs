@@ -13,7 +13,13 @@ pub struct SmokeOptions {
     pub retry_window: Duration,
 }
 
-async fn attempt(client: &reqwest::Client, options: &SmokeOptions) -> Result<String, String> {
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Reply(String),
+    LoginRequired,
+}
+
+async fn attempt(client: &reqwest::Client, options: &SmokeOptions) -> Result<Outcome, String> {
     let base = options.url.trim_end_matches('/');
     let health = client
         .get(format!("{base}/health"))
@@ -24,6 +30,9 @@ async fn attempt(client: &reqwest::Client, options: &SmokeOptions) -> Result<Str
         serde_json::from_str(&health.text().await.unwrap_or_default()).unwrap_or(Value::Null);
     if body["status"] != "ok" {
         return Err(format!("health: unexpected body {body}"));
+    }
+    if body["login"] == "required" {
+        return Ok(Outcome::LoginRequired);
     }
     let request =
         json!({ "messages": [{ "role": "user", "content": options.text }], "stream": false });
@@ -52,10 +61,10 @@ async fn attempt(client: &reqwest::Client, options: &SmokeOptions) -> Result<Str
     if reply.starts_with("The agent ") {
         return Err(format!("completion: agent failure: {reply}"));
     }
-    Ok(reply)
+    Ok(Outcome::Reply(reply))
 }
 
-pub async fn run(options: &SmokeOptions) -> Result<String, String> {
+pub async fn run(options: &SmokeOptions) -> Result<Outcome, String> {
     home_tls::install_crypto_provider();
     let client = reqwest::Client::builder()
         .no_proxy()
@@ -65,7 +74,7 @@ pub async fn run(options: &SmokeOptions) -> Result<String, String> {
     let deadline = Instant::now() + options.retry_window;
     loop {
         match attempt(&client, options).await {
-            Ok(reply) => return Ok(reply),
+            Ok(outcome) => return Ok(outcome),
             Err(error) if Instant::now() >= deadline => return Err(error),
             Err(error) => {
                 eprintln!("{}", json!({ "event": "smoke_retry", "error": error }));

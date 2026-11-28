@@ -181,10 +181,6 @@
    "purpose": "work agent-host API bearer key (key, 32+ random chars): API clients and the post-upgrade smoke",
    "consumer": "ESO → agent-host-work (SecretStore openbao, agent-host-api)"
   },
-  "k8s/agent-host-work/cli": {
-   "purpose": "work agent-host CLI agent login token (token), mounted as a file and passed only to the CLI child process",
-   "consumer": "ESO → agent-host-work (SecretStore openbao, agent-host-cli)"
-  },
   "k8s/agent-host-work/telegram": {
    "purpose": "work agent-host Telegram bot: token, owner_id (the single allowed numeric user id)",
    "consumer": "ESO → agent-host-work (SecretStore openbao, agent-host-telegram)"

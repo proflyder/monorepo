@@ -249,7 +249,7 @@ class Cluster(unittest.TestCase):
                   for check in spec["healthChecks"]}
         self.assertIn(("HelmRelease", "agent-host-work", "flux-system"), checks)
         self.assertIn(("Deployment", "agent-host-work", "agent-host-work"), checks)
-        self.assertIn(("ExternalSecret", "agent-host-cli", "agent-host-work"), checks)
+        self.assertNotIn(("ExternalSecret", "agent-host-cli", "agent-host-work"), checks)
 
     def test_pins_cover_every_flux_unit_image(self):
         script = (

@@ -77,16 +77,13 @@ class AgentHostChart(unittest.TestCase):
         mounts = {mount["mountPath"]: mount for mount in container["volumeMounts"]}
         self.assertIn("/data", mounts)
         self.assertTrue(mounts["/etc/agent-host"]["readOnly"])
-        self.assertTrue(mounts["/run/secrets/agent-cli"]["readOnly"])
 
-    def test_cli_login_is_a_file_not_a_pod_variable(self):
+    def test_no_cli_credentials_come_from_secrets(self):
         deployment = one(documents(work_values()), "Deployment")
         pod = deployment["spec"]["template"]["spec"]
         env = {item["name"] for item in pod["containers"][0]["env"]}
         self.assertEqual(env, {"TZ", "HOME", "TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_ID", "AGENT_HOST_API_KEY"})
-        volume = next(item for item in pod["volumes"] if item["name"] == "cli-login")
-        self.assertEqual(volume["secret"]["secretName"], "agent-host-cli")
-        self.assertEqual(volume["secret"]["defaultMode"], 0o400)
+        self.assertEqual({volume["name"] for volume in pod["volumes"]}, {"data", "tmp", "config"})
 
     def test_network_is_default_deny_with_dns_and_public_https_only(self):
         docs = documents(work_values())
@@ -132,6 +129,7 @@ class AgentHostFlux(unittest.TestCase):
         keys = [item["remoteRef"]["key"] for doc in load_all(BASE / "external-secrets.yaml")
                 for item in doc["spec"]["data"]]
         self.assertTrue(keys)
+        self.assertFalse(any(key.endswith("/cli") for key in keys))
         self.assertTrue(all(key.startswith("k8s/agent-host-${AGENT_HOST_INSTANCE}/") for key in keys))
         for doc in load_all(BASE / "external-secrets.yaml"):
             self.assertEqual(doc["spec"]["secretStoreRef"], {"name": "openbao", "kind": "SecretStore"})
@@ -155,7 +153,9 @@ class AgentHostFlux(unittest.TestCase):
         self.assertEqual(config["telegram"]["owner_id_env"], "TELEGRAM_OWNER_ID")
         self.assertEqual(config["api"]["key_env"], "AGENT_HOST_API_KEY")
         process = config["runner"]["process"]
-        self.assertEqual(list(process["env_files"].values()), ["/run/secrets/agent-cli/token"])
+        self.assertNotIn("env_files", process)
+        login = config["runner"]["login"]
+        self.assertEqual(login["credentials_file"], process["env"]["CLAUDE_CONFIG_DIR"] + "/.credentials.json")
         self.assertEqual(process["env"]["HTTPS_PROXY"], "http://" + config["egress"]["listen"])
         self.assertIn("api.telegram.org", config["egress"]["allow_hosts"])
 

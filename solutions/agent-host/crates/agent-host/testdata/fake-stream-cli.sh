@@ -10,12 +10,21 @@ while [ "$#" -gt 0 ]; do
     --new-session) session="$2"; shift 2 ;;
     --resume-session) session="$2"; resumed=resumed; shift 2 ;;
     --stream-input) stream_input=1; shift ;;
+    --interactive-login)
+      printf 'Visit https://login.example.invalid/authorize?code=true\nPaste code here if prompted > '
+      IFS= read -r code
+      [ -n "$code" ] || exit 1
+      mkdir -p "$AGENT_CONFIG_DIR"
+      printf '{"code":"%s"}\n' "$code" > "$AGENT_CONFIG_DIR/credentials.json"
+      printf 'Login successful.\n'
+      exit 0
+      ;;
     *) shift ;;
   esac
 done
 
 if [ -n "${FAKE_CLI_LOG:-}" ]; then
-  printf 'spawn %s token=%s\n' "$all_args" "${FAKE_TOKEN:+set}" >> "$FAKE_CLI_LOG"
+  printf 'spawn %s\n' "$all_args" >> "$FAKE_CLI_LOG"
 fi
 
 delta() {

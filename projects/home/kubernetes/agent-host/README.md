@@ -7,11 +7,11 @@
 | Что | Где |
 |---|---|
 | Чарт | [`chart/`](chart): всё имя выводится из `instance` (`agent-host-<instance>`) |
-| Base | [`flux/base/`](flux/base): namespace `agent-host-${AGENT_HOST_INSTANCE}`, `SecretStore`, три `ExternalSecret`, `HelmRelease` |
+| Base | [`flux/base/`](flux/base): namespace `agent-host-${AGENT_HOST_INSTANCE}`, `SecretStore`, два `ExternalSecret`, `HelmRelease` |
 | Overlay `work` | [`work/`](work): values чарта и конфиг экземпляра `work/instance/{agent.yaml,persona.md}` как ConfigMap |
 | Flux | `app-agent-host-work` в `flux/cluster/apps.yaml`, `AGENT_HOST_INSTANCE=work` |
 | Образ | `ghcr.io/proflyder/agent-host`, Bazel `//solutions/agent-host:agent-host_image`, pin `AGENT_HOST_IMAGE` |
-| Секреты | `secret/k8s/agent-host-work/{telegram,api,cli}`, только роль `agent-host-work-eso` |
+| Секреты | `secret/k8s/agent-host-work/{telegram,api}`, только роль `agent-host-work-eso` |
 | Данные | PVC `agent-host-work-data` (`local-retain`, `helm.sh/resource-policy: keep`) |
 | Бэкап | ночной vzdump VM K3s, как у остальных `local-retain` томов |
 
@@ -23,10 +23,18 @@
 - `/data` — PVC: `state_dir` экземпляра, SQLite сессий, `HOME` и каталог
   настроек CLI (`/data/home`, `/data/cli-config`), которые требует валидатор
   гарантий.
-- Токен входа CLI — Secret `agent-host-cli`, смонтирован файлом
-  `/run/secrets/agent-cli/token` (0400). agent-host читает его только при
-  запуске CLI и кладёт в окружение дочернего процесса (`process.env_files`);
-  в окружении самого пода токена нет.
+- Учётные данные CLI: штатный вход CLI один раз, интерактивно в поде
+  (`agent-host login`). CLI сам хранит и обновляет их в
+  `/data/cli-config/.credentials.json` на PVC; agent-host их не читает и
+  ничего не передаёт CLI. Процесс работает с `umask 077`, каталог настроек
+  создаётся с правами 0700. После рестарта пода учётка остаётся: она на PVC.
+  Обновление токена CLI делает под собственной блокировкой (lock-файл в
+  каталоге настроек, повтор при занятой блокировке), поэтому одновременные
+  процессы CLI одного экземпляра файл не портят.
+- Состояние входа: `GET /health` → `"login": "ok" | "required"`. `required` —
+  файла учётки нет или ход завершился ошибкой входа после последнего
+  изменения файла. Telegram в этом состоянии отвечает владельцу, что нужен
+  вход; ход с ошибкой входа классифицируется как `auth`.
 - Сеть: default-deny, DNS к kube-dns и TCP 443 в публичные адреса (частные
   диапазоны исключены). Домены ограничивает CONNECT-прокси внутри agent-host
   на `127.0.0.1:3128`: CLI и Telegram-клиент ходят через него, разрешены
@@ -35,41 +43,47 @@
   Необязательный трафик CLI выключен переменными в `process.env`.
 - Вход в API (`:8642`) открыт только смоук-подам этого релиза.
 - Смоук: Helm `post-install,post-upgrade` Job из того же образа,
-  `agent-host smoke` — `GET /health` и короткий chat completion с bearer-ключом.
-  Провал смоука откатывает `HelmRelease` (`upgrade.remediation.strategy: rollback`).
+  `agent-host smoke` — `GET /health`, затем короткий chat completion с
+  bearer-ключом. Если `login: required`, ход пропускается и смоук успешен с
+  предупреждением, поэтому первый деплой до входа не откатывается. Провал
+  смоука откатывает `HelmRelease` (`upgrade.remediation.strategy: rollback`).
 
-## Ручные шаги владельца (до первого merge)
+## Ручные шаги владельца
 
-Без секретов под не стартует, а смоук падает. Порядок:
+До первого merge (без них под не стартует):
 
 1. **Telegram-бот.** В @BotFather: `/newbot`, имя и username, сохранить
    токен. `/setjoingroups` → Disable, `/setprivacy` → Enable. Свой числовой id
    узнать у @userinfobot.
-2. **Токен входа CLI.** На своей машине с установленным CLI той же версии,
-   что в образе, выполнить его команду выпуска долгоживущего токена для
-   неинтерактивного запуска (для CLI со stream-json — `setup-token`) под
-   рабочей подпиской. Токен живёт около года; дату записать в напоминания.
-3. **Ключ API.** `openssl rand -hex 32`.
-4. **Записать секреты** в OpenBao через `operator-kv` (GET → merge → POST с
+2. **Ключ API.** `openssl rand -hex 32`.
+3. **Записать секреты** в OpenBao через `operator-kv` (GET → merge → POST с
    `options.cas`, как в `docs/SECRETS.md`):
    - `secret/k8s/agent-host-work/telegram`: `token`, `owner_id`;
-   - `secret/k8s/agent-host-work/api`: `key`;
-   - `secret/k8s/agent-host-work/cli`: `token`.
+   - `secret/k8s/agent-host-work/api`: `key`.
    Затем `mise run vault:sync`, чтобы копия в Vaultwarden обновилась.
-5. **Политики OpenBao.** Роль `agent-host-work-eso`, её политика и `deny` в
+4. **Политики OpenBao.** Роль `agent-host-work-eso`, её политика и `deny` в
    `k8s-read` и secrets-gateway создаются
    `projects/home/kubernetes/openbao/configure.py`. Его запускает человек с
    admin-токеном (раздел «Настройка» в
    [`openbao/README.md`](../openbao/README.md)); политику secrets-gateway —
    по [`secrets-gateway/README.md`](../secrets-gateway/README.md).
-6. Merge PR. CI собирает образ, коммит в `deploy/home-apps` ставит
-   `AGENT_HOST_IMAGE`, Flux применяет `app-agent-host-work`. Проверка —
-   ответ бота в Telegram и зелёный смоук в событиях `HelmRelease/agent-host-work`.
+5. Merge PR. CI собирает образ, коммит в `deploy/home-apps` ставит
+   `AGENT_HOST_IMAGE`, Flux применяет `app-agent-host-work`. Смоук пройдёт с
+   предупреждением `login required`.
 
-Смена токена CLI: записать новый `token` в `secret/k8s/agent-host-work/cli`.
-ESO обновит Secret в течение часа, kubelet — файл в поде; следующий запуск
-CLI возьмёт новый токен без рестарта. Тёплый процесс подхватит его после
-простоя или `/new`.
+После первого деплоя — вход CLI (один раз):
+
+6. `mise run kubectl -- -n agent-host-work exec -it deploy/agent-host-work -- agent-host login --config /etc/agent-host/agent.yaml`
+7. CLI печатает ссылку. Открыть её в браузере на своей машине, войти рабочей
+   учёткой, скопировать показанный код и вставить его в терминал после
+   `Paste code here`. Команда завершается JSON `{"login":"ok"}`.
+8. Проверка: `/health` отдаёт `"login": "ok"`, бот отвечает в Telegram.
+
+Перелогин (смена учётки, отозванная сессия, `login: required` в health или
+ответ бота «нужен вход»): повторить шаги 6–7. Новый вход перезаписывает
+учётку в том же каталоге, отдельный выход не нужен. Уже запущенный тёплый
+процесс CLI может держать прежнюю сессию до простоя; `/new` в Telegram
+начинает разговор в новом процессе сразу.
 
 ## Откат
 

@@ -109,10 +109,13 @@ pub fn error(status: StatusCode, message: &str, code: &str) -> Response {
     (status, axum::Json(body)).into_response()
 }
 
-async fn health() -> axum::Json<Value> {
-    axum::Json(
-        json!({ "status": "ok", "platform": PLATFORM, "version": env!("CARGO_PKG_VERSION") }),
-    )
+async fn health(State(state): State<Shared>) -> axum::Json<Value> {
+    axum::Json(json!({
+        "status": "ok",
+        "platform": PLATFORM,
+        "version": env!("CARGO_PKG_VERSION"),
+        "login": state.host.login.status(),
+    }))
 }
 
 async fn models(State(state): State<Shared>) -> axum::Json<Value> {

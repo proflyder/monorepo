@@ -71,7 +71,6 @@
 | `k8s/flux-system/runtime-values` | Hermes HelmRelease values без токенов (поле `values`) | ESO → flux-system (`runtime-values`, `valuesFrom`) |
 | `k8s/flux-system/settings` | Flux deployment settings (`NEXUS_HOST`, `NEXUS_PUBLIC_HOST`, `NODE_LAN_IP`, `HOME_DOMAIN`, `LAN_CIDR`, `HAOS_ADDRESS`, `PVE_NODE_TARGET`) | ESO → flux-system (postBuild substitution) |
 | `k8s/agent-host-work/api` | рабочий agent-host: `key` — bearer API (32+ случайных символа), им же ходит смоук после деплоя | ESO → agent-host-work (`SecretStore openbao`, `agent-host-api`) |
-| `k8s/agent-host-work/cli` | рабочий agent-host: `token` — токен входа CLI-агента; монтируется файлом и попадает только в окружение дочернего процесса CLI | ESO → agent-host-work (`agent-host-cli`) |
 | `k8s/agent-host-work/telegram` | рабочий agent-host: `token` бота, `owner_id` — единственный разрешённый числовой id владельца | ESO → agent-host-work (`agent-host-telegram`) |
 | `k8s/home-assistant/ha-bridge-ha` | HA long-lived token for ha-bridge | ESO → home-assistant |
 | `k8s/home-assistant/ha-config-sync` | HAOS forced-command agent key and pinned host key for ha-config-sync | ESO → home-assistant |
@@ -105,6 +104,8 @@
 (`spec.conditions`). Код — `projects/home/kubernetes/openbao/configure.py`
 (`ISOLATED_AGENT_HOST_INSTANCES`). Пишет секреты владелец (`operator-kv`);
 шаги — [`projects/home/kubernetes/agent-host/README.md`](../projects/home/kubernetes/agent-host/README.md).
+Учётных данных CLI-агента в OpenBao нет: владелец входит штатно
+(`agent-host login` в поде), CLI хранит и сам обновляет их на PVC экземпляра.
 
 Старое поле `infra/kubernetes/values-private#hermes_private_yaml` не
 читается (заменено `k8s/home-assistant/hermes-config#private.yaml`); удаление —

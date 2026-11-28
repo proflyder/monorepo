@@ -62,7 +62,8 @@ pub fn failure_text(kind: FailureKind, message: &str) -> String {
     match kind {
         FailureKind::RateLimited => "The agent usage limit is reached; try again later.".to_owned(),
         FailureKind::Auth => {
-            "The agent is not signed in; the owner has to renew its login.".to_owned()
+            "The agent is not signed in; the owner has to run agent-host login in the pod."
+                .to_owned()
         }
         FailureKind::Timeout => "The agent did not answer in time.".to_owned(),
         FailureKind::Cancelled => "The request was cancelled.".to_owned(),

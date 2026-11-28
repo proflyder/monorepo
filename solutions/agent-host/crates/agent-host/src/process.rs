@@ -75,10 +75,27 @@ pub fn command(process: &ProcessConfig, args: &[String], default_dir: &Path) -> 
     for (name, value) in &process.env {
         command.env(name, value);
     }
-    for (name, path) in &process.env_files {
-        if let Ok(value) = std::fs::read_to_string(path) {
-            command.env(name, value.trim_end());
+    command
+}
+
+#[must_use]
+pub fn interactive_command(
+    process: &ProcessConfig,
+    args: &[String],
+    default_dir: &Path,
+) -> Command {
+    let mut command = Command::new(&process.program);
+    command
+        .args(args)
+        .env_clear()
+        .current_dir(process.working_dir.as_deref().unwrap_or(default_dir));
+    for name in &process.env_passthrough {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
         }
+    }
+    for (name, value) in &process.env {
+        command.env(name, value);
     }
     command
 }

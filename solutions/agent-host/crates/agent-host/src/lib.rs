@@ -7,6 +7,7 @@ pub mod egress;
 pub mod fake;
 pub mod host;
 pub mod isolation;
+pub mod login;
 pub mod policy;
 pub mod process;
 pub mod runner;

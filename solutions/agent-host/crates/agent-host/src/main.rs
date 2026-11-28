@@ -26,6 +26,10 @@ enum Command {
         #[arg(long)]
         config: PathBuf,
     },
+    Login {
+        #[arg(long)]
+        config: PathBuf,
+    },
     Smoke {
         #[arg(long)]
         url: String,
@@ -72,8 +76,28 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
         Command::Serve { config } => {
             let config = InstanceConfig::load(&config)?;
+            restrict_file_mode();
             agent_host::serve(config, shutdown_signal()).await?;
             Ok(ExitCode::SUCCESS)
+        }
+        Command::Login { config } => {
+            let config = InstanceConfig::load(&config)?;
+            restrict_file_mode();
+            let proxy = agent_host::egress::ensure(&config).await?;
+            let mut command = agent_host::login::command(&config)?;
+            let status = command.status().await?;
+            if let Some(proxy) = proxy {
+                proxy.cancel();
+            }
+            let state = agent_host::login::LoginState::new(&config).status();
+            println!("{}", serde_json::json!({ "login": state }));
+            Ok(
+                if status.success() && state == agent_host::login::LoginStatus::Ok {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                },
+            )
         }
         Command::Smoke {
             url,
@@ -94,8 +118,15 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 retry_window: std::time::Duration::from_secs(retry_window_s),
             };
             match agent_host::smoke::run(&options).await {
-                Ok(reply) => {
+                Ok(agent_host::smoke::Outcome::Reply(reply)) => {
                     println!("{}", serde_json::json!({ "ok": true, "reply": reply }));
+                    Ok(ExitCode::SUCCESS)
+                }
+                Ok(agent_host::smoke::Outcome::LoginRequired) => {
+                    println!(
+                        "{}",
+                        serde_json::json!({ "ok": true, "warning": "login required: run agent-host login in the pod; turn skipped" })
+                    );
                     Ok(ExitCode::SUCCESS)
                 }
                 Err(error) => {
@@ -223,5 +254,12 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         () = terminate => {}
+    }
+}
+
+fn restrict_file_mode() {
+    // SAFETY: umask(2) only changes this process's file creation mask and cannot fail.
+    unsafe {
+        libc::umask(0o077);
     }
 }

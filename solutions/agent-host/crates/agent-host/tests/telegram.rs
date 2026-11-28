@@ -7,7 +7,7 @@ use agent_host::fake::FakeRunner;
 use agent_host::host::Host;
 use agent_host::store::Store;
 use agent_host::telegram::{
-    BUSY_TEXT, BotOptions, NEW_TEXT, TelegramBot, TelegramClient, VOICE_TEXT,
+    BUSY_TEXT, BotOptions, LOGIN_TEXT, NEW_TEXT, TelegramBot, TelegramClient, VOICE_TEXT,
 };
 use agent_host::{InstanceConfig, Runner};
 use axum::Json;
@@ -94,6 +94,10 @@ struct Harness {
 
 impl Harness {
     async fn start() -> Self {
+        Self::start_with(None).await
+    }
+
+    async fn start_with(login: Option<agent_host::login::LoginState>) -> Self {
         let api = Arc::new(FakeApi::default());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -113,7 +117,11 @@ impl Harness {
         let config = Arc::new(config);
         let runner: Arc<dyn Runner> = FakeRunner::new(config.instance.clone());
         let store = Arc::new(Store::in_memory().unwrap());
-        let host = Arc::new(Host::new(config, runner, Arc::clone(&store)));
+        let mut host = Host::new(config, runner, Arc::clone(&store));
+        if let Some(login) = login {
+            host.login = Arc::new(login);
+        }
+        let host = Arc::new(host);
         let client = TelegramClient::new(&base, "TEST-TOKEN", None, Duration::ZERO).unwrap();
         let bot = TelegramBot::new(
             client,
@@ -289,4 +297,23 @@ async fn quoted_messages_reach_the_turn() {
     harness
         .wait_text("new: Replying to a message from alerts:\n> FIRING disk\n\nwhy?")
         .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn owner_is_told_to_sign_in_when_login_is_required() {
+    let missing = std::env::temp_dir().join("agent-host-telegram-no-credentials.json");
+    let harness = Harness::start_with(Some(agent_host::login::LoginState::with_file(Some(
+        missing,
+    ))))
+    .await;
+    harness.owner_text("hello");
+    harness.wait_text(LOGIN_TEXT).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !harness
+            .api
+            .texts()
+            .iter()
+            .any(|text| text.starts_with("new:"))
+    );
 }
