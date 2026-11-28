@@ -1,0 +1,67 @@
+instance: work
+state_dir: /data
+persona_file: persona.md
+channels:
+  telegram:
+    process: warm
+    quote_context: true
+  api:
+    process: warm
+runner:
+  kind: cli-stream
+  args:
+    base:
+      - ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
+      - ["--permission-mode", "dontAsk"]
+      - ["--setting-sources", ""]
+      - ["--tools", "{builtin_tools}"]
+      - ["--strict-mcp-config", "--mcp-config", "{mcp_config}"]
+      - ["--allowedTools", "{allowed_tools}"]
+      - ["--disallowedTools", "{denied_tools}"]
+      - ["--append-system-prompt-file", "{system_prompt_file}"]
+      - ["--model", "{model}"]
+    new_session: [["--session-id", "{session_id}"]]
+    resume_session: [["--resume", "{session_id}"]]
+    warm: [["--input-format", "stream-json"]]
+  guarantees:
+    config_dir_env: CLAUDE_CONFIG_DIR
+    arg_groups:
+      - ["--permission-mode", "dontAsk"]
+      - ["--setting-sources", ""]
+      - ["--tools", "{builtin_tools}"]
+      - ["--strict-mcp-config", "--mcp-config", "{mcp_config}"]
+  process:
+    program: /opt/agent-cli/bin/agent-cli
+    env_passthrough: [TZ]
+    env_files:
+      CLAUDE_CODE_OAUTH_TOKEN: /run/secrets/agent-cli/token
+    env:
+      HOME: /data/home
+      CLAUDE_CONFIG_DIR: /data/cli-config
+      PATH: /opt/agent-cli/bin:/usr/bin:/bin
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+      HTTPS_PROXY: http://127.0.0.1:3128
+      HTTP_PROXY: http://127.0.0.1:3128
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+      DISABLE_TELEMETRY: "1"
+      DISABLE_ERROR_REPORTING: "1"
+    default_deny_tools: [Bash, Edit, Write, NotebookEdit, WebFetch, WebSearch]
+    turn_timeout_ms: 300000
+    idle_timeout_ms: 1800000
+egress:
+  listen: 127.0.0.1:3128
+  allow_hosts:
+    - api.anthropic.com
+    - claude.ai
+    - platform.claude.com
+    - api.telegram.org
+api:
+  listen: 0.0.0.0:8642
+  key_env: AGENT_HOST_API_KEY
+  model_id: agent
+  completions_channel: api
+  sessions_channel: api
+telegram:
+  token_env: TELEGRAM_BOT_TOKEN
+  owner_id_env: TELEGRAM_OWNER_ID
+  channel: telegram

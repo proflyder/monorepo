@@ -340,6 +340,53 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
+  name: app-agent-host-work
+  namespace: flux-system
+spec:
+  interval: 1m
+  retryInterval: 1m
+  timeout: 10m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  path: ./projects/home/kubernetes/agent-host/work
+  prune: true
+  wait: true
+  suspend: false
+  dependsOn:
+    - name: platform
+    - name: home-app-pins
+  postBuild:
+    substitute:
+      AGENT_HOST_INSTANCE: work
+    substituteFrom:
+      - kind: ConfigMap
+        name: home-app-images
+  healthChecks:
+    - apiVersion: helm.toolkit.fluxcd.io/v2
+      kind: HelmRelease
+      name: agent-host-work
+      namespace: flux-system
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: agent-host-telegram
+      namespace: agent-host-work
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: agent-host-api
+      namespace: agent-host-work
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: agent-host-cli
+      namespace: agent-host-work
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: agent-host-work
+      namespace: agent-host-work
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
   name: pve-exporter
   namespace: flux-system
 spec:

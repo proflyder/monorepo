@@ -75,6 +75,11 @@ pub fn command(process: &ProcessConfig, args: &[String], default_dir: &Path) -> 
     for (name, value) in &process.env {
         command.env(name, value);
     }
+    for (name, path) in &process.env_files {
+        if let Ok(value) = std::fs::read_to_string(path) {
+            command.env(name, value.trim_end());
+        }
+    }
     command
 }
 

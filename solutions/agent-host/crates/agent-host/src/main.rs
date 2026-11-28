@@ -26,6 +26,18 @@ enum Command {
         #[arg(long)]
         config: PathBuf,
     },
+    Smoke {
+        #[arg(long)]
+        url: String,
+        #[arg(long)]
+        key_env: String,
+        #[arg(long, default_value = agent_host::smoke::SMOKE_TEXT)]
+        text: String,
+        #[arg(long, default_value_t = 150)]
+        timeout_s: u64,
+        #[arg(long, default_value_t = 240)]
+        retry_window_s: u64,
+    },
     Turn {
         #[arg(long)]
         config: PathBuf,
@@ -63,13 +75,46 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             agent_host::serve(config, shutdown_signal()).await?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Smoke {
+            url,
+            key_env,
+            text,
+            timeout_s,
+            retry_window_s,
+        } => {
+            let key = std::env::var(&key_env).unwrap_or_default();
+            if key.trim().is_empty() {
+                anyhow::bail!("{key_env} is not set");
+            }
+            let options = agent_host::smoke::SmokeOptions {
+                url,
+                key: key.trim().to_owned(),
+                text,
+                timeout: std::time::Duration::from_secs(timeout_s),
+                retry_window: std::time::Duration::from_secs(retry_window_s),
+            };
+            match agent_host::smoke::run(&options).await {
+                Ok(reply) => {
+                    println!("{}", serde_json::json!({ "ok": true, "reply": reply }));
+                    Ok(ExitCode::SUCCESS)
+                }
+                Err(error) => {
+                    println!("{}", serde_json::json!({ "ok": false, "error": error }));
+                    Ok(ExitCode::FAILURE)
+                }
+            }
+        }
         Command::Check { config } => {
             let config = InstanceConfig::load(&config)?;
-            let runner = agent_host::build_runner(&config)?;
+            let runner = match &config.runner {
+                agent_host::config::RunnerConfig::Fake => "fake",
+                agent_host::config::RunnerConfig::CliStream(_) => "cli-stream",
+                agent_host::config::RunnerConfig::CliRpc(_) => "cli-rpc",
+            };
             println!(
                 "instance {} runner {} channels {}",
                 config.instance,
-                runner.kind(),
+                runner,
                 config
                     .channels
                     .keys()

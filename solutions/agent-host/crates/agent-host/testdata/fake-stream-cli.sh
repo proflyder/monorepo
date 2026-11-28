@@ -15,7 +15,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 if [ -n "${FAKE_CLI_LOG:-}" ]; then
-  printf 'spawn %s\n' "$all_args" >> "$FAKE_CLI_LOG"
+  printf 'spawn %s token=%s\n' "$all_args" "${FAKE_TOKEN:+set}" >> "$FAKE_CLI_LOG"
 fi
 
 delta() {

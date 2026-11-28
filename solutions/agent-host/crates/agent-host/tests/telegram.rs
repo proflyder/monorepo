@@ -1,0 +1,292 @@
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use agent_host::fake::FakeRunner;
+use agent_host::host::Host;
+use agent_host::store::Store;
+use agent_host::telegram::{
+    BUSY_TEXT, BotOptions, NEW_TEXT, TelegramBot, TelegramClient, VOICE_TEXT,
+};
+use agent_host::{InstanceConfig, Runner};
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::routing::post;
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+const OWNER: i64 = 4242;
+
+#[derive(Default)]
+struct FakeApi {
+    updates: Mutex<VecDeque<Value>>,
+    calls: Mutex<Vec<(String, Value)>>,
+    next_message: Mutex<i64>,
+}
+
+impl FakeApi {
+    fn push(&self, update: Value) {
+        self.updates.lock().unwrap().push_back(update);
+    }
+
+    fn calls(&self, method: &str) -> Vec<Value> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, _)| name == method)
+            .map(|(_, body)| body.clone())
+            .collect()
+    }
+
+    fn texts(&self) -> Vec<String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, _)| name == "sendMessage" || name == "editMessageText")
+            .filter_map(|(_, body)| body["text"].as_str().map(str::to_owned))
+            .collect()
+    }
+}
+
+async fn handle(
+    State(api): State<Arc<FakeApi>>,
+    Path((bot, method)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    assert_eq!(bot, "botTEST-TOKEN");
+    if method == "getUpdates" {
+        let offset = body["offset"].as_i64().unwrap_or_default();
+        let ready: Vec<Value> = {
+            let mut queue = api.updates.lock().unwrap();
+            let ready = queue
+                .iter()
+                .filter(|update| update["update_id"].as_i64().unwrap_or_default() >= offset)
+                .cloned()
+                .collect();
+            queue.clear();
+            ready
+        };
+        if ready.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        return Json(json!({ "ok": true, "result": ready }));
+    }
+    api.calls.lock().unwrap().push((method.clone(), body));
+    let result = if method == "sendMessage" {
+        let mut next = api.next_message.lock().unwrap();
+        *next += 1;
+        json!({ "message_id": *next })
+    } else {
+        json!(true)
+    };
+    Json(json!({ "ok": true, "result": result }))
+}
+
+struct Harness {
+    api: Arc<FakeApi>,
+    store: Arc<Store>,
+    stop: CancellationToken,
+    update: Mutex<i64>,
+}
+
+impl Harness {
+    async fn start() -> Self {
+        let api = Arc::new(FakeApi::default());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let router = axum::Router::new()
+            .route("/{bot}/{method}", post(handle))
+            .with_state(Arc::clone(&api));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let dir = std::env::var("INSTANCE_DIR").map_or_else(
+            |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/instance"),
+            PathBuf::from,
+        );
+        let config = InstanceConfig::parse(
+            "instance: tg\nstate_dir: state\npersona_file: persona.md\nchannels:\n  telegram: { quote_context: true }\nrunner:\n  kind: fake\n",
+            &std::fs::canonicalize(dir).unwrap(),
+        )
+        .unwrap();
+        let config = Arc::new(config);
+        let runner: Arc<dyn Runner> = FakeRunner::new(config.instance.clone());
+        let store = Arc::new(Store::in_memory().unwrap());
+        let host = Arc::new(Host::new(config, runner, Arc::clone(&store)));
+        let client = TelegramClient::new(&base, "TEST-TOKEN", None, Duration::ZERO).unwrap();
+        let bot = TelegramBot::new(
+            client,
+            host,
+            BotOptions {
+                owner: OWNER,
+                channel: "telegram".into(),
+                quote_context: true,
+                poll_timeout: Duration::ZERO,
+                edit_interval: Duration::ZERO,
+            },
+        );
+        let stop = CancellationToken::new();
+        tokio::spawn(bot.run(stop.clone()));
+        Self {
+            api,
+            store,
+            stop,
+            update: Mutex::new(0),
+        }
+    }
+
+    fn message(&self, message: Value) {
+        let id = {
+            let mut id = self.update.lock().unwrap();
+            *id += 1;
+            *id
+        };
+        let mut update = json!({ "update_id": id });
+        update["message"] = message;
+        self.api.push(update);
+    }
+
+    fn owner_text(&self, text: &str) {
+        let id = *self.update.lock().unwrap() + 100;
+        self.message(json!({
+            "message_id": id,
+            "chat": { "id": OWNER, "type": "private" },
+            "from": { "id": OWNER, "is_bot": false },
+            "text": text,
+        }));
+    }
+
+    async fn wait_text(&self, expected: &str) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while tokio::time::Instant::now() < deadline {
+            if self.api.texts().iter().any(|text| text == expected) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("no message {expected:?}; seen {:?}", self.api.texts());
+    }
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn owner_messages_stream_into_an_edited_reply() {
+    let harness = Harness::start().await;
+    harness.owner_text("hello");
+    harness.wait_text("new: hello").await;
+    let sent = harness.api.calls("sendMessage");
+    assert_eq!(sent[0]["text"], "…");
+    assert_eq!(sent[0]["chat_id"], OWNER);
+    assert!(sent[0]["reply_parameters"]["message_id"].as_i64().is_some());
+    assert!(!harness.api.calls("editMessageText").is_empty());
+    harness.owner_text("again");
+    harness.wait_text("resumed: again").await;
+    let offset = harness.store.setting("telegram.offset").unwrap();
+    assert!(offset.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn strangers_are_ignored_and_groups_are_left() {
+    let harness = Harness::start().await;
+    harness.message(json!({ "message_id": 1, "chat": { "id": 7, "type": "private" }, "from": { "id": 7 }, "text": "hi" }));
+    harness.message(json!({ "message_id": 2, "chat": { "id": OWNER, "type": "private" }, "from": { "id": 8 }, "text": "spoof" }));
+    harness.message(json!({ "message_id": 3, "chat": { "id": -100, "type": "group" }, "from": { "id": OWNER }, "text": "group" }));
+    harness.message(
+        json!({ "message_id": 4, "chat": { "id": -200, "type": "channel" }, "text": "post" }),
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while harness.api.calls("leaveChat").len() < 2 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let left: Vec<i64> = harness
+        .api
+        .calls("leaveChat")
+        .iter()
+        .filter_map(|body| body["chat_id"].as_i64())
+        .collect();
+    assert_eq!(left, [-100, -200]);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        harness.api.calls("sendMessage").is_empty(),
+        "{:?}",
+        harness.api.texts()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn voice_is_refused_politely() {
+    let harness = Harness::start().await;
+    harness.message(json!({
+        "message_id": 5,
+        "chat": { "id": OWNER, "type": "private" },
+        "from": { "id": OWNER },
+        "voice": { "file_id": "x", "duration": 2 },
+    }));
+    harness.wait_text(VOICE_TEXT).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_starts_a_fresh_conversation() {
+    let harness = Harness::start().await;
+    harness.owner_text("first");
+    harness.wait_text("new: first").await;
+    harness.owner_text("/new");
+    harness.wait_text(NEW_TEXT).await;
+    harness.owner_text("second");
+    harness.wait_text("new: second").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_stops_the_answer_and_busy_turns_are_refused() {
+    let harness = Harness::start().await;
+    harness.owner_text("hold on");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    harness.owner_text("meanwhile");
+    harness.wait_text(BUSY_TEXT).await;
+    harness.owner_text("/cancel");
+    harness.wait_text("The request was cancelled.").await;
+    harness.owner_text("after");
+    harness.wait_text("resumed: after").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn long_replies_are_split_under_the_limit() {
+    let harness = Harness::start().await;
+    let long = "word ".repeat(1200);
+    harness.owner_text(long.trim());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while harness.api.calls("sendMessage").len() < 2 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let texts = harness.api.texts();
+    assert!(
+        harness.api.calls("sendMessage").len() >= 2,
+        "{}",
+        texts.len()
+    );
+    assert!(texts.iter().all(|text| text.chars().count() <= 4000));
+    let sent = harness.api.calls("sendMessage");
+    assert!(sent[1]["reply_parameters"].is_null());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn quoted_messages_reach_the_turn() {
+    let harness = Harness::start().await;
+    harness.message(json!({
+        "message_id": 9,
+        "chat": { "id": OWNER, "type": "private" },
+        "from": { "id": OWNER },
+        "text": "why?",
+        "reply_to_message": { "text": "FIRING disk", "from": { "username": "alerts" } },
+    }));
+    harness
+        .wait_text("new: Replying to a message from alerts:\n> FIRING disk\n\nwhy?")
+        .await;
+}

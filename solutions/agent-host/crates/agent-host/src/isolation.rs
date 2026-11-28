@@ -85,6 +85,17 @@ pub fn validate(config: &InstanceConfig) -> Result<(), RunnerError> {
     }
     isolated_dir(config, parts.process, &guarantees.config_dir_env)?;
     isolated_dir(config, parts.process, HOME_ENV)?;
+    for name in parts.process.env_files.keys() {
+        if name == HOME_ENV
+            || name == &guarantees.config_dir_env
+            || parts.process.env.contains_key(name)
+            || parts.process.env_passthrough.contains(name)
+        {
+            return invalid(format!(
+                "env_files.{name} must not repeat a variable set elsewhere"
+            ));
+        }
+    }
     let policies = policy::resolve(config, &parts.process.default_deny_tools)?;
     for (name, channel) in &config.channels {
         for tool in &channel.builtin_tools {

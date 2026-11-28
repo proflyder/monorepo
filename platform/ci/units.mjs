@@ -680,13 +680,13 @@ export const config = {
     {
       id: "hermes",
       platform: "python",
-      title: "projects/home-assistant/hermes",
+      title: "projects/home-assistant/hermes/personal",
       paths: [
-        "projects/home-assistant/hermes/**",
-        "projects/home-assistant/hermes/HERMES.md",
-        "projects/home-assistant/hermes/SOUL.md",
-        "projects/home-assistant/hermes/README.md",
-        "projects/home-assistant/hermes/skills/**/*.md",
+        "projects/home-assistant/hermes/personal/**",
+        "projects/home-assistant/hermes/personal/HERMES.md",
+        "projects/home-assistant/hermes/personal/SOUL.md",
+        "projects/home-assistant/hermes/personal/README.md",
+        "projects/home-assistant/hermes/personal/skills/**/*.md",
         "projects/home-assistant/deploy/images/hermes/**",
         "solutions/voice-proxy/**",
         "projects/home-assistant/deploy/health-exporter/**",
@@ -722,37 +722,52 @@ export const config = {
           "`helm rollback runtime <revision>` or a `deploy/home-apps` revert.",
       },
       python: {
-        suites: ["projects/home-assistant/hermes"],
+        suites: ["projects/home-assistant/hermes/personal"],
+      },
+    },
+
+    {
+      id: "agent-host-deploy",
+      platform: "python",
+      title: "projects/home/kubernetes/agent-host (instance chart, Flux base and work overlay)",
+      paths: [
+        "projects/home/kubernetes/agent-host/chart/**",
+        "projects/home/kubernetes/agent-host/flux/**",
+        "projects/home/kubernetes/agent-host/work/**",
+        "projects/home/kubernetes/agent-host/README.md",
+      ],
+      python: {
+        suites: ["projects/home/kubernetes/agent-host/chart"],
       },
     },
 
     {
       id: "hermes-config",
       platform: "bazel",
-      title: "projects/home-assistant/hermes (config renderer image + drift exporter)",
+      title: "projects/home-assistant/hermes/personal (config renderer image + drift exporter)",
       paths: [
-        "projects/home-assistant/hermes/BUILD.bazel",
-        "projects/home-assistant/hermes/config.fragment.yaml",
-        "projects/home-assistant/hermes/HERMES.md",
-        "projects/home-assistant/hermes/SOUL.md",
-        "projects/home-assistant/hermes/voice_prompt.txt",
-        "projects/home-assistant/hermes/telegram_prompt.txt",
-        "projects/home-assistant/hermes/skills/**",
-        "projects/home-assistant/hermes/skills/**/*.md",
+        "projects/home-assistant/hermes/personal/BUILD.bazel",
+        "projects/home-assistant/hermes/personal/config.fragment.yaml",
+        "projects/home-assistant/hermes/personal/HERMES.md",
+        "projects/home-assistant/hermes/personal/SOUL.md",
+        "projects/home-assistant/hermes/personal/voice_prompt.txt",
+        "projects/home-assistant/hermes/personal/telegram_prompt.txt",
+        "projects/home-assistant/hermes/personal/skills/**",
+        "projects/home-assistant/hermes/personal/skills/**/*.md",
         "platform/deploy-rs/**",
         "platform/bazel/oci/**",
       ],
       bazel: {
-        roots: ["//projects/home-assistant/hermes", "//platform/deploy-rs"],
+        roots: ["//projects/home-assistant/hermes/personal", "//platform/deploy-rs"],
         test_targets: [
           "//platform/deploy-rs:unit_tests",
           "//platform/deploy-rs:clippy",
         ],
-        build_targets: ["//projects/home-assistant/hermes:hermes-config_image"],
+        build_targets: ["//projects/home-assistant/hermes/personal:hermes-config_image"],
       },
       deploy: {
         builder: "bazel",
-        target_root: "//projects/home-assistant/hermes",
+        target_root: "//projects/home-assistant/hermes/personal",
         images: ["hermes-config"],
         workloads: ["hermes"],
         namespace: "home-assistant",
@@ -1071,23 +1086,38 @@ export const config = {
     {
       id: "agent-host",
       platform: "bazel",
-      title: "solutions/agent-host (Rust assistant host over a CLI agent)",
+      title: "solutions/agent-host (Rust assistant host over a CLI agent) + work instance deployment",
       paths: [
         "solutions/agent-host/**",
-        "solutions/mcp-gateway/crates/mcp-gateway/src/chat/hermes.rs",
-        "solutions/mcp-gateway/crates/mcp-gateway/src/hermes/**",
-        "solutions/voice-proxy/crates/voice-proxy/src/**",
+        "projects/home/kubernetes/agent-host/**",
+        "platform/bazel/oci/**",
       ],
+      deploy: {
+        builder: "bazel",
+        target_root: "//solutions/agent-host",
+        images: ["agent-host"],
+        workloads: ["agent-host-work"],
+        namespace: "agent-host-work",
+      },
+      rollback: {
+        kind: "flux-pins",
+        note:
+          "Revert the `deploy/home-apps` commit that changed AGENT_HOST_IMAGE; " +
+          "Flux re-applies the previous digest and the HelmRelease rolls back " +
+          "on a failed smoke hook. The PVC keeps sessions across rollbacks.",
+        source: "projects/home/kubernetes/agent-host/README.md",
+      },
       bazel: {
-        roots: ["//solutions/agent-host"],
+        roots: ["//solutions/agent-host", "//packages/rust"],
         test_targets: [
           "//solutions/agent-host/crates/agent-host:unit_tests",
           "//solutions/agent-host/crates/agent-host:runner_tests",
           "//solutions/agent-host/crates/agent-host:api_tests",
+          "//solutions/agent-host/crates/agent-host:telegram_tests",
           "//solutions/agent-host/crates/agent-host:clippy",
           "//solutions/agent-host/crates/agent-host:rustfmt",
         ],
-        build_targets: ["//solutions/agent-host/..."],
+        build_targets: ["//solutions/agent-host/...", "//solutions/agent-host:agent-host_image"],
       },
     },
 

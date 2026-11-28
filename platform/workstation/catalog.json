@@ -177,6 +177,18 @@
    "purpose": "Flux deployment settings (NEXUS_HOST, NEXUS_PUBLIC_HOST, NODE_LAN_IP, HOME_DOMAIN, LAN_CIDR, HAOS_ADDRESS, PVE_NODE_TARGET)",
    "consumer": "ESO → flux-system (postBuild substitution)"
   },
+  "k8s/agent-host-work/api": {
+   "purpose": "work agent-host API bearer key (key, 32+ random chars): API clients and the post-upgrade smoke",
+   "consumer": "ESO → agent-host-work (SecretStore openbao, agent-host-api)"
+  },
+  "k8s/agent-host-work/cli": {
+   "purpose": "work agent-host CLI agent login token (token), mounted as a file and passed only to the CLI child process",
+   "consumer": "ESO → agent-host-work (SecretStore openbao, agent-host-cli)"
+  },
+  "k8s/agent-host-work/telegram": {
+   "purpose": "work agent-host Telegram bot: token, owner_id (the single allowed numeric user id)",
+   "consumer": "ESO → agent-host-work (SecretStore openbao, agent-host-telegram)"
+  },
   "k8s/home-assistant/chat-alerts": {
    "purpose": "bearer of the Alertmanager webhook into the app chat (mcp-gateway /v1/chat/alerts)",
    "consumer": "ESO → home-assistant (mcp-gateway-chat-alerts), monitoring (alertmanager-telegram)"

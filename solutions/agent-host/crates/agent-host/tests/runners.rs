@@ -41,6 +41,7 @@ impl Setup {
             std::fs::create_dir_all(target.parent().expect("parent")).expect("mkdir");
             std::fs::copy(source.join(name), target).expect("copy");
         }
+        std::fs::write(root.join("token"), "secret-login-token\n").expect("token");
         Self { _dir: dir, root }
     }
 
@@ -88,6 +89,8 @@ channels:
       FAKE_CLI_LOG: {log}
       HOME: {state}/home
       AGENT_CONFIG_DIR: {state}/agent
+    env_files:
+      FAKE_TOKEN: token
 {extra_process}
 ",
             log = self.log().display(),
@@ -270,6 +273,8 @@ async fn cli_stream_translates_the_neutral_config() {
         spawns[0]
     );
     assert!(spawns[0].contains("--deny-unlisted"));
+    assert!(spawns[0].ends_with("token=set"), "{}", spawns[0]);
+    assert!(!log.contains("secret-login-token"));
     assert!(
         spawns[0].contains("--builtin  --allow"),
         "empty built-in set is still passed: {}",
@@ -509,6 +514,12 @@ fn example_configs_are_valid() {
             "config.home.example.yaml",
             "home",
             "voice",
+        ),
+        (
+            "WORK_INSTANCE_CONFIG",
+            "../../projects/home/kubernetes/agent-host/work/instance/agent.yaml",
+            "work",
+            "telegram",
         ),
     ];
     for (variable, name, instance, channel) in examples {

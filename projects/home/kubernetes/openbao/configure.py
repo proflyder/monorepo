@@ -80,6 +80,28 @@ def secrets_gateway_policy() -> str:
 
 SECRETS_GATEWAY_POLICY = secrets_gateway_policy()
 
+ISOLATED_AGENT_HOST_INSTANCES = ("work",)
+
+
+def agent_host_instance_policy(instance: str) -> str:
+    return (
+        f'path "secret/data/k8s/agent-host-{instance}/*" {{\n'
+        '  capabilities = ["read"]\n'
+        '}\n'
+        f'path "secret/metadata/k8s/agent-host-{instance}/*" {{\n'
+        '  capabilities = ["read"]\n'
+        '}\n'
+    )
+
+
+def agent_host_instance_roles() -> dict:
+    return {
+        f"agent-host-{instance}-eso": (
+            ["agent-host-secrets"], [f"agent-host-{instance}"], [f"agent-host-{instance}-eso"])
+        for instance in ISOLATED_AGENT_HOST_INSTANCES
+    }
+
+
 GITHUB_ISSUER = "https://token.actions.githubusercontent.com"
 GITHUB_STATION_ENVIRONMENT = "Station"
 GITHUB_ANDROID_ENVIRONMENT = "Android"
@@ -165,7 +187,11 @@ path "secret/metadata/infra/*" {
 path "secret/metadata/infra" {
   capabilities = ["list"]
 }
-"""
+""" + "".join(
+    'path "secret/%s/k8s/agent-host-%s/*" {\n  capabilities = ["deny"]\n}\n' % (kind, instance)
+    for instance in ISOLATED_AGENT_HOST_INSTANCES
+    for kind in ("data", "metadata")
+)
 
 OPERATOR_KV_POLICY = """\
 # Operator automation (a periodic orphan token kept only on the owner's Mac):
@@ -424,6 +450,7 @@ def ensure_kubernetes(bao: Bao) -> None:
         "k8s-smoke": (["openbao-smoke"], ["openbao-smoke"], ["k8s-read"]),
         "backup": (["openbao-backup"], ["openbao"], ["backup"]),
         "secrets-gateway": (["secrets-gateway"], ["home-assistant"], ["secrets-gateway"]),
+        **agent_host_instance_roles(),
     }
     for name, (accounts, namespaces, policies) in roles.items():
         audience = "secrets-gateway" if name == "secrets-gateway" else ""
@@ -562,6 +589,8 @@ def main() -> None:
     ensure_policy(bao, "backup", BACKUP_POLICY)
     ensure_policy(bao, "secrets-gateway", SECRETS_GATEWAY_POLICY)
     ensure_policy(bao, "operator-kv", OPERATOR_KV_POLICY)
+    for instance in ISOLATED_AGENT_HOST_INSTANCES:
+        ensure_policy(bao, f"agent-host-{instance}-eso", agent_host_instance_policy(instance))
     ensure_userpass(bao, args.user)
     ensure_github(bao, audience, args.repository, station_repository)
     if not station_repository:

@@ -33,6 +33,49 @@ pub struct InstanceConfig {
     pub runner: RunnerConfig,
     #[serde(default)]
     pub api: Option<ApiConfig>,
+    #[serde(default)]
+    pub telegram: Option<TelegramConfig>,
+    #[serde(default)]
+    pub egress: Option<EgressConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TelegramConfig {
+    pub token_env: String,
+    pub owner_id_env: String,
+    pub channel: String,
+    #[serde(default = "default_telegram_api")]
+    pub api_url: String,
+    #[serde(default = "default_poll_timeout")]
+    pub poll_timeout_s: u64,
+    #[serde(default = "default_edit_interval")]
+    pub edit_interval_ms: u64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EgressConfig {
+    pub listen: String,
+    pub allow_hosts: Vec<String>,
+    #[serde(default = "default_egress_ports")]
+    pub allow_ports: Vec<u16>,
+}
+
+fn default_telegram_api() -> String {
+    "https://api.telegram.org".to_owned()
+}
+
+const fn default_poll_timeout() -> u64 {
+    50
+}
+
+const fn default_edit_interval() -> u64 {
+    1500
+}
+
+fn default_egress_ports() -> Vec<u16> {
+    vec![443]
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -134,6 +177,8 @@ pub struct ProcessConfig {
     pub env_passthrough: Vec<String>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub env_files: BTreeMap<String, PathBuf>,
     #[serde(default = "default_turn_timeout")]
     pub turn_timeout_ms: u64,
     #[serde(default = "default_idle_timeout")]
@@ -264,6 +309,9 @@ impl InstanceConfig {
             if let Some(dir) = &mut process.working_dir {
                 join(dir);
             }
+            for path in process.env_files.values_mut() {
+                join(path);
+            }
         }
     }
 
@@ -303,6 +351,31 @@ impl InstanceConfig {
                 return invalid(format!(
                     "channel {name}: reply_budget_ms needs process: warm"
                 ));
+            }
+        }
+        if let Some(telegram) = &self.telegram
+            && !self.channels.contains_key(&telegram.channel)
+        {
+            return invalid(format!("telegram: unknown channel {}", telegram.channel));
+        }
+        if let Some(egress) = &self.egress {
+            let loopback = egress
+                .listen
+                .parse::<std::net::SocketAddr>()
+                .is_ok_and(|address| address.ip().is_loopback());
+            if !loopback {
+                return invalid("egress.listen must be a loopback address".into());
+            }
+            if egress.allow_hosts.is_empty() || egress.allow_ports.is_empty() {
+                return invalid("egress needs allow_hosts and allow_ports".into());
+            }
+            if let Some(process) = self.process() {
+                let expected = format!("http://{}", egress.listen);
+                for name in ["HTTPS_PROXY", "HTTP_PROXY"] {
+                    if process.env.get(name) != Some(&expected) {
+                        return invalid(format!("egress: process.env.{name} must be {expected}"));
+                    }
+                }
             }
         }
         if let Some(api) = &self.api {

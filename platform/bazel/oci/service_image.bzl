@@ -12,7 +12,8 @@ def service_image(
         user = "65534:65534",
         extra_tars = [],
         env = {},
-        entrypoint = None):
+        entrypoint = None,
+        base = BASE):
     layer = name + "_layer"
     image = name + "_image"
     pkg_tar(
@@ -31,7 +32,7 @@ def service_image(
         kwargs["entrypoint"] = ["/usr/local/bin/" + name]
     oci_image(
         name = image,
-        base = BASE,
+        base = base,
         tars = [":" + layer] + list(extra_tars),
         user = user,
         visibility = ["//visibility:public"],
@@ -58,7 +59,8 @@ def rust_service_image(
         user = "65534:65534",
         extra_tars = [],
         env = {},
-        entrypoint = None):
+        entrypoint = None,
+        base = BASE):
     binary = name + "_binary"
     musl_binary(
         name = binary,
@@ -72,4 +74,5 @@ def rust_service_image(
         extra_tars = extra_tars,
         env = env,
         entrypoint = entrypoint,
+        base = base,
     )

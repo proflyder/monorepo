@@ -1,0 +1,32 @@
+instance: ""
+image: ""
+timezone: Asia/Almaty
+apiPort: 8642
+user: 65532
+instanceConfigMap: ""
+configFile: agent.yaml
+secretEnv: []
+secretFiles: []
+storage:
+  size: 5Gi
+  storageClassName: local-retain
+resources:
+  requests:
+    cpu: 50m
+    memory: 256Mi
+  limits:
+    memory: 2Gi
+networkPolicy:
+  dnsNamespace: kube-system
+  publicHttpsPorts: [443]
+  privateRanges:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 100.64.0.0/10
+    - 169.254.0.0/16
+smoke:
+  enabled: true
+  keySecret: ""
+  keyProperty: ""
+  text: "Reply with one short sentence. Do not change anything."
