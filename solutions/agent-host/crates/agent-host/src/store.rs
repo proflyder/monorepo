@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS messages (
     finish_reason TEXT
 );
 CREATE INDEX IF NOT EXISTS messages_session ON messages (session_id, id);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 ";
 const PREVIEW_CHARS: usize = 80;
 
@@ -292,6 +296,26 @@ impl Store {
         Ok(())
     }
 
+    pub fn setting(&self, key: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .lock()
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), StoreError> {
+        self.lock().execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
     pub fn find_by_prefix(&self, prefix: &str) -> Result<Option<String>, StoreError> {
         Ok(self
             .lock()
@@ -369,6 +393,10 @@ mod tests {
         assert!(store.delete("app_1").unwrap());
         assert!(store.messages("app_1").unwrap().is_empty());
         assert!(!store.delete("app_1").unwrap());
+        assert_eq!(store.setting("k").unwrap(), None);
+        store.set_setting("k", "1").unwrap();
+        store.set_setting("k", "2").unwrap();
+        assert_eq!(store.setting("k").unwrap().as_deref(), Some("2"));
     }
 
     #[test]

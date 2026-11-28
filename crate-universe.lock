@@ -1,5 +1,5 @@
 {
-  "checksum": "ceba4f3e933fbdc503c57ed3fa6914231146d601bf52e6d197cc5795ebaa26ba",
+  "checksum": "95005d01d477e3f543396a34899cde9be01a9c2f37a9f6e4be55109a1bb91446",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -466,6 +466,10 @@
             "target": "libc"
           },
           {
+            "id": "reqwest 0.13.5",
+            "target": "reqwest"
+          },
+          {
             "id": "rusqlite 0.41.1",
             "target": "rusqlite"
           },
@@ -502,10 +506,6 @@
           {
             "id": "http-body-util 0.1.5",
             "target": "http_body_util"
-          },
-          {
-            "id": "reqwest 0.13.5",
-            "target": "reqwest"
           },
           {
             "id": "rustls 0.23.46",

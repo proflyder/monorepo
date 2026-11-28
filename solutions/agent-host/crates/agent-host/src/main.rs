@@ -26,6 +26,22 @@ enum Command {
         #[arg(long)]
         config: PathBuf,
     },
+    Login {
+        #[arg(long)]
+        config: PathBuf,
+    },
+    Smoke {
+        #[arg(long)]
+        url: String,
+        #[arg(long)]
+        key_env: String,
+        #[arg(long, default_value = agent_host::smoke::SMOKE_TEXT)]
+        text: String,
+        #[arg(long, default_value_t = 150)]
+        timeout_s: u64,
+        #[arg(long, default_value_t = 240)]
+        retry_window_s: u64,
+    },
     Turn {
         #[arg(long)]
         config: PathBuf,
@@ -60,16 +76,76 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
         Command::Serve { config } => {
             let config = InstanceConfig::load(&config)?;
+            restrict_file_mode();
             agent_host::serve(config, shutdown_signal()).await?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Login { config } => {
+            let config = InstanceConfig::load(&config)?;
+            restrict_file_mode();
+            let proxy = agent_host::egress::ensure(&config).await?;
+            let mut command = agent_host::login::command(&config)?;
+            let status = command.status().await?;
+            if let Some(proxy) = proxy {
+                proxy.cancel();
+            }
+            let state = agent_host::login::LoginState::new(&config).status();
+            println!("{}", serde_json::json!({ "login": state }));
+            Ok(
+                if status.success() && state == agent_host::login::LoginStatus::Ok {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                },
+            )
+        }
+        Command::Smoke {
+            url,
+            key_env,
+            text,
+            timeout_s,
+            retry_window_s,
+        } => {
+            let key = std::env::var(&key_env).unwrap_or_default();
+            if key.trim().is_empty() {
+                anyhow::bail!("{key_env} is not set");
+            }
+            let options = agent_host::smoke::SmokeOptions {
+                url,
+                key: key.trim().to_owned(),
+                text,
+                timeout: std::time::Duration::from_secs(timeout_s),
+                retry_window: std::time::Duration::from_secs(retry_window_s),
+            };
+            match agent_host::smoke::run(&options).await {
+                Ok(agent_host::smoke::Outcome::Reply(reply)) => {
+                    println!("{}", serde_json::json!({ "ok": true, "reply": reply }));
+                    Ok(ExitCode::SUCCESS)
+                }
+                Ok(agent_host::smoke::Outcome::LoginRequired) => {
+                    println!(
+                        "{}",
+                        serde_json::json!({ "ok": true, "warning": "login required: run agent-host login in the pod; turn skipped" })
+                    );
+                    Ok(ExitCode::SUCCESS)
+                }
+                Err(error) => {
+                    println!("{}", serde_json::json!({ "ok": false, "error": error }));
+                    Ok(ExitCode::FAILURE)
+                }
+            }
+        }
         Command::Check { config } => {
             let config = InstanceConfig::load(&config)?;
-            let runner = agent_host::build_runner(&config)?;
+            let runner = match &config.runner {
+                agent_host::config::RunnerConfig::Fake => "fake",
+                agent_host::config::RunnerConfig::CliStream(_) => "cli-stream",
+                agent_host::config::RunnerConfig::CliRpc(_) => "cli-rpc",
+            };
             println!(
                 "instance {} runner {} channels {}",
                 config.instance,
-                runner.kind(),
+                runner,
                 config
                     .channels
                     .keys()
@@ -178,5 +254,12 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         () = terminate => {}
+    }
+}
+
+fn restrict_file_mode() {
+    // SAFETY: umask(2) only changes this process's file creation mask and cannot fail.
+    unsafe {
+        libc::umask(0o077);
     }
 }

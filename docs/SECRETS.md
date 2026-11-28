@@ -70,6 +70,8 @@
 | `k8s/flux-system/app-settings` | non-secret app env for Flux postBuild (`PVE_IP`, `HAOS_IP`, `STATION_IP`, `VPN_CT_IP`, `BB_CT_IP`, NodePorts, `HA_URL`, bb project/thread ids, `CURRENCY_WEBHOOK_URL`) | ESO → flux-system (`flux-app-settings`) |
 | `k8s/flux-system/runtime-values` | Hermes HelmRelease values без токенов (поле `values`) | ESO → flux-system (`runtime-values`, `valuesFrom`) |
 | `k8s/flux-system/settings` | Flux deployment settings (`NEXUS_HOST`, `NEXUS_PUBLIC_HOST`, `NODE_LAN_IP`, `HOME_DOMAIN`, `LAN_CIDR`, `HAOS_ADDRESS`, `PVE_NODE_TARGET`) | ESO → flux-system (postBuild substitution) |
+| `k8s/agent-host-work/api` | рабочий agent-host: `key` — bearer API (32+ случайных символа), им же ходит смоук после деплоя | ESO → agent-host-work (`SecretStore openbao`, `agent-host-api`) |
+| `k8s/agent-host-work/telegram` | рабочий agent-host: `token` бота, `owner_id` — единственный разрешённый числовой id владельца | ESO → agent-host-work (`agent-host-telegram`) |
 | `k8s/home-assistant/ha-bridge-ha` | HA long-lived token for ha-bridge | ESO → home-assistant |
 | `k8s/home-assistant/ha-config-sync` | HAOS forced-command agent key and pinned host key for ha-config-sync | ESO → home-assistant |
 | `k8s/home-assistant/hermes-config` | Hermes renderer private values: `private.yaml` (real HA/MA endpoints, Telegram owner chat id) | ESO → home-assistant (`hermes-config-private`) |
@@ -91,6 +93,19 @@
 | `k8s/nexus/nexus-secrets` | Nexus admin password and read-only `ci-reader` password | ESO → nexus (init container, provisioning Job) |
 | `k8s/test` | smoke probe, not secret | Kubernetes auth smoke |
 | `k8s/vaultwarden/vaultwarden-admin` | Argon2id hash of the Vaultwarden /admin token | ESO → vaultwarden |
+
+### Изоляция рабочего agent-host
+
+`secret/k8s/agent-host-work/*` читает только роль Kubernetes auth
+`agent-host-work-eso` (ServiceAccount `agent-host-work/agent-host-secrets`,
+политика `agent-host-work-eso`, `read` без `list`). Общая роль ESO
+(`k8s-read`) и secrets-gateway получают на этот путь `deny`;
+`ClusterSecretStore openbao` не обслуживает namespace `agent-host-work`
+(`spec.conditions`). Код — `projects/home/kubernetes/openbao/configure.py`
+(`ISOLATED_AGENT_HOST_INSTANCES`). Пишет секреты владелец (`operator-kv`);
+шаги — [`projects/home/kubernetes/agent-host/README.md`](../projects/home/kubernetes/agent-host/README.md).
+Учётных данных CLI-агента в OpenBao нет: владелец входит штатно
+(`agent-host login` в поде), CLI хранит и сам обновляет их на PVC экземпляра.
 
 Старое поле `infra/kubernetes/values-private#hermes_private_yaml` не
 читается (заменено `k8s/home-assistant/hermes-config#private.yaml`); удаление —

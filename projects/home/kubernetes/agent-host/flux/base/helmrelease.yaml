@@ -1,0 +1,35 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: agent-host-${AGENT_HOST_INSTANCE}
+  namespace: flux-system
+spec:
+  releaseName: agent-host-${AGENT_HOST_INSTANCE}
+  targetNamespace: agent-host-${AGENT_HOST_INSTANCE}
+  storageNamespace: agent-host-${AGENT_HOST_INSTANCE}
+  interval: 10m
+  timeout: 8m
+  chart:
+    spec:
+      chart: ./projects/home/kubernetes/agent-host/chart
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: flux-system
+        namespace: flux-system
+  valuesFrom:
+    - kind: ConfigMap
+      name: agent-host-${AGENT_HOST_INSTANCE}-values
+      valuesKey: values.yaml
+  values:
+    instance: ${AGENT_HOST_INSTANCE}
+    image: ${AGENT_HOST_IMAGE}
+    instanceConfigMap: agent-host-${AGENT_HOST_INSTANCE}-instance
+  install:
+    remediation:
+      retries: 0
+  upgrade:
+    remediation:
+      retries: 0
+      strategy: rollback
+      remediateLastFailure: true

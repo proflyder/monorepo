@@ -434,3 +434,19 @@
     требует Android 9 (API 28), хотя minSdk приложения 26. Причина: код TOTP
     можно подсмотреть или переслать, а ключ не покидает Secure Element и
     каждая операция подтверждается биометрией или паролем устройства.
+
+72. **Ассистент — по экземпляру на назначение.** Личный (Hermes, пока
+    `projects/home-assistant/hermes/personal`) и рабочий (agent-host) —
+    отдельные процессы, PVC, Telegram-боты и секреты. agent-host деплоится
+    общим чартом `projects/home/kubernetes/agent-host/chart` с параметром
+    `instance`, Kustomize base и overlay на экземпляр. Экземпляр живёт в
+    namespace `agent-host-<instance>` без `hostNetwork`, с default-deny
+    NetworkPolicy (DNS и публичный 443) и namespaced `SecretStore`; общая роль
+    ESO и `ClusterSecretStore` его путь и namespace не видят. Домены, куда
+    ходит CLI-агент, ограничивает CONNECT-прокси внутри agent-host
+    (`egress.allow_hosts`), а не NetworkPolicy: она не умеет домены. Доступ —
+    только владелец: один числовой id из секрета, чужие апдейты молча
+    игнорируются, из групп и каналов бот выходит. Долгоживущих токенов CLI
+    нет: владелец один раз входит штатным интерактивным входом CLI в поде
+    (`agent-host login`), CLI хранит и обновляет учётные данные в своём
+    каталоге настроек на PVC; оболочка их не читает и не передаёт.

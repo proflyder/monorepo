@@ -1,0 +1,161 @@
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_SLACK: Duration = Duration::from_secs(15);
+
+#[derive(Debug, thiserror::Error)]
+pub enum TelegramError {
+    #[error("telegram transport: {0}")]
+    Transport(String),
+    #[error("telegram {method}: {description}")]
+    Api {
+        method: &'static str,
+        code: i64,
+        description: String,
+    },
+    #[error("telegram {0}: malformed response")]
+    Decode(&'static str),
+}
+
+impl TelegramError {
+    #[must_use]
+    pub fn is_not_modified(&self) -> bool {
+        matches!(self, Self::Api { description, .. } if description.contains("message is not modified"))
+    }
+}
+
+pub struct TelegramClient {
+    http: reqwest::Client,
+    base: String,
+}
+
+impl std::fmt::Debug for TelegramClient {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TelegramClient")
+            .finish_non_exhaustive()
+    }
+}
+
+impl TelegramClient {
+    pub fn new(
+        api_url: &str,
+        token: &str,
+        proxy: Option<&str>,
+        poll_timeout: Duration,
+    ) -> Result<Self, TelegramError> {
+        let builder = if api_url.starts_with("https://") {
+            home_tls::public_https_client()
+                .map_err(|error| TelegramError::Transport(error.to_string()))?
+        } else {
+            home_tls::install_crypto_provider();
+            reqwest::Client::builder()
+        };
+        let builder = match proxy {
+            Some(proxy) => builder.proxy(
+                reqwest::Proxy::all(proxy)
+                    .map_err(|error| TelegramError::Transport(error.without_url().to_string()))?,
+            ),
+            None => builder.no_proxy(),
+        };
+        let http = builder
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(poll_timeout + REQUEST_SLACK)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| TelegramError::Transport(error.without_url().to_string()))?;
+        Ok(Self {
+            http,
+            base: format!("{}/bot{token}", api_url.trim_end_matches('/')),
+        })
+    }
+
+    async fn call(&self, method: &'static str, body: &Value) -> Result<Value, TelegramError> {
+        let response = self
+            .http
+            .post(format!("{}/{method}", self.base))
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|error| TelegramError::Transport(error.without_url().to_string()))?;
+        let text = response
+            .text()
+            .await
+            .map_err(|error| TelegramError::Transport(error.without_url().to_string()))?;
+        let value: Value =
+            serde_json::from_str(&text).map_err(|_| TelegramError::Decode(method))?;
+        if value["ok"].as_bool() == Some(true) {
+            return Ok(value["result"].clone());
+        }
+        Err(TelegramError::Api {
+            method,
+            code: value["error_code"].as_i64().unwrap_or_default(),
+            description: value["description"].as_str().unwrap_or_default().to_owned(),
+        })
+    }
+
+    pub async fn get_updates(
+        &self,
+        offset: i64,
+        timeout: Duration,
+    ) -> Result<Vec<Value>, TelegramError> {
+        let body = json!({ "offset": offset, "timeout": timeout.as_secs(), "allowed_updates": ["message"] });
+        match self.call("getUpdates", &body).await? {
+            Value::Array(updates) => Ok(updates),
+            _ => Err(TelegramError::Decode("getUpdates")),
+        }
+    }
+
+    pub async fn send_message(
+        &self,
+        chat: i64,
+        text: &str,
+        reply_to: Option<i64>,
+    ) -> Result<i64, TelegramError> {
+        let mut body = json!({ "chat_id": chat, "text": text, "link_preview_options": { "is_disabled": true } });
+        if let Some(reply_to) = reply_to {
+            body["reply_parameters"] =
+                json!({ "message_id": reply_to, "allow_sending_without_reply": true });
+        }
+        let result = self.call("sendMessage", &body).await?;
+        result["message_id"]
+            .as_i64()
+            .ok_or(TelegramError::Decode("sendMessage"))
+    }
+
+    pub async fn edit_message(
+        &self,
+        chat: i64,
+        message: i64,
+        text: &str,
+    ) -> Result<(), TelegramError> {
+        let body = json!({
+            "chat_id": chat,
+            "message_id": message,
+            "text": text,
+            "link_preview_options": { "is_disabled": true },
+        });
+        match self.call("editMessageText", &body).await {
+            Err(error) if error.is_not_modified() => Ok(()),
+            other => other.map(|_| ()),
+        }
+    }
+
+    pub async fn send_typing(&self, chat: i64) -> Result<(), TelegramError> {
+        self.call(
+            "sendChatAction",
+            &json!({ "chat_id": chat, "action": "typing" }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    pub async fn leave_chat(&self, chat: i64) -> Result<(), TelegramError> {
+        self.call("leaveChat", &json!({ "chat_id": chat }))
+            .await
+            .map(|_| ())
+    }
+}

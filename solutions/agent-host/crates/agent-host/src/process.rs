@@ -78,6 +78,28 @@ pub fn command(process: &ProcessConfig, args: &[String], default_dir: &Path) -> 
     command
 }
 
+#[must_use]
+pub fn interactive_command(
+    process: &ProcessConfig,
+    args: &[String],
+    default_dir: &Path,
+) -> Command {
+    let mut command = Command::new(&process.program);
+    command
+        .args(args)
+        .env_clear()
+        .current_dir(process.working_dir.as_deref().unwrap_or(default_dir));
+    for name in &process.env_passthrough {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    for (name, value) in &process.env {
+        command.env(name, value);
+    }
+    command
+}
+
 #[derive(Clone)]
 pub struct StderrTail {
     buffer: Arc<Mutex<Vec<u8>>>,

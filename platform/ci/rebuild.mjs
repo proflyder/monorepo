@@ -19,6 +19,7 @@ export const GROUPS = {
   ],
   "ha-config": ["ha-config-sync", "hermes-config"],
   hermes: ["hermes"],
+  "agent-host": ["agent-host"],
   pulsar: ["pulsar"],
   "logon-provider": ["logon-provider"],
 };

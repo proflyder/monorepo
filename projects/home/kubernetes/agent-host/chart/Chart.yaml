@@ -1,0 +1,5 @@
+apiVersion: v2
+name: agent-host
+description: Assistant host instance over an unmodified CLI agent
+type: application
+version: 0.1.0

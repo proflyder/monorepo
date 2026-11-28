@@ -9,8 +9,10 @@ DEPS = [
     "@crates//:anyhow",
     "@crates//:axum",
     "@crates//:clap",
+    "//packages/rust/home-tls:home_tls",
     "@crates//:futures",
     "@crates//:libc",
+    "@crates//:reqwest",
     "@crates//:rusqlite",
     "@crates//:serde",
     "@crates//:serde_json",
@@ -49,7 +51,7 @@ rust_test(
     crate = ":agent_host",
     edition = "2024",
     lint_config = ":workspace_lints",
-    deps = DEPS,
+    deps = DEPS + ["@crates//:tempfile"],
 )
 
 filegroup(
@@ -67,11 +69,14 @@ rust_test(
         ":instance_fixture",
         "//solutions/agent-host:config.example.yaml",
         "//solutions/agent-host:config.home.example.yaml",
+        "//projects/home/kubernetes/agent-host:work/instance/agent.yaml",
+        "//projects/home/kubernetes/agent-host:work/instance/persona.md",
     ],
     edition = "2024",
     env = {
         "EXAMPLE_CONFIG": "$(rootpath //solutions/agent-host:config.example.yaml)",
         "HOME_EXAMPLE_CONFIG": "$(rootpath //solutions/agent-host:config.home.example.yaml)",
+        "WORK_INSTANCE_CONFIG": "$(rootpath //projects/home/kubernetes/agent-host:work/instance/agent.yaml)",
         "FAKE_RPC_CLI": "$(rootpath testdata/fake-rpc-cli.sh)",
         "FAKE_STREAM_CLI": "$(rootpath testdata/fake-stream-cli.sh)",
         "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
@@ -98,10 +103,22 @@ rust_test(
         "//solutions/mcp-gateway/crates/mcp-gateway:mcp_gateway",
         "//solutions/voice-proxy/crates/voice-proxy:voice_proxy_lib",
         "@crates//:http-body-util",
-        "@crates//:reqwest",
         "@crates//:rustls",
         "@crates//:tower",
     ],
+)
+
+rust_test(
+    name = "telegram_tests",
+    size = "small",
+    srcs = ["tests/telegram.rs"],
+    data = [":instance_fixture"],
+    edition = "2024",
+    env = {
+        "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
+    },
+    lint_config = ":workspace_lints",
+    deps = DEPS + [":agent_host"],
 )
 
 extract_cargo_lints(
@@ -119,6 +136,7 @@ rustfmt_test(
         ":unit_tests",
         ":runner_tests",
         ":api_tests",
+        ":telegram_tests",
     ],
 )
 
@@ -131,5 +149,6 @@ rust_clippy_test(
         ":unit_tests",
         ":runner_tests",
         ":api_tests",
+        ":telegram_tests",
     ],
 )

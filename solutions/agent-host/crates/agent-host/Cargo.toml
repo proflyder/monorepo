@@ -19,7 +19,9 @@ anyhow = { workspace = true }
 axum = { workspace = true }
 clap = { workspace = true }
 futures = { workspace = true }
+home-tls = { path = "../../../../packages/rust/home-tls" }
 libc = { workspace = true }
+reqwest = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -32,7 +34,6 @@ uuid = { workspace = true }
 [dev-dependencies]
 http-body-util = { workspace = true }
 mcp-gateway = { path = "../../../mcp-gateway/crates/mcp-gateway" }
-reqwest = { workspace = true }
 rustls = { workspace = true }
 tower = { workspace = true }
 voice-proxy = { path = "../../../voice-proxy/crates/voice-proxy" }
