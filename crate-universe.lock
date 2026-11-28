@@ -1,5 +1,5 @@
 {
-  "checksum": "8b4c3775905f9c2ae685342808878dbc485792ffaecdd0e649bda6050e405486",
+  "checksum": "4d5b524198b060eb1866c86dc2b2bcf9ada33020de832c1f51bb118be01626eb",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -441,6 +441,79 @@
         }
       ],
       "version": "0.11.1"
+    },
+    "agent-host 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "anyhow 1.0.104",
+            "target": "anyhow"
+          },
+          {
+            "id": "clap 4.6.7",
+            "target": "clap"
+          },
+          {
+            "id": "futures 0.3.34",
+            "target": "futures"
+          },
+          {
+            "id": "libc 0.2.191",
+            "target": "libc"
+          },
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "serde-saphyr 2.1.1",
+            "target": "serde_saphyr"
+          },
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          },
+          {
+            "id": "tokio 1.54.1",
+            "target": "tokio"
+          },
+          {
+            "id": "tokio-util 0.7.20",
+            "target": "tokio_util"
+          },
+          {
+            "id": "uuid 1.29.1",
+            "target": "uuid"
+          }
+        ],
+        "deps_dev": [
+          {
+            "id": "tempfile 3.27.0",
+            "target": "tempfile"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "agent_host",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "agent-host",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "agent_host",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
     },
     "aho-corasick 1.1.5": {
       "common_attrs": {
@@ -25613,6 +25686,7 @@
     "serde_urlencoded 0.7.1"
   ],
   "workspace_members": {
+    "agent-host 0.1.0": "solutions/agent-host/crates/agent-host",
     "ble-gateway 0.2.0": "projects/station/ble-gateway/crates/ble-gateway",
     "cp_selftest 0.1.0": "solutions/windows-logon-provider/crates/cp-selftest",
     "currency-bot 0.1.0": "solutions/currency-bot/crates/currency-bot",

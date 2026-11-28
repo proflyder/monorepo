@@ -1,0 +1,64 @@
+instance: home
+state_dir: /data/agent-host/home
+persona_file: persona/SOUL.md
+bb_profile: personal
+skills:
+  dir: skills
+  enabled: [report, alert-triage]
+mcp_servers:
+  home:
+    url: http://mcp-gateway.example.invalid/mcp/home
+    token_env: MCP_GATEWAY_TOKEN
+    description: Home Assistant entities, scenes and scheduler
+  music:
+    url: http://mcp-gateway.example.invalid/mcp/music
+    token_env: MCP_GATEWAY_TOKEN
+    description: Music Assistant playback and queues
+  infra:
+    url: http://mcp-gateway.example.invalid/mcp/infra
+    token_env: MCP_GATEWAY_TOKEN
+    description: cluster and host status, read-mostly
+toolsets:
+  home: ["mcp__home__*"]
+  music: ["mcp__music__*"]
+  infra-read: ["mcp__infra__get_*", "mcp__infra__list_*", "mcp__infra__logs_*"]
+  infra-write: ["mcp__infra__restart_*"]
+channels:
+  telegram:
+    prompt_file: prompts/telegram.md
+    toolsets: [home, music, infra-read, infra-write]
+    skills: [report, alert-triage]
+    process: warm
+    quote_context: true
+  voice:
+    prompt_file: prompts/voice.md
+    toolsets: [home, music]
+    mcp_servers: [home, music]
+    process: warm
+    reply_budget_ms: 6000
+  api:
+    toolsets: [home, music, infra-read]
+    process: warm
+  cron:
+    toolsets: [home, infra-read]
+    skills: [report]
+    process: cold
+runner:
+  kind: cli-rpc
+  skills_link: /data/agent-host/home/agent-config/skills
+  args: [["app-server"]]
+  mcp_server_args:
+    - ["--config", "tool_servers.{name}.url={url}"]
+    - ["--config", "tool_servers.{name}.bearer_token_env={token_env}"]
+  thread_params:
+    model: "{model}"
+    developerInstructions: "{system_prompt}"
+    approvalPolicy: on-request
+    sandbox: read-only
+  process:
+    program: /opt/agent-cli/bin/agent-cli
+    model: example-model
+    env_passthrough: [AGENT_CLI_LOGIN_TOKEN, MCP_GATEWAY_TOKEN]
+    env:
+      HOME: /data/agent-host/home/home
+    default_deny_tools: [shell, edit]

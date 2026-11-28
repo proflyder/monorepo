@@ -2043,6 +2043,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
     "pulsar-bazel",
     "ha-config-sync",
     "hermes-config",
+    "agent-host",
   ]);
   assert.deepEqual(result.routes.quality.units.map((unit) => unit.id), ["repository"]);
   assert.deepEqual(

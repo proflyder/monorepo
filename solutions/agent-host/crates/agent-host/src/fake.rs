@@ -1,0 +1,129 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::runner::{
+    BoxFuture, Capabilities, Event, FailureKind, Runner, RunnerError, SessionHandle, SessionId,
+    SessionSpec, TurnInput, TurnStream, Usage,
+};
+use crate::sessions::SessionTable;
+
+pub const HOLD_PROMPT: &str = "hold";
+pub const TOOL_PROMPT: &str = "use a tool";
+const HOLD_LIMIT: Duration = Duration::from_secs(30);
+
+pub struct FakeRunner {
+    instance: String,
+    sessions: Arc<SessionTable>,
+}
+
+impl FakeRunner {
+    #[must_use]
+    pub fn new(instance: String) -> Arc<Self> {
+        Arc::new(Self {
+            instance,
+            sessions: Arc::default(),
+        })
+    }
+}
+
+impl Runner for FakeRunner {
+    fn kind(&self) -> &'static str {
+        "fake"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            resume: true,
+            streaming: true,
+            warm_process: false,
+            mcp: false,
+            tool_allowlist: false,
+            cancel: true,
+            caller_session_id: true,
+        }
+    }
+
+    fn start(&self, spec: SessionSpec) -> BoxFuture<'_, Result<SessionHandle, RunnerError>> {
+        Box::pin(async move { self.sessions.start(&self.instance, &spec) })
+    }
+
+    fn resume(&self, handle: SessionHandle) -> BoxFuture<'_, Result<SessionHandle, RunnerError>> {
+        Box::pin(async move { Ok(self.sessions.resume(handle)) })
+    }
+
+    fn session(&self, id: &SessionId) -> Option<SessionHandle> {
+        self.sessions.get(id)
+    }
+
+    fn turn(
+        &self,
+        id: SessionId,
+        input: TurnInput,
+    ) -> BoxFuture<'_, Result<TurnStream, RunnerError>> {
+        Box::pin(async move {
+            let mut guard = self.sessions.begin_turn(&id)?;
+            let (sender, stream) = TurnStream::channel();
+            tokio::spawn(async move {
+                let prompt = input.render();
+                let terminal = if prompt.contains(HOLD_PROMPT) {
+                    tokio::select! {
+                        () = guard.cancel.cancelled() => Event::failed(FailureKind::Cancelled, "turn cancelled"),
+                        () = tokio::time::sleep(HOLD_LIMIT) => Event::failed(FailureKind::Timeout, "turn timed out"),
+                    }
+                } else {
+                    if prompt.contains(TOOL_PROMPT) {
+                        let _ = sender
+                            .send(Event::ToolStarted {
+                                id: "fake-1".into(),
+                                name: "fake_tool".into(),
+                            })
+                            .await;
+                        let _ = sender
+                            .send(Event::ToolCompleted {
+                                id: "fake-1".into(),
+                                name: "fake_tool".into(),
+                                ok: true,
+                            })
+                            .await;
+                    }
+                    let resumed = if guard.handle.established {
+                        "resumed"
+                    } else {
+                        "new"
+                    };
+                    let text = format!("{resumed}: {prompt}");
+                    let _ = sender
+                        .send(Event::TextDelta {
+                            text: format!("{resumed}: "),
+                        })
+                        .await;
+                    let _ = sender
+                        .send(Event::TextDelta {
+                            text: prompt.clone(),
+                        })
+                        .await;
+                    Event::Completed {
+                        text,
+                        usage: Some(Usage {
+                            input_tokens: 1,
+                            output_tokens: 1,
+                            ..Usage::default()
+                        }),
+                    }
+                };
+                guard.established(None);
+                drop(guard);
+                let _ = sender.send(terminal).await;
+            });
+            Ok(stream)
+        })
+    }
+
+    fn cancel(&self, id: SessionId) -> BoxFuture<'_, Result<bool, RunnerError>> {
+        Box::pin(async move { self.sessions.cancel(&id) })
+    }
+
+    fn shutdown(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move { self.sessions.cancel_all() })
+    }
+}

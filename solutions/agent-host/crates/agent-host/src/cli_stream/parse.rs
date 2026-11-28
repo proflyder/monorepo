@@ -1,0 +1,245 @@
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use crate::process::classify;
+#[cfg(test)]
+use crate::runner::FailureKind;
+use crate::runner::{Event, Usage};
+
+#[derive(Default)]
+pub struct StreamParser {
+    pub initialized: bool,
+    pub native_session: Option<String>,
+    saw_partial_text: bool,
+    tools: HashMap<String, String>,
+}
+
+impl StreamParser {
+    pub fn feed(&mut self, line: &str) -> Vec<Event> {
+        let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+            return Vec::new();
+        };
+        if let Some(session) = value.get("session_id").and_then(Value::as_str) {
+            self.native_session = Some(session.to_owned());
+        }
+        match value.get("type").and_then(Value::as_str) {
+            Some("system") => {
+                if value.get("subtype").and_then(Value::as_str) == Some("init") {
+                    self.initialized = true;
+                }
+                Vec::new()
+            }
+            Some("stream_event") => self.partial(&value),
+            Some("assistant") => self.assistant(&value),
+            Some("user") => self.tool_results(&value),
+            Some("result") => {
+                self.initialized = true;
+                result(&value)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn partial(&mut self, value: &Value) -> Vec<Event> {
+        let event = &value["event"];
+        if event["type"] == "content_block_delta"
+            && event["delta"]["type"] == "text_delta"
+            && let Some(text) = event["delta"]["text"].as_str()
+        {
+            {
+                self.saw_partial_text = true;
+                return vec![Event::TextDelta {
+                    text: text.to_owned(),
+                }];
+            }
+        }
+        Vec::new()
+    }
+
+    fn assistant(&mut self, value: &Value) -> Vec<Event> {
+        let mut events = Vec::new();
+        for block in content(value) {
+            match block["type"].as_str() {
+                Some("text") if !self.saw_partial_text => {
+                    if let Some(text) = block["text"].as_str().filter(|text| !text.is_empty()) {
+                        events.push(Event::TextDelta {
+                            text: text.to_owned(),
+                        });
+                    }
+                }
+                Some("tool_use") => {
+                    let id = block["id"].as_str().unwrap_or_default().to_owned();
+                    let name = block["name"].as_str().unwrap_or_default().to_owned();
+                    self.tools.insert(id.clone(), name.clone());
+                    events.push(Event::ToolStarted { id, name });
+                }
+                _ => {}
+            }
+        }
+        events
+    }
+
+    fn tool_results(&mut self, value: &Value) -> Vec<Event> {
+        content(value)
+            .filter(|block| block["type"] == "tool_result")
+            .map(|block| {
+                let id = block["tool_use_id"].as_str().unwrap_or_default().to_owned();
+                let name = self.tools.remove(&id).unwrap_or_default();
+                let ok = !block["is_error"].as_bool().unwrap_or(false);
+                Event::ToolCompleted { id, name, ok }
+            })
+            .collect()
+    }
+}
+
+fn content(value: &Value) -> impl Iterator<Item = &Value> {
+    value["message"]["content"]
+        .as_array()
+        .map(|blocks| blocks.iter())
+        .into_iter()
+        .flatten()
+}
+
+fn result(value: &Value) -> Vec<Event> {
+    let mut events: Vec<Event> = value["permission_denials"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|denial| denial["tool_name"].as_str())
+        .map(|name| Event::ToolDenied {
+            name: name.to_owned(),
+        })
+        .collect();
+    let text = value["result"].as_str().unwrap_or_default().to_owned();
+    let subtype = value["subtype"].as_str().unwrap_or("success");
+    let is_error = value["is_error"].as_bool().unwrap_or(false) || subtype != "success";
+    if is_error {
+        let message = if text.is_empty() {
+            value["errors"]
+                .as_array()
+                .and_then(|errors| errors.first())
+                .and_then(Value::as_str)
+                .unwrap_or(subtype)
+                .to_owned()
+        } else {
+            text
+        };
+        let kind = classify(&message);
+        events.push(Event::failed(kind, message));
+    } else {
+        events.push(Event::Completed {
+            text,
+            usage: Some(usage(value)),
+        });
+    }
+    events
+}
+
+fn usage(value: &Value) -> Usage {
+    let counters = &value["usage"];
+    let count = |key: &str| counters[key].as_u64().unwrap_or(0);
+    Usage {
+        input_tokens: count("input_tokens"),
+        output_tokens: count("output_tokens"),
+        cache_read_tokens: count("cache_read_input_tokens"),
+        cache_write_tokens: count("cache_creation_input_tokens"),
+        cost_usd: value["total_cost_usd"].as_f64(),
+        duration_ms: value["duration_ms"].as_u64(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feed_all(lines: &str) -> (StreamParser, Vec<Event>) {
+        let mut parser = StreamParser::default();
+        let events = lines.lines().flat_map(|line| parser.feed(line)).collect();
+        (parser, events)
+    }
+
+    #[test]
+    fn partial_deltas_suppress_the_full_assistant_text() {
+        let (parser, events) = feed_all(concat!(
+            "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}\n",
+            "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}}\n",
+            "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}}\n",
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Hello\"}]}}\n",
+            "not json\n",
+            "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Hello\",\"duration_ms\":12,\"total_cost_usd\":0.5,",
+            "\"usage\":{\"input_tokens\":3,\"output_tokens\":2,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":1}}\n",
+        ));
+        assert!(parser.initialized);
+        assert_eq!(parser.native_session.as_deref(), Some("s1"));
+        assert_eq!(
+            events,
+            vec![
+                Event::TextDelta { text: "Hel".into() },
+                Event::TextDelta { text: "lo".into() },
+                Event::Completed {
+                    text: "Hello".into(),
+                    usage: Some(Usage {
+                        input_tokens: 3,
+                        output_tokens: 2,
+                        cache_read_tokens: 7,
+                        cache_write_tokens: 1,
+                        cost_usd: Some(0.5),
+                        duration_ms: Some(12),
+                    }),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn tools_and_denials() {
+        let (_, events) = feed_all(concat!(
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"mcp__home__state\"}]}}\n",
+            "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"is_error\":true}]}}\n",
+            "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"no\",\"permission_denials\":[{\"tool_name\":\"shell\"}]}\n",
+        ));
+        assert_eq!(
+            events[0],
+            Event::ToolStarted {
+                id: "t1".into(),
+                name: "mcp__home__state".into()
+            }
+        );
+        assert_eq!(
+            events[1],
+            Event::ToolCompleted {
+                id: "t1".into(),
+                name: "mcp__home__state".into(),
+                ok: false
+            }
+        );
+        assert_eq!(
+            events[2],
+            Event::ToolDenied {
+                name: "shell".into()
+            }
+        );
+        assert!(matches!(events[3], Event::Completed { .. }));
+    }
+
+    #[test]
+    fn error_results_are_classified() {
+        let (_, events) = feed_all(
+            "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"You've hit your usage limit\"}",
+        );
+        assert_eq!(
+            events,
+            vec![Event::failed(
+                FailureKind::RateLimited,
+                "You've hit your usage limit"
+            )]
+        );
+        let (_, events) =
+            feed_all("{\"type\":\"result\",\"subtype\":\"error_max_turns\",\"is_error\":true}");
+        assert_eq!(
+            events,
+            vec![Event::failed(FailureKind::Agent, "error_max_turns")]
+        );
+    }
+}

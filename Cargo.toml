@@ -18,6 +18,7 @@ members = [
     "solutions/intercom/crates/*",
     "solutions/phone-push/crates/*",
     "solutions/secrets-gateway/crates/*",
+    "solutions/agent-host/crates/*",
 ]
 resolver = "3"
 

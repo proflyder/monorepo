@@ -1,0 +1,51 @@
+instance: work
+state_dir: /data/agent-host/work
+persona_file: persona/SOUL.md
+bb_profile: work
+skills:
+  dir: skills
+  enabled: [digest]
+mcp_servers:
+  github:
+    url: http://mcp-github.example.invalid/mcp
+    token_env: GITHUB_MCP_TOKEN
+    description: read-only repositories and pull requests
+toolsets:
+  github-read: ["mcp__github__get_*", "mcp__github__list_*", "mcp__github__search_*"]
+channels:
+  telegram:
+    prompt_file: prompts/telegram.md
+    toolsets: [github-read]
+    skills: [digest]
+    process: cold
+    quote_context: true
+  cron:
+    toolsets: [github-read]
+    skills: [digest]
+    process: cold
+runner:
+  kind: cli-stream
+  skills_link: /data/agent-host/work/agent-config/skills
+  args:
+    base:
+      - ["--non-interactive", "--output", "stream-json", "--partial-messages"]
+      - ["--permission-mode", "deny-unlisted"]
+      - ["--tool-config", "{mcp_config}", "--tool-config-only"]
+      - ["--allow-tools", "{allowed_tools}"]
+      - ["--deny-tools", "{denied_tools}"]
+      - ["--append-system-prompt-file", "{system_prompt_file}"]
+      - ["--model", "{model}"]
+    new_session: [["--session-id", "{session_id}"]]
+    resume_session: [["--resume", "{session_id}"]]
+    warm: [["--input", "stream-json"]]
+  process:
+    program: /opt/agent-cli/bin/agent-cli
+    model: example-model
+    env_passthrough: [AGENT_CLI_LOGIN_TOKEN, GITHUB_MCP_TOKEN]
+    env:
+      HOME: /data/agent-host/work/home
+      AGENT_CLI_CONFIG_DIR: /data/agent-host/work/agent-config
+    default_deny_tools: [shell, edit, write, web_fetch]
+    turn_timeout_ms: 300000
+    idle_timeout_ms: 600000
+    cancel_grace_ms: 3000

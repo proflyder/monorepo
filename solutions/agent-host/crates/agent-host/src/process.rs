@@ -1,0 +1,363 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::process::{Child, Command};
+
+use crate::config::ProcessConfig;
+use crate::runner::FailureKind;
+
+const STDERR_TAIL_BYTES: usize = 4096;
+
+pub type Vars = BTreeMap<&'static str, String>;
+
+#[must_use]
+pub fn expand(groups: &[Vec<String>], vars: &BTreeMap<&str, String>) -> Vec<String> {
+    let mut out = Vec::new();
+    'groups: for group in groups {
+        let mut expanded = Vec::with_capacity(group.len());
+        for arg in group {
+            match substitute(arg, vars) {
+                Some(value) => expanded.push(value),
+                None => continue 'groups,
+            }
+        }
+        out.extend(expanded);
+    }
+    out
+}
+
+fn substitute(template: &str, vars: &BTreeMap<&str, String>) -> Option<String> {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        let Some(len) = rest[start..].find('}') else {
+            break;
+        };
+        let key = &rest[start + 1..start + len];
+        let valid_key = !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+        out.push_str(&rest[..start]);
+        if valid_key {
+            let value = vars.get(key).filter(|value| !value.is_empty())?;
+            out.push_str(value);
+        } else {
+            out.push_str(&rest[start..=start + len]);
+        }
+        rest = &rest[start + len + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+#[must_use]
+pub fn command(process: &ProcessConfig, args: &[String], default_dir: &Path) -> Command {
+    let mut command = Command::new(&process.program);
+    command
+        .args(args)
+        .env_clear()
+        .current_dir(process.working_dir.as_deref().unwrap_or(default_dir))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .process_group(0);
+    for name in &process.env_passthrough {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    for (name, value) in &process.env {
+        command.env(name, value);
+    }
+    command
+}
+
+#[derive(Clone, Default)]
+pub struct StderrTail(Arc<Mutex<Vec<u8>>>);
+
+impl StderrTail {
+    pub fn capture(reader: impl AsyncRead + Unpin + Send + 'static) -> Self {
+        let tail = Self::default();
+        let sink = tail.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(reader).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let mut buffer = sink.0.lock().unwrap_or_else(PoisonError::into_inner);
+                buffer.extend_from_slice(line.as_bytes());
+                buffer.push(b'\n');
+                let excess = buffer.len().saturating_sub(STDERR_TAIL_BYTES);
+                buffer.drain(..excess);
+            }
+        });
+        tail
+    }
+
+    #[must_use]
+    pub fn text(&self) -> String {
+        let buffer = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        String::from_utf8_lossy(&buffer).trim().to_owned()
+    }
+}
+
+pub fn signal_group(child: &Child, signal: libc::c_int) {
+    if let Some(pid) = child.id().and_then(|pid| libc::pid_t::try_from(pid).ok()) {
+        // SAFETY: kill(2) on our own child's process group has no memory-safety preconditions.
+        unsafe {
+            libc::kill(-pid, signal);
+        }
+    }
+}
+
+pub async fn stop(child: &mut Child, grace: Duration) {
+    signal_group(child, libc::SIGINT);
+    if tokio::time::timeout(grace, child.wait()).await.is_err() {
+        signal_group(child, libc::SIGKILL);
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+    }
+}
+
+#[must_use]
+pub fn classify(message: &str) -> FailureKind {
+    let lower = message.to_lowercase();
+    let any = |needles: &[&str]| needles.iter().any(|needle| lower.contains(needle));
+    if any(&[
+        "rate limit",
+        "rate_limit",
+        "usage limit",
+        "429",
+        "too many requests",
+        "quota",
+    ]) {
+        FailureKind::RateLimited
+    } else if any(&[
+        "authenticat",
+        "unauthorized",
+        "401",
+        "403",
+        "api key",
+        "login",
+        "credential",
+        "expired token",
+    ]) {
+        FailureKind::Auth
+    } else {
+        FailureKind::Agent
+    }
+}
+
+pub struct AgentProcess {
+    pub child: Child,
+    pub stdin: Option<tokio::process::ChildStdin>,
+    pub lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    pub stderr: StderrTail,
+    pub last_used: tokio::time::Instant,
+}
+
+impl AgentProcess {
+    pub fn spawn(mut command: Command) -> std::io::Result<Self> {
+        let mut child = command.spawn()?;
+        let missing = || std::io::Error::other("child stdio is not piped");
+        let stdin = child.stdin.take().ok_or_else(missing)?;
+        let stdout = child.stdout.take().ok_or_else(missing)?;
+        let stderr = StderrTail::capture(child.stderr.take().ok_or_else(missing)?);
+        Ok(Self {
+            child,
+            stdin: Some(stdin),
+            lines: BufReader::new(stdout).lines(),
+            stderr,
+            last_used: tokio::time::Instant::now(),
+        })
+    }
+
+    pub async fn write_line(&mut self, line: &str) -> std::io::Result<()> {
+        use tokio::io::AsyncWriteExt;
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
+        stdin.write_all(line.as_bytes()).await?;
+        stdin.write_all(b"\n").await?;
+        stdin.flush().await
+    }
+
+    pub async fn send_and_close(&mut self, text: &str) -> std::io::Result<()> {
+        use tokio::io::AsyncWriteExt;
+        if let Some(mut stdin) = self.stdin.take() {
+            stdin.write_all(text.as_bytes()).await?;
+            stdin.flush().await?;
+        }
+        Ok(())
+    }
+
+    pub async fn stop(mut self, grace: Duration) {
+        stop(&mut self.child, grace).await;
+    }
+
+    pub async fn exit_failure(mut self, grace: Duration) -> crate::runner::Event {
+        let status = tokio::time::timeout(grace, self.child.wait()).await;
+        let tail = self.stderr.text();
+        let status = match status {
+            Ok(Ok(status)) => status.to_string(),
+            _ => "unknown status".to_owned(),
+        };
+        let kind = match classify(&tail) {
+            FailureKind::Agent => FailureKind::Crash,
+            kind => kind,
+        };
+        crate::runner::Event::failed(kind, format!("agent process ended ({status}): {tail}"))
+    }
+}
+
+pub struct WarmPool {
+    processes:
+        tokio::sync::Mutex<std::collections::HashMap<crate::runner::SessionId, AgentProcess>>,
+    idle: Duration,
+    grace: Duration,
+}
+
+impl WarmPool {
+    #[must_use]
+    pub fn new(idle: Duration, grace: Duration) -> Arc<Self> {
+        let pool = Arc::new(Self {
+            processes: tokio::sync::Mutex::default(),
+            idle,
+            grace,
+        });
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let weak = Arc::downgrade(&pool);
+            let tick = (idle / 4).max(Duration::from_millis(20));
+            runtime.spawn(async move {
+                loop {
+                    tokio::time::sleep(tick).await;
+                    let Some(pool) = weak.upgrade() else {
+                        return;
+                    };
+                    pool.reap().await;
+                }
+            });
+        }
+        pool
+    }
+
+    async fn reap(&self) {
+        let expired: Vec<AgentProcess> = {
+            let mut processes = self.processes.lock().await;
+            let ids: Vec<_> = processes
+                .iter()
+                .filter(|(_, process)| process.last_used.elapsed() >= self.idle)
+                .map(|(id, _)| id.clone())
+                .collect();
+            let expired = ids.iter().filter_map(|id| processes.remove(id)).collect();
+            drop(processes);
+            expired
+        };
+        for process in expired {
+            process.stop(self.grace).await;
+        }
+    }
+
+    pub async fn take(&self, id: &crate::runner::SessionId) -> Option<AgentProcess> {
+        self.processes.lock().await.remove(id)
+    }
+
+    pub async fn put(&self, id: crate::runner::SessionId, mut process: AgentProcess) {
+        process.last_used = tokio::time::Instant::now();
+        let previous = self.processes.lock().await.insert(id, process);
+        if let Some(previous) = previous {
+            previous.stop(self.grace).await;
+        }
+    }
+
+    pub async fn count(&self) -> usize {
+        self.processes.lock().await.len()
+    }
+
+    pub async fn stop_all(&self) {
+        let all: Vec<AgentProcess> = self
+            .processes
+            .lock()
+            .await
+            .drain()
+            .map(|(_, p)| p)
+            .collect();
+        for process in all {
+            process.stop(self.grace).await;
+        }
+    }
+}
+
+pub enum Pumped {
+    Terminal(crate::runner::Event),
+    Eof,
+    Cancelled,
+    TimedOut,
+}
+
+pub async fn pump<F>(
+    process: &mut AgentProcess,
+    cancel: &tokio_util::sync::CancellationToken,
+    deadline: tokio::time::Instant,
+    sender: &crate::runner::TurnSender,
+    mut feed: F,
+) -> Pumped
+where
+    F: FnMut(&str) -> Vec<crate::runner::Event>,
+{
+    loop {
+        let line = tokio::select! {
+            () = cancel.cancelled() => return Pumped::Cancelled,
+            () = tokio::time::sleep_until(deadline) => return Pumped::TimedOut,
+            line = process.lines.next_line() => line,
+        };
+        let Ok(Some(line)) = line else {
+            return Pumped::Eof;
+        };
+        for event in feed(&line) {
+            if event.is_terminal() {
+                return Pumped::Terminal(event);
+            }
+            let _ = sender.send(event).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vars(pairs: &[(&'static str, &str)]) -> BTreeMap<&'static str, String> {
+        pairs.iter().map(|(k, v)| (*k, (*v).to_owned())).collect()
+    }
+
+    #[test]
+    fn groups_with_empty_placeholders_are_dropped() {
+        let groups = vec![
+            vec!["--allow".to_owned(), "{allowed_tools}".to_owned()],
+            vec!["--model".to_owned(), "{model}".to_owned()],
+            vec!["--id={session_id}".to_owned()],
+            vec!["--json".to_owned(), "{\"a\":1}".to_owned()],
+        ];
+        let args = expand(
+            &groups,
+            &vars(&[("allowed_tools", ""), ("session_id", "abc")]),
+        );
+        assert_eq!(args, ["--id=abc", "--json", "{\"a\":1}"]);
+    }
+
+    #[test]
+    fn failure_classification() {
+        assert_eq!(
+            classify("API Error: 429 rate limit"),
+            FailureKind::RateLimited
+        );
+        assert_eq!(
+            classify("Invalid API key, please run /login"),
+            FailureKind::Auth
+        );
+        assert_eq!(classify("reached max turns"), FailureKind::Agent);
+    }
+}

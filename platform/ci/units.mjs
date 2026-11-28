@@ -1069,6 +1069,23 @@ export const config = {
     },
 
     {
+      id: "agent-host",
+      platform: "bazel",
+      title: "solutions/agent-host (Rust assistant host over a CLI agent)",
+      paths: ["solutions/agent-host/**"],
+      bazel: {
+        roots: ["//solutions/agent-host"],
+        test_targets: [
+          "//solutions/agent-host/crates/agent-host:unit_tests",
+          "//solutions/agent-host/crates/agent-host:runner_tests",
+          "//solutions/agent-host/crates/agent-host:clippy",
+          "//solutions/agent-host/crates/agent-host:rustfmt",
+        ],
+        build_targets: ["//solutions/agent-host/..."],
+      },
+    },
+
+    {
       id: "logon-provider",
       platform: "native",
       title: "solutions/windows-logon-provider (Windows credential provider)",

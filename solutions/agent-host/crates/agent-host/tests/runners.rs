@@ -1,0 +1,494 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use agent_host::cli_rpc::CliRpcRunner;
+use agent_host::cli_stream::CliStreamRunner;
+use agent_host::config::RunnerConfig;
+use agent_host::contract::{self, Fixture};
+use agent_host::{Event, FailureKind, InstanceConfig, Runner, SessionSpec, TurnInput};
+
+fn testdata() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata")
+}
+
+fn script(variable: &str, name: &str) -> PathBuf {
+    let path = std::env::var(variable).map_or_else(|_| testdata().join(name), PathBuf::from);
+    std::fs::canonicalize(path).expect("fake cli exists")
+}
+
+fn instance_dir() -> PathBuf {
+    std::env::var("INSTANCE_DIR").map_or_else(|_| testdata().join("instance"), PathBuf::from)
+}
+
+struct Setup {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+}
+
+impl Setup {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_path_buf();
+        let source = std::fs::canonicalize(instance_dir()).expect("instance dir");
+        for name in [
+            "persona.md",
+            "prompts/chat.md",
+            "prompts/voice.md",
+            "skills/report/SKILL.md",
+        ] {
+            let target = root.join(name);
+            std::fs::create_dir_all(target.parent().expect("parent")).expect("mkdir");
+            std::fs::copy(source.join(name), target).expect("copy");
+        }
+        Self { _dir: dir, root }
+    }
+
+    fn log(&self) -> PathBuf {
+        self.root.join("cli.log")
+    }
+
+    fn log_text(&self) -> String {
+        std::fs::read_to_string(self.log()).unwrap_or_default()
+    }
+
+    fn config(&self, runner: &str, extra_process: &str, mode: &str) -> InstanceConfig {
+        let text = format!(
+            "
+instance: test
+state_dir: state
+persona_file: persona.md
+skills:
+  dir: skills
+  enabled: [report]
+mcp_servers:
+  home:
+    url: http://home.example.invalid/mcp
+    token_env: HOME_MCP_TOKEN
+  infra:
+    url: http://infra.example.invalid/mcp
+toolsets:
+  home: [\"mcp__home__*\"]
+  infra: [\"mcp__infra__status*\"]
+channels:
+  chat:
+    prompt_file: prompts/chat.md
+    toolsets: [home, infra]
+    deny_tools: [\"mcp__infra__restart*\"]
+    skills: [report]
+    process: {mode}
+    quote_context: true
+  voice:
+    prompt_file: prompts/voice.md
+    toolsets: [home]
+    mcp_servers: [home]
+    process: warm
+    reply_budget_ms: 6000
+{runner}
+      FAKE_CLI_LOG: {log}
+{extra_process}
+",
+            log = self.log().display(),
+        );
+        InstanceConfig::parse(&text, &self.root).expect("config parses")
+    }
+
+    fn stream(&self, extra_process: &str, mode: &str) -> InstanceConfig {
+        let runner = format!(
+            "runner:
+  kind: cli-stream
+  skills_link: state/agent/skills
+  args:
+    base:
+      - [\"--print-stream\"]
+      - [\"--strict-tools\", \"--tool-config\", \"{{mcp_config}}\"]
+      - [\"--deny-unlisted\"]
+      - [\"--allow\", \"{{allowed_tools}}\"]
+      - [\"--deny\", \"{{denied_tools}}\"]
+      - [\"--system-file\", \"{{system_prompt_file}}\"]
+      - [\"--model\", \"{{model}}\"]
+    new_session: [[\"--new-session\", \"{{session_id}}\"]]
+    resume_session: [[\"--resume-session\", \"{{session_id}}\"]]
+    warm: [[\"--stream-input\"]]
+  process:
+    program: {}
+    model: test-model
+    default_deny_tools: [shell, edit]
+    env_passthrough: [HOME_MCP_TOKEN]
+    env:",
+            script("FAKE_STREAM_CLI", "fake-stream-cli.sh").display()
+        );
+        self.config(&runner, extra_process, mode)
+    }
+
+    fn rpc(&self, extra_process: &str, mode: &str) -> InstanceConfig {
+        let runner = format!(
+            "runner:
+  kind: cli-rpc
+  args: [[\"serve-rpc\"]]
+  mcp_server_args:
+    - [\"--tool-server\", \"{{name}}={{url}}\"]
+    - [\"--tool-server-token-env\", \"{{name}}={{token_env}}\"]
+  thread_params:
+    model: \"{{model}}\"
+    instructions: \"{{system_prompt}}\"
+    approvals: on-request
+  process:
+    program: {}
+    model: test-model
+    env:",
+            script("FAKE_RPC_CLI", "fake-rpc-cli.sh").display()
+        );
+        self.config(&runner, extra_process, mode)
+    }
+}
+
+fn stream_runner(config: &InstanceConfig) -> Arc<CliStreamRunner> {
+    let RunnerConfig::CliStream(runner) = &config.runner else {
+        panic!("cli-stream config")
+    };
+    CliStreamRunner::new(config, runner).expect("runner")
+}
+
+fn rpc_runner(config: &InstanceConfig) -> Arc<CliRpcRunner> {
+    let RunnerConfig::CliRpc(runner) = &config.runner else {
+        panic!("cli-rpc config")
+    };
+    CliRpcRunner::new(config, runner).expect("runner")
+}
+
+async fn one_turn(
+    runner: &dyn Runner,
+    conversation: &str,
+    channel: &str,
+    text: &str,
+) -> Vec<Event> {
+    let handle = runner
+        .start(SessionSpec::new(conversation, channel))
+        .await
+        .expect("start");
+    turn(runner, &handle.id, text).await
+}
+
+async fn turn(runner: &dyn Runner, id: &agent_host::SessionId, text: &str) -> Vec<Event> {
+    let stream = runner
+        .turn(id.clone(), TurnInput::text(text))
+        .await
+        .expect("turn");
+    tokio::time::timeout(Duration::from_secs(20), stream.collect())
+        .await
+        .expect("turn ends")
+}
+
+fn contract_fixture(runner: Arc<dyn Runner>) -> Fixture {
+    Fixture {
+        runner,
+        instance: "test".into(),
+        channel: "chat".into(),
+        hold_prompt: "hold".into(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_stream_cold_satisfies_the_contract() {
+    let setup = Setup::new();
+    let config = setup.stream("", "cold");
+    contract::run_all(&|| contract_fixture(stream_runner(&config))).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_stream_warm_satisfies_the_contract() {
+    let setup = Setup::new();
+    let config = setup.stream("", "warm");
+    contract::run_all(&|| contract_fixture(stream_runner(&config))).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_rpc_warm_satisfies_the_contract() {
+    let setup = Setup::new();
+    let config = setup.rpc("", "warm");
+    contract::run_all(&|| contract_fixture(rpc_runner(&config))).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_rpc_cold_satisfies_the_contract() {
+    let setup = Setup::new();
+    let config = setup.rpc("", "cold");
+    contract::run_all(&|| contract_fixture(rpc_runner(&config))).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_stream_translates_the_neutral_config() {
+    let setup = Setup::new();
+    let runner = stream_runner(&setup.stream("", "cold"));
+    let handle = runner
+        .start(SessionSpec::new("args", "chat"))
+        .await
+        .expect("start");
+    turn(runner.as_ref(), &handle.id, "first").await;
+    turn(runner.as_ref(), &handle.id, "second").await;
+    let log = setup.log_text();
+    let spawns: Vec<&str> = log
+        .lines()
+        .filter(|line| line.starts_with("spawn "))
+        .collect();
+    assert_eq!(spawns.len(), 2, "{log}");
+    let id = handle.id.as_str();
+    assert!(
+        spawns[0].contains(&format!("--new-session {id}")),
+        "{}",
+        spawns[0]
+    );
+    assert!(
+        spawns[1].contains(&format!("--resume-session {id}")),
+        "{}",
+        spawns[1]
+    );
+    assert!(
+        spawns[0].contains("--allow mcp__home__*,mcp__infra__status*"),
+        "{}",
+        spawns[0]
+    );
+    assert!(
+        spawns[0].contains("--deny shell,edit,mcp__infra__restart*"),
+        "{}",
+        spawns[0]
+    );
+    assert!(spawns[0].contains("--deny-unlisted"));
+    assert!(spawns[0].contains("--model test-model"));
+    assert!(!spawns[0].contains("--stream-input"));
+
+    let state = setup.root.join("state");
+    let mcp: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(state.join("mcp/chat.json")).expect("mcp"))
+            .expect("json");
+    assert_eq!(
+        mcp["mcpServers"]["home"]["headers"]["Authorization"],
+        "Bearer ${HOME_MCP_TOKEN}"
+    );
+    assert_eq!(
+        mcp["mcpServers"]["infra"]["url"],
+        "http://infra.example.invalid/mcp"
+    );
+    let voice: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(state.join("mcp/voice.json")).expect("mcp"))
+            .expect("json");
+    assert!(voice["mcpServers"].get("infra").is_none());
+    let prompt = std::fs::read_to_string(state.join("prompts/voice.md")).expect("prompt");
+    assert_eq!(
+        prompt,
+        "You are a test persona.\n\nKeep answers under two sentences for voice.\n"
+    );
+    assert!(state.join("agent/skills/report/SKILL.md").exists());
+    runner.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_stream_warm_reuses_one_process_and_reaps_it_when_idle() {
+    let setup = Setup::new();
+    let runner = stream_runner(&setup.stream("    idle_timeout_ms: 300", "warm"));
+    let handle = runner
+        .start(SessionSpec::new("warm", "chat"))
+        .await
+        .expect("start");
+    turn(runner.as_ref(), &handle.id, "one").await;
+    let events = turn(runner.as_ref(), &handle.id, "two").await;
+    assert!(
+        matches!(events.last(), Some(Event::Completed { text, .. }) if text == "resumed: ok"),
+        "{events:?}"
+    );
+    assert_eq!(
+        setup
+            .log_text()
+            .lines()
+            .filter(|line| line.starts_with("spawn "))
+            .count(),
+        1
+    );
+    assert!(setup.log_text().contains("--stream-input"));
+    assert_eq!(runner.warm_processes().await, 1);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(runner.warm_processes().await, 0);
+    runner.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_stream_reports_tools_denials_and_failures() {
+    let setup = Setup::new();
+    let runner = stream_runner(&setup.stream("    turn_timeout_ms: 700", "cold"));
+    let events = one_turn(runner.as_ref(), "tools", "chat", "use a tool").await;
+    assert!(events.contains(&Event::ToolStarted {
+        id: "t1".into(),
+        name: "mcp__home__state".into()
+    }));
+    assert!(events.contains(&Event::ToolCompleted {
+        id: "t1".into(),
+        name: "mcp__home__state".into(),
+        ok: true
+    }));
+
+    let events = one_turn(runner.as_ref(), "deny", "chat", "run a forbidden command").await;
+    assert!(
+        events.contains(&Event::ToolDenied {
+            name: "shell".into()
+        }),
+        "{events:?}"
+    );
+    assert!(matches!(events.last(), Some(Event::Completed { .. })));
+
+    let cases = [
+        ("ratelimit", FailureKind::RateLimited),
+        ("crash", FailureKind::Crash),
+        ("expired", FailureKind::Auth),
+        ("hold", FailureKind::Timeout),
+    ];
+    for (prompt, expected) in cases {
+        let events = one_turn(runner.as_ref(), prompt, "chat", prompt).await;
+        assert!(
+            matches!(events.last(), Some(Event::Failed { kind, .. }) if *kind == expected),
+            "{prompt}: {events:?}"
+        );
+    }
+    let events = one_turn(runner.as_ref(), "crash-tail", "chat", "crash").await;
+    assert!(
+        matches!(events.last(), Some(Event::Failed { message, .. }) if message.contains("fake agent crashed"))
+    );
+    runner.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_stream_sends_quoted_alert_context() {
+    let setup = Setup::new();
+    let runner = stream_runner(&setup.stream("", "cold"));
+    let handle = runner
+        .start(SessionSpec::new("quote", "chat"))
+        .await
+        .expect("start");
+    let input = TurnInput {
+        text: "why?".into(),
+        quoted: Some(agent_host::QuotedMessage {
+            author: Some("alerts".into()),
+            text: "FIRING use a tool".into(),
+        }),
+    };
+    let stream = runner.turn(handle.id.clone(), input).await.expect("turn");
+    let events = stream.collect().await;
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::ToolStarted { .. })),
+        "{events:?}"
+    );
+    runner.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_rpc_translates_config_and_declines_unlisted_tools() {
+    let setup = Setup::new();
+    let runner = rpc_runner(&setup.rpc("", "warm"));
+    let events = one_turn(runner.as_ref(), "approval", "chat", "needs approval").await;
+    assert!(
+        events.contains(&Event::ToolDenied {
+            name: "shell".into()
+        }),
+        "{events:?}"
+    );
+    assert!(
+        matches!(events.last(), Some(Event::Completed { text, .. }) if text == "new: declined"),
+        "{events:?}"
+    );
+    let log = setup.log_text();
+    let spawn = log
+        .lines()
+        .find(|line| line.starts_with("spawn "))
+        .expect("spawn");
+    assert!(spawn.contains("serve-rpc"));
+    assert!(
+        spawn.contains("--tool-server home=http://home.example.invalid/mcp"),
+        "{spawn}"
+    );
+    assert!(
+        spawn.contains("--tool-server-token-env home=HOME_MCP_TOKEN"),
+        "{spawn}"
+    );
+    assert!(!spawn.contains("--tool-server-token-env infra"), "{spawn}");
+    let start = log
+        .lines()
+        .find(|line| line.contains("thread/start"))
+        .expect("thread/start");
+    let start: serde_json::Value = serde_json::from_str(start).expect("json");
+    assert_eq!(start["params"]["model"], "test-model");
+    assert_eq!(start["params"]["approvals"], "on-request");
+    assert!(
+        start["params"]["instructions"]
+            .as_str()
+            .expect("instructions")
+            .contains("test persona")
+    );
+
+    let events = one_turn(runner.as_ref(), "failing", "chat", "failing").await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(Event::Failed {
+                kind: FailureKind::RateLimited,
+                ..
+            })
+        ),
+        "{events:?}"
+    );
+    let events = one_turn(runner.as_ref(), "crash", "chat", "crash").await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(Event::Failed {
+                kind: FailureKind::Crash,
+                ..
+            })
+        ),
+        "{events:?}"
+    );
+    runner.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_rpc_records_the_native_thread_for_resume() {
+    let setup = Setup::new();
+    let runner = rpc_runner(&setup.rpc("", "cold"));
+    let handle = runner
+        .start(SessionSpec::new("native", "chat"))
+        .await
+        .expect("start");
+    turn(runner.as_ref(), &handle.id, "first").await;
+    let stored = runner.session(&handle.id).expect("session");
+    let thread = stored.native_id.clone().expect("native thread id");
+    turn(runner.as_ref(), &handle.id, "second").await;
+    let resume = setup
+        .log_text()
+        .lines()
+        .find(|line| line.contains("thread/resume"))
+        .map(str::to_owned)
+        .expect("resume");
+    assert!(resume.contains(&thread), "{resume}");
+    runner.shutdown().await;
+}
+
+#[test]
+fn example_configs_are_valid() {
+    let examples = [
+        ("EXAMPLE_CONFIG", "config.example.yaml", "work", "telegram"),
+        (
+            "HOME_EXAMPLE_CONFIG",
+            "config.home.example.yaml",
+            "home",
+            "voice",
+        ),
+    ];
+    for (variable, name, instance, channel) in examples {
+        let path = std::env::var(variable)
+            .map_or_else(|_| testdata().join("../../..").join(name), PathBuf::from);
+        let config = InstanceConfig::load(Path::new(&path)).expect("example config");
+        assert_eq!(config.instance, instance);
+        assert!(config.channels.contains_key(channel), "{name}");
+    }
+}

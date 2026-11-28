@@ -1,0 +1,158 @@
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Instant;
+
+use agent_host::{Event, InstanceConfig, SessionHandle, SessionId, SessionSpec, TurnInput};
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(
+    name = "agent-host",
+    version,
+    about = "Assistant host over an unmodified CLI agent"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    Check {
+        #[arg(long)]
+        config: PathBuf,
+    },
+    Turn {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        channel: String,
+        #[arg(long)]
+        conversation: String,
+        #[arg(long, default_value_t = 0)]
+        generation: u32,
+        #[arg(long)]
+        resume: bool,
+        #[arg(long, default_value_t = 1)]
+        repeat: u32,
+        #[arg(long)]
+        json: bool,
+        prompt: Vec<String>,
+    },
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    match run(Cli::parse()).await {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("agent-host: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
+    match cli.command {
+        Command::Check { config } => {
+            let config = InstanceConfig::load(&config)?;
+            let runner = agent_host::build_runner(&config)?;
+            println!(
+                "instance {} runner {} channels {}",
+                config.instance,
+                runner.kind(),
+                config
+                    .channels
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Turn {
+            config,
+            channel,
+            conversation,
+            generation,
+            resume,
+            repeat,
+            json,
+            prompt,
+        } => {
+            let config = InstanceConfig::load(&config)?;
+            let runner = agent_host::build_runner(&config)?;
+            let handle = if resume {
+                runner
+                    .resume(SessionHandle {
+                        id: SessionId::derive(&config.instance, &conversation, generation),
+                        channel,
+                        established: true,
+                        native_id: None,
+                    })
+                    .await?
+            } else {
+                runner
+                    .start(SessionSpec {
+                        conversation,
+                        channel,
+                        generation,
+                    })
+                    .await?
+            };
+            let prompt = prompt.join(" ");
+            let mut failed = false;
+            for index in 0..repeat {
+                let started = Instant::now();
+                let mut first_event = None;
+                let mut first_text = None;
+                let mut stream = runner
+                    .turn(handle.id.clone(), TurnInput::text(prompt.clone()))
+                    .await?;
+                while let Some(event) = stream.next().await {
+                    first_event.get_or_insert_with(|| started.elapsed());
+                    if matches!(event, Event::TextDelta { .. }) {
+                        first_text.get_or_insert_with(|| started.elapsed());
+                    }
+                    if json {
+                        println!("{}", serde_json::to_string(&event)?);
+                    } else if let Event::TextDelta { text } = &event {
+                        print!("{text}");
+                    }
+                    if event.is_terminal() {
+                        failed |= matches!(event, Event::Failed { .. });
+                        if !json {
+                            match &event {
+                                Event::Failed { kind, message } => {
+                                    println!("\n[failed {kind:?}] {message}");
+                                }
+                                _ => println!(),
+                            }
+                        }
+                        break;
+                    }
+                }
+                let millis = |value: Option<std::time::Duration>| {
+                    value.map_or(-1, |value| {
+                        i64::try_from(value.as_millis()).unwrap_or(i64::MAX)
+                    })
+                };
+                eprintln!(
+                    "{}",
+                    serde_json::json!({
+                        "turn": index + 1,
+                        "first_event_ms": millis(first_event),
+                        "first_text_ms": millis(first_text),
+                        "total_ms": millis(Some(started.elapsed())),
+                    })
+                );
+            }
+            runner.shutdown().await;
+            Ok(if failed {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            })
+        }
+    }
+}

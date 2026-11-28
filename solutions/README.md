@@ -14,6 +14,7 @@
 | `wakegrant/` | Rust | одноразовые гранты входа для ПК, разбуженного HA (`packages/contracts/wakegrant`) |
 | `intercom/` | Rust | сигналинг WebRTC-звонка телефон ↔ колонка: endpoint-регистрация, состояние звонка, SDP/ICE relay, `Watch` |
 | `ha-config-sync/` | Rust | доставка YAML Home Assistant на HAOS-хост, периодическая синхронизация и автооткат |
+| `agent-host/` | Rust | оболочка ассистента поверх неизменённого CLI-агента: исполнители `cli-stream`, `cli-rpc`, `fake`, нейтральный конфиг экземпляра |
 | `phone-push/` | Rust | доставка на телефон через FCM HTTP v1: «найди телефон» и уведомления |
 | `secrets-gateway/` | Rust | owner-only API секретов приложения поверх OpenBao KV v2: каталог, метаданные, reveal/update/rollback/soft-delete, TOTP step-up и audit-push |
 | `heartbeat/` | JS | Cloudflare Worker: внешний dead-man switch для Alertmanager `Watchdog` |
