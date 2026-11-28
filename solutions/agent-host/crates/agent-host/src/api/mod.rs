@@ -16,11 +16,13 @@ use serde_json::{Value, json};
 use crate::config::ApiConfig;
 use crate::host::Host;
 
+pub use completions::failure_text;
+
 pub const PLATFORM: &str = "agent-host";
 const BODY_LIMIT: usize = 12 * 1024 * 1024;
 
 pub struct ApiState {
-    pub host: Host,
+    pub host: Arc<Host>,
     pub api: ApiConfig,
     key: String,
 }
@@ -30,6 +32,11 @@ pub type Shared = Arc<ApiState>;
 impl ApiState {
     #[must_use]
     pub fn new(host: Host, api: ApiConfig, key: String) -> Shared {
+        Self::shared(Arc::new(host), api, key)
+    }
+
+    #[must_use]
+    pub fn shared(host: Arc<Host>, api: ApiConfig, key: String) -> Shared {
         Arc::new(Self { host, api, key })
     }
 }
@@ -102,10 +109,13 @@ pub fn error(status: StatusCode, message: &str, code: &str) -> Response {
     (status, axum::Json(body)).into_response()
 }
 
-async fn health() -> axum::Json<Value> {
-    axum::Json(
-        json!({ "status": "ok", "platform": PLATFORM, "version": env!("CARGO_PKG_VERSION") }),
-    )
+async fn health(State(state): State<Shared>) -> axum::Json<Value> {
+    axum::Json(json!({
+        "status": "ok",
+        "platform": PLATFORM,
+        "version": env!("CARGO_PKG_VERSION"),
+        "login": state.host.login.status(),
+    }))
 }
 
 async fn models(State(state): State<Shared>) -> axum::Json<Value> {

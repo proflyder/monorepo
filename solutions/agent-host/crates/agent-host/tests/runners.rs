@@ -114,6 +114,9 @@ channels:
     new_session: [[\"--new-session\", \"{{session_id}}\"]]
     resume_session: [[\"--resume-session\", \"{{session_id}}\"]]
     warm: [[\"--stream-input\"]]
+  login:
+    args: [[\"--interactive-login\"]]
+    credentials_file: {state}/agent/credentials.json
   guarantees:
     config_dir_env: AGENT_CONFIG_DIR
     arg_groups:
@@ -126,7 +129,8 @@ channels:
     default_deny_tools: [shell, edit]
     env_passthrough: [HOME_MCP_TOKEN]
     env:",
-            script("FAKE_STREAM_CLI", "fake-stream-cli.sh").display()
+            script("FAKE_STREAM_CLI", "fake-stream-cli.sh").display(),
+            state = self.root.join("state").display(),
         );
         self.config(&runner, extra_process, mode)
     }
@@ -510,6 +514,12 @@ fn example_configs_are_valid() {
             "home",
             "voice",
         ),
+        (
+            "WORK_INSTANCE_CONFIG",
+            "../../projects/home/kubernetes/agent-host/work/instance/agent.yaml",
+            "work",
+            "telegram",
+        ),
     ];
     for (variable, name, instance, channel) in examples {
         let path = std::env::var(variable)
@@ -518,4 +528,50 @@ fn example_configs_are_valid() {
         assert_eq!(config.instance, instance);
         assert!(config.channels.contains_key(channel), "{name}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_runs_the_cli_sign_in_with_the_turn_environment() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let setup = Setup::new();
+    let config = setup.stream("", "cold");
+    let state = agent_host::login::LoginState::new(&config);
+    assert_eq!(state.status(), agent_host::login::LoginStatus::Required);
+    let mut command = agent_host::login::command(&config).expect("login command");
+    let mut child = command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn login");
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"pasted-code\n").await.unwrap();
+    drop(stdin);
+    let mut output = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut output)
+        .await
+        .unwrap();
+    assert!(child.wait().await.unwrap().success());
+    assert!(
+        output.contains("https://login.example.invalid/authorize"),
+        "{output}"
+    );
+    let credentials = setup.root.join("state/agent/credentials.json");
+    assert!(
+        std::fs::read_to_string(credentials)
+            .unwrap()
+            .contains("pasted-code")
+    );
+    assert_eq!(state.status(), agent_host::login::LoginStatus::Ok);
+    let runner = stream_runner(&config);
+    let handle = runner
+        .start(SessionSpec::new("after-login", "chat"))
+        .await
+        .expect("start");
+    let events = turn(runner.as_ref(), &handle.id, "hello").await;
+    assert!(matches!(events.last(), Some(Event::Completed { .. })));
+    runner.shutdown().await;
 }

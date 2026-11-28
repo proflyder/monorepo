@@ -1,0 +1,57 @@
+{{- if .Values.smoke.enabled }}
+{{- $name := include "agent-host.name" . }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-smoke
+  labels:
+    {{- include "agent-host.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 420
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent-host-smoke
+        app.kubernetes.io/instance: {{ $name }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.user }}
+        runAsGroup: {{ .Values.user }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: smoke
+          image: {{ required "image is required" .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - smoke
+            - --url
+            - http://{{ $name }}:{{ .Values.apiPort }}
+            - --key-env
+            - SMOKE_API_KEY
+            - --text
+            - {{ .Values.smoke.text | quote }}
+          env:
+            - name: SMOKE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "smoke.keySecret is required" .Values.smoke.keySecret }}
+                  key: {{ required "smoke.keyProperty is required" .Values.smoke.keyProperty }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+{{- end }}

@@ -384,7 +384,7 @@ fn overlay_dir(explicit: &str, environment: Option<String>) -> Option<PathBuf> {
     };
     chosen
         .map(PathBuf::from)
-        .or_else(|| repo_root().map(|root| root.join("projects/home-assistant/hermes")))
+        .or_else(|| repo_root().map(|root| root.join("projects/home-assistant/hermes/personal")))
 }
 
 fn hermes_config_options(sub: &clap::ArgMatches) -> hermesconfig::Options {
@@ -1089,7 +1089,7 @@ mod tests {
     }
 
     fn repo_overlay() -> Option<PathBuf> {
-        repo_root().map(|root| root.join("projects/home-assistant/hermes"))
+        repo_root().map(|root| root.join("projects/home-assistant/hermes/personal"))
     }
 
     #[test]

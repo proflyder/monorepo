@@ -161,7 +161,7 @@ class Cluster(unittest.TestCase):
             "vaultwarden", "nexus", "nexus-provision",
             "home-app-pins", "app-wakegrant",
             "app-intercom", "app-currency-bot", "app-mcp-gateway",
-            "app-ha-executors", "app-ha-config-sync", "app-hermes",
+            "app-ha-executors", "app-ha-config-sync", "app-hermes", "app-agent-host-work",
             "app-phone-push", "app-secrets-gateway", "pve-exporter",
         })
         sources = {
@@ -234,6 +234,23 @@ class Cluster(unittest.TestCase):
                 ])
                 self.assertTrue(spec["healthChecks"])
 
+    def test_agent_host_work_instance_is_applied_from_the_work_overlay(self):
+        spec = self.kustomizations["app-agent-host-work"]["spec"]
+        self.assertEqual(spec["path"], "./projects/home/kubernetes/agent-host/work")
+        self.assertTrue(spec["wait"])
+        self.assertEqual(spec["postBuild"]["substitute"], {"AGENT_HOST_INSTANCE": "work"})
+        self.assertEqual(spec["postBuild"]["substituteFrom"], [
+            {"kind": "ConfigMap", "name": "home-app-images"},
+        ])
+        self.assertEqual(spec["dependsOn"], [
+            {"name": "platform"}, {"name": "home-app-pins"},
+        ])
+        checks = {(check["kind"], check["name"], check["namespace"])
+                  for check in spec["healthChecks"]}
+        self.assertIn(("HelmRelease", "agent-host-work", "flux-system"), checks)
+        self.assertIn(("Deployment", "agent-host-work", "agent-host-work"), checks)
+        self.assertNotIn(("ExternalSecret", "agent-host-cli", "agent-host-work"), checks)
+
     def test_pins_cover_every_flux_unit_image(self):
         script = (
             "const { config } = await import(process.argv[1] + '/platform/ci/units.mjs');\n"
@@ -256,6 +273,7 @@ class Cluster(unittest.TestCase):
             "secrets-gateway": K8S / "secrets-gateway/manifests",
             "hermes": ROOT / "projects/home-assistant/deploy/flux",
             "hermes-config": ROOT / "projects/home-assistant/deploy/flux",
+            "agent-host": K8S / "agent-host/work",
         }
         self.assertEqual({unit["id"] for unit in units}, set(paths))
         unused = {("scheduler", "home-deploy")}

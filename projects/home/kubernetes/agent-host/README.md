@@ -1,0 +1,102 @@
+# agent-host: деплой экземпляров
+
+Код сервиса — [`solutions/agent-host`](../../../../solutions/agent-host/README.md).
+Здесь чарт, Flux base и overlay экземпляров. Сейчас развёрнут один экземпляр,
+`work`.
+
+| Что | Где |
+|---|---|
+| Чарт | [`chart/`](chart): всё имя выводится из `instance` (`agent-host-<instance>`) |
+| Base | [`flux/base/`](flux/base): namespace `agent-host-${AGENT_HOST_INSTANCE}`, `SecretStore`, два `ExternalSecret`, `HelmRelease` |
+| Overlay `work` | [`work/`](work): values чарта и конфиг экземпляра `work/instance/{agent.yaml,persona.md}` как ConfigMap |
+| Flux | `app-agent-host-work` в `flux/cluster/apps.yaml`, `AGENT_HOST_INSTANCE=work` |
+| Образ | `ghcr.io/proflyder/agent-host`, Bazel `//solutions/agent-host:agent-host_image`, pin `AGENT_HOST_IMAGE` |
+| Секреты | `secret/k8s/agent-host-work/{telegram,api}`, только роль `agent-host-work-eso` |
+| Данные | PVC `agent-host-work-data` (`local-retain`, `helm.sh/resource-policy: keep`) |
+| Бэкап | ночной vzdump VM K3s, как у остальных `local-retain` томов |
+
+## Как устроен под
+
+- Один контейнер `agent-host serve --config /etc/agent-host/agent.yaml`,
+  UID 65532, корень только для чтения, без токена ServiceAccount, Pod
+  Security `restricted`.
+- `/data` — PVC: `state_dir` экземпляра, SQLite сессий, `HOME` и каталог
+  настроек CLI (`/data/home`, `/data/cli-config`), которые требует валидатор
+  гарантий.
+- Учётные данные CLI: штатный вход CLI один раз, интерактивно в поде
+  (`agent-host login`). CLI сам хранит и обновляет их в
+  `/data/cli-config/.credentials.json` на PVC; agent-host их не читает и
+  ничего не передаёт CLI. Процесс работает с `umask 077`, каталог настроек
+  создаётся с правами 0700. После рестарта пода учётка остаётся: она на PVC.
+  Обновление токена CLI делает под собственной блокировкой (lock-файл в
+  каталоге настроек, повтор при занятой блокировке), поэтому одновременные
+  процессы CLI одного экземпляра файл не портят.
+- Состояние входа: `GET /health` → `"login": "ok" | "required"`. `required` —
+  файла учётки нет или ход завершился ошибкой входа после последнего
+  изменения файла. Telegram в этом состоянии отвечает владельцу, что нужен
+  вход; ход с ошибкой входа классифицируется как `auth`.
+- Сеть: default-deny, DNS к kube-dns и TCP 443 в публичные адреса (частные
+  диапазоны исключены). Домены ограничивает CONNECT-прокси внутри agent-host
+  на `127.0.0.1:3128`: CLI и Telegram-клиент ходят через него, разрешены
+  только `egress.allow_hosts` из `work/instance/agent.yaml` (хосты API, входа
+  и обновления токена CLI по официальной документации и `api.telegram.org`).
+  Необязательный трафик CLI выключен переменными в `process.env`.
+- Вход в API (`:8642`) открыт только смоук-подам этого релиза.
+- Смоук: Helm `post-install,post-upgrade` Job из того же образа,
+  `agent-host smoke` — `GET /health`, затем короткий chat completion с
+  bearer-ключом. Если `login: required`, ход пропускается и смоук успешен с
+  предупреждением, поэтому первый деплой до входа не откатывается. Провал
+  смоука откатывает `HelmRelease` (`upgrade.remediation.strategy: rollback`).
+
+## Ручные шаги владельца
+
+До первого merge (без них под не стартует):
+
+1. **Telegram-бот.** В @BotFather: `/newbot`, имя и username, сохранить
+   токен. `/setjoingroups` → Disable, `/setprivacy` → Enable. Свой числовой id
+   узнать у @userinfobot.
+2. **Ключ API.** `openssl rand -hex 32`.
+3. **Записать секреты** в OpenBao через `operator-kv` (GET → merge → POST с
+   `options.cas`, как в `docs/SECRETS.md`):
+   - `secret/k8s/agent-host-work/telegram`: `token`, `owner_id`;
+   - `secret/k8s/agent-host-work/api`: `key`.
+   Затем `mise run vault:sync`, чтобы копия в Vaultwarden обновилась.
+4. **Политики OpenBao.** Роль `agent-host-work-eso`, её политика и `deny` в
+   `k8s-read` и secrets-gateway создаются
+   `projects/home/kubernetes/openbao/configure.py`. Его запускает человек с
+   admin-токеном (раздел «Настройка» в
+   [`openbao/README.md`](../openbao/README.md)); политику secrets-gateway —
+   по [`secrets-gateway/README.md`](../secrets-gateway/README.md).
+5. Merge PR. CI собирает образ, коммит в `deploy/home-apps` ставит
+   `AGENT_HOST_IMAGE`, Flux применяет `app-agent-host-work`. Смоук пройдёт с
+   предупреждением `login required`.
+
+После первого деплоя — вход CLI (один раз):
+
+6. `mise run kubectl -- -n agent-host-work exec -it deploy/agent-host-work -- agent-host login --config /etc/agent-host/agent.yaml`
+7. CLI печатает ссылку. Открыть её в браузере на своей машине, войти рабочей
+   учёткой, скопировать показанный код и вставить его в терминал после
+   `Paste code here`. Команда завершается JSON `{"login":"ok"}`.
+8. Проверка: `/health` отдаёт `"login": "ok"`, бот отвечает в Telegram.
+
+Перелогин (смена учётки, отозванная сессия, `login: required` в health или
+ответ бота «нужен вход»): повторить шаги 6–7. Новый вход перезаписывает
+учётку в том же каталоге, отдельный выход не нужен. Уже запущенный тёплый
+процесс CLI может держать прежнюю сессию до простоя; `/new` в Telegram
+начинает разговор в новом процессе сразу.
+
+## Откат
+
+Revert коммита `deploy/home-apps`, который поменял `AGENT_HOST_IMAGE`; Flux
+вернёт прежний дайджест. Неудачный смоук откатывает релиз сам. PVC с
+`resource-policy: keep` переживает и откат, и удаление релиза.
+
+## Заметки к коду
+
+- `test_chart.py` рендерит чарт через `helm template` и проверяет Flux base и
+  overlay по файлам; валидность `work/instance/agent.yaml` проверяет
+  `//solutions/agent-host/crates/agent-host:runner_tests`.
+- Новый экземпляр: каталог overlay рядом с `work/`, Flux Kustomization с
+  `AGENT_HOST_INSTANCE=<имя>`, имя в `ISOLATED_AGENT_HOST_INSTANCES`
+  (`openbao/configure.py`), исключение в `ClusterSecretStore` и `deny` в
+  secrets-gateway.

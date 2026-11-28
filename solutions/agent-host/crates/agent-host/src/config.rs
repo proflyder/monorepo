@@ -33,6 +33,49 @@ pub struct InstanceConfig {
     pub runner: RunnerConfig,
     #[serde(default)]
     pub api: Option<ApiConfig>,
+    #[serde(default)]
+    pub telegram: Option<TelegramConfig>,
+    #[serde(default)]
+    pub egress: Option<EgressConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TelegramConfig {
+    pub token_env: String,
+    pub owner_id_env: String,
+    pub channel: String,
+    #[serde(default = "default_telegram_api")]
+    pub api_url: String,
+    #[serde(default = "default_poll_timeout")]
+    pub poll_timeout_s: u64,
+    #[serde(default = "default_edit_interval")]
+    pub edit_interval_ms: u64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EgressConfig {
+    pub listen: String,
+    pub allow_hosts: Vec<String>,
+    #[serde(default = "default_egress_ports")]
+    pub allow_ports: Vec<u16>,
+}
+
+fn default_telegram_api() -> String {
+    "https://api.telegram.org".to_owned()
+}
+
+const fn default_poll_timeout() -> u64 {
+    50
+}
+
+const fn default_edit_interval() -> u64 {
+    1500
+}
+
+fn default_egress_ports() -> Vec<u16> {
+    vec![443]
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -169,6 +212,15 @@ pub struct CliStreamConfig {
     pub guarantees: Guarantees,
     #[serde(default)]
     pub skills_link: Option<PathBuf>,
+    #[serde(default)]
+    pub login: Option<LoginConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginConfig {
+    pub args: Vec<Vec<String>>,
+    pub credentials_file: PathBuf,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -186,6 +238,8 @@ pub struct CliRpcConfig {
     pub guarantees: Guarantees,
     #[serde(default)]
     pub skills_link: Option<PathBuf>,
+    #[serde(default)]
+    pub login: Option<LoginConfig>,
 }
 
 const fn default_turn_timeout() -> u64 {
@@ -305,6 +359,31 @@ impl InstanceConfig {
                 ));
             }
         }
+        if let Some(telegram) = &self.telegram
+            && !self.channels.contains_key(&telegram.channel)
+        {
+            return invalid(format!("telegram: unknown channel {}", telegram.channel));
+        }
+        if let Some(egress) = &self.egress {
+            let loopback = egress
+                .listen
+                .parse::<std::net::SocketAddr>()
+                .is_ok_and(|address| address.ip().is_loopback());
+            if !loopback {
+                return invalid("egress.listen must be a loopback address".into());
+            }
+            if egress.allow_hosts.is_empty() || egress.allow_ports.is_empty() {
+                return invalid("egress needs allow_hosts and allow_ports".into());
+            }
+            if let Some(process) = self.process() {
+                let expected = format!("http://{}", egress.listen);
+                for name in ["HTTPS_PROXY", "HTTP_PROXY"] {
+                    if process.env.get(name) != Some(&expected) {
+                        return invalid(format!("egress: process.env.{name} must be {expected}"));
+                    }
+                }
+            }
+        }
         if let Some(api) = &self.api {
             for channel in [&api.completions_channel, &api.sessions_channel] {
                 if !self.channels.contains_key(channel) {
@@ -344,6 +423,15 @@ impl InstanceConfig {
             return check_forbidden(process, strings.into_iter());
         }
         Ok(())
+    }
+
+    #[must_use]
+    pub const fn login(&self) -> Option<&LoginConfig> {
+        match &self.runner {
+            RunnerConfig::Fake => None,
+            RunnerConfig::CliStream(runner) => runner.login.as_ref(),
+            RunnerConfig::CliRpc(runner) => runner.login.as_ref(),
+        }
     }
 
     #[must_use]

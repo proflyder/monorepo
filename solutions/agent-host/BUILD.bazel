@@ -1,6 +1,36 @@
+load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
+load("//platform/bazel/oci:service_image.bzl", "rust_service_image")
+
 package(default_visibility = ["//visibility:public"])
 
 exports_files([
     "config.example.yaml",
     "config.home.example.yaml",
 ])
+
+pkg_tar(
+    name = "agent_cli_layer",
+    srcs = ["@agent_cli_linux_amd64//file"],
+    mode = "0755",
+    package_dir = "/opt/agent-cli/bin",
+    visibility = ["//visibility:private"],
+)
+
+rust_service_image(
+    name = "agent-host",
+    base = "@distroless_cc_linux_amd64",
+    crate_binary = "//solutions/agent-host/crates/agent-host:agent-host",
+    env = {
+        "PATH": "/usr/local/bin:/opt/agent-cli/bin:/usr/bin:/bin",
+        "SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt",
+    },
+    extra_tars = [":agent_cli_layer"],
+    repo = "ghcr.io/proflyder/agent-host",
+    user = "65532:65532",
+)
+
+filegroup(
+    name = "images",
+    srcs = [":agent-host_image"],
+    visibility = ["//visibility:public"],
+)

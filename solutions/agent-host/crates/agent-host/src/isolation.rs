@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::config::{Guarantees, InstanceConfig, ProcessConfig, RunnerConfig};
+use crate::config::{Guarantees, InstanceConfig, LoginConfig, ProcessConfig, RunnerConfig};
 use crate::policy;
 use crate::runner::RunnerError;
 
@@ -9,6 +9,7 @@ pub const BUILTIN_TOOLS_PLACEHOLDER: &str = "{builtin_tools}";
 pub const HOME_ENV: &str = "HOME";
 
 struct Parts<'a> {
+    login: Option<&'a LoginConfig>,
     mcp_server_args: &'a [Vec<String>],
     guarantees: &'a Guarantees,
     process: &'a ProcessConfig,
@@ -21,6 +22,7 @@ fn parts(config: &InstanceConfig) -> Option<Parts<'_>> {
     match &config.runner {
         RunnerConfig::Fake => None,
         RunnerConfig::CliStream(runner) => Some(Parts {
+            login: runner.login.as_ref(),
             mcp_server_args: &[],
             guarantees: &runner.guarantees,
             process: &runner.process,
@@ -29,6 +31,7 @@ fn parts(config: &InstanceConfig) -> Option<Parts<'_>> {
             pins_builtin_tools: true,
         }),
         RunnerConfig::CliRpc(runner) => Some(Parts {
+            login: runner.login.as_ref(),
             mcp_server_args: &runner.mcp_server_args,
             guarantees: &runner.guarantees,
             process: &runner.process,
@@ -83,8 +86,21 @@ pub fn validate(config: &InstanceConfig) -> Result<(), RunnerError> {
             "guarantees must pin the built-in tool set with {BUILTIN_TOOLS_PLACEHOLDER}"
         ));
     }
-    isolated_dir(config, parts.process, &guarantees.config_dir_env)?;
+    let config_dir = isolated_dir(config, parts.process, &guarantees.config_dir_env)?;
     isolated_dir(config, parts.process, HOME_ENV)?;
+    if let Some(login) = parts.login {
+        if !login.credentials_file.starts_with(&config_dir) || login.credentials_file == config_dir
+        {
+            return invalid(format!(
+                "login.credentials_file {} must be inside the CLI configuration directory {}",
+                login.credentials_file.display(),
+                config_dir.display()
+            ));
+        }
+        if login.args.is_empty() {
+            return invalid("login.args must start the CLI's interactive sign-in".into());
+        }
+    }
     let policies = policy::resolve(config, &parts.process.default_deny_tools)?;
     for (name, channel) in &config.channels {
         for tool in &channel.builtin_tools {

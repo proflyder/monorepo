@@ -66,11 +66,19 @@ struct Server {
 }
 
 async fn start() -> Server {
+    start_with(None).await
+}
+
+async fn start_with(login: Option<agent_host::login::LoginState>) -> Server {
     let config = Arc::new(config());
     let runner: Arc<dyn Runner> = FakeRunner::new(config.instance.clone());
     let store = Arc::new(Store::in_memory().expect("store"));
     let api = config.api.clone().expect("api");
-    let state = ApiState::new(Host::new(config, runner, store), api, KEY.to_owned());
+    let mut host = Host::new(config, runner, store);
+    if let Some(login) = login {
+        host.login = Arc::new(login);
+    }
+    let state = ApiState::new(host, api, KEY.to_owned());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -456,4 +464,66 @@ async fn session_endpoints_follow_the_wire_contract() {
         deleted,
         json!({ "object": "hermes.session.deleted", "id": "app_1", "deleted": true })
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn health_reports_login_and_smoke_respects_it() {
+    let server = start().await;
+    let health: Value = http()
+        .get(format!("{}/health", server.base))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(health["login"], "unknown");
+    let options = agent_host::smoke::SmokeOptions {
+        url: server.base.clone(),
+        key: KEY.to_owned(),
+        text: "ping".into(),
+        timeout: Duration::from_secs(10),
+        retry_window: Duration::ZERO,
+    };
+    assert_eq!(
+        agent_host::smoke::run(&options).await,
+        Ok(agent_host::smoke::Outcome::Reply("new: ping".into()))
+    );
+
+    let missing = std::env::temp_dir().join("agent-host-no-credentials.json");
+    let server = start_with(Some(agent_host::login::LoginState::with_file(Some(
+        missing,
+    ))))
+    .await;
+    let health: Value = http()
+        .get(format!("{}/health", server.base))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(health["login"], "required");
+    let options = agent_host::smoke::SmokeOptions {
+        url: server.base.clone(),
+        ..options
+    };
+    assert_eq!(
+        agent_host::smoke::run(&options).await,
+        Ok(agent_host::smoke::Outcome::LoginRequired)
+    );
+    let wrong = agent_host::smoke::SmokeOptions {
+        key: "wrong".into(),
+        ..options
+    };
+    let unknown = start().await;
+    let wrong = agent_host::smoke::SmokeOptions {
+        url: unknown.base.clone(),
+        ..wrong
+    };
+    assert!(agent_host::smoke::run(&wrong).await.is_err());
 }

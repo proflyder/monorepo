@@ -119,6 +119,14 @@ class PythonSyntaxTests(unittest.TestCase):
                 compile(path.read_text(encoding="utf-8"), str(path), "exec")
 
 
+def is_helm_template(path: Path) -> bool:
+    parts = path.parts
+    return any(
+        parts[index] == "templates" and (Path(*parts[:index]) / "Chart.yaml").is_file()
+        for index in range(1, len(parts))
+    )
+
+
 class SecretHygieneTests(unittest.TestCase):
 
     def test_no_known_secret_patterns_in_tracked_text(self):
@@ -150,6 +158,8 @@ class KubernetesCatalogCoverageTests(unittest.TestCase):
     def manifest_workloads(self) -> set[tuple[str, str, str]]:
         workloads: set[tuple[str, str, str]] = set()
         for path in sorted(self.KUBERNETES.rglob("*.yaml")):
+            if is_helm_template(path):
+                continue
             for document in yaml.safe_load_all(path.read_text(encoding="utf-8")):
                 if not isinstance(document, dict) or document.get("kind") not in self.WORKLOAD_KINDS:
                     continue
@@ -429,6 +439,8 @@ class KubernetesConfigMapSecretTests(unittest.TestCase):
         key_pattern = re.compile(r"(token|secret|password|credential|private_key)", re.I)
         problems = []
         for path in self.KUBERNETES.rglob("*.yaml"):
+            if is_helm_template(path):
+                continue
             try:
                 docs = [d for d in yaml.safe_load_all(path.read_text()) if d]
             except yaml.YAMLError as error:
