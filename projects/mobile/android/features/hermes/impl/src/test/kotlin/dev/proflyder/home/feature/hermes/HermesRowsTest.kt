@@ -13,6 +13,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import dev.proflyder.home.core.model.AssistantChoice
+import dev.proflyder.home.core.model.AssistantInstance
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en")
@@ -27,6 +29,23 @@ class HermesRowsTest {
             HermesSection.entries.map(::HermesSectionDestination),
             overview.map { it.target },
         )
+    }
+
+    @Test
+    fun theOverviewOffersTheAssistantsOnlyWhenThereIsAChoice() {
+        val single = AssistantChoice(listOf(AssistantInstance("personal", "Личный")), "personal")
+        assertEquals(rows.overview(), rows.overview(single))
+        val overview = rows.overview(HermesFixtures.assistants)
+        assertEquals(HermesRow.Header("header:assistants", "Assistant"), overview[0])
+        assertEquals(
+            listOf(
+                HermesRow.Choice("assistant:personal", "personal", "Личный", selected = true),
+                HermesRow.Choice("assistant:work", "work", "Рабочий", selected = false),
+            ),
+            overview.subList(1, 3),
+        )
+        assertEquals(HermesRow.Header("header:sections", "Sections"), overview[3])
+        assertEquals(HermesSection.entries.size, overview.drop(4).size)
     }
 
     @Test

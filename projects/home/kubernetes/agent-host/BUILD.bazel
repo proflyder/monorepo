@@ -4,3 +4,8 @@ exports_files([
     "work/instance/agent.yaml",
     "work/instance/persona.md",
 ])
+
+filegroup(
+    name = "personal_instance",
+    srcs = glob(["personal/instance/**"]),
+)

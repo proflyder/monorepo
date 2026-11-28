@@ -7,6 +7,7 @@ pub use home_config::LogLevel;
 use serde::Serialize;
 use thiserror::Error;
 
+use crate::domain::instances::{RouteTable, RouteTableError};
 use crate::services::TokenProvider;
 
 pub const DEFAULT_UPSTREAM: &str = "http://127.0.0.1:8642";
@@ -228,6 +229,8 @@ pub struct Settings {
     pub api_key_file: String,
     #[arg(long, env = "HERMES_API_KEY", default_value = "", hide = true)]
     pub api_key: String,
+    #[arg(long, env = "ASSISTANT_ROUTES_FILE", default_value = "", hide = true)]
+    pub routes_file: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -303,6 +306,7 @@ pub struct Config {
     pub chat_relay_prefix: String,
     pub chat_relay_token: std::sync::Arc<SecretSource>,
     pub api_key: std::sync::Arc<SecretSource>,
+    pub routes: std::sync::Arc<RouteTable>,
     pub log_level: LogLevel,
 }
 
@@ -312,6 +316,10 @@ pub enum ConfigError {
     Cli(#[from] clap::Error),
     #[error("listen address {0:?} is not valid")]
     Listen(String),
+    #[error("assistant routes file {0}: {1}")]
+    RoutesFile(String, String),
+    #[error(transparent)]
+    Routes(#[from] RouteTableError),
 }
 
 impl Config {
@@ -327,7 +335,9 @@ impl Config {
     }
 
     pub fn from_settings(settings: Settings, log_level: LogLevel) -> Result<Self, ConfigError> {
+        let routes = std::sync::Arc::new(load_routes(&settings.routes_file, &settings.upstream)?);
         let config = Self {
+            routes,
             upstream: base_url(&settings.upstream),
             bind: settings.bind,
             port: settings.port,
@@ -487,6 +497,16 @@ pub struct Redacted {
     pub result_timeout_ms: i64,
     pub result_retry_ms: i64,
     pub result_wait: u64,
+}
+
+fn load_routes(file: &str, upstream: &str) -> Result<RouteTable, ConfigError> {
+    let file = file.trim();
+    if file.is_empty() {
+        return Ok(RouteTable::single(&base_url(upstream)));
+    }
+    let text = std::fs::read_to_string(file)
+        .map_err(|error| ConfigError::RoutesFile(file.to_owned(), error.to_string()))?;
+    Ok(RouteTable::parse(&text)?)
 }
 
 fn duration_millis(duration: Duration) -> i64 {

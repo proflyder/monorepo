@@ -1,5 +1,7 @@
 package dev.proflyder.home.feature.hermes
 
+import dev.proflyder.home.core.model.AssistantChoice
+import dev.proflyder.home.core.model.AssistantInstance
 import dev.proflyder.home.core.model.HermesAgent
 import dev.proflyder.home.core.model.HermesAgentStatus
 import dev.proflyder.home.core.model.HermesAgents
@@ -15,6 +17,11 @@ import dev.proflyder.home.core.model.VoiceStatus
 
 internal object HermesFixtures {
     const val NOON: Long = 1_763_640_000L
+
+    val assistants = AssistantChoice(
+        listOf(AssistantInstance("personal", "Личный"), AssistantInstance("work", "Рабочий")),
+        selectedId = "personal",
+    )
 
     val agents = HermesAgents(
         available = true,

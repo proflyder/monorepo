@@ -9,6 +9,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.color.MaterialColors
 import dev.proflyder.home.core.designsystem.glass.bindGlassBackdrop
 import dev.proflyder.home.core.designsystem.list.ListHeaderSpacer
+import dev.proflyder.home.core.designsystem.bindChoices
+import dev.proflyder.home.core.model.AssistantChoice
 import dev.proflyder.home.core.model.ChatQuote
 import dev.proflyder.home.core.model.ChatRole
 import dev.proflyder.home.core.model.ChatStatus
@@ -26,6 +28,7 @@ import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsUiState
 import dev.proflyder.home.feature.chat.presentation.sessions.SessionRow
 import dev.proflyder.home.feature.chat.presentation.sessions.SessionRowListener
 import dev.proflyder.home.feature.chat.presentation.sessions.SessionRows
+import dev.proflyder.home.feature.chat.presentation.sessions.assistantChoices
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -50,7 +53,7 @@ class ChatSessionsScreenshotTest {
         override fun onArchive() = Unit
     }
 
-    private fun sessionList(name: String, search: Boolean = false): FragmentChatSessionsBinding {
+    private fun sessionList(name: String, search: Boolean = false, assistants: Boolean = false): FragmentChatSessionsBinding {
         val context = ChatShots.themed(AppTheme.EMERALD)
         val binding = FragmentChatSessionsBinding.inflate(LayoutInflater.from(context))
         val adapter = ChatSessionsAdapter(NoRows)
@@ -64,7 +67,11 @@ class ChatSessionsScreenshotTest {
             sessions = sessions.filterNot { it.archived },
             archivedCount = sessions.count { it.archived },
             loaded = true,
+            assistants = if (assistants) ChatFixtures.assistants else AssistantChoice(),
         )
+        val choices = assistantChoices(state)
+        binding.chatSessionsAssistantsScroll.visibility = if (choices.isEmpty()) View.GONE else View.VISIBLE
+        binding.chatSessionsAssistants.bindChoices(choices) {}
         adapter.submitList(SessionRows.build(state))
         binding.root.setBackgroundColor(MaterialColors.getColor(binding.root, android.R.attr.colorBackground))
         Robolectric.buildActivity(Activity::class.java).setup().get().setContentView(binding.root)
@@ -85,6 +92,19 @@ class ChatSessionsScreenshotTest {
     @Config(qualifiers = DARK)
     fun sessionListDark() {
         sessionList("chat-sessions-dark")
+    }
+
+    @Test
+    fun assistantsLight() = assertChips(sessionList("chat-sessions-assistants-light", assistants = true))
+
+    @Test
+    @Config(qualifiers = DARK)
+    fun assistantsDark() = assertChips(sessionList("chat-sessions-assistants-dark", assistants = true))
+
+    private fun assertChips(binding: FragmentChatSessionsBinding) {
+        assertEquals(View.VISIBLE, binding.chatSessionsAssistantsScroll.visibility)
+        assertEquals(2, binding.chatSessionsAssistants.childCount)
+        assertTrue((binding.chatSessionsAssistants.getChildAt(0) as com.google.android.material.chip.Chip).isChecked)
     }
 
     @Test

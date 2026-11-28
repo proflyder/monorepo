@@ -97,6 +97,26 @@ used.
 Logs contain the outcome, profile, character count and stream flag — never the
 recognised text or the speech.
 
+## Instance routing
+
+`ASSISTANT_ROUTES_FILE` (YAML) maps the station profile to an assistant
+instance and the instance to its upstream and key:
+
+```yaml
+profiles:
+  personal: {instance: legacy, on_gateway_down: forward}
+  work: {instance: work, on_gateway_down: refuse}
+instances:
+  legacy: {upstream: "http://127.0.0.1:8642"}
+  work: {upstream: "http://agent-host-work.agent-host-work.svc.cluster.local:8642", key_file: /run/assistant-keys/work}
+```
+
+A forwarded completion goes to the profile's instance; with `key_file` the
+proxy replaces `Authorization` with that key, without it the caller's header
+passes through. `on_gateway_down` replaces the hard-coded work/personal
+fallback. Without the file one `default` instance on `HERMES_UPSTREAM` keeps
+the previous behaviour. Both profiles must point to a listed instance.
+
 ## Late answers
 
 A routed `bb` turn is polled in the background for up to

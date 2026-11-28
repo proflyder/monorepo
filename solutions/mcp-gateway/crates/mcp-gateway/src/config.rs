@@ -64,6 +64,7 @@ pub struct Config {
 
     pub voice_token_file: String,
     pub voice_token: String,
+    pub voice_routes: crate::voice::ProfileRoutes,
 
     pub app_api: bool,
 
@@ -86,6 +87,8 @@ pub struct Config {
     pub chat_stt_addrs: Vec<String>,
     pub chat_alerts_token_file: String,
     pub chat_alerts_token: String,
+    pub assistants_file: String,
+    pub assistants: Option<crate::assistants::Directory>,
 
     pub timezone: String,
     pub location: TimeZone,
@@ -135,6 +138,11 @@ impl Config {
             bb_dispatcher_thread_id: trimmed(getenv, "MCP_BB_DISPATCHER_THREAD_ID"),
             voice_token_file: trimmed(getenv, "MCP_VOICE_TOKEN_FILE"),
             voice_token: String::new(),
+            voice_routes: crate::voice::ProfileRoutes::parse(&value_or(
+                getenv,
+                "MCP_VOICE_PROFILE_ROUTES",
+                crate::voice::DEFAULT_PROFILE_ROUTES,
+            ))?,
             app_api: false,
             scheduler_url: trimmed(getenv, "MCP_SCHEDULER_URL"),
             scheduler_service_token_file: trimmed(getenv, "MCP_SCHEDULER_SERVICE_TOKEN_FILE"),
@@ -153,6 +161,8 @@ impl Config {
             chat_stt_addrs: split_list(&trimmed(getenv, "MCP_CHAT_STT_ADDRS")),
             chat_alerts_token_file: trimmed(getenv, "MCP_CHAT_ALERTS_TOKEN_FILE"),
             chat_alerts_token: String::new(),
+            assistants_file: trimmed(getenv, "MCP_ASSISTANTS_FILE"),
+            assistants: None,
             timezone: value_or(getenv, "MCP_TIMEZONE", DEFAULT_TIMEZONE),
             location: TimeZone::UTC,
         };
@@ -295,9 +305,9 @@ fn load_bb_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), Strin
                     .to_owned(),
             );
         }
-        if cfg.bb_dispatcher_thread_id.is_empty() {
+        if cfg.voice_routes.uses_thread() && cfg.bb_dispatcher_thread_id.is_empty() {
             return Err(
-                "MCP_BB_DISPATCHER_THREAD_ID is required when MCP_VOICE_TOKEN_FILE is set"
+                "MCP_BB_DISPATCHER_THREAD_ID is required when a voice profile routes to the thread"
                     .to_owned(),
             );
         }
@@ -355,6 +365,19 @@ fn load_chat_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), Str
     if cfg.chat_prompt.is_empty() {
         return Err("MCP_CHAT_PROMPT_FILE is empty".to_owned());
     }
+    load_assistants(cfg, read_file)
+}
+
+fn load_assistants(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), String> {
+    if cfg.assistants_file.is_empty() {
+        return Ok(());
+    }
+    let text =
+        read_file(&cfg.assistants_file).map_err(|error| format!("MCP_ASSISTANTS_FILE: {error}"))?;
+    let directory = crate::assistants::Directory::parse(&String::from_utf8_lossy(&text), |path| {
+        read_secret(read_file, path, "MCP_ASSISTANTS_FILE token_file")
+    })?;
+    cfg.assistants = Some(directory);
     Ok(())
 }
 

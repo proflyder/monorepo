@@ -191,6 +191,7 @@ fn voice_options(
     voice::Options {
         dispatcher,
         work_thread_id: work_thread.to_owned(),
+        routes: voice::ProfileRoutes::parse(voice::DEFAULT_PROFILE_ROUTES).expect("routes"),
         mode,
         metrics: Arc::new(Metrics::new()),
         clock,
@@ -275,6 +276,7 @@ fn scenario_router(scenario: &str, worlds: &Worlds) -> Router {
         access: None,
         chat: None,
         hermes: None,
+        assistants: None,
         chat_alerts_token: None,
         auth_token: "mcp-contract-token".to_owned(),
         voice_token: Some("voice-contract-token".to_owned()),
@@ -384,6 +386,7 @@ async fn the_real_voice_proxy_client_sees_completed_seq() {
         access: None,
         chat: None,
         hermes: None,
+        assistants: None,
         chat_alerts_token: None,
         auth_token: "mcp-contract-token".to_owned(),
         voice_token: Some("voice-contract-token".to_owned()),

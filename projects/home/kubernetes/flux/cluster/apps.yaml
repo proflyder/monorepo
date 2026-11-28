@@ -362,6 +362,8 @@ spec:
     substituteFrom:
       - kind: ConfigMap
         name: home-app-images
+      - kind: Secret
+        name: flux-app-settings
   healthChecks:
     - apiVersion: helm.toolkit.fluxcd.io/v2
       kind: HelmRelease
@@ -379,6 +381,55 @@ spec:
       kind: Deployment
       name: agent-host-work
       namespace: agent-host-work
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: app-agent-host-personal
+  namespace: flux-system
+spec:
+  interval: 1m
+  retryInterval: 1m
+  timeout: 10m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  path: ./projects/home/kubernetes/agent-host/personal
+  prune: true
+  wait: true
+  suspend: false
+  dependsOn:
+    - name: platform
+    - name: home-app-pins
+  postBuild:
+    substitute:
+      AGENT_HOST_INSTANCE: personal
+    substituteFrom:
+      - kind: ConfigMap
+        name: home-app-images
+      - kind: Secret
+        name: flux-app-settings
+  healthChecks:
+    - apiVersion: helm.toolkit.fluxcd.io/v2
+      kind: HelmRelease
+      name: agent-host-personal
+      namespace: flux-system
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: agent-host-telegram
+      namespace: agent-host-personal
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: agent-host-mcp
+      namespace: agent-host-personal
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: agent-host-api
+      namespace: agent-host-personal
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: agent-host-personal
+      namespace: agent-host-personal
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

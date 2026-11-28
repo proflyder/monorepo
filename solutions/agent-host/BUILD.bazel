@@ -16,15 +16,34 @@ pkg_tar(
     visibility = ["//visibility:private"],
 )
 
+genrule(
+    name = "agent_rpc_cli_binary",
+    srcs = ["@agent_rpc_cli_linux_amd64//:codex-x86_64-unknown-linux-musl"],
+    outs = ["agent-rpc-cli"],
+    cmd = "cp $< $@",
+    visibility = ["//visibility:private"],
+)
+
+pkg_tar(
+    name = "agent_rpc_cli_layer",
+    srcs = [":agent_rpc_cli_binary"],
+    mode = "0755",
+    package_dir = "/opt/agent-rpc-cli/bin",
+    visibility = ["//visibility:private"],
+)
+
 rust_service_image(
     name = "agent-host",
     base = "@distroless_cc_linux_amd64",
     crate_binary = "//solutions/agent-host/crates/agent-host:agent-host",
     env = {
-        "PATH": "/usr/local/bin:/opt/agent-cli/bin:/usr/bin:/bin",
+        "PATH": "/usr/local/bin:/opt/agent-cli/bin:/opt/agent-rpc-cli/bin:/usr/bin:/bin",
         "SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt",
     },
-    extra_tars = [":agent_cli_layer"],
+    extra_tars = [
+        ":agent_cli_layer",
+        ":agent_rpc_cli_layer",
+    ],
     repo = "ghcr.io/proflyder/agent-host",
     user = "65532:65532",
 )

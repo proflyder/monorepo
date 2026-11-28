@@ -103,7 +103,11 @@ pub fn prepare_prompts(config: &InstanceConfig) -> Result<BTreeMap<String, PathB
         std::fs::read_to_string(path)
             .map_err(|error| RunnerError::Config(format!("{}: {error}", path.display())))
     };
-    let persona = read(&config.persona_file)?;
+    let mut persona = read(&config.persona_file)?.trim_end().to_owned();
+    for context in &config.context_files {
+        persona.push_str("\n\n");
+        persona.push_str(read(context)?.trim_end());
+    }
     let dir = config.state_dir.join("prompts");
     std::fs::create_dir_all(&dir)?;
     let mut prompts = BTreeMap::new();

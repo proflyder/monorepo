@@ -3,10 +3,12 @@ package dev.proflyder.home.feature.chat.presentation.sessions
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.proflyder.home.core.model.AssistantChoice
 import dev.proflyder.home.core.model.ChatSession
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.navigation.destination
+import dev.proflyder.home.core.network.AssistantSwitch
 import dev.proflyder.home.core.presentation.StateViewModel
 import dev.proflyder.home.core.ui.SavedStateViewModelFactory
 import dev.proflyder.home.feature.chat.ChatSessionsDestination
@@ -31,6 +33,7 @@ internal data class ChatSessionsUiState(
     val loaded: Boolean = false,
     val failure: RemoteFailure? = null,
     val creating: Boolean = false,
+    val assistants: AssistantChoice = AssistantChoice(),
 ) {
     val visible: List<ChatSession> get() = sessions.filter { it.matches(query) }
 }
@@ -46,6 +49,7 @@ internal sealed interface ChatSessionsIntent {
     data object Create : ChatSessionsIntent
     data class Search(val query: String) : ChatSessionsIntent
     data class Act(val action: SessionAction) : ChatSessionsIntent
+    data class SelectAssistant(val id: String) : ChatSessionsIntent
 }
 
 internal sealed interface ChatSessionsEvent {
@@ -56,9 +60,12 @@ internal sealed interface ChatSessionsEvent {
 internal class ChatSessionsViewModel(
     private val repository: ChatSessionsRepository,
     private val actions: SessionActions,
+    private val assistants: AssistantSwitch,
     archived: Boolean,
 ) : StateViewModel<ChatSessionsUiState, ChatSessionsIntent, ChatSessionsEvent>(ChatSessionsUiState(archived = archived)) {
     init {
+        assistants.choice.onEach { updateState { copy(assistants = it) } }.launchIn(viewModelScope)
+        assistants.refresh()
         repository.sessions.onEach(::onSnapshot).launchIn(viewModelScope)
         launch { report(repository.refresh()) }
     }
@@ -69,6 +76,7 @@ internal class ChatSessionsViewModel(
             ChatSessionsIntent.Create -> create()
             is ChatSessionsIntent.Search -> updateState { copy(query = intent.query) }
             is ChatSessionsIntent.Act -> launch { report(actions.perform(intent.action)) }
+            is ChatSessionsIntent.SelectAssistant -> assistants.select(intent.id)
         }
     }
 
@@ -110,6 +118,7 @@ class ChatSessionsViewModelSource internal constructor(
     override fun create(savedState: SavedStateHandle): ViewModel = ChatSessionsViewModel(
         repository = components.sessions,
         actions = components.sessionActions,
+        assistants = components.assistants,
         archived = savedState.destination(ChatSessionsDestination)?.archived == true,
     )
 }

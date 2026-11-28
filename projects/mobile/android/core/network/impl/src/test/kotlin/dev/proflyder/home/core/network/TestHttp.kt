@@ -19,6 +19,7 @@ internal fun testHttp(
     interceptors: Set<Interceptor> = emptySet(),
     gate: RouteGate = OpenRouteGate,
     forbidden: () -> Set<ModuleForbiddenSink> = { emptySet() },
+    assistant: SelectedAssistant = SelectedAssistant(),
 ): HomeHttp = HomeHttp(
     baseClient = baseClient,
     settings = settings,
@@ -29,6 +30,7 @@ internal fun testHttp(
     io = Dispatchers.IO,
     identity = TestIdentity,
     forbidden = forbidden,
+    assistant = assistant,
 )
 
 internal object TestIdentity : DeviceIdentity {

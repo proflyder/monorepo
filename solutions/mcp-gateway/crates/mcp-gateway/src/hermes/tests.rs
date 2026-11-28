@@ -301,6 +301,7 @@ async fn the_routes_need_the_chat_module() {
         system: None,
         chat: None,
         hermes: Some(Arc::new(panel(None, None))),
+        assistants: None,
         chat_alerts_token: None,
         groups: Vec::new(),
         deps: Arc::new(crate::system::tests::empty_deps()),

@@ -17,6 +17,7 @@ LIB_DEPS = [
     "@crates//:rustls",
     "@crates//:serde",
     "@crates//:serde_json",
+    "@crates//:serde-saphyr",
     "@crates//:thiserror",
     "@crates//:time",
     "@crates//:tokio",

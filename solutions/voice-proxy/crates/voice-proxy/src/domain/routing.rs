@@ -1,5 +1,6 @@
 use voice_contract::{Route, UtteranceResponse};
 
+use super::instances::{GatewayDown, RouteTable};
 use super::profile::Profile;
 use super::sanitize::{ensure_not_question, trim_space};
 
@@ -50,7 +51,7 @@ impl Decision {
 }
 
 #[must_use]
-pub fn decide(profile: Option<Profile>, gateway: GatewayAnswer) -> Decision {
+pub fn decide(profile: Option<Profile>, gateway: GatewayAnswer, routes: &RouteTable) -> Decision {
     let Some(profile) = profile else {
         return Decision {
             handled: true,
@@ -62,9 +63,9 @@ pub fn decide(profile: Option<Profile>, gateway: GatewayAnswer) -> Decision {
     };
     let response = match gateway {
         GatewayAnswer::Failed => {
-            return match profile {
-                Profile::Personal => Decision::forward(Some(profile), "gateway_down_personal"),
-                Profile::Work => {
+            return match routes.on_gateway_down(profile) {
+                GatewayDown::Forward => Decision::forward(Some(profile), "gateway_down_forward"),
+                GatewayDown::Refuse => {
                     Decision::local(profile, SPEECH_AGENTS_DOWN.to_owned(), "gateway_down")
                 }
             };
@@ -126,8 +127,17 @@ pub fn decide(profile: Option<Profile>, gateway: GatewayAnswer) -> Decision {
 mod tests {
     use voice_contract::UtteranceResponse;
 
-    use super::{Decision, GatewayAnswer, SPEECH_AGENTS_DOWN, SPEECH_PROFILE_UNKNOWN, decide};
+    use super::{Decision, GatewayAnswer, SPEECH_AGENTS_DOWN, SPEECH_PROFILE_UNKNOWN};
+    use crate::domain::instances::RouteTable;
     use crate::domain::profile::Profile;
+
+    fn decide(profile: Option<Profile>, gateway: GatewayAnswer) -> Decision {
+        super::decide(
+            profile,
+            gateway,
+            &RouteTable::single("http://upstream.invalid"),
+        )
+    }
 
     fn ok(response: UtteranceResponse) -> GatewayAnswer {
         GatewayAnswer::Ok(response)
@@ -151,7 +161,7 @@ mod tests {
 
         let personal = decide(Some(Profile::Personal), GatewayAnswer::Failed);
         assert!(!personal.handled);
-        assert_eq!(personal.outcome, "gateway_down_personal");
+        assert_eq!(personal.outcome, "gateway_down_forward");
         assert_eq!(personal.profile, Some(Profile::Personal));
     }
 
