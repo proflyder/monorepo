@@ -1,0 +1,452 @@
+mod protocol;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+pub use protocol::{Incoming, TurnTracker, canonical_tool_name};
+
+use crate::cli_stream::{link_skills, prepare_prompts};
+use crate::config::{CliRpcConfig, InstanceConfig, ProcessConfig, ProcessMode};
+use crate::policy::{self, ChannelPolicy};
+use crate::process::{self, AgentProcess, WarmPool};
+use crate::runner::{
+    BoxFuture, Capabilities, Event, FailureKind, Runner, RunnerError, SessionHandle, SessionId,
+    SessionSpec, TurnInput, TurnSender, TurnStream,
+};
+use crate::sessions::{SessionTable, TurnGuard};
+
+struct RpcChannel {
+    mode: ProcessMode,
+    args: Vec<String>,
+    policy: ChannelPolicy,
+    vars: BTreeMap<&'static str, String>,
+}
+
+struct Shared {
+    process: ProcessConfig,
+    thread_params: BTreeMap<String, Value>,
+    turn_params: BTreeMap<String, Value>,
+    state_dir: PathBuf,
+    channels: BTreeMap<String, RpcChannel>,
+    pool: Arc<WarmPool>,
+    next_id: AtomicU64,
+}
+
+pub struct CliRpcRunner {
+    instance: String,
+    shared: Arc<Shared>,
+    sessions: Arc<SessionTable>,
+}
+
+impl CliRpcRunner {
+    pub fn new(config: &InstanceConfig, runner: &CliRpcConfig) -> Result<Arc<Self>, RunnerError> {
+        let policies = policy::resolve(config, &runner.process.default_deny_tools)?;
+        let prompts = prepare_prompts(config)?;
+        if let (Some(link), Some(dir)) = (&runner.skills_link, &config.skills.dir) {
+            link_skills(dir, link)?;
+        }
+        let mut channels = BTreeMap::new();
+        for (name, channel) in &config.channels {
+            let policy = policies[name].clone();
+            let prompt_file = &prompts[name];
+            let mut vars = BTreeMap::new();
+            vars.insert("instance", config.instance.clone());
+            vars.insert("channel", name.clone());
+            vars.insert("system_prompt", std::fs::read_to_string(prompt_file)?);
+            vars.insert(
+                "system_prompt_file",
+                prompt_file.to_string_lossy().into_owned(),
+            );
+            vars.insert("state_dir", config.state_dir.to_string_lossy().into_owned());
+            vars.insert("model", runner.process.model.clone().unwrap_or_default());
+            let mut args = process::expand(&runner.args, &vars);
+            for server in &policy.mcp_servers {
+                let definition = &config.mcp_servers[server];
+                let mut server_vars = vars.clone();
+                server_vars.insert("name", server.clone());
+                server_vars.insert("url", definition.url.clone());
+                server_vars.insert(
+                    "token_env",
+                    definition.token_env.clone().unwrap_or_default(),
+                );
+                args.extend(process::expand(&runner.mcp_server_args, &server_vars));
+            }
+            channels.insert(
+                name.clone(),
+                RpcChannel {
+                    mode: channel.process,
+                    args,
+                    policy,
+                    vars,
+                },
+            );
+        }
+        let pool = WarmPool::new(
+            Duration::from_millis(runner.process.idle_timeout_ms),
+            Duration::from_millis(runner.process.cancel_grace_ms),
+        );
+        Ok(Arc::new(Self {
+            instance: config.instance.clone(),
+            shared: Arc::new(Shared {
+                process: runner.process.clone(),
+                thread_params: runner.thread_params.clone(),
+                turn_params: runner.turn_params.clone(),
+                state_dir: config.state_dir.clone(),
+                channels,
+                pool,
+                next_id: AtomicU64::new(1),
+            }),
+            sessions: Arc::default(),
+        }))
+    }
+}
+
+fn render_params(
+    params: &BTreeMap<String, Value>,
+    vars: &BTreeMap<&'static str, String>,
+) -> serde_json::Map<String, Value> {
+    params
+        .iter()
+        .filter_map(|(key, value)| render_value(value, vars).map(|value| (key.clone(), value)))
+        .collect()
+}
+
+fn render_value(value: &Value, vars: &BTreeMap<&'static str, String>) -> Option<Value> {
+    match value {
+        Value::String(text) => process::expand(&[vec![text.clone()]], vars)
+            .pop()
+            .map(Value::String),
+        Value::Array(items) => Some(Value::Array(
+            items
+                .iter()
+                .filter_map(|item| render_value(item, vars))
+                .collect(),
+        )),
+        Value::Object(map) => Some(Value::Object(
+            map.iter()
+                .filter_map(|(key, value)| {
+                    render_value(value, vars).map(|value| (key.clone(), value))
+                })
+                .collect(),
+        )),
+        other => Some(other.clone()),
+    }
+}
+
+enum Failure {
+    Event(Event),
+    Lost(Event),
+}
+
+impl Shared {
+    fn grace(&self) -> Duration {
+        Duration::from_millis(self.process.cancel_grace_ms)
+    }
+
+    fn id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    async fn request(
+        &self,
+        agent: &mut AgentProcess,
+        channel: &RpcChannel,
+        method: &str,
+        params: Value,
+        deadline: tokio::time::Instant,
+    ) -> Result<Value, Failure> {
+        let id = self.id();
+        let line = json!({ "id": id, "method": method, "params": params }).to_string();
+        if let Err(error) = agent.write_line(&line).await {
+            return Err(Failure::Lost(Event::failed(
+                FailureKind::Crash,
+                format!("cannot write {method}: {error}"),
+            )));
+        }
+        loop {
+            let line = tokio::select! {
+                () = tokio::time::sleep_until(deadline) => {
+                    return Err(Failure::Lost(Event::failed(FailureKind::Timeout, format!("{method} timed out"))));
+                }
+                line = agent.lines.next_line() => line,
+            };
+            let Ok(Some(line)) = line else {
+                return Err(Failure::Lost(Event::failed(
+                    FailureKind::Crash,
+                    format!("agent process ended during {method}"),
+                )));
+            };
+            match protocol::parse(&line) {
+                Incoming::Response {
+                    id: response,
+                    result,
+                } if response == id => {
+                    return result.map_err(|message| {
+                        Failure::Event(Event::failed(process::classify(&message), message))
+                    });
+                }
+                Incoming::ServerRequest { id, method, params } => {
+                    let (reply, _) = protocol::approval(&method, &params, &id, &channel.policy);
+                    let _ = agent.write_line(&reply).await;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn open(
+        &self,
+        channel: &RpcChannel,
+        guard: &mut TurnGuard,
+        deadline: tokio::time::Instant,
+    ) -> Result<AgentProcess, Event> {
+        let command = process::command(&self.process, &channel.args, &self.state_dir);
+        let mut agent = AgentProcess::spawn(command).map_err(|error| {
+            Event::failed(
+                FailureKind::Crash,
+                format!("cannot start agent process: {error}"),
+            )
+        })?;
+        let outcome = self.handshake(&mut agent, channel, guard, deadline).await;
+        match outcome {
+            Ok(()) => Ok(agent),
+            Err(Failure::Event(event)) => {
+                agent.stop(self.grace()).await;
+                Err(event)
+            }
+            Err(Failure::Lost(event)) => {
+                let tail = agent.stderr.text();
+                agent.stop(self.grace()).await;
+                Err(match event {
+                    Event::Failed { kind, message } if !tail.is_empty() => Event::failed(
+                        match process::classify(&tail) {
+                            FailureKind::Agent => kind,
+                            other => other,
+                        },
+                        format!("{message}: {tail}"),
+                    ),
+                    other => other,
+                })
+            }
+        }
+    }
+
+    async fn handshake(
+        &self,
+        agent: &mut AgentProcess,
+        channel: &RpcChannel,
+        guard: &mut TurnGuard,
+        deadline: tokio::time::Instant,
+    ) -> Result<(), Failure> {
+        let client =
+            json!({ "clientInfo": { "name": "agent-host", "version": env!("CARGO_PKG_VERSION") } });
+        self.request(agent, channel, "initialize", client, deadline)
+            .await?;
+        let _ = agent
+            .write_line(&json!({ "method": "initialized" }).to_string())
+            .await;
+        let mut params = render_params(&self.thread_params, &channel.vars);
+        let method = match (&guard.handle.native_id, guard.handle.established) {
+            (Some(thread), true) => {
+                params.insert("threadId".into(), Value::String(thread.clone()));
+                "thread/resume"
+            }
+            _ => "thread/start",
+        };
+        let result = self
+            .request(agent, channel, method, Value::Object(params), deadline)
+            .await?;
+        let thread = result["thread"]["id"].as_str().ok_or_else(|| {
+            Failure::Event(Event::failed(
+                FailureKind::Protocol,
+                format!("{method} returned no thread id"),
+            ))
+        })?;
+        guard.established(Some(thread.to_owned()));
+        Ok(())
+    }
+
+    async fn turn(
+        &self,
+        channel: &RpcChannel,
+        guard: &mut TurnGuard,
+        input: &TurnInput,
+        sender: &TurnSender,
+    ) -> Event {
+        let id = guard.handle.id.clone();
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(self.process.turn_timeout_ms);
+        let mut agent = match self.pool.take(&id).await {
+            Some(agent) => agent,
+            None => match self.open(channel, guard, deadline).await {
+                Ok(agent) => agent,
+                Err(event) => return event,
+            },
+        };
+        let thread = guard.handle.native_id.clone().unwrap_or_default();
+        let mut params = render_params(&self.turn_params, &channel.vars);
+        params.insert("threadId".into(), Value::String(thread.clone()));
+        params.insert(
+            "input".into(),
+            json!([{ "type": "text", "text": input.render() }]),
+        );
+        let started = tokio::select! {
+            () = guard.cancel.cancelled() => Err(Failure::Event(Event::failed(FailureKind::Cancelled, "turn cancelled"))),
+            started = self.request(&mut agent, channel, "turn/start", Value::Object(params), deadline) => started,
+        };
+        let turn_id = match started {
+            Ok(result) => result["turn"]["id"].as_str().unwrap_or_default().to_owned(),
+            Err(Failure::Event(event)) => {
+                self.release(channel, id, agent).await;
+                return event;
+            }
+            Err(Failure::Lost(event)) => {
+                agent.stop(self.grace()).await;
+                return event;
+            }
+        };
+        let mut tracker = TurnTracker::default();
+        let mut interrupt_deadline: Option<tokio::time::Instant> = None;
+        loop {
+            let line = tokio::select! {
+                () = guard.cancel.cancelled(), if interrupt_deadline.is_none() => {
+                    let interrupt = json!({ "id": self.id(), "method": "turn/interrupt", "params": { "threadId": thread, "turnId": turn_id } });
+                    let _ = agent.write_line(&interrupt.to_string()).await;
+                    interrupt_deadline = Some(tokio::time::Instant::now() + self.grace());
+                    continue;
+                }
+                () = sleep_until_some(interrupt_deadline) => {
+                    agent.stop(self.grace()).await;
+                    return Event::failed(FailureKind::Cancelled, "turn cancelled");
+                }
+                () = tokio::time::sleep_until(deadline) => {
+                    agent.stop(self.grace()).await;
+                    return Event::failed(FailureKind::Timeout, "turn timed out");
+                }
+                line = agent.lines.next_line() => line,
+            };
+            let Ok(Some(line)) = line else {
+                return agent.exit_failure(self.grace()).await;
+            };
+            let incoming = protocol::parse(&line);
+            if let Incoming::ServerRequest {
+                id: request,
+                method,
+                params,
+            } = &incoming
+            {
+                let (reply, denied) = protocol::approval(method, params, request, &channel.policy);
+                let _ = agent.write_line(&reply).await;
+                if let Some(name) = denied {
+                    let _ = sender.send(Event::ToolDenied { name }).await;
+                }
+                continue;
+            }
+            for event in tracker.feed(&incoming) {
+                if event.is_terminal() {
+                    let event = match event {
+                        Event::Failed { .. } if interrupt_deadline.is_some() => {
+                            Event::failed(FailureKind::Cancelled, "turn cancelled")
+                        }
+                        other => other,
+                    };
+                    self.release(channel, id, agent).await;
+                    return event;
+                }
+                let _ = sender.send(event).await;
+            }
+        }
+    }
+
+    async fn release(&self, channel: &RpcChannel, id: SessionId, agent: AgentProcess) {
+        match channel.mode {
+            ProcessMode::Warm => self.pool.put(id, agent).await,
+            ProcessMode::Cold => agent.stop(self.grace()).await,
+        }
+    }
+}
+
+async fn sleep_until_some(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+impl Runner for CliRpcRunner {
+    fn kind(&self) -> &'static str {
+        "cli-rpc"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            resume: true,
+            streaming: true,
+            warm_process: true,
+            mcp: true,
+            tool_allowlist: true,
+            cancel: true,
+            caller_session_id: false,
+        }
+    }
+
+    fn start(&self, spec: SessionSpec) -> BoxFuture<'_, Result<SessionHandle, RunnerError>> {
+        Box::pin(async move {
+            if !self.shared.channels.contains_key(&spec.channel) {
+                return Err(RunnerError::UnknownChannel(spec.channel));
+            }
+            self.sessions.start(&self.instance, &spec)
+        })
+    }
+
+    fn resume(&self, handle: SessionHandle) -> BoxFuture<'_, Result<SessionHandle, RunnerError>> {
+        Box::pin(async move {
+            if !self.shared.channels.contains_key(&handle.channel) {
+                return Err(RunnerError::UnknownChannel(handle.channel));
+            }
+            Ok(self.sessions.resume(handle))
+        })
+    }
+
+    fn session(&self, id: &SessionId) -> Option<SessionHandle> {
+        self.sessions.get(id)
+    }
+
+    fn turn(
+        &self,
+        id: SessionId,
+        input: TurnInput,
+    ) -> BoxFuture<'_, Result<TurnStream, RunnerError>> {
+        Box::pin(async move {
+            let mut guard = self.sessions.begin_turn(&id)?;
+            if !self.shared.channels.contains_key(&guard.handle.channel) {
+                return Err(RunnerError::UnknownChannel(guard.handle.channel.clone()));
+            }
+            let shared = Arc::clone(&self.shared);
+            let (sender, stream) = TurnStream::channel();
+            tokio::spawn(async move {
+                let channel = &shared.channels[&guard.handle.channel];
+                let event = shared.turn(channel, &mut guard, &input, &sender).await;
+                drop(guard);
+                let _ = sender.send(event).await;
+            });
+            Ok(stream)
+        })
+    }
+
+    fn cancel(&self, id: SessionId) -> BoxFuture<'_, Result<bool, RunnerError>> {
+        Box::pin(async move { self.sessions.cancel(&id) })
+    }
+
+    fn shutdown(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.sessions.cancel_all();
+            self.shared.pool.stop_all().await;
+        })
+    }
+}

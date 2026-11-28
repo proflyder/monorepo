@@ -1,0 +1,110 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+PACKAGE_VERSION = "0.1.0"
+
+DEPS = [
+    "@crates//:anyhow",
+    "@crates//:clap",
+    "@crates//:futures",
+    "@crates//:libc",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:serde-saphyr",
+    "@crates//:thiserror",
+    "@crates//:tokio",
+    "@crates//:tokio-util",
+    "@crates//:uuid",
+]
+
+rust_library(
+    name = "agent_host",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/main.rs"],
+    ),
+    crate_name = "agent_host",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = PACKAGE_VERSION,
+    deps = DEPS,
+)
+
+rust_binary(
+    name = "agent-host",
+    srcs = ["src/main.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = PACKAGE_VERSION,
+    deps = DEPS + [":agent_host"],
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    crate = ":agent_host",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS,
+)
+
+filegroup(
+    name = "instance_fixture",
+    srcs = glob(["testdata/instance/**"]),
+)
+
+rust_test(
+    name = "runner_tests",
+    size = "small",
+    srcs = ["tests/runners.rs"],
+    data = [
+        "testdata/fake-rpc-cli.sh",
+        "testdata/fake-stream-cli.sh",
+        ":instance_fixture",
+        "//solutions/agent-host:config.example.yaml",
+        "//solutions/agent-host:config.home.example.yaml",
+    ],
+    edition = "2024",
+    env = {
+        "EXAMPLE_CONFIG": "$(rootpath //solutions/agent-host:config.example.yaml)",
+        "HOME_EXAMPLE_CONFIG": "$(rootpath //solutions/agent-host:config.home.example.yaml)",
+        "FAKE_RPC_CLI": "$(rootpath testdata/fake-rpc-cli.sh)",
+        "FAKE_STREAM_CLI": "$(rootpath testdata/fake-stream-cli.sh)",
+        "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
+    },
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        ":agent_host",
+        "@crates//:tempfile",
+    ],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = [
+        ":agent_host",
+        ":agent-host",
+        ":unit_tests",
+        ":runner_tests",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = [
+        ":agent_host",
+        ":agent-host",
+        ":unit_tests",
+        ":runner_tests",
+    ],
+)
