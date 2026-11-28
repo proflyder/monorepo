@@ -69,7 +69,7 @@ mcp_servers:
     url: http://infra.example.invalid/mcp
 toolsets:
   home: [\"mcp__home__*\"]
-  infra: [\"mcp__infra__status*\"]
+  infra: [\"mcp__infra__status\"]
 channels:
   chat:
     prompt_file: prompts/chat.md
@@ -86,9 +86,12 @@ channels:
     reply_budget_ms: 6000
 {runner}
       FAKE_CLI_LOG: {log}
+      HOME: {state}/home
+      AGENT_CONFIG_DIR: {state}/agent
 {extra_process}
 ",
             log = self.log().display(),
+            state = self.root.join("state").display(),
         );
         InstanceConfig::parse(&text, &self.root).expect("config parses")
     }
@@ -103,6 +106,7 @@ channels:
       - [\"--print-stream\"]
       - [\"--strict-tools\", \"--tool-config\", \"{{mcp_config}}\"]
       - [\"--deny-unlisted\"]
+      - [\"--builtin\", \"{{builtin_tools}}\"]
       - [\"--allow\", \"{{allowed_tools}}\"]
       - [\"--deny\", \"{{denied_tools}}\"]
       - [\"--system-file\", \"{{system_prompt_file}}\"]
@@ -110,6 +114,12 @@ channels:
     new_session: [[\"--new-session\", \"{{session_id}}\"]]
     resume_session: [[\"--resume-session\", \"{{session_id}}\"]]
     warm: [[\"--stream-input\"]]
+  guarantees:
+    config_dir_env: AGENT_CONFIG_DIR
+    arg_groups:
+      - [\"--deny-unlisted\"]
+      - [\"--builtin\", \"{{builtin_tools}}\"]
+      - [\"--strict-tools\", \"--tool-config\", \"{{mcp_config}}\"]
   process:
     program: {}
     model: test-model
@@ -129,10 +139,15 @@ channels:
   mcp_server_args:
     - [\"--tool-server\", \"{{name}}={{url}}\"]
     - [\"--tool-server-token-env\", \"{{name}}={{token_env}}\"]
+    - [\"--tool-server-tools\", \"{{name}}={{server_tools}}\"]
   thread_params:
     model: \"{{model}}\"
     instructions: \"{{system_prompt}}\"
     approvals: on-request
+  guarantees:
+    config_dir_env: AGENT_CONFIG_DIR
+    params:
+      approvals: on-request
   process:
     program: {}
     model: test-model
@@ -245,7 +260,7 @@ async fn cli_stream_translates_the_neutral_config() {
         spawns[1]
     );
     assert!(
-        spawns[0].contains("--allow mcp__home__*,mcp__infra__status*"),
+        spawns[0].contains("--allow mcp__home__*,mcp__infra__status"),
         "{}",
         spawns[0]
     );
@@ -255,6 +270,13 @@ async fn cli_stream_translates_the_neutral_config() {
         spawns[0]
     );
     assert!(spawns[0].contains("--deny-unlisted"));
+    assert!(
+        spawns[0].contains("--builtin  --allow"),
+        "empty built-in set is still passed: {}",
+        spawns[0]
+    );
+    assert!(setup.root.join("state/agent").is_dir());
+    assert!(setup.root.join("state/home").is_dir());
     assert!(spawns[0].contains("--model test-model"));
     assert!(!spawns[0].contains("--stream-input"));
 
@@ -412,6 +434,11 @@ async fn cli_rpc_translates_config_and_declines_unlisted_tools() {
         "{spawn}"
     );
     assert!(!spawn.contains("--tool-server-token-env infra"), "{spawn}");
+    assert!(
+        spawn.contains("--tool-server-tools infra=[\"status\"]"),
+        "{spawn}"
+    );
+    assert!(!spawn.contains("--tool-server-tools home="), "{spawn}");
     let start = log
         .lines()
         .find(|line| line.contains("thread/start"))

@@ -7,9 +7,11 @@ PACKAGE_VERSION = "0.1.0"
 
 DEPS = [
     "@crates//:anyhow",
+    "@crates//:axum",
     "@crates//:clap",
     "@crates//:futures",
     "@crates//:libc",
+    "@crates//:rusqlite",
     "@crates//:serde",
     "@crates//:serde_json",
     "@crates//:serde-saphyr",
@@ -81,6 +83,27 @@ rust_test(
     ],
 )
 
+rust_test(
+    name = "api_tests",
+    size = "small",
+    srcs = ["tests/api.rs"],
+    data = [":instance_fixture"],
+    edition = "2024",
+    env = {
+        "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
+    },
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        ":agent_host",
+        "//solutions/mcp-gateway/crates/mcp-gateway:mcp_gateway",
+        "//solutions/voice-proxy/crates/voice-proxy:voice_proxy_lib",
+        "@crates//:http-body-util",
+        "@crates//:reqwest",
+        "@crates//:rustls",
+        "@crates//:tower",
+    ],
+)
+
 extract_cargo_lints(
     name = "workspace_lints",
     manifest = "Cargo.toml",
@@ -95,6 +118,7 @@ rustfmt_test(
         ":agent-host",
         ":unit_tests",
         ":runner_tests",
+        ":api_tests",
     ],
 )
 
@@ -106,5 +130,6 @@ rust_clippy_test(
         ":agent-host",
         ":unit_tests",
         ":runner_tests",
+        ":api_tests",
     ],
 )

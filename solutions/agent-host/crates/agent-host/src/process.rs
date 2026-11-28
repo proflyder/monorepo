@@ -11,6 +11,7 @@ use crate::config::ProcessConfig;
 use crate::runner::FailureKind;
 
 const STDERR_TAIL_BYTES: usize = 4096;
+const ALWAYS_RENDERED: [&str; 1] = ["builtin_tools"];
 
 pub type Vars = BTreeMap<&'static str, String>;
 
@@ -41,7 +42,9 @@ fn substitute(template: &str, vars: &BTreeMap<&str, String>) -> Option<String> {
         let valid_key = !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_');
         out.push_str(&rest[..start]);
         if valid_key {
-            let value = vars.get(key).filter(|value| !value.is_empty())?;
+            let value = vars
+                .get(key)
+                .filter(|value| !value.is_empty() || ALWAYS_RENDERED.contains(&key))?;
             out.push_str(value);
         } else {
             out.push_str(&rest[start..=start + len]);
@@ -75,30 +78,44 @@ pub fn command(process: &ProcessConfig, args: &[String], default_dir: &Path) -> 
     command
 }
 
-#[derive(Clone, Default)]
-pub struct StderrTail(Arc<Mutex<Vec<u8>>>);
+#[derive(Clone)]
+pub struct StderrTail {
+    buffer: Arc<Mutex<Vec<u8>>>,
+    closed: tokio::sync::watch::Receiver<bool>,
+}
 
 impl StderrTail {
     pub fn capture(reader: impl AsyncRead + Unpin + Send + 'static) -> Self {
-        let tail = Self::default();
-        let sink = tail.clone();
+        let (closed_sender, closed) = tokio::sync::watch::channel(false);
+        let tail = Self {
+            buffer: Arc::default(),
+            closed,
+        };
+        let sink = Arc::clone(&tail.buffer);
         tokio::spawn(async move {
             let mut lines = BufReader::new(reader).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                let mut buffer = sink.0.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut buffer = sink.lock().unwrap_or_else(PoisonError::into_inner);
                 buffer.extend_from_slice(line.as_bytes());
                 buffer.push(b'\n');
                 let excess = buffer.len().saturating_sub(STDERR_TAIL_BYTES);
                 buffer.drain(..excess);
             }
+            let _ = closed_sender.send(true);
         });
         tail
     }
 
     #[must_use]
     pub fn text(&self) -> String {
-        let buffer = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let buffer = self.buffer.lock().unwrap_or_else(PoisonError::into_inner);
         String::from_utf8_lossy(&buffer).trim().to_owned()
+    }
+
+    pub async fn final_text(&self, grace: Duration) -> String {
+        let mut closed = self.closed.clone();
+        let _ = tokio::time::timeout(grace, closed.wait_for(|closed| *closed)).await;
+        self.text()
     }
 }
 
@@ -199,7 +216,7 @@ impl AgentProcess {
 
     pub async fn exit_failure(mut self, grace: Duration) -> crate::runner::Event {
         let status = tokio::time::timeout(grace, self.child.wait()).await;
-        let tail = self.stderr.text();
+        let tail = self.stderr.final_text(grace).await;
         let status = match status {
             Ok(Ok(status)) => status.to_string(),
             _ => "unknown status".to_owned(),
