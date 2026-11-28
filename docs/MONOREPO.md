@@ -16,6 +16,7 @@ solutions/               переиспользуемые решения
   voice-proxy/           голосовой прокси для Hermes/Piper TTS
   intercom/              сигналинг WebRTC-звонка телефон ↔ колонка
   phone-push/            доставка на телефон через FCM
+  agent-host/            оболочка ассистента поверх CLI-агента
   wakegrant/             одноразовые гранты входа для WoL-машины
   windows-logon-provider/ Windows Credential Provider (Rust, Bazel)
   heartbeat/             внешний dead-man switch (Cloudflare Worker)

@@ -1,0 +1,407 @@
+mod parse;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::json;
+
+pub use parse::StreamParser;
+
+use crate::config::{
+    CliStreamArgs, CliStreamConfig, InstanceConfig, McpServer, ProcessConfig, ProcessMode,
+};
+use crate::policy::{self, ChannelPolicy};
+use crate::process::{self, AgentProcess, Pumped, WarmPool};
+use crate::runner::{
+    BoxFuture, Capabilities, Event, FailureKind, Runner, RunnerError, SessionHandle, SessionId,
+    SessionSpec, TurnInput, TurnSender, TurnStream,
+};
+use crate::sessions::{SessionTable, TurnGuard};
+
+struct ChannelSetup {
+    mode: ProcessMode,
+    vars: BTreeMap<&'static str, String>,
+}
+
+struct Shared {
+    process: ProcessConfig,
+    args: CliStreamArgs,
+    state_dir: PathBuf,
+    channels: BTreeMap<String, ChannelSetup>,
+    warm: Arc<WarmPool>,
+}
+
+pub struct CliStreamRunner {
+    instance: String,
+    shared: Arc<Shared>,
+    sessions: Arc<SessionTable>,
+}
+
+impl CliStreamRunner {
+    pub fn new(
+        config: &InstanceConfig,
+        runner: &CliStreamConfig,
+    ) -> Result<Arc<Self>, RunnerError> {
+        let policies = policy::resolve(config, &runner.process.default_deny_tools)?;
+        let prompts = prepare_prompts(config)?;
+        if let (Some(link), Some(dir)) = (&runner.skills_link, &config.skills.dir) {
+            link_skills(dir, link)?;
+        }
+        let mcp_dir = config.state_dir.join("mcp");
+        std::fs::create_dir_all(&mcp_dir)?;
+        let mut channels = BTreeMap::new();
+        for (name, channel) in &config.channels {
+            let policy = &policies[name];
+            let mcp_config = mcp_dir.join(format!("{name}.json"));
+            write_mcp_config(&mcp_config, &config.mcp_servers, policy)?;
+            let mut vars = BTreeMap::new();
+            vars.insert("instance", config.instance.clone());
+            vars.insert("channel", name.clone());
+            vars.insert("system_prompt_file", path_string(&prompts[name]));
+            vars.insert("persona_file", path_string(&config.persona_file));
+            vars.insert("mcp_config", path_string(&mcp_config));
+            vars.insert("allowed_tools", policy.allow.join(","));
+            vars.insert("denied_tools", policy.deny.join(","));
+            vars.insert("state_dir", path_string(&config.state_dir));
+            vars.insert("model", runner.process.model.clone().unwrap_or_default());
+            channels.insert(
+                name.clone(),
+                ChannelSetup {
+                    mode: channel.process,
+                    vars,
+                },
+            );
+        }
+        let warm = WarmPool::new(
+            Duration::from_millis(runner.process.idle_timeout_ms),
+            Duration::from_millis(runner.process.cancel_grace_ms),
+        );
+        Ok(Arc::new(Self {
+            instance: config.instance.clone(),
+            shared: Arc::new(Shared {
+                process: runner.process.clone(),
+                args: runner.args.clone(),
+                state_dir: config.state_dir.clone(),
+                channels,
+                warm,
+            }),
+            sessions: Arc::default(),
+        }))
+    }
+
+    pub async fn warm_processes(&self) -> usize {
+        self.shared.warm.count().await
+    }
+}
+
+pub fn prepare_prompts(config: &InstanceConfig) -> Result<BTreeMap<String, PathBuf>, RunnerError> {
+    let read = |path: &Path| {
+        std::fs::read_to_string(path)
+            .map_err(|error| RunnerError::Config(format!("{}: {error}", path.display())))
+    };
+    let persona = read(&config.persona_file)?;
+    let dir = config.state_dir.join("prompts");
+    std::fs::create_dir_all(&dir)?;
+    let mut prompts = BTreeMap::new();
+    for (name, channel) in &config.channels {
+        let mut text = persona.trim_end().to_owned();
+        if let Some(prompt) = &channel.prompt_file {
+            text.push_str("\n\n");
+            text.push_str(read(prompt)?.trim_end());
+        }
+        text.push('\n');
+        let path = dir.join(format!("{name}.md"));
+        std::fs::write(&path, text)?;
+        prompts.insert(name.clone(), path);
+    }
+    Ok(prompts)
+}
+
+pub fn link_skills(dir: &Path, link: &Path) -> Result<(), RunnerError> {
+    if let Some(parent) = link.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::symlink_metadata(link) {
+        Ok(meta) if meta.file_type().is_symlink() => std::fs::remove_file(link)?,
+        Ok(_) => {
+            return Err(RunnerError::Config(format!(
+                "skills_link {} exists and is not a symlink",
+                link.display()
+            )));
+        }
+        Err(_) => {}
+    }
+    std::os::unix::fs::symlink(dir, link)?;
+    Ok(())
+}
+
+fn write_mcp_config(
+    path: &Path,
+    servers: &BTreeMap<String, McpServer>,
+    policy: &ChannelPolicy,
+) -> Result<(), RunnerError> {
+    let mut entries = serde_json::Map::new();
+    for name in &policy.mcp_servers {
+        let server = &servers[name];
+        let mut entry = json!({ "type": "http", "url": server.url });
+        if let Some(env) = &server.token_env {
+            entry["headers"] = json!({ "Authorization": format!("Bearer ${{{env}}}") });
+        }
+        entries.insert(name.clone(), entry);
+    }
+    let text = serde_json::to_string_pretty(&json!({ "mcpServers": entries }))
+        .map_err(|error| RunnerError::Config(error.to_string()))?;
+    std::fs::write(path, text)?;
+    Ok(())
+}
+
+fn path_string(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+impl Shared {
+    fn args(&self, setup: &ChannelSetup, handle: &SessionHandle, mode: ProcessMode) -> Vec<String> {
+        let mut vars = setup.vars.clone();
+        vars.insert("session_id", handle.id.to_string());
+        let session = if handle.established {
+            &self.args.resume_session
+        } else {
+            &self.args.new_session
+        };
+        let tail = match mode {
+            ProcessMode::Cold => &self.args.cold,
+            ProcessMode::Warm => &self.args.warm,
+        };
+        let mut args = process::expand(&self.args.base, &vars);
+        args.extend(process::expand(session, &vars));
+        args.extend(process::expand(tail, &vars));
+        args
+    }
+
+    fn spawn(
+        &self,
+        setup: &ChannelSetup,
+        handle: &SessionHandle,
+        mode: ProcessMode,
+    ) -> Result<AgentProcess, Event> {
+        let args = self.args(setup, handle, mode);
+        AgentProcess::spawn(process::command(&self.process, &args, &self.state_dir)).map_err(
+            |error| {
+                Event::failed(
+                    FailureKind::Crash,
+                    format!("cannot start agent process: {error}"),
+                )
+            },
+        )
+    }
+
+    fn grace(&self) -> Duration {
+        Duration::from_millis(self.process.cancel_grace_ms)
+    }
+
+    fn deadline(&self) -> tokio::time::Instant {
+        tokio::time::Instant::now() + Duration::from_millis(self.process.turn_timeout_ms)
+    }
+
+    async fn cold(
+        &self,
+        setup: &ChannelSetup,
+        guard: &mut TurnGuard,
+        input: &TurnInput,
+        sender: &TurnSender,
+    ) -> Event {
+        let mut agent = match self.spawn(setup, &guard.handle, ProcessMode::Cold) {
+            Ok(agent) => agent,
+            Err(event) => return event,
+        };
+        let prompt = input.render();
+        let written = agent.send_and_close(&prompt).await;
+        if let Err(error) = written {
+            agent.stop(self.grace()).await;
+            return Event::failed(FailureKind::Crash, format!("cannot send prompt: {error}"));
+        }
+        let mut parser = StreamParser::default();
+        let deadline = self.deadline();
+        let pumped = process::pump(&mut agent, &guard.cancel, deadline, sender, |line| {
+            parser.feed(line)
+        })
+        .await;
+        if parser.initialized {
+            guard.established(parser.native_session.clone());
+        }
+        match pumped {
+            Pumped::Terminal(event) => {
+                let grace = self.grace();
+                tokio::spawn(async move {
+                    if tokio::time::timeout(grace, agent.child.wait())
+                        .await
+                        .is_err()
+                    {
+                        agent.stop(grace).await;
+                    }
+                });
+                event
+            }
+            Pumped::Eof => agent.exit_failure(self.grace()).await,
+            Pumped::Cancelled => {
+                agent.stop(self.grace()).await;
+                Event::failed(FailureKind::Cancelled, "turn cancelled")
+            }
+            Pumped::TimedOut => {
+                agent.stop(self.grace()).await;
+                Event::failed(FailureKind::Timeout, "turn timed out")
+            }
+        }
+    }
+
+    async fn warm(
+        &self,
+        setup: &ChannelSetup,
+        guard: &mut TurnGuard,
+        input: &TurnInput,
+        sender: &TurnSender,
+    ) -> Event {
+        let id = guard.handle.id.clone();
+        let message = json!({
+            "type": "user",
+            "message": { "role": "user", "content": [{ "type": "text", "text": input.render() }] },
+        })
+        .to_string();
+        let mut agent = match self.warm.take(&id).await {
+            Some(mut agent) => {
+                if agent.write_line(&message).await.is_ok() {
+                    agent
+                } else {
+                    agent.stop(self.grace()).await;
+                    match self.fresh_warm(setup, guard, &message).await {
+                        Ok(agent) => agent,
+                        Err(event) => return event,
+                    }
+                }
+            }
+            None => match self.fresh_warm(setup, guard, &message).await {
+                Ok(agent) => agent,
+                Err(event) => return event,
+            },
+        };
+        let mut parser = StreamParser::default();
+        let deadline = self.deadline();
+        let pumped = process::pump(&mut agent, &guard.cancel, deadline, sender, |line| {
+            parser.feed(line)
+        })
+        .await;
+        if parser.initialized {
+            guard.established(parser.native_session.clone());
+        }
+        match pumped {
+            Pumped::Terminal(event) => {
+                self.warm.put(id, agent).await;
+                event
+            }
+            Pumped::Eof => agent.exit_failure(self.grace()).await,
+            Pumped::Cancelled => {
+                agent.stop(self.grace()).await;
+                Event::failed(FailureKind::Cancelled, "turn cancelled")
+            }
+            Pumped::TimedOut => {
+                agent.stop(self.grace()).await;
+                Event::failed(FailureKind::Timeout, "turn timed out")
+            }
+        }
+    }
+
+    async fn fresh_warm(
+        &self,
+        setup: &ChannelSetup,
+        guard: &TurnGuard,
+        message: &str,
+    ) -> Result<AgentProcess, Event> {
+        let mut agent = self.spawn(setup, &guard.handle, ProcessMode::Warm)?;
+        if let Err(error) = agent.write_line(message).await {
+            agent.stop(self.grace()).await;
+            return Err(Event::failed(
+                FailureKind::Crash,
+                format!("cannot send prompt: {error}"),
+            ));
+        }
+        Ok(agent)
+    }
+}
+
+impl Runner for CliStreamRunner {
+    fn kind(&self) -> &'static str {
+        "cli-stream"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            resume: true,
+            streaming: true,
+            warm_process: true,
+            mcp: true,
+            tool_allowlist: true,
+            cancel: true,
+            caller_session_id: true,
+        }
+    }
+
+    fn start(&self, spec: SessionSpec) -> BoxFuture<'_, Result<SessionHandle, RunnerError>> {
+        Box::pin(async move {
+            if !self.shared.channels.contains_key(&spec.channel) {
+                return Err(RunnerError::UnknownChannel(spec.channel));
+            }
+            self.sessions.start(&self.instance, &spec)
+        })
+    }
+
+    fn resume(&self, handle: SessionHandle) -> BoxFuture<'_, Result<SessionHandle, RunnerError>> {
+        Box::pin(async move {
+            if !self.shared.channels.contains_key(&handle.channel) {
+                return Err(RunnerError::UnknownChannel(handle.channel));
+            }
+            Ok(self.sessions.resume(handle))
+        })
+    }
+
+    fn session(&self, id: &SessionId) -> Option<SessionHandle> {
+        self.sessions.get(id)
+    }
+
+    fn turn(
+        &self,
+        id: SessionId,
+        input: TurnInput,
+    ) -> BoxFuture<'_, Result<TurnStream, RunnerError>> {
+        Box::pin(async move {
+            let mut guard = self.sessions.begin_turn(&id)?;
+            if !self.shared.channels.contains_key(&guard.handle.channel) {
+                return Err(RunnerError::UnknownChannel(guard.handle.channel.clone()));
+            }
+            let shared = Arc::clone(&self.shared);
+            let (sender, stream) = TurnStream::channel();
+            tokio::spawn(async move {
+                let setup = &shared.channels[&guard.handle.channel];
+                let event = match setup.mode {
+                    ProcessMode::Cold => shared.cold(setup, &mut guard, &input, &sender).await,
+                    ProcessMode::Warm => shared.warm(setup, &mut guard, &input, &sender).await,
+                };
+                drop(guard);
+                let _ = sender.send(event).await;
+            });
+            Ok(stream)
+        })
+    }
+
+    fn cancel(&self, id: SessionId) -> BoxFuture<'_, Result<bool, RunnerError>> {
+        Box::pin(async move { self.sessions.cancel(&id) })
+    }
+
+    fn shutdown(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.sessions.cancel_all();
+            self.shared.warm.stop_all().await;
+        })
+    }
+}
