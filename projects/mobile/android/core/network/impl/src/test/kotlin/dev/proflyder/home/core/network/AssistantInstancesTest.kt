@@ -79,7 +79,7 @@ class AssistantInstancesTest {
         switch.select("work")
         switch.select("unknown")
         assertEquals("work", switch.choice.value.selectedId)
-        server.enqueue(MockResponse().setBody("""{"available":true,"agents":[]}"""))
+        server.enqueue(MockResponse().setBody(checkNotNull(javaClass.getResource("/fixtures/hermes/agents.json")).readText()))
         HttpHermesPanelClient(http).agents()
         assertEquals("work", server.takeRequest().getHeader(AssistantInstanceInterceptor.HEADER))
         server.enqueue(MockResponse().setBody(fixture()))
