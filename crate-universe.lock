@@ -1,5 +1,5 @@
 {
-  "checksum": "907f33c672f979d0681e4cea3d25fb21d11572f9c075227ab5d9885075b69961",
+  "checksum": "ceba4f3e933fbdc503c57ed3fa6914231146d601bf52e6d197cc5795ebaa26ba",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -506,6 +506,10 @@
           {
             "id": "reqwest 0.13.5",
             "target": "reqwest"
+          },
+          {
+            "id": "rustls 0.23.46",
+            "target": "rustls"
           },
           {
             "id": "tempfile 3.27.0",

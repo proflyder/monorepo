@@ -33,6 +33,7 @@ uuid = { workspace = true }
 http-body-util = { workspace = true }
 mcp-gateway = { path = "../../../mcp-gateway/crates/mcp-gateway" }
 reqwest = { workspace = true }
+rustls = { workspace = true }
 tower = { workspace = true }
 voice-proxy = { path = "../../../voice-proxy/crates/voice-proxy" }
 tempfile = { workspace = true }

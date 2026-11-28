@@ -223,8 +223,9 @@ impl Shared {
                 Err(event)
             }
             Err(Failure::Lost(event)) => {
-                let tail = agent.stderr.text();
+                let stderr = agent.stderr.clone();
                 agent.stop(self.grace()).await;
+                let tail = stderr.final_text(self.grace()).await;
                 Err(match event {
                     Event::Failed { kind, message } if !tail.is_empty() => Event::failed(
                         match process::classify(&tail) {

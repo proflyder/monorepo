@@ -82,6 +82,7 @@ async fn start() -> Server {
 }
 
 fn http() -> reqwest::Client {
+    let _already_installed = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()

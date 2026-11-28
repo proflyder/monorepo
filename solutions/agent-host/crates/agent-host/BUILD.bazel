@@ -99,6 +99,7 @@ rust_test(
         "//solutions/voice-proxy/crates/voice-proxy:voice_proxy_lib",
         "@crates//:http-body-util",
         "@crates//:reqwest",
+        "@crates//:rustls",
         "@crates//:tower",
     ],
 )
