@@ -1,0 +1,458 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use agent_host::api::{ApiState, router};
+use agent_host::fake::FakeRunner;
+use agent_host::host::Host;
+use agent_host::store::Store;
+use agent_host::{InstanceConfig, Runner};
+use axum::body::Body;
+use axum::http::Request;
+use http_body_util::BodyExt;
+use mcp_gateway::chat::hermes::{Client as ChatClient, HermesApi, Turn, TurnEvent};
+use mcp_gateway::hermes::catalog::{CatalogApi, toolsets as gateway_toolsets};
+use mcp_gateway::hermes::history::{Health, HistoryApi, RelayClient};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const KEY: &str = "contract-key";
+
+fn instance_dir() -> PathBuf {
+    let path = std::env::var("INSTANCE_DIR").map_or_else(
+        |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/instance"),
+        PathBuf::from,
+    );
+    std::fs::canonicalize(path).expect("instance dir")
+}
+
+fn config() -> InstanceConfig {
+    let text = "
+instance: contract
+state_dir: state
+persona_file: persona.md
+skills:
+  dir: skills
+  enabled: [report]
+mcp_servers:
+  home:
+    url: http://home.example.invalid/mcp
+    description: Home Assistant
+  infra:
+    url: http://infra.example.invalid/mcp
+toolsets:
+  home: [\"mcp__home__*\"]
+channels:
+  app:
+    toolsets: [home]
+    mcp_servers: [home]
+  voice:
+    toolsets: [home]
+runner:
+  kind: fake
+api:
+  listen: 127.0.0.1:0
+  key_env: UNUSED
+  model_id: hermes-agent
+  completions_channel: voice
+  sessions_channel: app
+";
+    InstanceConfig::parse(text, &instance_dir()).expect("config")
+}
+
+struct Server {
+    base: String,
+    _task: tokio::task::JoinHandle<()>,
+}
+
+async fn start() -> Server {
+    let config = Arc::new(config());
+    let runner: Arc<dyn Runner> = FakeRunner::new(config.instance.clone());
+    let store = Arc::new(Store::in_memory().expect("store"));
+    let api = config.api.clone().expect("api");
+    let state = ApiState::new(Host::new(config, runner, store), api, KEY.to_owned());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("address"));
+    let task = tokio::spawn(async move {
+        axum::serve(listener, router(state)).await.expect("serve");
+    });
+    Server { base, _task: task }
+}
+
+fn http() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .expect("client")
+}
+
+async fn get(server: &Server, path: &str) -> (u16, Value) {
+    let response = http()
+        .get(format!("{}{path}", server.base))
+        .bearer_auth(KEY)
+        .send()
+        .await
+        .expect("get");
+    let status = response.status().as_u16();
+    (
+        status,
+        serde_json::from_str(&response.text().await.unwrap_or_default()).unwrap_or(Value::Null),
+    )
+}
+
+async fn completion(server: &Server, body: &Value) -> reqwest::Response {
+    http()
+        .post(format!("{}/v1/chat/completions", server.base))
+        .bearer_auth(KEY)
+        .header("Content-Type", "application/json")
+        .body(serde_json::to_string(body).unwrap())
+        .send()
+        .await
+        .expect("completion")
+}
+
+fn sse_data(body: &str) -> Vec<String> {
+    body.split("\n\n")
+        .filter_map(|block| block.lines().find_map(|line| line.strip_prefix("data: ")))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn health_models_capabilities_and_auth() {
+    let server = start().await;
+    let health: Value = http()
+        .get(format!("{}/health", server.base))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap()
+        .parse::<Value>()
+        .unwrap();
+    assert_eq!(health["status"], "ok");
+    let unauthorized = http()
+        .get(format!("{}/v1/models", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauthorized.status().as_u16(), 401);
+    let wrong = http()
+        .get(format!("{}/v1/models", server.base))
+        .bearer_auth("nope")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong.status().as_u16(), 401);
+    let (status, models) = get(&server, "/v1/models").await;
+    assert_eq!(status, 200);
+    assert_eq!(models["object"], "list");
+    assert_eq!(models["data"][0]["id"], "hermes-agent");
+    let (_, capabilities) = get(&server, "/v1/capabilities").await;
+    assert_eq!(capabilities["features"]["chat_completions"], true);
+    let relay = RelayClient::new(&server.base, KEY.to_owned()).expect("relay");
+    assert!(matches!(relay.health().await, Health::Up { version } if !version.is_empty()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn catalog_is_read_by_the_gateway_client() {
+    let server = start().await;
+    let relay = RelayClient::new(&server.base, KEY.to_owned()).expect("relay");
+    let skills = relay.skills().await.expect("skills");
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0].name, "report");
+    assert_eq!(
+        skills[0].description,
+        "Collect a short status report from the allowed tools."
+    );
+    let toolsets = gateway_toolsets(Some(relay.toolsets().await));
+    assert!(toolsets.available);
+    let names: Vec<(&str, bool)> = toolsets
+        .toolsets
+        .iter()
+        .map(|toolset| (toolset.name.as_str(), toolset.enabled))
+        .collect();
+    assert!(names.contains(&("home", true)), "{names:?}");
+    assert!(names.contains(&("mcp-home", true)), "{names:?}");
+    assert!(names.contains(&("mcp-infra", false)), "{names:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn completions_stream_and_continue_through_the_voice_proxy() {
+    let server = start().await;
+    let upstream =
+        voice_proxy::relay::Upstream::new(&server.base, Duration::from_secs(20)).expect("upstream");
+    let proxy = Arc::new(voice_proxy::api::Proxy::new(voice_proxy::api::Options {
+        upstream,
+        reasoning_effort: "low".to_owned(),
+        max_body: 10 << 20,
+        cancel_phrases: Vec::new(),
+        router: None,
+        clock: Arc::new(voice_proxy::domain::SystemClock),
+    }));
+    let body = json!({ "model": "hermes-agent", "stream": true, "messages": [{ "role": "user", "content": "hello" }] });
+    let request = Request::post("/v1/chat/completions")
+        .header("Authorization", format!("Bearer {KEY}"))
+        .header("Content-Type", "application/json")
+        .header("Accept", "text/event-stream")
+        .body(Body::from(body.to_string()))
+        .expect("request");
+    let response = proxy.router().oneshot(request).await.expect("proxy");
+    assert_eq!(response.status().as_u16(), 200);
+    assert!(
+        response.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream")
+    );
+    let text = String::from_utf8(
+        response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    let data = sse_data(&text);
+    assert_eq!(data.last().map(String::as_str), Some("[DONE]"), "{text}");
+    let content: String = data[..data.len() - 1]
+        .iter()
+        .map(|line| serde_json::from_str::<Value>(line).expect("chunk"))
+        .inspect(|chunk| assert_eq!(chunk["object"], "chat.completion.chunk"))
+        .filter_map(|chunk| {
+            chunk["choices"][0]["delta"]["content"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(content, "new: hello");
+
+    let follow_up = json!({
+        "model": "hermes-agent",
+        "messages": [
+            { "role": "user", "content": "hello" },
+            { "role": "assistant", "content": "new: hello" },
+            { "role": "user", "content": "again" },
+        ],
+    });
+    let response: Value =
+        serde_json::from_str(&completion(&server, &follow_up).await.text().await.unwrap())
+            .expect("response");
+    let reply = response["choices"][0]["message"]["content"].clone();
+    assert_eq!(
+        reply.as_str().unwrap_or_default(),
+        "resumed: again",
+        "continued conversation reuses the session"
+    );
+    let (_, sessions) = get(&server, "/api/sessions?source=api_server").await;
+    assert_eq!(
+        sessions["data"].as_array().map(Vec::len),
+        Some(1),
+        "{sessions}"
+    );
+
+    let fresh = json!({ "messages": [{ "role": "system", "content": "be short" }, { "role": "user", "content": "other" }] });
+    let response: Value =
+        serde_json::from_str(&completion(&server, &fresh).await.text().await.unwrap())
+            .expect("response");
+    let reply = response["choices"][0]["message"]["content"].clone();
+    assert!(
+        reply
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("new: Caller instructions:"),
+        "{reply}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn completions_reject_bad_requests() {
+    let server = start().await;
+    let response = completion(&server, &json!({ "messages": [] })).await;
+    assert_eq!(response.status().as_u16(), 400);
+    let response = completion(
+        &server,
+        &json!({ "messages": [{ "role": "assistant", "content": "x" }] }),
+    )
+    .await;
+    assert_eq!(response.status().as_u16(), 400);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn app_chat_runs_through_the_gateway_chat_client() {
+    let server = start().await;
+    let client = ChatClient::new(&server.base, KEY.to_owned(), "app prompt".to_owned())
+        .expect("chat client");
+    let (sink, mut events) = tokio::sync::mpsc::channel(64);
+    client
+        .run(
+            Turn {
+                session: "home-app",
+                title: Some("Home app"),
+                message: json!("use a tool please"),
+            },
+            sink,
+        )
+        .await;
+    let mut seen = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        seen.push(event);
+    }
+    assert!(
+        seen.contains(&TurnEvent::Tool {
+            name: "fake_tool".into(),
+            done: false
+        }),
+        "{seen:?}"
+    );
+    assert!(
+        seen.contains(&TurnEvent::Tool {
+            name: "fake_tool".into(),
+            done: true
+        }),
+        "{seen:?}"
+    );
+    assert_eq!(
+        seen.last(),
+        Some(&TurnEvent::Completed("new: use a tool please".into())),
+        "{seen:?}"
+    );
+
+    let (sink, mut events) = tokio::sync::mpsc::channel(64);
+    client
+        .run(
+            Turn {
+                session: "home-app",
+                title: None,
+                message: json!([{ "type": "text", "text": "second" }]),
+            },
+            sink,
+        )
+        .await;
+    let mut last = None;
+    while let Ok(event) = events.try_recv() {
+        last = Some(event);
+    }
+    assert_eq!(last, Some(TurnEvent::Completed("resumed: second".into())));
+
+    assert_eq!(client.title("home-app").await.as_deref(), Some("Home app"));
+    client
+        .patch("home-app", json!({ "title": "Renamed" }))
+        .await
+        .expect("patch");
+    assert_eq!(client.title("home-app").await.as_deref(), Some("Renamed"));
+
+    let relay = RelayClient::new(&server.base, KEY.to_owned()).expect("relay");
+    let list = relay.sessions("api_server").await.expect("sessions");
+    assert!(
+        list.data
+            .iter()
+            .any(|row| row.id == "home-app" && row.last_active.is_some())
+    );
+    let messages = relay.messages("home-app").await.expect("messages");
+    let roles: Vec<&str> = messages.iter().map(|row| row.role.as_str()).collect();
+    assert_eq!(roles, ["user", "tool", "assistant", "user", "assistant"]);
+    assert_eq!(messages[2].content, json!("new: use a tool please"));
+    assert_eq!(messages[2].finish_reason.as_deref(), Some("stop"));
+    assert_eq!(messages[1].tool_name.as_deref(), Some("fake_tool"));
+
+    client.delete("home-app").await.expect("delete");
+    let (status, _) = get(&server, "/api/sessions/home-app").await;
+    assert_eq!(status, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_endpoints_follow_the_wire_contract() {
+    let server = start().await;
+    let create = |body: Value| {
+        let base = server.base.clone();
+        async move {
+            http()
+                .post(format!("{base}/api/sessions"))
+                .bearer_auth(KEY)
+                .header("Content-Type", "application/json")
+                .body(serde_json::to_string(&body).unwrap())
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+    let created = create(json!({ "id": "app_1", "title": "One" })).await;
+    assert_eq!(created.status().as_u16(), 201);
+    let created: Value = created.text().await.unwrap().parse().unwrap();
+    assert_eq!(created["object"], "hermes.session");
+    assert_eq!(created["session"]["id"], "app_1");
+    assert_eq!(
+        create(json!({ "id": "app_1" })).await.status().as_u16(),
+        409
+    );
+    assert_eq!(
+        create(json!({ "id": "bad id!" })).await.status().as_u16(),
+        400
+    );
+    let (status, _) = get(&server, "/api/sessions/missing/messages").await;
+    assert_eq!(status, 404);
+    let stream = http()
+        .post(format!("{}/api/sessions/missing/chat/stream", server.base))
+        .bearer_auth(KEY)
+        .header("Content-Type", "application/json")
+        .body(serde_json::to_string(&json!({ "message": "x" })).unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stream.status().as_u16(), 404);
+
+    let stream = http()
+        .post(format!("{}/api/sessions/app_1/chat/stream", server.base))
+        .bearer_auth(KEY)
+        .header("Content-Type", "application/json")
+        .body(
+            serde_json::to_string(&json!({ "message": "hello", "system_message": "ignored" }))
+                .unwrap(),
+        )
+        .send()
+        .await
+        .unwrap();
+    let text = stream.text().await.unwrap();
+    let names: Vec<&str> = text
+        .split("\n\n")
+        .filter_map(|block| block.lines().find_map(|line| line.strip_prefix("event: ")))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "run.started",
+            "message.started",
+            "assistant.delta",
+            "assistant.delta",
+            "assistant.completed",
+            "run.completed",
+            "done"
+        ]
+    );
+    let first: Value = serde_json::from_str(&sse_data(&text)[0]).unwrap();
+    assert_eq!(first["session_id"], "app_1");
+    assert_eq!(first["seq"], 1);
+    assert!(first["run_id"].as_str().unwrap().starts_with("run_"));
+
+    let deleted: Value = http()
+        .delete(format!("{}/api/sessions/app_1", server.base))
+        .bearer_auth(KEY)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap()
+        .parse::<Value>()
+        .unwrap();
+    assert_eq!(
+        deleted,
+        json!({ "object": "hermes.session.deleted", "id": "app_1", "deleted": true })
+    );
+}

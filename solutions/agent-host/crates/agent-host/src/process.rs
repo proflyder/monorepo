@@ -11,6 +11,7 @@ use crate::config::ProcessConfig;
 use crate::runner::FailureKind;
 
 const STDERR_TAIL_BYTES: usize = 4096;
+const ALWAYS_RENDERED: [&str; 1] = ["builtin_tools"];
 
 pub type Vars = BTreeMap<&'static str, String>;
 
@@ -41,7 +42,9 @@ fn substitute(template: &str, vars: &BTreeMap<&str, String>) -> Option<String> {
         let valid_key = !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_');
         out.push_str(&rest[..start]);
         if valid_key {
-            let value = vars.get(key).filter(|value| !value.is_empty())?;
+            let value = vars
+                .get(key)
+                .filter(|value| !value.is_empty() || ALWAYS_RENDERED.contains(&key))?;
             out.push_str(value);
         } else {
             out.push_str(&rest[start..=start + len]);

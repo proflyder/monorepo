@@ -1,5 +1,5 @@
 {
-  "checksum": "4d5b524198b060eb1866c86dc2b2bcf9ada33020de832c1f51bb118be01626eb",
+  "checksum": "907f33c672f979d0681e4cea3d25fb21d11572f9c075227ab5d9885075b69961",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -450,6 +450,10 @@
             "target": "anyhow"
           },
           {
+            "id": "axum 0.8.9",
+            "target": "axum"
+          },
+          {
             "id": "clap 4.6.7",
             "target": "clap"
           },
@@ -460,6 +464,10 @@
           {
             "id": "libc 0.2.191",
             "target": "libc"
+          },
+          {
+            "id": "rusqlite 0.41.1",
+            "target": "rusqlite"
           },
           {
             "id": "serde 1.0.229",
@@ -492,8 +500,20 @@
         ],
         "deps_dev": [
           {
+            "id": "http-body-util 0.1.5",
+            "target": "http_body_util"
+          },
+          {
+            "id": "reqwest 0.13.5",
+            "target": "reqwest"
+          },
+          {
             "id": "tempfile 3.27.0",
             "target": "tempfile"
+          },
+          {
+            "id": "tower 0.5.3",
+            "target": "tower"
           }
         ],
         "edition": "2024"

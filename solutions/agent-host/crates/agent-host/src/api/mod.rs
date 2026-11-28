@@ -1,0 +1,143 @@
+mod catalog;
+mod completions;
+mod sessions;
+mod sse;
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use serde_json::{Value, json};
+
+use crate::config::ApiConfig;
+use crate::host::Host;
+
+pub const PLATFORM: &str = "agent-host";
+const BODY_LIMIT: usize = 12 * 1024 * 1024;
+
+pub struct ApiState {
+    pub host: Host,
+    pub api: ApiConfig,
+    key: String,
+}
+
+pub type Shared = Arc<ApiState>;
+
+impl ApiState {
+    #[must_use]
+    pub fn new(host: Host, api: ApiConfig, key: String) -> Shared {
+        Arc::new(Self { host, api, key })
+    }
+}
+
+pub fn router(state: Shared) -> Router {
+    let protected = Router::new()
+        .route("/v1/models", get(models))
+        .route("/v1/capabilities", get(capabilities))
+        .route("/v1/skills", get(catalog::skills))
+        .route("/v1/toolsets", get(catalog::toolsets))
+        .route("/v1/chat/completions", post(completions::chat_completions))
+        .route("/api/sessions", get(sessions::list).post(sessions::create))
+        .route(
+            "/api/sessions/{id}",
+            get(sessions::read)
+                .patch(sessions::patch)
+                .delete(sessions::delete),
+        )
+        .route("/api/sessions/{id}/messages", get(sessions::messages))
+        .route(
+            "/api/sessions/{id}/chat/stream",
+            post(sessions::chat_stream),
+        )
+        .route_layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            authorize,
+        ));
+    Router::new()
+        .route("/health", get(health))
+        .route("/v1/health", get(health))
+        .merge(protected)
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .with_state(state)
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+}
+
+fn same(left: &[u8], right: &[u8]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+}
+
+async fn authorize(State(state): State<Shared>, request: Request, next: Next) -> Response {
+    match bearer(request.headers()) {
+        Some(token) if same(token.as_bytes(), state.key.as_bytes()) => next.run(request).await,
+        _ => error(
+            StatusCode::UNAUTHORIZED,
+            "Invalid API key",
+            "invalid_api_key",
+        ),
+    }
+}
+
+#[must_use]
+pub fn error(status: StatusCode, message: &str, code: &str) -> Response {
+    let body = json!({
+        "error": { "message": message, "type": "invalid_request_error", "param": null, "code": code }
+    });
+    (status, axum::Json(body)).into_response()
+}
+
+async fn health() -> axum::Json<Value> {
+    axum::Json(
+        json!({ "status": "ok", "platform": PLATFORM, "version": env!("CARGO_PKG_VERSION") }),
+    )
+}
+
+async fn models(State(state): State<Shared>) -> axum::Json<Value> {
+    axum::Json(json!({
+        "object": "list",
+        "data": [{
+            "id": state.api.model_id,
+            "object": "model",
+            "created": crate::store::now() as i64,
+            "owned_by": state.host.config.instance,
+            "permission": [],
+        }],
+    }))
+}
+
+async fn capabilities(State(state): State<Shared>) -> axum::Json<Value> {
+    let runner = state.host.runner.capabilities();
+    axum::Json(json!({
+        "object": "agent_host.capabilities",
+        "platform": PLATFORM,
+        "model": state.api.model_id,
+        "runner": state.host.runner.kind(),
+        "features": {
+            "chat_completions": true,
+            "chat_completions_streaming": true,
+            "sessions": true,
+            "session_chat_stream": true,
+            "skills": true,
+            "toolsets": true,
+            "run_submission": false,
+            "responses": false,
+            "cancel": runner.cancel,
+        },
+    }))
+}

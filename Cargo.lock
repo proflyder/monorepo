@@ -54,9 +54,14 @@ name = "agent-host"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "clap",
  "futures",
+ "http-body-util",
  "libc",
+ "mcp-gateway",
+ "reqwest",
+ "rusqlite",
  "serde",
  "serde-saphyr",
  "serde_json",
@@ -64,7 +69,9 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-util",
+ "tower",
  "uuid",
+ "voice-proxy",
 ]
 
 [[package]]

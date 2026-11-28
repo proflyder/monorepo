@@ -18,6 +18,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    Serve {
+        #[arg(long)]
+        config: PathBuf,
+    },
     Check {
         #[arg(long)]
         config: PathBuf,
@@ -54,6 +58,11 @@ async fn main() -> ExitCode {
 
 async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
+        Command::Serve { config } => {
+            let config = InstanceConfig::load(&config)?;
+            agent_host::serve(config, shutdown_signal()).await?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Check { config } => {
             let config = InstanceConfig::load(&config)?;
             let runner = agent_host::build_runner(&config)?;
@@ -154,5 +163,20 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 ExitCode::SUCCESS
             })
         }
+    }
+}
+
+async fn shutdown_signal() {
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        () = terminate => {}
     }
 }
