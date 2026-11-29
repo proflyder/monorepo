@@ -2,6 +2,8 @@ default: personal
 instances:
   personal:
     title: Личный
+    url: http://agent-host-personal.agent-host-personal.svc.cluster.local:8642
+    token_file: /run/secrets/assistant-keys/personal
     agents: true
   work:
     title: Рабочий

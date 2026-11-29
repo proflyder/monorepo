@@ -2,7 +2,7 @@
 ✅ Всё работает: 6 из 6
 
 В норме
-✅ Голос: Hermes
+✅ Голос: Piper
 ✅ Дом: Home Assistant, Music Assistant
 ✅ Мониторинг: Prometheus
 ✅ Платформа: Flux (приостановлено 1), Каталог отчёта

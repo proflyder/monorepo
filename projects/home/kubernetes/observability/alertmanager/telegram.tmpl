@@ -7,7 +7,7 @@
 
   Each alert carries its Alertmanager fingerprint: the template `Alert` type
   exposes `.Fingerprint` as the 16-hex string that the v2 API also returns.
-  Replying to the Telegram message quotes it back into Hermes/mcp-gateway, where
+  Replying to the Telegram message quotes it back into the personal assistant (agent-host) and mcp-gateway, where
   `infra_alert` resolves it. The message shows the first 12 characters; the
   gateway accepts a 6+ character prefix. Alertmanager has no `trunc` and no
   sprig, so `reReplaceAll` does the shortening.

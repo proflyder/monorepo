@@ -21,7 +21,7 @@
   ├─ Proxmox PVE .26 — Ethernet / Wi-Fi 4addr uplink
   │    ├─ HAOS VM 100 .28 — HA + MA + Matter add-ons
   │    ├─ K3s VM 101 .27 — Traefik, OpenBao, ESO, STT/TTS,
-  │    │                    Hermes, scheduler, currency-bot, observability
+  │    │                    agent-host, scheduler, currency-bot, observability
   │    └─ CT 103 bb .30 — сервер bb, SQLite, плагины profiles/home-dispatcher
   ├─ Станция Midi .13 — Pulsar, ESPHome, Sendspin
   └─ Mac .11 — DHCP, рабочая машина (треды bb, рабочий диспетчер)
@@ -46,14 +46,14 @@
   прокси, read-only публичный путь `/repository/*` через Cloudflare Tunnel.
 - **MCP gateway** — единый MCP-сервер для инфраструктуры: чтение
   Prometheus/Alertmanager/Loki/Kubernetes и подтверждаемый rollout restart.
-  Hermes сам не имеет доступа к Kubernetes API; весь доступ идёт через шлюз
+  Ассистенты (agent-host) сами не имеют доступа к Kubernetes API; весь доступ идёт через шлюз
   (ClusterIP, Bearer, без ingress). Там же группы `bb.read`/`bb.act` для
   личных тредов и голосовой маршрут `/v1/voice/*`; до bb шлюз доходит только
   SSH forced command'ом до CT 103.
 - **bb server (CT 103)** — сервер bb и его SQLite; входящих портов не
   публикует. Домашние сервисы трогают bb только через плагины `profiles`
   (изоляция work/personal и allowlist провайдеров/машин) и `home-dispatcher`
-  (шесть методов для голоса и Hermes). Треды и агенты выполняются на машинах
+  (шесть методов для голоса и ассистентов). Треды и агенты выполняются на машинах
   bb: рабочий диспетчер — Claude Code на рабочем Mac.
 - **Mac** — управление, тесты, recovery; рабочая машина bb.
 
@@ -74,14 +74,14 @@
    профиль не прочитан            → «Не могу подтвердить профиль.»
    work                           → bb home-dispatcher → постоянный тред-диспетчер
    personal + режим агента        → bb home-dispatcher → активный тред
-   иначе                          → Hermes → Piper Puriso
+   иначе                          → agent-host-personal («Колонка») → Piper Puriso
    ```
 
-   В рабочем профиле откат в Hermes запрещён: ошибка остаётся на маршруте
+   В рабочем профиле откат в личный экземпляр запрещён: ошибка остаётся на маршруте
    `bb` с короткой фразой. Поздний ответ треда озвучивается
    `script.schedule_announce`.
 5. Инфраструктурные вопросы («проверь сервисы», «почему не работает X»)
-   Hermes решает через `mcp-gateway` (MCP Streamable HTTP, Bearer): только
+   Личный ассистент решает через `mcp-gateway` (MCP Streamable HTTP, Bearer): только
    чтение, а перезапуск — лишь после голосового/Telegram-подтверждения, одним
    двухшаговым действием. Запуск агента — `bb_prepare_spawn` → подтверждение →
    `bb_confirm`, только личный профиль.
@@ -132,7 +132,7 @@ OpenBao KV v2 secret/k8s/* ──► ESO ClusterSecretStore/openbao
 - **External Secrets Operator** синхронизирует `secret/k8s/*` в Kubernetes
   Secrets приложений; deploy-скрипты их не пишут. Пути — `SECRETS.md`.
 - Входящего CI-доступа в K3s нет. Приватные
-  env приложений лежат в `secret/k8s/flux-system/app-settings`, values Hermes —
+  env приложений лежат в `secret/k8s/flux-system/app-settings`, values релиза `runtime` —
   в `secret/k8s/flux-system/runtime-values`; ESO создаёт из них
   `flux-app-settings`/`runtime-values`, и Flux подставляет их при применении.
 
@@ -148,7 +148,7 @@ OpenBao KV v2 secret/k8s/* ──► ESO ClusterSecretStore/openbao
 ```
 
 - Все приложения (scheduler/executors, wakegrant, intercom, currency-bot,
-  mcp-gateway, hermes) применяет Flux из кластера: CI не входит в VPN, не
+  mcp-gateway, runtime, agent-host) применяет Flux из кластера: CI не входит в VPN, не
   читает OpenBao и не вызывает kubectl/helm. Откат — pins revert (или manifest
   revert), не `kubectl rollout undo`; аварийная заморозка — `flux suspend`.
 - `deploy-home` содержит только `plan`, `pins`, `warm-*`, `native-release` и
@@ -163,8 +163,8 @@ OpenBao KV v2 secret/k8s/* ──► ESO ClusterSecretStore/openbao
   Nexus, платформу и наблюдаемость разворачивает Flux из Git; вручную
   остаются только OpenBao, host-firewall (nftables) и Cloudflare DNS.
 - Сервисные образы собираются Bazel `rules_oci` (distroless) и адресуются по
-  digest в GHCR; `hermes` собирается Docker из upstream-ревизии, юнит имеет
-  builder `mixed`. `home-deploy converge` — только admin-инструмент (drills,
+  digest в GHCR (Docker-сборок нет; юнит может задать пакет на образ —
+  `deploy.bazel_images`). `home-deploy converge` — только admin-инструмент (drills,
   cutover).
 - Режимы исполнения (`execute`, `shadow`, `control-*`) — Git-состояние в
   `scheduler/manifests/kustomization.yaml`; учения — `flux suspend` плюс

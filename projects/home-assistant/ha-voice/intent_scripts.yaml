@@ -308,12 +308,12 @@ StationTimeRouteAlarm:
         route_text: "{{ command | default('') }} будильник {{ time_phrase | default('') }}"
     - service: conversation.process
       data:
-        agent_id: conversation.hermes_agent
+        agent_id: conversation.assistant
         language: ru
         text: "{{ route_text | trim }}"
-      response_variable: hermes_time_reply
+      response_variable: assistant_time_reply
     - stop: "station_time_route"
-      response_variable: hermes_time_reply
+      response_variable: assistant_time_reply
 
 StationTimeRouteTimer:
   speech: *time_route_speech
@@ -322,12 +322,12 @@ StationTimeRouteTimer:
         route_text: "{{ command | default('') }} таймер {{ time_phrase | default('') }}"
     - service: conversation.process
       data:
-        agent_id: conversation.hermes_agent
+        agent_id: conversation.assistant
         language: ru
         text: "{{ route_text | trim }}"
-      response_variable: hermes_time_reply
+      response_variable: assistant_time_reply
     - stop: "station_time_route"
-      response_variable: hermes_time_reply
+      response_variable: assistant_time_reply
 
 StationTimeRouteReminder:
   speech: *time_route_speech
@@ -336,12 +336,12 @@ StationTimeRouteReminder:
         route_text: "{{ command | default('') }} напоминание {{ time_phrase | default('') }}"
     - service: conversation.process
       data:
-        agent_id: conversation.hermes_agent
+        agent_id: conversation.assistant
         language: ru
         text: "{{ route_text | trim }}"
-      response_variable: hermes_time_reply
+      response_variable: assistant_time_reply
     - stop: "station_time_route"
-      response_variable: hermes_time_reply
+      response_variable: assistant_time_reply
 
 StationTimeRouteWake:
   speech: *time_route_speech
@@ -350,12 +350,12 @@ StationTimeRouteWake:
         route_text: "разбуди меня {{ time_phrase | default('') }}"
     - service: conversation.process
       data:
-        agent_id: conversation.hermes_agent
+        agent_id: conversation.assistant
         language: ru
         text: "{{ route_text | trim }}"
-      response_variable: hermes_time_reply
+      response_variable: assistant_time_reply
     - stop: "station_time_route"
-      response_variable: hermes_time_reply
+      response_variable: assistant_time_reply
 
 StationTimeRouteRemind:
   speech: *time_route_speech
@@ -364,12 +364,12 @@ StationTimeRouteRemind:
         route_text: "напомни мне {{ time_phrase | default('') }}"
     - service: conversation.process
       data:
-        agent_id: conversation.hermes_agent
+        agent_id: conversation.assistant
         language: ru
         text: "{{ route_text | trim }}"
-      response_variable: hermes_time_reply
+      response_variable: assistant_time_reply
     - stop: "station_time_route"
-      response_variable: hermes_time_reply
+      response_variable: assistant_time_reply
 
 StationMusicPlayQuery:
   speech:

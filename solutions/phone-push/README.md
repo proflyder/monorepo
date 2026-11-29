@@ -5,7 +5,7 @@
 scheduler'е, FCM-сервис-аккаунт — единственный секрет этого процесса.
 
 ```
-Hermes ──MCP── mcp-gateway ──phone_find / phone_notify──▶ phone-push
+agent-host ──MCP── mcp-gateway ──phone_find / phone_notify──▶ phone-push
                                                              │  GET /v1/push/devices
                                                              ▼
                                                         scheduler (реестр токенов)
@@ -24,7 +24,7 @@ Hermes ──MCP── mcp-gateway ──phone_find / phone_notify──▶ phon
   реестр переживает рестарт; он **не отправляет** ничего, то есть доставка
   остаётся вне планировщика;
 - процесс отправки stateless, его можно катить и перезапускать без миграций, и
-  именно он владеет Google-credential'ом (ни gateway, ни Hermes его не видят).
+  именно он владеет Google-credential'ом (ни gateway, ни ассистенты его не видят).
 
 ## Контракт
 

@@ -12,7 +12,7 @@ Let's Encrypt. Прямые LAN-адреса и NodePort остаются ава
 
 Маршруты (`routes/routes.yaml`): `ha` → HAOS, `grafana`, `alarms` → scheduler,
 `currency` → currency-bot, `control` → ha-control (`/v1/system/`,
-`/v1/chat/` и `/v1/hermes/` → mcp-gateway), `secrets` → secrets-gateway (owner-only API
+`/v1/chat/` и `/v1/assistant/` → mcp-gateway), `secrets` → secrets-gateway (owner-only API
 секретов), `intercom`. `vault` обслуживает
 `openbao/deploy.sh`, `passwords` — `vaultwarden/`, `nexus` — `nexus/`.
 

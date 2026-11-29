@@ -100,7 +100,7 @@ ha-bridge; `home-assistant/backup_*.tar` — в HA onboarding;
    endpoints.
 
 Без server token восстановление datastore невозможно. Не заменять свежий
-Hermes auth старой копией.
+вход CLI ассистентов (`/data/cli-config` на PVC agent-host) старой копией.
 
 ## 4. Станция
 

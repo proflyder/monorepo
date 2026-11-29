@@ -20,11 +20,11 @@ on:
         type: boolean
         default: false
       ha_config:
-        description: ha-config (ha-config-sync, hermes-config)
+        description: ha-config (ha-config-sync)
         type: boolean
         default: false
-      hermes:
-        description: hermes (hermes, voice-proxy, health-exporter)
+      voice_runtime:
+        description: voice-runtime (voice-proxy, health-exporter)
         type: boolean
         default: false
       pulsar:
@@ -78,7 +78,7 @@ jobs:
           INPUT_HA_BRIDGE: ${{ inputs.ha_bridge }}
           INPUT_HOME_SERVICES: ${{ inputs.home_services }}
           INPUT_HA_CONFIG: ${{ inputs.ha_config }}
-          INPUT_HERMES: ${{ inputs.hermes }}
+          INPUT_VOICE_RUNTIME: ${{ inputs.voice_runtime }}
           INPUT_PULSAR: ${{ inputs.pulsar }}
           INPUT_LOGON_PROVIDER: ${{ inputs.logon_provider }}
         run: |
@@ -86,7 +86,7 @@ jobs:
           args=()
           if [[ "$ALL" == "true" ]]; then args+=(--all); fi
           if [[ "$UNITS" != "" ]]; then args+=(--units "$UNITS"); fi
-          for group in scheduler ha_bridge home_services ha_config hermes pulsar logon_provider; do
+          for group in scheduler ha_bridge home_services ha_config voice_runtime pulsar logon_provider; do
             value="$(printenv "INPUT_${group^^}")"
             if [[ "$value" == "true" ]]; then args+=("--${group//_/-}"); fi
           done

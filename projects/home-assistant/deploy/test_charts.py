@@ -25,8 +25,8 @@ class ChartContracts(unittest.TestCase):
     def test_runtime_is_single_writer_and_retains_data(self):
         values = {"nodeName": "example-node", "storage": {
             "data": {"size": "1Gi", "path": "/srv/example/data"}},
-            "workloads": {"example": {"replicas": 1, "containers": [{
-                "name": "example", "image": "example.invalid/runtime:1"}],
+            "workloads": {"piper": {"replicas": 1, "containers": [{
+                "name": "piper", "image": "example.invalid/runtime:1"}],
                 "volumes": []}}}
         with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml") as f:
             yaml.safe_dump(values, f)
@@ -66,41 +66,6 @@ class ChartContracts(unittest.TestCase):
         self.assertNotIn("checksum/source",
                          deployment["spec"]["template"]["metadata"].get("annotations", {}))
         self.assertFalse((HERE / "chart/files/health_exporter.py").exists())
-
-    def test_hermes_gateway_runs_in_the_home_timezone(self):
-        text = (HERE / "flux/helmrelease.yaml").read_text(encoding="utf-8")
-        self.assertIn("name: TZ", text)
-        self.assertIn("value: Asia/Almaty", text)
-        dockerfile = (HERE / "images/hermes/Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("tzdata", dockerfile)
-
-    def test_hermes_config_drift_service_is_opt_in(self):
-        base = {"nodeName": "example-node", "storage": {}, "workloads": {}}
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml") as f:
-            yaml.safe_dump(base, f)
-            f.flush()
-            default = [x for x in yaml.safe_load_all(subprocess.check_output(
-                ["helm", "template", "test", str(HERE / "chart"), "-f", f.name])) if x]
-        self.assertNotIn("hermes-config-drift",
-                         {x["metadata"]["name"] for x in default if x["kind"] == "Service"})
-
-        enabled = dict(base, hermesConfigDrift={"enabled": True})
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml") as f:
-            yaml.safe_dump(enabled, f)
-            f.flush()
-            rendered = [x for x in yaml.safe_load_all(subprocess.check_output(
-                ["helm", "template", "test", str(HERE / "chart"), "-f", f.name])) if x]
-        services = [x for x in rendered if x["kind"] == "Service"
-                    and x["metadata"]["name"] == "hermes-config-drift"]
-        self.assertEqual(len(services), 1)
-        service = services[0]
-        self.assertEqual(service["metadata"]["name"], "hermes-config-drift")
-        self.assertEqual(service["metadata"]["labels"],
-                         {"app.kubernetes.io/name": "hermes-config-drift"})
-        self.assertEqual(service["spec"]["selector"],
-                         {"app.kubernetes.io/name": "hermes"})
-        self.assertEqual(service["spec"]["ports"],
-                         [{"name": "metrics", "port": 9118, "targetPort": 9118}])
 
     def test_every_dashboard_is_packaged_once_with_stable_uid(self):
         rendered = subprocess.check_output(["helm", "template", "dashboards", str(OBS), "-n", "monitoring"])
@@ -148,12 +113,24 @@ class AssistantRoutes(unittest.TestCase):
                 self.assertEqual(instance["key_file"], f"/run/assistant-keys/{name}")
                 self.assertIn(f"agent-host-{name}.agent-host-{name}.svc", instance["upstream"])
 
-    def test_voice_proxy_mounts_routes_and_optional_keys(self):
-        text = self.RELEASE.read_text()
-        self.assertIn("ASSISTANT_ROUTES_FILE", text)
-        self.assertIn("value: /etc/assistant-routes/routes.yaml", text)
-        keys = text[text.index("- name: assistant-keys\n                        secret:"):]
-        self.assertIn("optional: true", keys.split("- name:", 2)[1])
+    def test_both_profiles_reach_agent_host_instances(self):
+        routes = yaml.safe_load(self.ROUTES.read_text())
+        self.assertEqual(routes["profiles"]["personal"]["instance"], "personal")
+        for instance in routes["instances"].values():
+            self.assertNotIn("127.0.0.1", instance["upstream"])
+
+    def test_release_enables_the_voice_proxy_from_flux_settings(self):
+        release = yaml.safe_load(self.RELEASE.read_text())
+        voice = release["spec"]["values"]["voiceProxy"]
+        self.assertEqual(voice, {
+            "enabled": True,
+            "image": "${VOICE_PROXY_IMAGE}",
+            "haUrl": "http://${HAOS_IP}:8123",
+        })
+        targets = [patch["target"]["name"]
+                   for renderer in release["spec"]["postRenderers"]
+                   for patch in renderer["kustomize"]["patches"]]
+        self.assertEqual(targets, ["runtime-health-exporter"])
 
 
 class AlloyPrivacy(unittest.TestCase):

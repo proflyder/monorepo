@@ -1,6 +1,6 @@
 {
   "name": "voice_utterance_routes",
-  "description": "Voice routing: personal goes to Hermes, work to the dispatcher thread, an exact exit phrase turns agent mode off, an unknown profile and empty text are 400, agent mode routes personal phrases to the active thread, the exit phrase must match the whole utterance, and a bridge error stays route \"bb\" with ok:false.",
+  "description": "Voice routing: personal goes to the personal assistant, work to the dispatcher thread, an exact exit phrase turns agent mode off, an unknown profile and empty text are 400, agent mode routes personal phrases to the active thread, the exit phrase must match the whole utterance, and a bridge error stays route \"bb\" with ok:false.",
   "steps": [
     {
       "request": {
@@ -21,7 +21,7 @@
           "Content-Type": "application/json"
         },
         "body": {
-          "route": "hermes"
+          "route": "assistant"
         }
       }
     },
@@ -95,7 +95,7 @@
           "Content-Type": "application/json"
         },
         "body": {
-          "route": "hermes"
+          "route": "assistant"
         }
       }
     },
@@ -217,7 +217,7 @@
           "Content-Type": "application/json"
         },
         "body": {
-          "route": "hermes"
+          "route": "assistant"
         }
       }
     },

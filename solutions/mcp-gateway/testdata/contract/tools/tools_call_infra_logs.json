@@ -93,7 +93,7 @@
           "method": "tools/call",
           "params": {
             "arguments": {
-              "name": "гермес"
+              "name": "пайпер"
             },
             "name": "infra_logs"
           }
@@ -111,7 +111,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Логи Гермес за 15 мин: 2 строк.\",\n  \"details\": {\n    \"service\": \"hermes\",\n    \"source\": \"loki\",\n    \"since\": \"15m0s\",\n    \"lines\": 2,\n    \"text\": \"hermes started\\nAuthorization: Bearer [REDACTED]\\n\",\n    \"truncated\": false\n  }\n}",
+                "text": "{\n  \"speech\": \"Логи Пайпер за 15 мин: 2 строк.\",\n  \"details\": {\n    \"service\": \"piper\",\n    \"source\": \"loki\",\n    \"since\": \"15m0s\",\n    \"lines\": 2,\n    \"text\": \"piper started\\nAuthorization: Bearer [REDACTED]\\n\",\n    \"truncated\": false\n  }\n}",
                 "type": "text"
               }
             ]
@@ -136,7 +136,7 @@
           "params": {
             "arguments": {
               "grep": "authorization",
-              "name": "гермес"
+              "name": "пайпер"
             },
             "name": "infra_logs"
           }
@@ -154,7 +154,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Логи Гермес за 15 мин: 1 строк.\",\n  \"details\": {\n    \"service\": \"hermes\",\n    \"source\": \"loki\",\n    \"since\": \"15m0s\",\n    \"lines\": 1,\n    \"grep\": \"authorization\",\n    \"text\": \"Authorization: Bearer [REDACTED]\\n\",\n    \"truncated\": false\n  }\n}",
+                "text": "{\n  \"speech\": \"Логи Пайпер за 15 мин: 1 строк.\",\n  \"details\": {\n    \"service\": \"piper\",\n    \"source\": \"loki\",\n    \"since\": \"15m0s\",\n    \"lines\": 1,\n    \"grep\": \"authorization\",\n    \"text\": \"Authorization: Bearer [REDACTED]\\n\",\n    \"truncated\": false\n  }\n}",
                 "type": "text"
               }
             ]
@@ -178,7 +178,7 @@
           "method": "tools/call",
           "params": {
             "arguments": {
-              "name": "гермес"
+              "name": "пайпер"
             },
             "name": "infra_logs"
           }
@@ -196,7 +196,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Логи Гермес за 15 мин: 1 строк.\",\n  \"details\": {\n    \"service\": \"hermes\",\n    \"source\": \"loki\",\n    \"since\": \"15m0s\",\n    \"lines\": 1,\n    \"text\": \"абвг\",\n    \"truncated\": true\n  }\n}",
+                "text": "{\n  \"speech\": \"Логи Пайпер за 15 мин: 1 строк.\",\n  \"details\": {\n    \"service\": \"piper\",\n    \"source\": \"loki\",\n    \"since\": \"15m0s\",\n    \"lines\": 1,\n    \"text\": \"абвг\",\n    \"truncated\": true\n  }\n}",
                 "type": "text"
               }
             ]
@@ -239,7 +239,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Логи Планировщик за 15 мин: 3 строк.\",\n  \"details\": {\n    \"service\": \"scheduler\",\n    \"source\": \"pods\",\n    \"since\": \"15m0s\",\n    \"lines\": 3,\n    \"text\": \"== scheduler-1/scheduler ==\\ntick ok\\nERROR alarm not fired\\ntick ok\\n== hermes-7d9f8c6b5-x2x4z/scheduler ==\\n\",\n    \"truncated\": false\n  }\n}",
+                "text": "{\n  \"speech\": \"Логи Планировщик за 15 мин: 3 строк.\",\n  \"details\": {\n    \"service\": \"scheduler\",\n    \"source\": \"pods\",\n    \"since\": \"15m0s\",\n    \"lines\": 3,\n    \"text\": \"== scheduler-1/scheduler ==\\ntick ok\\nERROR alarm not fired\\ntick ok\\n== piper-7d9f8c6b5-x2x4z/scheduler ==\\n\",\n    \"truncated\": false\n  }\n}",
                 "type": "text"
               }
             ]
@@ -305,7 +305,7 @@
           "method": "tools/call",
           "params": {
             "arguments": {
-              "name": "гермес"
+              "name": "пайпер"
             },
             "name": "infra_logs"
           }
@@ -323,7 +323,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Не удалось прочитать логи Гермес из Loki.\",\n  \"details\": {\n    \"error\": \"unexpected EOF\"\n  }\n}",
+                "text": "{\n  \"speech\": \"Не удалось прочитать логи Пайпер из Loki.\",\n  \"details\": {\n    \"error\": \"unexpected EOF\"\n  }\n}",
                 "type": "text"
               }
             ]
@@ -347,7 +347,7 @@
           "method": "tools/call",
           "params": {
             "arguments": {
-              "name": "гермес",
+              "name": "пайпер",
               "since": "soon"
             },
             "name": "infra_logs"

@@ -16,10 +16,8 @@ pub const INSTANCE_HEADER: &str = "x-assistant-instance";
 #[serde(deny_unknown_fields)]
 pub struct EntryFile {
     pub title: String,
-    #[serde(default)]
-    pub url: Option<String>,
-    #[serde(default)]
-    pub token_file: Option<String>,
+    pub url: String,
+    pub token_file: String,
     #[serde(default)]
     pub agents: bool,
 }
@@ -41,7 +39,7 @@ pub struct Upstream {
 pub struct Entry {
     pub id: String,
     pub title: String,
-    pub upstream: Option<Upstream>,
+    pub upstream: Upstream,
     pub agents: bool,
 }
 
@@ -100,17 +98,12 @@ fn entry_of(
             "MCP_ASSISTANTS_FILE: instance {id:?} needs a [a-z0-9-] id and a title"
         ));
     }
-    let upstream = match (entry.url, entry.token_file) {
-        (None, None) => None,
-        (Some(url), Some(file)) => match read_token(&file) {
-            Ok(token) => Some(Upstream { url, token }),
-            Err(_) => return Ok(None),
-        },
-        _ => {
-            return Err(format!(
-                "MCP_ASSISTANTS_FILE: instance {id} needs both url and token_file"
-            ));
-        }
+    let Ok(token) = read_token(&entry.token_file) else {
+        return Ok(None);
+    };
+    let upstream = Upstream {
+        url: entry.url,
+        token,
     };
     Ok(Some(Entry {
         id,
@@ -173,7 +166,7 @@ pub fn router<S: Clone + Send + Sync + 'static>(assistants: Arc<Assistants>) -> 
     Router::new()
         .route("/v1/instances", get(list))
         .route("/v1/chat/{*rest}", any(chat))
-        .route("/v1/hermes/{*rest}", any(panel))
+        .route("/v1/assistant/{*rest}", any(panel))
         .with_state(assistants)
 }
 
@@ -287,6 +280,8 @@ default: personal
 instances:
   personal:
     title: Личный
+    url: http://personal.invalid:8642
+    token_file: /run/keys/personal
     agents: true
   work:
     title: Рабочий
@@ -297,8 +292,7 @@ instances:
     #[test]
     fn the_directory_reads_titles_and_upstream_tokens() {
         let directory = Directory::parse(FILE, |path| {
-            assert_eq!(path, "/run/keys/work");
-            Ok("work-key".to_owned())
+            Ok(path.rsplit('/').next().unwrap_or_default().to_owned() + "-key")
         })
         .expect("directory");
         assert_eq!(directory.default, "personal");
@@ -310,10 +304,10 @@ instances:
         assert_eq!(work.title, "Рабочий");
         assert_eq!(
             work.upstream,
-            Some(Upstream {
+            Upstream {
                 url: "http://work.invalid:8642".to_owned(),
                 token: "work-key".to_owned(),
-            })
+            }
         );
         assert!(!work.agents);
     }
@@ -332,7 +326,13 @@ instances:
 
     #[test]
     fn an_instance_without_a_readable_key_is_skipped() {
-        let directory = Directory::parse(FILE, |_| Err("missing".to_owned())).expect("directory");
+        let directory = Directory::parse(FILE, |path| {
+            if path.ends_with("work") {
+                return Err("missing".to_owned());
+            }
+            Ok("key".to_owned())
+        })
+        .expect("directory");
         assert_eq!(directory.skipped, vec!["work".to_owned()]);
         assert_eq!(directory.entries.len(), 1);
     }
@@ -366,7 +366,7 @@ instances:
                     },
                 ),
             )),
-            panel: Some(Router::new().route("/v1/hermes/voice", get(answer))),
+            panel: Some(Router::new().route("/v1/assistant/voice", get(answer))),
         }
     }
 
@@ -416,7 +416,7 @@ instances:
             (StatusCode::OK, "work".to_owned())
         );
         assert_eq!(
-            call(granted, "/v1/hermes/voice", Some("work")).await,
+            call(granted, "/v1/assistant/voice", Some("work")).await,
             (StatusCode::OK, "work".to_owned())
         );
     }

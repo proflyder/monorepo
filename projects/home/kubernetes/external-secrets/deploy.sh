@@ -31,7 +31,6 @@ chmod 700 "$TMP"
 
 manifests=(
   "$ROOT/projects/home/kubernetes/scheduler/manifests/external-secrets.yaml"
-  "$ROOT/projects/home-assistant/deploy/manifests/external-secrets.yaml"
   "$ROOT/projects/home/kubernetes/currency-bot/manifests/external-secrets.yaml"
   "$ROOT/projects/home/kubernetes/mcp-gateway/manifests/external-secrets.yaml"
   "$ROOT/projects/home/kubernetes/secrets-gateway/manifests/external-secrets.yaml"

@@ -2,13 +2,13 @@
 #
 # K3s (kube-router) enforces NetworkPolicies. Traffic paths:
 #
-#   Hermes pod (hostNetwork, node address) -> mcp-gateway:8080/mcp
+#   the assistant pod (hostNetwork, node address) -> mcp-gateway:8080/mcp
 #   Prometheus (namespace monitoring)      -> mcp-gateway:8080/metrics
 #   kubelet probes                         -> mcp-gateway:8080/healthz (node)
 #   mcp-gateway -> kube-API :6443, Prometheus/Alertmanager/Loki,
 #                  api.telegram.org:443, bb host :22, CoreDNS:53
 #
-# Hermes runs with hostNetwork, so its packets arrive with the node address as
+# the assistant runs with hostNetwork, so its packets arrive with the node address as
 # the source and there is no per-pod identity to select: a podSelector would
 # silently block the voice path. The node address, the pod CIDR and the LAN
 # CIDR are therefore allowed explicitly (the same trade-off already documented
@@ -32,7 +32,7 @@ spec:
   policyTypes:
     - Ingress
   ingress:
-    # Hermes (hostNetwork -> node address), kubelet probes, API-server Service
+    # the assistant (hostNetwork -> node address), kubelet probes, API-server Service
     # proxy used by the deploy smoke, and other in-cluster clients.
     - from:
         - ipBlock:

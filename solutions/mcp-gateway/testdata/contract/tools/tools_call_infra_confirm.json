@@ -255,7 +255,7 @@
           "method": "tools/call",
           "params": {
             "arguments": {
-              "name": "гермес"
+              "name": "пайпер"
             },
             "name": "infra_prepare_restart"
           }
@@ -273,7 +273,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Перезапустить гермес? Текущий разговор прервётся. Подтверждаете?\",\n  \"details\": {\n    \"allowed\": true,\n    \"service\": \"hermes\",\n    \"namespace\": \"home\",\n    \"kind\": \"Deployment\",\n    \"name\": \"hermes\",\n    \"warning\": \"Текущий разговор прервётся.\",\n    \"expiresAt\": \"2026-11-01T12:01:30Z\"\n  }\n}",
+                "text": "{\n  \"speech\": \"Перезапустить пайпер? Текущий разговор прервётся. Подтверждаете?\",\n  \"details\": {\n    \"allowed\": true,\n    \"service\": \"piper\",\n    \"namespace\": \"home\",\n    \"kind\": \"Deployment\",\n    \"name\": \"piper\",\n    \"warning\": \"Текущий разговор прервётся.\",\n    \"expiresAt\": \"2026-11-01T12:01:30Z\"\n  }\n}",
                 "type": "text"
               }
             ]
@@ -313,7 +313,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Перезапущу гермес через 20 секунд.\",\n  \"details\": {\n    \"executed\": false,\n    \"scheduled\": true,\n    \"service\": \"hermes\",\n    \"kind\": \"Deployment\",\n    \"name\": \"hermes\",\n    \"namespace\": \"home\",\n    \"delay\": \"20s\"\n  }\n}",
+                "text": "{\n  \"speech\": \"Перезапущу пайпер через 20 секунд.\",\n  \"details\": {\n    \"executed\": false,\n    \"scheduled\": true,\n    \"service\": \"piper\",\n    \"kind\": \"Deployment\",\n    \"name\": \"piper\",\n    \"namespace\": \"home\",\n    \"delay\": \"20s\"\n  }\n}",
                 "type": "text"
               }
             ]

@@ -2,13 +2,12 @@ use std::io::Write;
 
 use clap::{Arg, ArgAction, Command, error::ErrorKind};
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::process::{SystemCommandRunner, SystemRunner};
+use crate::process::SystemRunner;
 use crate::render::{self, Options};
 use crate::{
-    USAGE, buildid, converge, envfile, hermes, hermesconfig, hermesdrift, manifests, oci,
-    preflight, runtimevalues, state,
+    USAGE, assist, buildid, converge, envfile, manifests, oci, preflight, runtimevalues, state,
 };
 
 const NOT_IMPLEMENTED: &[&str] = &[];
@@ -24,7 +23,7 @@ const KNOWN_COMMANDS: &[&str] = &[
     "runtime",
     "eso",
     "secret",
-    "hermes",
+    "assist-smoke",
 ];
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -129,7 +128,7 @@ fn dispatch(
         Some(("converge", sub)) => run_converge(sub, stdout),
         Some(("state", sub)) => run_state(sub, stdout),
         Some(("preflight", sub)) => run_preflight(sub, stdout),
-        Some(("hermes", sub)) => run_hermes(sub, stdout, stderr),
+        Some(("assist-smoke", sub)) => run_assist_smoke(sub, stdout),
         Some(("runtime", sub)) => run_runtime(sub, stdout),
         Some(("eso", sub)) => run_eso(sub, stdout),
         Some(("secret", sub)) => run_secret(sub, stdout),
@@ -263,276 +262,34 @@ fn run_preflight(matches: &clap::ArgMatches, stdout: &mut dyn Write) -> Result<(
     Ok(())
 }
 
-fn run_hermes(
-    matches: &clap::ArgMatches,
-    stdout: &mut dyn Write,
-    stderr: &mut dyn Write,
-) -> Result<(), Failure> {
-    let Some((command, sub)) = matches.subcommand() else {
-        return Err(Failure::new(
-            "usage: home-deploy hermes rollout|render-config|drift-exporter|assist-smoke ...",
-        ));
-    };
-    match command {
-        "rollout" => run_hermes_rollout(sub, stdout, stderr),
-        "render-config" => run_hermes_render_config(sub, stdout),
-        "drift-exporter" => run_hermes_drift_exporter(sub, stderr),
-        "assist-smoke" => run_hermes_assist_smoke(sub, stdout),
-        other => Err(Failure::new(format!(
-            "unknown hermes command {other:?} (expected rollout, render-config, \
-             drift-exporter or assist-smoke)"
-        ))),
-    }
-}
-
-fn run_hermes_rollout(
-    sub: &clap::ArgMatches,
-    stdout: &mut dyn Write,
-    stderr: &mut dyn Write,
-) -> Result<(), Failure> {
-    let default = hermes::Options::default();
-    let chart = sub.get_one::<String>("chart").map_or("", String::as_str);
-    let chart = if chart.is_empty() {
-        repo_root()
-            .map(|root| {
-                root.join("projects/home-assistant/deploy/chart")
-                    .display()
-                    .to_string()
-            })
-            .unwrap_or_default()
-    } else {
-        chart.to_string()
-    };
-    let state_dir = sub
-        .get_one::<String>("state-dir")
-        .map_or("", String::as_str);
-    let state_dir = if state_dir.is_empty() {
-        temporary_state_dir()?
-    } else {
-        state_dir.to_string()
-    };
-    let options = hermes::Options {
-        values_file: sub
-            .get_one::<String>("values-file")
-            .map_or("", String::as_str)
-            .to_string(),
-        hermes_digest: sub
-            .get_one::<String>("hermes-digest")
-            .map_or("", String::as_str)
-            .to_string(),
-        voice_proxy_digest: sub
-            .get_one::<String>("voice-proxy-digest")
-            .map_or("", String::as_str)
-            .to_string(),
-        exporter_digest: sub
-            .get_one::<String>("exporter-digest")
-            .map_or("", String::as_str)
-            .to_string(),
-        smoke_image: sub
-            .get_one::<String>("smoke-image")
-            .map_or("", String::as_str)
-            .to_string(),
-        release: sub
-            .get_one::<String>("release")
-            .map_or(default.release.as_str(), String::as_str)
-            .to_string(),
-        deployment: sub
-            .get_one::<String>("deployment")
-            .map_or(default.deployment.as_str(), String::as_str)
-            .to_string(),
-        exporter_deployment: sub
-            .get_one::<String>("exporter-deployment")
-            .map_or(default.exporter_deployment.as_str(), String::as_str)
-            .to_string(),
-        namespace: sub
-            .get_one::<String>("namespace")
-            .map_or(default.namespace.as_str(), String::as_str)
-            .to_string(),
-        chart,
-        state_dir,
-        timeout: sub
-            .get_one::<String>("timeout")
-            .map_or(default.timeout.as_str(), String::as_str)
-            .to_string(),
-        force: sub.get_flag("force"),
-        simulate_failure: sub.get_flag("simulate-smoke-failure"),
-        rollback_only: sub.get_flag("rollback-only"),
-        kubectl: sub
-            .get_one::<String>("kubectl")
-            .map_or("kubectl", String::as_str)
-            .to_string(),
-        helm: sub
-            .get_one::<String>("helm")
-            .map_or("helm", String::as_str)
-            .to_string(),
-        retry_window_secs: default.retry_window_secs,
-        retry_delay_secs: default.retry_delay_secs,
-    };
-    let code = hermes::run(&SystemCommandRunner, &options, stdout, stderr).map_err(Failure::new)?;
-    if code == 0 {
-        Ok(())
-    } else {
-        Err(Failure::code(code))
-    }
-}
-
-fn overlay_dir(explicit: &str, environment: Option<String>) -> Option<PathBuf> {
-    let chosen = if explicit.is_empty() {
-        environment.filter(|value| !value.is_empty())
-    } else {
-        Some(explicit.to_string())
-    };
-    chosen
-        .map(PathBuf::from)
-        .or_else(|| repo_root().map(|root| root.join("projects/home-assistant/hermes/personal")))
-}
-
-fn hermes_config_options(sub: &clap::ArgMatches) -> hermesconfig::Options {
-    let source_dir = overlay_dir(
-        sub.get_one::<String>("source-dir")
-            .map_or("", String::as_str),
-        std::env::var("HERMES_OVERLAY_DIR").ok(),
-    );
-    let default_path = |value: &str, name: &str| {
-        if value.is_empty() {
-            source_dir
-                .as_ref()
-                .map(|dir| dir.join(name).display().to_string())
-                .unwrap_or_default()
-        } else {
-            value.to_string()
-        }
-    };
-    hermesconfig::Options {
-        home: sub
-            .get_one::<String>("home")
-            .map_or("", String::as_str)
-            .to_string(),
-        fragment: default_path(
-            sub.get_one::<String>("fragment").map_or("", String::as_str),
-            "config.fragment.yaml",
-        ),
-        context: default_path(
-            sub.get_one::<String>("context").map_or("", String::as_str),
-            "HERMES.md",
-        ),
-        soul: default_path(
-            sub.get_one::<String>("soul").map_or("", String::as_str),
-            "SOUL.md",
-        ),
-        voice_prompt: default_path(
-            sub.get_one::<String>("voice-prompt")
-                .map_or("", String::as_str),
-            "voice_prompt.txt",
-        ),
-        telegram_prompt: default_path(
-            sub.get_one::<String>("telegram-prompt")
-                .map_or("", String::as_str),
-            "telegram_prompt.txt",
-        ),
-        skills: default_path(
-            sub.get_one::<String>("skills").map_or("", String::as_str),
-            "skills",
-        ),
-        private_values: sub
-            .get_one::<String>("private-values")
-            .map_or("", String::as_str)
-            .to_string(),
-        allow_placeholders: sub
-            .try_get_one::<bool>("allow-placeholders")
-            .ok()
-            .flatten()
-            .copied()
-            .unwrap_or(false),
-    }
-}
-
-fn run_hermes_render_config(sub: &clap::ArgMatches, stdout: &mut dyn Write) -> Result<(), Failure> {
-    let home = sub.get_one::<String>("home").map_or("", String::as_str);
-    if home.is_empty() {
-        return Err(Failure::new("hermes render-config: --home is required"));
-    }
-    let dry_run = sub.get_flag("dry-run");
-    let check = sub.get_flag("check");
-    if dry_run && check {
-        return Err(Failure::new(
-            "hermes render-config: --dry-run and --check are mutually exclusive",
-        ));
-    }
-    let options = hermes_config_options(sub);
-    let mut buffer = Vec::new();
-    let code = hermesconfig::run(&options, dry_run, check, &mut buffer).map_err(Failure::new)?;
-    stdout
-        .write_all(&buffer)
-        .map_err(|error| Failure::new(error.to_string()))?;
-    if code == 0 {
-        Ok(())
-    } else {
-        Err(Failure::code(code))
-    }
-}
-
-fn run_hermes_drift_exporter(
-    sub: &clap::ArgMatches,
-    stderr: &mut dyn Write,
-) -> Result<(), Failure> {
-    let options = hermes_config_options(sub);
-    if options.home.is_empty() {
-        return Err(Failure::new("hermes drift-exporter: --home is required"));
-    }
-    let listen = sub.get_one::<String>("listen").map_or("", String::as_str);
-    if listen.is_empty() {
-        return Err(Failure::new("hermes drift-exporter: --listen is required"));
-    }
-    let interval = match sub.get_one::<String>("interval") {
-        Some(value) => value
-            .parse::<u64>()
-            .ok()
-            .filter(|seconds| *seconds > 0)
-            .ok_or_else(|| {
-                Failure::new(format!(
-                    "hermes drift-exporter: --interval must be a positive number of seconds, got {value:?}"
-                ))
-            })?,
-        None => 300,
-    };
-    hermesdrift::run(
-        &options,
-        listen,
-        std::time::Duration::from_secs(interval),
-        stderr,
-    )
-    .map_err(Failure::new)
-}
-
-fn run_hermes_assist_smoke(sub: &clap::ArgMatches, stdout: &mut dyn Write) -> Result<(), Failure> {
+fn run_assist_smoke(sub: &clap::ArgMatches, stdout: &mut dyn Write) -> Result<(), Failure> {
     let ha_url = sub
         .get_one::<String>("ha-url")
-        .map_or(hermes::HA_URL, String::as_str);
+        .map_or(assist::HA_URL, String::as_str);
     let agent = sub
         .get_one::<String>("agent")
-        .map_or(hermes::HA_AGENT, String::as_str);
+        .map_or(assist::HA_AGENT, String::as_str);
     let text = sub
         .get_one::<String>("text")
-        .map_or(hermes::SMOKE_TEXT, String::as_str);
+        .map_or(assist::SMOKE_TEXT, String::as_str);
     let token_file = sub
         .get_one::<String>("token-file")
-        .map_or("/run/secrets/ha/token", String::as_str);
+        .map_or(assist::TOKEN_FILE, String::as_str);
     let timeout = sub
         .get_one::<String>("timeout")
         .map_or(Ok(std::time::Duration::from_secs(150)), |value| {
             parse_go_duration(value)
         })
-        .map_err(|error| Failure::new(format!("hermes assist-smoke: {error}")))?;
+        .map_err(|error| Failure::new(format!("assist-smoke: {error}")))?;
     let retry_window = sub
         .get_one::<String>("retry-window")
         .map_or(Ok(std::time::Duration::from_secs(240)), |value| {
             parse_go_duration(value)
         })
-        .map_err(|error| Failure::new(format!("hermes assist-smoke: {error}")))?;
+        .map_err(|error| Failure::new(format!("assist-smoke: {error}")))?;
     let deadline = std::time::Instant::now() + retry_window;
     let code = loop {
-        let code = hermes::assist_smoke_client(ha_url, agent, text, token_file, timeout, stdout);
+        let code = assist::assist_smoke_client(ha_url, agent, text, token_file, timeout, stdout);
         if code == 0 || std::time::Instant::now() >= deadline {
             break code;
         }
@@ -586,27 +343,6 @@ fn parse_go_duration(value: &str) -> Result<std::time::Duration, String> {
         rest = unit;
     }
     Ok(std::time::Duration::from_secs_f64(total))
-}
-
-fn repo_root() -> Option<PathBuf> {
-    let mut directory = std::env::current_dir().ok()?;
-    loop {
-        if directory.join("MODULE.bazel").is_file() {
-            return Some(directory);
-        }
-        if !directory.pop() {
-            return None;
-        }
-    }
-}
-
-fn temporary_state_dir() -> Result<String, Failure> {
-    let index = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos());
-    let path = std::env::temp_dir().join(format!("hermes-rollout-{}-{index}", std::process::id()));
-    std::fs::create_dir_all(&path).map_err(|error| Failure::new(error.to_string()))?;
-    Ok(path.display().to_string())
 }
 
 fn run_oci(matches: &clap::ArgMatches, stdout: &mut dyn Write) -> Result<(), Failure> {
@@ -927,7 +663,7 @@ fn command() -> Command {
                     .arg(string("env")),
             ),
         )
-        .subcommand(hermes_command())
+        .subcommand(assist_command())
 }
 
 fn oci_command() -> Command {
@@ -965,66 +701,14 @@ fn state_command() -> Command {
         )
 }
 
-fn hermes_command() -> Command {
-    Command::new("hermes")
-        .subcommand(
-            Command::new("rollout")
-                .arg(string("values-file"))
-                .arg(string("hermes-digest"))
-                .arg(string("voice-proxy-digest"))
-                .arg(string("exporter-digest"))
-                .arg(string("smoke-image"))
-                .arg(string("release"))
-                .arg(string("deployment"))
-                .arg(string("exporter-deployment"))
-                .arg(string("namespace"))
-                .arg(string("chart"))
-                .arg(string("kubectl"))
-                .arg(string("helm"))
-                .arg(string("state-dir"))
-                .arg(string("timeout"))
-                .arg(boolean("force"))
-                .arg(boolean("simulate-smoke-failure"))
-                .arg(boolean("rollback-only")),
-        )
-        .subcommand(
-            Command::new("render-config")
-                .arg(string("home"))
-                .arg(string("source-dir"))
-                .arg(string("private-values"))
-                .arg(string("fragment"))
-                .arg(string("voice-prompt"))
-                .arg(string("telegram-prompt"))
-                .arg(string("context"))
-                .arg(string("soul"))
-                .arg(string("skills"))
-                .arg(boolean("allow-placeholders"))
-                .arg(boolean("dry-run"))
-                .arg(boolean("check")),
-        )
-        .subcommand(
-            Command::new("drift-exporter")
-                .arg(string("home"))
-                .arg(string("source-dir"))
-                .arg(string("private-values"))
-                .arg(string("fragment"))
-                .arg(string("voice-prompt"))
-                .arg(string("telegram-prompt"))
-                .arg(string("context"))
-                .arg(string("soul"))
-                .arg(string("skills"))
-                .arg(string("listen"))
-                .arg(string("interval")),
-        )
-        .subcommand(
-            Command::new("assist-smoke")
-                .arg(string("ha-url"))
-                .arg(string("agent"))
-                .arg(string("text"))
-                .arg(string("token-file"))
-                .arg(string("timeout"))
-                .arg(string("retry-window")),
-        )
+fn assist_command() -> Command {
+    Command::new("assist-smoke")
+        .arg(string("ha-url"))
+        .arg(string("agent"))
+        .arg(string("text"))
+        .arg(string("token-file"))
+        .arg(string("timeout"))
+        .arg(string("retry-window"))
 }
 
 #[cfg(test)]
@@ -1073,89 +757,5 @@ mod tests {
         let (code, stdout, _) = execute(&["build-id", "-fingerprint", "hello"]);
         assert_eq!(code, 0);
         assert_eq!(stdout, "2cf24dba5fb0\n");
-    }
-
-    #[test]
-    fn overlay_dir_prefers_the_flag_then_the_environment() {
-        assert_eq!(
-            overlay_dir("/flag", Some("/environment".to_string())),
-            Some(PathBuf::from("/flag"))
-        );
-        assert_eq!(
-            overlay_dir("", Some("/environment".to_string())),
-            Some(PathBuf::from("/environment"))
-        );
-        assert_eq!(overlay_dir("", Some(String::new())), repo_overlay());
-    }
-
-    fn repo_overlay() -> Option<PathBuf> {
-        repo_root().map(|root| root.join("projects/home-assistant/hermes/personal"))
-    }
-
-    #[test]
-    fn drift_exporter_requires_a_listen_address_without_panicking() {
-        let (code, _, stderr) =
-            execute(&["hermes", "drift-exporter", "--home", "/tmp", "--listen", ""]);
-        assert_eq!(code, 1);
-        assert!(stderr.contains("--listen is required"), "{stderr}");
-    }
-
-    #[test]
-    fn source_dir_supplies_the_unset_overlay_paths() {
-        let root = tempfile::tempdir().expect("root");
-        let home = root.path().join("home");
-        let overlay = root.path().join("overlay");
-        std::fs::create_dir_all(&home).expect("home");
-        std::fs::create_dir_all(&overlay).expect("overlay");
-        std::fs::write(
-            overlay.join("config.fragment.yaml"),
-            "sentinel: from-source-dir\n",
-        )
-        .expect("fragment");
-        std::fs::write(overlay.join("voice_prompt.txt"), "voice\n").expect("voice");
-        let (code, stdout, stderr) = execute(&[
-            "hermes",
-            "render-config",
-            "--home",
-            &home.display().to_string(),
-            "--source-dir",
-            &overlay.display().to_string(),
-            "--allow-placeholders",
-            "--dry-run",
-        ]);
-        assert_eq!(code, 0, "{stderr}");
-        assert!(stdout.contains("sentinel: from-source-dir"), "{stdout}");
-    }
-
-    #[test]
-    fn explicit_overlay_flags_beat_source_dir() {
-        let root = tempfile::tempdir().expect("root");
-        let home = root.path().join("home");
-        let overlay = root.path().join("overlay");
-        std::fs::create_dir_all(&home).expect("home");
-        std::fs::create_dir_all(&overlay).expect("overlay");
-        std::fs::write(
-            overlay.join("config.fragment.yaml"),
-            "sentinel: from-source-dir\n",
-        )
-        .expect("fragment");
-        std::fs::write(overlay.join("voice_prompt.txt"), "voice\n").expect("voice");
-        let explicit = root.path().join("explicit.fragment.yaml");
-        std::fs::write(&explicit, "sentinel: explicit-flag\n").expect("explicit");
-        let (code, stdout, stderr) = execute(&[
-            "hermes",
-            "render-config",
-            "--home",
-            &home.display().to_string(),
-            "--source-dir",
-            &overlay.display().to_string(),
-            "--fragment",
-            &explicit.display().to_string(),
-            "--allow-placeholders",
-            "--dry-run",
-        ]);
-        assert_eq!(code, 0, "{stderr}");
-        assert!(stdout.contains("sentinel: explicit-flag"), "{stdout}");
-        assert!(!stdout.contains("from-source-dir"), "{stdout}");
     }
 }

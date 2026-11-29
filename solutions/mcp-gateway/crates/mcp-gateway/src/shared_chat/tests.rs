@@ -9,7 +9,7 @@ use axum::routing::any;
 use home_chat::model::{Kind, Message, Role, Status};
 use tower::ServiceExt as _;
 
-use super::proxy::{ChatProxy, router};
+use super::proxy::{ChatProxy, alerts_router, router};
 use super::relay::notice;
 use crate::assistants::Upstream;
 
@@ -150,4 +150,28 @@ fn only_finished_replies_become_pushes() {
     assert_eq!(pushed.link, "home://chat/session/app_1/message/m2");
     assert!(notice("Рабочий", &reply(Status::Streaming, "Гот")).is_none());
     assert!(notice("Рабочий", &reply(Status::Done, "  ")).is_none());
+}
+
+#[tokio::test]
+async fn alerts_reach_the_default_instance_with_its_key_and_nothing_else_passes() {
+    let seen: Seen = Arc::default();
+    let url = fake_upstream(Arc::clone(&seen)).await;
+    let proxy = ChatProxy::new(&Upstream {
+        url,
+        token: "personal-key".to_owned(),
+    })
+    .expect("proxy");
+    let app: Router = alerts_router(Arc::new(proxy));
+    let (status, _, _) = send(&app, Method::POST, "/v1/chat/alerts").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = send(&app, Method::GET, "/v1/chat/sessions").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        *seen.lock().expect("seen"),
+        vec![(
+            "POST".to_owned(),
+            "/v1/chat/alerts".to_owned(),
+            "Bearer personal-key".to_owned()
+        )]
+    );
 }

@@ -29,206 +29,160 @@ pub const DEFAULT_SATELLITE: &str = "assist_satellite.iandeks_stantsiia_midi_ass
 pub const DEFAULT_MEDIA_PLAYER: &str = "media_player.iandeks_stantsiia_midi_media_player";
 pub const DEFAULT_QUEUE_CONSUMER: &str = "voice-proxy-home";
 pub const DEFAULT_ANNOUNCE_TTL: i64 = 10_800;
-pub const DEFAULT_CHAT_RELAY_SESSION: &str = "home-app";
-pub const DEFAULT_CHAT_RELAY_PREFIX: &str = "app_";
 
 #[derive(Debug, Clone, Parser)]
 #[command(name = "voice-proxy", version, disable_help_subcommand = true)]
 pub struct Settings {
-    #[arg(long, env = "HERMES_UPSTREAM", default_value = DEFAULT_UPSTREAM, hide = true)]
+    #[arg(long, env = "VOICE_UPSTREAM", default_value = DEFAULT_UPSTREAM, hide = true)]
     pub upstream: String,
-    #[arg(long, env = "HERMES_PROXY_BIND", default_value = DEFAULT_BIND, hide = true)]
+    #[arg(long, env = "VOICE_PROXY_BIND", default_value = DEFAULT_BIND, hide = true)]
     pub bind: String,
-    #[arg(long, env = "HERMES_PROXY_PORT", default_value_t = DEFAULT_PORT, hide = true)]
+    #[arg(long, env = "VOICE_PROXY_PORT", default_value_t = DEFAULT_PORT, hide = true)]
     pub port: u16,
     #[arg(
         long,
-        env = "HERMES_VOICE_REASONING_EFFORT",
+        env = "VOICE_REASONING_EFFORT",
         default_value = DEFAULT_REASONING_EFFORT,
         hide = true
     )]
     pub reasoning_effort: String,
-    #[arg(long, env = "HERMES_HA_URL", default_value = "", hide = true)]
+    #[arg(long, env = "VOICE_HA_URL", default_value = "", hide = true)]
     pub ha_url: String,
-    #[arg(long, env = "HERMES_HA_TOKEN_FILE", default_value = "", hide = true)]
+    #[arg(long, env = "VOICE_HA_TOKEN_FILE", default_value = "", hide = true)]
     pub ha_token_file: String,
-    #[arg(long, env = "HERMES_HA_TOKEN", default_value = "", hide = true)]
+    #[arg(long, env = "VOICE_HA_TOKEN", default_value = "", hide = true)]
     pub ha_token: String,
-    #[arg(
-        long,
-        env = "HERMES_VOICE_GATEWAY_URL",
-        default_value = "",
-        hide = true
-    )]
+    #[arg(long, env = "VOICE_GATEWAY_URL", default_value = "", hide = true)]
     pub gateway_url: String,
     #[arg(
         long,
-        env = "HERMES_VOICE_GATEWAY_TOKEN_FILE",
+        env = "VOICE_GATEWAY_TOKEN_FILE",
         default_value = "",
         hide = true
     )]
     pub gateway_token_file: String,
-    #[arg(
-        long,
-        env = "HERMES_VOICE_GATEWAY_TOKEN",
-        default_value = "",
-        hide = true
-    )]
+    #[arg(long, env = "VOICE_GATEWAY_TOKEN", default_value = "", hide = true)]
     pub gateway_token: String,
     #[arg(
         long,
-        env = "HERMES_VOICE_PROFILE_ENTITY",
+        env = "VOICE_PROFILE_ENTITY",
         default_value = DEFAULT_PROFILE_ENTITY,
         hide = true
     )]
     pub profile_entity: String,
     #[arg(
         long,
-        env = "HERMES_VOICE_PROFILE_CACHE_MS",
+        env = "VOICE_PROFILE_CACHE_MS",
         default_value_t = DEFAULT_PROFILE_CACHE_MS,
         hide = true
     )]
     pub profile_cache_ms: u64,
     #[arg(
         long,
-        env = "HERMES_HA_TIMEOUT",
+        env = "VOICE_HA_TIMEOUT",
         default_value_t = DEFAULT_HA_TIMEOUT,
         hide = true
     )]
     pub ha_timeout: f64,
     #[arg(
         long,
-        env = "HERMES_VOICE_GATEWAY_TIMEOUT",
+        env = "VOICE_GATEWAY_TIMEOUT",
         default_value_t = DEFAULT_GATEWAY_TIMEOUT,
         hide = true
     )]
     pub gateway_timeout: f64,
     #[arg(
         long,
-        env = "HERMES_VOICE_RESULT_TIMEOUT",
+        env = "VOICE_RESULT_TIMEOUT",
         default_value_t = DEFAULT_RESULT_TIMEOUT,
         hide = true
     )]
     pub result_timeout: f64,
     #[arg(
         long,
-        env = "HERMES_VOICE_RESULT_RETRY",
+        env = "VOICE_RESULT_RETRY",
         default_value_t = DEFAULT_RESULT_RETRY,
         hide = true
     )]
     pub result_retry: f64,
     #[arg(
         long,
-        env = "HERMES_VOICE_RESULT_WAIT",
+        env = "VOICE_RESULT_WAIT",
         default_value_t = DEFAULT_RESULT_WAIT,
         hide = true
     )]
     pub result_wait: u64,
-    #[arg(long, env = "HERMES_VOICE_UPDATES", default_value = "1", hide = true)]
+    #[arg(long, env = "VOICE_UPDATES", default_value = "1", hide = true)]
     pub updates: String,
     #[arg(
         long,
-        env = "HERMES_VOICE_UPDATES_RETRY",
+        env = "VOICE_UPDATES_RETRY",
         default_value_t = DEFAULT_UPDATES_RETRY,
         hide = true
     )]
     pub updates_retry: f64,
     #[arg(
         long,
-        env = "HERMES_VOICE_UPDATES_RESCAN",
+        env = "VOICE_UPDATES_RESCAN",
         default_value_t = DEFAULT_UPDATES_RESCAN,
         hide = true
     )]
     pub updates_rescan: i64,
     #[arg(
         long,
-        env = "HERMES_VOICE_ANNOUNCE_MAX_CHARS",
+        env = "VOICE_ANNOUNCE_MAX_CHARS",
         default_value_t = DEFAULT_ANNOUNCE_MAX_CHARS,
         hide = true
     )]
     pub announce_max_chars: usize,
     #[arg(
         long,
-        env = "HERMES_VOICE_ANNOUNCE_SCRIPT",
+        env = "VOICE_ANNOUNCE_SCRIPT",
         default_value = DEFAULT_ANNOUNCE_SCRIPT,
         hide = true
     )]
     pub announce_script: String,
     #[arg(
         long,
-        env = "HERMES_VOICE_SATELLITE",
+        env = "VOICE_SATELLITE",
         default_value = DEFAULT_SATELLITE,
         hide = true
     )]
     pub satellite: String,
     #[arg(
         long,
-        env = "HERMES_VOICE_MEDIA_PLAYER",
+        env = "VOICE_MEDIA_PLAYER",
         default_value = DEFAULT_MEDIA_PLAYER,
         hide = true
     )]
     pub media_player: String,
-    #[arg(long, env = "HERMES_SCHEDULER_URL", default_value = "", hide = true)]
+    #[arg(long, env = "VOICE_SCHEDULER_URL", default_value = "", hide = true)]
     pub scheduler_url: String,
     #[arg(
         long,
-        env = "HERMES_SCHEDULER_TOKEN_FILE",
+        env = "VOICE_SCHEDULER_TOKEN_FILE",
         default_value = "",
         hide = true
     )]
     pub scheduler_token_file: String,
-    #[arg(long, env = "HERMES_SCHEDULER_TOKEN", default_value = "", hide = true)]
+    #[arg(long, env = "VOICE_SCHEDULER_TOKEN", default_value = "", hide = true)]
     pub scheduler_token: String,
-    #[arg(long, env = "HERMES_VOICE_QUEUE", default_value = "1", hide = true)]
+    #[arg(long, env = "VOICE_QUEUE", default_value = "1", hide = true)]
     pub queue: String,
     #[arg(
         long,
-        env = "HERMES_VOICE_CONSUMER",
+        env = "VOICE_CONSUMER",
         default_value = DEFAULT_QUEUE_CONSUMER,
         hide = true
     )]
     pub queue_consumer: String,
     #[arg(
         long,
-        env = "HERMES_VOICE_ANNOUNCE_TTL",
+        env = "VOICE_ANNOUNCE_TTL",
         default_value_t = DEFAULT_ANNOUNCE_TTL,
         hide = true
     )]
     pub announce_ttl: i64,
-    #[arg(
-        long,
-        env = "HERMES_CHAT_RELAY_LISTEN",
-        default_value = "",
-        hide = true
-    )]
-    pub chat_relay_listen: String,
-    #[arg(
-        long,
-        env = "HERMES_CHAT_RELAY_SESSION",
-        default_value = DEFAULT_CHAT_RELAY_SESSION,
-        hide = true
-    )]
-    pub chat_relay_session: String,
-    #[arg(
-        long,
-        env = "HERMES_CHAT_RELAY_PREFIX",
-        default_value = DEFAULT_CHAT_RELAY_PREFIX,
-        hide = true
-    )]
-    pub chat_relay_prefix: String,
-    #[arg(
-        long,
-        env = "HERMES_CHAT_RELAY_TOKEN_FILE",
-        default_value = "",
-        hide = true
-    )]
-    pub chat_relay_token_file: String,
-    #[arg(long, env = "HERMES_CHAT_RELAY_TOKEN", default_value = "", hide = true)]
-    pub chat_relay_token: String,
-    #[arg(long, env = "HERMES_API_KEY_FILE", default_value = "", hide = true)]
-    pub api_key_file: String,
-    #[arg(long, env = "HERMES_API_KEY", default_value = "", hide = true)]
-    pub api_key: String,
     #[arg(long, env = "ASSISTANT_ROUTES_FILE", default_value = "", hide = true)]
     pub routes_file: String,
 }
@@ -301,11 +255,6 @@ pub struct Config {
     pub ha_token: std::sync::Arc<SecretSource>,
     pub gateway_token: std::sync::Arc<SecretSource>,
     pub scheduler_token: std::sync::Arc<SecretSource>,
-    pub chat_relay_listen: String,
-    pub chat_relay_session: String,
-    pub chat_relay_prefix: String,
-    pub chat_relay_token: std::sync::Arc<SecretSource>,
-    pub api_key: std::sync::Arc<SecretSource>,
     pub routes: std::sync::Arc<RouteTable>,
     pub log_level: LogLevel,
 }
@@ -374,21 +323,9 @@ impl Config {
                 &settings.scheduler_token_file,
                 &settings.scheduler_token,
             )),
-            chat_relay_listen: settings.chat_relay_listen.trim().to_owned(),
-            chat_relay_session: settings.chat_relay_session.trim().to_owned(),
-            chat_relay_prefix: settings.chat_relay_prefix.trim().to_owned(),
-            chat_relay_token: std::sync::Arc::new(SecretSource::new(
-                &settings.chat_relay_token_file,
-                &settings.chat_relay_token,
-            )),
-            api_key: std::sync::Arc::new(SecretSource::new(
-                &settings.api_key_file,
-                &settings.api_key,
-            )),
             log_level,
         };
         let _ = config.listen()?;
-        let _ = config.chat_relay_address()?;
         Ok(config)
     }
 
@@ -403,14 +340,11 @@ impl Config {
             .map_err(|_| ConfigError::Listen(self.bind.clone()))
     }
 
-    pub fn chat_relay_address(&self) -> Result<Option<SocketAddr>, ConfigError> {
-        if self.chat_relay_listen.is_empty() {
-            return Ok(None);
-        }
-        self.chat_relay_listen
-            .parse()
-            .map(Some)
-            .map_err(|_| ConfigError::Listen(self.chat_relay_listen.clone()))
+    #[must_use]
+    pub fn default_upstream(&self) -> String {
+        self.routes
+            .upstream_of(crate::api::DEFAULT_PROFILE)
+            .map_or_else(|| self.upstream.clone(), base_url)
     }
 
     #[must_use]

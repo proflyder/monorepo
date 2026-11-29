@@ -1,13 +1,13 @@
 nodeName: lab-host
 storage:
-  hermes:
+  whisper:
     size: 10Gi
 workloads:
-  hermes:
+  whisper:
     replicas: 1
     containers:
     - name: gateway
-      image: hermes@sha256:aaaa
+      image: whisper@sha256:aaaa
   runtime-health-exporter:
     replicas: 1
     containers:

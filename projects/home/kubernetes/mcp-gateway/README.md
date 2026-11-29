@@ -2,9 +2,10 @@
 
 Kubernetes deployment of `solutions/mcp-gateway` (behaviour, tools, report
 format and API — in the solution README): the single MCP gateway used by
-Hermes for infrastructure diagnostics, two-step rollout restarts, Telegram
+the assistants (agent-host) for infrastructure diagnostics, two-step rollout restarts, Telegram
 reports, the `bb.*` and `time` tool groups, the voice entry point, the app chat
-and the Android system dashboard.
+proxy to the assistant instances (`assistants.yaml`), the Alertmanager chat
+webhook and the Android system dashboard.
 
 - Namespace `home-assistant`; one Deployment, ClusterIP Service `:8080`, PVCs
   `mcp-gateway-chat` and `mcp-gateway-media` (`local-retain`,
@@ -12,7 +13,7 @@ and the Android system dashboard.
 - Applied by Flux (`Kustomization/app-mcp-gateway`, path `manifests/`): image
   digest `MCP_GATEWAY_IMAGE` from `deploy/home-apps`, `${…}` from
   `Secret/flux-app-settings`. `catalog.yaml`, `bb-targets.yaml` and
-  `chat-prompt.txt` become the content-hashed ConfigMap
+  `assistants.yaml` become the content-hashed ConfigMap
   `mcp-gateway-catalog-<hash>`: the gateway reads it once at start, so every
   change rolls the pod.
 - RBAC and ExternalSecrets are part of the same Flux set.
@@ -25,7 +26,7 @@ and the Android system dashboard.
 
 `manifests/catalog.yaml` is the allow-list: every service the gateway may read
 and, with `restart.allowed`, restart (Russian warning required;
-`self_disrupting` targets such as `hermes` and `mcp-gateway` defer the patch
+`self_disrupting` targets such as `mcp-gateway` defer the patch
 ~20 s so the reply is spoken first). External targets (HAOS, Music Assistant,
 station) are read-only checks with `${HAOS_IP}`/`${STATION_IP}` placeholders.
 Every Deployment/StatefulSet/DaemonSet in the cluster must be a catalog
@@ -39,20 +40,20 @@ manifest under `projects/home/kubernetes`.
 - `mcp-gateway-restart` Roles: verb `patch` only, `resourceNames` equal to the
   restartable catalog workloads
   (`test_write_resource_names_equal_catalog_restartable_workloads`).
-- `kube-system`, `flux-system` read-only. Hermes has
+- `kube-system`, `flux-system` read-only. The assistants have
   `automountServiceAccountToken: false`; cluster access goes only through this
   pod. The gateway never deletes, scales, execs or applies.
 
 ## Network
 
-- Ingress `8080`: node address (Hermes is `hostNetwork`, kubelet probes), LAN
+- Ingress `8080`: node address (voice-proxy is `hostNetwork`, kubelet probes), LAN
   CIDR, pod CIDR `10.42.0.0/16` (Traefik, voice proxy), `monitoring` (scrape).
   `/mcp` and `/v1/voice/*` need their bearer tokens and are not routed by
   Traefik; only `Host(control.${HOME_DOMAIN})` with `PathPrefix` `/v1/system/`,
-  `/v1/chat/` or `/v1/hermes/` is (`ingress/routes`, app-токены проверяются
-  модулями `system`/`chat`; `/v1/hermes/*` — модуль `chat`).
+  `/v1/chat/` or `/v1/assistant/` is (`ingress/routes`, app-токены проверяются
+  модулями `system`/`chat`; `/v1/assistant/*` — модуль `chat`).
 - Egress: kube-API 6443, monitoring 9090/9093/3100, catalog checks on
-  `${LAN_CIDR}`, bb host exactly `${BB_CT_IP}:22`, DNS, and 443 to any
+  `${LAN_CIDR}`, bb host exactly `${BB_CT_IP}:22`, agent-host instances `:8642`, DNS, and 443 to any
   destination for Telegram (no stable ranges).
 
 ## Secrets
@@ -62,12 +63,13 @@ OpenBao paths (procedure and map — `docs/SECRETS.md`), all under
 
 | Path | Purpose |
 |---|---|
-| `mcp-gateway-auth` (`token`) | Hermes → `/mcp` bearer; Hermes reads the same key as `HERMES_INFRA_TOKEN` |
+| `mcp-gateway-auth` (`token`) | assistant → `/mcp` bearer; the personal agent-host reads a copy as `infra_token` |
 | `mcp-gateway-voice` (`token`) | voice proxy → `/v1/voice/*`; rejected on `/mcp` and vice versa |
-| `hermes-environment` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USERS`) | infra bot; first allowed user is the fixed report recipient. Missing keys keep `mcp-gateway-telegram` not Ready (fail closed) |
+| `assistant-telegram` (`token`, `owner_id`) | personal assistant bot used as sender; `owner_id` is the fixed report recipient. Missing keys keep `mcp-gateway-telegram` not Ready (fail closed) |
 | `ha-bridge-ha` (`token`) | HA REST checks, shared with ha-bridge |
 | `mcp-gateway-bb-ssh` (`id_ed25519`, `known_hosts`) | dedicated key accepted by the bb host only for the forced command (`projects/home/proxmox/bb/README.md`); host key verified once, then pinned |
-| `scheduler-auth`, `hermes-chat-relay`, `chat-alerts` (`token`) | time tools / service-token, chat relay to Hermes, chat alerts; app-токены приходят из snapshot scheduler |
+| `scheduler-auth`, `chat-alerts` (`token`) | time tools / service-token, chat alerts webhook (forwarded to the default instance); app-токены приходят из snapshot scheduler |
+| `assistant-keys` (`work`, `personal`) | API keys of the assistant instances for the chat proxy, panel and history migration |
 
 Generate new tokens with `openssl rand -hex 32` straight into OpenBao; never
 print values. `flux-app-settings` keys used here: `LAN_CIDR`, `NODE_LAN_IP`,
@@ -75,7 +77,7 @@ print values. `flux-app-settings` keys used here: `LAN_CIDR`, `NODE_LAN_IP`,
 `BB_PROJECT_ENGLISH_NOTES`, `BB_DISPATCHER_THREAD_ID`.
 
 bb group: only `profile == personal` threads are ever exposed; `profile=work`
-speech goes to the dispatcher thread, a bb failure never falls back to Hermes.
+speech goes to the dispatcher thread, a bb failure never falls back to the personal instance.
 Enable in order: bb host bridge → OpenBao keys → `flux-app-settings` keys →
 voice proxy pointed at the Service.
 

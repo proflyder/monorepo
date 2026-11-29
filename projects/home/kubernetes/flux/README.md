@@ -24,8 +24,9 @@ patches in `patches/`.
 | `app-wakegrant`, `app-intercom`, `app-phone-push`, `app-secrets-gateway`, `app-currency-bot`, `app-mcp-gateway` | `<unit>/manifests` |
 | `app-ha-executors` | `scheduler/manifests` (scheduler + ha-bridge + ha-control + ha-scenario) |
 | `app-ha-config-sync` | `ha-config-sync/manifests` |
-| `app-hermes` | `projects/home-assistant/deploy/flux` (`HelmRelease/runtime`) |
+| `app-voice-runtime` | `projects/home-assistant/deploy/flux` (`HelmRelease/runtime`: STT/TTS, voice-proxy, health exporter) |
 | `app-agent-host-work` | `projects/home/kubernetes/agent-host/work` (`HelmRelease/agent-host-work`, `AGENT_HOST_INSTANCE=work`) |
+| `app-agent-host-personal` | `projects/home/kubernetes/agent-host/personal`; `dependsOn: app-voice-runtime` (see below) |
 
 Paths are relative to `projects/home/kubernetes/` unless absolute. Order:
 `platform-external-secrets -> platform-cert-manager -> platform-traefik ->
@@ -56,8 +57,15 @@ is never written by CI or Flux. `cloudflared` is not CI-built and stays a
 `kubectl rollout undo`. `suspend: true` is a rollback/drill lever, not a steady
 state. Do not delete a Kustomization: `prune: true` would remove the workload;
 app PVCs carry `kustomize.toolkit.fluxcd.io/prune: disabled` for that reason.
-For Hermes, `HelmRelease/runtime` remediation rolls back a failed upgrade or
-smoke hook.
+For the voice runtime, `HelmRelease/runtime` remediation rolls back a failed
+upgrade or smoke hook.
+
+`app-agent-host-personal` depends on `app-voice-runtime`. The voice-proxy Pod
+binds host port 8643 and becomes ready only after the previous holder of that
+port is gone, so a change that moves a workload out of the runtime release
+(the 2026-11 assistant cutover) finishes before the personal instance
+reconciles. That ordering kept a single Telegram poller on the personal bot
+token during the cutover.
 
 ## Private values
 

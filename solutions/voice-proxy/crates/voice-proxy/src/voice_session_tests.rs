@@ -6,14 +6,13 @@ use axum::http::{HeaderMap, Uri};
 use axum::routing::post;
 
 use crate::api::{Options, Proxy};
-use crate::chat_relay::SessionPolicy;
 use crate::domain::clock::SystemClock;
 use crate::relay::Upstream;
 
 #[derive(Clone, Default)]
 struct Seen(Arc<Mutex<Vec<(String, HeaderMap, String)>>>);
 
-async fn hermes(seen: Seen) -> String {
+async fn upstream_recording(seen: Seen) -> String {
     let handler = move |uri: Uri, headers: HeaderMap, body: Bytes| {
         let seen = seen.clone();
         async move {
@@ -32,7 +31,7 @@ async fn hermes(seen: Seen) -> String {
         .await
         .expect("bind");
     let address = listener.local_addr().expect("address");
-    let app = Router::new().fallback(post(handler));
+    let app = Router::new().fallback(axum::routing::any(handler));
     tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
     format!("http://{address}")
 }
@@ -54,7 +53,7 @@ fn proxy(upstream: &str) -> Router {
 #[tokio::test]
 async fn the_speaker_keeps_talking_to_the_single_completions_session() {
     let seen = Seen::default();
-    let upstream = hermes(seen.clone()).await;
+    let upstream = upstream_recording(seen.clone()).await;
     let app = proxy(&upstream);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -90,21 +89,6 @@ async fn the_speaker_keeps_talking_to_the_single_completions_session() {
     }
 }
 
-#[test]
-fn the_app_relay_refuses_every_session_but_the_app_ones() {
-    let policy = SessionPolicy::new("home-app", "app_");
-    for foreign in [
-        "api_1795129665_0a1b2c3d",
-        "voice",
-        "station",
-        "telegram",
-        "",
-        "app_",
-    ] {
-        assert!(!policy.allows(foreign), "{foreign}");
-    }
-}
-
 async fn serve(app: Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -124,10 +108,10 @@ async fn each_profile_reaches_its_own_instance_with_its_own_key() {
     use crate::domain::instances::RouteTable;
     use crate::services::{Gateway, HaAccess, ProfileReader, VoiceRouter};
 
-    let legacy = Seen::default();
+    let personal = Seen::default();
     let work = Seen::default();
-    let legacy_url = hermes(legacy.clone()).await;
-    let work_url = hermes(work.clone()).await;
+    let personal_url = upstream_recording(personal.clone()).await;
+    let work_url = upstream_recording(work.clone()).await;
     let ha = serve(Router::new().route(
         "/api/states/input_select.voice",
         get(|| async { Json(serde_json::json!({"state": "Рабочий"})) }),
@@ -135,7 +119,7 @@ async fn each_profile_reaches_its_own_instance_with_its_own_key() {
     .await;
     let gw = serve(Router::new().route(
         "/v1/voice/utterance",
-        post(|| async { Json(serde_json::json!({"route": "hermes"})) }),
+        post(|| async { Json(serde_json::json!({"route": "assistant"})) }),
     ))
     .await;
     let dir = std::env::temp_dir().join(format!("voice-proxy-routes-{}", std::process::id()));
@@ -144,7 +128,7 @@ async fn each_profile_reaches_its_own_instance_with_its_own_key() {
     std::fs::write(&key, "work-key").expect("key");
     let routes = Arc::new(
         RouteTable::parse(&format!(
-            "profiles:\n  personal: {{instance: legacy, on_gateway_down: forward}}\n  work: {{instance: work, on_gateway_down: refuse}}\ninstances:\n  legacy: {{upstream: \"{legacy_url}\"}}\n  work: {{upstream: \"{work_url}\", key_file: {}}}\n",
+            "profiles:\n  personal: {{instance: personal, on_gateway_down: forward}}\n  work: {{instance: work, on_gateway_down: refuse}}\ninstances:\n  personal: {{upstream: \"{personal_url}\"}}\n  work: {{upstream: \"{work_url}\", key_file: {}}}\n",
             key.display()
         ))
         .expect("routes"),
@@ -166,7 +150,7 @@ async fn each_profile_reaches_its_own_instance_with_its_own_key() {
     );
     let router = Arc::new(VoiceRouter::new(reader, Arc::clone(&routes), gateway, None));
     let app = Arc::new(Proxy::new(Options {
-        upstream: Upstream::new(&legacy_url, Duration::from_secs(5)).expect("upstream"),
+        upstream: Upstream::new(&personal_url, Duration::from_secs(5)).expect("upstream"),
         targets: crate::relay::targets(&routes).expect("targets"),
         reasoning_effort: "low".to_owned(),
         max_body: 1 << 20,
@@ -185,9 +169,79 @@ async fn each_profile_reaches_its_own_instance_with_its_own_key() {
         .await
         .expect("send");
     assert!(response.status().is_success());
-    assert!(legacy.0.lock().expect("lock").is_empty());
+    assert!(personal.0.lock().expect("lock").is_empty());
     let calls = work.0.lock().expect("lock").clone();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].1["authorization"], "Bearer work-key");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn requests_without_a_profile_reach_the_personal_instance_with_its_key() {
+    use crate::domain::instances::RouteTable;
+
+    let personal = Seen::default();
+    let personal_url = upstream_recording(personal.clone()).await;
+    let dir = std::env::temp_dir().join(format!("voice-proxy-default-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let key = dir.join("personal");
+    std::fs::write(&key, "personal-key").expect("key");
+    let routes = RouteTable::parse(&format!(
+        "profiles:\n  personal: {{instance: personal, on_gateway_down: forward}}\n  work: {{instance: personal, on_gateway_down: refuse}}\ninstances:\n  personal: {{upstream: \"{personal_url}\", key_file: {}}}\n",
+        key.display()
+    ))
+    .expect("routes");
+    let app = Arc::new(Proxy::new(Options {
+        upstream: Upstream::new("http://127.0.0.1:9", std::time::Duration::from_secs(5))
+            .expect("upstream"),
+        targets: crate::relay::targets(&routes).expect("targets"),
+        reasoning_effort: "low".to_owned(),
+        max_body: 1 << 20,
+        cancel_phrases: Vec::new(),
+        router: None,
+        clock: Arc::new(SystemClock),
+    }))
+    .router();
+    let proxy = serve(app).await;
+    let client = reqwest::Client::new();
+    let models = client
+        .get(format!("{proxy}/v1/models"))
+        .header("authorization", "Bearer from-ha")
+        .send()
+        .await
+        .expect("models");
+    assert!(models.status().is_success());
+    let completion = client
+        .post(format!("{proxy}/v1/chat/completions"))
+        .header("content-type", "application/json")
+        .header("authorization", "Bearer from-ha")
+        .body("{\"messages\":[{\"role\":\"user\",\"content\":\"привет\"}]}")
+        .send()
+        .await
+        .expect("completion");
+    assert!(completion.status().is_success());
+    let calls = personal.0.lock().expect("lock").clone();
+    let seen: Vec<(String, String)> = calls
+        .iter()
+        .map(|(uri, headers, _)| {
+            (
+                uri.clone(),
+                headers["authorization"]
+                    .to_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        vec![
+            ("/v1/models".to_owned(), "Bearer personal-key".to_owned()),
+            (
+                "/v1/chat/completions".to_owned(),
+                "Bearer personal-key".to_owned()
+            ),
+        ]
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -65,10 +65,8 @@ fn app() -> Router {
     server::router(server::Options {
         system: None,
         access: None,
-        chat: None,
-        hermes: None,
         assistants: None,
-        chat_alerts_token: None,
+        chat_alerts: None,
         auth_token: TOKEN.to_owned(),
         voice_token: None,
         voice: None,

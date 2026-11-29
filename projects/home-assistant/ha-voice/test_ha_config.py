@@ -912,7 +912,7 @@ class VoiceProfileTests(unittest.TestCase):
             self.assertEqual(services(body), ["input_select.select_option"])
             self.assertEqual(service_targets(body), {self.PROFILE})
             self.assertIn(option, yaml.safe_dump(body, allow_unicode=True))
-            self.assertNotIn("conversation.hermes", yaml.safe_dump(body, allow_unicode=True))
+            self.assertNotIn("conversation.assistant", yaml.safe_dump(body, allow_unicode=True))
 
         query = INTENTS["StationVoiceProfileQuery"]
         self.assertEqual(services(query), [])
@@ -1119,7 +1119,7 @@ class CurrencyRateTests(unittest.TestCase):
         self.assertIn("StationCurrencyRate", INTENTS)
         dump = yaml.safe_dump(INTENTS["StationCurrencyRate"], allow_unicode=True)
         self.assertIn("script.currency_rates", dump)
-        self.assertNotIn("conversation.hermes", dump)
+        self.assertNotIn("conversation.assistant", dump)
 
         sentences = yaml.safe_load(
             (HA / "custom_sentences" / "ru" / "station_currency.yaml").read_text()
@@ -1398,10 +1398,10 @@ class KompPowerTests(unittest.TestCase):
     def test_intents_are_local_and_reference_the_switch_entities(self):
         for intent in ("KompOn", "KompOff", "KompUnlock", "KompLock", "KompStatus"):
             dump = yaml.safe_dump(INTENTS[intent], allow_unicode=True)
-            self.assertNotIn("conversation.hermes", dump)
+            self.assertNotIn("conversation.assistant", dump)
             self.assertIn(self.BINARY_SENSOR, dump)
         self.assertNotIn(
-            "conversation.hermes",
+            "conversation.assistant",
             yaml.safe_dump(INTENTS["KompCancelOff"], allow_unicode=True),
         )
 

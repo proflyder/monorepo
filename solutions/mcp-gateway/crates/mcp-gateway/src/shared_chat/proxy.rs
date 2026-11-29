@@ -4,11 +4,12 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{HeaderName, Response, StatusCode, header};
-use axum::routing::any;
+use axum::routing::{any, post};
 use serde_json::json;
 
 use crate::assistants::Upstream;
 
+pub const ALERTS_PATH: &str = "/v1/chat/alerts";
 pub const MAX_FORWARDED_BODY: usize = 32 << 20;
 const FORWARDED_REQUEST_HEADERS: [HeaderName; 2] = [header::CONTENT_TYPE, header::ACCEPT];
 const FORWARDED_RESPONSE_HEADERS: [HeaderName; 4] = [
@@ -95,6 +96,12 @@ fn unavailable() -> Response<Body> {
 pub fn router(proxy: Arc<ChatProxy>) -> Router {
     Router::new()
         .route("/v1/chat/{*rest}", any(forward))
+        .with_state(proxy)
+}
+
+pub fn alerts_router<S: Clone + Send + Sync + 'static>(proxy: Arc<ChatProxy>) -> Router<S> {
+    Router::new()
+        .route(ALERTS_PATH, post(forward))
         .with_state(proxy)
 }
 

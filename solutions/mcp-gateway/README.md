@@ -6,7 +6,7 @@
 окружения или смонтированных файлов.
 
 ```
-MCP client (Hermes, IDE, agent)          voice proxy
+MCP client (agent-host, IDE, agent)          voice proxy
         │  Streamable HTTP + Bearer        │  HTTP + voice Bearer
         ▼                                  ▼
    mcp-gateway ── infra.read   → Prometheus / Alertmanager / Loki / Kubernetes REST
@@ -14,7 +14,7 @@ MCP client (Hermes, IDE, agent)          voice proxy
         │      ── infra.report → Telegram Bot API (фиксированный получатель)
         │      ── bb.read      → bb home-dispatcher: status тредов (личный профиль)
         │      ── bb.act       → bb home-dispatcher: prepare/confirm/cancel spawn
-        │      ── /v1/voice/*  → маршрутизация речи: Hermes, рабочий тред, агент
+        │      ── /v1/voice/*  → маршрутизация речи: ассистент, рабочий тред, агент
         ▼
   /healthz  /readyz  /metrics
 
@@ -43,8 +43,8 @@ MCP client (Hermes, IDE, agent)          voice proxy
 
 После инициализации каждой MCP-сессии шлюз один раз отправляет
 `notifications/tools/list_changed` (`tools.listChanged` в `initialize`):
-Hermes при переподключении не перезаписывает свой реестр инструментов, пока
-сервер молчит, поэтому без уведомления новый набор не увидит и Hermes пришлось
+MCP-клиент при переподключении может не перезаписывать свой реестр инструментов, пока
+сервер молчит, поэтому без уведомления новый набор он не увидит и его пришлось
 бы перезапускать. Уведомление, отправленное до открытия standalone GET-потока,
 буферизуется SDK и проигрывается при подключении; повторов нет, ошибка только
 логируется.
@@ -85,7 +85,7 @@ Hermes при переподключении не перезаписывает �
 |---|---|
 | `infra_send_report(title, text)` | Отправляет отчёт в Telegram: HTML-экранирование, разбиение по 4096 символов, редактирование секретов. Получатель фиксирован конфигурацией; модель не может его выбрать. |
 
-### `bb.read` и `bb.act` (Hermes — только личный профиль)
+### `bb.read` и `bb.act` (личный ассистент — только личный профиль)
 
 | Инструмент | Что делает |
 |---|---|
@@ -94,16 +94,16 @@ Hermes при переподключении не перезаписывает �
 | `bb_confirm()` | Забирает pending и вызывает `spawn` с сохранённым `idempotencyKey`, затем включает режим агента на созданный тред. Аргументов нет. |
 | `bb_cancel()` | Удаляет pending без запуска. |
 
-Рабочий проект для Hermes неотличим от несуществующего: тот же ответ «не
+Рабочий проект для личного ассистента неотличим от несуществующего: тот же ответ «не
 нашёл», без кода `profile_mismatch` и без имени проекта. Запуск всегда
 двухшаговый; свободный текст проекта не принимается.
 
-### `time` (Hermes: будильники, таймеры, напоминания)
+### `time` (ассистент: будильники, таймеры, напоминания)
 
 Группа говорит с durable `home.v1.SchedulerService` тем же Connect JSON API,
 что Home Assistant и Android; звук по-прежнему проигрывает `ha-bridge` через
 `script.alarm_start` / `schedule_announce` / `alarm_stop`. В HA не осталось
-шаблонов времени: фразы маршрутизируются в Hermes, а Hermes зовёт эти
+шаблонов времени: фразы маршрутизируются в ассистента, а он зовёт эти
 инструменты.
 
 | Инструмент | Что делает |
@@ -125,7 +125,7 @@ Hermes при переподключении не перезаписывает �
 технических деталей. Токен — `MCP_SCHEDULER_SERVICE_TOKEN_FILE`
 (`k8s/home-assistant/scheduler-auth`), URL — `MCP_SCHEDULER_URL`.
 
-### `phone` (Hermes: найти телефон, уведомление, список телефонов)
+### `phone` (ассистент: найти телефон, уведомление, список телефонов)
 
 | Инструмент | Что делает |
 |---|---|
@@ -143,7 +143,7 @@ Hermes при переподключении не перезаписывает �
 нет, перечисляет зарегистрированные и подсказывает проверить имя токена
 приложения: имя телефона — имя токена, которым он зарегистрирован. Если телефонов несколько и имя не названо
 или подходит к нескольким, инструмент возвращает `details` со списком имён и
-речь-вопрос; Hermes задаёт ровно один короткий вопрос и не угадывает. После
+речь-вопрос; ассистент задаёт ровно один короткий вопрос и не угадывает. После
 отправки речь называет телефон, который ответил.
 
 Ответ отправки — `{device:{id,name}, sent, failed, devices}`: токены
@@ -153,7 +153,7 @@ Hermes при переподключении не перезаписывает �
 
 Токены хранит scheduler (`POST/GET /v1/push/devices`, схема v4, ключ —
 `deviceId`), а FCM service account — единственный секрет `phone-push`;
-gateway и Hermes его не видят. `MCP_GROUPS` должен включать `phone`.
+gateway и ассистент его не видят. `MCP_GROUPS` должен включать `phone`.
 
 ### Голосовой вход (`/v1/voice/*`)
 
@@ -177,10 +177,10 @@ gateway и Hermes его не видят. `MCP_GROUPS` должен включа
    действовать при возврате в личный профиль;
 3. `profile == personal` и включён режим агента → `send` в активный тред,
    `{route:"bb", threadId, afterSeq, speech:"Передал агенту."}`;
-4. иначе → `{route:"hermes"}` (proxy сам зовёт Hermes).
+4. иначе → `{route:"assistant"}` (proxy сам зовёт экземпляр профиля).
 
 Ошибка bb всегда остаётся на `route:"bb"` с `ok:false` и короткой фразой.
-Для `profile == work` возврат `hermes` при ошибке запрещён (fail-closed), как и
+Для `profile == work` возврат `assistant` при ошибке запрещён (fail-closed), как и
 работа без настроенного рабочего треда. Режим агента — только возможность
 личного профиля; фраза выхода из него работает в любом профиле. Состояние
 режима — in-memory, один активный тред, исчезает при рестарте (это routing
@@ -243,54 +243,10 @@ agent-host с ключом экземпляра (`src/shared_chat/proxy.rs`), SS
 - push: подписка на `/v1/chat/events` экземпляра, push на каждый готовый
   ответ ассистента (заголовок — название экземпляра).
 
-Экземпляр без `url` (личный до перевода на agent-host) пока работает на
-локальном чате шлюза, описанном ниже.
-
-
-Вкладка «Чат» Android-приложения — тот же агент Hermes, что в Telegram
-(те же память, skills и MCP-инструменты), в нескольких беседах (сессиях)
-приложения. Код — `crates/mcp-gateway/src/chat/`.
-
-```
-Android ──/v1/chat/*──► mcp-gateway ──► chat relay (voice-proxy) ──► Hermes /api/sessions/<session>[/chat/stream]
-                            │ SQLite MCP_CHAT_DB
-```
-
-- Аутентификация — app-токен с модулем `chat`; alert-сообщения
-  (`kind=alert`) в `/v1/chat/messages` и `/v1/chat/events` отдаются только
-  токену с модулем `alerts`.
-- Hermes API слушает только loopback пода Hermes. Gateway ходит к нему через
-  chat relay в `voice-proxy` (отдельный Bearer), который пропускает только
-  сессии приложения (`home-app` и `app_*`) и подставляет `API_SERVER_KEY` —
-  см. [voice-proxy](../voice-proxy/README.md#app-chat-relay).
-- Беседы — таблица `chat_sessions` (id, название, закреп, архив); каждое
-  сообщение несёт `sessionId`. Сессия Hermes с тем же id создаётся при первом
-  ходе (`409` = уже есть). Новые сессии получают id `app_<uuid>`. Прежняя
-  единственная беседа (`MCP_CHAT_SESSION`, по умолчанию `home-app`) при старте
-  становится сессией «Главный чат»: сообщения без `session_id` переносятся в
-  неё; алерты пишутся туда же.
-- Переименование зеркалируется в Hermes (`PATCH {title}`), удаление — `DELETE`
-  (лучшее усилие, ошибки только в лог). Закреп и архив локальные: архив в
-  Hermes запускает удаление по retention, поэтому туда не передаётся.
-- Название: если не задано, после первого ответа берётся автозаголовок Hermes
-  (`GET /api/sessions/<id>`), иначе первая строка первого сообщения (40
-  символов). Изменение уходит SSE-событием `session`.
-- Остановка: `POST /v1/chat/messages/{id}/stop` обрывает поток к Hermes
-  (Hermes прерывает run при закрытии SSE); ответ становится `failed` с
-  `chat_stopped` и частичным текстом, его можно повторить через `retry`.
-- Инструменты: события Hermes `tool.started/completed/failed` идут в SSE как
-  `tool {id, sessionId, name, done}` без сохранения; `_thinking` скрыт.
-- Персона и формат — `system_message` из
-  `MCP_CHAT_PROMPT_FILE`. Память и skills Hermes общие для
-  всех платформ, поэтому факты из Telegram доступны и здесь.
-- История — SQLite `MCP_CHAT_DB` с одним писателем (одна реплика). Hermes хранит контекст агента сам; таблица
-  шлюза — то, что видит приложение: id, `clientId` для идемпотентности,
-  цитата, статус, ключ ошибки. Поэтому история переживает переустановку и
-  второй телефон.
-- Ходы выполняются строго по одному (очередь в памяти + статус `pending` в
-  базе). После рестарта `streaming` → `failed` (`chat_interrupted`), `pending`
-  ставятся в очередь заново. Поток Hermes держит шлюз, а не телефон: закрытое
-  приложение не прерывает ответ.
+Чаты, сообщения, вложения и STT живут в экземпляре (`packages/rust/home-chat`,
+решение 74); ниже — контракт, который видит приложение через прокси.
+Аутентификация — app-токен с модулем `chat`; alert-сообщения (`kind=alert`)
+отдаются только токену с модулем `alerts`.
 
 | Маршрут | Назначение |
 |---|---|
@@ -299,8 +255,8 @@ Android ──/v1/chat/*──► mcp-gateway ──► chat relay (voice-proxy)
 | `PATCH /v1/chat/sessions/{id} {title?, pinned?, archived?}` | Название 1–80 символов, иначе `400 chat_title_invalid`. |
 | `DELETE /v1/chat/sessions/{id}` | Сессия, её сообщения и файлы вложений; идущий ход останавливается. SSE `session_removed`. |
 | `POST /v1/chat/messages/{id}/stop` | Остановить `pending`/`streaming` ответ, иначе `409 chat_not_stoppable`. |
-| `GET /v1/chat/messages?session=<id>&before=<seq>&limit=<n>` | Без `session` — `MCP_CHAT_SESSION`; неизвестная — `404 chat_session_not_found`. | Страница истории (по умолчанию 50, максимум 200) в порядке возрастания `seq`; `hasMore`, `cursor` — текущая версия для `events`. |
-| `POST /v1/chat/messages {clientId, sessionId?, text, replyTo?}` | Сообщение и плейсхолдер ответа `pending`. Повтор с тем же `clientId` возвращает ту же пару без нового хода — офлайн-очередь телефона повторяет безопасно. `replyTo` — id цитируемого сообщения; Hermes получает цитату строкой «[Ответ на сообщение (role): «…»]». |
+| `GET /v1/chat/messages?session=<id>&before=<seq>&limit=<n>` | Неизвестная сессия — `404 chat_session_not_found`. | Страница истории (по умолчанию 50, максимум 200) в порядке возрастания `seq`; `hasMore`, `cursor` — текущая версия для `events`. |
+| `POST /v1/chat/messages {clientId, sessionId?, text, replyTo?}` | Сообщение и плейсхолдер ответа `pending`. Повтор с тем же `clientId` возвращает ту же пару без нового хода — офлайн-очередь телефона повторяет безопасно. `replyTo` — id цитируемого сообщения; ассистент получает цитату строкой «[Ответ на сообщение (role): «…»]». |
 | `POST /v1/chat/messages/{id}/retry` | Повтор упавшего ответа (`assistant` + `failed`), иначе `409 chat_not_retryable`. |
 | `GET /v1/chat/events?after=<version>&session=<id>` | SSE; с `session` — только события этой сессии, без — все (экран списка слушает `message`, `session`, `session_removed`). Сначала все сообщения с `version > after`, затем живые события: `message` (полная версия сообщения, `id:` = `version`) и `delta` `{id, offset, text}`. `offset` — длина уже показанного текста в UTF-16 (как `String.length` в Kotlin): клиент применяет дельту, только если она продолжает его текст, иначе ждёт следующего `message`. Keepalive 15 с; при отставании подписчика поток закрывается, клиент переподключается со своим `after`. |
 
@@ -315,36 +271,37 @@ Android ──/v1/chat/*──► mcp-gateway ──► chat relay (voice-proxy)
   его само), до 4 МБ (~2 мин); иначе `chat_voice_format`. Шлюз не
   перекодирует звук: те же байты уходят в Wyoming.
 - `kind=image` — `image/jpeg|png|webp` (проверяется сигнатура), до 6 МБ;
-  Hermes получает их тем же путём, что фото из Telegram: частью
+  ассистент получает их тем же путём, что фото из Telegram: частью
   `image_url` (data URL) мультимодального сообщения, подпись — текстом.
 - `kind=file` — UTF-8 текст (`text/plain|markdown|csv|x-log`,
   `application/json`) до 256 КБ; встраивается в сообщение блоком
   «[Файл имя]» с кодом. Остальное — `chat_attachment_unsupported`
-  (sessions API Hermes не принимает файловые части).
+  (файловые части в ход не передаются).
 - В `POST /v1/chat/messages` вложения передаются `attachments: [id]` (до 4;
   голосовое — только одно и без других вложений); текст при вложениях может
   быть пустым. `kind` сообщения: `voice`, `image`, `file` или `text`.
-- Голосовое распознаёт Wyoming STT из `MCP_CHAT_STT_ADDRS` (по очереди,
+- Голосовое распознаёт Wyoming STT экземпляра (`chat.stt_addrs`, по очереди,
   таймаут 60 с). Расшифровка сохраняется в поле `transcript`
   сообщения пользователя (событие `message` с новой версией, приложение
-  показывает её под голосовым), Hermes получает «[Голосовое сообщение]:
+  показывает её под голосовым), ассистент получает «[Голосовое сообщение]:
   <текст>». Ошибка/пустая речь — ответ `failed` с `chat_stt_failed`
   (повтор перезапускает распознавание).
-- Файлы — в `MCP_CHAT_MEDIA_DIR` (`<id>.bin` + `<id>.json`).
+- Файлы — в каталоге медиа экземпляра (`<id>.bin` + `<id>.json`).
 
 ### Алерты и push
 
 - Alertmanager шлёт тот же набор алертов, что в Telegram (маршрут `telegram`,
   `warning|critical`), ещё и вебхуком `POST /v1/chat/alerts` (`send_resolved`,
   отдельный Bearer `MCP_CHAT_ALERTS_TOKEN_FILE`, realm `home-alerts`;
-  OpenBao `k8s/home-assistant/chat-alerts`). Каждый алерт — сообщение
+  OpenBao `k8s/home-assistant/chat-alerts`); шлюз пересылает вебхук в
+  экземпляр по умолчанию с его ключом (`shared_chat::proxy::alerts_router`). Каждый алерт — сообщение
   `role=system`, `kind=alert` с полем `alert` (`fingerprint`, `name`,
   `severity`, `status` `firing|resolved`, `summary`, `description`,
   `namespace`, `object`, `startsAt`, `endsAt?`, `runbookUrl`) и текстом как в
   Telegram, включая «🔎 <12 символов отпечатка>». Ключ — отпечаток + `startsAt`:
   повтор группы не плодит карточки, `resolved` обновляет ту же карточку новой
   версией, повторное срабатывание после решения — новая карточка.
-- Ответ на алерт в приложении — обычный `replyTo`: Hermes получает цитату с
+- Ответ на алерт в приложении — обычный `replyTo`: ассистент получает цитату с
   отпечатком и, как в Telegram, разбирает его через `infra_alert`.
 - Push через `phone-push` (`MCP_PUSH_URL`, группа `phone`), deep link
   `home://chat/message/<id>`: один раз на новый алерт (`firing`) и один раз на
@@ -370,61 +327,51 @@ Android ──/v1/chat/*──► mcp-gateway ──► chat relay (voice-proxy)
 
 Эталоны — `packages/rust/home-chat/src/testdata/contract/*.json`
 (`send`, `page`, `events`, `error`, `attachment`, `voice`, `alert`); их же читает Android-тест
-`core/network` (`ChatClientTest`: `events.json` собирается в SSE-поток). Пересборка: `UPDATE_CHAT_GOLDEN=1 cargo test -p mcp-gateway
---lib chat`, затем скопировать в
+`core/network` (`ChatClientTest`: `events.json` собирается в SSE-поток). Пересборка: `UPDATE_CHAT_GOLDEN=1 cargo test -p home-chat`, затем скопировать в
 `projects/mobile/android/core/network/src/test/resources/fixtures/chat/`.
 
-## Панель Hermes (`/v1/hermes/*`)
+## Панель ассистента (`/v1/assistant/*`)
 
-Read-only экран «Hermes» Android-приложения (вход строкой на вкладке
+Read-only экран «Ассистент» Android-приложения (вход строкой на вкладке
 «Система»). Модуль `chat` и owner, как у чата; маршруты включаются вместе с
-чатом (`MCP_APP_API=true` и `MCP_CHAT_HERMES_URL`). Код —
-`crates/mcp-gateway/src/hermes/`. Мутаций нет, поэтому аудита нет; ошибка
+справочником ассистентов (`MCP_APP_API=true` и `MCP_ASSISTANTS_FILE`), по
+панели на экземпляр. Код — `crates/mcp-gateway/src/panel/`. Мутаций нет, поэтому аудита нет; ошибка
 источника не даёт `5xx`, а выставляет `available=false`.
 
 | Маршрут | Источник | Содержимое |
 |---|---|---|
-| `GET /v1/hermes/agents` | bb-диспетчер, метод `status` `{limit: 60, profile: "personal", recentHours: 24}` | треды личного профиля всех проектов: работающие, ждущие ответа (`waiting` — у треда есть pending interaction) и обновлённые за 24 ч; занятые первыми, затем по `updatedAt`. Поля: `id`, `title`, `project`, `status`, `runtimeSeconds`, `updatedAt`; `available` |
-| `GET /v1/hermes/reports` | relay → Hermes `GET /api/sessions?source=telegram` и `source=api_server`, по 10 последних сессий → `GET /api/sessions/<id>/messages` | отчёты из любого канала: ход, в котором вызван инструмент `infra_report` (`tool_calls`/`tool_name`), либо сообщение с маркером скилла `report`/`/report`; ответ — последний непустой ответ ассистента хода. `channel`: `telegram`, `app` (`app_*`, `home-app`), `voice` (`api-…`); `requestedAt`, `completedAt`, `text` (через `redact`), `failed`. В голосе ответ — короткая озвучка, а не полный текст отчёта |
-| `GET /v1/hermes/voice` | relay `GET /v1/health`; сессии `source=api_server` с id `api-…` (голосовые ходы HA без `X-Hermes-Session-Id`), 10 последних | `relayUp` (ответил voice-proxy), `hermesUp`/`hermesVersion`, `agentMode` (голосовой режим агента шлюза), `requests[]`: `at`, `text`, `reply`, `latencyMs` (между временем сообщения пользователя и ответа), `failed` |
+| `GET /v1/assistant/agents` | bb-диспетчер, метод `status` `{limit: 60, profile: "personal", recentHours: 24}` | треды личного профиля всех проектов: работающие, ждущие ответа (`waiting` — у треда есть pending interaction) и обновлённые за 24 ч; занятые первыми, затем по `updatedAt`. Поля: `id`, `title`, `project`, `status`, `runtimeSeconds`, `updatedAt`; `available` |
+| `GET /v1/assistant/reports` | экземпляр `GET /api/sessions?source=telegram` и `source=api_server`, по 10 последних сессий → `GET /api/sessions/<id>/messages` | отчёты из любого канала: ход, в котором вызван инструмент `infra_report` (`tool_calls`/`tool_name`), либо сообщение с маркером скилла `report`/`/report`; ответ — последний непустой ответ ассистента хода. `channel`: `telegram`, `app` (`app_*`, `home-app`), `voice` (`api-…`); `requestedAt`, `completedAt`, `text` (через `redact`), `failed`. В голосе ответ — короткая озвучка, а не полный текст отчёта |
+| `GET /v1/assistant/voice` | экземпляр `GET /v1/health`; сессии `source=api_server` с id `api-…` (голосовые ходы), 10 последних | `relayUp` (ответил экземпляр), `assistantUp`/`assistantVersion`, `agentMode` (голосовой режим агента шлюза), `requests[]`: `at`, `text`, `reply`, `latencyMs` (между временем сообщения пользователя и ответа), `failed` |
 
-| `GET /v1/hermes/toolsets` | relay → Hermes `GET /v1/toolsets` | наборы платформы `api_server` (у `telegram` тот же список): встроенные configurable-наборы и, благодаря патчу образа Hermes, MCP-серверы `mcp-<server>` из `mcp_servers` (`enabled` — есть в `platform_toolsets.api_server`); `name`, `label` (пустой → `name`), `description`, `enabled`, `configured`, `toolCount`, `tools[]`; включённые первыми; `available` |
-| `GET /v1/hermes/skills` | relay → Hermes `GET /v1/skills` | установленные навыки: `name`, `description`, `category?`; по категории, затем по имени; `available` |
+| `GET /v1/assistant/toolsets` | экземпляр `GET /v1/toolsets` | наборы конфига экземпляра и `mcp-<server>` (`enabled` — для канала сессий); `name`, `label` (пустой → `name`), `description`, `enabled`, `configured`, `toolCount`, `tools[]`; включённые первыми; `available` |
+| `GET /v1/assistant/skills` | экземпляр `GET /v1/skills` | установленные навыки: `name`, `description`, `category?`; по категории, затем по имени; `available` |
 
-Эталоны навыков и наборов — `crates/mcp-gateway/src/hermes/testdata/contract/*.json`
+Эталоны навыков и наборов — `crates/mcp-gateway/src/panel/testdata/contract/*.json`
 (их же читает Android-тест `core/network`); пересборка —
-`UPDATE_HERMES_GOLDEN=1 cargo test -p mcp-gateway --lib hermes`, затем
-скопировать в `projects/mobile/android/core/network/impl/src/test/resources/fixtures/hermes/`.
+`UPDATE_PANEL_GOLDEN=1 cargo test -p mcp-gateway --lib panel`, затем
+скопировать в `projects/mobile/android/core/network/impl/src/test/resources/fixtures/assistant/`.
 
 Чего нет и почему:
 
-- **Память агента** (просмотр, поиск, правка, удаление, ручная заметка).
-  Hermes API на закреплённой ревизии не отдаёт память; она живёт файлами в
-  `/opt/data` пода Hermes. Нужен эндпоинт памяти в Hermes API (или
-  read-only sidecar над файлами) плюс маршрут relay и аудит мутаций в шлюзе.
-- **Включение/выключение наборов и навыков.** В API только чтение; набор
-  платформы задаётся `config.yaml`, который рендерится из Git
-  (`projects/home-assistant/hermes/personal/`), поэтому переключатель в приложении
-  разошёлся бы с GitOps. Нужен PATCH в Hermes и решение, кто владеет конфигом.
-- **MCP-подключения: число инструментов и последние ошибки.** `/v1/toolsets`
-  не включает MCP-серверы (`include_default_mcp_servers=False`), а их статус и
-  ошибки API не публикует. Нужен эндпоинт статуса MCP в Hermes.
+- **Память агента и включение наборов/навыков.** API экземпляра только
+  читает; конфиг — overlay экземпляра в Git, переключатель в приложении
+  разошёлся бы с GitOps.
 
 - **Отмена агента.** Метод `stop` в плагине и контракте есть
   (`solutions/bb-home-dispatcher/README.md`); шлюзу нужен инструмент с
   подтверждением и аудитом.
 - **Отчёт bb-агента.** `turn_result` требует `afterSeq` конкретного хода, а
   `status` его не отдаёт. Нужен метод «последний завершённый ход треда».
-- **Ошибки голосового пути до Hermes.** Отказы роутера voice-proxy (профиль,
-  шлюз, отмена) не сохраняются; видны только ходы, дошедшие до Hermes. Нужен
+- **Ошибки голосового пути до ассистента.** Отказы роутера voice-proxy (профиль,
+  шлюз, отмена) не сохраняются; видны только ходы, дошедшие до экземпляра. Нужен
   журнал событий voice-proxy или метрики с разбивкой по исходу.
 
 ## Экземпляры ассистента (`/v1/instances`)
 
 `MCP_ASSISTANTS_FILE` — справочник экземпляров: `default` и `instances.<id>`
-с `title`, необязательными `url` + `token_file` (API экземпляра) и `agents`
-(показывать треды bb в панели). Экземпляр без `url` — прежние
-`MCP_CHAT_HERMES_URL`/SQLite. С `url` — свой чат (`chat-<id>.sqlite`) и своя
+с `title`, обязательными `url` + `token_file` (API экземпляра) и `agents`
+(показывать треды bb в панели). У каждого экземпляра свой прокси чата и своя
 панель. Экземпляр с нечитаемым ключом пропускается с предупреждением.
 
 - `GET /v1/instances` → `{default, instances: [{id, title}]}` — только
@@ -436,14 +383,14 @@ Read-only экран «Hermes» Android-приложения (вход стро�
   уходит в catch-all `ha-control`, приложение получает ошибку и прячет
   переключатель. Покрытие всех app-маршрутов шлюза проверяет
   `platform/ci/control_routes.test.mjs`.
-- `/v1/chat/*` и `/v1/hermes/*` выбирают экземпляр по заголовку
+- `/v1/chat/*` и `/v1/assistant/*` выбирают экземпляр по заголовку
   `X-Assistant-Instance`, без него — `default`.
 - Права: экземпляр по умолчанию — модуль `chat`; остальные — запись
   `assistant:<id>` в modules токена (владелец видит все). Чужой экземпляр —
   `403 assistant_forbidden`.
 
 Голос: `MCP_VOICE_PROFILE_ROUTES` (`profile=route,...`): `assistant` —
-ответ `route=hermes` (voice-proxy выбирает экземпляр сам), `assistant_agent_mode`
+ответ `route=assistant` (voice-proxy выбирает экземпляр сам), `assistant_agent_mode`
 — то же, но действует режим агента bb, `thread` — фраза в
 `MCP_BB_DISPATCHER_THREAD_ID`. По умолчанию
 `personal=assistant_agent_mode,work=thread`; деплой ставит `work=assistant`.
@@ -499,14 +446,9 @@ Read-only экран «Hermes» Android-приложения (вход стро�
 | `MCP_PUSH_URL` | для `phone` | — | База `solutions/phone-push`, например `http://phone-push.home-assistant.svc.cluster.local:8095`. |
 | `MCP_PUSH_SERVICE_TOKEN_FILE` | для `phone` | — | обязательный service-token phone-push. |
 | `MCP_APP_API` | нет | `false` | `true` включает `/v1/system/*` и `/v1/chat/*`; требует `MCP_SCHEDULER_URL` и `MCP_SCHEDULER_SERVICE_TOKEN_FILE`. |
-| `MCP_CHAT_HERMES_URL` | нет | — | Включает `/v1/chat/*`: база chat relay. Требует `MCP_APP_API=true`. |
-| `MCP_CHAT_HERMES_TOKEN_FILE` | для чата | — | Bearer chat relay (`secret/k8s/home-assistant/hermes-chat-relay`, ключ `token`). |
-| `MCP_CHAT_PROMPT_FILE` | для чата | — | Системный промпт беседы приложения (`chat-prompt.txt` из ConfigMap). |
-| `MCP_CHAT_SESSION` | нет | `home-app` | Id сессии Hermes; должен совпадать с `HERMES_CHAT_RELAY_SESSION`. |
-| `MCP_CHAT_DB` | нет | `/var/lib/mcp-gateway/chat.db` | SQLite истории чата. |
-| `MCP_CHAT_MEDIA_DIR` | нет | `/var/lib/mcp-gateway/media` | Каталог вложений. |
+| `MCP_CHAT_DB` | нет | `/var/lib/mcp-gateway/chat.db` | Прежняя SQLite чата: только источник миграции в экземпляр по умолчанию. |
+| `MCP_CHAT_MEDIA_DIR` | нет | `/var/lib/mcp-gateway/media` | Вложения прежнего чата (источник миграции). |
 | `MCP_CHAT_ALERTS_TOKEN_FILE` | нет | — | Включает `POST /v1/chat/alerts` (вебхук Alertmanager); токен отличается от остальных. |
-| `MCP_CHAT_STT_ADDRS` | нет | — | Wyoming STT `host:port` через запятую, по порядку (GigaAM, затем Whisper). Без него голосовые получают `chat_stt_failed`. |
 | `MCP_PENDING_TTL` | нет | `90s` | Время жизни отложенного действия. |
 | `MCP_RESTART_COOLDOWN` | нет | `5m` | Минимальный интервал между перезапусками одного workload'а. |
 | `MCP_SELF_RESTART_DELAY` | нет | `20s` | Задержка перезапуска `self_disrupting` сервиса. |
@@ -661,7 +603,7 @@ checks:
   Список проектов — только `bb-targets.yaml` и только `personal`; рабочие
   проекты неотличимы от несуществующих.
 - voice: отдельный токен, только `/v1/voice/*`; ошибки bb для `work` не
-  откатываются в Hermes; текст речи никогда не пишется в лог.
+  откатываются в личный экземпляр; текст речи никогда не пишется в лог.
 - Логи и отчёты проходят через redaction (bearer/Authorization, `token=`,
   `password=`, JWT, длинные hex/base64).
 - Секреты не логируются; аудит — структурированные JSON-логи

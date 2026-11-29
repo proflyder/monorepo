@@ -19,7 +19,7 @@ import dev.proflyder.home.core.model.SystemSummary
 import dev.proflyder.home.core.model.Usage
 import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.feature.access.AccessRoutes
-import dev.proflyder.home.feature.hermes.HermesRoutes
+import dev.proflyder.home.feature.assistant.AssistantPanelRoutes
 import dev.proflyder.home.feature.secrets.SecretsRoutes
 import dev.proflyder.home.feature.system.SystemHealthDestination
 import dev.proflyder.home.feature.system.impl.R
@@ -33,7 +33,7 @@ internal class SystemRows(private val context: Context) {
         add(healthEntry(snapshot))
         if (links.access) add(accessCard())
         if (links.secrets) add(secretsCard())
-        if (links.hermes) add(hermesCard())
+        if (links.assistant) add(assistantCard())
     }
 
     fun health(snapshot: SystemSnapshot): List<SystemRow> = buildList {
@@ -53,11 +53,11 @@ internal class SystemRows(private val context: Context) {
         level = snapshot.summary.status,
     )
 
-    private fun hermesCard(): SystemRow.Link = SystemRow.Link(
-        key = "hermes",
-        title = context.getString(R.string.system_card_hermes),
-        subtitle = context.getString(R.string.system_card_hermes_subtitle),
-        route = Route.Link(HermesRoutes.OVERVIEW),
+    private fun assistantCard(): SystemRow.Link = SystemRow.Link(
+        key = "assistant",
+        title = context.getString(R.string.system_card_assistant_panel),
+        subtitle = context.getString(R.string.system_card_assistant_panel_subtitle),
+        route = Route.Link(AssistantPanelRoutes.OVERVIEW),
     )
 
     private fun accessCard(): SystemRow.Link = SystemRow.Link(

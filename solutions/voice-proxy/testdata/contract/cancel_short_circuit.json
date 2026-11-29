@@ -1,6 +1,6 @@
 {
   "name": "cancel_short_circuit",
-  "description": "A final user message that is exactly a registered cancel phrase is answered locally with silence and the cancel completion id; Hermes is never called. The created timestamp is normalised to <any> because the handler has no clock seam.",
+  "description": "A final user message that is exactly a registered cancel phrase is answered locally with silence and the cancel completion id; the assistant is never called. The created timestamp is normalised to <any> because the handler has no clock seam.",
   "steps": [
     {
       "request": {
@@ -16,7 +16,7 @@
               "role": "user"
             }
           ],
-          "model": "hermes-agent"
+          "model": "agent"
         }
       },
       "response": {
@@ -37,7 +37,7 @@
           ],
           "created": "<any>",
           "id": "chatcmpl-ricardo-cancel",
-          "model": "hermes-agent",
+          "model": "agent",
           "object": "chat.completion",
           "usage": {
             "completion_tokens": 0,

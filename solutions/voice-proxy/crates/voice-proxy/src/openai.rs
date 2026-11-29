@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 
 use crate::domain::sanitize::trim_space;
 
-pub const DEFAULT_MODEL: &str = "hermes-agent";
+pub const DEFAULT_MODEL: &str = "agent";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Message {
@@ -238,7 +238,7 @@ pub fn normalize_error(status: u16, body: Vec<u8>, content_type: &str) -> (Vec<u
         }
     }
     (
-        error_body(&format!("Hermes upstream returned HTTP {status}")),
+        error_body(&format!("Assistant upstream returned HTTP {status}")),
         "application/json".to_owned(),
     )
 }
@@ -255,7 +255,7 @@ mod tests {
     fn request_preserves_unknown_fields_and_injects_reasoning() {
         let raw = r#"{
             "messages": [{"role": "user", "content": "привет", "name": "owner"}],
-            "model": "hermes-agent",
+            "model": "agent",
             "stream": true,
             "tools": [{"type": "function"}],
             "model_options": {"existing": 1}
@@ -271,7 +271,7 @@ mod tests {
         let encoded = serde_json::to_value(&prepared).expect("encode");
         assert_eq!(encoded["tools"], json!([{"type": "function"}]));
         assert_eq!(encoded["messages"][0]["name"], "owner");
-        assert_eq!(prepared.model_name(), "hermes-agent");
+        assert_eq!(prepared.model_name(), "agent");
     }
 
     #[test]
@@ -295,7 +295,7 @@ mod tests {
             "id": "chatcmpl-1",
             "object": "chat.completion.chunk",
             "created": 1000,
-            "model": "hermes-agent",
+            "model": "agent",
             "choices": [{
                 "index": 0,
                 "delta": {"content": "Привет.", "role": "assistant", "reasoning_content": "x"},
@@ -324,7 +324,7 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_slice(&body).expect("json");
         assert_eq!(
             parsed["error"]["message"],
-            "Hermes upstream returned HTTP 500"
+            "Assistant upstream returned HTTP 500"
         );
 
         let object = br#"{"error":{"message":"kept","type":"x"}}"#;
@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn local_completion_has_the_contract_shape() {
-        let body = local_completion("chatcmpl-test", "hermes-agent", 1, " ");
+        let body = local_completion("chatcmpl-test", "agent", 1, " ");
         let parsed: serde_json::Value = serde_json::from_slice(&body).expect("json");
         assert_eq!(parsed["object"], "chat.completion");
         assert_eq!(parsed["choices"][0]["message"]["content"], " ");

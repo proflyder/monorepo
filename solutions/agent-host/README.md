@@ -8,8 +8,8 @@
 `env_passthrough`; оболочка его не читает, не разбирает и не логирует.
 
 Сделано: ядро, исполнители `cli-stream`, `cli-rpc` и `fake`, контрактные
-тесты, гарантии изоляции прав, хранилище сессий, HTTP API, совместимое с
-Hermes, Telegram-канал, egress-прокси, смоук и образ. Деплой экземпляров —
+тесты, гарантии изоляции прав, хранилище сессий, HTTP API (chat completions и
+sessions), Telegram-канал, egress-прокси, смоук и образ. Деплой экземпляров —
 [`projects/home/kubernetes/agent-host`](../../projects/home/kubernetes/agent-host/README.md).
 Cron и дайджесты — следующий этап.
 
@@ -173,9 +173,7 @@ session id, каталог состояния задаётся `state_dir`. Кл
 ## cli-rpc
 
 Для CLI, у которого вместо stream-json долгоживущий JSON-RPC app-server по
-stdio (строка JSON на сообщение). Протокол сверен с тем, как Hermes вызывает
-внешний app-server на закреплённой ревизии (транспорт и сессия рядом с
-`agent/conversation_loop.py`), и со схемой, которую выдаёт сам CLI
+stdio (строка JSON на сообщение). Протокол сверен со схемой, которую выдаёт сам CLI
 (`app-server generate-json-schema`).
 
 - `initialize` с `clientInfo` и `capabilities` → `initialized` →
@@ -255,10 +253,10 @@ allowlist отклоняется (`tool_denied`, итог хода при это
 
 `agent-host serve --config <instance.yaml>`. Bearer-ключ — из переменной
 `api.key_env`, без него сервис не стартует. Без ключа открыты только `/health`
-и `/v1/health`. Тело запроса — до 12 MiB. Формы ответов повторяют Hermes
-`api_server` закреплённой ревизии, а `tests/api.rs` гоняет против сервиса
-настоящие клиенты: `RelayClient` и `chat::hermes::Client` из mcp-gateway и
-`Proxy` из voice-proxy.
+и `/v1/health`. Тело запроса — до 12 MiB. Формы ответов — контракт с
+клиентами, `tests/api.rs` гоняет против сервиса настоящие клиенты: `RelayClient`
+панели mcp-gateway и `Proxy` из voice-proxy; чаты приложения — `home-chat`
+(`/v1/chat/*`, `/v1/chat/alerts`, `/v1/import/chat/*`).
 
 | Эндпоинт | Ответ |
 |---|---|
@@ -269,8 +267,8 @@ allowlist отклоняется (`tool_denied`, итог хода при это
 | `GET /v1/toolsets` | наборы конфига и `mcp-<server>` с `enabled` для канала сессий |
 | `POST /v1/chat/completions` | формат chat completions, SSE-чанки и `[DONE]` при `stream: true` |
 | `GET /api/sessions?source=&limit=&offset=` | `{object: list, data: [session]}` |
-| `POST /api/sessions` | `201 {object: hermes.session, session}`; занятый id — `409`, неверный — `400` |
-| `GET/PATCH/DELETE /api/sessions/{id}` | `hermes.session` / `hermes.session.deleted`; нет — `404`, идёт ход — `409` на DELETE |
+| `POST /api/sessions` | `201 {object: assistant.session, session}`; занятый id — `409`, неверный — `400` |
+| `GET/PATCH/DELETE /api/sessions/{id}` | `assistant.session` / `assistant.session.deleted`; нет — `404`, идёт ход — `409` на DELETE |
 | `GET /api/sessions/{id}/messages` | `{object: list, session_id, data: [message]}` |
 | `POST /api/sessions/{id}/chat/stream` | SSE: `run.started`, `message.started`, `assistant.delta`, `tool.started/completed/failed`, `assistant.completed`, `run.completed/failed/cancelled`, `done` |
 
@@ -279,7 +277,7 @@ Chat completions без состояния на стороне клиента: �
 последним ответом. Следующий запрос с той же историей продолжает ту же сессию
 (и тот же тёплый процесс), в CLI уходит только новое сообщение. Иначе
 создаётся новая сессия, а прежние сообщения и `system` идут в первый ход
-текстом. Сессии completions видны с `source=api_server`, как у Hermes.
+текстом. Сессии completions видны с `source=api_server`.
 Ошибка хода (лимит, вход, таймаут) возвращается текстом ответа, без
 автоповторов.
 
@@ -619,36 +617,16 @@ chat completion с bearer-ключом, повтор до `--retry-window-s`. Т
 - Навыки на канал: CLI видит весь каталог `skills_link`.
 - Семафор между сессиями (общий лимит подписки) и заранее прогретый процесс
   для новых голосовых разговоров не сделаны.
-- `/v1/capabilities` честно отдаёт `run_submission: false`; e2e
-  `live_hermes.py` ждёт `true` и для нового экземпляра его нужно поправить.
+- `/v1/capabilities` честно отдаёт `run_submission: false`.
 
-## План миграции личного экземпляра (без реализации)
+## Личный экземпляр
 
-Тот же сервис вторым экземпляром (`instance: home`, `runner.kind: cli-rpc`),
-пример — `config.home.example.yaml`.
+Личный ассистент — экземпляр `personal` (`runner.kind: cli-rpc`), прежний
+ассистент выведен (решение 75 в `docs/DECISIONS.md`). Голос колонки личного
+профиля, вкладка «Личный» приложения, личный Telegram-бот, ответы на алерты
+(цитата → `quote_context`, навык `alert`), отчёты (`report`) и HA
+conversation-агент идут в него. Чаты приложения перенесены миграцией
+mcp-gateway через `/v1/import/chat/*`; сессии прежнего ассистента не
+переносились. Конфиг и деплой —
+[`projects/home/kubernetes/agent-host`](../../projects/home/kubernetes/agent-host/README.md).
 
-1. Данные:
-   - SOUL → `persona_file`; промпты Telegram и голоса → `prompt_file` каналов
-     `telegram` и `voice`.
-   - Skills (в том числе навык отчёта и разбор алертов) → `skills.dir` как
-     Markdown-каталог, список — `skills.enabled`, по каналам — `skills`.
-   - MCP: HA, Music Assistant и infra остаются за общим mcp-gateway; в конфиге
-     это три `mcp_servers` и наборы `toolsets` по платформам (голос: home и
-     music; Telegram: плюс infra; cron: home и infra-read).
-   - Сессии не переносим: история старого формата не совместима с новым
-     нативным тредом. Начинаем с нуля; для непрерывности в первый ход
-     разговора добавляется короткая сводка из истории (механизм ротации этапа 2).
-   - Ответы на алерты: Telegram-канал передаёт цитируемое сообщение в
-     `TurnInput.quoted`, навык разбора алертов описан в skills.
-2. Контракты: HTTP API совместим с текущим (`/v1/chat/completions` SSE,
-   `/v1/models`, `/v1/health`, `/v1/skills`, `/v1/toolsets`, `/api/sessions*`)
-   и проверяется клиентами mcp-gateway и voice-proxy в `tests/api.rs`.
-3. Переключение:
-   - voice-proxy: адрес бэкенда агента меняется на сервис экземпляра `home`,
-     канал `voice` с тёплым процессом и `reply_budget_ms`; откат — вернуть адрес.
-   - HA: разговорный агент указывает на тот же совместимый API; автоматизации,
-     которые зовут ассистента, не меняются.
-   - Приложение: переключатель экземпляра (work/home) из research-routing.md,
-     эндпоинт — настраиваемый, как сейчас.
-   - Старый экземпляр работает параллельно до проверки на живых сценариях;
-     вывод из эксплуатации — отдельным решением в `docs/DECISIONS.md`.
