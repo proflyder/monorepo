@@ -162,3 +162,5 @@ chat:
   speaker:
     title: Колонка
     context_turns: 6
+  alerts:
+    title: Алерты

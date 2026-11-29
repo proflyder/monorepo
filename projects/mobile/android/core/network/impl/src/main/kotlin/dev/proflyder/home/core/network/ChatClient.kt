@@ -280,9 +280,11 @@ internal fun ChatSessionDto.toDomain(): ChatSession = ChatSession(
     createdAtMillis = createdAt,
     updatedAtMillis = updatedAt,
     speaker = kind == SPEAKER_SESSION_KIND,
+    alerts = kind == ALERTS_SESSION_KIND,
 )
 
 private const val SPEAKER_SESSION_KIND = "speaker"
+private const val ALERTS_SESSION_KIND = "alerts"
 
 internal fun ChatPageDto.toDomain(): ChatPage =
     ChatPage(messages.map { it.toDomain() }, hasMore, cursor)

@@ -302,6 +302,7 @@ pub struct Session {
 #[serde(rename_all = "lowercase")]
 pub enum SessionKind {
     Speaker,
+    Alerts,
 }
 
 impl SessionKind {
@@ -309,12 +310,15 @@ impl SessionKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Speaker => "speaker",
+            Self::Alerts => "alerts",
         }
     }
 
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
-        (raw == Self::Speaker.as_str()).then_some(Self::Speaker)
+        [Self::Speaker, Self::Alerts]
+            .into_iter()
+            .find(|kind| kind.as_str() == raw)
     }
 }
 

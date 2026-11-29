@@ -121,6 +121,14 @@ internal object ChatFixtures {
         updatedAt = NOON - 3 * DAY,
     ).copy(speaker = true)
 
+    val alerts: ChatSession = session(
+        "alerts",
+        "Алерты",
+        ChatPreview(ChatRole.SYSTEM, ChatKind.ALERT, "", ChatStatus.DONE),
+        pinned = true,
+        updatedAt = NOON - 4 * DAY,
+    ).copy(alerts = true)
+
     val speakerConversation: List<ChatMessage> = listOf(
         message("v1", 1, ChatRole.USER, "Включи свет в гостиной", clientId = "voice-1"),
         message("v2", 2, ChatRole.ASSISTANT, "Готово, свет в гостиной включён."),

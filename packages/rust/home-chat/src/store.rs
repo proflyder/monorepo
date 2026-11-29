@@ -69,7 +69,8 @@ const ARCHIVE_COLUMNS: &str = "id, version, client_id, role, kind, text, reply_t
 const SESSION_FROM: &str = "chat_sessions s LEFT JOIN chat_messages m ON m.seq = \
      (SELECT MAX(seq) FROM chat_messages WHERE session_id = s.id)";
 
-const SESSION_ORDER: &str = "ORDER BY COALESCE(s.kind = 'speaker', 0) DESC, s.pinned DESC, \
+const SESSION_ORDER: &str = "ORDER BY CASE s.kind WHEN 'speaker' THEN 0 WHEN 'alerts' THEN 1 ELSE 2 END, \
+     s.pinned DESC, \
      MAX(s.updated_at, COALESCE(m.created_at, 0)) DESC";
 
 const FROM: &str = "chat_messages m LEFT JOIN chat_messages q ON q.id = m.reply_to";
@@ -272,13 +273,13 @@ impl Store {
         })
     }
 
-    pub fn adopt_legacy(&self, session_id: &str, title: &str, now: i64) -> Result<(), StoreError> {
+    pub fn adopt_legacy(&self, session_id: &str, now: i64) -> Result<(), StoreError> {
         self.with(|connection| {
             let transaction = connection.transaction()?;
             transaction.execute(
-                "INSERT OR IGNORE INTO chat_sessions (id, title, created_at, updated_at) \
-                 VALUES (?1, ?2, ?3, ?3)",
-                params![session_id, title, now],
+                "INSERT OR IGNORE INTO chat_sessions (id, created_at, updated_at) \
+                 VALUES (?1, ?2, ?2)",
+                params![session_id, now],
             )?;
             transaction.execute(
                 "UPDATE chat_messages SET session_id = ?1 WHERE session_id IS NULL",
