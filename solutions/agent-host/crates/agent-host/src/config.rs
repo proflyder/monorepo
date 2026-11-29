@@ -204,6 +204,38 @@ pub struct EgressConfig {
     pub allow_ports: Vec<u16>,
 }
 
+fn is_command_name(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+impl Channel {
+    #[must_use]
+    pub fn allows_command(&self, name: &str) -> bool {
+        let listed = |names: &[String]| names.iter().any(|entry| entry == name);
+        self.allow_commands.as_deref().is_none_or(listed) && !listed(&self.deny_commands)
+    }
+}
+
+impl InstanceConfig {
+    #[must_use]
+    pub fn skill_commands(&self, channel: &str) -> Vec<(String, String)> {
+        let allowed = self
+            .channels
+            .get(channel)
+            .and_then(|channel| channel.skills.as_ref())
+            .unwrap_or(&self.skills.enabled);
+        self.skills
+            .commands
+            .iter()
+            .filter(|(skill, _)| allowed.contains(skill))
+            .map(|(skill, description)| (skill.clone(), description.clone()))
+            .collect()
+    }
+}
+
 fn default_telegram_api() -> String {
     "https://api.telegram.org".to_owned()
 }
@@ -254,6 +286,8 @@ pub struct Skills {
     pub dir: Option<PathBuf>,
     #[serde(default)]
     pub enabled: Vec<String>,
+    #[serde(default)]
+    pub commands: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -301,6 +335,10 @@ pub struct Channel {
     pub quote_context: bool,
     #[serde(default)]
     pub builtin_tools: Vec<String>,
+    #[serde(default)]
+    pub allow_commands: Option<Vec<String>>,
+    #[serde(default)]
+    pub deny_commands: Vec<String>,
     #[serde(default)]
     pub turn_params: BTreeMap<String, serde_json::Value>,
     #[serde(skip)]
@@ -519,6 +557,14 @@ impl InstanceConfig {
                 return invalid(format!(
                     "channel {name}: reply_budget_ms needs process: warm"
                 ));
+            }
+        }
+        for (skill, description) in &self.skills.commands {
+            if !self.skills.enabled.contains(skill) {
+                return invalid(format!("skills.commands: skill {skill} is not enabled"));
+            }
+            if !is_command_name(skill) || description.trim().is_empty() {
+                return invalid(format!("skills.commands: {skill} is not a valid command"));
             }
         }
         if let Some(telegram) = &self.telegram

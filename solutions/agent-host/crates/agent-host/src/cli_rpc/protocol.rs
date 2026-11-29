@@ -145,6 +145,63 @@ pub fn approval(
 }
 
 #[must_use]
+pub fn ends_compaction(method: &str, params: &Value) -> bool {
+    method == "thread/compacted"
+        || (method == "item/completed" && params["item"]["type"] == "contextCompaction")
+}
+
+#[must_use]
+pub fn model_ids(listed: &Value) -> Vec<(String, String)> {
+    listed["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|model| model["hidden"].as_bool() != Some(true))
+        .filter_map(|model| {
+            let id = model["id"].as_str().or_else(|| model["model"].as_str())?;
+            let label = model["displayName"].as_str().unwrap_or(id);
+            Some((id.to_owned(), label.to_owned()))
+        })
+        .collect()
+}
+
+#[must_use]
+pub fn limit_lines(snapshot: &Value, now: std::time::SystemTime) -> Vec<String> {
+    let now = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    ["primary", "secondary"]
+        .iter()
+        .filter_map(|key| {
+            let window = &snapshot[*key];
+            let used = window["usedPercent"].as_i64()?;
+            let span = window["windowDurationMins"]
+                .as_i64()
+                .map_or_else(String::new, |minutes| {
+                    format!(" за {}", minutes_text(minutes))
+                });
+            let reset = window["resetsAt"].as_u64().map_or_else(String::new, |at| {
+                format!(
+                    ", сброс через {}",
+                    minutes_text(i64::try_from(at.saturating_sub(now) / 60).unwrap_or_default())
+                )
+            });
+            Some(format!("Лимит{span}: {used}%{reset}"))
+        })
+        .collect()
+}
+
+fn minutes_text(minutes: i64) -> String {
+    match minutes {
+        minutes if minutes >= 1440 && minutes % 1440 == 0 => format!("{} дн", minutes / 1440),
+        minutes if minutes >= 60 => {
+            format!("{} ч {} мин", minutes / 60, minutes % 60).replace(" 0 мин", "")
+        }
+        minutes => format!("{minutes} мин"),
+    }
+}
+
+#[must_use]
 pub fn thread_id(result: &Value) -> Option<String> {
     [
         &result["thread"]["id"],

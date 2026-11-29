@@ -16,9 +16,21 @@ use crate::mcp_catalog::{self, ToolCatalog};
 use crate::policy::{self, ChannelPolicy, ServerTools};
 use crate::process::{self, AgentProcess, WarmPool};
 use crate::runner::{
-    BoxFuture, Capabilities, Event, FailureKind, Runner, RunnerError, SessionHandle, SessionId,
-    SessionSpec, TurnInput, TurnSender, TurnStream,
+    BoxFuture, Capabilities, Event, FailureKind, Runner, RunnerCommand, RunnerError, SessionHandle,
+    SessionId, SessionSpec, TurnInput, TurnSender, TurnStream, channel_commands,
 };
+
+pub const RPC_COMMANDS: [(&str, &str); 3] = [
+    ("compact", "Сжать контекст текущего чата"),
+    ("model", "Модели; /model <id> переключает"),
+    ("status", "Модель и лимиты"),
+];
+pub const COMPACTED_TEXT: &str = "Контекст сжат.";
+pub const MODEL_SET_TEXT: &str = "Модель переключена:";
+pub const MODELS_TEXT: &str = "Модели (текущая отмечена):";
+pub const MODEL_TEXT: &str = "Модель:";
+pub const DEFAULT_MODEL_TEXT: &str = "по умолчанию";
+pub const NO_LIMITS_TEXT: &str = "Лимиты недоступны.";
 use crate::sessions::{SessionTable, TurnGuard};
 
 struct RpcServer {
@@ -47,10 +59,12 @@ struct Shared {
     channels: BTreeMap<String, RpcChannel>,
     pool: Arc<WarmPool>,
     next_id: AtomicU64,
+    models: std::sync::Mutex<BTreeMap<SessionId, String>>,
 }
 
 pub struct CliRpcRunner {
     instance: String,
+    commands: BTreeMap<String, Vec<RunnerCommand>>,
     shared: Arc<Shared>,
     sessions: Arc<SessionTable>,
 }
@@ -101,6 +115,7 @@ impl CliRpcRunner {
         );
         Ok(Arc::new(Self {
             instance: config.instance.clone(),
+            commands: channel_commands(config, &RPC_COMMANDS),
             shared: Arc::new(Shared {
                 process: runner.process.clone(),
                 mcp_server_args: runner.mcp_server_args.clone(),
@@ -111,6 +126,7 @@ impl CliRpcRunner {
                 channels,
                 pool,
                 next_id: AtomicU64::new(1),
+                models: std::sync::Mutex::default(),
             }),
             sessions: Arc::default(),
         }))
@@ -379,6 +395,9 @@ impl Shared {
         let mut params = render_params(&self.turn_params, &channel.vars);
         params.extend(render_params(&channel.turn_params, &channel.vars));
         params.insert("threadId".into(), Value::String(thread.clone()));
+        if let Some(model) = self.model_override(&id) {
+            params.insert("model".into(), Value::String(model));
+        }
         params.insert(
             "input".into(),
             json!([{ "type": "text", "text": input.render() }]),
@@ -456,11 +475,177 @@ impl Shared {
         }
     }
 
+    fn model_override(&self, id: &SessionId) -> Option<String> {
+        self.models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .cloned()
+    }
+
+    fn current_model(&self, id: &SessionId) -> String {
+        self.model_override(id)
+            .or_else(|| self.process.model.clone().filter(|model| !model.is_empty()))
+            .unwrap_or_else(|| DEFAULT_MODEL_TEXT.to_owned())
+    }
+
+    async fn command(
+        &self,
+        channel: &RpcChannel,
+        guard: &mut TurnGuard,
+        name: &str,
+        args: &str,
+    ) -> Result<String, String> {
+        let id = guard.handle.id.clone();
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(self.process.turn_timeout_ms);
+        let mut agent = match self.pool.take(&id).await {
+            Some(agent) => agent,
+            None => self
+                .open(channel, guard, deadline)
+                .await
+                .map_err(event_text)?,
+        };
+        let thread = guard.handle.native_id.clone().unwrap_or_default();
+        let outcome = match name {
+            "compact" => self.compact(&mut agent, channel, &thread, deadline).await,
+            "model" => self.model(&mut agent, channel, &id, args, deadline).await,
+            _ => self.status(&mut agent, channel, &id, deadline).await,
+        };
+        match outcome {
+            Ok(text) => {
+                self.release(channel, id, agent).await;
+                Ok(text)
+            }
+            Err(Failure::Event(event)) => {
+                self.release(channel, id, agent).await;
+                Err(event_text(event))
+            }
+            Err(Failure::Lost(event)) => {
+                agent.stop(self.grace()).await;
+                Err(event_text(event))
+            }
+        }
+    }
+
+    async fn compact(
+        &self,
+        agent: &mut AgentProcess,
+        channel: &RpcChannel,
+        thread: &str,
+        deadline: tokio::time::Instant,
+    ) -> Result<String, Failure> {
+        self.request(
+            agent,
+            channel,
+            "thread/compact/start",
+            json!({ "threadId": thread }),
+            deadline,
+        )
+        .await?;
+        loop {
+            let line = tokio::select! {
+                () = tokio::time::sleep_until(deadline) => {
+                    return Err(Failure::Lost(Event::failed(FailureKind::Timeout, "compaction timed out")));
+                }
+                line = agent.lines.next_line() => line,
+            };
+            let Ok(Some(line)) = line else {
+                return Err(Failure::Lost(Event::failed(
+                    FailureKind::Crash,
+                    "agent process ended during compaction",
+                )));
+            };
+            match protocol::parse(&line) {
+                Incoming::Notification { method, params }
+                    if protocol::belongs_to(&params, thread)
+                        && protocol::ends_compaction(&method, &params) =>
+                {
+                    return Ok(COMPACTED_TEXT.to_owned());
+                }
+                Incoming::ServerRequest { id, method, params } => {
+                    let (reply, _) = protocol::approval(&method, &params, &id, &channel.policy);
+                    let _ = agent.write_line(&reply).await;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn model(
+        &self,
+        agent: &mut AgentProcess,
+        channel: &RpcChannel,
+        id: &SessionId,
+        args: &str,
+        deadline: tokio::time::Instant,
+    ) -> Result<String, Failure> {
+        let listed = self
+            .request(agent, channel, "model/list", json!({}), deadline)
+            .await?;
+        let models = protocol::model_ids(&listed);
+        let wanted = args.trim();
+        if wanted.is_empty() {
+            let current = self.current_model(id);
+            let lines: Vec<String> = models
+                .iter()
+                .map(|(model, label)| {
+                    let mark = if *model == current { "• " } else { "  " };
+                    format!("{mark}{model} ({label})")
+                })
+                .collect();
+            return Ok(format!("{MODELS_TEXT}\n{}", lines.join("\n")));
+        }
+        if !models.iter().any(|(model, _)| model == wanted) {
+            return Err(Failure::Event(Event::failed(
+                FailureKind::Agent,
+                format!("unknown model {wanted}"),
+            )));
+        }
+        self.models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.clone(), wanted.to_owned());
+        Ok(format!("{MODEL_SET_TEXT} {wanted}"))
+    }
+
+    async fn status(
+        &self,
+        agent: &mut AgentProcess,
+        channel: &RpcChannel,
+        id: &SessionId,
+        deadline: tokio::time::Instant,
+    ) -> Result<String, Failure> {
+        let limits = self
+            .request(
+                agent,
+                channel,
+                "account/rateLimits/read",
+                Value::Null,
+                deadline,
+            )
+            .await?;
+        let lines = protocol::limit_lines(&limits["rateLimits"], std::time::SystemTime::now());
+        let limits = if lines.is_empty() {
+            NO_LIMITS_TEXT.to_owned()
+        } else {
+            lines.join("\n")
+        };
+        Ok(format!("{MODEL_TEXT} {}\n{limits}", self.current_model(id)))
+    }
+
     async fn release(&self, channel: &RpcChannel, id: SessionId, agent: AgentProcess) {
         match channel.mode {
             ProcessMode::Warm => self.pool.put(id, agent).await,
             ProcessMode::Cold => agent.stop(self.grace()).await,
         }
+    }
+}
+
+fn event_text(event: Event) -> String {
+    match event {
+        Event::Failed { message, .. } => message,
+        _ => String::new(),
     }
 }
 
@@ -485,7 +670,36 @@ impl Runner for CliRpcRunner {
             tool_allowlist: true,
             cancel: true,
             caller_session_id: false,
+            commands: true,
         }
+    }
+
+    fn commands(&self, channel: &str) -> Vec<RunnerCommand> {
+        self.commands.get(channel).cloned().unwrap_or_default()
+    }
+
+    fn command(
+        &self,
+        id: SessionId,
+        name: String,
+        args: String,
+    ) -> BoxFuture<'_, Result<String, RunnerError>> {
+        Box::pin(async move {
+            let mut guard = self.sessions.begin_turn(&id)?;
+            let channel_name = guard.handle.channel.clone();
+            if !self
+                .commands(&channel_name)
+                .iter()
+                .any(|command| command.name == name)
+            {
+                return Err(RunnerError::UnknownCommand(name));
+            }
+            let channel = &self.shared.channels[&channel_name];
+            self.shared
+                .command(channel, &mut guard, &name, &args)
+                .await
+                .map_err(RunnerError::Command)
+        })
     }
 
     fn start(&self, spec: SessionSpec) -> BoxFuture<'_, Result<SessionHandle, RunnerError>> {

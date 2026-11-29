@@ -5,6 +5,8 @@ bb_profile: personal
 skills:
   dir: skills
   enabled: [report, alert-triage]
+  commands:
+    report: Отчёт о состоянии дома
 mcp_servers:
   home:
     url: http://mcp-gateway.example.invalid/mcp/home
