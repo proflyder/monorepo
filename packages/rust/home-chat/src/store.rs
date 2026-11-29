@@ -69,7 +69,7 @@ const ARCHIVE_COLUMNS: &str = "id, version, client_id, role, kind, text, reply_t
 const SESSION_FROM: &str = "chat_sessions s LEFT JOIN chat_messages m ON m.seq = \
      (SELECT MAX(seq) FROM chat_messages WHERE session_id = s.id)";
 
-const SESSION_ORDER: &str = "ORDER BY CASE s.kind WHEN 'speaker' THEN 0 WHEN 'alerts' THEN 1 ELSE 2 END, \
+const SESSION_ORDER: &str = "ORDER BY CASE s.kind WHEN 'speaker' THEN 0 WHEN 'alerts' THEN 1 WHEN 'watch' THEN 2 ELSE 3 END, \
      s.pinned DESC, \
      MAX(s.updated_at, COALESCE(m.created_at, 0)) DESC";
 
@@ -497,6 +497,27 @@ impl Store {
             let message = fetch(&transaction, &target)?.ok_or(StoreError::NotFound)?;
             transaction.commit()?;
             Ok((message, existing.is_none()))
+        })
+    }
+
+    pub fn insert_note(
+        &self,
+        session_id: &str,
+        id: &str,
+        text: &str,
+        now: i64,
+    ) -> Result<Message, StoreError> {
+        self.with(|connection| {
+            if fetch_session(connection, session_id)?.is_none() {
+                return Err(StoreError::SessionNotFound);
+            }
+            let version = next_version(connection)?;
+            connection.execute(
+                "INSERT INTO chat_messages (id, version, role, kind, text, status, created_at, \
+                 updated_at, session_id) VALUES (?1, ?2, 'assistant', 'text', ?3, 'done', ?4, ?4, ?5)",
+                params![id, version, text, now, session_id],
+            )?;
+            fetch(connection, id)?.ok_or(StoreError::NotFound)
         })
     }
 

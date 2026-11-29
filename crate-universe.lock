@@ -1,5 +1,5 @@
 {
-  "checksum": "81d003c01b73779f86419178820b7247ee259e716f1acd463aca743e3840eb97",
+  "checksum": "cf48a1edcbd800e63582df7c514339424eea5984fead899355ca5c0d8fc5179f",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -460,6 +460,10 @@
           {
             "id": "futures 0.3.34",
             "target": "futures"
+          },
+          {
+            "id": "jiff 0.2.41",
+            "target": "jiff"
           },
           {
             "id": "libc 0.2.191",

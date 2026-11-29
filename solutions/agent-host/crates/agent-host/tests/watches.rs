@@ -1,0 +1,615 @@
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use agent_host::fake::{FakeReply, FakeRunner};
+use agent_host::host::Host;
+use agent_host::runner::{BoxFuture, Event, FailureKind};
+use agent_host::store::Store;
+use agent_host::telegram::{BotOptions, TelegramBot, TelegramClient, TelegramDelivery};
+use agent_host::watch::{Card, Delivery, RunError, Watches, text};
+use agent_host::{InstanceConfig, Runner};
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::routing::post;
+use home_chat::Chat;
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+const OWNER: i64 = 4242;
+const START: i64 = 1_800_000_000_000;
+const HOUR: i64 = 3_600_000;
+
+fn instance_dir() -> PathBuf {
+    std::env::var("INSTANCE_DIR").map_or_else(
+        |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/instance"),
+        PathBuf::from,
+    )
+}
+
+fn config_text(state_dir: &std::path::Path) -> String {
+    format!(
+        "instance: watch-test
+state_dir: {}
+persona_file: persona.md
+channels:
+  telegram: {{ process: warm }}
+  app: {{}}
+runner:
+  kind: fake
+api:
+  listen: 127.0.0.1:0
+  key_env: UNUSED
+  completions_channel: app
+  sessions_channel: app
+telegram:
+  token_env: UNUSED_TOKEN
+  owner_id_env: UNUSED_OWNER
+  channel: telegram
+watches:
+  - id: inbox
+    schedule: 30m
+    session_title: Inbox watch
+    prompt: Check the inbox for items that need the owner.
+    stale_after: 1d
+    timeout: 1s
+    tools: [\"mcp__notes__read\"]
+    connectors: [\"mcp__account_mail__*\"]
+    followup:
+      after: 2h
+      prompt: Re-check whether each pending item got an answer.
+    actions:
+      - id: draft
+        label: Draft a reply
+        prompt: Draft a reply to this item.
+        confirm: true
+      - id: explain
+        label: Explain
+        prompt: Explain this item in two sentences.
+",
+        state_dir.display()
+    )
+}
+
+#[derive(Default)]
+struct Recorder {
+    cards: Mutex<Vec<Card>>,
+    escalations: Mutex<Vec<String>>,
+    next: AtomicI64,
+}
+
+impl Delivery for Recorder {
+    fn card<'a>(&'a self, card: &'a Card) -> BoxFuture<'a, Option<i64>> {
+        Box::pin(async move {
+            self.cards.lock().unwrap().push(card.clone());
+            Some(self.next.fetch_add(1, Ordering::SeqCst) + 100)
+        })
+    }
+
+    fn escalate<'a>(&'a self, text: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            self.escalations.lock().unwrap().push(text.to_owned());
+        })
+    }
+}
+
+struct Harness {
+    _dir: tempfile::TempDir,
+    runner: Arc<FakeRunner>,
+    host: Arc<Host>,
+    chat: Arc<Chat>,
+    watches: Arc<Watches>,
+    clock: Arc<AtomicI64>,
+    recorder: Arc<Recorder>,
+}
+
+impl Harness {
+    fn start() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let config = InstanceConfig::parse(
+            &config_text(dir.path()),
+            &std::fs::canonicalize(instance_dir()).unwrap(),
+        )
+        .unwrap();
+        let config = Arc::new(config);
+        let runner = FakeRunner::new(config.instance.clone());
+        let dyn_runner: Arc<dyn Runner> = Arc::clone(&runner) as Arc<dyn Runner>;
+        let host = Arc::new(Host::new(
+            config,
+            dyn_runner,
+            Arc::new(Store::in_memory().unwrap()),
+        ));
+        let chat = agent_host::conversations::start(
+            &host,
+            Arc::new(home_chat::store::Store::in_memory().unwrap()),
+            None,
+        )
+        .unwrap();
+        let clock = Arc::new(AtomicI64::new(START));
+        let ticking = Arc::clone(&clock);
+        let watches = Watches::start(
+            Arc::clone(&host),
+            Arc::clone(&chat),
+            Arc::new(move || ticking.load(Ordering::SeqCst)),
+        )
+        .unwrap();
+        let recorder = Arc::new(Recorder::default());
+        watches.set_delivery(Arc::clone(&recorder) as Arc<dyn Delivery>);
+        Self {
+            _dir: dir,
+            runner,
+            host,
+            chat,
+            watches,
+            clock,
+            recorder,
+        }
+    }
+
+    fn reply(&self, report: &Value) {
+        self.runner.script(FakeReply::Text(report.to_string()));
+    }
+
+    fn advance(&self, millis: i64) {
+        self.clock.fetch_add(millis, Ordering::SeqCst);
+    }
+
+    fn cards(&self) -> Vec<Card> {
+        self.recorder.cards.lock().unwrap().clone()
+    }
+
+    fn escalations(&self) -> Vec<String> {
+        self.recorder.escalations.lock().unwrap().clone()
+    }
+
+    fn last_prompt(&self) -> String {
+        self.runner.prompts().last().cloned().unwrap_or_default()
+    }
+}
+
+fn item(key: &str, status: &str) -> Value {
+    json!({
+        "key": key,
+        "title": format!("Item {key}"),
+        "summary": "Someone asked a question.",
+        "verdict": "Needs an answer",
+        "links": [{ "label": "Open", "url": "https://example.org/item" }],
+        "status": status,
+    })
+}
+
+#[tokio::test]
+async fn watch_session_is_pinned_and_the_channel_carries_the_watch_tools() {
+    let harness = Harness::start();
+    let session = harness.chat.session("watch-inbox").unwrap();
+    assert!(session.pinned);
+    assert_eq!(session.kind, Some(home_chat::model::SessionKind::Watch));
+    let channel = &harness.host.config.channels["watch-inbox"];
+    assert!(channel.account_connectors);
+    assert_eq!(
+        channel.process,
+        agent_host::config::ProcessMode::Cold,
+        "watch runs never keep warm processes"
+    );
+    assert!(channel.allow_tools.contains(&"mcp__notes__read".to_owned()));
+    assert!(
+        channel
+            .allow_tools
+            .contains(&"mcp__account_mail__*".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn items_are_delivered_once_and_deduplicated_by_key() {
+    let harness = Harness::start();
+    harness.reply(&json!({ "items": [item("a", "new"), item("b", "done")], "notes": "" }));
+    let first = harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(first.delivered, 2);
+    assert!(first.failures.is_empty());
+    let cards = harness.cards();
+    assert_eq!(cards.len(), 2);
+    assert!(cards[0].text.starts_with("Item a\nNeeds an answer"));
+    assert!(cards[0].text.contains("Open: https://example.org/item"));
+    assert_eq!(
+        cards[0].actions,
+        vec![
+            ("draft".to_owned(), "Draft a reply".to_owned()),
+            ("explain".to_owned(), "Explain".to_owned())
+        ]
+    );
+    let posted = harness.chat.recent("watch-inbox", 10).unwrap();
+    assert!(
+        posted
+            .iter()
+            .any(|message| message.text.starts_with("Item a"))
+    );
+
+    harness.advance(HOUR);
+    harness.reply(&json!({ "items": [item("a", "new"), item("b", "new"), item("c", "new")] }));
+    let second = harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(second.delivered, 1);
+    assert_eq!(harness.cards().len(), 3);
+    let prompt = harness.last_prompt();
+    assert!(prompt.starts_with("Check the inbox"));
+    assert!(prompt.contains(text::SEEN_HEADER));
+    assert!(prompt.contains("\na\n") || prompt.contains("\na"));
+    assert!(prompt.contains(text::RESULT_CONTRACT));
+    assert!(
+        harness
+            .host
+            .store
+            .get("watch-inbox-run-0")
+            .unwrap()
+            .is_none(),
+        "run sessions are removed after the run"
+    );
+}
+
+#[tokio::test]
+async fn pending_items_are_followed_up_until_done() {
+    let harness = Harness::start();
+    harness.reply(&json!({ "items": [item("p", "pending")] }));
+    let first = harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!((first.delivered, first.pending), (1, 1));
+    let original = 100;
+
+    harness.advance(HOUR);
+    harness.reply(&json!({ "items": [] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    let early = harness.last_prompt();
+    assert!(early.contains(text::PENDING_HEADER));
+    assert!(!early.contains(text::FOLLOWUP_HEADER));
+
+    harness.advance(2 * HOUR);
+    harness.reply(&json!({ "items": [item("p", "pending")] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    let due = harness.last_prompt();
+    assert!(due.contains(text::FOLLOWUP_HEADER));
+    assert!(due.contains("Re-check whether each pending item got an answer."));
+    assert_eq!(
+        harness.cards().len(),
+        1,
+        "a pending item is not re-delivered"
+    );
+
+    harness.advance(3 * HOUR);
+    harness.reply(&json!({ "items": [item("p", "done")] }));
+    let done = harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!((done.updated, done.pending), (1, 0));
+    let cards = harness.cards();
+    let update = cards.last().unwrap();
+    assert!(update.text.starts_with(text::DONE_MARK));
+    assert_eq!(update.reply_to, Some(original));
+    let status = harness.watches.statuses();
+    assert_eq!(status[0].pending, 0);
+    assert_eq!(status[0].runs, 4);
+}
+
+#[tokio::test]
+async fn followup_due_from_the_runner_sets_the_next_check() {
+    let harness = Harness::start();
+    let mut pending = item("q", "pending");
+    let due = jiff::Timestamp::from_millisecond(START + 10 * HOUR).unwrap();
+    pending["followup_due"] = json!(due.to_string());
+    harness.reply(&json!({ "items": [pending] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    harness.advance(3 * HOUR);
+    harness.reply(&json!({ "items": [] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    assert!(!harness.last_prompt().contains(text::FOLLOWUP_HEADER));
+    harness.advance(8 * HOUR);
+    harness.reply(&json!({ "items": [] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    assert!(harness.last_prompt().contains(text::FOLLOWUP_HEADER));
+}
+
+#[tokio::test]
+async fn stale_pending_items_escalate_with_a_card() {
+    let harness = Harness::start();
+    harness.reply(&json!({ "items": [item("s", "pending")] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    harness.advance(25 * HOUR);
+    harness.reply(&json!({ "items": [] }));
+    let outcome = harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!((outcome.stale, outcome.pending), (1, 0));
+    let cards = harness.cards();
+    let stale = cards.last().unwrap();
+    assert!(stale.text.starts_with(text::STALE_MARK));
+    assert!(stale.text.contains("Item s"));
+    assert_eq!(stale.reply_to, Some(100));
+    harness.advance(HOUR);
+    harness.reply(&json!({ "items": [item("s", "pending")] }));
+    let again = harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(again.delivered, 0, "a stale item is not delivered again");
+}
+
+#[tokio::test]
+async fn failures_escalate_once_per_distinct_failure() {
+    let harness = Harness::start();
+    let auth = || FakeReply::Events(vec![Event::failed(FailureKind::Auth, "sign-in required")]);
+    harness.runner.script(auth());
+    let first = harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(first.failures.len(), 1);
+    harness.runner.script(auth());
+    harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(
+        harness.escalations().len(),
+        1,
+        "a repeated failure is not repeated"
+    );
+    assert!(harness.escalations()[0].contains(text::KIND_RUNNER));
+    assert!(harness.escalations()[0].contains("sign-in required"));
+
+    harness
+        .runner
+        .script(FakeReply::Text("I could not decide.".to_owned()));
+    harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(harness.escalations().len(), 2);
+    assert!(harness.escalations()[1].contains(text::KIND_UNPARSABLE));
+
+    harness.runner.script(FakeReply::Hang);
+    harness.watches.run_now("inbox").await.unwrap();
+    assert!(harness.escalations()[2].contains(text::KIND_TIMEOUT));
+
+    harness.runner.script(FakeReply::Events(vec![
+        Event::McpStatus {
+            server: "account mail".to_owned(),
+            status: agent_host::McpAuth::NeedsAuth,
+        },
+        Event::McpStatus {
+            server: "unrelated".to_owned(),
+            status: agent_host::McpAuth::NeedsAuth,
+        },
+        Event::ToolDenied {
+            name: "mcp__other__write".to_owned(),
+        },
+        Event::Completed {
+            text: json!({ "items": [], "problems": [{ "kind": "tool_missing", "detail": "calendar tool" }] }).to_string(),
+            usage: None,
+        },
+    ]));
+    let mixed = harness.watches.run_now("inbox").await.unwrap();
+    let kinds: Vec<_> = mixed.failures.iter().map(|failure| failure.kind).collect();
+    assert_eq!(kinds.len(), 3, "{kinds:?}");
+    let escalations = harness.escalations();
+    assert!(escalations[3].contains(text::KIND_NEEDS_AUTH));
+    assert!(escalations[3].contains("account mail"));
+    assert!(escalations.iter().all(|text| !text.contains("unrelated")));
+    assert!(escalations[4].contains("mcp__other__write"));
+    assert!(escalations[5].contains("calendar tool"));
+    let status = &harness.watches.statuses()[0];
+    assert!(status.last_error.is_some());
+
+    harness.reply(&json!({ "items": [] }));
+    let healthy = harness.watches.run_now("inbox").await.unwrap();
+    assert!(healthy.failures.is_empty());
+    assert!(harness.watches.statuses()[0].last_error.is_none());
+    harness.runner.script(auth());
+    harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(
+        harness.escalations().len(),
+        7,
+        "a failure that returns after recovery escalates again"
+    );
+    let posted = harness.chat.recent("watch-inbox", 20).unwrap();
+    assert!(
+        posted
+            .iter()
+            .any(|message| message.text.contains(text::KIND_RUNNER))
+    );
+}
+
+#[tokio::test]
+async fn unknown_and_concurrent_runs_are_refused() {
+    let harness = Harness::start();
+    assert!(matches!(
+        harness.watches.run_now("missing").await,
+        Err(RunError::Unknown)
+    ));
+    harness.runner.script(FakeReply::Hang);
+    let watches = Arc::clone(&harness.watches);
+    let running = tokio::spawn(async move { watches.run_now("inbox").await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(matches!(
+        harness.watches.run_now("inbox").await,
+        Err(RunError::Busy)
+    ));
+    assert!(running.await.unwrap().is_ok());
+}
+
+#[tokio::test]
+async fn buttons_and_replies_route_into_the_watch_session_with_the_item() {
+    let harness = Harness::start();
+    harness.reply(&json!({ "items": [item("r", "new")] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    let draft = harness.watches.action_turn(100, "draft").unwrap();
+    assert_eq!(draft.session, "watch-inbox");
+    assert_eq!(draft.label, "Draft a reply");
+    assert!(draft.text.starts_with("Draft a reply to this item."));
+    assert!(draft.text.contains("\"key\": \"r\""));
+    assert!(draft.text.ends_with(text::CONFIRM_RULE));
+    let explain = harness.watches.action_turn(100, "explain").unwrap();
+    assert!(!explain.text.contains(text::CONFIRM_RULE));
+    assert!(harness.watches.action_turn(100, "missing").is_none());
+    assert!(harness.watches.action_turn(999, "draft").is_none());
+    let reply = harness.watches.reply_turn(100, "is it urgent?").unwrap();
+    assert_eq!(reply.session, "watch-inbox");
+    assert!(reply.text.contains("\"title\": \"Item r\""));
+    assert!(reply.text.ends_with("is it urgent?"));
+}
+
+#[derive(Default)]
+struct FakeApi {
+    updates: Mutex<VecDeque<Value>>,
+    calls: Mutex<Vec<(String, Value)>>,
+    next_message: Mutex<i64>,
+}
+
+impl FakeApi {
+    fn calls(&self, method: &str) -> Vec<Value> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, _)| name == method)
+            .map(|(_, body)| body.clone())
+            .collect()
+    }
+}
+
+async fn bot_api(
+    State(api): State<Arc<FakeApi>>,
+    Path((_bot, method)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    if method == "getUpdates" {
+        let ready: Vec<Value> = api.updates.lock().unwrap().drain(..).collect();
+        if ready.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        return Json(json!({ "ok": true, "result": ready }));
+    }
+    let result = if method == "sendMessage" {
+        let mut next = api.next_message.lock().unwrap();
+        *next += 1;
+        json!({ "message_id": *next })
+    } else {
+        json!(true)
+    };
+    api.calls.lock().unwrap().push((method, body));
+    Json(json!({ "ok": true, "result": result }))
+}
+
+async fn eventually(check: impl Fn() -> bool) {
+    for _ in 0..250 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("condition not reached");
+}
+
+#[tokio::test]
+async fn telegram_cards_carry_buttons_that_only_the_owner_can_press() {
+    let harness = Harness::start();
+    let api = Arc::new(FakeApi::default());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let router = axum::Router::new()
+        .route("/{bot}/{method}", post(bot_api))
+        .with_state(Arc::clone(&api));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = TelegramClient::new(&base, "TEST-TOKEN", None, Duration::ZERO).unwrap();
+    let bot = TelegramBot::new(
+        client,
+        Arc::clone(&harness.host),
+        Arc::clone(&harness.chat),
+        BotOptions {
+            owner: OWNER,
+            channel: "telegram".to_owned(),
+            commands: Vec::new(),
+            runner_commands: Vec::new(),
+            quote_context: true,
+            poll_timeout: Duration::ZERO,
+            edit_interval: Duration::ZERO,
+        },
+    );
+    harness
+        .watches
+        .set_delivery(Arc::new(TelegramDelivery::new(bot.client(), OWNER)));
+    let bot = bot.with_watches(Arc::clone(&harness.watches));
+    let stop = CancellationToken::new();
+    tokio::spawn(bot.run(stop.clone()));
+
+    harness.reply(&json!({ "items": [item("t", "new")] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    let sent = api.calls("sendMessage");
+    let card = sent
+        .iter()
+        .find(|body| body["reply_markup"].is_object())
+        .unwrap();
+    assert_eq!(card["chat_id"], OWNER);
+    assert_eq!(
+        card["reply_markup"]["inline_keyboard"][0][0],
+        json!({ "text": "Draft a reply", "callback_data": "watch:draft" })
+    );
+    let card_id = 1;
+
+    let press = |id: &str, from: i64, data: &str| {
+        json!({
+            "update_id": 10,
+            "callback_query": {
+                "id": id,
+                "from": { "id": from },
+                "data": data,
+                "message": { "message_id": card_id, "chat": { "id": OWNER, "type": "private" } },
+            },
+        })
+    };
+    let prompts_before = harness.runner.prompts().len();
+    api.updates
+        .lock()
+        .unwrap()
+        .push_back(press("stranger", 7, "watch:draft"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(harness.runner.prompts().len(), prompts_before);
+    assert!(api.calls("answerCallbackQuery").is_empty());
+
+    api.updates
+        .lock()
+        .unwrap()
+        .push_back(press("owner-1", OWNER, "watch:draft"));
+    eventually(|| harness.runner.prompts().len() > prompts_before).await;
+    let prompt = harness.runner.prompts().last().cloned().unwrap();
+    assert!(prompt.contains("Draft a reply to this item."));
+    assert!(prompt.contains(text::CONFIRM_RULE));
+    let answered = api.calls("answerCallbackQuery");
+    assert_eq!(answered[0]["callback_query_id"], "owner-1");
+    eventually(|| {
+        harness
+            .chat
+            .recent("watch-inbox", 20)
+            .unwrap()
+            .iter()
+            .any(|message| message.text.starts_with("Draft a reply to this item."))
+    })
+    .await;
+
+    let before_reply = harness.runner.prompts().len();
+    api.updates.lock().unwrap().push_back(json!({
+        "update_id": 11,
+        "message": {
+            "message_id": 50,
+            "chat": { "id": OWNER, "type": "private" },
+            "from": { "id": OWNER, "is_bot": false },
+            "text": "who sent it?",
+            "reply_to_message": { "message_id": card_id, "text": "Item t" },
+        },
+    }));
+    eventually(|| harness.runner.prompts().len() > before_reply).await;
+    let reply_prompt = harness.runner.prompts().last().cloned().unwrap();
+    assert!(reply_prompt.contains("\"key\": \"t\""));
+    assert!(reply_prompt.ends_with("who sent it?"));
+
+    api.updates.lock().unwrap().push_back(json!({
+        "update_id": 12,
+        "message": {
+            "message_id": 51,
+            "chat": { "id": OWNER, "type": "private" },
+            "from": { "id": OWNER, "is_bot": false },
+            "text": "/watch",
+        },
+    }));
+    eventually(|| {
+        api.calls("sendMessage").iter().any(|body| {
+            body["text"]
+                .as_str()
+                .is_some_and(|text| text.starts_with(text::LIST_HEADER))
+        })
+    })
+    .await;
+    stop.cancel();
+}

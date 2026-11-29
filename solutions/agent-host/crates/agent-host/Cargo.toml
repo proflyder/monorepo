@@ -22,6 +22,7 @@ forced-ssh = { path = "../../../../packages/rust/forced-ssh" }
 futures = { workspace = true }
 home-chat = { path = "../../../../packages/rust/home-chat" }
 home-tls = { path = "../../../../packages/rust/home-tls" }
+jiff = { workspace = true }
 libc = { workspace = true }
 reqwest = { workspace = true }
 rusqlite = { workspace = true }
