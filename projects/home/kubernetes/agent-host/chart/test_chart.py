@@ -116,14 +116,17 @@ class AgentHostChart(unittest.TestCase):
         self.assertEqual({port["port"] for port in dns["spec"]["egress"][0]["ports"]}, {53})
         main = one(docs, "NetworkPolicy", "agent-host-work")
         egress = main["spec"]["egress"]
-        self.assertEqual(len(egress), 2)
+        self.assertEqual(len(egress), 3)
         self.assertEqual(egress[0], {"to": [{"ipBlock": {"cidr": "${BB_CT_IP}/32"}}],
                                      "ports": [{"protocol": "TCP", "port": 22}]})
-        block = egress[1]["to"][0]["ipBlock"]
+        self.assertEqual(egress[1], {"to": [{"ipBlock": {"cidr": "${NODE_LAN_IP}/32"}}],
+                                     "ports": [{"protocol": "TCP", "port": 10300},
+                                               {"protocol": "TCP", "port": 10305}]})
+        block = egress[2]["to"][0]["ipBlock"]
         self.assertEqual(block["cidr"], "0.0.0.0/0")
         self.assertIn("10.0.0.0/8", block["except"])
         self.assertIn("192.168.0.0/16", block["except"])
-        self.assertEqual(egress[1]["ports"], [{"protocol": "TCP", "port": 443}])
+        self.assertEqual(egress[2]["ports"], [{"protocol": "TCP", "port": 443}])
         ingress = main["spec"]["ingress"][0]["from"][0]["podSelector"]["matchLabels"]
         self.assertEqual(ingress["app.kubernetes.io/name"], "agent-host-smoke")
 

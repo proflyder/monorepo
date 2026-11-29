@@ -40,6 +40,7 @@ async fn attempt(client: &reqwest::Client, options: &SmokeOptions) -> Result<Out
         .post(format!("{base}/v1/chat/completions"))
         .bearer_auth(&options.key)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .header(crate::api::PROBE_HEADER, "smoke")
         .body(request.to_string())
         .send()
         .await

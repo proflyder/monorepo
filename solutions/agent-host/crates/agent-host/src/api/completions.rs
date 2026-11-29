@@ -1,6 +1,6 @@
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -76,7 +76,13 @@ pub fn failure_text(kind: FailureKind, message: &str) -> String {
     }
 }
 
-fn chunk(id: &str, created: i64, model: &str, delta: &Value, finish: Option<&str>) -> Value {
+pub(super) fn chunk(
+    id: &str,
+    created: i64,
+    model: &str,
+    delta: &Value,
+    finish: Option<&str>,
+) -> Value {
     json!({
         "id": id,
         "object": "chat.completion.chunk",
@@ -98,6 +104,7 @@ fn usage_json(usage: Option<&Usage>) -> Value {
 
 pub async fn chat_completions(
     State(state): State<Shared>,
+    headers: HeaderMap,
     Json(request): Json<ChatRequest>,
 ) -> Response {
     let messages: Vec<(String, String)> = request
@@ -118,6 +125,14 @@ pub async fn chat_completions(
             "the last message must be a non-empty user message",
             "invalid_messages",
         );
+    }
+    if let Some(chat) = speaker_chat(&state, &headers) {
+        let completion = super::speaker::Completion {
+            id: format!("chatcmpl-{}", Uuid::new_v4().simple()),
+            created: crate::store::now() as i64,
+            model: request.model.unwrap_or_else(|| state.api.model_id.clone()),
+        };
+        return super::speaker::speak(chat, completion, last_text, request.stream).await;
     }
     let prior = &messages[..messages.len() - 1];
     let store = &state.host.store;
@@ -259,6 +274,14 @@ pub async fn chat_completions(
         let _ = frames.send(sse::done()).await;
     });
     sse::response(receiver)
+}
+
+fn speaker_chat(state: &Shared, headers: &HeaderMap) -> Option<std::sync::Arc<home_chat::Chat>> {
+    let probe = headers.contains_key(super::speaker::PROBE_HEADER);
+    state
+        .chat
+        .clone()
+        .filter(|chat| !probe && chat.speaker().is_some())
 }
 
 #[cfg(test)]

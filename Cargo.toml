@@ -39,6 +39,7 @@ serde = { version = "=1.0.229", default-features = false, features = ["std", "de
 serde_json = { version = "=1.0.154", default-features = false, features = ["std", "raw_value"] }
 serde-saphyr = { version = "=2.1.1", default-features = false, features = ["deserialize"] }
 serde_urlencoded = "=0.7.1"
+serde_path_to_error = { version = "=0.1.20", default-features = false }
 regex = { version = "=1.13.1", default-features = false, features = ["std", "perf", "unicode"] }
 unicode-normalization = { version = "=0.1.26", default-features = false, features = ["std"] }
 caseless = "=0.2.2"

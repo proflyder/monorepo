@@ -4,35 +4,43 @@ pub mod text;
 use std::sync::Arc;
 use std::time::Duration;
 
+use home_chat::Chat;
+use home_chat::model::{ErrorKey, Message, SendRequest, Session, Status};
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 pub use client::{TelegramClient, TelegramError};
 
-use crate::api::failure_text;
-use crate::host::{Host, HostError};
-use crate::runner::{Event, QuotedMessage, TurnInput};
-use crate::store::StoreError;
+use crate::api::chat_failure_text;
+use crate::host::Host;
+use crate::runner::QuotedMessage;
 
-const SOURCE: &str = "telegram";
 const OFFSET_KEY: &str = "telegram.offset";
+const CHOICE_PREFIX: &str = "chat:";
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 const TYPING_INTERVAL: Duration = Duration::from_secs(4);
+const CHOICES_SHOWN: usize = 20;
+const QUOTE_CHARS: usize = 1500;
 
-pub const HELP_TEXT: &str = "Send a message to talk to the assistant.\n/new starts a new conversation.\n/cancel stops the current answer.";
-pub const BUSY_TEXT: &str = "Still answering the previous message. Send /cancel to stop it.";
+pub const HELP_TEXT: &str = "Send a message to talk to the assistant.\n/chats lists the chats shared with the app and switches the active one.\n/new starts a new chat.\n/cancel stops the current answer.";
 pub const VOICE_TEXT: &str = "Voice messages are not supported yet. Please send text.";
 pub const UNSUPPORTED_TEXT: &str = "Only text messages are supported for now.";
-pub const NEW_TEXT: &str = "Started a new conversation.";
+pub const NEW_TEXT: &str = "Started a new chat.";
+pub const CHATS_TEXT: &str = "Chats (the active one is marked):";
+pub const NO_CHATS_TEXT: &str = "No chats yet. Send a message to start one.";
+pub const SWITCHED_TEXT: &str = "Active chat:";
+pub const MISSING_CHAT_TEXT: &str = "That chat no longer exists.";
 pub const CANCELLED_TEXT: &str = "Cancelling the current answer.";
 pub const IDLE_TEXT: &str = "Nothing to cancel.";
 pub const EMPTY_TEXT: &str = "(empty reply)";
+pub const UNTITLED_TEXT: &str = "New chat";
+pub const ACTIVE_MARK: &str = "• ";
 pub const LOGIN_TEXT: &str = "The assistant is not signed in yet. Run agent-host login in the pod (see the deployment README).";
 
 pub struct BotOptions {
     pub owner: i64,
-    pub channel: String,
     pub quote_context: bool,
     pub poll_timeout: Duration,
     pub edit_interval: Duration,
@@ -41,6 +49,7 @@ pub struct BotOptions {
 pub struct TelegramBot {
     client: Arc<TelegramClient>,
     host: Arc<Host>,
+    chat: Arc<Chat>,
     options: Arc<BotOptions>,
 }
 
@@ -56,6 +65,11 @@ pub enum Inbound {
         chat: i64,
         command: Command,
     },
+    Choice {
+        chat: i64,
+        callback: String,
+        session: String,
+    },
     Text {
         chat: i64,
         message: i64,
@@ -68,11 +82,15 @@ pub enum Inbound {
 pub enum Command {
     Help,
     New,
+    Chats,
     Cancel,
 }
 
 #[must_use]
 pub fn classify(update: &Value, owner: i64) -> Inbound {
+    if update["callback_query"].is_object() {
+        return classify_choice(&update["callback_query"], owner);
+    }
     let message = &update["message"];
     if !message.is_object() {
         return Inbound::Ignore;
@@ -106,21 +124,46 @@ pub fn classify(update: &Value, owner: i64) -> Inbound {
             text: UNSUPPORTED_TEXT,
         };
     };
-    if let Some(command) = text.strip_prefix('/') {
-        let name = command.split_whitespace().next().unwrap_or_default();
-        let name = name.split('@').next().unwrap_or_default();
-        let command = match name {
-            "start" | "help" => Some(Command::Help),
-            "new" => Some(Command::New),
-            "cancel" => Some(Command::Cancel),
-            _ => None,
-        };
-        if let Some(command) = command {
-            return Inbound::Command { chat, command };
-        }
+    if let Some(command) = text.strip_prefix('/').and_then(command_of) {
+        return Inbound::Command { chat, command };
     }
-    let reply = &message["reply_to_message"];
-    let quoted = reply["text"]
+    Inbound::Text {
+        chat,
+        message: message["message_id"].as_i64().unwrap_or_default(),
+        text: text.to_owned(),
+        quoted: quoted_of(&message["reply_to_message"]),
+    }
+}
+
+fn classify_choice(query: &Value, owner: i64) -> Inbound {
+    let chat = query["message"]["chat"]["id"].as_i64().unwrap_or_default();
+    let session = query["data"]
+        .as_str()
+        .and_then(|data| data.strip_prefix(CHOICE_PREFIX));
+    let owned = query["from"]["id"].as_i64() == Some(owner) && chat == owner;
+    match (owned, session, query["id"].as_str()) {
+        (true, Some(session), Some(callback)) => Inbound::Choice {
+            chat,
+            callback: callback.to_owned(),
+            session: session.to_owned(),
+        },
+        _ => Inbound::Ignore,
+    }
+}
+
+fn command_of(command: &str) -> Option<Command> {
+    let name = command.split_whitespace().next().unwrap_or_default();
+    match name.split('@').next().unwrap_or_default() {
+        "start" | "help" => Some(Command::Help),
+        "new" => Some(Command::New),
+        "chats" => Some(Command::Chats),
+        "cancel" => Some(Command::Cancel),
+        _ => None,
+    }
+}
+
+fn quoted_of(reply: &Value) -> Option<QuotedMessage> {
+    reply["text"]
         .as_str()
         .or_else(|| reply["caption"].as_str())
         .map(|quoted| QuotedMessage {
@@ -129,36 +172,75 @@ pub fn classify(update: &Value, owner: i64) -> Inbound {
                 .or_else(|| reply["from"]["first_name"].as_str())
                 .map(str::to_owned),
             text: quoted.to_owned(),
-        });
-    Inbound::Text {
-        chat,
-        message: message["message_id"].as_i64().unwrap_or_default(),
-        text: text.to_owned(),
-        quoted,
-    }
+        })
 }
 
-fn generation_key(chat: i64) -> String {
-    format!("telegram.generation.{chat}")
+#[must_use]
+pub fn active_key(chat: i64) -> String {
+    format!("telegram.active.{chat}")
+}
+
+#[must_use]
+pub fn choices(sessions: &[Session], active: Option<&str>) -> Value {
+    let rows: Vec<Value> = sessions
+        .iter()
+        .take(CHOICES_SHOWN)
+        .map(|session| {
+            let title = session.title.as_deref().unwrap_or(UNTITLED_TEXT);
+            let mark = if Some(session.id.as_str()) == active { ACTIVE_MARK } else { "" };
+            json!([{ "text": format!("{mark}{title}"), "callback_data": format!("{CHOICE_PREFIX}{}", session.id) }])
+        })
+        .collect();
+    Value::Array(rows)
+}
+
+fn with_quote(text: String, quoted: Option<QuotedMessage>) -> String {
+    let Some(quoted) = quoted else {
+        return text;
+    };
+    let author = quoted.author.unwrap_or_default();
+    let excerpt = home_chat::store::truncate(&quoted.text, QUOTE_CHARS);
+    format!("[Reply to {author}: «{excerpt}»]\n{text}")
 }
 
 impl TelegramBot {
     #[must_use]
-    pub fn new(client: TelegramClient, host: Arc<Host>, options: BotOptions) -> Self {
+    pub fn new(
+        client: TelegramClient,
+        host: Arc<Host>,
+        chat: Arc<Chat>,
+        options: BotOptions,
+    ) -> Self {
         Self {
             client: Arc::new(client),
             host,
+            chat,
             options: Arc::new(options),
         }
     }
 
-    fn session(&self, chat: i64) -> Result<String, StoreError> {
-        let generation = self
-            .host
+    fn active(&self, chat: i64) -> Option<String> {
+        self.host
             .store
-            .setting(&generation_key(chat))?
-            .unwrap_or_else(|| "0".to_owned());
-        Ok(format!("tg_{chat}_{generation}"))
+            .setting(&active_key(chat))
+            .ok()
+            .flatten()
+            .filter(|session| self.chat.session(session).is_ok())
+    }
+
+    fn activate(&self, chat: i64, session: &str) {
+        let _ = self.host.store.set_setting(&active_key(chat), session);
+    }
+
+    fn active_or_new(&self, chat: i64) -> Result<String, ErrorKey> {
+        if let Some(session) = self.active(chat) {
+            return Ok(session);
+        }
+        let created = self
+            .chat
+            .create_session(&home_chat::model::CreateSession::default())?;
+        self.activate(chat, &created.id);
+        Ok(created.id)
     }
 
     pub async fn run(self, shutdown: CancellationToken) {
@@ -208,6 +290,11 @@ impl TelegramBot {
                 let _ = self.client.send_message(chat, text, None).await;
             }
             Inbound::Command { chat, command } => self.command(chat, &command).await,
+            Inbound::Choice {
+                chat,
+                callback,
+                session,
+            } => self.choose(chat, &callback, &session).await,
             Inbound::Text {
                 chat,
                 message,
@@ -218,33 +305,66 @@ impl TelegramBot {
     }
 
     async fn command(&self, chat: i64, command: &Command) {
-        let reply = match command {
-            Command::Help => HELP_TEXT,
-            Command::New => {
-                if let Ok(session) = self.session(chat) {
-                    self.host.cancel(&session).await;
-                }
-                let next = self
-                    .host
-                    .store
-                    .setting(&generation_key(chat))
-                    .ok()
-                    .flatten()
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .unwrap_or(0)
-                    + 1;
-                let _ = self
-                    .host
-                    .store
-                    .set_setting(&generation_key(chat), &next.to_string());
-                NEW_TEXT
+        match command {
+            Command::Help => self.say(chat, HELP_TEXT).await,
+            Command::New => self.start_new(chat).await,
+            Command::Chats => self.list(chat).await,
+            Command::Cancel => self.cancel(chat).await,
+        }
+    }
+
+    async fn say(&self, chat: i64, text: &str) {
+        let _ = self.client.send_message(chat, text, None).await;
+    }
+
+    async fn start_new(&self, chat: i64) {
+        match self
+            .chat
+            .create_session(&home_chat::model::CreateSession::default())
+        {
+            Ok(created) => {
+                self.activate(chat, &created.id);
+                self.say(chat, NEW_TEXT).await;
             }
-            Command::Cancel => match self.session(chat) {
-                Ok(session) if self.host.cancel(&session).await => CANCELLED_TEXT,
-                _ => IDLE_TEXT,
-            },
+            Err(key) => self.say(chat, &chat_failure_text(key)).await,
+        }
+    }
+
+    async fn list(&self, chat: i64) {
+        let sessions = self
+            .chat
+            .sessions(false)
+            .map(|list| list.sessions)
+            .unwrap_or_default();
+        if sessions.is_empty() {
+            return self.say(chat, NO_CHATS_TEXT).await;
+        }
+        let active = self.active(chat);
+        let keyboard = choices(&sessions, active.as_deref());
+        let _ = self.client.send_choices(chat, CHATS_TEXT, &keyboard).await;
+    }
+
+    async fn choose(&self, chat: i64, callback: &str, session: &str) {
+        let Ok(chosen) = self.chat.session(session) else {
+            let _ = self
+                .client
+                .answer_callback(callback, MISSING_CHAT_TEXT)
+                .await;
+            return;
         };
-        let _ = self.client.send_message(chat, reply, None).await;
+        self.activate(chat, &chosen.id);
+        let title = chosen.title.as_deref().unwrap_or(UNTITLED_TEXT);
+        let _ = self.client.answer_callback(callback, title).await;
+        self.say(chat, &format!("{SWITCHED_TEXT} {title}")).await;
+    }
+
+    async fn cancel(&self, chat: i64) {
+        let current = self
+            .active(chat)
+            .and_then(|session| self.chat.running_in(&session).into_iter().next());
+        let stopped = current.is_some_and(|id| self.chat.stop(&id).is_ok());
+        let reply = if stopped { CANCELLED_TEXT } else { IDLE_TEXT };
+        self.say(chat, reply).await;
     }
 
     async fn start_turn(
@@ -261,46 +381,57 @@ impl TelegramBot {
                 .await;
             return;
         }
-        let Ok(session) = self.session(chat) else {
-            return;
+        let session = match self.active_or_new(chat) {
+            Ok(session) => session,
+            Err(key) => return self.say(chat, &chat_failure_text(key)).await,
         };
-        match self.host.store.create(&session, SOURCE, None) {
-            Ok(_) | Err(StoreError::Exists(_)) => {}
-            Err(_) => return,
-        }
-        let input = TurnInput {
-            text: text.clone(),
-            quoted: quoted.filter(|_| self.options.quote_context),
+        let events = self.chat.subscribe();
+        let request = SendRequest {
+            client_id: format!("tg-{chat}-{message}"),
+            session_id: Some(session),
+            text: with_quote(text, quoted.filter(|_| self.options.quote_context)),
+            reply_to: None,
+            attachments: Vec::new(),
         };
-        let events = match self
-            .host
-            .turn(&session, &self.options.channel, input, &Value::String(text))
-            .await
-        {
-            Ok(events) => events,
-            Err(HostError::Busy(_)) => {
-                let _ = self
-                    .client
-                    .send_message(chat, BUSY_TEXT, Some(message))
-                    .await;
-                return;
-            }
-            Err(error) => {
-                let _ = self
-                    .client
-                    .send_message(
-                        chat,
-                        &format!("The agent is unavailable: {error}"),
-                        Some(message),
-                    )
-                    .await;
-                return;
-            }
+        let reply_id = match self.chat.send(&request) {
+            Ok(sent) => sent.reply.id,
+            Err(key) => return self.say(chat, &chat_failure_text(key)).await,
         };
+        let (updates, received) = mpsc::unbounded_channel();
+        let follower = Arc::clone(&self.chat);
+        tokio::spawn(async move {
+            let deltas = updates.clone();
+            let reply = follower
+                .follow(events, &reply_id, |delta| {
+                    let _sent = deltas.send(Update::Delta(delta.to_owned()));
+                })
+                .await;
+            let _sent = updates.send(Update::Final(Box::new(reply)));
+        });
         let client = Arc::clone(&self.client);
         let interval = self.options.edit_interval;
-        tokio::spawn(stream_reply(client, chat, message, events, interval));
+        tokio::spawn(stream_reply(client, chat, message, received, interval));
     }
+}
+
+enum Update {
+    Delta(String),
+    Final(Box<Result<Message, ErrorKey>>),
+}
+
+fn final_text(reply: Result<Message, ErrorKey>, buffer: &str) -> String {
+    let failure = match reply {
+        Ok(message) if message.status == Status::Done && message.text.trim().is_empty() => {
+            return EMPTY_TEXT.to_owned();
+        }
+        Ok(message) if message.status == Status::Done => return message.text,
+        Ok(message) => chat_failure_text(message.error.unwrap_or(ErrorKey::ChatUpstreamFailed)),
+        Err(key) => chat_failure_text(key),
+    };
+    if buffer.trim().is_empty() {
+        return failure;
+    }
+    format!("{buffer}\n\n{failure}")
 }
 
 struct Reply {
@@ -337,7 +468,7 @@ async fn stream_reply(
     client: Arc<TelegramClient>,
     chat: i64,
     reply_to: i64,
-    mut events: tokio::sync::mpsc::Receiver<Event>,
+    mut updates: mpsc::UnboundedReceiver<Update>,
     interval: Duration,
 ) {
     let _ = client.send_typing(chat).await;
@@ -351,46 +482,24 @@ async fn stream_reply(
     let mut buffer = String::new();
     let mut last_edit = Instant::now();
     let mut last_typing = Instant::now();
-    let final_text = loop {
-        let Some(event) = events.recv().await else {
-            break if buffer.is_empty() {
-                failure_text(crate::runner::FailureKind::Crash, "turn ended")
-            } else {
-                buffer
-            };
-        };
-        match event {
-            Event::TextDelta { text } => {
-                buffer.push_str(&text);
+    let shown = loop {
+        match updates.recv().await {
+            Some(Update::Delta(delta)) => {
+                buffer.push_str(&delta);
                 if last_edit.elapsed() >= interval {
                     reply.render(&buffer).await;
                     last_edit = Instant::now();
                 }
-            }
-            Event::Completed { text, .. } => {
-                break if text.trim().is_empty() {
-                    EMPTY_TEXT.to_owned()
-                } else {
-                    text
-                };
-            }
-            Event::Failed { kind, message } => {
-                let failure = failure_text(kind, &message);
-                break if buffer.trim().is_empty() {
-                    failure
-                } else {
-                    format!("{buffer}\n\n{failure}")
-                };
-            }
-            Event::ToolStarted { .. } | Event::ToolCompleted { .. } | Event::ToolDenied { .. } => {
                 if last_typing.elapsed() >= TYPING_INTERVAL {
                     let _ = client.send_typing(chat).await;
                     last_typing = Instant::now();
                 }
             }
+            Some(Update::Final(outcome)) => break final_text(*outcome, &buffer),
+            None => break final_text(Err(ErrorKey::ChatInterrupted), &buffer),
         }
     };
-    reply.render(&final_text).await;
+    reply.render(&shown).await;
 }
 
 #[cfg(test)]

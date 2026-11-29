@@ -1,0 +1,47 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+DEPS = [
+    "//packages/rust/home-app-auth:home_app_auth",
+    "@crates//:axum",
+    "@crates//:base64",
+    "@crates//:futures",
+    "@crates//:jiff",
+    "@crates//:rusqlite",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:thiserror",
+    "@crates//:tokio",
+    "@crates//:tracing",
+    "@crates//:uuid",
+]
+
+rust_library(
+    name = "home_chat",
+    srcs = glob(["src/**/*.rs"]),
+    compile_data = glob(["src/testdata/**/*.json"]),
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS,
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    crate = ":home_chat",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        "@crates//:http-body-util",
+        "@crates//:tempfile",
+        "@crates//:tower",
+    ],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)

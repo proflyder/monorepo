@@ -1,6 +1,11 @@
 package dev.proflyder.home.feature.chat.presentation.sessions
 
 import android.content.Context
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.DynamicDrawableSpan
+import android.text.style.ImageSpan
+import androidx.core.content.ContextCompat
 import dev.proflyder.home.core.model.ChatKind
 import dev.proflyder.home.core.model.ChatPreview
 import dev.proflyder.home.core.model.ChatRole
@@ -22,12 +27,9 @@ internal sealed interface SessionRow {
 
 internal object SessionRows {
     fun build(state: ChatSessionsUiState): List<SessionRow> {
-        val items = state.visible.map(SessionRow::Item)
+        val (speaker, others) = state.visible.map(SessionRow::Item).partition { it.session.speaker }
         val archive = state.archivedCount.takeIf { !state.archived && it > 0 && state.query.isBlank() }
-        return when (archive) {
-            null -> items
-            else -> listOf(SessionRow.Archive(archive)) + items
-        }
+        return speaker + listOfNotNull(archive?.let(SessionRow::Archive)) + others
     }
 }
 
@@ -55,6 +57,19 @@ private fun kindLabel(kind: ChatKind): Int = when (kind) {
     ChatKind.ALERT -> R.string.chat_session_preview_alert
     ChatKind.TEXT -> R.string.chat_session_preview_empty
 }
+
+internal fun ChatSession.avatar(context: Context): CharSequence =
+    if (speaker) speakerMark(context) else initial(context)
+
+private fun speakerMark(context: Context): CharSequence {
+    val icon = ContextCompat.getDrawable(context, R.drawable.chat_ic_speaker)?.mutate() ?: return ""
+    icon.setBounds(0, 0, icon.intrinsicWidth, icon.intrinsicHeight)
+    return SpannableString(SPEAKER_MARK).apply {
+        setSpan(ImageSpan(icon, DynamicDrawableSpan.ALIGN_BASELINE), 0, SPEAKER_MARK.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+}
+
+private const val SPEAKER_MARK = " "
 
 internal fun ChatSession.initial(context: Context): String =
     displayTitle(context).trim().firstOrNull()?.uppercaseChar()?.toString().orEmpty()

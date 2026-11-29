@@ -32,3 +32,9 @@ networkPolicy:
             cidr: ${BB_CT_IP}/32
       ports:
         - {protocol: TCP, port: 22}
+    - to:
+        - ipBlock:
+            cidr: ${NODE_LAN_IP}/32
+      ports:
+        - {protocol: TCP, port: 10300}
+        - {protocol: TCP, port: 10305}

@@ -10,6 +10,7 @@ DEPS = [
     "@crates//:axum",
     "@crates//:clap",
     "//packages/rust/forced-ssh:forced_ssh",
+    "//packages/rust/home-chat:home_chat",
     "//packages/rust/home-tls:home_tls",
     "@crates//:futures",
     "@crates//:libc",
@@ -18,6 +19,7 @@ DEPS = [
     "@crates//:serde",
     "@crates//:serde_json",
     "@crates//:serde-saphyr",
+    "@crates//:serde_path_to_error",
     "@crates//:thiserror",
     "@crates//:tokio",
     "@crates//:tokio-util",
@@ -125,6 +127,25 @@ rust_test(
 )
 
 rust_test(
+    name = "shared_chats_tests",
+    size = "small",
+    srcs = ["tests/shared_chats.rs"],
+    data = [":instance_fixture"],
+    edition = "2024",
+    env = {
+        "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
+    },
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        ":agent_host",
+        "//solutions/mcp-gateway/crates/mcp-gateway:mcp_gateway",
+        "@crates//:rustls",
+        "@crates//:tempfile",
+        "@crates//:tower",
+    ],
+)
+
+rust_test(
     name = "workspace_tests",
     size = "small",
     srcs = ["tests/workspace.rs"],
@@ -158,6 +179,7 @@ rustfmt_test(
         ":runner_tests",
         ":api_tests",
         ":telegram_tests",
+        ":shared_chats_tests",
         ":workspace_tests",
     ],
 )
@@ -172,6 +194,7 @@ rust_clippy_test(
         ":runner_tests",
         ":api_tests",
         ":telegram_tests",
+        ":shared_chats_tests",
         ":workspace_tests",
     ],
 )

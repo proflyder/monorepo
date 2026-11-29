@@ -250,9 +250,22 @@ async fn dispatch(
         );
     };
     routes
-        .oneshot(request)
+        .oneshot(without_outer_route(request, principal.cloned()))
         .await
         .unwrap_or_else(|never| match never {})
+}
+
+fn without_outer_route(request: Request, principal: Option<Principal>) -> Request {
+    let (parts, body) = request.into_parts();
+    let mut fresh = Request::new(body);
+    *fresh.method_mut() = parts.method;
+    *fresh.uri_mut() = parts.uri;
+    *fresh.version_mut() = parts.version;
+    *fresh.headers_mut() = parts.headers;
+    if let Some(principal) = principal {
+        fresh.extensions_mut().insert(principal);
+    }
+    fresh
 }
 
 fn json<T: Serialize>(status: StatusCode, value: &T) -> Response<Body> {
@@ -267,6 +280,7 @@ fn json<T: Serialize>(status: StatusCode, value: &T) -> Response<Body> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::Method;
 
     const FILE: &str = "
 default: personal
@@ -344,7 +358,14 @@ instances:
         Assistant {
             id: id.to_owned(),
             title: id.to_uppercase(),
-            chat: Some(Router::new().route("/v1/chat/sessions", get(answer))),
+            chat: Some(Router::new().route("/v1/chat/sessions", get(answer)).route(
+                "/v1/chat/sessions/{id}",
+                axum::routing::delete(
+                    move |axum::extract::Path(session): axum::extract::Path<String>| async move {
+                        format!("{id}:{session}")
+                    },
+                ),
+            )),
             panel: Some(Router::new().route("/v1/hermes/voice", get(answer))),
         }
     }
@@ -354,12 +375,21 @@ instances:
         path: &str,
         instance: Option<&str>,
     ) -> (StatusCode, String) {
+        send(principal, Method::GET, path, instance).await
+    }
+
+    async fn send(
+        principal: Principal,
+        method: Method,
+        path: &str,
+        instance: Option<&str>,
+    ) -> (StatusCode, String) {
         let assistants = Arc::new(Assistants::new(
             "personal".to_owned(),
             vec![named("personal"), named("work")],
         ));
         let app: Router = router(assistants).layer(Extension(principal));
-        let mut request = Request::get(path);
+        let mut request = Request::builder().method(method).uri(path);
         if let Some(instance) = instance {
             request = request.header(INSTANCE_HEADER, instance);
         }
@@ -409,5 +439,22 @@ instances:
         assert!(body.contains("\"work\""), "{body}");
         let (status, _) = call(granted, "/v1/chat/sessions", Some("missing")).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_session_reaches_each_instance_with_its_path_id() {
+        let granted = principal(&["chat", "assistant:work"]);
+        for (instance, expected) in [(None, "personal:s1"), (Some("work"), "work:s1")] {
+            assert_eq!(
+                send(
+                    granted.clone(),
+                    Method::DELETE,
+                    "/v1/chat/sessions/s1",
+                    instance
+                )
+                .await,
+                (StatusCode::OK, expected.to_owned())
+            );
+        }
     }
 }

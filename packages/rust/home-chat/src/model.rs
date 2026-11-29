@@ -95,6 +95,11 @@ impl Status {
     }
 
     #[must_use]
+    pub const fn is_final(self) -> bool {
+        matches!(self, Self::Done | Self::Failed)
+    }
+
+    #[must_use]
     pub fn parse(raw: &str) -> Self {
         match raw {
             "pending" => Self::Pending,
@@ -128,6 +133,7 @@ pub enum ErrorKey {
     ChatSessionNotFound,
     ChatTitleInvalid,
     ChatNotStoppable,
+    ChatSessionProtected,
 }
 
 impl ErrorKey {
@@ -154,6 +160,7 @@ impl ErrorKey {
             Self::ChatSessionNotFound => "chat_session_not_found",
             Self::ChatTitleInvalid => "chat_title_invalid",
             Self::ChatNotStoppable => "chat_not_stoppable",
+            Self::ChatSessionProtected => "chat_session_protected",
         }
     }
 
@@ -180,6 +187,7 @@ impl ErrorKey {
             Self::ChatSessionNotFound,
             Self::ChatTitleInvalid,
             Self::ChatNotStoppable,
+            Self::ChatSessionProtected,
         ]
         .into_iter()
         .find(|key| key.as_str() == raw)
@@ -280,12 +288,34 @@ pub struct Session {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<SessionKind>,
     pub pinned: bool,
     pub archived: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<Preview>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionKind {
+    Speaker,
+}
+
+impl SessionKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Speaker => "speaker",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        (raw == Self::Speaker.as_str()).then_some(Self::Speaker)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

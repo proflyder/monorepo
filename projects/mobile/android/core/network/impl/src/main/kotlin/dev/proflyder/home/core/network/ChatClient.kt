@@ -133,6 +133,7 @@ internal data class ChatSessionDto(
     val preview: ChatPreviewDto? = null,
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
+    val kind: String? = null,
 )
 
 @Serializable
@@ -278,7 +279,10 @@ internal fun ChatSessionDto.toDomain(): ChatSession = ChatSession(
     preview = preview?.let { ChatPreview(it.role.toChatRole(), it.kind.toChatKind(), it.text, it.status.toChatStatus()) },
     createdAtMillis = createdAt,
     updatedAtMillis = updatedAt,
+    speaker = kind == SPEAKER_SESSION_KIND,
 )
+
+private const val SPEAKER_SESSION_KIND = "speaker"
 
 internal fun ChatPageDto.toDomain(): ChatPage =
     ChatPage(messages.map { it.toDomain() }, hasMore, cursor)

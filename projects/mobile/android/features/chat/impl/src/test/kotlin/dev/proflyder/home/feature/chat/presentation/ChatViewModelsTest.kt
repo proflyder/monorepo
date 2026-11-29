@@ -114,7 +114,7 @@ class ChatViewModelsTest {
 
     @Test
     fun thePagerFollowsTheAssistantChoiceAndHidesTabsForOneAssistant() = runTest {
-        val pager = ChatSessionsPagerViewModel(switch)
+        val pager = ChatSessionsPagerViewModel(switch, sessionsRepository())
         assertEquals(1, switch.refreshes)
         assertEquals(listOf<String?>(null), pager.state.value.pages)
         assertEquals(emptyList<String>(), pager.state.value.tabs)
@@ -231,11 +231,21 @@ class ChatViewModelsTest {
     }
 
     @Test
-    fun creatingASessionOpensIt() = runTest {
+    fun theSpeakerSessionStaysOnTopOfTheList() = runTest {
+        client.sessions = (ChatFixtures.sessions + ChatFixtures.speaker).toMutableList()
         val model = listModel()
+        backgroundScope.launch { model.state.collect {} }
+        advanceUntilIdle()
+        assertEquals("speaker", model.state.value.sessions.first().id)
+        assertTrue(model.state.value.sessions.first().speaker)
+    }
+
+    @Test
+    fun creatingASessionOpensIt() = runTest {
+        val model = ChatSessionsPagerViewModel(switch, sessionsRepository())
         advanceUntilIdle()
         val opened = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { assertEquals(ChatSessionsEvent.Open("s_new"), model.events.first()) }
-        model.dispatch(ChatSessionsIntent.Create)
+        model.dispatch(ChatPagerIntent.Create)
         advanceUntilIdle()
         assertTrue(opened.isCompleted)
         assertEquals(false, model.state.value.creating)

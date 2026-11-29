@@ -229,6 +229,24 @@ Read-only агрегатор для вкладки «Система» Android-п
 
 ## Чат приложения (`/v1/chat/*`)
 
+Для экземпляра ассистента с апстримом agent-host (`url` в
+`MCP_ASSISTANTS_FILE`) шлюз чат не хранит: `/v1/chat/*` проксируется в
+agent-host с ключом экземпляра (`src/shared_chat/proxy.rs`), SSE и вложения
+идут потоком. Недоступный экземпляр — `503 chat_upstream_unavailable`. Там
+же два фоновых задания под супервизором:
+
+- миграция: `chat-<id>.sqlite` (для экземпляра по умолчанию ещё и
+  `MCP_CHAT_DB`) открывается только на чтение, сессии, сообщения и
+  вложения из `MCP_CHAT_MEDIA_DIR` уходят в `/v1/import/chat/*`; после
+  успеха рядом пишется `<файл>.migrated`, при ошибке — повтор через 30 с.
+  Старое хранилище не удаляется и больше не пишется;
+- push: подписка на `/v1/chat/events` экземпляра, push на каждый готовый
+  ответ ассистента (заголовок — название экземпляра).
+
+Экземпляр без `url` (личный до перевода на agent-host) пока работает на
+локальном чате шлюза, описанном ниже.
+
+
 Вкладка «Чат» Android-приложения — тот же агент Hermes, что в Telegram
 (те же память, skills и MCP-инструменты), в нескольких беседах (сессиях)
 приложения. Код — `crates/mcp-gateway/src/chat/`.
@@ -350,7 +368,7 @@ Android ──/v1/chat/*──► mcp-gateway ──► chat relay (voice-proxy)
 `[A-Za-z0-9_-]`. Во время генерации текст сохраняется в базу каждые 2 с, а
 снимок для нового подписчика берёт актуальный текст из памяти.
 
-Эталоны — `crates/mcp-gateway/src/chat/testdata/contract/*.json`
+Эталоны — `packages/rust/home-chat/src/testdata/contract/*.json`
 (`send`, `page`, `events`, `error`, `attachment`, `voice`, `alert`); их же читает Android-тест
 `core/network` (`ChatClientTest`: `events.json` собирается в SSE-поток). Пересборка: `UPDATE_CHAT_GOLDEN=1 cargo test -p mcp-gateway
 --lib chat`, затем скопировать в

@@ -152,3 +152,8 @@ api:
   model_id: agent
   completions_channel: voice
   sessions_channel: app
+chat:
+  stt_addrs: ["${NODE_LAN_IP}:10305", "${NODE_LAN_IP}:10300"]
+  speaker:
+    title: Колонка
+    context_turns: 6

@@ -1,0 +1,472 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use home_chat::model::{ErrorKey, Message, Role, Status};
+use home_chat::store::{Scope, Store as ChatStore};
+use home_chat::turn::{BoxFuture, Turn, TurnApi, TurnEvent};
+use home_chat::{Chat, SpeakerSession};
+use serde_json::Value;
+use tokio::sync::mpsc;
+
+use crate::config::InstanceConfig;
+use crate::host::{Host, HostError};
+use crate::runner::{Event, FailureKind, TurnInput};
+use crate::store::StoreError;
+
+pub const SPEAKER_SESSION: &str = "speaker";
+const DEFAULT_SESSION: &str = "main";
+const APP_SOURCE: &str = "app";
+const BUSY_RETRY: Duration = Duration::from_millis(200);
+const BUSY_ATTEMPTS: u32 = 600;
+const RECAP_CHARS: usize = 300;
+
+#[derive(Clone, Debug)]
+pub struct SpeakerRoute {
+    pub channel: String,
+    pub context_turns: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct Routes {
+    pub app_channel: String,
+    pub speaker: Option<SpeakerRoute>,
+}
+
+impl Routes {
+    #[must_use]
+    pub fn of(config: &InstanceConfig) -> Option<Self> {
+        let api = config.api.as_ref()?;
+        Some(Self {
+            app_channel: config
+                .chat
+                .channel
+                .clone()
+                .unwrap_or_else(|| api.sessions_channel.clone()),
+            speaker: config.chat.speaker.as_ref().map(|speaker| SpeakerRoute {
+                channel: speaker
+                    .channel
+                    .clone()
+                    .unwrap_or_else(|| api.completions_channel.clone()),
+                context_turns: speaker.context_turns,
+            }),
+        })
+    }
+}
+
+pub struct HostTurns {
+    host: Arc<Host>,
+    history: Arc<ChatStore>,
+    routes: Routes,
+}
+
+struct Planned {
+    host_session: String,
+    channel: String,
+    text: String,
+}
+
+impl HostTurns {
+    #[must_use]
+    pub const fn new(host: Arc<Host>, history: Arc<ChatStore>, routes: Routes) -> Self {
+        Self {
+            host,
+            history,
+            routes,
+        }
+    }
+
+    async fn run_turn(&self, turn: Turn<'_>, sink: mpsc::Sender<TurnEvent>) {
+        let text = content_text(&turn.message);
+        let planned = self.plan(turn.session, text);
+        match self.start(&planned).await {
+            Ok(events) => forward(events, &sink).await,
+            Err(key) => {
+                let _sent = sink.send(TurnEvent::Failed(key)).await;
+            }
+        }
+    }
+
+    fn plan(&self, session: &str, text: String) -> Planned {
+        match self
+            .routes
+            .speaker
+            .as_ref()
+            .filter(|_| session == SPEAKER_SESSION)
+        {
+            Some(route) => self.speaker_plan(session, route, text),
+            None => Planned {
+                host_session: session.to_owned(),
+                channel: self.routes.app_channel.clone(),
+                text,
+            },
+        }
+    }
+
+    fn speaker_plan(&self, session: &str, route: &SpeakerRoute, text: String) -> Planned {
+        let window = VoiceWindow::load(&self.host, session);
+        let rotate = window.turns >= route.context_turns;
+        let next = window.advance(rotate);
+        next.save(&self.host, session);
+        let text = if rotate {
+            format!("{}{text}", self.recap(session, route.context_turns))
+        } else {
+            text
+        };
+        Planned {
+            host_session: next.host_session(session),
+            channel: route.channel.clone(),
+            text,
+        }
+    }
+
+    fn recap(&self, session: &str, turns: usize) -> String {
+        let scope = Scope {
+            session: Some(session),
+            include_alerts: false,
+        };
+        let (messages, _) = self
+            .history
+            .page_before(&scope, None, turns * 2 + 2)
+            .unwrap_or_default();
+        recap_text(&settled_before_last_turn(messages))
+    }
+
+    async fn start(&self, planned: &Planned) -> Result<mpsc::Receiver<Event>, ErrorKey> {
+        match self
+            .host
+            .store
+            .create(&planned.host_session, APP_SOURCE, None)
+        {
+            Ok(_) | Err(StoreError::Exists(_)) => {}
+            Err(_) => return Err(ErrorKey::ChatStorageFailed),
+        }
+        let content = Value::String(planned.text.clone());
+        for _ in 0..BUSY_ATTEMPTS {
+            let input = TurnInput::text(planned.text.clone());
+            match self
+                .host
+                .turn(&planned.host_session, &planned.channel, input, &content)
+                .await
+            {
+                Ok(events) => return Ok(events),
+                Err(HostError::Busy(_)) => tokio::time::sleep(BUSY_RETRY).await,
+                Err(_) => return Err(ErrorKey::ChatUpstreamUnavailable),
+            }
+        }
+        Err(ErrorKey::ChatUpstreamUnavailable)
+    }
+}
+
+const CANCEL_POLL: Duration = Duration::from_millis(20);
+const CANCEL_ATTEMPTS: u32 = 250;
+
+impl HostTurns {
+    fn current_host_session(&self, session: &str) -> String {
+        match self
+            .routes
+            .speaker
+            .as_ref()
+            .filter(|_| session == SPEAKER_SESSION)
+        {
+            Some(_) => VoiceWindow::load(&self.host, session).host_session(session),
+            None => session.to_owned(),
+        }
+    }
+
+    async fn cancel_turn(&self, session: &str) {
+        let host_session = self.current_host_session(session);
+        self.host.cancel(&host_session).await;
+        for _ in 0..CANCEL_ATTEMPTS {
+            if !self.host.is_active(&host_session) {
+                return;
+            }
+            tokio::time::sleep(CANCEL_POLL).await;
+        }
+    }
+}
+
+impl TurnApi for HostTurns {
+    fn cancel<'a>(&'a self, session: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(self.cancel_turn(session))
+    }
+
+    fn run<'a>(&'a self, turn: Turn<'a>, sink: mpsc::Sender<TurnEvent>) -> BoxFuture<'a, ()> {
+        Box::pin(self.run_turn(turn, sink))
+    }
+
+    fn title<'a>(&'a self, _session: &'a str) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
+    }
+
+    fn patch<'a>(
+        &'a self,
+        _session: &'a str,
+        _fields: Value,
+    ) -> BoxFuture<'a, Result<(), ErrorKey>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn delete<'a>(&'a self, session: &'a str) -> BoxFuture<'a, Result<(), ErrorKey>> {
+        Box::pin(async move {
+            self.host.cancel(session).await;
+            self.host
+                .store
+                .delete(session)
+                .map(|_| ())
+                .map_err(|_| ErrorKey::ChatStorageFailed)
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VoiceWindow {
+    pub generation: u64,
+    pub turns: usize,
+}
+
+impl VoiceWindow {
+    fn load(host: &Host, session: &str) -> Self {
+        let read = |key: String| host.store.setting(&key).ok().flatten();
+        Self {
+            generation: read(generation_key(session))
+                .and_then(|value| value.parse().ok())
+                .unwrap_or_default(),
+            turns: read(turns_key(session))
+                .and_then(|value| value.parse().ok())
+                .unwrap_or_default(),
+        }
+    }
+
+    #[must_use]
+    pub const fn advance(self, rotate: bool) -> Self {
+        if rotate {
+            return Self {
+                generation: self.generation + 1,
+                turns: 1,
+            };
+        }
+        Self {
+            generation: self.generation,
+            turns: self.turns + 1,
+        }
+    }
+
+    fn save(self, host: &Host, session: &str) {
+        let _ = host
+            .store
+            .set_setting(&generation_key(session), &self.generation.to_string());
+        let _ = host
+            .store
+            .set_setting(&turns_key(session), &self.turns.to_string());
+    }
+
+    #[must_use]
+    pub fn host_session(self, session: &str) -> String {
+        match self.generation {
+            0 => session.to_owned(),
+            generation => format!("{session}-g{generation}"),
+        }
+    }
+}
+
+fn generation_key(session: &str) -> String {
+    format!("chat.voice.generation.{session}")
+}
+
+fn turns_key(session: &str) -> String {
+    format!("chat.voice.turns.{session}")
+}
+
+fn settled_before_last_turn(mut messages: Vec<Message>) -> Vec<Message> {
+    let unanswered = messages
+        .iter()
+        .rposition(|message| message.role == Role::User)
+        .filter(|&index| {
+            messages[index + 1..]
+                .iter()
+                .all(|reply| reply.status != Status::Done)
+        });
+    if let Some(index) = unanswered {
+        messages.truncate(index);
+    }
+    messages
+        .into_iter()
+        .filter(|message| message.status == Status::Done && message.role != Role::System)
+        .collect()
+}
+
+#[must_use]
+pub fn recap_text(messages: &[Message]) -> String {
+    if messages.is_empty() {
+        return String::new();
+    }
+    let lines: Vec<String> = messages
+        .iter()
+        .map(|message| {
+            let text = message.transcript.as_deref().unwrap_or(&message.text);
+            format!(
+                "{}: {}",
+                message.role.as_str(),
+                home_chat::store::truncate(text.trim(), RECAP_CHARS)
+            )
+        })
+        .collect();
+    format!("Earlier conversation:\n{}\n\n", lines.join("\n"))
+}
+
+fn content_text(message: &Value) -> String {
+    match message {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+async fn forward(mut events: mpsc::Receiver<Event>, sink: &mpsc::Sender<TurnEvent>) {
+    while let Some(event) = events.recv().await {
+        let Some(mapped) = turn_event(event) else {
+            continue;
+        };
+        if sink.send(mapped).await.is_err() {
+            return;
+        }
+    }
+}
+
+fn turn_event(event: Event) -> Option<TurnEvent> {
+    match event {
+        Event::TextDelta { text } => Some(TurnEvent::Delta(text)),
+        Event::ToolStarted { name, .. } => Some(TurnEvent::Tool { name, done: false }),
+        Event::ToolCompleted { name, .. } => Some(TurnEvent::Tool { name, done: true }),
+        Event::ToolDenied { .. } => None,
+        Event::Completed { text, .. } => Some(TurnEvent::Completed(text)),
+        Event::Failed { kind, .. } => Some(TurnEvent::Failed(failure_key(kind))),
+    }
+}
+
+#[must_use]
+pub const fn failure_key(kind: FailureKind) -> ErrorKey {
+    match kind {
+        FailureKind::Cancelled => ErrorKey::ChatStopped,
+        FailureKind::Timeout | FailureKind::Auth => ErrorKey::ChatUpstreamUnavailable,
+        FailureKind::RateLimited
+        | FailureKind::Agent
+        | FailureKind::Crash
+        | FailureKind::Protocol => ErrorKey::ChatUpstreamFailed,
+    }
+}
+
+pub struct ChatPaths {
+    pub database: PathBuf,
+    pub media: PathBuf,
+}
+
+impl ChatPaths {
+    #[must_use]
+    pub fn of(config: &InstanceConfig) -> Self {
+        Self {
+            database: config
+                .chat
+                .database
+                .clone()
+                .unwrap_or_else(|| config.state_dir.join("chat.sqlite")),
+            media: config
+                .chat
+                .media_dir
+                .clone()
+                .unwrap_or_else(|| config.state_dir.join("chat-media")),
+        }
+    }
+}
+
+pub fn start(
+    host: &Arc<Host>,
+    history: Arc<ChatStore>,
+    media: Option<Arc<home_chat::media::MediaStore>>,
+) -> anyhow::Result<Arc<Chat>> {
+    let config = &host.config;
+    let routes = Routes::of(config).ok_or_else(|| anyhow::anyhow!("chat needs the api block"))?;
+    let speaker = config.chat.speaker.as_ref().map(|speaker| SpeakerSession {
+        id: SPEAKER_SESSION.to_owned(),
+        title: speaker.title.clone(),
+    });
+    let stt = (!config.chat.stt_addrs.is_empty()).then(|| {
+        Arc::new(home_chat::stt::Wyoming::new(
+            config.chat.stt_addrs.clone(),
+            home_chat::stt::STT_TIMEOUT,
+        )) as Arc<dyn home_chat::stt::SpeechToText>
+    });
+    let turns = Arc::new(HostTurns::new(
+        Arc::clone(host),
+        Arc::clone(&history),
+        routes,
+    ));
+    Chat::start(home_chat::Options {
+        default_session: speaker
+            .as_ref()
+            .map_or_else(|| DEFAULT_SESSION.to_owned(), |speaker| speaker.id.clone()),
+        store: history,
+        turns,
+        media,
+        stt,
+        push: None,
+        notify: home_chat::Notify::default(),
+        speaker,
+        now: Arc::new(home_chat::system_now),
+        new_id: Arc::new(home_chat::random_id),
+    })
+    .map_err(|error| anyhow::anyhow!("chat store: {error}"))
+}
+
+pub fn open(host: &Arc<Host>) -> anyhow::Result<Arc<Chat>> {
+    let paths = ChatPaths::of(&host.config);
+    let history = Arc::new(
+        ChatStore::open(&paths.database).map_err(|error| anyhow::anyhow!("chat store: {error}"))?,
+    );
+    let media = home_chat::media::MediaStore::open(&paths.media)
+        .map_err(|error| anyhow::anyhow!("chat media: {error:?}"))?;
+    start(host, history, Some(Arc::new(media)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_voice_window_rotates_into_a_new_generation() {
+        let start = VoiceWindow::default();
+        assert_eq!(start.host_session(SPEAKER_SESSION), "speaker");
+        let full = VoiceWindow {
+            generation: 0,
+            turns: 6,
+        };
+        let rotated = full.advance(true);
+        assert_eq!(
+            rotated,
+            VoiceWindow {
+                generation: 1,
+                turns: 1
+            }
+        );
+        assert_eq!(rotated.host_session(SPEAKER_SESSION), "speaker-g1");
+        assert_eq!(rotated.advance(false).turns, 2);
+    }
+
+    #[test]
+    fn failures_map_to_chat_error_keys() {
+        assert_eq!(failure_key(FailureKind::Cancelled), ErrorKey::ChatStopped);
+        assert_eq!(
+            failure_key(FailureKind::Auth),
+            ErrorKey::ChatUpstreamUnavailable
+        );
+        assert_eq!(
+            failure_key(FailureKind::Crash),
+            ErrorKey::ChatUpstreamFailed
+        );
+    }
+}

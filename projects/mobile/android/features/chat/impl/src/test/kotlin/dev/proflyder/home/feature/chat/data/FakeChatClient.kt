@@ -26,6 +26,8 @@ internal class FakeChatClient : ChatClient {
     var seq = 10L
 
     val pagedSessions = mutableListOf<String>()
+    var currentInstance: () -> String? = { null }
+    val createdIn = mutableListOf<String?>()
 
     override suspend fun page(sessionId: String, before: Long?, limit: Int): Outcome<ChatPage> = page.also { pagedSessions += sessionId }
 
@@ -86,6 +88,7 @@ internal class FakeChatClient : ChatClient {
     }
 
     override suspend fun createSession(title: String?): Outcome<ChatSession> {
+        createdIn += currentInstance()
         val created = ChatFixtures.session("s_new", title = title, updatedAt = ChatFixtures.NOON + 3_600_000)
         sessions += created
         return Outcome.Success(created)

@@ -83,3 +83,8 @@ telegram:
   token_env: TELEGRAM_BOT_TOKEN
   owner_id_env: TELEGRAM_OWNER_ID
   channel: telegram
+chat:
+  stt_addrs: ["${NODE_LAN_IP}:10305", "${NODE_LAN_IP}:10300"]
+  speaker:
+    title: Колонка
+    context_turns: 6
