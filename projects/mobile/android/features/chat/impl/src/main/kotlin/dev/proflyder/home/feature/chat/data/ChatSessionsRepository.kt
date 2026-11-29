@@ -23,7 +23,8 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.withIndex
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
@@ -65,6 +66,8 @@ internal fun List<ChatSession>.ordered(): List<ChatSession> =
 internal interface ChatSessionsRepository {
     val sessions: StateFlow<SessionsSnapshot>
 
+    fun sessionsOf(instance: String?): Flow<SessionsSnapshot>
+
     suspend fun refresh(): Outcome<Unit>
 
     suspend fun create(): Outcome<ChatSession>
@@ -78,37 +81,52 @@ internal class LiveChatSessionsRepository(
     private val client: ChatClient,
     private val scope: CoroutineScope,
     private val instance: Flow<String?> = flowOf(null),
+    private val currentInstance: () -> String? = { null },
     private val backoff: Backoff = Backoff(),
 ) : ChatSessionsRepository {
-    private val state = MutableStateFlow(SessionsSnapshot())
+    private val snapshots = MutableStateFlow<Map<String?, SessionsSnapshot>>(emptyMap())
+
+    private val live: Flow<Nothing> by lazy {
+        instanceUpdates().shareIn(scope, SharingStarted.WhileSubscribed(LIVE_STOP_MILLIS))
+    }
 
     override val sessions: StateFlow<SessionsSnapshot> by lazy {
-        merge(state, instanceUpdates()).stateIn(scope, SharingStarted.WhileSubscribed(LIVE_STOP_MILLIS), state.value)
+        merge(currentSnapshots(), live).stateIn(scope, SharingStarted.WhileSubscribed(LIVE_STOP_MILLIS), snapshotOf(currentInstance()))
     }
+
+    override fun sessionsOf(instance: String?): Flow<SessionsSnapshot> =
+        merge(snapshots.map { it[instance] ?: SessionsSnapshot() }.distinctUntilChanged(), live)
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun instanceUpdates(): Flow<Nothing> = instance
-        .distinctUntilChanged()
-        .withIndex()
-        .flatMapLatest { (index, _) -> liveUpdates(reset = index > 0) }
+    private fun currentSnapshots(): Flow<SessionsSnapshot> = instance.distinctUntilChanged().flatMapLatest { id -> snapshots.map { it[id] ?: SessionsSnapshot() } }
 
-    private fun liveUpdates(reset: Boolean): Flow<Nothing> = flow {
-        if (reset) state.value = SessionsSnapshot()
-        emitAll(liveUpdates())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun instanceUpdates(): Flow<Nothing> = instance.distinctUntilChanged().flatMapLatest { liveUpdates() }
+
+    private fun snapshotOf(id: String?): SessionsSnapshot = snapshots.value[id] ?: SessionsSnapshot()
+
+    private fun updateSnapshot(id: String?, change: (SessionsSnapshot) -> SessionsSnapshot) {
+        snapshots.update { it + (id to change(it[id] ?: SessionsSnapshot())) }
     }
 
-    override suspend fun refresh(): Outcome<Unit> = coroutineScope {
+    override suspend fun refresh(): Outcome<Unit> = refreshInto(currentInstance())
+
+    private suspend fun refreshInto(target: String?): Outcome<Unit> = coroutineScope {
         val active = async { client.sessions(archived = false) }
         val archived = async { client.sessions(archived = true) }
-        combineLists(active.await(), archived.await())
+        combineLists(target, active.await(), archived.await())
     }
 
-    private fun combineLists(active: Outcome<List<ChatSession>>, archived: Outcome<List<ChatSession>>): Outcome<Unit> {
+    private fun combineLists(
+        target: String?,
+        active: Outcome<List<ChatSession>>,
+        archived: Outcome<List<ChatSession>>,
+    ): Outcome<Unit> {
         val failure = (active as? Outcome.Failure ?: archived as? Outcome.Failure)
-        if (failure != null) return failure.also { state.update { it.copy(failure = failure.failure) } }
+        if (failure != null) return failure.also { updateSnapshot(target) { it.copy(failure = failure.failure) } }
         val activeList = (active as Outcome.Success).value
         val archivedList = (archived as Outcome.Success).value
-        state.value = SessionsSnapshot(activeList.ordered(), archivedList.ordered(), loaded = true)
+        updateSnapshot(target) { SessionsSnapshot(activeList.ordered(), archivedList.ordered(), loaded = true) }
         return Outcome.Success(Unit)
     }
 
@@ -118,11 +136,13 @@ internal class LiveChatSessionsRepository(
         client.patchSession(id, patch).also(::remember)
 
     override suspend fun delete(id: String): Outcome<Unit> = client.deleteSession(id).also { result ->
-        if (result is Outcome.Success) state.update { it.without(id) }
+        if (result is Outcome.Success) updateCurrent { it.without(id) }
     }
 
+    private fun updateCurrent(change: (SessionsSnapshot) -> SessionsSnapshot) = updateSnapshot(currentInstance(), change)
+
     private fun remember(result: Outcome<ChatSession>) {
-        if (result is Outcome.Success) state.update { it.with(result.value) }
+        if (result is Outcome.Success) updateCurrent { it.with(result.value) }
     }
 
     @OptIn(FlowPreview::class)
@@ -137,14 +157,14 @@ internal class LiveChatSessionsRepository(
     }
 
     private suspend fun connectEvents(): Flow<ChatEvent> {
-        if (!state.value.loaded) refresh()
+        if (!snapshotOf(currentInstance()).loaded) refresh()
         return client.events(sessionId = null, after = ChatSessions.LIVE_ONLY_CURSOR)
     }
 
     private fun applySession(event: ChatEvent) {
         when (event) {
-            is ChatEvent.SessionChanged -> state.update { it.with(event.session) }
-            is ChatEvent.SessionRemoved -> state.update { it.without(event.id) }
+            is ChatEvent.SessionChanged -> updateCurrent { it.with(event.session) }
+            is ChatEvent.SessionRemoved -> updateCurrent { it.without(event.id) }
             is ChatEvent.Upsert, is ChatEvent.Delta, is ChatEvent.Tool -> Unit
         }
     }

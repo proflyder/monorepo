@@ -38,14 +38,11 @@ class HermesRowsTest {
         val overview = rows.overview(HermesFixtures.assistants)
         assertEquals(HermesRow.Header("header:assistants", "Assistant"), overview[0])
         assertEquals(
-            listOf(
-                HermesRow.Choice("assistant:personal", "personal", "Личный", selected = true),
-                HermesRow.Choice("assistant:work", "work", "Рабочий", selected = false),
-            ),
-            overview.subList(1, 3),
+            HermesRow.Assistants("assistants", listOf("personal", "work"), listOf("Личный", "Рабочий"), selected = 0),
+            overview[1],
         )
-        assertEquals(HermesRow.Header("header:sections", "Sections"), overview[3])
-        assertEquals(HermesSection.entries.size, overview.drop(4).size)
+        assertEquals(HermesRow.Header("header:sections", "Sections"), overview[2])
+        assertEquals(HermesSection.entries.size, overview.drop(3).size)
     }
 
     @Test
