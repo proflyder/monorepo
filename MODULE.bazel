@@ -33,12 +33,12 @@ oci.pull(
     platforms = ["linux/amd64"],
 )
 oci.pull(
-    name = "distroless_cc",
-    digest = "sha256:e5d81ddde149641e2a9ba55be4545bc125c67de07508b03ba4c22e6eb0ded5aa",
-    image = "gcr.io/distroless/cc-debian12",
+    name = "git_glibc",
+    digest = "sha256:cd09d0ecbd04f8ebf5720feb9f7a74ee77f82cbb0e6e9f39cb39094aba116eae",
+    image = "cgr.dev/chainguard/git",
     platforms = ["linux/amd64"],
 )
-use_repo(oci, "distroless_cc", "distroless_cc_linux_amd64", "distroless_static", "distroless_static_linux_amd64")
+use_repo(oci, "distroless_static", "distroless_static_linux_amd64", "git_glibc", "git_glibc_linux_amd64")
 
 http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 

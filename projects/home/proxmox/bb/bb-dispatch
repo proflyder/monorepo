@@ -6,6 +6,7 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import stat
 import sys
 import time
@@ -27,6 +28,7 @@ METHODS = frozenset(
         "send",
         "turn_result",
         "updates",
+        "stop",
     }
 )
 LOOPBACK_HOSTS = frozenset({"localhost"})
@@ -34,6 +36,9 @@ CONFIG_DIR = "/home/bb/.config/home-dispatcher"
 ENV_FILE_NAME = "env"
 TOKEN_FILE_NAME = "token"
 SECRET_FILE_NAME = "hmac"
+CLIENTS_DIR_NAME = "clients"
+CLIENT_HEADER = "x-bb-dispatch-client"
+CLIENT_ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 MAX_CREDENTIAL_BYTES = 1024
 
 EXIT_OK = 0
@@ -196,6 +201,18 @@ def resolve_timeout(values: dict[str, str]) -> float:
     return seconds
 
 
+def parse_client(argv: list[str]) -> str | None:
+    if not argv:
+        return None
+    if len(argv) != 2 or argv[0] != "--client":
+        raise Refusal("not_configured", SPEECH_NOT_CONFIGURED, EXIT_NOT_CONFIGURED)
+    client = argv[1]
+    valid = CLIENT_ID_PATTERN.fullmatch(client) is not None
+    if not valid:
+        raise Refusal("not_configured", SPEECH_NOT_CONFIGURED, EXIT_NOT_CONFIGURED)
+    return client
+
+
 def sign(secret: str, timestamp: str, body: bytes) -> str:
     payload = timestamp.encode("ascii") + b"\n" + body
     return hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
@@ -220,19 +237,24 @@ def check_plugin_answer(body: bytes) -> bytes:
     return body
 
 
-def post(url: str, body: bytes, token: str, secret: str, timeout: float) -> bytes:
+def post(
+    url: str,
+    body: bytes,
+    token: str,
+    secret: str,
+    timeout: float,
+    client: str | None = None,
+) -> bytes:
     timestamp = str(int(time.time()))
-    request = urllib.request.Request(
-        url,
-        data=body,
-        method="POST",
-        headers={
-            "content-type": "application/json",
-            "x-bb-plugin-token": token,
-            "x-bb-dispatch-timestamp": timestamp,
-            "x-bb-dispatch-signature": sign(secret, timestamp, body),
-        },
-    )
+    headers = {
+        "content-type": "application/json",
+        "x-bb-plugin-token": token,
+        "x-bb-dispatch-timestamp": timestamp,
+        "x-bb-dispatch-signature": sign(secret, timestamp, body),
+    }
+    if client is not None:
+        headers[CLIENT_HEADER] = client
+    request = urllib.request.Request(url, data=body, method="POST", headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return read_response_body(response)
@@ -254,14 +276,20 @@ def post(url: str, body: bytes, token: str, secret: str, timeout: float) -> byte
 
 def run() -> int:
     directory = os.environ.get("BB_DISPATCH_CONFIG_DIR", CONFIG_DIR)
+    client = parse_client(sys.argv[1:])
     body = read_stdin_request()
     parse_request(body)
     values = read_env_file(directory)
     token = read_config_file(directory, TOKEN_FILE_NAME)
-    secret = read_config_file(directory, SECRET_FILE_NAME)
+    secret_name = (
+        SECRET_FILE_NAME
+        if client is None
+        else os.path.join(CLIENTS_DIR_NAME, f"{client}.hmac")
+    )
+    secret = read_config_file(directory, secret_name)
     url = resolve_url(values)
     timeout = resolve_timeout(values)
-    answer = check_plugin_answer(post(url, body, token, secret, timeout))
+    answer = check_plugin_answer(post(url, body, token, secret, timeout, client))
     sys.stdout.write(answer.decode("utf-8").rstrip("\n") + "\n")
     sys.stdout.flush()
     return EXIT_OK

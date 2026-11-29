@@ -75,6 +75,9 @@ pub fn command(process: &ProcessConfig, args: &[String], default_dir: &Path) -> 
     for (name, value) in &process.env {
         command.env(name, value);
     }
+    for (name, value) in &process.secret_env.0 {
+        command.env(name, value);
+    }
     command
 }
 

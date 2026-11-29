@@ -43,6 +43,10 @@
     "updates": {
       "required": [],
       "optional": ["afterSeq", "waitSeconds"]
+    },
+    "stop": {
+      "required": ["threadId"],
+      "optional": []
     }
   }
 }

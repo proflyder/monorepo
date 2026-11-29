@@ -1,0 +1,691 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+use agent_host::InstanceConfig;
+use agent_host::bb_tools::{BbTools, Bridge};
+use agent_host::config::{BbDefaults, McpServer, WorkspaceConfig};
+use agent_host::overlay::{self, OverlayState};
+use agent_host::runner::BoxFuture;
+use agent_host::runtime::{self, Runtime};
+use agent_host::workspace::Workspace;
+use serde_json::{Value, json};
+
+const TOKEN: &str = "ws-token-0123456789";
+const MCP_SECRET: &str = "mcp-secret-value-42";
+
+fn git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+        .args([
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .status()
+        .expect("git runs");
+    assert!(status.success(), "git {args:?}");
+}
+
+struct Remote {
+    _temp: tempfile::TempDir,
+    bare: PathBuf,
+    work: PathBuf,
+}
+
+impl Remote {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let bare = temp.path().join("ws-repo.git");
+        let work = temp.path().join("author");
+        std::fs::create_dir_all(&bare).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        git(&bare, &["init", "-q", "--bare", "-b", "main"]);
+        git(&work, &["init", "-q", "-b", "main"]);
+        git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        Self {
+            _temp: temp,
+            bare,
+            work,
+        }
+    }
+
+    fn url(&self) -> String {
+        format!("file://{}", self.bare.display())
+    }
+
+    fn commit(&self, files: &[(&str, &str)], message: &str) {
+        for (path, text) in files {
+            let path = self.work.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        git(&self.work, &["add", "-A"]);
+        git(&self.work, &["commit", "-q", "-m", message]);
+        git(&self.work, &["push", "-q", "origin", "main"]);
+    }
+}
+
+fn workspace_config(git_program: &str) -> WorkspaceConfig {
+    serde_saphyr::from_str(&format!(
+        "url_env: WS_URL\ntoken_env: WS_TOKEN\nbranch: main\ngit: {git_program}\n"
+    ))
+    .unwrap()
+}
+
+fn base_config(state: &Path) -> InstanceConfig {
+    let state = state.display();
+    let text = format!(
+        "
+instance: work
+state_dir: {state}
+persona_file: {state}/persona.md
+mcp_env_dir: {state}/mcp-env
+toolsets:
+  base-read: [\"mcp__docs__get_*\"]
+mcp_servers:
+  docs:
+    url: https://docs.example.com/mcp
+channels:
+  telegram:
+    toolsets: [base-read]
+  api: {{}}
+workspace:
+  url_env: WS_URL
+  token_env: WS_TOKEN
+  branch: main
+bb:
+  listen: 127.0.0.1:0
+  address_env: BB_ADDR
+  key_file: /run/secrets/bb/id_ed25519
+  known_hosts_file: /run/secrets/bb/known_hosts
+  defaults:
+    provider: provider-a
+runner:
+  kind: cli-stream
+  args:
+    base:
+      - [\"--deny-unlisted\"]
+      - [\"--builtin\", \"{{builtin_tools}}\"]
+      - [\"--tool-config\", \"{{mcp_config}}\"]
+  guarantees:
+    config_dir_env: CLI_CONFIG
+    arg_groups:
+      - [\"--deny-unlisted\"]
+      - [\"--builtin\", \"{{builtin_tools}}\"]
+  process:
+    program: /bin/cli
+    env:
+      HOME: {state}/home
+      CLI_CONFIG: {state}/cli
+      HTTPS_PROXY: http://127.0.0.1:3128
+      HTTP_PROXY: http://127.0.0.1:3128
+    default_deny_tools: [shell, edit]
+egress:
+  listen: 127.0.0.1:3128
+  allow_hosts: [api.example.com]
+"
+    );
+    std::fs::write(format!("{state}/persona.md"), "Base persona.").unwrap();
+    InstanceConfig::parse(&text, Path::new("/")).unwrap()
+}
+
+fn prepared_base(state: &Path, secrets: &[(&str, &str)]) -> InstanceConfig {
+    let mut config = base_config(state);
+    let dir = state.join("mcp-env");
+    std::fs::create_dir_all(dir.join("..data")).unwrap();
+    for (name, value) in secrets {
+        std::fs::write(dir.join(name), value).unwrap();
+    }
+    let files = runtime::read_secret_dir(&dir).unwrap();
+    let skipped = runtime::add_secret_env(&mut config, files);
+    assert!(skipped.is_empty(), "{skipped:?}");
+    agent_host::bb_tools::register(&mut config, "bb-test-token");
+    config.validate().unwrap();
+    config
+}
+
+const VALID_OVERLAY: &str = "
+persona_file: persona.md
+mcp_servers:
+  tracker:
+    url: https://mcp.example.com/mcp
+    headers:
+      Authorization: Bearer ${TRACKER_TOKEN}
+      X-Workspace: ws-repo
+toolsets:
+  tracker-read: [\"mcp__tracker__get_*\", \"mcp__bb__bb_threads\"]
+channels:
+  telegram:
+    prompt_file: prompts/telegram.md
+    toolsets: [tracker-read]
+skills:
+  dir: skills
+  enabled: [summary]
+egress_hosts: [mcp.example.com]
+bb:
+  project: ws-project
+";
+
+fn valid_workspace_files() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (".agent-host/instance.yaml", VALID_OVERLAY),
+        ("persona.md", "Workspace persona."),
+        ("prompts/telegram.md", "Workspace telegram prompt."),
+        ("skills/summary/SKILL.md", "summary skill"),
+        ("AGENTS.md", "workspace instructions"),
+    ]
+}
+
+fn local_workspace(state: &Path, remote: &Remote) -> Workspace {
+    Workspace::new(
+        &workspace_config("git"),
+        state,
+        remote.url(),
+        None,
+        PathBuf::from("/bin/false"),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn clones_and_resets_to_the_remote_branch() {
+    let remote = Remote::new();
+    remote.commit(&[("AGENTS.md", "v1")], "first");
+    let state = tempfile::tempdir().unwrap();
+    let workspace = local_workspace(state.path(), &remote);
+    let first = workspace.sync().await.unwrap();
+    let root = workspace.dir().to_path_buf();
+    assert_eq!(
+        std::fs::read_to_string(root.join("AGENTS.md")).unwrap(),
+        "v1"
+    );
+
+    std::fs::write(root.join("AGENTS.md"), "local edit").unwrap();
+    std::fs::write(root.join("scratch.txt"), "untracked").unwrap();
+    remote.commit(&[("AGENTS.md", "v2"), ("CLAUDE.md", "added")], "second");
+    let second = workspace.sync().await.unwrap();
+
+    assert_ne!(first, second);
+    assert_eq!(
+        std::fs::read_to_string(root.join("AGENTS.md")).unwrap(),
+        "v2"
+    );
+    assert!(root.join("CLAUDE.md").is_file());
+    assert!(!root.join("scratch.txt").exists());
+    let status = workspace.status();
+    assert_eq!(status["commit"], json!(second));
+    assert_eq!(status["error"], Value::Null);
+    assert_eq!(status["stale"], json!(false));
+}
+
+#[tokio::test]
+async fn token_reaches_git_only_through_the_askpass_environment() {
+    let temp = tempfile::tempdir().unwrap();
+    let fake = temp.path().join("git");
+    let source = std::env::var("FAKE_GIT").map_or_else(
+        |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/fake-git.sh"),
+        PathBuf::from,
+    );
+    std::fs::copy(source, &fake).unwrap();
+    let state = temp.path().join("state");
+    let askpass = temp.path().join("askpass");
+    let workspace = Workspace::new(
+        &workspace_config(fake.to_str().unwrap()),
+        &state,
+        "https://git.example.com/ws-repo.git".into(),
+        Some(TOKEN.into()),
+        askpass.clone(),
+    )
+    .unwrap();
+
+    let error = workspace.sync().await.unwrap_err();
+    assert!(error.contains("[redacted]"), "{error}");
+    assert!(!error.contains(TOKEN));
+    let status = workspace.status().to_string();
+    assert!(!status.contains(TOKEN));
+
+    let log = std::fs::read_to_string(temp.path().join("git.log")).unwrap();
+    let argv: Vec<&str> = log
+        .lines()
+        .filter(|line| line.starts_with("argv:"))
+        .collect();
+    assert!(argv.iter().any(|line| line.contains(" fetch ")));
+    assert!(argv.iter().all(|line| !line.contains(TOKEN)), "{argv:?}");
+    assert!(argv.iter().all(|line| !line.contains('@')));
+    assert!(argv.iter().any(|line| line.contains("credential.helper=")));
+    assert!(log.contains(&format!("env:AGENT_HOST_ASKPASS_TOKEN={TOKEN}")));
+    assert!(log.contains(&format!("env:GIT_ASKPASS={}", askpass.display())));
+    assert!(log.contains("env:GIT_TERMINAL_PROMPT=0"));
+    assert!(!log.contains("env:WS_TOKEN="));
+}
+
+#[tokio::test]
+async fn valid_overlay_extends_the_instance() {
+    let remote = Remote::new();
+    remote.commit(&valid_workspace_files(), "workspace");
+    let state = tempfile::tempdir().unwrap();
+    let base = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
+    let workspace = local_workspace(state.path(), &remote);
+    let (runtime, config) = Runtime::start(base, Some(workspace), Vec::new()).await;
+
+    assert_eq!(runtime.overlay_state(), &OverlayState::Applied);
+    let root = state.path().join("workspace");
+    let process = config.process().unwrap();
+    assert_eq!(process.working_dir.as_deref(), Some(root.as_path()));
+    assert_eq!(
+        process
+            .secret_env
+            .0
+            .get("TRACKER_TOKEN")
+            .map(String::as_str),
+        Some(MCP_SECRET)
+    );
+    let tracker = &config.mcp_servers["tracker"];
+    assert_eq!(tracker.bearer_env(), Some("TRACKER_TOKEN"));
+    assert!(config.mcp_servers.contains_key("docs"));
+    assert!(config.mcp_servers.contains_key("bb"));
+    let telegram = &config.channels["telegram"];
+    assert_eq!(telegram.toolsets, ["base-read", "tracker-read"]);
+    assert_eq!(
+        telegram.extra_prompt_files,
+        [root.join("prompts/telegram.md")]
+    );
+    assert_eq!(config.context_files, [root.join("persona.md")]);
+    assert_eq!(
+        config.skills.dir.as_deref(),
+        Some(root.join("skills").as_path())
+    );
+    assert!(
+        config
+            .egress
+            .as_ref()
+            .unwrap()
+            .allow_hosts
+            .contains(&"mcp.example.com".to_owned())
+    );
+    assert_eq!(
+        config.bb.as_ref().unwrap().defaults.project.as_deref(),
+        Some("ws-project")
+    );
+    assert_eq!(
+        config.bb.as_ref().unwrap().defaults.provider.as_deref(),
+        Some("provider-a")
+    );
+
+    let debug = format!("{config:?}");
+    assert!(!debug.contains(MCP_SECRET));
+    let health = runtime.status();
+    assert_eq!(health["overlay"]["state"], "applied");
+    assert!(!health.to_string().contains(MCP_SECRET));
+
+    let prompts = agent_host::cli_stream::prepare_prompts(&config).unwrap();
+    let telegram_prompt = std::fs::read_to_string(&prompts["telegram"]).unwrap();
+    assert!(telegram_prompt.contains("Workspace persona."));
+    assert!(telegram_prompt.contains("Workspace telegram prompt."));
+}
+
+fn invalid_overlays() -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "runner override",
+            format!("{VALID_OVERLAY}runner:\n  kind: fake\n"),
+        ),
+        (
+            "built-in tools",
+            VALID_OVERLAY.replace(
+                "    toolsets: [tracker-read]\n",
+                "    toolsets: [tracker-read]\n    builtin_tools: [shell]\n",
+            ),
+        ),
+        (
+            "missing secret",
+            VALID_OVERLAY.replace("${TRACKER_TOKEN}", "${OTHER_TOKEN}"),
+        ),
+        (
+            "token inline",
+            VALID_OVERLAY.replace("Bearer ${TRACKER_TOKEN}", "Bearer literal-$token"),
+        ),
+        (
+            "escaping path",
+            VALID_OVERLAY.replace("prompts/telegram.md", "../escape.md"),
+        ),
+        (
+            "duplicate server",
+            VALID_OVERLAY.replace("  tracker:\n", "  docs:\n"),
+        ),
+        (
+            "reserved bb server",
+            VALID_OVERLAY.replace("  tracker:\n", "  bb:\n"),
+        ),
+        (
+            "unknown toolset",
+            VALID_OVERLAY.replace("toolsets: [tracker-read]", "toolsets: [missing]"),
+        ),
+        (
+            "credentials in url",
+            VALID_OVERLAY.replace("https://mcp.example.com", "https://u:p@mcp.example.com"),
+        ),
+        (
+            "bad egress host",
+            VALID_OVERLAY.replace("egress_hosts: [mcp.example.com]", "egress_hosts: [\"*\"]"),
+        ),
+    ]
+}
+
+#[test]
+fn invalid_overlays_leave_the_base_configuration() {
+    for (case, text) in invalid_overlays() {
+        let state = tempfile::tempdir().unwrap();
+        let base = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
+        let root = state.path().join("workspace");
+        for (path, content) in valid_workspace_files() {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, content).unwrap();
+        }
+        std::fs::write(root.join(".agent-host/instance.yaml"), &text).unwrap();
+        let outcome = overlay::apply(&base, Some(&root), Path::new(".agent-host/instance.yaml"));
+        assert!(
+            matches!(outcome.state, OverlayState::Invalid(_)),
+            "{case}: {:?}",
+            outcome.state
+        );
+        assert!(
+            !outcome.config.mcp_servers.contains_key("tracker"),
+            "{case}"
+        );
+        assert_eq!(
+            outcome.config.channels["telegram"].toolsets,
+            ["base-read"],
+            "{case}"
+        );
+        assert_eq!(
+            outcome.config.process().unwrap().working_dir.as_deref(),
+            Some(root.as_path()),
+            "{case}"
+        );
+        if let OverlayState::Invalid(error) = &outcome.state {
+            assert!(!error.contains(MCP_SECRET), "{case}");
+        }
+    }
+}
+
+#[test]
+fn missing_overlay_keeps_the_base_and_the_workspace_directory() {
+    let state = tempfile::tempdir().unwrap();
+    let base = prepared_base(state.path(), &[]);
+    let root = state.path().join("workspace");
+    std::fs::create_dir_all(&root).unwrap();
+    let outcome = overlay::apply(&base, Some(&root), Path::new(".agent-host/instance.yaml"));
+    assert_eq!(outcome.state, OverlayState::Absent);
+    assert_eq!(
+        outcome.config.process().unwrap().working_dir.as_deref(),
+        Some(root.as_path())
+    );
+}
+
+#[test]
+fn secret_keys_cannot_override_the_cli_environment() {
+    let state = tempfile::tempdir().unwrap();
+    let mut config = base_config(state.path());
+    let dir = state.path().join("mcp-env");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in [
+        "HOME",
+        "CLI_CONFIG",
+        "HTTPS_PROXY",
+        "LD_PRELOAD",
+        "lower",
+        "GOOD_TOKEN",
+    ] {
+        std::fs::write(dir.join(name), "value").unwrap();
+    }
+    let files = runtime::read_secret_dir(&dir).unwrap();
+    let mut skipped = runtime::add_secret_env(&mut config, files);
+    skipped.sort();
+    assert_eq!(
+        skipped,
+        ["CLI_CONFIG", "HOME", "HTTPS_PROXY", "LD_PRELOAD", "lower"]
+    );
+    let secrets = &config.process().unwrap().secret_env.0;
+    assert_eq!(secrets.keys().collect::<Vec<_>>(), ["GOOD_TOKEN"]);
+}
+
+#[tokio::test]
+async fn invalid_update_notifies_once_and_valid_update_requests_a_restart() {
+    let remote = Remote::new();
+    remote.commit(&valid_workspace_files(), "workspace");
+    let state = tempfile::tempdir().unwrap();
+    let base = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
+    let workspace = local_workspace(state.path(), &remote);
+    let (runtime, _) = Runtime::start(base, Some(workspace), Vec::new()).await;
+    let messages = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = Arc::clone(&messages);
+    runtime
+        .set_notifier(Arc::new(move |text: String| {
+            let sink = Arc::clone(&sink);
+            Box::pin(async move { sink.lock().unwrap().push(text) })
+        }))
+        .await;
+
+    remote.commit(
+        &[(
+            ".agent-host/instance.yaml",
+            &format!("{VALID_OVERLAY}runner: {{}}\n"),
+        )],
+        "broken",
+    );
+    runtime.workspace().unwrap().sync().await.unwrap();
+    runtime.check().await;
+    runtime.check().await;
+    let health = runtime.status();
+    assert_eq!(health["overlay"]["state"], "applied");
+    assert_eq!(health["overlay"]["restart_pending"], false);
+    assert!(health["overlay"]["pending_error"].is_string());
+    assert_eq!(messages.lock().unwrap().len(), 1);
+    assert!(messages.lock().unwrap()[0].contains("overlay is invalid"));
+
+    remote.commit(
+        &[(
+            ".agent-host/instance.yaml",
+            &VALID_OVERLAY.replace("ws-project", "ws-other"),
+        )],
+        "fixed",
+    );
+    runtime.workspace().unwrap().sync().await.unwrap();
+    runtime.check().await;
+    let health = runtime.status();
+    assert_eq!(health["overlay"]["restart_pending"], true);
+    assert_eq!(health["overlay"]["pending_error"], Value::Null);
+    assert_eq!(messages.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn unreachable_workspace_runs_on_the_base_and_reports_it() {
+    let state = tempfile::tempdir().unwrap();
+    let base = prepared_base(state.path(), &[]);
+    let workspace = Workspace::new(
+        &workspace_config("git"),
+        state.path(),
+        format!("file://{}/missing.git", state.path().display()),
+        None,
+        PathBuf::from("/bin/false"),
+    )
+    .unwrap();
+    let (runtime, config) = Runtime::start(base, Some(workspace), Vec::new()).await;
+    assert!(
+        matches!(runtime.overlay_state(), OverlayState::Invalid(error) if error.contains("workspace is not available"))
+    );
+    assert!(!config.mcp_servers.contains_key("tracker"));
+    assert!(runtime.status()["workspace"]["error"].is_string());
+}
+
+#[derive(Default)]
+struct FakeBridge {
+    requests: Mutex<Vec<Value>>,
+}
+
+impl Bridge for FakeBridge {
+    fn call(&self, request: Value) -> BoxFuture<'_, Result<Value, String>> {
+        self.requests.lock().unwrap().push(request.clone());
+        Box::pin(async move {
+            let result = match request["method"].as_str().unwrap() {
+                "targets" => json!({ "projects": [{
+                    "projectId": "proj_1",
+                    "name": "ws-project",
+                    "profile": "work",
+                    "providers": [
+                        { "providerId": "provider-a", "models": [
+                            { "model": "model-x", "defaultReasoningLevel": "medium", "reasoningLevels": ["low", "medium"] }
+                        ]},
+                        { "providerId": "provider-b", "models": [
+                            { "model": "model-y", "defaultReasoningLevel": "high", "reasoningLevels": ["high"] }
+                        ]}
+                    ]
+                }]}),
+                "status" => json!({ "threads": [{ "threadId": "thr_1", "status": "idle" }] }),
+                "stop" => {
+                    return Ok(
+                        json!({ "ok": false, "code": "thread_not_allowed", "speech": "no" }),
+                    );
+                }
+                _ => json!({ "threadId": "thr_1", "afterSeq": 7 }),
+            };
+            Ok(json!({ "ok": true, "result": result, "speech": "ok" }))
+        })
+    }
+}
+
+fn tools(bridge: Arc<FakeBridge>) -> Arc<BbTools> {
+    BbTools::new(
+        bridge,
+        BbDefaults {
+            project: Some("ws-project".into()),
+            provider: Some("provider-a".into()),
+            model: None,
+            reasoning_level: Some("low".into()),
+        },
+        "bb-test-token".into(),
+    )
+}
+
+#[tokio::test]
+async fn thread_tools_resolve_defaults_and_forward_to_the_plugin() {
+    let bridge = Arc::new(FakeBridge::default());
+    let tools = tools(Arc::clone(&bridge));
+    let started = tools
+        .call_tool(
+            "bb_thread_start",
+            &json!({ "prompt": "Summarize the open work" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(started["threadId"], "thr_1");
+    let requests = bridge.requests.lock().unwrap().clone();
+    let spawn = requests
+        .iter()
+        .find(|row| row["method"] == "spawn")
+        .unwrap();
+    assert_eq!(spawn["params"]["projectId"], "proj_1");
+    assert_eq!(spawn["params"]["profile"], "work");
+    assert_eq!(spawn["params"]["providerId"], "provider-a");
+    assert_eq!(spawn["params"]["model"], "model-x");
+    assert_eq!(spawn["params"]["reasoningLevel"], "low");
+    assert_eq!(spawn["params"]["title"], "Summarize the open work");
+    assert!(spawn["params"]["idempotencyKey"].is_string());
+
+    let missing = tools
+        .call_tool(
+            "bb_thread_start",
+            &json!({ "prompt": "x", "project": "other" }),
+        )
+        .await
+        .unwrap_err();
+    assert!(missing.contains("not available"));
+    let stop = tools
+        .call_tool("bb_thread_stop", &json!({ "thread_id": "thr_1" }))
+        .await
+        .unwrap_err();
+    assert!(stop.contains("thread_not_allowed"));
+    let status = tools
+        .call_tool("bb_thread_status", &json!({ "thread_id": "thr_1" }))
+        .await
+        .unwrap();
+    assert_eq!(status["status"], "idle");
+}
+
+#[tokio::test]
+async fn thread_tools_require_the_instance_token() {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let router = tools(Arc::new(FakeBridge::default())).router();
+    let request = |token: &str| {
+        axum::http::Request::post("/mcp")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string(),
+            ))
+            .unwrap()
+    };
+    let denied = router.clone().oneshot(request("wrong")).await.unwrap();
+    assert_eq!(denied.status(), 401);
+    let allowed = router.oneshot(request("bb-test-token")).await.unwrap();
+    assert_eq!(allowed.status(), 200);
+    let body: Value =
+        serde_json::from_slice(&allowed.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let names: Vec<&str> = body["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "bb_threads",
+            "bb_thread_start",
+            "bb_thread_status",
+            "bb_thread_send",
+            "bb_thread_result",
+            "bb_thread_stop"
+        ]
+    );
+}
+
+#[test]
+fn rpc_runners_need_header_arguments_for_overlay_headers() {
+    let server: McpServer = serde_saphyr::from_str(
+        "url: https://mcp.example.com/mcp\nheaders:\n  X-Key: ${KEY}\n  X-Mode: read\n",
+    )
+    .unwrap();
+    let plain = vec![vec!["--config".to_owned(), "s.{name}.url={url}".to_owned()]];
+    assert!(
+        server
+            .check_rpc_args(&plain)
+            .unwrap_err()
+            .contains("{env_http_headers}")
+    );
+    let mut full = plain;
+    full.push(vec![
+        "--config".into(),
+        "s.{name}.env_http_headers={env_http_headers}".into(),
+    ]);
+    assert!(
+        server
+            .check_rpc_args(&full)
+            .unwrap_err()
+            .contains("{http_headers}")
+    );
+    full.push(vec![
+        "--config".into(),
+        "s.{name}.http_headers={http_headers}".into(),
+    ]);
+    server.check_rpc_args(&full).unwrap();
+}

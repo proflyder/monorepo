@@ -115,6 +115,7 @@ async fn health(State(state): State<Shared>) -> axum::Json<Value> {
         "platform": PLATFORM,
         "version": env!("CARGO_PKG_VERSION"),
         "login": state.host.login.status(),
+        "instance": state.host.runtime.as_ref().map(|runtime| runtime.status()),
     }))
 }
 

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::config::McpServer;
+use crate::config::{HeaderValue, McpServer, SecretEnv, header_value};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const SESSION_HEADER: &str = "mcp-session-id";
@@ -53,19 +53,51 @@ impl ToolCatalog {
         cache.insert(server.to_owned(), (Instant::now(), tools.to_vec()));
     }
 
-    pub async fn tools(&self, server: &str, definition: &McpServer) -> Result<Vec<String>, String> {
+    pub async fn tools(
+        &self,
+        server: &str,
+        definition: &McpServer,
+        secrets: &SecretEnv,
+    ) -> Result<Vec<String>, String> {
         if let Some(tools) = self.cached(server) {
             return Ok(tools);
         }
-        let token = definition
-            .token_env
-            .as_deref()
-            .and_then(|name| std::env::var(name).ok())
-            .filter(|value| !value.trim().is_empty());
+        let lookup = |name: &str| {
+            secrets
+                .0
+                .get(name)
+                .cloned()
+                .or_else(|| std::env::var(name).ok())
+                .filter(|value| !value.trim().is_empty())
+        };
+        let token = definition.bearer_env().and_then(lookup);
+        let mut headers = Vec::new();
+        for (name, value) in &definition.headers {
+            if name.eq_ignore_ascii_case("authorization") {
+                continue;
+            }
+            match header_value(value) {
+                Ok(HeaderValue::Literal(literal)) => {
+                    headers.push((name.clone(), literal.to_owned()));
+                }
+                Ok(HeaderValue::Env(env)) => {
+                    if let Some(resolved) = lookup(env) {
+                        headers.push((name.clone(), resolved));
+                    }
+                }
+                Ok(HeaderValue::BearerEnv(env)) => {
+                    if let Some(resolved) = lookup(env) {
+                        headers.push((name.clone(), format!("Bearer {resolved}")));
+                    }
+                }
+                Err(_) => {}
+            }
+        }
         let session = Session {
             http: &self.http,
             url: &definition.url,
             token: token.as_deref(),
+            headers: &headers,
         };
         let tools = session.list().await?;
         self.remember(server, &tools);
@@ -77,6 +109,7 @@ struct Session<'a> {
     http: &'a reqwest::Client,
     url: &'a str,
     token: Option<&'a str>,
+    headers: &'a [(String, String)],
 }
 
 impl Session<'_> {
@@ -136,6 +169,9 @@ impl Session<'_> {
             .body(body.to_string());
         if let Some(token) = self.token {
             request = request.bearer_auth(token);
+        }
+        for (name, value) in self.headers {
+            request = request.header(name.as_str(), value.as_str());
         }
         if let Some(session) = session {
             request = request.header(SESSION_HEADER, session);

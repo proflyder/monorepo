@@ -113,7 +113,11 @@ pub fn prepare_prompts(config: &InstanceConfig) -> Result<BTreeMap<String, PathB
     let mut prompts = BTreeMap::new();
     for (name, channel) in &config.channels {
         let mut text = persona.trim_end().to_owned();
-        if let Some(prompt) = &channel.prompt_file {
+        for prompt in channel
+            .prompt_file
+            .iter()
+            .chain(&channel.extra_prompt_files)
+        {
             text.push_str("\n\n");
             text.push_str(read(prompt)?.trim_end());
         }
@@ -152,8 +156,18 @@ fn write_mcp_config(
     for name in &policy.mcp_servers {
         let server = &servers[name];
         let mut entry = json!({ "type": "http", "url": server.url });
+        let mut headers = serde_json::Map::new();
         if let Some(env) = &server.token_env {
-            entry["headers"] = json!({ "Authorization": format!("Bearer ${{{env}}}") });
+            headers.insert(
+                "Authorization".to_owned(),
+                json!(format!("Bearer ${{{env}}}")),
+            );
+        }
+        for (name, value) in &server.headers {
+            headers.insert(name.clone(), json!(value));
+        }
+        if !headers.is_empty() {
+            entry["headers"] = serde_json::Value::Object(headers);
         }
         entries.insert(name.clone(), entry);
     }

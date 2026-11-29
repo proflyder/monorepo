@@ -14,6 +14,10 @@ secretEnv:
   - {name: HOME_MCP_TOKEN, secret: agent-host-mcp, key: HOME_MCP_TOKEN}
   - {name: MUSIC_MCP_TOKEN, secret: agent-host-mcp, key: MUSIC_MCP_TOKEN}
   - {name: INFRA_MCP_TOKEN, secret: agent-host-mcp, key: INFRA_MCP_TOKEN}
+env:
+  - {name: BB_SSH_ADDR, value: "${BB_CT_IP}:22"}
+secretVolumes:
+  - {name: bb-ssh, secret: agent-host-bb-ssh, mountPath: /run/secrets/agent-host/bb-ssh}
 networkPolicy:
   apiClients:
     - namespaceSelector:
@@ -25,6 +29,11 @@ networkPolicy:
     - ipBlock:
         cidr: ${NODE_LAN_IP}/32
   extraEgress:
+    - to:
+        - ipBlock:
+            cidr: ${BB_CT_IP}/32
+      ports:
+        - {protocol: TCP, port: 22}
     - to:
         - ipBlock:
             cidr: ${HAOS_IP}/32

@@ -19,6 +19,7 @@ OFFSITE_PUBKEY=
 OFFSITE_FROM=
 DISPATCH_PUBKEY=
 DISPATCH_FROM=
+DISPATCH_CLIENT=
 DISPATCH_COMMAND=/usr/local/bin/bb-dispatch
 DISPATCH_CONFIG_DIR=$USER_HOME/.config/home-dispatcher
 
@@ -37,6 +38,10 @@ Options:
   --dispatch-pubkey FILE   public key allowed to run only /usr/local/bin/bb-dispatch
                            as user bb (the SSH bridge from mcp-gateway)
   --dispatch-from ADDRESS  source address restriction for that key (K3s node)
+  --dispatch-client ID     bind that key to one plugin client: the forced
+                           command becomes `bb-dispatch --client ID`, which
+                           signs with clients/ID.hmac and the plugin limits the
+                           key to the client's bb profiles
   -h, --help               show this help
 
 Node.js version and SHA-256 come from the adjacent versions.sh (push it along
@@ -62,8 +67,13 @@ install_dispatch() {
   install -d -o "$USER_NAME" -g "$USER_NAME" -m 700 "$DISPATCH_CONFIG_DIR"
   echo "bb-dispatch installed as $DISPATCH_COMMAND"
   if [[ -n $DISPATCH_PUBKEY ]]; then
+    local command=$DISPATCH_COMMAND
+    if [[ -n $DISPATCH_CLIENT ]]; then
+      command="$DISPATCH_COMMAND --client $DISPATCH_CLIENT"
+      install -d -o "$USER_NAME" -g "$USER_NAME" -m 700 "$DISPATCH_CONFIG_DIR/clients"
+    fi
     install_authorized_key "$USER_HOME/.ssh/authorized_keys" "$USER_NAME" \
-      "$DISPATCH_PUBKEY" "$DISPATCH_FROM" "$DISPATCH_COMMAND"
+      "$DISPATCH_PUBKEY" "$DISPATCH_FROM" "$command"
   fi
 }
 
@@ -74,6 +84,7 @@ while (($#)); do
     --offsite-from) OFFSITE_FROM=$2; shift 2 ;;
     --dispatch-pubkey) DISPATCH_PUBKEY=$2; shift 2 ;;
     --dispatch-from) DISPATCH_FROM=$2; shift 2 ;;
+    --dispatch-client) DISPATCH_CLIENT=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown argument: $1" ;;
   esac
@@ -89,6 +100,12 @@ if [[ -n $DISPATCH_PUBKEY || -n $DISPATCH_FROM ]]; then
   [[ -n $DISPATCH_PUBKEY && -n $DISPATCH_FROM ]] ||
     die "--dispatch-pubkey and --dispatch-from must be used together"
   [[ -f $DISPATCH_PUBKEY ]] || die "dispatch public key not found: $DISPATCH_PUBKEY"
+fi
+
+if [[ -n $DISPATCH_CLIENT ]]; then
+  [[ -n $DISPATCH_PUBKEY ]] || die "--dispatch-client needs --dispatch-pubkey"
+  [[ $DISPATCH_CLIENT =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] ||
+    die "--dispatch-client must match [a-z0-9][a-z0-9-]{0,63}"
 fi
 
 [[ $(id -u) == 0 ]] || die "run inside the container as root"

@@ -1,6 +1,20 @@
 instance: work
 state_dir: /data
 persona_file: persona.md
+mcp_env_dir: /run/secrets/agent-host/mcp-env
+workspace:
+  url_env: AGENT_HOST_WORKSPACE_URL
+  token_env: AGENT_HOST_WORKSPACE_TOKEN
+  branch: main
+  refresh_interval_s: 600
+  max_age_s: 900
+bb:
+  listen: 127.0.0.1:8650
+  address_env: BB_SSH_ADDR
+  key_file: /run/secrets/agent-host/bb-ssh/id_ed25519
+  known_hosts_file: /run/secrets/agent-host/bb-ssh/known_hosts
+toolsets:
+  bb-threads: ["mcp__bb__*"]
 channels:
   telegram:
     process: warm
@@ -43,6 +57,8 @@ runner:
       SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
       HTTPS_PROXY: http://127.0.0.1:3128
       HTTP_PROXY: http://127.0.0.1:3128
+      NO_PROXY: 127.0.0.1,localhost
+      no_proxy: 127.0.0.1,localhost
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
       DISABLE_TELEMETRY: "1"
       DISABLE_ERROR_REPORTING: "1"

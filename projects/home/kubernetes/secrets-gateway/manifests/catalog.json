@@ -197,6 +197,22 @@
    "purpose": "personal agent-host MCP bearers: home_token (HA long-lived token), music_token (Music Assistant token), infra_token (mcp-gateway MCP token)",
    "consumer": "ESO → agent-host-personal (SecretStore openbao, agent-host-mcp)"
   },
+  "k8s/agent-host-work/workspace": {
+   "purpose": "work agent-host workspace git repository: url (HTTPS, no credentials), token (read-only, used only through the git askpass helper)",
+   "consumer": "ESO → agent-host-work (SecretStore openbao, agent-host-workspace)"
+  },
+  "k8s/agent-host-work/mcp-env": {
+   "purpose": "work agent-host MCP header values: any KEY → value map, referenced as ${KEY} by the workspace overlay; passed only to the CLI process",
+   "consumer": "ESO → agent-host-work (SecretStore openbao, agent-host-mcp-env, mounted as files)"
+  },
+  "k8s/agent-host-work/bb-ssh": {
+   "purpose": "work agent-host bb bridge client: id_ed25519 (key bound to bb-dispatch --client agent-host-work), known_hosts (CT 103 host key)",
+   "consumer": "ESO → agent-host-work (SecretStore openbao, agent-host-bb-ssh)"
+  },
+  "k8s/agent-host-personal/bb-ssh": {
+   "purpose": "personal agent-host bb bridge client: id_ed25519 (key bound to bb-dispatch --client agent-host-personal), known_hosts (CT 103 host key)",
+   "consumer": "ESO → agent-host-personal (SecretStore openbao, agent-host-bb-ssh)"
+  },
   "k8s/home-assistant/assistant-keys": {
    "purpose": "agent-host API keys for the callers in home-assistant: work, personal (copies of k8s/agent-host-*/api#key)",
    "consumer": "ESO → home-assistant (assistant-keys: voice-proxy upstream table, mcp-gateway assistant directory)"

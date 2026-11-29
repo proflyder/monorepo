@@ -1115,6 +1115,7 @@ export const config = {
           "//solutions/agent-host/crates/agent-host:runner_tests",
           "//solutions/agent-host/crates/agent-host:api_tests",
           "//solutions/agent-host/crates/agent-host:telegram_tests",
+          "//solutions/agent-host/crates/agent-host:workspace_tests",
           "//solutions/agent-host/crates/agent-host:clippy",
           "//solutions/agent-host/crates/agent-host:rustfmt",
         ],

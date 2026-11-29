@@ -13,7 +13,7 @@ Telegram выключен до cutover).
 | Overlay `personal` | [`personal/`](personal): конфиг, persona, context, промпты каналов и навыки; `configItems` раскладывает их по каталогам |
 | Flux | `app-agent-host-work` в `flux/cluster/apps.yaml`, `AGENT_HOST_INSTANCE=work` |
 | Образ | `ghcr.io/proflyder/agent-host`, Bazel `//solutions/agent-host:agent-host_image`, pin `AGENT_HOST_IMAGE` |
-| Секреты | `secret/k8s/agent-host-work/{telegram,api}`, только роль `agent-host-work-eso` |
+| Секреты | `secret/k8s/agent-host-work/{telegram,api,workspace,mcp-env,bb-ssh}`, только роль `agent-host-work-eso`; `bb-ssh` — у каждого экземпляра |
 | Данные | PVC `agent-host-work-data` (`local-retain`, `helm.sh/resource-policy: keep`) |
 | Бэкап | ночной vzdump VM K3s, как у остальных `local-retain` томов |
 
@@ -87,6 +87,63 @@ Telegram выключен до cutover).
 процесс CLI может держать прежнюю сессию до простоя; `/new` в Telegram
 начинает разговор в новом процессе сразу.
 
+## Workspace и треды bb (`work`)
+
+Рабочее содержимое экземпляра `work` (инструкции, MCP-серверы, политика
+инструментов, промпты, навыки, домены egress, проект bb по умолчанию) в этом
+репозитории не хранится: оно в отдельном git-репозитории-workspace и в
+секретах. Механика и контракт оверлея —
+[`solutions/agent-host/README.md`](../../../../solutions/agent-host/README.md)
+(«Workspace», «Оверлей workspace», «Треды bb»).
+
+| Что | Где в поде | Откуда |
+|---|---|---|
+| URL и read-only токен workspace | env `AGENT_HOST_WORKSPACE_URL`/`_TOKEN` (только у agent-host, CLI их не получает) | `k8s/agent-host-work/workspace#url,token` → `agent-host-workspace` |
+| Значения заголовков MCP | файлы `/run/secrets/agent-host/mcp-env/<KEY>` → окружение CLI | `k8s/agent-host-work/mcp-env` целиком (`dataFrom.extract`) → `agent-host-mcp-env` |
+| Ключ моста bb | `/run/secrets/agent-host/bb-ssh/{id_ed25519,known_hosts}` | `k8s/agent-host-<instance>/bb-ssh` → `agent-host-bb-ssh` (оба экземпляра) |
+| Адрес моста | env `BB_SSH_ADDR=${BB_CT_IP}:22` | `flux-app-settings` |
+
+Клон — `/data/workspace` на PVC. git ходит напрямую (публичный 443 открыт
+NetworkPolicy), CLI — через egress-прокси; домены MCP из оверлея прокси
+пропускает по `egress_hosts`. SSH к CT 103 — отдельное правило NetworkPolicy
+`${BB_CT_IP}/32:22` у обоих экземпляров. Встроенный MCP `bb` слушает
+`127.0.0.1:8650`, CLI ходит к нему мимо прокси (`NO_PROXY`).
+
+Изменённый оверлей применяется перезапуском процесса, когда нет активных
+ходов (рестарт контейнера, PVC и вход CLI сохраняются). Состояние —
+`GET /health` → `instance.workspace`, `instance.overlay`.
+
+### Ручные шаги до merge
+
+1. **Репозиторий-workspace.** Read-only токен только на чтение содержимого
+   этого репозитория. В корне — `CLAUDE.md`/`AGENTS.md`, оверлей
+   `.agent-host/instance.yaml` (формат — README agent-host).
+2. **OpenBao** через `operator-kv` (GET → merge → POST с `options.cas`):
+   - `secret/k8s/agent-host-work/workspace`: `url` (HTTPS без учётных данных),
+     `token`;
+   - `secret/k8s/agent-host-work/mcp-env`: по ключу на каждую переменную,
+     на которую ссылается оверлей (`${KEY}`); имена `[A-Z_][A-Z0-9_]*`;
+   - `secret/k8s/agent-host-work/bb-ssh` и
+     `secret/k8s/agent-host-personal/bb-ssh`: `id_ed25519` (новый ключ
+     `ssh-keygen -t ed25519 -N ''` на экземпляр), `known_hosts`
+     (`ssh-keyscan -t ed25519 <CT 103>`, сверить отпечаток).
+   Затем `mise run vault:sync`.
+3. **CT 103** (под `bb`, `umask 077`), для каждого экземпляра `<i>` из
+   `work`, `personal`:
+   - секрет клиента `openssl rand -hex 32` →
+     `/home/bb/.config/home-dispatcher/clients/agent-host-<i>.hmac`;
+   - `install-bb.sh --dispatch-pubkey <i>.pub --dispatch-from <K3s-узел>
+     --dispatch-client agent-host-<i>` (строка `authorized_keys` с
+     `command="/usr/local/bin/bb-dispatch --client agent-host-<i>"`);
+   - обновить плагин `home-dispatcher` из этого PR и настроить клиентов одним
+     JSON: `bb plugin config home-dispatcher set clients
+     '{"agent-host-work":{"secret":"…","profiles":["work"]},"agent-host-personal":{"secret":"…","profiles":["personal"]}}'`;
+   - обновить `/usr/local/bin/bb-dispatch` из `projects/home/proxmox/bb`.
+   У профиля `work` в `profiles` машиной должен быть разрешён только Mac
+   (`bb profiles machines`), иначе треды могут уйти на другую машину.
+4. Merge. Без секретов из шага 2 `ExternalSecret` не готов, и Flux
+   Kustomization экземпляра не проходит health check.
+
 ## Личный экземпляр (`personal`)
 
 - Исполнитель `cli-rpc`, бинарник `/opt/agent-rpc-cli/bin/agent-rpc-cli`
@@ -101,6 +158,9 @@ Telegram выключен до cutover).
   infra перечислены точными именами по группам mcp-gateway.
 - Сеть: вход API — mcp-gateway и узел (voice-proxy в hostNetwork); выход —
   HAOS `:8123/:8095`, mcp-gateway `:8080`, публичный 443 через egress-прокси.
+- Треды bb: встроенный MCP `bb` (набор `bb-threads` у каналов `app` и
+  `telegram`) с клиентом `agent-host-personal`, плагин пускает только профиль
+  `personal`. Голосовой канал по-прежнему ходит через инструменты `infra`.
 - Содержимое (persona, context, промпты, навыки `report` и `alert`) пока
   дублирует `projects/home-assistant/hermes/personal`; дубль уходит в cutover.
 

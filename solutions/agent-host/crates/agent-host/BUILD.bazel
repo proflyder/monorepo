@@ -9,6 +9,7 @@ DEPS = [
     "@crates//:anyhow",
     "@crates//:axum",
     "@crates//:clap",
+    "//packages/rust/forced-ssh:forced_ssh",
     "//packages/rust/home-tls:home_tls",
     "@crates//:futures",
     "@crates//:libc",
@@ -123,6 +124,24 @@ rust_test(
     deps = DEPS + [":agent_host"],
 )
 
+rust_test(
+    name = "workspace_tests",
+    size = "small",
+    srcs = ["tests/workspace.rs"],
+    data = ["testdata/fake-git.sh"],
+    edition = "2024",
+    env = {
+        "FAKE_GIT": "$(rootpath testdata/fake-git.sh)",
+    },
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        ":agent_host",
+        "@crates//:http-body-util",
+        "@crates//:tempfile",
+        "@crates//:tower",
+    ],
+)
+
 extract_cargo_lints(
     name = "workspace_lints",
     manifest = "Cargo.toml",
@@ -139,6 +158,7 @@ rustfmt_test(
         ":runner_tests",
         ":api_tests",
         ":telegram_tests",
+        ":workspace_tests",
     ],
 )
 
@@ -152,5 +172,6 @@ rust_clippy_test(
         ":runner_tests",
         ":api_tests",
         ":telegram_tests",
+        ":workspace_tests",
     ],
 )
