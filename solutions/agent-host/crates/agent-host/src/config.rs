@@ -254,6 +254,21 @@ impl Channel {
         let listed = |names: &[String]| names.iter().any(|entry| entry == name);
         self.allow_commands.as_deref().is_none_or(listed) && !listed(&self.deny_commands)
     }
+
+    pub fn insert_model_vars(
+        &self,
+        process_model: Option<&String>,
+        vars: &mut BTreeMap<&'static str, String>,
+    ) {
+        let model = self
+            .model
+            .as_ref()
+            .or(process_model)
+            .cloned()
+            .unwrap_or_default();
+        vars.insert("model", model);
+        vars.insert("reasoning", self.reasoning.clone().unwrap_or_default());
+    }
 }
 
 impl InstanceConfig {
@@ -380,6 +395,10 @@ pub struct Channel {
     pub deny_commands: Vec<String>,
     #[serde(default)]
     pub turn_params: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning: Option<String>,
     #[serde(skip)]
     pub extra_prompt_files: Vec<PathBuf>,
     #[serde(skip)]
@@ -728,6 +747,13 @@ impl InstanceConfig {
                 .map(|file| file.merge.to_string())
                 .collect();
             strings.extend(merges.iter().map(String::as_str));
+            strings.extend(
+                self.channels
+                    .values()
+                    .flat_map(|channel| [&channel.model, &channel.reasoning])
+                    .flatten()
+                    .map(String::as_str),
+            );
             match &self.runner {
                 RunnerConfig::CliStream(runner) => {
                     let args = &runner.args;

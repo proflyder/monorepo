@@ -30,7 +30,6 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(900);
 const STARTUP_DELAY_MS: i64 = 30_000;
 const BUSY_PAUSE: Duration = Duration::from_secs(5);
 const MAX_ITEMS: usize = 50;
-const SEEN_IN_PROMPT: usize = 300;
 const CARD_CHARS: usize = 3800;
 const DETAIL_CHARS: usize = 600;
 
@@ -86,6 +85,19 @@ pub struct RunOutcome {
     pub stale: usize,
     pub pending: usize,
     pub failures: Vec<Failure>,
+    pub skipped: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Trigger {
+    Manual,
+    Scheduled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Poll,
+    Followup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +138,7 @@ pub struct WatchStatus {
     pub last_success: Option<String>,
     pub last_error: Option<String>,
     pub next_run: Option<String>,
+    pub sleep_until: Option<String>,
     pub pending: usize,
 }
 
@@ -179,6 +192,35 @@ fn uses_server(watch: &WatchConfig, server: &str) -> bool {
         .iter()
         .chain(&watch.connectors)
         .any(|pattern| pattern.starts_with(&prefix) || crate::policy::matches(pattern, &prefix))
+}
+
+fn due_followups(watch: &WatchConfig, state: &WatchState, now: i64) -> Vec<String> {
+    if watch.followup.is_none() {
+        return Vec::new();
+    }
+    state
+        .pending
+        .iter()
+        .filter(|(_, pending)| pending.next_check <= now)
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
+fn next_wake(watch: &WatchConfig, state: &WatchState, now: i64) -> i64 {
+    let last = state.last_run.max(state.last_tick);
+    let scheduled = watch.schedule.next(last, now, &watch.zone());
+    let Some(until) = state.sleep_until.filter(|until| *until > now) else {
+        return scheduled;
+    };
+    let followup = watch.followup.as_ref().and_then(|_| {
+        state
+            .pending
+            .values()
+            .map(|pending| pending.next_check)
+            .min()
+    });
+    let resume = scheduled.max(until);
+    followup.map_or(resume, |check| resume.min(check))
 }
 
 #[must_use]
@@ -301,26 +343,43 @@ impl Watches {
     }
 
     pub async fn run_now(&self, id: &str) -> Result<RunOutcome, RunError> {
+        self.run(id, Trigger::Manual).await
+    }
+
+    pub async fn run_scheduled(&self, id: &str) -> Result<RunOutcome, RunError> {
+        self.run(id, Trigger::Scheduled).await
+    }
+
+    async fn run(&self, id: &str, trigger: Trigger) -> Result<RunOutcome, RunError> {
         let watch = self.config(id).ok_or(RunError::Unknown)?.clone();
         let _running = self.begin(id).ok_or(RunError::Busy)?;
         let mut state = self.state(id);
         let now = (self.clock)();
         let mut outcome = RunOutcome::default();
+        state.drop_expired(now);
         self.expire_stale(&watch, &mut state, now, &mut outcome)
             .await;
-        let due: Vec<String> = if watch.followup.is_some() {
-            state
-                .pending
-                .iter()
-                .filter(|(_, pending)| pending.next_check <= now)
-                .map(|(key, _)| key.clone())
-                .collect()
+        let due = due_followups(&watch, &state, now);
+        let phase = if trigger == Trigger::Scheduled && state.sleeping(now) {
+            Phase::Followup
         } else {
-            Vec::new()
+            Phase::Poll
         };
-        let prompt = Self::prompt(&watch, &state, &due, now);
-        let (report, mut failures) = self.ask(&watch, state.runs, prompt).await;
+        state.last_tick = Some(now);
+        if phase == Phase::Followup && due.is_empty() {
+            outcome.skipped = true;
+            outcome.pending = state.pending.len();
+            self.save(id, &state);
+            return Ok(outcome);
+        }
+        let channel = match phase {
+            Phase::Poll => watch.poll_channel(),
+            Phase::Followup => watch.followup_channel(),
+        };
+        let prompt = Self::prompt(&watch, &state, &due, now, phase);
+        let (report, mut failures) = self.ask(&watch, state.runs, &channel, prompt).await;
         if let Some(report) = report {
+            Self::keep_hints(&watch, &mut state, &report, now, phase);
             self.apply(&watch, &mut state, report, now, &mut outcome, &mut failures)
                 .await;
         }
@@ -348,47 +407,81 @@ impl Watches {
         Ok(outcome)
     }
 
-    fn prompt(watch: &WatchConfig, state: &WatchState, due: &[String], now: i64) -> String {
-        let mut parts = vec![
-            watch.prompt.trim().to_owned(),
-            format!("{} {}", text::NOW_HEADER, rfc3339(now).unwrap_or_default()),
-        ];
-        let seen: Vec<&str> = state
-            .seen
-            .iter()
-            .rev()
-            .take(SEEN_IN_PROMPT)
-            .map(String::as_str)
-            .collect();
-        if !seen.is_empty() {
-            parts.push(format!("{}\n{}", text::SEEN_HEADER, seen.join("\n")));
+    fn keep_hints(
+        watch: &WatchConfig,
+        state: &mut WatchState,
+        report: &Report,
+        now: i64,
+        phase: Phase,
+    ) {
+        state.merge_cache(report.cache.clone(), now);
+        if let Some(cursor) = &report.cursor {
+            state.cursor = Some(cursor.clone()).filter(|cursor| !cursor.is_empty());
+        }
+        let latest = now.saturating_add(watch.max_sleep.millis());
+        match report.sleep_until_millis() {
+            Some(until) => {
+                state.sleep_until = Some(until.min(latest)).filter(|until| *until > now);
+            }
+            None if phase == Phase::Poll => state.sleep_until = None,
+            None => {}
+        }
+    }
+
+    #[must_use]
+    pub fn prompt_envelope(state: &WatchState, due: &[String], now: i64) -> String {
+        let mut envelope = serde_json::Map::new();
+        envelope.insert("now".into(), json!(rfc3339(now).unwrap_or_default()));
+        if let Some(cursor) = &state.cursor {
+            envelope.insert("cursor".into(), json!(cursor));
+        }
+        if !state.cache.is_empty() {
+            let cache: serde_json::Map<String, Value> = state
+                .cache
+                .iter()
+                .map(|(name, entry)| (name.clone(), entry.value.clone()))
+                .collect();
+            envelope.insert("cache".into(), Value::Object(cache));
         }
         if !state.pending.is_empty() {
-            let pending: Vec<Value> = state
+            let pending: serde_json::Map<String, Value> = state
                 .pending
-                .keys()
-                .map(|key| {
-                    state
-                        .items
-                        .get(key)
-                        .map_or_else(|| json!({ "key": key }), |item| json!(item))
+                .iter()
+                .map(|(key, pending)| {
+                    (
+                        key.clone(),
+                        json!(rfc3339(pending.next_check).unwrap_or_default()),
+                    )
                 })
                 .collect();
-            parts.push(format!(
-                "{}\n{}",
-                text::PENDING_HEADER,
-                Value::Array(pending)
-            ));
+            envelope.insert("pending".into(), Value::Object(pending));
+        }
+        if !due.is_empty() {
+            envelope.insert("due".into(), json!(due));
+        }
+        format!(
+            "{} {}\n{}",
+            text::STATE_HEADER,
+            Value::Object(envelope),
+            text::RESULT_CONTRACT
+        )
+    }
+
+    fn prompt(
+        watch: &WatchConfig,
+        state: &WatchState,
+        due: &[String],
+        now: i64,
+        phase: Phase,
+    ) -> String {
+        let mut parts = Vec::new();
+        if phase == Phase::Poll {
+            parts.push(watch.prompt.trim().to_owned());
         }
         if let (Some(followup), false) = (&watch.followup, due.is_empty()) {
-            parts.push(format!(
-                "{}\n{}\n{}",
-                text::FOLLOWUP_HEADER,
-                due.join("\n"),
-                followup.prompt.trim()
-            ));
+            parts.push(followup.prompt.trim().to_owned());
         }
-        parts.push(text::RESULT_CONTRACT.to_owned());
+        parts.push(Self::prompt_envelope(state, due, now));
         parts.join("\n\n")
     }
 
@@ -396,6 +489,7 @@ impl Watches {
         &self,
         watch: &WatchConfig,
         run: u64,
+        channel: &str,
         prompt: String,
     ) -> (Option<Report>, Vec<Failure>) {
         let session = format!("{}-run-{run}", watch.session());
@@ -403,12 +497,7 @@ impl Watches {
         let content = Value::String(prompt.clone());
         let started = self
             .host
-            .turn(
-                &session,
-                &watch.channel_name(),
-                TurnInput::text(prompt),
-                &content,
-            )
+            .turn(&session, channel, TurnInput::text(prompt), &content)
             .await;
         let mut events = match started {
             Ok(events) => events,
@@ -668,6 +757,10 @@ impl Watches {
     pub fn action_turn(&self, message: i64, action: &str) -> Option<WatchTurn> {
         let (watch, item) = self.card(message)?;
         let action = watch.action(action)?;
+        let channel = watch.action_channel(&action.id);
+        if channel != watch.channel_name() {
+            self.host.route_next_turn(&watch.session(), &channel);
+        }
         let mut text = format!(
             "{}\n\n{}\n{}",
             action.prompt.trim(),
@@ -715,7 +808,11 @@ impl Watches {
                     last_run: state.last_run.and_then(rfc3339),
                     last_success: state.last_success.and_then(rfc3339),
                     last_error: state.last_error.clone(),
-                    next_run: rfc3339(watch.schedule.next(state.last_run, now, &watch.zone())),
+                    next_run: rfc3339(next_wake(watch, &state, now)),
+                    sleep_until: state
+                        .sleep_until
+                        .filter(|until| *until > now)
+                        .and_then(rfc3339),
                     pending: state.pending.len(),
                 }
             })
@@ -737,20 +834,16 @@ impl Watches {
         let Some(watch) = self.config(&id).cloned() else {
             return;
         };
-        let zone = watch.zone();
         let mut earliest = (self.clock)().saturating_add(STARTUP_DELAY_MS);
         loop {
             let now = (self.clock)();
-            let next = watch
-                .schedule
-                .next(self.state(&id).last_run, now, &zone)
-                .max(earliest);
+            let next = next_wake(&watch, &self.state(&id), now).max(earliest);
             let wait = u64::try_from(next.saturating_sub(now)).unwrap_or_default();
             tokio::select! {
                 () = stop.cancelled() => return,
                 () = tokio::time::sleep(Duration::from_millis(wait)) => {}
             }
-            if matches!(self.run_now(&id).await, Err(RunError::Busy)) {
+            if matches!(self.run_scheduled(&id).await, Err(RunError::Busy)) {
                 earliest = (self.clock)()
                     .saturating_add(i64::try_from(BUSY_PAUSE.as_millis()).unwrap_or(i64::MAX));
             }

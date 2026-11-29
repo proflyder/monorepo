@@ -12,6 +12,10 @@ const MAX_ID_CHARS: usize = 24;
 const MAX_ACTION_ID_CHARS: usize = 16;
 const MAX_LABEL_CHARS: usize = 40;
 const DEFAULT_STALE_SECONDS: u64 = 7 * 86_400;
+const DEFAULT_MAX_SLEEP_SECONDS: u64 = 86_400;
+const POLL_PHASE: &str = "poll";
+const FOLLOWUP_PHASE: &str = "followup";
+const ACTION_PHASE: &str = "action";
 const POLICY_PLACEHOLDERS: [&str; 3] = [
     BUILTIN_TOOLS_PLACEHOLDER,
     "{allowed_tools}",
@@ -41,6 +45,12 @@ pub struct WatchConfig {
     pub connectors: Vec<String>,
     #[serde(default)]
     pub timeout: Option<Span>,
+    #[serde(default = "default_max_sleep")]
+    pub max_sleep: Span,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -48,6 +58,10 @@ pub struct WatchConfig {
 pub struct Followup {
     pub after: Span,
     pub prompt: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -58,16 +72,93 @@ pub struct WatchAction {
     pub prompt: String,
     #[serde(default)]
     pub confirm: bool,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+struct Tuning<'a> {
+    model: Option<&'a String>,
+    reasoning: Option<&'a String>,
+}
+
+impl<'a> Tuning<'a> {
+    const fn of(model: &'a Option<String>, reasoning: &'a Option<String>) -> Self {
+        Self {
+            model: model.as_ref(),
+            reasoning: reasoning.as_ref(),
+        }
+    }
+
+    const fn is_set(self) -> bool {
+        self.model.is_some() || self.reasoning.is_some()
+    }
 }
 
 const fn default_stale_after() -> Span {
     Span(DEFAULT_STALE_SECONDS)
 }
 
+const fn default_max_sleep() -> Span {
+    Span(DEFAULT_MAX_SLEEP_SECONDS)
+}
+
 impl WatchConfig {
     #[must_use]
     pub fn channel_name(&self) -> String {
         format!("{CHANNEL_PREFIX}{}", self.id)
+    }
+
+    fn phase_channel(&self, phase: &str) -> String {
+        format!("{}.{phase}", self.channel_name())
+    }
+
+    fn phases(&self) -> Vec<(String, Tuning<'_>)> {
+        let mut phases = vec![(
+            self.phase_channel(POLL_PHASE),
+            Tuning::of(&self.model, &self.reasoning),
+        )];
+        if let Some(followup) = &self.followup {
+            phases.push((
+                self.phase_channel(FOLLOWUP_PHASE),
+                Tuning::of(&followup.model, &followup.reasoning),
+            ));
+        }
+        for action in &self.actions {
+            phases.push((
+                self.phase_channel(&format!("{ACTION_PHASE}.{}", action.id)),
+                Tuning::of(&action.model, &action.reasoning),
+            ));
+        }
+        phases
+            .into_iter()
+            .filter(|(_, tuning)| tuning.is_set())
+            .collect()
+    }
+
+    fn tuned(&self, channel: String) -> String {
+        if self.phases().iter().any(|(name, _)| *name == channel) {
+            channel
+        } else {
+            self.channel_name()
+        }
+    }
+
+    #[must_use]
+    pub fn poll_channel(&self) -> String {
+        self.tuned(self.phase_channel(POLL_PHASE))
+    }
+
+    #[must_use]
+    pub fn followup_channel(&self) -> String {
+        self.tuned(self.phase_channel(FOLLOWUP_PHASE))
+    }
+
+    #[must_use]
+    pub fn action_channel(&self, action: &str) -> String {
+        self.tuned(self.phase_channel(&format!("{ACTION_PHASE}.{action}")))
     }
 
     #[must_use]
@@ -140,6 +231,16 @@ pub fn install_channels(config: &mut InstanceConfig) -> Result<(), String> {
         channel.allow_tools.extend(watch.connectors.iter().cloned());
         channel.account_connectors = !watch.connectors.is_empty();
         channel.synthesized = true;
+        for (phase, tuning) in watch.phases() {
+            let mut tuned = channel.clone();
+            if let Some(model) = tuning.model {
+                tuned.model = Some(model.clone());
+            }
+            if let Some(reasoning) = tuning.reasoning {
+                tuned.reasoning = Some(reasoning.clone());
+            }
+            config.channels.insert(phase, tuned);
+        }
         config.channels.insert(name, channel);
     }
     Ok(())
@@ -176,6 +277,32 @@ pub fn validate(config: &InstanceConfig) -> Result<(), String> {
             .is_some_and(|followup| blank(&followup.prompt))
         {
             return Err(format!("watches.{id}: followup.prompt is required"));
+        }
+        let tunings = [Tuning::of(&watch.model, &watch.reasoning)]
+            .into_iter()
+            .chain(
+                watch
+                    .followup
+                    .iter()
+                    .map(|f| Tuning::of(&f.model, &f.reasoning)),
+            )
+            .chain(
+                watch
+                    .actions
+                    .iter()
+                    .map(|a| Tuning::of(&a.model, &a.reasoning)),
+            );
+        for tuning in tunings {
+            if tuning
+                .model
+                .into_iter()
+                .chain(tuning.reasoning)
+                .any(|value| blank(value))
+            {
+                return Err(format!(
+                    "watches.{id}: model and reasoning must not be empty"
+                ));
+            }
         }
         if let Some(zone) = &watch.timezone
             && jiff::tz::TimeZone::get(zone).is_err()

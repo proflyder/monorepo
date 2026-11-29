@@ -49,6 +49,9 @@ pub async fn command(
     vars.insert("channel", channel.clone());
     vars.insert("state_dir", config.state_dir.to_string_lossy().into_owned());
     vars.insert("model", process_config.model.clone().unwrap_or_default());
+    if let Some(selected) = config.channels.get(&channel) {
+        selected.insert_model_vars(process_config.model.as_ref(), &mut vars);
+    }
     if matches!(config.runner, RunnerConfig::CliStream(_)) {
         let dir = config.state_dir.join("mcp");
         std::fs::create_dir_all(&dir)?;

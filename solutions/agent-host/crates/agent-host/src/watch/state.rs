@@ -6,6 +6,7 @@ use serde_json::Value;
 
 const MAX_SEEN: usize = 5000;
 const MAX_REMEMBERED: usize = 300;
+const MAX_CACHE_ENTRIES: usize = 64;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -69,6 +70,49 @@ pub struct Problem {
     pub detail: String,
 }
 
+fn optional_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(deserializer)? {
+        Value::Null => None,
+        Value::String(text) => Some(text),
+        other => Some(other.to_string()),
+    })
+}
+
+fn timestamp(text: &str) -> Option<i64> {
+    text.trim()
+        .parse::<jiff::Timestamp>()
+        .ok()
+        .map(jiff::Timestamp::as_millisecond)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReportedEntry {
+    pub value: Value,
+    pub expires_at: Option<i64>,
+}
+
+fn cache_field<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, ReportedEntry>, D::Error> {
+    let Value::Object(entries) = Value::deserialize(deserializer)? else {
+        return Ok(BTreeMap::new());
+    };
+    Ok(entries
+        .into_iter()
+        .filter_map(|(name, entry)| {
+            let Value::Object(mut fields) = entry else {
+                return None;
+            };
+            let expires_at = fields
+                .get("expires_at")
+                .and_then(Value::as_str)
+                .and_then(timestamp);
+            let value = fields.remove("value").unwrap_or(Value::Null);
+            Some((name, ReportedEntry { value, expires_at }))
+        })
+        .collect())
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Report {
     #[serde(default)]
@@ -77,6 +121,19 @@ pub struct Report {
     pub notes: String,
     #[serde(default)]
     pub problems: Vec<Problem>,
+    #[serde(default, deserialize_with = "cache_field")]
+    pub cache: BTreeMap<String, ReportedEntry>,
+    #[serde(default, deserialize_with = "optional_text")]
+    pub cursor: Option<String>,
+    #[serde(default, deserialize_with = "optional_text")]
+    pub sleep_until: Option<String>,
+}
+
+impl Report {
+    #[must_use]
+    pub fn sleep_until_millis(&self) -> Option<i64> {
+        self.sleep_until.as_deref().and_then(timestamp)
+    }
 }
 
 impl Report {
@@ -107,6 +164,12 @@ pub struct Pending {
     pub card: Option<i64>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cached {
+    pub value: Value,
+    pub expires_at: i64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatchState {
     #[serde(default)]
@@ -129,6 +192,14 @@ pub struct WatchState {
     pub cards: BTreeMap<String, String>,
     #[serde(default)]
     pub escalated: BTreeSet<String>,
+    #[serde(default)]
+    pub cache: BTreeMap<String, Cached>,
+    #[serde(default)]
+    pub cursor: Option<String>,
+    #[serde(default)]
+    pub sleep_until: Option<i64>,
+    #[serde(default)]
+    pub last_tick: Option<i64>,
 }
 
 impl WatchState {
@@ -145,6 +216,36 @@ impl WatchState {
         let temporary = path.with_extension("json.tmp");
         std::fs::write(&temporary, bytes)?;
         std::fs::rename(&temporary, path)
+    }
+
+    pub fn drop_expired(&mut self, now: i64) {
+        self.cache.retain(|_, entry| entry.expires_at > now);
+    }
+
+    pub fn merge_cache(&mut self, reported: BTreeMap<String, ReportedEntry>, now: i64) {
+        for (name, entry) in reported {
+            match entry.expires_at.filter(|expires_at| *expires_at > now) {
+                Some(expires_at) if !entry.value.is_null() => {
+                    if self.cache.len() < MAX_CACHE_ENTRIES || self.cache.contains_key(&name) {
+                        self.cache.insert(
+                            name,
+                            Cached {
+                                value: entry.value,
+                                expires_at,
+                            },
+                        );
+                    }
+                }
+                _ => {
+                    self.cache.remove(&name);
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn sleeping(&self, now: i64) -> bool {
+        self.sleep_until.is_some_and(|until| until > now)
     }
 
     #[must_use]
