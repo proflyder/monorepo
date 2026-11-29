@@ -149,7 +149,7 @@
 - Pipeline: GigaAM v3 primary, Whisper `medium-int8` fallback, Piper
   `ru_puriso2-medium`; локальные intents в HA, свободная речь — voice-proxy →
   mcp-gateway `/v1/voice/utterance` → agent-host экземпляра или bb (по профилю
-  `input_select.home_voice_profile`). Маршруты — `ARCHITECTURE.md`, детали —
+  `input_select.ricardo_voice_profile`). Маршруты — `ARCHITECTURE.md`, детали —
   `solutions/voice-proxy/README.md`, `solutions/mcp-gateway/README.md`.
 - Будильники, таймеры и напоминания — только scheduler; голос ставит их через
   личный ассистент → mcp-gateway группа `time`. Локальные — только стоп и snooze.

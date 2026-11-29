@@ -68,7 +68,7 @@
    SchedulerService; HA остаётся исполнителем звука.
 4. Свободная речь → `voice-proxy` (Rust, `solutions/voice-proxy`): сначала
    точный cancel guard, затем
-   профиль из `input_select.home_voice_profile` и
+   профиль из `input_select.ricardo_voice_profile` и
    `mcp-gateway /v1/voice/utterance`:
 
    ```text

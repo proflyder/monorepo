@@ -84,5 +84,5 @@ secrets/openbao/operator.token)` только на время команды). �
 
 CI берёт версии из того же `mise.toml` через `jdx/mise-action` (каждый job —
 только свои инструменты, `install_args`), контрольные суммы — из `mise.lock`.
-Bazel по-прежнему ставит `bazel-contrib/setup-bazel` (свой кэш), Java/Android/Zig
-и buildx — своими официальными actions.
+Bazel ставит `bazel-contrib/setup-bazel` (свой кэш), Java/Android/Zig — своими
+официальными actions.
