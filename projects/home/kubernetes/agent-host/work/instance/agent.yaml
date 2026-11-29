@@ -86,6 +86,7 @@ egress:
     - claude.ai
     - claude.com
     - platform.claude.com
+    - mcp-proxy.anthropic.com
     - api.telegram.org
 api:
   listen: 0.0.0.0:8642
