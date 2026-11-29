@@ -55,6 +55,8 @@ pub struct WorkspaceConfig {
     pub token_env: Option<String>,
     #[serde(default = "default_workspace_branch")]
     pub branch: String,
+    #[serde(default)]
+    pub branch_env: Option<String>,
     #[serde(default = "default_refresh_interval")]
     pub refresh_interval_s: u64,
     #[serde(default = "default_max_age")]
@@ -790,16 +792,13 @@ impl WorkspaceConfig {
         {
             return Err("workspace.token_env must name a variable".into());
         }
-        let branch_ok = !self.branch.is_empty()
-            && !self.branch.starts_with(['-', '/'])
-            && !self.branch.contains("..")
-            && self
-                .branch
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
-        if !branch_ok {
-            return Err(format!("workspace.branch {:?} is invalid", self.branch));
+        if let Some(name) = &self.branch_env
+            && !is_env_name(name)
+        {
+            return Err("workspace.branch_env must name a variable".into());
         }
+        check_branch("workspace.branch", &self.branch)?;
+        self.resolved_branch()?;
         if self.overlay.is_absolute()
             || self
                 .overlay
@@ -818,6 +817,45 @@ impl WorkspaceConfig {
             return Err("workspace.username is invalid".into());
         }
         Ok(())
+    }
+}
+
+impl WorkspaceConfig {
+    pub fn resolved_branch(&self) -> Result<String, String> {
+        self.resolve_branch(|name| std::env::var(name).ok())
+    }
+
+    pub fn resolve_branch(
+        &self,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<String, String> {
+        let from_env = self
+            .branch_env
+            .as_deref()
+            .and_then(|name| lookup(name).map(|value| (name, value)))
+            .map(|(name, value)| (name, value.trim().to_owned()))
+            .filter(|(_, value)| !value.is_empty());
+        match from_env {
+            Some((name, value)) => {
+                check_branch(name, &value)?;
+                Ok(value)
+            }
+            None => Ok(self.branch.clone()),
+        }
+    }
+}
+
+fn check_branch(source: &str, branch: &str) -> Result<(), String> {
+    let branch_ok = !branch.is_empty()
+        && !branch.starts_with(['-', '/'])
+        && !branch.contains("..")
+        && branch
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
+    if branch_ok {
+        Ok(())
+    } else {
+        Err(format!("{source} {branch:?} is invalid"))
     }
 }
 
@@ -869,6 +907,51 @@ runner:
         let config = InstanceConfig::parse(MINIMAL, Path::new("/etc/agent")).unwrap();
         assert_eq!(config.state_dir, Path::new("/etc/agent/state"));
         assert_eq!(config.persona_file, Path::new("/etc/agent/persona.md"));
+    }
+
+    fn workspace(text: &str) -> WorkspaceConfig {
+        serde_saphyr::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn workspace_branch_comes_from_the_named_variable() {
+        let config = workspace("url_env: WS_URL\nbranch_env: WS_BRANCH\n");
+        let branch =
+            config.resolve_branch(|name| (name == "WS_BRANCH").then(|| " feature/x \n".into()));
+        assert_eq!(branch.unwrap(), "feature/x");
+    }
+
+    #[test]
+    fn workspace_branch_falls_back_when_the_variable_is_unset_or_blank() {
+        let config = workspace("url_env: WS_URL\nbranch: release\nbranch_env: WS_BRANCH\n");
+        assert_eq!(config.resolve_branch(|_| None).unwrap(), "release");
+        assert_eq!(
+            config.resolve_branch(|_| Some("  ".into())).unwrap(),
+            "release"
+        );
+        let default = workspace("url_env: WS_URL\nbranch_env: WS_BRANCH\n");
+        assert_eq!(default.resolve_branch(|_| None).unwrap(), "main");
+    }
+
+    #[test]
+    fn workspace_branch_from_the_variable_is_validated() {
+        let config = workspace("url_env: WS_URL\nbranch_env: WS_BRANCH\n");
+        for bad in ["-x", "/x", "a..b", "a b", "a;b"] {
+            let error = config.resolve_branch(|_| Some(bad.into())).unwrap_err();
+            assert!(error.contains("WS_BRANCH"), "{error}");
+        }
+    }
+
+    #[test]
+    fn workspace_branch_env_must_name_a_variable() {
+        let error = workspace("url_env: WS_URL\nbranch_env: \"not a var\"\n")
+            .check()
+            .unwrap_err();
+        assert!(error.contains("branch_env"), "{error}");
+        let error = workspace("url_env: WS_URL\nbranch: a..b\n")
+            .check()
+            .unwrap_err();
+        assert!(error.contains("workspace.branch"), "{error}");
     }
 
     #[test]
