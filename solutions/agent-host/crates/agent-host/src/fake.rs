@@ -2,11 +2,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::runner::{
-    BoxFuture, Capabilities, Event, FailureKind, Runner, RunnerError, SessionHandle, SessionId,
-    SessionSpec, TurnInput, TurnStream, Usage,
+    BoxFuture, Capabilities, Event, FailureKind, Runner, RunnerCommand, RunnerError, SessionHandle,
+    SessionId, SessionSpec, TurnInput, TurnStream, Usage,
 };
 use crate::sessions::SessionTable;
 
+pub const STATUS_COMMAND: &str = "status";
 pub const HOLD_PROMPT: &str = "hold";
 pub const TOOL_PROMPT: &str = "use a tool";
 const HOLD_LIMIT: Duration = Duration::from_secs(30);
@@ -40,7 +41,30 @@ impl Runner for FakeRunner {
             tool_allowlist: false,
             cancel: true,
             caller_session_id: true,
+            commands: true,
         }
+    }
+
+    fn commands(&self, _channel: &str) -> Vec<RunnerCommand> {
+        vec![RunnerCommand {
+            name: STATUS_COMMAND.to_owned(),
+            description: STATUS_COMMAND.to_owned(),
+        }]
+    }
+
+    fn command(
+        &self,
+        id: SessionId,
+        name: String,
+        args: String,
+    ) -> BoxFuture<'_, Result<String, RunnerError>> {
+        Box::pin(async move {
+            if name != STATUS_COMMAND {
+                return Err(RunnerError::UnknownCommand(name));
+            }
+            let _guard = self.sessions.begin_turn(&id)?;
+            Ok(format!("fake {name}: {args}").trim_end().to_owned())
+        })
     }
 
     fn start(&self, spec: SessionSpec) -> BoxFuture<'_, Result<SessionHandle, RunnerError>> {

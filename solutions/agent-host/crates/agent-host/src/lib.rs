@@ -158,13 +158,25 @@ pub async fn serve(
             .channels
             .get(&telegram.channel)
             .is_some_and(|channel| channel.quote_context);
+        let runner_commands = host.runner.commands(&telegram.channel);
         let bot = telegram::TelegramBot::new(
             client,
             Arc::clone(&host),
             Arc::clone(&chat),
             telegram::BotOptions {
                 owner,
-                commands: telegram::menu_commands(&config.skill_commands(&telegram.channel)),
+                channel: telegram.channel.clone(),
+                commands: telegram::menu_commands(
+                    &runner_commands
+                        .iter()
+                        .map(|command| (command.name.clone(), command.description.clone()))
+                        .collect::<Vec<_>>(),
+                    &config.skill_commands(&telegram.channel),
+                ),
+                runner_commands: runner_commands
+                    .iter()
+                    .map(|command| command.name.clone())
+                    .collect(),
                 quote_context,
                 poll_timeout,
                 edit_interval: std::time::Duration::from_millis(telegram.edit_interval_ms),

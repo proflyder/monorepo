@@ -183,6 +183,40 @@ impl Host {
         Ok(receiver)
     }
 
+    pub async fn command(
+        &self,
+        session: &str,
+        channel: &str,
+        name: &str,
+        args: &str,
+    ) -> Result<String, HostError> {
+        let inserted = self
+            .active
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(session.to_owned());
+        if !inserted {
+            return Err(HostError::Busy(session.to_owned()));
+        }
+        let _mark = ActiveMark {
+            active: Arc::clone(&self.active),
+            session: session.to_owned(),
+        };
+        let id = self.ensure(session, channel).await?;
+        let outcome = self
+            .runner
+            .command(id.clone(), name.to_owned(), args.to_owned())
+            .await;
+        if let Some(handle) = self.runner.session(&id) {
+            let _ = self.store.set_handle(session, &handle);
+        }
+        match outcome {
+            Ok(text) => Ok(text),
+            Err(RunnerError::Busy(_)) => Err(HostError::Busy(session.to_owned())),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     pub async fn cancel(&self, session: &str) -> bool {
         self.runner
             .cancel(self.runner_session(session))

@@ -15,8 +15,8 @@ use crate::config::{
 use crate::policy::{self, ChannelPolicy};
 use crate::process::{self, AgentProcess, Pumped, WarmPool};
 use crate::runner::{
-    BoxFuture, Capabilities, Event, FailureKind, Runner, RunnerError, SessionHandle, SessionId,
-    SessionSpec, TurnInput, TurnSender, TurnStream,
+    BoxFuture, Capabilities, Event, FailureKind, Runner, RunnerCommand, RunnerError, SessionHandle,
+    SessionId, SessionSpec, TurnInput, TurnSender, TurnStream, channel_commands, command_as_turn,
 };
 use crate::sessions::{SessionTable, TurnGuard};
 
@@ -33,8 +33,15 @@ struct Shared {
     warm: Arc<WarmPool>,
 }
 
+pub const STREAM_COMMANDS: [(&str, &str); 3] = [
+    ("compact", "Сжать контекст текущего чата"),
+    ("context", "Заполнение контекста"),
+    ("usage", "Расход и лимиты"),
+];
+
 pub struct CliStreamRunner {
     instance: String,
+    commands: BTreeMap<String, Vec<RunnerCommand>>,
     shared: Arc<Shared>,
     sessions: Arc<SessionTable>,
 }
@@ -82,6 +89,7 @@ impl CliStreamRunner {
         );
         Ok(Arc::new(Self {
             instance: config.instance.clone(),
+            commands: channel_commands(config, &STREAM_COMMANDS),
             shared: Arc::new(Shared {
                 process: runner.process.clone(),
                 args: runner.args.clone(),
@@ -364,7 +372,35 @@ impl Runner for CliStreamRunner {
             tool_allowlist: true,
             cancel: true,
             caller_session_id: true,
+            commands: true,
         }
+    }
+
+    fn commands(&self, channel: &str) -> Vec<RunnerCommand> {
+        self.commands.get(channel).cloned().unwrap_or_default()
+    }
+
+    fn command(
+        &self,
+        id: SessionId,
+        name: String,
+        args: String,
+    ) -> BoxFuture<'_, Result<String, RunnerError>> {
+        Box::pin(async move {
+            let channel = self
+                .sessions
+                .get(&id)
+                .ok_or_else(|| RunnerError::UnknownSession(id.clone()))?
+                .channel;
+            if !self
+                .commands(&channel)
+                .iter()
+                .any(|command| command.name == name)
+            {
+                return Err(RunnerError::UnknownCommand(name));
+            }
+            command_as_turn(self, id, &name, &args).await
+        })
     }
 
     fn start(&self, spec: SessionSpec) -> BoxFuture<'_, Result<SessionHandle, RunnerError>> {

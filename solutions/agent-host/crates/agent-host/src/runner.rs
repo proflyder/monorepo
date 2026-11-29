@@ -42,7 +42,59 @@ pub struct Capabilities {
     pub tool_allowlist: bool,
     pub cancel: bool,
     pub caller_session_id: bool,
+    pub commands: bool,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RunnerCommand {
+    pub name: String,
+    pub description: String,
+}
+
+#[must_use]
+pub fn channel_commands(
+    config: &crate::config::InstanceConfig,
+    catalog: &[(&str, &str)],
+) -> std::collections::BTreeMap<String, Vec<RunnerCommand>> {
+    config
+        .channels
+        .iter()
+        .map(|(name, channel)| {
+            let allowed = catalog
+                .iter()
+                .filter(|(command, _)| channel.allows_command(command))
+                .map(|(command, description)| RunnerCommand {
+                    name: (*command).to_owned(),
+                    description: (*description).to_owned(),
+                })
+                .collect();
+            (name.clone(), allowed)
+        })
+        .collect()
+}
+
+pub async fn command_as_turn(
+    runner: &dyn Runner,
+    id: SessionId,
+    name: &str,
+    args: &str,
+) -> Result<String, RunnerError> {
+    let line = format!("/{name} {args}").trim_end().to_owned();
+    let mut stream = runner.turn(id, TurnInput::text(line)).await?;
+    while let Some(event) = stream.next().await {
+        match event {
+            Event::Completed { text, .. } if text.trim().is_empty() => {
+                return Ok(format!("/{name}: {COMMAND_DONE_TEXT}"));
+            }
+            Event::Completed { text, .. } => return Ok(text),
+            Event::Failed { message, .. } => return Err(RunnerError::Command(message)),
+            _ => {}
+        }
+    }
+    Err(RunnerError::Command(format!("/{name}: no result")))
+}
+
+pub const COMMAND_DONE_TEXT: &str = "выполнено";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionSpec {
@@ -170,6 +222,10 @@ pub enum RunnerError {
     UnknownChannel(String),
     #[error("invalid configuration: {0}")]
     Config(String),
+    #[error("unknown command {0}")]
+    UnknownCommand(String),
+    #[error("command failed: {0}")]
+    Command(String),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -230,6 +286,19 @@ pub trait Runner: Send + Sync {
     ) -> BoxFuture<'_, Result<TurnStream, RunnerError>>;
 
     fn cancel(&self, id: SessionId) -> BoxFuture<'_, Result<bool, RunnerError>>;
+
+    fn commands(&self, _channel: &str) -> Vec<RunnerCommand> {
+        Vec::new()
+    }
+
+    fn command(
+        &self,
+        _id: SessionId,
+        name: String,
+        _args: String,
+    ) -> BoxFuture<'_, Result<String, RunnerError>> {
+        Box::pin(async move { Err(RunnerError::UnknownCommand(name)) })
+    }
 
     fn shutdown(&self) -> BoxFuture<'_, ()>;
 }

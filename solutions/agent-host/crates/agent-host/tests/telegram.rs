@@ -142,7 +142,12 @@ impl Harness {
             Arc::clone(&chat),
             BotOptions {
                 owner: OWNER,
-                commands: menu_commands(&[("report".to_owned(), "Отчёт".to_owned())]),
+                channel: "telegram".to_owned(),
+                commands: menu_commands(
+                    &[("status".to_owned(), "Статус".to_owned())],
+                    &[("report".to_owned(), "Отчёт".to_owned())],
+                ),
+                runner_commands: vec!["status".to_owned()],
                 quote_context: true,
                 poll_timeout: Duration::ZERO,
                 edit_interval: Duration::ZERO,
@@ -522,7 +527,16 @@ async fn startup_replaces_the_command_menu_and_survives_api_errors() {
         .iter()
         .map(|command| command["command"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["new", "chats", "cancel", "report"]);
+    assert_eq!(names, ["new", "chats", "cancel", "status", "report"]);
     harness.owner_text("/new");
     harness.wait_text(NEW_TEXT).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn runner_commands_reply_with_the_runner_text() {
+    let harness = Harness::start().await;
+    harness.owner_text("/status now");
+    harness.wait_text("fake status: now").await;
+    harness.owner_text("/unknown");
+    harness.wait_text("new: /unknown").await;
 }

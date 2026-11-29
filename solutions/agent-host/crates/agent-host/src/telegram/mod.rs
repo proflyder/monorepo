@@ -45,27 +45,46 @@ pub const CANCEL_COMMAND_TEXT: &str = "Остановить текущий от�
 pub const CLEARED_SCOPES: [&str; 3] = ["default", "all_private_chats", "all_group_chats"];
 pub const MENU_SCOPES: [&str; 2] = ["default", "all_private_chats"];
 
+pub const COMMAND_FAILED_TEXT: &str = "Команда не выполнена:";
+pub const COMMAND_BUSY_TEXT: &str =
+    "Дождитесь окончания текущего ответа или отмените его: /cancel.";
+
 #[must_use]
-pub fn menu_commands(skill_commands: &[(String, String)]) -> Vec<(String, String)> {
-    [
+pub fn menu_commands(
+    runner_commands: &[(String, String)],
+    skill_commands: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut menu: Vec<(String, String)> = [
         ("new", NEW_COMMAND_TEXT),
         ("chats", CHATS_COMMAND_TEXT),
         ("cancel", CANCEL_COMMAND_TEXT),
     ]
     .into_iter()
     .map(|(command, description)| (command.to_owned(), description.to_owned()))
-    .chain(
-        skill_commands
-            .iter()
-            .filter(|(command, _)| command_of(command).is_none())
-            .cloned(),
-    )
-    .collect()
+    .collect();
+    for entry in runner_commands.iter().chain(skill_commands) {
+        let taken =
+            command_of(&entry.0).is_some() || menu.iter().any(|(command, _)| *command == entry.0);
+        if !taken {
+            menu.push(entry.clone());
+        }
+    }
+    menu
+}
+
+#[must_use]
+pub fn split_command(text: &str) -> Option<(&str, &str)> {
+    let rest = text.strip_prefix('/')?;
+    let (head, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let name = head.split('@').next().unwrap_or_default();
+    (!name.is_empty()).then(|| (name, args.trim()))
 }
 
 pub struct BotOptions {
     pub owner: i64,
+    pub channel: String,
     pub commands: Vec<(String, String)>,
+    pub runner_commands: Vec<String>,
     pub quote_context: bool,
     pub poll_timeout: Duration,
     pub edit_interval: Duration,
@@ -431,6 +450,29 @@ impl TelegramBot {
             Ok(session) => session,
             Err(key) => return self.say(chat, &chat_failure_text(key)).await,
         };
+        if let Some((name, args)) = split_command(&text).filter(|(name, _)| {
+            self.options
+                .runner_commands
+                .iter()
+                .any(|known| known == name)
+        }) {
+            let host = Arc::clone(&self.host);
+            let client = Arc::clone(&self.client);
+            let channel = self.options.channel.clone();
+            let (name, args) = (name.to_owned(), args.to_owned());
+            tokio::spawn(async move {
+                let _ = client.send_typing(chat).await;
+                let reply = match host.command(&session, &channel, &name, &args).await {
+                    Ok(text) => text,
+                    Err(crate::host::HostError::Busy(_)) => COMMAND_BUSY_TEXT.to_owned(),
+                    Err(error) => format!("{COMMAND_FAILED_TEXT} {error}"),
+                };
+                for part in text::split(&reply, text::MESSAGE_LIMIT) {
+                    let _ = client.send_message(chat, &part, Some(message)).await;
+                }
+            });
+            return;
+        }
         let events = self.chat.subscribe();
         let request = SendRequest {
             client_id: format!("tg-{chat}-{message}"),

@@ -211,6 +211,14 @@ fn is_command_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
+impl Channel {
+    #[must_use]
+    pub fn allows_command(&self, name: &str) -> bool {
+        let listed = |names: &[String]| names.iter().any(|entry| entry == name);
+        self.allow_commands.as_deref().is_none_or(listed) && !listed(&self.deny_commands)
+    }
+}
+
 impl InstanceConfig {
     #[must_use]
     pub fn skill_commands(&self, channel: &str) -> Vec<(String, String)> {
@@ -327,6 +335,10 @@ pub struct Channel {
     pub quote_context: bool,
     #[serde(default)]
     pub builtin_tools: Vec<String>,
+    #[serde(default)]
+    pub allow_commands: Option<Vec<String>>,
+    #[serde(default)]
+    pub deny_commands: Vec<String>,
     #[serde(default)]
     pub turn_params: BTreeMap<String, serde_json::Value>,
     #[serde(skip)]
