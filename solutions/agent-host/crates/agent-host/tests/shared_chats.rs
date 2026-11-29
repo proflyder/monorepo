@@ -42,6 +42,7 @@ chat:
 
 struct Server {
     base: String,
+    _media: tempfile::TempDir,
     _task: tokio::task::JoinHandle<()>,
 }
 
@@ -54,10 +55,12 @@ async fn start(context_turns: usize) -> Server {
         runner,
         Arc::new(Store::in_memory().expect("store")),
     ));
+    let media_dir = tempfile::tempdir().expect("media dir");
+    let media = home_chat::media::MediaStore::open(media_dir.path()).expect("media");
     let chat = agent_host::conversations::start(
         &host,
         Arc::new(home_chat::store::Store::in_memory().expect("chat store")),
-        None,
+        Some(Arc::new(media)),
     )
     .expect("chat");
     let state = ApiState::with_chat(host, api, KEY.to_owned(), chat);
@@ -68,7 +71,11 @@ async fn start(context_turns: usize) -> Server {
     let task = tokio::spawn(async move {
         axum::serve(listener, router(state)).await.expect("serve");
     });
-    Server { base, _task: task }
+    Server {
+        base,
+        _media: media_dir,
+        _task: task,
+    }
 }
 
 fn http() -> reqwest::Client {
@@ -108,7 +115,13 @@ async fn speak(server: &Server, text: &str, probe: bool) -> String {
     if probe {
         request = request.header(PROBE_HEADER, "smoke");
     }
-    let text = request.send().await.expect("completion").text().await.expect("text");
+    let text = request
+        .send()
+        .await
+        .expect("completion")
+        .text()
+        .await
+        .expect("text");
     let body: Value = serde_json::from_str(&text).expect("json");
     body["choices"][0]["message"]["content"]
         .as_str()
@@ -248,4 +261,123 @@ async fn imported_conversations_appear_in_the_shared_list() {
         .await
         .expect("response");
     assert_eq!(unauthorized.status().as_u16(), 401);
+}
+
+fn legacy_gateway_store(dir: &std::path::Path) -> mcp_gateway::shared_chat::migration::Source {
+    use home_chat::model::{Kind, Status};
+    use home_chat::store::{NewTurn, Store as ChatStore, Update};
+    let database = dir.join("chat-work.sqlite");
+    let media_dir = dir.join("media");
+    let media = home_chat::media::MediaStore::open(&media_dir).expect("media");
+    let note = media
+        .save("f_note", "text/plain", "note.txt", b"disk is full")
+        .expect("attachment");
+    let legacy = ChatStore::open(&database).expect("legacy store");
+    legacy
+        .create_session("app_old", Some("Старый чат"), 1_000)
+        .expect("session");
+    legacy
+        .insert_turn(&NewTurn {
+            session_id: "app_old",
+            client_id: "c-old",
+            text: "что в файле?",
+            kind: Kind::File,
+            attachments: &[note],
+            reply_to: None,
+            user_id: "m_old_user".to_owned(),
+            reply_id: "m_old_reply".to_owned(),
+            now: 1_000,
+        })
+        .expect("turn");
+    legacy
+        .update(
+            "m_old_reply",
+            &Update {
+                text: Some("Диск заполнен."),
+                status: Status::Done,
+                error: None,
+                now: 2_000,
+            },
+        )
+        .expect("reply");
+    mcp_gateway::shared_chat::migration::Source {
+        database,
+        media: media_dir,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gateway_history_moves_into_the_instance_and_is_served_through_the_proxy() {
+    use mcp_gateway::assistants::Upstream;
+    use mcp_gateway::shared_chat::{migration::Migration, proxy};
+    let server = start(6).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let source = legacy_gateway_store(dir.path());
+    let before = std::fs::read(&source.database).expect("legacy bytes");
+    let upstream = Upstream {
+        url: server.base.clone(),
+        token: KEY.to_owned(),
+    };
+    let report = Migration::new(&upstream)
+        .expect("migration")
+        .run(&source)
+        .await
+        .expect("run");
+    assert_eq!(
+        (report.sessions, report.messages, report.attachments),
+        (1, 2, 1)
+    );
+    assert!(!source.pending());
+    assert_eq!(
+        std::fs::read(&source.database).expect("legacy bytes"),
+        before
+    );
+    let again = Migration::new(&upstream)
+        .expect("migration")
+        .run(&source)
+        .await
+        .expect("rerun");
+    assert_eq!(again.messages, 0);
+
+    let app = proxy::router(Arc::new(proxy::ChatProxy::new(&upstream).expect("proxy")));
+    let page = proxied(&app, "GET", "/v1/chat/messages?session=app_old").await;
+    let texts: Vec<&str> = page["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter_map(|message| message["text"].as_str())
+        .collect();
+    assert_eq!(texts, ["что в файле?", "Диск заполнен."]);
+    assert_eq!(page["messages"][0]["attachments"][0]["name"], "note.txt");
+    let file = proxied_bytes(&app, "/v1/chat/attachments/f_note").await;
+    assert_eq!(file, b"disk is full");
+    let deleted = proxied(&app, "DELETE", "/v1/chat/sessions/app_old").await;
+    assert_eq!(deleted["deleted"], "app_old");
+}
+
+async fn proxied(app: &axum::Router, method: &str, uri: &str) -> Value {
+    use tower::ServiceExt as _;
+    let request = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("body");
+    serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+}
+
+async fn proxied_bytes(app: &axum::Router, uri: &str) -> Vec<u8> {
+    use tower::ServiceExt as _;
+    let request = axum::http::Request::builder()
+        .uri(uri)
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("body")
+        .to_vec()
 }

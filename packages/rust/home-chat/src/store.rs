@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
-use rusqlite::{Connection, OptionalExtension as _, Row, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension as _, Row, params};
 
 use super::alerts::AlertCard;
 use super::model::{
@@ -156,6 +156,16 @@ impl Store {
             let _created = std::fs::create_dir_all(parent);
         }
         Self::from_connection(Connection::open(path)?)
+    }
+
+    pub fn open_read_only(path: &Path) -> Result<Self, StoreError> {
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
     }
 
     pub fn in_memory() -> Result<Self, StoreError> {
@@ -372,10 +382,15 @@ impl Store {
 
     pub fn export_sessions(&self) -> Result<Vec<ArchivedSession>, StoreError> {
         self.with(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT id, title, kind, pinned, archived, created_at, updated_at \
-                 FROM chat_sessions ORDER BY created_at ASC",
-            )?;
+            let kind = if has_column(connection, "chat_sessions", "kind")? {
+                "kind"
+            } else {
+                "NULL"
+            };
+            let mut statement = connection.prepare(&format!(
+                "SELECT id, title, {kind}, pinned, archived, created_at, updated_at \
+                 FROM chat_sessions ORDER BY created_at ASC"
+            ))?;
             let rows = statement
                 .query_map([], read_archived_session)?
                 .collect::<Result<_, _>>()?;
@@ -739,6 +754,15 @@ fn add_missing_columns(
         }
     }
     Ok(())
+}
+
+fn has_column(connection: &Connection, table: &str, column: &str) -> Result<bool, StoreError> {
+    let mut statement =
+        connection.prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?;
+    let present: Vec<String> = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(present.iter().any(|name| name == column))
 }
 
 fn session_kind(connection: &Connection, id: &str) -> Result<Option<SessionKind>, StoreError> {

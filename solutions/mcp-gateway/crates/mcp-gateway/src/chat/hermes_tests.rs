@@ -91,4 +91,3 @@ async fn the_http_client_creates_the_session_and_reads_the_stream() {
     let turn: Value = serde_json::from_str(&calls[1]).expect("turn");
     assert_eq!(turn, json!({"message": "hi", "system_message": "prompt"}));
 }
-

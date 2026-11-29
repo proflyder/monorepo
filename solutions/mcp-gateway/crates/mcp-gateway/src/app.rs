@@ -261,12 +261,15 @@ pub async fn run() -> anyhow::Result<()> {
         Some(start_panel(&deps, &upstream, true)?)
     };
 
-    let assistants = match (&config.assistants, &chat, &hermes) {
-        (Some(directory), Some(chat), Some(panel)) => Some(Arc::new(build_assistants(
-            directory, &config, &deps, chat, panel,
-        )?)),
+    let built = match (&config.assistants, &chat, &hermes) {
+        (Some(directory), Some(chat), Some(panel)) => {
+            Some(build_assistants(directory, &config, &deps, chat, panel)?)
+        }
         _ => None,
     };
+    let (assistants, background) = built.map_or((None, Vec::new()), |built| {
+        (Some(Arc::new(built.assistants)), built.background)
+    });
 
     let router = server::router(server::Options {
         auth_token: config.auth_token.clone(),
@@ -300,6 +303,9 @@ pub async fn run() -> anyhow::Result<()> {
 
     let supervisor = Supervisor::new();
     let cancel = supervisor.token();
+    for (name, job) in background {
+        supervisor.spawn(name, job(cancel.clone()));
+    }
     if let Some(binding) = access {
         let client = binding.client;
         let refresh_cancel = cancel.clone();
@@ -418,45 +424,98 @@ fn instance_database(config: &Config, id: &str) -> std::path::PathBuf {
     default.with_file_name(format!("chat-{id}.sqlite"))
 }
 
+pub type Background = Box<
+    dyn FnOnce(tokio_util::sync::CancellationToken) -> crate::tools::BoxFuture<'static, ()> + Send,
+>;
+
+pub struct Built {
+    pub assistants: crate::assistants::Assistants,
+    pub background: Vec<(&'static str, Background)>,
+}
+
 fn build_assistants(
     directory: &crate::assistants::Directory,
     config: &Config,
     deps: &Arc<Deps>,
     legacy_chat: &Arc<crate::chat::Chat>,
     legacy_panel: &Arc<crate::hermes::Panel>,
-) -> anyhow::Result<crate::assistants::Assistants> {
+) -> anyhow::Result<Built> {
     for id in &directory.skipped {
         tracing::warn!(
             instance = id.as_str(),
             "assistant instance skipped: token file is unreadable"
         );
     }
+    let mut background = Vec::new();
     let list = directory
         .entries
         .iter()
         .map(|entry| {
-            let (chat, panel) = match &entry.upstream {
-                None => (Arc::clone(legacy_chat), Arc::clone(legacy_panel)),
-                Some(upstream) => (
-                    start_chat(
-                        config,
-                        deps,
-                        upstream,
-                        &instance_database(config, &entry.id),
-                    )?,
-                    start_panel(deps, upstream, entry.agents)?,
-                ),
+            let Some(upstream) = &entry.upstream else {
+                return Ok(crate::assistants::Assistant {
+                    id: entry.id.clone(),
+                    title: entry.title.clone(),
+                    chat: Some(crate::chat::router(Arc::clone(legacy_chat))),
+                    panel: Some(crate::hermes::router(Arc::clone(legacy_panel))),
+                });
             };
+            background.extend(shared_chat_jobs(directory, config, deps, entry, upstream)?);
+            let proxy =
+                crate::shared_chat::proxy::ChatProxy::new(upstream).map_err(anyhow::Error::msg)?;
             Ok(crate::assistants::Assistant {
                 id: entry.id.clone(),
                 title: entry.title.clone(),
-                chat: Some(crate::chat::router(chat)),
-                panel: Some(crate::hermes::router(panel)),
+                chat: Some(crate::shared_chat::proxy::router(Arc::new(proxy))),
+                panel: Some(crate::hermes::router(start_panel(
+                    deps,
+                    upstream,
+                    entry.agents,
+                )?)),
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    Ok(crate::assistants::Assistants::new(
-        directory.default.clone(),
-        list,
-    ))
+    let assistants = crate::assistants::Assistants::new(directory.default.clone(), list);
+    Ok(Built {
+        assistants,
+        background,
+    })
+}
+
+fn shared_chat_jobs(
+    directory: &crate::assistants::Directory,
+    config: &Config,
+    deps: &Arc<Deps>,
+    entry: &crate::assistants::Entry,
+    upstream: &crate::assistants::Upstream,
+) -> anyhow::Result<Vec<(&'static str, Background)>> {
+    let own = instance_database(config, &entry.id);
+    let legacy = std::path::PathBuf::from(&config.chat_db);
+    let mut databases = vec![own.as_path()];
+    if entry.id == directory.default {
+        databases.push(legacy.as_path());
+    }
+    let sources = crate::shared_chat::migration::sources(
+        &databases,
+        std::path::Path::new(&config.chat_media_dir),
+    );
+    let migration =
+        crate::shared_chat::migration::Migration::new(upstream).map_err(anyhow::Error::msg)?;
+    let instance = entry.id.clone();
+    let mut jobs: Vec<(&'static str, Background)> = vec![(
+        "chat-migration",
+        Box::new(move |cancel| {
+            Box::pin(crate::shared_chat::migration::run_until_done(
+                instance, migration, sources, cancel,
+            ))
+        }),
+    )];
+    if let Some(push) = deps.push.clone() {
+        let relay = crate::shared_chat::relay::PushRelay::new(upstream, entry.title.clone(), push)
+            .map_err(anyhow::Error::msg)?;
+        jobs.push((
+            "chat-push-relay",
+            Box::new(move |cancel| Box::pin(relay.run(cancel))),
+        ));
+    }
+    Ok(jobs)
 }

@@ -137,7 +137,10 @@ rust_test(
     lint_config = ":workspace_lints",
     deps = DEPS + [
         ":agent_host",
+        "//solutions/mcp-gateway/crates/mcp-gateway:mcp_gateway",
         "@crates//:rustls",
+        "@crates//:tempfile",
+        "@crates//:tower",
     ],
 )
 

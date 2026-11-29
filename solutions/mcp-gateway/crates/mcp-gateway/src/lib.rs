@@ -13,6 +13,7 @@ pub mod metrics;
 pub mod push;
 pub mod scheduler;
 pub mod server;
+pub mod shared_chat;
 pub mod ssh;
 pub mod system;
 pub mod tools;
