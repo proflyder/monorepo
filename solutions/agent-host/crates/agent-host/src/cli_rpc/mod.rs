@@ -90,7 +90,7 @@ impl CliRpcRunner {
                 prompt_file.to_string_lossy().into_owned(),
             );
             vars.insert("state_dir", config.state_dir.to_string_lossy().into_owned());
-            vars.insert("model", runner.process.model.clone().unwrap_or_default());
+            channel.insert_model_vars(runner.process.model.as_ref(), &mut vars);
             let args = process::expand(&runner.args, &vars);
             let servers = policy
                 .mcp_servers

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
@@ -28,6 +28,7 @@ pub struct Host {
     pub runtime: Option<Arc<crate::runtime::Runtime>>,
     pub watches: std::sync::OnceLock<Arc<crate::watch::Watches>>,
     active: Arc<Mutex<HashSet<String>>>,
+    next_channel: Mutex<HashMap<String, String>>,
 }
 
 struct ActiveMark {
@@ -55,6 +56,7 @@ impl Host {
             runtime: None,
             watches: std::sync::OnceLock::new(),
             active: Arc::default(),
+            next_channel: Mutex::default(),
         }
     }
 
@@ -72,6 +74,20 @@ impl Host {
                 .unwrap_or_else(PoisonError::into_inner)
                 .is_empty()
         }
+    }
+
+    pub fn route_next_turn(&self, session: &str, channel: &str) {
+        self.next_channel
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(session.to_owned(), channel.to_owned());
+    }
+
+    fn take_next_channel(&self, session: &str) -> Option<String> {
+        self.next_channel
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(session)
     }
 
     #[must_use]
@@ -106,9 +122,12 @@ impl Host {
         &self,
         session: &str,
         channel: &str,
-        input: TurnInput,
+        mut input: TurnInput,
         user_content: &Value,
     ) -> Result<mpsc::Receiver<Event>, HostError> {
+        if input.channel.is_none() {
+            input.channel = self.take_next_channel(session);
+        }
         let inserted = self
             .active
             .lock()

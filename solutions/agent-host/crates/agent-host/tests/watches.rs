@@ -53,6 +53,8 @@ watches:
     schedule: 30m
     session_title: Inbox watch
     prompt: Check the inbox for items that need the owner.
+    model: small
+    reasoning: low
     stale_after: 1d
     timeout: 1s
     tools: [\"mcp__notes__read\"]
@@ -60,11 +62,14 @@ watches:
     followup:
       after: 2h
       prompt: Re-check whether each pending item got an answer.
+      reasoning: minimal
     actions:
       - id: draft
         label: Draft a reply
         prompt: Draft a reply to this item.
         confirm: true
+        model: large
+        reasoning: high
       - id: explain
         label: Explain
         prompt: Explain this item in two sentences.
@@ -169,6 +174,20 @@ impl Harness {
     }
 }
 
+fn state_of(prompt: &str) -> Value {
+    let line = prompt
+        .lines()
+        .find_map(|line| line.strip_prefix(text::STATE_HEADER))
+        .unwrap_or_default();
+    serde_json::from_str(line.trim()).unwrap_or_default()
+}
+
+fn stamp(millis: i64) -> String {
+    jiff::Timestamp::from_millisecond(millis)
+        .unwrap()
+        .to_string()
+}
+
 fn item(key: &str, status: &str) -> Value {
     json!({
         "key": key,
@@ -233,8 +252,11 @@ async fn items_are_delivered_once_and_deduplicated_by_key() {
     assert_eq!(harness.cards().len(), 3);
     let prompt = harness.last_prompt();
     assert!(prompt.starts_with("Check the inbox"));
-    assert!(prompt.contains(text::SEEN_HEADER));
-    assert!(prompt.contains("\na\n") || prompt.contains("\na"));
+    assert!(
+        !prompt.contains("Item a"),
+        "delivered items are not echoed back"
+    );
+    assert!(state_of(&prompt).get("pending").is_none());
     assert!(prompt.contains(text::RESULT_CONTRACT));
     assert!(
         harness
@@ -259,14 +281,14 @@ async fn pending_items_are_followed_up_until_done() {
     harness.reply(&json!({ "items": [] }));
     harness.watches.run_now("inbox").await.unwrap();
     let early = harness.last_prompt();
-    assert!(early.contains(text::PENDING_HEADER));
-    assert!(!early.contains(text::FOLLOWUP_HEADER));
+    assert!(state_of(&early)["pending"].get("p").is_some());
+    assert!(state_of(&early).get("due").is_none());
 
     harness.advance(2 * HOUR);
     harness.reply(&json!({ "items": [item("p", "pending")] }));
     harness.watches.run_now("inbox").await.unwrap();
     let due = harness.last_prompt();
-    assert!(due.contains(text::FOLLOWUP_HEADER));
+    assert_eq!(state_of(&due)["due"], json!(["p"]));
     assert!(due.contains("Re-check whether each pending item got an answer."));
     assert_eq!(
         harness.cards().len(),
@@ -298,11 +320,11 @@ async fn followup_due_from_the_runner_sets_the_next_check() {
     harness.advance(3 * HOUR);
     harness.reply(&json!({ "items": [] }));
     harness.watches.run_now("inbox").await.unwrap();
-    assert!(!harness.last_prompt().contains(text::FOLLOWUP_HEADER));
+    assert!(state_of(&harness.last_prompt()).get("due").is_none());
     harness.advance(8 * HOUR);
     harness.reply(&json!({ "items": [] }));
     harness.watches.run_now("inbox").await.unwrap();
-    assert!(harness.last_prompt().contains(text::FOLLOWUP_HEADER));
+    assert_eq!(state_of(&harness.last_prompt())["due"], json!(["q"]));
 }
 
 #[tokio::test]
@@ -612,4 +634,224 @@ async fn telegram_cards_carry_buttons_that_only_the_owner_can_press() {
     })
     .await;
     stop.cancel();
+}
+
+const ENVELOPE_BEFORE_BYTES: usize = 4510;
+
+#[tokio::test]
+async fn the_prompt_envelope_is_compact() {
+    let harness = Harness::start();
+    for batch in 0..6 {
+        let mut items: Vec<Value> = (0..50)
+            .map(|n| item(&format!("item-{batch}-{n:02}"), "new"))
+            .collect();
+        if batch == 5 {
+            for pending in items.iter_mut().take(3) {
+                pending["status"] = json!("pending");
+            }
+        }
+        harness.reply(&json!({ "items": items }));
+        harness.watches.run_now("inbox").await.unwrap();
+    }
+    harness.advance(3 * HOUR);
+    harness.reply(&json!({ "items": [] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    let prompt = harness.last_prompt();
+    let envelope = prompt
+        .replace("Check the inbox for items that need the owner.", "")
+        .replace("Re-check whether each pending item got an answer.", "");
+    println!(
+        "envelope bytes: before {ENVELOPE_BEFORE_BYTES}, after {}",
+        envelope.len()
+    );
+    assert!(
+        envelope.len() * 3 < ENVELOPE_BEFORE_BYTES,
+        "{}",
+        envelope.len()
+    );
+    assert!(!envelope.contains("item-0-00"), "seen keys stay host-side");
+    let state = state_of(&prompt);
+    assert_eq!(state["pending"].as_object().unwrap().len(), 3);
+    assert_eq!(state["due"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn cache_entries_live_until_they_expire() {
+    let harness = Harness::start();
+    harness.reply(&json!({ "items": [], "cache": {
+        "shift": { "value": { "ends": "18:00" }, "expires_at": stamp(START + 2 * HOUR) },
+        "team": { "value": ["a", "b"], "expires_at": stamp(START + 5 * HOUR) },
+        "old": { "value": 1, "expires_at": stamp(START - HOUR) },
+        "broken": { "value": 1 },
+    }}));
+    harness.watches.run_now("inbox").await.unwrap();
+    harness.advance(HOUR);
+    harness.reply(&json!({ "items": [] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    let cache = state_of(&harness.last_prompt())["cache"].clone();
+    assert_eq!(
+        cache,
+        json!({ "shift": { "ends": "18:00" }, "team": ["a", "b"] })
+    );
+    harness.advance(2 * HOUR);
+    harness.reply(&json!({ "items": [] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    let cache = state_of(&harness.last_prompt())["cache"].clone();
+    assert_eq!(
+        cache,
+        json!({ "team": ["a", "b"] }),
+        "unreturned entries stay until expiry"
+    );
+    harness.advance(3 * HOUR);
+    harness.reply(&json!({ "items": [] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    assert!(state_of(&harness.last_prompt()).get("cache").is_none());
+    assert!(harness.watches.state("inbox").cache.is_empty());
+}
+
+#[tokio::test]
+async fn the_cursor_round_trips() {
+    let harness = Harness::start();
+    harness.reply(&json!({ "items": [], "cursor": "msg-41" }));
+    harness.watches.run_now("inbox").await.unwrap();
+    harness.reply(&json!({ "items": [] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(state_of(&harness.last_prompt())["cursor"], "msg-41");
+    harness.reply(&json!({ "items": [], "cursor": "msg-57" }));
+    harness.watches.run_now("inbox").await.unwrap();
+    harness.reply(&json!({ "items": [] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(state_of(&harness.last_prompt())["cursor"], "msg-57");
+}
+
+#[tokio::test]
+async fn sleep_until_holds_scheduled_runs_but_not_manual_or_due_followups() {
+    let harness = Harness::start();
+    harness
+        .reply(&json!({ "items": [item("p", "pending")], "sleep_until": stamp(START + 6 * HOUR) }));
+    harness.watches.run_now("inbox").await.unwrap();
+    let status = &harness.watches.statuses()[0];
+    assert_eq!(
+        status.sleep_until.as_deref(),
+        Some(stamp(START + 6 * HOUR).as_str())
+    );
+    assert_eq!(
+        status.next_run.as_deref(),
+        Some(stamp(START + 2 * HOUR).as_str())
+    );
+    let calls = harness.runner.prompts().len();
+
+    harness.advance(HOUR);
+    let idle = harness.watches.run_scheduled("inbox").await.unwrap();
+    assert!(idle.skipped);
+    assert_eq!(
+        harness.runner.prompts().len(),
+        calls,
+        "no runner call when nothing is due"
+    );
+
+    harness.advance(2 * HOUR);
+    harness.reply(&json!({ "items": [item("p", "pending")] }));
+    let followup = harness.watches.run_scheduled("inbox").await.unwrap();
+    assert!(!followup.skipped);
+    let prompt = harness.last_prompt();
+    assert!(
+        prompt.starts_with("Re-check whether"),
+        "a sleeping watch runs only its follow-up"
+    );
+    assert!(!prompt.contains("Check the inbox"));
+    assert_eq!(state_of(&prompt)["due"], json!(["p"]));
+    assert!(
+        harness.watches.state("inbox").sleeping(START + 3 * HOUR),
+        "follow-ups keep the sleep"
+    );
+
+    harness.reply(&json!({ "items": [] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    assert!(
+        harness.last_prompt().starts_with("Check the inbox"),
+        "manual runs ignore sleep"
+    );
+    assert!(
+        harness.watches.state("inbox").sleep_until.is_none(),
+        "a poll without sleep_until wakes"
+    );
+}
+
+#[tokio::test]
+async fn sleep_until_is_bounded_by_max_sleep() {
+    let harness = Harness::start();
+    harness.reply(&json!({ "items": [], "sleep_until": stamp(START + 100 * HOUR) }));
+    harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(
+        harness.watches.state("inbox").sleep_until,
+        Some(START + 24 * HOUR)
+    );
+}
+
+#[tokio::test]
+async fn each_phase_runs_in_its_tuned_channel() {
+    let harness = Harness::start();
+    let channels = &harness.host.config.channels;
+    let poll = &channels["watch-inbox.poll"];
+    assert_eq!(
+        (poll.model.as_deref(), poll.reasoning.as_deref()),
+        (Some("small"), Some("low"))
+    );
+    let followup = &channels["watch-inbox.followup"];
+    assert_eq!(
+        (followup.model.as_deref(), followup.reasoning.as_deref()),
+        (None, Some("minimal"))
+    );
+    let draft = &channels["watch-inbox.action.draft"];
+    assert_eq!(
+        (draft.model.as_deref(), draft.reasoning.as_deref()),
+        (Some("large"), Some("high"))
+    );
+    assert!(!channels.contains_key("watch-inbox.action.explain"));
+    assert_eq!(channels["watch-inbox"].model, None);
+
+    harness
+        .reply(&json!({ "items": [item("p", "pending")], "sleep_until": stamp(START + 6 * HOUR) }));
+    harness.watches.run_now("inbox").await.unwrap();
+    harness.advance(3 * HOUR);
+    harness.reply(&json!({ "items": [] }));
+    harness.watches.run_scheduled("inbox").await.unwrap();
+    assert_eq!(
+        harness.runner.channels(),
+        vec![
+            "watch-inbox.poll".to_owned(),
+            "watch-inbox.followup".to_owned()
+        ]
+    );
+    assert!(harness.watches.action_turn(100, "draft").is_some());
+    let _created = harness.host.store.create("watch-inbox", "test", None);
+    let mut events = harness
+        .host
+        .turn(
+            "watch-inbox",
+            "watch-inbox",
+            agent_host::runner::TurnInput::text("draft"),
+            &json!("draft"),
+        )
+        .await
+        .unwrap();
+    while events.recv().await.is_some() {}
+    assert_eq!(
+        harness.runner.channels().last().map(String::as_str),
+        Some("watch-inbox.action.draft"),
+        "the button turn runs with the action tuning"
+    );
+    let mut vars = std::collections::BTreeMap::new();
+    draft.insert_model_vars(Some(&"default".to_owned()), &mut vars);
+    assert_eq!(
+        (vars["model"].as_str(), vars["reasoning"].as_str()),
+        ("large", "high")
+    );
+    let mut vars = std::collections::BTreeMap::new();
+    followup.insert_model_vars(Some(&"default".to_owned()), &mut vars);
+    assert_eq!(
+        (vars["model"].as_str(), vars["reasoning"].as_str()),
+        ("default", "minimal")
+    );
 }
