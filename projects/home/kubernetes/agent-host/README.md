@@ -98,7 +98,7 @@ Telegram выключен до cutover).
 
 | Что | Где в поде | Откуда |
 |---|---|---|
-| URL и read-only токен workspace | env `AGENT_HOST_WORKSPACE_URL`/`_TOKEN` (только у agent-host, CLI их не получает) | `k8s/agent-host-work/workspace#url,token` → `agent-host-workspace` |
+| URL, read-only токен и ветка workspace | env `AGENT_HOST_WORKSPACE_URL`/`_TOKEN`/`_BRANCH` (только у agent-host, CLI их не получает) | `k8s/agent-host-work/workspace#url,token,branch` → `agent-host-workspace` |
 | Значения заголовков MCP | файлы `/run/secrets/agent-host/mcp-env/<KEY>` → окружение CLI | `k8s/agent-host-work/mcp-env` целиком (`dataFrom.extract`) → `agent-host-mcp-env` |
 | Ключ моста bb | `/run/secrets/agent-host/bb-ssh/{id_ed25519,known_hosts}` | `k8s/agent-host-<instance>/bb-ssh` → `agent-host-bb-ssh` (оба экземпляра) |
 | Адрес моста | env `BB_SSH_ADDR=${BB_CT_IP}:22` | `flux-app-settings` |

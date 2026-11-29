@@ -6,6 +6,7 @@ secretEnv:
   - {name: AGENT_HOST_API_KEY, secret: agent-host-api, key: AGENT_HOST_API_KEY}
   - {name: AGENT_HOST_WORKSPACE_URL, secret: agent-host-workspace, key: AGENT_HOST_WORKSPACE_URL}
   - {name: AGENT_HOST_WORKSPACE_TOKEN, secret: agent-host-workspace, key: AGENT_HOST_WORKSPACE_TOKEN}
+  - {name: AGENT_HOST_WORKSPACE_BRANCH, secret: agent-host-workspace, key: AGENT_HOST_WORKSPACE_BRANCH}
 env:
   - {name: BB_SSH_ADDR, value: "${BB_CT_IP}:22"}
 secretVolumes:

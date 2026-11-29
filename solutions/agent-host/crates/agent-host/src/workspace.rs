@@ -85,7 +85,11 @@ impl Workspace {
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
         let askpass = std::env::current_exe().map_err(|error| error.to_string())?;
-        Self::new(config, state_dir, url, token, askpass)
+        let config = WorkspaceConfig {
+            branch: config.resolved_branch()?,
+            ..config.clone()
+        };
+        Self::new(&config, state_dir, url, token, askpass)
     }
 
     pub fn new(

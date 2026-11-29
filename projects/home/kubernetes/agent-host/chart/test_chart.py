@@ -92,10 +92,13 @@ class AgentHostChart(unittest.TestCase):
         env = {item["name"]: item for item in container["env"]}
         self.assertEqual(set(env), {"TZ", "HOME", "TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_ID",
                                     "AGENT_HOST_API_KEY", "AGENT_HOST_WORKSPACE_URL",
-                                    "AGENT_HOST_WORKSPACE_TOKEN", "BB_SSH_ADDR"})
+                                    "AGENT_HOST_WORKSPACE_TOKEN", "AGENT_HOST_WORKSPACE_BRANCH",
+                                    "BB_SSH_ADDR"})
         self.assertEqual(env["BB_SSH_ADDR"]["value"], "${BB_CT_IP}:22")
         self.assertEqual(env["AGENT_HOST_WORKSPACE_TOKEN"]["valueFrom"]["secretKeyRef"]["name"],
                          "agent-host-workspace")
+        self.assertEqual(env["AGENT_HOST_WORKSPACE_BRANCH"]["valueFrom"]["secretKeyRef"],
+                         {"name": "agent-host-workspace", "key": "AGENT_HOST_WORKSPACE_BRANCH"})
         volumes = {volume["name"]: volume for volume in pod["volumes"]}
         self.assertEqual(set(volumes), {"data", "tmp", "config", "mcp-env", "bb-ssh"})
         self.assertEqual(volumes["mcp-env"]["secret"], {"secretName": "agent-host-mcp-env", "defaultMode": 0o440})
@@ -170,10 +173,13 @@ class AgentHostFlux(unittest.TestCase):
         workspace = {item["secretKey"]: item["remoteRef"] for item in docs["agent-host-workspace"]["spec"]["data"]}
         self.assertEqual(workspace["AGENT_HOST_WORKSPACE_URL"], {"key": "k8s/agent-host-work/workspace", "property": "url"})
         self.assertEqual(workspace["AGENT_HOST_WORKSPACE_TOKEN"], {"key": "k8s/agent-host-work/workspace", "property": "token"})
+        self.assertEqual(workspace["AGENT_HOST_WORKSPACE_BRANCH"], {"key": "k8s/agent-host-work/workspace", "property": "branch"})
         self.assertEqual(docs["agent-host-mcp-env"]["spec"]["dataFrom"], [{"extract": {"key": "k8s/agent-host-work/mcp-env"}}])
         config = yaml.safe_load((WORK / "instance" / "agent.yaml").read_text())
         self.assertEqual(config["workspace"]["url_env"], "AGENT_HOST_WORKSPACE_URL")
         self.assertEqual(config["workspace"]["token_env"], "AGENT_HOST_WORKSPACE_TOKEN")
+        self.assertEqual(config["workspace"]["branch_env"], "AGENT_HOST_WORKSPACE_BRANCH")
+        self.assertNotIn("branch", config["workspace"])
         self.assertNotIn("AGENT_HOST_WORKSPACE_TOKEN", config["runner"]["process"].get("env_passthrough", []))
         self.assertEqual(config["mcp_env_dir"], "/run/secrets/agent-host/mcp-env")
         self.assertEqual(config["bb"]["key_file"], "/run/secrets/agent-host/bb-ssh/id_ed25519")
