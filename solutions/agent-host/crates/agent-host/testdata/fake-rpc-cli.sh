@@ -46,6 +46,17 @@ while IFS= read -r line; do
       resumed=resumed
       printf '{"id":%s,"result":{"thread":{"id":"%s"}}}\n' "$id" "$thread"
       ;;
+    *'"method":"thread/compact/start"'*)
+      log "$line"
+      printf '{"id":%s,"result":{}}\n' "$id"
+      printf '{"method":"thread/compacted","params":{"threadId":"%s","turnId":"compact-1"}}\n' "$thread"
+      ;;
+    *'"method":"model/list"'*)
+      printf '{"id":%s,"result":{"data":[{"id":"fast-model","displayName":"Fast"},{"id":"deep-model","displayName":"Deep"},{"id":"hidden-model","hidden":true}],"nextCursor":null}}\n' "$id"
+      ;;
+    *'"method":"account/rateLimits/read"'*)
+      printf '{"id":%s,"result":{"rateLimits":{"primary":{"usedPercent":12,"windowDurationMins":300},"secondary":{"usedPercent":40,"windowDurationMins":10080}}}}\n' "$id"
+      ;;
     *'"method":"turn/interrupt"'*)
       printf '{"id":%s,"result":{}}\n' "$id"
       printf '{"method":"turn/completed","params":{"turn":{"id":"turn-%s","status":"interrupted"}}}\n' "$turns"

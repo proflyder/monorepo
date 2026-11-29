@@ -48,18 +48,37 @@ solutions/agent-host/
 
 | Метод | Смысл |
 |---|---|
-| `capabilities()` | resume, streaming, warm_process, mcp, tool_allowlist, cancel, caller_session_id |
+| `capabilities()` | resume, streaming, warm_process, mcp, tool_allowlist, cancel, caller_session_id, commands |
 | `start(SessionSpec)` | новая сессия; id детерминирован: UUIDv5(instance, conversation, generation) |
 | `resume(SessionHandle)` | продолжить сессию, сохранённую снаружи (после рестарта) |
 | `session(id)` | текущий `SessionHandle` для сохранения: `established`, `native_id` |
 | `turn(id, TurnInput)` | поток `Event`; второй ход в ту же сессию до конца первого — `Busy` |
 | `cancel(id)` | прервать активный ход; поток заканчивается `Failed{Cancelled}` |
+| `commands(channel)` | нативные команды исполнителя, доступные каналу (имя как у исполнителя + описание) |
+| `command(id, name, args)` | выполнить команду в сессии, итог — текст; занимает сессию как ход (`Busy`) |
 | `shutdown()` | отменить ходы и остановить тёплые процессы |
 
 `Event`: `TextDelta`, `ToolStarted`, `ToolCompleted`, `ToolDenied`,
 `Completed{text, usage}`, `Failed{kind}`. Виды ошибок: `rate_limited`, `auth`,
 `agent`, `crash`, `timeout`, `cancelled`, `protocol`. Ровно одно терминальное
 событие на ход. Сумма дельт равна итоговому тексту.
+
+### Нативные команды исполнителя
+
+В списке только команды, которые работают без интерактивного TUI; вход,
+настройки и диагностика терминала не включаются. Канал ограничивает список
+полями `allow_commands` (если задан — только эти) и `deny_commands`.
+
+| Исполнитель | Команда | Как выполняется |
+|---|---|---|
+| cli-stream | `compact`, `context`, `usage` | обычный ход с текстом `/<имя> <аргументы>`; headless CLI отвечает текстом в `result`, пустой итог — «выполнено» |
+| cli-rpc | `compact` | `thread/compact/start`, ждём `thread/compacted` или `item/completed` с `contextCompaction` |
+| cli-rpc | `model` | `model/list`; с аргументом — проверка id и override `model` в `turn/start` этой сессии |
+| cli-rpc | `status` | текущая модель и окна `account/rateLimits/read` (`primary`/`secondary`) |
+
+Смена модели в cli-stream не поддерживается: в headless-режиме `/model`
+не меняет модель уже запущенного процесса. Команды и навыки из рабочей папки
+cli-stream проходят обычным текстом хода.
 
 `generation` нужен для ротации: новая сессия того же разговора — тот же
 conversation с `generation + 1`.
@@ -332,7 +351,7 @@ chat_session_protected`). Весь голос экземпляра — `POST
 ## Telegram
 
 Блок `telegram` конфига: `token_env`, `owner_id_env` (ровно один числовой id),
-`channel` (используется только для `quote_context`). Long-poll `getUpdates`
+`channel` (`quote_context`, команды исполнителя и навыков в меню). Long-poll `getUpdates`
 с `allowed_updates: [message, callback_query]`, offset хранится в SQLite и
 переживает рестарт.
 
@@ -350,6 +369,19 @@ chat_session_protected`). Весь голос экземпляра — `POST
   сообщения до 4000 символов. Ошибка хода — текстом в том же сообщении.
 - Цитата при `quote_context: true` дописывается в начало текста хода.
 - Голосовые, аудио и кружки — вежливый отказ, прочие медиа без текста — тоже.
+- Меню команд бот регистрирует сам при старте: `deleteMyCommands` по scope
+  `default`, `all_private_chats`, `all_group_chats` (убирает меню, оставшееся
+  от прошлых владельцев токена), затем `setMyCommands` для `default` и
+  `all_private_chats`. Состав: `/new`, `/chats`, `/cancel`, затем команды
+  исполнителя для канала (`commands(channel)`), затем навыки канала из
+  `skills.commands` (имя навыка → описание; навык должен быть в
+  `skills.enabled` и разрешён каналу). Повторы и совпадения со встроенными
+  командами отбрасываются. Ошибки Bot API пишутся в лог, бот продолжает
+  работу.
+- Команда исполнителя из меню выполняется через `command` в активном чате;
+  ответ — текст исполнителя (итог компактизации, модель, лимиты). Во время
+  хода — просьба дождаться или `/cancel`. Команды навыков и прочие
+  `/...` уходят в ход обычным текстом.
 
 ## Прямая совместимость конфига
 

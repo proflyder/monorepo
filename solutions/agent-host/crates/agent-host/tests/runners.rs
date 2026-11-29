@@ -681,3 +681,95 @@ async fn login_runs_the_cli_sign_in_with_the_turn_environment() {
     assert!(matches!(events.last(), Some(Event::Completed { .. })));
     runner.shutdown().await;
 }
+
+#[tokio::test]
+async fn cli_stream_runs_headless_slash_commands_within_the_channel_policy() {
+    let setup = Setup::new();
+    let config = setup.stream("", "cold");
+    let runner = stream_runner(&config);
+    let names: Vec<String> = runner
+        .commands("chat")
+        .into_iter()
+        .map(|command| command.name)
+        .collect();
+    assert_eq!(names, ["compact", "context", "usage"]);
+    let handle = runner.start(SessionSpec::new("c1", "chat")).await.unwrap();
+    let usage = runner
+        .command(handle.id.clone(), "usage".into(), String::new())
+        .await
+        .unwrap();
+    assert_eq!(usage, "Current session: 43% used");
+    let compact = runner
+        .command(handle.id.clone(), "compact".into(), String::new())
+        .await
+        .unwrap();
+    assert_eq!(compact, "/compact: выполнено");
+    assert!(
+        runner
+            .command(handle.id, "login".into(), String::new())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn cli_rpc_commands_use_app_server_methods() {
+    let setup = Setup::new();
+    let config = setup.rpc("", "warm");
+    let runner = rpc_runner(&config);
+    let handle = runner.start(SessionSpec::new("c1", "chat")).await.unwrap();
+    let id = handle.id.clone();
+    let compacted = runner
+        .command(id.clone(), "compact".into(), String::new())
+        .await
+        .unwrap();
+    assert_eq!(compacted, "Контекст сжат.");
+    assert!(setup.log_text().contains("thread/compact/start"));
+    let models = runner
+        .command(id.clone(), "model".into(), String::new())
+        .await
+        .unwrap();
+    assert!(models.contains("fast-model (Fast)") && !models.contains("hidden-model"));
+    let switched = runner
+        .command(id.clone(), "model".into(), "deep-model".into())
+        .await
+        .unwrap();
+    assert_eq!(switched, "Модель переключена: deep-model");
+    assert!(
+        runner
+            .command(id.clone(), "model".into(), "missing".into())
+            .await
+            .is_err()
+    );
+    let status = runner
+        .command(id.clone(), "status".into(), String::new())
+        .await
+        .unwrap();
+    assert!(status.starts_with("Модель: deep-model"));
+    assert!(status.contains("Лимит за 5 ч: 12%") && status.contains("Лимит за 7 дн: 40%"));
+    turn(runner.as_ref(), &id, "hello").await;
+    let last_turn = setup
+        .log_text()
+        .lines()
+        .rev()
+        .find(|line| line.contains("turn/start"))
+        .unwrap()
+        .to_owned();
+    assert!(last_turn.contains("\"model\":\"deep-model\""));
+}
+
+#[test]
+fn channel_policy_limits_runner_commands() {
+    let setup = Setup::new();
+    let mut config = setup.rpc("", "warm");
+    let chat = config.channels.get_mut("chat").unwrap();
+    chat.allow_commands = Some(vec!["compact".into(), "status".into()]);
+    chat.deny_commands = vec!["status".into()];
+    let runner = rpc_runner(&config);
+    let names: Vec<String> = runner
+        .commands("chat")
+        .into_iter()
+        .map(|command| command.name)
+        .collect();
+    assert_eq!(names, ["compact"]);
+}

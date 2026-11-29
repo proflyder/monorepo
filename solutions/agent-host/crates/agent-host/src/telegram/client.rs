@@ -180,4 +180,27 @@ impl TelegramClient {
             .await
             .map(|_| ())
     }
+
+    pub async fn delete_my_commands(&self, scope: &str) -> Result<(), TelegramError> {
+        self.call("deleteMyCommands", &json!({ "scope": { "type": scope } }))
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn set_my_commands(
+        &self,
+        scope: &str,
+        commands: &[(String, String)],
+    ) -> Result<(), TelegramError> {
+        let commands: Vec<Value> = commands
+            .iter()
+            .map(|(command, description)| json!({ "command": command, "description": description }))
+            .collect();
+        self.call(
+            "setMyCommands",
+            &json!({ "scope": { "type": scope }, "commands": commands }),
+        )
+        .await
+        .map(|_| ())
+    }
 }

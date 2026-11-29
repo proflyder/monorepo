@@ -48,6 +48,18 @@ emit_turn() {
       ;;
   esac
   case "$prompt" in
+    /compact*)
+      printf '{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"%s"}\n' "$session"
+      resumed=resumed
+      return 0
+      ;;
+    /usage*)
+      printf '{"type":"result","subtype":"success","is_error":false,"result":"Current session: 43%% used","session_id":"%s"}\n' "$session"
+      resumed=resumed
+      return 0
+      ;;
+  esac
+  case "$prompt" in
     *ratelimit*)
       printf '{"type":"result","subtype":"success","is_error":true,"result":"usage limit reached","session_id":"%s"}\n' "$session"
       resumed=resumed
