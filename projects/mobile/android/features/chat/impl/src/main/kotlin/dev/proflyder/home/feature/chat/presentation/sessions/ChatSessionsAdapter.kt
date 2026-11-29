@@ -57,12 +57,16 @@ internal class ChatSessionsAdapter(
             views.chatSessionTitle.text = session.displayTitle(context)
             views.chatSessionPreview.text = session.preview.describe(context)
             views.chatSessionTime.text = chatListTime(context, session.updatedAtMillis)
-            views.chatSessionAvatar.text = session.initial(context)
+            views.chatSessionAvatar.text = session.avatar(context)
             views.chatSessionAvatar.isActivated = true
             views.chatSessionPreview.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, pinIcon(session.pinned), 0)
             views.root.setOnClickListener { listener.onOpen(row) }
-            views.root.setOnLongClickListener { true.also { listener.onActions(row, views.root) } }
+            views.root.setOnLongClickListener(sessionActions(row).takeUnless { session.speaker })
         }
+    }
+
+    private fun sessionActions(row: SessionRow.Item) = View.OnLongClickListener { anchor ->
+        true.also { listener.onActions(row, anchor) }
     }
 
     private fun pinIcon(pinned: Boolean): Int = if (pinned) R.drawable.chat_ic_pin_small else 0

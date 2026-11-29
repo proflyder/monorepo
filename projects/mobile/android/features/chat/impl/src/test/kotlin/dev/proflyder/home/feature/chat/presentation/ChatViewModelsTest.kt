@@ -231,6 +231,16 @@ class ChatViewModelsTest {
     }
 
     @Test
+    fun theSpeakerSessionStaysOnTopOfTheList() = runTest {
+        client.sessions = (ChatFixtures.sessions + ChatFixtures.speaker).toMutableList()
+        val model = listModel()
+        backgroundScope.launch { model.state.collect {} }
+        advanceUntilIdle()
+        assertEquals("speaker", model.state.value.sessions.first().id)
+        assertTrue(model.state.value.sessions.first().speaker)
+    }
+
+    @Test
     fun creatingASessionOpensIt() = runTest {
         val model = ChatSessionsPagerViewModel(switch, sessionsRepository())
         advanceUntilIdle()

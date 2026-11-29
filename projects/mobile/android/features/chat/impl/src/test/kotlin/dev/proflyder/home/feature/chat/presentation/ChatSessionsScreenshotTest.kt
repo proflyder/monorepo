@@ -74,9 +74,15 @@ class ChatSessionsScreenshotTest {
         override fun onArchive() = Unit
     }
 
-    private fun pageView(context: Context, parent: ViewGroup?, sessions: List<ChatSession>, query: String = ""): FragmentChatSessionsBinding {
+    private fun pageView(
+        context: Context,
+        parent: ViewGroup?,
+        sessions: List<ChatSession>,
+        query: String = "",
+        listener: SessionRowListener = NoRows,
+    ): FragmentChatSessionsBinding {
         val binding = FragmentChatSessionsBinding.inflate(LayoutInflater.from(context), parent, false)
-        val adapter = ChatSessionsAdapter(NoRows)
+        val adapter = ChatSessionsAdapter(listener)
         val list = binding.chatSessionsList
         list.adapter = ConcatAdapter(ListHeaderSpacer.leading(list, binding.chatSessionsHeader), adapter)
         list.addFullWidthRows(list.resources.getDimensionPixelSize(R.dimen.chat_session_divider_inset))
@@ -145,6 +151,33 @@ class ChatSessionsScreenshotTest {
         assertEquals(HEADER_ONLY + 1, page.chatSessionsList.adapter?.itemCount)
         return field
     }
+
+    private fun speakerList(name: String) {
+        var actions = 0
+        val listener = object : SessionRowListener by NoRows {
+            override fun onActions(row: SessionRow.Item, anchor: View) {
+                actions += 1
+            }
+        }
+        val sessions = listOf(ChatFixtures.speaker) + ChatFixtures.sessions
+        val binding = pageView(ChatShots.themed(AppTheme.EMERALD), null, sessions, listener = listener)
+        show(name, binding.root)
+        val list = binding.chatSessionsList
+        val speakerRow = list.findViewHolderForAdapterPosition(HEADER_ONLY)?.itemView
+        val otherRow = list.findViewHolderForAdapterPosition(HEADER_AND_ARCHIVE + 1)?.itemView
+        assertTrue(list.findViewHolderForAdapterPosition(HEADER_AND_ARCHIVE)?.itemView?.isClickable == true)
+        speakerRow?.performLongClick()
+        assertEquals(0, actions)
+        otherRow?.performLongClick()
+        assertEquals(1, actions)
+    }
+
+    @Test
+    fun speakerPinnedFirstLight() = speakerList("chat-sessions-speaker-light")
+
+    @Test
+    @Config(qualifiers = DARK)
+    fun speakerPinnedFirstDark() = speakerList("chat-sessions-speaker-dark")
 
     @Test
     fun searchOpenLight() {
@@ -251,19 +284,22 @@ class ChatSessionsScreenshotTest {
         tools = mapOf("m7" to "kubernetes_logs"),
     )
 
-    private fun conversation(name: String, keyboard: Boolean): FragmentChatBinding {
+    private fun conversation(name: String, keyboard: Boolean): FragmentChatBinding =
+        conversation(name, keyboard, timeline, ChatFixtures.sessions[2].title.orEmpty())
+
+    private fun conversation(name: String, keyboard: Boolean, shown: ChatTimeline, title: String): FragmentChatBinding {
         val context = ChatShots.themed(AppTheme.EMERALD)
         val binding = FragmentChatBinding.inflate(LayoutInflater.from(context))
         val adapter = ChatAdapter(ChatAdapterCallbacks())
         binding.chatList.layoutManager = LinearLayoutManager(context).apply { stackFromEnd = true }
         binding.chatList.adapter = adapter
         binding.root.setBackgroundColor(MaterialColors.getColor(binding.root, android.R.attr.colorBackground))
-        adapter.submitList(ChatItems.build(timeline, ZoneOffset.ofHours(5)))
-        binding.chatTitle.text = ChatFixtures.sessions[2].title
-        binding.chatSubtitle.text = context.getString(R.string.chat_tool_running, timeline.activeTool)
-        binding.chatSubtitle.visibility = View.VISIBLE
-        binding.chatStop.visibility = View.VISIBLE
-        binding.chatMic.visibility = View.GONE
+        adapter.submitList(ChatItems.build(shown, ZoneOffset.ofHours(5)))
+        binding.chatTitle.text = title
+        shown.activeTool?.let { binding.chatSubtitle.text = context.getString(R.string.chat_tool_running, it) }
+        binding.chatSubtitle.visibility = if (shown.activeTool == null) View.GONE else View.VISIBLE
+        binding.chatStop.visibility = if (shown.activeTool == null) View.GONE else View.VISIBLE
+        binding.chatMic.visibility = if (shown.activeTool == null) View.VISIBLE else View.GONE
         Robolectric.buildActivity(Activity::class.java).setup().get().setContentView(binding.root)
         binding.chatList.applyContentInsets(ContentInsets(bottom = false))
         binding.chatPanel.pinAboveKeyboard(binding.chatList)
@@ -310,6 +346,17 @@ class ChatSessionsScreenshotTest {
         assertEquals("status bar scrim is opaque", background, shot.getPixel(1, 1))
         assertEquals("navigation scrim is opaque", background, shot.getPixel(1, root.height - 2))
     }
+
+    private val speakerTimeline = ChatTimeline(messages = ChatFixtures.speakerConversation, loaded = true)
+
+    @Test
+    fun speakerConversationLight() =
+        assertFloating(conversation("chat-speaker-conversation-light", false, speakerTimeline, ChatFixtures.speaker.title.orEmpty()), 0)
+
+    @Test
+    @Config(qualifiers = DARK)
+    fun speakerConversationDark() =
+        assertFloating(conversation("chat-speaker-conversation-dark", false, speakerTimeline, ChatFixtures.speaker.title.orEmpty()), 0)
 
     @Test
     fun conversationLight() = assertFloating(conversation("chat-conversation-light", keyboard = false), 0)

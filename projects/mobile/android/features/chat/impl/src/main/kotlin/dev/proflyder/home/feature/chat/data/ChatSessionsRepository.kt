@@ -61,7 +61,7 @@ internal data class SessionsSnapshot(
 }
 
 internal fun List<ChatSession>.ordered(): List<ChatSession> =
-    sortedWith(compareByDescending<ChatSession> { it.pinned }.thenByDescending { it.updatedAtMillis })
+    sortedWith(compareByDescending<ChatSession> { it.speaker }.thenByDescending { it.pinned }.thenByDescending { it.updatedAtMillis })
 
 internal interface ChatSessionsRepository {
     val sessions: StateFlow<SessionsSnapshot>

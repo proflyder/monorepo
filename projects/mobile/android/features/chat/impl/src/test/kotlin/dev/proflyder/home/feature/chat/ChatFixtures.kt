@@ -113,6 +113,23 @@ internal object ChatFixtures {
 
     private const val DAY = 86_400_000L
 
+    val speaker: ChatSession = session(
+        "speaker",
+        "Колонка",
+        ChatPreview(ChatRole.ASSISTANT, ChatKind.TEXT, "Готово, свет в гостиной включён.", ChatStatus.DONE),
+        pinned = true,
+        updatedAt = NOON - 3 * DAY,
+    ).copy(speaker = true)
+
+    val speakerConversation: List<ChatMessage> = listOf(
+        message("v1", 1, ChatRole.USER, "Включи свет в гостиной", clientId = "voice-1"),
+        message("v2", 2, ChatRole.ASSISTANT, "Готово, свет в гостиной включён."),
+        message("v3", 3, ChatRole.USER, "Поставь что-нибудь спокойное", clientId = "voice-2"),
+        message("v4", 4, ChatRole.ASSISTANT, "Включаю спокойный плейлист на колонке."),
+        message("v5", 5, ChatRole.USER, "Какая погода завтра?", clientId = "app-3"),
+        message("v6", 6, ChatRole.ASSISTANT, "Завтра +4 и облачно, к вечеру небольшой дождь."),
+    )
+
     const val DRAFT = "Подними лимит памяти до 512 МБ\nи перезапусти, потом проверь логи ещё раз"
 
     val sessions: List<ChatSession> = listOf(
