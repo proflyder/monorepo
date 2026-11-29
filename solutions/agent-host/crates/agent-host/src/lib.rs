@@ -1,4 +1,5 @@
 pub mod api;
+pub mod bb_tools;
 pub mod cli_rpc;
 pub mod cli_stream;
 pub mod config;
@@ -9,13 +10,16 @@ pub mod host;
 pub mod isolation;
 pub mod login;
 pub mod mcp_catalog;
+pub mod overlay;
 pub mod policy;
 pub mod process;
 pub mod runner;
+pub mod runtime;
 pub mod sessions;
 pub mod smoke;
 pub mod store;
 pub mod telegram;
+pub mod workspace;
 
 use std::sync::Arc;
 
@@ -44,10 +48,53 @@ fn env_value(name: &str) -> anyhow::Result<String> {
     Ok(value.to_owned())
 }
 
+pub struct Prepared {
+    pub config: InstanceConfig,
+    pub runtime: Arc<runtime::Runtime>,
+    pub bb_token: Option<String>,
+}
+
+pub async fn prepare(mut base: InstanceConfig) -> anyhow::Result<Prepared> {
+    let mut skipped = Vec::new();
+    if let Some(dir) = base.mcp_env_dir.clone() {
+        let files = runtime::read_secret_dir(&dir)
+            .map_err(|error| anyhow::anyhow!("mcp_env_dir {}: {error}", dir.display()))?;
+        skipped = runtime::add_secret_env(&mut base, files);
+        if !skipped.is_empty() {
+            eprintln!(
+                "agent-host: secret keys not passed to the CLI: {}",
+                skipped.join(", ")
+            );
+        }
+    }
+    let bb_token = base.bb.as_ref().map(|_| bb_tools::new_token());
+    if let Some(token) = &bb_token {
+        bb_tools::register(&mut base, token);
+    }
+    base.validate()?;
+    let workspace = base
+        .workspace
+        .as_ref()
+        .map(|config| workspace::Workspace::from_env(config, &base.state_dir))
+        .transpose()
+        .map_err(|error| anyhow::anyhow!("workspace: {error}"))?;
+    let (runtime, config) = runtime::Runtime::start(base, workspace, skipped).await;
+    Ok(Prepared {
+        config,
+        runtime,
+        bb_token,
+    })
+}
+
 pub async fn serve(
     config: InstanceConfig,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
+    let Prepared {
+        config,
+        runtime,
+        bb_token,
+    } = prepare(config).await?;
     let api = config
         .api
         .clone()
@@ -69,14 +116,26 @@ pub async fn serve(
             stop.clone(),
         ));
     }
+    if let (Some(bb), Some(token)) = (config.bb.clone(), bb_token) {
+        let bridge = bb_tools::SshBridge::from_env(&bb).map_err(|error| anyhow::anyhow!(error))?;
+        let tools = bb_tools::BbTools::new(Arc::new(bridge), bb.defaults.clone(), token);
+        let listener = tokio::net::TcpListener::bind(&bb.listen).await?;
+        let stopping = stop.clone();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, tools.router())
+                .with_graceful_shutdown(async move { stopping.cancelled().await })
+                .await;
+        });
+    }
     let runner = build_runner(&config)?;
     let listener = tokio::net::TcpListener::bind(&api.listen).await?;
     let config = Arc::new(config);
-    let host = Arc::new(host::Host::new(
-        Arc::clone(&config),
-        Arc::clone(&runner),
-        store,
-    ));
+    let host = Arc::new(
+        host::Host::new(Arc::clone(&config), Arc::clone(&runner), store)
+            .with_runtime(Arc::clone(&runtime)),
+    );
+    tokio::spawn(Arc::clone(&runtime).run(host.idle_flag(), stop.clone()));
+    let restart = runtime.restart_token();
     if let Some(telegram) = config.telegram.clone() {
         let token = env_value(&telegram.token_env)?;
         let owner: i64 = env_value(&telegram.owner_id_env)?.parse().map_err(|_| {
@@ -108,12 +167,30 @@ pub async fn serve(
             },
         );
         tokio::spawn(bot.run(stop.clone()));
+        let notifier_client = Arc::new(telegram::TelegramClient::new(
+            &telegram.api_url,
+            &token,
+            proxy.as_deref(),
+            poll_timeout,
+        )?);
+        let notifier: runtime::Notifier = Arc::new(move |text: String| {
+            let client = Arc::clone(&notifier_client);
+            Box::pin(async move {
+                if let Err(error) = client.send_message(owner, &text, None).await {
+                    eprintln!("agent-host: owner notification failed: {error}");
+                }
+            })
+        });
+        runtime.set_notifier(notifier).await;
     }
     let state = api::ApiState::shared(host, api, key);
     let stopping = stop.clone();
     axum::serve(listener, api::router(state))
         .with_graceful_shutdown(async move {
-            shutdown.await;
+            tokio::select! {
+                () = shutdown => {}
+                () = restart.cancelled() => {}
+            }
             stopping.cancel();
         })
         .await?;

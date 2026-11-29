@@ -1,3 +1,4 @@
+import { CLIENT_HEADER, CLIENT_PATTERN, parseClients, scopeOf } from "./lib/clients.js";
 import { createDispatcher } from "./lib/dispatcher.js";
 import { normalizeError } from "./lib/errors.js";
 import { verifySignature } from "./lib/hmac.js";
@@ -13,6 +14,18 @@ export default async function plugin(bb) {
       type: "string",
       label: "HMAC secret",
       secret: true,
+    },
+    clients: {
+      type: "string",
+      label: "Per-instance clients: JSON {id: {secret, profiles}}",
+      secret: true,
+      default: "",
+      experimental_schema: standardSchema((value) => {
+        const { issues } = parseClients(value);
+        return issues.length === 0
+          ? { value }
+          : { issues: issues.map((message) => ({ message })) };
+      }),
     },
     workerLimit: {
       type: "number",
@@ -163,8 +176,21 @@ export default async function plugin(bb) {
       }
 
       const config = await settings.get();
+      const clientId = context.req.header(CLIENT_HEADER);
+      let client = null;
+      if (clientId !== undefined) {
+        const { clients } = parseClients(config.clients);
+        client = CLIENT_PATTERN.test(clientId) ? clients.get(clientId) ?? null : null;
+        if (client === null) {
+          bb.log.warn("rejected request: unknown_client");
+          return context.json(
+            { ok: false, code: "unknown_client", speech: "Неизвестный клиент." },
+            401,
+          );
+        }
+      }
       const verdict = verifySignature({
-        secret: config.hmacSecret,
+        secret: client === null ? config.hmacSecret : client.secret,
         timestamp: context.req.header("x-bb-dispatch-timestamp"),
         signature: context.req.header("x-bb-dispatch-signature"),
         body,
@@ -209,8 +235,14 @@ export default async function plugin(bb) {
       }
 
       try {
-        const result = await dispatcher.call(request.method, request.params);
-        bb.log.info(`rpc ${request.method} ok`);
+        const result = await dispatcher.call(
+          request.method,
+          request.params,
+          scopeOf(client),
+        );
+        bb.log.info(
+          `rpc ${request.method} ok${client === null ? "" : ` client=${client.id}`}`,
+        );
         return context.json({ ok: true, result, speech: result.speech }, 200);
       } catch (cause) {
         const error = normalizeError(cause);

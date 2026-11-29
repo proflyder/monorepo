@@ -32,6 +32,10 @@ export const METHOD_PARAMS = {
     required: [],
     optional: ["afterSeq", "waitSeconds"],
   },
+  stop: {
+    required: ["threadId"],
+    optional: [],
+  },
 };
 
 const METHODS = new Set(Object.keys(METHOD_PARAMS));
@@ -111,6 +115,10 @@ function parseParams(method, params) {
           0,
           Number.MAX_SAFE_INTEGER,
         ),
+      };
+    case "stop":
+      return {
+        threadId: expectPattern(params.threadId, "threadId", ID_PATTERN),
       };
     case "updates": {
       const afterSeq =

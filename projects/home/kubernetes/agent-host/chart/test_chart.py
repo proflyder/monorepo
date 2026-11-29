@@ -88,9 +88,21 @@ class AgentHostChart(unittest.TestCase):
     def test_no_cli_credentials_come_from_secrets(self):
         deployment = one(documents(work_values()), "Deployment")
         pod = deployment["spec"]["template"]["spec"]
-        env = {item["name"] for item in pod["containers"][0]["env"]}
-        self.assertEqual(env, {"TZ", "HOME", "TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_ID", "AGENT_HOST_API_KEY"})
-        self.assertEqual({volume["name"] for volume in pod["volumes"]}, {"data", "tmp", "config"})
+        container = pod["containers"][0]
+        env = {item["name"]: item for item in container["env"]}
+        self.assertEqual(set(env), {"TZ", "HOME", "TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_ID",
+                                    "AGENT_HOST_API_KEY", "AGENT_HOST_WORKSPACE_URL",
+                                    "AGENT_HOST_WORKSPACE_TOKEN", "BB_SSH_ADDR"})
+        self.assertEqual(env["BB_SSH_ADDR"]["value"], "${BB_CT_IP}:22")
+        self.assertEqual(env["AGENT_HOST_WORKSPACE_TOKEN"]["valueFrom"]["secretKeyRef"]["name"],
+                         "agent-host-workspace")
+        volumes = {volume["name"]: volume for volume in pod["volumes"]}
+        self.assertEqual(set(volumes), {"data", "tmp", "config", "mcp-env", "bb-ssh"})
+        self.assertEqual(volumes["mcp-env"]["secret"], {"secretName": "agent-host-mcp-env", "defaultMode": 0o440})
+        mounts = {mount["name"]: mount for mount in container["volumeMounts"]}
+        self.assertEqual(mounts["mcp-env"]["mountPath"], "/run/secrets/agent-host/mcp-env")
+        self.assertTrue(mounts["mcp-env"]["readOnly"])
+        self.assertTrue(mounts["bb-ssh"]["readOnly"])
 
     def test_network_is_default_deny_with_dns_and_public_https_only(self):
         docs = documents(work_values())
@@ -101,12 +113,14 @@ class AgentHostChart(unittest.TestCase):
         self.assertEqual({port["port"] for port in dns["spec"]["egress"][0]["ports"]}, {53})
         main = one(docs, "NetworkPolicy", "agent-host-work")
         egress = main["spec"]["egress"]
-        self.assertEqual(len(egress), 1)
-        block = egress[0]["to"][0]["ipBlock"]
+        self.assertEqual(len(egress), 2)
+        self.assertEqual(egress[0], {"to": [{"ipBlock": {"cidr": "${BB_CT_IP}/32"}}],
+                                     "ports": [{"protocol": "TCP", "port": 22}]})
+        block = egress[1]["to"][0]["ipBlock"]
         self.assertEqual(block["cidr"], "0.0.0.0/0")
         self.assertIn("10.0.0.0/8", block["except"])
         self.assertIn("192.168.0.0/16", block["except"])
-        self.assertEqual(egress[0]["ports"], [{"protocol": "TCP", "port": 443}])
+        self.assertEqual(egress[1]["ports"], [{"protocol": "TCP", "port": 443}])
         ingress = main["spec"]["ingress"][0]["from"][0]["podSelector"]["matchLabels"]
         self.assertEqual(ingress["app.kubernetes.io/name"], "agent-host-smoke")
 
@@ -135,6 +149,7 @@ class AgentHostFlux(unittest.TestCase):
         self.assertEqual(auth["role"], "agent-host-${AGENT_HOST_INSTANCE}-eso")
         keys = [item["remoteRef"]["key"] for doc in load_all(BASE / "external-secrets.yaml")
                 for item in doc["spec"]["data"]]
+        self.assertIn("k8s/agent-host-${AGENT_HOST_INSTANCE}/bb-ssh", keys)
         self.assertTrue(keys)
         self.assertFalse(any(key.endswith("/cli") for key in keys))
         self.assertTrue(all(key.startswith("k8s/agent-host-${AGENT_HOST_INSTANCE}/") for key in keys))
@@ -146,6 +161,22 @@ class AgentHostFlux(unittest.TestCase):
         self.assertEqual(release["spec"]["values"]["image"], "${AGENT_HOST_IMAGE}")
         self.assertEqual(release["spec"]["chart"]["spec"]["chart"], "./projects/home/kubernetes/agent-host/chart")
         self.assertEqual(release["spec"]["upgrade"]["remediation"]["strategy"], "rollback")
+
+    def test_work_overlay_reads_workspace_and_mcp_secrets_from_instance_paths(self):
+        kustomization = yaml.safe_load((WORK / "kustomization.yaml").read_text())
+        self.assertIn("external-secrets.yaml", kustomization["resources"])
+        docs = {doc["metadata"]["name"]: doc for doc in load_all(WORK / "external-secrets.yaml")}
+        self.assertEqual(set(docs), {"agent-host-workspace", "agent-host-mcp-env"})
+        workspace = {item["secretKey"]: item["remoteRef"] for item in docs["agent-host-workspace"]["spec"]["data"]}
+        self.assertEqual(workspace["AGENT_HOST_WORKSPACE_URL"], {"key": "k8s/agent-host-work/workspace", "property": "url"})
+        self.assertEqual(workspace["AGENT_HOST_WORKSPACE_TOKEN"], {"key": "k8s/agent-host-work/workspace", "property": "token"})
+        self.assertEqual(docs["agent-host-mcp-env"]["spec"]["dataFrom"], [{"extract": {"key": "k8s/agent-host-work/mcp-env"}}])
+        config = yaml.safe_load((WORK / "instance" / "agent.yaml").read_text())
+        self.assertEqual(config["workspace"]["url_env"], "AGENT_HOST_WORKSPACE_URL")
+        self.assertEqual(config["workspace"]["token_env"], "AGENT_HOST_WORKSPACE_TOKEN")
+        self.assertNotIn("AGENT_HOST_WORKSPACE_TOKEN", config["runner"]["process"].get("env_passthrough", []))
+        self.assertEqual(config["mcp_env_dir"], "/run/secrets/agent-host/mcp-env")
+        self.assertEqual(config["bb"]["key_file"], "/run/secrets/agent-host/bb-ssh/id_ed25519")
 
     def test_work_overlay_ships_values_and_the_instance_config(self):
         kustomization = yaml.safe_load((WORK / "kustomization.yaml").read_text())
@@ -184,7 +215,7 @@ class PersonalInstance(unittest.TestCase):
         pod = one(self.docs(), "Deployment")["spec"]["template"]["spec"]
         env = {item["name"] for item in pod["containers"][0]["env"]}
         self.assertEqual(env, {"TZ", "HOME", "AGENT_HOST_API_KEY", "HOME_MCP_TOKEN",
-                               "MUSIC_MCP_TOKEN", "INFRA_MCP_TOKEN"})
+                               "MUSIC_MCP_TOKEN", "INFRA_MCP_TOKEN", "BB_SSH_ADDR"})
 
     def test_network_admits_callers_and_reaches_only_home_services(self):
         main = one(self.docs(), "NetworkPolicy", "agent-host-personal")
@@ -199,6 +230,7 @@ class PersonalInstance(unittest.TestCase):
         self.assertIn(("${HAOS_IP}/32", 8095), ports)
         self.assertIn((None, 8080), ports)
         self.assertIn(("0.0.0.0/0", 443), ports)
+        self.assertIn(("${BB_CT_IP}/32", 22), ports)
 
     def test_overlay_ships_every_projected_file(self):
         kustomization = yaml.safe_load((PERSONAL / "kustomization.yaml").read_text())

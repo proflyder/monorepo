@@ -6,6 +6,11 @@ bb_profile: personal
 skills:
   dir: skills
   enabled: [report, alert]
+bb:
+  listen: 127.0.0.1:8650
+  address_env: BB_SSH_ADDR
+  key_file: /run/secrets/agent-host/bb-ssh/id_ed25519
+  known_hosts_file: /run/secrets/agent-host/bb-ssh/known_hosts
 mcp_servers:
   home:
     url: http://${HAOS_IP}:8123/api/mcp
@@ -56,6 +61,7 @@ toolsets:
     - mcp__infra__phone_find
     - mcp__infra__phone_notify
     - mcp__infra__phone_list
+  bb-threads: ["mcp__bb__*"]
   bb:
     - mcp__infra__bb_status
     - mcp__infra__bb_prepare_spawn
@@ -81,14 +87,14 @@ channels:
       effort: low
   telegram:
     prompt_file: prompts/telegram.md
-    toolsets: [home, music, infra-read, infra-restart, time, phone, bb]
+    toolsets: [home, music, infra-read, infra-restart, time, phone, bb, bb-threads]
     deny_tools: *home_time_writers
     skills: [report, alert]
     process: warm
     quote_context: true
   app:
     prompt_file: prompts/app.md
-    toolsets: [home, music, infra-read, infra-restart, time, phone, bb]
+    toolsets: [home, music, infra-read, infra-restart, time, phone, bb, bb-threads]
     deny_tools: *home_time_writers
     skills: [report, alert]
     process: warm

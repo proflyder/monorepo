@@ -78,7 +78,7 @@ mcp-gateway --ssh bb@CT103--> /usr/local/bin/bb-dispatch
 живут только на CT. Контракт плагина — `solutions/bb-home-dispatcher/README.md`.
 
 Мост: stdin — один JSON ≤ 16 KiB с `method` из `targets`, `status`,
-`validate_spawn`, `spawn`, `send`, `turn_result`, `updates`; stdout — ответ
+`validate_spawn`, `spawn`, `send`, `turn_result`, `updates`, `stop`; stdout — ответ
 плагина или `{"ok":false,"code":…,"speech":…}`. Exit: `0` плагин ответил
 (даже 4xx/5xx), `1` транспорт (`bridge_error`), `2` отказ без обращения к bb
 (`body_too_large`, `unknown_method`, `invalid_request`), `3` мост не настроен.
@@ -89,6 +89,14 @@ mcp-gateway --ssh bb@CT103--> /usr/local/bin/bb-dispatch
 плагина), необязательный `env` с `BB_DISPATCH_URL` (по умолчанию
 `http://127.0.0.1:38886`, только loopback без учётных данных) и
 `BB_DISPATCH_TIMEOUT` (1–120 с, по умолчанию 15).
+
+Клиенты экземпляров ассистента: forced command
+`/usr/local/bin/bb-dispatch --client <id>` (`install-bb.sh --dispatch-client
+<id>` вместе с `--dispatch-pubkey`/`--dispatch-from`). Тогда мост подписывает
+запрос секретом `clients/<id>.hmac` из того же каталога (`0600`), добавляет
+заголовок `x-bb-dispatch-client` и никогда не берёт общий `hmac`; другие
+аргументы или отсутствующий файл — exit `3`. Тот же секрет и профили клиента —
+в настройке `clients` плагина.
 
 Раскатка:
 
