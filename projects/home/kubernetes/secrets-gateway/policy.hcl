@@ -137,3 +137,19 @@ path "secret/metadata/k8s/agent-host-work" {
 path "secret/metadata/k8s/agent-host-work/*" {
   capabilities = ["deny"]
 }
+
+path "secret/data/k8s/agent-host-personal" {
+  capabilities = ["deny"]
+}
+
+path "secret/data/k8s/agent-host-personal/*" {
+  capabilities = ["deny"]
+}
+
+path "secret/metadata/k8s/agent-host-personal" {
+  capabilities = ["deny"]
+}
+
+path "secret/metadata/k8s/agent-host-personal/*" {
+  capabilities = ["deny"]
+}

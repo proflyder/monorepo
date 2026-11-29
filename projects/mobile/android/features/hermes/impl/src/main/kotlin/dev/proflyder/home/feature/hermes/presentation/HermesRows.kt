@@ -3,6 +3,8 @@ package dev.proflyder.home.feature.hermes.presentation
 import android.content.Context
 import android.text.format.DateFormat
 import dev.proflyder.home.core.designsystem.Tone
+import dev.proflyder.home.core.model.AssistantChoice
+import dev.proflyder.home.core.model.AssistantInstance
 import dev.proflyder.home.core.model.HermesAgent
 import dev.proflyder.home.core.model.HermesAgentStatus
 import dev.proflyder.home.core.model.HermesAgents
@@ -25,7 +27,12 @@ import java.util.Date
 internal class HermesRows(private val context: Context) {
     private val separator get() = context.getString(R.string.hermes_separator)
 
-    fun overview(): List<HermesRow> = HermesSection.entries.map { section ->
+    fun overview(choice: AssistantChoice = AssistantChoice()): List<HermesRow> = when (choice.switchable) {
+        true -> assistants(choice) + header("sections", R.string.hermes_sections_title) + sections()
+        false -> sections()
+    }
+
+    private fun sections(): List<HermesRow> = HermesSection.entries.map { section ->
         HermesRow.Entry(
             key = "section:${section.route}",
             title = context.getString(section.titleRes),
@@ -33,6 +40,14 @@ internal class HermesRows(private val context: Context) {
             target = HermesSectionDestination(section),
         )
     }
+
+    private fun assistants(choice: AssistantChoice): List<HermesRow> =
+        listOf(header("assistants", R.string.hermes_assistants_title)) + choice.instances.map { assistantRow(choice, it) }
+
+    private fun assistantRow(choice: AssistantChoice, instance: AssistantInstance): HermesRow.Choice =
+        HermesRow.Choice("assistant:${instance.id}", instance.id, instance.title, choice.isSelected(instance))
+
+    private fun header(key: String, title: Int): HermesRow.Header = HermesRow.Header("header:$key", context.getString(title))
 
     fun section(section: HermesSection, state: HermesState): List<HermesRow> = when (section) {
         HermesSection.AGENTS -> state.agents.value?.let(::agents).orEmpty()

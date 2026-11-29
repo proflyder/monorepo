@@ -72,6 +72,10 @@
 | `k8s/flux-system/settings` | Flux deployment settings (`NEXUS_HOST`, `NEXUS_PUBLIC_HOST`, `NODE_LAN_IP`, `HOME_DOMAIN`, `LAN_CIDR`, `HAOS_ADDRESS`, `PVE_NODE_TARGET`) | ESO → flux-system (postBuild substitution) |
 | `k8s/agent-host-work/api` | рабочий agent-host: `key` — bearer API (32+ случайных символа), им же ходит смоук после деплоя | ESO → agent-host-work (`SecretStore openbao`, `agent-host-api`) |
 | `k8s/agent-host-work/telegram` | рабочий agent-host: `token` бота, `owner_id` — единственный разрешённый числовой id владельца | ESO → agent-host-work (`agent-host-telegram`) |
+| `k8s/agent-host-personal/api` | личный agent-host: `key` — bearer API, им же ходит смоук | ESO → agent-host-personal (`agent-host-api`) |
+| `k8s/agent-host-personal/telegram` | личный agent-host: `token`, `owner_id` (используется после cutover) | ESO → agent-host-personal (`agent-host-telegram`) |
+| `k8s/agent-host-personal/mcp` | личный agent-host: `home_token` (HA), `music_token` (MA), `infra_token` (mcp-gateway) | ESO → agent-host-personal (`agent-host-mcp`) |
+| `k8s/home-assistant/assistant-keys` | копии ключей API экземпляров: `work`, `personal` | ESO → home-assistant (`assistant-keys`: voice-proxy, mcp-gateway) |
 | `k8s/home-assistant/ha-bridge-ha` | HA long-lived token for ha-bridge | ESO → home-assistant |
 | `k8s/home-assistant/ha-config-sync` | HAOS forced-command agent key and pinned host key for ha-config-sync | ESO → home-assistant |
 | `k8s/home-assistant/hermes-config` | Hermes renderer private values: `private.yaml` (real HA/MA endpoints, Telegram owner chat id) | ESO → home-assistant (`hermes-config-private`) |
@@ -96,8 +100,8 @@
 
 ### Изоляция рабочего agent-host
 
-`secret/k8s/agent-host-work/*` читает только роль Kubernetes auth
-`agent-host-work-eso` (ServiceAccount `agent-host-work/agent-host-secrets`,
+`secret/k8s/agent-host-{work,personal}/*` читают только роли Kubernetes auth
+`agent-host-<instance>-eso` (ServiceAccount `agent-host-work/agent-host-secrets`,
 политика `agent-host-work-eso`, `read` без `list`). Общая роль ESO
 (`k8s-read`) и secrets-gateway получают на этот путь `deny`;
 `ClusterSecretStore openbao` не обслуживает namespace `agent-host-work`

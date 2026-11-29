@@ -89,3 +89,7 @@ spec:
         - name: config
           configMap:
             name: {{ required "instanceConfigMap is required" .Values.instanceConfigMap | quote }}
+            {{- with .Values.configItems }}
+            items:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}

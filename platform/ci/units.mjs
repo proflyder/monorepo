@@ -729,11 +729,12 @@ export const config = {
     {
       id: "agent-host-deploy",
       platform: "python",
-      title: "projects/home/kubernetes/agent-host (instance chart, Flux base and work overlay)",
+      title: "projects/home/kubernetes/agent-host (instance chart, Flux base, work and personal overlays)",
       paths: [
         "projects/home/kubernetes/agent-host/chart/**",
         "projects/home/kubernetes/agent-host/flux/**",
         "projects/home/kubernetes/agent-host/work/**",
+        "projects/home/kubernetes/agent-host/personal/**",
         "projects/home/kubernetes/agent-host/README.md",
       ],
       python: {
@@ -1086,7 +1087,7 @@ export const config = {
     {
       id: "agent-host",
       platform: "bazel",
-      title: "solutions/agent-host (Rust assistant host over a CLI agent) + work instance deployment",
+      title: "solutions/agent-host (Rust assistant host over a CLI agent) + instance deployments",
       paths: [
         "solutions/agent-host/**",
         "projects/home/kubernetes/agent-host/**",

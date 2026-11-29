@@ -22,6 +22,8 @@ pub struct InstanceConfig {
     pub state_dir: PathBuf,
     pub persona_file: PathBuf,
     #[serde(default)]
+    pub context_files: Vec<PathBuf>,
+    #[serde(default)]
     pub bb_profile: Option<String>,
     #[serde(default)]
     pub skills: Skills,
@@ -155,6 +157,8 @@ pub struct Channel {
     pub quote_context: bool,
     #[serde(default)]
     pub builtin_tools: Vec<String>,
+    #[serde(default)]
+    pub turn_params: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -285,6 +289,7 @@ impl InstanceConfig {
         };
         join(&mut self.state_dir);
         join(&mut self.persona_file);
+        self.context_files.iter_mut().for_each(join);
         if let Some(database) = self.api.as_mut().and_then(|api| api.database.as_mut()) {
             join(database);
         }
@@ -414,8 +419,14 @@ impl InstanceConfig {
                 RunnerConfig::CliRpc(runner) => {
                     strings.extend(runner.args.iter().flatten().map(String::as_str));
                     strings.extend(runner.mcp_server_args.iter().flatten().map(String::as_str));
+                    let channel_params: Vec<_> = self
+                        .channels
+                        .values()
+                        .map(|channel| &channel.turn_params)
+                        .collect();
                     let params = serde_json::to_string(&runner.thread_params).unwrap_or_default()
-                        + &serde_json::to_string(&runner.turn_params).unwrap_or_default();
+                        + &serde_json::to_string(&runner.turn_params).unwrap_or_default()
+                        + &serde_json::to_string(&channel_params).unwrap_or_default();
                     return check_forbidden(process, strings.into_iter().chain([params.as_str()]));
                 }
                 RunnerConfig::Fake => {}

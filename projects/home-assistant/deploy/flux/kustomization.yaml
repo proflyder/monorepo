@@ -4,3 +4,11 @@ resources:
   - helmrelease.yaml
   - external-secret-hermes-config.yaml
   - external-secret-hermes-chat-relay.yaml
+  - external-secret-assistant-keys.yaml
+configMapGenerator:
+  - name: assistant-routes
+    namespace: home-assistant
+    files:
+      - routes.yaml=assistant-routes.yaml
+    options:
+      disableNameSuffixHash: true

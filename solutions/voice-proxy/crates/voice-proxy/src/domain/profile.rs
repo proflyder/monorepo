@@ -8,6 +8,8 @@ pub enum Profile {
     Personal,
 }
 
+pub const PROFILES: [Profile; 2] = [Profile::Work, Profile::Personal];
+
 impl Profile {
     #[must_use]
     pub const fn as_str(self) -> &'static str {

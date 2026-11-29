@@ -44,6 +44,7 @@ pub struct Options {
     pub system: Option<Arc<crate::system::Dashboard>>,
     pub chat: Option<Arc<crate::chat::Chat>>,
     pub hermes: Option<Arc<crate::hermes::Panel>>,
+    pub assistants: Option<Arc<crate::assistants::Assistants>>,
     pub chat_alerts_token: Option<String>,
     pub groups: Vec<Arc<dyn ToolGroup>>,
     pub deps: Arc<Deps>,
@@ -130,11 +131,15 @@ pub fn router(options: Options) -> Router {
         if let Some(dashboard) = options.system {
             surface = surface.merge(gated(crate::system::router(dashboard), Module::System));
         }
-        if let Some(chat) = options.chat {
-            surface = surface.merge(gated(crate::chat::router(chat), Module::Chat));
-        }
-        if let Some(panel) = options.hermes {
-            surface = surface.merge(gated(crate::hermes::router(panel), Module::Chat));
+        if let Some(assistants) = options.assistants {
+            surface = surface.merge(gated(crate::assistants::router(assistants), Module::Chat));
+        } else {
+            if let Some(chat) = options.chat {
+                surface = surface.merge(gated(crate::chat::router(chat), Module::Chat));
+            }
+            if let Some(panel) = options.hermes {
+                surface = surface.merge(gated(crate::hermes::router(panel), Module::Chat));
+            }
         }
         app = app.merge(surface);
     }
@@ -358,6 +363,7 @@ fn route_of(path: &str) -> &str {
         "/v1/hermes/voice" => "/v1/hermes/voice",
         "/v1/hermes/skills" => "/v1/hermes/skills",
         "/v1/hermes/toolsets" => "/v1/hermes/toolsets",
+        "/v1/instances" => "/v1/instances",
         "/healthz" => "/healthz",
         "/readyz" => "/readyz",
         "/metrics" => "/metrics",

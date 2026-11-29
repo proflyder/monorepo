@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../flux/base
+  - external-secret-mcp.yaml
+configMapGenerator:
+  - name: agent-host-personal-values
+    namespace: flux-system
+    files:
+      - values.yaml
+    options:
+      disableNameSuffixHash: true
+  - name: agent-host-personal-instance
+    namespace: agent-host-personal
+    files:
+      - instance/agent.yaml
+      - instance/persona.md
+      - instance/context.md
+      - prompt-voice.md=instance/prompts/voice.md
+      - prompt-telegram.md=instance/prompts/telegram.md
+      - prompt-app.md=instance/prompts/app.md
+      - skill-report.md=instance/skills/report/SKILL.md
+      - skill-alert.md=instance/skills/alert/SKILL.md
+    options:
+      disableNameSuffixHash: true

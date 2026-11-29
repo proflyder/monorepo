@@ -9,6 +9,7 @@ import yaml
 CHART = Path(__file__).resolve().parent
 ROOT = CHART.parent
 WORK = ROOT / "work"
+PERSONAL = ROOT / "personal"
 BASE = ROOT / "flux" / "base"
 IMAGE = "ghcr.io/proflyder/agent-host@sha256:" + "a" * 64
 
@@ -16,6 +17,12 @@ IMAGE = "ghcr.io/proflyder/agent-host@sha256:" + "a" * 64
 def work_values():
     values = yaml.safe_load((WORK / "values.yaml").read_text())
     values["instanceConfigMap"] = "agent-host-work-instance"
+    return values
+
+
+def personal_values():
+    values = yaml.safe_load((PERSONAL / "values.yaml").read_text())
+    values["instanceConfigMap"] = "agent-host-personal-instance"
     return values
 
 
@@ -158,6 +165,64 @@ class AgentHostFlux(unittest.TestCase):
         self.assertEqual(login["credentials_file"], process["env"]["CLAUDE_CONFIG_DIR"] + "/.credentials.json")
         self.assertEqual(process["env"]["HTTPS_PROXY"], "http://" + config["egress"]["listen"])
         self.assertIn("api.telegram.org", config["egress"]["allow_hosts"])
+
+
+@unittest.skipUnless(shutil.which("helm"), "Helm is required for chart contracts")
+class PersonalInstance(unittest.TestCase):
+    def docs(self):
+        return documents(personal_values(), "personal")
+
+    def test_config_files_are_projected_into_directories(self):
+        pod = one(self.docs(), "Deployment")["spec"]["template"]["spec"]
+        config = next(volume for volume in pod["volumes"] if volume["name"] == "config")
+        paths = {item["key"]: item["path"] for item in config["configMap"]["items"]}
+        self.assertEqual(paths["skill-report.md"], "skills/report/SKILL.md")
+        self.assertEqual(paths["prompt-voice.md"], "prompts/voice.md")
+        self.assertEqual(paths["agent.yaml"], "agent.yaml")
+
+    def test_mcp_tokens_and_api_key_come_from_secrets_without_telegram(self):
+        pod = one(self.docs(), "Deployment")["spec"]["template"]["spec"]
+        env = {item["name"] for item in pod["containers"][0]["env"]}
+        self.assertEqual(env, {"TZ", "HOME", "AGENT_HOST_API_KEY", "HOME_MCP_TOKEN",
+                               "MUSIC_MCP_TOKEN", "INFRA_MCP_TOKEN"})
+
+    def test_network_admits_callers_and_reaches_only_home_services(self):
+        main = one(self.docs(), "NetworkPolicy", "agent-host-personal")
+        sources = main["spec"]["ingress"][0]["from"]
+        self.assertIn({"ipBlock": {"cidr": "${NODE_LAN_IP}/32"}}, sources)
+        gateway = [peer for peer in sources if "namespaceSelector" in peer]
+        self.assertEqual(gateway[0]["podSelector"]["matchLabels"]["app.kubernetes.io/name"], "mcp-gateway")
+        egress = main["spec"]["egress"]
+        ports = {(rule["to"][0].get("ipBlock", {}).get("cidr"), port["port"])
+                 for rule in egress for port in rule["ports"]}
+        self.assertIn(("${HAOS_IP}/32", 8123), ports)
+        self.assertIn(("${HAOS_IP}/32", 8095), ports)
+        self.assertIn((None, 8080), ports)
+        self.assertIn(("0.0.0.0/0", 443), ports)
+
+    def test_overlay_ships_every_projected_file(self):
+        kustomization = yaml.safe_load((PERSONAL / "kustomization.yaml").read_text())
+        generator = next(item for item in kustomization["configMapGenerator"]
+                         if item["name"] == "agent-host-personal-instance")
+        keys = {entry.split("=", 1)[0].split("/")[-1] for entry in generator["files"]}
+        projected = {item["key"] for item in personal_values()["configItems"]}
+        self.assertEqual(keys, projected)
+        for entry in generator["files"]:
+            self.assertTrue((PERSONAL / entry.split("=", 1)[-1]).is_file(), entry)
+
+    def test_instance_config_runs_the_rpc_cli_without_telegram(self):
+        config = yaml.safe_load((PERSONAL / "instance" / "agent.yaml").read_text())
+        self.assertEqual(config["instance"], "personal")
+        self.assertEqual(config["runner"]["kind"], "cli-rpc")
+        self.assertNotIn("telegram", config)
+        self.assertEqual(config["runner"]["login"]["args"], [["login", "--device-auth"]])
+        process = config["runner"]["process"]
+        self.assertEqual(config["runner"]["login"]["credentials_file"],
+                         process["env"]["CODEX_HOME"] + "/auth.json")
+        self.assertEqual(set(process["env_passthrough"]) - {"TZ"},
+                         {"HOME_MCP_TOKEN", "MUSIC_MCP_TOKEN", "INFRA_MCP_TOKEN"})
+        self.assertEqual(config["api"]["sessions_channel"], "app")
+        self.assertEqual(config["api"]["completions_channel"], "voice")
 
 
 if __name__ == "__main__":

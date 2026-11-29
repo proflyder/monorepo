@@ -25,6 +25,75 @@ use crate::metrics::SharedMetrics;
 
 pub const PROFILE_PERSONAL: &str = "personal";
 pub const PROFILE_WORK: &str = "work";
+pub const DEFAULT_PROFILE_ROUTES: &str = "personal=assistant_agent_mode,work=thread";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileRoute {
+    Assistant,
+    AssistantAgentMode,
+    Thread,
+}
+
+impl ProfileRoute {
+    fn parse(value: &str) -> Option<Self> {
+        [
+            ("assistant", Self::Assistant),
+            ("assistant_agent_mode", Self::AssistantAgentMode),
+            ("thread", Self::Thread),
+        ]
+        .into_iter()
+        .find_map(|(name, route)| (name == value).then_some(route))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileRoutes {
+    routes: Vec<(&'static str, ProfileRoute)>,
+}
+
+impl ProfileRoutes {
+    pub fn parse(spec: &str) -> Result<Self, String> {
+        let routes = spec
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(parse_route)
+            .collect::<Result<Vec<_>, _>>()?;
+        [PROFILE_PERSONAL, PROFILE_WORK]
+            .into_iter()
+            .find(|profile| !routes.iter().any(|(known, _)| known == profile))
+            .map_or(Ok(Self { routes }), |missing| {
+                Err(format!("voice profile routes: {missing} has no route"))
+            })
+    }
+
+    #[must_use]
+    pub fn route(&self, profile: &str) -> ProfileRoute {
+        self.routes
+            .iter()
+            .find_map(|(known, route)| (*known == profile).then_some(*route))
+            .unwrap_or(ProfileRoute::Assistant)
+    }
+
+    #[must_use]
+    pub fn uses_thread(&self) -> bool {
+        self.routes
+            .iter()
+            .any(|(_, route)| *route == ProfileRoute::Thread)
+    }
+}
+
+fn parse_route(entry: &str) -> Result<(&'static str, ProfileRoute), String> {
+    let (profile, route) = entry
+        .split_once('=')
+        .ok_or_else(|| format!("voice profile route {entry:?} must be profile=route"))?;
+    let profile = normalize_profile(profile)
+        .filter(|_| !profile.trim().is_empty())
+        .ok_or_else(|| format!("voice profile route {entry:?}: unknown profile"))?;
+    let route = ProfileRoute::parse(route.trim())
+        .ok_or_else(|| format!("voice profile route {entry:?}: unknown route"))?;
+    Ok((profile, route))
+}
 
 pub const MAX_TEXT_RUNES: usize = 2000;
 
@@ -182,6 +251,7 @@ impl Limiter for TokenBucket {
 pub struct Options {
     pub dispatcher: Arc<dyn Dispatcher>,
     pub work_thread_id: String,
+    pub routes: ProfileRoutes,
     pub mode: Arc<AgentMode>,
     pub metrics: SharedMetrics,
     pub clock: Arc<dyn Clock>,
@@ -194,6 +264,7 @@ pub struct Options {
 struct Handler {
     dispatcher: Arc<dyn Dispatcher>,
     work_thread_id: String,
+    routes: ProfileRoutes,
     mode: Arc<AgentMode>,
     metrics: SharedMetrics,
     clock: Arc<dyn Clock>,
@@ -208,6 +279,7 @@ impl Handler {
         Self {
             dispatcher: options.dispatcher,
             work_thread_id: options.work_thread_id.trim().to_owned(),
+            routes: options.routes,
             mode: options.mode,
             metrics: options.metrics,
             clock: options.clock,
@@ -301,7 +373,8 @@ async fn utterance(Extension(handler): Extension<Arc<Handler>>, body: Bytes) -> 
         return write(StatusCode::OK, UtteranceResponse::local(speech::MODE_OFF));
     }
 
-    if profile == PROFILE_WORK {
+    let route = handler.routes.route(profile);
+    if route == ProfileRoute::Thread {
         if handler.work_thread_id.is_empty() {
             handler.observe("work", profile, "failure", "", chars);
             return write(
@@ -328,7 +401,11 @@ async fn utterance(Extension(handler): Extension<Arc<Handler>>, body: Bytes) -> 
         .await;
     }
 
-    if let Some(thread_id) = handler.mode.active() {
+    if let Some(thread_id) = handler
+        .mode
+        .active()
+        .filter(|_| route == ProfileRoute::AssistantAgentMode)
+    {
         return send(
             &handler,
             &thread_id,
@@ -614,6 +691,75 @@ fn write_json(status: StatusCode, value: &serde_json::Value) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_routes_come_from_the_table() {
+        let routes =
+            ProfileRoutes::parse("personal=assistant_agent_mode, work=assistant").expect("routes");
+        assert_eq!(routes.route(PROFILE_WORK), ProfileRoute::Assistant);
+        assert_eq!(
+            routes.route(PROFILE_PERSONAL),
+            ProfileRoute::AssistantAgentMode
+        );
+        assert!(!routes.uses_thread());
+        let default = ProfileRoutes::parse(DEFAULT_PROFILE_ROUTES).expect("default");
+        assert_eq!(default.route(PROFILE_WORK), ProfileRoute::Thread);
+        assert!(default.uses_thread());
+        assert!(ProfileRoutes::parse("personal=assistant").is_err());
+        assert!(ProfileRoutes::parse("personal=assistant,work=somewhere").is_err());
+        assert!(ProfileRoutes::parse("personal=assistant,office=assistant,work=thread").is_err());
+    }
+
+    struct NoDispatcher;
+
+    impl Dispatcher for NoDispatcher {
+        fn send(&self, _: SendRequest) -> BbFuture<'_, Result<SendResult, BbError>> {
+            Box::pin(async { Err(BbError::new("unused", "unused")) })
+        }
+
+        fn turn_result(
+            &self,
+            _: TurnResultRequest,
+        ) -> BbFuture<'_, Result<TurnResultResult, BbError>> {
+            Box::pin(async { Err(BbError::new("unused", "unused")) })
+        }
+
+        fn updates(&self, _: BbUpdatesRequest) -> BbFuture<'_, Result<UpdatesResult, BbError>> {
+            Box::pin(async { Err(BbError::new("unused", "unused")) })
+        }
+    }
+
+    #[tokio::test]
+    async fn work_goes_to_its_assistant_even_in_personal_agent_mode() {
+        use tower::ServiceExt as _;
+        let mode = Arc::new(AgentMode::new());
+        mode.enter("thr_personal_agent");
+        let app: Router = router(Options {
+            dispatcher: Arc::new(NoDispatcher),
+            work_thread_id: String::new(),
+            routes: ProfileRoutes::parse("personal=assistant_agent_mode,work=assistant")
+                .expect("routes"),
+            mode,
+            metrics: Arc::new(crate::metrics::Metrics::new()),
+            clock: Arc::new(crate::domain::clock::SystemClock),
+            limiter: Arc::new(AllowAll),
+            poll_interval: Duration::from_millis(1),
+            max_wait: Duration::from_secs(1),
+            updates_wait: Duration::from_secs(1),
+        });
+        let request = axum::extract::Request::post("/v1/voice/utterance")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                r#"{"text":"статус задачи","profile":"work"}"#,
+            ))
+            .expect("request");
+        let response = app.oneshot(request).await.expect("response");
+        let body = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .expect("body");
+        let answer: UtteranceResponse = serde_json::from_slice(&body).expect("json");
+        assert_eq!(answer.route, Route::Hermes);
+    }
 
     #[test]
     fn updates_wait_leaves_headroom_and_caps_at_ten_seconds() {

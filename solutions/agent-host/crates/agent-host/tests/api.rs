@@ -195,6 +195,7 @@ async fn completions_stream_and_continue_through_the_voice_proxy() {
     let upstream =
         voice_proxy::relay::Upstream::new(&server.base, Duration::from_secs(20)).expect("upstream");
     let proxy = Arc::new(voice_proxy::api::Proxy::new(voice_proxy::api::Options {
+        targets: voice_proxy::relay::Targets::new(),
         upstream,
         reasoning_effort: "low".to_owned(),
         max_body: 10 << 20,

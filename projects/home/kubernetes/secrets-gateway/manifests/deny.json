@@ -5,6 +5,7 @@
     "k8s/flux-system",
     "k8s/home-assistant/scheduler-auth",
     "k8s/home-assistant/secrets-gateway",
-    "k8s/agent-host-work"
+    "k8s/agent-host-work",
+    "k8s/agent-host-personal"
   ]
 }

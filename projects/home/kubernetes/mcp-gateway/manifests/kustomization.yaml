@@ -13,6 +13,7 @@ configMapGenerator:
       - catalog.yaml
       - bb-targets.yaml
       - chat-prompt.txt
+      - assistants.yaml
 patches:
   - target:
       kind: PersistentVolumeClaim

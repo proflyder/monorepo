@@ -43,6 +43,7 @@ fn new_router(_scenario: &str) -> Router {
         Upstream::new(upstream_url(), std::time::Duration::from_secs(5)).expect("upstream client");
     let proxy = Arc::new(Proxy::new(Options {
         upstream,
+        targets: crate::relay::Targets::new(),
         reasoning_effort: "low".to_owned(),
         max_body: 10 << 20,
         cancel_phrases: crate::domain::cancel::DEFAULT_CANCEL_PHRASES

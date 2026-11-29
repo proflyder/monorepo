@@ -1,8 +1,11 @@
 package dev.proflyder.home.feature.hermes
 
+import dev.proflyder.home.core.model.AssistantChoice
+import dev.proflyder.home.core.model.AssistantInstance
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.navigation.Route
+import dev.proflyder.home.core.network.AssistantSwitch
 import dev.proflyder.home.core.network.HermesPanelClient
 import dev.proflyder.home.feature.hermes.data.HttpHermesRepository
 import dev.proflyder.home.feature.hermes.presentation.HermesEvent
@@ -46,6 +49,22 @@ class HermesViewModelTest {
         override suspend fun toolsets() = Outcome.Success(HermesFixtures.toolsets)
     }
 
+    private class FakeSwitch : AssistantSwitch {
+        val mutable = MutableStateFlow(AssistantChoice())
+        override val choice: StateFlow<AssistantChoice> = mutable
+        var refreshes = 0
+        val selected = mutableListOf<String>()
+
+        override fun refresh() {
+            refreshes += 1
+        }
+
+        override fun select(id: String) {
+            selected += id
+            mutable.value = mutable.value.copy(selectedId = id)
+        }
+    }
+
     @Before
     fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
 
@@ -55,7 +74,7 @@ class HermesViewModelTest {
     @Test
     fun theScreenMirrorsTheRepositoryAndForwardsRefreshes() = runTest(UnconfinedTestDispatcher()) {
         val repository = FakeRepository()
-        val viewModel = HermesViewModel(repository)
+        val viewModel = HermesViewModel(repository, FakeSwitch())
         viewModel.dispatch(HermesIntent.Refresh(HermesPanel.VOICE))
         assertEquals(listOf(HermesPanel.VOICE), repository.refreshed)
 
@@ -66,7 +85,7 @@ class HermesViewModelTest {
     @Test
     fun aFailedRefreshWithDataIsReportedOnceAndAFirstFailureIsNot() = runTest(UnconfinedTestDispatcher()) {
         val repository = FakeRepository()
-        val viewModel = HermesViewModel(repository)
+        val viewModel = HermesViewModel(repository, FakeSwitch())
         val events = mutableListOf<HermesEvent>()
         backgroundScope.launch { viewModel.events.toList(events) }
         val down = RemoteFailure.Offline("down")
@@ -82,7 +101,7 @@ class HermesViewModelTest {
 
     @Test
     fun openingARowEmitsAScreenRoute() = runTest(UnconfinedTestDispatcher()) {
-        val viewModel = HermesViewModel(FakeRepository())
+        val viewModel = HermesViewModel(FakeRepository(), FakeSwitch())
         val events = mutableListOf<HermesEvent>()
         backgroundScope.launch { viewModel.events.toList(events) }
         val destination = HermesSectionDestination(HermesSection.REPORTS)
@@ -92,12 +111,12 @@ class HermesViewModelTest {
 
     @Test
     fun theRepositoryKeepsTheLastValueWhenARefreshFails() = runTest(UnconfinedTestDispatcher()) {
-        val repository = HttpHermesRepository(FakeClient(Outcome.Success(HermesFixtures.voice)), backgroundScope)
+        val repository = HttpHermesRepository(FakeClient(Outcome.Success(HermesFixtures.voice)), backgroundScope, FakeSwitch())
         repository.refresh(HermesPanel.VOICE)
         assertEquals(HermesFixtures.voice, repository.state.value.voice.value)
         assertFalse(repository.state.value.voice.loading)
 
-        val failing = HttpHermesRepository(FakeClient(Outcome.Failure(RemoteFailure.Offline("down"))), backgroundScope)
+        val failing = HttpHermesRepository(FakeClient(Outcome.Failure(RemoteFailure.Offline("down"))), backgroundScope, FakeSwitch())
         failing.refresh(HermesPanel.VOICE)
         assertNull(failing.state.value.voice.value)
         assertEquals(RemoteFailure.Offline("down"), failing.state.value.voice.failure)
@@ -107,12 +126,35 @@ class HermesViewModelTest {
 
     @Test
     fun theCatalogPanelsLoadIndependently() = runTest(UnconfinedTestDispatcher()) {
-        val repository = HttpHermesRepository(FakeClient(Outcome.Success(HermesFixtures.voice)), backgroundScope)
+        val repository = HttpHermesRepository(FakeClient(Outcome.Success(HermesFixtures.voice)), backgroundScope, FakeSwitch())
         repository.refresh(HermesPanel.TOOLSETS)
         assertEquals(HermesFixtures.toolsets, repository.state.value.toolsets.value)
         assertNull(repository.state.value.skills.value)
         repository.refresh(HermesPanel.SKILLS)
         assertEquals(HermesFixtures.skills, repository.state.value.skills.value)
         assertFalse(repository.state.value.skills.loading)
+    }
+
+    @Test
+    fun theScreenLoadsTheDirectoryAndForwardsTheChoice() = runTest(UnconfinedTestDispatcher()) {
+        val switch = FakeSwitch()
+        val viewModel = HermesViewModel(FakeRepository(), switch)
+        assertEquals(1, switch.refreshes)
+        val choice = AssistantChoice(listOf(AssistantInstance("personal", "Личный"), AssistantInstance("work", "Рабочий")), "personal")
+        switch.mutable.value = choice
+        assertEquals(choice, viewModel.state.value.assistants)
+        viewModel.dispatch(HermesIntent.SelectAssistant("work"))
+        assertEquals(listOf("work"), switch.selected)
+    }
+
+    @Test
+    fun switchingTheAssistantDropsTheLoadedPanels() = runTest(UnconfinedTestDispatcher()) {
+        val switch = FakeSwitch()
+        switch.mutable.value = AssistantChoice(listOf(AssistantInstance("personal", "Личный")), "personal")
+        val repository = HttpHermesRepository(FakeClient(Outcome.Success(HermesFixtures.voice)), backgroundScope, switch)
+        repository.refresh(HermesPanel.VOICE)
+        assertEquals(HermesFixtures.voice, repository.state.value.voice.value)
+        switch.select("work")
+        assertNull(repository.state.value.voice.value)
     }
 }

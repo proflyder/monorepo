@@ -81,6 +81,17 @@ spec:
         - protocol: TCP
           port: 8098
     - to:
+        - namespaceSelector:
+            matchExpressions:
+              - key: proflyder.dev/agent-host-instance
+                operator: Exists
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: agent-host
+      ports:
+        - protocol: TCP
+          port: 8642
+    - to:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: secrets-gateway

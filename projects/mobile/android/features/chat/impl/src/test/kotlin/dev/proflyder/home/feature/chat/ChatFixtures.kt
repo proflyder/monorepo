@@ -12,6 +12,14 @@ import dev.proflyder.home.core.model.ChatPreview
 import dev.proflyder.home.core.model.ChatSession
 
 internal object ChatFixtures {
+    val assistants = dev.proflyder.home.core.model.AssistantChoice(
+        listOf(
+            dev.proflyder.home.core.model.AssistantInstance("personal", "Личный"),
+            dev.proflyder.home.core.model.AssistantInstance("work", "Рабочий"),
+        ),
+        selectedId = "personal",
+    )
+
     const val NOON = 1_795_129_665_000L
     private const val MINUTE = 60_000L
 

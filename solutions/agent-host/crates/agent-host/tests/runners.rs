@@ -482,6 +482,101 @@ async fn cli_rpc_translates_config_and_declines_unlisted_tools() {
     runner.shutdown().await;
 }
 
+async fn tool_server(tools: &'static [&'static str]) -> String {
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::response::IntoResponse;
+    let handler = move |headers: HeaderMap, body: String| async move {
+        let request: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+        let session_kept = request["method"] == "initialize"
+            || headers
+                .get("mcp-session-id")
+                .and_then(|value| value.to_str().ok())
+                == Some("s1");
+        if !session_kept {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        let id = request["id"].clone();
+        let result = match request["method"].as_str() {
+            Some("initialize") => {
+                serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {}})
+            }
+            Some("tools/list") => serde_json::json!({
+                "tools": tools.iter().map(|name| serde_json::json!({"name": name})).collect::<Vec<_>>()
+            }),
+            _ => return StatusCode::ACCEPTED.into_response(),
+        };
+        let reply = serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result});
+        (
+            [
+                ("mcp-session-id", "s1"),
+                ("content-type", "text/event-stream"),
+            ],
+            format!("event: message\ndata: {reply}\n\n"),
+        )
+            .into_response()
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move {
+        let app = axum::Router::new().route("/mcp", axum::routing::post(handler));
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{address}/mcp")
+}
+
+fn spawned_tools(setup: &Setup) -> String {
+    setup
+        .log_text()
+        .lines()
+        .find(|line| line.starts_with("spawn "))
+        .expect("spawn")
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_rpc_expands_partial_patterns_from_the_server_tool_list() {
+    let url = tool_server(&["GetLiveContext", "HassTurnOn", "StationAlarmSet"]).await;
+    let setup = Setup::new();
+    let mut config = setup.rpc("", "warm");
+    let home = config.mcp_servers.get_mut("home").expect("home");
+    home.url = url;
+    home.token_env = None;
+    config
+        .channels
+        .get_mut("voice")
+        .expect("voice")
+        .deny_tools
+        .push("mcp__home__Station*".into());
+    let runner = rpc_runner(&config);
+    one_turn(runner.as_ref(), "discover", "voice", "hello").await;
+    let spawn = spawned_tools(&setup);
+    assert!(
+        spawn.contains("--tool-server-tools home=[\"GetLiveContext\",\"HassTurnOn\"]"),
+        "{spawn}"
+    );
+    runner.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_rpc_closes_a_server_whose_tool_list_is_unavailable() {
+    let setup = Setup::new();
+    let mut config = setup.rpc("", "warm");
+    config.mcp_servers.get_mut("home").expect("home").url = "http://127.0.0.1:9/mcp".into();
+    config
+        .channels
+        .get_mut("voice")
+        .expect("voice")
+        .deny_tools
+        .push("mcp__home__Station*".into());
+    let runner = rpc_runner(&config);
+    one_turn(runner.as_ref(), "closed", "voice", "hello").await;
+    let spawn = spawned_tools(&setup);
+    assert!(spawn.contains("--tool-server-tools home=[]"), "{spawn}");
+    runner.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cli_rpc_records_the_native_thread_for_resume() {
     let setup = Setup::new();
@@ -519,6 +614,12 @@ fn example_configs_are_valid() {
             "../../projects/home/kubernetes/agent-host/work/instance/agent.yaml",
             "work",
             "telegram",
+        ),
+        (
+            "PERSONAL_INSTANCE_CONFIG",
+            "../../projects/home/kubernetes/agent-host/personal/instance/agent.yaml",
+            "personal",
+            "voice",
         ),
     ];
     for (variable, name, instance, channel) in examples {

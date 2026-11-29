@@ -88,35 +88,42 @@ fn resolve_channel(
 
 pub const SERVER_TOOLS_PLACEHOLDER: &str = "{server_tools}";
 
-pub fn server_tools(policy: &ChannelPolicy, server: &str) -> Result<Option<Vec<String>>, String> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServerTools {
+    All,
+    Exact(Vec<String>),
+    Discover,
+}
+
+#[must_use]
+pub fn server_tools(policy: &ChannelPolicy, server: &str) -> ServerTools {
     let prefix = format!("mcp__{server}__");
     let whole = format!("{prefix}*");
-    let targets_server = |pattern: &String| pattern.starts_with(&prefix);
-    if policy.allow.contains(&whole) {
-        if policy.deny.iter().any(targets_server) {
-            return Err(format!(
-                "MCP server {server}: deny patterns need exact allowed tool names instead of {whole}"
-            ));
-        }
-        return Ok(None);
+    let targets_server = |pattern: &&String| pattern.starts_with(&prefix);
+    let denies_server = policy.deny.iter().any(|pattern| targets_server(&pattern));
+    if policy.allow.contains(&whole) && !denies_server {
+        return ServerTools::All;
     }
-    let mut names = Vec::new();
-    for pattern in policy
-        .allow
+    let patterns: Vec<&String> = policy.allow.iter().filter(targets_server).collect();
+    if patterns.iter().any(|pattern| pattern.contains('*')) {
+        return ServerTools::Discover;
+    }
+    ServerTools::Exact(
+        patterns
+            .into_iter()
+            .filter(|pattern| policy.allows(pattern))
+            .map(|pattern| pattern[prefix.len()..].to_owned())
+            .collect(),
+    )
+}
+
+#[must_use]
+pub fn allowed_discovered(policy: &ChannelPolicy, server: &str, names: &[String]) -> Vec<String> {
+    names
         .iter()
-        .filter(|pattern| targets_server(pattern))
-    {
-        let name = &pattern[prefix.len()..];
-        if name.contains('*') {
-            return Err(format!(
-                "MCP server {server}: {pattern} must be an exact tool name or {whole}"
-            ));
-        }
-        if policy.allows(pattern) {
-            names.push(name.to_owned());
-        }
-    }
-    Ok(Some(names))
+        .filter(|name| policy.allows(&format!("mcp__{server}__{name}")))
+        .cloned()
+        .collect()
 }
 
 #[must_use]
@@ -146,7 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn server_tools_are_exact_or_unrestricted() {
+    fn server_tools_are_exact_unrestricted_or_discovered() {
         let policy = ChannelPolicy {
             allow: vec![
                 "mcp__home__*".into(),
@@ -156,12 +163,12 @@ mod tests {
             deny: vec!["mcp__infra__logs".into()],
             mcp_servers: vec![],
         };
-        assert_eq!(server_tools(&policy, "home"), Ok(None));
+        assert_eq!(server_tools(&policy, "home"), ServerTools::All);
         assert_eq!(
             server_tools(&policy, "infra"),
-            Ok(Some(vec!["status".into()]))
+            ServerTools::Exact(vec!["status".into()])
         );
-        assert_eq!(server_tools(&policy, "music"), Ok(Some(vec![])));
+        assert_eq!(server_tools(&policy, "music"), ServerTools::Exact(vec![]));
         assert_eq!(
             server_tools_value(Some(&["status".to_owned()])),
             "[\"status\"]"
@@ -172,13 +179,26 @@ mod tests {
             allow: vec!["mcp__infra__get_*".into()],
             ..ChannelPolicy::default()
         };
-        assert!(server_tools(&partial, "infra").is_err());
+        assert_eq!(server_tools(&partial, "infra"), ServerTools::Discover);
         let denied = ChannelPolicy {
-            allow: vec!["mcp__infra__*".into()],
-            deny: vec!["mcp__infra__restart".into()],
+            allow: vec!["mcp__home__*".into()],
+            deny: vec!["mcp__home__StationAlarm*".into()],
             mcp_servers: vec![],
         };
-        assert!(server_tools(&denied, "infra").is_err());
+        assert_eq!(server_tools(&denied, "home"), ServerTools::Discover);
+        let listed = [
+            "HassTurnOn".to_owned(),
+            "StationAlarmSet".to_owned(),
+            "GetLiveContext".to_owned(),
+        ];
+        assert_eq!(
+            allowed_discovered(&denied, "home", &listed),
+            vec!["HassTurnOn".to_owned(), "GetLiveContext".to_owned()]
+        );
+        assert_eq!(
+            allowed_discovered(&partial, "infra", &["get_a".to_owned(), "set_a".to_owned()]),
+            vec!["get_a".to_owned()]
+        );
     }
 
     #[test]

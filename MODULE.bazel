@@ -132,6 +132,13 @@ register_toolchains(
 
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
+http_archive(
+    name = "agent_rpc_cli_linux_amd64",
+    build_file_content = """exports_files(["codex-x86_64-unknown-linux-musl"], visibility = ["//visibility:public"])""",
+    sha256 = "a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392",
+    urls = ["https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-x86_64-unknown-linux-musl.tar.gz"],
+)
+
 _SENDSPIN_BAZEL = "//projects/station/pulsar/satellite/third_party/bazel"
 
 http_archive(

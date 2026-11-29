@@ -10,6 +10,7 @@ import dev.proflyder.home.core.network.StreamUnauthorizedException
 import dev.proflyder.home.core.runtime.Backoff
 import dev.proflyder.home.core.runtime.reconnecting
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -19,6 +20,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.withIndex
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
@@ -72,12 +77,24 @@ internal interface ChatSessionsRepository {
 internal class LiveChatSessionsRepository(
     private val client: ChatClient,
     private val scope: CoroutineScope,
+    private val instance: Flow<String?> = flowOf(null),
     private val backoff: Backoff = Backoff(),
 ) : ChatSessionsRepository {
     private val state = MutableStateFlow(SessionsSnapshot())
 
     override val sessions: StateFlow<SessionsSnapshot> by lazy {
-        merge(state, liveUpdates()).stateIn(scope, SharingStarted.WhileSubscribed(LIVE_STOP_MILLIS), state.value)
+        merge(state, instanceUpdates()).stateIn(scope, SharingStarted.WhileSubscribed(LIVE_STOP_MILLIS), state.value)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun instanceUpdates(): Flow<Nothing> = instance
+        .distinctUntilChanged()
+        .withIndex()
+        .flatMapLatest { (index, _) -> liveUpdates(reset = index > 0) }
+
+    private fun liveUpdates(reset: Boolean): Flow<Nothing> = flow {
+        if (reset) state.value = SessionsSnapshot()
+        emitAll(liveUpdates())
     }
 
     override suspend fun refresh(): Outcome<Unit> = coroutineScope {

@@ -14,6 +14,11 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   Alarms / Timers / Reminders), **Chat** (Hermes sessions: list with
   search, pin, archive, rename, delete; a conversation opens full screen with
   `ScreenChrome.IMMERSIVE` and its own floating glass header and input bar), **System** (home dashboard from `mcp-gateway`).
+- Assistant instances: the server directory `GET /v1/instances` drives a
+  switcher (chips above the chat list, full-width rows on the assistant panel
+  overview), shown only with more than one instance. The choice lives in
+  `SelectedAssistant`; an OkHttp interceptor sends it as `X-Assistant-Instance`
+  on `/v1/chat/*` and `/v1/hermes/*`; switching reloads the list and panel.
 - Top app bar: **Call** (audio call to the station) and **Settings** (overlay
   over the current tab): Connection, Phone notifications and find, VPN home,
   Notification history, Appearance; debug builds also show **Design system**.

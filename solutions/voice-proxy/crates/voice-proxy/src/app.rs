@@ -95,6 +95,7 @@ pub async fn run() -> anyhow::Result<()> {
         ));
         voice_router = Some(Arc::new(VoiceRouter::new(
             Arc::clone(&profile_reader),
+            Arc::clone(&config.routes),
             Arc::clone(&gateway),
             Some(results),
         )));
@@ -154,6 +155,7 @@ pub async fn run() -> anyhow::Result<()> {
     let upstream = Upstream::new(&config.upstream, DEFAULT_TIMEOUT).context("upstream client")?;
     let proxy = Arc::new(Proxy::new(ProxyOptions {
         upstream,
+        targets: crate::relay::targets(&config.routes).context("assistant routes")?,
         reasoning_effort: config.reasoning_effort.clone(),
         max_body: crate::relay::MAX_BODY,
         cancel_phrases: crate::domain::cancel::DEFAULT_CANCEL_PHRASES

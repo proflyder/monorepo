@@ -32,6 +32,7 @@ class HomeHttp(
     @IoDispatcher private val io: CoroutineDispatcher,
     private val identity: DeviceIdentity,
     private val forbidden: () -> Set<ModuleForbiddenSink>,
+    private val assistant: SelectedAssistant,
 ) {
     private val origin by lazy { DeviceOriginInterceptor(identity) }
     private val userAgent by lazy { "home-android/${version.name}" }
@@ -64,6 +65,7 @@ class HomeHttp(
         .retryOnConnectionFailure(!streaming)
         .addInterceptor(ConnectionInterceptor(settings, target, userAgent, streaming))
         .addInterceptor(TimeZoneInterceptor())
+        .addInterceptor(AssistantInstanceInterceptor { assistant.id.value })
         .apply { if (target.connectProtocol) addInterceptor(origin) }
         .authenticator(TokenRefreshAuthenticator(settings))
         .apply { if (!streaming && inspected) inspection.forEach(::addInterceptor) }

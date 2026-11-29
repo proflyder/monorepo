@@ -221,12 +221,32 @@ pub struct AccessSnapshot {
     pub tokens: Vec<TokenRecord>,
 }
 
+pub const ASSISTANT_GRANT_PREFIX: &str = "assistant:";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Principal {
     pub id: String,
     pub name: String,
     pub owner: bool,
     modules: Modules,
+    assistants: BTreeSet<String>,
+}
+
+fn assistant_grants(values: &[String]) -> BTreeSet<String> {
+    values
+        .iter()
+        .filter_map(|value| value.strip_prefix(ASSISTANT_GRANT_PREFIX))
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn module_values(values: &[String]) -> Vec<String> {
+    values
+        .iter()
+        .filter(|value| !value.starts_with(ASSISTANT_GRANT_PREFIX))
+        .cloned()
+        .collect()
 }
 
 impl Principal {
@@ -244,6 +264,11 @@ impl Principal {
     }
 
     #[must_use]
+    pub fn allows_assistant(&self, id: &str) -> bool {
+        self.owner || self.assistants.contains(id)
+    }
+
+    #[must_use]
     pub fn module_ids(&self) -> Vec<&'static str> {
         if self.owner {
             Modules::owner().ids()
@@ -258,7 +283,7 @@ impl AccessSnapshot {
         let snapshot: Self =
             serde_json::from_slice(json).map_err(|error| Error::Json(error.to_string()))?;
         for record in &snapshot.tokens {
-            let (_, unknown) = Modules::parse_lenient(&record.modules);
+            let (_, unknown) = Modules::parse_lenient(&module_values(&record.modules));
             if !unknown.is_empty() {
                 tracing::warn!(
                     token = record.id.as_str(),
@@ -293,7 +318,8 @@ impl AccessSnapshot {
                     id: record.id.clone(),
                     name: record.name.clone(),
                     owner: record.owner,
-                    modules: Modules::parse_lenient(&record.modules).0,
+                    modules: Modules::parse_lenient(&module_values(&record.modules)).0,
+                    assistants: assistant_grants(&record.modules),
                 });
             }
         }
@@ -979,6 +1005,7 @@ mod tests {
             name: "member".to_owned(),
             owner: false,
             modules,
+            assistants: BTreeSet::new(),
         };
         assert!(!principal.allows(Module::Secrets));
         assert_eq!(
@@ -990,7 +1017,29 @@ mod tests {
             name: "owner".to_owned(),
             owner: true,
             modules: Modules::empty(),
+            assistants: BTreeSet::new(),
         };
         assert!(owner.allows(Module::Secrets));
+    }
+
+    #[test]
+    fn assistant_grants_are_per_instance_and_never_modules() {
+        let snapshot = AccessSnapshot {
+            revision: 1,
+            tokens: vec![TokenRecord {
+                id: "phone".to_owned(),
+                name: "phone".to_owned(),
+                sha256: sha256_hex("phone-token"),
+                owner: false,
+                modules: vec!["chat".to_owned(), "assistant:personal".to_owned()],
+            }],
+        };
+        let principal = snapshot
+            .authenticate_token("phone-token")
+            .expect("principal");
+        assert!(principal.allows(Module::Chat));
+        assert!(principal.allows_assistant("personal"));
+        assert!(!principal.allows_assistant("work"));
+        assert_eq!(principal.module_ids(), vec!["base", "chat"]);
     }
 }

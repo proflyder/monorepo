@@ -1,4 +1,5 @@
 pub mod app;
+pub mod assistants;
 pub mod bb;
 pub mod chat;
 pub mod checks;

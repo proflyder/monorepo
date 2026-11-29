@@ -193,6 +193,7 @@ pub async fn run() -> anyhow::Result<()> {
         Some(voice::router(voice::Options {
             dispatcher: Arc::new(voice::BbDispatcher::new(bridge)),
             work_thread_id: config.bb_dispatcher_thread_id.clone(),
+            routes: config.voice_routes.clone(),
             mode: Arc::clone(&deps.bb_mode),
             metrics: Arc::clone(&metrics),
             clock: Arc::clone(&deps.clock),
@@ -238,60 +239,33 @@ pub async fn run() -> anyhow::Result<()> {
     let chat = if config.chat_hermes_url.is_empty() {
         None
     } else {
-        let store = crate::chat::store::Store::open(std::path::Path::new(&config.chat_db))
-            .context("chat store")?;
-        let hermes = crate::chat::hermes::Client::new(
-            &config.chat_hermes_url,
-            config.chat_hermes_token.clone(),
-            config.chat_prompt.clone(),
-        )
-        .map_err(anyhow::Error::msg)?;
-        let media =
-            crate::chat::media::MediaStore::open(std::path::Path::new(&config.chat_media_dir))
-                .context("chat media")?;
-        let stt: Option<Arc<dyn crate::chat::stt::SpeechToText>> =
-            (!config.chat_stt_addrs.is_empty()).then(|| {
-                Arc::new(crate::chat::stt::Wyoming::new(
-                    config.chat_stt_addrs.clone(),
-                    crate::chat::stt::STT_TIMEOUT,
-                )) as Arc<dyn crate::chat::stt::SpeechToText>
-            });
-        Some(
-            crate::chat::Chat::start(crate::chat::Options {
-                default_session: config.chat_session.clone(),
-                store: Arc::new(store),
-                hermes: Arc::new(hermes),
-                media: Some(Arc::new(media)),
-                stt,
-                push: deps.push.clone(),
-                notify: crate::chat::Notify {
-                    zone: config.location.clone(),
-                    ..crate::chat::Notify::default()
-                },
-                now: Arc::new(crate::chat::system_now),
-                new_id: Arc::new(crate::chat::random_id),
-            })
-            .context("chat")?,
-        )
+        let upstream = crate::assistants::Upstream {
+            url: config.chat_hermes_url.clone(),
+            token: config.chat_hermes_token.clone(),
+        };
+        Some(start_chat(
+            &config,
+            &deps,
+            &upstream,
+            std::path::Path::new(&config.chat_db),
+        )?)
     };
 
     let hermes = if config.chat_hermes_url.is_empty() || !config.app_api {
         None
     } else {
-        let relay = crate::hermes::history::RelayClient::new(
-            &config.chat_hermes_url,
-            config.chat_hermes_token.clone(),
-        )
-        .map_err(anyhow::Error::msg)?;
-        let relay = Arc::new(relay);
-        Some(Arc::new(crate::hermes::Panel::new(
-            crate::hermes::Sources {
-                bb: deps.bb.clone(),
-                history: Some(Arc::clone(&relay) as Arc<dyn crate::hermes::history::HistoryApi>),
-                catalog: Some(relay as Arc<dyn crate::hermes::catalog::CatalogApi>),
-                mode: Arc::clone(&deps.bb_mode),
-            },
-        )))
+        let upstream = crate::assistants::Upstream {
+            url: config.chat_hermes_url.clone(),
+            token: config.chat_hermes_token.clone(),
+        };
+        Some(start_panel(&deps, &upstream, true)?)
+    };
+
+    let assistants = match (&config.assistants, &chat, &hermes) {
+        (Some(directory), Some(chat), Some(panel)) => Some(Arc::new(build_assistants(
+            directory, &config, &deps, chat, panel,
+        )?)),
+        _ => None,
     };
 
     let router = server::router(server::Options {
@@ -304,6 +278,7 @@ pub async fn run() -> anyhow::Result<()> {
             .then(|| config.chat_alerts_token.clone()),
         chat,
         hermes,
+        assistants,
         groups,
         deps: Arc::clone(&deps),
         metrics: Arc::clone(&metrics),
@@ -376,4 +351,109 @@ fn listen_address(raw: &str) -> anyhow::Result<String> {
 
 pub fn healthcheck_exit() -> ExitCode {
     crate::health::run_healthcheck()
+}
+
+fn start_chat(
+    config: &Config,
+    deps: &Arc<Deps>,
+    upstream: &crate::assistants::Upstream,
+    database: &std::path::Path,
+) -> anyhow::Result<Arc<crate::chat::Chat>> {
+    let store = crate::chat::store::Store::open(database).context("chat store")?;
+    let client = crate::chat::hermes::Client::new(
+        &upstream.url,
+        upstream.token.clone(),
+        config.chat_prompt.clone(),
+    )
+    .map_err(anyhow::Error::msg)?;
+    let media = crate::chat::media::MediaStore::open(std::path::Path::new(&config.chat_media_dir))
+        .context("chat media")?;
+    let stt: Option<Arc<dyn crate::chat::stt::SpeechToText>> = (!config.chat_stt_addrs.is_empty())
+        .then(|| {
+            Arc::new(crate::chat::stt::Wyoming::new(
+                config.chat_stt_addrs.clone(),
+                crate::chat::stt::STT_TIMEOUT,
+            )) as Arc<dyn crate::chat::stt::SpeechToText>
+        });
+    crate::chat::Chat::start(crate::chat::Options {
+        default_session: config.chat_session.clone(),
+        store: Arc::new(store),
+        hermes: Arc::new(client),
+        media: Some(Arc::new(media)),
+        stt,
+        push: deps.push.clone(),
+        notify: crate::chat::Notify {
+            zone: config.location.clone(),
+            ..crate::chat::Notify::default()
+        },
+        now: Arc::new(crate::chat::system_now),
+        new_id: Arc::new(crate::chat::random_id),
+    })
+    .context("chat")
+}
+
+fn start_panel(
+    deps: &Arc<Deps>,
+    upstream: &crate::assistants::Upstream,
+    agents: bool,
+) -> anyhow::Result<Arc<crate::hermes::Panel>> {
+    let relay = crate::hermes::history::RelayClient::new(&upstream.url, upstream.token.clone())
+        .map_err(anyhow::Error::msg)?;
+    let relay = Arc::new(relay);
+    Ok(Arc::new(crate::hermes::Panel::new(
+        crate::hermes::Sources {
+            bb: deps.bb.clone().filter(|_| agents),
+            history: Some(Arc::clone(&relay) as Arc<dyn crate::hermes::history::HistoryApi>),
+            catalog: Some(relay as Arc<dyn crate::hermes::catalog::CatalogApi>),
+            mode: Arc::clone(&deps.bb_mode),
+        },
+    )))
+}
+
+fn instance_database(config: &Config, id: &str) -> std::path::PathBuf {
+    let default = std::path::Path::new(&config.chat_db);
+    default.with_file_name(format!("chat-{id}.sqlite"))
+}
+
+fn build_assistants(
+    directory: &crate::assistants::Directory,
+    config: &Config,
+    deps: &Arc<Deps>,
+    legacy_chat: &Arc<crate::chat::Chat>,
+    legacy_panel: &Arc<crate::hermes::Panel>,
+) -> anyhow::Result<crate::assistants::Assistants> {
+    for id in &directory.skipped {
+        tracing::warn!(
+            instance = id.as_str(),
+            "assistant instance skipped: token file is unreadable"
+        );
+    }
+    let list = directory
+        .entries
+        .iter()
+        .map(|entry| {
+            let (chat, panel) = match &entry.upstream {
+                None => (Arc::clone(legacy_chat), Arc::clone(legacy_panel)),
+                Some(upstream) => (
+                    start_chat(
+                        config,
+                        deps,
+                        upstream,
+                        &instance_database(config, &entry.id),
+                    )?,
+                    start_panel(deps, upstream, entry.agents)?,
+                ),
+            };
+            Ok(crate::assistants::Assistant {
+                id: entry.id.clone(),
+                title: entry.title.clone(),
+                chat: Some(crate::chat::router(chat)),
+                panel: Some(crate::hermes::router(panel)),
+            })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    Ok(crate::assistants::Assistants::new(
+        directory.default.clone(),
+        list,
+    ))
 }

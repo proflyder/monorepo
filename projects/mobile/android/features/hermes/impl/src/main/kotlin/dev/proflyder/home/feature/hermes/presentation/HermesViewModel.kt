@@ -2,9 +2,11 @@ package dev.proflyder.home.feature.hermes.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.proflyder.home.core.model.AssistantChoice
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.navigation.Destination
 import dev.proflyder.home.core.navigation.Route
+import dev.proflyder.home.core.network.AssistantSwitch
 import dev.proflyder.home.core.presentation.StateViewModel
 import dev.proflyder.home.core.ui.ViewModelSource
 import dev.proflyder.home.feature.hermes.HermesPanel
@@ -20,11 +22,15 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.runningFold
 
-internal data class HermesUiState(val hermes: HermesState = HermesState())
+internal data class HermesUiState(
+    val hermes: HermesState = HermesState(),
+    val assistants: AssistantChoice = AssistantChoice(),
+)
 
 internal sealed interface HermesIntent {
     data class Refresh(val panel: HermesPanel) : HermesIntent
     data class Open(val destination: Destination) : HermesIntent
+    data class SelectAssistant(val id: String) : HermesIntent
 }
 
 internal sealed interface HermesEvent {
@@ -43,8 +49,11 @@ internal fun HermesState.of(panel: HermesPanel): Loaded<*> = when (panel) {
 @Inject
 internal class HermesViewModel(
     private val repository: HermesRepository,
+    private val assistants: AssistantSwitch,
 ) : StateViewModel<HermesUiState, HermesIntent, HermesEvent>(HermesUiState(repository.state.value)) {
     init {
+        assistants.choice.onEach { updateState { copy(assistants = it) } }.launchIn(viewModelScope)
+        assistants.refresh()
         repository.state
             .runningFold(repository.state.value to repository.state.value) { (_, previous), next -> previous to next }
             .onEach { (previous, next) -> publish(previous, next) }
@@ -55,6 +64,7 @@ internal class HermesViewModel(
         when (intent) {
             is HermesIntent.Refresh -> repository.refresh(intent.panel)
             is HermesIntent.Open -> emit(HermesEvent.OpenRoute(Route.Screen(intent.destination)))
+            is HermesIntent.SelectAssistant -> assistants.select(intent.id)
         }
     }
 

@@ -5,6 +5,7 @@ apiPort: 8642
 user: 65532
 instanceConfigMap: ""
 configFile: agent.yaml
+configItems: []
 secretEnv: []
 storage:
   size: 5Gi
@@ -16,6 +17,8 @@ resources:
   limits:
     memory: 2Gi
 networkPolicy:
+  apiClients: []
+  extraEgress: []
   dnsNamespace: kube-system
   publicHttpsPorts: [443]
   privateRanges:

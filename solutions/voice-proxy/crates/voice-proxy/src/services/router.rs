@@ -2,11 +2,13 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{Gateway, ProfileReader, Results};
+use crate::domain::instances::RouteTable;
 use crate::domain::profile::Profile;
 use crate::domain::routing::{Decision, GatewayAnswer, decide};
 
 pub struct VoiceRouter {
     profile: Arc<ProfileReader>,
+    routes: Arc<RouteTable>,
     gateway: Arc<Gateway>,
     results: Option<Arc<Results>>,
     counts: Mutex<BTreeMap<&'static str, u64>>,
@@ -25,11 +27,13 @@ impl VoiceRouter {
     #[must_use]
     pub fn new(
         profile: Arc<ProfileReader>,
+        routes: Arc<RouteTable>,
         gateway: Arc<Gateway>,
         results: Option<Arc<Results>>,
     ) -> Self {
         Self {
             profile,
+            routes,
             gateway,
             results,
             counts: Mutex::new(BTreeMap::new()),
@@ -46,7 +50,7 @@ impl VoiceRouter {
                 .map_or(GatewayAnswer::Failed, GatewayAnswer::Ok),
             None => GatewayAnswer::Failed,
         };
-        let decision = decide(profile, answer);
+        let decision = decide(profile, answer, &self.routes);
         if let (Some(results), Some(announcement), Some(profile)) =
             (&self.results, &decision.announcement, decision.profile)
         {
@@ -88,6 +92,7 @@ mod tests {
 
     use super::VoiceRouter;
     use crate::domain::clock::SystemClock;
+    use crate::domain::instances::RouteTable;
     use crate::domain::profile::Profile;
     use crate::services::{Gateway, HaAccess, ProfileReader};
 
@@ -140,7 +145,12 @@ mod tests {
             }),
         ))
         .await;
-        let router = VoiceRouter::new(reader(&ha), gateway(&gw), None);
+        let router = VoiceRouter::new(
+            reader(&ha),
+            Arc::new(RouteTable::single("http://upstream.invalid")),
+            gateway(&gw),
+            None,
+        );
         let decision = router.route("проверь").await;
         assert!(!decision.handled);
         assert_eq!(decision.outcome, "hermes");
@@ -160,7 +170,12 @@ mod tests {
             post(|| async { Json(json!({"route": "hermes"})) }),
         ))
         .await;
-        let router = VoiceRouter::new(reader(&ha), gateway(&gw), None);
+        let router = VoiceRouter::new(
+            reader(&ha),
+            Arc::new(RouteTable::single("http://upstream.invalid")),
+            gateway(&gw),
+            None,
+        );
         let decision = router.route("проверь").await;
         assert!(decision.handled);
         assert_eq!(decision.outcome, "profile_unknown");

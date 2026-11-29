@@ -1,0 +1,148 @@
+instance: personal
+state_dir: /data
+persona_file: persona.md
+context_files: [context.md]
+bb_profile: personal
+skills:
+  dir: skills
+  enabled: [report, alert]
+mcp_servers:
+  home:
+    url: http://${HAOS_IP}:8123/api/mcp
+    token_env: HOME_MCP_TOKEN
+    description: Home Assistant
+  music:
+    url: http://${HAOS_IP}:8095/mcp/v1
+    token_env: MUSIC_MCP_TOKEN
+    description: Music Assistant
+  infra:
+    url: http://mcp-gateway.home-assistant.svc.cluster.local:8080/mcp
+    token_env: INFRA_MCP_TOKEN
+    description: infrastructure, time, phones and bb agents
+toolsets:
+  home: ["mcp__home__*"]
+  music: ["mcp__music__*"]
+  infra-read:
+    - mcp__infra__infra_status
+    - mcp__infra__infra_service
+    - mcp__infra__infra_logs
+    - mcp__infra__infra_query
+    - mcp__infra__infra_alert
+    - mcp__infra__infra_overview
+    - mcp__infra__infra_report
+  infra-restart:
+    - mcp__infra__infra_prepare_restart
+    - mcp__infra__infra_confirm
+    - mcp__infra__infra_cancel
+  infra-send:
+    - mcp__infra__infra_send_report
+  time:
+    - mcp__infra__time_now
+    - mcp__infra__alarm_set
+    - mcp__infra__alarm_list
+    - mcp__infra__alarm_cancel
+    - mcp__infra__alarm_delete
+    - mcp__infra__alarm_update
+    - mcp__infra__alarm_snooze
+    - mcp__infra__alarm_stop
+    - mcp__infra__timer_set
+    - mcp__infra__timer_list
+    - mcp__infra__timer_cancel
+    - mcp__infra__timer_pause
+    - mcp__infra__timer_resume
+    - mcp__infra__reminder_set
+    - mcp__infra__reminder_list
+  phone:
+    - mcp__infra__phone_find
+    - mcp__infra__phone_notify
+    - mcp__infra__phone_list
+  bb:
+    - mcp__infra__bb_status
+    - mcp__infra__bb_prepare_spawn
+    - mcp__infra__bb_confirm
+    - mcp__infra__bb_cancel
+channels:
+  voice:
+    prompt_file: prompts/voice.md
+    toolsets: [home, music, infra-read, infra-restart, infra-send, time, phone, bb]
+    deny_tools: &home_time_writers
+      - mcp__home__StationAlarm*
+      - mcp__home__StationTimer*
+      - mcp__home__StationReminder*
+      - mcp__home__StationTimeRoute*
+      - mcp__home__schedule_alarm_*
+      - mcp__home__schedule_timer_*
+      - mcp__home__schedule_reminder_*
+      - mcp__home__alarm_*
+    skills: []
+    process: warm
+    reply_budget_ms: 6000
+    turn_params:
+      effort: low
+  telegram:
+    prompt_file: prompts/telegram.md
+    toolsets: [home, music, infra-read, infra-restart, time, phone, bb]
+    deny_tools: *home_time_writers
+    skills: [report, alert]
+    process: warm
+    quote_context: true
+  app:
+    prompt_file: prompts/app.md
+    toolsets: [home, music, infra-read, infra-restart, time, phone, bb]
+    deny_tools: *home_time_writers
+    skills: [report, alert]
+    process: warm
+runner:
+  kind: cli-rpc
+  skills_link: /data/cli-config/skills
+  args:
+    - ["app-server", "--strict-config"]
+    - ["-c", "web_search=\"live\""]
+    - ["-c", "check_for_update_on_startup=false"]
+    - ["-c", "analytics.enabled=false"]
+  mcp_server_args:
+    - ["-c", "mcp_servers.{name}.url=\"{url}\""]
+    - ["-c", "mcp_servers.{name}.bearer_token_env_var=\"{token_env}\""]
+    - ["-c", "mcp_servers.{name}.enabled_tools={server_tools}"]
+    - ["-c", "mcp_servers.{name}.tool_timeout_sec=90"]
+  thread_params:
+    model: "{model}"
+    developerInstructions: "{system_prompt}"
+    approvalPolicy: untrusted
+    sandbox: read-only
+  login:
+    args: [["login", "--device-auth"]]
+    credentials_file: /data/cli-config/auth.json
+  guarantees:
+    config_dir_env: CODEX_HOME
+    params:
+      approvalPolicy: untrusted
+      sandbox: read-only
+  process:
+    program: /opt/agent-rpc-cli/bin/agent-rpc-cli
+    model: gpt-5.6-luna
+    env_passthrough: [TZ, HOME_MCP_TOKEN, MUSIC_MCP_TOKEN, INFRA_MCP_TOKEN]
+    env:
+      HOME: /data/home
+      CODEX_HOME: /data/cli-config
+      PATH: /opt/agent-rpc-cli/bin:/usr/bin:/bin
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+      HTTPS_PROXY: http://127.0.0.1:3128
+      HTTP_PROXY: http://127.0.0.1:3128
+      NO_PROXY: ${HAOS_IP},.svc.cluster.local,127.0.0.1,localhost
+      no_proxy: ${HAOS_IP},.svc.cluster.local,127.0.0.1,localhost
+    default_deny_tools: [shell, edit]
+    turn_timeout_ms: 300000
+    idle_timeout_ms: 1800000
+egress:
+  listen: 127.0.0.1:3128
+  allow_hosts:
+    - chatgpt.com
+    - auth.openai.com
+    - api.openai.com
+api:
+  listen: 0.0.0.0:8642
+  key_env: AGENT_HOST_API_KEY
+  model_id: agent
+  completions_channel: voice
+  sessions_channel: app

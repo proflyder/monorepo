@@ -6,6 +6,8 @@ import android.view.Gravity
 import android.view.View
 import androidx.activity.addCallback
 import androidx.recyclerview.widget.ConcatAdapter
+import dev.proflyder.home.core.designsystem.Choice
+import dev.proflyder.home.core.designsystem.bindChoices
 import dev.proflyder.home.core.designsystem.list.ListHeaderSpacer
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.navigation.Route
@@ -46,7 +48,13 @@ internal class ChatSessionsFragment :
         render(ChatSessionsUiState::query) { search.render(it) }
         render(SessionRows::build) { adapter.submitList(it) }
         render(ChatSessionsUiState::creating) { chatSessionsNew.isEnabled = !it }
+        render(::assistantChoices, ::renderAssistants)
         render(::listStatus, ::renderStatus)
+    }
+
+    private fun renderAssistants(choices: List<Choice>) = with(binding) {
+        chatSessionsAssistantsScroll.setVisible(choices.isNotEmpty())
+        chatSessionsAssistants.bindChoices(choices) { dispatch(ChatSessionsIntent.SelectAssistant(it)) }
     }
 
     private fun bindSearchBack() {
@@ -109,3 +117,8 @@ internal fun listStatus(state: ChatSessionsUiState): ListStatus {
     val failure = state.failure.takeIf { state.sessions.isEmpty() }
     return ListStatus(loading = !state.loaded && failure == null, failure = failure, emptyText = text.takeIf { failure == null })
 }
+
+internal fun assistantChoices(state: ChatSessionsUiState): List<Choice> = state.assistants
+    .takeIf { it.switchable && !state.archived }
+    ?.let { choice -> choice.instances.map { Choice(it.id, it.title, choice.isSelected(it)) } }
+    .orEmpty()

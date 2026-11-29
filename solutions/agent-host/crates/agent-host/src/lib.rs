@@ -8,6 +8,7 @@ pub mod fake;
 pub mod host;
 pub mod isolation;
 pub mod login;
+pub mod mcp_catalog;
 pub mod policy;
 pub mod process;
 pub mod runner;

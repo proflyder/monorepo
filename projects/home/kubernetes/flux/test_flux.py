@@ -162,6 +162,7 @@ class Cluster(unittest.TestCase):
             "home-app-pins", "app-wakegrant",
             "app-intercom", "app-currency-bot", "app-mcp-gateway",
             "app-ha-executors", "app-ha-config-sync", "app-hermes", "app-agent-host-work",
+            "app-agent-host-personal",
             "app-phone-push", "app-secrets-gateway", "pve-exporter",
         })
         sources = {
@@ -234,22 +235,28 @@ class Cluster(unittest.TestCase):
                 ])
                 self.assertTrue(spec["healthChecks"])
 
-    def test_agent_host_work_instance_is_applied_from_the_work_overlay(self):
-        spec = self.kustomizations["app-agent-host-work"]["spec"]
-        self.assertEqual(spec["path"], "./projects/home/kubernetes/agent-host/work")
-        self.assertTrue(spec["wait"])
-        self.assertEqual(spec["postBuild"]["substitute"], {"AGENT_HOST_INSTANCE": "work"})
-        self.assertEqual(spec["postBuild"]["substituteFrom"], [
-            {"kind": "ConfigMap", "name": "home-app-images"},
-        ])
-        self.assertEqual(spec["dependsOn"], [
-            {"name": "platform"}, {"name": "home-app-pins"},
-        ])
-        checks = {(check["kind"], check["name"], check["namespace"])
-                  for check in spec["healthChecks"]}
-        self.assertIn(("HelmRelease", "agent-host-work", "flux-system"), checks)
-        self.assertIn(("Deployment", "agent-host-work", "agent-host-work"), checks)
-        self.assertNotIn(("ExternalSecret", "agent-host-cli", "agent-host-work"), checks)
+    def test_agent_host_instances_are_applied_from_their_overlays(self):
+        for instance in ("work", "personal"):
+            name = f"agent-host-{instance}"
+            with self.subTest(instance=instance):
+                spec = self.kustomizations[f"app-{name}"]["spec"]
+                self.assertEqual(spec["path"], f"./projects/home/kubernetes/agent-host/{instance}")
+                self.assertTrue(spec["wait"])
+                self.assertEqual(spec["postBuild"]["substitute"], {"AGENT_HOST_INSTANCE": instance})
+                self.assertEqual(spec["postBuild"]["substituteFrom"], [
+                    {"kind": "ConfigMap", "name": "home-app-images"},
+                    {"kind": "Secret", "name": "flux-app-settings"},
+                ])
+                self.assertEqual(spec["dependsOn"], [
+                    {"name": "platform"}, {"name": "home-app-pins"},
+                ])
+                checks = {(check["kind"], check["name"], check["namespace"])
+                          for check in spec["healthChecks"]}
+                self.assertIn(("HelmRelease", name, "flux-system"), checks)
+                self.assertIn(("Deployment", name, name), checks)
+                self.assertNotIn(("ExternalSecret", "agent-host-cli", name), checks)
+        personal = self.kustomizations["app-agent-host-personal"]["spec"]["healthChecks"]
+        self.assertIn("agent-host-mcp", {check["name"] for check in personal})
 
     def test_pins_cover_every_flux_unit_image(self):
         script = (
@@ -775,7 +782,8 @@ class MigratedApps(unittest.TestCase):
         self.assertNotEqual(names[0], "mcp-gateway-catalog")
         catalog = configmaps[names[0]]
         self.assertEqual(catalog["metadata"]["namespace"], "home-assistant")
-        self.assertEqual(set(catalog["data"]), {"catalog.yaml", "bb-targets.yaml", "chat-prompt.txt"})
+        self.assertEqual(set(catalog["data"]), {"catalog.yaml", "bb-targets.yaml", "chat-prompt.txt",
+                                                "assistants.yaml"})
         deployment = by_name(docs, "Deployment")["mcp-gateway"]
         volumes = {v["name"]: v for v in deployment["spec"]["template"]["spec"]["volumes"]}
         self.assertEqual(volumes["catalog"]["configMap"]["name"], names[0])

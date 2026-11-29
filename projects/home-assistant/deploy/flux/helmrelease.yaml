@@ -119,8 +119,12 @@ spec:
                               secretKeyRef:
                                 name: hermes-environment
                                 key: API_SERVER_KEY
+                          - name: ASSISTANT_ROUTES_FILE
+                            value: /etc/assistant-routes/routes.yaml
                         volumeMounts:
                           - {name: hermes-chat-relay, mountPath: /run/hermes-chat-relay, readOnly: true}
+                          - {name: assistant-routes, mountPath: /etc/assistant-routes, readOnly: true}
+                          - {name: assistant-keys, mountPath: /run/assistant-keys, readOnly: true}
                       # Read-only drift view of the same plan the init container
                       # applied; never writes to the PVC.
                       - name: config-drift
@@ -161,6 +165,14 @@ spec:
                         secret:
                           secretName: hermes-chat-relay
                           defaultMode: 0440
+                      - name: assistant-routes
+                        configMap:
+                          name: assistant-routes
+                      - name: assistant-keys
+                        secret:
+                          secretName: assistant-keys
+                          defaultMode: 0440
+                          optional: true
           - target:
               kind: Deployment
               name: runtime-health-exporter

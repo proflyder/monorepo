@@ -275,7 +275,8 @@ class MainGating(unittest.TestCase):
         self.assertNotIn("ci-station", names)
         self.assertEqual(names, ["admin", "ci-android",
                                  "k8s-read", "backup", "secrets-gateway",
-                                 "operator-kv", "agent-host-work-eso"])
+                                 "operator-kv", "agent-host-work-eso",
+                                 "agent-host-personal-eso"])
         self.assertEqual(github, [(AUDIENCE, HOME_REPOSITORY, None)])
 
     def test_flag_adds_policy_and_role(self):
@@ -316,11 +317,16 @@ class AgentHostInstanceIsolationTests(unittest.TestCase):
 
     def test_instance_role_is_bound_to_its_namespace(self):
         roles = configure.agent_host_instance_roles()
-        self.assertEqual(roles, {"agent-host-work-eso": (
-            ["agent-host-secrets"], ["agent-host-work"], ["agent-host-work-eso"])})
+        self.assertEqual(roles, {
+            f"agent-host-{instance}-eso": (
+                ["agent-host-secrets"], [f"agent-host-{instance}"], [f"agent-host-{instance}-eso"])
+            for instance in ("work", "personal")
+        })
 
     def test_secrets_gateway_cannot_touch_the_instance(self):
-        self.assertIn('path "secret/data/k8s/agent-host-work/*"', configure.SECRETS_GATEWAY_POLICY)
+        for instance in ("work", "personal"):
+            self.assertIn(f'path "secret/data/k8s/agent-host-{instance}/*"',
+                          configure.SECRETS_GATEWAY_POLICY)
 
 
 class SecretsGatewayPolicyTests(unittest.TestCase):

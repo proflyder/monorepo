@@ -122,6 +122,7 @@ class ConnectionSettingsClearTest {
             io = Dispatchers.IO,
             identity = NoIdentity,
             forbidden = { emptySet() },
+            assistant = dev.proflyder.home.core.network.SelectedAssistant(),
         )
         val client = ConnectSchedulerClient(http, ServerClock(AndroidClock))
         assertEquals(
