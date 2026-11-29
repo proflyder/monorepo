@@ -95,7 +95,10 @@ data class ChatSession(
     val createdAtMillis: Long,
     val updatedAtMillis: Long,
     val speaker: Boolean = false,
-)
+    val alerts: Boolean = false,
+) {
+    val system: Boolean get() = speaker || alerts
+}
 
 data class ChatSessionPatch(
     val title: String? = null,

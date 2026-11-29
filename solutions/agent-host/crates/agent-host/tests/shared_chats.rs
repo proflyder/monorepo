@@ -11,11 +11,16 @@ use serde_json::{Value, json};
 
 const KEY: &str = "shared-key";
 
-fn config(context_turns: usize) -> InstanceConfig {
+fn config(context_turns: usize, alerts: bool) -> InstanceConfig {
     let dir = std::env::var("INSTANCE_DIR").map_or_else(
         |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/instance"),
         PathBuf::from,
     );
+    let alerts_block = if alerts {
+        "  alerts:\n    title: Алерты\n"
+    } else {
+        ""
+    };
     let text = format!(
         "
 instance: shared
@@ -35,7 +40,7 @@ chat:
   speaker:
     title: Колонка
     context_turns: {context_turns}
-"
+{alerts_block}"
     );
     InstanceConfig::parse(&text, &std::fs::canonicalize(dir).expect("dir")).expect("config")
 }
@@ -47,7 +52,11 @@ struct Server {
 }
 
 async fn start(context_turns: usize) -> Server {
-    let config = Arc::new(config(context_turns));
+    start_with(context_turns, false).await
+}
+
+async fn start_with(context_turns: usize, alerts: bool) -> Server {
+    let config = Arc::new(config(context_turns, alerts));
     let runner: Arc<dyn Runner> = FakeRunner::new(config.instance.clone());
     let api = config.api.clone().expect("api");
     let host = Arc::new(Host::new(
@@ -384,7 +393,7 @@ async fn proxied_bytes(app: &axum::Router, uri: &str) -> Vec<u8> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn alertmanager_webhooks_land_in_the_shared_chats() {
-    let server = start(6).await;
+    let server = start_with(6, true).await;
     let alert = json!({
         "status": "firing",
         "alerts": [{
@@ -406,4 +415,75 @@ async fn alertmanager_webhooks_land_in_the_shared_chats() {
     assert_eq!((status, body["accepted"].clone()), (200, json!(1)));
     let (status, _) = call(&server, reqwest::Method::POST, "/v1/chat/alerts", None).await;
     assert_eq!(status, 400);
+}
+
+fn firing_alert() -> Value {
+    json!({
+        "status": "firing",
+        "alerts": [{
+            "status": "firing",
+            "labels": {"alertname": "DiskFull", "severity": "warning"},
+            "annotations": {"summary": "disk almost full"},
+            "startsAt": "2026-11-20T08:00:00Z",
+            "endsAt": "0001-01-01T00:00:00Z",
+            "fingerprint": "f00dfeed00000001"
+        }]
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn alerts_land_in_the_alerts_session_pinned_under_the_speaker() {
+    let server = start_with(6, true).await;
+    let (status, _) = call(
+        &server,
+        reqwest::Method::POST,
+        "/v1/chat/alerts",
+        Some(firing_alert()),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, listed) = call(&server, reqwest::Method::GET, "/v1/chat/sessions", None).await;
+    let sessions = listed["sessions"].as_array().expect("sessions");
+    let heads: Vec<(&str, &str)> = sessions
+        .iter()
+        .map(|session| {
+            (
+                session["id"].as_str().unwrap_or_default(),
+                session["kind"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(heads, [("speaker", "speaker"), ("home-app", "alerts")]);
+    assert_eq!(sessions[1]["title"], "Алерты");
+    assert_eq!(sessions[1]["pinned"], true);
+    assert_eq!(sessions[1]["preview"]["kind"], "alert");
+    let (status, _) = call(
+        &server,
+        reqwest::Method::DELETE,
+        "/v1/chat/sessions/home-app",
+        None,
+    )
+    .await;
+    assert_eq!(status, 409);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_instance_without_alerts_has_no_alerts_session_or_webhook() {
+    let server = start(6).await;
+    let (status, _) = call(
+        &server,
+        reqwest::Method::POST,
+        "/v1/chat/alerts",
+        Some(firing_alert()),
+    )
+    .await;
+    assert_eq!(status, 404);
+    let (_, listed) = call(&server, reqwest::Method::GET, "/v1/chat/sessions", None).await;
+    let ids: Vec<&str> = listed["sessions"]
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .map(|session| session["id"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(ids, ["speaker"]);
 }

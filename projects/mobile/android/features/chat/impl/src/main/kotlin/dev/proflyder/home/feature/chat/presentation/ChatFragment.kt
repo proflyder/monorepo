@@ -136,7 +136,7 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
     private fun renderSession(session: ChatSession?) {
         binding.chatTitle.text = session?.displayTitle(requireContext()) ?: getString(R.string.chat_session_untitled)
         binding.chatActions.isEnabled = session != null
-        binding.chatActions.setVisible(session?.speaker != true)
+        binding.chatActions.setVisible(session?.system != true)
     }
 
     private fun renderStatusLine(status: HeaderStatus) {

@@ -42,7 +42,6 @@ pub const SNAPSHOT_LIMIT: usize = 500;
 pub const QUOTE_FOR_MODEL_CHARS: usize = 1500;
 pub const PUSH_BODY_CHARS: usize = 300;
 pub const DEFAULT_ASSISTANT_TITLE: &str = "Рикардо";
-pub const LEGACY_SESSION_TITLE: &str = "Главный чат";
 pub const APP_SESSION_PREFIX: &str = "app_";
 const EVENTS_CAPACITY: usize = 512;
 
@@ -78,13 +77,14 @@ pub struct Options {
     pub stt: Option<Arc<dyn SpeechToText>>,
     pub push: Option<Arc<dyn ChatPush>>,
     pub notify: Notify,
-    pub speaker: Option<SpeakerSession>,
+    pub speaker: Option<SystemSession>,
+    pub alerts: Option<SystemSession>,
     pub now: Now,
     pub new_id: NewId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpeakerSession {
+pub struct SystemSession {
     pub id: String,
     pub title: String,
 }
@@ -119,7 +119,8 @@ pub struct Chat {
     queue: mpsc::UnboundedSender<String>,
     live: Mutex<HashMap<String, String>>,
     lanes: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    speaker: Option<SpeakerSession>,
+    speaker: Option<SystemSession>,
+    alerts: Option<SystemSession>,
 }
 
 #[must_use]
@@ -146,8 +147,10 @@ impl Chat {
         let (events, _) = broadcast::channel(EVENTS_CAPACITY);
         let (queue, mut receiver) = mpsc::unbounded_channel::<String>();
         options.store.adopt_legacy(
-            &options.default_session,
-            LEGACY_SESSION_TITLE,
+            options
+                .alerts
+                .as_ref()
+                .map_or(&options.default_session, |alerts| &alerts.id),
             (options.now)(),
         )?;
         let chat = Arc::new(Self {
@@ -166,14 +169,18 @@ impl Chat {
             live: Mutex::new(HashMap::new()),
             lanes: Mutex::new(HashMap::new()),
             speaker: options.speaker,
+            alerts: options.alerts,
         });
-        if let Some(speaker) = &chat.speaker {
-            chat.store.ensure_session(
-                &speaker.id,
-                &speaker.title,
-                model::SessionKind::Speaker,
-                (chat.now)(),
-            )?;
+        let system = [
+            (chat.speaker.as_ref(), model::SessionKind::Speaker),
+            (chat.alerts.as_ref(), model::SessionKind::Alerts),
+        ];
+        for (session, kind) in system
+            .into_iter()
+            .filter_map(|(session, kind)| session.map(|session| (session, kind)))
+        {
+            chat.store
+                .ensure_session(&session.id, &session.title, kind, (chat.now)())?;
         }
         let (pending, failed) = chat.store.recover((chat.now)())?;
         failed
@@ -212,8 +219,19 @@ impl Chat {
     }
 
     #[must_use]
-    pub fn speaker(&self) -> Option<&SpeakerSession> {
+    pub fn speaker(&self) -> Option<&SystemSession> {
         self.speaker.as_ref()
+    }
+
+    #[must_use]
+    pub fn alerts(&self) -> Option<&SystemSession> {
+        self.alerts.as_ref()
+    }
+
+    fn alerts_session(&self) -> &str {
+        self.alerts
+            .as_ref()
+            .map_or(&self.default_session, |alerts| &alerts.id)
     }
 
     pub fn session(&self, id: &str) -> Result<Session, ErrorKey> {
@@ -485,7 +503,7 @@ impl Chat {
     fn ingest_card(&self, card: &alerts::AlertCard) -> bool {
         let text = card.text(&self.notify.zone);
         match self.store.upsert_alert(
-            &self.default_session,
+            self.alerts_session(),
             &(self.new_id)(),
             card,
             &text,

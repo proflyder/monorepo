@@ -172,6 +172,33 @@ class ChatSessionsScreenshotTest {
         assertEquals(1, actions)
     }
 
+    private fun systemList(name: String) {
+        var actions = 0
+        val listener = object : SessionRowListener by NoRows {
+            override fun onActions(row: SessionRow.Item, anchor: View) {
+                actions += 1
+            }
+        }
+        val sessions = listOf(ChatFixtures.speaker, ChatFixtures.alerts) + ChatFixtures.sessions
+        val binding = pageView(ChatShots.themed(AppTheme.EMERALD), null, sessions, listener = listener)
+        show(name, binding.root)
+        val list = binding.chatSessionsList
+        val alertsRow = list.findViewHolderForAdapterPosition(HEADER_ONLY + 1)?.itemView
+        val otherRow = list.findViewHolderForAdapterPosition(HEADER_AND_ARCHIVE + 2)?.itemView
+        assertTrue(list.findViewHolderForAdapterPosition(HEADER_AND_ARCHIVE + 1)?.itemView?.isClickable == true)
+        alertsRow?.performLongClick()
+        assertEquals(0, actions)
+        otherRow?.performLongClick()
+        assertEquals(1, actions)
+    }
+
+    @Test
+    fun alertsPinnedUnderSpeakerLight() = systemList("chat-sessions-alerts-light")
+
+    @Test
+    @Config(qualifiers = DARK)
+    fun alertsPinnedUnderSpeakerDark() = systemList("chat-sessions-alerts-dark")
+
     @Test
     fun speakerPinnedFirstLight() = speakerList("chat-sessions-speaker-light")
 

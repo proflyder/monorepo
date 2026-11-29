@@ -241,6 +241,19 @@ class ChatViewModelsTest {
     }
 
     @Test
+    fun theAlertsSessionStaysRightUnderTheSpeaker() = runTest {
+        val pinned = ChatFixtures.session("s_pinned", "Закреплённый", pinned = true, updatedAt = ChatFixtures.NOON + 86_400_000L)
+        client.sessions = (ChatFixtures.sessions + pinned + ChatFixtures.alerts + ChatFixtures.speaker).toMutableList()
+        val model = listModel()
+        backgroundScope.launch { model.state.collect {} }
+        advanceUntilIdle()
+        val ids = model.state.value.sessions.map { it.id }
+        assertEquals(listOf("speaker", "alerts", "s_pinned"), ids.take(3))
+        val rows = SessionRows.build(model.state.value).filterIsInstance<SessionRow.Item>().map { it.session.id }
+        assertEquals(listOf("speaker", "alerts"), rows.take(2))
+    }
+
+    @Test
     fun creatingASessionOpensIt() = runTest {
         val model = ChatSessionsPagerViewModel(switch, sessionsRepository())
         advanceUntilIdle()
