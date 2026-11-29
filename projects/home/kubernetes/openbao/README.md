@@ -106,7 +106,7 @@ enforcement: `DELETE identity/mfa/login-enforcement/userpass-totp`). Потер�
 | `kubernetes` | `external-secrets` | `k8s-read` | SA `external-secrets/external-secrets` |
 | `kubernetes` | `k8s-smoke` | `k8s-read` | smoke-Job |
 | `kubernetes` | `backup` | `backup` | CronJob snapshot |
-| `kubernetes` | `agent-host-work-eso` | `agent-host-work-eso` | SA `agent-host-work/agent-host-secrets` (namespaced `SecretStore`), read только `secret/k8s/agent-host-work/*` |
+| `kubernetes` | `agent-host-<i>-eso` (`work`, `personal`) | `agent-host-<i>-eso` | SA `agent-host-<i>/agent-host-secrets` (namespaced `SecretStore`), read только `secret/k8s/agent-host-<i>/*` |
 
 - GitHub-роли: `user_claim=job_workflow_ref`, TTL 10 мин / max 15 мин,
   `clock_skew=60`, audience — публичный URL OpenBao. OIDC-claim называет
@@ -116,8 +116,8 @@ enforcement: `DELETE identity/mfa/login-enforcement/userpass-totp`). Потер�
   `Station`, а не роль.
 - `ci-android` — read ровно `secret/ci/android-distribute`; `ci-station` —
   read ровно `secret/ci/deploy-station`; `k8s-read` — read `secret/k8s/*`;
-  `k8s-read` и `secrets-gateway` — `deny` на `secret/k8s/agent-host-work/*`;
-  `agent-host-work-eso` — read `secret/k8s/agent-host-work/*` без `list`;
+  `k8s-read` и `secrets-gateway` — `deny` на `secret/k8s/agent-host-<i>/*`;
+  `agent-host-<i>-eso` — read `secret/k8s/agent-host-<i>/*` без `list`;
   `backup` — только `sys/storage/raft/snapshot`; `operator-kv` (токен
   владельца) — create/read/update `secret/{ci,k8s,infra}/*` без delete,
   `sys/*`, `auth/*`.

@@ -190,6 +190,18 @@ wildcard TLS, DNS-запись создаётся один раз вручную
 `projects/home/kubernetes/secrets-gateway/README.md`; API и step-up —
 `solutions/secrets-gateway/README.md`.
 
+## Ассистенты agent-host
+
+Экземпляры `work` и `personal`; обе задачи ходят в кластер через
+`mise run kubectl`.
+
+```bash
+mise run assistant:login personal   # перелогин CLI экземпляра (или /login в Telegram)
+mise run assistant:cli work         # интерактивный CLI в поде, окружение как у ходов
+```
+
+Подробно — `projects/home/kubernetes/agent-host/README.md`.
+
 ## Где команды модулей
 
 | Тема | Документ |

@@ -16,6 +16,7 @@ solutions/               переиспользуемые решения
   voice-proxy/           голосовой прокси колонки к ассистентам (Piper TTS)
   intercom/              сигналинг WebRTC-звонка телефон ↔ колонка
   phone-push/            доставка на телефон через FCM
+  secrets-gateway/       owner-only API секретов приложения поверх OpenBao
   agent-host/            оболочка ассистента поверх CLI-агента
   wakegrant/             одноразовые гранты входа для WoL-машины
   windows-logon-provider/ Windows Credential Provider (Rust, Bazel)

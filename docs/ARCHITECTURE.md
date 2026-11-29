@@ -30,7 +30,8 @@
 - **PVE** — гипервизор; VM получают L2 через `vmbr0`.
 - **HAOS** — единственный HA runtime; MA/Matter — add-ons, не K3s.
 - **K3s** — приложения реального времени, scheduler/ha-bridge/ha-control/
-  ha-scenario, intercom, currency-bot, Nexus, OpenBao/ESO и наблюдаемость.
+  ha-scenario, intercom, agent-host (`agent-host-work`, `agent-host-personal`),
+  currency-bot, Nexus, OpenBao/ESO и наблюдаемость.
 - **VPN CT** — основная точка входа снаружи; через Cloudflare Tunnel публично
   открыты только webhook currency-bot и read-only `/repository/*` Nexus.
 - **Станция** — ESPHome-спутник HA и Sendspin-плеер; `maind` остановлен.
@@ -54,7 +55,7 @@
   публикует. Домашние сервисы трогают bb только через плагины `profiles`
   (изоляция work/personal и allowlist провайдеров/машин) и `home-dispatcher`
   (шесть методов для голоса и ассистентов). Треды и агенты выполняются на машинах
-  bb: рабочий диспетчер — Claude Code на рабочем Mac.
+  bb: рабочий диспетчер — CLI-агент на рабочем Mac.
 - **Mac** — управление, тесты, recovery; рабочая машина bb.
 
 ## Потоки

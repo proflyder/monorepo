@@ -29,9 +29,6 @@ Python-тесты — stdlib `unittest`. Каталоги задаёт
 python3 -m unittest discover -s projects/home/kubernetes/openbao -p 'test_*.py' -v
 ```
 
-На чистом checkout `mise run test` печатает `SKIP` для тестов, которым нужен
-игнорируемый nested checkout `projects/station/resources/quasar-connect-bot`.
-
 Live E2E:
 
 ```bash
