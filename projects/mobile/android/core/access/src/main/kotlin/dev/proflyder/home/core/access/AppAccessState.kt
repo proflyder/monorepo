@@ -28,5 +28,5 @@ val AppAccessState.owner: Boolean
 val AppAccessState.secretsAllowed: Boolean
     get() = owner && allows(AppModule.SECRETS)
 
-val AppAccessState.hermesAllowed: Boolean
+val AppAccessState.assistantAllowed: Boolean
     get() = owner && allows(AppModule.CHAT)

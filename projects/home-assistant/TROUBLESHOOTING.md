@@ -70,11 +70,11 @@ curl -fsS http://127.0.0.1:8643/v1/models
 ```
 
 Проверить HA pipeline, `stt.onnx_asr`, `tts.piper`, voice
-`ru_puriso2-medium`. Hermes `8642` — loopback; `8643` — только HAOS/K3s.
+`ru_puriso2-medium`. Голосовой прокси `8643` — только HAOS/K3s.
 
 ## Колонка отвечает на wake красным, но не подключена к HA
 
-Различать два случая: агент `conversation.hermes_agent` в HA недоступен
+Различать два случая: агент `conversation.assistant` в HA недоступен
 (проверить llama_cpp setup/voice proxy), либо сам `assist_satellite` unavailable.
 Во втором случае проверить IP станции, ESPHome 6053 и ADB/SSH с Mac и VM.
 Запись online в роутере сама по себе не доказывает, что станция отвечает в LAN.

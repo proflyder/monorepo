@@ -44,7 +44,7 @@ Flux Kustomization. На чистом кластере первую устано
 mise run kubectl -- -n <ns> annotate externalsecret <name> force-sync="$(date +%s)" --overwrite
 ```
 
-Потребители, читающие секрет только при старте (Grafana, Hermes, scheduler,
+Потребители, читающие секрет только при старте (Grafana, agent-host, scheduler,
 HA-исполнители), подхватят значение после контролируемого rollout. Если ESO
 недоступен, существующие Secrets остаются; `deploy.sh` падает fail-closed и
 не пересоздаёт значения из локальных файлов.

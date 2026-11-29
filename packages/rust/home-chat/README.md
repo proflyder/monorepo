@@ -3,7 +3,7 @@
 Чат приложения как библиотека: сессии, сообщения, вложения, голосовые с
 расшифровкой (Wyoming), алерты, статусы, retry/stop, идемпотентность по
 `clientId`, SSE `/v1/chat/events` с версиями. Ходы выполняет подключаемый
-`TurnApi`: mcp-gateway — клиент Hermes-совместимого API, agent-host — свой
+`TurnApi`: agent-host — свой
 `Host`. Push — через `ChatPush`.
 
 ## Заметки к коду

@@ -2188,10 +2188,7 @@ export function deployImageFields(unit) {
     };
   }
   const imageList = [...unit.deployImages];
-  if (
-    (unit.deployBuilder === "bazel" || unit.deployBuilder === "mixed") &&
-    !imageList.includes("home-deploy")
-  ) {
+  if (!imageList.includes("home-deploy")) {
     imageList.push("home-deploy");
   }
   return {

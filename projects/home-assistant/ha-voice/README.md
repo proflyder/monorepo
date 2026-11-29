@@ -7,10 +7,10 @@
 - «громче» / «тише»;
 - «пауза», «продолжи» / «продолжи музыку», «останови/выключи музыку» — MA-плеер Pulsar;
 - «следующая/следующая песня/следующий трек» и «предыдущая/предыдущий трек»
-  — локальный next/previous, без Hermes;
+  — локальный next/previous, без ассистента;
 - «громкость 1…10» — абсолютная громкость (3 → 0.3, 10 → 1.0);
 - «включи/выключи лампу» (ночник, лампа у кровати), «светильник», «ленту»
-  — локальные `StationLightOn/Off`, без Hermes;
+  — локальные `StationLightOn/Off`, без ассистента;
 - «я сел работать» / «включи рабочий режим» — `StationWorkMode` →
   `script.scenario_run` с меткой «Сел работать»: нативный сценарий scheduler
   (`home.v1.ScenarioService`) включает ленту, лампу у кровати и светильник на
@@ -28,7 +28,7 @@
   `input_select.ricardo_voice_profile`; «личный профиль» и аналоги —
   `StationVoiceProfilePersonal`; «какой профиль» / «какой сейчас профиль» /
   «какой профиль включён» — локальный `StationVoiceProfileQuery`. Профиль
-  влияет только на свободную речь (Hermes или рабочий тред), локальные
+  влияет только на свободную речь (личный или рабочий экземпляр), локальные
   бытовые команды работают в обоих профилях. Автовозврата нет; HA
   восстанавливает последнее значение после перезапуска, первый старт —
   «Личный»;
@@ -43,7 +43,7 @@
   в течение ~20 с после неотвеченного «Рикардо», пока момент обращения
   ещё попадает в окно;
 - «включи музыку» / «поставь музыку» / «вруби музыку» — локальный
-  `StationMusicPlay` → Liked Songs, без Hermes;
+  `StationMusicPlay` → Liked Songs, без ассистента;
 - «включи любимое» и варианты — Liked Songs (`library://playlist/9`);
 - «включи песню/трек/альбом/плейлист/группу …» — поиск и top-1;
 - «второй» / «третий» — выбрать сохранённый кандидат;
@@ -59,8 +59,8 @@
 - время (будильники, таймеры, напоминания) в HA **не парсится**: фразы
   «поставь будильник …», «разбуди меня …», «поставь таймер …», «напомни …»,
   «какие будильники», «отмени таймер» ловит `StationTimeRoute*`
-  (`custom_sentences/ru/station_time.yaml`) и пересылает в Hermes
-  (`conversation.hermes_agent`). Hermes вызывает инструменты mcp-gateway
+  (`custom_sentences/ru/station_time.yaml`) и пересылает ассистенту
+  (`conversation.assistant`). Ассистент вызывает инструменты mcp-gateway
   `time_*`: сначала `time_now`, затем `alarm_set` / `timer_set` /
   `reminder_set` с абсолютным RFC3339. Источник истины — durable
   `SchedulerService`; звук по-прежнему играет ha-bridge через
@@ -68,8 +68,8 @@
 - локально остаются только мгновенные команды без параметров:
   «стоп» / «хватит» / «останови будильник» / «выключи звонок» →
   `StationAlarmStop` и «отложи будильник» / «ещё девять минут» →
-  `StationAlarmSnooze`. Они работают, даже если Hermes или сеть недоступны;
-- «напомни завтра в 9:00 …», «какие напоминания» — тот же путь Hermes →
+  `StationAlarmSnooze`. Они работают, даже если ассистент или сеть недоступны;
+- «напомни завтра в 9:00 …», «какие напоминания» — тот же путь ассистент →
   `reminder_set` / `reminder_list`; хранятся как one-shot
   `SCHEDULE_KIND_REMINDER` в `SchedulerService`;
 - «запомни …», «покажи заметки», «что я записал про …» — `todo.notes`
@@ -85,21 +85,21 @@
   `script.komp_shutdown` (SSH → Windows `shutdown /s /t 60`); «отмени
   выключение компа» / «не выключай комп» — `KompCancelOff`; «комп включён»,
   «включён ли комп», «комп работает» — `KompStatus` (ping-сенсор). Команды
-  локальные, работают в обоих профилях и без Hermes; подробности ниже;
+  локальные, работают в обоих профилях и без ассистента; подробности ниже;
 - «отмена» / «отмени» / «передумал» — локальный `StationCancel`: распознанный
-  запрос завершается без озвучки и без Hermes. Слова «отмена» нет в штатной
+  запрос завершается без озвучки и без ассистента. Слова «отмена» нет в штатной
   command-модели станции, поэтому посреди уже идущего вызова без повторного
   wake word она локально не распознаётся.
-  Отдельный случай — продолжение диалога: если ответ Hermes заканчивается
+  Отдельный случай — продолжение диалога: если ответ ассистента заканчивается
   вопросом, HA выставляет `continue_conversation=true` и следующий run
   намеренно обходит `prefer_local_intents` (`_intent_agent_only`), отправляя
   «отмена» сразу агенту. Поэтому voice proxy
   (`solutions/voice-proxy`, `domain/cancel.rs`) перехватывает точную нормализованную фразу
-  последнего пользовательского сообщения до вызова Hermes и возвращает пустой
+  последнего пользовательского сообщения до вызова ассистента и возвращает пустой
   SSE/JSON completion. HA отвечает `action_done` без TTS; `processed_locally`
   остаётся `false`, потому что ответ формально пришёл от conversation-агента,
   а не от локального intent. Свободные запросы и follow-up после отмены
-  идут в Hermes.
+  идут ассистенту.
 
 Громкость: `volume_mode=sync_spotify` + Web API volume. Слайдер Spotify
 меняет MA/Pulsar; voice «громкость 1…10» меняет MA/Pulsar и Spotify app.
@@ -128,12 +128,12 @@ Spotify 429 обрабатывается голосовым ответом; по
 `music_assistant.play_media`; Connect-ветка — Spotify Web API. Не смешивать:
 Connect сохраняет source, MA переключает на MA Queue.
 
-Pipeline `Рикардо` использует `conversation.hermes_agent` с
+Pipeline `Рикардо` использует `conversation.assistant` с
 `prefer_local_intents: true`: локальные команды (свет, музыка, громкость,
 простой дом, мгновенные «стоп/отложи») идут первыми. Время — исключение:
 `StationTimeRoute*` перехватывает фразы про будильник/таймер/напоминание
-раньше built-in `HassMediaSearchAndPlay` и передаёт их Hermes, который
-работает через MCP `time`-инструменты. Если Hermes недоступен, локальные
+раньше built-in `HassMediaSearchAndPlay` и передаёт их ассистенту, который
+работает через MCP `time`-инструменты. Если ассистент недоступен, локальные
 команды и кнопка «стоп» продолжают работать.
 
 ## STT и устойчивость
@@ -142,9 +142,9 @@ Pipeline `Рикардо` использует `conversation.hermes_agent` с
   `stt.onnx_asr`, CPU, ru). Whisper `medium-int8` (`:10300`) — fallback.
 - GigaAM выбран после реальных ошибок Whisper («фатесинтус»,
   «фотоэссентос»); на сохранённых WAV он даёт «что такое фотосинтез».
-- Hermes voice prompt сокращает ответ до 1–2 предложений/180 символов и
+- Голосовой промпт ассистента (`personal/instance/prompts/voice.md`) сокращает ответ до 1–2 предложений/180 символов и
   восстанавливает искажённые слова: «Похоже, вы имели в виду фотосинтез…».
-- `hermes-voice-proxy` (`:8643`) убирает URL/Markdown/цитаты перед Piper.
+- `voice-proxy` (`:8643`) убирает URL/Markdown/цитаты перед Piper.
 - Automation `assist_satellite_responding_watchdog` через 25 с
   перезагружает ESPHome config entry, если сателлит завис в `responding`
   (только при выключенном будильнике).
@@ -155,7 +155,7 @@ Pipeline `Рикардо` использует `conversation.hermes_agent` с
 Pulsar («Рикардо»)
   → HA Assist pipeline «Рикардо»
   → custom_sentences/ru/station_control.yaml
-  → custom_sentences/ru/station_time.yaml   (время → Hermes → MCP `time`)
+  → custom_sentences/ru/station_time.yaml   (время → ассистент → MCP `time`)
   → custom_sentences/ru/station_alarm.yaml  (локальные «стоп/отложи»)
   → custom_sentences/ru/station_schedules.yaml (заметки)
   → intent_scripts.yaml
@@ -239,7 +239,7 @@ idempotency key от `context.id`. Метка не найдена или schedul
   truthful-speech contract tests (fake clock/timezone, no live calls)
 - `custom_sentences/ru/station_control.yaml`
 - `custom_sentences/ru/station_alarm.yaml` — только локальные «стоп/отложи»
-- `custom_sentences/ru/station_time.yaml` — маршрутизация времени в Hermes
+- `custom_sentences/ru/station_time.yaml` — маршрутизация времени ассистенту
 - `custom_sentences/ru/station_schedules.yaml` — заметки (todo.notes)
 - `custom_sentences/ru/station_currency.yaml` — курсы валют
 - `custom_sentences/ru/station_komp.yaml` — включение/выключение/блокировка/разблокировка/статус компа
@@ -609,12 +609,12 @@ currency_bot_bearer: "Bearer <currency-bot API_TOKEN>"
 
 ### Голосовые операции
 
-- Создание будильника/таймера/напоминания голосом — Hermes через
+- Создание будильника/таймера/напоминания голосом — ассистент через
   mcp-gateway `time`-инструменты (`alarm_set`, `timer_set`,
   `reminder_set`) и тот же `CreateSchedule`/`StartTimer`: `kind`,
   IANA timezone из `MCP_TIMEZONE`, локальное `WallTime`, `REPEAT_KIND_*`.
   HA-скрипты `schedule_*` остаются для Android/совместимости и звука, но
-  Hermes их не видит (`tools.exclude`).
+  ассистент их не видит (`deny_tools`).
 - Список/изменение/отмена/удаление — `alarm_list`, `alarm_update`,
   `alarm_cancel`, `alarm_delete`, `timer_list`, `timer_cancel`. Snooze и
   stop используют серверный occurrence; для мгновенных «стоп/отложи» есть

@@ -108,7 +108,7 @@
 
 - Build the scheduler as a reusable task scheduling and delivery service.
   Alarms, reminders, and timers are domain conveniences over durable scheduling
-  and queues. Keep HA, Hermes, audio, and mobile concerns out of the core.
+  and queues. Keep HA, assistant, audio, and mobile concerns out of the core.
 - Start with SQLite-backed durable queues and explicit leases/acknowledgements.
   Introduce an external broker only for a demonstrated deployment requirement;
   preserve the versioned protobuf API and idempotency semantics.
@@ -123,7 +123,7 @@
   addresses or private HTTPS names under the home suffix. Remote access goes
   through the self-hosted VPN (ocserv, external Cisco Secure Client/OpenConnect
   app); use system routing and verified TLS, without embedding a VPN client.
-- HA integrates through an executor adapter. Hermes and future projects should
+- HA integrates through an executor adapter. Assistants and future projects should
   share one extensible MCP gateway with domain tool groups, rather than one MCP
   server per project. Start MCP only when an actual client needs it.
 - The scheduler owns live schedules and `ha-bridge` is their only executor;

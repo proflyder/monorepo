@@ -1,6 +1,6 @@
 {
   "name": "non_stream_chat",
-  "description": "Buffered POST /v1/chat/completions: the proxy injects model_options.reasoning_effort, forwards to Hermes and relays the sanitised OpenAI JSON response.",
+  "description": "Buffered POST /v1/chat/completions: the proxy injects model_options.reasoning_effort, forwards to the assistant and relays the sanitised OpenAI JSON response.",
   "steps": [
     {
       "request": {
@@ -16,7 +16,7 @@
               "role": "user"
             }
           ],
-          "model": "hermes-agent"
+          "model": "agent"
         }
       },
       "response": {
@@ -37,7 +37,7 @@
           ],
           "created": "<any>",
           "id": "chatcmpl-contract",
-          "model": "hermes-agent",
+          "model": "agent",
           "object": "chat.completion",
           "usage": {
             "completion_tokens": 2,

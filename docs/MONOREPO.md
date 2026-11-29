@@ -13,7 +13,7 @@ solutions/               переиспользуемые решения
   ha-config-sync/        pull-синхронизация конфигурации HA
   mcp-gateway/           MCP Streamable HTTP: infra.read / infra.fix / infra.report, чат приложения
   currency-bot/          курсы, алерты, Telegram webhook
-  voice-proxy/           голосовой прокси для Hermes/Piper TTS
+  voice-proxy/           голосовой прокси колонки к ассистентам (Piper TTS)
   intercom/              сигналинг WebRTC-звонка телефон ↔ колонка
   phone-push/            доставка на телефон через FCM
   agent-host/            оболочка ассистента поверх CLI-агента
@@ -31,7 +31,7 @@ packages/                общий код и контракты
 
 projects/                композиции и deployment
   station/               Pulsar/ADB/BLE/provisioning
-  home-assistant/        HA/MA/STT/TTS/Hermes
+  home-assistant/        HA/MA/STT/TTS
   home/                  Proxmox, K3s, Flux, бэкапы, композиция сервисов
   mobile/android/        Kotlin/Views клиент (dev.proflyder.home)
 

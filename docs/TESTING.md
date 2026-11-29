@@ -16,7 +16,7 @@ mise run check         # pre-push: test + audit + Gitleaks
 ```
 
 `mise run test:e2e` требует `HA_TOKEN`, опционально
-`STATION_CONTROL_TOKEN`/`HERMES_API_KEY`; токены не коммитить. CI/quality
+`STATION_CONTROL_TOKEN`; токены не коммитить. CI/quality
 проверки — Node 20+ (`node --test`), без npm-зависимостей.
 
 Python-тесты — stdlib `unittest`. Каталоги задаёт
@@ -50,7 +50,7 @@ teardown восстанавливает source/volume.
 | Слой | Что проверяет |
 |---|---|
 | HA static | YAML, duplicate keys, entities/services/scripts, Jinja, intents |
-| Hermes | model/provider, MCP allowlist, web search, voice sanitizer |
+| agent-host | конфиг экземпляров (`runner_tests`), чарт и overlay (`test_chart.py`), API, Telegram, общие чаты; voice sanitizer — voice-proxy |
 | Egress guard | IPv4/IPv6 allowlist, NTP, idempotency |
 | Static gates | shell syntax, ShellCheck errors, Python syntax, secret patterns, workload'ы `projects/home/kubernetes` ↔ каталог отчёта, `kustomize build` Flux-каталогов (namespace у каждого namespaced ресурса) |
 | Scheduler / HA bridge | SQLite store/tick/planner, Connect API, auth, очереди, at-least-once, ledger |
@@ -80,7 +80,6 @@ node --test solutions/bb-home-dispatcher/tests/*.test.js
 (cd solutions/bb-profiles && npm test)
 python3 -m unittest discover -s projects/home-assistant/ha-voice -p 'test_*.py' -v
 python3 -m unittest discover -s projects/home-assistant/deploy -p 'test_*.py' -v
-python3 -m unittest discover -s projects/home-assistant/hermes/personal -p 'test_*.py' -v
 python3 -m unittest discover -s projects/home/kubernetes/mcp-gateway -p 'test_*.py' -v
 python3 -m unittest discover -s projects/home/proxmox -p 'test_*.py' -v
 ```
@@ -102,17 +101,14 @@ projects/home/e2e/run-scheduler-smoke.sh
 builtin-агент (`conversation.home_assistant`), сверка через
 `ListSchedules`/`ListTimers`.
 
-Hermes live:
+Ход ассистента через HA (реальная модель, квота):
 
 ```bash
-export HERMES_API_URL=http://127.0.0.1:8642 HERMES_API_KEY='...'
-python3 projects/home-assistant/e2e/live_hermes.py -v
-HERMES_E2E_CHAT=1 python3 projects/home-assistant/e2e/live_hermes.py -v
-STATION_E2E=1 HA_HERMES_AGENT_TEST=1 python3 projects/home-assistant/e2e/live_ha.py -v
+STATION_E2E=1 HA_ASSISTANT_AGENT_TEST=1 python3 projects/home-assistant/e2e/live_ha.py -v
 ```
 
-Прямой Hermes `/health` не заменяет проверку регистрации
-`conversation.hermes_agent` в HA.
+`/health` экземпляра agent-host не заменяет проверку регистрации
+`conversation.assistant` в HA.
 
 ## Pulsar
 
@@ -300,12 +296,12 @@ Push в `develop` CI не запускает: туда попадают толь
 - `Cargo.lock`/`crate-universe.lock` сравниваются структурно, изменённые
   крейты → rdeps в Bazel. `packages/rust/**` выбирает только юниты, чьи цели
   затронуты.
-- python — `paths` (+ `depends_on`), `hermes` — ещё rdeps его образов;
+- python — `paths` (+ `depends_on`), `voice-runtime` — ещё rdeps его образов;
   native — `paths` + rdeps своих корней.
 - `*.md`/`*.mdx` не выбирают юниты сборки, тестов и деплоя
   (`routableChanges` в `affected.mjs`), кроме путей, которые юнит или
-  инвалидация перечисляет паттерном на `.md`/`.mdx` (Hermes `HERMES.md`,
-  `SOUL.md`, `skills/**/*.md`; `docs/SECRETS.md` у `workstation`). Новый
+  инвалидация перечисляет паттерном на `.md`/`.mdx` (`docs/SECRETS.md` у
+  `workstation`, README с контрактными тестами). Новый
   md-контент, который попадает в образ или читается тестом, добавлять в
   `paths` юнита явно. `quality` и `ci-ok` идут всегда, `docs_only` — по
   полному списку изменений.

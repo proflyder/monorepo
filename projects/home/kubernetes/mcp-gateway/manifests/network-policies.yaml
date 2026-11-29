@@ -124,16 +124,6 @@ spec:
           port: 443
     - to:
         - ipBlock:
-            cidr: ${NODE_LAN_IP}/32
-      ports:
-        - protocol: TCP
-          port: 8644
-        - protocol: TCP
-          port: 10305
-        - protocol: TCP
-          port: 10300
-    - to:
-        - ipBlock:
             cidr: ${BB_CT_IP}/32
       ports:
         - protocol: TCP

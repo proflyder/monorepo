@@ -51,10 +51,9 @@ SERVICE_CONSUMERS = [
     "ha-control",
     "ha-bridge",
     "ha-scenario",
-    "hermes",
 ]
-HERMES_CONTAINER = "voice-proxy"
-HERMES_TOKEN_ENV = "HERMES_SCHEDULER_TOKEN"
+VOICE_PROXY = "voice-proxy"
+VOICE_PROXY_TOKEN_VOLUME = "scheduler"
 SCHEDULER_EXTERNAL_SECRET = (
     pathlib.Path(__file__).resolve().parents[2]
     / "projects/home/kubernetes/scheduler/manifests/external-secrets.yaml"
@@ -302,27 +301,23 @@ class Kube:
         )
         return result.stdout.strip() if result.returncode == 0 else ""
 
-    def hermes_token_source(self) -> tuple[str, str] | None:
-        result = self.run("get", "deployment/hermes", "-o", "json", check=False)
+    def voice_proxy_token_source(self) -> tuple[str, str] | None:
+        result = self.run("get", f"deployment/{VOICE_PROXY}", "-o", "json", check=False)
         if result.returncode != 0:
             return None
-        containers = (
+        volumes = (
             json.loads(result.stdout or "{}")
             .get("spec", {})
             .get("template", {})
             .get("spec", {})
-            .get("containers", [])
+            .get("volumes", [])
         )
-        for container in containers:
-            if container.get("name") != HERMES_CONTAINER:
-                continue
-            for item in container.get("env") or []:
-                if item.get("name") == HERMES_TOKEN_ENV:
-                    ref = (item.get("valueFrom") or {}).get("secretKeyRef") or {}
-                    return str(ref.get("name", "")), str(ref.get("key", ""))
-            return ("", "")
-        return None
-
+        secret = next(
+            (volume.get("secret") or {} for volume in volumes if volume.get("name") == VOICE_PROXY_TOKEN_VOLUME),
+            {},
+        )
+        keys = [str(item.get("key", "")) for item in secret.get("items") or []]
+        return str(secret.get("secretName", "")), ",".join(keys)
 
 def legacy_consumers(legacy: str, secrets_doc: dict, configmaps_doc: dict) -> list[str]:
     if not legacy:
@@ -349,11 +344,11 @@ def legacy_consumers(legacy: str, secrets_doc: dict, configmaps_doc: dict) -> li
 
 def preflight(values: dict, kube: Kube) -> list[str]:
     problems = []
-    source = kube.hermes_token_source()
+    source = kube.voice_proxy_token_source()
     if source is not None and source != ("scheduler-auth", "service_token"):
         problems.append(
-            f"deployment/hermes {HERMES_CONTAINER} {HERMES_TOKEN_ENV} must come from "
-            "scheduler-auth#service_token (runtime-values)"
+            f"deployment/{VOICE_PROXY} volume {VOICE_PROXY_TOKEN_VOLUME} must mount "
+            "scheduler-auth#service_token"
         )
     legacy = values.get("token", "")
     if legacy:

@@ -418,8 +418,8 @@ async fn utterance(Extension(handler): Extension<Arc<Handler>>, body: Bytes) -> 
         .await;
     }
 
-    handler.observe("hermes", profile, "success", "", chars);
-    write(StatusCode::OK, UtteranceResponse::hermes())
+    handler.observe("assistant", profile, "success", "", chars);
+    write(StatusCode::OK, UtteranceResponse::assistant())
 }
 
 async fn send(
@@ -758,7 +758,7 @@ mod tests {
             .await
             .expect("body");
         let answer: UtteranceResponse = serde_json::from_slice(&body).expect("json");
-        assert_eq!(answer.route, Route::Hermes);
+        assert_eq!(answer.route, Route::Assistant);
     }
 
     #[test]

@@ -102,6 +102,14 @@ impl RouteTable {
     }
 
     #[must_use]
+    pub fn upstream_of(&self, profile: Profile) -> Option<&str> {
+        let route = self.route(profile)?;
+        self.instances
+            .get(&route.instance)
+            .map(|instance| instance.upstream.as_str())
+    }
+
+    #[must_use]
     pub fn on_gateway_down(&self, profile: Profile) -> GatewayDown {
         self.route(profile)
             .map_or(GatewayDown::Refuse, |route| route.on_gateway_down)
@@ -114,10 +122,10 @@ mod tests {
 
     const TABLE: &str = "
 profiles:
-  personal: {instance: legacy, on_gateway_down: forward}
+  personal: {instance: personal, on_gateway_down: forward}
   work: {instance: work, on_gateway_down: refuse}
 instances:
-  legacy: {upstream: \"http://127.0.0.1:8642\"}
+  personal: {upstream: \"http://127.0.0.1:8642\"}
   work: {upstream: \"http://work.invalid:8642\", key_file: /run/keys/work}
 ";
 

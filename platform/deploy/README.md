@@ -47,9 +47,7 @@ CI этот инструмент для деплоя не запускает (п
 | `runtime split --render F --private F --storage-out F --values-out F [--health-exporter-image D]` | делит Helm-рендер на storage (kubectl apply) и Helm values |
 | `eso names --out F манифесты...` | список ExternalSecret как `<namespace>/<name>` |
 | `secret opaque --name N --namespace NS --key K --from-env-file F --env KEY` | JSON одноключевого Opaque Secret (bootstrap) |
-| `hermes rollout --values-file F --hermes-digest D --voice-proxy-digest D --exporter-digest D --smoke-image I --state-dir D [...]` | продвигает digest'ы Hermes, voice-proxy и exporter в релиз `runtime` с проверкой и откатом |
-| `hermes render-config --home DIR [--private-values F] [--dry-run\|--check]` | сливает `config.fragment.yaml` в живой `HERMES_HOME` |
-| `hermes assist-smoke` | один Assist-ход через HA API в кластере (клиент smoke Job) |
+| `assist-smoke [--agent ID] [--timeout D] [--retry-window D]` | один Assist-ход через HA API в кластере (клиент smoke Job, агент `conversation.assistant`) |
 
 - `converge`: Service/PVC — `apply`; отсутствующий Deployment создаётся,
   существующий заменяется `replace` с его `resourceVersion`, drift удаляется
@@ -67,7 +65,7 @@ CI этот инструмент для деплоя не запускает (п
 
 Образ `ghcr.io/proflyder/home-deploy`
 (`//projects/home/kubernetes/scheduler:home-deploy_image`) — тот же бинарник
-на distroless; его запускают preflight Job и Assist smoke Job юнита `hermes`.
+на distroless; его запускают preflight Job и Assist smoke Job релиза `runtime` (юнит `voice-runtime`).
 
 Правила развёртывания:
 

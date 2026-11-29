@@ -1,6 +1,6 @@
 {
   "name": "stream_chat",
-  "description": "Streaming POST /v1/chat/completions: a fake Hermes SSE stream is sanitised and relayed byte-for-byte, keeping only speech deltas, the finish frame and the [DONE] sentinel.",
+  "description": "Streaming POST /v1/chat/completions: a fake assistant SSE stream is sanitised and relayed byte-for-byte, keeping only speech deltas, the finish frame and the [DONE] sentinel.",
   "steps": [
     {
       "request": {
@@ -16,7 +16,7 @@
               "role": "user"
             }
           ],
-          "model": "hermes-agent",
+          "model": "agent",
           "stream": true
         }
       },
@@ -26,7 +26,7 @@
           "Cache-Control": "no-cache",
           "Content-Type": "text/event-stream; charset=utf-8"
         },
-        "body": "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null,\"index\":0}],\"created\":1000,\"id\":\"chatcmpl-contract\",\"model\":\"hermes-agent\",\"object\":\"chat.completion.chunk\"}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"Привет.\"},\"finish_reason\":null,\"index\":0}],\"created\":1000,\"id\":\"chatcmpl-contract\",\"model\":\"hermes-agent\",\"object\":\"chat.completion.chunk\"}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\",\"index\":0}],\"created\":1000,\"id\":\"chatcmpl-contract\",\"model\":\"hermes-agent\",\"object\":\"chat.completion.chunk\"}\n\ndata: [DONE]\n\n"
+        "body": "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null,\"index\":0}],\"created\":1000,\"id\":\"chatcmpl-contract\",\"model\":\"agent\",\"object\":\"chat.completion.chunk\"}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"Привет.\"},\"finish_reason\":null,\"index\":0}],\"created\":1000,\"id\":\"chatcmpl-contract\",\"model\":\"agent\",\"object\":\"chat.completion.chunk\"}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\",\"index\":0}],\"created\":1000,\"id\":\"chatcmpl-contract\",\"model\":\"agent\",\"object\":\"chat.completion.chunk\"}\n\ndata: [DONE]\n\n"
       }
     }
   ]

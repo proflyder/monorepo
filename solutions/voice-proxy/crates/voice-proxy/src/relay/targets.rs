@@ -65,10 +65,10 @@ mod tests {
         let table = RouteTable::parse(&format!(
             "
 profiles:
-  personal: {{instance: legacy, on_gateway_down: forward}}
+  personal: {{instance: personal, on_gateway_down: forward}}
   work: {{instance: work, on_gateway_down: refuse}}
 instances:
-  legacy: {{upstream: \"http://127.0.0.1:8642\"}}
+  personal: {{upstream: \"http://127.0.0.1:8642\"}}
   work: {{upstream: \"http://work.invalid:8642\", key_file: {}}}
 ",
             key.display()

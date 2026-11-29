@@ -5,7 +5,7 @@ systemd и deployment, но **не** бизнес-логика.
 
 ```text
 projects/station/          Pulsar, BLE gateway, конфиги и инструменты станции
-projects/home-assistant/   HA, голос, Hermes, STT/TTS, observability HA
+projects/home-assistant/   HA, голос, STT/TTS, observability HA
 projects/home/             Proxmox, K3s/Flux-манифесты, VPN, бэкапы, Windows-ПК
 projects/mobile/           Android-клиент
 ```

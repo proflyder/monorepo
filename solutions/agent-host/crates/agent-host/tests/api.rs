@@ -10,9 +10,8 @@ use agent_host::{InstanceConfig, Runner};
 use axum::body::Body;
 use axum::http::Request;
 use http_body_util::BodyExt;
-use mcp_gateway::chat::hermes::{Client as ChatClient, Turn, TurnApi, TurnEvent};
-use mcp_gateway::hermes::catalog::{CatalogApi, toolsets as gateway_toolsets};
-use mcp_gateway::hermes::history::{Health, HistoryApi, RelayClient};
+use mcp_gateway::panel::catalog::{CatalogApi, toolsets as gateway_toolsets};
+use mcp_gateway::panel::history::{Health, HistoryApi, RelayClient};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -53,7 +52,7 @@ runner:
 api:
   listen: 127.0.0.1:0
   key_env: UNUSED
-  model_id: hermes-agent
+  model_id: agent
   completions_channel: voice
   sessions_channel: app
 ";
@@ -159,7 +158,7 @@ async fn health_models_capabilities_and_auth() {
     let (status, models) = get(&server, "/v1/models").await;
     assert_eq!(status, 200);
     assert_eq!(models["object"], "list");
-    assert_eq!(models["data"][0]["id"], "hermes-agent");
+    assert_eq!(models["data"][0]["id"], "agent");
     let (_, capabilities) = get(&server, "/v1/capabilities").await;
     assert_eq!(capabilities["features"]["chat_completions"], true);
     let relay = RelayClient::new(&server.base, KEY.to_owned()).expect("relay");
@@ -203,7 +202,7 @@ async fn completions_stream_and_continue_through_the_voice_proxy() {
         router: None,
         clock: Arc::new(voice_proxy::domain::SystemClock),
     }));
-    let body = json!({ "model": "hermes-agent", "stream": true, "messages": [{ "role": "user", "content": "hello" }] });
+    let body = json!({ "model": "agent", "stream": true, "messages": [{ "role": "user", "content": "hello" }] });
     let request = Request::post("/v1/chat/completions")
         .header("Authorization", format!("Bearer {KEY}"))
         .header("Content-Type", "application/json")
@@ -243,7 +242,7 @@ async fn completions_stream_and_continue_through_the_voice_proxy() {
     assert_eq!(content, "new: hello");
 
     let follow_up = json!({
-        "model": "hermes-agent",
+        "model": "agent",
         "messages": [
             { "role": "user", "content": "hello" },
             { "role": "assistant", "content": "new: hello" },
@@ -293,69 +292,42 @@ async fn completions_reject_bad_requests() {
     assert_eq!(response.status().as_u16(), 400);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn app_chat_runs_through_the_gateway_chat_client() {
-    let server = start().await;
-    let client = ChatClient::new(&server.base, KEY.to_owned(), "app prompt".to_owned())
-        .expect("chat client");
-    let (sink, mut events) = tokio::sync::mpsc::channel(64);
-    client
-        .run(
-            Turn {
-                session: "home-app",
-                title: Some("Home app"),
-                message: json!("use a tool please"),
-            },
-            sink,
-        )
-        .await;
-    let mut seen = Vec::new();
-    while let Ok(event) = events.try_recv() {
-        seen.push(event);
-    }
-    assert!(
-        seen.contains(&TurnEvent::Tool {
-            name: "fake_tool".into(),
-            done: false
-        }),
-        "{seen:?}"
-    );
-    assert!(
-        seen.contains(&TurnEvent::Tool {
-            name: "fake_tool".into(),
-            done: true
-        }),
-        "{seen:?}"
-    );
-    assert_eq!(
-        seen.last(),
-        Some(&TurnEvent::Completed("new: use a tool please".into())),
-        "{seen:?}"
-    );
-
-    let (sink, mut events) = tokio::sync::mpsc::channel(64);
-    client
-        .run(
-            Turn {
-                session: "home-app",
-                title: None,
-                message: json!([{ "type": "text", "text": "second" }]),
-            },
-            sink,
-        )
-        .await;
-    let mut last = None;
-    while let Ok(event) = events.try_recv() {
-        last = Some(event);
-    }
-    assert_eq!(last, Some(TurnEvent::Completed("resumed: second".into())));
-
-    assert_eq!(client.title("home-app").await.as_deref(), Some("Home app"));
-    client
-        .patch("home-app", json!({ "title": "Renamed" }))
+async fn stream_turn(server: &Server, session: &str, message: Value) -> String {
+    http()
+        .post(format!(
+            "{}/api/sessions/{session}/chat/stream",
+            server.base
+        ))
+        .bearer_auth(KEY)
+        .header("Content-Type", "application/json")
+        .body(serde_json::to_string(&json!({ "message": message })).unwrap())
+        .send()
         .await
-        .expect("patch");
-    assert_eq!(client.title("home-app").await.as_deref(), Some("Renamed"));
+        .unwrap()
+        .text()
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_history_is_read_by_the_gateway_panel_client() {
+    let server = start().await;
+    let created = http()
+        .post(format!("{}/api/sessions", server.base))
+        .bearer_auth(KEY)
+        .header("Content-Type", "application/json")
+        .body(serde_json::to_string(&json!({ "id": "home-app", "title": "Home app" })).unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status().as_u16(), 201);
+    stream_turn(&server, "home-app", json!("use a tool please")).await;
+    stream_turn(
+        &server,
+        "home-app",
+        json!([{ "type": "text", "text": "second" }]),
+    )
+    .await;
 
     let relay = RelayClient::new(&server.base, KEY.to_owned()).expect("relay");
     let list = relay.sessions("api_server").await.expect("sessions");
@@ -370,10 +342,6 @@ async fn app_chat_runs_through_the_gateway_chat_client() {
     assert_eq!(messages[2].content, json!("new: use a tool please"));
     assert_eq!(messages[2].finish_reason.as_deref(), Some("stop"));
     assert_eq!(messages[1].tool_name.as_deref(), Some("fake_tool"));
-
-    client.delete("home-app").await.expect("delete");
-    let (status, _) = get(&server, "/api/sessions/home-app").await;
-    assert_eq!(status, 404);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -395,7 +363,7 @@ async fn session_endpoints_follow_the_wire_contract() {
     let created = create(json!({ "id": "app_1", "title": "One" })).await;
     assert_eq!(created.status().as_u16(), 201);
     let created: Value = created.text().await.unwrap().parse().unwrap();
-    assert_eq!(created["object"], "hermes.session");
+    assert_eq!(created["object"], "assistant.session");
     assert_eq!(created["session"]["id"], "app_1");
     assert_eq!(
         create(json!({ "id": "app_1" })).await.status().as_u16(),
@@ -463,7 +431,7 @@ async fn session_endpoints_follow_the_wire_contract() {
         .unwrap();
     assert_eq!(
         deleted,
-        json!({ "object": "hermes.session.deleted", "id": "app_1", "deleted": true })
+        json!({ "object": "assistant.session.deleted", "id": "app_1", "deleted": true })
     );
 }
 

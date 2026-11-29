@@ -29,7 +29,6 @@ export const MAX_UNIT_IMAGES = 4;
 export const ROLLBACK_KINDS = new Set([
   "deploy-state",
   "helm",
-  "hermes",
   "pulsar",
   "flux-pins",
   "forward-only",
@@ -137,14 +136,11 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
     if (unit.deployWorkloads.length && !unit.deployImages.length) {
       problems.push(`${prefix}: deploy.workloads without deploy.images`);
     }
-    if (unit.deployImages.length && !["bazel", "docker", "mixed"].includes(unit.deployBuilder)) {
+    if (unit.deployImages.length && unit.deployBuilder !== "bazel") {
       problems.push(`${prefix}: unknown deploy.builder '${unit.deployBuilder}'`);
     }
     const attestImages = [...unit.deployImages];
-    if (
-      (unit.deployBuilder === "bazel" || unit.deployBuilder === "mixed") &&
-      !attestImages.includes("home-deploy")
-    ) {
+    if (!attestImages.includes("home-deploy")) {
       attestImages.push("home-deploy");
     }
     if (attestImages.length > MAX_UNIT_IMAGES) {
@@ -171,7 +167,7 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
           problems.push(`${prefix}: rollback.kind deploy-state needs namespace`);
         }
       }
-      if (unit.rollbackKind === "helm" || unit.rollbackKind === "hermes") {
+      if (unit.rollbackKind === "helm") {
         if (!unit.rollbackRelease) {
           problems.push(`${prefix}: rollback.kind ${unit.rollbackKind} needs release`);
         }
@@ -187,20 +183,20 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
       if (!unit.deployNamespace) {
         problems.push(`${prefix}: deploy.namespace is required`);
       }
-      if (unit.deployBuilder === "bazel" && !unit.deployTargetRoot.startsWith("//")) {
+      const bazelImages = Object.entries(unit.deployBazelImages || {});
+      if (bazelImages.length && unit.deployTargetRoot) {
+        problems.push(
+          `${prefix}: deploy.target_root and deploy.bazel_images are exclusive; pick one`,
+        );
+      }
+      if (!bazelImages.length && !unit.deployTargetRoot.startsWith("//")) {
         problems.push(`${prefix}: deploy.target_root must be a Bazel package (//pkg)`);
       }
-      const bazelImages = Object.entries(unit.deployBazelImages || {});
-      if (unit.deployBuilder === "mixed") {
-        if (!bazelImages.length) {
-          problems.push(
-            `${prefix}: a mixed unit needs deploy.bazel_images (image -> Bazel package)`,
-          );
-        } else if (unit.deployTargetRoot) {
-          problems.push(
-            `${prefix}: deploy.target_root is ambiguous for a mixed unit; use deploy.bazel_images`,
-          );
-        }
+      const unmapped = bazelImages.length
+        ? unit.deployImages.filter((image) => !unit.deployBazelImages[image])
+        : [];
+      for (const image of unmapped) {
+        problems.push(`${prefix}: deploy.bazel_images has no Bazel package for ${image}`);
       }
       for (const [image, target] of bazelImages) {
         if (!unit.deployImages.includes(image)) {

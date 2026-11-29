@@ -1,6 +1,7 @@
 pub mod migration;
 pub mod proxy;
 pub mod relay;
+pub mod sse;
 
 #[cfg(test)]
 mod tests;

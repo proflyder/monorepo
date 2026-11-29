@@ -2,13 +2,12 @@
 set -euo pipefail
 
 REGISTRY="ghcr.io/proflyder"
-HERMES_CACHE_REF="ghcr.io/proflyder/hermes:buildcache"
 TREE_TAG_RE='^tree-[0-9a-f]{40}$'
 DIGEST_RE='^sha256:[0-9a-f]{64}$'
 
 usage() {
   cat >&2 <<'EOF'
-usage: build-images.sh --unit <id> --builder <bazel|docker|mixed> --images "<a b>" \
+usage: build-images.sh --unit <id> --builder bazel --images "<a b>" \
   [--target-root <//pkg>] [--bazel-images <json>] \
   --push <true|false> [--tree-tag <tree-hash>] [--pushed-file <path>]
 EOF
@@ -39,10 +38,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$unit" && -n "$images" ]] || usage
-case "$builder" in
-  bazel|docker|mixed) ;;
-  *) echo "unknown image builder: '$builder'" >&2; exit 2 ;;
-esac
+[[ "$builder" == "bazel" ]] || {
+  echo "unknown image builder: '$builder'" >&2
+  exit 2
+}
 case "$push" in
   true|false) ;;
   *) echo "--push must be true or false, got '$push'" >&2; exit 2 ;;
@@ -101,107 +100,36 @@ build_bazel_image() {
   fi
 }
 
-build_docker_image() {
-  local image=$1
-  local revision cache_args=()
-  cache_args=(--cache-from "type=registry,ref=${HERMES_CACHE_REF}")
-  if [[ "$push" == "true" ]]; then
-    cache_args+=(--cache-to "type=registry,ref=${HERMES_CACHE_REF},mode=max")
-  fi
-  case "$image" in
-    hermes)
-      revision=$(tr -d '[:space:]' < projects/home-assistant/deploy/images/hermes/revision)
-      if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
-        echo "invalid hermes revision in projects/home-assistant/deploy/images/hermes/revision: '$revision'" >&2
-        exit 1
-      fi
-      git clone --quiet --filter=blob:none \
-        https://github.com/NousResearch/hermes-agent.git "$RUNNER_TEMP/hermes-src"
-      mkdir -p "$RUNNER_TEMP/hermes"
-      git -C "$RUNNER_TEMP/hermes-src" archive "$revision" \
-        | tar -x -C "$RUNNER_TEMP/hermes"
-      if [[ "$push" == "true" ]]; then
-        local digest
-        digest=$(projects/home-assistant/deploy/images/hermes/build.sh \
-          --context "$RUNNER_TEMP/hermes" \
-          --source-repo "$RUNNER_TEMP/hermes-src" \
-          --revision "$revision" \
-          --metadata-file "$RUNNER_TEMP/hermes-metadata.json" \
-          "${cache_args[@]}" \
-          --push --tag "${REGISTRY}/${image}:${tree_tag}")
-        record "$image" "$digest"
-        summary "- \`${image}\`: \`${REGISTRY}/${image}@${digest}\` (\`${tree_tag}\`)"
-      else
-        projects/home-assistant/deploy/images/hermes/build.sh \
-          --context "$RUNNER_TEMP/hermes" \
-          --source-repo "$RUNNER_TEMP/hermes-src" \
-          --revision "$revision" \
-          "${cache_args[@]}" \
-          --oci-dir "$RUNNER_TEMP/hermes-oci"
-        summary "- \`${image}\`: built, not published"
-      fi
-      ;;
-    *)
-      echo "unknown docker image: $image" >&2
-      exit 2
-      ;;
-  esac
+# Build the deploy CLI once in the same Bazel server; digest/push targets use it.
+# Same platform as the unit checks and image targets: one analysis/server.
+bazel build //platform/deploy-rs:home-deploy \
+  --platforms=//platform/bazel:linux_amd64
+HOME_DEPLOY="$PWD/bazel-bin/platform/deploy-rs/home-deploy"
+[[ -x "$HOME_DEPLOY" ]] || {
+  echo "missing $HOME_DEPLOY" >&2
+  exit 1
+}
+export HOME_DEPLOY
+
+image_root_of() {
+  local image=$1 mapped
+  mapped=$(printf '%s' "${bazel_images:-"{}"}" | jq -r --arg image "$image" '.[$image] // ""')
+  printf '%s' "${mapped:-$target_root}"
 }
 
-# Build the deploy CLI once in the same Bazel server; digest/push targets use it.
-if [[ "$builder" == "bazel" || "$builder" == "mixed" ]]; then
-  # Same platform as the unit checks and image targets: one analysis/server.
-  bazel build //platform/deploy-rs:home-deploy \
-    --platforms=//platform/bazel:linux_amd64
-  HOME_DEPLOY="$PWD/bazel-bin/platform/deploy-rs/home-deploy"
-  [[ -x "$HOME_DEPLOY" ]] || {
-    echo "missing $HOME_DEPLOY" >&2
-    exit 1
-  }
-  export HOME_DEPLOY
-fi
-
-case "$builder" in
-  bazel)
-    if [[ "$target_root" != //* ]]; then
-      echo "bazel unit '$unit' without a //target_root: '$target_root'" >&2
-      exit 2
-    fi
-    package="${target_root#//}"
-    for image in "${image_list[@]}"; do
-      build_bazel_image "$image" "$package" "$target_root"
-    done
-    ;;
-  docker)
-    for image in "${image_list[@]}"; do
-      build_docker_image "$image"
-    done
-    ;;
-  mixed)
-    if [[ -z "$bazel_images" || "$bazel_images" == "{}" ]]; then
-      echo "mixed unit '$unit' without deploy.bazel_images" >&2
-      exit 2
-    fi
-    for image in "${image_list[@]}"; do
-      image_root=$(printf '%s' "$bazel_images" \
-        | jq -r --arg image "$image" '.[$image] // ""')
-      if [[ -n "$image_root" ]]; then
-        if [[ "$image_root" != //* ]]; then
-          echo "deploy.bazel_images.${image} is not a Bazel package: '$image_root'" >&2
-          exit 2
-        fi
-        build_bazel_image "$image" "${image_root#//}" "$image_root"
-      else
-        build_docker_image "$image"
-      fi
-    done
-    ;;
-esac
+for image in "${image_list[@]}"; do
+  image_root=$(image_root_of "$image")
+  if [[ "$image_root" != //* ]]; then
+    echo "bazel unit '$unit' has no //package for ${image}: '$image_root'" >&2
+    exit 2
+  fi
+  build_bazel_image "$image" "${image_root#//}" "$image_root"
+done
 
 # The deploy CLI image is a language-independent artifact: deploy-home extracts
 # its binary and never compiles the tool on a deployment runner. Publish it for
 # every affected deployable unit unless the unit already pushed it above.
-if [[ "$push" == "true" && ("$builder" == "bazel" || "$builder" == "mixed") ]]; then
+if [[ "$push" == "true" ]]; then
   has_home_deploy=false
   for image in "${image_list[@]}"; do
     if [[ "$image" == "home-deploy" ]]; then

@@ -3,7 +3,7 @@
 Тонкий, детерминированный исполнитель для домашнего голосового пути:
 
 ```text
-голос / Hermes -> mcp-gateway (allowlist, pending, аудит) -> SSH forced command
+голос / ассистент -> mcp-gateway (allowlist, pending, аудит) -> SSH forced command
               -> curl на loopback -> этот плагин -> bb.sdk -> треды bb
 ```
 

@@ -19,7 +19,7 @@ pub struct Endpoint {
     pub port: u16,
 }
 
-pub const ENDPOINTS: [Endpoint; 7] = [
+pub const ENDPOINTS: [Endpoint; 6] = [
     Endpoint {
         name: "ha",
         port: 8123,
@@ -39,10 +39,6 @@ pub const ENDPOINTS: [Endpoint; 7] = [
     Endpoint {
         name: "gigaam",
         port: 10305,
-    },
-    Endpoint {
-        name: "hermes",
-        port: 8642,
     },
     Endpoint {
         name: "voice_proxy",

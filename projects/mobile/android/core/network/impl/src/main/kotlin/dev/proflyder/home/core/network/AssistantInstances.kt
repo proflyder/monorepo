@@ -115,6 +115,6 @@ internal class AssistantInstanceInterceptor(private val selected: () -> String?)
 
     companion object {
         const val HEADER = "X-Assistant-Instance"
-        private val ASSISTANT_PATHS = listOf("/v1/chat/", "/v1/hermes/")
+        private val ASSISTANT_PATHS = listOf("/v1/chat/", "/v1/assistant/")
     }
 }

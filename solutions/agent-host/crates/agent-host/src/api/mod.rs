@@ -66,7 +66,9 @@ impl ApiState {
 
 pub fn router(state: Shared) -> Router {
     let conversations = state.chat.clone().map_or_else(Router::new, |chat| {
-        home_chat::router(Arc::clone(&chat)).merge(home_chat::import_router(chat))
+        home_chat::router(Arc::clone(&chat))
+            .merge(home_chat::alerts_router(Arc::clone(&chat)))
+            .merge(home_chat::import_router(chat))
     });
     let protected = Router::new()
         .merge(conversations)

@@ -81,7 +81,7 @@ class SystemViewModelTest {
         )
         assertTrue(viewModel.state.value.links.access)
         assertTrue(viewModel.state.value.links.secrets)
-        assertTrue(viewModel.state.value.links.hermes)
+        assertTrue(viewModel.state.value.links.assistant)
 
         viewModel.dispatch(SystemIntent.Refresh)
         viewModel.dispatch(SystemIntent.OpenSection(SystemSection.CLUSTER))

@@ -110,7 +110,7 @@ mod tests {
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: runtime-hermes
+  name: runtime-whisper
 spec:
   capacity:
     storage: 10Gi
@@ -118,24 +118,24 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: runtime-hermes
+  name: runtime-whisper
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: hermes
+  name: whisper
 ";
 
     const PRIVATE: &str = r#"nodeName: lab-host
 storage:
-  hermes:
+  whisper:
     size: 10Gi
 workloads:
-  hermes:
+  whisper:
     replicas: 1
     containers:
     - name: gateway
-      image: hermes@sha256:aaaa
+      image: whisper@sha256:aaaa
   runtime-health-exporter:
     replicas: 1
     containers:
@@ -175,7 +175,7 @@ workloads:
         assert!(
             values
                 .get("workloads")
-                .and_then(|v| v.get("hermes"))
+                .and_then(|v| v.get("whisper"))
                 .is_some()
         );
     }

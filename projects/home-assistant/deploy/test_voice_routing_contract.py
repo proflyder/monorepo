@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -9,81 +11,103 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-README = HERE / "README.md"
+CHART = HERE / "chart"
 PROXY_CONFIG = (
     ROOT / "solutions" / "voice-proxy" / "crates" / "voice-proxy" / "src" / "config.rs"
 )
 PROXY_README = ROOT / "solutions" / "voice-proxy" / "README.md"
 
 REQUIRED_ENV = (
-    "HERMES_HA_URL",
-    "HERMES_HA_TOKEN",
-    "HERMES_VOICE_GATEWAY_URL",
-    "HERMES_VOICE_GATEWAY_TOKEN",
-    "HERMES_SCHEDULER_URL",
-    "HERMES_SCHEDULER_TOKEN",
-    "HERMES_VOICE_QUEUE",
-    "HERMES_VOICE_MEDIA_PLAYER",
+    "VOICE_PROXY_BIND",
+    "VOICE_PROXY_PORT",
+    "VOICE_HA_URL",
+    "VOICE_HA_TOKEN_FILE",
+    "VOICE_GATEWAY_URL",
+    "VOICE_GATEWAY_TOKEN_FILE",
+    "VOICE_SCHEDULER_URL",
+    "VOICE_SCHEDULER_TOKEN_FILE",
+    "ASSISTANT_ROUTES_FILE",
 )
 EXPECTED_SECRETS = {
-    "HERMES_HA_TOKEN": ("hermes-environment", "HERMES_HA_TOKEN"),
-    "HERMES_VOICE_GATEWAY_TOKEN": ("mcp-gateway-voice", "token"),
-    "HERMES_SCHEDULER_TOKEN": ("scheduler-auth", "service_token"),
+    "ha-token": ("ha-service-token", "token"),
+    "voice-gateway": ("mcp-gateway-voice", "token"),
+    "scheduler": ("scheduler-auth", "service_token"),
+    "assistant-keys": ("assistant-keys", None),
+}
+VALUES = {
+    "nodeName": "example-node",
+    "storage": {},
+    "workloads": {
+        "piper": {"replicas": 1, "containers": [{"name": "piper", "image": "example.invalid/piper:1"}],
+                  "volumes": []},
+        "retired": {"replicas": 1, "containers": [{"name": "retired", "image": "example.invalid/retired:1"}],
+                    "volumes": []},
+    },
+    "voiceProxy": {
+        "enabled": True,
+        "image": "ghcr.io/proflyder/voice-proxy@sha256:" + "0" * 64,
+        "haUrl": "http://192.0.2.28:8123",
+    },
 }
 
 
-def values_snippet() -> str:
-    text = README.read_text(encoding="utf-8")
-    match = re.search(r"## Voice routing.*?```yaml\n(.*?)```", text, re.S)
-    if not match:
-        raise AssertionError("deploy README has no voice-routing values snippet")
-    return match.group(1)
+def render(values: dict) -> list[dict]:
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml") as handle:
+        yaml.safe_dump(values, handle)
+        handle.flush()
+        output = subprocess.check_output(["helm", "template", "runtime", str(CHART), "-f", handle.name])
+    return [document for document in yaml.safe_load_all(output) if document]
 
 
-def proxy_container() -> dict:
-    values = yaml.safe_load(values_snippet())
-    containers = values["workloads"]["hermes"]["containers"]
-    return next(item for item in containers if item.get("name") == "voice-proxy")
+def deployments(values: dict) -> dict[str, dict]:
+    return {doc["metadata"]["name"]: doc for doc in render(values) if doc["kind"] == "Deployment"}
 
 
-class VoiceRoutingValuesContract(unittest.TestCase):
-    def test_snippet_has_every_required_variable(self):
-        names = {item["name"] for item in proxy_container()["env"]}
-        missing = set(REQUIRED_ENV) - names
-        self.assertEqual(missing, set(), f"deploy README misses {sorted(missing)}")
+@unittest.skipUnless(shutil.which("helm"), "Helm is required for chart contracts")
+class VoiceProxyDeployment(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.pod = deployments(VALUES)["voice-proxy"]["spec"]["template"]["spec"]
+        cls.container = cls.pod["containers"][0]
+        cls.env = {item["name"]: item["value"] for item in cls.container["env"]}
 
-    def test_tokens_come_from_existing_secrets(self):
-        env = {item["name"]: item for item in proxy_container()["env"]}
-        for name, (secret, key) in EXPECTED_SECRETS.items():
-            ref = env[name].get("valueFrom", {}).get("secretKeyRef", {})
-            self.assertEqual((ref.get("name"), ref.get("key")), (secret, key), name)
-            self.assertNotIn("value", env[name], "a token must never be inline")
+    def test_only_known_private_workloads_and_the_proxy_are_rendered(self):
+        self.assertEqual(set(deployments(VALUES)), {"piper", "voice-proxy"})
 
-    def test_snippet_uses_only_documentation_addresses(self):
-        text = values_snippet()
-        addresses = re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text)
-        self.assertTrue(addresses, "the HA address placeholder is missing")
-        for address in addresses:
-            self.assertTrue(address.startswith("192.0.2."), address)
-        self.assertNotRegex(text, r"\b[0-9a-fA-F]{32,}\b")
+    def test_proxy_is_off_without_the_release_values(self):
+        self.assertNotIn("voice-proxy", deployments(dict(VALUES, voiceProxy={"enabled": False})))
 
-    def test_proxy_reads_the_documented_variables(self):
+    def test_every_variable_is_set_and_read_by_the_proxy(self):
+        self.assertEqual(set(REQUIRED_ENV) - set(self.env), set())
         source = PROXY_CONFIG.read_text(encoding="utf-8")
-        for name in REQUIRED_ENV:
-            self.assertIn(f'env = "{name}"', source)
         readme = PROXY_README.read_text(encoding="utf-8")
         for name in REQUIRED_ENV:
-            self.assertIn(name, readme)
+            with self.subTest(name=name):
+                self.assertIn(f'env = "{name}"', source)
+                self.assertIn(name, readme)
 
-    def test_routing_gate_is_documented_and_off_by_default(self):
+    def test_tokens_come_from_mounted_secrets_never_inline(self):
+        volumes = {volume["name"]: volume for volume in self.pod["volumes"]}
+        for name, (secret, key) in EXPECTED_SECRETS.items():
+            with self.subTest(volume=name):
+                self.assertEqual(volumes[name]["secret"]["secretName"], secret)
+                items = volumes[name]["secret"].get("items", [])
+                self.assertEqual([item["key"] for item in items], [key] if key else [])
+        for name, value in self.env.items():
+            self.assertNotRegex(value, r"[0-9a-fA-F]{32,}", name)
+
+    def test_the_pod_shares_the_host_network_and_runs_unprivileged(self):
+        self.assertTrue(self.pod["hostNetwork"])
+        self.assertFalse(self.pod["automountServiceAccountToken"])
+        self.assertEqual(self.pod["securityContext"]["fsGroup"], self.pod["securityContext"]["runAsUser"])
+        self.assertTrue(self.container["securityContext"]["readOnlyRootFilesystem"])
+        self.assertEqual(self.container["readinessProbe"]["tcpSocket"]["port"], 8643)
+
+    def test_routing_gate_stays_off_by_default_in_the_proxy(self):
         source = PROXY_CONFIG.read_text(encoding="utf-8")
         self.assertIn("pub fn routing_enabled(&self) -> bool", source)
-        for name in ("HERMES_VOICE_GATEWAY_URL", "HERMES_HA_URL"):
-            self.assertRegex(
-                source,
-                rf'env = "{name}"[\s\S]{{0,80}}default_value = ""',
-                name,
-            )
+        for name in ("VOICE_GATEWAY_URL", "VOICE_HA_URL"):
+            self.assertRegex(source, rf'env = "{name}"[\s\S]{{0,80}}default_value = ""', name)
         readme = PROXY_README.read_text(encoding="utf-8")
         self.assertIn("Routing is enabled only when", readme)
         self.assertIn("partially configured", readme)

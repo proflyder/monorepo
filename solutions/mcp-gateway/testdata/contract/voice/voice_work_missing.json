@@ -1,6 +1,6 @@
 {
   "name": "voice_work_missing",
-  "description": "A work-profile phrase with no configured work dispatcher thread fails closed on the bb route and never falls back to Hermes.",
+  "description": "A work-profile phrase with no configured work dispatcher thread fails closed on the bb route and never falls back to the assistant.",
   "steps": [
     {
       "request": {

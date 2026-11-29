@@ -42,15 +42,18 @@ pub struct Options {
     pub voice: Option<Router<ObserveState>>,
     pub access: Option<AccessBinding>,
     pub system: Option<Arc<crate::system::Dashboard>>,
-    pub chat: Option<Arc<crate::chat::Chat>>,
-    pub hermes: Option<Arc<crate::hermes::Panel>>,
     pub assistants: Option<Arc<crate::assistants::Assistants>>,
-    pub chat_alerts_token: Option<String>,
+    pub chat_alerts: Option<ChatAlerts>,
     pub groups: Vec<Arc<dyn ToolGroup>>,
     pub deps: Arc<Deps>,
     pub metrics: SharedMetrics,
     pub version: String,
     pub ready: bool,
+}
+
+pub struct ChatAlerts {
+    pub token: String,
+    pub proxy: Arc<crate::shared_chat::proxy::ChatProxy>,
 }
 
 #[derive(Clone)]
@@ -105,14 +108,16 @@ pub fn router(options: Options) -> Router {
         app = app.merge(voice);
     }
 
-    if let (Some(token), Some(chat)) = (options.chat_alerts_token, options.chat.clone()) {
-        let alerts = crate::chat::alerts_router(chat).route_layer(middleware::from_fn_with_state(
-            Auth {
-                token,
-                realm: ALERTS_REALM,
-            },
-            require_bearer,
-        ));
+    if let Some(ChatAlerts { token, proxy }) = options.chat_alerts {
+        let alerts = crate::shared_chat::proxy::alerts_router(proxy).route_layer(
+            middleware::from_fn_with_state(
+                Auth {
+                    token,
+                    realm: ALERTS_REALM,
+                },
+                require_bearer,
+            ),
+        );
         app = app.merge(alerts);
     }
 
@@ -133,13 +138,6 @@ pub fn router(options: Options) -> Router {
         }
         if let Some(assistants) = options.assistants {
             surface = surface.merge(gated(crate::assistants::router(assistants), Module::Chat));
-        } else {
-            if let Some(chat) = options.chat {
-                surface = surface.merge(gated(crate::chat::router(chat), Module::Chat));
-            }
-            if let Some(panel) = options.hermes {
-                surface = surface.merge(gated(crate::hermes::router(panel), Module::Chat));
-            }
         }
         app = app.merge(surface);
     }
@@ -410,11 +408,11 @@ fn route_of(path: &str) -> &str {
         "/v1/system/hosts" => "/v1/system/hosts",
         "/v1/system/k8s" => "/v1/system/k8s",
         "/v1/system/devices" => "/v1/system/devices",
-        "/v1/hermes/agents" => "/v1/hermes/agents",
-        "/v1/hermes/reports" => "/v1/hermes/reports",
-        "/v1/hermes/voice" => "/v1/hermes/voice",
-        "/v1/hermes/skills" => "/v1/hermes/skills",
-        "/v1/hermes/toolsets" => "/v1/hermes/toolsets",
+        "/v1/assistant/agents" => "/v1/assistant/agents",
+        "/v1/assistant/reports" => "/v1/assistant/reports",
+        "/v1/assistant/voice" => "/v1/assistant/voice",
+        "/v1/assistant/skills" => "/v1/assistant/skills",
+        "/v1/assistant/toolsets" => "/v1/assistant/toolsets",
         "/v1/instances" => "/v1/instances",
         "/healthz" => "/healthz",
         "/readyz" => "/readyz",
@@ -432,7 +430,7 @@ fn prefixed_route(path: &str) -> &'static str {
 
 const ROUTE_PREFIXES: [(&str, &str); 3] = [
     ("/v1/chat/", "/v1/chat/*"),
-    ("/v1/hermes/", "/v1/hermes/*"),
+    ("/v1/assistant/", "/v1/assistant/*"),
     ("/v1/voice/", "/v1/voice/*"),
 ];
 const MAX_ERROR_BODY: usize = 4096;
@@ -631,8 +629,8 @@ mod tests {
     #[test]
     fn chat_paths_are_classified_by_prefix() {
         assert_eq!(route_of("/v1/chat/sessions/s1"), "/v1/chat/*");
-        assert_eq!(route_of("/v1/hermes/voice"), "/v1/hermes/voice");
-        assert_eq!(route_of("/v1/hermes/agents/a1"), "/v1/hermes/*");
+        assert_eq!(route_of("/v1/assistant/voice"), "/v1/assistant/voice");
+        assert_eq!(route_of("/v1/assistant/agents/a1"), "/v1/assistant/*");
         assert_eq!(route_of("/unknown"), "other");
     }
 

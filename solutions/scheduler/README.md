@@ -222,7 +222,7 @@ disabled-сценария: `enabled` отключает только автот�
 Внешнего broker нет: SQLite outbox достаточен для одного home-сервиса. Broker,
 если понадобится, станет ещё одним consumer/producer, а `EnqueueTask`/
 `ListDueEvents`/`AckEvent` останутся контрактом. Scheduler не импортирует
-Hermes/HA; MCP — общий `solutions/mcp-gateway`.
+ассистентов/HA; MCP — общий `solutions/mcp-gateway`.
 
 ## Хранилище
 

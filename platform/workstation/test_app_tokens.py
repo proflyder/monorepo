@@ -50,14 +50,14 @@ class ModuleCatalogTests(unittest.TestCase):
 
 
 class FakeCluster:
-    def __init__(self, bao, deployments=None, hermes_key="service_token", lag=0):
+    def __init__(self, bao, deployments=None, voice_key="service_token", lag=0):
         self.bao = bao
         self.deployments = set(
             deployments
             if deployments is not None
-            else [app_tokens.SCHEDULER, *app_tokens.SERVICE_CONSUMERS]
+            else [app_tokens.SCHEDULER, app_tokens.VOICE_PROXY, *app_tokens.SERVICE_CONSUMERS]
         )
-        self.hermes_key = hermes_key
+        self.voice_key = voice_key
         self.lag = lag
         self.pending = {}
         self.refresh = {name: 1 for name in app_tokens.SERVICE_SECRETS}
@@ -108,14 +108,14 @@ class FakeCluster:
             name = args[1].split("/", 1)[1]
             if name not in self.deployments:
                 return missing
-            ref = {"secretKeyRef": {"name": "scheduler-auth", "key": self.hermes_key}}
-            container = {"name": "voice-proxy", "env": [{"name": "HERMES_SCHEDULER_TOKEN", "valueFrom": ref}]}
+            volume = {"name": app_tokens.VOICE_PROXY_TOKEN_VOLUME, "secret": {
+                "secretName": "scheduler-auth", "items": [{"key": self.voice_key, "path": self.voice_key}]}}
             annotations = {}
             if name in self.restarted_at:
                 annotations["kubectl.kubernetes.io/restartedAt"] = self.restarted_at[name]
             return done(json.dumps({
                 "metadata": {"generation": 2},
-                "spec": {"template": {"metadata": {"annotations": annotations}, "spec": {"containers": [container]}}},
+                "spec": {"template": {"metadata": {"annotations": annotations}, "spec": {"volumes": [volume]}}},
                 "status": {"observedGeneration": 2, "replicas": 1, "updatedReplicas": 1, "readyReplicas": 1},
             }))
         if args[0] == "get" and args[1].startswith("deployment/"):
@@ -273,12 +273,12 @@ class BootstrapTests(unittest.TestCase):
             self.run_bootstrap(bao, cluster)
         self.assertIn("Pod/scheduler", str(error.exception))
 
-    def test_preflight_requires_hermes_on_the_service_token(self):
+    def test_preflight_requires_the_voice_proxy_on_the_service_token(self):
         bao = FakeBao(initial_values())
-        cluster = FakeCluster(bao, hermes_key="token")
+        cluster = FakeCluster(bao, voice_key="token")
         with self.assertRaises(SystemExit) as error:
             self.run_bootstrap(bao, cluster)
-        self.assertIn("HERMES_SCHEDULER_TOKEN", str(error.exception))
+        self.assertIn("scheduler-auth#service_token", str(error.exception))
         self.assertEqual([call[0] for call in bao.calls], ["GET"])
         self.assertFalse(self.token_file.exists())
 
@@ -306,9 +306,6 @@ class ConsumerNamesTests(unittest.TestCase):
                     deployments.add(name)
                 if document.get("kind") == "ExternalSecret":
                     externalsecrets.add(name)
-        helm = (root / "projects/home-assistant/deploy/flux/helmrelease.yaml").read_text()
-        if "name: hermes" in helm:
-            deployments.add("hermes")
         self.assertLessEqual({app_tokens.SCHEDULER, *app_tokens.SERVICE_CONSUMERS}, deployments)
         self.assertLessEqual(set(app_tokens.SERVICE_SECRETS), externalsecrets)
         self.assertNotIn("voice-proxy", app_tokens.SERVICE_CONSUMERS)

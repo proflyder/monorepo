@@ -73,8 +73,8 @@ pub fn decide(profile: Option<Profile>, gateway: GatewayAnswer, routes: &RouteTa
         GatewayAnswer::Ok(response) => response,
     };
 
-    if response.route == Route::Hermes {
-        return Decision::forward(Some(profile), "hermes");
+    if response.route == Route::Assistant {
+        return Decision::forward(Some(profile), "assistant");
     }
     let raw_speech = response.speech.unwrap_or_default();
     let speech = if trim_space(&raw_speech).is_empty() {
@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn unknown_profile_is_fail_closed() {
-        let decision = decide(None, ok(UtteranceResponse::hermes()));
+        let decision = decide(None, ok(UtteranceResponse::assistant()));
         assert!(decision.handled);
         assert_eq!(decision.speech.as_deref(), Some(SPEECH_PROFILE_UNKNOWN));
         assert_eq!(decision.outcome, "profile_unknown");
@@ -166,9 +166,12 @@ mod tests {
     }
 
     #[test]
-    fn hermes_route_is_forwarded_unchanged() {
-        let decision = decide(Some(Profile::Work), ok(UtteranceResponse::hermes()));
-        assert_eq!(decision, Decision::forward(Some(Profile::Work), "hermes"));
+    fn assistant_route_is_forwarded_unchanged() {
+        let decision = decide(Some(Profile::Work), ok(UtteranceResponse::assistant()));
+        assert_eq!(
+            decision,
+            Decision::forward(Some(Profile::Work), "assistant")
+        );
     }
 
     #[test]

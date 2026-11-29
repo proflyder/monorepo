@@ -3,7 +3,7 @@ package dev.proflyder.home.feature.system.presentation
 import org.robolectric.RuntimeEnvironment
 import dev.proflyder.home.core.model.HealthLevel
 import dev.proflyder.home.core.navigation.Route
-import dev.proflyder.home.feature.hermes.HermesRoutes
+import dev.proflyder.home.feature.assistant.AssistantPanelRoutes
 import dev.proflyder.home.feature.secrets.SecretsRoutes
 import dev.proflyder.home.feature.system.SystemHealthDestination
 import dev.proflyder.home.feature.system.SystemFixtures
@@ -36,10 +36,10 @@ class SystemRowsTest {
         assertEquals("Secrets", secrets.title)
         assertEquals(Route.Link(SecretsRoutes.CATALOG), secrets.route)
 
-        val withHermes = rows.overview(SystemFixtures.snapshot, SystemLinks(hermes = true))
-        val hermes = withHermes.last() as SystemRow.Link
-        assertEquals("Hermes", hermes.title)
-        assertEquals(Route.Link(HermesRoutes.OVERVIEW), hermes.route)
+        val withAssistant = rows.overview(SystemFixtures.snapshot, SystemLinks(assistant = true))
+        val assistant = withAssistant.last() as SystemRow.Link
+        assertEquals("Assistant", assistant.title)
+        assertEquals(Route.Link(AssistantPanelRoutes.OVERVIEW), assistant.route)
     }
 
     @Test

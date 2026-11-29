@@ -81,9 +81,6 @@ mise run kubectl -- -n flux-system get kustomization app-ha-executors app-interc
 mise run kubectl -- -n home-assistant rollout status \
   deploy/scheduler deploy/intercom --timeout=300s
 
-# 4. сразу после деплоя: в runtime-values (voice-proxy) HERMES_SCHEDULER_TOKEN
-#    из scheduler-auth#service_token и рестарт hermes (см. ниже)
-
 # 5. отдельный шаг: owner-токен (файл 0600, путь печатается, сам токен нет)
 mise run admin:app-token-bootstrap
 # ротация service-token (тот же шаг, но с окном previous и финализацией)
@@ -112,23 +109,21 @@ Bootstrap повторяем. Owner-токен выпускается один �
 С `--rotate-service` старый токен уходит в `service_token_previous`,
 синхронизируются `scheduler-auth`, `phone-push`, `mcp-gateway-scheduler`,
 `intercom`, перезапускаются существующие deployment `phone-push`,
-`mcp-gateway`, `intercom`, `ha-control`, `ha-bridge`, `ha-scenario`, `hermes`
-(voice-proxy — контейнер в `hermes`; отсутствующие пропускаются с сообщением),
+`mcp-gateway`, `intercom`, `ha-control`, `ha-bridge`, `ha-scenario`
+(отсутствующие пропускаются с сообщением; voice-proxy перечитывает файл токена
+сам и рестарта не требует),
 затем `service_token_previous` становится `""`, синк и рестарт scheduler.
 Прерванная ротация (previous не пуст) при следующем запуске доводится до
 конца без второй ротации.
 
-Preflight (до любых изменений) требует, чтобы `voice-proxy` в
-`deployment/hermes` брал `HERMES_SCHEDULER_TOKEN` из
-`scheduler-auth#service_token`, и ищет legacy-значение в Secrets/ConfigMaps
+Preflight (до любых изменений) требует, чтобы `deployment/voice-proxy`
+монтировал `scheduler-auth#service_token` (volume `scheduler`), и ищет legacy-значение в Secrets/ConfigMaps
 `home-assistant` кроме производных ESO-секретов. Обход — `--skip-preflight`.
 
 Окно voice-queue: старый scheduler принимает только legacy-токен, новый —
-только service-token, а env Hermes читается при старте, поэтому между
-деплоем scheduler и рестартом `hermes` с новыми `runtime-values` voice-proxy
-получает `401/403` на `ListDueEvents/AckEvent`. События остаются в очереди и
-доставляются после рестарта; объявления старше TTL voice-proxy пропускает.
-Разрешать legacy-токен как service-токен ради этого окна запрещено
+только service-token; voice-proxy читает файл токена при каждом вызове, поэтому
+окно длится до обновления Secret. События остаются в очереди; объявления
+старше TTL voice-proxy пропускает. Разрешать legacy-токен как service-токен ради этого окна запрещено
 (решение 69).
 
 Потребители legacy app-токена «Мама», которые не меняются: HA
@@ -213,7 +208,8 @@ wildcard TLS, DNS-запись создаётся один раз вручную
 | secrets-gateway (OpenBao KV, device-key step-up, audit) | `solutions/secrets-gateway/README.md`, `projects/home/kubernetes/secrets-gateway/README.md` |
 | wakegrant | `projects/home/kubernetes/wakegrant/README.md` |
 | Currency bot | `projects/home/kubernetes/currency-bot/README.md` |
-| Hermes / runtime | `projects/home-assistant/deploy/README.md`, `KUBERNETES-OPERATIONS.md` |
+| Голосовой runtime (STT/TTS, voice-proxy) | `projects/home-assistant/deploy/README.md`, `KUBERNETES-OPERATIONS.md` |
+| Ассистенты agent-host | `projects/home/kubernetes/agent-host/README.md` |
 | Голос, фразы, профиль | `projects/home-assistant/ha-voice/README.md` |
 | Комп (Windows-ПК) | `projects/home/windows-pc/README.md` |
 | Модуль входа (logon provider) | `solutions/windows-logon-provider/README.md` |
@@ -282,9 +278,9 @@ mise run admin:ingress-verify
 revert pins-коммита в `deploy/home-apps`, `resume` (`mise run rollback <unit>`
 печатает план). `app-ha-executors` — один Kustomization на scheduler,
 `ha-bridge`, `ha-control`, `ha-scenario`; режимы и реплики — в Git, учения —
-через `flux suspend` + `deploy.sh` (README scheduler). `app-hermes` —
+через `flux suspend` + `deploy.sh` (README scheduler). `app-voice-runtime` —
 `HelmRelease/runtime` с `remediation.strategy: rollback`; аварийный путь —
-`projects/home-assistant/deploy/rollout.sh`.
+`helm rollback runtime <revision>`.
 
 Не запускать второй writer для HA/MA/SQLite: один Deployment — одна replica,
 Recreate; Helm rollback state не откатывает.
@@ -307,8 +303,9 @@ mise run kubectl -- -n monitoring annotate externalsecret alertmanager-telegram 
 
 Ротация `PING_TOKEN`: env → `admin:heartbeat -- --secrets` → запись в
 OpenBao. Смена Telegram-бота — то же плюс
-`secret/k8s/home-assistant/hermes-environment`, чтобы Alertmanager и Hermes
-остались на одном боте. Outage-тест — silence только на `Watchdog`:
+`secret/k8s/home-assistant/assistant-telegram` и
+`secret/k8s/agent-host-personal/telegram`, чтобы Alertmanager и личный
+ассистент остались на одном боте. Outage-тест — silence только на `Watchdog`:
 
 ```bash
 mise run kubectl -- -n monitoring exec alertmanager-monitoring-alertmanager-0 -c alertmanager -- \
@@ -422,15 +419,7 @@ floor. Уже опубликованный сломанный тег чинит�
 заменить опубликованный `tree-<hash>` и version-тег.
 
 Что приехало: summary job'а `pins <unit>` в прогоне `deploy-home`, configmap
-`home-app-images`, для Hermes — `mise run helm -- -n home-assistant history runtime`.
-
-Воспроизводимость Hermes (две сборки без кэша → один digest):
-
-```bash
-projects/home-assistant/deploy/images/hermes/verify-reproducible.sh
-```
-
-Обновление Hermes — bump `projects/home-assistant/deploy/images/hermes/revision`.
+`home-app-images`, для релиза `runtime` — `mise run helm -- -n home-assistant history runtime`.
 
 Уборка — `_cleanup.yml` (джобы `ghcr` и `fad`), триггеры `cleanup.yml`
 (ежедневно) и `cleanup-manual.yml` (`dry_run` по умолчанию `true`). Политика —

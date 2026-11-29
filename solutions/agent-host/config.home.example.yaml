@@ -72,6 +72,6 @@ runner:
 api:
   listen: 0.0.0.0:8642
   key_env: AGENT_HOST_API_KEY
-  model_id: hermes-agent
+  model_id: agent
   completions_channel: voice
   sessions_channel: api

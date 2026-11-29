@@ -17,7 +17,7 @@ import org.junit.runners.Suite
     TokenRefreshAuthenticatorTest::class,
     WireDtosTest::class,
     SystemDashboardClientTest::class,
-    HermesPanelClientTest::class,
+    AssistantPanelClientTest::class,
     ChatClientTest::class,
     VpnProfileClientTest::class,
     NotificationHistoryClientTest::class,

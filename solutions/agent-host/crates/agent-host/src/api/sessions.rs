@@ -110,7 +110,7 @@ pub async fn create(State(state): State<Shared>, body: Option<Json<CreateBody>>)
     {
         Ok(row) => (
             StatusCode::CREATED,
-            Json(json!({ "object": "hermes.session", "session": session_json(&row) })),
+            Json(json!({ "object": "assistant.session", "session": session_json(&row) })),
         )
             .into_response(),
         Err(crate::store::StoreError::Exists(_)) => error(
@@ -124,8 +124,10 @@ pub async fn create(State(state): State<Shared>, body: Option<Json<CreateBody>>)
 
 pub async fn read(State(state): State<Shared>, Path(id): Path<String>) -> Response {
     match state.host.store.get(&id) {
-        Ok(Some(row)) => Json(json!({ "object": "hermes.session", "session": session_json(&row) }))
-            .into_response(),
+        Ok(Some(row)) => {
+            Json(json!({ "object": "assistant.session", "session": session_json(&row) }))
+                .into_response()
+        }
         Ok(None) => not_found(&id),
         Err(failure) => storage(&failure),
     }
@@ -151,8 +153,10 @@ pub async fn patch(
         }
     };
     match state.host.store.set_title(&id, title.as_deref()) {
-        Ok(Some(row)) => Json(json!({ "object": "hermes.session", "session": session_json(&row) }))
-            .into_response(),
+        Ok(Some(row)) => {
+            Json(json!({ "object": "assistant.session", "session": session_json(&row) }))
+                .into_response()
+        }
         Ok(None) => not_found(&id),
         Err(failure) => storage(&failure),
     }
@@ -167,8 +171,10 @@ pub async fn delete(State(state): State<Shared>, Path(id): Path<String>) -> Resp
         );
     }
     match state.host.store.delete(&id) {
-        Ok(true) => Json(json!({ "object": "hermes.session.deleted", "id": id, "deleted": true }))
-            .into_response(),
+        Ok(true) => {
+            Json(json!({ "object": "assistant.session.deleted", "id": id, "deleted": true }))
+                .into_response()
+        }
         Ok(false) => not_found(&id),
         Err(failure) => storage(&failure),
     }

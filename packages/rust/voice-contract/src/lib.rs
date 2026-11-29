@@ -9,7 +9,7 @@ pub const MAX_TEXT_RUNES: usize = 2000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
-    Hermes,
+    Assistant,
     Bb,
     Local,
     Unknown(String),
@@ -19,7 +19,7 @@ impl Route {
     #[must_use]
     pub fn parse(raw: &str) -> Self {
         match raw {
-            "hermes" => Self::Hermes,
+            "assistant" => Self::Assistant,
             "bb" => Self::Bb,
             "local" => Self::Local,
             other => Self::Unknown(other.to_owned()),
@@ -29,7 +29,7 @@ impl Route {
     #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
-            Self::Hermes => "hermes",
+            Self::Assistant => "assistant",
             Self::Bb => "bb",
             Self::Local => "local",
             Self::Unknown(name) => name,
@@ -84,8 +84,8 @@ pub struct UtteranceResponse {
 
 impl UtteranceResponse {
     #[must_use]
-    pub fn hermes() -> Self {
-        Self::route(Route::Hermes)
+    pub fn assistant() -> Self {
+        Self::route(Route::Assistant)
     }
 
     #[must_use]
@@ -221,10 +221,10 @@ mod tests {
     }
 
     #[test]
-    fn hermes_route_has_only_the_route_field() {
-        let wire = json!({"route": "hermes"});
+    fn assistant_route_has_only_the_route_field() {
+        let wire = json!({"route": "assistant"});
         let response: UtteranceResponse = serde_json::from_value(wire.clone()).expect("parse");
-        assert_eq!(response.route, Route::Hermes);
+        assert_eq!(response.route, Route::Assistant);
         assert_eq!(response.ok, None);
         assert_eq!(round_trip(&response), wire);
     }
@@ -279,9 +279,9 @@ mod tests {
 
     #[test]
     fn response_decoding_ignores_unknown_fields() {
-        let wire = json!({"route": "hermes", "future": 1});
+        let wire = json!({"route": "assistant", "future": 1});
         let response: UtteranceResponse = serde_json::from_value(wire).expect("parse");
-        assert_eq!(response.route, Route::Hermes);
+        assert_eq!(response.route, Route::Assistant);
     }
 
     #[test]
@@ -406,8 +406,8 @@ mod tests {
             json!({"route": "local", "speech": "Готово."})
         );
         assert_eq!(
-            serde_json::to_value(UtteranceResponse::hermes()).expect("serialize"),
-            json!({"route": "hermes"})
+            serde_json::to_value(UtteranceResponse::assistant()).expect("serialize"),
+            json!({"route": "assistant"})
         );
         assert_eq!(
             serde_json::to_value(UtteranceResponse::unknown("mcp")).expect("serialize"),

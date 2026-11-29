@@ -170,7 +170,7 @@
    "consumer": "ESO → flux-system (GitRepository)"
   },
   "k8s/flux-system/runtime-values": {
-   "purpose": "Hermes HelmRelease values without tokens",
+   "purpose": "runtime HelmRelease private values without tokens (node, storage, STT/TTS and exporter workloads)",
    "consumer": "ESO → flux-system (runtime-values, valuesFrom)"
   },
   "k8s/flux-system/settings": {
@@ -213,6 +213,10 @@
    "purpose": "personal agent-host bb bridge client: id_ed25519 (key bound to bb-dispatch --client agent-host-personal), known_hosts (CT 103 host key)",
    "consumer": "ESO → agent-host-personal (SecretStore openbao, agent-host-bb-ssh)"
   },
+  "k8s/home-assistant/assistant-telegram": {
+   "purpose": "personal assistant bot token and owner chat id for senders: token, owner_id (copy of k8s/agent-host-personal/telegram)",
+   "consumer": "ESO → home-assistant (mcp-gateway-telegram), monitoring (alertmanager-telegram)"
+  },
   "k8s/home-assistant/assistant-keys": {
    "purpose": "agent-host API keys for the callers in home-assistant: work, personal (copies of k8s/agent-host-*/api#key)",
    "consumer": "ESO → home-assistant (assistant-keys: voice-proxy upstream table, mcp-gateway assistant directory)"
@@ -225,20 +229,12 @@
    "purpose": "HA long-lived token for ha-bridge",
    "consumer": "ESO → home-assistant"
   },
+  "k8s/home-assistant/ha-service-token": {
+   "purpose": "HA long-lived token for the voice-proxy profile reads and announcements and for ha-config-sync",
+   "consumer": "ESO → home-assistant (ha-service-token, ha-config-sync)"
+  },
   "k8s/home-assistant/ha-config-sync": {
    "purpose": "HAOS forced-command agent key and pinned host key for ha-config-sync",
-   "consumer": "ESO → home-assistant"
-  },
-  "k8s/home-assistant/hermes-chat-relay": {
-   "purpose": "bearer between mcp-gateway and the app chat relay in voice-proxy (Hermes sessions API)",
-   "consumer": "ESO → home-assistant (mcp-gateway-chat, hermes-chat-relay)"
-  },
-  "k8s/home-assistant/hermes-config": {
-   "purpose": "Hermes renderer private values (real HA/MA endpoints, Telegram owner chat id)",
-   "consumer": "ESO → home-assistant (Secret hermes-config-private)"
-  },
-  "k8s/home-assistant/hermes-environment": {
-   "purpose": "Hermes agent environment (HA/MA/Telegram/API keys)",
    "consumer": "ESO → home-assistant"
   },
   "k8s/home-assistant/intercom": {
@@ -585,12 +581,6 @@
    "file": "home/heartbeat.env",
    "path": "infra/cloudflare/workers",
    "field": "heartbeat_env",
-   "encoding": "text"
-  },
-  {
-   "file": "home/hermes-private.yaml",
-   "path": "k8s/home-assistant/hermes-config",
-   "field": "private.yaml",
    "encoding": "text"
   },
   {

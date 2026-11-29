@@ -157,7 +157,7 @@ mod tests {
                                 "resultType": "vector",
                                 "result": [
                                     {"metric": {"job": "scheduler"}, "value": [1730000000i64, "0"]},
-                                    {"metric": {"job": "hermes"}, "value": [1730000000i64, "1"]},
+                                    {"metric": {"job": "piper"}, "value": [1730000000i64, "1"]},
                                     {"metric": {"job": "extra"}, "value": [1730000000i64, "2"]}
                                 ]
                             }
@@ -169,12 +169,12 @@ mod tests {
         let base = serve(app).await;
         let client = Client::new(format!("{base}/"), Duration::from_secs(5)).expect("client");
         let samples = client
-            .query(r#"up{job=~"scheduler|hermes"}"#, 2)
+            .query(r#"up{job=~"scheduler|piper"}"#, 2)
             .await
             .expect("query");
         assert_eq!(
             seen.lock().expect("lock").as_slice(),
-            [r#"up{job=~"scheduler|hermes"}"#]
+            [r#"up{job=~"scheduler|piper"}"#]
         );
         assert_eq!(samples.len(), 2);
         assert_eq!(samples[0].value, 0.0);

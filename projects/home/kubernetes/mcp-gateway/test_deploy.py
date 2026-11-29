@@ -68,7 +68,7 @@ class CatalogTests(unittest.TestCase):
     def test_overview_is_present_and_sanitized(self):
         overview = self.catalog.get("overview", "")
         self.assertIn("Proxmox", overview)
-        self.assertIn("Hermes", overview)
+        self.assertIn("voice-proxy", overview)
         self.assertNotRegex(overview, r"\b(?!192\.0\.2\.)\d{1,3}(?:\.\d{1,3}){3}\b")
         self.assertNotRegex(overview, r"\b[0-9a-fA-F]{32,}\b")
 
@@ -104,7 +104,6 @@ class CatalogTests(unittest.TestCase):
         for service_id, container in (
             ("prometheus", "prometheus"),
             ("alertmanager", "alertmanager"),
-            ("hermes", "gateway"),
             ("prometheus-operator", "kube-prometheus-stack"),
             ("external-secrets-webhook", "webhook"),
             ("cert-manager", "cert-manager-controller"),
@@ -137,7 +136,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_self_disrupting_targets(self):
         by_id = {s["id"]: s for s in self.services}
-        for service_id in ("hermes", "mcp-gateway"):
+        for service_id in ("mcp-gateway",):
             self.assertTrue(by_id[service_id]["restart"].get("self_disrupting"), service_id)
 
     def test_status_signals_compare(self):
@@ -450,7 +449,6 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(catalog_items, {
             ("catalog.yaml", "catalog.yaml"),
             ("bb-targets.yaml", "bb-targets.yaml"),
-            ("chat-prompt.txt", "chat-prompt.txt"),
             ("assistants.yaml", "assistants.yaml"),
         })
         self.assertEqual(env["MCP_ASSISTANTS_FILE"], "/etc/mcp-gateway/assistants.yaml")
@@ -490,15 +488,15 @@ class ManifestTests(unittest.TestCase):
         selector = rules[0]["to"][0]["namespaceSelector"]["matchExpressions"][0]
         self.assertEqual(selector["key"], "proflyder.dev/agent-host-instance")
 
-    def test_app_chat_uses_the_relay_and_a_retained_volume(self):
+    def test_app_chat_proxies_to_the_assistants_and_keeps_the_history_volume(self):
         docs = load_docs(DEPLOYMENT)
         env = {item["name"]: item.get("value") for item in container_env(docs)}
-        self.assertEqual(env["MCP_CHAT_HERMES_URL"], "http://${NODE_LAN_IP}:8644")
-        self.assertEqual(env["MCP_CHAT_HERMES_TOKEN_FILE"], "/run/secrets/mcp-gateway-chat/token")
-        self.assertEqual(env["MCP_CHAT_PROMPT_FILE"], "/etc/mcp-gateway/chat-prompt.txt")
+        for retired in ("MCP_CHAT_PROMPT_FILE", "MCP_CHAT_STT_ADDRS"):
+            self.assertNotIn(retired, env)
+        self.assertEqual(env["MCP_ASSISTANTS_FILE"], "/etc/mcp-gateway/assistants.yaml")
         self.assertEqual(env["MCP_CHAT_DB"], "/var/lib/mcp-gateway/chat.db")
         volumes = {volume["name"]: volume for volume in container_volumes(docs)}
-        self.assertEqual(volumes["chat"]["secret"]["secretName"], "mcp-gateway-chat")
+        self.assertNotIn("chat", volumes)
         self.assertEqual(
             volumes["chat-data"]["persistentVolumeClaim"]["claimName"], "mcp-gateway-chat"
         )
@@ -509,31 +507,35 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(env["MCP_CHAT_MEDIA_DIR"], "/var/lib/mcp-gateway-media")
         self.assertEqual(env["MCP_CHAT_ALERTS_TOKEN_FILE"], "/run/secrets/mcp-gateway-chat-alerts/token")
         self.assertEqual(volumes["chat-alerts"]["secret"]["secretName"], "mcp-gateway-chat-alerts")
+        secrets = {d["metadata"]["name"]: d for d in load_docs(EXTERNAL_SECRETS)}
         self.assertEqual(
-            {d["metadata"]["name"]: d for d in load_docs(EXTERNAL_SECRETS)}["mcp-gateway-chat-alerts"]["spec"]["data"][0]["remoteRef"],
+            secrets["mcp-gateway-chat-alerts"]["spec"]["data"][0]["remoteRef"],
             {"key": "k8s/home-assistant/chat-alerts", "property": "token"},
         )
-        self.assertEqual(env["MCP_CHAT_STT_ADDRS"], "${NODE_LAN_IP}:10305,${NODE_LAN_IP}:10300")
+        self.assertNotIn("mcp-gateway-chat", secrets)
         self.assertEqual(
             volumes["chat-media"]["persistentVolumeClaim"]["claimName"], "mcp-gateway-media"
-        )
-        secrets = {doc["metadata"]["name"]: doc for doc in load_docs(EXTERNAL_SECRETS)}
-        self.assertEqual(
-            secrets["mcp-gateway-chat"]["spec"]["data"][0]["remoteRef"],
-            {"key": "k8s/home-assistant/hermes-chat-relay", "property": "token"},
         )
         egress = next(
             doc for doc in load_docs(NETWORK) if doc["metadata"]["name"] == "mcp-gateway-egress"
         )["spec"]["egress"]
-        self.assertIn(
-            {"to": [{"ipBlock": {"cidr": "${NODE_LAN_IP}/32"}}],
-             "ports": [
-                 {"protocol": "TCP", "port": 8644},
-                 {"protocol": "TCP", "port": 10305},
-                 {"protocol": "TCP", "port": 10300},
-             ]},
-            egress,
-        )
+        node_ports = {
+            port["port"]
+            for rule in egress
+            if rule["to"] == [{"ipBlock": {"cidr": "${NODE_LAN_IP}/32"}}]
+            for port in rule["ports"]
+        }
+        self.assertFalse(node_ports & {8644, 10300, 10305})
+
+    def test_every_assistant_has_an_upstream_and_its_key(self):
+        directory = yaml.safe_load((MANIFESTS / "assistants.yaml").read_text())
+        self.assertEqual(directory["default"], "personal")
+        for name, entry in directory["instances"].items():
+            with self.subTest(instance=name):
+                self.assertEqual(
+                    entry["url"], f"http://agent-host-{name}.agent-host-{name}.svc.cluster.local:8642"
+                )
+                self.assertEqual(entry["token_file"], f"/run/secrets/assistant-keys/{name}")
 
     def test_service_is_cluster_ip_only(self):
         docs = load_docs(DEPLOYMENT)
@@ -543,7 +545,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(services[0]["spec"]["ports"][0]["port"], 8080)
         self.assertEqual(services[0]["spec"]["ports"][0]["name"], "http")
 
-    def test_network_policy_allows_hermes_host_network_and_monitoring(self):
+    def test_network_policy_allows_the_node_network_and_monitoring(self):
         docs = load_docs(NETWORK)
         ingress = next(doc for doc in docs if doc["metadata"]["name"] == "mcp-gateway-ingress")
         sources = ingress["spec"]["ingress"][0]["from"]
@@ -599,9 +601,9 @@ class ManifestTests(unittest.TestCase):
             entry["secretKey"]: entry["remoteRef"]
             for entry in by_name["mcp-gateway-telegram"]["spec"]["data"]
         }
-        self.assertEqual(telegram["token"]["key"], "k8s/home-assistant/hermes-environment")
-        self.assertEqual(telegram["token"]["property"], "TELEGRAM_BOT_TOKEN")
-        self.assertEqual(telegram["chat_id"]["property"], "TELEGRAM_ALLOWED_USERS")
+        self.assertEqual(telegram["token"]["key"], "k8s/home-assistant/assistant-telegram")
+        self.assertEqual(telegram["token"]["property"], "token")
+        self.assertEqual(telegram["chat_id"]["property"], "owner_id")
         ha = by_name["mcp-gateway-ha"]["spec"]["data"]
         self.assertEqual(
             ha,

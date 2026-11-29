@@ -27,8 +27,6 @@ if [[ -s "$TMP/storage.yaml" ]]; then
   "$KUBECTL" -n home-assistant apply -f "$TMP/storage.yaml"
 fi
 
-"$KUBECTL" apply -f "$ROOT/projects/home-assistant/deploy/manifests/external-secrets.yaml"
-"$KUBECTL" -n home-assistant wait --for=condition=Ready externalsecret/hermes-environment --timeout=120s
 
 helm upgrade --install runtime "$ROOT/projects/home-assistant/deploy/chart" \
   -n home-assistant -f "$TMP/values.yaml" --wait --timeout 8m

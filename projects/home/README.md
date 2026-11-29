@@ -2,7 +2,7 @@
 
 Композиция домашнего проекта поверх двух независимых проектов
 (`projects/station` — Pulsar/ADB/BLE, `projects/home-assistant` —
-HA/MA/STT/TTS/Hermes) и домашних solutions (`solutions/scheduler`,
+HA/MA/STT/TTS) и домашних solutions (`solutions/scheduler`,
 `solutions/ha-bridge`, `solutions/intercom`, `solutions/mcp-gateway` и др.).
 Станцию и HA можно обновлять независимо; project-specific конфигурация не
 попадает в solutions. Архитектура — `docs/ARCHITECTURE.md`.

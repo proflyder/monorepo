@@ -1,6 +1,6 @@
-# Hermes voice-proxy source restriction
+# Voice-proxy source restriction
 
-HAOS reaches the K3s Hermes voice
+HAOS reaches the K3s voice
 proxy directly at `<K3S_VM_IP>:8643`. Because the proxy is not an
 authentication boundary, the K3s VM must allow only HAOS, the K3s node itself
 and loopback.

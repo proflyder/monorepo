@@ -34,8 +34,8 @@ Deployment; the project owns only the file set + manifest baked into the image.
   `configuration.yaml`, `secrets.yaml`, `scenes.yaml`.
 - The pod runs as uid 65534, read-only root, all capabilities dropped, no
   ServiceAccount token. Egress is only DNS and HAOS `:22222`/`:8123`.
-- The HA token is the existing `HERMES_HA_TOKEN` from
-  `k8s/home-assistant/hermes-environment`; no new HA credential is created.
+- The HA token is `k8s/home-assistant/ha-service-token#token`, shared with the
+  voice-proxy.
 
 ## Owner steps
 

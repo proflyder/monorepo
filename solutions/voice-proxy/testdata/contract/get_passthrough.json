@@ -1,6 +1,6 @@
 {
   "name": "get_passthrough",
-  "description": "GET requests are passed through to Hermes unchanged; the model list JSON is relayed with its content type.",
+  "description": "GET requests are passed through to the assistant unchanged; the model list JSON is relayed with its content type.",
   "steps": [
     {
       "request": {
@@ -15,7 +15,7 @@
         "body": {
           "data": [
             {
-              "id": "hermes-agent",
+              "id": "agent",
               "object": "model"
             }
           ],

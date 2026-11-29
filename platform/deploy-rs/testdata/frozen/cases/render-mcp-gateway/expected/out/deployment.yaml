@@ -10,7 +10,7 @@
 #
 # The pod runs as 65534 with a read-only root filesystem. It has a
 # ServiceAccount token on purpose: the only cluster access in the whole voice
-# path goes through this pod (Hermes itself has none).
+# path goes through this pod (the assistant itself has none).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -40,7 +40,7 @@ spec:
         app.kubernetes.io/name: mcp-gateway
       annotations:
         # Content-addressed: identical rendered content keeps the pod template.
-        proflyder.dev/rollout: 20d8e650cd99
+        proflyder.dev/rollout: ef1abfb369f2
     spec:
       enableServiceLinks: false
       serviceAccountName: mcp-gateway
@@ -216,7 +216,7 @@ spec:
           emptyDir:
             sizeLimit: 16Mi
 ---
-# ClusterIP only: the gateway is reachable from Hermes (hostNetwork, node
+# ClusterIP only: the gateway is reachable from the assistant (hostNetwork, node
 # address) and from Prometheus; it is never published through Traefik.
 apiVersion: v1
 kind: Service

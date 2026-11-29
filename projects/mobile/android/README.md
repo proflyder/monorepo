@@ -11,7 +11,7 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
 
 - Bottom tabs: **Home** (catalog, live rows, quick-actions dial),
   **Scenarios** (builder for `home.v1.ScenarioService`), **Time** (pager over
-  Alarms / Timers / Reminders), **Chat** (Hermes sessions: list with
+  Alarms / Timers / Reminders), **Chat** (assistant sessions: list with
   pin, archive, rename, delete; search opens from the toolbar magnifier and
   turns the title into a field, back or the cross closes it and clears the
   filter; a conversation opens full screen with
@@ -22,7 +22,7 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   shown only with more than one instance. The choice lives in
   `SelectedAssistant`, survives restarts (`AssistantSelectionStore`, DataStore)
   and an OkHttp interceptor sends it as `X-Assistant-Instance` on `/v1/chat/*`
-  and `/v1/hermes/*`. The sessions repository caches one snapshot per
+  and `/v1/assistant/*`. The sessions repository caches one snapshot per
   instance; a page loads when its instance becomes selected.
 - Chat list pull-to-refresh: the spinner follows an explicit `refreshing`
   state that clears when the refresh job completes for any reason (success,
@@ -71,15 +71,15 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   sets `FLAG_SECURE`, secrets notifications use `VISIBILITY_SECRET` so paths
   stay off the lock screen, the client is excluded from network inspection and
   values are never cached on disk.
-- **System → Hermes** (owner with the `chat` module) is the read-only
-  `features/hermes` screen over mcp-gateway `/v1/hermes/*`: **Agents** (bb
+- **System → Assistant** (owner with the `chat` module) is the read-only
+  `features/assistant` screen over mcp-gateway `/v1/assistant/*`: **Agents** (bb
   threads of the personal profile with status and runtime), **Reports**
   (`/report` answers from Telegram, a row opens the full text) and **Voice**
-  (voice proxy and Hermes health, agent mode, recent speaker requests with the
+  (voice proxy and assistant health, agent mode, recent speaker requests with the
   reply and latency), **Toolsets** (`api_server` toolsets: enabled, keys
   configured, tool count; a row opens the tool list) and **Skills** (installed
   skills by category). Memory, enabling or disabling and MCP server status are
-  not shown: the Hermes API does not expose them. `HttpHermesRepository` keeps one `StateFlow` with a
+  not shown: the assistant API does not expose them. `HttpAssistantPanelRepository` keeps one `StateFlow` with a
   `Loaded` slot per panel; a failed refresh keeps the last value and shows a
   snackbar. There is no cancel action: the bb bridge has no such method.
 - Push over FCM: ordinary notifications with a `home://` deep link and the

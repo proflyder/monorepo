@@ -16,7 +16,7 @@ async fn main() -> anyhow::Result<()> {
 
 async fn healthcheck() -> anyhow::Result<()> {
     let config = voice_proxy::config::Config::load().context("healthcheck: configuration")?;
-    voice_proxy::health::probe(&config.upstream).await?;
+    voice_proxy::health::probe(&config.default_upstream()).await?;
     Ok(())
 }
 

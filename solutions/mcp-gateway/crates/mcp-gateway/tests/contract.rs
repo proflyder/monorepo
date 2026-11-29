@@ -67,19 +67,19 @@ services:
     restart:
       allowed: true
       warning: Будильники в ближайшие минуты могут не сработать.
-  - id: hermes
-    title: Гермес
+  - id: piper
+    title: Пайпер
     group: Голос
     aliases:
-      ru: [гермес, ассистент]
-      en: [hermes]
+      ru: [пайпер, ассистент]
+      en: [piper]
     kind: k8s
     namespace: home
-    workload: {kind: Deployment, name: hermes}
-    containers: [hermes, voice-proxy]
+    workload: {kind: Deployment, name: piper}
+    containers: [piper, voice-proxy]
     signals:
-      - promql: 'hermes_up{endpoint="hermes"} == 0'
-        meaning: гермес недоступен
+      - promql: 'piper_up{endpoint="piper"} == 0'
+        meaning: пайпер недоступен
     logs: {source: loki, selector: '{namespace="home"}'}
     restart:
       allowed: true
@@ -630,7 +630,7 @@ fn ready_workload(namespace: &str, kind: &str, name: &str) -> kubernetes::Worklo
 fn seed(scenario: &str, world: &World) {
     let kube = &world.kube;
     kube.set_workload(ready_workload("home", "Deployment", "scheduler"));
-    kube.set_workload(ready_workload("home", "Deployment", "hermes"));
+    kube.set_workload(ready_workload("home", "Deployment", "piper"));
     kube.set_workload(ready_workload("home", "StatefulSet", "readonly"));
     kube.set_pods(
         "home",
@@ -656,7 +656,7 @@ fn seed(scenario: &str, world: &World) {
             },
             kubernetes::Pod {
                 namespace: "home".to_owned(),
-                name: "hermes-7d9f8c6b5-x2x4z".to_owned(),
+                name: "piper-7d9f8c6b5-x2x4z".to_owned(),
                 ready: true,
                 start_time: Some(
                     time::OffsetDateTime::parse(
@@ -667,8 +667,8 @@ fn seed(scenario: &str, world: &World) {
                 ),
                 containers: vec![
                     kubernetes::ContainerStatus {
-                        name: "hermes".to_owned(),
-                        image: "ghcr.io/proflyder/hermes:2.0.0".to_owned(),
+                        name: "piper".to_owned(),
+                        image: "ghcr.io/proflyder/piper:2.0.0".to_owned(),
                         ready: true,
                         ..kubernetes::ContainerStatus::default()
                     },
@@ -728,7 +728,7 @@ fn seed(scenario: &str, world: &World) {
         .insert("ha".to_owned(), ha_checks);
     *world.loki.lines.lock().expect("loki") = vec![
         LogLine {
-            text: "hermes started".to_owned(),
+            text: "piper started".to_owned(),
         },
         LogLine {
             text: "Authorization: Bearer supersecrettoken123".to_owned(),
@@ -814,12 +814,12 @@ fn contract_alerts() -> Vec<Alert> {
         Alert {
             fingerprint: "fedcba654321".to_owned(),
             labels: BTreeMap::from([
-                ("alertname".to_owned(), "HermesHighLatency".to_owned()),
+                ("alertname".to_owned(), "PiperHighLatency".to_owned()),
                 ("severity".to_owned(), "warning".to_owned()),
-                ("job".to_owned(), "hermes".to_owned()),
+                ("job".to_owned(), "piper".to_owned()),
                 ("namespace".to_owned(), "home".to_owned()),
             ]),
-            annotations: BTreeMap::from([("summary".to_owned(), "Гермес тормозит".to_owned())]),
+            annotations: BTreeMap::from([("summary".to_owned(), "Пайпер тормозит".to_owned())]),
             starts_at: starts(180),
         },
     ]
@@ -970,7 +970,7 @@ fn mutate(scenario: &str, step: usize, world: &World) {
                     .store(64 << 10, std::sync::atomic::Ordering::Relaxed);
                 *world.loki.lines.lock().expect("loki") = vec![
                     LogLine {
-                        text: "hermes started".to_owned(),
+                        text: "piper started".to_owned(),
                     },
                     LogLine {
                         text: "Authorization: Bearer supersecrettoken123".to_owned(),
@@ -1197,10 +1197,8 @@ fn tools_router(scenario: &str, worlds: &Worlds) -> Router {
     server::router(server::Options {
         system: None,
         access: None,
-        chat: None,
-        hermes: None,
         assistants: None,
-        chat_alerts_token: None,
+        chat_alerts: None,
         auth_token: "mcp-contract-token".to_owned(),
         voice_token: Some("voice-contract-token".to_owned()),
         voice: None,
@@ -1253,10 +1251,8 @@ fn server_router(_scenario: &str, _worlds: &Worlds) -> Router {
     server::router(server::Options {
         system: None,
         access: None,
-        chat: None,
-        hermes: None,
         assistants: None,
-        chat_alerts_token: None,
+        chat_alerts: None,
         auth_token: "mcp-contract-token".to_owned(),
         voice_token: Some("voice-contract-token".to_owned()),
         voice: None,

@@ -1,9 +1,7 @@
 profiles:
-  personal: {instance: legacy, on_gateway_down: forward}
+  personal: {instance: personal, on_gateway_down: forward}
   work: {instance: work, on_gateway_down: refuse}
 instances:
-  legacy:
-    upstream: "http://127.0.0.1:8642"
   personal:
     upstream: "http://agent-host-personal.agent-host-personal.svc.cluster.local:8642"
     key_file: /run/assistant-keys/personal

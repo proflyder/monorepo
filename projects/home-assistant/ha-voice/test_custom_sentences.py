@@ -195,7 +195,7 @@ TIME_PHRASES: dict[str, dict[str, str]] = {
 
 
 class TimeRouteTests(unittest.TestCase):
-    def test_at_least_thirty_time_phrases_route_to_hermes(self) -> None:
+    def test_at_least_thirty_time_phrases_route_to_the_assistant(self) -> None:
         self.assertGreaterEqual(len(TIME_PHRASES), 30)
         for phrase, slots in TIME_PHRASES.items():
             with self.subTest(phrase=phrase):
@@ -279,10 +279,10 @@ class TimeRouterScriptTests(unittest.TestCase):
     def setUpClass(cls):
         cls.intents = yaml.safe_load((HA / "intent_scripts.yaml").read_text(encoding="utf-8"))
 
-    def test_router_forwards_to_hermes_and_never_writes_a_schedule(self) -> None:
+    def test_router_forwards_to_the_assistant_and_never_writes_a_schedule(self) -> None:
         dump = yaml.safe_dump({name: self.intents[name] for name in TIME_INTENTS}, allow_unicode=True)
         self.assertIn("conversation.process", dump)
-        self.assertIn("conversation.hermes_agent", dump)
+        self.assertIn("conversation.assistant", dump)
         for forbidden in (
             "script.schedule_alarm_create",
             "script.schedule_alarm_create_relative",

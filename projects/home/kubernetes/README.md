@@ -1,6 +1,6 @@
 # Домашний Kubernetes
 
-Один K3s server/worker в Ubuntu VM на Proxmox: GigaAM/Whisper/Piper/Hermes,
+Один K3s server/worker в Ubuntu VM на Proxmox: GigaAM/Whisper/Piper/voice-proxy,
 scheduler и HA-исполнители, intercom, OpenBao/ESO, mcp-gateway, Nexus,
 observability и HTTPS ingress. HA Core, Music Assistant и Matter Server живут в
 HAOS VM, Pulsar и BLE gateway — на станции. Версии chart'ов и образов —
@@ -29,7 +29,7 @@ HAOS VM, Pulsar и BLE gateway — на станции. Версии chart'ов 
 | [scheduler/](scheduler/), [mcp-gateway/](mcp-gateway/), [intercom/](intercom/), [phone-push/](phone-push/), [wakegrant/](wakegrant/), [currency-bot/](currency-bot/), [ha-config-sync/](ha-config-sync/), [pve-exporter/](pve-exporter/) | юниты приложений |
 | [management-firewall/](management-firewall/), [voice-firewall/](voice-firewall/) | nftables на узле K3s |
 
-Chart Hermes (`runtime`) — `projects/home-assistant/deploy/README.md`.
+Chart `runtime` (STT/TTS, voice-proxy) — `projects/home-assistant/deploy/README.md`.
 
 ## Ручные инструменты
 

@@ -220,11 +220,14 @@ class PersonalInstance(unittest.TestCase):
         self.assertEqual(paths["prompt-voice.md"], "prompts/voice.md")
         self.assertEqual(paths["agent.yaml"], "agent.yaml")
 
-    def test_mcp_tokens_and_api_key_come_from_secrets_without_telegram(self):
+    def test_mcp_tokens_api_key_and_telegram_come_from_secrets(self):
         pod = one(self.docs(), "Deployment")["spec"]["template"]["spec"]
-        env = {item["name"] for item in pod["containers"][0]["env"]}
-        self.assertEqual(env, {"TZ", "HOME", "AGENT_HOST_API_KEY", "HOME_MCP_TOKEN",
-                               "MUSIC_MCP_TOKEN", "INFRA_MCP_TOKEN", "BB_SSH_ADDR"})
+        env = {item["name"]: item for item in pod["containers"][0]["env"]}
+        self.assertEqual(set(env), {"TZ", "HOME", "AGENT_HOST_API_KEY", "HOME_MCP_TOKEN",
+                                    "MUSIC_MCP_TOKEN", "INFRA_MCP_TOKEN", "BB_SSH_ADDR",
+                                    "TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_ID"})
+        for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_ID"):
+            self.assertEqual(env[name]["valueFrom"]["secretKeyRef"]["name"], "agent-host-telegram")
 
     def test_network_admits_callers_and_reaches_only_home_services(self):
         main = one(self.docs(), "NetworkPolicy", "agent-host-personal")
@@ -251,11 +254,18 @@ class PersonalInstance(unittest.TestCase):
         for entry in generator["files"]:
             self.assertTrue((PERSONAL / entry.split("=", 1)[-1]).is_file(), entry)
 
-    def test_instance_config_runs_the_rpc_cli_without_telegram(self):
+    def test_instance_config_runs_the_rpc_cli_with_the_personal_bot(self):
         config = yaml.safe_load((PERSONAL / "instance" / "agent.yaml").read_text())
         self.assertEqual(config["instance"], "personal")
         self.assertEqual(config["runner"]["kind"], "cli-rpc")
-        self.assertNotIn("telegram", config)
+        self.assertEqual(config["telegram"], {
+            "token_env": "TELEGRAM_BOT_TOKEN",
+            "owner_id_env": "TELEGRAM_OWNER_ID",
+            "channel": "telegram",
+        })
+        self.assertIn("api.telegram.org", config["egress"]["allow_hosts"])
+        self.assertTrue(config["channels"]["telegram"]["quote_context"])
+        self.assertIn("alert", config["channels"]["telegram"]["skills"])
         self.assertEqual(config["runner"]["login"]["args"], [["login", "--device-auth"]])
         process = config["runner"]["process"]
         self.assertEqual(config["runner"]["login"]["credentials_file"],

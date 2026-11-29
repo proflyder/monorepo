@@ -68,24 +68,23 @@
 | `k8s/currency-bot/currency-bot` | currency bot Telegram/API credentials | ESO → currency-bot |
 | `k8s/flux-system/git-deploy-key` | Flux GitRepository read-only deploy key and pinned github.com host key | ESO → flux-system (GitRepository) |
 | `k8s/flux-system/app-settings` | non-secret app env for Flux postBuild (`PVE_IP`, `HAOS_IP`, `STATION_IP`, `VPN_CT_IP`, `BB_CT_IP`, NodePorts, `HA_URL`, bb project/thread ids, `CURRENCY_WEBHOOK_URL`) | ESO → flux-system (`flux-app-settings`) |
-| `k8s/flux-system/runtime-values` | Hermes HelmRelease values без токенов (поле `values`) | ESO → flux-system (`runtime-values`, `valuesFrom`) |
+| `k8s/flux-system/runtime-values` | приватные values релиза `runtime` без токенов (поле `values`: узел, storage, STT/TTS и exporter) | ESO → flux-system (`runtime-values`, `valuesFrom`) |
 | `k8s/flux-system/settings` | Flux deployment settings (`NEXUS_HOST`, `NEXUS_PUBLIC_HOST`, `NODE_LAN_IP`, `HOME_DOMAIN`, `LAN_CIDR`, `HAOS_ADDRESS`, `PVE_NODE_TARGET`) | ESO → flux-system (postBuild substitution) |
 | `k8s/agent-host-work/api` | рабочий agent-host: `key` — bearer API (32+ случайных символа), им же ходит смоук после деплоя | ESO → agent-host-work (`SecretStore openbao`, `agent-host-api`) |
 | `k8s/agent-host-work/telegram` | рабочий agent-host: `token` бота, `owner_id` — единственный разрешённый числовой id владельца | ESO → agent-host-work (`agent-host-telegram`) |
 | `k8s/agent-host-personal/api` | личный agent-host: `key` — bearer API, им же ходит смоук | ESO → agent-host-personal (`agent-host-api`) |
-| `k8s/agent-host-personal/telegram` | личный agent-host: `token`, `owner_id` (используется после cutover) | ESO → agent-host-personal (`agent-host-telegram`) |
+| `k8s/agent-host-personal/telegram` | личный agent-host: `token` личного бота, `owner_id` — единственный разрешённый id владельца | ESO → agent-host-personal (`agent-host-telegram`) |
 | `k8s/agent-host-personal/mcp` | личный agent-host: `home_token` (HA), `music_token` (MA), `infra_token` (mcp-gateway) | ESO → agent-host-personal (`agent-host-mcp`) |
 | `k8s/agent-host-work/workspace` | рабочий agent-host: `url` репозитория-workspace (HTTPS, без учётных данных в URL), `token` — read-only токен, `branch` — ветка workspace (`workspace.branch_env`); в git попадает только через askpass, не в argv и не в URL | ESO → agent-host-work (`agent-host-workspace`) |
 | `k8s/agent-host-work/mcp-env` | рабочий agent-host: произвольная map `KEY` → значение для заголовков MCP из оверлея workspace (`${KEY}`); монтируется файлами и передаётся только дочернему CLI | ESO → agent-host-work (`agent-host-mcp-env`, `dataFrom.extract`) |
 | `k8s/agent-host-work/bb-ssh` | клиент bb экземпляра `work`: `id_ed25519` (ключ с forced command `bb-dispatch --client agent-host-work`), `known_hosts` (ключ хоста CT 103) | ESO → agent-host-work (`agent-host-bb-ssh`) |
 | `k8s/agent-host-personal/bb-ssh` | клиент bb экземпляра `personal`: `id_ed25519` (ключ с forced command `bb-dispatch --client agent-host-personal`), `known_hosts` (ключ хоста CT 103) | ESO → agent-host-personal (`agent-host-bb-ssh`) |
 | `k8s/home-assistant/assistant-keys` | копии ключей API экземпляров: `work`, `personal` | ESO → home-assistant (`assistant-keys`: voice-proxy, mcp-gateway) |
+| `k8s/home-assistant/assistant-telegram` | копия `k8s/agent-host-personal/telegram` для отправителей: `token`, `owner_id` (алерты Alertmanager, отчёты mcp-gateway) | ESO → home-assistant (`mcp-gateway-telegram`), monitoring (`alertmanager-telegram`) |
 | `k8s/home-assistant/ha-bridge-ha` | HA long-lived token for ha-bridge | ESO → home-assistant |
+| `k8s/home-assistant/ha-service-token` | HA long-lived token (`token`): чтение профиля колонки и объявления voice-proxy, ha-config-sync | ESO → home-assistant (`ha-service-token`, `ha-config-sync`) |
 | `k8s/home-assistant/ha-config-sync` | HAOS forced-command agent key and pinned host key for ha-config-sync | ESO → home-assistant |
-| `k8s/home-assistant/hermes-config` | Hermes renderer private values: `private.yaml` (real HA/MA endpoints, Telegram owner chat id) | ESO → home-assistant (`hermes-config-private`) |
-| `k8s/home-assistant/hermes-environment` | Hermes agent environment (HA/MA/Telegram/API keys) | ESO → home-assistant |
 | `k8s/home-assistant/chat-alerts` | bearer of the Alertmanager webhook into the app chat (mcp-gateway `/v1/chat/alerts`) | ESO → home-assistant (`mcp-gateway-chat-alerts`), monitoring (`alertmanager-telegram`) |
-| `k8s/home-assistant/hermes-chat-relay` | bearer between mcp-gateway and the app chat relay in voice-proxy (Hermes sessions API) | ESO → home-assistant (`mcp-gateway-chat`, `hermes-chat-relay`) |
 | `k8s/home-assistant/intercom` | intercom signaling: station device token; app tokens и service-token приходят из `scheduler-auth` | ESO → home-assistant |
 | `k8s/home-assistant/mcp-gateway-auth` | MCP gateway bearer | ESO → home-assistant |
 | `k8s/home-assistant/mcp-gateway-bb-ssh` | SSH key + known_hosts for bb dispatch from the MCP gateway | ESO → home-assistant |
@@ -114,10 +113,6 @@
 шаги — [`projects/home/kubernetes/agent-host/README.md`](../projects/home/kubernetes/agent-host/README.md).
 Учётных данных CLI-агента в OpenBao нет: владелец входит штатно
 (`agent-host login` в поде), CLI хранит и сам обновляет их на PVC экземпляра.
-
-Старое поле `infra/kubernetes/values-private#hermes_private_yaml` не
-читается (заменено `k8s/home-assistant/hermes-config#private.yaml`); удаление —
-`PENDING.md`.
 
 Поля `ci/android-distribute`: `signing_keystore_b64` (base64 PKCS12),
 `signing_store_password`, `signing_key_password`, `signing_key_alias`,

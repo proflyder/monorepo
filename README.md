@@ -19,7 +19,7 @@
 ```text
 projects/station/       Pulsar, BLE gateway, инструменты станции
 projects/home/          Proxmox, K3s, Terraform, VPN
-projects/home-assistant/HA, voice, Hermes, MA, TTS, dashboards
+projects/home-assistant/HA, voice, MA, TTS, dashboards
 projects/mobile/        Android-клиент
 solutions/              переиспользуемые сервисы (scheduler, mcp-gateway, …)
 packages/               proto, контракты, общий Rust/Kotlin-код
@@ -32,7 +32,7 @@ secrets/                реальные адреса, доступы, recovery 
 
 - **HAOS** — единственный HA runtime: Home Assistant, Music Assistant,
   Matter Server как add-ons.
-- **K3s** — STT/TTS, Hermes + voice-proxy, scheduler и его исполнители,
+- **K3s** — STT/TTS, voice-proxy, ассистенты agent-host, scheduler и его исполнители,
   intercom, mcp-gateway, currency-bot, OpenBao, Vaultwarden, Nexus,
   observability; всё, кроме OpenBao, применяет Flux.
 - **VPN** — собственный WireGuard + ocserv в CT 102.

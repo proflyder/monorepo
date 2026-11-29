@@ -288,7 +288,7 @@ class Cluster(unittest.TestCase):
             "vaultwarden", "nexus", "nexus-provision",
             "home-app-pins", "app-wakegrant",
             "app-intercom", "app-currency-bot", "app-mcp-gateway",
-            "app-ha-executors", "app-ha-config-sync", "app-hermes", "app-agent-host-work",
+            "app-ha-executors", "app-ha-config-sync", "app-voice-runtime", "app-agent-host-work",
             "app-agent-host-personal",
             "app-phone-push", "app-secrets-gateway", "pve-exporter",
         })
@@ -344,7 +344,7 @@ class Cluster(unittest.TestCase):
             "app-mcp-gateway": "./projects/home/kubernetes/mcp-gateway/manifests",
             "app-ha-executors": "./projects/home/kubernetes/scheduler/manifests",
             "app-ha-config-sync": "./projects/home/kubernetes/ha-config-sync/manifests",
-            "app-hermes": "./projects/home-assistant/deploy/flux",
+            "app-voice-runtime": "./projects/home-assistant/deploy/flux",
             "app-secrets-gateway": "./projects/home/kubernetes/secrets-gateway/manifests",
         }
         for name, path in expected.items():
@@ -374,7 +374,7 @@ class Cluster(unittest.TestCase):
                     {"kind": "ConfigMap", "name": "home-app-images"},
                     {"kind": "Secret", "name": "flux-app-settings"},
                 ])
-                self.assertEqual(spec["dependsOn"], [
+                self.assertEqual(spec["dependsOn"][:2], [
                     {"name": "platform"}, {"name": "home-app-pins"},
                 ])
                 checks = {(check["kind"], check["name"], check["namespace"])
@@ -405,8 +405,7 @@ class Cluster(unittest.TestCase):
             "ha-config-sync": K8S / "ha-config-sync/manifests",
             "phone-push": K8S / "phone-push/manifests",
             "secrets-gateway": K8S / "secrets-gateway/manifests",
-            "hermes": ROOT / "projects/home-assistant/deploy/flux",
-            "hermes-config": ROOT / "projects/home-assistant/deploy/flux",
+            "voice-runtime": ROOT / "projects/home-assistant/deploy/flux",
             "agent-host": K8S / "agent-host/work",
         }
         self.assertEqual({unit["id"] for unit in units}, set(paths))
@@ -909,8 +908,7 @@ class MigratedApps(unittest.TestCase):
         self.assertNotEqual(names[0], "mcp-gateway-catalog")
         catalog = configmaps[names[0]]
         self.assertEqual(catalog["metadata"]["namespace"], "home-assistant")
-        self.assertEqual(set(catalog["data"]), {"catalog.yaml", "bb-targets.yaml", "chat-prompt.txt",
-                                                "assistants.yaml"})
+        self.assertEqual(set(catalog["data"]), {"catalog.yaml", "bb-targets.yaml", "assistants.yaml"})
         deployment = by_name(docs, "Deployment")["mcp-gateway"]
         volumes = {v["name"]: v for v in deployment["spec"]["template"]["spec"]["volumes"]}
         self.assertEqual(volumes["catalog"]["configMap"]["name"], names[0])
@@ -920,7 +918,7 @@ class MigratedApps(unittest.TestCase):
         self.assertIn(image, (K8S / "currency-bot/manifests/kustomization.yaml").read_text())
 
 
-class HermesApp(unittest.TestCase):
+class VoiceRuntimeApp(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
@@ -947,11 +945,9 @@ class HermesApp(unittest.TestCase):
             "kind": "Secret", "name": "runtime-values", "valuesKey": "values",
         }])
 
-    def test_images_are_pinned_by_the_post_renderer(self):
+    def test_images_are_pinned_from_the_home_app_images(self):
         rendered = yaml.safe_dump(self.release)
-        for key in ("HERMES_IMAGE", "VOICE_PROXY_IMAGE",
-                    "HEALTH_EXPORTER_IMAGE", "HOME_DEPLOY_IMAGE",
-                    "HERMES_CONFIG_IMAGE"):
+        for key in ("VOICE_PROXY_IMAGE", "HEALTH_EXPORTER_IMAGE", "HOME_DEPLOY_IMAGE"):
             self.assertIn("${" + key + "}", rendered)
 
     def test_failed_upgrades_roll_back(self):
@@ -960,185 +956,28 @@ class HermesApp(unittest.TestCase):
         self.assertTrue(remediation["remediateLastFailure"])
         self.assertNotIn("wait", self.release["spec"])
 
-    def hermes_patch(self):
-        patches = self.release["spec"]["postRenderers"][0]["kustomize"]["patches"]
-        patch = next(item["patch"] for item in patches
-                     if item["target"] == {"kind": "Deployment", "name": "hermes"})
-        return yaml.safe_load(patch)
+    def test_the_personal_assistant_starts_after_the_voice_runtime(self):
+        apps = {doc["metadata"]["name"]: doc for doc in yaml.safe_load_all(
+            (K8S / "flux/cluster/apps.yaml").read_text()) if doc}
+        personal = apps["app-agent-host-personal"]["spec"]["dependsOn"]
+        self.assertIn({"name": "app-voice-runtime"}, personal)
+        checks = {(check["kind"], check["name"])
+                  for check in apps["app-voice-runtime"]["spec"]["healthChecks"]}
+        self.assertIn(("Deployment", "voice-proxy"), checks)
+        self.assertIn(("HelmRelease", "runtime"), checks)
 
-    def gateway_container(self):
-        containers = self.hermes_patch()["spec"]["template"]["spec"]["containers"]
-        return next(c for c in containers if c["name"] == "gateway")
-
-    def test_voice_proxy_exposes_only_the_app_chat_relay(self):
-        spec = self.hermes_patch()["spec"]["template"]["spec"]
-        proxy = next(c for c in spec["containers"] if c["name"] == "voice-proxy")
-        env = {item["name"]: item for item in proxy["env"]}
-        self.assertEqual(env["HERMES_CHAT_RELAY_LISTEN"]["value"], "0.0.0.0:8644")
-        self.assertEqual(env["HERMES_CHAT_RELAY_SESSION"]["value"], "home-app")
-        self.assertEqual(
-            env["HERMES_CHAT_RELAY_TOKEN_FILE"]["value"], "/run/hermes-chat-relay/token"
-        )
-        self.assertEqual(
-            env["HERMES_API_KEY"]["valueFrom"]["secretKeyRef"],
-            {"name": "hermes-environment", "key": "API_SERVER_KEY"},
-        )
-        relay = next(v for v in spec["volumes"] if v["name"] == "hermes-chat-relay")
-        self.assertEqual(relay["secret"]["secretName"], "hermes-chat-relay")
-        secret = next(
-            d for d in yaml.safe_load_all(
-                (ROOT / "projects/home-assistant/deploy/flux/external-secret-hermes-chat-relay.yaml")
-                .read_text())
-            if d)
-        self.assertEqual(
-            secret["spec"]["data"][0]["remoteRef"],
-            {"key": "k8s/home-assistant/hermes-chat-relay", "property": "token"},
-        )
-
-    def test_render_config_is_a_fail_closed_init_container(self):
-        init = self.hermes_patch()["spec"]["template"]["spec"]["initContainers"]
-        self.assertEqual(len(init), 1)
-        container = init[0]
-        self.assertEqual(container["name"], "render-config")
-        self.assertEqual(container["image"], "${HERMES_CONFIG_IMAGE}")
-        self.assertEqual(container["args"], [
-            "hermes", "render-config", "--home", "/opt/data",
-            "--source-dir", "/opt/hermes-overlay",
-            "--private-values", "/run/hermes-config/private.yaml",
-        ])
-        self.assertEqual(container["volumeMounts"], [
-            {"name": "data", "mountPath": "/opt/data"},
-            {"name": "hermes-config-private", "mountPath": "/run/hermes-config",
-             "readOnly": True},
-        ])
-        self.assertEqual(container["securityContext"], {
-            "allowPrivilegeEscalation": False,
-            "readOnlyRootFilesystem": True,
-            "capabilities": {"drop": ["ALL"]},
-        })
-        self.assertIn("resources", container)
-
-    def test_config_drift_sidecar_is_read_only_metrics(self):
-        containers = self.hermes_patch()["spec"]["template"]["spec"]["containers"]
-        drift = next(c for c in containers if c["name"] == "config-drift")
-        self.assertEqual(drift["image"], "${HERMES_CONFIG_IMAGE}")
-        self.assertEqual(drift["args"], [
-            "hermes", "drift-exporter", "--listen", "0.0.0.0:9118",
-            "--interval", "300", "--home", "/opt/data",
-            "--source-dir", "/opt/hermes-overlay",
-            "--private-values", "/run/hermes-config/private.yaml",
-        ])
-        self.assertEqual(drift["ports"],
-                         [{"name": "config-drift", "containerPort": 9118}])
-        self.assertEqual(drift["readinessProbe"],
-                         {"tcpSocket": {"port": 9118}})
-        mounts = {m["name"]: m for m in drift["volumeMounts"]}
-        self.assertEqual(mounts["data"]["readOnly"], True)
-        self.assertEqual(mounts["hermes-config-private"]["readOnly"], True)
-        self.assertEqual(drift["securityContext"]["readOnlyRootFilesystem"], True)
-
-    def test_private_values_volume_is_a_restricted_secret(self):
-        volumes = self.hermes_patch()["spec"]["template"]["spec"]["volumes"]
-        secret = next(v for v in volumes if v["name"] == "hermes-config-private")
-        self.assertEqual(secret["secret"], {
-            "secretName": "hermes-config-private",
-            "defaultMode": 0o440,
-        })
-
-    def test_external_secret_delivers_private_yaml(self):
-        document = next(d for d in of_kind(self.docs, "ExternalSecret")
-                        if d["metadata"]["name"] == "hermes-config-private")
-        self.assertEqual(document["metadata"]["namespace"], "home-assistant")
-        spec = document["spec"]
-        self.assertEqual(spec["refreshInterval"], "1h")
-        self.assertEqual(spec["secretStoreRef"],
-                         {"name": "openbao", "kind": "ClusterSecretStore"})
-        self.assertEqual(spec["target"], {
-            "name": "hermes-config-private",
-            "creationPolicy": "Owner",
-            "deletionPolicy": "Retain",
-        })
-        self.assertEqual(spec["data"], [{
-            "secretKey": "private.yaml",
-            "remoteRef": {
-                "key": "k8s/home-assistant/hermes-config",
-                "property": "private.yaml",
-            },
+    def test_ha_token_comes_from_its_own_path(self):
+        document = by_name(self.docs, "ExternalSecret")["ha-service-token"]
+        self.assertEqual(document["spec"]["data"], [{
+            "secretKey": "token",
+            "remoteRef": {"key": "k8s/home-assistant/ha-service-token", "property": "token"},
         }])
-
-    def test_prestop_requests_a_quiet_drain(self):
-        snippet = self.gateway_container()["lifecycle"]["preStop"]["exec"]["command"]
-        self.assertEqual(snippet[0:2], ["/opt/venv/bin/python", "-c"])
-        compile(snippet[2], "<prestop>", "exec")
-        self.assertIn('principal="kubelet-prestop"', snippet[2])
-        self.assertIn("suppress_notification=True", snippet[2])
-        self.assertIn("parse_active_agents", snippet[2])
-
-    def _run_prestop(self, write=None, agents=0):
-        import sys
-        import time as real_time
-        import types
-
-        clock = types.SimpleNamespace(now=0.0)
-        calls = []
-        drain = types.ModuleType("gateway.drain_control")
-
-        def default_write(**kwargs):
-            calls.append(kwargs)
-            return kwargs
-
-        drain.write_drain_request = write or default_write
-        status = types.ModuleType("gateway.status")
-        status.read_runtime_status = lambda *args, **kwargs: {"active_agents": agents}
-        status.parse_active_agents = lambda raw: max(0, int(raw))
-        package = types.ModuleType("gateway")
-        package.__path__ = []
-        modules = {
-            "gateway": package,
-            "gateway.drain_control": drain,
-            "gateway.status": status,
-        }
-        saved = {name: sys.modules.get(name) for name in modules}
-        saved_monotonic, saved_sleep = real_time.monotonic, real_time.sleep
-        sys.modules.update(modules)
-        real_time.monotonic = lambda: clock.now
-        real_time.sleep = lambda seconds: setattr(clock, "now", clock.now + seconds)
-        try:
-            snippet = self.gateway_container()["lifecycle"]["preStop"]["exec"]["command"][2]
-            exec(compile(snippet, "<prestop>", "exec"), {})
-        finally:
-            real_time.monotonic, real_time.sleep = saved_monotonic, saved_sleep
-            for name, module in saved.items():
-                if module is None:
-                    sys.modules.pop(name, None)
-                else:
-                    sys.modules[name] = module
-        return calls, clock.now
-
-    def test_prestop_stops_after_the_drain_marker_and_idle_count(self):
-        calls, elapsed = self._run_prestop(agents=0)
-        self.assertEqual(calls, [{"principal": "kubelet-prestop",
-                                  "suppress_notification": True}])
-        self.assertEqual(elapsed, 2)
-
-    def test_prestop_waits_for_in_flight_work_but_bounded(self):
-        _, elapsed = self._run_prestop(agents=3)
-        self.assertGreaterEqual(elapsed, 60)
-        self.assertLess(elapsed, 70)
-
-    def test_prestop_swallows_errors(self):
-        def explode(**kwargs):
-            raise RuntimeError("no drain control")
-
-        calls, elapsed = self._run_prestop(write=explode)
-        self.assertEqual(calls, [])
-        self.assertEqual(elapsed, 0)
 
     def test_smoke_hook_is_a_post_upgrade_job(self):
         template = (ROOT / "projects/home-assistant/deploy/chart/templates"
                     / "smoke-hook.yaml").read_text()
         self.assertIn("helm.sh/hook: post-upgrade", template)
-        self.assertIn('"hermes", "assist-smoke"', template)
+        self.assertIn('"/usr/local/bin/home-deploy", "assist-smoke"', template)
         self.assertIn("fsGroup: 65534", template)
         self.assertIn("default dict", template)
         smoke = self.release["spec"]["values"]["smoke"]

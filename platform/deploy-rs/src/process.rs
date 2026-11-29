@@ -1,5 +1,4 @@
-use std::io::Write;
-use std::process::{Command as Process, Stdio};
+use std::process::Command as Process;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Output {
@@ -28,57 +27,6 @@ impl SystemRunner {
 impl Runner for SystemRunner {
     fn run(&self, args: &[String]) -> Output {
         match Process::new(&self.program).args(args).output() {
-            Ok(output) => Output {
-                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-                code: output.status.code().unwrap_or(1),
-            },
-            Err(error) => Output {
-                stdout: String::new(),
-                stderr: error.to_string(),
-                code: 1,
-            },
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Invocation {
-    pub program: String,
-    pub args: Vec<String>,
-    pub stdin: Option<String>,
-}
-
-pub trait CommandRunner {
-    fn run(&self, command: &Invocation) -> Output;
-}
-
-pub struct SystemCommandRunner;
-
-impl CommandRunner for SystemCommandRunner {
-    fn run(&self, command: &Invocation) -> Output {
-        let mut process = Process::new(&command.program);
-        process.args(&command.args);
-        if command.stdin.is_some() {
-            process.stdin(Stdio::piped());
-        }
-        process.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = match process.spawn() {
-            Ok(child) => child,
-            Err(error) => {
-                return Output {
-                    stdout: String::new(),
-                    stderr: error.to_string(),
-                    code: 1,
-                };
-            }
-        };
-        if let Some(stdin) = &command.stdin
-            && let Some(mut handle) = child.stdin.take()
-        {
-            let _ = handle.write_all(stdin.as_bytes());
-        }
-        match child.wait_with_output() {
             Ok(output) => Output {
                 stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
                 stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -135,37 +83,6 @@ pub mod testing {
         fn run(&self, args: &[String]) -> Output {
             self.calls.borrow_mut().push(args.to_vec());
             (self.handler)(args)
-        }
-    }
-
-    pub struct FakeCommandRunner<F> {
-        handler: F,
-        calls: RefCell<Vec<super::Invocation>>,
-    }
-
-    impl<F> FakeCommandRunner<F>
-    where
-        F: Fn(&super::Invocation) -> Output,
-    {
-        pub fn new(handler: F) -> Self {
-            Self {
-                handler,
-                calls: RefCell::new(Vec::new()),
-            }
-        }
-
-        pub fn calls(&self) -> Vec<super::Invocation> {
-            self.calls.borrow().clone()
-        }
-    }
-
-    impl<F> super::CommandRunner for FakeCommandRunner<F>
-    where
-        F: Fn(&super::Invocation) -> Output,
-    {
-        fn run(&self, command: &super::Invocation) -> Output {
-            self.calls.borrow_mut().push(command.clone());
-            (self.handler)(command)
         }
     }
 }

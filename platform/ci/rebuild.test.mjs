@@ -75,19 +75,18 @@ test("rebuild: unknown ids and empty selections fail loudly", () => {
 });
 
 test("rebuild: image entries carry the fields _unit.yml and _pin.yml need", () => {
-  const plan = rebuild.plan(config, { all: false, groups: ["hermes"], units: "" });
+  const plan = rebuild.plan(config, { all: false, groups: ["voice-runtime"], units: "" });
   const [entry] = plan.images;
-  assert.equal(entry.id, "hermes");
+  assert.equal(entry.id, "voice-runtime");
   assert.equal(entry.kind, "python");
-  assert.equal(entry.images, "hermes voice-proxy health-exporter home-deploy");
-  assert.equal(entry.image_count, 4);
+  assert.equal(entry.images, "voice-proxy health-exporter home-deploy");
+  assert.equal(entry.image_count, 3);
   assert.deepEqual(JSON.parse(entry.image_list), [
-    "hermes",
     "voice-proxy",
     "health-exporter",
     "home-deploy",
   ]);
-  assert.equal(entry.builder, "mixed");
+  assert.equal(entry.builder, "bazel");
   assert.equal(typeof entry.optional_images, "string");
 });
 

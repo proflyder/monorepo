@@ -141,7 +141,7 @@ mod tests {
             "/v1/voice/utterance",
             post(|Json(body): Json<Value>| async move {
                 assert_eq!(body["profile"], "work");
-                Json(json!({"route": "hermes"}))
+                Json(json!({"route": "assistant"}))
             }),
         ))
         .await;
@@ -153,9 +153,9 @@ mod tests {
         );
         let decision = router.route("проверь").await;
         assert!(!decision.handled);
-        assert_eq!(decision.outcome, "hermes");
+        assert_eq!(decision.outcome, "assistant");
         assert_eq!(decision.profile, Some(Profile::Work));
-        assert_eq!(router.count_of("hermes"), 1);
+        assert_eq!(router.count_of("assistant"), 1);
     }
 
     #[tokio::test]
@@ -167,7 +167,7 @@ mod tests {
         .await;
         let gw = serve(Router::new().route(
             "/v1/voice/utterance",
-            post(|| async { Json(json!({"route": "hermes"})) }),
+            post(|| async { Json(json!({"route": "assistant"})) }),
         ))
         .await;
         let router = VoiceRouter::new(

@@ -29,7 +29,7 @@
                  │      ├── VM 100  HAOS          192.0.2.28
                  │      │      HA + MA + Matter add-ons
                  │      ├── VM 101  Ubuntu/K3s    192.0.2.27
-                 │      │      STT/TTS, Hermes, intercom, Nexus, observability
+                 │      │      STT/TTS, agent-host, intercom, Nexus, observability
                  │      ├── CT 102  vpn           192.0.2.29
                  │      │      ocserv (OpenConnect), WireGuard
                  │      └── CT 103  bb            192.0.2.30
@@ -45,7 +45,7 @@
 
 - **Proxmox host** — гипервизор и management-точка; не публикует HA.
 - **HAOS VM** — Home Assistant, Music Assistant и Matter Server add-ons.
-- **K3s VM** — STT/TTS, Hermes, currency-bot, intercom, Nexus, наблюдаемость
+- **K3s VM** — STT/TTS, ассистенты agent-host, currency-bot, intercom, Nexus, наблюдаемость
   и Grafana.
 - **VPN CT** — вход в домашнюю LAN снаружи: WireGuard и ocserv.
 - **BB CT** — сервер bb и SQLite; входящих портов не публикует, ходит
@@ -118,16 +118,13 @@ HAOS и K3s используют статические адреса внутр�
 | `30100/tcp` | currency-bot API NodePort | LAN, Bearer, nft LAN/pod allow-list |
 | `30097/tcp` | intercom signaling NodePort (аварийный путь) | LAN/VPN, Bearer, nft LAN/pod allow-list |
 | `10200/tcp` | Piper TTS | LAN/HA |
-| `10300/tcp` | Whisper fallback | LAN/HA, `mcp-gateway` (резерв для голосовых чата) |
-| `10305/tcp` | GigaAM STT | LAN/HA, `mcp-gateway` (голосовые чата) |
-| `8643/tcp` | Hermes voice proxy | только HAOS/K3s/loopback |
-| `8642/tcp` | Hermes API | loopback |
-| `8644/tcp` | chat relay в voice-proxy (Hermes sessions API для `mcp-gateway`) | pod/node; не обычный LAN, Bearer |
+| `10300/tcp` | Whisper fallback | LAN/HA, agent-host (резерв для голосовых чата) |
+| `10305/tcp` | GigaAM STT | LAN/HA, agent-host (голосовые чата) |
+| `8643/tcp` | voice-proxy | только HAOS/K3s/loopback |
 | `6443/tcp` | K3s API | localhost/pod/node; не обычный LAN |
 | `10250/tcp` | kubelet | localhost/pod/node; не обычный LAN |
 | `9100/tcp` | node-exporter | не обычный LAN |
 | `9116/tcp` | runtime health exporter | не обычный LAN |
-| `9118/tcp` | Hermes config-drift exporter | не обычный LAN (SSH-туннель) |
 | `8472/udp` | Flannel VXLAN | cluster-only |
 
 K3s management/metrics-порты закрыты firewall от обычных LAN-клиентов.
@@ -310,7 +307,7 @@ Remotely-managed Cloudflare Tunnel `home-k3s` работает как Deployment
 ## 6. Политика доступа
 
 - Административные интерфейсы — только LAN или VPN.
-- `6443/10250/9100/9116/9118/8644/8472` не публикуются в обычный LAN.
+- `6443/10250/9100/9116/8472` не публикуются в обычный LAN.
 - `8643` voice proxy доступен только HAOS, K3s и loopback.
 - `8123/8095/8099/6053/6638` не пробрасываются в интернет; `9101` — только
   LAN и только для Prometheus.

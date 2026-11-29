@@ -119,7 +119,7 @@ mod tests {
     const EXTERNAL_SECRETS: &str = r"apiVersion: external-secrets.io/v1beta1
 kind: ExternalSecret
 metadata:
-  name: hermes-environment
+  name: ha-service-token
   namespace: home-assistant
 ---
 apiVersion: v1
@@ -147,7 +147,7 @@ metadata:
         let names = external_secret_names(&[file.path().display().to_string()]).expect("names");
         assert_eq!(
             names.join(","),
-            "home-assistant/hermes-environment,home-assistant/scheduler-auth"
+            "home-assistant/ha-service-token,home-assistant/scheduler-auth"
         );
     }
 

@@ -114,7 +114,7 @@ spec:
           port: 8080
           responseForwarding:
             flushInterval: 100ms
-    - match: Host(`control.${HOME_DOMAIN}`) && PathPrefix(`/v1/hermes/`)
+    - match: Host(`control.${HOME_DOMAIN}`) && PathPrefix(`/v1/assistant/`)
       kind: Rule
       middlewares:
         - name: home-allowlist

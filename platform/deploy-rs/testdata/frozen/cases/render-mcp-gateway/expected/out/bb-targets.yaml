@@ -3,7 +3,7 @@
 # This file is deployment data, not code. It maps spoken project names onto the
 # projects listed by the bb home-dispatcher plugin. The gateway resolves a name
 # only among projects whose profile is `personal`; a work project is reported
-# exactly like an unknown name, so Hermes can never learn it exists.
+# exactly like an unknown name, so the assistant can never learn it exists.
 #
 # `project` is the plugin projectId or its exact name and is rendered from the
 # private deploy env. `aliases` are the spoken forms; GigaAM often hears Latin

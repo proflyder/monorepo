@@ -53,7 +53,7 @@ rust_library(
     ),
     compile_data = glob([
         "src/system/testdata/**/*.json",
-        "src/hermes/testdata/**/*.json",
+        "src/panel/testdata/**/*.json",
     ]),
     crate_name = "mcp_gateway",
     edition = "2024",

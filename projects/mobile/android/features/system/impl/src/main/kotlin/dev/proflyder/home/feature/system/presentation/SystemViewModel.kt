@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.proflyder.home.core.access.AppAccessSource
 import dev.proflyder.home.core.access.administrator
-import dev.proflyder.home.core.access.hermesAllowed
+import dev.proflyder.home.core.access.assistantAllowed
 import dev.proflyder.home.core.access.secretsAllowed
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.navigation.Route
@@ -52,7 +52,7 @@ internal class SystemViewModel(
         combine(repository.state, access.state) { state, accessState ->
             SystemUiState(
                 snapshot = state,
-                links = SystemLinks(accessState.administrator, accessState.secretsAllowed, accessState.hermesAllowed),
+                links = SystemLinks(accessState.administrator, accessState.secretsAllowed, accessState.assistantAllowed),
             )
         }
             .runningFold(state.value to state.value) { (_, previous), next -> previous to next }

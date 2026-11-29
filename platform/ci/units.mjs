@@ -99,7 +99,7 @@ export const config = {
     {
       id: "platform-deploy",
       platform: "bazel",
-      title: "platform/deploy-rs (home-deploy CLI: render, env, oci, converge, state, preflight, hermes)",
+      title: "platform/deploy-rs (home-deploy CLI: render, env, oci, converge, state, preflight, assist-smoke)",
       paths: ["platform/deploy-rs/**"],
       bazel: {
         roots: ["//platform/deploy-rs"],
@@ -678,55 +678,6 @@ export const config = {
     },
 
     {
-      id: "hermes",
-      platform: "python",
-      title: "projects/home-assistant/hermes/personal",
-      paths: [
-        "projects/home-assistant/hermes/personal/**",
-        "projects/home-assistant/hermes/personal/HERMES.md",
-        "projects/home-assistant/hermes/personal/SOUL.md",
-        "projects/home-assistant/hermes/personal/README.md",
-        "projects/home-assistant/hermes/personal/skills/**/*.md",
-        "projects/home-assistant/deploy/images/hermes/**",
-        "solutions/voice-proxy/**",
-        "projects/home-assistant/deploy/health-exporter/**",
-        "projects/home-assistant/deploy/chart/**",
-        "platform/deploy/**",
-        "platform/deploy-rs/**",
-      ],
-      bazel: {
-        roots: [
-          "//solutions/voice-proxy",
-          "//projects/home-assistant/deploy/health-exporter",
-        ],
-      },
-      deploy: {
-        builder: "mixed",
-        bazel_images: {
-          "voice-proxy": "//solutions/voice-proxy",
-          "health-exporter": "//projects/home-assistant/deploy/health-exporter",
-          "home-deploy": "//projects/home/kubernetes/scheduler",
-        },
-        images: ["hermes", "voice-proxy", "health-exporter", "home-deploy"],
-        workloads: ["hermes"],
-        namespace: "home-assistant",
-      },
-      rollback: {
-        kind: "hermes",
-        release: "runtime",
-        namespace: "home-assistant",
-        source: "docs/KUBERNETES-OPERATIONS.md (Автодеплой Hermes / voice-proxy / health exporter)",
-        note:
-          "Flux: `HelmRelease/runtime` uses upgrade.remediation.strategy " +
-          "rollback (smoke hook failure included). Manual emergency path: " +
-          "`helm rollback runtime <revision>` or a `deploy/home-apps` revert.",
-      },
-      python: {
-        suites: ["projects/home-assistant/hermes/personal"],
-      },
-    },
-
-    {
       id: "agent-host-deploy",
       platform: "python",
       title: "projects/home/kubernetes/agent-host (instance chart, Flux base, work and personal overlays)",
@@ -743,57 +694,42 @@ export const config = {
     },
 
     {
-      id: "hermes-config",
-      platform: "bazel",
-      title: "projects/home-assistant/hermes/personal (config renderer image + drift exporter)",
-      paths: [
-        "projects/home-assistant/hermes/personal/BUILD.bazel",
-        "projects/home-assistant/hermes/personal/config.fragment.yaml",
-        "projects/home-assistant/hermes/personal/HERMES.md",
-        "projects/home-assistant/hermes/personal/SOUL.md",
-        "projects/home-assistant/hermes/personal/voice_prompt.txt",
-        "projects/home-assistant/hermes/personal/telegram_prompt.txt",
-        "projects/home-assistant/hermes/personal/skills/**",
-        "projects/home-assistant/hermes/personal/skills/**/*.md",
-        "platform/deploy-rs/**",
-        "platform/bazel/oci/**",
-      ],
-      bazel: {
-        roots: ["//projects/home-assistant/hermes/personal", "//platform/deploy-rs"],
-        test_targets: [
-          "//platform/deploy-rs:unit_tests",
-          "//platform/deploy-rs:clippy",
-        ],
-        build_targets: ["//projects/home-assistant/hermes/personal:hermes-config_image"],
-      },
-      deploy: {
-        builder: "bazel",
-        target_root: "//projects/home-assistant/hermes/personal",
-        images: ["hermes-config"],
-        workloads: ["hermes"],
-        namespace: "home-assistant",
-      },
-      rollback: {
-        kind: "hermes",
-        release: "runtime",
-        namespace: "home-assistant",
-        source: "docs/KUBERNETES-OPERATIONS.md (Автодеплой Hermes / voice-proxy / health exporter)",
-        note:
-          "Flux: `HelmRelease/runtime` uses upgrade.remediation.strategy " +
-          "rollback. Manual emergency path: `helm rollback runtime <revision>` " +
-          "or a `deploy/home-apps` revert.",
-      },
-    },
-
-    {
-      id: "ha-deploy",
+      id: "voice-runtime",
       platform: "python",
-      title: "projects/home-assistant/deploy",
+      title: "projects/home-assistant/deploy (runtime chart: STT/TTS, voice-proxy, health exporter)",
       paths: [
         "projects/home-assistant/deploy/**",
         "projects/home-assistant/deploy/README.md",
+        "solutions/voice-proxy/**",
         "solutions/voice-proxy/README.md",
+        "platform/deploy/**",
+        "platform/deploy-rs/**",
       ],
+      bazel: {
+        roots: [
+          "//solutions/voice-proxy",
+          "//projects/home-assistant/deploy/health-exporter",
+        ],
+      },
+      deploy: {
+        builder: "bazel",
+        bazel_images: {
+          "voice-proxy": "//solutions/voice-proxy",
+          "health-exporter": "//projects/home-assistant/deploy/health-exporter",
+          "home-deploy": "//projects/home/kubernetes/scheduler",
+        },
+        images: ["voice-proxy", "health-exporter", "home-deploy"],
+        workloads: ["voice-proxy"],
+        namespace: "home-assistant",
+      },
+      rollback: {
+        kind: "flux-pins",
+        source: "docs/KUBERNETES-OPERATIONS.md (Автодеплой voice-proxy / health exporter)",
+        note:
+          "Flux: `HelmRelease/runtime` uses upgrade.remediation.strategy " +
+          "rollback (smoke hook failure included). Manual emergency path: " +
+          "`helm rollback runtime <revision>` or a `deploy/home-apps` revert.",
+      },
       python: {
         suites: ["projects/home-assistant/deploy"],
       },
@@ -885,7 +821,7 @@ export const config = {
     {
       id: "ha-e2e",
       platform: "python",
-      title: "projects/home-assistant/e2e (live HA/Hermes scripts)",
+      title: "projects/home-assistant/e2e (live HA and assistant scripts)",
       paths: ["projects/home-assistant/e2e/**"],
       python: {
         compile: ["projects/home-assistant/e2e"],
@@ -1037,7 +973,6 @@ export const config = {
         "projects/home/kubernetes/external-secrets/**",
         "projects/home/kubernetes/scheduler/manifests/external-secrets.yaml",
         "projects/home/kubernetes/secrets-gateway/manifests/external-secrets.yaml",
-        "projects/home-assistant/deploy/manifests/external-secrets.yaml",
         "projects/home/kubernetes/ingress/routes/external-secret-cloudflare.yaml",
         "projects/home/kubernetes/observability/manifests/external-secret-grafana-admin.yaml",
         "projects/home/kubernetes/observability/manifests/external-secret-alertmanager-telegram.yaml",
