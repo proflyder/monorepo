@@ -321,30 +321,82 @@ async fn observe(
     let status = response.status().as_u16();
     let route = route_of(&path);
     state.metrics.observe_http(route, status);
-    let level = if status >= 400 {
-        tracing::Level::WARN
-    } else {
-        tracing::Level::INFO
-    };
-    let _ = level;
-    if status >= 400 {
+    let duration_ms = started.elapsed().as_millis() as u64;
+    match status {
+        500.. => log_server_error(response, route, status, duration_ms).await,
+        400..500 => {
+            tracing::warn!(
+                event = "http_request",
+                http_path = route,
+                http_status = status,
+                duration_ms,
+                "http request"
+            );
+            response
+        }
+        _ => {
+            tracing::info!(
+                event = "http_request",
+                http_path = route,
+                http_status = status,
+                duration_ms,
+                "http request"
+            );
+            response
+        }
+    }
+}
+
+async fn log_server_error(
+    response: Response<Body>,
+    route: &str,
+    status: u16,
+    duration_ms: u64,
+) -> Response<Body> {
+    if is_event_stream(response.headers()) {
         tracing::warn!(
             event = "http_request",
             http_path = route,
             http_status = status,
-            duration_ms = started.elapsed().as_millis() as u64,
+            duration_ms,
             "http request"
         );
-    } else {
-        tracing::info!(
-            event = "http_request",
-            http_path = route,
-            http_status = status,
-            duration_ms = started.elapsed().as_millis() as u64,
-            "http request"
-        );
+        return response;
     }
-    response
+    let (parts, body) = response.into_parts();
+    let bytes = axum::body::to_bytes(body, MAX_ERROR_BODY)
+        .await
+        .unwrap_or_default();
+    tracing::warn!(
+        event = "http_request",
+        http_path = route,
+        http_status = status,
+        duration_ms,
+        reason = error_reason(&bytes).as_str(),
+        "http request"
+    );
+    Response::from_parts(parts, Body::from(bytes))
+}
+
+fn error_reason(body: &[u8]) -> String {
+    redact_bearer(&String::from_utf8_lossy(body))
+        .chars()
+        .take(MAX_ERROR_REASON)
+        .collect()
+}
+
+fn redact_bearer(text: &str) -> String {
+    text.split_inclusive(char::is_whitespace)
+        .scan(false, |after_bearer, word| {
+            let redacted = if *after_bearer {
+                "[redacted] ".to_owned()
+            } else {
+                word.to_owned()
+            };
+            *after_bearer = word.trim().eq_ignore_ascii_case("bearer");
+            Some(redacted)
+        })
+        .collect()
 }
 
 fn route_of(path: &str) -> &str {
@@ -367,9 +419,24 @@ fn route_of(path: &str) -> &str {
         "/healthz" => "/healthz",
         "/readyz" => "/readyz",
         "/metrics" => "/metrics",
-        _ => "other",
+        _ => prefixed_route(path),
     }
 }
+
+fn prefixed_route(path: &str) -> &'static str {
+    ROUTE_PREFIXES
+        .iter()
+        .find(|(prefix, _)| path.starts_with(prefix))
+        .map_or("other", |(_, route)| route)
+}
+
+const ROUTE_PREFIXES: [(&str, &str); 3] = [
+    ("/v1/chat/", "/v1/chat/*"),
+    ("/v1/hermes/", "/v1/hermes/*"),
+    ("/v1/voice/", "/v1/voice/*"),
+];
+const MAX_ERROR_BODY: usize = 4096;
+const MAX_ERROR_REASON: usize = 300;
 
 #[derive(Clone)]
 struct McpService {
@@ -554,5 +621,43 @@ mod compat_tests {
             explicit_event_message(body),
             "event: message\ndata: {\"a\":1}\n\n"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_paths_are_classified_by_prefix() {
+        assert_eq!(route_of("/v1/chat/sessions/s1"), "/v1/chat/*");
+        assert_eq!(route_of("/v1/hermes/voice"), "/v1/hermes/voice");
+        assert_eq!(route_of("/v1/hermes/agents/a1"), "/v1/hermes/*");
+        assert_eq!(route_of("/unknown"), "other");
+    }
+
+    #[test]
+    fn an_error_reason_hides_bearer_tokens_and_is_bounded() {
+        assert_eq!(
+            error_reason(b"upstream refused Bearer abc123 here"),
+            "upstream refused Bearer [redacted] here"
+        );
+        assert_eq!(
+            error_reason("x".repeat(1000).as_bytes()).len(),
+            MAX_ERROR_REASON
+        );
+    }
+
+    #[tokio::test]
+    async fn a_server_error_keeps_its_body_after_logging() {
+        let response = Response::builder()
+            .status(StatusCode::INTERNAL_SERVER_ERROR)
+            .body(Body::from("Wrong number of path arguments"))
+            .expect("response");
+        let logged = log_server_error(response, "/v1/chat/*", 500, 0).await;
+        let body = axum::body::to_bytes(logged.into_body(), 1024)
+            .await
+            .expect("body");
+        assert_eq!(&body[..], b"Wrong number of path arguments");
     }
 }

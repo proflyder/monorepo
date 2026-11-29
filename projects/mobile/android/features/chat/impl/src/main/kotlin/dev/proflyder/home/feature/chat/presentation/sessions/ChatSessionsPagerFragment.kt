@@ -4,29 +4,29 @@ import android.os.Bundle
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.DiffUtil
 import androidx.viewpager2.adapter.FragmentStateAdapter
-import androidx.viewpager2.widget.ViewPager2
+import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.core.presentation.ScreenFragment
 import dev.proflyder.home.core.presentation.screenViewModel
 import dev.proflyder.home.core.ui.setVisible
+import dev.proflyder.home.feature.chat.ChatConversationDestination
 import dev.proflyder.home.feature.chat.impl.databinding.FragmentChatSessionsPagerBinding
 import dev.proflyder.home.feature.chat.presentation.search.ownToolbarSearch
 
 internal class ChatSessionsPagerFragment :
-    ScreenFragment<FragmentChatSessionsPagerBinding, ChatPagerUiState, ChatPagerIntent, Nothing>(
+    ScreenFragment<FragmentChatSessionsPagerBinding, ChatPagerUiState, ChatPagerIntent, ChatSessionsEvent>(
         FragmentChatSessionsPagerBinding::inflate,
     ) {
     override val viewModel: ChatSessionsPagerViewModel by screenViewModel()
 
-    private val pageCallback = object : ViewPager2.OnPageChangeCallback() {
-        override fun onPageSelected(position: Int) = dispatch(ChatPagerIntent.Select(position))
-    }
+    private var controls: ChatPagerControls? = null
 
     override fun onViewReady(binding: FragmentChatSessionsPagerBinding, savedInstanceState: Bundle?) {
         ownToolbarSearch()
         val pages = ChatSessionsPages(this)
         binding.chatSessionsPager.adapter = pages
-        binding.chatSessionsPager.registerOnPageChangeCallback(pageCallback)
-        binding.chatSessionsTabs.onSelectionRequested = { dispatch(ChatPagerIntent.Select(it)) }
+        val pagerControls = ChatPagerControls(binding, ::dispatch).also { controls = it }
+        pagerControls.attach()
+        render(ChatPagerUiState::creating, pagerControls::renderCreating)
         render(ChatPagerUiState::pages) { pages.submit(it) }
         render(ChatPagerUiState::tabs, ::renderTabs)
         render(ChatPagerUiState::selectedIndex, ::renderSelection)
@@ -43,9 +43,16 @@ internal class ChatSessionsPagerFragment :
         if (chatSessionsTabs.selectedIndex != index) chatSessionsTabs.select(index)
     }
 
+    override fun onEvent(event: ChatSessionsEvent) {
+        when (event) {
+            is ChatSessionsEvent.Open -> navigate(Route.Screen(ChatConversationDestination(event.sessionId)))
+            is ChatSessionsEvent.Failure -> showFailure(event.failure)
+        }
+    }
+
     override fun onBindingDestroyed() {
-        binding.chatSessionsTabs.onSelectionRequested = null
-        binding.chatSessionsPager.unregisterOnPageChangeCallback(pageCallback)
+        controls?.detach()
+        controls = null
         binding.chatSessionsPager.adapter = null
     }
 }

@@ -42,7 +42,16 @@ import dev.proflyder.home.feature.chat.presentation.sessions.SessionRow
 import dev.proflyder.home.feature.chat.presentation.sessions.SessionRowListener
 import dev.proflyder.home.feature.chat.presentation.sessions.SessionRows
 import java.time.ZoneOffset
+import dev.proflyder.home.feature.chat.data.FakeChatClient
+import dev.proflyder.home.feature.chat.data.LiveChatSessionsRepository
+import dev.proflyder.home.feature.chat.presentation.sessions.ChatPagerControls
+import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsPagerViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.map
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -181,6 +190,37 @@ class ChatSessionsScreenshotTest {
     @Test
     @Config(qualifiers = DARK)
     fun workTabDark() = assertTabs(assistantTabs("chat-sessions-tab-work-dark", 1), 1)
+
+    private fun sharedFab(name: String) {
+        val client = FakeChatClient().apply { sessions = ChatFixtures.sessions.toMutableList() }
+        val switch = FakeAssistantSwitch().apply { choice.value = ChatFixtures.assistants }
+        client.currentInstance = { switch.choice.value.selectedId }
+        val scope = CoroutineScope(Dispatchers.Main)
+        val repository = LiveChatSessionsRepository(client, scope, switch.choice.map { it.selectedId }, currentInstance = { switch.choice.value.selectedId })
+        val model = ChatSessionsPagerViewModel(switch, repository)
+        val binding = assistantTabs(name, 0)
+        val fab = binding.chatSessionsNew
+        ChatPagerControls(binding, model::dispatch).attach()
+        binding.chatSessionsPager.setCurrentItem(1, false)
+        binding.chatSessionsTabs.select(model.state.value.selectedIndex)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        ChatShots.save(name, binding.root)
+        assertSame(fab, binding.chatSessionsNew)
+        assertSame(binding.root, fab.parent)
+        assertEquals(View.VISIBLE, fab.visibility)
+        assertEquals("work", switch.choice.value.selectedId)
+        fab.performClick()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(listOf<String?>("work"), client.createdIn)
+        scope.cancel()
+    }
+
+    @Test
+    fun sharedFabLight() = sharedFab("chat-sessions-fab-work-light")
+
+    @Test
+    @Config(qualifiers = DARK)
+    fun sharedFabDark() = sharedFab("chat-sessions-fab-work-dark")
 
     private inner class ShotPages(private val lists: List<List<ChatSession>>) : RecyclerView.Adapter<ShotPage>() {
         override fun getItemCount(): Int = lists.size
