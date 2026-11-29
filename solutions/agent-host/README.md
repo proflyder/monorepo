@@ -79,8 +79,8 @@ session id, каталог состояния задаётся `state_dir`. Кл
 - `persona_file` — личность (SOUL), `context_files` — добавочный контекст
   после неё; `channels.<name>.prompt_file` — промпт канала;
   `channels.<name>.turn_params` — параметры `turn/start` канала (cli-rpc). Исполнитель склеивает их в `state_dir/prompts/<channel>.md`.
-- `mcp_servers.<name>` — `url` и `token_env` (имя переменной с токеном, значение
-  оболочка не трогает).
+- `mcp_servers.<name>` — `url`, `token_env` (имя переменной с токеном, значение
+  оболочка не трогает) и `headers` (литерал, `${NAME}` или `Bearer ${NAME}`).
 - `toolsets.<name>` — наборы шаблонов инструментов (`mcp__home__*`);
   канал собирает allowlist из `toolsets` и `allow_tools`, `deny_tools` и
   `process.default_deny_tools` всегда сильнее. `mcp_servers` канала сужает
@@ -93,6 +93,8 @@ session id, каталог состояния задаётся `state_dir`. Кл
   каналу (по умолчанию ни одного); каждый обязан проходить политику канала.
 - `bb_profile` — профиль bb экземпляра; пока только читается, понадобится
   инструментам диспетчера.
+- `workspace`, `mcp_env_dir`, `bb` — внешний репозиторий с оверлеем, секреты
+  заголовков MCP и встроенные инструменты тредов bb (разделы ниже).
 - `api` — адрес, имя переменной с bearer-ключом, id модели, каналы для chat
   completions и для сессий приложения, путь к SQLite.
 - `runner.kind: cli-stream | cli-rpc | fake`. Бинарник, модель, флаги и
@@ -101,7 +103,8 @@ session id, каталог состояния задаётся `state_dir`. Кл
 Аргументы CLI — группы шаблонов. Плейсхолдеры: `{session_id}`, `{mcp_config}`,
 `{system_prompt_file}`, `{system_prompt}`, `{persona_file}`, `{allowed_tools}`,
 `{denied_tools}`, `{model}`, `{state_dir}`, `{instance}`, `{channel}`; для
-`mcp_server_args` ещё `{name}`, `{url}`, `{token_env}`, `{server_tools}`.
+`mcp_server_args` ещё `{name}`, `{url}`, `{token_env}`, `{server_tools}`,
+`{env_http_headers}`, `{http_headers}`.
 Группа целиком выпадает, если её плейсхолдер пуст: пустой allowlist не
 превращается в `--allow ""`. Исключение — `{builtin_tools}`: пустой набор
 передаётся явно пустой строкой, то есть «ни одного встроенного инструмента».
@@ -343,10 +346,170 @@ NetworkPolicy в кластере по-прежнему пускает толь�
   гонки) — это видно в коде CLI 2.1.326. Оболочка дополнительно ничего не
   сериализует; при смене версии CLI это стоит перепроверить.
 
+## Workspace
+
+Блок `workspace` подключает к экземпляру внешний git-репозиторий: в нём живёт
+всё, что относится к назначению экземпляра. В монорепо остаётся только
+механика; рабочее содержимое приходит в рантайме из клона и секретов.
+
+```yaml
+workspace:
+  url_env: AGENT_HOST_WORKSPACE_URL
+  token_env: AGENT_HOST_WORKSPACE_TOKEN
+  branch: main
+  refresh_interval_s: 600
+  max_age_s: 900
+  overlay: .agent-host/instance.yaml
+```
+
+| Поле | По умолчанию | Смысл |
+|---|---|---|
+| `url_env` | — | переменная с URL (`https://`, `http://`, `file://`); учётные данные в URL запрещены |
+| `token_env` | нет | переменная с read-only токеном |
+| `branch` | `main` | ветка, которая клонируется |
+| `refresh_interval_s` | `600` | период фонового обновления, не меньше 30 |
+| `max_age_s` | `900` | ход начинается с обновления, если последняя проверка старше |
+| `overlay` | `.agent-host/instance.yaml` | путь оверлея внутри workspace |
+| `git`, `username`, `git_timeout_s` | `git`, `git`, `120` | программа git, имя пользователя для askpass, таймаут команды |
+
+- Клон лежит в `<state_dir>/workspace` на PVC. Обновление — `git fetch
+  --depth 1` ветки в `refs/remotes/workspace/head`, `reset --hard`, `clean
+  -ffdx`: локальные правки и неотслеживаемые файлы удаляются. Запросы к git
+  сериализуются.
+- Рабочий каталог CLI — корень workspace (если `process.working_dir` не
+  задан), поэтому CLI сам находит `CLAUDE.md`/`AGENTS.md` репозитория.
+- Токен не попадает ни в URL, ни в argv, ни в лог: git запускается с пустым
+  окружением, `credential.helper=`, `GIT_TERMINAL_PROMPT=0`, а `GIT_ASKPASS`
+  указывает на сам бинарь agent-host. Бинарь видит `AGENT_HOST_ASKPASS` и
+  печатает имя пользователя или токен из `AGENT_HOST_ASKPASS_TOKEN` —
+  переменной окружения только процесса git. Ошибки git обрезаются до хвоста
+  stderr, вхождения токена заменяются на `[redacted]`.
+- Статус — в `/health` (`instance.workspace`: ветка, коммит, время, `stale`,
+  ошибка). Без сети на старте используется прошлый клон с PVC; если клона нет,
+  экземпляр работает на базовом конфиге.
+
+## Оверлей workspace
+
+Файл `overlay` (YAML) только дополняет базовый конфиг экземпляра. Пути
+относительны корню workspace и не выходят за него (`..`, абсолютные пути и
+симлинки наружу отклоняются). Неизвестные ключи — ошибка.
+
+```yaml
+persona_file: assistant/persona.md
+context_files: [assistant/glossary.md]
+mcp_servers:
+  tracker:
+    url: https://mcp.example.com/mcp
+    headers:
+      Authorization: Bearer ${TRACKER_TOKEN}
+      X-Tenant: ws-repo
+    description: example tracker
+toolsets:
+  tracker-read: ["mcp__tracker__get_*", "mcp__tracker__search_*"]
+channels:
+  telegram:
+    prompt_file: assistant/prompts/telegram.md
+    toolsets: [tracker-read, bb-threads]
+    deny_tools: ["mcp__tracker__get_secret*"]
+skills:
+  dir: assistant/skills
+  enabled: [summary]
+egress_hosts: [mcp.example.com]
+bb:
+  project: ws-project
+  provider: provider-a
+  model: model-x
+  reasoning_level: medium
+```
+
+Правила слияния:
+
+| Ключ | Действие |
+|---|---|
+| `persona_file`, `context_files` | дописываются к системному промпту после базовой личности |
+| `mcp_servers` | только новые имена; `bb` и имена базы заняты |
+| `toolsets` | только новые имена; канал может ссылаться и на наборы базы |
+| `channels.<имя>` | только существующие каналы: `prompt_file` дописывается к промпту канала, `toolsets`/`allow_tools`/`deny_tools`/`mcp_servers`/`skills` дополняют списки |
+| `skills` | `dir` — если у базы его нет; `enabled` дополняется |
+| `egress_hosts` | дополняют `egress.allow_hosts` (нужен блок `egress` в базе); имя или `*.suffix` |
+| `bb` | заменяет заданные поля `bb.defaults` |
+
+Заголовок MCP — литерал, `${NAME}` или `Bearer ${NAME}`; любой другой `$`
+отклоняется. `NAME` обязан быть ключом секрета экземпляра (`mcp_env_dir`).
+`runner`, `process`, аргументы, `builtin_tools`, `turn_params`, `guarantees`
+оверлей задать не может: схема их не знает. После слияния весь конфиг
+проходит ту же проверку `validate`, что и база (гарантии изоляции, запрещённые
+аргументы, известные наборы и серверы).
+
+Невалидный оверлей не применяется: экземпляр работает на базе с рабочим
+каталогом workspace, `/health` показывает `instance.overlay.state: invalid`
+и ошибку, владелец получает одно сообщение в Telegram на каждую новую ошибку.
+После фонового обновления изменённый оверлей проверяется заново: невалидный
+оставляет работающую конфигурацию (`pending_error`), валидный ставит
+`restart_pending`, и процесс завершается, как только нет активных ходов;
+Kubernetes поднимает его с новым оверлеем. Отпечаток считается по самому
+оверлею и файлам, на которые он ссылается; правки остальных файлов workspace
+(инструкции, навыки) CLI видит сразу, без рестарта.
+
+## Секреты MCP экземпляра
+
+`mcp_env_dir` — каталог, где каждый файл — переменная (`KEY` → значение), в
+кластере это смонтированный Secret из `dataFrom.extract` пути OpenBao. Значения
+попадают только в окружение дочернего CLI (`process.secret_env`), не в
+окружение agent-host и не в `Debug`. Имена вне `[A-Z_][A-Z0-9_]*`, файлы
+больше 64 KiB и ключи, которые перекрыли бы окружение CLI (`HOME`, `PATH`,
+`*_PROXY`, `LD_*`, `SSL_CERT_FILE`, каталог настроек, ключи `process.env` и
+`env_passthrough`), пропускаются и перечисляются в `/health`
+(`instance.skipped_secrets`) только по имени.
+
+cli-stream пишет заголовки в MCP-конфиг CLI как есть, CLI подставляет
+`${NAME}` из своего окружения. cli-rpc передаёт `Authorization: Bearer
+${NAME}` как `{token_env}`, `${NAME}` в других заголовках — как
+`{env_http_headers}`, литералы — как `{http_headers}` (TOML-таблицы);
+валидатор требует, чтобы `mcp_server_args` их подставлял, если такие
+заголовки есть. Обнаружение инструментов (`tools/list`) agent-host делает сам
+с теми же значениями.
+
+## Треды bb
+
+Блок `bb` включает встроенный MCP-сервер `bb` на loopback:
+
+```yaml
+bb:
+  listen: 127.0.0.1:8650
+  address_env: BB_SSH_ADDR
+  key_file: /run/secrets/agent-host/bb-ssh/id_ed25519
+  known_hosts_file: /run/secrets/agent-host/bb-ssh/known_hosts
+  defaults: {project: ws-project}
+```
+
+agent-host регистрирует сервер `bb` (`http://<listen>/mcp`, заголовок
+`Authorization: Bearer ${AGENT_HOST_BB_MCP_TOKEN}`; токен случайный на запуск
+и есть только у CLI) и ходит в плагин `home-dispatcher` через SSH-мост
+`bb-dispatch` ключом экземпляра. Инструменты:
+
+| Инструмент | Метод плагина |
+|---|---|
+| `bb_threads` | `status` (`limit`, `recent_hours`) |
+| `bb_thread_start` | `targets` + `spawn`; проект — аргумент или `defaults.project`, провайдер/модель/reasoning — аргумент, `defaults` или первый разрешённый профилем |
+| `bb_thread_status` | `status`, строка треда |
+| `bb_thread_send` | `send` |
+| `bb_thread_result` | `turn_result` (`after_seq`, по умолчанию 0) |
+| `bb_thread_stop` | `stop` |
+
+Доступны каналу, если его политика разрешает `mcp__bb__*` (базовый набор
+`bb-threads` или оверлей). Границы держит bb, а не agent-host: ключ
+экземпляра на CT привязан к `bb-dispatch --client agent-host-<instance>`,
+плагин проверяет подпись секретом клиента, видит и запускает только его
+профили, сверяет профиль проекта и метаданные треда; машину треда выбирает
+политика профиля в `profiles`. Контракт —
+[`solutions/bb-home-dispatcher/README.md`](../bb-home-dispatcher/README.md).
+
 ## Образ и смоук
 
-`//solutions/agent-host:agent-host_image`: база distroless с glibc (нативная
-сборка CLI линкуется с glibc), статический бинарь agent-host и CLI-агент в
+`//solutions/agent-host:agent-host_image`: база `cgr.dev/chainguard/git`
+(Wolfi, glibc и git с HTTPS; нативная сборка CLI линкуется с glibc, git нужен
+workspace), статический бинарь agent-host и CLI-агент в
 `/opt/agent-cli/bin/agent-cli`. Какой CLI и какая версия — только в
 `MODULE.bazel` (`http_file agent_cli_linux_amd64` с `sha256`, Bazel проверяет
 контрольную сумму при загрузке). Пользователь 65532.
@@ -366,7 +529,7 @@ chat completion с bearer-ключом, повтор до `--retry-window-s`. Т
 ## Заметки к коду
 
 - Окружение дочернего процесса очищается (`env_clear`); проходят только
-  переменные из `env_passthrough` и константы `env`. Так токены других каналов
+  переменные из `env_passthrough`, константы `env` и секреты `mcp_env_dir`. Так токены других каналов
   оболочки не попадают в CLI.
 - Процесс запускается в своей группе (`process_group(0)`), сигналы отмены идут
   всей группе: CLI поднимает MCP-подпроцессы.
@@ -377,6 +540,13 @@ chat completion с bearer-ключом, повтор до `--retry-window-s`. Т
   new/resume, поэтому неудачный первый ход без `init` повторяется как новый.
 - Отключение клиента от SSE отменяет ход (`Host` вызывает `cancel`), история
   при этом дописывается до конца хода.
+- `main` проверяет `AGENT_HOST_ASKPASS` до разбора аргументов: в роли
+  askpass бинарь вызывается git с текстом запроса вместо подкоманды.
+- Встроенный сервер `bb` помечен `builtin` (поле не читается из YAML): так
+  валидатор отличает его от попытки базы или оверлея занять имя `bb`.
+- `has_checkout` смотрит на ref `refs/remotes/workspace/head`, а не на
+  `.git`: после `git init` с неудачным первым fetch пустой репозиторий не
+  считается рабочей копией.
 - Фейковые CLI в `testdata/` распознают нейтральные флаги `--new-session`,
   `--resume-session`, `--stream-input` и слова-триггеры в промпте (`hold`,
   `tool`, `forbidden`, `ratelimit`, `crash`, `expired`, `approval`, `failing`).

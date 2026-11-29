@@ -625,9 +625,14 @@ fn example_configs_are_valid() {
     for (variable, name, instance, channel) in examples {
         let path = std::env::var(variable)
             .map_or_else(|_| testdata().join("../../..").join(name), PathBuf::from);
-        let config = InstanceConfig::load(Path::new(&path)).expect("example config");
+        let mut config = InstanceConfig::load(Path::new(&path)).expect("example config");
         assert_eq!(config.instance, instance);
         assert!(config.channels.contains_key(channel), "{name}");
+        if config.bb.is_some() {
+            agent_host::bb_tools::register(&mut config, "token");
+            config.validate().expect("instance with built-in bb tools");
+            assert!(config.mcp_servers["bb"].builtin, "{name}");
+        }
     }
 }
 

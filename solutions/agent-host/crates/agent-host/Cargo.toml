@@ -18,6 +18,7 @@ path = "src/main.rs"
 anyhow = { workspace = true }
 axum = { workspace = true }
 clap = { workspace = true }
+forced-ssh = { path = "../../../../packages/rust/forced-ssh" }
 futures = { workspace = true }
 home-tls = { path = "../../../../packages/rust/home-tls" }
 libc = { workspace = true }

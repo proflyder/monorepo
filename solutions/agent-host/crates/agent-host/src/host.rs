@@ -25,6 +25,7 @@ pub struct Host {
     pub config: Arc<InstanceConfig>,
     pub runner: Arc<dyn Runner>,
     pub store: Arc<Store>,
+    pub runtime: Option<Arc<crate::runtime::Runtime>>,
     active: Arc<Mutex<HashSet<String>>>,
 }
 
@@ -50,7 +51,24 @@ impl Host {
             config,
             runner,
             store,
+            runtime: None,
             active: Arc::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_runtime(mut self, runtime: Arc<crate::runtime::Runtime>) -> Self {
+        self.runtime = Some(runtime);
+        self
+    }
+
+    pub fn idle_flag(&self) -> impl Fn() -> bool + Send + 'static {
+        let active = Arc::clone(&self.active);
+        move || {
+            active
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
         }
     }
 
@@ -101,6 +119,13 @@ impl Host {
             active: Arc::clone(&self.active),
             session: session.to_owned(),
         };
+        if let Some(workspace) = self
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.workspace())
+        {
+            workspace.ensure_fresh().await;
+        }
         let id = self.ensure(session, channel).await?;
         let mut stream = match self.runner.turn(id.clone(), input).await {
             Ok(stream) => stream,

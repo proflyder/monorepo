@@ -75,6 +75,9 @@
 | `k8s/agent-host-personal/api` | личный agent-host: `key` — bearer API, им же ходит смоук | ESO → agent-host-personal (`agent-host-api`) |
 | `k8s/agent-host-personal/telegram` | личный agent-host: `token`, `owner_id` (используется после cutover) | ESO → agent-host-personal (`agent-host-telegram`) |
 | `k8s/agent-host-personal/mcp` | личный agent-host: `home_token` (HA), `music_token` (MA), `infra_token` (mcp-gateway) | ESO → agent-host-personal (`agent-host-mcp`) |
+| `k8s/agent-host-work/workspace` | рабочий agent-host: `url` репозитория-workspace (HTTPS, без учётных данных в URL), `token` — read-only токен; в git попадает только через askpass, не в argv и не в URL | ESO → agent-host-work (`agent-host-workspace`) |
+| `k8s/agent-host-work/mcp-env` | рабочий agent-host: произвольная map `KEY` → значение для заголовков MCP из оверлея workspace (`${KEY}`); монтируется файлами и передаётся только дочернему CLI | ESO → agent-host-work (`agent-host-mcp-env`, `dataFrom.extract`) |
+| `k8s/agent-host-{work,personal}/bb-ssh` | клиент bb экземпляра: `id_ed25519` (ключ с forced command `bb-dispatch --client agent-host-<instance>`), `known_hosts` (ключ хоста CT 103) | ESO → agent-host-<instance> (`agent-host-bb-ssh`) |
 | `k8s/home-assistant/assistant-keys` | копии ключей API экземпляров: `work`, `personal` | ESO → home-assistant (`assistant-keys`: voice-proxy, mcp-gateway) |
 | `k8s/home-assistant/ha-bridge-ha` | HA long-lived token for ha-bridge | ESO → home-assistant |
 | `k8s/home-assistant/ha-config-sync` | HAOS forced-command agent key and pinned host key for ha-config-sync | ESO → home-assistant |

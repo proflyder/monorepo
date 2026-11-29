@@ -101,6 +101,20 @@ pub fn validate(config: &InstanceConfig) -> Result<(), RunnerError> {
             return invalid("login.args must start the CLI's interactive sign-in".into());
         }
     }
+    if !parts.pins_builtin_tools {
+        for (name, server) in &config.mcp_servers {
+            server
+                .check_rpc_args(parts.mcp_server_args)
+                .map_err(|error| RunnerError::Config(format!("mcp_servers.{name}: {error}")))?;
+        }
+    }
+    for name in parts.process.secret_env.0.keys() {
+        if reserved_env(parts.process, guarantees, name) {
+            return invalid(format!(
+                "secret variable {name} would override the CLI environment"
+            ));
+        }
+    }
     let policies = policy::resolve(config, &parts.process.default_deny_tools)?;
     for (name, channel) in &config.channels {
         for tool in &channel.builtin_tools {
@@ -132,6 +146,25 @@ pub fn validate(config: &InstanceConfig) -> Result<(), RunnerError> {
         }
     }
     Ok(())
+}
+
+#[must_use]
+pub fn reserved_env(process: &ProcessConfig, guarantees: &Guarantees, name: &str) -> bool {
+    const RESERVED: [&str; 8] = [
+        "HOME",
+        "PATH",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "SSL_CERT_FILE",
+        "LD_PRELOAD",
+    ];
+    RESERVED.contains(&name.to_ascii_uppercase().as_str())
+        || name.starts_with("LD_")
+        || name == guarantees.config_dir_env
+        || process.env.contains_key(name)
+        || process.env_passthrough.iter().any(|passed| passed == name)
 }
 
 fn isolated_dir(
