@@ -5,7 +5,7 @@ use std::time::Duration;
 use home_chat::model::{ErrorKey, Message, Role, Status};
 use home_chat::store::{Scope, Store as ChatStore};
 use home_chat::turn::{BoxFuture, Turn, TurnApi, TurnEvent};
-use home_chat::{Chat, SpeakerSession};
+use home_chat::{Chat, SystemSession};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -15,6 +15,7 @@ use crate::runner::{Event, FailureKind, TurnInput};
 use crate::store::StoreError;
 
 pub const SPEAKER_SESSION: &str = "speaker";
+pub const ALERTS_SESSION: &str = "home-app";
 const DEFAULT_SESSION: &str = "main";
 const APP_SOURCE: &str = "app";
 const BUSY_RETRY: Duration = Duration::from_millis(200);
@@ -391,9 +392,13 @@ pub fn start(
 ) -> anyhow::Result<Arc<Chat>> {
     let config = &host.config;
     let routes = Routes::of(config).ok_or_else(|| anyhow::anyhow!("chat needs the api block"))?;
-    let speaker = config.chat.speaker.as_ref().map(|speaker| SpeakerSession {
+    let speaker = config.chat.speaker.as_ref().map(|speaker| SystemSession {
         id: SPEAKER_SESSION.to_owned(),
         title: speaker.title.clone(),
+    });
+    let alerts = config.chat.alerts.as_ref().map(|alerts| SystemSession {
+        id: ALERTS_SESSION.to_owned(),
+        title: alerts.title.clone(),
     });
     let stt = (!config.chat.stt_addrs.is_empty()).then(|| {
         Arc::new(home_chat::stt::Wyoming::new(
@@ -417,6 +422,7 @@ pub fn start(
         push: None,
         notify: home_chat::Notify::default(),
         speaker,
+        alerts,
         now: Arc::new(home_chat::system_now),
         new_id: Arc::new(home_chat::random_id),
     })

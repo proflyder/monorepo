@@ -61,7 +61,7 @@ internal class ChatSessionsAdapter(
             views.chatSessionAvatar.isActivated = true
             views.chatSessionPreview.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, pinIcon(session.pinned), 0)
             views.root.setOnClickListener { listener.onOpen(row) }
-            views.root.setOnLongClickListener(sessionActions(row).takeUnless { session.speaker })
+            views.root.setOnLongClickListener(sessionActions(row).takeUnless { session.system })
         }
     }
 

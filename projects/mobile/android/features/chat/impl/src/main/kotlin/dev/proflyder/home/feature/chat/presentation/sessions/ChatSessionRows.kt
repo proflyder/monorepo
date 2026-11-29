@@ -5,6 +5,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.DynamicDrawableSpan
 import android.text.style.ImageSpan
+import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
 import dev.proflyder.home.core.model.ChatKind
 import dev.proflyder.home.core.model.ChatPreview
@@ -27,9 +28,9 @@ internal sealed interface SessionRow {
 
 internal object SessionRows {
     fun build(state: ChatSessionsUiState): List<SessionRow> {
-        val (speaker, others) = state.visible.map(SessionRow::Item).partition { it.session.speaker }
+        val (system, others) = state.visible.map(SessionRow::Item).partition { it.session.system }
         val archive = state.archivedCount.takeIf { !state.archived && it > 0 && state.query.isBlank() }
-        return speaker + listOfNotNull(archive?.let(SessionRow::Archive)) + others
+        return system + listOfNotNull(archive?.let(SessionRow::Archive)) + others
     }
 }
 
@@ -58,18 +59,21 @@ private fun kindLabel(kind: ChatKind): Int = when (kind) {
     ChatKind.TEXT -> R.string.chat_session_preview_empty
 }
 
-internal fun ChatSession.avatar(context: Context): CharSequence =
-    if (speaker) speakerMark(context) else initial(context)
+internal fun ChatSession.avatar(context: Context): CharSequence = when {
+    speaker -> systemMark(context, R.drawable.chat_ic_speaker)
+    alerts -> systemMark(context, R.drawable.chat_ic_alerts)
+    else -> initial(context)
+}
 
-private fun speakerMark(context: Context): CharSequence {
-    val icon = ContextCompat.getDrawable(context, R.drawable.chat_ic_speaker)?.mutate() ?: return ""
+private fun systemMark(context: Context, @DrawableRes iconRes: Int): CharSequence {
+    val icon = ContextCompat.getDrawable(context, iconRes)?.mutate() ?: return ""
     icon.setBounds(0, 0, icon.intrinsicWidth, icon.intrinsicHeight)
-    return SpannableString(SPEAKER_MARK).apply {
-        setSpan(ImageSpan(icon, DynamicDrawableSpan.ALIGN_BASELINE), 0, SPEAKER_MARK.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    return SpannableString(SYSTEM_MARK).apply {
+        setSpan(ImageSpan(icon, DynamicDrawableSpan.ALIGN_BASELINE), 0, SYSTEM_MARK.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 }
 
-private const val SPEAKER_MARK = " "
+private const val SYSTEM_MARK = " "
 
 internal fun ChatSession.initial(context: Context): String =
     displayTitle(context).trim().firstOrNull()?.uppercaseChar()?.toString().orEmpty()

@@ -64,6 +64,14 @@ pub struct ChatConfig {
     pub stt_addrs: Vec<String>,
     #[serde(default)]
     pub speaker: Option<SpeakerConfig>,
+    #[serde(default)]
+    pub alerts: Option<AlertsConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlertsConfig {
+    pub title: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -592,6 +600,11 @@ impl InstanceConfig {
             && (speaker.title.trim().is_empty() || speaker.context_turns == 0)
         {
             return invalid("chat.speaker needs a title and context_turns above zero".into());
+        }
+        if let Some(alerts) = &self.chat.alerts
+            && alerts.title.trim().is_empty()
+        {
+            return invalid("chat.alerts needs a title".into());
         }
         if let Some(egress) = &self.egress {
             if !is_loopback(&egress.listen) {

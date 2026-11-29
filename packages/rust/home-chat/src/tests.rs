@@ -130,6 +130,7 @@ fn chat_with_media(
         push: None,
         notify: super::Notify::default(),
         speaker: None,
+        alerts: None,
         now: Arc::new(|| NOW),
         new_id: sequential_ids(),
     })
@@ -352,9 +353,7 @@ async fn a_failed_reply_keeps_partial_text_and_can_be_retried() {
 #[tokio::test]
 async fn a_restart_fails_interrupted_turns_and_resumes_pending_ones() {
     let store = Arc::new(Store::in_memory().expect("store"));
-    store
-        .adopt_legacy(DEFAULT_SESSION, "legacy", NOW)
-        .expect("legacy");
+    store.adopt_legacy(DEFAULT_SESSION, NOW).expect("legacy");
     let ids = sequential_ids();
     for client in ["c-1", "c-2"] {
         store
@@ -392,6 +391,7 @@ async fn a_restart_fails_interrupted_turns_and_resumes_pending_ones() {
         push: None,
         notify: super::Notify::default(),
         speaker: None,
+        alerts: None,
         now: Arc::new(|| NOW),
         new_id: Arc::new(|| "m_x".to_owned()),
     })
@@ -674,6 +674,7 @@ fn alerting_chat(turns: Arc<ScriptedTurns>, push: Arc<RecordingPush>) -> Arc<Cha
             ..super::Notify::default()
         },
         speaker: None,
+        alerts: None,
         now: Arc::new(|| NOW),
         new_id: sequential_ids(),
     })
@@ -814,6 +815,7 @@ async fn sessions_are_listed_newest_first_with_previews_and_route_turns() {
         push: None,
         notify: super::Notify::default(),
         speaker: None,
+        alerts: None,
         now: Arc::new(move || tick.fetch_add(1000, Ordering::SeqCst)),
         new_id: sequential_ids(),
     })
@@ -854,7 +856,7 @@ async fn sessions_are_listed_newest_first_with_previews_and_route_turns() {
     assert_eq!(sessions[0]["preview"]["text"], "Готово.");
     assert_eq!(sessions[0]["preview"]["role"], "assistant");
     assert_eq!(sessions[1]["id"], DEFAULT_SESSION);
-    assert_eq!(sessions[1]["title"], super::LEGACY_SESSION_TITLE);
+    assert!(sessions[1].get("title").is_none());
 
     let (_, own) = call(
         &app,
@@ -1125,6 +1127,14 @@ async fn a_legacy_transcript_becomes_the_default_session() {
 }
 
 fn chat_with_speaker(store: Arc<Store>, turns: Arc<dyn TurnApi>) -> Arc<Chat> {
+    chat_with_system(store, turns, None)
+}
+
+fn chat_with_system(
+    store: Arc<Store>,
+    turns: Arc<dyn TurnApi>,
+    alerts: Option<super::SystemSession>,
+) -> Arc<Chat> {
     Chat::start(Options {
         default_session: DEFAULT_SESSION.to_owned(),
         store,
@@ -1133,10 +1143,11 @@ fn chat_with_speaker(store: Arc<Store>, turns: Arc<dyn TurnApi>) -> Arc<Chat> {
         stt: None,
         push: None,
         notify: super::Notify::default(),
-        speaker: Some(super::SpeakerSession {
+        speaker: Some(super::SystemSession {
             id: "speaker".to_owned(),
             title: "Колонка".to_owned(),
         }),
+        alerts,
         now: Arc::new(|| NOW),
         new_id: sequential_ids(),
     })
@@ -1339,4 +1350,90 @@ async fn following_a_reply_collects_deltas_until_it_settles() {
         .expect("reply");
     assert_eq!(reply.text, "Привет");
     assert_eq!(streamed, "Привет");
+}
+
+const ALERTS_SESSION: &str = "alerts-chat";
+
+fn alerts_session() -> Option<super::SystemSession> {
+    Some(super::SystemSession {
+        id: ALERTS_SESSION.to_owned(),
+        title: "Алерты".to_owned(),
+    })
+}
+
+#[tokio::test]
+async fn an_old_main_chat_becomes_the_pinned_alerts_session_once() {
+    let store = Arc::new(Store::in_memory().expect("store"));
+    store
+        .create_session(ALERTS_SESSION, Some("Главный чат"), NOW)
+        .expect("old main chat");
+    store
+        .create_session("app_late", Some("Свежий"), NOW + 10_000)
+        .expect("fresh");
+    let pinned = super::model::SessionPatch {
+        pinned: Some(true),
+        ..super::model::SessionPatch::default()
+    };
+    store
+        .patch_session("app_late", &pinned, NOW + 20_000)
+        .expect("pin fresh");
+    for _ in 0..2 {
+        let chat = chat_with_system(
+            Arc::clone(&store),
+            ScriptedTurns::with(Vec::new()),
+            alerts_session(),
+        );
+        let sessions = chat.sessions(false).expect("sessions").sessions;
+        let order: Vec<&str> = sessions.iter().map(|session| session.id.as_str()).collect();
+        assert_eq!(order, vec!["speaker", ALERTS_SESSION, "app_late"]);
+        assert_eq!(sessions[1].title.as_deref(), Some("Алерты"));
+        assert_eq!(sessions[1].kind, Some(super::model::SessionKind::Alerts));
+        assert!(sessions[1].pinned);
+    }
+}
+
+#[tokio::test]
+async fn the_alerts_session_receives_cards_and_cannot_be_removed() {
+    let store = Arc::new(Store::in_memory().expect("store"));
+    let chat = chat_with_system(
+        Arc::clone(&store),
+        ScriptedTurns::with(Vec::new()),
+        alerts_session(),
+    );
+    let alerts: Router = super::alerts_router(Arc::clone(&chat));
+    let (status, _) = call(&alerts, "POST", "/v1/chat/alerts", Some(webhook("firing"))).await;
+    assert_eq!(status, StatusCode::OK);
+    let page = chat
+        .page_for(Some(ALERTS_SESSION), None, None, true)
+        .expect("alerts page");
+    assert_eq!(page.messages.len(), 1);
+    assert_eq!(page.messages[0].kind, super::model::Kind::Alert);
+    assert_eq!(
+        chat.delete_session(ALERTS_SESSION),
+        Err(ErrorKey::ChatSessionProtected)
+    );
+    let archive = super::model::SessionPatch {
+        archived: Some(true),
+        ..super::model::SessionPatch::default()
+    };
+    assert_eq!(
+        chat.patch_session(ALERTS_SESSION, &archive).map(|_| ()),
+        Err(ErrorKey::ChatSessionProtected)
+    );
+}
+
+#[tokio::test]
+async fn without_an_alerts_session_none_is_created() {
+    let chat = chat_with_speaker(
+        Arc::new(Store::in_memory().expect("store")),
+        ScriptedTurns::with(Vec::new()),
+    );
+    assert!(chat.alerts().is_none());
+    assert!(
+        chat.sessions(false)
+            .expect("sessions")
+            .sessions
+            .iter()
+            .all(|session| session.kind != Some(super::model::SessionKind::Alerts))
+    );
 }
