@@ -1,5 +1,6 @@
 pub mod api;
 pub mod bb_tools;
+pub mod cli;
 pub mod cli_rpc;
 pub mod cli_stream;
 pub mod config;
@@ -27,8 +28,8 @@ use std::sync::Arc;
 
 pub use config::InstanceConfig;
 pub use runner::{
-    Capabilities, Event, FailureKind, QuotedMessage, Runner, RunnerError, SessionHandle, SessionId,
-    SessionSpec, TurnInput, TurnStream, Usage,
+    Capabilities, Event, FailureKind, McpAuth, QuotedMessage, Runner, RunnerError, SessionHandle,
+    SessionId, SessionSpec, TurnInput, TurnStream, Usage,
 };
 
 pub fn build_runner(config: &InstanceConfig) -> Result<Arc<dyn Runner>, RunnerError> {
@@ -48,6 +49,29 @@ fn env_value(name: &str) -> anyhow::Result<String> {
         anyhow::bail!("{name} is not set");
     }
     Ok(value.to_owned())
+}
+
+pub fn interactive_config(mut base: InstanceConfig) -> anyhow::Result<InstanceConfig> {
+    if let Some(dir) = base.mcp_env_dir.clone() {
+        let files = runtime::read_secret_dir(&dir)
+            .map_err(|error| anyhow::anyhow!("mcp_env_dir {}: {error}", dir.display()))?;
+        runtime::add_secret_env(&mut base, files);
+    }
+    base.validate()?;
+    let Some(workspace) = &base.workspace else {
+        return Ok(base);
+    };
+    let root = config::workspace_dir(&base.state_dir);
+    let available = root.join(".git").exists();
+    let outcome = overlay::apply(
+        &base,
+        available.then_some(root.as_path()),
+        &workspace.overlay,
+    );
+    if let overlay::OverlayState::Invalid(error) = &outcome.state {
+        eprintln!("agent-host: workspace overlay ignored: {error}");
+    }
+    Ok(outcome.config)
 }
 
 pub struct Prepared {

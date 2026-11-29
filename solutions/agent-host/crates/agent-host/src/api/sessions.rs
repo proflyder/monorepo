@@ -289,6 +289,7 @@ pub async fn chat_stream(
                     vec![frames.next(kind, json!({ "message_id": message_id, "tool_name": name, "preview": null, "args": null }))]
                 }
                 Event::ToolDenied { name } => vec![frames.next("tool.failed", json!({ "message_id": message_id, "tool_name": name, "preview": "denied", "args": null }))],
+                Event::McpStatus { .. } => Vec::new(),
                 Event::Completed { text, usage } => vec![
                     frames.next("assistant.completed", json!({ "message_id": message_id, "content": text })),
                     frames.next("run.completed", json!({ "message_id": message_id, "messages": [], "usage": usage })),

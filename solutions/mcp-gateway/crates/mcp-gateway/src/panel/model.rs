@@ -124,6 +124,43 @@ pub struct SessionPage {
     pub rows: Vec<MessageRow>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantAuth {
+    pub cli: String,
+    pub mcp: Vec<McpServerAuth>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerAuth {
+    pub name: String,
+    pub status: String,
+}
+
+impl AssistantAuth {
+    #[must_use]
+    pub fn from_health(body: &Value) -> Option<Self> {
+        let auth = &body["auth"];
+        let cli = auth["cli"].as_str().or_else(|| body["login"].as_str())?;
+        let mcp = auth["mcp"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, status)| {
+                status.as_str().map(|status| McpServerAuth {
+                    name: name.clone(),
+                    status: status.to_owned(),
+                })
+            })
+            .collect();
+        Some(Self {
+            cli: cli.to_owned(),
+            mcp,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Voice {
@@ -131,6 +168,8 @@ pub struct Voice {
     pub assistant_up: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub assistant_version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth: Option<AssistantAuth>,
     pub agent_mode: bool,
     pub requests_available: bool,
     pub requests: Vec<VoiceRequest>,

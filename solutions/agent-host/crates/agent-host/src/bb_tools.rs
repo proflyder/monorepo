@@ -96,6 +96,7 @@ pub fn register(config: &mut InstanceConfig, token: &str) {
             headers,
             builtin: true,
             description: Some("bb threads of this instance's profiles".to_owned()),
+            login: None,
         },
     );
     if let Some(process) = config.process_mut() {

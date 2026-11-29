@@ -15,6 +15,7 @@ pub use client::{TelegramClient, TelegramError};
 
 use crate::api::chat_failure_text;
 use crate::host::Host;
+use crate::login::{AuthAlert, FlowOutput, LoginFlow};
 use crate::runner::QuotedMessage;
 
 const OFFSET_KEY: &str = "telegram.offset";
@@ -24,7 +25,7 @@ const TYPING_INTERVAL: Duration = Duration::from_secs(4);
 const CHOICES_SHOWN: usize = 20;
 const QUOTE_CHARS: usize = 1500;
 
-pub const HELP_TEXT: &str = "Send a message to talk to the assistant.\n/chats lists the chats shared with the app and switches the active one.\n/new starts a new chat.\n/cancel stops the current answer.";
+pub const HELP_TEXT: &str = "Send a message to talk to the assistant.\n/chats lists the chats shared with the app and switches the active one.\n/new starts a new chat.\n/cancel stops the current answer.\n/login signs the CLI in, /login <server> signs an MCP server in.";
 pub const VOICE_TEXT: &str = "Voice messages are not supported yet. Please send text.";
 pub const UNSUPPORTED_TEXT: &str = "Only text messages are supported for now.";
 pub const NEW_TEXT: &str = "Started a new chat.";
@@ -37,7 +38,24 @@ pub const IDLE_TEXT: &str = "Nothing to cancel.";
 pub const EMPTY_TEXT: &str = "(empty reply)";
 pub const UNTITLED_TEXT: &str = "New chat";
 pub const ACTIVE_MARK: &str = "• ";
-pub const LOGIN_TEXT: &str = "The assistant is not signed in yet. Run agent-host login in the pod (see the deployment README).";
+pub const LOGIN_TEXT: &str = "Ассистенту нужен вход в CLI. Отправьте /login.";
+pub const LOGIN_COMMAND_TEXT: &str = "Вход CLI или MCP-сервера";
+pub const AUTH_CLI_ALERT_TEXT: &str =
+    "CLI ассистента требует входа. Отправьте /login, чтобы войти.";
+pub const AUTH_MCP_ALERT_TEXT: &str =
+    "MCP-сервер {server} требует входа. Отправьте /login {server}.";
+pub const LOGIN_HINT_TEXT: &str = "{target}: вход возможен только через браузер на машине с CLI. Войдите через mise run assistant:cli {instance}.";
+pub const LOGIN_UNKNOWN_TEXT: &str =
+    "Неизвестная цель входа: {target}. /login — вход CLI, /login <сервер> — вход MCP-сервера.";
+pub const LOGIN_STARTED_TEXT: &str = "Запускаю вход. Ссылка и код придут следующими сообщениями; код подтверждения пришлите ответным сообщением.";
+pub const LOGIN_BUSY_TEXT: &str = "Вход уже идёт: пришлите код или дождитесь окончания.";
+pub const LOGIN_ANSWER_TEXT: &str = "Код передан CLI.";
+pub const LOGIN_DONE_TEXT: &str = "Вход выполнен.";
+pub const LOGIN_FAILED_TEXT: &str =
+    "Вход не выполнен. Повторите /login или войдите через mise run assistant:login {instance}.";
+pub const LOGIN_START_FAILED_TEXT: &str = "Не удалось запустить вход:";
+pub const CLI_TARGET_TEXT: &str = "CLI";
+const LOGIN_OUTPUT_SETTLE: Duration = Duration::from_millis(700);
 
 pub const NEW_COMMAND_TEXT: &str = "Новый чат";
 pub const CHATS_COMMAND_TEXT: &str = "Список чатов и выбор активного";
@@ -58,6 +76,7 @@ pub fn menu_commands(
         ("new", NEW_COMMAND_TEXT),
         ("chats", CHATS_COMMAND_TEXT),
         ("cancel", CANCEL_COMMAND_TEXT),
+        ("login", LOGIN_COMMAND_TEXT),
     ]
     .into_iter()
     .map(|(command, description)| (command.to_owned(), description.to_owned()))
@@ -95,6 +114,23 @@ pub struct TelegramBot {
     host: Arc<Host>,
     chat: Arc<Chat>,
     options: Arc<BotOptions>,
+    flow: Arc<std::sync::Mutex<Option<Arc<LoginFlow>>>>,
+}
+
+enum LoginTarget {
+    Cli(Vec<Vec<String>>),
+    Mcp(String, Vec<Vec<String>>),
+    Hint(String),
+    Unknown(String),
+}
+
+#[must_use]
+pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
+    values
+        .iter()
+        .fold(template.to_owned(), |text, (key, value)| {
+            text.replace(&format!("{{{key}}}"), value)
+        })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -128,6 +164,7 @@ pub enum Command {
     New,
     Chats,
     Cancel,
+    Login(String),
 }
 
 #[must_use]
@@ -202,6 +239,13 @@ fn command_of(command: &str) -> Option<Command> {
         "new" => Some(Command::New),
         "chats" => Some(Command::Chats),
         "cancel" => Some(Command::Cancel),
+        "login" => Some(Command::Login(
+            command
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or_default()
+                .to_owned(),
+        )),
         _ => None,
     }
 }
@@ -260,7 +304,108 @@ impl TelegramBot {
             host,
             chat,
             options: Arc::new(options),
+            flow: Arc::default(),
         }
+    }
+
+    fn login_flow(&self) -> Option<Arc<LoginFlow>> {
+        self.flow
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn login_target(&self, target: &str) -> LoginTarget {
+        let config = &self.host.config;
+        let instance = config.instance.as_str();
+        if target.is_empty() {
+            return config.login().map_or_else(
+                || {
+                    LoginTarget::Hint(fill(
+                        LOGIN_HINT_TEXT,
+                        &[("target", CLI_TARGET_TEXT), ("instance", instance)],
+                    ))
+                },
+                |login| LoginTarget::Cli(login.args.clone()),
+            );
+        }
+        let Some(server) = config.mcp_servers.get(target) else {
+            return LoginTarget::Unknown(fill(LOGIN_UNKNOWN_TEXT, &[("target", target)]));
+        };
+        server
+            .login
+            .as_ref()
+            .filter(|login| !login.args.is_empty())
+            .map_or_else(
+                || {
+                    LoginTarget::Hint(fill(
+                        LOGIN_HINT_TEXT,
+                        &[("target", target), ("instance", instance)],
+                    ))
+                },
+                |login| LoginTarget::Mcp(target.to_owned(), login.args.clone()),
+            )
+    }
+
+    fn alert_text(&self, alert: &AuthAlert) -> String {
+        match alert {
+            AuthAlert::Cli => AUTH_CLI_ALERT_TEXT.to_owned(),
+            AuthAlert::Mcp(server) => match self.login_target(server) {
+                LoginTarget::Mcp(..) => fill(AUTH_MCP_ALERT_TEXT, &[("server", server)]),
+                LoginTarget::Hint(text) | LoginTarget::Unknown(text) => text,
+                LoginTarget::Cli(_) => AUTH_CLI_ALERT_TEXT.to_owned(),
+            },
+        }
+    }
+
+    async fn forward_alerts(self: Arc<Self>, shutdown: CancellationToken) {
+        let mut alerts = self.host.login.subscribe();
+        loop {
+            let alert = tokio::select! {
+                () = shutdown.cancelled() => return,
+                alert = alerts.recv() => alert,
+            };
+            match alert {
+                Ok(alert) => self.say(self.options.owner, &self.alert_text(&alert)).await,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    }
+
+    async fn login(&self, chat: i64, target: &str) {
+        if self.login_flow().is_some() {
+            return self.say(chat, LOGIN_BUSY_TEXT).await;
+        }
+        let (args, server) = match self.login_target(target) {
+            LoginTarget::Cli(args) => (args, None),
+            LoginTarget::Mcp(server, args) => (args, Some(server)),
+            LoginTarget::Hint(text) | LoginTarget::Unknown(text) => {
+                return self.say(chat, &text).await;
+            }
+        };
+        let (flow, outputs) =
+            match LoginFlow::spawn(&self.host.config, &args, crate::login::FLOW_TIMEOUT) {
+                Ok(started) => started,
+                Err(error) => {
+                    return self
+                        .say(chat, &format!("{LOGIN_START_FAILED_TEXT} {error}"))
+                        .await;
+                }
+            };
+        *self
+            .flow
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(flow));
+        self.say(chat, LOGIN_STARTED_TEXT).await;
+        tokio::spawn(relay_login(
+            Arc::clone(&self.client),
+            Arc::clone(&self.host),
+            Arc::clone(&self.flow),
+            chat,
+            server,
+            outputs,
+        ));
     }
 
     fn active(&self, chat: i64) -> Option<String> {
@@ -305,6 +450,12 @@ impl TelegramBot {
     }
 
     pub async fn run(self, shutdown: CancellationToken) {
+        let bot = Arc::new(self);
+        tokio::spawn(Arc::clone(&bot).forward_alerts(shutdown.clone()));
+        bot.poll(shutdown).await;
+    }
+
+    async fn poll(&self, shutdown: CancellationToken) {
         tokio::select! {
             () = shutdown.cancelled() => return,
             () = self.register_commands() => {}
@@ -365,7 +516,10 @@ impl TelegramBot {
                 message,
                 text,
                 quoted,
-            } => self.start_turn(chat, message, text, quoted).await,
+            } => match self.login_flow() {
+                Some(flow) if flow.answer(&text).await => self.say(chat, LOGIN_ANSWER_TEXT).await,
+                _ => self.start_turn(chat, message, text, quoted).await,
+            },
         }
     }
 
@@ -375,6 +529,7 @@ impl TelegramBot {
             Command::New => self.start_new(chat).await,
             Command::Chats => self.list(chat).await,
             Command::Cancel => self.cancel(chat).await,
+            Command::Login(target) => self.login(chat, target).await,
         }
     }
 
@@ -499,6 +654,57 @@ impl TelegramBot {
         let client = Arc::clone(&self.client);
         let interval = self.options.edit_interval;
         tokio::spawn(stream_reply(client, chat, message, received, interval));
+    }
+}
+
+async fn relay_login(
+    client: Arc<TelegramClient>,
+    host: Arc<Host>,
+    slot: Arc<std::sync::Mutex<Option<Arc<LoginFlow>>>>,
+    chat: i64,
+    server: Option<String>,
+    mut outputs: mpsc::UnboundedReceiver<FlowOutput>,
+) {
+    let mut pending = String::new();
+    let success = loop {
+        let next = if pending.is_empty() {
+            outputs.recv().await
+        } else {
+            let Ok(next) = tokio::time::timeout(LOGIN_OUTPUT_SETTLE, outputs.recv()).await else {
+                send_parts(&client, chat, &std::mem::take(&mut pending)).await;
+                continue;
+            };
+            next
+        };
+        match next {
+            Some(FlowOutput::Text(text)) => pending.push_str(&text),
+            Some(FlowOutput::Finished(success)) => break success,
+            None => break false,
+        }
+    };
+    send_parts(&client, chat, &pending).await;
+    *slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    let signed_in = match &server {
+        None => success && host.login.status() == crate::login::LoginStatus::Ok,
+        Some(_) => success,
+    };
+    let reply = if signed_in {
+        LOGIN_DONE_TEXT.to_owned()
+    } else {
+        fill(LOGIN_FAILED_TEXT, &[("instance", &host.config.instance)])
+    };
+    let _ = client.send_message(chat, &reply, None).await;
+}
+
+async fn send_parts(client: &TelegramClient, chat: i64, text: &str) {
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    for part in text::split(text, text::MESSAGE_LIMIT) {
+        let _ = client.send_message(chat, &part, None).await;
     }
 }
 

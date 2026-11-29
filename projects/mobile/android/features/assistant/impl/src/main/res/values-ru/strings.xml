@@ -68,4 +68,12 @@
     <string name="assistant_panel_channel_telegram">Telegram</string>
     <string name="assistant_panel_channel_app">Чат приложения</string>
     <string name="assistant_panel_channel_voice">Голос</string>
+    <string name="assistant_panel_auth_title">Вход</string>
+    <string name="assistant_panel_auth_cli">CLI</string>
+    <string name="assistant_panel_auth_mcp">MCP-сервер %1$s</string>
+    <string name="assistant_panel_auth_signed_in">Выполнен</string>
+    <string name="assistant_panel_auth_required">Нужен вход</string>
+    <string name="assistant_panel_auth_failed">Недоступен</string>
+    <string name="assistant_panel_auth_unknown">Неизвестно</string>
+    <string name="assistant_panel_auth_hint">Отправьте боту /login или выполните mise run assistant:cli на рабочей машине</string>
 </resources>

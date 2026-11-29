@@ -21,6 +21,10 @@ channels:
     quote_context: true
   api:
     process: warm
+cli:
+  args:
+    - ["--strict-mcp-config", "--mcp-config", "{mcp_config}"]
+    - ["--model", "{model}"]
 runner:
   kind: cli-stream
   args:

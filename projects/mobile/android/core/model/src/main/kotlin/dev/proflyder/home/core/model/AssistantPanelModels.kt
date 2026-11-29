@@ -45,6 +45,17 @@ data class VoiceRequest(
     val failed: Boolean,
 )
 
+enum class AssistantSignIn {
+    SIGNED_IN,
+    REQUIRED,
+    FAILED,
+    UNKNOWN,
+}
+
+data class AssistantMcpSignIn(val name: String, val state: AssistantSignIn)
+
+data class AssistantAuth(val cli: AssistantSignIn, val mcp: List<AssistantMcpSignIn>)
+
 data class VoiceStatus(
     val relayUp: Boolean,
     val assistantUp: Boolean,
@@ -52,6 +63,7 @@ data class VoiceStatus(
     val agentMode: Boolean,
     val requestsAvailable: Boolean,
     val requests: List<VoiceRequest>,
+    val auth: AssistantAuth? = null,
 )
 
 data class AssistantPanelSkill(

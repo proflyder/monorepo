@@ -162,7 +162,7 @@ async fn health_models_capabilities_and_auth() {
     let (_, capabilities) = get(&server, "/v1/capabilities").await;
     assert_eq!(capabilities["features"]["chat_completions"], true);
     let relay = RelayClient::new(&server.base, KEY.to_owned()).expect("relay");
-    assert!(matches!(relay.health().await, Health::Up { version } if !version.is_empty()));
+    assert!(matches!(relay.health().await, Health::Up { version, .. } if !version.is_empty()));
 }
 
 #[tokio::test(flavor = "multi_thread")]

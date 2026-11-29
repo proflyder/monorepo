@@ -184,6 +184,14 @@ pub enum FailureKind {
     Protocol,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpAuth {
+    Connected,
+    NeedsAuth,
+    Failed,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -191,6 +199,7 @@ pub enum Event {
     ToolStarted { id: String, name: String },
     ToolCompleted { id: String, name: String, ok: bool },
     ToolDenied { name: String },
+    McpStatus { server: String, status: McpAuth },
     Completed { text: String, usage: Option<Usage> },
     Failed { kind: FailureKind, message: String },
 }

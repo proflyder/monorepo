@@ -117,13 +117,42 @@ rust_test(
     name = "telegram_tests",
     size = "small",
     srcs = ["tests/telegram.rs"],
-    data = [":instance_fixture"],
+    data = [
+        "testdata/fake-login-cli.sh",
+        ":instance_fixture",
+    ],
     edition = "2024",
     env = {
+        "FAKE_LOGIN_CLI": "$(rootpath testdata/fake-login-cli.sh)",
         "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
     },
     lint_config = ":workspace_lints",
-    deps = DEPS + [":agent_host"],
+    deps = DEPS + [
+        ":agent_host",
+        "@crates//:tempfile",
+    ],
+)
+
+rust_test(
+    name = "auth_tests",
+    size = "small",
+    srcs = ["tests/auth.rs"],
+    data = [
+        "testdata/fake-interactive-cli.sh",
+        "testdata/fake-login-cli.sh",
+        ":instance_fixture",
+    ],
+    edition = "2024",
+    env = {
+        "FAKE_INTERACTIVE_CLI": "$(rootpath testdata/fake-interactive-cli.sh)",
+        "FAKE_LOGIN_CLI": "$(rootpath testdata/fake-login-cli.sh)",
+        "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
+    },
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        ":agent_host",
+        "@crates//:tempfile",
+    ],
 )
 
 rust_test(

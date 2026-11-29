@@ -102,15 +102,16 @@ impl Panel {
                 model::VOICE_SESSION_PREFIX,
             )
         );
-        let (relay_up, assistant_up, assistant_version) = match health {
-            Health::Up { version } => (true, true, version),
-            Health::AssistantDown => (true, false, String::new()),
-            Health::RelayDown => (false, false, String::new()),
+        let (relay_up, assistant_up, assistant_version, auth) = match health {
+            Health::Up { version, auth } => (true, true, version, auth),
+            Health::AssistantDown => (true, false, String::new(), None),
+            Health::RelayDown => (false, false, String::new(), None),
         };
         Voice {
             relay_up,
             assistant_up,
             assistant_version,
+            auth,
             agent_mode: self.sources.mode.active().is_some(),
             requests_available: pages.is_some(),
             requests: pages.map(model::voice_requests).unwrap_or_default(),

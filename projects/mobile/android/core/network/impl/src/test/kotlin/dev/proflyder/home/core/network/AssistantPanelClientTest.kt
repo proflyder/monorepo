@@ -5,6 +5,8 @@ import dev.proflyder.home.core.config.ConnectionSettingsStore
 import dev.proflyder.home.core.config.TokenStatus
 import dev.proflyder.home.core.endpoint.EndpointParseResult
 import dev.proflyder.home.core.endpoint.ServerEndpoint
+import dev.proflyder.home.core.model.AssistantMcpSignIn
+import dev.proflyder.home.core.model.AssistantSignIn
 import dev.proflyder.home.core.model.AssistantPanelAgentStatus
 import dev.proflyder.home.core.model.AssistantPanelReportChannel
 import dev.proflyder.home.core.model.Outcome
@@ -85,12 +87,24 @@ class AssistantPanelClientTest {
         assertEquals(1250L, voice.requests.first().latencyMs)
         assertTrue(voice.requests.last().failed)
         assertNull(voice.requests.last().reply)
+        val auth = checkNotNull(voice.auth)
+        assertEquals(AssistantSignIn.REQUIRED, auth.cli)
+        assertEquals(
+            listOf(
+                AssistantMcpSignIn("home", AssistantSignIn.SIGNED_IN),
+                AssistantMcpSignIn("notes", AssistantSignIn.REQUIRED),
+                AssistantMcpSignIn("music", AssistantSignIn.FAILED),
+                AssistantMcpSignIn("infra", AssistantSignIn.UNKNOWN),
+            ),
+            auth.mcp,
+        )
     }
 
     @Test
     fun anUnknownAssistantVersionIsDropped() {
         val voice = VoiceStatusDto(assistantUp = true, assistantVersion = "Unknown").toDomain()
         assertEquals("", voice.assistantVersion)
+        assertNull(voice.auth)
     }
 
     @Test

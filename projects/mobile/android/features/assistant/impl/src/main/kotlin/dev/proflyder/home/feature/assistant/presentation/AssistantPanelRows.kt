@@ -3,6 +3,7 @@ package dev.proflyder.home.feature.assistant.presentation
 import android.content.Context
 import android.text.format.DateFormat
 import dev.proflyder.home.core.designsystem.Tone
+import dev.proflyder.home.core.model.AssistantAuth
 import dev.proflyder.home.core.model.AssistantChoice
 import dev.proflyder.home.core.model.AssistantInstance
 import dev.proflyder.home.core.model.AssistantPanelAgent
@@ -15,6 +16,7 @@ import dev.proflyder.home.core.model.AssistantPanelSkill
 import dev.proflyder.home.core.model.AssistantPanelSkills
 import dev.proflyder.home.core.model.AssistantPanelToolset
 import dev.proflyder.home.core.model.AssistantPanelToolsets
+import dev.proflyder.home.core.model.AssistantSignIn
 import dev.proflyder.home.core.model.VoiceRequest
 import dev.proflyder.home.core.model.VoiceStatus
 import dev.proflyder.home.feature.assistant.AssistantPanelReportDestination
@@ -125,8 +127,35 @@ internal class AssistantPanelRows(private val context: Context) {
         add(stateRow("voice:proxy", R.string.assistant_panel_voice_proxy, voice.relayUp, null))
         add(stateRow("voice:assistant", R.string.assistant_panel_voice_assistant, voice.assistantUp, voice.assistantVersion.ifEmpty { null }))
         add(agentModeRow(voice.agentMode))
+        voice.auth?.let { addAll(signIn(it)) }
         add(AssistantPanelRow.Header("voice:recent", context.getString(R.string.assistant_panel_voice_recent)))
         addAll(requests(voice))
+    }
+
+    private fun signIn(auth: AssistantAuth): List<AssistantPanelRow> =
+        listOf(AssistantPanelRow.Header("auth:header", context.getString(R.string.assistant_panel_auth_title))) +
+            signInRow("auth:cli", context.getString(R.string.assistant_panel_auth_cli), auth.cli) +
+            auth.mcp.map { signInRow("auth:mcp:${it.name}", context.getString(R.string.assistant_panel_auth_mcp, it.name), it.state) }
+
+    private fun signInRow(key: String, title: String, state: AssistantSignIn): AssistantPanelRow.Entry = AssistantPanelRow.Entry(
+        key = key,
+        title = title,
+        subtitle = if (state == AssistantSignIn.REQUIRED) context.getString(R.string.assistant_panel_auth_hint) else "",
+        value = context.getString(signInLabel(state)),
+        valueTone = signInTone(state),
+    )
+
+    private fun signInLabel(state: AssistantSignIn): Int = when (state) {
+        AssistantSignIn.SIGNED_IN -> R.string.assistant_panel_auth_signed_in
+        AssistantSignIn.REQUIRED -> R.string.assistant_panel_auth_required
+        AssistantSignIn.FAILED -> R.string.assistant_panel_auth_failed
+        AssistantSignIn.UNKNOWN -> R.string.assistant_panel_auth_unknown
+    }
+
+    private fun signInTone(state: AssistantSignIn): Tone = when (state) {
+        AssistantSignIn.REQUIRED -> Tone.ERROR
+        AssistantSignIn.FAILED -> Tone.WARNING
+        AssistantSignIn.SIGNED_IN, AssistantSignIn.UNKNOWN -> Tone.NEUTRAL
     }
 
     private fun stateRow(key: String, title: Int, up: Boolean, version: String?): AssistantPanelRow.Entry = AssistantPanelRow.Entry(

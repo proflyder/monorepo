@@ -30,6 +30,14 @@ enum Command {
         #[arg(long)]
         config: PathBuf,
     },
+    Cli {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        channel: Option<String>,
+        #[arg(long)]
+        term: Option<String>,
+    },
     Smoke {
         #[arg(long)]
         url: String,
@@ -90,8 +98,28 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             agent_host::serve(config, shutdown_signal()).await?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Cli {
+            config,
+            channel,
+            term,
+        } => {
+            let config = agent_host::interactive_config(InstanceConfig::load(&config)?)?;
+            restrict_file_mode();
+            let proxy = agent_host::egress::ensure(&config).await?;
+            let mut command =
+                agent_host::cli::command(&config, channel.as_deref(), term.as_deref()).await?;
+            let status = command.status().await?;
+            if let Some(proxy) = proxy {
+                proxy.cancel();
+            }
+            Ok(if status.success() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
+        }
         Command::Login { config } => {
-            let config = InstanceConfig::load(&config)?;
+            let config = agent_host::interactive_config(InstanceConfig::load(&config)?)?;
             restrict_file_mode();
             let proxy = agent_host::egress::ensure(&config).await?;
             let mut command = agent_host::login::command(&config)?;

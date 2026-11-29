@@ -16,7 +16,10 @@ pub enum HistoryError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Health {
-    Up { version: String },
+    Up {
+        version: String,
+        auth: Option<super::model::AssistantAuth>,
+    },
     AssistantDown,
     RelayDown,
 }
@@ -90,6 +93,7 @@ impl HistoryApi for RelayClient {
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_owned(),
+                    auth: super::model::AssistantAuth::from_health(&body),
                 },
                 Err(HistoryError::AssistantFailed) => Health::AssistantDown,
                 Err(HistoryError::RelayUnreachable) => Health::RelayDown,

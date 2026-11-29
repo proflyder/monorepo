@@ -158,6 +158,7 @@ impl Host {
                         kind: crate::runner::FailureKind::Auth,
                         ..
                     } => login.auth_failed(),
+                    Event::McpStatus { server, status } => login.mcp_status(server, *status),
                     Event::Completed { text, .. } => {
                         let _ = store.append(
                             &session,

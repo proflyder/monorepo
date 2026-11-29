@@ -5,7 +5,7 @@ use serde_json::Value;
 use crate::process::classify;
 #[cfg(test)]
 use crate::runner::FailureKind;
-use crate::runner::{Event, Usage};
+use crate::runner::{Event, McpAuth, Usage};
 
 #[derive(Default)]
 pub struct StreamParser {
@@ -25,10 +25,11 @@ impl StreamParser {
         }
         match value.get("type").and_then(Value::as_str) {
             Some("system") => {
-                if value.get("subtype").and_then(Value::as_str) == Some("init") {
-                    self.initialized = true;
+                if value.get("subtype").and_then(Value::as_str) != Some("init") {
+                    return Vec::new();
                 }
-                Vec::new()
+                self.initialized = true;
+                mcp_statuses(&value)
             }
             Some("stream_event") => self.partial(&value),
             Some("assistant") => self.assistant(&value),
@@ -149,9 +150,50 @@ fn usage(value: &Value) -> Usage {
     }
 }
 
+fn mcp_statuses(init: &Value) -> Vec<Event> {
+    init["mcp_servers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|server| {
+            let name = server["name"].as_str()?;
+            let status = match server["status"].as_str()? {
+                "connected" => McpAuth::Connected,
+                "needs-auth" | "needs_auth" => McpAuth::NeedsAuth,
+                "failed" => McpAuth::Failed,
+                _ => return None,
+            };
+            Some(Event::McpStatus {
+                server: name.to_owned(),
+                status,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn init_reports_mcp_server_status() {
+        let (parser, events) = feed_all(
+            "{\"type\":\"system\",\"subtype\":\"init\",\"mcp_servers\":[{\"name\":\"home\",\"status\":\"connected\"},{\"name\":\"notes\",\"status\":\"needs-auth\"},{\"name\":\"music\",\"status\":\"failed\"},{\"name\":\"infra\",\"status\":\"pending\"}]}\n",
+        );
+        assert!(parser.initialized);
+        let status = |server: &str, status| Event::McpStatus {
+            server: server.into(),
+            status,
+        };
+        assert_eq!(
+            events,
+            [
+                status("home", McpAuth::Connected),
+                status("notes", McpAuth::NeedsAuth),
+                status("music", McpAuth::Failed),
+            ]
+        );
+    }
 
     fn feed_all(lines: &str) -> (StreamParser, Vec<Event>) {
         let mut parser = StreamParser::default();
