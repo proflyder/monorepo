@@ -122,6 +122,14 @@ spec:
         - name: mcp-gateway
           namespace: home-assistant
           port: 8080
+    - match: Host(`control.${HOME_DOMAIN}`) && Path(`/v1/instances`)
+      kind: Rule
+      middlewares:
+        - name: home-allowlist
+      services:
+        - name: mcp-gateway
+          namespace: home-assistant
+          port: 8080
   tls:
     secretName: home-wildcard-tls
 

@@ -410,7 +410,14 @@ Read-only экран «Hermes» Android-приложения (вход стро�
 панель. Экземпляр с нечитаемым ключом пропускается с предупреждением.
 
 - `GET /v1/instances` → `{default, instances: [{id, title}]}` — только
-  доступные токену.
+  доступные токену. Каждый ответ пишет в лог `event=assistant_instances`
+  со статусом и числом экземпляров.
+- Снаружи путь доходит до шлюза только через отдельное правило
+  `Path(/v1/instances)` в IngressRoute `ha-control`
+  (`projects/home/kubernetes/ingress/routes/routes.yaml`); без него запрос
+  уходит в catch-all `ha-control`, приложение получает ошибку и прячет
+  переключатель. Покрытие всех app-маршрутов шлюза проверяет
+  `platform/ci/control_routes.test.mjs`.
 - `/v1/chat/*` и `/v1/hermes/*` выбирают экземпляр по заголовку
   `X-Assistant-Instance`, без него — `default`.
 - Права: экземпляр по умолчанию — модуль `chat`; остальные — запись

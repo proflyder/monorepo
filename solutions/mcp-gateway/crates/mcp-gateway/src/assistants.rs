@@ -190,7 +190,13 @@ async fn list(
             id: &assistant.id,
             title: &assistant.title,
         })
-        .collect();
+        .collect::<Vec<_>>();
+    tracing::info!(
+        event = "assistant_instances",
+        http_status = StatusCode::OK.as_u16(),
+        instances = instances.len(),
+        "assistant instances listed"
+    );
     json(
         StatusCode::OK,
         &Listing {
