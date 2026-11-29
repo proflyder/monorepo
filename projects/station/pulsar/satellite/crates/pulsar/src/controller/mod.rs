@@ -1,3 +1,4 @@
+mod bluetooth;
 mod call;
 mod earcons;
 mod entities;
@@ -14,6 +15,7 @@ use std::collections::HashMap;
 
 use pulsar_arbiter::ArbiterEvent;
 use pulsar_audio::{FrontendEvent, Outcome};
+use pulsar_bt::BtEvent;
 use pulsar_call::CallEvent;
 use pulsar_clock::ClockMusicStyle;
 use pulsar_core::{ClockShot, Timers, UiState, now_ms};
@@ -158,6 +160,7 @@ struct Rx {
     lux: Option<UnboundedReceiver<f32>>,
     sendspin: Option<UnboundedReceiver<SendspinEvent>>,
     zigbee: Option<UnboundedReceiver<ZigbeeEvent>>,
+    bluetooth: Option<UnboundedReceiver<BtEvent>>,
     updater: Option<UnboundedReceiver<UpdateEvent>>,
     call: Option<UnboundedReceiver<CallEvent>>,
 }
@@ -180,6 +183,7 @@ enum Trigger {
     Input(Option<InputEvent>),
     Sendspin(Option<SendspinEvent>),
     Zigbee(Option<ZigbeeEvent>),
+    Bluetooth(Option<BtEvent>),
     Updater(Option<UpdateEvent>),
     Call(Option<CallEvent>),
     Lux(Option<f32>),
@@ -232,6 +236,9 @@ pub struct Controller {
     call_started_ms: i64,
     call_active: bool,
     call_paused_music: bool,
+    audio_start: u64,
+    bt_starts: u64,
+    bt_connection: Option<u64>,
 }
 
 fn local_endpointing_enabled() -> bool {
@@ -282,11 +289,11 @@ fn zigbee_role(st: &settings::Settings) -> pulsar_zigbee::Mode {
 }
 
 impl Controller {
-    pub fn start(
+    pub async fn start(
         model: &'static DeviceProfile,
         state_path: std::path::PathBuf,
     ) -> Result<Self, wiring::StartError> {
-        let wired = wiring::wire(model, state_path)?;
+        let wired = wiring::wire(model, state_path).await?;
         Ok(Self::new(wired))
     }
 
@@ -331,6 +338,9 @@ impl Controller {
             sendspin_pairing_prompt: false,
             call_active: false,
             call_paused_music: false,
+            audio_start: 0,
+            bt_starts: 0,
+            bt_connection: None,
         };
         c.on_start(persist_on_start);
         c
@@ -345,6 +355,7 @@ impl Controller {
         );
         self.update_detection();
         self.apply_gains();
+        self.on_bluetooth(BtEvent::Changed { connection: None });
         self.update_ui();
         self.deps.display.clock.play(ClockShot::Boot);
         if persist_on_start {
@@ -371,6 +382,7 @@ impl Controller {
                 Trigger::Input(ev) => self.on_input_event(ev),
                 Trigger::Sendspin(ev) => self.on_sendspin_event(ev),
                 Trigger::Zigbee(ev) => self.on_zigbee_event(ev),
+                Trigger::Bluetooth(ev) => self.on_bluetooth_event(ev),
                 Trigger::Updater(ev) => self.on_updater_event(ev),
                 Trigger::Call(ev) => self.on_call_event(ev),
                 Trigger::Lux(ev) => self.on_lux_event(ev),
@@ -394,6 +406,7 @@ impl Controller {
             ev = recv(&mut self.rx.input) => Trigger::Input(ev),
             ev = recv(&mut self.rx.sendspin) => Trigger::Sendspin(ev),
             ev = recv(&mut self.rx.zigbee) => Trigger::Zigbee(ev),
+            ev = recv(&mut self.rx.bluetooth) => Trigger::Bluetooth(ev),
             ev = recv(&mut self.rx.updater) => Trigger::Updater(ev),
             ev = recv(&mut self.rx.call) => Trigger::Call(ev),
             lux = recv(&mut self.rx.lux) => Trigger::Lux(lux),
@@ -451,6 +464,13 @@ impl Controller {
         match ev {
             Some(ev) => self.on_zigbee(ev),
             None => self.rx.zigbee = None,
+        }
+    }
+
+    fn on_bluetooth_event(&mut self, ev: Option<BtEvent>) {
+        match ev {
+            Some(ev) => self.on_bluetooth(ev),
+            None => self.rx.bluetooth = None,
         }
     }
 
@@ -513,6 +533,12 @@ impl Controller {
 
     fn on_player(&mut self, ev: PlayerEvent) {
         match ev {
+            PlayerEvent::MusicStarted { order, .. } => {
+                self.session
+                    .on_music_state(pulsar_media::PlayState::Playing, now_ms());
+                self.local_music_takes_audio(order);
+                self.publish_media();
+            }
             PlayerEvent::State(ch, s) => {
                 if ch == Channel::Music {
                     self.session.on_music_state(s, now_ms());
@@ -627,6 +653,12 @@ impl Controller {
         pulsar_metrics::set_mute(self.hw_mic_muted, self.st.mic_muted);
         pulsar_metrics::set_volume(f64::from(self.st.volume));
         self.deps.display.leds.set_muted(self.mic_muted());
+        self.deps.display.leds.set_bt_pairing(
+            self.deps
+                .bluetooth
+                .as_ref()
+                .is_some_and(|bt| bt.state().pairing),
+        );
         self.update_commands();
         if self.call_active && self.deps.call.muted() != self.mic_muted() {
             self.deps.call.set_muted(self.mic_muted());

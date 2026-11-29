@@ -15,6 +15,8 @@ pub enum Anim {
     Pause,
     Next,
     Previous,
+    BluetoothConnected,
+    BluetoothDisconnected,
 }
 
 const A: usize = 0;
@@ -157,7 +159,7 @@ pub fn loops(a: Anim) -> bool {
 
 pub fn duration_ms(a: Anim) -> i64 {
     match a {
-        Anim::Listening => 1000,
+        Anim::Listening | Anim::BluetoothConnected | Anim::BluetoothDisconnected => 1000,
         Anim::Thinking => 1800,
         Anim::Speaking => 1340,
         Anim::Ringing => 1780,
@@ -228,6 +230,19 @@ pub fn render(a: Anim, t: i64) -> Frame {
             let cols = if a == Anim::Next { NEXT } else { PREV };
             for (c, col) in (0..).zip(cols) {
                 bar(&mut f, col, sweep_column(c, t));
+            }
+        }
+        Anim::BluetoothConnected | Anim::BluetoothDisconnected => {
+            let on = a == Anim::BluetoothConnected;
+            if on || t < 700 {
+                for s in [C, D, E, F, G] {
+                    f.seg[1][s] = 255;
+                }
+            }
+            if (on && t >= 120) || (!on && t < 440) {
+                for s in [D, E, F, G] {
+                    f.seg[2][s] = 255;
+                }
             }
         }
     }

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use pulsar_arbiter::ArbiterHandle;
 use pulsar_audio::{FrontendHandle, Outcome};
+use pulsar_bt::{BtAction, BtHandle, BtState};
 use pulsar_clock::{ClockFace, ClockHandle, ClockMusicStyle};
 use pulsar_core::{ClockShot, MusicFrame, UiState};
 use pulsar_esphome::{
@@ -24,6 +25,7 @@ pub trait Player {
     fn stop(&self, ch: Channel);
     fn state(&self, ch: Channel) -> PlayState;
     fn set_channel_gain(&self, ch: Channel, gain: f32);
+    fn stop_music_before(&self, order: u64) -> Option<PlayId>;
 }
 
 pub trait Mixer {
@@ -82,6 +84,8 @@ pub trait Arbiter {
 pub trait Leds {
     fn set_ui_state(&self, s: UiState);
     fn set_muted(&self, muted: bool);
+    fn set_bt_pairing(&self, pairing: bool);
+    fn show_bt_link(&self, connected: bool);
     fn set_user_light(&self, on: bool, color: Rgb, brightness: f32, effect: Effect, ms: u32);
     fn show_volume(&self, v: f32);
     fn set_ambient_lux(&self, lux: f32);
@@ -148,8 +152,19 @@ pub trait Sendspin {
     fn report_volume(&self, volume: f32, muted: bool);
     fn transport(&self, t: Transport) -> bool;
     fn yield_to_local(&self);
+    fn pause_for_bluetooth(&self);
     fn confirm_pairing_window(&self);
     fn goodbye_restart(&self);
+}
+
+pub trait Bluetooth {
+    fn state(&self) -> BtState;
+    fn playing(&self) -> bool;
+    fn set_enabled(&self, on: bool);
+    fn avr(&self, action: BtAction);
+    fn set_gain(&self, gain: f32);
+    fn preempt_before(&self, order: u64);
+    fn admit(&self, starts: u64);
 }
 
 pub trait Call {
@@ -187,6 +202,10 @@ impl Player for PlayerHandle {
 
     fn set_channel_gain(&self, ch: Channel, gain: f32) {
         Self::set_channel_gain(self, ch, gain);
+    }
+
+    fn stop_music_before(&self, order: u64) -> Option<PlayId> {
+        Self::stop_music_before(self, order)
     }
 }
 
@@ -368,6 +387,14 @@ impl Leds for LedsHandle {
 
     fn set_muted(&self, muted: bool) {
         Self::set_muted(self, muted);
+    }
+
+    fn set_bt_pairing(&self, pairing: bool) {
+        Self::set_bt_pairing(self, pairing);
+    }
+
+    fn show_bt_link(&self, connected: bool) {
+        Self::show_bt_link(self, connected);
     }
 
     fn set_user_light(&self, on: bool, color: Rgb, brightness: f32, effect: Effect, ms: u32) {
@@ -574,12 +601,46 @@ impl Sendspin for SendspinHandle {
         Self::yield_to_local(self);
     }
 
+    fn pause_for_bluetooth(&self) {
+        Self::pause_for_bluetooth(self);
+    }
+
     fn confirm_pairing_window(&self) {
         Self::confirm_pairing_window(self);
     }
 
     fn goodbye_restart(&self) {
         Self::goodbye_restart(self);
+    }
+}
+
+impl Bluetooth for BtHandle {
+    fn state(&self) -> BtState {
+        Self::state(self)
+    }
+
+    fn playing(&self) -> bool {
+        Self::playing(self)
+    }
+
+    fn set_enabled(&self, on: bool) {
+        Self::set_enabled(self, on);
+    }
+
+    fn avr(&self, action: BtAction) {
+        Self::avr(self, action);
+    }
+
+    fn set_gain(&self, gain: f32) {
+        Self::set_gain(self, gain);
+    }
+
+    fn preempt_before(&self, order: u64) {
+        Self::preempt_before(self, order);
+    }
+
+    fn admit(&self, starts: u64) {
+        Self::admit(self, starts);
     }
 }
 
@@ -592,6 +653,7 @@ impl Mdns for MdnsHandle {
 pub struct Deps {
     pub sendspin: Option<Box<dyn Sendspin>>,
     pub radio: Option<Box<dyn Radio>>,
+    pub bluetooth: Option<Box<dyn Bluetooth>>,
     pub updater: Box<dyn Updater>,
     pub arbiter: Box<dyn Arbiter>,
     pub _input: Option<InputHandle>,

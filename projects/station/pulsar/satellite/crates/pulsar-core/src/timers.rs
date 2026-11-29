@@ -45,6 +45,10 @@ impl<K: Copy + Eq> Timers<K> {
         self.arm(key, delay_ms, None);
     }
 
+    pub fn set_at(&mut self, key: K, due: Instant) {
+        self.arm_at(key, due, None);
+    }
+
     pub fn set_repeating(&mut self, key: K, delay_ms: u64, period_ms: u64) {
         let period = (period_ms > 0).then(|| Duration::from_millis(period_ms));
         self.arm(key, delay_ms, period);
@@ -72,10 +76,17 @@ impl<K: Copy + Eq> Timers<K> {
     }
 
     fn arm(&mut self, key: K, delay_ms: u64, period: Option<Duration>) {
+        self.arm_at(
+            key,
+            after(Instant::now(), Duration::from_millis(delay_ms)),
+            period,
+        );
+    }
+
+    fn arm_at(&mut self, key: K, due: Instant, period: Option<Duration>) {
         self.cancel(key);
         let seq = self.next_seq;
         self.next_seq += 1;
-        let due = after(Instant::now(), Duration::from_millis(delay_ms));
         self.entries.push(Entry {
             key,
             due,

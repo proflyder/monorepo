@@ -13,6 +13,10 @@ const MAX_STEP_MS: i64 = 100;
 const CYCLE_STYLE_MS: i64 = 30000;
 const CYCLE_FADE_MS: i64 = 1000;
 const MAX_SCALE: f32 = 0.8;
+pub const BT_PAIRING_TURN_MS: i64 = 1800;
+pub const BT_CONNECTED_GAP_MS: i64 = 150;
+pub const BT_LINK_MS: i64 = 650;
+const BT_PAIRING_MIN_DIM: f32 = 0.7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgb {
@@ -27,6 +31,8 @@ pub type Matrix = [[f32; 3]; 3];
 pub enum LedCommand {
     UiState(UiState),
     Muted(bool),
+    BtPairing(bool),
+    BtLink(bool),
     UserLight {
         on: bool,
         color: Rgb,
@@ -62,6 +68,8 @@ pub enum Layer {
     Mute,
     User,
     Music,
+    BtPairing,
+    BtLink,
     Off,
 }
 
@@ -127,6 +135,8 @@ pub struct Compositor {
     timer_t0: i64,
     muted: bool,
     mute_known: bool,
+    bt_pairing: bool,
+    bt_link: Option<(i64, bool)>,
     show_on: bool,
     show_effect: Effect,
     show_col: Col,
@@ -181,6 +191,8 @@ impl Compositor {
             timer_t0: 0,
             muted: false,
             mute_known: false,
+            bt_pairing: false,
+            bt_link: None,
             show_on: false,
             show_effect: Effect::Solid,
             show_col: Col::default(),
@@ -257,6 +269,18 @@ impl Compositor {
                 } else if !first && self.sweep == Sweep::MuteOn {
                     self.sweep = Sweep::None;
                 }
+            }
+            LedCommand::BtPairing(pairing) => {
+                if self.bt_pairing == pairing {
+                    return false;
+                }
+                self.bt_pairing = pairing;
+            }
+            LedCommand::BtLink(connected) => {
+                if connected {
+                    self.bt_pairing = false;
+                }
+                self.bt_link = Some((now, connected));
             }
             LedCommand::UserLight {
                 on,
@@ -466,6 +490,30 @@ impl Compositor {
                 );
             }
             Layer::Music => self.render_music(now, ring),
+            Layer::BtPairing => {
+                let turn = now.rem_euclid(BT_PAIRING_TURN_MS) as f32 / BT_PAIRING_TURN_MS as f32;
+                let blue = fx::rgb(0, 0, 255);
+                let n = ring.len() as f32;
+                for (i, pixel) in ring.iter_mut().enumerate() {
+                    let distance = (turn - i as f32 / n).rem_euclid(1.0);
+                    let distance = distance.min(1.0 - distance);
+                    *pixel = blue * (1.5 - distance * 4.0).clamp(0.0, 1.0);
+                }
+            }
+            Layer::BtLink => {
+                if let Some((at, connected)) = self.bt_link {
+                    animated = !connected;
+                    let elapsed = now - at;
+                    if connected {
+                        if elapsed >= BT_CONNECTED_GAP_MS {
+                            ring.fill(fx::rgb(0, 0, 255));
+                        }
+                    } else {
+                        let brightness = (1.0 - elapsed as f32 / BT_LINK_MS as f32).max(0.0);
+                        ring.fill(fx::rgb(0, 0, 255) * brightness);
+                    }
+                }
+            }
             Layer::Off | Layer::None => animated = false,
         }
         if self.nlogo > 0 {
@@ -499,10 +547,14 @@ impl Compositor {
             Layer::Show
         } else if self.short_ring && self.muted {
             Layer::Mute
+        } else if !self.muted && self.state == UiState::Idle && self.bt_link.is_some() {
+            Layer::BtLink
         } else if self.user_on && self.user_bri > 0.0 {
             Layer::User
         } else if self.music_shown() {
             Layer::Music
+        } else if self.bt_pairing && !self.muted && self.state == UiState::Idle {
+            Layer::BtPairing
         } else {
             Layer::Off
         }
@@ -521,6 +573,9 @@ impl Compositor {
         if self.show_on && now >= self.show_until {
             self.show_on = false;
         }
+        if self.bt_link.is_some_and(|(at, _)| now - at >= BT_LINK_MS) {
+            self.bt_link = None;
+        }
     }
 
     pub fn next_expiry(&self, now: i64) -> Option<i64> {
@@ -531,6 +586,12 @@ impl Compositor {
             }
         };
         take(self.volume_until);
+        if let Some((at, connected)) = self.bt_link {
+            if connected {
+                take(at + BT_CONNECTED_GAP_MS);
+            }
+            take(at + BT_LINK_MS);
+        }
         if self.state == UiState::Error {
             take(self.state_t0 + fx::ERROR_MS);
         }
@@ -563,7 +624,12 @@ impl Compositor {
         let mut animated = self.render(now, dt, lay, &mut target);
         self.target = target;
 
-        let fade = if self.user_changed
+        let fade = if (self.layer == Layer::BtPairing && lay != Layer::BtPairing)
+            || self.layer == Layer::BtLink
+            || lay == Layer::BtLink
+        {
+            Some(0)
+        } else if self.user_changed
             && (lay == Layer::User || (self.layer == Layer::User && lay != self.layer))
         {
             Some(i64::from(self.user_transition))
@@ -588,7 +654,11 @@ impl Compositor {
             self.shown.copy_from_slice(&self.target);
         }
 
-        let d = self.dim();
+        let d = if lay == Layer::BtPairing {
+            self.dim().max(BT_PAIRING_MIN_DIM)
+        } else {
+            self.dim()
+        };
         for (c, px) in self.shown.iter().zip(self.px.as_chunks_mut::<3>().0) {
             *px = to_px(*c, d, self.matrix.as_ref());
         }

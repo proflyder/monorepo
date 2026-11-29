@@ -136,6 +136,7 @@ pub fn capabilities(
         case_colors,
         voice_colors,
         zigbee,
+        bluetooth: false,
     }
 }
 
@@ -244,6 +245,24 @@ pub fn stt_stop(text: &str) -> bool {
     let mut words = text.split(sep).filter(|w| !w.is_empty()).peekable();
     words.next_if(|w| matches!(*w, "алиса" | "яндекс"));
     words.peek().is_some() && words.all(|w| command_of(w) == Some(VoiceCommand::Stop))
+}
+
+pub fn stt_bluetooth(text: &str) -> Option<bool> {
+    let text = text.to_lowercase();
+    let sep = |c: char| {
+        c.is_whitespace()
+            || c.is_ascii_punctuation()
+            || matches!(c, '«' | '»' | '\u{2010}'..='\u{2027}' | '‹' | '›')
+    };
+    let mut words = text.split(sep).filter(|w| !w.is_empty()).peekable();
+    words.next_if(|w| matches!(*w, "алиса" | "яндекс" | "рикардо"));
+    let on = match words.next()? {
+        "включи" | "включить" => true,
+        "выключи" | "выключить" | "отключи" | "отключить" => false,
+        _ => return None,
+    };
+    let device = words.next()?;
+    (matches!(device, "блютуз" | "блютус" | "bluetooth") && words.next().is_none()).then_some(on)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -381,6 +400,7 @@ pub fn idle_for_update(
     timer_ringing: bool,
     music: PlayState,
     sendspin_streaming: bool,
+    bluetooth_playing: bool,
     zigbee_flashing: bool,
 ) -> bool {
     phase == Phase::Idle
@@ -388,6 +408,7 @@ pub fn idle_for_update(
         && !timer_ringing
         && music != PlayState::Playing
         && !sendspin_streaming
+        && !bluetooth_playing
         && !zigbee_flashing
 }
 

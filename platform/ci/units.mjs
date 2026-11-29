@@ -589,12 +589,15 @@ export const config = {
       paths: [
         "projects/station/pulsar/satellite/**",
         "projects/station/pulsar/installer/**",
+        "projects/station/pulsar/tools/station.sh",
+        "projects/station/pulsar/tools/BUILD.bazel",
       ],
       bazel: {
         roots: ["//projects/station/pulsar"],
         test_targets: [
           "//projects/station/pulsar/satellite:clippy",
           "//projects/station/pulsar/satellite:rustfmt",
+          "//projects/station/pulsar/satellite:bt_ownership_test",
           "//projects/station/pulsar/satellite/crates/...",
           "//projects/station/pulsar/installer:unit_tests",
           "//projects/station/pulsar/installer:clippy",

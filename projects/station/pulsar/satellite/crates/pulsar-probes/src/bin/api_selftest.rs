@@ -143,6 +143,7 @@ impl Echo {
             ApiEvent::Action { id, value, seconds } => {
                 println!("HOOK action {} '{value}' {seconds}", id as u32);
             }
+            ApiEvent::Bluetooth { action } => println!("HOOK bt '{action}'"),
             ApiEvent::LedShow {
                 effect,
                 color,
@@ -280,6 +281,7 @@ async fn run(port: u16, name: String, run_s: i64, key_path: Option<PathBuf>) -> 
             case_colors: true,
             voice_colors: true,
             zigbee: true,
+            bluetooth: false,
         },
         key_path,
     };

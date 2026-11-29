@@ -17,6 +17,12 @@ fn ev(type_: u16, code: u16, value: i32) -> RawInputEvent {
     }
 }
 
+fn timed(mut event: RawInputEvent, ms: u32) -> RawInputEvent {
+    event.sec = (ms / 1000) as _;
+    event.usec = ((ms % 1000) * 1000) as _;
+    event
+}
+
 fn key(code: u16, value: i32) -> [RawInputEvent; 2] {
     [ev(EV_KEY, code, value), ev(EV_SYN, SYN_REPORT, 0)]
 }
@@ -311,6 +317,87 @@ async fn mute_switch_and_its_resync() {
     r.feed(Dev::Mute, &[ev(EV_SYN, SYN_REPORT, 0)]);
     assert!(r.m.muted.get());
     assert_eq!(r.events(), [InputEvent::Mute(true)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn bluetooth_mute_gesture_counts_only_press_edges_using_evdev_time() {
+    let mut r = Rig::with_keys(KEY_ACTION, KEY_MUTE);
+    r.feed(
+        Dev::Keys,
+        &[
+            timed(ev(EV_KEY, KEY_MUTE, 1), 100),
+            timed(ev(EV_KEY, KEY_MUTE, 2), 140),
+            timed(ev(EV_KEY, KEY_MUTE, 0), 145),
+            timed(ev(EV_KEY, KEY_MUTE, 1), 150),
+            timed(ev(EV_KEY, KEY_MUTE, 0), 151),
+            timed(ev(EV_KEY, KEY_MUTE, 1), 650),
+            timed(ev(EV_KEY, KEY_MUTE, 0), 651),
+            timed(ev(EV_KEY, KEY_MUTE, 1), 700),
+            timed(ev(EV_KEY, KEY_MUTE, 1), 1100),
+        ],
+    );
+    assert_eq!(
+        r.events(),
+        [
+            InputEvent::MuteToggle,
+            InputEvent::MuteToggle,
+            InputEvent::MuteToggle,
+            InputEvent::MuteToggle,
+            InputEvent::BluetoothPairing,
+            InputEvent::MuteToggle,
+        ]
+    );
+    r.feed(Dev::Keys, &[timed(ev(EV_KEY, KEY_MUTE, 1), 1200)]);
+    assert_eq!(r.events(), [InputEvent::MuteToggle]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn bluetooth_mute_switch_counts_edges_and_resync_resets_the_series() {
+    let mut r = Rig::new();
+    r.m.read_mute_state(Ok([0; 8]), false);
+    let sw = |value, ms| timed(ev(EV_SW, SW_MUTE_DEVICE, value), ms);
+    let mut on = [0u8; 8];
+    on[1] = 0x40;
+    r.sw = Ok(on);
+    r.feed(
+        Dev::Mute,
+        &[
+            sw(1, 50),
+            sw(1, 100),
+            sw(0, 150),
+            ev(EV_SYN, SYN_DROPPED, 0),
+            sw(1, 200),
+            ev(EV_SYN, SYN_REPORT, 0),
+            sw(0, 250),
+        ],
+    );
+    assert_eq!(
+        r.events(),
+        [
+            InputEvent::Mute(true),
+            InputEvent::Mute(false),
+            InputEvent::Mute(true),
+            InputEvent::Mute(false),
+        ]
+    );
+    r.feed(
+        Dev::Mute,
+        &[sw(1, 600), sw(0, 1101), sw(1, 1201), sw(0, 1301)],
+    );
+    assert_eq!(
+        r.events(),
+        [
+            InputEvent::Mute(true),
+            InputEvent::Mute(false),
+            InputEvent::Mute(true),
+            InputEvent::Mute(false),
+        ]
+    );
+    r.feed(Dev::Mute, &[sw(1, 1351)]);
+    assert_eq!(
+        r.events(),
+        [InputEvent::Mute(true), InputEvent::BluetoothPairing]
+    );
 }
 
 #[test]
