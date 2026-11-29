@@ -1,6 +1,7 @@
 mod catalog;
 mod completions;
 mod sessions;
+mod speaker;
 mod sse;
 
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use crate::config::ApiConfig;
 use crate::host::Host;
 
 pub use completions::failure_text;
+pub use speaker::{PROBE_HEADER, failure_text as chat_failure_text};
 
 pub const PLATFORM: &str = "agent-host";
 const BODY_LIMIT: usize = 12 * 1024 * 1024;
@@ -24,6 +26,7 @@ const BODY_LIMIT: usize = 12 * 1024 * 1024;
 pub struct ApiState {
     pub host: Arc<Host>,
     pub api: ApiConfig,
+    pub chat: Option<Arc<home_chat::Chat>>,
     key: String,
 }
 
@@ -37,12 +40,36 @@ impl ApiState {
 
     #[must_use]
     pub fn shared(host: Arc<Host>, api: ApiConfig, key: String) -> Shared {
-        Arc::new(Self { host, api, key })
+        Arc::new(Self {
+            host,
+            api,
+            chat: None,
+            key,
+        })
+    }
+
+    #[must_use]
+    pub fn with_chat(
+        host: Arc<Host>,
+        api: ApiConfig,
+        key: String,
+        chat: Arc<home_chat::Chat>,
+    ) -> Shared {
+        Arc::new(Self {
+            host,
+            api,
+            chat: Some(chat),
+            key,
+        })
     }
 }
 
 pub fn router(state: Shared) -> Router {
+    let conversations = state.chat.clone().map_or_else(Router::new, |chat| {
+        home_chat::router(Arc::clone(&chat)).merge(home_chat::import_router(chat))
+    });
     let protected = Router::new()
+        .merge(conversations)
         .route("/v1/models", get(models))
         .route("/v1/capabilities", get(capabilities))
         .route("/v1/skills", get(catalog::skills))
@@ -144,6 +171,7 @@ async fn capabilities(State(state): State<Shared>) -> axum::Json<Value> {
             "chat_completions_streaming": true,
             "sessions": true,
             "session_chat_stream": true,
+            "shared_chats": state.chat.is_some(),
             "skills": true,
             "toolsets": true,
             "run_submission": false,

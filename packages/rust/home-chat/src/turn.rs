@@ -31,6 +31,11 @@ pub trait TurnApi: Send + Sync {
     fn patch<'a>(&'a self, session: &'a str, fields: Value) -> BoxFuture<'a, Result<(), ErrorKey>>;
 
     fn delete<'a>(&'a self, session: &'a str) -> BoxFuture<'a, Result<(), ErrorKey>>;
+
+    fn cancel<'a>(&'a self, session: &'a str) -> BoxFuture<'a, ()> {
+        let _ = session;
+        Box::pin(async {})
+    }
 }
 
 pub trait ChatPush: Send + Sync {

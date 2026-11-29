@@ -20,6 +20,7 @@ axum = { workspace = true }
 clap = { workspace = true }
 forced-ssh = { path = "../../../../packages/rust/forced-ssh" }
 futures = { workspace = true }
+home-chat = { path = "../../../../packages/rust/home-chat" }
 home-tls = { path = "../../../../packages/rust/home-tls" }
 libc = { workspace = true }
 reqwest = { workspace = true }
@@ -33,6 +34,7 @@ tokio-util = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+home-chat = { path = "../../../../packages/rust/home-chat" }
 http-body-util = { workspace = true }
 mcp-gateway = { path = "../../../mcp-gateway/crates/mcp-gateway" }
 rustls = { workspace = true }

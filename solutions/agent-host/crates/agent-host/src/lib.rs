@@ -4,6 +4,7 @@ pub mod cli_rpc;
 pub mod cli_stream;
 pub mod config;
 pub mod contract;
+pub mod conversations;
 pub mod egress;
 pub mod fake;
 pub mod host;
@@ -135,6 +136,7 @@ pub async fn serve(
             .with_runtime(Arc::clone(&runtime)),
     );
     tokio::spawn(Arc::clone(&runtime).run(host.idle_flag(), stop.clone()));
+    let chat = conversations::open(&host)?;
     let restart = runtime.restart_token();
     if let Some(telegram) = config.telegram.clone() {
         let token = env_value(&telegram.token_env)?;
@@ -158,9 +160,9 @@ pub async fn serve(
         let bot = telegram::TelegramBot::new(
             client,
             Arc::clone(&host),
+            Arc::clone(&chat),
             telegram::BotOptions {
                 owner,
-                channel: telegram.channel.clone(),
                 quote_context,
                 poll_timeout,
                 edit_interval: std::time::Duration::from_millis(telegram.edit_interval_ms),
@@ -183,7 +185,7 @@ pub async fn serve(
         });
         runtime.set_notifier(notifier).await;
     }
-    let state = api::ApiState::shared(host, api, key);
+    let state = api::ApiState::with_chat(host, api, key, chat);
     let stopping = stop.clone();
     axum::serve(listener, api::router(state))
         .with_graceful_shutdown(async move {

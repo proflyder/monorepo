@@ -10,7 +10,7 @@ use agent_host::{InstanceConfig, Runner};
 use axum::body::Body;
 use axum::http::Request;
 use http_body_util::BodyExt;
-use mcp_gateway::chat::hermes::{Client as ChatClient, HermesApi, Turn, TurnEvent};
+use mcp_gateway::chat::hermes::{Client as ChatClient, Turn, TurnApi, TurnEvent};
 use mcp_gateway::hermes::catalog::{CatalogApi, toolsets as gateway_toolsets};
 use mcp_gateway::hermes::history::{Health, HistoryApi, RelayClient};
 use serde_json::{Value, json};

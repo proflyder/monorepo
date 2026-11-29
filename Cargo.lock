@@ -58,6 +58,7 @@ dependencies = [
  "clap",
  "forced-ssh",
  "futures",
+ "home-chat",
  "home-tls",
  "http-body-util",
  "libc",

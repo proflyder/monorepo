@@ -350,7 +350,7 @@ impl Store {
             connection.execute(
                 "INSERT INTO chat_sessions (id, title, pinned, kind, created_at, updated_at) \
                  VALUES (?1, ?2, 1, ?3, ?4, ?4) \
-                 ON CONFLICT(id) DO UPDATE SET kind = ?3, pinned = 1, archived = 0",
+                 ON CONFLICT(id) DO UPDATE SET title = ?2, kind = ?3, pinned = 1, archived = 0",
                 params![id, title, kind.as_str(), now],
             )?;
             fetch_session(connection, id)?.ok_or(StoreError::SessionNotFound)

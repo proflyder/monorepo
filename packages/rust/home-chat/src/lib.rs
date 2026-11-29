@@ -832,13 +832,13 @@ impl Chat {
             .remove(reply_id);
         let partial = self.live_text(reply_id);
         self.set_live(reply_id, None);
-        match outcome {
-            Some((text, terminal)) => self.finish_turn(&request, reply_id, &text, terminal),
-            None => {
-                if let Err(key) = self.stopped(reply_id, partial.as_deref()) {
-                    tracing::warn!(error = key.as_str(), "chat: stop not stored");
-                }
-            }
+        if let Some((text, terminal)) = outcome {
+            self.finish_turn(&request, reply_id, &text, terminal);
+            return;
+        }
+        self.turns.cancel(&request.session_id).await;
+        if let Err(key) = self.stopped(reply_id, partial.as_deref()) {
+            tracing::warn!(error = key.as_str(), "chat: stop not stored");
         }
     }
 

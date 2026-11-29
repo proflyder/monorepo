@@ -45,6 +45,37 @@ pub struct InstanceConfig {
     pub mcp_env_dir: Option<PathBuf>,
     #[serde(default)]
     pub bb: Option<BbConfig>,
+    #[serde(default)]
+    pub chat: ChatConfig,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatConfig {
+    #[serde(default)]
+    pub database: Option<PathBuf>,
+    #[serde(default)]
+    pub media_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub stt_addrs: Vec<String>,
+    #[serde(default)]
+    pub speaker: Option<SpeakerConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeakerConfig {
+    pub title: String,
+    #[serde(default)]
+    pub channel: Option<String>,
+    #[serde(default = "default_voice_context_turns")]
+    pub context_turns: usize,
+}
+
+const fn default_voice_context_turns() -> usize {
+    6
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -483,6 +514,27 @@ impl InstanceConfig {
             && !self.channels.contains_key(&telegram.channel)
         {
             return invalid(format!("telegram: unknown channel {}", telegram.channel));
+        }
+        for (field, channel) in [
+            ("chat.channel", self.chat.channel.as_ref()),
+            (
+                "chat.speaker.channel",
+                self.chat
+                    .speaker
+                    .as_ref()
+                    .and_then(|speaker| speaker.channel.as_ref()),
+            ),
+        ] {
+            if let Some(channel) = channel
+                && !self.channels.contains_key(channel)
+            {
+                return invalid(format!("{field}: unknown channel {channel}"));
+            }
+        }
+        if let Some(speaker) = &self.chat.speaker
+            && (speaker.title.trim().is_empty() || speaker.context_turns == 0)
+        {
+            return invalid("chat.speaker needs a title and context_turns above zero".into());
         }
         if let Some(egress) = &self.egress {
             if !is_loopback(&egress.listen) {
