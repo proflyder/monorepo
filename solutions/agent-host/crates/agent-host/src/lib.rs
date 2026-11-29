@@ -164,6 +164,7 @@ pub async fn serve(
             Arc::clone(&chat),
             telegram::BotOptions {
                 owner,
+                commands: telegram::menu_commands(&config.skill_commands(&telegram.channel)),
                 quote_context,
                 poll_timeout,
                 edit_interval: std::time::Duration::from_millis(telegram.edit_interval_ms),

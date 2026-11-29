@@ -39,8 +39,33 @@ pub const UNTITLED_TEXT: &str = "New chat";
 pub const ACTIVE_MARK: &str = "• ";
 pub const LOGIN_TEXT: &str = "The assistant is not signed in yet. Run agent-host login in the pod (see the deployment README).";
 
+pub const NEW_COMMAND_TEXT: &str = "Новый чат";
+pub const CHATS_COMMAND_TEXT: &str = "Список чатов и выбор активного";
+pub const CANCEL_COMMAND_TEXT: &str = "Остановить текущий ответ";
+pub const CLEARED_SCOPES: [&str; 3] = ["default", "all_private_chats", "all_group_chats"];
+pub const MENU_SCOPES: [&str; 2] = ["default", "all_private_chats"];
+
+#[must_use]
+pub fn menu_commands(skill_commands: &[(String, String)]) -> Vec<(String, String)> {
+    [
+        ("new", NEW_COMMAND_TEXT),
+        ("chats", CHATS_COMMAND_TEXT),
+        ("cancel", CANCEL_COMMAND_TEXT),
+    ]
+    .into_iter()
+    .map(|(command, description)| (command.to_owned(), description.to_owned()))
+    .chain(
+        skill_commands
+            .iter()
+            .filter(|(command, _)| command_of(command).is_none())
+            .cloned(),
+    )
+    .collect()
+}
+
 pub struct BotOptions {
     pub owner: i64,
+    pub commands: Vec<(String, String)>,
     pub quote_context: bool,
     pub poll_timeout: Duration,
     pub edit_interval: Duration,
@@ -243,7 +268,28 @@ impl TelegramBot {
         Ok(created.id)
     }
 
+    async fn register_commands(&self) {
+        for scope in CLEARED_SCOPES {
+            if let Err(error) = self.client.delete_my_commands(scope).await {
+                eprintln!("agent-host: telegram command menu cleanup ({scope}) failed: {error}");
+            }
+        }
+        for scope in MENU_SCOPES {
+            if let Err(error) = self
+                .client
+                .set_my_commands(scope, &self.options.commands)
+                .await
+            {
+                eprintln!("agent-host: telegram command menu ({scope}) failed: {error}");
+            }
+        }
+    }
+
     pub async fn run(self, shutdown: CancellationToken) {
+        tokio::select! {
+            () = shutdown.cancelled() => return,
+            () = self.register_commands() => {}
+        }
         let mut offset: i64 = self
             .host
             .store

@@ -8,7 +8,7 @@ use agent_host::host::Host;
 use agent_host::store::Store;
 use agent_host::telegram::{
     ACTIVE_MARK, BotOptions, CHATS_TEXT, LOGIN_TEXT, NEW_TEXT, SWITCHED_TEXT, TelegramBot,
-    TelegramClient, VOICE_TEXT,
+    TelegramClient, VOICE_TEXT, menu_commands,
 };
 use agent_host::{InstanceConfig, Runner};
 use axum::Json;
@@ -76,7 +76,11 @@ async fn handle(
         }
         return Json(json!({ "ok": true, "result": ready }));
     }
+    let refused = method == "deleteMyCommands" && body["scope"]["type"] == "all_group_chats";
     api.calls.lock().unwrap().push((method.clone(), body));
+    if refused {
+        return Json(json!({ "ok": false, "error_code": 400, "description": "Bad Request" }));
+    }
     let result = if method == "sendMessage" {
         let mut next = api.next_message.lock().unwrap();
         *next += 1;
@@ -138,6 +142,7 @@ impl Harness {
             Arc::clone(&chat),
             BotOptions {
                 owner: OWNER,
+                commands: menu_commands(&[("report".to_owned(), "Отчёт".to_owned())]),
                 quote_context: true,
                 poll_timeout: Duration::ZERO,
                 edit_interval: Duration::ZERO,
@@ -475,4 +480,49 @@ async fn owner_is_told_to_sign_in_when_login_is_required() {
             .iter()
             .any(|text| text.starts_with("new:"))
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn startup_replaces_the_command_menu_and_survives_api_errors() {
+    let harness = Harness::start().await;
+    harness
+        .wait_until("menu registered", || {
+            harness.api.calls("setMyCommands").len() == 2
+        })
+        .await;
+    let order: Vec<(String, String)> = harness
+        .api
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, _)| method.ends_with("MyCommands"))
+        .map(|(method, body)| {
+            (
+                method.clone(),
+                body["scope"]["type"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let expected: Vec<(String, String)> = [
+        ("deleteMyCommands", "default"),
+        ("deleteMyCommands", "all_private_chats"),
+        ("deleteMyCommands", "all_group_chats"),
+        ("setMyCommands", "default"),
+        ("setMyCommands", "all_private_chats"),
+    ]
+    .iter()
+    .map(|(method, scope)| ((*method).to_owned(), (*scope).to_owned()))
+    .collect();
+    assert_eq!(order, expected);
+    let menu = harness.api.calls("setMyCommands");
+    let names: Vec<&str> = menu[0]["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|command| command["command"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["new", "chats", "cancel", "report"]);
+    harness.owner_text("/new");
+    harness.wait_text(NEW_TEXT).await;
 }
