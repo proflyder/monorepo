@@ -129,14 +129,28 @@ fn rpc_server(
     server_vars.insert("url", definition.url.clone());
     server_vars.insert(
         "token_env",
-        definition.token_env.clone().unwrap_or_default(),
+        definition.bearer_env().unwrap_or_default().to_owned(),
     );
+    server_vars.insert("env_http_headers", toml_table(&definition.env_headers()));
+    server_vars.insert("http_headers", toml_table(&definition.literal_headers()));
     RpcServer {
         name: server.to_owned(),
         definition,
         vars: server_vars,
         tools: policy::server_tools(policy, server),
     }
+}
+
+fn toml_table(entries: &BTreeMap<&str, &str>) -> String {
+    if entries.is_empty() {
+        return String::new();
+    }
+    let quote = |value: &str| serde_json::to_string(value).unwrap_or_default();
+    let body: Vec<String> = entries
+        .iter()
+        .map(|(key, value)| format!("{} = {}", quote(key), quote(value)))
+        .collect();
+    format!("{{ {} }}", body.join(", "))
 }
 
 fn render_params(
@@ -241,7 +255,11 @@ impl Shared {
     }
 
     async fn discover(&self, channel: &RpcChannel, server: &RpcServer) -> Vec<String> {
-        match self.catalog.tools(&server.name, &server.definition).await {
+        match self
+            .catalog
+            .tools(&server.name, &server.definition, &self.process.secret_env)
+            .await
+        {
             Ok(names) => policy::allowed_discovered(&channel.policy, &server.name, &names),
             Err(error) => {
                 eprintln!(

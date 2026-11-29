@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import plugin from "../server.js";
+import { parseClients } from "../lib/clients.js";
 import { createDispatcher } from "../lib/dispatcher.js";
 import { sign } from "../lib/hmac.js";
 
@@ -1616,4 +1617,186 @@ test("updates refuses a plugin without a configured dispatcher", async () => {
   assert.equal(response.status, 200);
   assert.equal(response.body.ok, false);
   assert.equal(response.body.code, "dispatcher_not_configured");
+});
+
+const WORK_CLIENT_SECRET = "w".repeat(40);
+const PERSONAL_CLIENT_SECRET = "p".repeat(40);
+const CLIENTS = JSON.stringify({
+  "agent-work": { secret: WORK_CLIENT_SECRET, profiles: ["work"] },
+  "agent-personal": { secret: PERSONAL_CLIENT_SECRET, profiles: ["personal"] },
+});
+
+function asClient(route, client, secret, payload) {
+  return callRoute(route, payload, {
+    secret,
+    headers: { "x-bb-dispatch-client": client },
+  });
+}
+
+test("clients: settings are validated strictly", async () => {
+  assert.equal(parseClients("").issues.length, 0);
+  assert.notEqual(parseClients("[").issues.length, 0);
+  assert.notEqual(parseClients('{"Bad Id":{}}').issues.length, 0);
+  assert.notEqual(
+    parseClients(JSON.stringify({ a: { secret: "short", profiles: ["work"] } })).issues.length,
+    0,
+  );
+  assert.notEqual(
+    parseClients(JSON.stringify({ a: { secret: WORK_CLIENT_SECRET, profiles: [] } })).issues.length,
+    0,
+  );
+  assert.notEqual(
+    parseClients(
+      JSON.stringify({ a: { secret: WORK_CLIENT_SECRET, profiles: ["work"], machines: [] } }),
+    ).issues.length,
+    0,
+  );
+  const { clients, issues } = parseClients(CLIENTS);
+  assert.deepEqual(issues, []);
+  assert.deepEqual([...clients.get("agent-work").profiles], ["work"]);
+  const { descriptors } = await makePlugin();
+  assert.equal(descriptors.clients.secret, true);
+});
+
+test("clients: each client signs with its own secret", async () => {
+  const { route } = await makePlugin({ settings: { clients: CLIENTS } });
+  const payload = { method: "targets", params: {} };
+  const ok = await asClient(route, "agent-work", WORK_CLIENT_SECRET, payload);
+  assert.equal(ok.status, 200);
+  const unknown = await asClient(route, "agent-other", WORK_CLIENT_SECRET, payload);
+  assert.equal(unknown.status, 401);
+  assert.equal(unknown.body.code, "unknown_client");
+  const global = await asClient(route, "agent-work", SECRET, payload);
+  assert.equal(global.status, 401);
+  const crossed = await asClient(route, "agent-personal", WORK_CLIENT_SECRET, payload);
+  assert.equal(crossed.status, 401);
+});
+
+test("clients: targets and status show only the client's profiles", async () => {
+  const { route } = await makePlugin({ settings: { clients: CLIENTS } });
+  const targets = await asClient(route, "agent-personal", PERSONAL_CLIENT_SECRET, {
+    method: "targets",
+    params: {},
+  });
+  assert.deepEqual(
+    targets.body.result.projects.map((row) => row.projectId),
+    ["proj_beta"],
+  );
+  const owner = await callRoute(route, { method: "spawn", params: spawnParams() });
+  assert.equal(owner.body.ok, true);
+  const personalStatus = await asClient(route, "agent-personal", PERSONAL_CLIENT_SECRET, {
+    method: "status",
+    params: {},
+  });
+  assert.deepEqual(personalStatus.body.result.threads, []);
+  const workStatus = await asClient(route, "agent-work", WORK_CLIENT_SECRET, {
+    method: "status",
+    params: {},
+  });
+  assert.deepEqual(
+    workStatus.body.result.threads.map((row) => row.threadId),
+    [owner.body.result.threadId],
+  );
+  const foreignFilter = await asClient(route, "agent-work", WORK_CLIENT_SECRET, {
+    method: "status",
+    params: { profile: "personal" },
+  });
+  assert.equal(foreignFilter.body.code, "profile_not_allowed");
+});
+
+test("clients: spawn is limited to the client's profiles and the project's real profile", async () => {
+  const { route, world } = await makePlugin({ settings: { clients: CLIENTS } });
+  const foreign = await asClient(route, "agent-work", WORK_CLIENT_SECRET, {
+    method: "spawn",
+    params: spawnParams({ profile: "personal", projectId: "proj_beta", idempotencyKey: "c1" }),
+  });
+  assert.equal(foreign.body.code, "profile_not_allowed");
+  const lying = await asClient(route, "agent-work", WORK_CLIENT_SECRET, {
+    method: "spawn",
+    params: spawnParams({ projectId: "proj_beta", idempotencyKey: "c2" }),
+  });
+  assert.equal(lying.body.code, "profile_mismatch");
+  assert.equal(world.countCalls("threads.spawn"), 0);
+  const ok = await asClient(route, "agent-work", WORK_CLIENT_SECRET, {
+    method: "spawn",
+    params: spawnParams({ idempotencyKey: "c3" }),
+  });
+  assert.equal(ok.body.ok, true);
+  const [call] = world.callsTo("threads.spawn");
+  assert.equal(call.args.pluginMetadata.client, "agent-work");
+  assert.equal(call.args.pluginMetadata.profile, "work");
+});
+
+test("clients: send, turn_result and stop check the thread profile", async () => {
+  const { route, world } = await makePlugin({ settings: { clients: CLIENTS } });
+  const stopped = [];
+  world.sdk.threads.stop = async ({ threadId }) => {
+    stopped.push(threadId);
+    return { ok: true };
+  };
+  const spawned = await asClient(route, "agent-work", WORK_CLIENT_SECRET, {
+    method: "spawn",
+    params: spawnParams({ idempotencyKey: "c4" }),
+  });
+  const threadId = spawned.body.result.threadId;
+  for (const [method, params] of [
+    ["send", { threadId, text: "hi", idempotencyKey: "c5" }],
+    ["turn_result", { threadId, afterSeq: 0 }],
+    ["stop", { threadId }],
+  ]) {
+    const refused = await asClient(route, "agent-personal", PERSONAL_CLIENT_SECRET, {
+      method,
+      params,
+    });
+    assert.equal(refused.body.code, "profile_not_allowed", method);
+  }
+  assert.equal(world.countCalls("threads.send"), 0);
+  assert.deepEqual(stopped, []);
+
+  world.threads.set("thr_owner", {
+    id: "thr_owner",
+    title: "Owner",
+    projectId: "proj_alpha",
+    status: "idle",
+    originPluginId: null,
+    environmentHostId: "host_mac",
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  });
+  const notOwned = await asClient(route, "agent-work", WORK_CLIENT_SECRET, {
+    method: "stop",
+    params: { threadId: "thr_owner" },
+  });
+  assert.equal(notOwned.body.code, "thread_not_allowed");
+
+  const stop = await asClient(route, "agent-work", WORK_CLIENT_SECRET, {
+    method: "stop",
+    params: { threadId },
+  });
+  assert.equal(stop.body.ok, true);
+  assert.deepEqual(stopped, [threadId]);
+  const send = await asClient(route, "agent-work", WORK_CLIENT_SECRET, {
+    method: "send",
+    params: { threadId, text: "hi", idempotencyKey: "c6" },
+  });
+  assert.equal(send.body.ok, true);
+});
+
+test("clients: the voice updates feed is owner-only", async () => {
+  const { route } = await makePlugin({ settings: { clients: CLIENTS } });
+  const refused = await asClient(route, "agent-work", WORK_CLIENT_SECRET, {
+    method: "updates",
+    params: {},
+  });
+  assert.equal(refused.body.code, "method_not_allowed");
+});
+
+test("stop refuses when the bb SDK cannot stop threads", async () => {
+  const { route } = await makePlugin();
+  const spawned = await callRoute(route, { method: "spawn", params: spawnParams() });
+  const response = await callRoute(route, {
+    method: "stop",
+    params: { threadId: spawned.body.result.threadId },
+  });
+  assert.equal(response.body.code, "stop_unsupported");
 });

@@ -61,8 +61,18 @@ enum Command {
     },
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    if agent_host::workspace::askpass_requested() {
+        println!("{}", agent_host::workspace::askpass_reply());
+        return ExitCode::SUCCESS;
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_or(ExitCode::FAILURE, |runtime| runtime.block_on(start()))
+}
+
+async fn start() -> ExitCode {
     match run(Cli::parse()).await {
         Ok(code) => code,
         Err(error) => {

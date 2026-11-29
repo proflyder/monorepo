@@ -39,6 +39,111 @@ pub struct InstanceConfig {
     pub telegram: Option<TelegramConfig>,
     #[serde(default)]
     pub egress: Option<EgressConfig>,
+    #[serde(default)]
+    pub workspace: Option<WorkspaceConfig>,
+    #[serde(default)]
+    pub mcp_env_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub bb: Option<BbConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceConfig {
+    pub url_env: String,
+    #[serde(default)]
+    pub token_env: Option<String>,
+    #[serde(default = "default_workspace_branch")]
+    pub branch: String,
+    #[serde(default = "default_refresh_interval")]
+    pub refresh_interval_s: u64,
+    #[serde(default = "default_max_age")]
+    pub max_age_s: u64,
+    #[serde(default = "default_overlay_path")]
+    pub overlay: PathBuf,
+    #[serde(default = "default_git_program")]
+    pub git: PathBuf,
+    #[serde(default = "default_git_username")]
+    pub username: String,
+    #[serde(default = "default_git_timeout")]
+    pub git_timeout_s: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BbDefaults {
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_level: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BbConfig {
+    pub listen: String,
+    pub address_env: String,
+    #[serde(default = "default_bb_user")]
+    pub user: String,
+    pub key_file: PathBuf,
+    pub known_hosts_file: PathBuf,
+    #[serde(default = "default_bb_timeout")]
+    pub timeout_s: u64,
+    #[serde(default)]
+    pub defaults: BbDefaults,
+}
+
+pub const BB_SERVER: &str = "bb";
+pub const BB_TOKEN_ENV: &str = "AGENT_HOST_BB_MCP_TOKEN";
+pub const WORKSPACE_DIR: &str = "workspace";
+
+fn default_workspace_branch() -> String {
+    "main".to_owned()
+}
+
+const fn default_refresh_interval() -> u64 {
+    600
+}
+
+const fn default_max_age() -> u64 {
+    900
+}
+
+fn default_overlay_path() -> PathBuf {
+    PathBuf::from(".agent-host/instance.yaml")
+}
+
+fn default_git_program() -> PathBuf {
+    PathBuf::from("git")
+}
+
+fn default_git_username() -> String {
+    "git".to_owned()
+}
+
+const fn default_git_timeout() -> u64 {
+    120
+}
+
+fn default_bb_user() -> String {
+    "bb".to_owned()
+}
+
+const fn default_bb_timeout() -> u64 {
+    20
+}
+
+#[derive(Clone, Default)]
+pub struct SecretEnv(pub BTreeMap<String, String>);
+
+impl std::fmt::Debug for SecretEnv {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_set().entries(self.0.keys()).finish()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -123,6 +228,10 @@ pub struct McpServer {
     #[serde(default)]
     pub token_env: Option<String>,
     #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub builtin: bool,
+    #[serde(default)]
     pub description: Option<String>,
 }
 
@@ -159,6 +268,8 @@ pub struct Channel {
     pub builtin_tools: Vec<String>,
     #[serde(default)]
     pub turn_params: BTreeMap<String, serde_json::Value>,
+    #[serde(skip)]
+    pub extra_prompt_files: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -191,6 +302,8 @@ pub struct ProcessConfig {
     pub default_deny_tools: Vec<String>,
     #[serde(default = "default_forbidden_patterns")]
     pub forbidden_arg_patterns: Vec<String>,
+    #[serde(skip)]
+    pub secret_env: SecretEnv,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -370,11 +483,7 @@ impl InstanceConfig {
             return invalid(format!("telegram: unknown channel {}", telegram.channel));
         }
         if let Some(egress) = &self.egress {
-            let loopback = egress
-                .listen
-                .parse::<std::net::SocketAddr>()
-                .is_ok_and(|address| address.ip().is_loopback());
-            if !loopback {
+            if !is_loopback(&egress.listen) {
                 return invalid("egress.listen must be a loopback address".into());
             }
             if egress.allow_hosts.is_empty() || egress.allow_ports.is_empty() {
@@ -387,6 +496,31 @@ impl InstanceConfig {
                         return invalid(format!("egress: process.env.{name} must be {expected}"));
                     }
                 }
+            }
+        }
+        for (name, server) in &self.mcp_servers {
+            server
+                .check()
+                .map_err(|error| RunnerError::Config(format!("mcp_servers.{name}: {error}")))?;
+        }
+        if let Some(workspace) = &self.workspace {
+            workspace.check().map_err(RunnerError::Config)?;
+        }
+        if let Some(bb) = &self.bb {
+            if !is_loopback(&bb.listen) {
+                return invalid("bb.listen must be a loopback address".into());
+            }
+            if bb.address_env.is_empty() {
+                return invalid("bb.address_env must name the SSH address variable".into());
+            }
+            if self
+                .mcp_servers
+                .get(BB_SERVER)
+                .is_some_and(|server| !server.builtin)
+            {
+                return invalid(format!(
+                    "mcp_servers.{BB_SERVER} is reserved for the built-in bb tools"
+                ));
             }
         }
         if let Some(api) = &self.api {
@@ -454,11 +588,242 @@ impl InstanceConfig {
         }
     }
 
+    pub const fn process_mut(&mut self) -> Option<&mut ProcessConfig> {
+        match &mut self.runner {
+            RunnerConfig::Fake => None,
+            RunnerConfig::CliStream(runner) => Some(&mut runner.process),
+            RunnerConfig::CliRpc(runner) => Some(&mut runner.process),
+        }
+    }
+
+    pub const fn process_and_guarantees_mut(
+        &mut self,
+    ) -> Option<(&mut ProcessConfig, &mut Guarantees)> {
+        match &mut self.runner {
+            RunnerConfig::Fake => None,
+            RunnerConfig::CliStream(runner) => Some((&mut runner.process, &mut runner.guarantees)),
+            RunnerConfig::CliRpc(runner) => Some((&mut runner.process, &mut runner.guarantees)),
+        }
+    }
+
     pub fn channel(&self, name: &str) -> Result<&Channel, RunnerError> {
         self.channels
             .get(name)
             .ok_or_else(|| RunnerError::UnknownChannel(name.to_owned()))
     }
+}
+
+fn is_loopback(listen: &str) -> bool {
+    listen
+        .parse::<std::net::SocketAddr>()
+        .is_ok_and(|address| address.ip().is_loopback())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderValue<'a> {
+    Literal(&'a str),
+    Env(&'a str),
+    BearerEnv(&'a str),
+}
+
+#[must_use]
+pub fn is_env_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_uppercase() || first == '_')
+        && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+fn env_reference(value: &str) -> Option<&str> {
+    value
+        .strip_prefix("${")
+        .and_then(|rest| rest.strip_suffix('}'))
+        .filter(|name| is_env_name(name))
+}
+
+pub fn header_value(value: &str) -> Result<HeaderValue<'_>, String> {
+    if let Some(name) = env_reference(value) {
+        return Ok(HeaderValue::Env(name));
+    }
+    if let Some(name) = value.strip_prefix("Bearer ").and_then(env_reference) {
+        return Ok(HeaderValue::BearerEnv(name));
+    }
+    if value.contains('$') {
+        return Err("a header value is a literal, ${NAME} or Bearer ${NAME}".into());
+    }
+    if value.chars().any(char::is_control) {
+        return Err("a header value must not contain control characters".into());
+    }
+    Ok(HeaderValue::Literal(value))
+}
+
+fn is_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+pub fn check_url(url: &str, schemes: &[&str]) -> Result<(), String> {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return Err("expected an absolute URL".into());
+    };
+    if !schemes.contains(&scheme) {
+        return Err(format!("URL scheme must be one of {}", schemes.join(", ")));
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() && scheme != "file" {
+        return Err("URL has no host".into());
+    }
+    if authority.contains('@') {
+        return Err("credentials must not be part of the URL".into());
+    }
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("URL must not contain whitespace".into());
+    }
+    Ok(())
+}
+
+impl McpServer {
+    pub fn check(&self) -> Result<(), String> {
+        check_url(&self.url, &["http", "https"])?;
+        if let Some(name) = &self.token_env
+            && !is_env_name(name)
+        {
+            return Err(format!("token_env {name:?} is not a variable name"));
+        }
+        for (name, value) in &self.headers {
+            if !is_header_name(name) {
+                return Err(format!("header name {name:?} is invalid"));
+            }
+            header_value(value).map_err(|error| format!("header {name}: {error}"))?;
+            if name.eq_ignore_ascii_case("authorization") && self.token_env.is_some() {
+                return Err("token_env and an Authorization header are exclusive".into());
+            }
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn referenced_env(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self.token_env.iter().map(String::as_str).collect();
+        for value in self.headers.values() {
+            if let Ok(HeaderValue::Env(name) | HeaderValue::BearerEnv(name)) = header_value(value) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
+    #[must_use]
+    pub fn bearer_env(&self) -> Option<&str> {
+        self.token_env.as_deref().or_else(|| {
+            self.headers.iter().find_map(|(name, value)| {
+                match (
+                    name.eq_ignore_ascii_case("authorization"),
+                    header_value(value),
+                ) {
+                    (true, Ok(HeaderValue::BearerEnv(env))) => Some(env),
+                    _ => None,
+                }
+            })
+        })
+    }
+
+    #[must_use]
+    pub fn env_headers(&self) -> BTreeMap<&str, &str> {
+        self.headers
+            .iter()
+            .filter_map(|(name, value)| match header_value(value) {
+                Ok(HeaderValue::Env(env)) => Some((name.as_str(), env)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[must_use]
+    pub fn literal_headers(&self) -> BTreeMap<&str, &str> {
+        self.headers
+            .iter()
+            .filter_map(|(name, value)| match header_value(value) {
+                Ok(HeaderValue::Literal(literal)) => Some((name.as_str(), literal)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn check_rpc_args(&self, args: &[Vec<String>]) -> Result<(), String> {
+        let rendered = args.iter().flatten().any(|arg| arg.contains("{token_env}"));
+        let has = |placeholder: &str| args.iter().flatten().any(|arg| arg.contains(placeholder));
+        for (name, value) in &self.headers {
+            let authorization = name.eq_ignore_ascii_case("authorization");
+            match header_value(value)? {
+                HeaderValue::BearerEnv(_) if !authorization => {
+                    return Err(format!(
+                        "header {name}: this runner supports Bearer ${{NAME}} only in Authorization"
+                    ));
+                }
+                HeaderValue::BearerEnv(_) if !rendered => {
+                    return Err("mcp_server_args must render {token_env}".into());
+                }
+                HeaderValue::Env(_) if !has("{env_http_headers}") => {
+                    return Err("mcp_server_args must render {env_http_headers}".into());
+                }
+                HeaderValue::Literal(_) if !has("{http_headers}") => {
+                    return Err("mcp_server_args must render {http_headers}".into());
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+impl WorkspaceConfig {
+    pub fn check(&self) -> Result<(), String> {
+        if !is_env_name(&self.url_env) {
+            return Err("workspace.url_env must name a variable".into());
+        }
+        if let Some(token) = &self.token_env
+            && !is_env_name(token)
+        {
+            return Err("workspace.token_env must name a variable".into());
+        }
+        let branch_ok = !self.branch.is_empty()
+            && !self.branch.starts_with(['-', '/'])
+            && !self.branch.contains("..")
+            && self
+                .branch
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
+        if !branch_ok {
+            return Err(format!("workspace.branch {:?} is invalid", self.branch));
+        }
+        if self.overlay.is_absolute()
+            || self
+                .overlay
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err("workspace.overlay must be a relative path inside the workspace".into());
+        }
+        if self.refresh_interval_s < 30 || self.max_age_s == 0 || self.git_timeout_s == 0 {
+            return Err(
+                "workspace.refresh_interval_s must be at least 30, max_age_s and git_timeout_s positive"
+                    .into(),
+            );
+        }
+        if self.username.is_empty() || self.username.chars().any(char::is_control) {
+            return Err("workspace.username is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+#[must_use]
+pub fn workspace_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join(WORKSPACE_DIR)
 }
 
 fn check_forbidden<'a>(

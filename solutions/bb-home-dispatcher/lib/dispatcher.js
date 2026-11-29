@@ -1,3 +1,4 @@
+import { allows, requireProfile } from "./clients.js";
 import { DispatchError } from "./errors.js";
 import {
   nullableStringList,
@@ -296,21 +297,32 @@ export function createDispatcher({
     };
   }
 
-  async function call(method, params) {
+  async function call(method, params, scope = null) {
     switch (method) {
       case "targets":
-        return targets();
+        return targets(scope);
       case "status":
-        return status(params);
+        return status(params, scope);
       case "validate_spawn":
-        return validateSpawn(params);
+        return validateSpawn(params, scope);
       case "spawn":
-        return spawn(params);
+        return spawn(params, scope);
       case "send":
+        await requireThreadScope(params.threadId, scope);
         return send(params);
       case "turn_result":
+        await requireThreadScope(params.threadId, scope);
         return turnResult(params);
+      case "stop":
+        await requireThreadScope(params.threadId, scope);
+        return stop(params);
       case "updates":
+        if (scope !== null) {
+          throw new DispatchError(
+            "method_not_allowed",
+            "Эта операция недоступна клиенту.",
+          );
+        }
         return updates(params);
       default:
         throw new DispatchError("unknown_method", "Неизвестная операция.", {
@@ -537,7 +549,66 @@ export function createDispatcher({
     return promise;
   }
 
-  async function targets() {
+  async function requireThreadScope(threadId, scope) {
+    if (scope === null) return;
+    const [thread, record, profiles] = await Promise.all([
+      getThread(threadId),
+      kv.get(`thread:${threadId}`),
+      readProfileProjects(),
+    ]);
+    if (record === undefined && thread.originPluginId !== pluginId) {
+      throw new DispatchError(
+        "thread_not_allowed",
+        "Тред создан не этим плагином.",
+      );
+    }
+    const metadata = thread.pluginMetadata ?? {};
+    const current = profiles.find((row) => row.projectId === thread.projectId);
+    for (const profile of [
+      record?.profile ?? metadata.profile,
+      metadata.profile ?? record?.profile,
+      current?.profile,
+    ]) {
+      requireProfile(scope, profile);
+    }
+  }
+
+  async function stop(params) {
+    const settings = await readSettings();
+    const thread = await getThread(params.threadId);
+    const owned =
+      params.threadId === settings.dispatcherThreadId ||
+      (await kv.get(`thread:${params.threadId}`)) !== undefined ||
+      thread.originPluginId === pluginId;
+    if (!owned) {
+      throw new DispatchError(
+        "thread_not_allowed",
+        "Останавливать можно только треды диспетчера.",
+      );
+    }
+    const threadsApi = sdk().threads;
+    if (typeof threadsApi.stop !== "function") {
+      throw new DispatchError(
+        "stop_unsupported",
+        "Сервер bb не умеет останавливать треды из плагина.",
+      );
+    }
+    try {
+      await threadsApi.stop({ threadId: params.threadId });
+    } catch (cause) {
+      log.error(`stop failed for ${params.threadId}: ${messageOf(cause)}`);
+      throw new DispatchError("stop_failed", "Не удалось остановить тред.");
+    }
+    log.info(`stop ${params.threadId}`);
+    return {
+      threadId: params.threadId,
+      stopped: true,
+      ref: `thread:${params.threadId}`,
+      speech: "Остановил тред.",
+    };
+  }
+
+  async function targets(scope = null) {
     const [profiles, projects, hosts] = await Promise.all([
       readProfileProjects(),
       readProjects(),
@@ -549,6 +620,7 @@ export function createDispatcher({
     const policyCache = new Map();
     const rows = [];
     for (const profileProject of profiles) {
+      if (!allows(scope, profileProject.profile)) continue;
       const project = projectMap.get(profileProject.projectId);
       if (project === undefined) continue;
       const machine = machineOf(project, hostMap);
@@ -587,7 +659,8 @@ export function createDispatcher({
     };
   }
 
-  async function status(params) {
+  async function status(params, scope = null) {
+    if (params.profile !== null) requireProfile(scope, params.profile);
     const [threads, projects, hosts] = await Promise.all([
       sdk().threads.list({ includeHidden: true, limit: 200 }),
       readProjects().catch(() => []),
@@ -608,7 +681,8 @@ export function createDispatcher({
     const recentSince =
       params.recentHours === null ? null : now() - params.recentHours * 3_600_000;
     const inProfile = (thread) =>
-      params.profile === null || profileMap.get(thread.projectId) === params.profile;
+      allows(scope, profileMap.get(thread.projectId)) &&
+      (params.profile === null || profileMap.get(thread.projectId) === params.profile);
     const isRecent = (thread) =>
       recentSince === null || isBusy(thread) || (thread.updatedAt ?? 0) >= recentSince;
     const rows = (Array.isArray(threads) ? threads : [])
@@ -684,7 +758,8 @@ export function createDispatcher({
     }
   }
 
-  async function validateSpawn(params) {
+  async function validateSpawn(params, scope = null) {
+    requireProfile(scope, params.profile);
     const settings = await readSettings();
     const target = await resolveTarget(params);
     const policy = await readProfilePolicy(params.profile);
@@ -785,7 +860,7 @@ export function createDispatcher({
     return active;
   }
 
-  async function spawn(params) {
+  async function spawn(params, scope = null) {
     const fingerprint = fingerprintOf("spawn", params);
     return withLock(`spawn:${params.idempotencyKey}`, async () => {
       const settings = await readSettings();
@@ -796,7 +871,7 @@ export function createDispatcher({
       if (existing !== null) {
         return idempotentSpawnResult(existing);
       }
-      const target = await validateSpawn(params);
+      const target = await validateSpawn(params, scope);
       let thread;
       try {
         thread = await sdk().threads.spawn({
@@ -814,6 +889,7 @@ export function createDispatcher({
             idempotencyKey: params.idempotencyKey,
             profile: params.profile,
             projectId: params.projectId,
+            ...(scope === null ? {} : { client: scope.client }),
           },
         });
       } catch (cause) {
@@ -834,6 +910,7 @@ export function createDispatcher({
         profile: params.profile,
         createdAt: now(),
         idempotencyKey: params.idempotencyKey,
+        ...(scope === null ? {} : { client: scope.client }),
       });
       await writeIdempotent(params.idempotencyKey, {
         method: "spawn",

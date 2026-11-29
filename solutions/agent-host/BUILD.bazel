@@ -34,7 +34,7 @@ pkg_tar(
 
 rust_service_image(
     name = "agent-host",
-    base = "@distroless_cc_linux_amd64",
+    base = "@git_glibc_linux_amd64",
     crate_binary = "//solutions/agent-host/crates/agent-host:agent-host",
     env = {
         "PATH": "/usr/local/bin:/opt/agent-cli/bin:/opt/agent-rpc-cli/bin:/usr/bin:/bin",

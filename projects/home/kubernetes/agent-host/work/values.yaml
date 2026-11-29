@@ -4,6 +4,13 @@ secretEnv:
   - {name: TELEGRAM_BOT_TOKEN, secret: agent-host-telegram, key: TELEGRAM_BOT_TOKEN}
   - {name: TELEGRAM_OWNER_ID, secret: agent-host-telegram, key: TELEGRAM_OWNER_ID}
   - {name: AGENT_HOST_API_KEY, secret: agent-host-api, key: AGENT_HOST_API_KEY}
+  - {name: AGENT_HOST_WORKSPACE_URL, secret: agent-host-workspace, key: AGENT_HOST_WORKSPACE_URL}
+  - {name: AGENT_HOST_WORKSPACE_TOKEN, secret: agent-host-workspace, key: AGENT_HOST_WORKSPACE_TOKEN}
+env:
+  - {name: BB_SSH_ADDR, value: "${BB_CT_IP}:22"}
+secretVolumes:
+  - {name: mcp-env, secret: agent-host-mcp-env, mountPath: /run/secrets/agent-host/mcp-env}
+  - {name: bb-ssh, secret: agent-host-bb-ssh, mountPath: /run/secrets/agent-host/bb-ssh}
 smoke:
   enabled: true
   keySecret: agent-host-api
@@ -18,3 +25,9 @@ networkPolicy:
           app.kubernetes.io/name: mcp-gateway
     - ipBlock:
         cidr: ${NODE_LAN_IP}/32
+  extraEgress:
+    - to:
+        - ipBlock:
+            cidr: ${BB_CT_IP}/32
+      ports:
+        - {protocol: TCP, port: 22}

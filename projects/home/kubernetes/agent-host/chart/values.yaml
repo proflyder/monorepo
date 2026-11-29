@@ -7,6 +7,8 @@ instanceConfigMap: ""
 configFile: agent.yaml
 configItems: []
 secretEnv: []
+env: []
+secretVolumes: []
 storage:
   size: 5Gi
   storageClassName: local-retain

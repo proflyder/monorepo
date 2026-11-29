@@ -92,7 +92,9 @@ class BridgeTest(unittest.TestCase):
         path.write_text(value + "\n", encoding="utf-8")
         path.chmod(0o600)
 
-    def run_bridge(self, body: bytes, env: dict[str, str] | None = None):
+    def run_bridge(
+        self, body: bytes, env: dict[str, str] | None = None, args: list[str] | None = None
+    ):
         environment = {
             key: value
             for key, value in os.environ.items()
@@ -103,7 +105,7 @@ class BridgeTest(unittest.TestCase):
         if env:
             environment.update(env)
         return subprocess.run(
-            [sys.executable, str(BRIDGE)],
+            [sys.executable, str(BRIDGE), *(args or [])],
             input=body,
             check=False,
             capture_output=True,
@@ -135,6 +137,37 @@ class BridgeTest(unittest.TestCase):
         ).hexdigest()
         self.assertEqual(headers["x-bb-dispatch-signature"], expected)
         self.assert_no_secrets(result)
+
+    def test_client_mode_signs_with_the_client_secret_and_names_the_client(self):
+        clients = self.config / "clients"
+        clients.mkdir(mode=0o700)
+        client_secret = "client-secret-" + "x" * 32
+        path = clients / "agent-host-work.hmac"
+        path.write_text(client_secret + "\n", encoding="utf-8")
+        path.chmod(0o600)
+        body = b'{"method":"stop","params":{"threadId":"thr_1"}}'
+        result = self.run_bridge(body, args=["--client", "agent-host-work"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        headers = Recorder.requests[0]["headers"]
+        self.assertEqual(headers["x-bb-dispatch-client"], "agent-host-work")
+        timestamp = headers["x-bb-dispatch-timestamp"]
+        expected = hmac.new(
+            client_secret.encode(), timestamp.encode() + b"\n" + body, hashlib.sha256
+        ).hexdigest()
+        self.assertEqual(headers["x-bb-dispatch-signature"], expected)
+        output = result.stdout + result.stderr
+        self.assertNotIn(client_secret.encode(), output)
+
+    def test_client_mode_never_falls_back_to_the_owner_secret(self):
+        body = b'{"method":"targets","params":{}}'
+        missing = self.run_bridge(body, args=["--client", "agent-host-work"])
+        self.assertEqual(missing.returncode, 3)
+        self.assertEqual(Recorder.requests, [])
+        for args in (["--client"], ["--client", "Bad_Id"], ["--client", "../hmac"], ["extra"]):
+            with self.subTest(args=args):
+                result = self.run_bridge(body, args=args)
+                self.assertEqual(result.returncode, 3)
+        self.assertEqual(Recorder.requests, [])
 
     def test_signature_matches_the_plugin_vector(self):
         bridge = load_bridge_module()
@@ -429,6 +462,22 @@ class InstallScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--dispatch-pubkey", result.stdout)
         self.assertIn("--dispatch-from", result.stdout)
+
+    def test_dispatch_client_needs_a_key_and_a_safe_id(self):
+        for args in (
+            ["--dispatch-client", "agent-host-work"],
+            ["--dispatch-pubkey", __file__, "--dispatch-from", "192.0.2.27",
+             "--dispatch-client", "Bad Id"],
+        ):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    ["bash", str(INSTALL), *args],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--dispatch-client", result.stderr)
 
     def test_dispatch_options_must_come_together(self):
         result = subprocess.run(
