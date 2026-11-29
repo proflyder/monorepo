@@ -1,11 +1,11 @@
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
-use rusqlite::{Connection, OptionalExtension as _, Row, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension as _, Row, params};
 
 use super::alerts::AlertCard;
 use super::model::{
-    Attachment, ErrorKey, Kind, Message, PREVIEW_CHARS, Preview, Quote, Role, Session,
+    Attachment, ErrorKey, Kind, Message, PREVIEW_CHARS, Preview, Quote, Role, Session, SessionKind,
     SessionPatch, Status,
 };
 
@@ -59,13 +59,18 @@ const ADDED_COLUMNS: [(&str, &str); 5] = [
 ];
 
 const SESSION_COLUMNS: &str = "s.id, s.title, s.pinned, s.archived, s.created_at, s.updated_at, \
-     m.role, m.kind, m.text, m.transcript, m.status, m.created_at";
+     m.role, m.kind, m.text, m.transcript, m.status, m.created_at, s.kind";
+
+const ADDED_SESSION_COLUMNS: [(&str, &str); 1] = [("kind", "TEXT")];
+
+const ARCHIVE_COLUMNS: &str = "id, version, client_id, role, kind, text, reply_to, request_id, \
+     status, error, created_at, updated_at, attachments, transcript, alert, alert_key, session_id";
 
 const SESSION_FROM: &str = "chat_sessions s LEFT JOIN chat_messages m ON m.seq = \
      (SELECT MAX(seq) FROM chat_messages WHERE session_id = s.id)";
 
-const SESSION_ORDER: &str =
-    "ORDER BY s.pinned DESC, MAX(s.updated_at, COALESCE(m.created_at, 0)) DESC";
+const SESSION_ORDER: &str = "ORDER BY COALESCE(s.kind = 'speaker', 0) DESC, s.pinned DESC, \
+     MAX(s.updated_at, COALESCE(m.created_at, 0)) DESC";
 
 const FROM: &str = "chat_messages m LEFT JOIN chat_messages q ON q.id = m.reply_to";
 
@@ -79,6 +84,47 @@ pub enum StoreError {
     NotFound,
     #[error("chat storage: session not found")]
     SessionNotFound,
+    #[error("chat storage: session is protected")]
+    SessionProtected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivedSession {
+    pub id: String,
+    pub title: Option<String>,
+    pub kind: Option<SessionKind>,
+    pub pinned: bool,
+    pub archived: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivedMessage {
+    pub id: String,
+    pub client_id: Option<String>,
+    pub role: String,
+    pub kind: String,
+    pub text: String,
+    pub reply_to: Option<String>,
+    pub request_id: Option<String>,
+    pub status: String,
+    pub error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub attachments: Option<String>,
+    pub transcript: Option<String>,
+    pub alert: Option<String>,
+    pub alert_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivedConversation {
+    pub session: ArchivedSession,
+    pub messages: Vec<ArchivedMessage>,
 }
 
 pub struct NewTurn<'a> {
@@ -110,6 +156,16 @@ impl Store {
             let _created = std::fs::create_dir_all(parent);
         }
         Self::from_connection(Connection::open(path)?)
+    }
+
+    pub fn open_read_only(path: &Path) -> Result<Self, StoreError> {
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
     }
 
     pub fn in_memory() -> Result<Self, StoreError> {
@@ -271,6 +327,9 @@ impl Store {
         now: i64,
     ) -> Result<Session, StoreError> {
         self.with(|connection| {
+            if patch.archived == Some(true) && session_kind(connection, id)?.is_some() {
+                return Err(StoreError::SessionProtected);
+            }
             let changed = connection.execute(
                 "UPDATE chat_sessions SET title = COALESCE(?2, title), \
                  pinned = COALESCE(?3, pinned), archived = COALESCE(?4, archived), \
@@ -290,6 +349,71 @@ impl Store {
         })
     }
 
+    pub fn ensure_session(
+        &self,
+        id: &str,
+        title: &str,
+        kind: SessionKind,
+        now: i64,
+    ) -> Result<Session, StoreError> {
+        self.with(|connection| {
+            connection.execute(
+                "INSERT INTO chat_sessions (id, title, pinned, kind, created_at, updated_at) \
+                 VALUES (?1, ?2, 1, ?3, ?4, ?4) \
+                 ON CONFLICT(id) DO UPDATE SET title = ?2, kind = ?3, pinned = 1, archived = 0",
+                params![id, title, kind.as_str(), now],
+            )?;
+            fetch_session(connection, id)?.ok_or(StoreError::SessionNotFound)
+        })
+    }
+
+    pub fn unfinished_in(&self, session_id: &str) -> Result<Vec<String>, StoreError> {
+        self.with(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT id FROM chat_messages WHERE session_id = ?1 AND role = 'assistant' \
+                 AND status IN ('pending', 'streaming') ORDER BY seq ASC",
+            )?;
+            let rows = statement
+                .query_map(params![session_id], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            Ok(rows)
+        })
+    }
+
+    pub fn export_sessions(&self) -> Result<Vec<ArchivedSession>, StoreError> {
+        self.with(|connection| {
+            let kind = if has_column(connection, "chat_sessions", "kind")? {
+                "kind"
+            } else {
+                "NULL"
+            };
+            let mut statement = connection.prepare(&format!(
+                "SELECT id, title, {kind}, pinned, archived, created_at, updated_at \
+                 FROM chat_sessions ORDER BY created_at ASC"
+            ))?;
+            let rows = statement
+                .query_map([], read_archived_session)?
+                .collect::<Result<_, _>>()?;
+            Ok(rows)
+        })
+    }
+
+    pub fn export_messages(&self, session_id: &str) -> Result<Vec<ArchivedMessage>, StoreError> {
+        self.with(|connection| {
+            let mut statement = connection.prepare(&format!(
+                "SELECT {ARCHIVE_COLUMNS} FROM chat_messages WHERE session_id = ?1 ORDER BY seq ASC"
+            ))?;
+            let rows = statement
+                .query_map(params![session_id], read_archived_message)?
+                .collect::<Result<_, _>>()?;
+            Ok(rows)
+        })
+    }
+
+    pub fn import(&self, conversation: &ArchivedConversation) -> Result<usize, StoreError> {
+        self.with(|connection| import_conversation(connection, conversation))
+    }
+
     pub fn title_if_missing(&self, id: &str, title: &str) -> Result<bool, StoreError> {
         self.with(|connection| {
             let changed = connection.execute(
@@ -303,6 +427,9 @@ impl Store {
     pub fn delete_session(&self, id: &str) -> Result<Vec<Attachment>, StoreError> {
         self.with(|connection| {
             let transaction = connection.transaction()?;
+            if session_kind(&transaction, id)?.is_some() {
+                return Err(StoreError::SessionProtected);
+            }
             let attachments = session_attachments(&transaction, id)?;
             transaction.execute(
                 "DELETE FROM chat_messages WHERE session_id = ?1",
@@ -483,6 +610,10 @@ fn read_session(row: &Row<'_>) -> rusqlite::Result<Session> {
         title: row
             .get::<_, Option<String>>(1)?
             .filter(|title| !title.is_empty()),
+        kind: row
+            .get::<_, Option<String>>(12)?
+            .as_deref()
+            .and_then(SessionKind::parse),
         pinned: row.get::<_, i64>(2)? != 0,
         archived: row.get::<_, i64>(3)? != 0,
         preview,
@@ -603,19 +734,146 @@ fn update_message(
 }
 
 fn migrate(connection: &Connection) -> Result<(), StoreError> {
+    add_missing_columns(connection, "chat_messages", &ADDED_COLUMNS)?;
+    add_missing_columns(connection, "chat_sessions", &ADDED_SESSION_COLUMNS)
+}
+
+fn add_missing_columns(
+    connection: &Connection,
+    table: &str,
+    columns: &[(&str, &str)],
+) -> Result<(), StoreError> {
     let mut statement =
-        connection.prepare("SELECT name FROM pragma_table_info('chat_messages')")?;
+        connection.prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?;
     let present: Vec<String> = statement
         .query_map([], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
-    for (name, kind) in ADDED_COLUMNS {
+    for (name, kind) in columns {
         if !present.iter().any(|column| column == name) {
-            connection.execute_batch(&format!(
-                "ALTER TABLE chat_messages ADD COLUMN {name} {kind}"
-            ))?;
+            connection.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {name} {kind}"))?;
         }
     }
     Ok(())
+}
+
+fn has_column(connection: &Connection, table: &str, column: &str) -> Result<bool, StoreError> {
+    let mut statement =
+        connection.prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?;
+    let present: Vec<String> = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(present.iter().any(|name| name == column))
+}
+
+fn session_kind(connection: &Connection, id: &str) -> Result<Option<SessionKind>, StoreError> {
+    let raw: Option<Option<String>> = connection
+        .query_row(
+            "SELECT kind FROM chat_sessions WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(raw.flatten().as_deref().and_then(SessionKind::parse))
+}
+
+fn read_archived_session(row: &Row<'_>) -> rusqlite::Result<ArchivedSession> {
+    Ok(ArchivedSession {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        kind: row
+            .get::<_, Option<String>>(2)?
+            .as_deref()
+            .and_then(SessionKind::parse),
+        pinned: row.get::<_, i64>(3)? != 0,
+        archived: row.get::<_, i64>(4)? != 0,
+        created_at: row.get(5)?,
+        updated_at: row.get(6)?,
+    })
+}
+
+fn read_archived_message(row: &Row<'_>) -> rusqlite::Result<ArchivedMessage> {
+    Ok(ArchivedMessage {
+        id: row.get(0)?,
+        client_id: row.get(2)?,
+        role: row.get(3)?,
+        kind: row.get(4)?,
+        text: row.get(5)?,
+        reply_to: row.get(6)?,
+        request_id: row.get(7)?,
+        status: row.get(8)?,
+        error: row.get(9)?,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
+        attachments: row.get(12)?,
+        transcript: row.get(13)?,
+        alert: row.get(14)?,
+        alert_key: row.get(15)?,
+    })
+}
+
+fn import_conversation(
+    connection: &mut Connection,
+    conversation: &ArchivedConversation,
+) -> Result<usize, StoreError> {
+    let transaction = connection.transaction()?;
+    let session = &conversation.session;
+    transaction.execute(
+        "INSERT OR IGNORE INTO chat_sessions (id, title, pinned, archived, kind, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            session.id,
+            session.title,
+            i64::from(session.pinned),
+            i64::from(session.archived),
+            session.kind.map(SessionKind::as_str),
+            session.created_at,
+            session.updated_at
+        ],
+    )?;
+    let mut imported = 0;
+    for message in &conversation.messages {
+        let version = next_version(&transaction)?;
+        let (status, error) = settled(message);
+        imported += transaction.execute(
+            &format!(
+                "INSERT OR IGNORE INTO chat_messages ({ARCHIVE_COLUMNS}) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+            ),
+            params![
+                message.id,
+                version,
+                message.client_id,
+                message.role,
+                message.kind,
+                message.text,
+                message.reply_to,
+                message.request_id,
+                status,
+                error,
+                message.created_at,
+                message.updated_at,
+                message.attachments,
+                message.transcript,
+                message.alert,
+                message.alert_key,
+                session.id
+            ],
+        )?;
+    }
+    transaction.commit()?;
+    Ok(imported)
+}
+
+fn settled(message: &ArchivedMessage) -> (&str, Option<&str>) {
+    let unfinished =
+        message.status == Status::Pending.as_str() || message.status == Status::Streaming.as_str();
+    if unfinished {
+        return (
+            Status::Failed.as_str(),
+            Some(ErrorKey::ChatInterrupted.as_str()),
+        );
+    }
+    (message.status.as_str(), message.error.as_deref())
 }
 
 fn encode_attachments(attachments: &[Attachment]) -> Option<String> {

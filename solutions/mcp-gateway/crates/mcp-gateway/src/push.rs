@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use home_app_auth::Module;
@@ -194,6 +195,25 @@ impl PushApi for Client {
                 }),
             )
             .await
+        })
+    }
+}
+
+pub struct ChatPushAdapter(pub Arc<dyn PushApi>);
+
+impl home_chat::turn::ChatPush for ChatPushAdapter {
+    fn notify_module<'a>(
+        &'a self,
+        module: Module,
+        title: &'a str,
+        body: &'a str,
+        deep_link: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            self.0
+                .notify_module(module, title, body, deep_link)
+                .await
+                .map(|_| ())
         })
     }
 }

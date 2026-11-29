@@ -142,3 +142,12 @@ projects/home/kubernetes/flux/test_flux.py`) renders every Kustomization with
 `kubectl kustomize` and checks controllers, limits, NetworkPolicy, image pins,
 release adoption, dependency chain, ExternalSecret paths and absence of
 committed secrets.
+
+`PostBuildVariables` walks the inputs of every Kustomization with
+`postBuild` (resources, patches, generator files) without a cluster and fails
+on any `${VAR}` that its `substitute`/`substituteFrom` does not provide: Flux
+substitutes in strict mode, so a literal like `${KEY}` in a JSON generator
+file breaks the whole Kustomization. `$${VAR}` (escape) and `${VAR:=default}`
+are allowed. Keys of `flux-app-settings` live only in OpenBao, so they are
+listed in `APP_SETTINGS` in `test_flux.py`; a new key goes there and into
+OpenBao together.

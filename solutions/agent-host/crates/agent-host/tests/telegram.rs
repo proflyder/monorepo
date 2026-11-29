@@ -7,12 +7,14 @@ use agent_host::fake::FakeRunner;
 use agent_host::host::Host;
 use agent_host::store::Store;
 use agent_host::telegram::{
-    BUSY_TEXT, BotOptions, LOGIN_TEXT, NEW_TEXT, TelegramBot, TelegramClient, VOICE_TEXT,
+    ACTIVE_MARK, BotOptions, CHATS_TEXT, LOGIN_TEXT, NEW_TEXT, SWITCHED_TEXT, TelegramBot,
+    TelegramClient, VOICE_TEXT,
 };
 use agent_host::{InstanceConfig, Runner};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::routing::post;
+use home_chat::Chat;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -88,6 +90,7 @@ async fn handle(
 struct Harness {
     api: Arc<FakeApi>,
     store: Arc<Store>,
+    chat: Arc<Chat>,
     stop: CancellationToken,
     update: Mutex<i64>,
 }
@@ -110,7 +113,7 @@ impl Harness {
             PathBuf::from,
         );
         let config = InstanceConfig::parse(
-            "instance: tg\nstate_dir: state\npersona_file: persona.md\nchannels:\n  telegram: { quote_context: true }\nrunner:\n  kind: fake\n",
+            "instance: tg\nstate_dir: state\npersona_file: persona.md\nchannels:\n  telegram: { quote_context: true }\n  app: {}\n  voice: {}\nrunner:\n  kind: fake\napi:\n  listen: 127.0.0.1:0\n  key_env: UNUSED\n  completions_channel: voice\n  sessions_channel: app\nchat:\n  speaker: { title: Колонка }\n",
             &std::fs::canonicalize(dir).unwrap(),
         )
         .unwrap();
@@ -122,13 +125,19 @@ impl Harness {
             host.login = Arc::new(login);
         }
         let host = Arc::new(host);
+        let chat = agent_host::conversations::start(
+            &host,
+            Arc::new(home_chat::store::Store::in_memory().unwrap()),
+            None,
+        )
+        .unwrap();
         let client = TelegramClient::new(&base, "TEST-TOKEN", None, Duration::ZERO).unwrap();
         let bot = TelegramBot::new(
             client,
             host,
+            Arc::clone(&chat),
             BotOptions {
                 owner: OWNER,
-                channel: "telegram".into(),
                 quote_context: true,
                 poll_timeout: Duration::ZERO,
                 edit_interval: Duration::ZERO,
@@ -139,6 +148,7 @@ impl Harness {
         Self {
             api,
             store,
+            chat,
             stop,
             update: Mutex::new(0),
         }
@@ -163,6 +173,34 @@ impl Harness {
             "from": { "id": OWNER, "is_bot": false },
             "text": text,
         }));
+    }
+
+    fn choose(&self, session: &str) {
+        let id = {
+            let mut id = self.update.lock().unwrap();
+            *id += 1;
+            *id
+        };
+        self.api.push(json!({
+            "update_id": id,
+            "callback_query": {
+                "id": format!("cb{id}"),
+                "from": { "id": OWNER },
+                "message": { "message_id": 1, "chat": { "id": OWNER, "type": "private" } },
+                "data": format!("chat:{session}"),
+            },
+        }));
+    }
+
+    async fn wait_until(&self, what: &str, done: impl Fn() -> bool) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while tokio::time::Instant::now() < deadline {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{what} never happened; seen {:?}", self.api.texts());
     }
 
     async fn wait_text(&self, expected: &str) {
@@ -251,22 +289,143 @@ async fn new_starts_a_fresh_conversation() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn cancel_stops_the_answer_and_busy_turns_are_refused() {
+async fn cancel_stops_the_answer_and_later_turns_wait_in_the_queue() {
     let harness = Harness::start().await;
     harness.owner_text("hold on");
     tokio::time::sleep(Duration::from_millis(200)).await;
     harness.owner_text("meanwhile");
-    harness.wait_text(BUSY_TEXT).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !harness
+            .api
+            .texts()
+            .iter()
+            .any(|text| text.contains("meanwhile")),
+        "{:?}",
+        harness.api.texts()
+    );
     harness.owner_text("/cancel");
     harness.wait_text("The request was cancelled.").await;
-    harness.owner_text("after");
-    harness.wait_text("resumed: after").await;
+    harness
+        .wait_until("the queued turn", || {
+            harness
+                .api
+                .texts()
+                .iter()
+                .any(|text| text.ends_with(": meanwhile"))
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chats_are_shared_with_the_app_and_switched_with_buttons() {
+    let harness = Harness::start().await;
+    harness.owner_text("from telegram");
+    harness.wait_text("new: from telegram").await;
+    let listed = harness.chat.sessions(false).unwrap().sessions;
+    let from_telegram = listed
+        .iter()
+        .find(|session| {
+            session
+                .preview
+                .as_ref()
+                .is_some_and(|preview| preview.text == "new: from telegram")
+        })
+        .expect("telegram chat is visible to the app")
+        .id
+        .clone();
+    assert_eq!(listed[0].id, "speaker");
+    let from_app = harness
+        .chat
+        .create_session(&home_chat::model::CreateSession {
+            title: Some("Из приложения".to_owned()),
+        })
+        .unwrap();
+    harness.owner_text("/chats");
+    harness
+        .wait_until("the chat list", || {
+            !harness
+                .api
+                .calls("sendMessage")
+                .iter()
+                .all(|body| body["text"] != CHATS_TEXT)
+        })
+        .await;
+    let list = harness
+        .api
+        .calls("sendMessage")
+        .into_iter()
+        .find(|body| body["text"] == CHATS_TEXT)
+        .unwrap();
+    let buttons: Vec<(String, String)> = list["reply_markup"]["inline_keyboard"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row[0]["text"].as_str().unwrap().to_owned(),
+                row[0]["callback_data"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        buttons[0],
+        ("Колонка".to_owned(), "chat:speaker".to_owned())
+    );
+    assert!(buttons.contains(&("Из приложения".to_owned(), format!("chat:{}", from_app.id))));
+    assert!(
+        buttons
+            .iter()
+            .any(|(text, data)| text.starts_with(ACTIVE_MARK)
+                && *data == format!("chat:{from_telegram}"))
+    );
+    harness.choose(&from_app.id);
+    harness
+        .wait_text(&format!("{SWITCHED_TEXT} Из приложения"))
+        .await;
+    assert_eq!(harness.api.calls("answerCallbackQuery").len(), 1);
+    assert_eq!(
+        harness
+            .store
+            .setting("telegram.active.4242")
+            .unwrap()
+            .as_deref(),
+        Some(from_app.id.as_str())
+    );
+    harness.owner_text("continue here");
+    harness.wait_text("new: continue here").await;
+    let page = harness
+        .chat
+        .page_for(Some(&from_app.id), None, None, false)
+        .unwrap();
+    let texts: Vec<&str> = page
+        .messages
+        .iter()
+        .map(|message| message.text.as_str())
+        .collect();
+    assert_eq!(texts, ["continue here", "new: continue here"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_created_with_new_is_visible_to_the_app_at_once() {
+    let harness = Harness::start().await;
+    let before = harness.chat.sessions(false).unwrap().sessions.len();
+    harness.owner_text("/new");
+    harness.wait_text(NEW_TEXT).await;
+    let sessions = harness.chat.sessions(false).unwrap().sessions;
+    assert_eq!(sessions.len(), before + 1);
+    let active = harness
+        .store
+        .setting("telegram.active.4242")
+        .unwrap()
+        .unwrap();
+    assert!(sessions.iter().any(|session| session.id == active));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn long_replies_are_split_under_the_limit() {
     let harness = Harness::start().await;
-    let long = "word ".repeat(1200);
+    let long = "word ".repeat(800);
     harness.owner_text(long.trim());
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while harness.api.calls("sendMessage").len() < 2 && tokio::time::Instant::now() < deadline {
@@ -295,7 +454,7 @@ async fn quoted_messages_reach_the_turn() {
         "reply_to_message": { "text": "FIRING disk", "from": { "username": "alerts" } },
     }));
     harness
-        .wait_text("new: Replying to a message from alerts:\n> FIRING disk\n\nwhy?")
+        .wait_text("new: [Reply to alerts: «FIRING disk»]\nwhy?")
         .await;
 }
 

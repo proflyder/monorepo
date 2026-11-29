@@ -5,7 +5,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use tokio::net::TcpStream;
 
 use super::media::Pcm;
-use crate::tools::BoxFuture;
+use super::turn::BoxFuture;
 
 pub const CHUNK_BYTES: usize = 6400;
 pub const STT_TIMEOUT: Duration = Duration::from_secs(60);

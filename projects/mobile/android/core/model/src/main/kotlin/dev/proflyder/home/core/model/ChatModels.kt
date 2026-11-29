@@ -94,6 +94,7 @@ data class ChatSession(
     val preview: ChatPreview?,
     val createdAtMillis: Long,
     val updatedAtMillis: Long,
+    val speaker: Boolean = false,
 )
 
 data class ChatSessionPatch(

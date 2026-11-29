@@ -6,36 +6,12 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::model::ErrorKey;
-use crate::tools::BoxFuture;
+pub use home_chat::turn::{BoxFuture, Turn, TurnApi, TurnEvent};
 
 pub const SESSION_TITLE: &str = "Home app";
 pub const THINKING_TOOL: &str = "_thinking";
 pub const READ_TIMEOUT: Duration = Duration::from_secs(150);
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TurnEvent {
-    Delta(String),
-    Tool { name: String, done: bool },
-    Completed(String),
-    Failed(ErrorKey),
-}
-
-pub struct Turn<'a> {
-    pub session: &'a str,
-    pub title: Option<&'a str>,
-    pub message: Value,
-}
-
-pub trait HermesApi: Send + Sync {
-    fn run<'a>(&'a self, turn: Turn<'a>, sink: mpsc::Sender<TurnEvent>) -> BoxFuture<'a, ()>;
-
-    fn title<'a>(&'a self, session: &'a str) -> BoxFuture<'a, Option<String>>;
-
-    fn patch<'a>(&'a self, session: &'a str, fields: Value) -> BoxFuture<'a, Result<(), ErrorKey>>;
-
-    fn delete<'a>(&'a self, session: &'a str) -> BoxFuture<'a, Result<(), ErrorKey>>;
-}
 
 pub struct Client {
     http: reqwest::Client,
@@ -251,7 +227,7 @@ fn upstream_result(status: reqwest::StatusCode) -> Result<(), ErrorKey> {
         .ok_or(ErrorKey::ChatUpstreamFailed)
 }
 
-impl HermesApi for Client {
+impl TurnApi for Client {
     fn run<'a>(&'a self, turn: Turn<'a>, sink: mpsc::Sender<TurnEvent>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let terminal = self.stream(turn, &sink).await;

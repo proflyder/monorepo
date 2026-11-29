@@ -102,7 +102,7 @@ impl TelegramClient {
         offset: i64,
         timeout: Duration,
     ) -> Result<Vec<Value>, TelegramError> {
-        let body = json!({ "offset": offset, "timeout": timeout.as_secs(), "allowed_updates": ["message"] });
+        let body = json!({ "offset": offset, "timeout": timeout.as_secs(), "allowed_updates": ["message", "callback_query"] });
         match self.call("getUpdates", &body).await? {
             Value::Array(updates) => Ok(updates),
             _ => Err(TelegramError::Decode("getUpdates")),
@@ -124,6 +124,28 @@ impl TelegramClient {
         result["message_id"]
             .as_i64()
             .ok_or(TelegramError::Decode("sendMessage"))
+    }
+
+    pub async fn send_choices(
+        &self,
+        chat: i64,
+        text: &str,
+        keyboard: &Value,
+    ) -> Result<i64, TelegramError> {
+        let body = json!({ "chat_id": chat, "text": text, "reply_markup": { "inline_keyboard": keyboard } });
+        let result = self.call("sendMessage", &body).await?;
+        result["message_id"]
+            .as_i64()
+            .ok_or(TelegramError::Decode("sendMessage"))
+    }
+
+    pub async fn answer_callback(&self, id: &str, text: &str) -> Result<(), TelegramError> {
+        self.call(
+            "answerCallbackQuery",
+            &json!({ "callback_query_id": id, "text": text }),
+        )
+        .await
+        .map(|_| ())
     }
 
     pub async fn edit_message(

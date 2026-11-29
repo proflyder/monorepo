@@ -37,7 +37,6 @@ internal data class ChatSessionsUiState(
     val query: String = "",
     val loaded: Boolean = false,
     val failure: RemoteFailure? = null,
-    val creating: Boolean = false,
     val refreshing: Boolean = false,
 ) {
     val visible: List<ChatSession> get() = sessions.filter { it.matches(query) }
@@ -52,7 +51,6 @@ internal fun ChatSession.matches(query: String): Boolean {
 internal sealed interface ChatSessionsIntent {
     data object Refresh : ChatSessionsIntent
     data object Retry : ChatSessionsIntent
-    data object Create : ChatSessionsIntent
     data class Act(val action: SessionAction) : ChatSessionsIntent
 }
 
@@ -87,7 +85,6 @@ internal class ChatSessionsViewModel(
         when (intent) {
             ChatSessionsIntent.Refresh -> pullToRefresh()
             ChatSessionsIntent.Retry -> refresh()
-            ChatSessionsIntent.Create -> create()
             is ChatSessionsIntent.Act -> launch { report(actions.perform(intent.action)) }
         }
     }
@@ -123,20 +120,6 @@ internal class ChatSessionsViewModel(
     private fun reportRefresh(outcome: Outcome<Unit>) {
         val failure = (outcome as? Outcome.Failure)?.failure ?: return
         if (announceFailure || currentState.sessions.isNotEmpty()) emit(ChatSessionsEvent.Failure(failure))
-    }
-
-    private fun create() {
-        if (currentState.creating) return
-        updateState { copy(creating = true) }
-        launch { opened(repository.create()) }
-    }
-
-    private fun opened(result: Outcome<ChatSession>) {
-        updateState { copy(creating = false) }
-        when (result) {
-            is Outcome.Success -> emit(ChatSessionsEvent.Open(result.value.id))
-            is Outcome.Failure -> emit(ChatSessionsEvent.Failure(result.failure))
-        }
     }
 
     private fun report(outcome: Outcome<Unit>) {

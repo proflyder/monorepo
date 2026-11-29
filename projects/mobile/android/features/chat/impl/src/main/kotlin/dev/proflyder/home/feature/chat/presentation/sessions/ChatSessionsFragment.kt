@@ -38,10 +38,7 @@ internal class ChatSessionsFragment :
         if (standalone) ownToolbarSearch()
         chatSessionsRefresh.setupPullToRefresh(chatSessionsList) { dispatch(ChatSessionsIntent.Refresh) }
         chatSessionsRetry.setOnClickListener { dispatch(ChatSessionsIntent.Retry) }
-        chatSessionsNew.setOnClickListener { dispatch(ChatSessionsIntent.Create) }
-        chatSessionsNew.setVisible(!viewModel.state.value.archived)
         render(SessionRows::build) { adapter.submitList(it) }
-        render(ChatSessionsUiState::creating) { chatSessionsNew.isEnabled = !it }
         render(ChatSessionsUiState::refreshing) { chatSessionsRefresh.isRefreshing = it }
         render(::listStatus, ::renderStatus)
     }

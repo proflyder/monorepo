@@ -72,13 +72,4 @@
         android:orientation="vertical"
         android:paddingTop="@dimen/chat_session_search_margin" />
 
-    <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
-        android:id="@+id/chat_sessions_new"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|end"
-        android:layout_margin="@dimen/ds_space_l"
-        android:contentDescription="@string/chat_session_new"
-        android:text="@string/chat_session_new"
-        app:icon="@drawable/chat_ic_new" />
 </FrameLayout>

@@ -1,0 +1,1 @@
+{"purpose": "referenced as ${KEY}", "escaped": "$${KEY2}", "fallback": "${MODE:=on}"}

@@ -10,7 +10,7 @@ use agent_host::{InstanceConfig, Runner};
 use axum::body::Body;
 use axum::http::Request;
 use http_body_util::BodyExt;
-use mcp_gateway::chat::hermes::{Client as ChatClient, HermesApi, Turn, TurnEvent};
+use mcp_gateway::chat::hermes::{Client as ChatClient, Turn, TurnApi, TurnEvent};
 use mcp_gateway::hermes::catalog::{CatalogApi, toolsets as gateway_toolsets};
 use mcp_gateway::hermes::history::{Health, HistoryApi, RelayClient};
 use serde_json::{Value, json};
@@ -527,4 +527,89 @@ async fn health_reports_login_and_smoke_respects_it() {
         ..wrong
     };
     assert!(agent_host::smoke::run(&wrong).await.is_err());
+}
+
+const BASE_CONFIG: &str = "
+instance: compat
+state_dir: state
+persona_file: persona.md
+channels:
+  app: {}
+runner:
+  kind: fake
+api:
+  listen: 127.0.0.1:0
+  key_env: UNUSED
+  completions_channel: app
+  sessions_channel: app
+";
+
+#[test]
+fn fields_from_a_newer_release_are_ignored_and_reported() {
+    let text = format!(
+        "{BASE_CONFIG}  future_api_knob: 3\nfuture_top_level: on\nworkspace:\n  url_env: WORKSPACE_URL\n  branch_from_the_future: X\n"
+    );
+    let config = InstanceConfig::parse(&text, &instance_dir()).expect("config");
+    assert_eq!(
+        config.ignored_fields,
+        [
+            "api.future_api_knob",
+            "future_top_level",
+            "workspace.branch_from_the_future"
+        ]
+    );
+}
+
+#[test]
+fn unknown_fields_in_isolation_sections_still_fail() {
+    for (section, text) in [
+        (
+            "mcp_servers",
+            format!(
+                "{BASE_CONFIG}mcp_servers:\n  home:\n    url: http://home.example.invalid/mcp\n    bypass_auth: true\n"
+            ),
+        ),
+        (
+            "channels",
+            BASE_CONFIG.replace("  app: {}\n", "  app: { allow_everything: true }\n"),
+        ),
+        (
+            "egress",
+            format!(
+                "{BASE_CONFIG}egress:\n  listen: 127.0.0.1:3128\n  allow_hosts: [a.example]\n  allow_all: true\n"
+            ),
+        ),
+    ] {
+        let error = InstanceConfig::parse(&text, &instance_dir()).expect_err(section);
+        assert!(error.to_string().contains(section), "{section}: {error}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn health_lists_the_ignored_fields() {
+    let text = format!("{BASE_CONFIG}future_top_level: on\n");
+    let config = Arc::new(InstanceConfig::parse(&text, &instance_dir()).expect("config"));
+    let runner: Arc<dyn Runner> = FakeRunner::new(config.instance.clone());
+    let api = config.api.clone().expect("api");
+    let host = Host::new(config, runner, Arc::new(Store::in_memory().expect("store")));
+    let app = router(ApiState::new(host, api, KEY.to_owned()));
+    let response = app
+        .oneshot(
+            Request::get("/health")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    let body = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let health: Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(
+        health["config"]["ignored_fields"],
+        json!(["future_top_level"])
+    );
 }
