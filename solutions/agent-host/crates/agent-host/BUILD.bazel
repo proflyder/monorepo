@@ -19,6 +19,7 @@ DEPS = [
     "@crates//:serde",
     "@crates//:serde_json",
     "@crates//:serde-saphyr",
+    "@crates//:serde_path_to_error",
     "@crates//:thiserror",
     "@crates//:tokio",
     "@crates//:tokio-util",

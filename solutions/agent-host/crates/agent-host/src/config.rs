@@ -47,6 +47,8 @@ pub struct InstanceConfig {
     pub bb: Option<BbConfig>,
     #[serde(default)]
     pub chat: ChatConfig,
+    #[serde(skip)]
+    pub ignored_fields: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -420,8 +422,17 @@ impl InstanceConfig {
     }
 
     pub fn parse(text: &str, base: &Path) -> Result<Self, RunnerError> {
-        let mut config: Self =
+        let tree: serde_json::Value =
             serde_saphyr::from_str(text).map_err(|error| RunnerError::Config(error.to_string()))?;
+        let parsed = crate::lenient::parse::<Self>(tree).map_err(RunnerError::Config)?;
+        let mut config = parsed.value;
+        for field in &parsed.ignored {
+            eprintln!(
+                "{}",
+                serde_json::json!({ "event": "config_field_ignored", "field": field })
+            );
+        }
+        config.ignored_fields = parsed.ignored;
         config.resolve_paths(base);
         config.validate()?;
         Ok(config)
