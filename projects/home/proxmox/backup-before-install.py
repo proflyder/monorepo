@@ -83,8 +83,7 @@ def main(output):
             copied += 1
         print(f"Cold-copied {copied} bound persistent volumes", flush=True)
         host_paths = ["etc", "boot", "boot/efi", "root", "usr/local", "var/lib/shim-signed", "var/lib/dkms", "usr/src",
-                      "var/backups/k3s-migration/native-hermes-home",
-                      "var/backups/k3s-migration/native-compose"]
+                      "var/backups/k3s-migration"]
         import pwd
         home = Path(pwd.getpwuid(1000).pw_dir)
         for relative in (".ssh", ".config", ".local/bin", "nettop/ctl.sh"):

@@ -680,19 +680,17 @@ test("deploy: platform/deploy-rs change runs the Rust unit and routes deploy uni
     "currency-bot",
     "mcp-gateway",
     "ha-bridge",
-    "hermes-config",
   ]);
   const entries = affected.deployEntries(result, config);
   assert.deepEqual(entries.map((entry) => entry.id).sort(), [
     "currency-bot",
     "ha-bridge",
-    "hermes",
-    "hermes-config",
     "intercom",
     "mcp-gateway",
     "phone-push",
     "scheduler",
     "secrets-gateway",
+    "voice-runtime",
     "wakegrant",
   ]);
 });
@@ -704,7 +702,7 @@ test("deploy: the pins job covers every deployable unit", () => {
   });
   const expected = ["scheduler", "ha-bridge", "wakegrant", "intercom",
                     "phone-push", "secrets-gateway", "currency-bot",
-                    "mcp-gateway", "hermes", "hermes-config"];
+                    "mcp-gateway", "voice-runtime"];
   const entries = affected.deployEntries(result, config);
   assert.deepEqual(entries.map((entry) => entry.id).sort(), [...expected].sort());
   assert.ok(entries.every((entry) => !("runtime" in entry)));
@@ -815,13 +813,13 @@ test("deploy: shared proto package deploys scheduler and ha-bridge", () => {
   assert.deepEqual(entries.map((entry) => entry.id), ["scheduler", "ha-bridge"]);
 });
 
-test("deploy: hermes change selects its images", () => {
+test("deploy: a runtime chart change deploys the voice runtime with per-image packages", () => {
   const config = affected.loadConfig();
-  const result = routeReal(["projects/home-assistant/hermes/personal/hermes-private.example.yaml"]);
+  const result = routeReal(["projects/home-assistant/deploy/chart/templates/voice-proxy.yaml"]);
   const entries = affected.deployEntries(result, config);
-  assert.deepEqual(entries.map((entry) => entry.id), ["hermes"]);
-  assert.equal(entries[0].images, "hermes voice-proxy health-exporter home-deploy");
-  assert.equal(entries[0].builder, "mixed");
+  assert.deepEqual(entries.map((entry) => entry.id), ["voice-runtime"]);
+  assert.equal(entries[0].images, "voice-proxy health-exporter home-deploy");
+  assert.equal(entries[0].builder, "bazel");
   assert.equal(entries[0].target_root, "");
   assert.deepEqual(JSON.parse(entries[0].bazel_images), {
     "voice-proxy": "//solutions/voice-proxy",
@@ -844,21 +842,6 @@ test("unit matrix: a Bazel service carries its image fields in the same entry", 
   assert.deepEqual(JSON.parse(unit.bazel_images), {});
 });
 
-test("unit matrix: an image-owning Python unit runs in the unit job, not python", () => {
-  const config = affected.loadConfig();
-  const result = routeReal(["projects/home-assistant/hermes/personal/hermes-private.example.yaml"]);
-  const entries = affected.matrixEntries(result, config);
-  const unit = entries.unit.find((entry) => entry.id === "hermes");
-  assert.equal(unit.kind, "python");
-  assert.equal(unit.images, "hermes voice-proxy health-exporter home-deploy");
-  assert.equal(unit.builder, "mixed");
-  assert.equal(unit.suites, "projects/home-assistant/hermes/personal");
-  assert.equal(
-    entries.python.some((entry) => entry.id === "hermes"),
-    false,
-  );
-});
-
 test("unit matrix: a CI-harness change runs checks but carries no images", () => {
   const config = affected.loadConfig();
   const result = routeReal([".github/workflows/_unit.yml"]);
@@ -874,27 +857,13 @@ test("python matrix: a workflow change keeps all Python units in one job", () =>
   const entries = affected.matrixEntries(result, config);
   assert.ok(entries.python.length > 1);
   assert.equal(
-    entries.unit.some((entry) => entry.id === "hermes"),
+    entries.unit.some((entry) => entry.id === "voice-runtime"),
     false,
   );
-  assert.ok(entries.python.some((entry) => entry.id === "hermes"));
+  assert.ok(entries.python.some((entry) => entry.id === "voice-runtime"));
 });
 
-test("deploy: hermes Dockerfile change deploys the hermes unit", () => {
-  const config = affected.loadConfig();
-  const result = routeReal(["projects/home-assistant/deploy/images/hermes/Dockerfile"]);
-  const entries = affected.deployEntries(result, config);
-  assert.deepEqual(entries.map((entry) => entry.id), ["hermes"]);
-});
-
-test("deploy: hermes upstream revision bump deploys the hermes unit", () => {
-  const config = affected.loadConfig();
-  const result = routeReal(["projects/home-assistant/deploy/images/hermes/revision"]);
-  const entries = affected.deployEntries(result, config);
-  assert.deepEqual(entries.map((entry) => entry.id), ["hermes"]);
-});
-
-test("deploy: voice-proxy solution change runs its bazel unit and deploys hermes", () => {
+test("deploy: voice-proxy solution change runs its bazel unit and deploys the voice runtime", () => {
   const config = affected.loadConfig();
   const result = affected.route(
     config,
@@ -903,10 +872,10 @@ test("deploy: voice-proxy solution change runs its bazel unit and deploys hermes
   );
   assert.deepEqual(result.routes.bazel.units.map((unit) => unit.id), ["voice-proxy"]);
   const entries = affected.deployEntries(result, config);
-  assert.deepEqual(entries.map((entry) => entry.id), ["hermes"]);
+  assert.deepEqual(entries.map((entry) => entry.id), ["voice-runtime"]);
 });
 
-test("deploy: a shared rust crate change reaches the hermes deploy unit", () => {
+test("deploy: a shared rust crate change reaches the voice runtime deploy unit", () => {
   const config = affected.loadConfig();
   const result = affected.route(
     config,
@@ -924,7 +893,7 @@ test("deploy: a shared rust crate change reaches the hermes deploy unit", () => 
     },
   );
   const entries = affected.deployEntries(result, config).map((entry) => entry.id);
-  assert.ok(entries.includes("hermes"), entries.join(","));
+  assert.ok(entries.includes("voice-runtime"), entries.join(","));
 });
 
 test("rust cutover: a crate change runs the bazel unit and deploys it", () => {
@@ -968,7 +937,7 @@ test("rust routing: home-ha change selects its consumers, not pulsar/provider", 
   assert.deepEqual(nativeIds, []);
   assert.ok(!nativeIds.includes("pulsar"));
   assert.ok(!nativeIds.includes("logon-provider"));
-  assert.deepEqual(result.routes.python.units.map((unit) => unit.id), ["hermes"]);
+  assert.deepEqual(result.routes.python.units.map((unit) => unit.id), ["voice-runtime"]);
 });
 
 test("rust routing: a shared TLS crate selects only its consumers", () => {
@@ -987,7 +956,7 @@ test("rust routing: a shared TLS crate selects only its consumers", () => {
     "mcp-gateway",
   ]);
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), []);
-  assert.deepEqual(result.routes.python.units.map((unit) => unit.id), ["hermes"]);
+  assert.deepEqual(result.routes.python.units.map((unit) => unit.id), ["voice-runtime"]);
 });
 
 test("rust routing: wakegrant-protocol reaches the native logon provider", () => {
@@ -2042,13 +2011,12 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
     "proto",
     "pulsar-bazel",
     "ha-config-sync",
-    "hermes-config",
     "agent-host",
   ]);
   assert.deepEqual(result.routes.quality.units.map((unit) => unit.id), ["repository"]);
   assert.deepEqual(
     affected.deployEntries(result, config).map((entry) => entry.id).sort(),
-    ["agent-host", "currency-bot", "ha-bridge", "ha-config-sync", "hermes-config", "intercom",
+    ["agent-host", "currency-bot", "ha-bridge", "ha-config-sync", "intercom",
      "mcp-gateway", "phone-push", "scheduler", "secrets-gateway", "wakegrant"],
   );
   assert.equal(result.androidDistribute, false);
@@ -2201,37 +2169,10 @@ test("real repo: markdown-only android change selects no build or deploy unit", 
   assert.ok(result.routes.quality.units.length);
 });
 
-test("real repo: explicitly listed hermes markdown still selects its units", () => {
-  const config = affected.loadConfig();
-  for (const file of [
-    "projects/home-assistant/hermes/personal/HERMES.md",
-    "projects/home-assistant/hermes/personal/SOUL.md",
-    "projects/home-assistant/hermes/personal/skills/time/SKILL.md",
-  ]) {
-    const result = withDeps({}, () =>
-      affected.route(config, [file], { root: REPO, base: "b", graph: loadFixtureGraph() }),
-    );
-    assert.equal(result.docsOnly, true, file);
-    assert.ok(
-      result.routes.bazel.units.some((unit) => unit.id === "hermes-config"),
-      file,
-    );
-    assert.ok(
-      affected.deployEntries(result, config).some((entry) => entry.id === "hermes-config"),
-      file,
-    );
-    assert.ok(
-      result.routes.python.units.some((unit) => unit.id === "hermes"),
-      file,
-    );
-  }
-});
-
 test("real repo: README read by a contract test selects its python units", () => {
   const config = affected.loadConfig();
   for (const [file, ids] of [
-    ["solutions/voice-proxy/README.md", ["ha-deploy"]],
-    ["projects/home-assistant/hermes/personal/README.md", ["hermes"]],
+    ["solutions/voice-proxy/README.md", ["voice-runtime"]],
     ["projects/home-assistant/ha-voice/README.md", ["ha-voice"]],
     ["projects/home/kubernetes/flux/README.md", ["flux-deploy"]],
   ]) {

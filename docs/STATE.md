@@ -57,8 +57,8 @@
   Vaultwarden, Nexus и все деплой-юниты приложений. Вручную: OpenBao,
   host-firewall (nftables) и Cloudflare DNS.
 - Приложения в `home-assistant`: GigaAM `10305`, Whisper `10300`, Piper
-  `10200`, Hermes (`8642` loopback) + voice-proxy (`8643`, chat relay `8644`),
-  health exporter `9116`, config-drift sidecar Hermes `9118`, scheduler
+  `10200`, voice-proxy (`8643`),
+  health exporter `9116`, scheduler
   (NodePort `30098`), ha-bridge, ha-control (NodePort `30099`), ha-scenario,
   intercom (NodePort `30097`), wakegrant (NodePort `30130`), mcp-gateway
   (ClusterIP `:8080`), phone-push (ClusterIP `:8095`), secrets-gateway
@@ -74,7 +74,7 @@
   `currency`, `intercom`, `secrets`, `vault`, `passwords`, `nexus`. Grafana
   также LAN
   NodePort `30300`.
-- Алерты: Alertmanager → личный чат владельца через инфра-бот Hermes
+- Алерты: Alertmanager → личный чат владельца через личного бота ассистента
   (Secret `alertmanager-telegram`, шаблон
   `projects/home/kubernetes/observability/alertmanager/telegram.tmpl`) и
   вебхук в чат приложения. Dead-man switch: `Watchdog` → Cloudflare Worker
@@ -105,9 +105,7 @@
   в `deploy/home-apps`, Flux применяет workload'ы из `develop`. Входящего
   доступа CI в K3s нет; откат — revert pins-коммита или `flux suspend`.
 - Образы — GHCR по digest (`ghcr.io/proflyder/<name>@sha256:…`), собираются
-  Bazel `rules_oci`/`rules_rust` (static musl, distroless); `hermes` —
-  воспроизводимая Docker-сборка из upstream-ревизии
-  (`projects/home-assistant/deploy/images/hermes/`).
+  Bazel `rules_oci`/`rules_rust` (static musl, distroless).
 - Версии native-юнитов (Pulsar, logon provider) вычисляет CI
   (`platform/ci/version.mjs`, решение 60). Инструменты — `mise.toml`.
 
@@ -150,13 +148,15 @@
 
 - Pipeline: GigaAM v3 primary, Whisper `medium-int8` fallback, Piper
   `ru_puriso2-medium`; локальные intents в HA, свободная речь — voice-proxy →
-  mcp-gateway `/v1/voice/utterance` → Hermes или bb (по профилю
+  mcp-gateway `/v1/voice/utterance` → agent-host экземпляра или bb (по профилю
   `input_select.home_voice_profile`). Маршруты — `ARCHITECTURE.md`, детали —
   `solutions/voice-proxy/README.md`, `solutions/mcp-gateway/README.md`.
 - Будильники, таймеры и напоминания — только scheduler; голос ставит их через
-  Hermes → mcp-gateway группа `time`. Локальные — только стоп и snooze.
-- Hermes `v0.22.5`, модель через ChatGPT/Codex OAuth; MCP-серверы HA, MA и
-  `infra` (mcp-gateway). Конфиг и деплой — `projects/home-assistant/hermes/personal/README.md`.
+  личный ассистент → mcp-gateway группа `time`. Локальные — только стоп и snooze.
+- Личный ассистент: agent-host `agent-host-personal` (исполнитель `cli-rpc`,
+  вход CLI на PVC), MCP-серверы HA, MA и `infra` (mcp-gateway), каналы голос
+  («Колонка»), приложение и личный Telegram-бот; HA-агент
+  `conversation.assistant`. Прежний ассистент выведен (DECISIONS 75).
 - Рабочий ассистент: agent-host (`solutions/agent-host`) в namespace
   `agent-host-work`, `HelmRelease/agent-host-work`, свой Telegram-бот, без HA
   и без MCP. Деплой и ручные шаги — `projects/home/kubernetes/agent-host/README.md`.
@@ -219,8 +219,8 @@
   использованные nonce на PVC), audit в
   лог и phone-push; значения не хранит и не логирует. Каталог и deny-список
   приходят из ConfigMap, `readyz` проверяет OpenBao.
-- Чат приложения с Hermes — отдельная сессия `home-app` через chat relay
-  voice-proxy `:8644`.
+- Чат приложения — прокси mcp-gateway `/v1/chat/*` в экземпляр agent-host
+  по справочнику `assistants.yaml`; панель — `/v1/assistant/*`.
 
 ## Бэкапы
 

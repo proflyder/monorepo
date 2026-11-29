@@ -70,7 +70,7 @@ const deployStateUnit = {
 
 test("ops: deploy targets are the deploy units plus pulsar only", () => {
   const ids = deployTargets(realUnits).map((unit) => unit.id);
-  for (const id of ["scheduler", "ha-bridge", "hermes", "mcp-gateway", "currency-bot", "wakegrant"]) {
+  for (const id of ["scheduler", "ha-bridge", "voice-runtime", "mcp-gateway", "currency-bot", "wakegrant"]) {
     assert.ok(ids.includes(id), id);
   }
   assert.ok(ids.includes("pulsar"));
@@ -79,8 +79,8 @@ test("ops: deploy targets are the deploy units plus pulsar only", () => {
 });
 
 test("ops: resolveDeployUnits keeps unit-map order and dedupes", () => {
-  const selected = resolveDeployUnits(realUnits, ["hermes", "scheduler,hermes"]);
-  assert.deepEqual(selected.map((unit) => unit.id), ["scheduler", "hermes"]);
+  const selected = resolveDeployUnits(realUnits, ["voice-runtime", "scheduler,voice-runtime"]);
+  assert.deepEqual(selected.map((unit) => unit.id), ["scheduler", "voice-runtime"]);
 });
 
 test("ops: resolveDeployUnits expands all", () => {
@@ -185,7 +185,7 @@ test("ops: deploy --watch watches the found run", async () => {
 });
 
 test("ops: every unit with a rollback kind has the fields its kind needs", () => {
-  const kinds = new Set(["deploy-state", "helm", "hermes", "pulsar", "flux-pins", "forward-only"]);
+  const kinds = new Set(["deploy-state", "helm", "pulsar", "flux-pins", "forward-only"]);
   for (const unit of loadConfig().units.filter((candidate) => candidate.rollbackKind)) {
     assert.ok(kinds.has(unit.rollbackKind), `${unit.id}: ${unit.rollbackKind}`);
     assert.ok(unit.rollbackSource, `${unit.id}: source`);
@@ -193,7 +193,7 @@ test("ops: every unit with a rollback kind has the fields its kind needs", () =>
       assert.ok(unit.rollbackStateDir, `${unit.id}: state_dir`);
       assert.ok(unit.rollbackNamespace, `${unit.id}: namespace`);
     }
-    if (unit.rollbackKind === "hermes") {
+    if (unit.rollbackKind === "helm") {
       assert.ok(unit.rollbackRelease, `${unit.id}: release`);
       assert.ok(unit.rollbackNamespace, `${unit.id}: namespace`);
     }
@@ -215,13 +215,12 @@ test("ops: rollback plan for a deploy-state unit carries state dir and source", 
   assert.ok(text.includes("home_deploy state rollback"));
 });
 
-test("ops: hermes rollback leans on HelmRelease remediation and names the helm fallback", () => {
-  const hermes = realUnits.find((unit) => unit.id === "hermes");
-  const text = rollbackPlanLines(hermes).join("\n");
-  assert.ok(text.includes("kind: hermes"));
-  assert.ok(text.includes("HelmRelease remediation"));
-  assert.ok(text.includes("helm --namespace home-assistant rollback runtime"));
-  assert.equal(rollbackCommand(hermes), null);
+test("ops: the voice runtime rolls back by reverting its pins and never runs helm", () => {
+  const unit = realUnits.find((candidate) => candidate.id === "voice-runtime");
+  const text = rollbackPlanLines(unit).join("\n");
+  assert.ok(text.includes("kind: flux-pins"));
+  assert.ok(text.includes("revert the pins commit"));
+  assert.equal(rollbackCommand(unit), null);
 });
 
 test("ops: pulsar rollback prints the on-device instruction and never executes", async () => {

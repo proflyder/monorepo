@@ -146,12 +146,17 @@ egress:
     - chatgpt.com
     - auth.openai.com
     - api.openai.com
+    - api.telegram.org
 api:
   listen: 0.0.0.0:8642
   key_env: AGENT_HOST_API_KEY
   model_id: agent
   completions_channel: voice
   sessions_channel: app
+telegram:
+  token_env: TELEGRAM_BOT_TOKEN
+  owner_id_env: TELEGRAM_OWNER_ID
+  channel: telegram
 chat:
   stt_addrs: ["${NODE_LAN_IP}:10305", "${NODE_LAN_IP}:10300"]
   speaker:

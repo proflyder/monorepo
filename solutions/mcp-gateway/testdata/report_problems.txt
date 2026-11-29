@@ -6,6 +6,6 @@
 ⚠️ Каталог отчёта — не в каталоге отчёта: vaultwarden/Deployment/vaultwarden
 
 В норме
-✅ Голос: Hermes
+✅ Голос: Piper
 ✅ Дом: Home Assistant, Music Assistant
 ✅ Мониторинг: Prometheus

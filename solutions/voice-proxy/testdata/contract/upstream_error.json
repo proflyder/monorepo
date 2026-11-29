@@ -1,6 +1,6 @@
 {
   "name": "upstream_error",
-  "description": "When Hermes answers with an error, the proxy relays the upstream status and normalised error body instead of inventing a reply.",
+  "description": "When the assistant answers with an error, the proxy relays the upstream status and normalised error body instead of inventing a reply.",
   "steps": [
     {
       "request": {

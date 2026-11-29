@@ -18,7 +18,7 @@ overview: |
 
   ## Пространства имён K3s
 
-  - `home-assistant` — голосовой контур и планировщик: Hermes + voice-proxy,
+  - `home-assistant` — голосовой контур и планировщик: voice-proxy,
     GigaAM/Whisper/Piper, health exporter, scheduler, ha-bridge, ha-control,
     phone-push, secrets-gateway, а также сам mcp-gateway.
   - `monitoring` — Prometheus, Alertmanager, Grafana, kube-state-metrics,
@@ -36,7 +36,7 @@ overview: |
 
   ## Что важно знать
 
-  - Hermes **не имеет** доступа к kubectl и Kubernetes API
+  - Ассистенты (agent-host) **не имеют** доступа к kubectl и Kubernetes API
     (`automountServiceAccountToken: false`); весь доступ к кластеру идёт
     только через этот шлюз.
   - Шлюз умеет ровно одно изменение: rollout restart Deployment/StatefulSet/
@@ -56,41 +56,31 @@ ignore_alerts:
 group_order: [Голос, Дом, Планировщик, Мониторинг, Секреты и сеть, Приложения, Платформа]
 
 services:
-  - id: hermes
-    title: Hermes
+  - id: voice-proxy
+    title: Голосовой прокси
     group: Голос
     aliases:
-      ru: [гермес, ассистент, голосовой прокси, войс прокси]
-      en: [hermes, voice-proxy, voice proxy, agent]
+      ru: [голосовой прокси, войс прокси, прокси колонки]
+      en: [voice-proxy, voice proxy]
     kind: k8s
     namespace: home-assistant
     workload:
       kind: Deployment
-      name: hermes
-    containers: [gateway, voice-proxy]
+      name: voice-proxy
+    containers: [voice-proxy]
     signals:
-      - promql: home_endpoint_up{endpoint="hermes"} == 0
-        meaning: шлюз Hermes не отвечает
-        status: true
       - promql: home_endpoint_up{endpoint="voice_proxy"} == 0
         meaning: голосовой прокси не отвечает
         status: true
-      - promql: kube_deployment_status_replicas_available{namespace="home-assistant",deployment="hermes"} < 1
-        meaning: под Hermes недоступен
-        status: true
-      - promql: max(hermes_config_drift_files) > 0
-        meaning: конфиг Hermes расходится с develop
-        status: true
-      - promql: min(hermes_config_check_success) == 0
-        meaning: рендер конфига Hermes не проходит проверку
+      - promql: kube_deployment_status_replicas_available{namespace="home-assistant",deployment="voice-proxy"} < 1
+        meaning: под голосового прокси недоступен
         status: true
     logs:
       source: pods
     restart:
       allowed: true
-      self_disrupting: true
-      warning: "Текущий разговор и озвучка прервутся, голосовой ассистент будет недоступен около тридцати секунд."
-    description: Hermes (LLM-агент) и voice-proxy в одном Deployment.
+      warning: "Текущая озвучка прервётся, голосовой ассистент будет недоступен около десяти секунд."
+    description: Голосовой прокси между Home Assistant и экземплярами ассистента (agent-host).
 
   - id: ha-config-sync
     title: HA Config Sync
@@ -219,7 +209,7 @@ services:
     restart:
       allowed: true
       warning: "Проверки доступности сервисов исчезнут на время перезапуска, алерт об упавшем сервисе может не прийти."
-    description: TCP-проверки HAOS, MA, STT/TTS, Hermes и voice-proxy.
+    description: TCP-проверки HAOS, MA, STT/TTS и voice-proxy.
 
   - id: scheduler
     title: Scheduler

@@ -189,7 +189,7 @@ mod tests {
         metrics.observe_tool("infra_status", "ok", Duration::from_millis(12));
         metrics.observe_http("/mcp", 200);
         metrics.observe_action("rollout-restart", "scheduler", "success");
-        metrics.observe_voice("hermes", "ok");
+        metrics.observe_voice("assistant", "ok");
         metrics.observe_tool_list_changed("sent");
         let body = metrics.render();
         assert!(body.contains("mcp_gateway_tool_calls_total{"));

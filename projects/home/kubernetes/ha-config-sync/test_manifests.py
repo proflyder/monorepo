@@ -88,7 +88,7 @@ class SecretAndNetworkTests(unittest.TestCase):
         )
         self.assertEqual(
             data["ha_token"],
-            {"key": "k8s/home-assistant/hermes-environment", "property": "HERMES_HA_TOKEN"},
+            {"key": "k8s/home-assistant/ha-service-token", "property": "token"},
         )
         self.assertEqual(secret["spec"]["target"]["name"], "ha-config-sync")
         self.assertEqual(secret["spec"]["target"]["deletionPolicy"], "Retain")

@@ -10,6 +10,8 @@ configItems:
   - {key: skill-report.md, path: skills/report/SKILL.md}
   - {key: skill-alert.md, path: skills/alert/SKILL.md}
 secretEnv:
+  - {name: TELEGRAM_BOT_TOKEN, secret: agent-host-telegram, key: TELEGRAM_BOT_TOKEN}
+  - {name: TELEGRAM_OWNER_ID, secret: agent-host-telegram, key: TELEGRAM_OWNER_ID}
   - {name: AGENT_HOST_API_KEY, secret: agent-host-api, key: AGENT_HOST_API_KEY}
   - {name: HOME_MCP_TOKEN, secret: agent-host-mcp, key: HOME_MCP_TOKEN}
   - {name: MUSIC_MCP_TOKEN, secret: agent-host-mcp, key: MUSIC_MCP_TOKEN}

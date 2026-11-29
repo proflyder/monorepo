@@ -1,0 +1,88 @@
+{{- $voice := .Values.voiceProxy }}
+{{- if $voice.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: voice-proxy
+  labels: {app.kubernetes.io/name: voice-proxy}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: voice-proxy}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: voice-proxy
+        proflyder.dev/collect-logs: "true"
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: {{ required "nodeName required" .Values.nodeName | quote }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: voice-proxy
+          image: {{ required "voiceProxy.image required" $voice.image | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: VOICE_PROXY_BIND, value: 0.0.0.0}
+            - {name: VOICE_PROXY_PORT, value: {{ $voice.port | quote }}}
+            - {name: VOICE_HA_URL, value: {{ required "voiceProxy.haUrl required" $voice.haUrl | quote }}}
+            - {name: VOICE_HA_TOKEN_FILE, value: /run/secrets/ha/token}
+            - {name: VOICE_GATEWAY_URL, value: {{ $voice.gatewayUrl | quote }}}
+            - {name: VOICE_GATEWAY_TOKEN_FILE, value: /run/secrets/voice-gateway/token}
+            - {name: VOICE_SCHEDULER_URL, value: {{ $voice.schedulerUrl | quote }}}
+            - {name: VOICE_SCHEDULER_TOKEN_FILE, value: /run/secrets/scheduler/service_token}
+            - {name: ASSISTANT_ROUTES_FILE, value: /etc/assistant-routes/routes.yaml}
+          ports:
+            - {name: voice, containerPort: {{ $voice.port }}}
+          readinessProbe:
+            tcpSocket: {port: {{ $voice.port }}}
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: ha-token, mountPath: /run/secrets/ha, readOnly: true}
+            - {name: voice-gateway, mountPath: /run/secrets/voice-gateway, readOnly: true}
+            - {name: scheduler, mountPath: /run/secrets/scheduler, readOnly: true}
+            - {name: assistant-routes, mountPath: /etc/assistant-routes, readOnly: true}
+            - {name: assistant-keys, mountPath: /run/assistant-keys, readOnly: true}
+      volumes:
+        - name: ha-token
+          secret:
+            secretName: ha-service-token
+            defaultMode: 0440
+            items: [{key: token, path: token}]
+        - name: voice-gateway
+          secret:
+            secretName: mcp-gateway-voice
+            defaultMode: 0440
+            items: [{key: token, path: token}]
+        - name: scheduler
+          secret:
+            secretName: scheduler-auth
+            defaultMode: 0440
+            items: [{key: service_token, path: service_token}]
+        - name: assistant-routes
+          configMap:
+            name: assistant-routes
+        - name: assistant-keys
+          secret:
+            secretName: assistant-keys
+            defaultMode: 0440
+{{- end }}

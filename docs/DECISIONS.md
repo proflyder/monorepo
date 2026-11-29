@@ -8,7 +8,7 @@
 1. **Pulsar вместо штатной Алисы.** Полный контроль, локальный STT/TTS,
    HA Assist, egress-quarantine. `maind` остановлен; гибрид не поддерживается.
 2. **Proxmox + HAOS VM + Ubuntu/K3s VM.** HAOS — Supervisor/add-ons;
-   K3s — voice/Hermes/observability; обновляются независимо.
+   K3s — voice/ассистенты/observability; обновляются независимо.
 3. **Wi-Fi 4-address/WDS uplink, Ethernet fallback.** `vmbr0` сохраняет L2,
    VM IP/URL не меняются, NAT/PCI passthrough не нужны. Оба uplink
    одновременно в мост не подключать.
@@ -16,9 +16,9 @@
    только `443/tcp+udp` на ocserv (сертификат или пароль + TOTP). Сервисы —
    Traefik в K3s, wildcard Let's Encrypt (DNS-01) под приватным суффиксом,
    allow-list LAN/VPN; DNS указывает на LAN-адрес.
-5. **STT/TTS локально.** GigaAM primary, Whisper fallback, Piper; Hermes —
+5. **STT/TTS локально.** GigaAM primary, Whisper fallback, Piper; ассистент —
    только свободная речь. Облако видит текст, но не аудио.
-6. **Hermes не владеет state.** Расписания — scheduler (решение 10),
+6. **Ассистент не владеет state.** Расписания — scheduler (решение 10),
    громкость/музыка — HA; локальные intents работают без LLM.
 7. **MA + Spotify Connect.** MA — локальный хаб, Connect — телефон, Pulsar —
    Sendspin-плеер. Один аккаунт = один stream-slot.
@@ -67,10 +67,10 @@
     Наружу — только путь webhook через Tunnel; API — LAN/VPN. Деплой — Flux
     по pins (решение 54).
 22. **Один MCP-шлюз, перезапуск только с подтверждением.** Инфра-диагностика —
-    только через `solutions/mcp-gateway`; у Hermes нет SA-токена и kubectl.
+    только через `solutions/mcp-gateway`; у ассистентов нет SA-токена и kubectl.
     Группы `infra.read`, `infra.fix` (единственная мутация — rollout restart
     из каталога, prepare → confirm, TTL 90 с, cooldown 5 мин) и `infra.report`
-    (фиксированный получатель). Self-disrupting цели (`hermes`, `mcp-gateway`)
+    (фиксированный получатель). Self-disrupting цели (`mcp-gateway`)
     патчатся с задержкой, чтобы ответ успели озвучить. HAOS/MA/станция —
     только чтение. RBAC `patch` с `resourceNames` обязан совпадать с каталогом
     (contract-тест). Отчёты — отдельный инфра-бот.
@@ -89,11 +89,11 @@
     `input_select.home_voice_profile`, меняется только явно (голос, дашборд,
     Android). Не выводится из фразы/времени, автовозврата нет; влияет только на
     свободную речь. Ошибка чтения — отказ, не догадка.
-26. **Hermes видит только личный профиль bb.** Рабочие и неизвестные проекты
+26. **Личный ассистент видит только личный профиль bb.** Рабочие и неизвестные проекты
     отфильтрованы шлюзом и неотличимы от несуществующих. Запуск агента —
     prepare → подтверждение → confirm (TTL 90 с).
-27. **Рабочая речь — только в рабочий Claude, fail-closed.** Ошибки bb не
-    откатываются в Hermes.
+27. **Рабочая речь — только в рабочий экземпляр, fail-closed.** Ошибки bb не
+    откатываются в личный.
 28. **bb доступен домашним сервисам только через плагин и SSH forced
     command.** HTTP плагина слушает loopback на CT 103 (токен + HMAC);
     `mcp-gateway` ходит по SSH с ограниченным ключом, pinned `known_hosts` и
@@ -249,15 +249,15 @@
 55. **Входящего доступа CI в K3s нет.** `deploy-home` не применяет объекты
     (jobs: `plan`, `pins`, `warm-*`, `native-release`, `deploy-station`).
     VPN-группа `ci` и `443` остаются только для `deploy-station`. Аварийные
-    admin-инструменты (`scheduler/deploy.sh`, `hermes rollout`,
+    admin-инструменты (`scheduler/deploy.sh`,
     `external-secrets/deploy.sh`) сохранены; штатный путь — merge → pins → Flux.
 56. **Wake word обучается только с нуля** (`--from-scratch`): дообучение во
     всех экспериментах ухудшало recall, малый LR и замороженный BatchNorm не
     помогают. Рецепт — `WAKE-WORD.md`.
-57. **Конфиг Hermes — content-addressed образ `hermes-config`.** Digest и есть
-    checksum входов; initContainer рендерит fail-closed, sidecar меряет drift.
-    Pod перезапускается только при изменении overlay/рендерера. Плановые
-    остановки — тихий drain в preStop, без «shutting down» в домашнем канале.
+57. **Конфиг ассистента — ConfigMap экземпляра agent-host из Git.** Overlay
+    `projects/home/kubernetes/agent-host/<instance>` (persona, промпты, навыки,
+    `agent.yaml`) проверяется тестами чарта и `runner_tests`; отдельного образа
+    конфига и drift-sidecar нет (до решения 75 — образ `hermes-config`).
 58. **Конфиг HA доставляется in-cluster pull-синхронизацией
     (`solutions/ha-config-sync`), а не CI-over-VPN.** У CI нет постоянного пути
     в LAN, а разовый job не лечит drift. Применение — staging, бэкап,
@@ -281,11 +281,10 @@
     reusable-пути и promote-контракт. Автодеплой работает только на байтах PR;
     пересборка — явное исключение (`replace_artifacts`), чтобы можно было
     исправить сломанный immutable-тег.
-62. **Чат приложения — тот же Hermes через sessions API, история в шлюзе.**
-    `mcp-gateway` `/v1/chat/*` ведёт одну сессию Hermes через relay
-    `voice-proxy`: те же память и инструменты, без второго бота. История для
-    телефона — SQLite шлюза; ходы строго по одному. Scheduler не подходит по
-    домену, Hermes state.db не хранит метаданные приложения.
+62. **Чат приложения — прокси шлюза в экземпляр ассистента.** `mcp-gateway`
+    `/v1/chat/*` проксирует в agent-host экземпляра из справочника
+    (`assistants.yaml`), история — в экземпляре (решение 74). SQLite шлюза
+    осталась только источником разовой миграции.
 63. **Use case в Android — только с логикой.** Класс в
     `features/*/impl/domain` существует, если добавляет правило поверх
     репозитория; сквозные обёртки не заводятся — ViewModel берёт интерфейс
@@ -337,7 +336,7 @@
     телефона, ему пуш не нужен — у него оптимистичное обновление. Причина:
     история —
     состояние домашнего сервера, а не телефона; `mcp-gateway` по решению 62
-    владеет чатом Hermes, а не уведомлениями, и локальная DataStore-копия
+    владеет чатом приложения, а не уведомлениями, и локальная DataStore-копия
     расходилась между устройствами и не переживала переустановку.
 68. **Пагинация Android — один PagedList и чистый reducer.** Список с курсором
     собирается из `PagedSource`, `PagedList` (единственный владелец
@@ -435,8 +434,7 @@
     можно подсмотреть или переслать, а ключ не покидает Secure Element и
     каждая операция подтверждается биометрией или паролем устройства.
 
-72. **Ассистент — по экземпляру на назначение.** Личный (Hermes, пока
-    `projects/home-assistant/hermes/personal`) и рабочий (agent-host) —
+72. **Ассистент — по экземпляру на назначение.** Личный и рабочий agent-host —
     отдельные процессы, PVC, Telegram-боты и секреты. agent-host деплоится
     общим чартом `projects/home/kubernetes/agent-host/chart` с параметром
     `instance`, Kustomize base и overlay на экземпляр. Экземпляр живёт в
@@ -474,4 +472,24 @@
     ротацией сессии CLI и механическим пересказом, полная история хранится.
     Ходы одной сессии ставятся в очередь, а не отклоняются. Старое хранилище
     шлюза только читается для разовой миграции и не удаляется до отдельного
-    решения. Личный экземпляр получает это при переводе на agent-host.
+    решения.
+75. **Личный ассистент — agent-host, Hermes выведен (2026-11).** Голос
+    личного профиля, вкладка «Личный» приложения, личный Telegram-бот (тот же
+    токен), ответы на алерты (цитата → `quote_context`, навык `alert`),
+    отчёты (`report`) и HA conversation-агент `conversation.assistant` идут в
+    `agent-host-personal`. voice-proxy — отдельный Deployment релиза
+    `runtime` (Flux `app-voice-runtime`), таблица маршрутов без `legacy`;
+    панель приложения — `/v1/assistant/*`. Чаты приложения переносятся
+    миграцией шлюза из `chat.db`/`chat-personal.sqlite` (маркер `.migrated`,
+    источник не удаляется); сессии Hermes state.db (Telegram, голос) не
+    переносятся. Один поллер на токен: `app-agent-host-personal` зависит от
+    `app-voice-runtime`, а новый voice-proxy занимает host-порт 8643 только
+    после завершения пода Hermes. Данные Hermes не удалены: PV/PVC
+    `runtime-hermes` (Retain, `helm.sh/resource-policy: keep`) на узле K3s в
+    `/srv/k3s/volumes/runtime-hermes`; копия перед выводом — `tar` в
+    `local-data/local/backups`, далее ночной vzdump VM K3s. Удаление тома,
+    путей OpenBao `k8s/home-assistant/hermes-{environment,config,chat-relay}`,
+    поля `infra/kubernetes/values-private#hermes_private_yaml`, блока
+    `workloads.hermes` в `runtime-values` (chart его уже не рендерит) и
+    пакетов GHCR `hermes`/`hermes-config` — отдельным решением владельца
+    (`PENDING.md`).

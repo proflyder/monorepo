@@ -94,7 +94,7 @@
 - currency-bot: VPS key/config, tunnel/API tokens, env — OpenBao
   `secret/infra/{ssh/currency-bot-vps,currency-bot/vps,cloudflare/currency-bot-tunnel}`;
   экспорт SQLite/CSV — `local-data/currency-bot/`.
-- Hermes secrets — Kubernetes Secret + writable home.
+- Секреты agent-host — namespaced SecretStore экземпляра; вход CLI — на PVC экземпляра.
 - BLE token — `/data/quasar/ble-gateway/token`; HTTP control token —
   `/data/quasar/ble-gateway/control-token`; HA token — `secrets.yaml`.
 - MOK private key на PVE — root-only; без него DKMS Wi-Fi не загрузится.
@@ -181,8 +181,8 @@
 ## HA / MCP / LLM
 
 - MCP-токены — минимальные права; опасные действия — с подтверждением.
-- Hermes видит распознанный текст; для приватности — локальная модель.
-- Hermes не владеет alarm/timer state; при его падении локальные команды
+- Ассистент видит распознанный текст; для приватности — локальная модель.
+- Ассистент не владеет alarm/timer state; при его падении локальные команды
   должны работать.
 - MA MCP experimental; full access включён осознанно.
 - bb наружу не публикуется: API слушает loopback на CT 103, доступ — только
@@ -192,8 +192,8 @@
   Connect закрыт (401).
 - Голосовой профиль (Личный/Рабочий) переключается только вручную и читается
   из HA как источник истины; ошибка чтения — отказ, а не догадка. В рабочем
-  профиле свободная речь не уходит в Hermes (fail-closed): только в рабочий
-  тред Claude Code. Hermes и `bb_status` видят только личные проекты;
+  профиле свободная речь не уходит в личный экземпляр (fail-closed): только в рабочий
+  экземпляр и тред-диспетчер. Личный экземпляр и `bb_status` видят только личные проекты;
   рабочие неотличимы от несуществующих.
 - Текст речи не пишется в логи voice-proxy и шлюза (только маршрут, профиль,
   id треда и длина); prompt'ы и тексты сообщений bb-диспетчера не логируются.
@@ -218,7 +218,7 @@
 - Секреты Environment `Station` (VPN p12/пароль,
   `OPENBAO_ADDR`, `OPENBAO_ROLE`) загружаются primary вручную через `gh`; в Git
   их нет. Приватные env приложений лежат в `secret/k8s/flux-system/app-settings`,
-  values Hermes — в `secret/k8s/flux-system/runtime-values`; их читает ESO
+  values релиза `runtime` — в `secret/k8s/flux-system/runtime-values`; их читает ESO
   (Kubernetes auth, только `secret/k8s/*`), а не job CI. HA/scheduler токены
   CI не нужны.
 
@@ -266,7 +266,7 @@ Wi-Fi/BLE станции). Файл, который читает локальн�
 | `local-data/local/backups/`, `local-data/proxmox-install/*.tar*` | бэкапы станции/HA/Wi-Fi | внутри исторические токены/ключи |
 | `/data/quasar/ble-gateway/token`, `control-token` | BLE и HTTP control токены | смена Wi-Fi, управление gateway |
 | `/var/lib/shim-signed/mok/MOK.priv` на PVE | MOK private key | DKMS при Secure Boot |
-| Hermes `auth.json`/`.env` | HA/MA tokens, OAuth | доступ к HA/MA/LLM |
+| `/data/cli-config` на PVC agent-host | вход CLI ассистента | доступ к LLM-подписке |
 
 ### Средний риск
 

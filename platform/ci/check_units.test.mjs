@@ -55,14 +55,14 @@ test("check_units: unowned tracked file is reported", () => {
   assert.ok(problems.some((problem) => problem.includes("stray/y.rs")));
 });
 
-test("check_units: a mixed unit needs an explicit Bazel image map", () => {
+test("check_units: a bazel unit names one package or a package per image", () => {
   const base = {
-    id: "mixed",
+    id: "images",
     platform: "quality",
     paths: ["solutions/x/**"],
     deployImages: ["a", "b"],
     deployWorkloads: ["w"],
-    deployBuilder: "mixed",
+    deployBuilder: "bazel",
     deployNamespace: "ns",
   };
   const validate = (extra) =>
@@ -70,19 +70,29 @@ test("check_units: a mixed unit needs an explicit Bazel image map", () => {
       new affected.Config({ units: [new affected.Unit({ ...base, ...extra })], invalidations: [] }),
       process.cwd(),
     );
-  assert.ok(validate({}).some((problem) => problem.includes("deploy.bazel_images")));
+  assert.ok(validate({}).some((problem) => problem.includes("deploy.target_root")));
   assert.ok(
-    validate({ deployTargetRoot: "//x", deployBazelImages: { a: "//x" } }).some((problem) =>
-      problem.includes("ambiguous"),
+    validate({ deployTargetRoot: "//x", deployBazelImages: { a: "//x", b: "//x" } }).some(
+      (problem) => problem.includes("exclusive"),
     ),
   );
   assert.ok(
-    validate({ deployBazelImages: { a: "//x", c: "//y" } }).some((problem) =>
+    validate({ deployBazelImages: { a: "//x" } }).some((problem) =>
+      problem.includes("no Bazel package for b"),
+    ),
+  );
+  assert.ok(
+    validate({ deployBazelImages: { a: "//x", b: "//y", c: "//z" } }).some((problem) =>
       problem.includes("is not in deploy.images"),
     ),
   );
+  assert.ok(validate({ deployBuilder: "docker", deployTargetRoot: "//x" }).some((problem) =>
+    problem.includes("unknown deploy.builder"),
+  ));
   assert.deepEqual(validate({ deployBazelImages: { a: "//x", b: "//y" } }), []);
+  assert.deepEqual(validate({ deployTargetRoot: "//x" }), []);
 });
+
 
 function workflowFixture(files) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "check-units-workflows-"));

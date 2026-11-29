@@ -1,154 +1,84 @@
 # Kubernetes runtime Home Assistant
 
-Chart `chart/` управляет Piper, Whisper, GigaAM, Hermes
-(gateway+proxy в одном Pod) и TCP health exporter. HA Core, **Music
-Assistant** и **Matter Server** работают отдельно в HAOS как add-ons;
-их workload/storage-блоков в приватных values нет.
-Все приложения используют hostNetwork для сохранения loopback и LAN
-discovery. Каждый Deployment имеет Recreate; данные сохраняются в Retain
-local PV/PVC.
+Chart `chart/` (релиз `runtime`, Flux `app-voice-runtime`) управляет Piper,
+Whisper, GigaAM, голосовым прокси `voice-proxy` и TCP health exporter. HA Core,
+**Music Assistant** и **Matter Server** работают отдельно в HAOS как add-ons.
+Все Deployment используют hostNetwork (loopback и LAN discovery) и Recreate;
+данные — в Retain local PV/PVC.
 
-Hermes здесь — личный экземпляр. Рабочий ассистент — agent-host в namespace
-`agent-host-work`, его деплой — [`projects/home/kubernetes/agent-host`](../../home/kubernetes/agent-host/README.md).
+Ассистенты — agent-host: личный `agent-host-personal` и рабочий
+`agent-host-work`, деплой —
+[`projects/home/kubernetes/agent-host`](../../home/kubernetes/agent-host/README.md).
+Голос колонки идёт через voice-proxy в экземпляр по профилю колонки.
 
-HAOS обращается к HA напрямую `.28:8123` (`internal_url`); Hermes voice proxy слушает `.27:8643` и ограничен nftables-правилом:
-только HAOS `.28` и сам K3s `.27`.
+HAOS обращается к HA напрямую `.28:8123` (`internal_url`); voice-proxy
+слушает `.27:8643` и ограничен nftables-правилом: только HAOS `.28` и сам K3s
+`.27` (`projects/home/kubernetes/voice-firewall`).
 
-Tracked `values.yaml` пуст: реальные images/digests, host paths и параметры
-развёртывания находятся в приватных values. Ключи Hermes передаются отдельно
-через Kubernetes Secret `hermes-environment`, который создаёт External Secrets
-Operator из OpenBao (`secret/k8s/home-assistant/hermes-environment`);
-refreshable auth находится на PVC.
-Не добавлять реальные private values в Git и не выводить `helm get values`
-в публичные отчёты.
+## Что откуда
 
-## Images
+| Workload | Где описан | Образ |
+|---|---|---|
+| `gigaam`, `whisper`, `piper`, `runtime-health-exporter` | приватные values (`workloads`), chart рендерит только имена из `privateWorkloads` | приватные values; exporter — pin `HEALTH_EXPORTER_IMAGE` через postRenderer |
+| `voice-proxy` | `chart/templates/voice-proxy.yaml`, включается values HelmRelease | pin `VOICE_PROXY_IMAGE` |
+| smoke hook | `chart/templates/smoke-hook.yaml` | pin `HOME_DEPLOY_IMAGE` |
 
-Hermes собирается из `git archive` revision, указанного в
-`projects/home/kubernetes/versions.sh`, без home/secrets/старого venv.
-Dockerfile находится в `images/hermes/`, лицензия upstream сохранена рядом.
-API server требует messaging extra (aiohttp), дополнительно устанавливаются
-mcp/web. SQLite 3.53.4 собирается по checksum из Dockerfile того же upstream
-revision; tini reaps дочерние процессы. Изменение источника требует нового image
-и проверки API + реального модельного запроса, а не одного TCP health.
+Приватные values — OpenBao `secret/k8s/flux-system/runtime-values` (поле
+`values`, без токенов): узел, storage и workloads STT/TTS/exporter. ESO создаёт
+`Secret/runtime-values` для `valuesFrom`. Workload из приватных values, которого
+нет в `privateWorkloads`, chart не рендерит. Не добавлять реальные private
+values в Git и не выводить `helm get values` в публичные отчёты.
 
-Voice proxy — Rust-сервис `solutions/voice-proxy`: образ
-собирается Bazel `rules_oci` из `//solutions/voice-proxy:voice-proxy_image`
-(distroless, без shell) и пушится байт-в-байт целью
-`//solutions/voice-proxy:voice-proxy_push`; `docker push` переписал бы
-media type и digest. Все образы публикуются в GHCR (`ghcr.io/proflyder/...`)
-по digest `imagePullPolicy: IfNotPresent`, без pull-secret. Юнит `hermes`
-имеет `deploy.builder: mixed`: `hermes` собирается Docker, а
-`voice-proxy`, `health-exporter` и `home-deploy` — Bazel (явная карта
-`deploy.bazel_images` в `platform/ci/units.mjs`). `deploy-home` только пинует
-проверенные digest'ы; Flux (`HelmRelease/runtime`) обновляет релиз `runtime`, а
-пост-апгрейд hook проверяет rollout, health exporter,
-`voice-proxy -healthcheck`, Assist через Hermes и логи voice-proxy и
-откатывается на прежнюю ревизию при провале. Сборка без новых digest'ов не
-перезапускает контур.
+## voice-proxy
 
-Hermes-конфиг — отдельный воспроизводимый образ `hermes-config`
-(`//projects/home-assistant/hermes/personal:hermes-config_image`,
-`ghcr.io/proflyder/hermes-config`): статический `home-deploy` и reviewed-overlay
-в `/opt/hermes-overlay` (файлы, `skills/**`). `pins` пишет
-`HERMES_CONFIG_IMAGE`; `postRenderers` в `flux/helmrelease.yaml` запускают его
-как initContainer `render-config` (пишет `config.yaml`, `.hermes.md`, `SOUL.md`,
-skills и prompts на PVC; при ошибке Pod не стартует, Helm откатывает релиз) и
-как sidecar `config-drift` (`hermes drift-exporter`, read-only, `:9118`).
-Приватные значения рендера — `Secret/hermes-config-private` из OpenBao
-`k8s/home-assistant/hermes-config` поле `private.yaml`, монтируется в
-`/run/hermes-config`. Chart рендерит opt-in Service `hermes-config-drift`
-(`hermesConfigDrift.enabled`, у Flux включён) для ServiceMonitor. Плановый
-перезапуск gateway использует preStop drain, поэтому «shutting down» в
-Telegram не приходит; ручной render остаётся только аварийным путём.
+Rust-сервис [`solutions/voice-proxy`](../../../solutions/voice-proxy/README.md),
+образ `//solutions/voice-proxy:voice-proxy_image` (distroless, без shell),
+пушится байт-в-байт `//solutions/voice-proxy:voice-proxy_push`.
 
-Health exporter — Rust-бинарник
-`health-exporter/crates/health-exporter` (distroless-образ
-`//projects/home-assistant/deploy/health-exporter:health-exporter_image`,
-`ghcr.io/proflyder/health-exporter`): метрики `up` по endpoint'ам, порт 9116,
-цели из переменных `ENDPOINT_HOST_*`. `hermes rollout` (и `apply-runtime.sh` через `HEALTH_EXPORTER_IMAGE`) задают
-image, command и пустые `volumeMounts`/`volumes` через `helm --set/--set-json`,
-поэтому приватные values менять не нужно. Assist smoke Job —
-`home-deploy hermes assist-smoke`; post-upgrade hook — решение 54.
+| Что | Откуда |
+|---|---|
+| Адрес HA | `voiceProxy.haUrl` = `http://${HAOS_IP}:8123` (`flux-app-settings`) |
+| Токен HA | `Secret/ha-service-token#token` (ESO `k8s/home-assistant/ha-service-token`) |
+| Токен голосового API mcp-gateway | `Secret/mcp-gateway-voice#token` |
+| Токен scheduler | `Secret/scheduler-auth#service_token` |
+| Таблица профиль → экземпляр | ConfigMap `assistant-routes` из `flux/assistant-routes.yaml` |
+| Ключи экземпляров | `Secret/assistant-keys` (`work`, `personal`) |
 
-## Voice routing: приватные values
+Токены монтируются файлами (`*_TOKEN_FILE`) и перечитываются при каждом
+использовании, поэтому ротация не требует рестарта. Probe — только TCP
+`:8643`: exec-probe в distroless не работает. Под занимает host-порт 8643 и
+становится готов только после того, как прежний владелец порта завершился.
 
-Маршрутизация профиля включается только переменными контейнера
-`voice-proxy` (`workloads.hermes.containers[1]`); без них прокси работает без
-маршрутизации.
+Профиль `personal` и запросы без профиля (`GET /v1/models`, health) идут в
+`agent-host-personal`, `work` — в `agent-host-work`; голос попадает в
+закреплённую сессию «Колонка» экземпляра.
 
-В `runtime_values` (OpenBao `secret/k8s/flux-system/runtime-values`) нужны адреса и ссылки на
-секреты; значения токенов остаются в Kubernetes Secrets:
+## Images и CI
 
-```yaml
-workloads:
-  hermes:
-    containers:
-      - name: gateway   # без изменений
-        # ...
-      - name: voice-proxy
-        env:
-          - {name: HERMES_HA_URL, value: "http://192.0.2.28:8123"}
-          - name: HERMES_HA_TOKEN
-            valueFrom: {secretKeyRef: {name: hermes-environment, key: HERMES_HA_TOKEN}}
-          - {name: HERMES_VOICE_GATEWAY_URL,
-             value: "http://mcp-gateway.home-assistant.svc.cluster.local:8080"}
-          - name: HERMES_VOICE_GATEWAY_TOKEN
-            valueFrom: {secretKeyRef: {name: mcp-gateway-voice, key: token}}
-          - {name: HERMES_SCHEDULER_URL,
-             value: "http://scheduler.home-assistant.svc.cluster.local:8098"}
-          - name: HERMES_SCHEDULER_TOKEN
-            valueFrom: {secretKeyRef: {name: scheduler-auth, key: service_token}}
-          - {name: HERMES_VOICE_QUEUE, value: "1"}
-          - {name: HERMES_VOICE_MEDIA_PLAYER,
-             value: "media_player.iandeks_stantsiia_midi_media_player"}
-        volumeMounts: []   # *_FILE не нужен, если токены приходят через env
-```
+Юнит `voice-runtime` (`platform/ci/units.mjs`) собирает Bazel-образы
+`voice-proxy`, `health-exporter` и `home-deploy` (карта
+`deploy.bazel_images`). `deploy-home` только пинует проверенные digest'ы; Flux
+(`HelmRelease/runtime`) обновляет релиз, post-upgrade hook проверяет Assist
+через `conversation.assistant` (`home-deploy assist-smoke`) и при провале
+откатывает релиз на прежнюю ревизию. Сборка без новых digest'ов не перезапускает
+контур.
 
-`Secret/mcp-gateway-voice` уже создаётся ESO в namespace `home-assistant`;
-`Secret/scheduler-auth` (`key: service_token`) создаётся ESO для scheduler и
-используется сервисными вызовами; app-токен «Мама» остаётся в `key: token`. `HERMES_HA_TOKEN` уже есть в
-`Secret/hermes-environment`. Pod Hermes работает с `hostNetwork`, поэтому
-NetworkPolicy на него не действует; scheduler тоже не имеет ingress-policy,
-a egress к `mcp-gateway:8080`, `scheduler:8098` и HA `:8123` разрешён. Новых
-сетевых правил для очереди не требуется. Probe контейнера `voice-proxy` —
-только TCP:
+Health exporter — Rust-бинарник `health-exporter/crates/health-exporter`
+(`//projects/home-assistant/deploy/health-exporter:health-exporter_image`):
+метрики `up` по endpoint'ам, порт 9116, цели из переменных `ENDPOINT_HOST_*`.
+PostRenderer задаёт ему image, command и пустые `volumeMounts`/`volumes`,
+поэтому приватные values менять не нужно.
 
-```yaml
-          - name: voice-proxy
-            # ...
-            readinessProbe:
-              tcpSocket: {port: 8643}
-```
+## Storage
 
-Exec-probe (`sh -c`, интерпретаторы) в distroless-образе не работает.
-Обновляет приватные values оператор; в Git их нет. Полный
-контракт переменных — в `solutions/voice-proxy/README.md`. Если понадобится
-файловый вариант, используйте `HERMES_HA_TOKEN_FILE`,
-`HERMES_VOICE_GATEWAY_TOKEN_FILE` и `HERMES_SCHEDULER_TOKEN_FILE` с тем же
-Secret в volume.
+`apply-runtime.sh` применяет storage (PV/PVC) через `kubectl`, workloads — Flux.
+Для ручного полного apply нужен digest exporter'а
+`HEALTH_EXPORTER_IMAGE=ghcr.io/proflyder/health-exporter@sha256:…`. PV/PVC
+помечены `helm.sh/resource-policy: keep` и не входят в Helm-релиз.
 
-## Storage и CI
-
-`apply-runtime.sh` применяет storage (PV/PVC) через `kubectl`, а workloads —
-через Helm. Для ручного полного apply нужен digest exporter'а:
-`HEALTH_EXPORTER_IMAGE=ghcr.io/proflyder/health-exporter@sha256:…`
-(`kubectl -n home-assistant get deployment runtime-health-exporter -o jsonpath='{.spec.template.spec.containers[0].image}'`). PV/PVC помечены `helm.sh/resource-policy: keep` и не входят в
-Helm-релиз: их применяет администратор (`apply-runtime.sh`), а Flux владеет
-только namespace-scoped workloads. OpenBao
-`secret/k8s/flux-system/runtime-values` (поле `values`) содержит приватные
-values без токенов (они остаются в Kubernetes Secrets); ESO создаёт
-`Secret/runtime-values` для `valuesFrom`. Ручной `hermes rollout` остаётся
-аварийным путём.
-
-## Перенос Hermes home
-
-При перемещении state из native home в `/opt/data` старые API binding receipts
-сохраняют абсолютный profile_id и дают HTTP 409 `profile_mismatch` для прежних
-разговоров. `rebase_hermes_state.py` переносит только структурированные поля
-`profile_id` в JSON `state_meta`; не меняет сообщения/auth и оставляет SQLite
-backup. Выполнять только при остановленном gateway и с известным старым home.
-Не лечить эту ошибку удалением state.db или историй разговоров.
+Том выведенного прежнего личного ассистента остаётся в storage приватных
+values и на узле; где он лежит и как забэкаплен — `docs/DECISIONS.md`,
+решение 75.
 
 ## Проверки
 
@@ -156,7 +86,6 @@ backup. Выполнять только при остановленном gatewa
 python3 -m unittest discover -s projects/home-assistant/deploy -p 'test_*.py' -v
 bazel test //platform/deploy-rs/...
 cargo test -p health-exporter
-bazel test //projects/home-assistant/deploy/health-exporter/...
 cargo test -p voice-proxy
 helm lint projects/home-assistant/deploy/chart
 helm lint projects/home-assistant/observability/chart
@@ -165,4 +94,4 @@ helm lint projects/home-assistant/observability/chart
 Health exporter проверяет только TCP connect и экспортирует
 `home_endpoint_up{endpoint="..."}`; это не измерение end-to-end voice latency.
 Полные live проверки — `e2e/kubernetes_runtime.py`, `e2e/wyoming_smoke.py`
-и HA/Hermes E2E в `../e2e/`. [Эксплуатация](../../../docs/KUBERNETES-OPERATIONS.md).
+и HA E2E в `../e2e/`. [Эксплуатация](../../../docs/KUBERNETES-OPERATIONS.md).

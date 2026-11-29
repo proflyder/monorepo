@@ -14,7 +14,7 @@ ssh -F ~/.ssh/home-lab/config k3s 'sudo -n k3s kubectl get pods -A'
 
 Голый `kubectl`/`helm` на рабочей машине смотрит в чужие кластеры — не
 использовать. API `6443`, kubelet `10250`, node-exporter `9100`, health
-`9116`, Hermes config-drift `9118` и VXLAN `8472/udp` закрыты от обычного LAN
+`9116` и VXLAN `8472/udp` закрыты от обычного LAN
 host-firewall'ом (`projects/home/kubernetes/management-firewall/`, ручной);
 `80/443` открыты LAN/VPN и обслуживаются Traefik (`Middleware/home-allowlist`).
 
@@ -22,7 +22,7 @@ host-firewall'ом (`projects/home/kubernetes/management-firewall/`, ручно�
 
 - `/srv/k3s/runtime` — K3s data, containerd, datastore (SQLite).
 - `/srv/k3s/volumes/*` — app PV (local-path, `Retain`), в т.ч.
-  `runtime-hermes` (Hermes `/opt/data`) и `openbao{,-backups}`.
+  `openbao{,-backups}` и том выведенного прежнего ассистента (решение 75).
 - `/srv/k3s/recovery` — закрытые recovery-файлы.
 - `runtime-ha` — архив старого HA Container, не активный writer.
 
@@ -75,51 +75,24 @@ mise run helm -- template runtime projects/home-assistant/deploy/chart \
 storage schema одновременно. Один Deployment = один writer. Helm rollback не
 откатывает SQLite/auth/state.
 
-## Автодеплой Hermes / voice-proxy / health exporter
+## Автодеплой voice-proxy / health exporter
 
-Юнит `hermes` (`hermes` — Docker; `voice-proxy`, `health-exporter`,
-`home-deploy` — Bazel/rules_oci) катит Flux через `HelmRelease/runtime`:
+Юнит `voice-runtime` (Bazel-образы `voice-proxy`, `health-exporter`,
+`home-deploy`) катит Flux (`app-voice-runtime`) через `HelmRelease/runtime`:
 
 1. `valuesFrom` читает `Secret/runtime-values` (ESO из
-   `secret/k8s/flux-system/runtime-values`, поле `values`);
-2. `postRenderers` подставляют `${HERMES_IMAGE}`, `${VOICE_PROXY_IMAGE}`,
-   `${HEALTH_EXPORTER_IMAGE}`, `${HOME_DEPLOY_IMAGE}`, `${HERMES_CONFIG_IMAGE}`
-   из pins; неизменный digest не даёт rollout;
-3. `hermes-config` добавляет initContainer `render-config` (overlay из
-   `projects/home-assistant/hermes/personal` → `/opt/data`, fail-closed) и sidecar
-   `config-drift` (`:9118`); приватные значения рендера —
-   `Secret/hermes-config-private` из `k8s/home-assistant/hermes-config`
-   (поле `private.yaml`);
-4. post-upgrade hook (`chart/templates/smoke-hook.yaml`,
-   `home-deploy hermes assist-smoke`) проверяет rollout, health exporter,
-   Assist через `conversation.hermes_agent` и voice-proxy; HA-токен — из
-   Secret `ha-bridge-ha`;
-5. `remediation.strategy: rollback` возвращает прежнюю ревизию при провале.
+   `secret/k8s/flux-system/runtime-values`, поле `values`): STT/TTS и
+   exporter; chart рендерит только workloads из `privateWorkloads`;
+2. values HelmRelease включают `voiceProxy` (`${VOICE_PROXY_IMAGE}`,
+   `${HAOS_IP}`), postRenderer пинует `${HEALTH_EXPORTER_IMAGE}`, smoke —
+   `${HOME_DEPLOY_IMAGE}`; неизменный digest не даёт rollout;
+3. post-upgrade hook (`chart/templates/smoke-hook.yaml`,
+   `home-deploy assist-smoke`) проверяет Assist через `conversation.assistant`
+   (voice-proxy → agent-host-personal); HA-токен — из Secret `ha-bridge-ha`;
+4. `remediation.strategy: rollback` возвращает прежнюю ревизию при провале.
 
-Проверка после выката: init-логи `render-config` без ошибок,
-`hermes_config_drift_files 0` и `hermes_config_check_success 1`:
-
-```bash
-mise run kubectl -- -n home-assistant port-forward deploy/hermes 9118:9118
-curl -s localhost:9118/metrics | grep hermes_config
-```
-
-Откат — revert pins/PR (план: `mise run rollback hermes --dry-run`). Аварийный
-путь — `projects/home-assistant/deploy/rollout.sh` → `home-deploy hermes
-rollout` или `helm rollback runtime <revision>`:
-
-```bash
-mise run secrets:exec -- -P kube exec -- platform/workstation/with-kube-tunnel.sh \
-  home-deploy hermes rollout \
-    --values-file "$RUNTIME_PRIVATE_VALUES" \
-    --hermes-digest sha256:… --voice-proxy-digest sha256:… \
-    --exporter-digest sha256:… \
-    --smoke-image ghcr.io/proflyder/home-deploy@sha256:… \
-    --state-dir /tmp/hermes-state
-```
-
-`--force` — upgrade при тех же digest'ах, `--simulate-smoke-failure` —
-проверка отката.
+Откат — revert pins/PR (план: `mise run rollback voice-runtime --dry-run`).
+Аварийный путь — `mise run helm -- -n home-assistant rollback runtime <revision>`.
 
 ## Observability
 

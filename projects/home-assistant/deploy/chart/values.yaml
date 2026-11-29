@@ -1,5 +1,15 @@
 nodeName: ""
 storage: {}
 workloads: {}
-hermesConfigDrift:
+privateWorkloads:
+  - gigaam
+  - whisper
+  - piper
+  - runtime-health-exporter
+voiceProxy:
   enabled: false
+  image: ""
+  haUrl: ""
+  port: 8643
+  gatewayUrl: http://mcp-gateway.home-assistant.svc.cluster.local:8080
+  schedulerUrl: http://scheduler.home-assistant.svc.cluster.local:8098

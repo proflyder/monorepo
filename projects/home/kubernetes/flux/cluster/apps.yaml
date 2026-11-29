@@ -297,7 +297,7 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: app-hermes
+  name: app-voice-runtime
   namespace: flux-system
 spec:
   interval: 1m
@@ -326,11 +326,11 @@ spec:
       namespace: flux-system
     - apiVersion: external-secrets.io/v1
       kind: ExternalSecret
-      name: hermes-config-private
+      name: ha-service-token
       namespace: home-assistant
     - apiVersion: apps/v1
       kind: Deployment
-      name: hermes
+      name: voice-proxy
       namespace: home-assistant
     - apiVersion: apps/v1
       kind: Deployment
@@ -401,6 +401,7 @@ spec:
   dependsOn:
     - name: platform
     - name: home-app-pins
+    - name: app-voice-runtime
   postBuild:
     substitute:
       AGENT_HOST_INSTANCE: personal

@@ -5,8 +5,8 @@ use home_app_auth::Module;
 use home_chat::model::{Message, Role, Status};
 use tokio_util::sync::CancellationToken;
 
+use super::sse::SseParser;
 use crate::assistants::Upstream;
-use crate::chat::hermes::SseParser;
 use crate::push::PushApi;
 
 pub const RECONNECT_DELAY: Duration = Duration::from_secs(5);

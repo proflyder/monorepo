@@ -31,11 +31,11 @@ Alloy собирает CRI-логи kube-system/monitoring и `currency-bot`, и
 собственный Pod. Redaction вырезает Bearer/`token=`/`password=`/`api_key=`
 маркеры и Telegram bot token (`<digits>:<35 chars>`); контракт проверяется
 `projects/home-assistant/deploy/test_charts.py::AlloyPrivacy`.
-Тексты речи, запросы/ответы Hermes и приватные данные HA не собираются.
+Тексты речи, запросы/ответы ассистентов и приватные данные HA не собираются.
 Расширение списка источников требует отдельной проверки содержимого, одной
 redaction regex недостаточно. Алерты уходят во внешний канал — Telegram через
-`k8s/home-assistant/hermes-environment` (`TELEGRAM_BOT_TOKEN`,
-`TELEGRAM_ALLOWED_USERS`, отдельный инфра-бот). Watchdog-пинг в heartbeat
+`k8s/home-assistant/assistant-telegram` (`token`, `owner_id`, личный бот
+ассистента; ответ на алерт цитатой уходит личному agent-host). Watchdog-пинг в heartbeat
 имеет таймаут вебхука 10 с, а стандартные алерты доставки Alertmanager
 исключают `integration="webhook"`; постоянные сбои пинга ловит
 `HeartbeatPingFailing`.

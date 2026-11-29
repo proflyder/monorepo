@@ -12,7 +12,6 @@ configMapGenerator:
     files:
       - catalog.yaml
       - bb-targets.yaml
-      - chat-prompt.txt
       - assistants.yaml
 patches:
   - target:

@@ -116,7 +116,7 @@ fn respond(request: &Request) -> String {
         return http_response(
             "200 OK",
             "application/json",
-            r#"{"object":"list","data":[{"id":"hermes-agent","object":"model"}]}"#,
+            r#"{"object":"list","data":[{"id":"agent","object":"model"}]}"#,
         );
     }
     let payload: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
@@ -129,11 +129,11 @@ fn respond(request: &Request) -> String {
     }
     if payload["stream"] == true {
         let body = [
-            r#"data: {"id":"chatcmpl-contract","object":"chat.completion.chunk","created":1000,"model":"hermes-agent","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}"#,
+            r#"data: {"id":"chatcmpl-contract","object":"chat.completion.chunk","created":1000,"model":"agent","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}"#,
             "",
-            r#"data: {"id":"chatcmpl-contract","object":"chat.completion.chunk","created":1000,"model":"hermes-agent","choices":[{"index":0,"delta":{"content":"Привет."},"finish_reason":null}]}"#,
+            r#"data: {"id":"chatcmpl-contract","object":"chat.completion.chunk","created":1000,"model":"agent","choices":[{"index":0,"delta":{"content":"Привет."},"finish_reason":null}]}"#,
             "",
-            r#"data: {"id":"chatcmpl-contract","object":"chat.completion.chunk","created":1000,"model":"hermes-agent","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
+            r#"data: {"id":"chatcmpl-contract","object":"chat.completion.chunk","created":1000,"model":"agent","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
             "",
             "data: [DONE]",
             "",
@@ -145,7 +145,7 @@ fn respond(request: &Request) -> String {
     http_response(
         "200 OK",
         "application/json",
-        r#"{"id":"chatcmpl-contract","object":"chat.completion","created":1000,"model":"hermes-agent","choices":[{"index":0,"message":{"role":"assistant","content":"Привет."},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}"#,
+        r#"{"id":"chatcmpl-contract","object":"chat.completion","created":1000,"model":"agent","choices":[{"index":0,"message":{"role":"assistant","content":"Привет."},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}"#,
     )
 }
 

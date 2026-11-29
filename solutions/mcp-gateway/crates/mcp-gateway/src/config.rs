@@ -17,7 +17,6 @@ pub const DEFAULT_TIMEZONE: &str = "Asia/Almaty";
 pub const DEFAULT_BB_TIMEOUT: Duration = Duration::from_secs(15);
 pub const DEFAULT_BB_USER: &str = "bb";
 pub const DEFAULT_CHAT_DB: &str = "/var/lib/mcp-gateway/chat.db";
-pub const DEFAULT_CHAT_SESSION: &str = "home-app";
 pub const DEFAULT_CHAT_MEDIA_DIR: &str = "/var/lib/mcp-gateway/media";
 
 #[derive(Debug, Clone)]
@@ -77,14 +76,7 @@ pub struct Config {
     pub push_token: String,
 
     pub chat_db: String,
-    pub chat_hermes_url: String,
-    pub chat_hermes_token_file: String,
-    pub chat_hermes_token: String,
-    pub chat_session: String,
-    pub chat_prompt_file: String,
-    pub chat_prompt: String,
     pub chat_media_dir: String,
-    pub chat_stt_addrs: Vec<String>,
     pub chat_alerts_token_file: String,
     pub chat_alerts_token: String,
     pub assistants_file: String,
@@ -151,14 +143,7 @@ impl Config {
             push_service_token_file: trimmed(getenv, "MCP_PUSH_SERVICE_TOKEN_FILE"),
             push_token: String::new(),
             chat_db: value_or(getenv, "MCP_CHAT_DB", DEFAULT_CHAT_DB),
-            chat_hermes_url: trimmed(getenv, "MCP_CHAT_HERMES_URL"),
-            chat_hermes_token_file: trimmed(getenv, "MCP_CHAT_HERMES_TOKEN_FILE"),
-            chat_hermes_token: String::new(),
-            chat_session: value_or(getenv, "MCP_CHAT_SESSION", DEFAULT_CHAT_SESSION),
-            chat_prompt_file: trimmed(getenv, "MCP_CHAT_PROMPT_FILE"),
-            chat_prompt: String::new(),
             chat_media_dir: value_or(getenv, "MCP_CHAT_MEDIA_DIR", DEFAULT_CHAT_MEDIA_DIR),
-            chat_stt_addrs: split_list(&trimmed(getenv, "MCP_CHAT_STT_ADDRS")),
             chat_alerts_token_file: trimmed(getenv, "MCP_CHAT_ALERTS_TOKEN_FILE"),
             chat_alerts_token: String::new(),
             assistants_file: trimmed(getenv, "MCP_ASSISTANTS_FILE"),
@@ -329,25 +314,12 @@ fn app_api_flag(getenv: &Getenv<'_>) -> Result<bool, String> {
 }
 
 fn load_chat_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), String> {
-    if cfg.chat_hermes_url.is_empty() {
+    if cfg.assistants_file.is_empty() {
         return Ok(());
     }
     if !cfg.app_api {
-        return Err("MCP_CHAT_HERMES_URL requires MCP_APP_API=true".to_owned());
+        return Err("MCP_ASSISTANTS_FILE requires MCP_APP_API=true".to_owned());
     }
-    if cfg.chat_hermes_token_file.is_empty() || cfg.chat_prompt_file.is_empty() {
-        return Err(
-            "MCP_CHAT_HERMES_URL requires MCP_CHAT_HERMES_TOKEN_FILE and MCP_CHAT_PROMPT_FILE"
-                .to_owned(),
-        );
-    }
-    cfg.chat_hermes_token = read_secret(
-        read_file,
-        &cfg.chat_hermes_token_file,
-        "MCP_CHAT_HERMES_TOKEN_FILE",
-    )?;
-    let prompt = read_file(&cfg.chat_prompt_file)
-        .map_err(|error| format!("MCP_CHAT_PROMPT_FILE: {error}"))?;
     if !cfg.chat_alerts_token_file.is_empty() {
         let token = read_secret(
             read_file,
@@ -359,19 +331,10 @@ fn load_chat_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), Str
         }
         cfg.chat_alerts_token = token;
     }
-    String::from_utf8_lossy(&prompt)
-        .trim()
-        .clone_into(&mut cfg.chat_prompt);
-    if cfg.chat_prompt.is_empty() {
-        return Err("MCP_CHAT_PROMPT_FILE is empty".to_owned());
-    }
     load_assistants(cfg, read_file)
 }
 
 fn load_assistants(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), String> {
-    if cfg.assistants_file.is_empty() {
-        return Ok(());
-    }
     let text =
         read_file(&cfg.assistants_file).map_err(|error| format!("MCP_ASSISTANTS_FILE: {error}"))?;
     let directory = crate::assistants::Directory::parse(&String::from_utf8_lossy(&text), |path| {
@@ -647,12 +610,14 @@ mod tests {
     }
 
     #[test]
-    fn chat_needs_the_app_token_relay_token_and_prompt() {
+    fn chat_needs_the_app_api_and_reads_the_assistant_directory() {
         let read = |path: &str| {
             Ok(match path {
-                "/app" => b"app".to_vec(),
-                "/relay" => b"relay\n".to_vec(),
-                "/prompt" => b" prompt \n".to_vec(),
+                "/assistants" => {
+                    b"default: personal\ninstances:\n  personal:\n    title: Personal\n    url: http://personal:8642\n    token_file: /personal\n".to_vec()
+                }
+                "/personal" => b"personal-key\n".to_vec(),
+                "/alerts" => b"alerts".to_vec(),
                 _ => b"mcp".to_vec(),
             })
         };
@@ -662,23 +627,18 @@ mod tests {
             ("MCP_APP_API", "true"),
             ("MCP_SCHEDULER_URL", "http://scheduler:8098"),
             ("MCP_SCHEDULER_SERVICE_TOKEN_FILE", "/scheduler"),
-            ("MCP_CHAT_HERMES_URL", "http://relay:8644"),
-            ("MCP_CHAT_HERMES_TOKEN_FILE", "/relay"),
-            ("MCP_CHAT_PROMPT_FILE", "/prompt"),
+            ("MCP_ASSISTANTS_FILE", "/assistants"),
+            ("MCP_CHAT_ALERTS_TOKEN_FILE", "/alerts"),
         ];
         let config = Config::load_from(&env(&full), &read).expect("config");
-        assert_eq!(config.chat_hermes_token, "relay");
-        assert_eq!(config.chat_prompt, "prompt");
-        assert_eq!(config.chat_session, DEFAULT_CHAT_SESSION);
+        let directory = config.assistants.expect("assistants");
+        assert_eq!(directory.default, "personal");
+        assert_eq!(directory.entries[0].upstream.token, "personal-key");
+        assert_eq!(config.chat_alerts_token, "alerts");
         assert_eq!(config.chat_db, DEFAULT_CHAT_DB);
-        let without_app = [full[0], full[1], full[5], full[6], full[7]];
-        let error = Config::load_from(&env(&without_app), &read).expect_err("no app token");
+        let without_app = [full[0], full[1], full[5]];
+        let error = Config::load_from(&env(&without_app), &read).expect_err("no app api");
         assert!(error.contains("MCP_APP_API"), "{error}");
-        let without_prompt = [
-            full[0], full[1], full[2], full[3], full[4], full[5], full[6],
-        ];
-        let error = Config::load_from(&env(&without_prompt), &read).expect_err("no prompt");
-        assert!(error.contains("MCP_CHAT_PROMPT_FILE"), "{error}");
     }
 
     #[test]

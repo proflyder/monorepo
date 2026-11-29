@@ -1,7 +1,7 @@
 # projects/station
 
 Проект физической станции: Pulsar, ADB/SSH, OTA/ADB fortress, egress guard,
-BLE gateway и provisioning. HA-конфиг, MA, TTS, STT и Hermes сюда не входят
+BLE gateway и provisioning. HA-конфиг, MA, TTS, STT и ассистенты сюда не входят
 (`projects/home-assistant`).
 
 ```text

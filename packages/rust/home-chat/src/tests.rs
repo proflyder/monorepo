@@ -21,7 +21,7 @@ const NOW: i64 = 1_795_129_665_000;
 const DEFAULT_SESSION: &str = "home-app";
 
 #[derive(Default)]
-struct ScriptedHermes {
+struct ScriptedTurns {
     scripts: Mutex<Vec<Vec<TurnEvent>>>,
     seen: Mutex<Vec<Value>>,
     sessions: Mutex<Vec<String>>,
@@ -29,7 +29,7 @@ struct ScriptedHermes {
     title: Mutex<Option<String>>,
 }
 
-impl ScriptedHermes {
+impl ScriptedTurns {
     fn with(scripts: Vec<Vec<TurnEvent>>) -> Arc<Self> {
         Arc::new(Self {
             scripts: Mutex::new(scripts.into_iter().rev().collect()),
@@ -38,7 +38,7 @@ impl ScriptedHermes {
     }
 }
 
-impl TurnApi for ScriptedHermes {
+impl TurnApi for ScriptedTurns {
     fn run<'a>(&'a self, turn: Turn<'a>, sink: mpsc::Sender<TurnEvent>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             self.sessions
@@ -112,19 +112,19 @@ fn media_dir() -> (tempfile::TempDir, Arc<MediaStore>) {
     (dir, media)
 }
 
-fn chat_with(store: Arc<Store>, hermes: Arc<ScriptedHermes>) -> Arc<Chat> {
-    chat_with_media(store, hermes, None)
+fn chat_with(store: Arc<Store>, turns: Arc<ScriptedTurns>) -> Arc<Chat> {
+    chat_with_media(store, turns, None)
 }
 
 fn chat_with_media(
     store: Arc<Store>,
-    hermes: Arc<ScriptedHermes>,
+    turns: Arc<ScriptedTurns>,
     media: Option<Arc<MediaStore>>,
 ) -> Arc<Chat> {
     Chat::start(Options {
         default_session: DEFAULT_SESSION.to_owned(),
         store,
-        turns: hermes,
+        turns,
         media,
         stt: Some(Arc::new(FixedStt("включи свет в гостиной"))),
         push: None,
@@ -202,7 +202,7 @@ async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (St
 
 #[tokio::test]
 async fn a_turn_streams_and_matches_the_app_contract() {
-    let hermes = ScriptedHermes::with(vec![
+    let turns = ScriptedTurns::with(vec![
         vec![
             TurnEvent::Delta("Свет ".to_owned()),
             TurnEvent::Delta("включён.".to_owned()),
@@ -212,7 +212,7 @@ async fn a_turn_streams_and_matches_the_app_contract() {
     ]);
     let chat = chat_with(
         Arc::new(Store::in_memory().expect("store")),
-        Arc::clone(&hermes),
+        Arc::clone(&turns),
     );
     let mut events = chat.subscribe();
     let app: Router = super::router(Arc::clone(&chat));
@@ -248,7 +248,7 @@ async fn a_turn_streams_and_matches_the_app_contract() {
     assert_eq!(status, StatusCode::OK);
     settled(&chat, second["reply"]["id"].as_str().expect("reply id")).await;
     assert_eq!(
-        hermes.seen.lock().expect("seen").clone(),
+        turns.seen.lock().expect("seen").clone(),
         vec![
             json!("Включи свет"),
             json!("[Ответ на сообщение (assistant): «Свет **включён**.»]\nГде?")
@@ -279,7 +279,7 @@ async fn a_turn_streams_and_matches_the_app_contract() {
 async fn invalid_requests_answer_with_resource_keys() {
     let chat = chat_with(
         Arc::new(Store::in_memory().expect("store")),
-        ScriptedHermes::with(vec![]),
+        ScriptedTurns::with(vec![]),
     );
     let app: Router = super::router(chat);
     let (status, body) = call(
@@ -323,14 +323,14 @@ async fn invalid_requests_answer_with_resource_keys() {
 
 #[tokio::test]
 async fn a_failed_reply_keeps_partial_text_and_can_be_retried() {
-    let hermes = ScriptedHermes::with(vec![
+    let turns = ScriptedTurns::with(vec![
         vec![
             TurnEvent::Delta("Начал".to_owned()),
             TurnEvent::Failed(ErrorKey::ChatUpstreamFailed),
         ],
         vec![TurnEvent::Completed("Готово.".to_owned())],
     ]);
-    let chat = chat_with(Arc::new(Store::in_memory().expect("store")), hermes);
+    let chat = chat_with(Arc::new(Store::in_memory().expect("store")), turns);
     let app: Router = super::router(Arc::clone(&chat));
     chat.send(&request("c-1", "Проверь", None)).expect("send");
     let failed = settled(&chat, "m_0002").await;
@@ -382,11 +382,11 @@ async fn a_restart_fails_interrupted_turns_and_resumes_pending_ones() {
             },
         )
         .expect("update");
-    let hermes = ScriptedHermes::with(vec![vec![TurnEvent::Completed("ok".to_owned())]]);
+    let turns = ScriptedTurns::with(vec![vec![TurnEvent::Completed("ok".to_owned())]]);
     let chat = Chat::start(Options {
         default_session: DEFAULT_SESSION.to_owned(),
         store: Arc::clone(&store),
-        turns: hermes,
+        turns,
         media: None,
         stt: None,
         push: None,
@@ -405,8 +405,8 @@ async fn a_restart_fails_interrupted_turns_and_resumes_pending_ones() {
 
 #[tokio::test]
 async fn the_event_stream_replays_changes_after_the_cursor() {
-    let hermes = ScriptedHermes::with(vec![vec![TurnEvent::Completed("ok".to_owned())]]);
-    let chat = chat_with(Arc::new(Store::in_memory().expect("store")), hermes);
+    let turns = ScriptedTurns::with(vec![vec![TurnEvent::Completed("ok".to_owned())]]);
+    let chat = chat_with(Arc::new(Store::in_memory().expect("store")), turns);
     chat.send(&request("c-1", "hi", None)).expect("send");
     settled(&chat, "m_0002").await;
     let all = chat.snapshot(0).expect("snapshot");
@@ -468,11 +468,11 @@ fn second_of_speech() -> Vec<u8> {
 
 #[tokio::test]
 async fn a_voice_message_is_transcribed_by_stt_and_sent_as_text() {
-    let hermes = ScriptedHermes::with(vec![vec![TurnEvent::Completed("Включил.".to_owned())]]);
+    let turns = ScriptedTurns::with(vec![vec![TurnEvent::Completed("Включил.".to_owned())]]);
     let (_dir, media) = media_dir();
     let chat = chat_with_media(
         Arc::new(Store::in_memory().expect("store")),
-        Arc::clone(&hermes),
+        Arc::clone(&turns),
         Some(media),
     );
     let app: Router = super::router(Arc::clone(&chat));
@@ -489,7 +489,7 @@ async fn a_voice_message_is_transcribed_by_stt_and_sent_as_text() {
     assert_eq!(status, StatusCode::OK, "{sent}");
     settled(&chat, sent["reply"]["id"].as_str().expect("reply")).await;
     assert_eq!(
-        hermes.seen.lock().expect("seen").clone(),
+        turns.seen.lock().expect("seen").clone(),
         vec![json!("[Голосовое сообщение]: включи свет в гостиной\n")]
     );
     let voice = chat
@@ -523,12 +523,12 @@ async fn a_voice_message_is_transcribed_by_stt_and_sent_as_text() {
 }
 
 #[tokio::test]
-async fn an_image_goes_to_hermes_as_a_vision_part_with_its_caption() {
-    let hermes = ScriptedHermes::with(vec![vec![TurnEvent::Completed("Это плата.".to_owned())]]);
+async fn an_image_goes_to_the_assistant_as_a_vision_part_with_its_caption() {
+    let turns = ScriptedTurns::with(vec![vec![TurnEvent::Completed("Это плата.".to_owned())]]);
     let (_dir, media) = media_dir();
     let chat = chat_with_media(
         Arc::new(Store::in_memory().expect("store")),
-        Arc::clone(&hermes),
+        Arc::clone(&turns),
         Some(media),
     );
     let app: Router = super::router(Arc::clone(&chat));
@@ -543,7 +543,7 @@ async fn an_image_goes_to_hermes_as_a_vision_part_with_its_caption() {
     .await;
     assert_eq!(sent["message"]["kind"], "image");
     settled(&chat, sent["reply"]["id"].as_str().expect("reply")).await;
-    let seen = hermes.seen.lock().expect("seen").clone();
+    let seen = turns.seen.lock().expect("seen").clone();
     assert_eq!(seen[0][0], json!({"type": "text", "text": "Что это?"}));
     assert_eq!(
         seen[0][1]["image_url"]["url"],
@@ -556,7 +556,7 @@ async fn uploads_are_validated() {
     let (_dir, media) = media_dir();
     let chat = chat_with_media(
         Arc::new(Store::in_memory().expect("store")),
-        ScriptedHermes::with(vec![]),
+        ScriptedTurns::with(vec![]),
         Some(media),
     );
     let app: Router = super::router(chat);
@@ -661,11 +661,11 @@ impl ChatPush for RecordingPush {
     }
 }
 
-fn alerting_chat(hermes: Arc<ScriptedHermes>, push: Arc<RecordingPush>) -> Arc<Chat> {
+fn alerting_chat(turns: Arc<ScriptedTurns>, push: Arc<RecordingPush>) -> Arc<Chat> {
     Chat::start(Options {
         default_session: DEFAULT_SESSION.to_owned(),
         store: Arc::new(Store::in_memory().expect("store")),
-        turns: hermes,
+        turns,
         media: None,
         stt: None,
         push: Some(push),
@@ -703,10 +703,10 @@ async fn settle_tasks() {
 #[tokio::test]
 async fn alerts_become_cards_that_resolve_in_place_and_push_once() {
     let push = Arc::new(RecordingPush::default());
-    let hermes = ScriptedHermes::with(vec![vec![TurnEvent::Completed(
+    let turns = ScriptedTurns::with(vec![vec![TurnEvent::Completed(
         "Разбираюсь: OOMKilled.".to_owned(),
     )]]);
-    let chat = alerting_chat(Arc::clone(&hermes), Arc::clone(&push));
+    let chat = alerting_chat(Arc::clone(&turns), Arc::clone(&push));
     let alerts: Router = super::alerts_router(Arc::clone(&chat));
     let (status, body) = call(&alerts, "POST", "/v1/chat/alerts", Some(webhook("firing"))).await;
     assert_eq!(
@@ -749,7 +749,7 @@ async fn alerts_become_cards_that_resolve_in_place_and_push_once() {
     )
     .await;
     settled(&chat, sent["reply"]["id"].as_str().expect("reply")).await;
-    let prompt = hermes.seen.lock().expect("seen")[0]
+    let prompt = turns.seen.lock().expect("seen")[0]
         .as_str()
         .expect("text")
         .to_owned();
@@ -783,7 +783,7 @@ async fn alerts_become_cards_that_resolve_in_place_and_push_once() {
 #[tokio::test]
 async fn an_invalid_webhook_is_rejected() {
     let chat = alerting_chat(
-        ScriptedHermes::with(vec![]),
+        ScriptedTurns::with(vec![]),
         Arc::new(RecordingPush::default()),
     );
     let alerts: Router = super::alerts_router(chat);
@@ -802,13 +802,13 @@ async fn an_invalid_webhook_is_rejected() {
 
 #[tokio::test]
 async fn sessions_are_listed_newest_first_with_previews_and_route_turns() {
-    let hermes = ScriptedHermes::with(vec![vec![TurnEvent::Completed("Готово.".to_owned())]]);
+    let turns = ScriptedTurns::with(vec![vec![TurnEvent::Completed("Готово.".to_owned())]]);
     let clock = Arc::new(std::sync::atomic::AtomicI64::new(NOW));
     let tick = Arc::clone(&clock);
     let chat = Chat::start(Options {
         default_session: DEFAULT_SESSION.to_owned(),
         store: Arc::new(Store::in_memory().expect("store")),
-        turns: Arc::clone(&hermes) as Arc<dyn TurnApi>,
+        turns: Arc::clone(&turns) as Arc<dyn TurnApi>,
         media: None,
         stt: None,
         push: None,
@@ -843,7 +843,7 @@ async fn sessions_are_listed_newest_first_with_previews_and_route_turns() {
     assert_eq!(sent["message"]["sessionId"], id.as_str());
     settled(&chat, sent["reply"]["id"].as_str().expect("reply")).await;
     assert_eq!(
-        hermes.sessions.lock().expect("sessions").clone(),
+        turns.sessions.lock().expect("sessions").clone(),
         vec![id.clone()]
     );
 
@@ -881,10 +881,10 @@ async fn sessions_are_listed_newest_first_with_previews_and_route_turns() {
 
 #[tokio::test]
 async fn sessions_can_be_renamed_pinned_archived_and_deleted() {
-    let hermes = ScriptedHermes::with(Vec::new());
+    let turns = ScriptedTurns::with(Vec::new());
     let chat = chat_with(
         Arc::new(Store::in_memory().expect("store")),
-        Arc::clone(&hermes),
+        Arc::clone(&turns),
     );
     let app: Router = super::router(Arc::clone(&chat));
     let (_, created) = call(&app, "POST", "/v1/chat/sessions", None).await;
@@ -922,7 +922,7 @@ async fn sessions_can_be_renamed_pinned_archived_and_deleted() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     settle_tasks().await;
     assert_eq!(
-        hermes.calls.lock().expect("calls").clone(),
+        turns.calls.lock().expect("calls").clone(),
         vec![
             format!("patch {id} {{\"title\":\"Отпуск\"}}"),
             format!("delete {id}")
@@ -932,14 +932,14 @@ async fn sessions_can_be_renamed_pinned_archived_and_deleted() {
 
 #[tokio::test]
 async fn a_streaming_reply_can_be_stopped_and_retried() {
-    let hermes = ScriptedHermes::with(vec![
+    let turns = ScriptedTurns::with(vec![
         vec![
             TurnEvent::Delta("Начинаю".to_owned()),
             TurnEvent::Delta(HANG.to_owned()),
         ],
         vec![TurnEvent::Completed("Заново.".to_owned())],
     ]);
-    let chat = chat_with(Arc::new(Store::in_memory().expect("store")), hermes);
+    let chat = chat_with(Arc::new(Store::in_memory().expect("store")), turns);
     let app: Router = super::router(Arc::clone(&chat));
     let (_, sent) = call(
         &app,
@@ -989,7 +989,7 @@ async fn a_streaming_reply_can_be_stopped_and_retried() {
 
 #[tokio::test]
 async fn tool_activity_and_titles_reach_the_session_stream() {
-    let hermes = ScriptedHermes::with(vec![
+    let turns = ScriptedTurns::with(vec![
         vec![
             TurnEvent::Tool {
                 name: "ha_call".to_owned(),
@@ -1003,10 +1003,10 @@ async fn tool_activity_and_titles_reach_the_session_stream() {
         ],
         vec![TurnEvent::Completed("Куплю.".to_owned())],
     ]);
-    *hermes.title.lock().expect("title") = Some("Свет в гостиной".to_owned());
+    *turns.title.lock().expect("title") = Some("Свет в гостиной".to_owned());
     let chat = chat_with(
         Arc::new(Store::in_memory().expect("store")),
-        Arc::clone(&hermes),
+        Arc::clone(&turns),
     );
     let created = chat
         .create_session(&super::model::CreateSession::default())
@@ -1038,7 +1038,7 @@ async fn tool_activity_and_titles_reach_the_session_stream() {
     );
     assert_eq!(titles, vec![Some("Свет в гостиной".to_owned())]);
 
-    *hermes.title.lock().expect("title") = None;
+    *turns.title.lock().expect("title") = None;
     let second = chat
         .create_session(&super::model::CreateSession::default())
         .expect("session");
@@ -1110,7 +1110,7 @@ async fn a_legacy_transcript_becomes_the_default_session() {
     }
     let chat = chat_with(
         Arc::new(Store::open(&path).expect("store")),
-        ScriptedHermes::with(Vec::new()),
+        ScriptedTurns::with(Vec::new()),
     );
     let page = chat.page(None, None).expect("page");
     assert_eq!(page.messages.len(), 1);
@@ -1156,7 +1156,7 @@ async fn the_speaker_session_is_pinned_first_and_cannot_be_removed() {
     store
         .create_session("app_late", Some("Свежий"), NOW + 10_000)
         .expect("session");
-    let chat = chat_with_speaker(Arc::clone(&store), ScriptedHermes::with(Vec::new()));
+    let chat = chat_with_speaker(Arc::clone(&store), ScriptedTurns::with(Vec::new()));
     let sessions = chat.sessions(false).expect("sessions").sessions;
     assert_eq!(sessions[0].id, "speaker");
     assert_eq!(sessions[0].title.as_deref(), Some("Колонка"));
@@ -1174,7 +1174,7 @@ async fn the_speaker_session_is_pinned_first_and_cannot_be_removed() {
         chat.patch_session("speaker", &archive).map(|_| ()),
         Err(ErrorKey::ChatSessionProtected)
     );
-    let restarted = chat_with_speaker(store, ScriptedHermes::with(Vec::new()));
+    let restarted = chat_with_speaker(store, ScriptedTurns::with(Vec::new()));
     assert_eq!(
         restarted
             .sessions(false)
@@ -1192,7 +1192,7 @@ async fn conversations_move_between_stores_without_losses() {
     let source = Arc::new(Store::in_memory().expect("source"));
     let old = chat_with(
         Arc::clone(&source),
-        ScriptedHermes::with(vec![vec![TurnEvent::Completed("Готово.".to_owned())]]),
+        ScriptedTurns::with(vec![vec![TurnEvent::Completed("Готово.".to_owned())]]),
     );
     let sent = old.send(&request("c1", "Привет", None)).expect("send");
     settled(&old, &sent.reply.id).await;
@@ -1206,7 +1206,7 @@ async fn conversations_move_between_stores_without_losses() {
         })
         .collect();
     let target = Arc::new(Store::in_memory().expect("target"));
-    let new = chat_with_speaker(Arc::clone(&target), ScriptedHermes::with(Vec::new()));
+    let new = chat_with_speaker(Arc::clone(&target), ScriptedTurns::with(Vec::new()));
     let imported: usize = conversations
         .iter()
         .map(|conversation| new.import(conversation).expect("import"))
@@ -1232,7 +1232,7 @@ async fn an_unfinished_reply_is_imported_as_interrupted() {
     let source = Arc::new(Store::in_memory().expect("source"));
     let old = chat_with(
         Arc::clone(&source),
-        ScriptedHermes::with(vec![vec![TurnEvent::Delta(HANG.to_owned())]]),
+        ScriptedTurns::with(vec![vec![TurnEvent::Delta(HANG.to_owned())]]),
     );
     let sent = old.send(&request("c1", "Привет", None)).expect("send");
     tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1242,7 +1242,7 @@ async fn an_unfinished_reply_is_imported_as_interrupted() {
         session,
     };
     let target = Arc::new(Store::in_memory().expect("target"));
-    let new = chat_with_speaker(Arc::clone(&target), ScriptedHermes::with(Vec::new()));
+    let new = chat_with_speaker(Arc::clone(&target), ScriptedTurns::with(Vec::new()));
     new.import(&conversation).expect("import");
     let reply = target.get(&sent.reply.id).expect("get").expect("reply");
     assert_eq!(
@@ -1324,7 +1324,7 @@ async fn turns_queue_within_a_session_and_run_in_parallel_across_sessions() {
 async fn following_a_reply_collects_deltas_until_it_settles() {
     let chat = chat_with_speaker(
         Arc::new(Store::in_memory().expect("store")),
-        ScriptedHermes::with(vec![vec![
+        ScriptedTurns::with(vec![vec![
             TurnEvent::Delta("При".to_owned()),
             TurnEvent::Delta("вет".to_owned()),
             TurnEvent::Completed("Привет".to_owned()),

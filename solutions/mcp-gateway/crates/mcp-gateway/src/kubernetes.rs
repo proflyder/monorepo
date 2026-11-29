@@ -1134,11 +1134,11 @@ mod tests {
                             .push(record(&headers, query, Bytes::new()));
                         axum::Json(serde_json::json!({"items": [
                             {
-                                "metadata": {"name": "hermes-2"},
+                                "metadata": {"name": "piper-2"},
                                 "spec": {
                                     "nodeName": "node1",
                                     "containers": [
-                                        {"name": "hermes", "image": "ghcr.io/example/hermes@sha256:aaaa"},
+                                        {"name": "piper", "image": "ghcr.io/example/piper@sha256:aaaa"},
                                         {"name": "voice-proxy", "image": "ghcr.io/example/proxy@sha256:bbbb"}
                                     ]
                                 },
@@ -1147,7 +1147,7 @@ mod tests {
                                     "startTime": "2026-11-01T09:00:00Z",
                                     "containerStatuses": [
                                         {
-                                            "name": "hermes",
+                                            "name": "piper",
                                             "ready": true,
                                             "restartCount": 2,
                                             "state": {"waiting": {"reason": ""}},
@@ -1162,21 +1162,21 @@ mod tests {
                                     ]
                                 }
                             },
-                            {"metadata": {"name": "hermes-1"}, "status": {"phase": "Pending"}}
+                            {"metadata": {"name": "piper-1"}, "status": {"phase": "Pending"}}
                         ]}))
                     },
                 ),
             )
             .with_state(records.clone());
         let base = serve(app).await;
-        let labels = BTreeMap::from([("app".to_owned(), "hermes".to_owned())]);
+        let labels = BTreeMap::from([("app".to_owned(), "piper".to_owned())]);
         let pods = client(&base)
             .list_pods("home", &labels)
             .await
             .expect("pods");
         assert_eq!(pods.len(), 2);
-        assert_eq!(pods[0].name, "hermes-1");
-        assert_eq!(pods[1].name, "hermes-2");
+        assert_eq!(pods[0].name, "piper-1");
+        assert_eq!(pods[1].name, "piper-2");
         assert!(!pods[0].ready);
         assert!(!pods[1].ready);
         assert_eq!(pods[1].restarts, 9);
@@ -1184,14 +1184,14 @@ mod tests {
         assert!(pods[1].containers[0].last_terminated_at.is_some());
         assert_eq!(
             pods[1].containers[0].image,
-            "ghcr.io/example/hermes@sha256:aaaa"
+            "ghcr.io/example/piper@sha256:aaaa"
         );
         assert_eq!(
             records.lock().expect("lock")[0]
                 .query
                 .get("labelSelector")
                 .map(String::as_str),
-            Some("app=hermes")
+            Some("app=piper")
         );
     }
 

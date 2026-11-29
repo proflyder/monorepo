@@ -10,8 +10,6 @@ MANIFESTS = {
     (ROOT / "projects/home/kubernetes/scheduler/manifests/external-secrets.yaml"):
         {("home-assistant", "scheduler-auth"): "k8s/home-assistant/scheduler-auth",
          ("home-assistant", "ha-bridge-ha"): "k8s/home-assistant/ha-bridge-ha"},
-    (ROOT / "projects/home-assistant/deploy/manifests/external-secrets.yaml"):
-        {("home-assistant", "hermes-environment"): "k8s/home-assistant/hermes-environment"},
     (ROOT / "projects/home/kubernetes/ingress/routes/external-secret-cloudflare.yaml"):
         {("cert-manager", "cloudflare-api-token"): "k8s/cert-manager/cloudflare-api-token"},
     (ROOT / "projects/home/kubernetes/observability/manifests/external-secret-grafana-admin.yaml"):
@@ -55,7 +53,7 @@ class ExternalSecretsContracts(unittest.TestCase):
                     found[(ns, name)] = extract
                 self.assertEqual(found, expected)
 
-    def test_alertmanager_config_reads_the_hermes_bot_and_owner_chat(self):
+    def test_alertmanager_config_reads_the_assistant_bot_and_owner_chat(self):
         path = ROOT / "projects/home/kubernetes/observability/manifests/external-secret-alertmanager-telegram.yaml"
         docs = [d for d in yaml.safe_load_all(path.read_text()) if d]
         self.assertEqual(len(docs), 1)
@@ -66,8 +64,8 @@ class ExternalSecretsContracts(unittest.TestCase):
         self.assertEqual(spec["target"]["deletionPolicy"], "Retain")
         self.assertNotIn("dataFrom", spec)
         refs = {(d["remoteRef"]["key"], d["remoteRef"]["property"]) for d in spec["data"]}
-        self.assertEqual(refs, {("k8s/home-assistant/hermes-environment", "TELEGRAM_BOT_TOKEN"),
-                                ("k8s/home-assistant/hermes-environment", "TELEGRAM_ALLOWED_USERS"),
+        self.assertEqual(refs, {("k8s/home-assistant/assistant-telegram", "token"),
+                                ("k8s/home-assistant/assistant-telegram", "owner_id"),
                                 ("k8s/home-assistant/chat-alerts", "token"),
                                 ("k8s/monitoring/heartbeat", "url"),
                                 ("k8s/monitoring/heartbeat", "token")})
@@ -95,7 +93,7 @@ class ExternalSecretsContracts(unittest.TestCase):
         self.assertNotIn('Watchdog|InfoInhibitor', raw)
         self.assertIn('{{ `{{ template "telegram.home.message" . }}` }}', raw)
         self.assertIn("/etc/alertmanager/configmaps/alertmanager-templates/*.tmpl", raw)
-        self.assertIn('index (splitList "," .chat_ids) 0', raw)
+        self.assertIn("chat_id: {{ .owner_id | trim }}", raw)
         chat = receivers["telegram"]["webhook_configs"]
         self.assertEqual(len(chat), 1)
         self.assertEqual(chat[0]["url"], "http://mcp-gateway.home-assistant.svc.cluster.local:8080/v1/chat/alerts")

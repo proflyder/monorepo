@@ -159,10 +159,10 @@ class Routes(unittest.TestCase):
             }],
         )
 
-    def test_hermes_panel_shares_the_control_host(self):
+    def test_assistant_panel_shares_the_control_host(self):
         route = by_name(self.routes, "IngressRoute", "ha-control")["spec"]["routes"][3]
         self.assertEqual(
-            route["match"], "Host(`control.${HOME_DOMAIN}`) && PathPrefix(`/v1/hermes/`)"
+            route["match"], "Host(`control.${HOME_DOMAIN}`) && PathPrefix(`/v1/assistant/`)"
         )
         self.assertEqual(route["middlewares"], [{"name": "home-allowlist"}])
         self.assertEqual(

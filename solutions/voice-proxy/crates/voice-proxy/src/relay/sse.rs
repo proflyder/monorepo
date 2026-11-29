@@ -175,8 +175,7 @@ mod tests {
 
     #[test]
     fn splitting_anywhere_yields_the_same_events() {
-        let text: &[u8] =
-            b"event: hermes.tool.progress\ndata: {\"tool\":\"x\"}\n\ndata: [DONE]\n\n";
+        let text: &[u8] = b"event: agent.tool.progress\ndata: {\"tool\":\"x\"}\n\ndata: [DONE]\n\n";
         let expected = read_all(&[text]);
         for split in 0..=text.len() {
             let events = read_all(&[&text[..split], &text[split..]]);

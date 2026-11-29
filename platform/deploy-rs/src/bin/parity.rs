@@ -133,8 +133,8 @@ fn run_case(binary: &Path, root: &Path, case: &Value) -> Result<(), String> {
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    compare_bytes(&cwd, case, "stdout", &normalize_smoke(&output.stdout))?;
-    compare_bytes(&cwd, case, "stderr", &normalize_smoke(&output.stderr))?;
+    compare_bytes(&cwd, case, "stdout", &output.stdout)?;
+    compare_bytes(&cwd, case, "stderr", &output.stderr)?;
 
     if let Some(outputs) = case.get("outputs").and_then(Value::as_array) {
         for item in outputs {
@@ -144,37 +144,13 @@ fn run_case(binary: &Path, root: &Path, case: &Value) -> Result<(), String> {
                 fs::read(cwd.join(&path)).map_err(|error| format!("read {path}: {error}"))?;
             let expected = fs::read(cwd.join(&golden))
                 .map_err(|error| format!("read golden {golden}: {error}"))?;
-            if normalize_smoke(&actual) != expected {
+            if actual != expected {
                 return Err(format!("{path} differs from {golden}"));
             }
         }
     }
     let _ = fs::remove_dir_all(&cwd);
     Ok(())
-}
-
-fn normalize_smoke(bytes: &[u8]) -> Vec<u8> {
-    const MARKER: &[u8] = b"hermes-smoke-";
-    let mut output = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index..].starts_with(MARKER) {
-            output.extend_from_slice(MARKER);
-            index += MARKER.len();
-            let start = index;
-            while index < bytes.len() && bytes[index].is_ascii_digit() {
-                index += 1;
-            }
-            if index > start {
-                output.extend_from_slice(b"<id>");
-                continue;
-            }
-            continue;
-        }
-        output.push(bytes[index]);
-        index += 1;
-    }
-    output
 }
 
 fn local_port(argv: &[String]) -> Option<u16> {

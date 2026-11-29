@@ -335,18 +335,6 @@ export function rollbackCommand(unit) {
         command: "helm",
         args: ["--namespace", unit.rollbackNamespace, "rollback", unit.rollbackRelease],
       };
-    case "hermes":
-      if (!stateDir) {
-        return null;
-      }
-      return {
-        command: "bash",
-        args: [
-          "-c",
-          `set -euo pipefail; source "${path.join(ROOT, "platform/deploy/resolve.sh")}"; ` +
-            `home_deploy hermes rollout --rollback-only --state-dir "${stateDir}"`,
-        ],
-      };
     default:
       return null;
   }
@@ -365,16 +353,9 @@ export function rollbackPlanLines(unit) {
     lines.push(`  restores: Deployments ${unit.deployWorkloads.join(", ")} in namespace ${unit.deployNamespace}`);
     lines.push(`  state: ${unit.rollbackStateDir}`);
   }
-  if (unit.rollbackKind === "hermes") {
-    lines.push(`  restores: Helm release ${unit.rollbackRelease} in namespace ${unit.rollbackNamespace}`);
-    if (unit.rollbackStateDir) {
-      lines.push(`  state: ${unit.rollbackStateDir} (recorded previous revision)`);
-    } else {
-      lines.push("  action: HelmRelease remediation rolls back to the previous revision");
-    }
-  }
   if (unit.rollbackKind === "helm") {
     lines.push(`  restores: Helm release ${unit.rollbackRelease} in namespace ${unit.rollbackNamespace}`);
+    lines.push("  action: HelmRelease remediation rolls back to the previous revision");
   }
   if (unit.rollbackNote) {
     lines.push(`  note: ${unit.rollbackNote}`);
@@ -399,17 +380,6 @@ export function rollbackPlanLines(unit) {
   const command = rollbackCommand(unit);
   if (command) {
     lines.push(`  command: ${formatCommand(command)}`);
-    if (unit.rollbackKind === "hermes") {
-      lines.push(
-        "  fallback: helm --namespace " +
-          `${unit.rollbackNamespace} rollback ${unit.rollbackRelease} <revision>`,
-      );
-    }
-  } else if (unit.rollbackKind === "hermes") {
-    lines.push(
-      "  fallback: helm --namespace " +
-        `${unit.rollbackNamespace} rollback ${unit.rollbackRelease} <revision>`,
-    );
   }
   return lines;
 }
@@ -575,7 +545,6 @@ export async function runStatus(argv, options = {}) {
 const USAGE = `Usage: ops.mjs <command>
 
   deploy <unit...|all> [--mode M] [--yes] [--dry-run] [--watch]
-                         [--simulate-hermes-failure]
   deploy-status [unit] [--live] [--limit N]
   rollback <unit> [--yes] [--dry-run]
 `;

@@ -2,8 +2,8 @@
 
 Код сервиса — [`solutions/agent-host`](../../../../solutions/agent-host/README.md).
 Здесь чарт, Flux base и overlay экземпляров: `work` (рабочий, cli-stream,
-Telegram) и `personal` (личный, cli-rpc, MCP к HA, Music Assistant и infra;
-Telegram выключен до cutover).
+Telegram) и `personal` (личный, cli-rpc, MCP к HA, Music Assistant и infra,
+личный Telegram-бот, голос колонки и вкладка «Личный» приложения).
 
 | Что | Где |
 |---|---|
@@ -149,8 +149,10 @@ NetworkPolicy), CLI — через egress-прокси; домены MCP из о
 - Исполнитель `cli-rpc`, бинарник `/opt/agent-rpc-cli/bin/agent-rpc-cli`
   (`MODULE.bazel`, `agent_rpc_cli_linux_amd64`). Вход — штатный
   `login --device-auth`, учётка в `/data/cli-config/auth.json` на PVC.
-- Каналы: `voice` (completions для голоса и HA, `effort: low`), `app` (сессии
-  приложения), `telegram` (готов, но блока `telegram` в конфиге нет).
+- Каналы: `voice` (completions для голоса и HA-агента `conversation.assistant`,
+  `effort: low`, закреплённая сессия «Колонка»), `app` (сессии приложения),
+  `telegram` (личный бот, `quote_context`: ответ цитатой на алерт попадает в
+  ход вместе с текстом алерта, навыки `alert` и `report`; `/chats`, `/new`).
 - MCP: `home` (HA `/api/mcp`), `music` (MA `/mcp/v1`), `infra` (mcp-gateway).
   Адрес HAOS подставляет Flux (`${HAOS_IP}` из `flux-app-settings`). HA
   отдаётся целиком, кроме записывающих время сценариев: частичные шаблоны
@@ -161,8 +163,8 @@ NetworkPolicy), CLI — через egress-прокси; домены MCP из о
 - Треды bb: встроенный MCP `bb` (набор `bb-threads` у каналов `app` и
   `telegram`) с клиентом `agent-host-personal`, плагин пускает только профиль
   `personal`. Голосовой канал по-прежнему ходит через инструменты `infra`.
-- Содержимое (persona, context, промпты, навыки `report` и `alert`) пока
-  дублирует `projects/home-assistant/hermes/personal`; дубль уходит в cutover.
+- Содержимое (persona, context, промпты, навыки `report` и `alert`) живёт
+  только в `personal/instance`.
 
 ### Ручные шаги до merge PR 1
 
@@ -184,33 +186,38 @@ NetworkPolicy), CLI — через egress-прокси; домены MCP из о
 5. Вход: `mise run kubectl -- -n agent-host-personal exec -it deploy/agent-host-personal -- agent-host login --config /etc/agent-host/agent.yaml`,
    открыть ссылку, ввести код. Проверка: `/health` → `"login": "ok"`.
 
-После PR 1 рабочий профиль колонки идёт в `agent-host-work`, личный — как
-раньше в Hermes. В приложении появляется выбор «Личный/Рабочий».
+### Перевод личного ассистента (cutover)
 
-### Cutover (PR 2)
+Сделан одним PR (решение 75 в `docs/DECISIONS.md`): маршрут `personal` в
+`assistant-routes.yaml` и запись `personal` в `assistants.yaml` указывают на
+этот экземпляр, Telegram включён здесь, прежний ассистент выведен из релиза
+`runtime`. Один поллер на токен обеспечивает порядок Flux:
+`app-agent-host-personal` зависит от `app-voice-runtime`, а тот готов только
+после того, как новый voice-proxy занял host-порт 8643, то есть прежний под
+завершился.
 
-1. Проверить личный экземпляр без пользователей: переключить в приложении
-   на него нельзя до шага 3, поэтому — `agent-host turn` в поде или smoke.
-2. `projects/home-assistant/deploy/flux/assistant-routes.yaml`:
-   `personal.instance: legacy` → `personal` (голос колонки).
-3. `projects/home/kubernetes/mcp-gateway/manifests/assistants.yaml`: у
-   `personal` добавить `url: http://agent-host-personal.agent-host-personal.svc.cluster.local:8642`
-   и `token_file: /run/secrets/assistant-keys/personal` (чат и панель).
-4. Telegram: добавить блок `telegram` в `personal/instance/agent.yaml` и
-   `TELEGRAM_*` в `personal/values.yaml`; в том же PR убрать Telegram у Hermes
-   (два поллера на одном токене нельзя). Ответы на алерты работают через
-   `quote_context` и навык `alert`.
-5. HA conversation-агент: адрес `llama_cpp` остаётся voice-proxy, маршрут
-   определяет таблица; HA менять не нужно.
-6. Hermes вывести: workload `hermes` и postRenderers из `runtime`, образы
-   `hermes`/`hermes-config`, патчи, `deploy-rs` hermes, тесты, docs, CI-юниты.
-   voice-proxy остаётся отдельным workload'ом (без `legacy` в таблице).
-7. Данные: PV `runtime-hermes` не удалять; перед выводом снять копию
-   `/srv/k3s/volumes/runtime-hermes` (`tar` на узле в `local-data/local/backups`)
-   и оставить в ночном vzdump. Сессии не переносятся.
-8. `docs/DECISIONS.md`: личный ассистент — agent-host, Hermes выведен.
+Ручные шаги владельца до merge:
 
-Откат cutover: вернуть строки шагов 2–4.
+1. OpenBao через `operator-kv` (GET → merge → POST с `options.cas`):
+   - `secret/k8s/home-assistant/assistant-telegram`: `token`, `owner_id` —
+     копия `secret/k8s/agent-host-personal/telegram` (отправитель алертов и
+     отчётов);
+   - `secret/k8s/home-assistant/ha-service-token`: `token` — значение
+     прежнего HA-токена голосового контура (тот, что был в старом env
+     ассистента под ключом HA-токена).
+   Затем `mise run vault:sync`.
+2. Копия тома прежнего ассистента на узле K3s в `local-data/local/backups`
+   (путь — решение 75).
+3. В HA переименовать сущность разговорного агента в
+   `conversation.assistant` (Настройки → Сущности) и проверить, что pipeline
+   «Рикардо» использует её. Intent-скрипты из этого PR ссылаются на новое имя.
+
+Проверка после выката: `/health` личного экземпляра, голос колонки в личном
+профиле (ответ в «Колонке» приложения), вкладка «Личный» (чаты перенесены,
+лог шлюза `chat_migrated`), ответ боту в Telegram и ответ цитатой на алерт.
+
+Откат: revert PR (возвращает прежний workload); Telegram при откате может
+кратко опрашиваться обоими, пока не перезапустится этот экземпляр.
 
 ## Откат
 

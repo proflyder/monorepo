@@ -381,3 +381,29 @@ async fn proxied_bytes(app: &axum::Router, uri: &str) -> Vec<u8> {
         .expect("body")
         .to_vec()
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn alertmanager_webhooks_land_in_the_shared_chats() {
+    let server = start(6).await;
+    let alert = json!({
+        "status": "firing",
+        "alerts": [{
+            "status": "firing",
+            "labels": {"alertname": "KubePodCrashLooping", "severity": "critical"},
+            "annotations": {"summary": "scheduler restarts"},
+            "startsAt": "2026-11-20T08:00:00Z",
+            "endsAt": "0001-01-01T00:00:00Z",
+            "fingerprint": "a1b2c3d4e5f60718"
+        }]
+    });
+    let (status, body) = call(
+        &server,
+        reqwest::Method::POST,
+        "/v1/chat/alerts",
+        Some(alert.clone()),
+    )
+    .await;
+    assert_eq!((status, body["accepted"].clone()), (200, json!(1)));
+    let (status, _) = call(&server, reqwest::Method::POST, "/v1/chat/alerts", None).await;
+    assert_eq!(status, 400);
+}

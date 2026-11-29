@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 const ROUTES = new URL("../../projects/home/kubernetes/ingress/routes/routes.yaml", import.meta.url);
 const GATEWAY_SRC = new URL("../../solutions/mcp-gateway/crates/mcp-gateway/src/", import.meta.url);
-const APP_SURFACE_MODULES = ["assistants.rs", "system/mod.rs", "chat/mod.rs", "hermes/mod.rs"];
+const APP_SURFACE_MODULES = ["assistants.rs", "system/mod.rs", "panel/mod.rs"];
 const CONTROL_HOST = "Host(`control.${HOME_DOMAIN}`)";
 const GATEWAY_SERVICE = "mcp-gateway";
 

@@ -27,7 +27,8 @@ use crate::services::VoiceRouter;
 pub const DEFAULT_COMPLETION_ID: &str = "chatcmpl-voice-local";
 pub const CANCEL_COMPLETION_ID: &str = "chatcmpl-ricardo-cancel";
 pub const CANCEL_SILENCE: &str = " ";
-pub const UPSTREAM_UNAVAILABLE: &str = "Hermes upstream is unavailable";
+pub const DEFAULT_PROFILE: Profile = Profile::Personal;
+pub const UPSTREAM_UNAVAILABLE: &str = "Assistant upstream is unavailable";
 
 pub struct Options {
     pub upstream: Upstream,
@@ -54,11 +55,16 @@ impl Proxy {
     #[must_use]
     pub fn new(options: Options) -> Self {
         let phrases: Vec<&str> = options.cancel_phrases.iter().map(String::as_str).collect();
+        let fallback = Target {
+            upstream: options.upstream,
+            key: None,
+        };
         Self {
-            upstream: Target {
-                upstream: options.upstream,
-                key: None,
-            },
+            upstream: options
+                .targets
+                .get(&DEFAULT_PROFILE)
+                .cloned()
+                .unwrap_or(fallback),
             targets: options.targets,
             reasoning_effort: if options.reasoning_effort.is_empty() {
                 "low".to_owned()
@@ -130,7 +136,8 @@ impl Proxy {
                 Method::GET,
                 path_and_query,
                 None,
-                header_value(headers, AUTHORIZATION),
+                self.upstream
+                    .authorization(header_value(headers, AUTHORIZATION)),
                 header_str(headers, CONTENT_TYPE),
                 header_str(headers, ACCEPT),
             )
@@ -160,8 +167,8 @@ impl Proxy {
         };
         let is_chat = path_and_query.starts_with("/v1/chat/completions");
         let mut request_payload = serde_json::from_value::<ChatRequest>(value.clone()).ok();
-        let mut authorization = header_value(&parts.headers, AUTHORIZATION);
         let mut target = &self.upstream;
+        let mut authorization = target.authorization(header_value(&parts.headers, AUTHORIZATION));
 
         if is_chat {
             if let Some(parsed) = &request_payload
@@ -190,7 +197,7 @@ impl Proxy {
                     return self.send_local_completion(parsed, &speech, DEFAULT_COMPLETION_ID);
                 }
                 target = self.target(decision.profile);
-                authorization = target.authorization(authorization);
+                authorization = target.authorization(header_value(&parts.headers, AUTHORIZATION));
             }
             if let Some(parsed) = &request_payload {
                 let prepared = parsed.with_reasoning_effort(&self.reasoning_effort);

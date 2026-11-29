@@ -105,7 +105,7 @@ class LiveReadOnlyTests(unittest.TestCase):
             "automation.music_route_follows_player_source",
             "media_player.iandeks_stantsiia_midi",
             "event.iandeks_stantsiia_midi_button",
-            "conversation.hermes_agent",
+            "conversation.assistant",
         ]
         for entity_id in required:
             with self.subTest(entity=entity_id):
@@ -127,20 +127,20 @@ class LiveReadOnlyTests(unittest.TestCase):
         self.assertIn("source", attrs)
 
 
-@unittest.skipUnless(E2E and HA_TOKEN and os.environ.get("HA_HERMES_AGENT_TEST") == "1",
-                     "set HA_HERMES_AGENT_TEST=1 to run a real model turn through HA")
-class LiveHermesAgentTests(unittest.TestCase):
+@unittest.skipUnless(E2E and HA_TOKEN and os.environ.get("HA_ASSISTANT_AGENT_TEST") == "1",
+                     "set HA_ASSISTANT_AGENT_TEST=1 to run a real model turn through HA")
+class LiveAssistantAgentTests(unittest.TestCase):
     def test_real_agent_turn_through_home_assistant(self):
         reply = conversation("Представься одним коротким предложением. Ничего не изменяй.",
-                             agent_id="conversation.hermes_agent")
-        self.assertTrue(reply, "HA Hermes agent returned no speech")
+                             agent_id="conversation.assistant")
+        self.assertTrue(reply, "HA assistant agent returned no speech")
 
 
 @unittest.skipUnless(INFRA and HA_TOKEN,
                      "set HA_INFRA_E2E=1 (with STATION_E2E=1) to run infra voice turns")
 class LiveInfraVoiceTests(unittest.TestCase):
 
-    AGENT = "conversation.hermes_agent"
+    AGENT = "conversation.assistant"
 
     def test_status_question_returns_speech(self):
         reply = conversation("проверь сервисы", agent_id=self.AGENT)
