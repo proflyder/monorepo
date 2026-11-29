@@ -76,8 +76,9 @@ print values. `flux-app-settings` keys used here: `LAN_CIDR`, `NODE_LAN_IP`,
 `HAOS_IP`, `STATION_IP`, `BB_CT_IP`, `BB_PROJECT_STATION_LAB`,
 `BB_PROJECT_ENGLISH_NOTES`, `BB_DISPATCHER_THREAD_ID`.
 
-bb group: only `profile == personal` threads are ever exposed; `profile=work`
-speech goes to the dispatcher thread, a bb failure never falls back to the personal instance.
+bb group: only `profile == personal` threads are ever exposed. Voice routes come
+from `MCP_VOICE_PROFILE_ROUTES` (`personal=assistant_agent_mode,work=assistant`):
+`work` speech goes to the work instance and never falls back to the personal one.
 Enable in order: bb host bridge → OpenBao keys → `flux-app-settings` keys →
 voice proxy pointed at the Service.
 

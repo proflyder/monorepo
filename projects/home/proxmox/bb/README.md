@@ -90,7 +90,7 @@ mcp-gateway --ssh bb@CT103--> /usr/local/bin/bb-dispatch
 `http://127.0.0.1:38886`, только loopback без учётных данных) и
 `BB_DISPATCH_TIMEOUT` (1–120 с, по умолчанию 15).
 
-Клиенты экземпляров ассистента: forced command
+Клиенты экземпляров ассистента (`agent-host-work`, `agent-host-personal`): forced command
 `/usr/local/bin/bb-dispatch --client <id>` (`install-bb.sh --dispatch-client
 <id>` вместе с `--dispatch-pubkey`/`--dispatch-from`). Тогда мост подписывает
 запрос секретом `clients/<id>.hmac` из того же каталога (`0600`), добавляет

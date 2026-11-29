@@ -30,7 +30,8 @@
 - **PVE** — гипервизор; VM получают L2 через `vmbr0`.
 - **HAOS** — единственный HA runtime; MA/Matter — add-ons, не K3s.
 - **K3s** — приложения реального времени, scheduler/ha-bridge/ha-control/
-  ha-scenario, intercom, currency-bot, Nexus, OpenBao/ESO и наблюдаемость.
+  ha-scenario, intercom, agent-host (`agent-host-work`, `agent-host-personal`),
+  currency-bot, Nexus, OpenBao/ESO и наблюдаемость.
 - **VPN CT** — основная точка входа снаружи; через Cloudflare Tunnel публично
   открыты только webhook currency-bot и read-only `/repository/*` Nexus.
 - **Станция** — ESPHome-спутник HA и Sendspin-плеер; `maind` остановлен.
@@ -53,8 +54,8 @@
 - **bb server (CT 103)** — сервер bb и его SQLite; входящих портов не
   публикует. Домашние сервисы трогают bb только через плагины `profiles`
   (изоляция work/personal и allowlist провайдеров/машин) и `home-dispatcher`
-  (шесть методов для голоса и ассистентов). Треды и агенты выполняются на машинах
-  bb: рабочий диспетчер — Claude Code на рабочем Mac.
+  (восемь методов для голоса и ассистентов). Треды и агенты выполняются на машинах
+  bb: рабочий диспетчер — CLI-агент на рабочем Mac.
 - **Mac** — управление, тесты, recovery; рабочая машина bb.
 
 ## Потоки
@@ -67,19 +68,20 @@
    SchedulerService; HA остаётся исполнителем звука.
 4. Свободная речь → `voice-proxy` (Rust, `solutions/voice-proxy`): сначала
    точный cancel guard, затем
-   профиль из `input_select.home_voice_profile` и
+   профиль из `input_select.ricardo_voice_profile` и
    `mcp-gateway /v1/voice/utterance`:
 
    ```text
    профиль не прочитан            → «Не могу подтвердить профиль.»
-   work                           → bb home-dispatcher → постоянный тред-диспетчер
+   work                           → agent-host-work
    personal + режим агента        → bb home-dispatcher → активный тред
-   иначе                          → agent-host-personal («Колонка») → Piper Puriso
+   personal                       → agent-host-personal («Колонка») → Piper Puriso
    ```
 
-   В рабочем профиле откат в личный экземпляр запрещён: ошибка остаётся на маршруте
-   `bb` с короткой фразой. Поздний ответ треда озвучивается
-   `script.schedule_announce`.
+   Маршруты профилей — `assistant-routes.yaml` релиза `runtime` и
+   `MCP_VOICE_PROFILE_ROUTES` шлюза. В рабочем профиле откат в личный
+   экземпляр запрещён: при недоступном шлюзе — короткая фраза отказа. Поздний
+   ответ треда озвучивается `script.schedule_announce`.
 5. Инфраструктурные вопросы («проверь сервисы», «почему не работает X»)
    Личный ассистент решает через `mcp-gateway` (MCP Streamable HTTP, Bearer): только
    чтение, а перезапуск — лишь после голосового/Telegram-подтверждения, одним

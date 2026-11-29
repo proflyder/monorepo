@@ -76,10 +76,6 @@ PostRenderer задаёт ему image, command и пустые `volumeMounts`/`
 `HEALTH_EXPORTER_IMAGE=ghcr.io/proflyder/health-exporter@sha256:…`. PV/PVC
 помечены `helm.sh/resource-policy: keep` и не входят в Helm-релиз.
 
-Том выведенного прежнего личного ассистента остаётся в storage приватных
-values и на узле; где он лежит и как забэкаплен — `docs/DECISIONS.md`,
-решение 75.
-
 ## Проверки
 
 ```bash

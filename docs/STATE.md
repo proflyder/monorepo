@@ -33,7 +33,7 @@
   `profiles` (`solutions/bb-profiles`) и `home-dispatcher`
   (`solutions/bb-home-dispatcher`) — path-источники, скопированные на CT
   вручную. Маршрут `home-dispatcher` через bb Connect закрыт (401); путь из
-  дома — только SSH-мост `bb-dispatch`. На CT не залогинены `gh` и Codex.
+  дома — только SSH-мост `bb-dispatch`. На CT не залогинены `gh` и CLI-агент.
   Бэкап и restore — `projects/home/proxmox/bb/README.md`.
 
 ## HAOS
@@ -52,7 +52,7 @@
   pull до 4 образов (drop-in'ы в `agent/etc/kubelet.conf.d/`).
 - Namespaces: `home-assistant`, `monitoring`, `traefik`, `cert-manager`,
   `openbao`, `external-secrets`, `currency-bot`, `vaultwarden`, `nexus`,
-  `flux-system`, `agent-host-work`.
+  `flux-system`, `agent-host-work`, `agent-host-personal`.
 - Под Flux: платформа (ESO, cert-manager, Traefik, маршруты), observability,
   Vaultwarden, Nexus и все деплой-юниты приложений. Вручную: OpenBao,
   host-firewall (nftables) и Cloudflare DNS.
@@ -149,17 +149,17 @@
 - Pipeline: GigaAM v3 primary, Whisper `medium-int8` fallback, Piper
   `ru_puriso2-medium`; локальные intents в HA, свободная речь — voice-proxy →
   mcp-gateway `/v1/voice/utterance` → agent-host экземпляра или bb (по профилю
-  `input_select.home_voice_profile`). Маршруты — `ARCHITECTURE.md`, детали —
+  `input_select.ricardo_voice_profile`). Маршруты — `ARCHITECTURE.md`, детали —
   `solutions/voice-proxy/README.md`, `solutions/mcp-gateway/README.md`.
 - Будильники, таймеры и напоминания — только scheduler; голос ставит их через
   личный ассистент → mcp-gateway группа `time`. Локальные — только стоп и snooze.
 - Личный ассистент: agent-host `agent-host-personal` (исполнитель `cli-rpc`,
   вход CLI на PVC), MCP-серверы HA, MA и `infra` (mcp-gateway), каналы голос
   («Колонка»), приложение и личный Telegram-бот; HA-агент
-  `conversation.assistant`. Прежний ассистент выведен (DECISIONS 75).
+  `conversation.assistant`.
 - Рабочий ассистент: agent-host (`solutions/agent-host`) в namespace
-  `agent-host-work`, `HelmRelease/agent-host-work`, свой Telegram-бот, без HA
-  и без MCP. Деплой и ручные шаги — `projects/home/kubernetes/agent-host/README.md`.
+  `agent-host-work`, `HelmRelease/agent-host-work`, исполнитель `cli-stream`, свой Telegram-бот,
+  без HA; инструкции и MCP-серверы — из внешнего git-workspace. Деплой и ручные шаги — `projects/home/kubernetes/agent-host/README.md`.
 - MA + Spotify Connect device «Яндекс Станция Миди».
 - Комп (Windows-ПК): WoL, выключение/блокировка по SSH forced command,
   вход по пропуску `wakegrant` через `solutions/windows-logon-provider`. На ПК
@@ -183,7 +183,9 @@
 - Нативные сценарии «Блэкаут» и «Сел работать» —
   `projects/home/kubernetes/scheduler/scenarios/`.
 - Android `dev.proflyder.home` (`projects/mobile/android`): вкладки Home,
-  Scenarios, Time, Чат, Система; звонок на колонку, push «найди телефон»,
+  Scenarios, Time, Чат, Система; в чате — вкладки ассистентов «Личный | Рабочий»,
+  поиск в тулбаре, закреплённые сессии «Колонка» и «Алерты», в панели
+  ассистента — блок входа («Нужен вход»); звонок на колонку, push «найди телефон»,
   встроенный VPN. Набор вкладок, строк настроек, быстрых плиток и действий
   следует модулям токена из `GET /v1/me`; при `403 module_forbidden` клиент
   обновляет `/v1/me` и показывает локализованное «нет доступа». Экран
