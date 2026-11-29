@@ -10,11 +10,11 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tower::ServiceExt as _;
 
-use super::turn::{BoxFuture, ChatPush, Turn, TurnApi, TurnEvent};
 use super::media::{self, MediaStore, Pcm};
 use super::model::{ErrorKey, SendRequest, Status};
 use super::store::{Store, Update};
 use super::stt::{self, SpeechToText};
+use super::turn::{BoxFuture, ChatPush, Turn, TurnApi, TurnEvent};
 use super::{Chat, Event, Options};
 
 const NOW: i64 = 1_795_129_665_000;
@@ -129,6 +129,7 @@ fn chat_with_media(
         stt: Some(Arc::new(FixedStt("включи свет в гостиной"))),
         push: None,
         notify: super::Notify::default(),
+        speaker: None,
         now: Arc::new(|| NOW),
         new_id: sequential_ids(),
     })
@@ -390,6 +391,7 @@ async fn a_restart_fails_interrupted_turns_and_resumes_pending_ones() {
         stt: None,
         push: None,
         notify: super::Notify::default(),
+        speaker: None,
         now: Arc::new(|| NOW),
         new_id: Arc::new(|| "m_x".to_owned()),
     })
@@ -671,6 +673,7 @@ fn alerting_chat(hermes: Arc<ScriptedHermes>, push: Arc<RecordingPush>) -> Arc<C
             zone: jiff::tz::TimeZone::get("Asia/Almaty").expect("zone"),
             ..super::Notify::default()
         },
+        speaker: None,
         now: Arc::new(|| NOW),
         new_id: sequential_ids(),
     })
@@ -810,6 +813,7 @@ async fn sessions_are_listed_newest_first_with_previews_and_route_turns() {
         stt: None,
         push: None,
         notify: super::Notify::default(),
+        speaker: None,
         now: Arc::new(move || tick.fetch_add(1000, Ordering::SeqCst)),
         new_id: sequential_ids(),
     })
@@ -1118,4 +1122,221 @@ async fn a_legacy_transcript_becomes_the_default_session() {
         sessions[0].preview.as_ref().map(|p| p.text.as_str()),
         Some("Старый вопрос")
     );
+}
+
+fn chat_with_speaker(store: Arc<Store>, turns: Arc<dyn TurnApi>) -> Arc<Chat> {
+    Chat::start(Options {
+        default_session: DEFAULT_SESSION.to_owned(),
+        store,
+        turns,
+        media: None,
+        stt: None,
+        push: None,
+        notify: super::Notify::default(),
+        speaker: Some(super::SpeakerSession {
+            id: "speaker".to_owned(),
+            title: "Колонка".to_owned(),
+        }),
+        now: Arc::new(|| NOW),
+        new_id: sequential_ids(),
+    })
+    .expect("chat")
+}
+
+fn in_session(client_id: &str, session: &str, text: &str) -> SendRequest {
+    SendRequest {
+        session_id: Some(session.to_owned()),
+        ..request(client_id, text, None)
+    }
+}
+
+#[tokio::test]
+async fn the_speaker_session_is_pinned_first_and_cannot_be_removed() {
+    let store = Arc::new(Store::in_memory().expect("store"));
+    store
+        .create_session("app_late", Some("Свежий"), NOW + 10_000)
+        .expect("session");
+    let chat = chat_with_speaker(Arc::clone(&store), ScriptedHermes::with(Vec::new()));
+    let sessions = chat.sessions(false).expect("sessions").sessions;
+    assert_eq!(sessions[0].id, "speaker");
+    assert_eq!(sessions[0].title.as_deref(), Some("Колонка"));
+    assert_eq!(sessions[0].kind, Some(super::model::SessionKind::Speaker));
+    assert!(sessions[0].pinned);
+    assert_eq!(
+        chat.delete_session("speaker"),
+        Err(ErrorKey::ChatSessionProtected)
+    );
+    let archive = super::model::SessionPatch {
+        archived: Some(true),
+        ..super::model::SessionPatch::default()
+    };
+    assert_eq!(
+        chat.patch_session("speaker", &archive).map(|_| ()),
+        Err(ErrorKey::ChatSessionProtected)
+    );
+    let restarted = chat_with_speaker(store, ScriptedHermes::with(Vec::new()));
+    assert_eq!(
+        restarted
+            .sessions(false)
+            .expect("sessions")
+            .sessions
+            .iter()
+            .filter(|session| session.id == "speaker")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn conversations_move_between_stores_without_losses() {
+    let source = Arc::new(Store::in_memory().expect("source"));
+    let old = chat_with(
+        Arc::clone(&source),
+        ScriptedHermes::with(vec![vec![TurnEvent::Completed("Готово.".to_owned())]]),
+    );
+    let sent = old.send(&request("c1", "Привет", None)).expect("send");
+    settled(&old, &sent.reply.id).await;
+    let conversations: Vec<super::store::ArchivedConversation> = source
+        .export_sessions()
+        .expect("sessions")
+        .into_iter()
+        .map(|session| super::store::ArchivedConversation {
+            messages: source.export_messages(&session.id).expect("messages"),
+            session,
+        })
+        .collect();
+    let target = Arc::new(Store::in_memory().expect("target"));
+    let new = chat_with_speaker(Arc::clone(&target), ScriptedHermes::with(Vec::new()));
+    let imported: usize = conversations
+        .iter()
+        .map(|conversation| new.import(conversation).expect("import"))
+        .sum();
+    assert_eq!(imported, 2);
+    let again: usize = conversations
+        .iter()
+        .map(|conversation| new.import(conversation).expect("import"))
+        .sum();
+    assert_eq!(again, 0);
+    let page = new
+        .page_for(Some(DEFAULT_SESSION), None, None, true)
+        .expect("page");
+    let texts: Vec<_> = page.messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(texts, vec!["Привет", "Готово."]);
+    assert_eq!(page.messages[0].client_id.as_deref(), Some("c1"));
+    let replay = new.send(&request("c1", "Привет", None)).expect("replay");
+    assert_eq!(replay.reply.id, sent.reply.id);
+}
+
+#[tokio::test]
+async fn an_unfinished_reply_is_imported_as_interrupted() {
+    let source = Arc::new(Store::in_memory().expect("source"));
+    let old = chat_with(
+        Arc::clone(&source),
+        ScriptedHermes::with(vec![vec![TurnEvent::Delta(HANG.to_owned())]]),
+    );
+    let sent = old.send(&request("c1", "Привет", None)).expect("send");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let session = source.export_sessions().expect("sessions").remove(0);
+    let conversation = super::store::ArchivedConversation {
+        messages: source.export_messages(&session.id).expect("messages"),
+        session,
+    };
+    let target = Arc::new(Store::in_memory().expect("target"));
+    let new = chat_with_speaker(Arc::clone(&target), ScriptedHermes::with(Vec::new()));
+    new.import(&conversation).expect("import");
+    let reply = target.get(&sent.reply.id).expect("get").expect("reply");
+    assert_eq!(
+        (reply.status, reply.error),
+        (Status::Failed, Some(ErrorKey::ChatInterrupted))
+    );
+}
+
+#[derive(Default)]
+struct GatedTurns {
+    gate: tokio::sync::Notify,
+    order: Mutex<Vec<String>>,
+}
+
+impl TurnApi for GatedTurns {
+    fn run<'a>(&'a self, turn: Turn<'a>, sink: mpsc::Sender<TurnEvent>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let text = turn.message.as_str().unwrap_or_default().to_owned();
+            if text == "долгий" {
+                self.gate.notified().await;
+            }
+            self.order.lock().expect("order").push(text.clone());
+            let _sent = sink
+                .send(TurnEvent::Completed(format!("ответ: {text}")))
+                .await;
+        })
+    }
+
+    fn title<'a>(&'a self, _session: &'a str) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
+    }
+
+    fn patch<'a>(
+        &'a self,
+        _session: &'a str,
+        _fields: Value,
+    ) -> BoxFuture<'a, Result<(), ErrorKey>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn delete<'a>(&'a self, _session: &'a str) -> BoxFuture<'a, Result<(), ErrorKey>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn turns_queue_within_a_session_and_run_in_parallel_across_sessions() {
+    let turns = Arc::new(GatedTurns::default());
+    let chat = chat_with_speaker(
+        Arc::new(Store::in_memory().expect("store")),
+        Arc::clone(&turns) as Arc<dyn TurnApi>,
+    );
+    let slow = chat
+        .send(&in_session("c1", "speaker", "долгий"))
+        .expect("slow");
+    let queued = chat
+        .send(&in_session("c2", "speaker", "второй"))
+        .expect("queued");
+    let other = chat
+        .send(&in_session("c3", DEFAULT_SESSION, "другой"))
+        .expect("other");
+    assert_eq!(settled(&chat, &other.reply.id).await.text, "ответ: другой");
+    let waiting = chat
+        .store
+        .get(&queued.reply.id)
+        .expect("get")
+        .expect("reply");
+    assert_eq!(waiting.status, Status::Pending);
+    turns.gate.notify_one();
+    assert_eq!(settled(&chat, &queued.reply.id).await.text, "ответ: второй");
+    assert_eq!(settled(&chat, &slow.reply.id).await.status, Status::Done);
+    assert_eq!(
+        turns.order.lock().expect("order").clone(),
+        vec!["другой", "долгий", "второй"]
+    );
+}
+
+#[tokio::test]
+async fn following_a_reply_collects_deltas_until_it_settles() {
+    let chat = chat_with_speaker(
+        Arc::new(Store::in_memory().expect("store")),
+        ScriptedHermes::with(vec![vec![
+            TurnEvent::Delta("При".to_owned()),
+            TurnEvent::Delta("вет".to_owned()),
+            TurnEvent::Completed("Привет".to_owned()),
+        ]]),
+    );
+    let events = chat.subscribe();
+    let sent = chat.send(&in_session("c1", "speaker", "hi")).expect("send");
+    let mut streamed = String::new();
+    let reply = chat
+        .follow(events, &sent.reply.id, |delta| streamed.push_str(delta))
+        .await
+        .expect("reply");
+    assert_eq!(reply.text, "Привет");
+    assert_eq!(streamed, "Привет");
 }

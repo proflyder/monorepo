@@ -388,6 +388,7 @@ fn start_chat(
             zone: config.location.clone(),
             ..crate::chat::Notify::default()
         },
+        speaker: None,
         now: Arc::new(crate::chat::system_now),
         new_id: Arc::new(crate::chat::random_id),
     })

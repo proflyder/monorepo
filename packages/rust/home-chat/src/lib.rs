@@ -25,7 +25,6 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify as Signal, broadcast, mpsc};
 
 use base64::Engine as _;
-use turn::{ChatPush, Turn, TurnApi, TurnEvent};
 use media::{Attachment, AttachmentKind, MediaStore};
 use model::{
     AUTO_TITLE_CHARS, CreateSession, DEFAULT_PAGE, Delta, ErrorBody, ErrorKey, Kind,
@@ -35,7 +34,7 @@ use model::{
 use serde_json::{Value, json};
 use store::{NewTurn, Scope, Store, StoreError, Update};
 use stt::SpeechToText;
-
+use turn::{ChatPush, Turn, TurnApi, TurnEvent};
 
 pub const PERSIST_EVERY: Duration = Duration::from_secs(2);
 pub const KEEPALIVE: Duration = Duration::from_secs(15);
@@ -79,8 +78,15 @@ pub struct Options {
     pub stt: Option<Arc<dyn SpeechToText>>,
     pub push: Option<Arc<dyn ChatPush>>,
     pub notify: Notify,
+    pub speaker: Option<SpeakerSession>,
     pub now: Now,
     pub new_id: NewId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpeakerSession {
+    pub id: String,
+    pub title: String,
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +118,8 @@ pub struct Chat {
     events: broadcast::Sender<Event>,
     queue: mpsc::UnboundedSender<String>,
     live: Mutex<HashMap<String, String>>,
+    lanes: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    speaker: Option<SpeakerSession>,
 }
 
 #[must_use]
@@ -156,7 +164,17 @@ impl Chat {
             events,
             queue,
             live: Mutex::new(HashMap::new()),
+            lanes: Mutex::new(HashMap::new()),
+            speaker: options.speaker,
         });
+        if let Some(speaker) = &chat.speaker {
+            chat.store.ensure_session(
+                &speaker.id,
+                &speaker.title,
+                model::SessionKind::Speaker,
+                (chat.now)(),
+            )?;
+        }
         let (pending, failed) = chat.store.recover((chat.now)())?;
         failed
             .into_iter()
@@ -165,10 +183,116 @@ impl Chat {
         let worker = Arc::clone(&chat);
         tokio::spawn(async move {
             while let Some(reply_id) = receiver.recv().await {
-                worker.run_turn(&reply_id).await;
+                let lane = worker.lane_of(&reply_id);
+                let turn = Arc::clone(&worker);
+                tokio::spawn(async move {
+                    let _turn_of_this_session = lane.lock_owned().await;
+                    turn.run_turn(&reply_id).await;
+                });
             }
         });
         Ok(chat)
+    }
+
+    fn lane_of(&self, reply_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let session = self
+            .store
+            .get(reply_id)
+            .ok()
+            .flatten()
+            .map(|message| message.session_id)
+            .unwrap_or_default();
+        Arc::clone(
+            self.lanes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(session)
+                .or_default(),
+        )
+    }
+
+    #[must_use]
+    pub fn speaker(&self) -> Option<&SpeakerSession> {
+        self.speaker.as_ref()
+    }
+
+    pub fn session(&self, id: &str) -> Result<Session, ErrorKey> {
+        self.store
+            .session(id)
+            .map_err(storage_key)?
+            .ok_or(ErrorKey::ChatSessionNotFound)
+    }
+
+    pub fn recent(&self, session: &str, limit: usize) -> Result<Vec<Message>, ErrorKey> {
+        self.page_for(Some(session), None, Some(limit), false)
+            .map(|page| page.messages)
+    }
+
+    pub async fn follow(
+        &self,
+        mut events: broadcast::Receiver<Event>,
+        reply_id: &str,
+        mut on_delta: impl FnMut(&str) + Send,
+    ) -> Result<Message, ErrorKey> {
+        if events.is_empty()
+            && let Some(done) = self.settled(reply_id)?
+        {
+            return Ok(done);
+        }
+        loop {
+            match events.recv().await {
+                Ok(Event::Delta(delta)) if delta.id == reply_id => on_delta(&delta.text),
+                Ok(Event::Message(message))
+                    if message.id == reply_id && message.status.is_final() =>
+                {
+                    return Ok(*message);
+                }
+                Ok(_) => {}
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if let Some(done) = self.settled(reply_id)? {
+                        return Ok(done);
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => {
+                    return Err(ErrorKey::ChatInterrupted);
+                }
+            }
+        }
+    }
+
+    fn settled(&self, reply_id: &str) -> Result<Option<Message>, ErrorKey> {
+        let message = self
+            .store
+            .get(reply_id)
+            .map_err(storage_key)?
+            .ok_or(ErrorKey::ChatNotFound)?;
+        Ok(message.status.is_final().then_some(message))
+    }
+
+    pub fn running_in(&self, session: &str) -> Vec<String> {
+        self.store.unfinished_in(session).unwrap_or_default()
+    }
+
+    pub fn import(&self, conversation: &store::ArchivedConversation) -> Result<usize, ErrorKey> {
+        let imported = self.store.import(conversation).map_err(storage_key)?;
+        if let Ok(Some(session)) = self.store.session(&conversation.session.id) {
+            self.publish(Event::Session(Box::new(session)));
+        }
+        Ok(imported)
+    }
+
+    pub fn import_attachment(
+        &self,
+        id: &str,
+        mime: &str,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<Attachment, ErrorKey> {
+        let media = self
+            .media
+            .as_ref()
+            .ok_or(ErrorKey::ChatAttachmentUnsupported)?;
+        media.save(id, mime, name, bytes)
     }
 
     fn enqueue(&self, reply_id: String) {
@@ -882,6 +1006,7 @@ fn storage_key(error: StoreError) -> ErrorKey {
         StoreError::ReplyNotFound => ErrorKey::ChatReplyNotFound,
         StoreError::NotFound => ErrorKey::ChatNotFound,
         StoreError::SessionNotFound => ErrorKey::ChatSessionNotFound,
+        StoreError::SessionProtected => ErrorKey::ChatSessionProtected,
         StoreError::Sqlite(error) => {
             tracing::warn!(%error, "chat: storage failed");
             ErrorKey::ChatStorageFailed
@@ -906,6 +1031,46 @@ pub fn router<S: Clone + Send + Sync + 'static>(chat: Arc<Chat>) -> Router<S> {
         )
         .route("/v1/chat/attachments/{id}", get(download))
         .with_state(chat)
+}
+
+pub fn import_router<S: Clone + Send + Sync + 'static>(chat: Arc<Chat>) -> Router<S> {
+    Router::new()
+        .route("/v1/import/chat/conversations", post(import_conversation))
+        .route(
+            "/v1/import/chat/attachments/{id}",
+            axum::routing::put(import_attachment)
+                .layer(DefaultBodyLimit::max(media::MAX_UPLOAD_BYTES)),
+        )
+        .with_state(chat)
+}
+
+async fn import_conversation(
+    State(chat): State<Arc<Chat>>,
+    body: axum::body::Bytes,
+) -> Response<Body> {
+    serde_json::from_slice::<store::ArchivedConversation>(&body).map_or_else(
+        |_| error_response(ErrorKey::ChatNotFound),
+        |conversation| {
+            respond(
+                chat.import(&conversation)
+                    .map(|imported| json!({"imported": imported})),
+            )
+        },
+    )
+}
+
+async fn import_attachment(
+    State(chat): State<Arc<Chat>>,
+    Path(id): Path<String>,
+    Query(query): Query<UploadQuery>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response<Body> {
+    let mime = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    respond(chat.import_attachment(&id, mime, &query.name, &body))
 }
 
 pub fn alerts_router<S: Clone + Send + Sync + 'static>(chat: Arc<Chat>) -> Router<S> {
@@ -1143,7 +1308,9 @@ fn error_response(key: ErrorKey) -> Response<Body> {
         | ErrorKey::ChatAttachmentNotFound
         | ErrorKey::ChatSessionNotFound => StatusCode::NOT_FOUND,
         ErrorKey::ChatAttachmentTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-        ErrorKey::ChatNotRetryable | ErrorKey::ChatNotStoppable => StatusCode::CONFLICT,
+        ErrorKey::ChatNotRetryable
+        | ErrorKey::ChatNotStoppable
+        | ErrorKey::ChatSessionProtected => StatusCode::CONFLICT,
         ErrorKey::ChatStorageFailed
         | ErrorKey::ChatUpstreamUnavailable
         | ErrorKey::ChatUpstreamFailed
