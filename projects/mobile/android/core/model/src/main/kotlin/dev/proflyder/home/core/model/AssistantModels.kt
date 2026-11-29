@@ -12,3 +12,9 @@ data class AssistantChoice(
 
     fun isSelected(instance: AssistantInstance): Boolean = instance.id == selectedId
 }
+
+interface AssistantSelectionStore {
+    suspend fun load(): String?
+
+    suspend fun save(id: String)
+}

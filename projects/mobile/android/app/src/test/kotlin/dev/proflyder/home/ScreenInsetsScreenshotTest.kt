@@ -42,7 +42,7 @@ class ScreenInsetsScreenshotTest(private val screen: InsetScreen) {
         val spacing = screen.spacing?.let(root.resources::getDimensionPixelSize) ?: 0
         shoot(root, "inset-${screen.name}-$mode-rest.png")
         val content = screenView(activity)
-        val header = content.screenHeaders().maxOfOrNull { it.height } ?: bar
+        val header = content.screenHeaders().filter { it.isShown }.maxOfOrNull { it.height } ?: bar
         assertEquals("${screen.name}: content is full-bleed", 0, content.windowTop())
         assertEquals("${screen.name}: first item top", header + spacing, contentTop(content))
         assertListClearsTheBottomChrome(activity, content)

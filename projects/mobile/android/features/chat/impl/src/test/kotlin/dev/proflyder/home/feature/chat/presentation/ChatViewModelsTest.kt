@@ -25,7 +25,14 @@ import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsViewMod
 import dev.proflyder.home.feature.chat.presentation.sessions.SessionRow
 import dev.proflyder.home.feature.chat.presentation.sessions.SessionRows
 import dev.proflyder.home.feature.chat.presentation.sessions.listStatus
-import dev.proflyder.home.feature.chat.presentation.sessions.assistantChoices
+import dev.proflyder.home.feature.chat.presentation.search.ChatSearch
+import dev.proflyder.home.feature.chat.presentation.sessions.ChatPagerIntent
+import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsPage
+import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsPagerViewModel
+import androidx.lifecycle.ViewModelStore
+import dev.proflyder.home.core.model.AssistantChoice
+import dev.proflyder.home.core.model.AssistantInstance
+import kotlinx.coroutines.CompletableDeferred
 import java.io.File
 import java.time.ZoneOffset
 import kotlinx.coroutines.CoroutineScope
@@ -70,31 +77,124 @@ class ChatViewModelsTest {
 
     private val switch = FakeAssistantSwitch()
 
-    private fun TestScope.sessionsRepository() =
-        LiveChatSessionsRepository(client, lifetime(), switch.choice.map { it.selectedId })
+    private val search = ChatSearch()
 
-    private fun TestScope.listModel(archived: Boolean = false): ChatSessionsViewModel {
+    private fun TestScope.sessionsRepository() =
+        LiveChatSessionsRepository(client, lifetime(), switch.choice.map { it.selectedId }, currentInstance = { switch.choice.value.selectedId })
+
+    private fun TestScope.listModel(
+        archived: Boolean = false,
+        instance: String? = switch.choice.value.selectedId,
+        repository: LiveChatSessionsRepository = sessionsRepository(),
+    ): ChatSessionsViewModel = ChatSessionsViewModel(
+        repository,
+        SessionActions(repository) { forgotten += it },
+        switch,
+        search.query,
+        ChatSessionsPage(archived, instance),
+    )
+
+    @Test
+    fun eachAssistantPageKeepsItsOwnListAndLoadsWhenSelected() = runTest {
+        switch.choice.value = ChatFixtures.assistants
         val repository = sessionsRepository()
-        return ChatSessionsViewModel(repository, SessionActions(repository) { forgotten += it }, switch, archived)
+        val personal = listModel(instance = "personal", repository = repository)
+        val work = listModel(instance = "work", repository = repository)
+        backgroundScope.launch { personal.state.collect {} }
+        backgroundScope.launch { work.state.collect {} }
+        advanceUntilIdle()
+        assertEquals(5, personal.state.value.sessions.size)
+        assertEquals(false, work.state.value.loaded)
+        client.sessions = mutableListOf(ChatFixtures.sessions.first())
+        switch.select("work")
+        advanceUntilIdle()
+        assertEquals(listOf("home-app"), work.state.value.sessions.map { it.id })
+        assertEquals(5, personal.state.value.sessions.size)
     }
 
     @Test
-    fun switchingTheAssistantReloadsTheListAndShowsChipsOnlyOnTheActiveList() = runTest {
-        val model = listModel()
-        backgroundScope.launch { model.state.collect {} }
-        advanceUntilIdle()
+    fun thePagerFollowsTheAssistantChoiceAndHidesTabsForOneAssistant() = runTest {
+        val pager = ChatSessionsPagerViewModel(switch)
         assertEquals(1, switch.refreshes)
-        assertEquals(emptyList<Any>(), assistantChoices(model.state.value))
+        assertEquals(listOf<String?>(null), pager.state.value.pages)
+        assertEquals(emptyList<String>(), pager.state.value.tabs)
         switch.choice.value = ChatFixtures.assistants
-        assertEquals(listOf("personal" to true, "work" to false), assistantChoices(model.state.value).map { it.id to it.selected })
-        client.sessions = mutableListOf(ChatFixtures.sessions.first())
-        model.dispatch(ChatSessionsIntent.SelectAssistant("work"))
-        advanceUntilIdle()
+        assertEquals(listOf<String?>("personal", "work"), pager.state.value.pages)
+        assertEquals(listOf("Личный", "Рабочий"), pager.state.value.tabs)
+        pager.dispatch(ChatPagerIntent.Select(1))
         assertEquals("work", switch.choice.value.selectedId)
-        assertEquals(listOf("home-app"), model.state.value.sessions.map { it.id })
-        val archive = listModel(archived = true)
+        assertEquals(1, pager.state.value.selectedIndex)
+        switch.choice.value = AssistantChoice(listOf(AssistantInstance("personal", "Личный")), "personal")
+        assertEquals(emptyList<String>(), pager.state.value.tabs)
+    }
+
+    @Test
+    fun pullToRefreshStopsWhenTheListDidNotChange() = runTest {
+        val model = listModel()
         advanceUntilIdle()
-        assertEquals(emptyList<Any>(), assistantChoices(archive.state.value))
+        val before = listStatus(model.state.value)
+        val gate = CompletableDeferred<Unit>()
+        client.sessionGate = gate
+        model.dispatch(ChatSessionsIntent.Refresh)
+        assertTrue(model.state.value.refreshing)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("the derived list status does not change, so it cannot stop the spinner", before, listStatus(model.state.value))
+        assertEquals(false, model.state.value.refreshing)
+    }
+
+    @Test
+    fun pullToRefreshStopsAndReportsAFailure() = runTest {
+        val model = listModel()
+        advanceUntilIdle()
+        client.sessionFailure = RemoteFailure.Timeout
+        val failure = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            assertEquals(ChatSessionsEvent.Failure(RemoteFailure.Timeout), model.events.first())
+        }
+        model.dispatch(ChatSessionsIntent.Refresh)
+        advanceUntilIdle()
+        assertEquals(false, model.state.value.refreshing)
+        assertTrue(failure.isCompleted)
+    }
+
+    @Test
+    fun pullToRefreshStopsWhenTheRequestThrows() = runTest {
+        val model = listModel()
+        advanceUntilIdle()
+        client.sessionError = IllegalStateException("boom")
+        model.dispatch(ChatSessionsIntent.Refresh)
+        advanceUntilIdle()
+        assertEquals(false, model.state.value.refreshing)
+    }
+
+    @Test
+    fun overlappingRefreshesShareOneRequestAndBothStop() = runTest {
+        val model = listModel()
+        advanceUntilIdle()
+        val gate = CompletableDeferred<Unit>()
+        client.sessionGate = gate
+        val before = client.sessionRequests
+        model.dispatch(ChatSessionsIntent.Refresh)
+        model.dispatch(ChatSessionsIntent.Refresh)
+        assertTrue(model.state.value.refreshing)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(2, client.sessionRequests - before)
+        assertEquals(false, model.state.value.refreshing)
+    }
+
+    @Test
+    fun pullToRefreshStopsWhenTheScreenGoesAway() = runTest {
+        val store = ViewModelStore()
+        val model = listModel()
+        store.put("list", model)
+        advanceUntilIdle()
+        client.sessionGate = CompletableDeferred()
+        model.dispatch(ChatSessionsIntent.Refresh)
+        assertTrue(model.state.value.refreshing)
+        store.clear()
+        advanceUntilIdle()
+        assertEquals(false, model.state.value.refreshing)
     }
 
     @Test
@@ -113,10 +213,12 @@ class ChatViewModelsTest {
     fun searchFiltersByTitleAndPreviewAndHidesTheArchiveRow() = runTest {
         val model = listModel()
         advanceUntilIdle()
-        model.dispatch(ChatSessionsIntent.Search("гор"))
+        search.attachOwner()
+        search.open()
+        search.type("гор")
         assertEquals(listOf("s_trip"), model.state.value.visible.map { it.id })
         assertTrue(SessionRows.build(model.state.value).none { it is SessionRow.Archive })
-        model.dispatch(ChatSessionsIntent.Search("нет такого"))
+        search.type("нет такого")
         assertEquals(dev.proflyder.home.feature.chat.impl.R.string.chat_session_nothing_found, listStatus(model.state.value).emptyText)
     }
 

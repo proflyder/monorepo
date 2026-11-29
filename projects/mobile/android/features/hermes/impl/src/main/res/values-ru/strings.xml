@@ -4,7 +4,6 @@
     <string name="hermes_separator">\u0020·\u0020</string>
     <string name="hermes_assistants_title">Ассистент</string>
     <string name="hermes_sections_title">Разделы</string>
-    <string name="hermes_assistant_selected">Выбран</string>
     <string name="hermes_agents_title">Агенты</string>
     <string name="hermes_agents_subtitle">Работающие, ждущие и недавние треды bb личного профиля</string>
     <string name="hermes_reports_title">Отчёты</string>

@@ -8,6 +8,7 @@ import dev.proflyder.home.core.endpoint.ServerEndpoint
 import dev.proflyder.home.core.model.AssistantChoice
 import dev.proflyder.home.core.model.AssistantDirectory
 import dev.proflyder.home.core.model.AssistantInstance
+import dev.proflyder.home.core.model.AssistantSelectionStore
 import dev.proflyder.home.core.model.Outcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,7 +71,7 @@ class AssistantInstancesTest {
     @Test
     fun selectionTravelsOnlyWithAssistantRequests() = runBlocking {
         val http = http()
-        val switch = LiveAssistantSwitch(HttpAssistantDirectoryClient(http), selected, CoroutineScope(Dispatchers.IO))
+        val switch = LiveAssistantSwitch(HttpAssistantDirectoryClient(http), selected, CoroutineScope(Dispatchers.IO), MemorySelection())
         server.enqueue(MockResponse().setBody(fixture()))
         switch.refresh()
         val loaded = withTimeout(TIMEOUT) { switch.choice.first { it.instances.isNotEmpty() } }
@@ -93,12 +94,42 @@ class AssistantInstancesTest {
             FixedDirectory(AssistantDirectory("personal", listOf(AssistantInstance("personal", "Личный")))),
             selected,
             CoroutineScope(Dispatchers.IO),
+            MemorySelection(),
         )
         switch.refresh()
         val choice = withTimeout(TIMEOUT) { switch.choice.first { it.instances.isNotEmpty() } }
         assertEquals(AssistantChoice(listOf(AssistantInstance("personal", "Личный")), "personal"), choice)
         assertEquals(false, choice.switchable)
         assertEquals("personal", selected.id.value)
+    }
+
+    @Test
+    fun theSavedSelectionSurvivesARestart() = runBlocking {
+        val saved = MemorySelection()
+        val directory = FixedDirectory(
+            AssistantDirectory("personal", listOf(AssistantInstance("personal", "Личный"), AssistantInstance("work", "Рабочий"))),
+        )
+        val first = LiveAssistantSwitch(directory, SelectedAssistant(), CoroutineScope(Dispatchers.IO), saved)
+        first.refresh()
+        withTimeout(TIMEOUT) { first.choice.first { it.instances.isNotEmpty() } }
+        first.select("work")
+        withTimeout(TIMEOUT) { saved.value.first { it == "work" } }
+        val restartedSelection = SelectedAssistant()
+        val restarted = LiveAssistantSwitch(directory, restartedSelection, CoroutineScope(Dispatchers.IO), saved)
+        restarted.refresh()
+        val choice = withTimeout(TIMEOUT) { restarted.choice.first { it.instances.isNotEmpty() } }
+        assertEquals("work", choice.selectedId)
+        assertEquals("work", restartedSelection.id.value)
+    }
+
+    private class MemorySelection : AssistantSelectionStore {
+        val value = MutableStateFlow<String?>(null)
+
+        override suspend fun load(): String? = value.value
+
+        override suspend fun save(id: String) {
+            value.value = id
+        }
     }
 
     private class FixedDirectory(private val directory: AssistantDirectory) : AssistantDirectoryClient {

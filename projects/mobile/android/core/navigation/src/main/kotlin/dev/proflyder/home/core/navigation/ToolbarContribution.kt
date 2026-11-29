@@ -1,5 +1,6 @@
 package dev.proflyder.home.core.navigation
 
+import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.DrawableRes
 import androidx.annotation.IdRes
@@ -11,6 +12,7 @@ class ToolbarSlots(
     val start: ViewGroup,
     val end: ViewGroup,
     val below: ViewGroup,
+    val title: View,
 )
 
 interface ToolbarContribution {

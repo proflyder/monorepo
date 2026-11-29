@@ -43,7 +43,7 @@ internal abstract class HermesScreenFragment :
 
     private fun rowIntent(row: HermesRow): HermesIntent? = when (row) {
         is HermesRow.Entry -> row.target?.let(HermesIntent::Open)
-        is HermesRow.Choice -> HermesIntent.SelectAssistant(row.id)
+        is HermesRow.Assistants -> row.ids.getOrNull(row.selected)?.let(HermesIntent::SelectAssistant)
         is HermesRow.Header, is HermesRow.Note, is HermesRow.Body -> null
     }
 

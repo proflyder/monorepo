@@ -63,6 +63,7 @@
     <string name="chat_session_delete_title">Удалить чат?</string>
     <string name="chat_session_delete_message">«%1$s» и вся его история будут удалены без возможности восстановления.</string>
     <string name="chat_session_search">Поиск по чатам</string>
+    <string name="chat_search_close">Закрыть поиск</string>
     <string name="chat_session_archive_row">Архив</string>
     <string name="chat_session_empty">Чатов пока нет. Начните новый кнопкой внизу.</string>
     <string name="chat_session_archive_empty">В архиве пусто.</string>

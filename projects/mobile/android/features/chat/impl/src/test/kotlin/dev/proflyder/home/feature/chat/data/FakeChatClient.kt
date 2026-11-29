@@ -15,6 +15,7 @@ import dev.proflyder.home.core.model.ChatSession
 import dev.proflyder.home.core.model.ChatSessionPatch
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.feature.chat.ChatFixtures
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
@@ -73,8 +74,16 @@ internal class FakeChatClient : ChatClient {
         return Outcome.Success(ChatFixtures.message(id, STOPPED_SEQ, ChatRole.ASSISTANT, "Начал", status = ChatStatus.FAILED))
     }
 
-    override suspend fun sessions(archived: Boolean): Outcome<List<ChatSession>> =
-        sessionFailure?.let { Outcome.Failure(it) } ?: Outcome.Success(sessions.filter { it.archived == archived })
+    var sessionError: Throwable? = null
+    var sessionGate: CompletableDeferred<Unit>? = null
+    var sessionRequests = 0
+
+    override suspend fun sessions(archived: Boolean): Outcome<List<ChatSession>> {
+        sessionRequests++
+        sessionGate?.await()
+        sessionError?.let { throw it }
+        return sessionFailure?.let { Outcome.Failure(it) } ?: Outcome.Success(sessions.filter { it.archived == archived })
+    }
 
     override suspend fun createSession(title: String?): Outcome<ChatSession> {
         val created = ChatFixtures.session("s_new", title = title, updatedAt = ChatFixtures.NOON + 3_600_000)

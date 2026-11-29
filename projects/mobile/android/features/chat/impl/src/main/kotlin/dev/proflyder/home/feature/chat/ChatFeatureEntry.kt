@@ -7,11 +7,14 @@ import dev.proflyder.home.core.navigation.FeatureEntry
 import dev.proflyder.home.core.navigation.RouteCodec
 import dev.proflyder.home.core.navigation.RoutePath
 import dev.proflyder.home.core.navigation.ScreenChrome
+import dev.proflyder.home.feature.chat.data.ChatComponents
 import dev.proflyder.home.feature.chat.impl.R
 import dev.proflyder.home.feature.chat.presentation.ChatFragment
 import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsFragment
+import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsPagerFragment
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoSet
+import dev.zacsweers.metro.ContributesTo
 import dev.zacsweers.metro.Inject
 
 internal data class ChatSessionsDestination(val archived: Boolean) : Destination {
@@ -69,6 +72,12 @@ class ChatFeatureEntry : FeatureEntry {
 
     override fun createFragment(destination: Destination): Fragment = when (destination) {
         is ChatConversationDestination -> ChatFragment()
-        else -> ChatSessionsFragment()
+        ChatSessionsDestination.Archive -> ChatSessionsFragment()
+        else -> ChatSessionsPagerFragment()
     }
+}
+
+@ContributesTo(AppScope::class)
+interface ChatGraph {
+    val chatComponents: ChatComponents
 }

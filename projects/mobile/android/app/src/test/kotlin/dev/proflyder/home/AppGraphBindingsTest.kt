@@ -36,7 +36,7 @@ class AppGraphBindingsTest {
     fun chromeAndDeepLinksAreContributedByFeatures() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         assertEquals(
-            setOf("NotificationBellContribution", "VoiceProfileToolbarChip", "VpnToolbarContribution"),
+            setOf("ChatSearchToolbarContribution", "NotificationBellContribution", "VoiceProfileToolbarChip", "VpnToolbarContribution"),
             activity.toolbarContributions.map { it::class.java.simpleName }.toSet(),
         )
         assertEquals(

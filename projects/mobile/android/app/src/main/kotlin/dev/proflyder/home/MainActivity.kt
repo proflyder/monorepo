@@ -99,7 +99,7 @@ class MainActivity :
     }
 
     private fun attachContributions() {
-        val slots = ToolbarSlots(binding.toolbarTitleRow, binding.toolbarEndSlot, binding.appbarBelowSlot)
+        val slots = ToolbarSlots(binding.toolbarTitleRow, binding.toolbarEndSlot, binding.appbarBelowSlot, binding.toolbarTitle)
         toolbarContributions.sortedBy { it.order }.forEach { it.attach(this, slots, router) }
         activityContributions.sortedBy { it.order }.forEach { it.attach(this) }
     }

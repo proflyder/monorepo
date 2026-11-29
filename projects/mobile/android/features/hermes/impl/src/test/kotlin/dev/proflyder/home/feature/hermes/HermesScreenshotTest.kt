@@ -80,12 +80,12 @@ class HermesScreenshotTest {
 
     @Test
     fun assistantsLight() =
-        assertEquals(9, render("hermes-assistants-light") { it.overview(HermesFixtures.assistants) }.adapter?.itemCount)
+        assertEquals(8, render("hermes-assistants-light") { it.overview(HermesFixtures.assistants) }.adapter?.itemCount)
 
     @Test
     @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
     fun assistantsDark() =
-        assertEquals(9, render("hermes-assistants-dark") { it.overview(HermesFixtures.assistants) }.adapter?.itemCount)
+        assertEquals(8, render("hermes-assistants-dark") { it.overview(HermesFixtures.assistants) }.adapter?.itemCount)
 
     @Test
     fun agentsLight() = assertEquals(4, render("hermes-agents-light", section(HermesSection.AGENTS)).adapter?.itemCount)

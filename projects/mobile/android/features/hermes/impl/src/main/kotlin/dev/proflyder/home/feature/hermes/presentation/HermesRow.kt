@@ -18,7 +18,7 @@ internal sealed interface HermesRow {
         val target: Destination? = null,
     ) : HermesRow
 
-    data class Choice(override val key: String, val id: String, val title: String, val selected: Boolean) : HermesRow
+    data class Assistants(override val key: String, val ids: List<String>, val titles: List<String>, val selected: Int) : HermesRow
 
     data class Note(override val key: String, val text: String) : HermesRow
 

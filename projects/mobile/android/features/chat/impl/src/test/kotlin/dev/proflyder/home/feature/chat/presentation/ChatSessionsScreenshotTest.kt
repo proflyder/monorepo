@@ -9,8 +9,21 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.color.MaterialColors
 import dev.proflyder.home.core.designsystem.glass.bindGlassBackdrop
 import dev.proflyder.home.core.designsystem.list.ListHeaderSpacer
-import dev.proflyder.home.core.designsystem.bindChoices
-import dev.proflyder.home.core.model.AssistantChoice
+import dev.proflyder.home.core.model.ChatSession
+import dev.proflyder.home.core.navigation.ToolbarSlots
+import dev.proflyder.home.feature.chat.impl.databinding.ChatToolbarSearchButtonBinding
+import dev.proflyder.home.feature.chat.impl.databinding.ChatToolbarSearchFieldBinding
+import dev.proflyder.home.feature.chat.impl.databinding.FragmentChatSessionsPagerBinding
+import dev.proflyder.home.feature.chat.presentation.search.ToolbarSearchLook
+import dev.proflyder.home.feature.chat.presentation.search.ToolbarSearchView
+import android.content.Context
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.appcompat.widget.Toolbar
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.appbar.MaterialToolbar
 import dev.proflyder.home.core.model.ChatQuote
 import dev.proflyder.home.core.model.ChatRole
 import dev.proflyder.home.core.model.ChatStatus
@@ -28,7 +41,6 @@ import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsUiState
 import dev.proflyder.home.feature.chat.presentation.sessions.SessionRow
 import dev.proflyder.home.feature.chat.presentation.sessions.SessionRowListener
 import dev.proflyder.home.feature.chat.presentation.sessions.SessionRows
-import dev.proflyder.home.feature.chat.presentation.sessions.assistantChoices
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -53,31 +65,34 @@ class ChatSessionsScreenshotTest {
         override fun onArchive() = Unit
     }
 
-    private fun sessionList(name: String, search: Boolean = false, assistants: Boolean = false): FragmentChatSessionsBinding {
-        val context = ChatShots.themed(AppTheme.EMERALD)
-        val binding = FragmentChatSessionsBinding.inflate(LayoutInflater.from(context))
+    private fun pageView(context: Context, parent: ViewGroup?, sessions: List<ChatSession>, query: String = ""): FragmentChatSessionsBinding {
+        val binding = FragmentChatSessionsBinding.inflate(LayoutInflater.from(context), parent, false)
         val adapter = ChatSessionsAdapter(NoRows)
         val list = binding.chatSessionsList
         list.adapter = ConcatAdapter(ListHeaderSpacer.leading(list, binding.chatSessionsHeader), adapter)
         list.addFullWidthRows(list.resources.getDimensionPixelSize(R.dimen.chat_session_divider_inset))
-        binding.chatSessionsSearchReveal.attach(list, binding.chatSessionsSearch)
-        if (search) binding.chatSessionsSearchReveal.expand(animate = false)
-        val sessions = ChatFixtures.sessions
         val state = ChatSessionsUiState(
             sessions = sessions.filterNot { it.archived },
             archivedCount = sessions.count { it.archived },
             loaded = true,
-            assistants = if (assistants) ChatFixtures.assistants else AssistantChoice(),
+            query = query,
         )
-        val choices = assistantChoices(state)
-        binding.chatSessionsAssistantsScroll.visibility = if (choices.isEmpty()) View.GONE else View.VISIBLE
-        binding.chatSessionsAssistants.bindChoices(choices) {}
         adapter.submitList(SessionRows.build(state))
-        binding.root.setBackgroundColor(MaterialColors.getColor(binding.root, android.R.attr.colorBackground))
-        Robolectric.buildActivity(Activity::class.java).setup().get().setContentView(binding.root)
-        ChatShots.applyInsets(binding.root, keyboard = 0, statusBar = 0)
+        list.applyContentInsets()
+        return binding
+    }
+
+    private fun show(name: String, root: View) {
+        root.setBackgroundColor(MaterialColors.getColor(root, android.R.attr.colorBackground))
+        Robolectric.buildActivity(Activity::class.java).setup().get().setContentView(root)
+        ChatShots.applyInsets(root, keyboard = 0, statusBar = 0)
         shadowOf(android.os.Looper.getMainLooper()).idle()
-        ChatShots.save(name, binding.root)
+        ChatShots.save(name, root)
+    }
+
+    private fun sessionList(name: String): FragmentChatSessionsBinding {
+        val binding = pageView(ChatShots.themed(AppTheme.EMERALD), null, ChatFixtures.sessions)
+        show(name, binding.root)
         return binding
     }
 
@@ -94,38 +109,94 @@ class ChatSessionsScreenshotTest {
         sessionList("chat-sessions-dark")
     }
 
-    @Test
-    fun assistantsLight() = assertChips(sessionList("chat-sessions-assistants-light", assistants = true))
-
-    @Test
-    @Config(qualifiers = DARK)
-    fun assistantsDark() = assertChips(sessionList("chat-sessions-assistants-dark", assistants = true))
-
-    private fun assertChips(binding: FragmentChatSessionsBinding) {
-        assertEquals(View.VISIBLE, binding.chatSessionsAssistantsScroll.visibility)
-        assertEquals(2, binding.chatSessionsAssistants.childCount)
-        assertTrue((binding.chatSessionsAssistants.getChildAt(0) as com.google.android.material.chip.Chip).isChecked)
+    private fun searchOpen(name: String): ChatToolbarSearchFieldBinding {
+        val context = ChatShots.themed(AppTheme.EMERALD)
+        val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val toolbar = MaterialToolbar(context)
+        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        val title = TextView(context)
+        val field = ChatToolbarSearchFieldBinding.inflate(LayoutInflater.from(context), row, false)
+        row.addView(title)
+        row.addView(field.root)
+        toolbar.addView(row, Toolbar.LayoutParams(Toolbar.LayoutParams.WRAP_CONTENT, Toolbar.LayoutParams.MATCH_PARENT))
+        val end = LinearLayout(context)
+        toolbar.addView(end, Toolbar.LayoutParams(Toolbar.LayoutParams.WRAP_CONTENT, Toolbar.LayoutParams.WRAP_CONTENT, Gravity.END))
+        val slots = ToolbarSlots(row, end, column, title)
+        val button = ChatToolbarSearchButtonBinding.inflate(LayoutInflater.from(context), end, false)
+        end.addView(button.root)
+        ToolbarSearchView(slots, button, field).render(ToolbarSearchLook(available = true, open = true, query = QUERY))
+        field.chatToolbarSearchInput.setText(QUERY)
+        column.addView(toolbar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ChatShots.dp(column, TOOLBAR_DP)))
+        val page = pageView(context, column, ChatFixtures.sessions, QUERY)
+        column.addView(page.root, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        show(name, column)
+        assertEquals(View.GONE, title.visibility)
+        assertEquals(View.GONE, button.root.visibility)
+        assertEquals(View.VISIBLE, field.root.visibility)
+        assertEquals(HEADER_ONLY + 1, page.chatSessionsList.adapter?.itemCount)
+        return field
     }
 
     @Test
-    fun searchCollapsedByDefault() {
-        val binding = sessionList("chat-sessions-collapsed-light")
-        assertEquals(binding.chatSessionsHeader.paddingTop, binding.chatSessionsHeader.height)
-        assertTrue(binding.chatSessionsSearchReveal.canScrollVertically(-1))
+    fun searchOpenLight() {
+        searchOpen("chat-sessions-search-light")
     }
 
     @Test
-    fun searchPulledLight() = assertRevealed(sessionList("chat-sessions-search-light", search = true))
+    @Config(qualifiers = DARK)
+    fun searchOpenDark() {
+        searchOpen("chat-sessions-search-dark")
+    }
+
+    private fun assistantTabs(name: String, selected: Int): FragmentChatSessionsPagerBinding {
+        val context = ChatShots.themed(AppTheme.EMERALD)
+        val binding = FragmentChatSessionsPagerBinding.inflate(LayoutInflater.from(context))
+        val lists = listOf(ChatFixtures.sessions, ChatFixtures.sessions.filterNot { it.archived }.takeLast(2))
+        binding.chatSessionsPager.adapter = ShotPages(lists)
+        binding.chatSessionsPager.setCurrentItem(selected, false)
+        binding.chatSessionsHeader.visibility = View.VISIBLE
+        binding.chatSessionsTabs.setLabels(ChatFixtures.assistants.instances.map { it.title })
+        binding.chatSessionsTabs.select(selected)
+        show(name, binding.root)
+        return binding
+    }
+
+    private fun assertTabs(binding: FragmentChatSessionsPagerBinding, selected: Int) {
+        assertEquals(View.VISIBLE, binding.chatSessionsHeader.visibility)
+        assertEquals(2, binding.chatSessionsTabs.childCount)
+        assertEquals(selected, binding.chatSessionsTabs.selectedIndex)
+        assertEquals(selected, binding.chatSessionsPager.currentItem)
+    }
+
+    @Test
+    fun personalTabLight() = assertTabs(assistantTabs("chat-sessions-tab-personal-light", 0), 0)
 
     @Test
     @Config(qualifiers = DARK)
-    fun searchPulledDark() = assertRevealed(sessionList("chat-sessions-search-dark", search = true))
+    fun personalTabDark() = assertTabs(assistantTabs("chat-sessions-tab-personal-dark", 0), 0)
 
-    private fun assertRevealed(binding: FragmentChatSessionsBinding) {
-        val reveal = binding.chatSessionsSearchReveal
-        assertEquals(binding.chatSessionsHeader.paddingTop + reveal.fullHeight, binding.chatSessionsHeader.height)
-        assertTrue(reveal.fullHeight > 0)
-        assertTrue("refresh is reachable once the search is open", !reveal.canScrollVertically(-1))
+    @Test
+    fun workTabLight() = assertTabs(assistantTabs("chat-sessions-tab-work-light", 1), 1)
+
+    @Test
+    @Config(qualifiers = DARK)
+    fun workTabDark() = assertTabs(assistantTabs("chat-sessions-tab-work-dark", 1), 1)
+
+    private inner class ShotPages(private val lists: List<List<ChatSession>>) : RecyclerView.Adapter<ShotPage>() {
+        override fun getItemCount(): Int = lists.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ShotPage =
+            ShotPage(pageView(parent.context, parent, lists[viewType]))
+
+        override fun getItemViewType(position: Int): Int = position
+
+        override fun onBindViewHolder(holder: ShotPage, position: Int) = Unit
+    }
+
+    private class ShotPage(binding: FragmentChatSessionsBinding) : RecyclerView.ViewHolder(binding.root) {
+        init {
+            binding.root.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
     }
 
     private val timeline = ChatTimeline(
@@ -223,5 +294,8 @@ class ChatSessionsScreenshotTest {
 }
 
 private const val HEADER_AND_ARCHIVE = 2
+private const val HEADER_ONLY = 1
+private const val TOOLBAR_DP = 64
+private const val QUERY = "гор"
 private const val LIGHT = "ru-w411dp-h891dp-xxhdpi"
 private const val DARK = "ru-w411dp-h891dp-night-xxhdpi"

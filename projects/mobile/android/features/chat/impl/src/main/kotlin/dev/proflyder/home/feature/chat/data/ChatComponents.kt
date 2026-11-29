@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import dev.proflyder.home.core.network.AssistantSwitch
 import dev.proflyder.home.core.network.ChatClient
 import dev.proflyder.home.core.network.RouteGate
+import dev.proflyder.home.feature.chat.presentation.search.ChatSearch
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
@@ -31,7 +32,9 @@ class ChatComponents(
 
     private val instance = assistants.choice.map { it.selectedId }.distinctUntilChanged()
 
-    internal val sessions: ChatSessionsRepository = LiveChatSessionsRepository(client, scope, instance)
+    internal val search: ChatSearch = ChatSearch()
+
+    internal val sessions: ChatSessionsRepository = LiveChatSessionsRepository(client, scope, instance, currentInstance = { assistants.choice.value.selectedId })
 
     init {
         instance.drop(1).onEach { conversations.clear() }.launchIn(scope)

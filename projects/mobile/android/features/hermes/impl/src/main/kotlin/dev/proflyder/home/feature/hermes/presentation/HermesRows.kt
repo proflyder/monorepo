@@ -42,10 +42,14 @@ internal class HermesRows(private val context: Context) {
     }
 
     private fun assistants(choice: AssistantChoice): List<HermesRow> =
-        listOf(header("assistants", R.string.hermes_assistants_title)) + choice.instances.map { assistantRow(choice, it) }
+        listOf(header("assistants", R.string.hermes_assistants_title), assistantTabs(choice))
 
-    private fun assistantRow(choice: AssistantChoice, instance: AssistantInstance): HermesRow.Choice =
-        HermesRow.Choice("assistant:${instance.id}", instance.id, instance.title, choice.isSelected(instance))
+    private fun assistantTabs(choice: AssistantChoice): HermesRow.Assistants = HermesRow.Assistants(
+        key = "assistants",
+        ids = choice.instances.map(AssistantInstance::id),
+        titles = choice.instances.map(AssistantInstance::title),
+        selected = choice.instances.indexOfFirst(choice::isSelected),
+    )
 
     private fun header(key: String, title: Int): HermesRow.Header = HermesRow.Header("header:$key", context.getString(title))
 
