@@ -3,12 +3,12 @@ package dev.proflyder.home.feature.chat.presentation.sessions
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import dev.proflyder.home.core.model.AssistantChoice
 import dev.proflyder.home.core.model.ChatSession
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.navigation.destination
 import dev.proflyder.home.core.network.AssistantSwitch
+import dev.proflyder.home.core.operation.suspendRunCatching
 import dev.proflyder.home.core.presentation.StateViewModel
 import dev.proflyder.home.core.ui.SavedStateViewModelFactory
 import dev.proflyder.home.feature.chat.ChatSessionsDestination
@@ -22,7 +22,12 @@ import dev.zacsweers.metro.ClassKey
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 
 internal data class ChatSessionsUiState(
@@ -33,7 +38,7 @@ internal data class ChatSessionsUiState(
     val loaded: Boolean = false,
     val failure: RemoteFailure? = null,
     val creating: Boolean = false,
-    val assistants: AssistantChoice = AssistantChoice(),
+    val refreshing: Boolean = false,
 ) {
     val visible: List<ChatSession> get() = sessions.filter { it.matches(query) }
 }
@@ -46,10 +51,9 @@ internal fun ChatSession.matches(query: String): Boolean {
 
 internal sealed interface ChatSessionsIntent {
     data object Refresh : ChatSessionsIntent
+    data object Retry : ChatSessionsIntent
     data object Create : ChatSessionsIntent
-    data class Search(val query: String) : ChatSessionsIntent
     data class Act(val action: SessionAction) : ChatSessionsIntent
-    data class SelectAssistant(val id: String) : ChatSessionsIntent
 }
 
 internal sealed interface ChatSessionsEvent {
@@ -57,26 +61,34 @@ internal sealed interface ChatSessionsEvent {
     data class Failure(val failure: RemoteFailure) : ChatSessionsEvent
 }
 
+internal data class ChatSessionsPage(val archived: Boolean, val instance: String?)
+
 internal class ChatSessionsViewModel(
     private val repository: ChatSessionsRepository,
     private val actions: SessionActions,
-    private val assistants: AssistantSwitch,
-    archived: Boolean,
-) : StateViewModel<ChatSessionsUiState, ChatSessionsIntent, ChatSessionsEvent>(ChatSessionsUiState(archived = archived)) {
+    assistants: AssistantSwitch,
+    query: Flow<String>,
+    page: ChatSessionsPage,
+) : StateViewModel<ChatSessionsUiState, ChatSessionsIntent, ChatSessionsEvent>(ChatSessionsUiState(archived = page.archived)) {
+    private var refreshJob: Job? = null
+    private var announceFailure = false
+
     init {
-        assistants.choice.onEach { updateState { copy(assistants = it) } }.launchIn(viewModelScope)
-        assistants.refresh()
-        repository.sessions.onEach(::onSnapshot).launchIn(viewModelScope)
-        launch { report(repository.refresh()) }
+        query.onEach { updateState { copy(query = it) } }.launchIn(viewModelScope)
+        repository.sessionsOf(page.instance).onEach(::onSnapshot).launchIn(viewModelScope)
+        assistants.choice.map { it.selectedId == page.instance }
+            .distinctUntilChanged()
+            .filter { it }
+            .onEach { refresh() }
+            .launchIn(viewModelScope)
     }
 
     override fun handle(intent: ChatSessionsIntent) {
         when (intent) {
-            ChatSessionsIntent.Refresh -> launch { report(repository.refresh()) }
+            ChatSessionsIntent.Refresh -> pullToRefresh()
+            ChatSessionsIntent.Retry -> refresh()
             ChatSessionsIntent.Create -> create()
-            is ChatSessionsIntent.Search -> updateState { copy(query = intent.query) }
             is ChatSessionsIntent.Act -> launch { report(actions.perform(intent.action)) }
-            is ChatSessionsIntent.SelectAssistant -> assistants.select(intent.id)
         }
     }
 
@@ -87,6 +99,30 @@ internal class ChatSessionsViewModel(
             loaded = snapshot.loaded,
             failure = snapshot.failure,
         )
+    }
+
+    private fun pullToRefresh() {
+        announceFailure = true
+        updateState { copy(refreshing = true) }
+        refresh()
+    }
+
+    private fun refresh() {
+        if (refreshJob?.isActive == true) return
+        refreshJob = launch { reportRefresh(fetch()) }.also { it.invokeOnCompletion { refreshFinished() } }
+    }
+
+    private suspend fun fetch(): Outcome<Unit> = suspendRunCatching { repository.refresh() }
+        .getOrElse { Outcome.Failure(RemoteFailure.ProtocolFailure(it.message.orEmpty())) }
+
+    private fun refreshFinished() {
+        announceFailure = false
+        updateState { copy(refreshing = false) }
+    }
+
+    private fun reportRefresh(outcome: Outcome<Unit>) {
+        val failure = (outcome as? Outcome.Failure)?.failure ?: return
+        if (announceFailure || currentState.sessions.isNotEmpty()) emit(ChatSessionsEvent.Failure(failure))
     }
 
     private fun create() {
@@ -119,6 +155,10 @@ class ChatSessionsViewModelSource internal constructor(
         repository = components.sessions,
         actions = components.sessionActions,
         assistants = components.assistants,
-        archived = savedState.destination(ChatSessionsDestination)?.archived == true,
+        query = components.search.query,
+        page = ChatSessionsPage(
+            archived = savedState.destination(ChatSessionsDestination)?.archived == true,
+            instance = savedState.get<String>(ChatSessionsPages.KEY_INSTANCE) ?: components.assistants.choice.value.selectedId,
+        ),
     )
 }

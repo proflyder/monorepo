@@ -63,6 +63,7 @@
     <string name="chat_session_delete_title">Delete the chat?</string>
     <string name="chat_session_delete_message">«%1$s» and its history will be deleted for good.</string>
     <string name="chat_session_search">Search chats</string>
+    <string name="chat_search_close">Close search</string>
     <string name="chat_session_archive_row">Archive</string>
     <string name="chat_session_empty">No chats yet. Start one with the button below.</string>
     <string name="chat_session_archive_empty">No archived chats.</string>

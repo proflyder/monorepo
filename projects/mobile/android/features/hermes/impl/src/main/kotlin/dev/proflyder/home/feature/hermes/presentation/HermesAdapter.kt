@@ -2,7 +2,6 @@ package dev.proflyder.home.feature.hermes.presentation
 
 import android.view.LayoutInflater
 import android.view.ViewGroup
-import dev.proflyder.home.core.designsystem.Tone
 import dev.proflyder.home.core.designsystem.list.SectionedAdapter
 import dev.proflyder.home.core.designsystem.list.applyFullRowRipple
 import dev.proflyder.home.core.presentation.KeyedDiff
@@ -10,7 +9,7 @@ import dev.proflyder.home.core.ui.AdapterCallback
 import dev.proflyder.home.core.ui.BaseListAdapter
 import dev.proflyder.home.core.ui.BaseViewHolder
 import dev.proflyder.home.core.ui.ViewBinding
-import dev.proflyder.home.feature.hermes.impl.R
+import dev.proflyder.home.feature.hermes.impl.databinding.ItemHermesAssistantsBinding
 import dev.proflyder.home.feature.hermes.impl.databinding.ItemHermesBodyBinding
 import dev.proflyder.home.feature.hermes.impl.databinding.ItemHermesEntryBinding
 import dev.proflyder.home.feature.hermes.impl.databinding.ItemHermesHeaderBinding
@@ -27,14 +26,14 @@ internal class HermesAdapter(
 ) : BaseListAdapter<HermesRow, ViewBinding, HermesCallback>(callback, HermesDiff),
     SectionedAdapter {
     override fun isSectionHeader(position: Int): Boolean =
-        getItem(position).let { it !is HermesRow.Entry && it !is HermesRow.Choice }
+        getItem(position) !is HermesRow.Entry
 
     override fun isStickyHeader(position: Int): Boolean = getItem(position) is HermesRow.Header
 
     override fun viewTypeOf(item: HermesRow): Int = when (item) {
         is HermesRow.Header -> TYPE_HEADER
         is HermesRow.Entry -> TYPE_ENTRY
-        is HermesRow.Choice -> TYPE_CHOICE
+        is HermesRow.Assistants -> TYPE_ASSISTANTS
         is HermesRow.Note -> TYPE_NOTE
         is HermesRow.Body -> TYPE_BODY
     }
@@ -44,7 +43,7 @@ internal class HermesAdapter(
             TYPE_HEADER -> HeaderHolder(ItemHermesHeaderBinding.inflate(inflater, parent, false), callback)
             TYPE_NOTE -> NoteHolder(ItemHermesNoteBinding.inflate(inflater, parent, false), callback)
             TYPE_BODY -> BodyHolder(ItemHermesBodyBinding.inflate(inflater, parent, false), callback)
-            TYPE_CHOICE -> ChoiceHolder(ItemHermesEntryBinding.inflate(inflater, parent, false), callback)
+            TYPE_ASSISTANTS -> AssistantsHolder(ItemHermesAssistantsBinding.inflate(inflater, parent, false), callback)
             else -> EntryHolder(ItemHermesEntryBinding.inflate(inflater, parent, false), callback)
         }
 
@@ -72,19 +71,15 @@ internal class HermesAdapter(
         }
     }
 
-    private class ChoiceHolder(private val views: ItemHermesEntryBinding, callback: HermesCallback) :
+    private class AssistantsHolder(private val views: ItemHermesAssistantsBinding, callback: HermesCallback) :
         HermesHolder(views, callback) {
         override fun bind(item: HermesRow) {
-            val choice = item as HermesRow.Choice
-            val row = views.hermesEntryRow
-            row.title = choice.title
-            row.subtitle = ""
-            row.value = if (choice.selected) row.context.getString(R.string.hermes_assistant_selected) else ""
-            row.valueTone = if (choice.selected) Tone.SUCCESS else Tone.NEUTRAL
-            row.chevron = false
-            row.isClickable = !choice.selected
-            row.setOnClickListener(choice.takeUnless { it.selected }?.let { { callback.onItemClick(choice) } })
-            row.applyFullRowRipple()
+            val tabs = item as HermesRow.Assistants
+            val pills = views.hermesAssistantTabs
+            pills.onSelectionRequested = null
+            pills.setLabels(tabs.titles)
+            pills.select(tabs.selected)
+            pills.onSelectionRequested = { callback.onItemClick(tabs.copy(selected = it)) }
         }
     }
 
@@ -107,6 +102,6 @@ internal class HermesAdapter(
         const val TYPE_ENTRY = 1
         const val TYPE_NOTE = 2
         const val TYPE_BODY = 3
-        const val TYPE_CHOICE = 4
+        const val TYPE_ASSISTANTS = 4
     }
 }

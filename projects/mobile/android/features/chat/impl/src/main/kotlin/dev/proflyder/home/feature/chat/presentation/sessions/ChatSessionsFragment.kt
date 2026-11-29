@@ -4,15 +4,11 @@ import dev.proflyder.home.core.designsystem.list.addFullWidthRows
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
-import androidx.activity.addCallback
 import androidx.recyclerview.widget.ConcatAdapter
-import dev.proflyder.home.core.designsystem.Choice
-import dev.proflyder.home.core.designsystem.bindChoices
 import dev.proflyder.home.core.designsystem.list.ListHeaderSpacer
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.core.presentation.ScreenFragment
-import dev.proflyder.home.core.presentation.bindText
 import dev.proflyder.home.core.presentation.screenViewModel
 import dev.proflyder.home.core.ui.ContentInsets
 import dev.proflyder.home.core.ui.fabContentInsets
@@ -24,6 +20,7 @@ import dev.proflyder.home.feature.chat.ChatFocus
 import dev.proflyder.home.feature.chat.ChatSessionsDestination
 import dev.proflyder.home.feature.chat.impl.R
 import dev.proflyder.home.feature.chat.impl.databinding.FragmentChatSessionsBinding
+import dev.proflyder.home.feature.chat.presentation.search.ownToolbarSearch
 
 internal class ChatSessionsFragment :
     ScreenFragment<FragmentChatSessionsBinding, ChatSessionsUiState, ChatSessionsIntent, ChatSessionsEvent>(
@@ -38,32 +35,18 @@ internal class ChatSessionsFragment :
     override fun onViewReady(binding: FragmentChatSessionsBinding, savedInstanceState: Bundle?) = with(binding) {
         chatSessionsList.adapter = ConcatAdapter(ListHeaderSpacer.leading(chatSessionsList, chatSessionsHeader), adapter)
         chatSessionsList.addFullWidthRows(chatSessionsList.resources.getDimensionPixelSize(R.dimen.chat_session_divider_inset))
-        chatSessionsSearchReveal.attach(chatSessionsList, chatSessionsSearch)
-        bindSearchBack()
-        chatSessionsRefresh.setupPullToRefresh(chatSessionsList, chatSessionsSearchReveal) { dispatch(ChatSessionsIntent.Refresh) }
-        chatSessionsRetry.setOnClickListener { dispatch(ChatSessionsIntent.Refresh) }
+        if (standalone) ownToolbarSearch()
+        chatSessionsRefresh.setupPullToRefresh(chatSessionsList) { dispatch(ChatSessionsIntent.Refresh) }
+        chatSessionsRetry.setOnClickListener { dispatch(ChatSessionsIntent.Retry) }
         chatSessionsNew.setOnClickListener { dispatch(ChatSessionsIntent.Create) }
         chatSessionsNew.setVisible(!viewModel.state.value.archived)
-        val search = bindText(chatSessionsSearch) { ChatSessionsIntent.Search(it) }
-        render(ChatSessionsUiState::query) { search.render(it) }
         render(SessionRows::build) { adapter.submitList(it) }
         render(ChatSessionsUiState::creating) { chatSessionsNew.isEnabled = !it }
-        render(::assistantChoices, ::renderAssistants)
+        render(ChatSessionsUiState::refreshing) { chatSessionsRefresh.isRefreshing = it }
         render(::listStatus, ::renderStatus)
     }
 
-    private fun renderAssistants(choices: List<Choice>) = with(binding) {
-        chatSessionsAssistantsScroll.setVisible(choices.isNotEmpty())
-        chatSessionsAssistants.bindChoices(choices) { dispatch(ChatSessionsIntent.SelectAssistant(it)) }
-    }
-
-    private fun bindSearchBack() {
-        val reveal = binding.chatSessionsSearchReveal
-        val back = requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, reveal.isRevealed) {
-            reveal.dismiss()
-        }
-        reveal.onRevealChanged = { back.isEnabled = it }
-    }
+    private val standalone: Boolean get() = arguments?.containsKey(ChatSessionsPages.KEY_INSTANCE) != true
 
     override fun onStart() {
         super.onStart()
@@ -85,7 +68,6 @@ internal class ChatSessionsFragment :
     private fun open(sessionId: String) = navigate(Route.Screen(ChatConversationDestination(sessionId)))
 
     private fun renderStatus(status: ListStatus) = with(binding) {
-        chatSessionsRefresh.isRefreshing = false
         chatSessionsProgress.setVisible(status.loading)
         chatSessionsError.setVisible(status.failure != null)
         chatSessionsErrorText.text = status.failure?.userMessage(requireContext())
@@ -117,8 +99,3 @@ internal fun listStatus(state: ChatSessionsUiState): ListStatus {
     val failure = state.failure.takeIf { state.sessions.isEmpty() }
     return ListStatus(loading = !state.loaded && failure == null, failure = failure, emptyText = text.takeIf { failure == null })
 }
-
-internal fun assistantChoices(state: ChatSessionsUiState): List<Choice> = state.assistants
-    .takeIf { it.switchable && !state.archived }
-    ?.let { choice -> choice.instances.map { Choice(it.id, it.title, choice.isSelected(it)) } }
-    .orEmpty()

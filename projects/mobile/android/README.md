@@ -12,13 +12,21 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
 - Bottom tabs: **Home** (catalog, live rows, quick-actions dial),
   **Scenarios** (builder for `home.v1.ScenarioService`), **Time** (pager over
   Alarms / Timers / Reminders), **Chat** (Hermes sessions: list with
-  search, pin, archive, rename, delete; a conversation opens full screen with
+  pin, archive, rename, delete; search opens from the toolbar magnifier and
+  turns the title into a field, back or the cross closes it and clears the
+  filter; a conversation opens full screen with
   `ScreenChrome.IMMERSIVE` and its own floating glass header and input bar), **System** (home dashboard from `mcp-gateway`).
 - Assistant instances: the server directory `GET /v1/instances` drives a
-  switcher (chips above the chat list, full-width rows on the assistant panel
-  overview), shown only with more than one instance. The choice lives in
-  `SelectedAssistant`; an OkHttp interceptor sends it as `X-Assistant-Instance`
-  on `/v1/chat/*` and `/v1/hermes/*`; switching reloads the list and panel.
+  switcher (pill tabs over a swipeable pager on the chat list, one page and
+  list per instance; the same pill tabs on the assistant panel overview),
+  shown only with more than one instance. The choice lives in
+  `SelectedAssistant`, survives restarts (`AssistantSelectionStore`, DataStore)
+  and an OkHttp interceptor sends it as `X-Assistant-Instance` on `/v1/chat/*`
+  and `/v1/hermes/*`. The sessions repository caches one snapshot per
+  instance; a page loads when its instance becomes selected.
+- Chat list pull-to-refresh: the spinner follows an explicit `refreshing`
+  state that clears when the refresh job completes for any reason (success,
+  failure, exception, cancellation); a failed pull shows a snackbar.
 - Top app bar: **Call** (audio call to the station) and **Settings** (overlay
   over the current tab): Connection, Phone notifications and find, VPN home,
   Notification history, Appearance; debug builds also show **Design system**.

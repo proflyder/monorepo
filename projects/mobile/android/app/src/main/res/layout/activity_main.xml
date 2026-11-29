@@ -62,6 +62,14 @@
                 app:titleCentered="false">
 
                 <LinearLayout
+                    android:id="@+id/toolbar_end_slot"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="end|center_vertical"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal" />
+
+                <LinearLayout
                     android:id="@+id/toolbar_title_row"
                     android:layout_width="wrap_content"
                     android:layout_height="match_parent"
@@ -75,13 +83,6 @@
                         tools:ignore="SelectableText" />
                 </LinearLayout>
 
-                <LinearLayout
-                    android:id="@+id/toolbar_end_slot"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="end|center_vertical"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal" />
             </com.google.android.material.appbar.MaterialToolbar>
 
             <LinearLayout

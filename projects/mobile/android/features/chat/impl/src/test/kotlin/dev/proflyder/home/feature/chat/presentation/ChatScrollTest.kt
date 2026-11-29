@@ -3,9 +3,7 @@ package dev.proflyder.home.feature.chat.presentation
 import dev.proflyder.home.core.designsystem.list.addFullWidthRows
 import android.app.Activity
 import android.os.Looper
-import android.os.SystemClock
 import android.view.LayoutInflater
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.ConcatAdapter
@@ -50,8 +48,6 @@ class ChatScrollTest {
         override fun onArchive() = Unit
     }
 
-    private var refreshes = 0
-
     private fun sessions(count: Int): FragmentChatSessionsBinding {
         val context = ChatShots.themed(AppTheme.EMERALD)
         val binding = FragmentChatSessionsBinding.inflate(LayoutInflater.from(context))
@@ -59,8 +55,7 @@ class ChatScrollTest {
         val list = binding.chatSessionsList
         list.adapter = ConcatAdapter(ListHeaderSpacer.leading(list, binding.chatSessionsHeader), adapter)
         list.addFullWidthRows(list.resources.getDimensionPixelSize(R.dimen.chat_session_divider_inset))
-        binding.chatSessionsSearchReveal.attach(list, binding.chatSessionsSearch)
-        binding.chatSessionsRefresh.setupPullToRefresh(list, binding.chatSessionsSearchReveal) { refreshes++ }
+        binding.chatSessionsRefresh.setupPullToRefresh(list) { }
         val active = ChatFixtures.sessions.filterNot { it.archived }.take(count)
         adapter.submitList(SessionRows.build(ChatSessionsUiState(sessions = active, loaded = true)))
         Robolectric.buildActivity(Activity::class.java).setup().get().setContentView(binding.root)
@@ -72,21 +67,6 @@ class ChatScrollTest {
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
-    private fun drag(root: View, fromY: Float, toY: Float) {
-        val x = root.width / 2f
-        val start = SystemClock.uptimeMillis()
-        root.dispatchTouchEvent(MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, x, fromY, 0))
-        idle()
-        val steps = DRAG_STEPS
-        repeat(steps) { step ->
-            val y = fromY + (toY - fromY) * (step + 1) / steps
-            root.dispatchTouchEvent(MotionEvent.obtain(start, start + step * FRAME_MS, MotionEvent.ACTION_MOVE, x, y, 0))
-            idle()
-        }
-        root.dispatchTouchEvent(MotionEvent.obtain(start, start + steps * FRAME_MS, MotionEvent.ACTION_UP, x, toY, 0))
-        idle()
-    }
-
     @Test
     fun collapsedHeaderKeepsTheTopGap() {
         val binding = sessions(1)
@@ -94,25 +74,6 @@ class ChatScrollTest {
         val first = binding.chatSessionsList.getChildAt(1)
         assertEquals(gap, binding.chatSessionsHeader.height)
         assertEquals(binding.chatSessionsList.paddingTop + gap, first.top)
-    }
-
-    @Test
-    fun pullOnAOneItemListRevealsTheSearch() {
-        val binding = sessions(1)
-        val root = binding.root
-        drag(root, root.height / 3f, root.height * 2 / 3f)
-        val reveal = binding.chatSessionsSearchReveal
-        assertTrue(reveal.fullHeight > 0)
-        assertEquals(reveal.fullHeight, reveal.offset)
-        assertEquals(0, refreshes)
-    }
-
-    @Test
-    fun pullOnAnEmptyListRevealsTheSearch() {
-        val binding = sessions(0)
-        val root = binding.root
-        drag(root, root.height / 3f, root.height * 2 / 3f)
-        assertEquals(binding.chatSessionsSearchReveal.fullHeight, binding.chatSessionsSearchReveal.offset)
     }
 
     @Test
@@ -170,8 +131,6 @@ class ChatScrollTest {
     }
 
     private companion object {
-        const val DRAG_STEPS = 20
-        const val FRAME_MS = 16L
         const val LONG_CONVERSATION = 4
         const val SCROLL_STEP = 40
         const val SCROLL_FRAMES = 30

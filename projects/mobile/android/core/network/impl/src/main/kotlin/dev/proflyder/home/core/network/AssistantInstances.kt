@@ -3,6 +3,7 @@ package dev.proflyder.home.core.network
 import dev.proflyder.home.core.model.AssistantChoice
 import dev.proflyder.home.core.model.AssistantDirectory
 import dev.proflyder.home.core.model.AssistantInstance
+import dev.proflyder.home.core.model.AssistantSelectionStore
 import dev.proflyder.home.core.model.Outcome
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
@@ -67,19 +68,32 @@ class LiveAssistantSwitch(
     private val client: AssistantDirectoryClient,
     private val selected: SelectedAssistant,
     private val scope: CoroutineScope,
+    private val store: AssistantSelectionStore,
 ) : AssistantSwitch {
     private val current = MutableStateFlow(AssistantChoice())
 
     override val choice: StateFlow<AssistantChoice> = current.asStateFlow()
 
     override fun refresh() {
-        scope.launch { (client.directory() as? Outcome.Success)?.value?.let(::apply) }
+        scope.launch {
+            restoreSaved()
+            (client.directory() as? Outcome.Success)?.value?.let(::apply)
+        }
+    }
+
+    private suspend fun restoreSaved() {
+        if (current.value.selectedId != null) return
+        val saved = store.load() ?: return
+        current.update { it.copy(selectedId = it.selectedId ?: saved) }
+        selected.set(current.value.selectedId)
     }
 
     override fun select(id: String) {
         if (current.value.instances.none { it.id == id }) return
-        current.update { it.copy(selectedId = id) }
+        if (current.value.selectedId == id) return
         selected.set(id)
+        current.update { it.copy(selectedId = id) }
+        scope.launch { store.save(id) }
     }
 
     private fun apply(directory: AssistantDirectory) {
