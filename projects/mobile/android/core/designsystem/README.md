@@ -101,7 +101,7 @@ CI with the other static tests:
 
 Debug builds (`FLAG_DEBUGGABLE`) show **Design system** at the end of
 Settings; it opens `DesignCatalog` (`layout/ds_catalog.xml`): every component
-in every variant, size and state. `//projects/mobile/android/core/designsystem:designsystem_test`
+in every variant, size and state. `//projects/mobile/android/core/designsystem:robolectric_test`
 renders it in every theme, light and dark, and writes one PNG per section
 (`catalog-<theme>-<dark|light>-<section>.png`). On Robolectric the System
 theme has no wallpaper colours, so it renders the Emerald palette.

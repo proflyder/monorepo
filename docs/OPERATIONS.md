@@ -45,58 +45,14 @@ mise run backup:verify [<id>] --dry-run|--yes
 через UI (HA backup) печатает `manual`. Restore не автоматизирован: вывод
 содержит `restore_doc`.
 
-App-токены (модули доступа) и service-token. Порядок раскатки:
+App-токены (модули доступа) и service-token:
 
 ```bash
-# 0. до merge: консистентная копия БД scheduler (схема 7 -> 10 необратима)
-mise run admin:scheduler-backup
-
-# 1. до merge: init создаёт три новых ключа (service_token,
-#    service_token_previous="", app_tokens пустым snapshot) и проверяет, что
-#    остальные свойства scheduler-auth из ExternalSecret (token, vpn_sync_token,
-#    vpn.json) уже есть; иначе падает, ничего не записав. Идемпотентно, ничего
-#    не печатает, существующие значения не трогает
-mise run admin:service-token-init
-
-# 2. до merge: ESO обновляет scheduler-auth только раз в час, а init уже
-#    записал service_token, service_token_previous и app_tokens в OpenBao.
-#    Форсировать синк и убедиться, что ключи уже в Secret: иначе новый
-#    scheduler стартует без них и падает в crash-loop до следующего refresh
-mise run kubectl -- -n home-assistant annotate externalsecret scheduler-auth \
-  force-sync="$(date +%s)" --overwrite
-mise run kubectl -- -n home-assistant wait --for=condition=Ready \
-  externalsecret/scheduler-auth --timeout=120s
-mise run kubectl -- -n home-assistant get secret scheduler-auth \
-  -o go-template='{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}' |
-  grep -Ex 'service_token|service_token_previous|app_tokens'
-
-# 3. merge -> deploy-home: scheduler и сервисы стартуют на service_token,
-#    телефоны/HA продолжают работать на legacy «Мама». Pins с digest'ами и
-#    манифесты develop Flux применяет разными ревизиями, поэтому сначала
-#    дождаться ревизии merge-коммита в app-ha-executors и app-intercom
-#    (иначе новый образ работает со старым манифестом — так intercom падал
-#    в crash-loop около 5 минут)
-mise run kubectl -- -n flux-system get kustomization app-ha-executors app-intercom \
-  -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.lastAppliedRevision}{"\n"}{end}'
-mise run kubectl -- -n home-assistant rollout status \
-  deploy/scheduler deploy/intercom --timeout=300s
-
-# 5. отдельный шаг: owner-токен (файл 0600, путь печатается, сам токен нет)
-mise run admin:app-token-bootstrap
-# ротация service-token (тот же шаг, но с окном previous и финализацией)
-mise run admin:app-token-bootstrap -- --rotate-service
+mise run admin:scheduler-backup     # консистентная копия БД scheduler
+mise run admin:service-token-init   # идемпотентно создаёт service_token, service_token_previous, app_tokens
+mise run admin:app-token-bootstrap  # owner-токен (файл 0600, путь печатается, сам токен нет)
+mise run admin:app-token-bootstrap -- --rotate-service   # ротация service-token
 ```
-
-`lastAppliedRevision` в шаге 3 должен совпасть с merge-коммитом `develop`
-(не с коммитом pins в `deploy/home-apps`); только после этого проверять поды.
-
-Откат этого релиза: одного `mise run rollback scheduler` (предыдущий digest)
-мало: старый бинарь отказывается открывать схему v10 (`NewerSchema`), а
-манифесты требуют новых env и ключей. Порядок: `flux suspend` для
-`app-ha-executors`, revert коммита merge (манифесты, ExternalSecret и pins
-вместе), restore БД scheduler из копии шага 0 (`docs/REBUILD.md`, раздел
-scheduler), resume. Записи, сделанные после merge (новые токены, привязки
-устройств, расписания), при этом теряются.
 
 Bootstrap повторяем. Owner-токен выпускается один раз; повторный запуск
 сверяет файл с seed и ничего не меняет, потерянный файл — только явный
@@ -119,12 +75,6 @@ Bootstrap повторяем. Owner-токен выпускается один �
 Preflight (до любых изменений) требует, чтобы `deployment/voice-proxy`
 монтировал `scheduler-auth#service_token` (volume `scheduler`), и ищет legacy-значение в Secrets/ConfigMaps
 `home-assistant` кроме производных ESO-секретов. Обход — `--skip-preflight`.
-
-Окно voice-queue: старый scheduler принимает только legacy-токен, новый —
-только service-token; voice-proxy читает файл токена при каждом вызове, поэтому
-окно длится до обновления Secret. События остаются в очереди; объявления
-старше TTL voice-proxy пропускает. Разрешать legacy-токен как service-токен ради этого окна запрещено
-(решение 69).
 
 Потребители legacy app-токена «Мама», которые не меняются: HA
 `secrets.yaml` → `scheduler_bearer` (`rest_command.scheduler_rpc`, только
@@ -189,6 +139,18 @@ projected audience `secrets-gateway` (`automountServiceAccountToken: false`),
 wildcard TLS, DNS-запись создаётся один раз вручную. Проверка и откат —
 `projects/home/kubernetes/secrets-gateway/README.md`; API и step-up —
 `solutions/secrets-gateway/README.md`.
+
+## Ассистенты agent-host
+
+Экземпляры `work` и `personal`; обе задачи ходят в кластер через
+`mise run kubectl`.
+
+```bash
+mise run assistant:login personal   # перелогин CLI экземпляра (или /login в Telegram)
+mise run assistant:cli work         # интерактивный CLI в поде, окружение как у ходов
+```
+
+Подробно — `projects/home/kubernetes/agent-host/README.md`.
 
 ## Где команды модулей
 

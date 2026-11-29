@@ -7,9 +7,10 @@
 входа CLI попадает только в окружение дочернего процесса через
 `env_passthrough`; оболочка его не читает, не разбирает и не логирует.
 
-Сделано: ядро, исполнители `cli-stream`, `cli-rpc` и `fake`, контрактные
-тесты, гарантии изоляции прав, хранилище сессий, HTTP API (chat completions и
-sessions), Telegram-канал, egress-прокси, смоук и образ. Деплой экземпляров —
+Состав: ядро, исполнители `cli-stream`, `cli-rpc` и `fake`, контрактные
+тесты, гарантии изоляции прав, хранилище сессий и общие чаты, HTTP API (chat
+completions и sessions), Telegram-канал, egress-прокси, смоук и образ. Деплой
+экземпляров —
 [`projects/home/kubernetes/agent-host`](../../projects/home/kubernetes/agent-host/README.md).
 Наблюдения по расписанию с карточками в Telegram —
 [WATCHES.md](WATCHES.md).
@@ -724,12 +725,10 @@ chat completion с bearer-ключом, повтор до `--retry-window-s`. Т
 
 ## Личный экземпляр
 
-Личный ассистент — экземпляр `personal` (`runner.kind: cli-rpc`), прежний
-ассистент выведен (решение 75 в `docs/DECISIONS.md`). Голос колонки личного
+Личный ассистент — экземпляр `personal` (`runner.kind: cli-rpc`), решение 75
+в `docs/DECISIONS.md`. Голос колонки личного
 профиля, вкладка «Личный» приложения, личный Telegram-бот, ответы на алерты
 (цитата → `quote_context`, навык `alert`), отчёты (`report`) и HA
-conversation-агент идут в него. Чаты приложения перенесены миграцией
-mcp-gateway через `/v1/import/chat/*`; сессии прежнего ассистента не
-переносились. Конфиг и деплой —
+conversation-агент идут в него. Конфиг и деплой —
 [`projects/home/kubernetes/agent-host`](../../projects/home/kubernetes/agent-host/README.md).
 
