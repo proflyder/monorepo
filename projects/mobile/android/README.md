@@ -429,6 +429,7 @@ projects/mobile/android/
     navigation/           typed routes, FeatureEntry, FragmentRouter, AppChromeState, DeepLinkResolver
     ui/ presentation/     base fragment/adapter, insets, StateViewModel, ScreenFragment, binders
     theme/ designsystem/  themes; every visual component (see core/designsystem/README.md)
+    launchericon/{api,impl} launcher icon aliases
     testing/              TestFixtures
   features/<name>/{api,impl}
 packages/kotlin/core/     shared Kotlin utilities
