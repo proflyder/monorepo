@@ -7,8 +7,10 @@ use agent_host::fake::FakeRunner;
 use agent_host::host::Host;
 use agent_host::store::Store;
 use agent_host::telegram::{
-    ACTIVE_MARK, BotOptions, CHATS_TEXT, LOGIN_TEXT, NEW_TEXT, SWITCHED_TEXT, TelegramBot,
-    TelegramClient, VOICE_TEXT, menu_commands,
+    ACTIVE_MARK, AUTH_CLI_ALERT_TEXT, AUTH_MCP_ALERT_TEXT, BotOptions, CHATS_TEXT,
+    LOGIN_ANSWER_TEXT, LOGIN_DONE_TEXT, LOGIN_FAILED_TEXT, LOGIN_HINT_TEXT, LOGIN_STARTED_TEXT,
+    LOGIN_TEXT, NEW_TEXT, SWITCHED_TEXT, TelegramBot, TelegramClient, VOICE_TEXT, fill,
+    menu_commands,
 };
 use agent_host::{InstanceConfig, Runner};
 use axum::Json;
@@ -97,6 +99,7 @@ struct Harness {
     chat: Arc<Chat>,
     stop: CancellationToken,
     update: Mutex<i64>,
+    login: Arc<agent_host::login::LoginState>,
 }
 
 impl Harness {
@@ -105,6 +108,13 @@ impl Harness {
     }
 
     async fn start_with(login: Option<agent_host::login::LoginState>) -> Self {
+        Self::start_full(None, login).await
+    }
+
+    async fn start_full(
+        config_text: Option<String>,
+        login: Option<agent_host::login::LoginState>,
+    ) -> Self {
         let api = Arc::new(FakeApi::default());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -117,7 +127,7 @@ impl Harness {
             PathBuf::from,
         );
         let config = InstanceConfig::parse(
-            "instance: tg\nstate_dir: state\npersona_file: persona.md\nchannels:\n  telegram: { quote_context: true }\n  app: {}\n  voice: {}\nrunner:\n  kind: fake\napi:\n  listen: 127.0.0.1:0\n  key_env: UNUSED\n  completions_channel: voice\n  sessions_channel: app\nchat:\n  speaker: { title: Колонка }\n",
+            config_text.as_deref().unwrap_or("instance: tg\nstate_dir: state\npersona_file: persona.md\nchannels:\n  telegram: { quote_context: true }\n  app: {}\n  voice: {}\nrunner:\n  kind: fake\napi:\n  listen: 127.0.0.1:0\n  key_env: UNUSED\n  completions_channel: voice\n  sessions_channel: app\nchat:\n  speaker: { title: Колонка }\n"),
             &std::fs::canonicalize(dir).unwrap(),
         )
         .unwrap();
@@ -129,6 +139,7 @@ impl Harness {
             host.login = Arc::new(login);
         }
         let host = Arc::new(host);
+        let login = Arc::clone(&host.login);
         let chat = agent_host::conversations::start(
             &host,
             Arc::new(home_chat::store::Store::in_memory().unwrap()),
@@ -161,6 +172,7 @@ impl Harness {
             chat,
             stop,
             update: Mutex::new(0),
+            login,
         }
     }
 
@@ -527,7 +539,10 @@ async fn startup_replaces_the_command_menu_and_survives_api_errors() {
         .iter()
         .map(|command| command["command"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["new", "chats", "cancel", "status", "report"]);
+    assert_eq!(
+        names,
+        ["new", "chats", "cancel", "login", "status", "report"]
+    );
     harness.owner_text("/new");
     harness.wait_text(NEW_TEXT).await;
 }
@@ -539,4 +554,139 @@ async fn runner_commands_reply_with_the_runner_text() {
     harness.wait_text("fake status: now").await;
     harness.owner_text("/unknown");
     harness.wait_text("new: /unknown").await;
+}
+
+fn login_config(state: &std::path::Path) -> String {
+    let program = std::env::var("FAKE_LOGIN_CLI").map_or_else(
+        |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/fake-login-cli.sh"),
+        PathBuf::from,
+    );
+    let program = std::fs::canonicalize(program).unwrap();
+    format!(
+        "instance: tg
+state_dir: {state}
+persona_file: persona.md
+mcp_servers:
+  home:
+    url: http://127.0.0.1:9/mcp
+  notes:
+    url: http://127.0.0.1:9/notes
+    login:
+      args: [[\"mcp-login\"]]
+channels:
+  telegram: {{ quote_context: true }}
+  app: {{}}
+  voice: {{}}
+runner:
+  kind: cli-stream
+  args:
+    base: [[\"--deny\"], [\"--builtin\", \"{{builtin_tools}}\"]]
+  guarantees:
+    config_dir_env: CLI_CONFIG
+    arg_groups: [[\"--deny\"], [\"--builtin\", \"{{builtin_tools}}\"]]
+  login:
+    args: [[\"login\"]]
+    credentials_file: {state}/cli/creds.json
+  process:
+    program: {program}
+    env:
+      HOME: {state}/home
+      CLI_CONFIG: {state}/cli
+api:
+  listen: 127.0.0.1:0
+  key_env: UNUSED
+  completions_channel: voice
+  sessions_channel: app
+chat:
+  speaker: {{ title: Колонка }}
+",
+        state = state.display(),
+        program = program.display(),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_command_relays_the_link_and_passes_the_code_to_the_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = std::fs::canonicalize(dir.path()).unwrap();
+    let harness = Harness::start_full(Some(login_config(&state)), None).await;
+    harness.owner_text("/login");
+    harness.wait_text(LOGIN_STARTED_TEXT).await;
+    harness
+        .wait_until("link relayed", || {
+            harness.api.texts().iter().any(|text| {
+                text.contains("https://login.example.test/device")
+                    && text.contains("ABCD-1234")
+                    && !text.contains('\u{1b}')
+            })
+        })
+        .await;
+    harness.owner_text("good-code");
+    harness.wait_text(LOGIN_ANSWER_TEXT).await;
+    harness.wait_text(LOGIN_DONE_TEXT).await;
+    assert!(state.join("cli/creds.json").exists());
+    assert_eq!(harness.login.status(), agent_host::login::LoginStatus::Ok);
+    harness.owner_text("/login");
+    harness
+        .wait_until("second flow", || {
+            harness
+                .api
+                .texts()
+                .iter()
+                .filter(|text| text.as_str() == LOGIN_STARTED_TEXT)
+                .count()
+                == 2
+        })
+        .await;
+    harness.owner_text("bad-code");
+    harness
+        .wait_text(&fill(LOGIN_FAILED_TEXT, &[("instance", "tg")]))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn needs_auth_is_reported_to_the_owner_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = std::fs::canonicalize(dir.path()).unwrap();
+    let harness = Harness::start_full(Some(login_config(&state)), None).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    for _ in 0..3 {
+        harness.login.auth_failed();
+        harness
+            .login
+            .mcp_status("home", agent_host::McpAuth::NeedsAuth);
+        harness
+            .login
+            .mcp_status("notes", agent_host::McpAuth::NeedsAuth);
+    }
+    let home_hint = fill(LOGIN_HINT_TEXT, &[("target", "home"), ("instance", "tg")]);
+    let notes_alert = fill(AUTH_MCP_ALERT_TEXT, &[("server", "notes")]);
+    harness.wait_text(AUTH_CLI_ALERT_TEXT).await;
+    harness.wait_text(&home_hint).await;
+    harness.wait_text(&notes_alert).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let count = |expected: &str| {
+        harness
+            .api
+            .texts()
+            .iter()
+            .filter(|text| text.as_str() == expected)
+            .count()
+    };
+    assert_eq!(count(AUTH_CLI_ALERT_TEXT), 1);
+    assert_eq!(count(&home_hint), 1);
+    assert_eq!(count(&notes_alert), 1);
+    harness
+        .login
+        .mcp_status("home", agent_host::McpAuth::Connected);
+    harness
+        .login
+        .mcp_status("home", agent_host::McpAuth::NeedsAuth);
+    harness
+        .wait_until("re-armed alert", || count(&home_hint) == 2)
+        .await;
+    assert_eq!(
+        harness.login.report()["mcp"]["notes"],
+        serde_json::json!("needs_auth")
+    );
 }

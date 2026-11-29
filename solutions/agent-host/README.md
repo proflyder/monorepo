@@ -37,7 +37,9 @@ solutions/agent-host/
     src/telegram/              Telegram-канал: long-poll, только владелец, стрим правкой
     src/egress.rs              CONNECT-прокси с allowlist доменов для CLI и Telegram
     src/smoke.rs               смоук после деплоя: health и короткий chat completion
-    src/main.rs                agent-host serve | check | smoke | turn
+    src/cli.rs                 интерактивный CLI экземпляра с окружением ходов
+    src/login.rs               состояние входа CLI и MCP, уведомления, поток /login
+    src/main.rs                agent-host serve | check | login | cli | smoke | turn
     tests/runners.rs           контракт и тесты cli-stream/cli-rpc на фейковых CLI
     tests/api.rs               контракт API с клиентами mcp-gateway и voice-proxy
     tests/telegram.rs          Telegram-канал против фейкового Bot API
@@ -438,6 +440,57 @@ NetworkPolicy в кластере по-прежнему пускает толь�
   гонки) — это видно в коде CLI 2.1.326. Оболочка дополнительно ничего не
   сериализует; при смене версии CLI это стоит перепроверить.
 
+### Интерактивный CLI экземпляра
+
+Блок верхнего уровня `cli.args` — группы аргументов интерактивного запуска
+CLI (плейсхолдеры `{instance}`, `{channel}`, `{state_dir}`, `{model}`,
+`{mcp_config}`; пустой плейсхолдер выбрасывает группу). Аргументы проходят
+ту же проверку `forbidden_arg_patterns`, что и аргументы ходов: режим
+пропуска прав включить нельзя. Блок не в `runner`, потому что `runner` —
+строгий раздел: конфиг приезжает раньше образа, и старый образ упал бы на
+незнакомом поле, а неизвестный `cli` верхнего уровня он просто пропускает.
+
+`agent-host cli --config <instance.yaml> [--channel <name>] [--term <TERM>]`:
+
+- конфиг собирается как в `serve`: секреты `mcp_env_dir` и оверлей
+  workspace из уже существующей рабочей копии (без fetch);
+- окружение то же, что у ходов: `env_clear`, `env_passthrough`, `env`
+  (`HOME`, каталог настроек на PVC, egress-прокси), плюс `TERM`, `COLORTERM`,
+  `LANG` терминала; рабочая папка — workspace, если есть рабочая копия, иначе
+  `process.working_dir` или `state_dir`;
+- MCP — серверы и политика канала (по умолчанию `api.sessions_channel`):
+  cli-stream получает `state_dir/mcp/cli-<channel>.json` через `{mcp_config}`,
+  cli-rpc — `mcp_server_args` с точным списком разрешённых инструментов, как
+  у хода;
+- egress-прокси поднимается, если порт свободен; в поде используется прокси
+  работающего `serve`.
+
+### Вход из Telegram и уведомления
+
+- Исполнители сообщают статус MCP-серверов событием `McpStatus`
+  (`connected`, `needs_auth`, `failed`): cli-stream — из `mcp_servers`
+  события `system/init`, cli-rpc — из `mcpServer/startupStatus/updated`
+  (`failed` с `failureReason: reauthenticationRequired` — `needs_auth`).
+  Каналы событие пропускают, `Host` пишет его в `LoginState`.
+- `LoginState` шлёт владельцу уведомление один раз на причину: первая ошибка
+  `auth` в ходе, первый `needs_auth` сервера. Повтор — только после
+  восстановления (`login: ok` или `connected`). Канал уведомлений —
+  `broadcast`, подписчик — Telegram-бот.
+- `/login` в боте запускает `runner.login.args` без терминала (stdin, stdout
+  и stderr — каналы). Вывод CLI без управляющих последовательностей уходит
+  владельцу пачками (пауза 700 мс): ссылка и код устройства. Пока вход идёт,
+  любое текстовое сообщение владельца пишется в stdin CLI строкой — так
+  передаётся код подтверждения. Через 15 минут процесс останавливается.
+  Итог: `ok` — процесс завершился успешно и `LoginState` видит свежую учётку.
+- `/login <server>` — то же для MCP-сервера с блоком
+  `mcp_servers.<name>.login.args` (неинтерактивный вход этим же бинарником).
+  Без блока, а также для CLI без `runner.login`, бот отвечает подсказкой
+  войти через `mise run assistant:cli <instance>`: вход только через
+  редирект на localhost в Telegram невозможен.
+- `/health` отдаёт `auth: {cli, mcp: {<server>: <status>}}` рядом с прежним
+  `login`; mcp-gateway пробрасывает его в `/v1/assistant/voice` (`auth`),
+  панель приложения показывает раздел «Вход».
+
 ## Workspace
 
 Блок `workspace` подключает к экземпляру внешний git-репозиторий: в нём живёт
@@ -640,6 +693,8 @@ chat completion с bearer-ключом, повтор до `--retry-window-s`. Т
 - `has_checkout` смотрит на ref `refs/remotes/workspace/head`, а не на
   `.git`: после `git init` с неудачным первым fetch пустой репозиторий не
   считается рабочей копией.
+- `LoginFlow` читает вывод CLI кусками, а не строками: приглашение ввести
+  код печатается без перевода строки.
 - Фейковые CLI в `testdata/` распознают нейтральные флаги `--new-session`,
   `--resume-session`, `--stream-input` и слова-триггеры в промпте (`hold`,
   `tool`, `forbidden`, `ratelimit`, `crash`, `expired`, `approval`, `failing`).

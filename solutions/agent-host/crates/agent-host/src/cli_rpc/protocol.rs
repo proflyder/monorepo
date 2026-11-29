@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use crate::policy::ChannelPolicy;
 use crate::process::classify;
-use crate::runner::{Event, FailureKind, Usage};
+use crate::runner::{Event, FailureKind, McpAuth, Usage};
 
 #[derive(Debug, PartialEq)]
 pub enum Incoming {
@@ -269,6 +269,7 @@ impl TurnTracker {
                     .into_iter()
                     .collect()
             }
+            "mcpServer/startupStatus/updated" => startup_status(params).into_iter().collect(),
             "thread/tokenUsage/updated" => {
                 let counters = if params["tokenUsage"]["last"].is_object() {
                     &params["tokenUsage"]["last"]
@@ -317,6 +318,17 @@ impl TurnTracker {
     }
 }
 
+fn startup_status(params: &Value) -> Option<Event> {
+    let server = params["name"].as_str()?.to_owned();
+    let status = match (params["status"].as_str()?, params["failureReason"].as_str()) {
+        ("ready", _) => McpAuth::Connected,
+        ("failed", Some("reauthenticationRequired")) => McpAuth::NeedsAuth,
+        ("failed", _) => McpAuth::Failed,
+        _ => return None,
+    };
+    Some(Event::McpStatus { server, status })
+}
+
 fn item_id(params: &Value) -> String {
     params["item"]["id"].as_str().unwrap_or_default().to_owned()
 }
@@ -331,6 +343,28 @@ mod tests {
             .iter()
             .flat_map(|line| tracker.feed(&parse(line)))
             .collect()
+    }
+
+    #[test]
+    fn startup_status_reports_servers_that_need_a_new_sign_in() {
+        let events = feed(&[
+            "{\"method\":\"mcpServer/startupStatus/updated\",\"params\":{\"name\":\"home\",\"status\":\"ready\"}}",
+            "{\"method\":\"mcpServer/startupStatus/updated\",\"params\":{\"name\":\"notes\",\"status\":\"failed\",\"failureReason\":\"reauthenticationRequired\"}}",
+            "{\"method\":\"mcpServer/startupStatus/updated\",\"params\":{\"name\":\"music\",\"status\":\"failed\"}}",
+            "{\"method\":\"mcpServer/startupStatus/updated\",\"params\":{\"name\":\"infra\",\"status\":\"starting\"}}",
+        ]);
+        let status = |server: &str, status| Event::McpStatus {
+            server: server.into(),
+            status,
+        };
+        assert_eq!(
+            events,
+            [
+                status("home", McpAuth::Connected),
+                status("notes", McpAuth::NeedsAuth),
+                status("music", McpAuth::Failed),
+            ]
+        );
     }
 
     #[test]

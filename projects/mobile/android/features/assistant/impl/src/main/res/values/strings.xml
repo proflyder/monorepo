@@ -66,4 +66,12 @@
     <string name="assistant_panel_channel_telegram">Telegram</string>
     <string name="assistant_panel_channel_app">App chat</string>
     <string name="assistant_panel_channel_voice">Voice</string>
+    <string name="assistant_panel_auth_title">Sign-in</string>
+    <string name="assistant_panel_auth_cli">CLI</string>
+    <string name="assistant_panel_auth_mcp">MCP server %1$s</string>
+    <string name="assistant_panel_auth_signed_in">Signed in</string>
+    <string name="assistant_panel_auth_required">Sign-in required</string>
+    <string name="assistant_panel_auth_failed">Unavailable</string>
+    <string name="assistant_panel_auth_unknown">Unknown</string>
+    <string name="assistant_panel_auth_hint">Send /login to the bot or run mise run assistant:cli on the workstation</string>
 </resources>
