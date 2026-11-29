@@ -65,7 +65,7 @@ private fun speakerMark(context: Context): CharSequence {
     val icon = ContextCompat.getDrawable(context, R.drawable.chat_ic_speaker)?.mutate() ?: return ""
     icon.setBounds(0, 0, icon.intrinsicWidth, icon.intrinsicHeight)
     return SpannableString(SPEAKER_MARK).apply {
-        setSpan(ImageSpan(icon, DynamicDrawableSpan.ALIGN_CENTER), 0, SPEAKER_MARK.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(ImageSpan(icon, DynamicDrawableSpan.ALIGN_BASELINE), 0, SPEAKER_MARK.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 }
 
