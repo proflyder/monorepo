@@ -263,8 +263,16 @@ fn command_gating() {
 }
 
 #[test]
+fn wake_word_phrase_matches_the_assist_selector_label() {
+    assert_eq!(wake_word_phrase("alisa"), "Алиса");
+    assert_eq!(wake_word_phrase("yandex"), "Яндекс");
+    assert_eq!(wake_word_phrase("ricardo"), "Рикардо");
+    assert_eq!(wake_word_phrase("other_word"), "other_word");
+}
+
+#[test]
 fn wake_cue_table() {
-    assert_eq!(wake_cue(false, true), WakeCue::Keep);
+    assert_eq!(wake_cue(false, true), WakeCue::Sound);
     assert_eq!(wake_cue(false, false), WakeCue::Keep);
     assert_eq!(wake_cue(true, true), WakeCue::Sound);
     assert_eq!(wake_cue(true, false), WakeCue::Cut);
