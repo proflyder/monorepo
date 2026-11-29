@@ -15,6 +15,12 @@ VERSIONS = (K8S / "versions.sh").read_text()
 CONTROLLERS = {"source-controller", "kustomize-controller", "helm-controller"}
 FLUX_SETTINGS = {"NEXUS_HOST", "NEXUS_PUBLIC_HOST", "NODE_LAN_IP", "HOME_DOMAIN",
                  "LAN_CIDR", "HAOS_ADDRESS", "PVE_NODE_TARGET"}
+APP_SETTINGS = {"BB_CT_IP", "BB_DISPATCHER_THREAD_ID", "BB_PROJECT_ENGLISH_NOTES",
+                "BB_PROJECT_STATION_LAB", "CONTROL_NODE_PORT", "CURRENCY_BOT_NODE_PORT",
+                "CURRENCY_WEBHOOK_URL", "HAOS_IP", "HA_URL", "INTERCOM_NODE_PORT", "LAN_CIDR",
+                "NODE_LAN_IP", "PVE_IP", "ROLLOUT_ID", "SCHEDULER_NODE_PORT", "STATION_IP",
+                "VPN_CT_IP", "WAKE_GRANT_NODE_PORT", "CLOUDFLARED_IMAGE", "WAKE_GRANT_IMAGE"}
+PINNED_SETTINGS = {"BUILD_ID"}
 PLATFORM = {"platform-external-secrets", "platform-cert-manager",
             "platform-traefik", "platform-routes"}
 
@@ -43,6 +49,127 @@ def by_name(docs, kind):
 
 def version(name):
     return re.search(rf"(?m)^{name}=(\S+)$", VERSIONS).group(1)
+
+DISABLED = "kustomize.toolkit.fluxcd.io/substitute"
+VARIABLE = re.compile(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[=-][^}]*)?\}")
+LISTS = ("resources", "bases", "components", "crds")
+PATCH_KEYS = ("patches", "patchesStrategicMerge", "patchesJson6902")
+
+
+def kustomization_file(directory):
+    for name in ("kustomization.yaml", "kustomization.yml", "Kustomization"):
+        candidate = directory / name
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def generator_files(entries):
+    for entry in entries or []:
+        for item in entry.get("files", []) + entry.get("envs", []):
+            yield item.split("=", 1)[-1]
+
+
+def patch_files(spec):
+    for key in PATCH_KEYS:
+        for item in spec.get(key) or []:
+            path = item if isinstance(item, str) else item.get("path")
+            if path:
+                yield path
+
+
+def substituted_inputs(directory, seen=None):
+    seen = set() if seen is None else seen
+    directory = directory.resolve()
+    if directory in seen:
+        return []
+    seen.add(directory)
+    manifest = kustomization_file(directory)
+    if manifest is None:
+        return sorted(path for path in directory.rglob("*") if path.suffix in (".yaml", ".yml", ".json"))
+    spec = yaml.safe_load(manifest.read_text()) or {}
+    files = []
+    for key in LISTS:
+        for item in spec.get(key) or []:
+            if "://" in item:
+                continue
+            target = (directory / item).resolve()
+            files += substituted_inputs(target, seen) if target.is_dir() else [target]
+    files += [(directory / path).resolve() for path in patch_files(spec)]
+    disabled = (spec.get("generatorOptions") or {}).get("annotations", {}).get(DISABLED) == "disabled"
+    if not disabled:
+        for key in ("configMapGenerator", "secretGenerator"):
+            files += [(directory / path).resolve() for path in generator_files(spec.get(key))]
+    return files
+
+
+def enabled_text(path):
+    if path.suffix not in (".yaml", ".yml"):
+        return path.read_text()
+    parts = re.split(r"(?m)^---\s*$", path.read_text())
+    kept = []
+    for part in parts:
+        try:
+            doc = yaml.safe_load(part)
+        except yaml.YAMLError:
+            kept.append(part)
+            continue
+        annotations = ((doc or {}).get("metadata") or {}).get("annotations") or {} if isinstance(doc, dict) else {}
+        if annotations.get(DISABLED) != "disabled":
+            kept.append(part)
+    return "\n".join(kept)
+
+
+def required_variables(path):
+    return {match.group(1) for match in VARIABLE.finditer(enabled_text(path)) if not match.group(2)}
+
+
+def flux_kustomizations(cluster):
+    for manifest in sorted(cluster.rglob("*.yaml")):
+        for doc in yaml.safe_load_all(manifest.read_text()):
+            if isinstance(doc, dict) and doc.get("kind") == "Kustomization" and "postBuild" in (doc.get("spec") or {}):
+                yield doc
+
+
+def unit_image_keys():
+    script = (
+        "const { config } = await import(process.argv[1] + '/platform/ci/units.mjs');\n"
+        "console.log(JSON.stringify(config.units.flatMap((u) => u.deploy ? u.deploy.images : [])));"
+    )
+    images = json.loads(subprocess.run(
+        ["node", "--input-type=module", "-e", script, str(ROOT)],
+        check=True, capture_output=True, text=True,
+    ).stdout)
+    return {re.sub(r"[^A-Z0-9]+", "_", image.upper()) + "_IMAGE" for image in images}
+
+
+def provided_variables(spec, image_keys):
+    sources = {
+        "home-app-images": image_keys | PINNED_SETTINGS,
+        "flux-app-settings": APP_SETTINGS,
+        "flux-settings": FLUX_SETTINGS,
+    }
+    post_build = spec["postBuild"]
+    provided = set(post_build.get("substitute") or {})
+    for source in post_build.get("substituteFrom") or []:
+        provided |= sources[source["name"]]
+    return provided
+
+
+class PostBuildVariables(unittest.TestCase):
+    def test_every_substituted_variable_is_provided_by_flux(self):
+        image_keys = unit_image_keys()
+        for kustomization in flux_kustomizations(HERE):
+            spec = kustomization["spec"]
+            provided = provided_variables(spec, image_keys)
+            for path in substituted_inputs(ROOT / spec["path"]):
+                with self.subTest(kustomization=kustomization["metadata"]["name"], file=str(path.relative_to(ROOT))):
+                    self.assertTrue(path.exists())
+                    self.assertEqual(required_variables(path) - provided, set())
+
+    def test_an_unknown_literal_is_caught_and_escapes_or_defaults_are_not(self):
+        sample = HERE / "testdata/substitution/catalog.json"
+        self.assertEqual(required_variables(sample), {"KEY"})
 
 
 class Toolkit(unittest.TestCase):
