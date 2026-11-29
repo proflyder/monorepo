@@ -202,7 +202,7 @@
    "consumer": "ESO → agent-host-work (SecretStore openbao, agent-host-workspace)"
   },
   "k8s/agent-host-work/mcp-env": {
-   "purpose": "work agent-host MCP header values: any KEY → value map, referenced as ${KEY} by the workspace overlay; passed only to the CLI process",
+   "purpose": "work agent-host MCP header values: any KEY → value map, referenced by name from the workspace overlay headers; passed only to the CLI process",
    "consumer": "ESO → agent-host-work (SecretStore openbao, agent-host-mcp-env, mounted as files)"
   },
   "k8s/agent-host-work/bb-ssh": {
