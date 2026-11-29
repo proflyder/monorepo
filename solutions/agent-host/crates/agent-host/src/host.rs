@@ -26,6 +26,7 @@ pub struct Host {
     pub runner: Arc<dyn Runner>,
     pub store: Arc<Store>,
     pub runtime: Option<Arc<crate::runtime::Runtime>>,
+    pub watches: std::sync::OnceLock<Arc<crate::watch::Watches>>,
     active: Arc<Mutex<HashSet<String>>>,
 }
 
@@ -52,6 +53,7 @@ impl Host {
             runner,
             store,
             runtime: None,
+            watches: std::sync::OnceLock::new(),
             active: Arc::default(),
         }
     }
@@ -138,6 +140,7 @@ impl Host {
         let store = Arc::clone(&self.store);
         let runner = Arc::clone(&self.runner);
         let login = Arc::clone(&self.login);
+        let configured: HashSet<String> = self.config.mcp_servers.keys().cloned().collect();
         let session = session.to_owned();
         tokio::spawn(async move {
             let _mark = mark;
@@ -158,7 +161,9 @@ impl Host {
                         kind: crate::runner::FailureKind::Auth,
                         ..
                     } => login.auth_failed(),
-                    Event::McpStatus { server, status } => login.mcp_status(server, *status),
+                    Event::McpStatus { server, status } if configured.contains(server) => {
+                        login.mcp_status(server, *status);
+                    }
                     Event::Completed { text, .. } => {
                         let _ = store.append(
                             &session,

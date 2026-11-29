@@ -22,6 +22,7 @@ pub mod sessions;
 pub mod smoke;
 pub mod store;
 pub mod telegram;
+pub mod watch;
 pub mod workspace;
 
 use std::sync::Arc;
@@ -162,6 +163,14 @@ pub async fn serve(
     );
     tokio::spawn(Arc::clone(&runtime).run(host.idle_flag(), stop.clone()));
     let chat = conversations::open(&host)?;
+    let watches = if config.watches.is_empty() {
+        None
+    } else {
+        let watches =
+            watch::Watches::start(Arc::clone(&host), Arc::clone(&chat), watch::system_clock())?;
+        let _first = host.watches.set(Arc::clone(&watches));
+        Some(watches)
+    };
     let restart = runtime.restart_token();
     if let Some(telegram) = config.telegram.clone() {
         let token = env_value(&telegram.token_env)?;
@@ -183,20 +192,24 @@ pub async fn serve(
             .get(&telegram.channel)
             .is_some_and(|channel| channel.quote_context);
         let runner_commands = host.runner.commands(&telegram.channel);
-        let bot = telegram::TelegramBot::new(
+        let mut menu = telegram::menu_commands(
+            &runner_commands
+                .iter()
+                .map(|command| (command.name.clone(), command.description.clone()))
+                .collect::<Vec<_>>(),
+            &config.skill_commands(&telegram.channel),
+        );
+        if watches.is_some() {
+            menu.push(("watch".to_owned(), watch::text::COMMAND_TEXT.to_owned()));
+        }
+        let mut bot = telegram::TelegramBot::new(
             client,
             Arc::clone(&host),
             Arc::clone(&chat),
             telegram::BotOptions {
                 owner,
                 channel: telegram.channel.clone(),
-                commands: telegram::menu_commands(
-                    &runner_commands
-                        .iter()
-                        .map(|command| (command.name.clone(), command.description.clone()))
-                        .collect::<Vec<_>>(),
-                    &config.skill_commands(&telegram.channel),
-                ),
+                commands: menu,
                 runner_commands: runner_commands
                     .iter()
                     .map(|command| command.name.clone())
@@ -206,6 +219,13 @@ pub async fn serve(
                 edit_interval: std::time::Duration::from_millis(telegram.edit_interval_ms),
             },
         );
+        if let Some(watches) = &watches {
+            watches.set_delivery(Arc::new(telegram::TelegramDelivery::new(
+                bot.client(),
+                owner,
+            )));
+            bot = bot.with_watches(Arc::clone(watches));
+        }
         tokio::spawn(bot.run(stop.clone()));
         let notifier_client = Arc::new(telegram::TelegramClient::new(
             &telegram.api_url,
@@ -222,6 +242,9 @@ pub async fn serve(
             })
         });
         runtime.set_notifier(notifier).await;
+    }
+    if let Some(watches) = &watches {
+        watches.spawn(&stop);
     }
     let state = api::ApiState::with_chat(host, api, key, chat);
     let stopping = stop.clone();

@@ -20,6 +20,8 @@ use crate::runner::QuotedMessage;
 
 const OFFSET_KEY: &str = "telegram.offset";
 const CHOICE_PREFIX: &str = "chat:";
+pub const ACTION_PREFIX: &str = "watch:";
+const ACTIONS_PER_ROW: usize = 2;
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 const TYPING_INTERVAL: Duration = Duration::from_secs(4);
 const CHOICES_SHOWN: usize = 20;
@@ -115,6 +117,7 @@ pub struct TelegramBot {
     chat: Arc<Chat>,
     options: Arc<BotOptions>,
     flow: Arc<std::sync::Mutex<Option<Arc<LoginFlow>>>>,
+    watches: Option<Arc<crate::watch::Watches>>,
 }
 
 enum LoginTarget {
@@ -150,11 +153,18 @@ pub enum Inbound {
         callback: String,
         session: String,
     },
+    Action {
+        chat: i64,
+        callback: String,
+        message: i64,
+        action: String,
+    },
     Text {
         chat: i64,
         message: i64,
         text: String,
         quoted: Option<QuotedMessage>,
+        reply_to: Option<i64>,
     },
 }
 
@@ -165,6 +175,7 @@ pub enum Command {
     Chats,
     Cancel,
     Login(String),
+    Watch(String),
 }
 
 #[must_use]
@@ -213,15 +224,32 @@ pub fn classify(update: &Value, owner: i64) -> Inbound {
         message: message["message_id"].as_i64().unwrap_or_default(),
         text: text.to_owned(),
         quoted: quoted_of(&message["reply_to_message"]),
+        reply_to: message["reply_to_message"]["message_id"].as_i64(),
     }
 }
 
 fn classify_choice(query: &Value, owner: i64) -> Inbound {
     let chat = query["message"]["chat"]["id"].as_i64().unwrap_or_default();
+    let owned = query["from"]["id"].as_i64() == Some(owner) && chat == owner;
+    let action = query["data"]
+        .as_str()
+        .and_then(|data| data.strip_prefix(ACTION_PREFIX));
+    if let (true, Some(action), Some(callback), Some(message)) = (
+        owned,
+        action,
+        query["id"].as_str(),
+        query["message"]["message_id"].as_i64(),
+    ) {
+        return Inbound::Action {
+            chat,
+            callback: callback.to_owned(),
+            message,
+            action: action.to_owned(),
+        };
+    }
     let session = query["data"]
         .as_str()
         .and_then(|data| data.strip_prefix(CHOICE_PREFIX));
-    let owned = query["from"]["id"].as_i64() == Some(owner) && chat == owner;
     match (owned, session, query["id"].as_str()) {
         (true, Some(session), Some(callback)) => Inbound::Choice {
             chat,
@@ -246,7 +274,76 @@ fn command_of(command: &str) -> Option<Command> {
                 .unwrap_or_default()
                 .to_owned(),
         )),
+        "watch" => Some(Command::Watch(
+            command
+                .split_whitespace()
+                .skip(1)
+                .collect::<Vec<_>>()
+                .join(" "),
+        )),
         _ => None,
+    }
+}
+
+#[must_use]
+pub fn action_keyboard(actions: &[(String, String)]) -> Value {
+    let rows: Vec<Value> = actions
+        .chunks(ACTIONS_PER_ROW)
+        .map(|row| {
+            Value::Array(
+                row.iter()
+                    .map(|(id, label)| json!({ "text": label, "callback_data": format!("{ACTION_PREFIX}{id}") }))
+                    .collect(),
+            )
+        })
+        .collect();
+    Value::Array(rows)
+}
+
+pub struct TelegramDelivery {
+    client: Arc<TelegramClient>,
+    owner: i64,
+}
+
+impl TelegramDelivery {
+    #[must_use]
+    pub const fn new(client: Arc<TelegramClient>, owner: i64) -> Self {
+        Self { client, owner }
+    }
+}
+
+impl crate::watch::Delivery for TelegramDelivery {
+    fn card<'a>(
+        &'a self,
+        card: &'a crate::watch::Card,
+    ) -> crate::runner::BoxFuture<'a, Option<i64>> {
+        Box::pin(async move {
+            let keyboard = action_keyboard(&card.actions);
+            match self
+                .client
+                .send_keyboard(self.owner, &card.text, &keyboard, card.reply_to)
+                .await
+            {
+                Ok(id) => Some(id),
+                Err(error) => {
+                    eprintln!(
+                        "{}",
+                        json!({ "event": "watch_card_not_sent", "watch": card.watch, "error": error.to_string() })
+                    );
+                    None
+                }
+            }
+        })
+    }
+
+    fn escalate<'a>(&'a self, text: &'a str) -> crate::runner::BoxFuture<'a, ()> {
+        Box::pin(async move {
+            for part in text::split(text, text::MESSAGE_LIMIT) {
+                if let Err(error) = self.client.send_message(self.owner, &part, None).await {
+                    eprintln!("agent-host: watch escalation failed: {error}");
+                }
+            }
+        })
     }
 }
 
@@ -305,7 +402,19 @@ impl TelegramBot {
             chat,
             options: Arc::new(options),
             flow: Arc::default(),
+            watches: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_watches(mut self, watches: Arc<crate::watch::Watches>) -> Self {
+        self.watches = Some(watches);
+        self
+    }
+
+    #[must_use]
+    pub fn client(&self) -> Arc<TelegramClient> {
+        Arc::clone(&self.client)
     }
 
     fn login_flow(&self) -> Option<Arc<LoginFlow>> {
@@ -511,14 +620,40 @@ impl TelegramBot {
                 callback,
                 session,
             } => self.choose(chat, &callback, &session).await,
+            Inbound::Action {
+                chat,
+                callback,
+                message,
+                action,
+            } => self.act(chat, &callback, message, &action).await,
             Inbound::Text {
                 chat,
                 message,
                 text,
                 quoted,
+                reply_to,
             } => match self.login_flow() {
                 Some(flow) if flow.answer(&text).await => self.say(chat, LOGIN_ANSWER_TEXT).await,
-                _ => self.start_turn(chat, message, text, quoted).await,
+                _ => {
+                    let card_turn = reply_to.and_then(|card| {
+                        self.watches
+                            .as_ref()
+                            .and_then(|watches| watches.reply_turn(card, &text))
+                    });
+                    match card_turn {
+                        Some(turn) => {
+                            self.send_into(
+                                chat,
+                                message,
+                                turn.session,
+                                turn.text,
+                                format!("tg-{chat}-{message}"),
+                            )
+                            .await;
+                        }
+                        None => self.start_turn(chat, message, text, quoted).await,
+                    }
+                }
             },
         }
     }
@@ -530,6 +665,77 @@ impl TelegramBot {
             Command::Chats => self.list(chat).await,
             Command::Cancel => self.cancel(chat).await,
             Command::Login(target) => self.login(chat, target).await,
+            Command::Watch(args) => self.watch(chat, args).await,
+        }
+    }
+
+    async fn act(&self, chat: i64, callback: &str, message: i64, action: &str) {
+        let turn = self
+            .watches
+            .as_ref()
+            .and_then(|watches| watches.action_turn(message, action));
+        let Some(turn) = turn else {
+            let _ = self
+                .client
+                .answer_callback(callback, crate::watch::text::ACTION_GONE_TEXT)
+                .await;
+            return;
+        };
+        let started = fill(
+            crate::watch::text::ACTION_STARTED_TEXT,
+            &[("label", &turn.label)],
+        );
+        let _ = self.client.answer_callback(callback, &started).await;
+        self.send_into(
+            chat,
+            message,
+            turn.session,
+            turn.text,
+            format!("tg-action-{callback}"),
+        )
+        .await;
+    }
+
+    async fn watch(&self, chat: i64, args: &str) {
+        use crate::watch::text as watch_text;
+        let Some(watches) = self.watches.clone() else {
+            return self.say(chat, watch_text::NONE_TEXT).await;
+        };
+        let words: Vec<&str> = args.split_whitespace().collect();
+        match words.as_slice() {
+            [] => self.say(chat, &watch_list(&watches)).await,
+            [id, "run"] => {
+                if watches.config(id).is_none() {
+                    return self
+                        .say(chat, &fill(watch_text::UNKNOWN_TEXT, &[("id", id)]))
+                        .await;
+                }
+                self.say(chat, &fill(watch_text::STARTED_TEXT, &[("id", id)]))
+                    .await;
+                let client = Arc::clone(&self.client);
+                let id = (*id).to_owned();
+                tokio::spawn(async move {
+                    let reply = match watches.run_now(&id).await {
+                        Ok(outcome) if outcome.failures.is_empty() => fill(
+                            watch_text::DONE_TEXT,
+                            &[
+                                ("id", &id),
+                                ("delivered", &outcome.delivered.to_string()),
+                                ("pending", &outcome.pending.to_string()),
+                            ],
+                        ),
+                        Ok(_) => fill(watch_text::FAILED_TEXT, &[("id", &id)]),
+                        Err(crate::watch::RunError::Busy) => {
+                            fill(watch_text::BUSY_TEXT, &[("id", &id)])
+                        }
+                        Err(crate::watch::RunError::Unknown) => {
+                            fill(watch_text::UNKNOWN_TEXT, &[("id", &id)])
+                        }
+                    };
+                    let _ = client.send_message(chat, &reply, None).await;
+                });
+            }
+            _ => self.say(chat, watch_text::USAGE_TEXT).await,
         }
     }
 
@@ -628,11 +834,24 @@ impl TelegramBot {
             });
             return;
         }
+        let text = with_quote(text, quoted.filter(|_| self.options.quote_context));
+        self.send_into(chat, message, session, text, format!("tg-{chat}-{message}"))
+            .await;
+    }
+
+    async fn send_into(
+        &self,
+        chat: i64,
+        message: i64,
+        session: String,
+        text: String,
+        client_id: String,
+    ) {
         let events = self.chat.subscribe();
         let request = SendRequest {
-            client_id: format!("tg-{chat}-{message}"),
+            client_id,
             session_id: Some(session),
-            text: with_quote(text, quoted.filter(|_| self.options.quote_context)),
+            text,
             reply_to: None,
             attachments: Vec::new(),
         };
@@ -655,6 +874,48 @@ impl TelegramBot {
         let interval = self.options.edit_interval;
         tokio::spawn(stream_reply(client, chat, message, received, interval));
     }
+}
+
+#[must_use]
+pub fn watch_list(watches: &crate::watch::Watches) -> String {
+    use crate::watch::text as watch_text;
+    let statuses = watches.statuses();
+    if statuses.is_empty() {
+        return watch_text::NONE_TEXT.to_owned();
+    }
+    let lines: Vec<String> = statuses
+        .iter()
+        .map(|status| {
+            let error = status
+                .last_error
+                .as_deref()
+                .map_or_else(String::new, |error| {
+                    fill(watch_text::LIST_ERROR, &[("error", error)])
+                });
+            fill(
+                watch_text::LIST_LINE,
+                &[
+                    ("id", &status.id),
+                    ("title", &status.title),
+                    (
+                        "last_run",
+                        status.last_run.as_deref().unwrap_or(watch_text::NEVER_TEXT),
+                    ),
+                    ("pending", &status.pending.to_string()),
+                    ("error", &error),
+                ],
+            )
+        })
+        .collect();
+    format!(
+        "{}
+{}",
+        watch_text::LIST_HEADER,
+        lines.join(
+            "
+"
+        )
+    )
 }
 
 async fn relay_login(

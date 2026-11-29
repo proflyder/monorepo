@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::runner::{
@@ -12,9 +13,18 @@ pub const HOLD_PROMPT: &str = "hold";
 pub const TOOL_PROMPT: &str = "use a tool";
 const HOLD_LIMIT: Duration = Duration::from_secs(30);
 
+#[derive(Clone, Debug)]
+pub enum FakeReply {
+    Text(String),
+    Events(Vec<Event>),
+    Hang,
+}
+
 pub struct FakeRunner {
     instance: String,
     sessions: Arc<SessionTable>,
+    replies: Mutex<VecDeque<FakeReply>>,
+    prompts: Mutex<Vec<String>>,
 }
 
 impl FakeRunner {
@@ -23,7 +33,42 @@ impl FakeRunner {
         Arc::new(Self {
             instance,
             sessions: Arc::default(),
+            replies: Mutex::default(),
+            prompts: Mutex::default(),
         })
+    }
+
+    pub fn script(&self, reply: FakeReply) {
+        self.replies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(reply);
+    }
+
+    #[must_use]
+    pub fn prompts(&self) -> Vec<String> {
+        self.prompts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+async fn scripted(
+    sender: crate::runner::TurnSender,
+    reply: FakeReply,
+    cancel: tokio_util::sync::CancellationToken,
+) {
+    let events = match reply {
+        FakeReply::Text(text) => vec![Event::Completed { text, usage: None }],
+        FakeReply::Events(events) => events,
+        FakeReply::Hang => {
+            cancel.cancelled().await;
+            vec![Event::failed(FailureKind::Cancelled, "turn cancelled")]
+        }
+    };
+    for event in events {
+        let _ = sender.send(event).await;
     }
 }
 
@@ -87,8 +132,26 @@ impl Runner for FakeRunner {
         Box::pin(async move {
             let mut guard = self.sessions.begin_turn(&id)?;
             let (sender, stream) = TurnStream::channel();
+            let prompt = input.render();
+            self.prompts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(prompt.clone());
+            let reply = self
+                .replies
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front();
+            if let Some(reply) = reply {
+                tokio::spawn(async move {
+                    let cancel = guard.cancel.clone();
+                    guard.established(None);
+                    scripted(sender, reply, cancel).await;
+                    drop(guard);
+                });
+                return Ok(stream);
+            }
             tokio::spawn(async move {
-                let prompt = input.render();
                 let terminal = if prompt.contains(HOLD_PROMPT) {
                     tokio::select! {
                         () = guard.cancel.cancelled() => Event::failed(FailureKind::Cancelled, "turn cancelled"),

@@ -26,6 +26,8 @@ pub struct Overlay {
     pub egress_hosts: Vec<String>,
     #[serde(default)]
     pub bb: Option<BbDefaults>,
+    #[serde(default)]
+    pub watches: Vec<crate::watch::WatchConfig>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -248,6 +250,8 @@ pub fn merge(
             }
         }
     }
+    config.watches.extend(overlay.watches.iter().cloned());
+    crate::watch::install_channels(&mut config)?;
     config.validate().map_err(|error| error.to_string())?;
     Ok(config)
 }

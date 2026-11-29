@@ -13,6 +13,7 @@ DEPS = [
     "//packages/rust/home-chat:home_chat",
     "//packages/rust/home-tls:home_tls",
     "@crates//:futures",
+    "@crates//:jiff",
     "@crates//:libc",
     "@crates//:reqwest",
     "@crates//:rusqlite",
@@ -175,6 +176,22 @@ rust_test(
 )
 
 rust_test(
+    name = "watches_tests",
+    size = "small",
+    srcs = ["tests/watches.rs"],
+    data = [":instance_fixture"],
+    edition = "2024",
+    env = {
+        "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
+    },
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        ":agent_host",
+        "@crates//:tempfile",
+    ],
+)
+
+rust_test(
     name = "workspace_tests",
     size = "small",
     srcs = ["tests/workspace.rs"],
@@ -209,6 +226,7 @@ rustfmt_test(
         ":api_tests",
         ":telegram_tests",
         ":shared_chats_tests",
+        ":watches_tests",
         ":workspace_tests",
     ],
 )
@@ -224,6 +242,7 @@ rust_clippy_test(
         ":api_tests",
         ":telegram_tests",
         ":shared_chats_tests",
+        ":watches_tests",
         ":workspace_tests",
     ],
 )

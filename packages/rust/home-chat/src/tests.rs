@@ -1437,3 +1437,39 @@ async fn without_an_alerts_session_none_is_created() {
             .all(|session| session.kind != Some(super::model::SessionKind::Alerts))
     );
 }
+
+#[tokio::test]
+async fn a_watch_session_is_pinned_protected_and_takes_posted_notes() {
+    let chat = chat_with(
+        Arc::new(Store::in_memory().expect("store")),
+        ScriptedTurns::with(vec![]),
+    );
+    let watch = super::SystemSession {
+        id: "watch-inbox".to_owned(),
+        title: "Inbox".to_owned(),
+    };
+    let created = chat
+        .ensure_system_session(&watch, super::model::SessionKind::Watch)
+        .expect("watch session");
+    assert!(created.pinned);
+    assert_eq!(created.kind, Some(super::model::SessionKind::Watch));
+    chat.create_session(&super::model::CreateSession::default())
+        .expect("plain session");
+    let listed = chat.sessions(false).expect("sessions").sessions;
+    assert_eq!(listed[0].id, "watch-inbox");
+    let posted = chat.post("watch-inbox", "card text").expect("post");
+    assert_eq!(posted.role, super::model::Role::Assistant);
+    assert_eq!(posted.status, Status::Done);
+    assert_eq!(
+        chat.recent("watch-inbox", 5).expect("recent")[0].text,
+        "card text"
+    );
+    assert_eq!(
+        chat.delete_session("watch-inbox"),
+        Err(ErrorKey::ChatSessionProtected)
+    );
+    assert_eq!(
+        chat.post("missing", "x").map(|_| ()),
+        Err(ErrorKey::ChatSessionNotFound)
+    );
+}

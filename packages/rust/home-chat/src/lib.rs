@@ -228,6 +228,28 @@ impl Chat {
         self.alerts.as_ref()
     }
 
+    pub fn ensure_system_session(
+        &self,
+        session: &SystemSession,
+        kind: model::SessionKind,
+    ) -> Result<Session, ErrorKey> {
+        let stored = self
+            .store
+            .ensure_session(&session.id, &session.title, kind, (self.now)())
+            .map_err(storage_key)?;
+        self.publish(Event::Session(Box::new(stored.clone())));
+        Ok(stored)
+    }
+
+    pub fn post(&self, session: &str, text: &str) -> Result<Message, ErrorKey> {
+        let message = self
+            .store
+            .insert_note(session, &(self.new_id)(), text, (self.now)())
+            .map_err(storage_key)?;
+        self.publish(Event::Message(Box::new(message.clone())));
+        Ok(message)
+    }
+
     fn alerts_session(&self) -> &str {
         self.alerts
             .as_ref()

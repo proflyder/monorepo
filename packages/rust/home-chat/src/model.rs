@@ -303,6 +303,7 @@ pub struct Session {
 pub enum SessionKind {
     Speaker,
     Alerts,
+    Watch,
 }
 
 impl SessionKind {
@@ -311,12 +312,13 @@ impl SessionKind {
         match self {
             Self::Speaker => "speaker",
             Self::Alerts => "alerts",
+            Self::Watch => "watch",
         }
     }
 
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
-        [Self::Speaker, Self::Alerts]
+        [Self::Speaker, Self::Alerts, Self::Watch]
             .into_iter()
             .find(|kind| kind.as_str() == raw)
     }

@@ -32,6 +32,7 @@ pub struct SpeakerRoute {
 pub struct Routes {
     pub app_channel: String,
     pub speaker: Option<SpeakerRoute>,
+    pub watches: std::collections::BTreeMap<String, String>,
 }
 
 impl Routes {
@@ -51,6 +52,11 @@ impl Routes {
                     .unwrap_or_else(|| api.completions_channel.clone()),
                 context_turns: speaker.context_turns,
             }),
+            watches: config
+                .watches
+                .iter()
+                .map(|watch| (watch.session(), watch.channel_name()))
+                .collect(),
         })
     }
 }
@@ -98,7 +104,12 @@ impl HostTurns {
             Some(route) => self.speaker_plan(session, route, text),
             None => Planned {
                 host_session: session.to_owned(),
-                channel: self.routes.app_channel.clone(),
+                channel: self
+                    .routes
+                    .watches
+                    .get(session)
+                    .unwrap_or(&self.routes.app_channel)
+                    .clone(),
                 text,
             },
         }

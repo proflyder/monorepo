@@ -88,6 +88,7 @@ pub fn validate(config: &InstanceConfig) -> Result<(), RunnerError> {
     }
     let config_dir = isolated_dir(config, parts.process, &guarantees.config_dir_env)?;
     isolated_dir(config, parts.process, HOME_ENV)?;
+    check_config_files(config)?;
     if let Some(login) = parts.login {
         if !login.credentials_file.starts_with(&config_dir) || login.credentials_file == config_dir
         {
@@ -206,6 +207,89 @@ pub fn prepare(config: &InstanceConfig) -> Result<(), RunnerError> {
         let dir = isolated_dir(config, parts.process, name)?;
         std::fs::create_dir_all(&dir)?;
         std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    }
+    let config_dir = isolated_dir(config, parts.process, &parts.guarantees.config_dir_env)?;
+    let working_dir = parts
+        .process
+        .working_dir
+        .clone()
+        .unwrap_or_else(|| config.state_dir.clone());
+    let vars = [
+        ("{working_dir}", working_dir.to_string_lossy().into_owned()),
+        (
+            "{state_dir}",
+            config.state_dir.to_string_lossy().into_owned(),
+        ),
+    ];
+    for file in &config.cli_config_files {
+        let path = config_dir.join(&file.path);
+        let mut current = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .filter(serde_json::Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({}));
+        merge_json(&mut current, &substitute(&file.merge, &vars));
+        let bytes = serde_json::to_vec_pretty(&current).map_err(std::io::Error::other)?;
+        std::fs::write(&path, bytes)?;
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+fn substitute(value: &serde_json::Value, vars: &[(&str, String)]) -> serde_json::Value {
+    let fill = |text: &str| {
+        vars.iter().fold(text.to_owned(), |text, (key, value)| {
+            text.replace(key, value)
+        })
+    };
+    match value {
+        serde_json::Value::String(text) => serde_json::Value::String(fill(text)),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(|item| substitute(item, vars)).collect())
+        }
+        serde_json::Value::Object(fields) => serde_json::Value::Object(
+            fields
+                .iter()
+                .map(|(key, item)| (fill(key), substitute(item, vars)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+pub fn merge_json(target: &mut serde_json::Value, patch: &serde_json::Value) {
+    match (target, patch) {
+        (serde_json::Value::Object(target), serde_json::Value::Object(patch)) => {
+            for (key, value) in patch {
+                merge_json(
+                    target.entry(key.clone()).or_insert(serde_json::Value::Null),
+                    value,
+                );
+            }
+        }
+        (target, patch) => patch.clone_into(target),
+    }
+}
+
+fn check_config_files(config: &InstanceConfig) -> Result<(), RunnerError> {
+    for file in &config.cli_config_files {
+        let relative = file.path.as_os_str().is_empty()
+            || file
+                .path
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)));
+        if relative {
+            return invalid(format!(
+                "cli_config_files: {} must be a relative path inside the CLI configuration directory",
+                file.path.display()
+            ));
+        }
+        if !file.merge.is_object() {
+            return invalid(format!(
+                "cli_config_files: merge for {} must be an object",
+                file.path.display()
+            ));
+        }
     }
     Ok(())
 }

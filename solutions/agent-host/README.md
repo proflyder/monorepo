@@ -11,7 +11,8 @@
 тесты, гарантии изоляции прав, хранилище сессий, HTTP API (chat completions и
 sessions), Telegram-канал, egress-прокси, смоук и образ. Деплой экземпляров —
 [`projects/home/kubernetes/agent-host`](../../projects/home/kubernetes/agent-host/README.md).
-Cron и дайджесты — следующий этап.
+Наблюдения по расписанию с карточками в Telegram —
+[WATCHES.md](WATCHES.md).
 
 ## Состав
 
@@ -37,12 +38,14 @@ solutions/agent-host/
     src/telegram/              Telegram-канал: long-poll, только владелец, стрим правкой
     src/egress.rs              CONNECT-прокси с allowlist доменов для CLI и Telegram
     src/smoke.rs               смоук после деплоя: health и короткий chat completion
+    src/watch/                 наблюдения по расписанию: запуск, состояние, карточки, эскалации
     src/cli.rs                 интерактивный CLI экземпляра с окружением ходов
     src/login.rs               состояние входа CLI и MCP, уведомления, поток /login
     src/main.rs                agent-host serve | check | login | cli | smoke | turn
     tests/runners.rs           контракт и тесты cli-stream/cli-rpc на фейковых CLI
     tests/api.rs               контракт API с клиентами mcp-gateway и voice-proxy
     tests/telegram.rs          Telegram-канал против фейкового Bot API
+    tests/watches.rs           наблюдения на сценарном FakeRunner и фейковом Bot API
     testdata/                  фейковые CLI (sh) и фикстура экземпляра
 ```
 
@@ -118,6 +121,10 @@ session id, каталог состояния задаётся `state_dir`. Кл
   заголовков MCP и встроенные инструменты тредов bb (разделы ниже).
 - `api` — адрес, имя переменной с bearer-ключом, id модели, каналы для chat
   completions и для сессий приложения, путь к SQLite.
+- `watches`, `account_connectors`, `cli_config_files` — наблюдения, каналы с
+  аккаунтными коннекторами CLI и дополнение файлов настроек CLI
+  ([WATCHES.md](WATCHES.md)). Блоки верхнего уровня, а не в `runner`:
+  старый образ пропускает их, а не падает.
 - `runner.kind: cli-stream | cli-rpc | fake`. Бинарник, модель, флаги и
   окружение — только здесь (values и секреты деплоя), в коде их нет.
 
