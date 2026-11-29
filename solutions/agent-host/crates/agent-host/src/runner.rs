@@ -132,6 +132,7 @@ pub struct QuotedMessage {
 pub struct TurnInput {
     pub text: String,
     pub quoted: Option<QuotedMessage>,
+    pub channel: Option<String>,
 }
 
 impl TurnInput {
@@ -140,6 +141,7 @@ impl TurnInput {
         Self {
             text: text.into(),
             quoted: None,
+            channel: None,
         }
     }
 
@@ -334,6 +336,7 @@ mod tests {
                 author: Some("alerts".into()),
                 text: "FIRING disk full\nhost: nas".into(),
             }),
+            channel: None,
         };
         assert_eq!(
             input.render(),

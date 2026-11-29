@@ -396,6 +396,7 @@ async fn cli_stream_sends_quoted_alert_context() {
             author: Some("alerts".into()),
             text: "FIRING use a tool".into(),
         }),
+        channel: None,
     };
     let stream = runner.turn(handle.id.clone(), input).await.expect("turn");
     let events = stream.collect().await;

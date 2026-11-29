@@ -25,6 +25,7 @@ pub struct FakeRunner {
     sessions: Arc<SessionTable>,
     replies: Mutex<VecDeque<FakeReply>>,
     prompts: Mutex<Vec<String>>,
+    channels: Mutex<Vec<String>>,
 }
 
 impl FakeRunner {
@@ -35,6 +36,7 @@ impl FakeRunner {
             sessions: Arc::default(),
             replies: Mutex::default(),
             prompts: Mutex::default(),
+            channels: Mutex::default(),
         })
     }
 
@@ -43,6 +45,14 @@ impl FakeRunner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push_back(reply);
+    }
+
+    #[must_use]
+    pub fn channels(&self) -> Vec<String> {
+        self.channels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     #[must_use]
@@ -133,6 +143,15 @@ impl Runner for FakeRunner {
             let mut guard = self.sessions.begin_turn(&id)?;
             let (sender, stream) = TurnStream::channel();
             let prompt = input.render();
+            self.channels
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(
+                    input
+                        .channel
+                        .clone()
+                        .unwrap_or_else(|| guard.handle.channel.clone()),
+                );
             self.prompts
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)

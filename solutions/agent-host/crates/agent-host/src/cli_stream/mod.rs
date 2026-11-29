@@ -75,7 +75,7 @@ impl CliStreamRunner {
             vars.insert("allowed_tools", policy.allow.join(","));
             vars.insert("denied_tools", policy.deny.join(","));
             vars.insert("state_dir", path_string(&config.state_dir));
-            vars.insert("model", runner.process.model.clone().unwrap_or_default());
+            channel.insert_model_vars(runner.process.model.as_ref(), &mut vars);
             vars.insert("builtin_tools", channel.builtin_tools.join(","));
             channels.insert(
                 name.clone(),
@@ -462,13 +462,18 @@ impl Runner for CliStreamRunner {
     ) -> BoxFuture<'_, Result<TurnStream, RunnerError>> {
         Box::pin(async move {
             let mut guard = self.sessions.begin_turn(&id)?;
-            if !self.shared.channels.contains_key(&guard.handle.channel) {
-                return Err(RunnerError::UnknownChannel(guard.handle.channel.clone()));
+            let channel = input
+                .channel
+                .clone()
+                .filter(|channel| self.shared.channels.contains_key(channel))
+                .unwrap_or_else(|| guard.handle.channel.clone());
+            if !self.shared.channels.contains_key(&channel) {
+                return Err(RunnerError::UnknownChannel(channel));
             }
             let shared = Arc::clone(&self.shared);
             let (sender, stream) = TurnStream::channel();
             tokio::spawn(async move {
-                let setup = &shared.channels[&guard.handle.channel];
+                let setup = &shared.channels[&channel];
                 let event = match setup.mode {
                     ProcessMode::Cold => shared.cold(setup, &mut guard, &input, &sender).await,
                     ProcessMode::Warm => shared.warm(setup, &mut guard, &input, &sender).await,
