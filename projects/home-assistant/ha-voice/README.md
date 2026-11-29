@@ -17,12 +17,12 @@
   мониторе в снятых рабочих параметрах — яркость 100% у всех трёх, цветовая
   температура 2816 K у ленты и 2800 K у лампы и светильника (светильник
   поддерживает только `color_temp`), у лампы также её белый режим
-  `effect: Day`. Определение — `scheduler/scenarios/work_mode.json`;
+  `effect: Day`. Определение — `projects/home/kubernetes/scheduler/scenarios/work_mode.json`;
 - «black out» / «blackout» / «блэкаут» / «блэк аут» — `StationBlackout` →
   `script.scenario_run` с меткой «Блэкаут»: нативный сценарий scheduler
   выключает те же три светильника. ASR-варианты «блок аут», «блок-аут»,
   «блак аут» тоже распознаются. Определение —
-  `scheduler/scenarios/blackout.json`;
+  `projects/home/kubernetes/scheduler/scenarios/blackout.json`;
 - «рабочий профиль» / «включи рабочий профиль» / «переключи на рабочий
   профиль» — локальный `StationVoiceProfileWork` → `Рабочий` в
   `input_select.ricardo_voice_profile`; «личный профиль» и аналоги —

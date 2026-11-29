@@ -121,6 +121,6 @@ SHA-256 sums and restores the counts. Default output
 - Single writer: never two scheduler replicas on the same PVC (`Recreate`).
 - At-least-once delivery: a crash between the HA call and the ACK can repeat
   a side effect; audibility is never claimed.
-- STOP for timer/reminder is `ACK_SKIPPED`: the announce is one-shot and a
+- STOP for timer/reminder is `ACK_OUTCOME_SKIPPED`: the announce is one-shot and a
   global stop could silence another alarm. Emergency audio stop — HA script
   `alarm_stop`.

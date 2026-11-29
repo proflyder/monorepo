@@ -29,9 +29,6 @@ Python-тесты — stdlib `unittest`. Каталоги задаёт
 python3 -m unittest discover -s projects/home/kubernetes/openbao -p 'test_*.py' -v
 ```
 
-На чистом checkout `mise run test` печатает `SKIP` для тестов, которым нужен
-игнорируемый nested checkout `projects/station/resources/quasar-connect-bot`.
-
 Live E2E:
 
 ```bash
@@ -444,7 +441,6 @@ Allowlist (`ALLOWED`) — только директивы, без которых
 | android-actions/setup-android | v4.0.4 | be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd |
 | bazel-contrib/setup-bazel | v0.19.1 | 104e3eea9447cdaa4b00d0fb46191a3985d26ab3 |
 | docker/login-action | v4.8.0 | 8aa5831fb8d48d8f76594c7ddde61ae58019f550 |
-| docker/setup-buildx-action | v4.4.1 | f87e5991a6d7451dcb8d9637bfbc97413f497069 |
 | hashicorp/vault-action | v4.0.0 | 892a26828f195e65540a40b4768ae4571f51ebfc |
 | jdx/mise-action | v5.2.7 | b44d12e7d0d8ee7461bb893e1b1993500433185b |
 | mlugg/setup-zig | v2.2.1 | d1434d08867e3ee9daa34448df10607b98908d29 |

@@ -8,13 +8,13 @@ Telegram) и `personal` (личный, cli-rpc, MCP к HA, Music Assistant и in
 | Что | Где |
 |---|---|
 | Чарт | [`chart/`](chart): всё имя выводится из `instance` (`agent-host-<instance>`) |
-| Base | [`flux/base/`](flux/base): namespace `agent-host-${AGENT_HOST_INSTANCE}`, `SecretStore`, два `ExternalSecret`, `HelmRelease` |
+| Base | [`flux/base/`](flux/base): namespace `agent-host-${AGENT_HOST_INSTANCE}`, `SecretStore`, `ExternalSecret` (`telegram`, `api`, `bb-ssh`), `HelmRelease` |
 | Overlay `work` | [`work/`](work): values чарта и конфиг экземпляра `work/instance/{agent.yaml,persona.md}` как ConfigMap |
-| Overlay `personal` | [`personal/`](personal): конфиг, persona, context, промпты каналов и навыки; `configItems` раскладывает их по каталогам |
-| Flux | `app-agent-host-work` в `flux/cluster/apps.yaml`, `AGENT_HOST_INSTANCE=work` |
+| Overlay `personal` | [`personal/`](personal): конфиг, persona, context, промпты каналов и навыки; `configItems` раскладывает их по каталогам; `ExternalSecret` MCP-токенов |
+| Flux | `app-agent-host-work` и `app-agent-host-personal` в `flux/cluster/apps.yaml`, `AGENT_HOST_INSTANCE=<instance>` |
 | Образ | `ghcr.io/proflyder/agent-host`, Bazel `//solutions/agent-host:agent-host_image`, pin `AGENT_HOST_IMAGE` |
-| Секреты | `secret/k8s/agent-host-work/{telegram,api,workspace,mcp-env,bb-ssh}`, только роль `agent-host-work-eso`; `bb-ssh` — у каждого экземпляра |
-| Данные | PVC `agent-host-work-data` (`local-retain`, `helm.sh/resource-policy: keep`) |
+| Секреты | `secret/k8s/agent-host-<instance>/*`, только роль `agent-host-<instance>-eso`; `work`: `{telegram,api,workspace,mcp-env,bb-ssh}`, `personal`: `{telegram,api,mcp,bb-ssh}` |
+| Данные | PVC `agent-host-<instance>-data` (`local-retain`, `helm.sh/resource-policy: keep`) |
 | Бэкап | ночной vzdump VM K3s, как у остальных `local-retain` томов |
 
 ## Как устроен под
@@ -154,7 +154,7 @@ NetworkPolicy), CLI — через egress-прокси; домены MCP из о
    - `install-bb.sh --dispatch-pubkey <i>.pub --dispatch-from <K3s-узел>
      --dispatch-client agent-host-<i>` (строка `authorized_keys` с
      `command="/usr/local/bin/bb-dispatch --client agent-host-<i>"`);
-   - обновить плагин `home-dispatcher` из этого PR и настроить клиентов одним
+   - обновить плагин `home-dispatcher` и настроить клиентов одним
      JSON: `bb plugin config home-dispatcher set clients
      '{"agent-host-work":{"secret":"…","profiles":["work"]},"agent-host-personal":{"secret":"…","profiles":["personal"]}}'`;
    - обновить `/usr/local/bin/bb-dispatch` из `projects/home/proxmox/bb`.
@@ -169,9 +169,11 @@ NetworkPolicy), CLI — через egress-прокси; домены MCP из о
   (`MODULE.bazel`, `agent_rpc_cli_linux_amd64`). Вход — штатный
   `login --device-auth`, учётка в `/data/cli-config/auth.json` на PVC.
 - Каналы: `voice` (completions для голоса и HA-агента `conversation.assistant`,
-  `effort: low`, закреплённая сессия «Колонка»), `app` (сессии приложения),
-  `telegram` (личный бот, `quote_context`: ответ цитатой на алерт попадает в
-  ход вместе с текстом алерта, навыки `alert` и `report`; `/chats`, `/new`).
+  `effort: low`, закреплённая сессия «Колонка»), `app` (сессии приложения и
+  закреплённая сессия «Алерты»), `telegram` (личный бот, `quote_context`:
+  ответ цитатой на алерт попадает в ход вместе с текстом алерта, навыки
+  `alert` и `report`; меню команд `/chats`, `/new`, `/cancel`, `/login` и
+  команды CLI — [`solutions/agent-host`](../../../../solutions/agent-host/README.md)).
 - MCP: `home` (HA `/api/mcp`), `music` (MA `/mcp/v1`), `infra` (mcp-gateway).
   Адрес HAOS подставляет Flux (`${HAOS_IP}` из `flux-app-settings`). HA
   отдаётся целиком, кроме записывающих время сценариев: частичные шаблоны
@@ -181,17 +183,17 @@ NetworkPolicy), CLI — через egress-прокси; домены MCP из о
   HAOS `:8123/:8095`, mcp-gateway `:8080`, публичный 443 через egress-прокси.
 - Треды bb: встроенный MCP `bb` (набор `bb-threads` у каналов `app` и
   `telegram`) с клиентом `agent-host-personal`, плагин пускает только профиль
-  `personal`. Голосовой канал по-прежнему ходит через инструменты `infra`.
+  `personal`. Голосовой канал ходит через инструменты `infra`.
 - Содержимое (persona, context, промпты, навыки `report` и `alert`) живёт
   только в `personal/instance`.
 
-### Ручные шаги до merge PR 1
+### Первичная настройка экземпляра
 
 1. `openssl rand -hex 32` — ключ API личного экземпляра.
 2. OpenBao через `operator-kv` (GET → merge → POST с `options.cas`):
    - `secret/k8s/agent-host-personal/api`: `key`;
    - `secret/k8s/agent-host-personal/telegram`: `token`, `owner_id` — токен
-     личного бота и id владельца (читается только после cutover);
+     личного бота и id владельца;
    - `secret/k8s/agent-host-personal/mcp`: `home_token` (новый long-lived
      токен HA), `music_token` (новый токен MA), `infra_token` (значение
      `k8s/home-assistant/mcp-gateway-auth#token`);
@@ -205,38 +207,30 @@ NetworkPolicy), CLI — через egress-прокси; домены MCP из о
 5. Вход: `mise run kubectl -- -n agent-host-personal exec -it deploy/agent-host-personal -- agent-host login --config /etc/agent-host/agent.yaml`,
    открыть ссылку, ввести код. Проверка: `/health` → `"login": "ok"`.
 
-### Перевод личного ассистента (cutover)
+### Голос, HA и алерты
 
-Сделан одним PR (решение 75 в `docs/DECISIONS.md`): маршрут `personal` в
-`assistant-routes.yaml` и запись `personal` в `assistants.yaml` указывают на
-этот экземпляр, Telegram включён здесь, прежний ассистент выведен из релиза
-`runtime`. Один поллер на токен обеспечивает порядок Flux:
-`app-agent-host-personal` зависит от `app-voice-runtime`, а тот готов только
-после того, как новый voice-proxy занял host-порт 8643, то есть прежний под
-завершился.
+Маршрут `personal` в `assistant-routes.yaml` и запись `personal` в
+`assistants.yaml` релиза `runtime` указывают на этот экземпляр (решение 75 в
+`docs/DECISIONS.md`); Telegram-поллер личного бота — только здесь. Один поллер
+на токен обеспечивает порядок Flux: `app-agent-host-personal` зависит от
+`app-voice-runtime`, а тот готов только после того, как voice-proxy занял
+host-порт 8643.
 
-Ручные шаги владельца до merge:
+Секреты рядом с экземпляром (OpenBao, `operator-kv`, затем
+`mise run vault:sync`):
 
-1. OpenBao через `operator-kv` (GET → merge → POST с `options.cas`):
-   - `secret/k8s/home-assistant/assistant-telegram`: `token`, `owner_id` —
-     копия `secret/k8s/agent-host-personal/telegram` (отправитель алертов и
-     отчётов);
-   - `secret/k8s/home-assistant/ha-service-token`: `token` — значение
-     прежнего HA-токена голосового контура (тот, что был в старом env
-     ассистента под ключом HA-токена).
-   Затем `mise run vault:sync`.
-2. Копия тома прежнего ассистента на узле K3s в `local-data/local/backups`
-   (путь — решение 75).
-3. В HA переименовать сущность разговорного агента в
-   `conversation.assistant` (Настройки → Сущности) и проверить, что pipeline
-   «Рикардо» использует её. Intent-скрипты из этого PR ссылаются на новое имя.
+- `secret/k8s/home-assistant/assistant-telegram`: `token`, `owner_id` —
+  копия `secret/k8s/agent-host-personal/telegram` (отправитель алертов и
+  отчётов);
+- `secret/k8s/home-assistant/ha-service-token`: `token` — HA-токен
+  голосового контура.
+
+В HA сущность разговорного агента — `conversation.assistant`, её использует
+pipeline «Рикардо» и intent-скрипты.
 
 Проверка после выката: `/health` личного экземпляра, голос колонки в личном
-профиле (ответ в «Колонке» приложения), вкладка «Личный» (чаты перенесены,
-лог шлюза `chat_migrated`), ответ боту в Telegram и ответ цитатой на алерт.
-
-Откат: revert PR (возвращает прежний workload); Telegram при откате может
-кратко опрашиваться обоими, пока не перезапустится этот экземпляр.
+профиле (ответ в закреплённой сессии «Колонка» приложения), вкладка «Личный»,
+ответ боту в Telegram и ответ цитатой на алерт.
 
 ## Откат
 

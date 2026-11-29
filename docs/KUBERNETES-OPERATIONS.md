@@ -22,7 +22,7 @@ host-firewall'ом (`projects/home/kubernetes/management-firewall/`, ручно�
 
 - `/srv/k3s/runtime` — K3s data, containerd, datastore (SQLite).
 - `/srv/k3s/volumes/*` — app PV (local-path, `Retain`), в т.ч.
-  `openbao{,-backups}` и том выведенного прежнего ассистента (решение 75).
+  `openbao{,-backups}`.
 - `/srv/k3s/recovery` — закрытые recovery-файлы.
 - `runtime-ha` — архив старого HA Container, не активный writer.
 

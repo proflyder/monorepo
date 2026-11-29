@@ -72,7 +72,7 @@ FIRE хранится в receipt-ledger (`activeAlarm`) и восстанавл�
 FIRE (например, после snooze re-fire) не останавливает новый звонок; сравнение
 идёт только по значениям scheduler, не по wall-clock моста. Timer/reminder STOP
 не вызывает HA: announce — one-shot, и глобальный stop мог бы оборвать чужой
-будильник. Такие события подтверждаются `ACK_SKIPPED` с безопасной причиной.
+будильник. Такие события подтверждаются `ACK_OUTCOME_SKIPPED` с безопасной причиной.
 
 ### Очереди
 
@@ -91,9 +91,9 @@ FIRE (например, после snooze re-fire) не останавливае
 | `FIRE`, `SOURCE_KIND_ALARM` | `alarm_start` | `label`, `kind`, `event_id`, `source_id` |
 | `FIRE`, `SOURCE_KIND_TIMER` / `REMINDER` | `schedule_announce` | `message`, `chime=true`, `label`, `kind`, `event_id`, `source_id` |
 | `STOP`, alarm, source = активный alarm этого моста | `alarm_stop` | `reason=scheduler_stop`, `label`, `kind`, `event_id`, `source_id` |
-| `STOP`, alarm, другой/неизвестный source | — | `ACK_SKIPPED`, HA не вызывается |
-| `STOP`, timer/reminder | — | `ACK_SKIPPED`: one-shot announce нельзя безопасно остановить глобальным stop |
-| `TASK`, `SCENARIO`, неизвестный kind/action, чужая queue | — | `ACK_FAILED`, HA не вызывается |
+| `STOP`, alarm, другой/неизвестный source | — | `ACK_OUTCOME_SKIPPED`, HA не вызывается |
+| `STOP`, timer/reminder | — | `ACK_OUTCOME_SKIPPED`: one-shot announce нельзя безопасно остановить глобальным stop |
+| `TASK`, `SCENARIO`, неизвестный kind/action, чужая queue | — | `ACK_OUTCOME_FAILED`, HA не вызывается |
 
 `schedule_announce` — существующий HA script с полями `message` и `chime`
 (`projects/home-assistant/ha-voice/scripts.yaml`). `alarm_start`/`alarm_stop`
@@ -129,7 +129,7 @@ FIRE (например, после snooze re-fire) не останавливае
 | `BRIDGE_MAX_BACKOFF` | нет | `5m` | Потолок backoff |
 | `BRIDGE_HA_TIMEOUT` | нет | `10s` | Таймаут одного вызова HA |
 | `BRIDGE_SCHEDULER_TIMEOUT` | нет | `10s` | Таймаут одного RPC |
-| `BRIDGE_MAX_ATTEMPTS` | нет | `10` | Предел попыток для 401/403 до `ACK_FAILED` |
+| `BRIDGE_MAX_ATTEMPTS` | нет | `10` | Предел попыток для 401/403 до `ACK_OUTCOME_FAILED` |
 | `BRIDGE_ALARM_SCRIPT` | нет | `alarm_start` | Script для FIRE alarm |
 | `BRIDGE_ANNOUNCE_SCRIPT` | нет | `schedule_announce` | Script для FIRE timer/reminder |
 | `BRIDGE_STOP_SCRIPT` | нет | `alarm_stop` | Script для STOP |
@@ -190,14 +190,14 @@ bazel test //solutions/ha-bridge/...
 
 ## Семантика доставки
 
-- Доставка **at-least-once**. `ACK_DELIVERED` отправляется только после 2xx от
+- Доставка **at-least-once**. `ACK_OUTCOME_DELIVERED` отправляется только после 2xx от
   HA. Ответ scheduler ACK не очищает активную occurrence — STOP/snooze остаются
   доступны, пока окно активно.
 - Транзиентные ошибки (сеть, timeout, 5xx, 429, 408) не подтверждаются: lease
   истекает, событие приходит снова. Backoff применяется к ошибкам лизинга.
-- Структурные 4xx HA (400/404/405/409/422) → `ACK_FAILED` с коротким detail:
+- Структурные 4xx HA (400/404/405/409/422) → `ACK_OUTCOME_FAILED` с коротким detail:
   повтор не поможет до изменения конфигурации.
-- 401/403 → повтор до `BRIDGE_MAX_ATTEMPTS`, затем `ACK_FAILED` (граница, чтобы
+- 401/403 → повтор до `BRIDGE_MAX_ATTEMPTS`, затем `ACK_OUTCOME_FAILED` (граница, чтобы
   не крутиться бесконечно при неверном токене).
 - Локальный receipt-ledger (`BRIDGE_LEDGER_PATH`) уменьшает дубли: повторно
   доставленное событие с записью в ledger подтверждается без вызова HA. Тот же
@@ -240,7 +240,7 @@ ledger) — `projects/home/e2e/scheduler_smoke.py`; живой звук и cutov
   per-source stop в HA нет. Мост ограничивает его активным alarm-marker, но
   второй одновременный alarm не поддерживается.
 - STOP timer/reminder не останавливает уже проигранный one-shot announce;
-  событие закрывается как `ACK_SKIPPED`, backend-состояние при этом
+  событие закрывается как `ACK_OUTCOME_SKIPPED`, backend-состояние при этом
   отменяется.
 - Ledger хранит только event id и метаданные; ретенция 30 дней, предел 20 000
   записей.
@@ -377,7 +377,7 @@ entity registry нет REST-эндпоинта. `home-ha` открывает о�
 
 Задача: `{"entry":"action.station_speak","action":"speak","text":"..."}`.
 Текст обязателен, обрезается по краям, 1–500 символов, без управляющих
-символов; иначе `ACK_FAILED` с detail без текста. Исполнитель вызывает
+символов; иначе `ACK_OUTCOME_FAILED` с detail без текста. Исполнитель вызывает
 `script.turn_on` для `script.speak_text` с `variables: {message: <текст>}`.
 Текст — пользовательские данные: он не попадает в логи, detail, ledger или
 отчёты, а service/entity из payload не выбираются. Громкость пока не
@@ -404,7 +404,7 @@ entity registry нет REST-эндпоинта. `home-ha` открывает о�
 | `volume.station` | уровень 0–100 (`round(volume_level*100)`) | `set`, `mute`, `unmute` | `media_player.volume_set` (`volume_level` = level/100), `media_player.volume_mute` (`is_volume_muted`) |
 | `volume.station_announce` | уровень объявлений 0–100 | `set` | `number.set_value` (`value`) |
 
-`set` требует `level` 0–100 кратный 5; иначе `ACK_FAILED` без вызова HA.
+`set` требует `level` 0–100 кратный 5; иначе `ACK_OUTCOME_FAILED` без вызова HA.
 `mute`/`unmute` не принимают параметров. Запись `volume` в ответе каталога
 содержит `{"level": 45, "muted": false}`; `detailKey` равен
 `catalog.volume.muted`, когда звук выключен. Обе записи привязаны к устройству
@@ -419,7 +419,7 @@ entity registry нет REST-эндпоинта. `home-ha` открывает о�
 Телефон делает `EnqueueTask(task_type="home.control", queue="control",
 payload={"entry": "<id>", "action": "run|turn_on|turn_off|set|speak"})`. Исполнитель
 **заново** обнаруживает каталог и принимает команду только если `entry` есть в нём
-сейчас: id вне правил (например `script.alarm_stop`) отклоняется с `ACK_FAILED`
+сейчас: id вне правил (например `script.alarm_stop`) отклоняется с `ACK_OUTCOME_FAILED`
 без вызова HA. `run` → `<domain>.turn_on` для script/scene; `turn_on`/`turn_off` —
 для light/switch и `profile`; `speak` — только для `action.station_speak` и только
 с `text`. Service и entity из payload никогда не берутся. `toggle` нет
@@ -520,7 +520,7 @@ ha-scenario ── /api/states (условия) ──────────�
   или `{"scenario_id":"…","trigger":"manual"}` — `RunScenario`.
 - `scenario.stop` (action `STOP`) — отменяет выполняющийся экземпляр того же
   `scenario_id`; `delay` прерывается сразу. FIRE/STOP никогда не выполняются
-  параллельно сами с собой: второй FIRE получает `ACK_SKIPPED`
+  параллельно сами с собой: второй FIRE получает `ACK_OUTCOME_SKIPPED`
   «already running».
 
 FIRE выполняется в отдельной задаче и подтверждает себя сам, поэтому STOP из
@@ -529,15 +529,15 @@ FIRE выполняется в отдельной задаче и подтвер
 
 ### Условия и шаги
 
-1. `GetScenario`; нет сценария → `ACK_SKIPPED` «scenario not found».
-   Time-триггер у `enabled=false` → `ACK_SKIPPED` «scenario is disabled»;
+1. `GetScenario`; нет сценария → `ACK_OUTCOME_SKIPPED` «scenario not found».
+   Time-триггер у `enabled=false` → `ACK_OUTCOME_SKIPPED` «scenario is disabled»;
    manual-запуск disabled-сценария разрешён.
 2. Условия: `entity_state` читает `/api/states` и сравнивает строку точно;
    `time_window` использует timezone первого time-триггера, иначе
    `SCENARIO_TIMEZONE` (default `Asia/Almaty`), поддерживает окно через
    полночь и `weekdays` (ISO 1=Mon..7=Sun; для окна через полночь дни
    относятся к суткам, в которые окно началось). Не выполнено →
-   `ACK_SKIPPED` «condition not met».
+   `ACK_OUTCOME_SKIPPED` «condition not met».
 3. Шаги по порядку:
    - `catalog` — entry/action/`params_json` резолвятся по **живому** каталогу
      (тот же discovery, что у `ha-control`), затем `call_service`; неизвестный
@@ -547,7 +547,7 @@ FIRE выполняется в отдельной задаче и подтвер
    - `delay` — отменяемый `tokio::sleep`.
 4. `continue_on_error=false` останавливает сценарий на первой ошибке;
    `true` пишет ошибку в журнал и идёт дальше. Все шаги успешны →
-   `ACK_DELIVERED`; была ошибка → `ACK_FAILED` с detail `step N: <краткая
+   `ACK_OUTCOME_DELIVERED`; была ошибка → `ACK_OUTCOME_FAILED` с detail `step N: <краткая
    причина>` (без текста speak). Ошибка вызывается только один раз: после
    начала шагов повторной попытки нет.
 
@@ -563,9 +563,9 @@ retention 30 дней / 20 000 записей, без параметров ша�
 `started` делается непосредственно перед первым шагом. Повторная доставка
 того же события:
 
-- `started` без `completed` (краш/рестарт во время `delay`) → `ACK_FAILED`
+- `started` без `completed` (краш/рестарт во время `delay`) → `ACK_OUTCOME_FAILED`
   «interrupted», шаги не повторяются;
-- `completed` → `ACK_SKIPPED` «already completed».
+- `completed` → `ACK_OUTCOME_SKIPPED` «already completed».
 
 Без `SCENARIO_LEDGER_PATH` ledger живёт только в памяти процесса.
 

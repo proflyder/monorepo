@@ -1,7 +1,7 @@
 # Домашний Kubernetes
 
 Один K3s server/worker в Ubuntu VM на Proxmox: GigaAM/Whisper/Piper/voice-proxy,
-scheduler и HA-исполнители, intercom, OpenBao/ESO, mcp-gateway, Nexus,
+scheduler и HA-исполнители, intercom, OpenBao/ESO, mcp-gateway, agent-host, Nexus,
 observability и HTTPS ingress. HA Core, Music Assistant и Matter Server живут в
 HAOS VM, Pulsar и BLE gateway — на станции. Версии chart'ов и образов —
 `versions.sh`; факты (адреса, ресурсы, версии add-ons) — `docs/STATE.md`, сеть —
@@ -26,7 +26,8 @@ HAOS VM, Pulsar и BLE gateway — на станции. Версии chart'ов 
 | [ingress/](ingress/) | Traefik + cert-manager, общие маршруты |
 | `observability/` | kube-prometheus-stack, Loki, Alloy, правила; дашборды — `projects/home-assistant/observability/` |
 | [vaultwarden/](vaultwarden/), [nexus/](nexus/) | менеджер паролей, кэш артефактов CI |
-| [scheduler/](scheduler/), [mcp-gateway/](mcp-gateway/), [intercom/](intercom/), [phone-push/](phone-push/), [wakegrant/](wakegrant/), [currency-bot/](currency-bot/), [ha-config-sync/](ha-config-sync/), [pve-exporter/](pve-exporter/) | юниты приложений |
+| [scheduler/](scheduler/), [mcp-gateway/](mcp-gateway/), [intercom/](intercom/), [phone-push/](phone-push/), [wakegrant/](wakegrant/), [currency-bot/](currency-bot/), [ha-config-sync/](ha-config-sync/), [pve-exporter/](pve-exporter/), [secrets-gateway/](secrets-gateway/) | юниты приложений |
+| [agent-host/](agent-host/) | ассистенты: экземпляры `work` и `personal` |
 | [management-firewall/](management-firewall/), [voice-firewall/](voice-firewall/) | nftables на узле K3s |
 
 Chart `runtime` (STT/TTS, voice-proxy) — `projects/home-assistant/deploy/README.md`.

@@ -19,7 +19,7 @@ a temporary copy and compares bytes, including OCI archives; fake
 `kubectl`/`helm` record argv and payloads under the case's `trace/`, preflight
 cases get a local HTTP server from `http.json`. There is no generator: a changed
 expected file is a deliberate contract change and is reviewed like code. Some
-emitters (`yaml.rs`, `gojson.rs`, `oci/json.rs`, `oci/archive.rs`, single-dash
+emitters (`yaml.rs`, `gojson.rs`, `oci.rs`, single-dash
 flags in `cli.rs`) exist only to keep these bytes stable.
 
 ## Checks

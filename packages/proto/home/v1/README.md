@@ -24,7 +24,7 @@ Connect-ошибка несёт `message` и detail `home.v1.LocalizedText`. And
 
 Коммитятся только Rust-стабы (`packages/rust/home-proto/src/generated`,
 перегенерация — `generate.sh`). Android использует kotlinx.serialization DTO
-(`projects/mobile/android/core/network/impl/.../WireDtos.kt`). `proto_library`
+(`projects/mobile/android/core/network/impl/src/main/kotlin/dev/proflyder/home/core/network/WireDtos.kt`). `proto_library`
 в `BUILD.bazel` — схема для descriptor tooling.
 
 ## Заметки к коду

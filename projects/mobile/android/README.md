@@ -12,11 +12,15 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
 - Bottom tabs: **Home** (catalog, live rows, quick-actions dial),
   **Scenarios** (builder for `home.v1.ScenarioService`), **Time** (pager over
   Alarms / Timers / Reminders), **Chat** (assistant sessions: list with
-  pin, archive, rename, delete; search opens from the toolbar magnifier and
+  pin, archive, rename, delete and a fixed new-chat FAB; the server's system
+  sessions, the speaker session and the alerts session under it, are always
+  pinned first, above the archive row, have no long-press menu and no
+  conversation actions; search opens from the toolbar magnifier and
   turns the title into a field, back or the cross closes it and clears the
   filter; a conversation opens full screen with
   `ScreenChrome.IMMERSIVE` and its own floating glass header and input bar), **System** (home dashboard from `mcp-gateway`).
-- Assistant instances: the server directory `GET /v1/instances` drives a
+- Assistant instances: the server directory `GET /v1/instances` (id and
+  title per instance, e.g. «Личный | Рабочий») drives a
   switcher (pill tabs over a swipeable pager on the chat list, one page and
   list per instance; the same pill tabs on the assistant panel overview),
   shown only with more than one instance. The choice lives in
@@ -76,12 +80,14 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   threads of the personal profile with status and runtime), **Reports**
   (`/report` answers from Telegram, a row opens the full text) and **Voice**
   (voice proxy and assistant health, agent mode, recent speaker requests with the
-  reply and latency), **Toolsets** (`api_server` toolsets: enabled, keys
-  configured, tool count; a row opens the tool list) and **Skills** (installed
-  skills by category). Memory, enabling or disabling and MCP server status are
-  not shown: the assistant API does not expose them. `HttpAssistantPanelRepository` keeps one `StateFlow` with a
+  reply and latency, plus a **Sign-in** block with the CLI and each MCP
+  server state; a required sign-in hints at `/login` in the bot or
+  `mise run assistant:cli`), **Toolsets** (the assistant's toolsets: enabled,
+  keys configured, tool count; a row opens the tool list) and **Skills**
+  (installed skills by category). Memory and enabling or disabling are not
+  shown: the assistant API does not expose them. `HttpAssistantPanelRepository` keeps one `StateFlow` with a
   `Loaded` slot per panel; a failed refresh keeps the last value and shows a
-  snackbar. There is no cancel action: the bb bridge has no such method.
+  snackbar. The panel has no stop or cancel action for agents.
 - Push over FCM: ordinary notifications with a `home://` deep link and the
   loud find-phone ring. Built-in VPN home (WireGuard, OpenConnect hand-off).
 - No offline cache and no generic task UI. `EnqueueTask` is one-shot; the
@@ -289,6 +295,9 @@ Firebase App Distribution (tester group `admins`, or `HOME_TESTERS_GROUP`).
   part of `ci-ok`. A global invalidation (e.g. `MODULE.bazel`) runs the
   checks but publishes nothing. `google-services.json` comes from the
   repository variable `GOOGLE_SERVICES_JSON_B64` (not a secret).
+- **Manual release**: `android-release.yml` (`workflow_dispatch` on
+  `develop`, optional release notes) calls the same `_android.yml` and
+  `_android-release.yml` with OpenBao role `android-release`.
 - **Local**: `mise run admin:android-distribute -- --dry-run`, then without
   `--dry-run`. Firebase auth: an existing `npx firebase-tools@15.34.2 login`
   or `GOOGLE_APPLICATION_CREDENTIALS`.
@@ -420,6 +429,7 @@ projects/mobile/android/
     navigation/           typed routes, FeatureEntry, FragmentRouter, AppChromeState, DeepLinkResolver
     ui/ presentation/     base fragment/adapter, insets, StateViewModel, ScreenFragment, binders
     theme/ designsystem/  themes; every visual component (see core/designsystem/README.md)
+    launchericon/{api,impl} launcher icon aliases
     testing/              TestFixtures
   features/<name>/{api,impl}
 packages/kotlin/core/     shared Kotlin utilities

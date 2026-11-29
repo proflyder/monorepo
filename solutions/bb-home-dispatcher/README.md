@@ -148,16 +148,16 @@ reasoning:
       "projectId": "proj_...",
       "name": "Project",
       "profile": "work",
-      "policy": { "providers": ["codex"], "machines": null },
+      "policy": { "providers": ["cli-agent"], "machines": null },
       "machine": { "hostId": "host_...", "name": "Mac", "status": "connected", "online": true },
       "providers": [
         {
-          "providerId": "codex",
-          "displayName": "Codex",
+          "providerId": "cli-agent",
+          "displayName": "CLI agent",
           "models": [
             {
-              "model": "gpt-5.2-codex",
-              "displayName": "GPT-5.2 Codex",
+              "model": "model-a",
+              "displayName": "Model A",
               "defaultReasoningLevel": "medium",
               "reasoningLevels": ["low", "medium", "high"]
             }

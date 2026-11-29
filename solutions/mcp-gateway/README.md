@@ -224,7 +224,7 @@ Read-only агрегатор для вкладки «Система» Android-п
 Эталонные ответы — `crates/mcp-gateway/src/system/testdata/contract/*.json`
 (их же читает Android-тест `core/network`); пересборка эталонов —
 `UPDATE_SYSTEM_GOLDEN=1 cargo test -p mcp-gateway --lib system`, затем
-скопировать файлы в `projects/mobile/android/core/network/src/test/resources/fixtures/system/`.
+скопировать файлы в `projects/mobile/android/core/network/impl/src/test/resources/fixtures/system/`.
 Входные ответы Prometheus — `src/system/testdata/{hosts,guests,k8s,station}.json`.
 
 ## Чат приложения (`/v1/chat/*`)
@@ -328,7 +328,7 @@ agent-host с ключом экземпляра (`src/shared_chat/proxy.rs`), SS
 Эталоны — `packages/rust/home-chat/src/testdata/contract/*.json`
 (`send`, `page`, `events`, `error`, `attachment`, `voice`, `alert`); их же читает Android-тест
 `core/network` (`ChatClientTest`: `events.json` собирается в SSE-поток). Пересборка: `UPDATE_CHAT_GOLDEN=1 cargo test -p home-chat`, затем скопировать в
-`projects/mobile/android/core/network/src/test/resources/fixtures/chat/`.
+`projects/mobile/android/core/network/impl/src/test/resources/fixtures/chat/`.
 
 ## Панель ассистента (`/v1/assistant/*`)
 

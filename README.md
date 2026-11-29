@@ -33,7 +33,7 @@ secrets/                реальные адреса, доступы, recovery 
 - **HAOS** — единственный HA runtime: Home Assistant, Music Assistant,
   Matter Server как add-ons.
 - **K3s** — STT/TTS, voice-proxy, ассистенты agent-host, scheduler и его исполнители,
-  intercom, mcp-gateway, currency-bot, OpenBao, Vaultwarden, Nexus,
+  intercom, mcp-gateway, phone-push, secrets-gateway, currency-bot, OpenBao, Vaultwarden, Nexus,
   observability; всё, кроме OpenBao, применяет Flux.
 - **VPN** — собственный WireGuard + ocserv в CT 102.
 - **Станция** — Pulsar (Rust, armhf), wake word «Рикардо», BLE gateway.

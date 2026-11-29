@@ -63,9 +63,8 @@ upgrade or smoke hook.
 `app-agent-host-personal` depends on `app-voice-runtime`. The voice-proxy Pod
 binds host port 8643 and becomes ready only after the previous holder of that
 port is gone, so a change that moves a workload out of the runtime release
-(the 2026-11 assistant cutover) finishes before the personal instance
-reconciles. That ordering kept a single Telegram poller on the personal bot
-token during the cutover.
+finishes before the personal instance reconciles. That ordering keeps a single
+Telegram poller on the personal bot token.
 
 ## Private values
 
