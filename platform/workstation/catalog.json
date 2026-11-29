@@ -185,6 +185,22 @@
    "purpose": "work agent-host Telegram bot: token, owner_id (the single allowed numeric user id)",
    "consumer": "ESO → agent-host-work (SecretStore openbao, agent-host-telegram)"
   },
+  "k8s/agent-host-personal/api": {
+   "purpose": "personal agent-host API bearer key (key, 32+ random chars): the smoke; the same value is copied to k8s/home-assistant/assistant-keys#personal",
+   "consumer": "ESO → agent-host-personal (SecretStore openbao, agent-host-api)"
+  },
+  "k8s/agent-host-personal/telegram": {
+   "purpose": "personal agent-host Telegram bot: token, owner_id (the personal bot; consumed only after the cutover)",
+   "consumer": "ESO → agent-host-personal (SecretStore openbao, agent-host-telegram)"
+  },
+  "k8s/agent-host-personal/mcp": {
+   "purpose": "personal agent-host MCP bearers: home_token (HA long-lived token), music_token (Music Assistant token), infra_token (mcp-gateway MCP token)",
+   "consumer": "ESO → agent-host-personal (SecretStore openbao, agent-host-mcp)"
+  },
+  "k8s/home-assistant/assistant-keys": {
+   "purpose": "agent-host API keys for the callers in home-assistant: work, personal (copies of k8s/agent-host-*/api#key)",
+   "consumer": "ESO → home-assistant (assistant-keys: voice-proxy upstream table, mcp-gateway assistant directory)"
+  },
   "k8s/home-assistant/chat-alerts": {
    "purpose": "bearer of the Alertmanager webhook into the app chat (mcp-gateway /v1/chat/alerts)",
    "consumer": "ESO → home-assistant (mcp-gateway-chat-alerts), monitoring (alertmanager-telegram)"

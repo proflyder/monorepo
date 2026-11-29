@@ -11,8 +11,9 @@ use serde_json::{Value, json};
 pub use protocol::{Incoming, TurnTracker, canonical_tool_name};
 
 use crate::cli_stream::{link_skills, prepare_prompts};
-use crate::config::{CliRpcConfig, InstanceConfig, ProcessConfig, ProcessMode};
-use crate::policy::{self, ChannelPolicy};
+use crate::config::{CliRpcConfig, InstanceConfig, McpServer, ProcessConfig, ProcessMode};
+use crate::mcp_catalog::{self, ToolCatalog};
+use crate::policy::{self, ChannelPolicy, ServerTools};
 use crate::process::{self, AgentProcess, WarmPool};
 use crate::runner::{
     BoxFuture, Capabilities, Event, FailureKind, Runner, RunnerError, SessionHandle, SessionId,
@@ -20,15 +21,26 @@ use crate::runner::{
 };
 use crate::sessions::{SessionTable, TurnGuard};
 
+struct RpcServer {
+    name: String,
+    definition: McpServer,
+    vars: BTreeMap<&'static str, String>,
+    tools: ServerTools,
+}
+
 struct RpcChannel {
     mode: ProcessMode,
+    turn_params: BTreeMap<String, Value>,
     args: Vec<String>,
+    servers: Vec<RpcServer>,
     policy: ChannelPolicy,
     vars: BTreeMap<&'static str, String>,
 }
 
 struct Shared {
     process: ProcessConfig,
+    mcp_server_args: Vec<Vec<String>>,
+    catalog: ToolCatalog,
     thread_params: BTreeMap<String, Value>,
     turn_params: BTreeMap<String, Value>,
     state_dir: PathBuf,
@@ -65,25 +77,19 @@ impl CliRpcRunner {
             );
             vars.insert("state_dir", config.state_dir.to_string_lossy().into_owned());
             vars.insert("model", runner.process.model.clone().unwrap_or_default());
-            let mut args = process::expand(&runner.args, &vars);
-            for server in &policy.mcp_servers {
-                let definition = &config.mcp_servers[server];
-                let mut server_vars = vars.clone();
-                server_vars.insert("name", server.clone());
-                server_vars.insert("url", definition.url.clone());
-                server_vars.insert(
-                    "token_env",
-                    definition.token_env.clone().unwrap_or_default(),
-                );
-                let tools = policy::server_tools(&policy, server).map_err(RunnerError::Config)?;
-                server_vars.insert("server_tools", policy::server_tools_value(tools.as_deref()));
-                args.extend(process::expand(&runner.mcp_server_args, &server_vars));
-            }
+            let args = process::expand(&runner.args, &vars);
+            let servers = policy
+                .mcp_servers
+                .iter()
+                .map(|server| rpc_server(config, &policy, &vars, server))
+                .collect();
             channels.insert(
                 name.clone(),
                 RpcChannel {
                     mode: channel.process,
+                    turn_params: channel.turn_params.clone(),
                     args,
+                    servers,
                     policy,
                     vars,
                 },
@@ -97,6 +103,8 @@ impl CliRpcRunner {
             instance: config.instance.clone(),
             shared: Arc::new(Shared {
                 process: runner.process.clone(),
+                mcp_server_args: runner.mcp_server_args.clone(),
+                catalog: ToolCatalog::new(mcp_catalog::DEFAULT_TTL).map_err(RunnerError::Config)?,
                 thread_params: runner.thread_params.clone(),
                 turn_params: runner.turn_params.clone(),
                 state_dir: config.state_dir.clone(),
@@ -106,6 +114,28 @@ impl CliRpcRunner {
             }),
             sessions: Arc::default(),
         }))
+    }
+}
+
+fn rpc_server(
+    config: &InstanceConfig,
+    policy: &ChannelPolicy,
+    vars: &BTreeMap<&'static str, String>,
+    server: &str,
+) -> RpcServer {
+    let definition = config.mcp_servers[server].clone();
+    let mut server_vars = vars.clone();
+    server_vars.insert("name", server.to_owned());
+    server_vars.insert("url", definition.url.clone());
+    server_vars.insert(
+        "token_env",
+        definition.token_env.clone().unwrap_or_default(),
+    );
+    RpcServer {
+        name: server.to_owned(),
+        definition,
+        vars: server_vars,
+        tools: policy::server_tools(policy, server),
     }
 }
 
@@ -202,13 +232,46 @@ impl Shared {
         }
     }
 
+    async fn server_tools(&self, channel: &RpcChannel, server: &RpcServer) -> Option<Vec<String>> {
+        match &server.tools {
+            ServerTools::All => None,
+            ServerTools::Exact(names) => Some(names.clone()),
+            ServerTools::Discover => Some(self.discover(channel, server).await),
+        }
+    }
+
+    async fn discover(&self, channel: &RpcChannel, server: &RpcServer) -> Vec<String> {
+        match self.catalog.tools(&server.name, &server.definition).await {
+            Ok(names) => policy::allowed_discovered(&channel.policy, &server.name, &names),
+            Err(error) => {
+                eprintln!(
+                    "{}",
+                    json!({ "event": "mcp_tools_unavailable", "server": server.name, "error": error })
+                );
+                Vec::new()
+            }
+        }
+    }
+
+    async fn args(&self, channel: &RpcChannel) -> Vec<String> {
+        let mut args = channel.args.clone();
+        for server in &channel.servers {
+            let tools = self.server_tools(channel, server).await;
+            let mut vars = server.vars.clone();
+            vars.insert("server_tools", policy::server_tools_value(tools.as_deref()));
+            args.extend(process::expand(&self.mcp_server_args, &vars));
+        }
+        args
+    }
+
     async fn open(
         &self,
         channel: &RpcChannel,
         guard: &mut TurnGuard,
         deadline: tokio::time::Instant,
     ) -> Result<AgentProcess, Event> {
-        let command = process::command(&self.process, &channel.args, &self.state_dir);
+        let args = self.args(channel).await;
+        let command = process::command(&self.process, &args, &self.state_dir);
         let mut agent = AgentProcess::spawn(command).map_err(|error| {
             Event::failed(
                 FailureKind::Crash,
@@ -296,6 +359,7 @@ impl Shared {
         };
         let thread = guard.handle.native_id.clone().unwrap_or_default();
         let mut params = render_params(&self.turn_params, &channel.vars);
+        params.extend(render_params(&channel.turn_params, &channel.vars));
         params.insert("threadId".into(), Value::String(thread.clone()));
         params.insert(
             "input".into(),

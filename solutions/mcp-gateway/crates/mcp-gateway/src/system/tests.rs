@@ -474,6 +474,7 @@ async fn server_requires_the_app_bearer() {
         system: Some(dashboard(prom, Duration::from_secs(60))),
         chat: None,
         hermes: None,
+        assistants: None,
         chat_alerts_token: None,
         groups: Vec::new(),
         deps: Arc::new(empty_deps()),

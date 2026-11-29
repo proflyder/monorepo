@@ -107,6 +107,8 @@ spec:
               value: "${BB_DISPATCHER_THREAD_ID}"
             - name: MCP_VOICE_TOKEN_FILE
               value: /run/secrets/mcp-gateway-voice/token
+            - name: MCP_VOICE_PROFILE_ROUTES
+              value: personal=assistant_agent_mode,work=assistant
             - name: MCP_SCHEDULER_URL
               value: http://scheduler.home-assistant.svc.cluster.local:8098
             - name: MCP_SCHEDULER_SERVICE_TOKEN_FILE
@@ -131,6 +133,8 @@ spec:
               value: /run/secrets/mcp-gateway-chat-alerts/token
             - name: MCP_CHAT_STT_ADDRS
               value: "${NODE_LAN_IP}:10305,${NODE_LAN_IP}:10300"
+            - name: MCP_ASSISTANTS_FILE
+              value: /etc/mcp-gateway/assistants.yaml
           ports:
             - name: http
               containerPort: 8080
@@ -193,6 +197,9 @@ spec:
               mountPath: /var/lib/mcp-gateway
             - name: chat-media
               mountPath: /var/lib/mcp-gateway-media
+            - name: assistant-keys
+              mountPath: /run/secrets/assistant-keys
+              readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
@@ -206,6 +213,8 @@ spec:
                 path: bb-targets.yaml
               - key: chat-prompt.txt
                 path: chat-prompt.txt
+              - key: assistants.yaml
+                path: assistants.yaml
         - name: auth
           secret:
             secretName: mcp-gateway-auth
@@ -263,6 +272,11 @@ spec:
             items:
               - key: token
                 path: token
+        - name: assistant-keys
+          secret:
+            secretName: assistant-keys
+            defaultMode: 0440
+            optional: true
         - name: chat-data
           persistentVolumeClaim:
             claimName: mcp-gateway-chat

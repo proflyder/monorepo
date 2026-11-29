@@ -72,6 +72,24 @@
         android:orientation="vertical"
         android:paddingTop="@dimen/chat_session_search_margin">
 
+        <HorizontalScrollView
+            android:id="@+id/chat_sessions_assistants_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:clipToPadding="false"
+            android:paddingStart="@dimen/ds_space_l"
+            android:paddingEnd="@dimen/ds_space_l"
+            android:paddingBottom="@dimen/chat_session_search_margin"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/chat_sessions_assistants"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:singleLine="true" />
+        </HorizontalScrollView>
+
         <dev.proflyder.home.core.designsystem.search.PullRevealSearch
             android:id="@+id/chat_sessions_search_reveal"
             android:layout_width="match_parent"

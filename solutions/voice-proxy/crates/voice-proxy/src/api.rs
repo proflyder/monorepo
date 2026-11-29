@@ -17,10 +17,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::domain::cancel::CancelGuard;
 use crate::domain::clock::Clock;
+use crate::domain::profile::Profile;
 use crate::domain::sanitize::{StreamingSanitizer, sanitize_chat_payload};
 use crate::openai::{self, ChatChunk, ChatRequest};
 use crate::relay::sse;
-use crate::relay::{MAX_BODY, Upstream};
+use crate::relay::{MAX_BODY, Target, Targets, Upstream};
 use crate::services::VoiceRouter;
 
 pub const DEFAULT_COMPLETION_ID: &str = "chatcmpl-voice-local";
@@ -30,6 +31,7 @@ pub const UPSTREAM_UNAVAILABLE: &str = "Hermes upstream is unavailable";
 
 pub struct Options {
     pub upstream: Upstream,
+    pub targets: Targets,
     pub reasoning_effort: String,
     pub max_body: usize,
     pub cancel_phrases: Vec<String>,
@@ -38,7 +40,8 @@ pub struct Options {
 }
 
 pub struct Proxy {
-    upstream: Upstream,
+    upstream: Target,
+    targets: Targets,
     reasoning_effort: String,
     max_body: usize,
     cancel: CancelGuard,
@@ -52,7 +55,11 @@ impl Proxy {
     pub fn new(options: Options) -> Self {
         let phrases: Vec<&str> = options.cancel_phrases.iter().map(String::as_str).collect();
         Self {
-            upstream: options.upstream,
+            upstream: Target {
+                upstream: options.upstream,
+                key: None,
+            },
+            targets: options.targets,
             reasoning_effort: if options.reasoning_effort.is_empty() {
                 "low".to_owned()
             } else {
@@ -78,7 +85,13 @@ impl Proxy {
 
     #[must_use]
     pub fn upstream_base(&self) -> &str {
-        self.upstream.base()
+        self.upstream.upstream.base()
+    }
+
+    fn target(&self, profile: Option<Profile>) -> &Target {
+        profile
+            .and_then(|profile| self.targets.get(&profile))
+            .unwrap_or(&self.upstream)
     }
 
     #[must_use]
@@ -111,6 +124,7 @@ async fn dispatch(State(proxy): State<Arc<Proxy>>, request: Request<Body>) -> Re
 impl Proxy {
     async fn handle_get(&self, path_and_query: &str, headers: &HeaderMap) -> Response {
         let result = self
+            .upstream
             .upstream
             .buffered(
                 Method::GET,
@@ -146,7 +160,8 @@ impl Proxy {
         };
         let is_chat = path_and_query.starts_with("/v1/chat/completions");
         let mut request_payload = serde_json::from_value::<ChatRequest>(value.clone()).ok();
-        let authorization = header_value(&parts.headers, AUTHORIZATION);
+        let mut authorization = header_value(&parts.headers, AUTHORIZATION);
+        let mut target = &self.upstream;
 
         if is_chat {
             if let Some(parsed) = &request_payload
@@ -174,6 +189,8 @@ impl Proxy {
                 {
                     return self.send_local_completion(parsed, &speech, DEFAULT_COMPLETION_ID);
                 }
+                target = self.target(decision.profile);
+                authorization = target.authorization(authorization);
             }
             if let Some(parsed) = &request_payload {
                 let prepared = parsed.with_reasoning_effort(&self.reasoning_effort);
@@ -182,7 +199,7 @@ impl Proxy {
             }
             if request_payload.as_ref().is_some_and(ChatRequest::is_stream) {
                 return self
-                    .handle_stream(path_and_query, &value, authorization)
+                    .handle_stream(target, path_and_query, &value, authorization)
                     .await;
             }
         }
@@ -190,7 +207,7 @@ impl Proxy {
         let Ok(body) = serde_json::to_vec(&value) else {
             return upstream_unavailable();
         };
-        let result = self
+        let result = target
             .upstream
             .buffered(
                 Method::POST,
@@ -269,6 +286,7 @@ impl Proxy {
 
     async fn handle_stream(
         &self,
+        target: &Target,
         path_and_query: &str,
         payload: &serde_json::Value,
         authorization: Option<HeaderValue>,
@@ -276,7 +294,7 @@ impl Proxy {
         let Ok(body) = serde_json::to_vec(payload) else {
             return upstream_unavailable();
         };
-        let Ok(response) = self
+        let Ok(response) = target
             .upstream
             .open_stream(path_and_query, body, authorization)
             .await
@@ -308,7 +326,7 @@ impl Proxy {
             receiver,
             cancel: cancel.clone(),
         };
-        let upstream = self.upstream.clone();
+        let upstream = target.upstream.clone();
         tokio::spawn(async move {
             relay_stream(response, upstream, sender, cancel).await;
         });

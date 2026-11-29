@@ -126,6 +126,36 @@ def _hcl_unescape(value):
     )
 
 
+class AssistantRoutes(unittest.TestCase):
+    ROUTES = HERE / "flux/assistant-routes.yaml"
+    RELEASE = HERE / "flux/helmrelease.yaml"
+
+    def test_every_profile_points_to_a_known_instance(self):
+        routes = yaml.safe_load(self.ROUTES.read_text())
+        self.assertEqual(set(routes["profiles"]), {"work", "personal"})
+        for profile, route in routes["profiles"].items():
+            with self.subTest(profile=profile):
+                self.assertIn(route["instance"], routes["instances"])
+                self.assertIn(route["on_gateway_down"], {"forward", "refuse"})
+        self.assertEqual(routes["profiles"]["work"]["instance"], "work")
+
+    def test_cluster_instances_are_reached_with_their_own_keys(self):
+        routes = yaml.safe_load(self.ROUTES.read_text())
+        for name, instance in routes["instances"].items():
+            if instance["upstream"].startswith("http://127.0.0.1"):
+                continue
+            with self.subTest(instance=name):
+                self.assertEqual(instance["key_file"], f"/run/assistant-keys/{name}")
+                self.assertIn(f"agent-host-{name}.agent-host-{name}.svc", instance["upstream"])
+
+    def test_voice_proxy_mounts_routes_and_optional_keys(self):
+        text = self.RELEASE.read_text()
+        self.assertIn("ASSISTANT_ROUTES_FILE", text)
+        self.assertIn("value: /etc/assistant-routes/routes.yaml", text)
+        keys = text[text.index("- name: assistant-keys\n                        secret:"):]
+        self.assertIn("optional: true", keys.split("- name:", 2)[1])
+
+
 class AlloyPrivacy(unittest.TestCase):
 
     @classmethod

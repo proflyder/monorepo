@@ -401,6 +401,28 @@ Read-only экран «Hermes» Android-приложения (вход стро�
   шлюз, отмена) не сохраняются; видны только ходы, дошедшие до Hermes. Нужен
   журнал событий voice-proxy или метрики с разбивкой по исходу.
 
+## Экземпляры ассистента (`/v1/instances`)
+
+`MCP_ASSISTANTS_FILE` — справочник экземпляров: `default` и `instances.<id>`
+с `title`, необязательными `url` + `token_file` (API экземпляра) и `agents`
+(показывать треды bb в панели). Экземпляр без `url` — прежние
+`MCP_CHAT_HERMES_URL`/SQLite. С `url` — свой чат (`chat-<id>.sqlite`) и своя
+панель. Экземпляр с нечитаемым ключом пропускается с предупреждением.
+
+- `GET /v1/instances` → `{default, instances: [{id, title}]}` — только
+  доступные токену.
+- `/v1/chat/*` и `/v1/hermes/*` выбирают экземпляр по заголовку
+  `X-Assistant-Instance`, без него — `default`.
+- Права: экземпляр по умолчанию — модуль `chat`; остальные — запись
+  `assistant:<id>` в modules токена (владелец видит все). Чужой экземпляр —
+  `403 assistant_forbidden`.
+
+Голос: `MCP_VOICE_PROFILE_ROUTES` (`profile=route,...`): `assistant` —
+ответ `route=hermes` (voice-proxy выбирает экземпляр сам), `assistant_agent_mode`
+— то же, но действует режим агента bb, `thread` — фраза в
+`MCP_BB_DISPATCHER_THREAD_ID`. По умолчанию
+`personal=assistant_agent_mode,work=thread`; деплой ставит `work=assistant`.
+
 ## Контракт ответа
 
 Каждый инструмент возвращает JSON:

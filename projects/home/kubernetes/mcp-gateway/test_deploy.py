@@ -451,7 +451,13 @@ class ManifestTests(unittest.TestCase):
             ("catalog.yaml", "catalog.yaml"),
             ("bb-targets.yaml", "bb-targets.yaml"),
             ("chat-prompt.txt", "chat-prompt.txt"),
+            ("assistants.yaml", "assistants.yaml"),
         })
+        self.assertEqual(env["MCP_ASSISTANTS_FILE"], "/etc/mcp-gateway/assistants.yaml")
+        self.assertEqual(env["MCP_VOICE_PROFILE_ROUTES"], "personal=assistant_agent_mode,work=assistant")
+        keys = volumes["assistant-keys"]["secret"]
+        self.assertEqual(keys["secretName"], "assistant-keys")
+        self.assertTrue(keys["optional"])
         auth_items = volumes["auth"]["secret"]["items"]
         self.assertEqual(auth_items, [{"key": "token", "path": "token"}])
         telegram_items = {(item["key"], item["path"]) for item in volumes["telegram"]["secret"]["items"]}
@@ -465,6 +471,24 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(voice_items, [{"key": "token", "path": "token"}])
         self.assertNotIn("items", volumes["scheduler"]["secret"])
         self.assertEqual(volumes["scheduler"]["secret"]["secretName"], "mcp-gateway-scheduler")
+
+    def test_assistant_directory_lists_instances_with_keys_from_the_shared_secret(self):
+        directory = yaml.safe_load((MANIFESTS / "assistants.yaml").read_text())
+        self.assertIn(directory["default"], directory["instances"])
+        for name, entry in directory["instances"].items():
+            with self.subTest(instance=name):
+                self.assertTrue(entry["title"])
+                self.assertEqual("url" in entry, "token_file" in entry)
+                if "url" in entry:
+                    self.assertEqual(entry["token_file"], f"/run/secrets/assistant-keys/{name}")
+                    self.assertIn(f"agent-host-{name}.agent-host-{name}.svc", entry["url"])
+        policies = load_docs(MANIFESTS / "network-policies.yaml")
+        egress = next(doc for doc in policies if doc["metadata"]["name"] == "mcp-gateway-egress")
+        rules = [rule for rule in egress["spec"]["egress"]
+                 if rule["ports"] == [{"protocol": "TCP", "port": 8642}]]
+        self.assertEqual(len(rules), 1)
+        selector = rules[0]["to"][0]["namespaceSelector"]["matchExpressions"][0]
+        self.assertEqual(selector["key"], "proflyder.dev/agent-host-instance")
 
     def test_app_chat_uses_the_relay_and_a_retained_volume(self):
         docs = load_docs(DEPLOYMENT)

@@ -122,7 +122,8 @@ class ExternalSecretsContracts(unittest.TestCase):
         self.assertEqual(store["kind"], "ClusterSecretStore")
         excluded = store["spec"]["conditions"][0]["namespaceSelector"]["matchExpressions"]
         self.assertEqual(excluded, [{"key": "kubernetes.io/metadata.name",
-                                     "operator": "NotIn", "values": ["agent-host-work"]}])
+                                     "operator": "NotIn",
+                                     "values": ["agent-host-work", "agent-host-personal"]}])
         provider = store["spec"]["provider"]["vault"]
         self.assertEqual(provider["server"], "http://openbao.openbao.svc:8200")
         self.assertEqual(provider["path"], "secret")

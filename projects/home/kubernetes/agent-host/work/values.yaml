@@ -8,3 +8,13 @@ smoke:
   enabled: true
   keySecret: agent-host-api
   keyProperty: AGENT_HOST_API_KEY
+networkPolicy:
+  apiClients:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: home-assistant
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: mcp-gateway
+    - ipBlock:
+        cidr: ${NODE_LAN_IP}/32

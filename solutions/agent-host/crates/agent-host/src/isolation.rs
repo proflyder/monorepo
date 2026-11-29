@@ -124,10 +124,6 @@ pub fn validate(config: &InstanceConfig) -> Result<(), RunnerError> {
                     policy::SERVER_TOOLS_PLACEHOLDER
                 ));
             }
-            for server in &policy.mcp_servers {
-                policy::server_tools(policy, server)
-                    .map_err(|message| RunnerError::Config(format!("channel {name}: {message}")))?;
-            }
         }
         if !parts.pins_builtin_tools && !channel.builtin_tools.is_empty() {
             return invalid(format!(

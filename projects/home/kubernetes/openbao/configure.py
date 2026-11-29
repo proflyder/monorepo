@@ -80,7 +80,7 @@ def secrets_gateway_policy() -> str:
 
 SECRETS_GATEWAY_POLICY = secrets_gateway_policy()
 
-ISOLATED_AGENT_HOST_INSTANCES = ("work",)
+ISOLATED_AGENT_HOST_INSTANCES = ("work", "personal")
 
 
 def agent_host_instance_policy(instance: str) -> str:

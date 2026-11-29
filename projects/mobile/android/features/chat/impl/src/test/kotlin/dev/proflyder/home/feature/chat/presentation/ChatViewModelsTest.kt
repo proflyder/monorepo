@@ -25,6 +25,7 @@ import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsViewMod
 import dev.proflyder.home.feature.chat.presentation.sessions.SessionRow
 import dev.proflyder.home.feature.chat.presentation.sessions.SessionRows
 import dev.proflyder.home.feature.chat.presentation.sessions.listStatus
+import dev.proflyder.home.feature.chat.presentation.sessions.assistantChoices
 import java.io.File
 import java.time.ZoneOffset
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -66,11 +68,33 @@ class ChatViewModelsTest {
     private fun TestScope.lifetime(): CoroutineScope =
         CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))
 
-    private fun TestScope.sessionsRepository() = LiveChatSessionsRepository(client, lifetime())
+    private val switch = FakeAssistantSwitch()
+
+    private fun TestScope.sessionsRepository() =
+        LiveChatSessionsRepository(client, lifetime(), switch.choice.map { it.selectedId })
 
     private fun TestScope.listModel(archived: Boolean = false): ChatSessionsViewModel {
         val repository = sessionsRepository()
-        return ChatSessionsViewModel(repository, SessionActions(repository) { forgotten += it }, archived)
+        return ChatSessionsViewModel(repository, SessionActions(repository) { forgotten += it }, switch, archived)
+    }
+
+    @Test
+    fun switchingTheAssistantReloadsTheListAndShowsChipsOnlyOnTheActiveList() = runTest {
+        val model = listModel()
+        backgroundScope.launch { model.state.collect {} }
+        advanceUntilIdle()
+        assertEquals(1, switch.refreshes)
+        assertEquals(emptyList<Any>(), assistantChoices(model.state.value))
+        switch.choice.value = ChatFixtures.assistants
+        assertEquals(listOf("personal" to true, "work" to false), assistantChoices(model.state.value).map { it.id to it.selected })
+        client.sessions = mutableListOf(ChatFixtures.sessions.first())
+        model.dispatch(ChatSessionsIntent.SelectAssistant("work"))
+        advanceUntilIdle()
+        assertEquals("work", switch.choice.value.selectedId)
+        assertEquals(listOf("home-app"), model.state.value.sessions.map { it.id })
+        val archive = listModel(archived = true)
+        advanceUntilIdle()
+        assertEquals(emptyList<Any>(), assistantChoices(archive.state.value))
     }
 
     @Test
