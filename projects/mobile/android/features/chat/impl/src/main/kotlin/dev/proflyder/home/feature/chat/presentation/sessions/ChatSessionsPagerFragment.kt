@@ -2,6 +2,7 @@ package dev.proflyder.home.feature.chat.presentation.sessions
 
 import android.os.Bundle
 import androidx.fragment.app.Fragment
+import androidx.recyclerview.widget.DiffUtil
 import androidx.viewpager2.adapter.FragmentStateAdapter
 import androidx.viewpager2.widget.ViewPager2
 import dev.proflyder.home.core.presentation.ScreenFragment
@@ -54,8 +55,9 @@ internal class ChatSessionsPages(host: Fragment) : FragmentStateAdapter(host) {
 
     fun submit(next: List<String?>) {
         if (next == pages) return
+        val diff = DiffUtil.calculateDiff(PageDiff(pages, next))
         pages = next
-        notifyDataSetChanged()
+        diff.dispatchUpdatesTo(this)
     }
 
     override fun getItemCount(): Int = pages.size
@@ -73,4 +75,14 @@ internal class ChatSessionsPages(host: Fragment) : FragmentStateAdapter(host) {
         const val KEY_INSTANCE = "chat.sessions.instance"
         private const val NO_INSTANCE_ID = Long.MIN_VALUE
     }
+}
+
+private class PageDiff(private val old: List<String?>, private val new: List<String?>) : DiffUtil.Callback() {
+    override fun getOldListSize(): Int = old.size
+
+    override fun getNewListSize(): Int = new.size
+
+    override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean = old[oldItemPosition] == new[newItemPosition]
+
+    override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean = areItemsTheSame(oldItemPosition, newItemPosition)
 }

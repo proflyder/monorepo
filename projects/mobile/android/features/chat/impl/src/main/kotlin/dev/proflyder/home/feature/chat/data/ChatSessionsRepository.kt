@@ -109,8 +109,9 @@ internal class LiveChatSessionsRepository(
         snapshots.update { it + (id to change(it[id] ?: SessionsSnapshot())) }
     }
 
-    override suspend fun refresh(): Outcome<Unit> = coroutineScope {
-        val target = currentInstance()
+    override suspend fun refresh(): Outcome<Unit> = refreshInto(currentInstance())
+
+    private suspend fun refreshInto(target: String?): Outcome<Unit> = coroutineScope {
         val active = async { client.sessions(archived = false) }
         val archived = async { client.sessions(archived = true) }
         combineLists(target, active.await(), archived.await())
