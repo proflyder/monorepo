@@ -1,7 +1,10 @@
 package dev.proflyder.home.feature.assistant
 
 import dev.proflyder.home.core.designsystem.Tone
+import dev.proflyder.home.core.model.AssistantAuth
+import dev.proflyder.home.core.model.AssistantMcpSignIn
 import dev.proflyder.home.core.model.AssistantPanelAgents
+import dev.proflyder.home.core.model.AssistantSignIn
 import dev.proflyder.home.feature.assistant.presentation.AssistantPanelRow
 import dev.proflyder.home.feature.assistant.presentation.AssistantPanelRows
 import dev.proflyder.home.feature.assistant.presentation.AssistantPanelSection
@@ -95,6 +98,23 @@ class AssistantPanelRowsTest {
         assertEquals("Station voice to a bb thread", mode.title)
         assertEquals("When on, speaker phrases go to the bb thread created by voice instead of the assistant", mode.subtitle)
         assertEquals("Off", mode.value)
+    }
+
+    @Test
+    fun voiceShowsCliAndMcpSignInWithAHintWhenRequired() {
+        val auth = AssistantAuth(
+            cli = AssistantSignIn.REQUIRED,
+            mcp = listOf(AssistantMcpSignIn("home", AssistantSignIn.SIGNED_IN), AssistantMcpSignIn("music", AssistantSignIn.FAILED)),
+        )
+        val state = AssistantPanelFixtures.state.copy(voice = Loaded(value = AssistantPanelFixtures.voice.copy(auth = auth)))
+        val voice = rows.section(AssistantPanelSection.VOICE, state)
+        assertEquals(listOf("Health", "Sign-in", "Recent requests"), voice.filterIsInstance<AssistantPanelRow.Header>().map { it.title })
+        val entries = voice.filterIsInstance<AssistantPanelRow.Entry>().filter { it.key.startsWith("auth:") }
+        assertEquals(listOf("CLI", "MCP server home", "MCP server music"), entries.map { it.title })
+        assertEquals(listOf("Sign-in required", "Signed in", "Unavailable"), entries.map { it.value })
+        assertEquals(listOf(Tone.ERROR, Tone.NEUTRAL, Tone.WARNING), entries.map { it.valueTone })
+        assertEquals("Send /login to the bot or run mise run assistant:cli on the workstation", entries[0].subtitle)
+        assertEquals("", entries[1].subtitle)
     }
 
     @Test

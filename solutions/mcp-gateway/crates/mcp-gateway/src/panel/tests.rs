@@ -204,6 +204,10 @@ async fn voice_reports_health_and_recent_exchanges_with_latency() {
     let history = FakeHistory {
         health: Some(Health::Up {
             version: "1.2".to_owned(),
+            auth: model::AssistantAuth::from_health(&json!({
+                "login": "ok",
+                "auth": { "cli": "required", "mcp": { "home": "connected", "notes": "needs_auth" } },
+            })),
         }),
         sessions: HashMap::from([(
             model::VOICE_SOURCE,
@@ -234,6 +238,20 @@ async fn voice_reports_health_and_recent_exchanges_with_latency() {
     let voice = panel(None, Some(history)).voice().await;
     assert!(voice.relay_up && voice.assistant_up);
     assert_eq!(voice.assistant_version, "1.2");
+    let auth = voice.auth.as_ref().unwrap();
+    assert_eq!(auth.cli, "required");
+    assert_eq!(
+        auth.mcp
+            .iter()
+            .map(|server| (server.name.as_str(), server.status.as_str()))
+            .collect::<Vec<_>>(),
+        [("home", "connected"), ("notes", "needs_auth")]
+    );
+    assert_eq!(
+        model::AssistantAuth::from_health(&json!({ "login": "ok" })).map(|auth| auth.cli),
+        Some("ok".to_owned())
+    );
+    assert_eq!(model::AssistantAuth::from_health(&json!({})), None);
     assert!(!voice.agent_mode);
     assert!(voice.requests_available);
     assert_eq!(voice.requests.len(), 2);

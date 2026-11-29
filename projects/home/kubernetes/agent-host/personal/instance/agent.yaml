@@ -98,6 +98,13 @@ channels:
     deny_tools: *home_time_writers
     skills: [report, alert]
     process: warm
+cli:
+  args:
+    - ["-c", "check_for_update_on_startup=false"]
+    - ["-c", "analytics.enabled=false"]
+    - ["-c", "approval_policy=\"untrusted\""]
+    - ["-c", "sandbox_mode=\"read-only\""]
+    - ["--model", "{model}"]
 runner:
   kind: cli-rpc
   skills_link: /data/cli-config/skills

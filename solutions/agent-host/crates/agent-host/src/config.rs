@@ -47,6 +47,8 @@ pub struct InstanceConfig {
     pub bb: Option<BbConfig>,
     #[serde(default)]
     pub chat: ChatConfig,
+    #[serde(default)]
+    pub cli: Option<InteractiveConfig>,
     #[serde(skip)]
     pub ignored_fields: Vec<String>,
 }
@@ -310,6 +312,8 @@ pub struct McpServer {
     pub builtin: bool,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub login: Option<InteractiveConfig>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -412,6 +416,13 @@ pub struct CliStreamConfig {
     pub skills_link: Option<PathBuf>,
     #[serde(default)]
     pub login: Option<LoginConfig>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InteractiveConfig {
+    #[serde(default)]
+    pub args: Vec<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -661,6 +672,16 @@ impl InstanceConfig {
     fn check_arguments(&self) -> Result<(), RunnerError> {
         if let Some(process) = self.process() {
             let mut strings: Vec<&str> = Vec::new();
+            for group in self.interactive().into_iter().chain(
+                self.mcp_servers
+                    .values()
+                    .filter_map(|server| server.login.as_ref()),
+            ) {
+                strings.extend(group.args.iter().flatten().map(String::as_str));
+            }
+            if let Some(login) = self.login() {
+                strings.extend(login.args.iter().flatten().map(String::as_str));
+            }
             match &self.runner {
                 RunnerConfig::CliStream(runner) => {
                     let args = &runner.args;
@@ -700,6 +721,14 @@ impl InstanceConfig {
             RunnerConfig::Fake => None,
             RunnerConfig::CliStream(runner) => runner.login.as_ref(),
             RunnerConfig::CliRpc(runner) => runner.login.as_ref(),
+        }
+    }
+
+    #[must_use]
+    pub const fn interactive(&self) -> Option<&InteractiveConfig> {
+        match &self.runner {
+            RunnerConfig::Fake => None,
+            RunnerConfig::CliStream(_) | RunnerConfig::CliRpc(_) => self.cli.as_ref(),
         }
     }
 

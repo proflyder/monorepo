@@ -1,5 +1,7 @@
 package dev.proflyder.home.core.network
 
+import dev.proflyder.home.core.model.AssistantAuth
+import dev.proflyder.home.core.model.AssistantMcpSignIn
 import dev.proflyder.home.core.model.AssistantPanelAgent
 import dev.proflyder.home.core.model.AssistantPanelAgentStatus
 import dev.proflyder.home.core.model.AssistantPanelAgents
@@ -10,6 +12,7 @@ import dev.proflyder.home.core.model.AssistantPanelSkill
 import dev.proflyder.home.core.model.AssistantPanelSkills
 import dev.proflyder.home.core.model.AssistantPanelToolset
 import dev.proflyder.home.core.model.AssistantPanelToolsets
+import dev.proflyder.home.core.model.AssistantSignIn
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.VoiceRequest
 import dev.proflyder.home.core.model.VoiceStatus
@@ -56,10 +59,23 @@ internal data class VoiceRequestDto(
 )
 
 @Serializable
+internal data class McpServerAuthDto(
+    val name: String = "",
+    val status: String = "",
+)
+
+@Serializable
+internal data class AssistantAuthDto(
+    val cli: String = "",
+    val mcp: List<McpServerAuthDto> = emptyList(),
+)
+
+@Serializable
 internal data class VoiceStatusDto(
     val relayUp: Boolean = false,
     val assistantUp: Boolean = false,
     val assistantVersion: String = "",
+    val auth: AssistantAuthDto? = null,
     val agentMode: Boolean = false,
     val requestsAvailable: Boolean = false,
     val requests: List<VoiceRequestDto> = emptyList(),
@@ -142,7 +158,32 @@ internal fun VoiceStatusDto.toDomain(): VoiceStatus = VoiceStatus(
     agentMode = agentMode,
     requestsAvailable = requestsAvailable,
     requests = requests.map { VoiceRequest(it.id, it.at, it.text, it.reply, it.latencyMs, it.failed) },
+    auth = auth?.toDomain(),
 )
+
+internal fun AssistantAuthDto.toDomain(): AssistantAuth = AssistantAuth(
+    cli = cliSignIn(cli),
+    mcp = mcp.map { AssistantMcpSignIn(it.name, mcpSignIn(it.status)) },
+)
+
+internal fun cliSignIn(raw: String): AssistantSignIn = when (raw) {
+    CLI_SIGNED_IN -> AssistantSignIn.SIGNED_IN
+    CLI_REQUIRED -> AssistantSignIn.REQUIRED
+    else -> AssistantSignIn.UNKNOWN
+}
+
+internal fun mcpSignIn(raw: String): AssistantSignIn = when (raw) {
+    MCP_CONNECTED -> AssistantSignIn.SIGNED_IN
+    MCP_NEEDS_AUTH -> AssistantSignIn.REQUIRED
+    MCP_FAILED -> AssistantSignIn.FAILED
+    else -> AssistantSignIn.UNKNOWN
+}
+
+private const val CLI_SIGNED_IN = "ok"
+private const val CLI_REQUIRED = "required"
+private const val MCP_CONNECTED = "connected"
+private const val MCP_NEEDS_AUTH = "needs_auth"
+private const val MCP_FAILED = "failed"
 
 internal fun AssistantPanelSkillsDto.toDomain(): AssistantPanelSkills = AssistantPanelSkills(
     available = available,

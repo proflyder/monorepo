@@ -133,6 +133,39 @@ impl CliRpcRunner {
     }
 }
 
+pub async fn interactive_server_args(
+    config: &InstanceConfig,
+    runner: &CliRpcConfig,
+    channel: &str,
+    policy: &ChannelPolicy,
+) -> Result<Vec<String>, RunnerError> {
+    let catalog = ToolCatalog::new(mcp_catalog::DEFAULT_TTL).map_err(RunnerError::Config)?;
+    let mut vars = BTreeMap::new();
+    vars.insert("instance", config.instance.clone());
+    vars.insert("channel", channel.to_owned());
+    vars.insert("state_dir", config.state_dir.to_string_lossy().into_owned());
+    vars.insert("model", runner.process.model.clone().unwrap_or_default());
+    let mut args = Vec::new();
+    for name in &policy.mcp_servers {
+        let server = rpc_server(config, policy, &vars, name);
+        let tools = match &server.tools {
+            ServerTools::All => None,
+            ServerTools::Exact(names) => Some(names.clone()),
+            ServerTools::Discover => Some(
+                catalog
+                    .tools(&server.name, &server.definition, &runner.process.secret_env)
+                    .await
+                    .map(|names| policy::allowed_discovered(policy, &server.name, &names))
+                    .unwrap_or_default(),
+            ),
+        };
+        let mut server_vars = server.vars.clone();
+        server_vars.insert("server_tools", policy::server_tools_value(tools.as_deref()));
+        args.extend(process::expand(&runner.mcp_server_args, &server_vars));
+    }
+    Ok(args)
+}
+
 fn rpc_server(
     config: &InstanceConfig,
     policy: &ChannelPolicy,

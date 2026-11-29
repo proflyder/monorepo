@@ -155,7 +155,7 @@ pub fn link_skills(dir: &Path, link: &Path) -> Result<(), RunnerError> {
     Ok(())
 }
 
-fn write_mcp_config(
+pub fn write_mcp_config(
     path: &Path,
     servers: &BTreeMap<String, McpServer>,
     policy: &ChannelPolicy,
