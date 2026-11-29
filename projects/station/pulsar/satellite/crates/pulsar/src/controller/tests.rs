@@ -1154,7 +1154,7 @@ async fn wake_claim_won_listens_and_answers_over_ha_endpoint() {
     f.c.on_arbiter_decided(id, true, &claim("station-b", false, -12.0), 1);
     let calls = f.calls();
     assert!(
-        calls.contains(&"ha.voice_start 1 'alice'".to_owned()),
+        calls.contains(&"ha.voice_start 1 'Рикардо'".to_owned()),
         "{calls:?}"
     );
     assert!(calls.contains(&"ha.audio 4".to_owned()), "{calls:?}");

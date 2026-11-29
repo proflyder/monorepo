@@ -332,11 +332,20 @@ pub enum WakeCue {
     Cut,
 }
 
-pub fn wake_cue(earcon: bool, wake_sound: bool) -> WakeCue {
-    match (earcon, wake_sound) {
-        (false, _) => WakeCue::Keep,
-        (true, true) => WakeCue::Sound,
+pub fn wake_cue(explicit: bool, wake_sound: bool) -> WakeCue {
+    match (explicit, wake_sound) {
+        (_, true) => WakeCue::Sound,
+        (false, false) => WakeCue::Keep,
         (true, false) => WakeCue::Cut,
+    }
+}
+
+pub fn wake_word_phrase(id: &str) -> &str {
+    match id {
+        "alisa" => "Алиса",
+        "yandex" => "Яндекс",
+        "ricardo" => "Рикардо",
+        other => other,
     }
 }
 
