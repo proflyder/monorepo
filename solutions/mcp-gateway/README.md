@@ -350,7 +350,7 @@ Android ──/v1/chat/*──► mcp-gateway ──► chat relay (voice-proxy)
 `[A-Za-z0-9_-]`. Во время генерации текст сохраняется в базу каждые 2 с, а
 снимок для нового подписчика берёт актуальный текст из памяти.
 
-Эталоны — `crates/mcp-gateway/src/chat/testdata/contract/*.json`
+Эталоны — `packages/rust/home-chat/src/testdata/contract/*.json`
 (`send`, `page`, `events`, `error`, `attachment`, `voice`, `alert`); их же читает Android-тест
 `core/network` (`ChatClientTest`: `events.json` собирается в SSE-поток). Пересборка: `UPDATE_CHAT_GOLDEN=1 cargo test -p mcp-gateway
 --lib chat`, затем скопировать в

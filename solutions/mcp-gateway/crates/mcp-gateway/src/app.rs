@@ -378,10 +378,12 @@ fn start_chat(
     crate::chat::Chat::start(crate::chat::Options {
         default_session: config.chat_session.clone(),
         store: Arc::new(store),
-        hermes: Arc::new(client),
+        turns: Arc::new(client),
         media: Some(Arc::new(media)),
         stt,
-        push: deps.push.clone(),
+        push: deps.push.clone().map(|push| {
+            Arc::new(crate::push::ChatPushAdapter(push)) as Arc<dyn crate::chat::turn::ChatPush>
+        }),
         notify: crate::chat::Notify {
             zone: config.location.clone(),
             ..crate::chat::Notify::default()

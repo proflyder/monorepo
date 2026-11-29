@@ -1640,6 +1640,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "home-chat"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "futures",
+ "home-app-auth",
+ "http-body-util",
+ "jiff",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "home-clients"
 version = "0.1.0"
 dependencies = [
@@ -2393,6 +2414,7 @@ dependencies = [
  "forced-ssh",
  "futures",
  "home-app-auth",
+ "home-chat",
  "home-clients",
  "home-config",
  "home-contracttest",
