@@ -84,10 +84,10 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   server state; a required sign-in hints at `/login` in the bot or
   `mise run assistant:cli`), **Toolsets** (the assistant's toolsets: enabled,
   keys configured, tool count; a row opens the tool list) and **Skills**
-  (installed skills by category). Memory, enabling or disabling and MCP server status are
-  not shown: the assistant API does not expose them. `HttpAssistantPanelRepository` keeps one `StateFlow` with a
+  (installed skills by category). Memory and enabling or disabling are not
+  shown: the assistant API does not expose them. `HttpAssistantPanelRepository` keeps one `StateFlow` with a
   `Loaded` slot per panel; a failed refresh keeps the last value and shows a
-  snackbar. There is no cancel action: the bb bridge has no such method.
+  snackbar. The panel has no stop or cancel action for agents.
 - Push over FCM: ordinary notifications with a `home://` deep link and the
   loud find-phone ring. Built-in VPN home (WireGuard, OpenConnect hand-off).
 - No offline cache and no generic task UI. `EnqueueTask` is one-shot; the
