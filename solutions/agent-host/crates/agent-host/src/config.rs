@@ -49,8 +49,35 @@ pub struct InstanceConfig {
     pub chat: ChatConfig,
     #[serde(default)]
     pub cli: Option<InteractiveConfig>,
+    #[serde(default)]
+    pub watches: Vec<crate::watch::WatchConfig>,
+    #[serde(default)]
+    pub account_connectors: Option<AccountConnectors>,
+    #[serde(default)]
+    pub cli_config_files: Vec<CliConfigFile>,
     #[serde(skip)]
     pub ignored_fields: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountConnectors {
+    pub replace_arg_groups: Vec<ArgReplacement>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ArgReplacement {
+    pub from: Vec<String>,
+    #[serde(default)]
+    pub to: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CliConfigFile {
+    pub path: PathBuf,
+    pub merge: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -355,6 +382,10 @@ pub struct Channel {
     pub turn_params: BTreeMap<String, serde_json::Value>,
     #[serde(skip)]
     pub extra_prompt_files: Vec<PathBuf>,
+    #[serde(skip)]
+    pub account_connectors: bool,
+    #[serde(skip)]
+    pub synthesized: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -491,6 +522,7 @@ impl InstanceConfig {
         }
         config.ignored_fields = parsed.ignored;
         config.resolve_paths(base);
+        crate::watch::install_channels(&mut config).map_err(RunnerError::Config)?;
         config.validate()?;
         Ok(config)
     }
@@ -665,6 +697,7 @@ impl InstanceConfig {
                 }
             }
         }
+        crate::watch::validate(self).map_err(RunnerError::Config)?;
         self.check_arguments()?;
         crate::isolation::validate(self)
     }
@@ -682,6 +715,19 @@ impl InstanceConfig {
             if let Some(login) = self.login() {
                 strings.extend(login.args.iter().flatten().map(String::as_str));
             }
+            for replacement in self
+                .account_connectors
+                .iter()
+                .flat_map(|connectors| &connectors.replace_arg_groups)
+            {
+                strings.extend(replacement.to.iter().map(String::as_str));
+            }
+            let merges: Vec<String> = self
+                .cli_config_files
+                .iter()
+                .map(|file| file.merge.to_string())
+                .collect();
+            strings.extend(merges.iter().map(String::as_str));
             match &self.runner {
                 RunnerConfig::CliStream(runner) => {
                     let args = &runner.args;

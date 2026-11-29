@@ -45,6 +45,11 @@ Telegram) и `personal` (личный, cli-rpc, MCP к HA, Music Assistant и in
   только `egress.allow_hosts` из `work/instance/agent.yaml` (хосты API, входа
   и обновления токена CLI по официальной документации и `api.telegram.org`).
   Необязательный трафик CLI выключен переменными в `process.env`.
+- Наблюдения (`watches`) объявляет оверлей workspace. `work/instance/agent.yaml`
+  задаёт механику: `account_connectors` (каналы наблюдений с `connectors`
+  запускаются без строгого MCP-конфига, allowlist прежний) и
+  `cli_config_files` (workspace доверенный для неинтерактивного CLI).
+  Подробно — [`WATCHES.md`](../../../../solutions/agent-host/WATCHES.md).
 - Вход в API (`:8642`) открыт только смоук-подам этого релиза.
 - Смоук: Helm `post-install,post-upgrade` Job из того же образа,
   `agent-host smoke` — `GET /health`, затем короткий chat completion с

@@ -1,0 +1,423 @@
+use std::collections::BTreeSet;
+
+use serde::Deserialize;
+
+use super::schedule::{Schedule, Span};
+use crate::config::{Channel, InstanceConfig, ProcessMode, RunnerConfig};
+use crate::isolation::BUILTIN_TOOLS_PLACEHOLDER;
+
+pub const CHANNEL_PREFIX: &str = "watch-";
+pub const SESSION_PREFIX: &str = "watch-";
+const MAX_ID_CHARS: usize = 24;
+const MAX_ACTION_ID_CHARS: usize = 16;
+const MAX_LABEL_CHARS: usize = 40;
+const DEFAULT_STALE_SECONDS: u64 = 7 * 86_400;
+const POLICY_PLACEHOLDERS: [&str; 3] = [
+    BUILTIN_TOOLS_PLACEHOLDER,
+    "{allowed_tools}",
+    "{denied_tools}",
+];
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchConfig {
+    pub id: String,
+    pub schedule: Schedule,
+    pub session_title: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub timezone: Option<String>,
+    #[serde(default)]
+    pub followup: Option<Followup>,
+    #[serde(default)]
+    pub actions: Vec<WatchAction>,
+    #[serde(default = "default_stale_after")]
+    pub stale_after: Span,
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub connectors: Vec<String>,
+    #[serde(default)]
+    pub timeout: Option<Span>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Followup {
+    pub after: Span,
+    pub prompt: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchAction {
+    pub id: String,
+    pub label: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+const fn default_stale_after() -> Span {
+    Span(DEFAULT_STALE_SECONDS)
+}
+
+impl WatchConfig {
+    #[must_use]
+    pub fn channel_name(&self) -> String {
+        format!("{CHANNEL_PREFIX}{}", self.id)
+    }
+
+    #[must_use]
+    pub fn session(&self) -> String {
+        format!("{SESSION_PREFIX}{}", self.id)
+    }
+
+    #[must_use]
+    pub fn action(&self, id: &str) -> Option<&WatchAction> {
+        self.actions.iter().find(|action| action.id == id)
+    }
+
+    #[must_use]
+    pub fn zone(&self) -> jiff::tz::TimeZone {
+        self.timezone
+            .clone()
+            .or_else(|| std::env::var("TZ").ok())
+            .and_then(|name| jiff::tz::TimeZone::get(name.trim_start_matches(':')).ok())
+            .unwrap_or(jiff::tz::TimeZone::UTC)
+    }
+}
+
+fn base_channel(config: &InstanceConfig, watch: &WatchConfig) -> Option<String> {
+    watch
+        .channel
+        .clone()
+        .or_else(|| {
+            config
+                .telegram
+                .as_ref()
+                .map(|telegram| telegram.channel.clone())
+        })
+        .or_else(|| config.api.as_ref().map(|api| api.sessions_channel.clone()))
+        .or_else(|| {
+            config
+                .channels
+                .iter()
+                .find(|(_, channel)| !channel.synthesized)
+                .map(|(name, _)| name.clone())
+        })
+}
+
+pub fn install_channels(config: &mut InstanceConfig) -> Result<(), String> {
+    config.channels.retain(|_, channel| !channel.synthesized);
+    for watch in &config.watches {
+        let name = watch.channel_name();
+        if config
+            .channels
+            .get(&name)
+            .is_some_and(|channel| channel.synthesized)
+        {
+            return Err(format!("watches: id {} is declared twice", watch.id));
+        }
+        if config.channels.contains_key(&name) {
+            return Err(format!(
+                "channels.{name} is reserved for watch {}",
+                watch.id
+            ));
+        }
+        let base = base_channel(config, watch)
+            .ok_or_else(|| format!("watches.{}: no channel to run in", watch.id))?;
+        let template = config
+            .channels
+            .get(&base)
+            .ok_or_else(|| format!("watches.{}: unknown channel {base}", watch.id))?;
+        let mut channel: Channel = template.clone();
+        channel.process = ProcessMode::Cold;
+        channel.reply_budget_ms = None;
+        channel.allow_tools.extend(watch.tools.iter().cloned());
+        channel.allow_tools.extend(watch.connectors.iter().cloned());
+        channel.account_connectors = !watch.connectors.is_empty();
+        channel.synthesized = true;
+        config.channels.insert(name, channel);
+    }
+    Ok(())
+}
+
+fn is_id(text: &str, limit: usize, extra: char) -> bool {
+    (1..=limit).contains(&text.len())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == extra)
+}
+
+pub fn validate(config: &InstanceConfig) -> Result<(), String> {
+    let mut ids = BTreeSet::new();
+    for watch in &config.watches {
+        let id = &watch.id;
+        if !is_id(id, MAX_ID_CHARS, '-') {
+            return Err(format!(
+                "watches: id {id:?} must be [a-z0-9-], 1-{MAX_ID_CHARS} chars"
+            ));
+        }
+        if !ids.insert(id.as_str()) {
+            return Err(format!("watches: id {id} is declared twice"));
+        }
+        let blank = |text: &str| text.trim().is_empty();
+        if blank(&watch.session_title) || blank(&watch.prompt) {
+            return Err(format!(
+                "watches.{id}: session_title and prompt are required"
+            ));
+        }
+        if watch
+            .followup
+            .as_ref()
+            .is_some_and(|followup| blank(&followup.prompt))
+        {
+            return Err(format!("watches.{id}: followup.prompt is required"));
+        }
+        if let Some(zone) = &watch.timezone
+            && jiff::tz::TimeZone::get(zone).is_err()
+        {
+            return Err(format!("watches.{id}: unknown timezone {zone}"));
+        }
+        if let Some(channel) = &watch.channel
+            && !config
+                .channels
+                .get(channel)
+                .is_some_and(|channel| !channel.synthesized)
+        {
+            return Err(format!("watches.{id}: unknown channel {channel}"));
+        }
+        let mut actions = BTreeSet::new();
+        for action in &watch.actions {
+            if !is_id(&action.id, MAX_ACTION_ID_CHARS, '_') || !actions.insert(action.id.as_str()) {
+                return Err(format!(
+                    "watches.{id}: action id {:?} must be unique [a-z0-9_], 1-{MAX_ACTION_ID_CHARS} chars",
+                    action.id
+                ));
+            }
+            if blank(&action.label)
+                || action.label.chars().count() > MAX_LABEL_CHARS
+                || blank(&action.prompt)
+            {
+                return Err(format!(
+                    "watches.{id}.actions.{}: label (up to {MAX_LABEL_CHARS} chars) and prompt are required",
+                    action.id
+                ));
+            }
+        }
+        if watch
+            .tools
+            .iter()
+            .chain(&watch.connectors)
+            .any(|pattern| blank(pattern))
+        {
+            return Err(format!("watches.{id}: tool patterns must not be empty"));
+        }
+        if !watch.connectors.is_empty() {
+            check_connectors(config, id)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_connectors(config: &InstanceConfig, id: &str) -> Result<(), String> {
+    let base = match &config.runner {
+        RunnerConfig::Fake => return Ok(()),
+        RunnerConfig::CliRpc(_) => {
+            return Err(format!(
+                "watches.{id}: connectors need a runner that reads account connectors (cli-stream)"
+            ));
+        }
+        RunnerConfig::CliStream(runner) => &runner.args.base,
+    };
+    let Some(connectors) = &config.account_connectors else {
+        return Err(format!(
+            "watches.{id}: connectors need the account_connectors block of the instance"
+        ));
+    };
+    if connectors.replace_arg_groups.is_empty() {
+        return Err("account_connectors.replace_arg_groups must not be empty".into());
+    }
+    for replacement in &connectors.replace_arg_groups {
+        if !base.contains(&replacement.from) {
+            return Err(format!(
+                "account_connectors: group {:?} is not one of the base argument groups",
+                replacement.from
+            ));
+        }
+        let touches_policy = replacement.from.iter().chain(&replacement.to).any(|arg| {
+            POLICY_PLACEHOLDERS
+                .iter()
+                .any(|placeholder| arg.contains(placeholder))
+        });
+        if touches_policy {
+            return Err(
+                "account_connectors must not replace the tool policy argument groups".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crate::config::InstanceConfig;
+
+    const BASE: &str = "
+instance: work
+state_dir: /srv/agent
+persona_file: persona.md
+channels:
+  chat:
+    builtin_tools: []
+runner:
+  kind: cli-stream
+  args:
+    base:
+      - [\"--deny-unlisted\"]
+      - [\"--builtin\", \"{builtin_tools}\"]
+      - [\"--only-these-servers\", \"--servers\", \"{mcp_config}\"]
+      - [\"--allow\", \"{allowed_tools}\"]
+  guarantees:
+    config_dir_env: CLI_CONFIG
+    arg_groups:
+      - [\"--deny-unlisted\"]
+      - [\"--builtin\", \"{builtin_tools}\"]
+      - [\"--only-these-servers\", \"--servers\", \"{mcp_config}\"]
+  process:
+    program: /bin/cli
+    env:
+      HOME: /srv/agent/home
+      CLI_CONFIG: /srv/agent/cli
+";
+
+    const CONNECTORS: &str = "account_connectors:
+  replace_arg_groups:
+    - from: [\"--only-these-servers\", \"--servers\", \"{mcp_config}\"]
+      to: [\"--servers\", \"{mcp_config}\"]
+";
+
+    fn watch(extra: &str) -> String {
+        format!(
+            "watches:
+  - id: inbox
+    schedule: \"0 9 * * 1-5\"
+    session_title: Inbox
+    prompt: Look.
+    actions:
+      - {{ id: draft, label: Draft, prompt: Draft it., confirm: true }}
+{extra}"
+        )
+    }
+
+    fn check(text: &str) -> Result<InstanceConfig, String> {
+        InstanceConfig::parse(text, Path::new("/")).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_watch_gets_its_own_cold_channel_from_the_base_channel() {
+        let config = check(&format!(
+            "{BASE}{}",
+            watch("    tools: [\"mcp__notes__*\"]\n")
+        ))
+        .unwrap();
+        let channel = &config.channels["watch-inbox"];
+        assert!(channel.synthesized);
+        assert!(!channel.account_connectors);
+        assert_eq!(channel.allow_tools, vec!["mcp__notes__*".to_owned()]);
+        assert_eq!(config.watches[0].session(), "watch-inbox");
+    }
+
+    #[test]
+    fn connectors_need_the_instance_replacement_block() {
+        let text = format!(
+            "{BASE}{}",
+            watch("    connectors: [\"mcp__account_mail__*\"]\n")
+        );
+        assert!(check(&text).unwrap_err().contains("account_connectors"));
+        let config = check(&format!("{text}{CONNECTORS}")).unwrap();
+        assert!(config.channels["watch-inbox"].account_connectors);
+        let base = match &config.runner {
+            crate::config::RunnerConfig::CliStream(runner) => runner.args.base.clone(),
+            _ => unreachable!(),
+        };
+        let replaced = crate::cli_stream::connector_base(&config, &base);
+        assert_eq!(
+            replaced[2],
+            vec!["--servers".to_owned(), "{mcp_config}".to_owned()]
+        );
+        assert_eq!(replaced[3], base[3]);
+        let policy = CONNECTORS.replace(
+            "[\"--only-these-servers\", \"--servers\", \"{mcp_config}\"]",
+            "[\"--allow\", \"{allowed_tools}\"]",
+        );
+        assert!(
+            check(&format!("{text}{policy}"))
+                .unwrap_err()
+                .contains("tool policy")
+        );
+        let forbidden = CONNECTORS.replace("to: [", "to: [\"--bypass\", ");
+        assert!(
+            check(&format!("{text}{forbidden}"))
+                .unwrap_err()
+                .contains("forbidden")
+        );
+    }
+
+    #[test]
+    fn invalid_watches_are_rejected() {
+        let cases = [
+            ("    timezone: Mars/Base\n", "timezone"),
+            ("    channel: missing\n", "unknown channel"),
+            ("    stale_after: 0\n", "positive"),
+        ];
+        for (extra, expected) in cases {
+            let error = check(&format!("{BASE}{}", watch(extra))).unwrap_err();
+            assert!(error.contains(expected), "{extra}: {error}");
+        }
+        let twice = format!("{BASE}{}{}", watch(""), watch("").replace("watches:\n", ""));
+        assert!(check(&twice).unwrap_err().contains("twice"));
+        let bad_action = watch("").replace("id: draft", "id: Draft");
+        assert!(
+            check(&format!("{BASE}{bad_action}"))
+                .unwrap_err()
+                .contains("action id")
+        );
+        let bad_schedule = watch("").replace("\"0 9 * * 1-5\"", "\"0 25 * * *\"");
+        assert!(check(&format!("{BASE}{bad_schedule}")).is_err());
+        let reserved = BASE.replace("  chat:\n", "  watch-inbox: {}\n  chat:\n");
+        assert!(
+            check(&format!("{reserved}{}", watch("")))
+                .unwrap_err()
+                .contains("reserved")
+        );
+    }
+
+    #[test]
+    fn cli_config_files_merge_into_the_cli_configuration() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().into_owned();
+        let text = BASE.replace("/srv/agent", &root)
+            + "cli_config_files:\n  - path: settings.json\n    merge:\n      projects:\n        \"{working_dir}\": { trusted: true }\n";
+        let config = check(&text).unwrap();
+        std::fs::create_dir_all(dir.path().join("cli")).unwrap();
+        std::fs::write(
+            dir.path().join("cli/settings.json"),
+            "{\"account\":{\"id\":1}}",
+        )
+        .unwrap();
+        crate::isolation::prepare(&config).unwrap();
+        let merged: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("cli/settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(merged["account"]["id"], 1);
+        assert_eq!(merged["projects"][root.as_str()]["trusted"], true);
+        let escape = text.replace("path: settings.json", "path: ../settings.json");
+        assert!(check(&escape).unwrap_err().contains("relative path"));
+    }
+}

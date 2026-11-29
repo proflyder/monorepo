@@ -21,6 +21,16 @@ channels:
     quote_context: true
   api:
     process: warm
+account_connectors:
+  replace_arg_groups:
+    - from: ["--strict-mcp-config", "--mcp-config", "{mcp_config}"]
+      to: ["--mcp-config", "{mcp_config}"]
+cli_config_files:
+  - path: .claude.json
+    merge:
+      projects:
+        "{working_dir}":
+          hasTrustDialogAccepted: true
 cli:
   args:
     - ["--strict-mcp-config", "--mcp-config", "{mcp_config}"]
@@ -76,6 +86,7 @@ egress:
     - claude.ai
     - claude.com
     - platform.claude.com
+    - mcp-proxy.anthropic.com
     - api.telegram.org
 api:
   listen: 0.0.0.0:8642

@@ -139,6 +139,27 @@ impl TelegramClient {
             .ok_or(TelegramError::Decode("sendMessage"))
     }
 
+    pub async fn send_keyboard(
+        &self,
+        chat: i64,
+        text: &str,
+        keyboard: &Value,
+        reply_to: Option<i64>,
+    ) -> Result<i64, TelegramError> {
+        let mut body = json!({ "chat_id": chat, "text": text, "link_preview_options": { "is_disabled": true } });
+        if keyboard.as_array().is_some_and(|rows| !rows.is_empty()) {
+            body["reply_markup"] = json!({ "inline_keyboard": keyboard });
+        }
+        if let Some(reply_to) = reply_to {
+            body["reply_parameters"] =
+                json!({ "message_id": reply_to, "allow_sending_without_reply": true });
+        }
+        let result = self.call("sendMessage", &body).await?;
+        result["message_id"]
+            .as_i64()
+            .ok_or(TelegramError::Decode("sendMessage"))
+    }
+
     pub async fn answer_callback(&self, id: &str, text: &str) -> Result<(), TelegramError> {
         self.call(
             "answerCallbackQuery",

@@ -22,12 +22,14 @@ use crate::sessions::{SessionTable, TurnGuard};
 
 struct ChannelSetup {
     mode: ProcessMode,
+    account_connectors: bool,
     vars: BTreeMap<&'static str, String>,
 }
 
 struct Shared {
     process: ProcessConfig,
     args: CliStreamArgs,
+    connector_args: Vec<Vec<String>>,
     state_dir: PathBuf,
     channels: BTreeMap<String, ChannelSetup>,
     warm: Arc<WarmPool>,
@@ -79,6 +81,7 @@ impl CliStreamRunner {
                 name.clone(),
                 ChannelSetup {
                     mode: channel.process,
+                    account_connectors: channel.account_connectors,
                     vars,
                 },
             );
@@ -93,6 +96,7 @@ impl CliStreamRunner {
             shared: Arc::new(Shared {
                 process: runner.process.clone(),
                 args: runner.args.clone(),
+                connector_args: connector_base(config, &runner.args.base),
                 state_dir: config.state_dir.clone(),
                 channels,
                 warm,
@@ -185,6 +189,27 @@ pub fn write_mcp_config(
     Ok(())
 }
 
+#[must_use]
+pub fn connector_base(config: &InstanceConfig, base: &[Vec<String>]) -> Vec<Vec<String>> {
+    let replacements = config
+        .account_connectors
+        .as_ref()
+        .map(|connectors| connectors.replace_arg_groups.as_slice())
+        .unwrap_or_default();
+    base.iter()
+        .filter_map(|group| {
+            match replacements
+                .iter()
+                .find(|replacement| replacement.from == *group)
+            {
+                Some(replacement) if replacement.to.is_empty() => None,
+                Some(replacement) => Some(replacement.to.clone()),
+                None => Some(group.clone()),
+            }
+        })
+        .collect()
+}
+
 fn path_string(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
@@ -202,7 +227,12 @@ impl Shared {
             ProcessMode::Cold => &self.args.cold,
             ProcessMode::Warm => &self.args.warm,
         };
-        let mut args = process::expand(&self.args.base, &vars);
+        let base = if setup.account_connectors {
+            &self.connector_args
+        } else {
+            &self.args.base
+        };
+        let mut args = process::expand(base, &vars);
         args.extend(process::expand(session, &vars));
         args.extend(process::expand(tail, &vars));
         args
