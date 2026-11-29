@@ -181,23 +181,14 @@ impl Boot {
         let cfg = ApiConfig {
             port: self.ports.api,
             capabilities,
-            wake_words: vec![
-                WakeWordInfo {
-                    id: "alisa".into(),
-                    phrase: "Алиса".into(),
+            wake_words: ["alisa", "yandex", "ricardo"]
+                .into_iter()
+                .map(|id| WakeWordInfo {
+                    id: id.into(),
+                    phrase: logic::wake_word_phrase(id).into(),
                     languages: vec!["ru".into()],
-                },
-                WakeWordInfo {
-                    id: "yandex".into(),
-                    phrase: "Яндекс".into(),
-                    languages: vec!["ru".into()],
-                },
-                WakeWordInfo {
-                    id: "ricardo".into(),
-                    phrase: "Рикардо".into(),
-                    languages: vec!["ru".into()],
-                },
-            ],
+                })
+                .collect(),
             active_wake_words: vec![self.store.wake_word.clone()],
             light_effects: strings(&pulsar_hw::effect_names()),
             clock_faces: with_none(strings(&pulsar_clock::face_names())),

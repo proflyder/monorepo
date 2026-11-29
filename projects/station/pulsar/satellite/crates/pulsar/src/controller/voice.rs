@@ -105,6 +105,8 @@ impl Controller {
             return;
         }
         info!("wake word '{phrase}', level {level_db:.1} dB");
+        let phrase = logic::wake_word_phrase(&self.st.wake_word).to_owned();
+        let phrase = phrase.as_str();
         let rec = event_id.map(WakeRecord::new);
         if self.timers_ha.ringing() {
             self.cancel_arbitration();
@@ -228,7 +230,7 @@ impl Controller {
     pub(super) fn start_pipeline(
         &mut self,
         phrase: &str,
-        earcon: bool,
+        explicit: bool,
         preroll: &[i16],
         live: &[i16],
         endpoint_prior: Option<EndpointPrior>,
@@ -242,6 +244,8 @@ impl Controller {
             return;
         }
         info!("starting voice pipeline (wake='{phrase}')");
+        let wake_sound = self.st.wake_sound
+            && (explicit || !self.session.announcing() && !self.session.closing_earcon());
         self.wake.clear();
         let endpoint = if self.local_endpointing {
             endpoint_prior.and_then(|p| EndpointRun::new(p, preroll, live))
@@ -265,7 +269,7 @@ impl Controller {
         });
         self.run_result = None;
         self.update_duck();
-        match logic::wake_cue(earcon, self.st.wake_sound) {
+        match logic::wake_cue(explicit, wake_sound) {
             logic::WakeCue::Keep => {}
             logic::WakeCue::Sound => {
                 let sound = earcons::path(self.model.earcons.wake);
