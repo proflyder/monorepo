@@ -748,3 +748,68 @@ fn rpc_runners_need_header_arguments_for_overlay_headers() {
     ]);
     server.check_rpc_args(&full).unwrap();
 }
+
+#[tokio::test]
+async fn overlay_restart_does_not_wait_forever_for_busy_turns() {
+    let remote = Remote::new();
+    remote.commit(&valid_workspace_files(), "workspace");
+    let state = tempfile::tempdir().unwrap();
+    let base = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
+    let workspace = local_workspace(state.path(), &remote);
+    let (runtime, _) = Runtime::start(base, Some(workspace), Vec::new()).await;
+    remote.commit(
+        &[(
+            ".agent-host/instance.yaml",
+            &VALID_OVERLAY.replace("ws-project", "ws-other"),
+        )],
+        "changed",
+    );
+    runtime.workspace().unwrap().sync().await.unwrap();
+    let restart = runtime.restart_token();
+    let stop = tokio_util::sync::CancellationToken::new();
+    let policy = runtime::RestartPolicy {
+        poll: std::time::Duration::from_millis(10),
+        wait_limit: std::time::Duration::from_millis(300),
+    };
+    let started = std::time::Instant::now();
+    let task = tokio::spawn(Arc::clone(&runtime).run(|| 2, policy, stop.clone()));
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!restart.is_cancelled());
+    assert_eq!(runtime.status()["overlay"]["restart_pending"], true);
+    tokio::time::timeout(std::time::Duration::from_secs(5), restart.cancelled())
+        .await
+        .expect("restart fires after the wait limit");
+    assert!(started.elapsed() >= policy.wait_limit);
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn overlay_restart_is_immediate_when_no_turn_is_in_flight() {
+    let remote = Remote::new();
+    remote.commit(&valid_workspace_files(), "workspace");
+    let state = tempfile::tempdir().unwrap();
+    let base = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
+    let workspace = local_workspace(state.path(), &remote);
+    let (runtime, _) = Runtime::start(base, Some(workspace), Vec::new()).await;
+    remote.commit(
+        &[(
+            ".agent-host/instance.yaml",
+            &VALID_OVERLAY.replace("ws-project", "ws-other"),
+        )],
+        "changed",
+    );
+    runtime.workspace().unwrap().sync().await.unwrap();
+    let restart = runtime.restart_token();
+    let policy = runtime::RestartPolicy {
+        poll: std::time::Duration::from_millis(10),
+        wait_limit: std::time::Duration::from_secs(600),
+    };
+    tokio::spawn(Arc::clone(&runtime).run(
+        || 0,
+        policy,
+        tokio_util::sync::CancellationToken::new(),
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(5), restart.cancelled())
+        .await
+        .expect("idle restart");
+}

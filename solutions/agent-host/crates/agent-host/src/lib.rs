@@ -3,6 +3,7 @@ pub mod bb_tools;
 pub mod cli;
 pub mod cli_rpc;
 pub mod cli_stream;
+pub mod compaction;
 pub mod config;
 pub mod contract;
 pub mod conversations;
@@ -28,7 +29,11 @@ pub mod watch;
 pub mod workspace;
 pub mod writes;
 
+use std::future::IntoFuture;
 use std::sync::Arc;
+use std::time::Duration;
+
+const CONNECTION_DRAIN_LIMIT: Duration = Duration::from_secs(10);
 
 pub use config::InstanceConfig;
 pub use runner::{
@@ -38,7 +43,7 @@ pub use runner::{
 
 pub fn build_runner(config: &InstanceConfig) -> Result<Arc<dyn Runner>, RunnerError> {
     match &config.runner {
-        config::RunnerConfig::Fake => Ok(fake::FakeRunner::new(config.instance.clone())),
+        config::RunnerConfig::Fake => Ok(fake::FakeRunner::new()),
         config::RunnerConfig::CliStream(runner) => {
             Ok(cli_stream::CliStreamRunner::new(config, runner)?)
         }
@@ -176,7 +181,11 @@ pub async fn serve(
         host::Host::new(Arc::clone(&config), Arc::clone(&runner), store)
             .with_runtime(Arc::clone(&runtime)),
     );
-    tokio::spawn(Arc::clone(&runtime).run(host.idle_flag(), stop.clone()));
+    tokio::spawn(Arc::clone(&runtime).run(
+        host.busy_turns(),
+        runtime::RestartPolicy::default(),
+        stop.clone(),
+    ));
     let chat = conversations::open(&host)?;
     let watches = if config.watches.is_empty() {
         None
@@ -216,7 +225,7 @@ pub async fn serve(
                 telegram.owner_id_env
             )
         })?;
-        let poll_timeout = std::time::Duration::from_secs(telegram.poll_timeout_s);
+        let poll_timeout = Duration::from_secs(telegram.poll_timeout_s);
         let client = telegram::TelegramClient::new(
             &telegram.api_url,
             &token,
@@ -255,7 +264,7 @@ pub async fn serve(
                     .collect(),
                 quote_context,
                 poll_timeout,
-                edit_interval: std::time::Duration::from_millis(telegram.edit_interval_ms),
+                edit_interval: Duration::from_millis(telegram.edit_interval_ms),
             },
         );
         if let Some(watches) = &watches {
@@ -292,9 +301,12 @@ pub async fn serve(
     if let Some(watches) = &watches {
         watches.spawn(&stop);
     }
+    let compactor = compaction::Compactor::new(Arc::clone(&host));
+    let _first = host.compactor.set(Arc::clone(&compactor));
+    compactor.spawn(&stop);
     let state = api::ApiState::with_chat(host, api, key, chat);
     let stopping = stop.clone();
-    axum::serve(listener, api::router(state))
+    let server = axum::serve(listener, api::router(state))
         .with_graceful_shutdown(async move {
             tokio::select! {
                 () = shutdown => {}
@@ -302,7 +314,18 @@ pub async fn serve(
             }
             stopping.cancel();
         })
-        .await?;
+        .into_future();
+    let drained = stop.clone();
+    tokio::select! {
+        served = server => served?,
+        () = async move {
+            drained.cancelled().await;
+            tokio::time::sleep(CONNECTION_DRAIN_LIMIT).await;
+        } => eprintln!(
+            "agent-host: open API connections did not close within {}s; exiting anyway",
+            CONNECTION_DRAIN_LIMIT.as_secs()
+        ),
+    }
     stop.cancel();
     runner.shutdown().await;
     Ok(())

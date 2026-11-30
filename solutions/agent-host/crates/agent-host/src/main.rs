@@ -216,11 +216,9 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     .await?
             } else {
                 runner
-                    .start(SessionSpec {
-                        conversation,
-                        channel,
-                        generation,
-                    })
+                    .start(SessionSpec::new(conversation.clone(), channel).with_id(
+                        SessionId::derive(&config.instance, &conversation, generation),
+                    ))
                     .await?
             };
             let prompt = prompt.join(" ");
