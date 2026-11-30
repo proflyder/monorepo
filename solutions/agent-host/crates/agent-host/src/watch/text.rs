@@ -1,4 +1,4 @@
-pub const RESULT_CONTRACT: &str = "Reply with one JSON object only, omit empty fields: {\"items\":[{\"key\":\"stable id\",\"title\":\"\",\"summary\":\"\",\"verdict\":\"\",\"links\":[{\"label\":\"\",\"url\":\"\"}],\"status\":\"new|pending|done\",\"followup_due\":\"RFC3339\"}],\"notes\":\"\",\"problems\":[{\"kind\":\"needs_auth|tool_missing|other\",\"detail\":\"\"}],\"cursor\":\"read position for the next run\",\"cache\":{\"name\":{\"value\":null,\"expires_at\":\"RFC3339\"}},\"sleep_until\":\"RFC3339\"}. Report only new items and the pending keys from state; due keys need a fresh status. Read only data after cursor. Cache facts you would re-read, expiring when they stop being true. Set sleep_until when nothing can change before then. Missing tools or sign-in go to problems.";
+pub const RESULT_CONTRACT: &str = "Reply with one JSON object only, omit empty fields: {\"items\":[{\"key\":\"stable id\",\"title\":\"\",\"summary\":\"\",\"verdict\":\"\",\"links\":[{\"label\":\"\",\"url\":\"\"}],\"status\":\"new|pending|done\",\"followup_due\":\"RFC3339\",\"reply\":{\"target\":\"where to answer\",\"draft\":\"proposed answer text\"}}],\"notes\":\"\",\"problems\":[{\"kind\":\"needs_auth|tool_missing|other\",\"detail\":\"\"}],\"cursor\":\"read position for the next run\",\"cache\":{\"name\":{\"value\":null,\"expires_at\":\"RFC3339\"}},\"sleep_until\":\"RFC3339\"}. Report only new items and the pending keys from state; due keys need a fresh status. Read only data after cursor. Cache facts you would re-read, expiring when they stop being true. Set sleep_until when nothing can change before then. Missing tools or sign-in go to problems.";
 pub const STATE_HEADER: &str = "State:";
 pub const ITEM_HEADER: &str = "Item:";
 pub const OWNER_HEADER: &str = "Owner:";
@@ -30,3 +30,16 @@ pub const KIND_UNPARSABLE: &str = "ответ не разобран как JSON"
 pub const KIND_NEEDS_AUTH: &str = "нужен вход";
 pub const KIND_TOOL_MISSING: &str = "нет инструмента";
 pub const KIND_OTHER: &str = "проблема";
+
+pub const REPLY_LABEL: &str = "Ответ → {target}:";
+pub const SEND_LABEL: &str = "Отправить";
+pub const EDIT_LABEL: &str = "Изменить";
+pub const SKIP_LABEL: &str = "Не отвечать";
+pub const PROMOTE_LABEL: &str = "В трек";
+pub const EDIT_PROMPT_TEXT: &str =
+    "Пришлите новый текст ответа ответом на это сообщение или на карточку.";
+pub const SKIPPED_TEXT: &str = "Ответ не отправляется.";
+pub const CLOSED_REPLY_TEXT: &str = "Ответ уже отправлен или отменён.";
+pub const DRAFT_UPDATED_MARK: &str = "Черновик ответа обновлён.";
+pub const SEND_RULE: &str = "The owner pressed Send. Post the text below to the target exactly as given, once, with the messaging tool. Do not change, shorten or extend it and do not call any other write tool. Answer with one line: sent, or the error.";
+pub const SEND_LABEL_STARTED: &str = "Отправка ответа";

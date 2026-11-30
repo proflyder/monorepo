@@ -28,6 +28,10 @@ pub struct Overlay {
     pub bb: Option<BbDefaults>,
     #[serde(default)]
     pub watches: Vec<crate::watch::WatchConfig>,
+    #[serde(default)]
+    pub write_tools: crate::writes::WriteTools,
+    #[serde(default)]
+    pub tracks: Option<crate::tracks::OverlayTracks>,
     #[serde(skip)]
     pub ignored_fields: Vec<String>,
 }
@@ -101,7 +105,11 @@ pub fn read(root: &Path, relative: &Path) -> Result<Option<(Overlay, String)>, S
 }
 
 fn tolerated_in_overlay(parent: &[String]) -> bool {
-    parent.len() >= 2 && parent[0] == "watches"
+    match parent.first().map(String::as_str) {
+        Some("watches") => parent.len() >= 2,
+        Some("write_tools" | "tracks") => true,
+        _ => false,
+    }
 }
 
 pub fn inside(root: &Path, relative: &Path) -> Result<PathBuf, String> {
@@ -261,6 +269,13 @@ pub fn merge(
         }
     }
     config.watches.extend(overlay.watches.iter().cloned());
+    config.write_tools.merge(&overlay.write_tools);
+    if let Some(extra) = &overlay.tracks {
+        let Some(tracks) = &mut config.tracks else {
+            return Err("tracks needs a tracks block in the instance".into());
+        };
+        tracks.merge(extra);
+    }
     for field in &overlay.ignored_fields {
         eprintln!(
             "{}",
@@ -269,6 +284,7 @@ pub fn merge(
         config.ignored_fields.push(format!("overlay.{field}"));
     }
     crate::watch::install_channels(&mut config)?;
+    crate::tracks::install_channels(&mut config)?;
     config.validate().map_err(|error| error.to_string())?;
     Ok(config)
 }

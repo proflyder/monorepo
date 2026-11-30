@@ -5,6 +5,7 @@ use serde::Deserialize;
 use super::schedule::{Schedule, Span};
 use crate::config::{AccountConnectors, Channel, InstanceConfig, ProcessMode, RunnerConfig};
 use crate::isolation::BUILTIN_TOOLS_PLACEHOLDER;
+use crate::writes;
 
 pub const CHANNEL_PREFIX: &str = "watch-";
 pub const SESSION_PREFIX: &str = "watch-";
@@ -51,6 +52,8 @@ pub struct WatchConfig {
     pub model: Option<String>,
     #[serde(default)]
     pub reasoning: Option<String>,
+    #[serde(skip)]
+    pub split_phases: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -115,35 +118,48 @@ impl WatchConfig {
         format!("{}.{phase}", self.channel_name())
     }
 
-    fn phases(&self) -> Vec<(String, Tuning<'_>)> {
+    fn all_phases(&self) -> Vec<(String, Tuning<'_>, Vec<String>)> {
         let mut phases = vec![(
             self.phase_channel(POLL_PHASE),
             Tuning::of(&self.model, &self.reasoning),
+            vec![writes::watch_phase_scope(&self.id, writes::POLL)],
         )];
         if let Some(followup) = &self.followup {
             phases.push((
                 self.phase_channel(FOLLOWUP_PHASE),
                 Tuning::of(&followup.model, &followup.reasoning),
+                vec![writes::watch_phase_scope(&self.id, writes::FOLLOWUP)],
             ));
         }
         for action in &self.actions {
             phases.push((
                 self.phase_channel(&format!("{ACTION_PHASE}.{}", action.id)),
                 Tuning::of(&action.model, &action.reasoning),
+                writes::action_scopes(&self.id, &action.id),
             ));
         }
+        phases.push((
+            self.reply_channel(),
+            Tuning {
+                model: None,
+                reasoning: None,
+            },
+            writes::action_scopes(&self.id, writes::REPLY_ACTION),
+        ));
         phases
-            .into_iter()
-            .filter(|(_, tuning)| tuning.is_set())
-            .collect()
     }
 
     fn tuned(&self, channel: String) -> String {
-        if self.phases().iter().any(|(name, _)| *name == channel) {
+        if self.split_phases.contains(&channel) {
             channel
         } else {
             self.channel_name()
         }
+    }
+
+    #[must_use]
+    pub fn reply_channel(&self) -> String {
+        self.phase_channel(&format!("{ACTION_PHASE}.{}", writes::REPLY_ACTION))
     }
 
     #[must_use]
@@ -181,10 +197,9 @@ impl WatchConfig {
     }
 }
 
-fn base_channel(config: &InstanceConfig, watch: &WatchConfig) -> Option<String> {
-    watch
-        .channel
-        .clone()
+pub fn base_channel(config: &InstanceConfig, explicit: Option<&String>) -> Option<String> {
+    explicit
+        .cloned()
         .or_else(|| {
             config
                 .telegram
@@ -201,8 +216,50 @@ fn base_channel(config: &InstanceConfig, watch: &WatchConfig) -> Option<String> 
         })
 }
 
+pub fn derive_channel(
+    config: &InstanceConfig,
+    base: &str,
+    tools: &[String],
+    connectors: &[String],
+) -> Result<Channel, String> {
+    let template = config
+        .channels
+        .get(base)
+        .ok_or_else(|| format!("unknown channel {base}"))?;
+    let mut channel: Channel = template.clone();
+    channel.process = ProcessMode::Cold;
+    channel.reply_budget_ms = None;
+    channel.write_scopes.clear();
+    channel.allow_tools.extend(tools.iter().cloned());
+    channel.allow_tools.extend(connectors.iter().cloned());
+    channel.account_connectors = !connectors.is_empty();
+    if channel.account_connectors
+        && let Some(connectors) = &config.account_connectors
+    {
+        channel
+            .allow_tools
+            .extend(connectors.allow_tools.iter().cloned());
+        channel
+            .deny_tools
+            .extend(connectors.deny_builtin_tools.iter().cloned());
+    }
+    channel.synthesized = true;
+    Ok(channel)
+}
+
 pub fn install_channels(config: &mut InstanceConfig) -> Result<(), String> {
     config.channels.retain(|_, channel| !channel.synthesized);
+    let writes = config.write_tools.clone();
+    for watch in &mut config.watches {
+        watch.split_phases = watch
+            .all_phases()
+            .into_iter()
+            .filter(|(name, tuning, scopes)| {
+                tuning.is_set() || writes.has_grants(scopes) || *name == watch.reply_channel()
+            })
+            .map(|(name, _, _)| name)
+            .collect();
+    }
     for watch in &config.watches {
         let name = watch.channel_name();
         if config
@@ -218,31 +275,16 @@ pub fn install_channels(config: &mut InstanceConfig) -> Result<(), String> {
                 watch.id
             ));
         }
-        let base = base_channel(config, watch)
+        let base = base_channel(config, watch.channel.as_ref())
             .ok_or_else(|| format!("watches.{}: no channel to run in", watch.id))?;
-        let template = config
-            .channels
-            .get(&base)
-            .ok_or_else(|| format!("watches.{}: unknown channel {base}", watch.id))?;
-        let mut channel: Channel = template.clone();
-        channel.process = ProcessMode::Cold;
-        channel.reply_budget_ms = None;
-        channel.allow_tools.extend(watch.tools.iter().cloned());
-        channel.allow_tools.extend(watch.connectors.iter().cloned());
-        channel.account_connectors = !watch.connectors.is_empty();
-        if channel.account_connectors
-            && let Some(connectors) = &config.account_connectors
-        {
-            channel
-                .allow_tools
-                .extend(connectors.allow_tools.iter().cloned());
-            channel
-                .deny_tools
-                .extend(connectors.deny_builtin_tools.iter().cloned());
-        }
-        channel.synthesized = true;
-        for (phase, tuning) in watch.phases() {
+        let channel = derive_channel(config, &base, &watch.tools, &watch.connectors)
+            .map_err(|error| format!("watches.{}: {error}", watch.id))?;
+        for (phase, tuning, scopes) in watch.all_phases() {
+            if !watch.split_phases.contains(&phase) {
+                continue;
+            }
             let mut tuned = channel.clone();
+            tuned.write_scopes = scopes;
             if let Some(model) = tuning.model {
                 tuned.model = Some(model.clone());
             }
@@ -329,7 +371,10 @@ pub fn validate(config: &InstanceConfig) -> Result<(), String> {
         }
         let mut actions = BTreeSet::new();
         for action in &watch.actions {
-            if !is_id(&action.id, MAX_ACTION_ID_CHARS, '_') || !actions.insert(action.id.as_str()) {
+            if !is_id(&action.id, MAX_ACTION_ID_CHARS, '_')
+                || action.id == writes::REPLY_ACTION
+                || !actions.insert(action.id.as_str())
+            {
                 return Err(format!(
                     "watches.{id}: action id {:?} must be unique [a-z0-9_], 1-{MAX_ACTION_ID_CHARS} chars",
                     action.id
@@ -354,25 +399,25 @@ pub fn validate(config: &InstanceConfig) -> Result<(), String> {
             return Err(format!("watches.{id}: tool patterns must not be empty"));
         }
         if !watch.connectors.is_empty() {
-            check_connectors(config, id)?;
+            check_connectors(config, &format!("watches.{id}"))?;
         }
     }
     Ok(())
 }
 
-fn check_connectors(config: &InstanceConfig, id: &str) -> Result<(), String> {
+pub fn check_connectors(config: &InstanceConfig, owner: &str) -> Result<(), String> {
     let base = match &config.runner {
         RunnerConfig::Fake => return Ok(()),
         RunnerConfig::CliRpc(_) => {
             return Err(format!(
-                "watches.{id}: connectors need a runner that reads account connectors (cli-stream)"
+                "{owner}: connectors need a runner that reads account connectors (cli-stream)"
             ));
         }
         RunnerConfig::CliStream(runner) => &runner.args.base,
     };
     let Some(connectors) = &config.account_connectors else {
         return Err(format!(
-            "watches.{id}: connectors need the account_connectors block of the instance"
+            "{owner}: connectors need the account_connectors block of the instance"
         ));
     };
     if connectors.replace_arg_groups.is_empty() {
@@ -741,5 +786,115 @@ runner:
         assert_eq!(merged["projects"][root.as_str()]["trusted"], true);
         let escape = text.replace("path: settings.json", "path: ../settings.json");
         assert!(check(&escape).unwrap_err().contains("relative path"));
+    }
+
+    const WRITES: &str = "write_tools:
+  deny:
+    - mcp__account_chat__send_*
+    - mcp__account_chat__schedule_*
+    - mcp__tracker__create_*
+  allow_in:
+    watch:inbox.poll: [mcp__account_chat__send_*]
+    watch:inbox.action.explain: [mcp__tracker__create_*]
+    action:reply: [mcp__account_chat__send_*]
+tracks:
+  listen: 127.0.0.1:8651
+  connectors: [\"mcp__account_chat__*\"]
+";
+
+    fn flag(argv: &[String], name: &str) -> Vec<String> {
+        argv.iter()
+            .position(|arg| arg == name)
+            .map(|index| {
+                argv[index + 1]
+                    .split(',')
+                    .filter(|part| !part.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn write_tools_are_denied_everywhere_except_declared_phases() {
+        let text = format!(
+            "{}{}{CONNECTORS}{WRITES}",
+            BASE.replace(
+                "      - [\"--allow\", \"{allowed_tools}\"]\n",
+                "      - [\"--allow\", \"{allowed_tools}\"]\n      - [\"--deny\", \"{denied_tools}\"]\n",
+            ),
+            watch(
+                "      - { id: explain, label: Explain, prompt: Explain. }\n    connectors: [\"mcp__account_chat__*\"]\n"
+            )
+        );
+        let config = check(&text).unwrap();
+        let send = "mcp__account_chat__send_*";
+        let schedule = "mcp__account_chat__schedule_*";
+        let create = "mcp__tracker__create_*";
+        let everything = vec![send.to_owned(), schedule.to_owned(), create.to_owned()];
+        for channel in ["chat", "watch-inbox", "tracks"] {
+            assert_eq!(
+                flag(&rendered(&config, channel), "--deny"),
+                everything,
+                "{channel}"
+            );
+        }
+        assert!(!config.channels.contains_key("watch-inbox.action.draft"));
+        assert!(!config.channels.contains_key("watch-inbox.followup"));
+        let cases = [
+            ("watch-inbox.poll", vec![schedule, create], send),
+            ("watch-inbox.action.explain", vec![send, schedule], create),
+            ("watch-inbox.action.reply", vec![schedule, create], send),
+            ("tracks.action.reply", vec![schedule, create], send),
+        ];
+        for (channel, denied, granted) in cases {
+            let argv = rendered(&config, channel);
+            assert_eq!(flag(&argv, "--deny"), denied, "{channel}");
+            assert!(
+                flag(&argv, "--allow").contains(&granted.to_owned()),
+                "{channel}"
+            );
+        }
+        assert!(
+            flag(&rendered(&config, "chat"), "--allow")
+                .contains(&crate::tracks::TOOL_PATTERN.to_owned())
+        );
+        let watch = &config.watches[0];
+        assert_eq!(watch.poll_channel(), "watch-inbox.poll");
+        assert_eq!(watch.followup_channel(), "watch-inbox");
+        assert_eq!(watch.action_channel("draft"), "watch-inbox");
+        assert_eq!(
+            watch.action_channel("explain"),
+            "watch-inbox.action.explain"
+        );
+    }
+
+    #[test]
+    fn the_overlay_adds_write_tools_and_bad_scopes_are_rejected() {
+        let config = check(&format!("{BASE}{}", watch(""))).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut overlay = crate::overlay::Overlay::default();
+        overlay.write_tools.deny.push("mcp__mail__send_*".into());
+        overlay
+            .write_tools
+            .allow_in
+            .insert("watch:inbox.poll".into(), vec!["mcp__mail__send_*".into()]);
+        let merged = crate::overlay::merge(&config, root.path(), &overlay).unwrap();
+        assert!(merged.channels.contains_key("watch-inbox.poll"));
+        assert_eq!(
+            merged.write_tools.deny,
+            vec!["mcp__mail__send_*".to_owned()]
+        );
+        let bad = format!(
+            "{BASE}{}write_tools:\n  allow_in:\n    everywhere: [x]\n",
+            watch("")
+        );
+        assert!(check(&bad).unwrap_err().contains("allow_in"));
+        let reserved = watch("").replace("id: draft", "id: reply");
+        assert!(
+            check(&format!("{BASE}{reserved}"))
+                .unwrap_err()
+                .contains("action id")
+        );
     }
 }

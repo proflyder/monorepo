@@ -56,6 +56,12 @@ impl Routes {
                 .watches
                 .iter()
                 .map(|watch| (watch.session(), watch.channel_name()))
+                .chain(config.tracks.as_ref().map(|_| {
+                    (
+                        crate::tracks::SESSION.to_owned(),
+                        crate::tracks::CHANNEL.to_owned(),
+                    )
+                }))
                 .collect(),
         })
     }

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::config::{BB_SERVER, BB_TOKEN_ENV, BbConfig, BbDefaults, InstanceConfig, McpServer};
 
-const PROTOCOL_VERSION: &str = "2025-06-18";
+pub const PROTOCOL_VERSION: &str = "2025-06-18";
 const MAX_PROMPT_BYTES: usize = 12 * 1024;
 const MAX_TITLE_CHARS: usize = 80;
 const STATUS_LIMIT: u64 = 100;
@@ -366,7 +366,7 @@ pub fn tool_list() -> Value {
     ])
 }
 
-fn authorized(headers: &HeaderMap, token: &str) -> bool {
+pub fn authorized(headers: &HeaderMap, token: &str) -> bool {
     headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -423,7 +423,7 @@ async fn handle(
     axum::Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })).into_response()
 }
 
-fn rpc_error(id: &Value, code: i64, message: &str) -> Response {
+pub fn rpc_error(id: &Value, code: i64, message: &str) -> Response {
     axum::Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }))
         .into_response()
 }
