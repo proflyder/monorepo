@@ -24,6 +24,11 @@ impl TelegramError {
     pub fn is_not_modified(&self) -> bool {
         matches!(self, Self::Api { description, .. } if description.contains("message is not modified"))
     }
+
+    #[must_use]
+    pub fn is_unparsable_markup(&self) -> bool {
+        matches!(self, Self::Api { code: 400, description, .. } if description.contains("can't parse entities"))
+    }
 }
 
 pub struct TelegramClient {
@@ -139,14 +144,19 @@ impl TelegramClient {
             .ok_or(TelegramError::Decode("sendMessage"))
     }
 
-    pub async fn send_keyboard(
+    pub async fn send_rich(
         &self,
         chat: i64,
-        text: &str,
+        part: &crate::markup::Part,
         keyboard: &Value,
         reply_to: Option<i64>,
     ) -> Result<i64, TelegramError> {
-        let mut body = json!({ "chat_id": chat, "text": text, "link_preview_options": { "is_disabled": true } });
+        let mut body = json!({
+            "chat_id": chat,
+            "text": part.html,
+            "parse_mode": "HTML",
+            "link_preview_options": { "is_disabled": true },
+        });
         if keyboard.as_array().is_some_and(|rows| !rows.is_empty()) {
             body["reply_markup"] = json!({ "inline_keyboard": keyboard });
         }
@@ -154,7 +164,16 @@ impl TelegramClient {
             body["reply_parameters"] =
                 json!({ "message_id": reply_to, "allow_sending_without_reply": true });
         }
-        let result = self.call("sendMessage", &body).await?;
+        let result = match self.call("sendMessage", &body).await {
+            Err(error) if error.is_unparsable_markup() => {
+                body["text"] = Value::String(part.plain.clone());
+                if let Some(fields) = body.as_object_mut() {
+                    fields.remove("parse_mode");
+                }
+                self.call("sendMessage", &body).await?
+            }
+            other => other?,
+        };
         result["message_id"]
             .as_i64()
             .ok_or(TelegramError::Decode("sendMessage"))

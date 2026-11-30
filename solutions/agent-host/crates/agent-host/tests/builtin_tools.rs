@@ -534,7 +534,7 @@ async fn app_chat_in_the_watch_session_offers_and_runs_the_watch(rig: &Rig) {
     assert!(
         rig.texts(session)
             .iter()
-            .any(|(_, text)| text.starts_with(DIGEST_TITLE)),
+            .any(|(_, text)| text.starts_with(&format!("**{DIGEST_TITLE}**"))),
         "{:?}",
         rig.texts(session)
     );
@@ -619,9 +619,9 @@ async fn api_chat_turns_reach_the_app_even_when_the_client_leaves(rig: &Rig) {
         texts
             .iter()
             .any(|(role, text)| *role == Role::User && text == "slow digest-report from a script")
-            && texts
-                .iter()
-                .any(|(role, text)| *role == Role::Assistant && text.starts_with(DIGEST_TITLE))
+            && texts.iter().any(|(role, text)| {
+                *role == Role::Assistant && text.starts_with(&format!("**{DIGEST_TITLE}**"))
+            })
     })
     .await;
     if session == "watch-digest" {

@@ -330,20 +330,29 @@ impl crate::watch::Delivery for TelegramDelivery {
     ) -> crate::runner::BoxFuture<'a, Option<i64>> {
         Box::pin(async move {
             let keyboard = action_keyboard(&card.actions);
-            match self
-                .client
-                .send_keyboard(self.owner, &card.text, &keyboard, card.reply_to)
-                .await
-            {
-                Ok(id) => Some(id),
-                Err(error) => {
-                    eprintln!(
-                        "{}",
-                        json!({ "event": "watch_card_not_sent", "watch": card.watch, "error": error.to_string() })
-                    );
-                    None
+            let none = Value::Array(Vec::new());
+            let parts = crate::markup::split_for_telegram(&card.text, text::MESSAGE_LIMIT);
+            let last = parts.len().saturating_sub(1);
+            let mut sent = None;
+            for (index, part) in parts.iter().enumerate() {
+                let buttons = if index == last { &keyboard } else { &none };
+                let reply_to = if index == 0 { card.reply_to } else { None };
+                match self
+                    .client
+                    .send_rich(self.owner, part, buttons, reply_to)
+                    .await
+                {
+                    Ok(id) => sent = Some(id),
+                    Err(error) => {
+                        eprintln!(
+                            "{}",
+                            json!({ "event": "watch_card_not_sent", "watch": card.watch, "error": error.to_string() })
+                        );
+                        return None;
+                    }
                 }
             }
+            sent
         })
     }
 

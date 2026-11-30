@@ -320,7 +320,7 @@ pub fn card_text(item: &Item, mark: Option<&str>) -> String {
     } else {
         item.title.trim()
     };
-    lines.push(title.to_owned());
+    lines.push(crate::markup::bold_line(title));
     if !item.verdict.trim().is_empty() {
         lines.push(item.verdict.trim().to_owned());
     }
@@ -328,24 +328,25 @@ pub fn card_text(item: &Item, mark: Option<&str>) -> String {
         lines.push(String::new());
         lines.push(item.summary.trim().to_owned());
     }
-    let links: Vec<String> = item
-        .links
-        .iter()
-        .filter(|link| !link.url.trim().is_empty())
-        .map(|link| match link.label.trim() {
-            "" => link.url.trim().to_owned(),
-            label => format!("{label}: {}", link.url.trim()),
-        })
-        .collect();
-    if !links.is_empty() {
+    if let Some(links) = links_line(&item.links) {
         lines.push(String::new());
-        lines.extend(links);
+        lines.push(links);
     }
     if let Some(reply) = &item.reply {
         lines.push(String::new());
         lines.push(reply_text(reply));
     }
     home_chat::store::truncate(&lines.join("\n"), CARD_CHARS)
+}
+
+#[must_use]
+pub fn links_line(links: &[Link]) -> Option<String> {
+    let links: Vec<String> = links
+        .iter()
+        .filter(|link| !link.url.trim().is_empty())
+        .map(|link| crate::markup::link(&link.label, &link.url))
+        .collect();
+    crate::markup::links_line(text::LINKS_LABEL, &links)
 }
 
 #[must_use]

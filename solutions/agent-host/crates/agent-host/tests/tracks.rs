@@ -710,7 +710,7 @@ async fn a_watch_delivers_into_the_tracks_session_and_chat_there_keeps_the_track
     assert!(
         session_texts
             .iter()
-            .any(|text| text.starts_with("Refreshed"))
+            .any(|text| text.starts_with("**Refreshed"))
     );
     assert!(
         session_texts

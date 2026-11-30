@@ -123,6 +123,19 @@ class ChatScreenshotTest {
         loaded = true,
     )
 
+    private fun digest(): ChatTimeline = ChatTimeline(
+        messages = listOf(ChatFixtures.message("m30", 30, ChatRole.ASSISTANT, DIGEST_CARD)),
+        loaded = true,
+    )
+
+    @Test
+    fun digestCardInEmerald() {
+        val binding = render("chat-digest-card-emerald", AppTheme.EMERALD, digest(), prepare = {})
+        val text = binding.chatList.findViewById<android.widget.TextView>(R.id.chat_text).text as android.text.Spanned
+        assertEquals(DIGEST_RENDERED, text.toString())
+        assertEquals(3, text.getSpans(0, text.length, android.text.style.URLSpan::class.java).size)
+    }
+
     @Test
     fun alertsInEmerald() {
         val binding = render("chat-alerts-emerald", AppTheme.EMERALD, alerts(), prepare = {})
@@ -217,5 +230,13 @@ class ChatScreenshotTest {
         const val PHOTO_WIDTH = 640
         const val PHOTO_HEIGHT = 480
         const val RECORDED_SECONDS = 4L
+        const val DIGEST_CARD = "**Релиз 4.12: сборка готова**\nНужно ревью\n\n" +
+            "**Что изменилось**\n- Ночная сборка `release_4_12` зелёная\n- _Флейк_ в тесте `checkout_flow` ушёл\n\n" +
+            "**Что сделать**\n- Посмотреть [PR 552](https://git.example.org/pr/552) до вечера\n\n" +
+            "Ссылки: [RM-8148](https://tracker.example.org/RM-8148) · [PR 552](https://git.example.org/pr/552)"
+        const val DIGEST_RENDERED = "Релиз 4.12: сборка готова\nНужно ревью\n\n" +
+            "Что изменилось\n•  Ночная сборка release_4_12 зелёная\n•  Флейк в тесте checkout_flow ушёл\n\n" +
+            "Что сделать\n•  Посмотреть PR 552 до вечера\n\n" +
+            "Ссылки: RM-8148 · PR 552"
     }
 }

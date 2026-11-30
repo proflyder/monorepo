@@ -40,4 +40,11 @@ class ChatMarkdownTest {
         assertEquals(2, text.getSpans(0, text.length, LeadingMarginSpan::class.java).size)
         assertEquals(listOf("https://grafana.example.com/d"), text.spanned<URLSpan>())
     }
+
+    @Test
+    fun underscoresAndStarsInsideWordsStayLiteral() {
+        val text = render("snake_case_name и 2*3*4, но _курсив_ и *тоже*")
+        assertEquals("snake_case_name и 2*3*4, но курсив и тоже", text.toString())
+        assertEquals(listOf("курсив", "тоже"), text.spanned<StyleSpan>())
+    }
 }
