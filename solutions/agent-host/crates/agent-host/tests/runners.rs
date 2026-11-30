@@ -634,6 +634,34 @@ fn example_configs_are_valid() {
             config.validate().expect("instance with built-in bb tools");
             assert!(config.mcp_servers["bb"].builtin, "{name}");
         }
+        if config.tracks.is_some() {
+            agent_host::tracks::register(&mut config, "token");
+            config
+                .validate()
+                .expect("instance with built-in track tools");
+            assert!(
+                config
+                    .channels
+                    .contains_key(agent_host::tracks::REPLY_CHANNEL)
+            );
+        }
+        if variable == "WORK_INSTANCE_CONFIG" {
+            assert!(config.tracks.is_some());
+        }
+        if variable == "PERSONAL_INSTANCE_CONFIG" {
+            let digest = config
+                .watches
+                .iter()
+                .find(|watch| watch.id == "digest")
+                .expect("daily digest watch");
+            assert_eq!(digest.session_title, "Дайджест");
+            assert_eq!(digest.timezone.as_deref(), Some("Asia/Almaty"));
+            assert!(digest.connectors.is_empty());
+            assert_eq!(
+                config.channels["watch-digest"].mcp_servers.as_deref(),
+                Some(&[][..])
+            );
+        }
     }
 }
 
@@ -773,4 +801,68 @@ fn channel_policy_limits_runner_commands() {
         .map(|command| command.name)
         .collect();
     assert_eq!(names, ["compact"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watches_run_on_the_rpc_runner_with_the_watch_model() {
+    let setup = Setup::new();
+    let config = setup.rpc(
+        "api:
+  listen: 127.0.0.1:0
+  key_env: UNUSED
+  completions_channel: voice
+  sessions_channel: chat
+watches:
+  - id: digest
+    schedule: \"0 9 * * *\"
+    timezone: Asia/Almaty
+    session_title: Digest
+    prompt: digest-report of the day
+    model: deep-model
+    future_field: ignored
+",
+        "cold",
+    );
+    assert!(
+        config
+            .ignored_fields
+            .contains(&"watches.0.future_field".to_owned()),
+        "{:?}",
+        config.ignored_fields
+    );
+    assert_eq!(config.watches[0].poll_channel(), "watch-digest.poll");
+    let config = Arc::new(config);
+    let runner: Arc<dyn Runner> = rpc_runner(&config);
+    let host = Arc::new(agent_host::host::Host::new(
+        Arc::clone(&config),
+        runner,
+        Arc::new(agent_host::store::Store::in_memory().expect("store")),
+    ));
+    let chat = agent_host::conversations::start(
+        &host,
+        Arc::new(home_chat::store::Store::in_memory().expect("chat store")),
+        None,
+    )
+    .expect("chat");
+    let watches = agent_host::watch::Watches::start(
+        Arc::clone(&host),
+        Arc::clone(&chat),
+        agent_host::watch::system_clock(),
+    )
+    .expect("watches");
+    let outcome = watches.run_now("digest").await.expect("run");
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    assert_eq!(outcome.delivered, 1);
+    let posted = chat.recent("watch-digest", 5).expect("session");
+    assert!(
+        posted
+            .iter()
+            .any(|message| message.text.starts_with("IT digest"))
+    );
+    let log = setup.log_text();
+    let start = log
+        .lines()
+        .find(|line| line.contains("thread/start"))
+        .expect("thread started");
+    assert!(start.contains("deep-model"), "{start}");
 }

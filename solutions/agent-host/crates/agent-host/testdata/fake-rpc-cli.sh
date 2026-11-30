@@ -78,6 +78,11 @@ while IFS= read -r line; do
           esac
           resumed=resumed
           ;;
+        *digest-report*)
+          printf '{"method":"item/completed","params":{"item":{"type":"agentMessage","text":"{\\"items\\":[{\\"key\\":\\"day-1\\",\\"title\\":\\"IT digest\\",\\"summary\\":\\"- Release (Source)\\"}]}"}}}\n'
+          printf '{"method":"turn/completed","params":{"turn":{"id":"turn-%s","status":"completed"}}}\n' "$turns"
+          resumed=resumed
+          ;;
         *crash*)
           echo "fake agent crashed" >&2
           exit 3

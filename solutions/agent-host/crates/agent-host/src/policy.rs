@@ -71,8 +71,13 @@ fn resolve_channel(
         allow.extend(patterns.iter().cloned());
     }
     allow.extend(channel.allow_tools.iter().cloned());
+    if config.tracks.is_some() {
+        allow.push(crate::tracks::TOOL_PATTERN.to_owned());
+    }
+    allow.extend(config.write_tools.grants(&channel.write_scopes));
     let mut deny = default_deny.to_vec();
     deny.extend(channel.deny_tools.iter().cloned());
+    deny.extend(config.write_tools.denied_in(&channel.write_scopes));
     let mcp_servers = channel
         .mcp_servers
         .clone()

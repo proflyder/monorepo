@@ -25,6 +25,9 @@ account_connectors:
   replace_arg_groups:
     - from: ["--strict-mcp-config", "--mcp-config", "{mcp_config}"]
       to: ["--mcp-config", "{mcp_config}"]
+tracks:
+  listen: 127.0.0.1:8651
+  session_title: Треки
 cli_config_files:
   - path: .claude.json
     merge:

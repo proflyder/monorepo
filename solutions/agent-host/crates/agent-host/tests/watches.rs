@@ -855,3 +855,73 @@ async fn each_phase_runs_in_its_tuned_channel() {
         ("default", "minimal")
     );
 }
+
+#[tokio::test]
+async fn a_proposed_reply_is_sent_only_by_the_button_with_the_exact_draft() {
+    use agent_host::watch::{EDIT_ACTION, Pressed, SEND_ACTION, SKIP_ACTION};
+    let harness = Harness::start();
+    let mut proposal = item("q", "new");
+    proposal["reply"] = json!({ "target": "thread 42", "draft": "Yes, on Friday." });
+    harness.reply(&json!({ "items": [proposal, item("plain", "new")] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    let cards = harness.cards();
+    assert!(cards[0].text.contains("thread 42"));
+    assert!(cards[0].text.ends_with("Yes, on Friday."));
+    let ids: Vec<&str> = cards[0].actions.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["draft", "explain", SEND_ACTION, EDIT_ACTION, SKIP_ACTION]
+    );
+    assert_eq!(cards[1].actions.len(), 2, "no reply, no reply buttons");
+    assert!(
+        harness.watches.press(101, SEND_ACTION).is_none(),
+        "an item without a reply has nothing to send"
+    );
+    assert_eq!(harness.runner.prompts().len(), 1, "no turn before a press");
+
+    assert_eq!(harness.watches.press(100, EDIT_ACTION), Some(Pressed::Edit));
+    assert!(harness.watches.begin_edit(100, 150));
+    assert!(harness.watches.replace_draft(150, "Yes, on Monday.").await);
+    let edited = harness.cards().last().cloned().unwrap();
+    assert_eq!(edited.reply_to, Some(100));
+    assert!(edited.text.ends_with("Yes, on Monday."));
+    assert!(
+        !harness.watches.replace_draft(150, "again").await,
+        "one edit per press"
+    );
+
+    let Some(Pressed::Turn(turn)) = harness.watches.press(102, SEND_ACTION) else {
+        panic!("send must start a turn");
+    };
+    assert_eq!(turn.session, "watch-inbox");
+    assert!(turn.text.starts_with(text::SEND_RULE));
+    assert!(
+        turn.text
+            .contains("{\"target\":\"thread 42\",\"text\":\"Yes, on Monday.\"}")
+    );
+    assert!(matches!(
+        harness.watches.press(100, SEND_ACTION),
+        Some(Pressed::Notice(notice)) if notice == text::CLOSED_REPLY_TEXT
+    ));
+    let _created = harness.host.store.create("watch-inbox", "test", None);
+    let mut events = harness
+        .host
+        .turn(
+            "watch-inbox",
+            "watch-inbox",
+            agent_host::runner::TurnInput::text(turn.text.clone()),
+            &json!(turn.text),
+        )
+        .await
+        .unwrap();
+    while events.recv().await.is_some() {}
+    assert_eq!(
+        harness.runner.channels().last().map(String::as_str),
+        Some("watch-inbox.action.reply"),
+        "the send turn runs in the only channel that may hold write grants"
+    );
+    assert!(matches!(
+        harness.watches.press(100, SKIP_ACTION),
+        Some(Pressed::Notice(notice)) if notice == text::CLOSED_REPLY_TEXT
+    ));
+}

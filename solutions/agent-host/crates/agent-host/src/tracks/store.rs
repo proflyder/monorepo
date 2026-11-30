@@ -1,0 +1,605 @@
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::watch::{Link, Reply};
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS tracks (
+    id TEXT PRIMARY KEY,
+    seq INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    body TEXT NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS track_cards (
+    message INTEGER PRIMARY KEY,
+    track TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS track_edits (
+    message INTEGER PRIMARY KEY,
+    card INTEGER NOT NULL
+);
+";
+const MAX_HISTORY: usize = 50;
+const MAX_SOURCES: usize = 50;
+const MAX_LINKS: usize = 20;
+const MAX_TEXT_CHARS: usize = 2000;
+pub const MAX_OPEN: usize = 200;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackStatus {
+    WaitingMe,
+    WaitingOthers,
+    #[default]
+    InProgress,
+    Done,
+}
+
+impl TrackStatus {
+    pub const OPEN: [Self; 3] = [Self::WaitingMe, Self::WaitingOthers, Self::InProgress];
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        serde_json::from_value(Value::String(raw.trim().to_ascii_lowercase())).ok()
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::WaitingMe => "waiting_me",
+            Self::WaitingOthers => "waiting_others",
+            Self::InProgress => "in_progress",
+            Self::Done => "done",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplyState {
+    #[default]
+    Open,
+    Sent,
+    Skipped,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackReply {
+    pub target: String,
+    pub draft: String,
+    #[serde(default)]
+    pub state: ReplyState,
+}
+
+impl TrackReply {
+    #[must_use]
+    pub fn reply(&self) -> Reply {
+        Reply {
+            target: self.target.clone(),
+            draft: self.draft.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub at: i64,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Track {
+    pub id: String,
+    pub title: String,
+    pub status: TrackStatus,
+    #[serde(default)]
+    pub next_step: String,
+    #[serde(default)]
+    pub links: Vec<Link>,
+    #[serde(default)]
+    pub sources: Vec<String>,
+    #[serde(default)]
+    pub history: Vec<Note>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<TrackReply>,
+    pub created: i64,
+    pub updated: i64,
+}
+
+impl Track {
+    #[must_use]
+    pub fn open_reply(&self) -> Option<&TrackReply> {
+        self.reply
+            .as_ref()
+            .filter(|reply| reply.state == ReplyState::Open)
+    }
+
+    fn note(&mut self, text: &str, now: i64) {
+        let text = clip(text);
+        if text.is_empty() {
+            return;
+        }
+        self.history.push(Note { at: now, text });
+        let extra = self.history.len().saturating_sub(MAX_HISTORY);
+        self.history.drain(..extra);
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Upsert {
+    pub id: Option<String>,
+    pub title: Option<String>,
+    pub status: Option<TrackStatus>,
+    pub next_step: Option<String>,
+    pub links: Option<Vec<Link>>,
+    pub sources: Vec<String>,
+    pub note: Option<String>,
+    pub reply: Option<Option<Reply>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Upserted {
+    pub track: Track,
+    pub created: bool,
+    pub reply_proposed: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum TrackError {
+    #[error("track {0} does not exist")]
+    Missing(String),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("storage: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("storage: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+fn clip(text: &str) -> String {
+    home_chat::store::truncate(text.trim(), MAX_TEXT_CHARS)
+}
+
+pub struct TrackStore {
+    connection: Mutex<Connection>,
+}
+
+impl TrackStore {
+    pub fn open(path: &Path) -> Result<Self, TrackError> {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        Self::with(Connection::open(path)?)
+    }
+
+    pub fn in_memory() -> Result<Self, TrackError> {
+        Self::with(Connection::open_in_memory()?)
+    }
+
+    fn with(connection: Connection) -> Result<Self, TrackError> {
+        connection.execute_batch(SCHEMA)?;
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn locked<T>(
+        &self,
+        work: impl FnOnce(&Connection) -> Result<T, TrackError>,
+    ) -> Result<T, TrackError> {
+        work(&self.lock())
+    }
+
+    pub fn list(&self, include_done: bool) -> Result<Vec<Track>, TrackError> {
+        self.locked(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT body FROM tracks WHERE ?1 OR status != 'done' ORDER BY updated DESC, seq DESC",
+            )?;
+            let rows =
+                statement.query_map(params![include_done], |row| row.get::<_, String>(0))?;
+            let mut tracks = Vec::new();
+            for row in rows {
+                tracks.push(serde_json::from_str(&row?)?);
+            }
+            Ok(tracks)
+        })
+    }
+
+    pub fn get(&self, id: &str) -> Result<Track, TrackError> {
+        Self::read(&self.lock(), id)
+    }
+
+    fn read(connection: &Connection, id: &str) -> Result<Track, TrackError> {
+        let body: Option<String> = connection
+            .query_row(
+                "SELECT body FROM tracks WHERE id = ?1",
+                params![id.trim()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let body = body.ok_or_else(|| TrackError::Missing(id.trim().to_owned()))?;
+        Ok(serde_json::from_str(&body)?)
+    }
+
+    fn write(connection: &Connection, track: &Track, seq: i64) -> Result<(), TrackError> {
+        connection.execute(
+            "INSERT INTO tracks (id, seq, status, body, updated) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (id) DO UPDATE SET status = ?3, body = ?4, updated = ?5",
+            params![
+                track.id,
+                seq,
+                track.status.as_str(),
+                serde_json::to_string(track)?,
+                track.updated
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn find_open_by_source(&self, source: &str) -> Result<Option<Track>, TrackError> {
+        let source = source.trim();
+        if source.is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .list(false)?
+            .into_iter()
+            .find(|track| track.sources.iter().any(|known| known == source)))
+    }
+
+    pub fn upsert(&self, request: Upsert, now: i64) -> Result<Upserted, TrackError> {
+        let sources: Vec<String> = request
+            .sources
+            .iter()
+            .map(|source| source.trim().to_owned())
+            .filter(|source| !source.is_empty())
+            .collect();
+        let existing = match request.id.as_deref().map(str::trim) {
+            Some(id) if !id.is_empty() => Some(self.get(id)?),
+            _ => sources
+                .iter()
+                .find_map(|source| self.find_open_by_source(source).ok().flatten()),
+        };
+        self.locked(|connection| {
+            let (mut track, created, seq) = if let Some(track) = existing {
+                let seq: i64 = connection.query_row(
+                    "SELECT seq FROM tracks WHERE id = ?1",
+                    params![track.id],
+                    |row| row.get(0),
+                )?;
+                (track, false, seq)
+            } else {
+                let title = request
+                    .title
+                    .as_deref()
+                    .map(clip)
+                    .filter(|title| !title.is_empty())
+                    .ok_or_else(|| {
+                        TrackError::Invalid("title is required for a new track".into())
+                    })?;
+                let open: i64 = connection.query_row(
+                    "SELECT COUNT(*) FROM tracks WHERE status != 'done'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if usize::try_from(open).unwrap_or(usize::MAX) >= MAX_OPEN {
+                    return Err(TrackError::Invalid(format!(
+                        "at most {MAX_OPEN} open tracks; close some first"
+                    )));
+                }
+                let seq: i64 = connection.query_row(
+                    "SELECT COALESCE(MAX(seq), 0) + 1 FROM tracks",
+                    [],
+                    |row| row.get(0),
+                )?;
+                let track = Track {
+                    id: format!("t{seq}"),
+                    title,
+                    status: TrackStatus::WaitingMe,
+                    created: now,
+                    updated: now,
+                    ..Track::default()
+                };
+                (track, true, seq)
+            };
+            if let Some(title) = request.title.as_deref().map(clip).filter(|t| !t.is_empty()) {
+                track.title = title;
+            }
+            if let Some(status) = request.status {
+                track.status = status;
+            }
+            if let Some(next) = &request.next_step {
+                track.next_step = clip(next);
+            }
+            if let Some(links) = request.links {
+                track.links = links
+                    .into_iter()
+                    .filter(|link| !link.url.trim().is_empty())
+                    .take(MAX_LINKS)
+                    .collect();
+            }
+            for source in sources {
+                if !track.sources.contains(&source) {
+                    track.sources.push(source);
+                }
+            }
+            let extra = track.sources.len().saturating_sub(MAX_SOURCES);
+            track.sources.drain(..extra);
+            if let Some(note) = &request.note {
+                track.note(note, now);
+            }
+            let mut reply_proposed = false;
+            match request.reply {
+                Some(Some(reply)) if reply.is_usable() => {
+                    let changed = track.open_reply().is_none_or(|open| {
+                        open.draft != reply.draft.trim() || open.target != reply.target.trim()
+                    });
+                    if changed {
+                        track.reply = Some(TrackReply {
+                            target: reply.target.trim().to_owned(),
+                            draft: reply.draft.trim().to_owned(),
+                            state: ReplyState::Open,
+                        });
+                        reply_proposed = true;
+                    }
+                }
+                Some(Some(_)) => {
+                    return Err(TrackError::Invalid(
+                        "reply needs a target and a draft".into(),
+                    ));
+                }
+                Some(None) => track.reply = None,
+                None => {}
+            }
+            track.updated = now;
+            Self::write(connection, &track, seq)?;
+            Ok(Upserted {
+                track,
+                created,
+                reply_proposed,
+            })
+        })
+    }
+
+    pub fn note(&self, id: &str, text: &str, now: i64) -> Result<Track, TrackError> {
+        if text.trim().is_empty() {
+            return Err(TrackError::Invalid("note must not be empty".into()));
+        }
+        self.update(id, now, |track| track.note(text, now))
+    }
+
+    pub fn close(&self, id: &str, note: Option<&str>, now: i64) -> Result<Track, TrackError> {
+        self.update(id, now, |track| {
+            track.status = TrackStatus::Done;
+            if let Some(note) = note {
+                track.note(note, now);
+            }
+        })
+    }
+
+    pub fn set_reply_state(
+        &self,
+        id: &str,
+        state: ReplyState,
+        now: i64,
+    ) -> Result<Option<Track>, TrackError> {
+        let track = self.get(id)?;
+        if track.open_reply().is_none() {
+            return Ok(None);
+        }
+        self.update(id, now, |track| {
+            if let Some(reply) = &mut track.reply {
+                reply.state = state;
+            }
+        })
+        .map(Some)
+    }
+
+    pub fn set_draft(&self, id: &str, draft: &str, now: i64) -> Result<Option<Track>, TrackError> {
+        let track = self.get(id)?;
+        if track.open_reply().is_none() || draft.trim().is_empty() {
+            return Ok(None);
+        }
+        self.update(id, now, |track| {
+            if let Some(reply) = &mut track.reply {
+                draft.trim().clone_into(&mut reply.draft);
+            }
+        })
+        .map(Some)
+    }
+
+    fn update(
+        &self,
+        id: &str,
+        now: i64,
+        change: impl FnOnce(&mut Track),
+    ) -> Result<Track, TrackError> {
+        self.locked(|connection| {
+            let mut track = Self::read(connection, id)?;
+            let seq: i64 = connection.query_row(
+                "SELECT seq FROM tracks WHERE id = ?1",
+                params![track.id],
+                |row| row.get(0),
+            )?;
+            change(&mut track);
+            track.updated = now;
+            Self::write(connection, &track, seq)?;
+            Ok(track)
+        })
+    }
+
+    pub fn bind_card(&self, message: i64, track: &str) -> Result<(), TrackError> {
+        self.lock().execute(
+            "INSERT INTO track_cards (message, track) VALUES (?1, ?2)
+             ON CONFLICT (message) DO UPDATE SET track = ?2",
+            params![message, track],
+        )?;
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn card(&self, message: i64) -> Option<String> {
+        self.lock()
+            .query_row(
+                "SELECT track FROM track_cards WHERE message = ?1",
+                params![message],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn begin_edit(&self, card: i64, prompt: i64) -> Result<(), TrackError> {
+        self.locked(|connection| {
+            for message in [card, prompt] {
+                connection.execute(
+                    "INSERT INTO track_edits (message, card) VALUES (?1, ?2)
+                     ON CONFLICT (message) DO UPDATE SET card = ?2",
+                    params![message, card],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn take_edit(&self, message: i64) -> Result<Option<String>, TrackError> {
+        self.locked(|connection| {
+            let card: Option<i64> = connection
+                .query_row(
+                    "SELECT card FROM track_edits WHERE message = ?1",
+                    params![message],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(card) = card else {
+                return Ok(None);
+            };
+            connection.execute("DELETE FROM track_edits WHERE card = ?1", params![card])?;
+            Ok(connection
+                .query_row(
+                    "SELECT track FROM track_cards WHERE message = ?1",
+                    params![card],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn create(store: &TrackStore, title: &str, source: &str) -> Track {
+        store
+            .upsert(
+                Upsert {
+                    title: Some(title.to_owned()),
+                    sources: vec![source.to_owned()],
+                    ..Upsert::default()
+                },
+                10,
+            )
+            .unwrap()
+            .track
+    }
+
+    #[test]
+    fn tracks_are_created_updated_and_deduplicated_by_source() {
+        let store = TrackStore::in_memory().unwrap();
+        let first = create(&store, "Release review", "item-1");
+        assert_eq!(first.id, "t1");
+        assert_eq!(first.status, TrackStatus::WaitingMe);
+        let again = store
+            .upsert(
+                Upsert {
+                    sources: vec!["item-1".into()],
+                    status: Some(TrackStatus::WaitingOthers),
+                    note: Some("asked the reviewer".into()),
+                    ..Upsert::default()
+                },
+                20,
+            )
+            .unwrap();
+        assert!(!again.created);
+        assert_eq!(again.track.id, "t1");
+        assert_eq!(again.track.history[0].text, "asked the reviewer");
+        let second = create(&store, "Budget", "item-2");
+        assert_eq!(second.id, "t2");
+        assert!(
+            store
+                .upsert(Upsert::default(), 30)
+                .unwrap_err()
+                .to_string()
+                .contains("title")
+        );
+        store.close("t1", Some("merged"), 40).unwrap();
+        assert_eq!(store.list(false).unwrap().len(), 1);
+        assert_eq!(store.list(true).unwrap().len(), 2);
+        assert!(store.find_open_by_source("item-1").unwrap().is_none());
+        let reopened = create(&store, "Release review again", "item-1");
+        assert_eq!(reopened.id, "t3");
+        assert!(matches!(
+            store.note("t9", "x", 50),
+            Err(TrackError::Missing(_))
+        ));
+    }
+
+    #[test]
+    fn replies_are_proposed_once_and_close_after_a_decision() {
+        let store = TrackStore::in_memory().unwrap();
+        create(&store, "Question", "q");
+        let reply = Reply {
+            target: "thread".into(),
+            draft: "Yes.".into(),
+        };
+        let proposal = Upsert {
+            id: Some("t1".into()),
+            reply: Some(Some(reply)),
+            ..Upsert::default()
+        };
+        assert!(store.upsert(proposal.clone(), 20).unwrap().reply_proposed);
+        assert!(!store.upsert(proposal.clone(), 21).unwrap().reply_proposed);
+        let edited = store
+            .set_draft("t1", "Yes, tomorrow.", 22)
+            .unwrap()
+            .unwrap();
+        assert_eq!(edited.open_reply().unwrap().draft, "Yes, tomorrow.");
+        store
+            .set_reply_state("t1", ReplyState::Sent, 23)
+            .unwrap()
+            .unwrap();
+        assert!(
+            store
+                .set_reply_state("t1", ReplyState::Sent, 24)
+                .unwrap()
+                .is_none()
+        );
+        assert!(store.set_draft("t1", "late", 25).unwrap().is_none());
+        assert!(store.upsert(proposal, 26).unwrap().reply_proposed);
+    }
+
+    #[test]
+    fn cards_and_edits_map_messages_to_tracks() {
+        let store = TrackStore::in_memory().unwrap();
+        create(&store, "A", "a");
+        store.bind_card(100, "t1").unwrap();
+        assert_eq!(store.card(100).as_deref(), Some("t1"));
+        assert_eq!(store.card(101), None);
+        store.begin_edit(100, 105).unwrap();
+        assert_eq!(store.take_edit(105).unwrap().as_deref(), Some("t1"));
+        assert_eq!(store.take_edit(100).unwrap(), None);
+    }
+}

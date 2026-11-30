@@ -23,8 +23,10 @@ pub mod sessions;
 pub mod smoke;
 pub mod store;
 pub mod telegram;
+pub mod tracks;
 pub mod watch;
 pub mod workspace;
+pub mod writes;
 
 use std::sync::Arc;
 
@@ -80,6 +82,7 @@ pub struct Prepared {
     pub config: InstanceConfig,
     pub runtime: Arc<runtime::Runtime>,
     pub bb_token: Option<String>,
+    pub tracks_token: Option<String>,
 }
 
 pub async fn prepare(mut base: InstanceConfig) -> anyhow::Result<Prepared> {
@@ -99,6 +102,10 @@ pub async fn prepare(mut base: InstanceConfig) -> anyhow::Result<Prepared> {
     if let Some(token) = &bb_token {
         bb_tools::register(&mut base, token);
     }
+    let tracks_token = base.tracks.as_ref().map(|_| bb_tools::new_token());
+    if let Some(token) = &tracks_token {
+        tracks::register(&mut base, token);
+    }
     base.validate()?;
     if let Some(process) = base.process() {
         helpers::verify(process, &base.state_dir)
@@ -116,6 +123,7 @@ pub async fn prepare(mut base: InstanceConfig) -> anyhow::Result<Prepared> {
         config,
         runtime,
         bb_token,
+        tracks_token,
     })
 }
 
@@ -127,6 +135,7 @@ pub async fn serve(
         config,
         runtime,
         bb_token,
+        tracks_token,
     } = prepare(config).await?;
     let api = config
         .api
@@ -177,6 +186,27 @@ pub async fn serve(
         let _first = host.watches.set(Arc::clone(&watches));
         Some(watches)
     };
+    let tracks = match (&config.tracks, tracks_token) {
+        (Some(settings), Some(token)) => {
+            let tracks = tracks::Tracks::start(
+                Arc::clone(&host),
+                Arc::clone(&chat),
+                token,
+                watch::system_clock(),
+            )?;
+            let _first = host.tracks.set(Arc::clone(&tracks));
+            let listener = tokio::net::TcpListener::bind(&settings.listen).await?;
+            let router = Arc::clone(&tracks).router();
+            let stopping = stop.clone();
+            tokio::spawn(async move {
+                let _ = axum::serve(listener, router)
+                    .with_graceful_shutdown(async move { stopping.cancelled().await })
+                    .await;
+            });
+            Some(tracks)
+        }
+        _ => None,
+    };
     let restart = runtime.restart_token();
     if let Some(telegram) = config.telegram.clone() {
         let token = env_value(&telegram.token_env)?;
@@ -208,6 +238,9 @@ pub async fn serve(
         if watches.is_some() {
             menu.push(("watch".to_owned(), watch::text::COMMAND_TEXT.to_owned()));
         }
+        if tracks.is_some() {
+            menu.push(("sync".to_owned(), tracks::text::COMMAND_TEXT.to_owned()));
+        }
         let mut bot = telegram::TelegramBot::new(
             client,
             Arc::clone(&host),
@@ -231,6 +264,13 @@ pub async fn serve(
                 owner,
             )));
             bot = bot.with_watches(Arc::clone(watches));
+        }
+        if let Some(tracks) = &tracks {
+            tracks.set_delivery(Arc::new(telegram::TelegramDelivery::new(
+                bot.client(),
+                owner,
+            )));
+            bot = bot.with_tracks(Arc::clone(tracks));
         }
         tokio::spawn(bot.run(stop.clone()));
         let notifier_client = Arc::new(telegram::TelegramClient::new(

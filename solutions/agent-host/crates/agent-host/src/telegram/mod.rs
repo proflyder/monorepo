@@ -118,6 +118,7 @@ pub struct TelegramBot {
     options: Arc<BotOptions>,
     flow: Arc<std::sync::Mutex<Option<Arc<LoginFlow>>>>,
     watches: Option<Arc<crate::watch::Watches>>,
+    tracks: Option<Arc<crate::tracks::Tracks>>,
 }
 
 enum LoginTarget {
@@ -176,6 +177,7 @@ pub enum Command {
     Cancel,
     Login(String),
     Watch(String),
+    Sync,
 }
 
 #[must_use]
@@ -274,6 +276,7 @@ fn command_of(command: &str) -> Option<Command> {
                 .unwrap_or_default()
                 .to_owned(),
         )),
+        "sync" => Some(Command::Sync),
         "watch" => Some(Command::Watch(
             command
                 .split_whitespace()
@@ -403,7 +406,14 @@ impl TelegramBot {
             options: Arc::new(options),
             flow: Arc::default(),
             watches: None,
+            tracks: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_tracks(mut self, tracks: Arc<crate::tracks::Tracks>) -> Self {
+        self.tracks = Some(tracks);
+        self
     }
 
     #[must_use]
@@ -635,10 +645,20 @@ impl TelegramBot {
             } => match self.login_flow() {
                 Some(flow) if flow.answer(&text).await => self.say(chat, LOGIN_ANSWER_TEXT).await,
                 _ => {
+                    if let Some(card) = reply_to
+                        && self.replace_draft(card, &text).await
+                    {
+                        return;
+                    }
                     let card_turn = reply_to.and_then(|card| {
-                        self.watches
+                        self.tracks
                             .as_ref()
-                            .and_then(|watches| watches.reply_turn(card, &text))
+                            .and_then(|tracks| tracks.reply_turn(card, &text))
+                            .or_else(|| {
+                                self.watches
+                                    .as_ref()
+                                    .and_then(|watches| watches.reply_turn(card, &text))
+                            })
                     });
                     match card_turn {
                         Some(turn) => {
@@ -666,20 +686,98 @@ impl TelegramBot {
             Command::Cancel => self.cancel(chat).await,
             Command::Login(target) => self.login(chat, target).await,
             Command::Watch(args) => self.watch(chat, args).await,
+            Command::Sync => self.sync(chat).await,
         }
     }
 
-    async fn act(&self, chat: i64, callback: &str, message: i64, action: &str) {
-        let turn = self
+    async fn sync(&self, chat: i64) {
+        match &self.tracks {
+            Some(tracks) => {
+                tracks.sync().await;
+            }
+            None => self.say(chat, crate::tracks::text::NONE_TEXT).await,
+        }
+    }
+
+    async fn replace_draft(&self, message: i64, text: &str) -> bool {
+        if let Some(tracks) = &self.tracks
+            && tracks.replace_draft(message, text).await
+        {
+            return true;
+        }
+        match &self.watches {
+            Some(watches) => watches.replace_draft(message, text).await,
+            None => false,
+        }
+    }
+
+    async fn promote(&self, callback: &str, message: i64) {
+        let found = self
             .watches
             .as_ref()
-            .and_then(|watches| watches.action_turn(message, action));
-        let Some(turn) = turn else {
-            let _ = self
-                .client
-                .answer_callback(callback, crate::watch::text::ACTION_GONE_TEXT)
-                .await;
-            return;
+            .and_then(|watches| watches.card(message));
+        let notice = match (&self.tracks, found) {
+            (Some(tracks), Some((watch, item))) => {
+                tracks.promote(&watch.session_title, &item).await
+            }
+            _ => None,
+        };
+        let notice = notice.unwrap_or_else(|| crate::watch::text::ACTION_GONE_TEXT.to_owned());
+        let _ = self.client.answer_callback(callback, &notice).await;
+    }
+
+    async fn act(&self, chat: i64, callback: &str, message: i64, action: &str) {
+        use crate::watch::Pressed;
+        if action == crate::watch::PROMOTE_ACTION {
+            return self.promote(callback, message).await;
+        }
+        let on_track = self.tracks.as_ref().filter(|tracks| tracks.owns(message));
+        let pressed = on_track.map_or_else(
+            || {
+                self.watches
+                    .as_ref()
+                    .and_then(|watches| watches.press(message, action))
+            },
+            |tracks| tracks.press(message, action),
+        );
+        let turn = match pressed {
+            Some(Pressed::Turn(turn)) => turn,
+            Some(Pressed::Notice(notice)) => {
+                let _ = self.client.answer_callback(callback, &notice).await;
+                let _ = self.client.send_message(chat, &notice, Some(message)).await;
+                return;
+            }
+            Some(Pressed::Edit) => {
+                let _ = self
+                    .client
+                    .answer_callback(callback, crate::watch::text::EDIT_LABEL)
+                    .await;
+                let Ok(prompt) = self
+                    .client
+                    .send_message(chat, crate::watch::text::EDIT_PROMPT_TEXT, Some(message))
+                    .await
+                else {
+                    return;
+                };
+                match on_track {
+                    Some(tracks) => {
+                        tracks.begin_edit(message, prompt);
+                    }
+                    None => {
+                        if let Some(watches) = &self.watches {
+                            watches.begin_edit(message, prompt);
+                        }
+                    }
+                }
+                return;
+            }
+            None => {
+                let _ = self
+                    .client
+                    .answer_callback(callback, crate::watch::text::ACTION_GONE_TEXT)
+                    .await;
+                return;
+            }
         };
         let started = fill(
             crate::watch::text::ACTION_STARTED_TEXT,

@@ -1,0 +1,521 @@
+pub mod mcp;
+pub mod store;
+pub mod text;
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use home_chat::{Chat, SystemSession};
+use serde::Deserialize;
+use serde_json::json;
+
+pub use store::{ReplyState, Track, TrackReply, TrackStatus, TrackStore, Upsert};
+
+use crate::config::{InstanceConfig, McpServer};
+use crate::host::Host;
+use crate::telegram::fill;
+use crate::watch::{
+    self, Card, Clock, Delivery, EDIT_ACTION, Item, Pressed, SEND_ACTION, SKIP_ACTION, WatchTurn,
+};
+use crate::writes;
+
+pub const SERVER: &str = "tracks";
+pub const TOKEN_ENV: &str = "AGENT_HOST_TRACKS_MCP_TOKEN";
+pub const TOOL_PATTERN: &str = "mcp__tracks__*";
+pub const CHANNEL: &str = "tracks";
+pub const SESSION: &str = "tracks";
+pub const REPLY_CHANNEL: &str = "tracks.action.reply";
+pub const REFRESH_ACTION: &str = "track-refresh";
+pub const NEXT_ACTION: &str = "track-next";
+pub const CLOSE_ACTION: &str = "track-close";
+pub const PROPOSE_ACTION: &str = "track-propose";
+const DATABASE: &str = "tracks.sqlite";
+const CARDS_SHOWN: usize = 20;
+const DEFAULT_TITLE: &str = "Tracks";
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TracksConfig {
+    pub listen: String,
+    #[serde(default = "default_title")]
+    pub session_title: String,
+    #[serde(default)]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub connectors: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OverlayTracks {
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub connectors: Vec<String>,
+}
+
+fn default_title() -> String {
+    DEFAULT_TITLE.to_owned()
+}
+
+impl TracksConfig {
+    pub fn merge(&mut self, extra: &OverlayTracks) {
+        self.tools.extend(extra.tools.iter().cloned());
+        self.connectors.extend(extra.connectors.iter().cloned());
+    }
+}
+
+pub fn validate(config: &InstanceConfig) -> Result<(), String> {
+    let Some(tracks) = &config.tracks else {
+        return Ok(());
+    };
+    if !crate::config::is_loopback(&tracks.listen) {
+        return Err("tracks.listen must be a loopback address".into());
+    }
+    if tracks.session_title.trim().is_empty() {
+        return Err("tracks.session_title must not be empty".into());
+    }
+    if config
+        .mcp_servers
+        .get(SERVER)
+        .is_some_and(|server| !server.builtin)
+    {
+        return Err(format!(
+            "mcp_servers.{SERVER} is reserved for the built-in track tools"
+        ));
+    }
+    if tracks
+        .tools
+        .iter()
+        .chain(&tracks.connectors)
+        .any(|pattern| pattern.trim().is_empty())
+    {
+        return Err("tracks: tool patterns must not be empty".into());
+    }
+    if !tracks.connectors.is_empty() {
+        watch::check_connectors(config, "tracks")?;
+    }
+    Ok(())
+}
+
+pub fn install_channels(config: &mut InstanceConfig) -> Result<(), String> {
+    let Some(tracks) = config.tracks.clone() else {
+        return Ok(());
+    };
+    for name in [CHANNEL, REPLY_CHANNEL] {
+        if config.channels.contains_key(name) {
+            return Err(format!("channels.{name} is reserved for tracks"));
+        }
+    }
+    let base = watch::base_channel(config, tracks.channel.as_ref())
+        .ok_or("tracks: no channel to run in")?;
+    let channel = watch::derive_channel(config, &base, &tracks.tools, &tracks.connectors)
+        .map_err(|error| format!("tracks: {error}"))?;
+    let mut reply = channel.clone();
+    reply.write_scopes = vec![format!("{}{}", writes::ACTION_SCOPE, writes::REPLY_ACTION)];
+    config.channels.insert(CHANNEL.to_owned(), channel);
+    config.channels.insert(REPLY_CHANNEL.to_owned(), reply);
+    Ok(())
+}
+
+pub fn register(config: &mut InstanceConfig, token: &str) {
+    let Some(tracks) = &config.tracks else {
+        return;
+    };
+    let mut headers = BTreeMap::new();
+    headers.insert(
+        "Authorization".to_owned(),
+        format!("Bearer ${{{TOKEN_ENV}}}"),
+    );
+    config.mcp_servers.insert(
+        SERVER.to_owned(),
+        McpServer {
+            url: format!("http://{}/mcp", tracks.listen),
+            token_env: None,
+            headers,
+            builtin: true,
+            description: Some("the owner's long-running tracks".to_owned()),
+            login: None,
+        },
+    );
+    if let Some(process) = config.process_mut() {
+        process
+            .secret_env
+            .0
+            .insert(TOKEN_ENV.to_owned(), token.to_owned());
+    }
+}
+
+#[must_use]
+pub fn status_label(status: TrackStatus) -> &'static str {
+    match status {
+        TrackStatus::WaitingMe => text::WAITING_ME,
+        TrackStatus::WaitingOthers => text::WAITING_OTHERS,
+        TrackStatus::InProgress => text::IN_PROGRESS,
+        TrackStatus::Done => text::DONE,
+    }
+}
+
+#[must_use]
+pub fn card_text(track: &Track) -> String {
+    let mut lines = vec![
+        format!("[{}] {}", track.id, track.title),
+        fill(text::STATUS_LINE, &[("status", status_label(track.status))]),
+    ];
+    if !track.next_step.trim().is_empty() {
+        lines.push(fill(text::NEXT_LINE, &[("next", track.next_step.trim())]));
+    }
+    let links: Vec<String> = track
+        .links
+        .iter()
+        .map(|link| match link.label.trim() {
+            "" => link.url.trim().to_owned(),
+            label => format!("{label}: {}", link.url.trim()),
+        })
+        .collect();
+    if !links.is_empty() {
+        lines.push(String::new());
+        lines.extend(links);
+    }
+    if let Some(reply) = track.open_reply() {
+        lines.push(String::new());
+        lines.push(watch::reply_text(&reply.reply()));
+    }
+    lines.join("\n")
+}
+
+#[must_use]
+pub fn summary_text(tracks: &[Track]) -> String {
+    if tracks.is_empty() {
+        return text::EMPTY_TEXT.to_owned();
+    }
+    let mut lines = vec![fill(
+        text::SUMMARY_HEADER,
+        &[("count", &tracks.len().to_string())],
+    )];
+    for status in TrackStatus::OPEN {
+        let group: Vec<&Track> = tracks
+            .iter()
+            .filter(|track| track.status == status)
+            .collect();
+        if group.is_empty() {
+            continue;
+        }
+        lines.push(String::new());
+        lines.push(format!("{} ({}):", status_label(status), group.len()));
+        for track in group {
+            let next = if track.next_step.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" — {}", track.next_step.trim())
+            };
+            lines.push(format!("• {} {}{next}", track.id, track.title));
+        }
+    }
+    lines.join("\n")
+}
+
+fn track_context(track: &Track) -> String {
+    serde_json::to_string_pretty(track).unwrap_or_else(|_| track.id.clone())
+}
+
+pub struct Tracks {
+    pub store: TrackStore,
+    host: Arc<Host>,
+    chat: Arc<Chat>,
+    pub(crate) token: String,
+    pub(crate) clock: Clock,
+    delivery: Mutex<Option<Arc<dyn Delivery>>>,
+}
+
+impl Tracks {
+    pub fn start(
+        host: Arc<Host>,
+        chat: Arc<Chat>,
+        token: String,
+        clock: Clock,
+    ) -> anyhow::Result<Arc<Self>> {
+        let store = TrackStore::open(&host.config.state_dir.join(DATABASE))?;
+        Self::with_store(host, chat, store, token, clock)
+    }
+
+    pub fn with_store(
+        host: Arc<Host>,
+        chat: Arc<Chat>,
+        store: TrackStore,
+        token: String,
+        clock: Clock,
+    ) -> anyhow::Result<Arc<Self>> {
+        let title = host
+            .config
+            .tracks
+            .as_ref()
+            .map_or_else(default_title, |tracks| tracks.session_title.clone());
+        chat.ensure_system_session(
+            &SystemSession {
+                id: SESSION.to_owned(),
+                title,
+            },
+            home_chat::model::SessionKind::Watch,
+        )
+        .map_err(|key| anyhow::anyhow!("tracks: {}", key.as_str()))?;
+        Ok(Arc::new(Self {
+            store,
+            host,
+            chat,
+            token,
+            clock,
+            delivery: Mutex::new(None),
+        }))
+    }
+
+    pub fn set_delivery(&self, delivery: Arc<dyn Delivery>) {
+        *self.delivery.lock().unwrap_or_else(PoisonError::into_inner) = Some(delivery);
+    }
+
+    fn delivery(&self) -> Option<Arc<dyn Delivery>> {
+        self.delivery
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn now(&self) -> i64 {
+        (self.clock)()
+    }
+
+    #[must_use]
+    pub fn actions(track: &Track) -> Vec<(String, String)> {
+        let mut actions: Vec<(String, String)> = [
+            (REFRESH_ACTION, text::REFRESH_LABEL),
+            (NEXT_ACTION, text::NEXT_LABEL),
+            (CLOSE_ACTION, text::CLOSE_LABEL),
+            (PROPOSE_ACTION, text::PROPOSE_LABEL),
+        ]
+        .into_iter()
+        .map(|(id, label)| (id.to_owned(), label.to_owned()))
+        .collect();
+        if track.open_reply().is_some() {
+            actions.extend(watch::reply_buttons());
+        }
+        actions
+    }
+
+    pub async fn show(&self, track: &Track, reply_to: Option<i64>) -> Option<i64> {
+        let text = card_text(track);
+        let _posted = self.chat.post(SESSION, &text);
+        let delivery = self.delivery()?;
+        let card = Card {
+            watch: SERVER.to_owned(),
+            key: track.id.clone(),
+            text,
+            actions: Self::actions(track),
+            reply_to,
+        };
+        let message = delivery.card(&card).await?;
+        if let Err(error) = self.store.bind_card(message, &track.id) {
+            eprintln!(
+                "{}",
+                json!({ "event": "track_card_not_bound", "track": track.id, "error": error.to_string() })
+            );
+        }
+        Some(message)
+    }
+
+    #[must_use]
+    pub fn summary(&self) -> String {
+        summary_text(&self.store.list(false).unwrap_or_default())
+    }
+
+    pub async fn sync(&self) -> usize {
+        let open = self.store.list(false).unwrap_or_default();
+        let mut summary = summary_text(&open);
+        if open.len() > CARDS_SHOWN {
+            summary.push_str("\n\n");
+            summary.push_str(&fill(
+                text::MORE_TEXT,
+                &[
+                    ("count", &(open.len() - CARDS_SHOWN).to_string()),
+                    ("shown", &CARDS_SHOWN.to_string()),
+                ],
+            ));
+        }
+        let _posted = self.chat.post(SESSION, &summary);
+        if let Some(delivery) = self.delivery() {
+            delivery.escalate(&summary).await;
+        }
+        let mut shown = 0;
+        for track in open.iter().take(CARDS_SHOWN) {
+            if self.show(track, None).await.is_some() {
+                shown += 1;
+            }
+        }
+        shown
+    }
+
+    #[must_use]
+    pub fn owns(&self, message: i64) -> bool {
+        self.store.card(message).is_some()
+    }
+
+    fn card_track(&self, message: i64) -> Option<Track> {
+        self.store
+            .card(message)
+            .and_then(|id| self.store.get(&id).ok())
+    }
+
+    fn turn(&self, label: &str, prompt: &str, track: &Track) -> WatchTurn {
+        WatchTurn {
+            session: SESSION.to_owned(),
+            label: label.to_owned(),
+            text: format!(
+                "{}\n\n{}\n{}",
+                prompt.trim(),
+                text::TRACK_HEADER,
+                track_context(track)
+            ),
+        }
+    }
+
+    #[must_use]
+    pub fn press(&self, message: i64, action: &str) -> Option<Pressed> {
+        let track = self.card_track(message)?;
+        let now = self.now();
+        match action {
+            REFRESH_ACTION => Some(Pressed::Turn(self.turn(
+                text::REFRESH_LABEL,
+                text::REFRESH_PROMPT,
+                &track,
+            ))),
+            NEXT_ACTION => Some(Pressed::Turn(self.turn(
+                text::NEXT_LABEL,
+                text::NEXT_PROMPT,
+                &track,
+            ))),
+            PROPOSE_ACTION => Some(Pressed::Turn(self.turn(
+                text::PROPOSE_LABEL,
+                text::PROPOSE_PROMPT,
+                &track,
+            ))),
+            CLOSE_ACTION => {
+                self.store.close(&track.id, None, now).ok()?;
+                Some(Pressed::Notice(fill(
+                    text::CLOSED_TEXT,
+                    &[("id", &track.id)],
+                )))
+            }
+            SEND_ACTION => {
+                let Some(reply) = track.open_reply().map(TrackReply::reply) else {
+                    return Some(Pressed::Notice(watch::text::CLOSED_REPLY_TEXT.to_owned()));
+                };
+                self.store
+                    .set_reply_state(&track.id, ReplyState::Sent, now)
+                    .ok()??;
+                self.host.route_next_turn(SESSION, REPLY_CHANNEL);
+                Some(Pressed::Turn(WatchTurn {
+                    session: SESSION.to_owned(),
+                    label: watch::text::SEND_LABEL_STARTED.to_owned(),
+                    text: watch::send_turn_text(&reply),
+                }))
+            }
+            SKIP_ACTION => {
+                let skipped = self
+                    .store
+                    .set_reply_state(&track.id, ReplyState::Skipped, now)
+                    .ok()?;
+                Some(Pressed::Notice(
+                    if skipped.is_some() {
+                        watch::text::SKIPPED_TEXT
+                    } else {
+                        watch::text::CLOSED_REPLY_TEXT
+                    }
+                    .to_owned(),
+                ))
+            }
+            EDIT_ACTION => Some(if track.open_reply().is_some() {
+                Pressed::Edit
+            } else {
+                Pressed::Notice(watch::text::CLOSED_REPLY_TEXT.to_owned())
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn begin_edit(&self, card: i64, prompt: i64) -> bool {
+        self.owns(card) && self.store.begin_edit(card, prompt).is_ok()
+    }
+
+    pub async fn replace_draft(&self, message: i64, draft: &str) -> bool {
+        let Ok(Some(id)) = self.store.take_edit(message) else {
+            return false;
+        };
+        let Ok(Some(track)) = self.store.set_draft(&id, draft, self.now()) else {
+            return false;
+        };
+        self.show(&track, Some(message)).await;
+        true
+    }
+
+    #[must_use]
+    pub fn reply_turn(&self, message: i64, owner_text: &str) -> Option<WatchTurn> {
+        let track = self.card_track(message)?;
+        let mut turn = self.turn("", text::REPLY_CONTEXT, &track);
+        turn.text = format!("{}\n\n{} {owner_text}", turn.text, text::OWNER_HEADER);
+        Some(turn)
+    }
+
+    pub async fn absorb(&self, source: &str, item: &Item) -> bool {
+        let Ok(Some(track)) = self.store.find_open_by_source(&item.key) else {
+            return false;
+        };
+        let title = if item.title.trim().is_empty() {
+            item.key.as_str()
+        } else {
+            item.title.trim()
+        };
+        let request = Upsert {
+            id: Some(track.id.clone()),
+            note: Some(fill(
+                text::ABSORBED_NOTE,
+                &[("source", source), ("title", title)],
+            )),
+            reply: item.reply.clone().map(Some),
+            ..Upsert::default()
+        };
+        match self.store.upsert(request, self.now()) {
+            Ok(upserted) => {
+                if upserted.reply_proposed {
+                    self.show(&upserted.track, None).await;
+                }
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    pub async fn promote(&self, source: &str, item: &Item) -> Option<String> {
+        let title = if item.title.trim().is_empty() {
+            item.key.clone()
+        } else {
+            item.title.trim().to_owned()
+        };
+        let next_step = [item.verdict.trim(), item.summary.trim()]
+            .into_iter()
+            .find(|text| !text.is_empty())
+            .map(str::to_owned);
+        let request = Upsert {
+            title: Some(title),
+            next_step,
+            links: Some(item.links.clone()),
+            sources: vec![item.key.clone()],
+            note: Some(fill(text::PROMOTED_NOTE, &[("source", source)])),
+            reply: item.reply.clone().map(Some),
+            ..Upsert::default()
+        };
+        let upserted = self.store.upsert(request, self.now()).ok()?;
+        self.show(&upserted.track, None).await;
+        Some(fill(text::PROMOTED_TEXT, &[("id", &upserted.track.id)]))
+    }
+}

@@ -14,9 +14,10 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 pub use config::{
-    CHANNEL_PREFIX, Followup, SESSION_PREFIX, WatchAction, WatchConfig, install_channels, validate,
+    CHANNEL_PREFIX, Followup, SESSION_PREFIX, WatchAction, WatchConfig, base_channel,
+    check_connectors, derive_channel, install_channels, validate,
 };
-pub use state::{Item, ItemStatus, Link, Report, WatchState};
+pub use state::{Item, ItemStatus, Link, Reply, Report, WatchState};
 
 use crate::host::Host;
 use crate::runner::{BoxFuture, Event, FailureKind, McpAuth, TurnInput};
@@ -119,6 +120,39 @@ pub trait Delivery: Send + Sync {
     fn card<'a>(&'a self, card: &'a Card) -> BoxFuture<'a, Option<i64>>;
 
     fn escalate<'a>(&'a self, text: &'a str) -> BoxFuture<'a, ()>;
+}
+
+pub const SEND_ACTION: &str = "reply-send";
+pub const EDIT_ACTION: &str = "reply-edit";
+pub const SKIP_ACTION: &str = "reply-skip";
+pub const PROMOTE_ACTION: &str = "to-track";
+
+#[must_use]
+pub fn reply_buttons() -> Vec<(String, String)> {
+    [
+        (SEND_ACTION, text::SEND_LABEL),
+        (EDIT_ACTION, text::EDIT_LABEL),
+        (SKIP_ACTION, text::SKIP_LABEL),
+    ]
+    .into_iter()
+    .map(|(id, label)| (id.to_owned(), label.to_owned()))
+    .collect()
+}
+
+#[must_use]
+pub fn send_turn_text(reply: &Reply) -> String {
+    format!(
+        "{}\n{}",
+        text::SEND_RULE,
+        json!({ "target": reply.target.trim(), "text": reply.draft })
+    )
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pressed {
+    Turn(WatchTurn),
+    Notice(String),
+    Edit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -252,7 +286,20 @@ pub fn card_text(item: &Item, mark: Option<&str>) -> String {
         lines.push(String::new());
         lines.extend(links);
     }
+    if let Some(reply) = &item.reply {
+        lines.push(String::new());
+        lines.push(reply_text(reply));
+    }
     home_chat::store::truncate(&lines.join("\n"), CARD_CHARS)
+}
+
+#[must_use]
+pub fn reply_text(reply: &Reply) -> String {
+    format!(
+        "{}\n{}",
+        fill(text::REPLY_LABEL, &[("target", reply.target.trim())]),
+        reply.draft.trim()
+    )
 }
 
 #[must_use]
@@ -629,6 +676,14 @@ impl Watches {
             if state.has_seen(&item.key) {
                 continue;
             }
+            if let Some(tracks) = self.host.tracks.get()
+                && tracks.absorb(&watch.session_title, &item).await
+            {
+                state.mark_seen(&item.key);
+                state.remember(item, None);
+                outcome.updated += 1;
+                continue;
+            }
             let card = self.deliver(watch, &item, None, None).await;
             state.mark_seen(&item.key);
             if item.status == ItemStatus::Pending {
@@ -697,18 +752,124 @@ impl Watches {
             );
         }
         let delivery = self.delivery()?;
+        let mut actions: Vec<(String, String)> = watch
+            .actions
+            .iter()
+            .map(|action| (action.id.clone(), action.label.clone()))
+            .collect();
+        if mark.is_none() {
+            if item.reply.is_some() {
+                actions.extend(reply_buttons());
+            }
+            if self.host.config.tracks.is_some() {
+                actions.push((PROMOTE_ACTION.to_owned(), text::PROMOTE_LABEL.to_owned()));
+            }
+        }
         let card = Card {
             watch: watch.id.clone(),
             key: item.key.clone(),
             text,
-            actions: watch
-                .actions
-                .iter()
-                .map(|action| (action.id.clone(), action.label.clone()))
-                .collect(),
+            actions,
             reply_to,
         };
         delivery.card(&card).await
+    }
+
+    fn card_state(&self, message: i64) -> Option<(WatchConfig, WatchState, String)> {
+        self.configs.iter().find_map(|watch| {
+            let state = self.state(&watch.id);
+            let key = state.cards.get(&message.to_string())?.clone();
+            state
+                .items
+                .contains_key(&key)
+                .then(|| (watch.clone(), state, key))
+        })
+    }
+
+    #[must_use]
+    pub fn press(&self, message: i64, action: &str) -> Option<Pressed> {
+        match action {
+            SEND_ACTION => {
+                let (watch, mut state, key) = self.card_state(message)?;
+                let reply = state.items.get(&key)?.reply.clone()?;
+                if !state.closed_replies.insert(key) {
+                    return Some(Pressed::Notice(text::CLOSED_REPLY_TEXT.to_owned()));
+                }
+                self.save(&watch.id, &state);
+                self.host
+                    .route_next_turn(&watch.session(), &watch.reply_channel());
+                Some(Pressed::Turn(WatchTurn {
+                    session: watch.session(),
+                    label: text::SEND_LABEL_STARTED.to_owned(),
+                    text: send_turn_text(&reply),
+                }))
+            }
+            SKIP_ACTION => {
+                let (watch, mut state, key) = self.card_state(message)?;
+                state.items.get(&key)?.reply.as_ref()?;
+                let fresh = state.closed_replies.insert(key);
+                self.save(&watch.id, &state);
+                Some(Pressed::Notice(
+                    if fresh {
+                        text::SKIPPED_TEXT
+                    } else {
+                        text::CLOSED_REPLY_TEXT
+                    }
+                    .to_owned(),
+                ))
+            }
+            EDIT_ACTION => {
+                let (_, state, key) = self.card_state(message)?;
+                state.items.get(&key)?.reply.as_ref()?;
+                Some(if state.closed_replies.contains(&key) {
+                    Pressed::Notice(text::CLOSED_REPLY_TEXT.to_owned())
+                } else {
+                    Pressed::Edit
+                })
+            }
+            _ => self.action_turn(message, action).map(Pressed::Turn),
+        }
+    }
+
+    pub fn begin_edit(&self, card: i64, prompt: i64) -> bool {
+        let Some((watch, mut state, _)) = self.card_state(card) else {
+            return false;
+        };
+        let card = card.to_string();
+        state.edits.insert(card.clone(), card.clone());
+        state.edits.insert(prompt.to_string(), card);
+        self.save(&watch.id, &state);
+        true
+    }
+
+    pub async fn replace_draft(&self, message: i64, draft: &str) -> bool {
+        let found = self.configs.iter().find_map(|watch| {
+            let state = self.state(&watch.id);
+            let card = state.edits.get(&message.to_string())?.clone();
+            Some((watch.clone(), state, card))
+        });
+        let Some((watch, mut state, card)) = found else {
+            return false;
+        };
+        state.edits.retain(|_, target| *target != card);
+        let Some(key) = state.cards.get(&card).cloned() else {
+            self.save(&watch.id, &state);
+            return false;
+        };
+        let Some(mut item) = state.items.get(&key).cloned() else {
+            self.save(&watch.id, &state);
+            return false;
+        };
+        let Some(reply) = item.reply.as_mut() else {
+            self.save(&watch.id, &state);
+            return false;
+        };
+        draft.trim().clone_into(&mut reply.draft);
+        let reply_to = card.parse().ok();
+        let shown = self.deliver(&watch, &item, None, reply_to).await;
+        state.remember(item, shown);
+        self.save(&watch.id, &state);
+        true
     }
 
     async fn escalate(&self, watch: &WatchConfig, state: &mut WatchState, failures: &[Failure]) {
