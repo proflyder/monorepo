@@ -296,6 +296,9 @@ pub enum ApiEvent {
         color: String,
         seconds: i32,
     },
+    Bluetooth {
+        action: String,
+    },
     Time {
         epoch: u32,
         posix_tz: String,

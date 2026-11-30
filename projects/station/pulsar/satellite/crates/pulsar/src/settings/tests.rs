@@ -371,7 +371,11 @@ fn wake_event_switches_round_trip() {
     assert!(!parsed.wake_recording);
     assert!(parsed.wake_dry_run);
     assert!(parsed.serialize().contains("wake_dry_run=1\n"));
-    assert!(parsed.serialize().ends_with("clock_colon_blink=1\n"));
+    assert!(
+        parsed
+            .serialize()
+            .ends_with("clock_colon_blink=1\nbluetooth_enabled=0\n")
+    );
 }
 
 #[test]
@@ -403,7 +407,10 @@ fn announce_volume_defaults_roundtrips_and_clamps() {
     let mut st = Settings::default();
     st.parse(b"unknown_old_setting=1\n");
     assert_eq!(st.announce_volume, 1.0);
-    assert!(st.serialize().ends_with("clock_colon_blink=1\n"));
+    assert!(
+        st.serialize()
+            .ends_with("clock_colon_blink=1\nbluetooth_enabled=0\n")
+    );
     for volume in [0.0, 0.25, 0.55, 1.0] {
         st.announce_volume = volume;
         let mut loaded = Settings::default();
@@ -478,4 +485,20 @@ fn clock_colon_blink_defaults_on_and_persists_disabled() {
     assert!(!restored.clock_colon_blink);
     restored.parse(b"clock_colon_blink=1\n");
     assert!(restored.clock_colon_blink);
+}
+
+#[test]
+fn bluetooth_defaults_off_and_persists_enabled() {
+    let mut s = Settings::default();
+    s.parse(b"volume2=0.2\n");
+    assert!(
+        !s.bluetooth_enabled,
+        "old files keep Bluetooth speaker mode off"
+    );
+    s.parse(b"bluetooth_enabled=1\n");
+    assert!(s.bluetooth_enabled);
+    let mut restored = Settings::default();
+    restored.parse(s.serialize().as_bytes());
+    assert!(restored.bluetooth_enabled);
+    assert!(restored.serialize().ends_with("bluetooth_enabled=1\n"));
 }

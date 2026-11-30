@@ -368,6 +368,7 @@ fn selftest_lists() -> (Capabilities, Vec<String>) {
             case_colors: true,
             voice_colors: true,
             zigbee: true,
+            bluetooth: false,
         },
         s(&[
             "Rainbow",
@@ -501,6 +502,7 @@ fn entity_table_snapshot() {
         case_colors: true,
         voice_colors: true,
         zigbee: true,
+        bluetooth: true,
     };
     let keys = |caps: &Capabilities| -> Vec<u32> {
         list_entities(caps, &all)
@@ -511,8 +513,8 @@ fn entity_table_snapshot() {
     assert_eq!(
         keys(&full),
         [
-            1, 2, 3, 43, 33, 20, 25, 28, 42, 32, 36, 37, 27, 39, 40, 41, 26, 29, 38, 31, 19, 4, 5,
-            6, 7, 8, 9, 34, 35, 10, 11, 12, 13, 16, 14, 15, 21, 22, 23, 24, 17, 18, 30
+            1, 2, 3, 43, 33, 20, 25, 28, 42, 44, 32, 36, 37, 27, 39, 40, 41, 26, 29, 38, 31, 19, 4,
+            5, 6, 7, 8, 9, 34, 35, 10, 11, 12, 13, 16, 14, 15, 21, 22, 23, 24, 45, 17, 18, 30, 46
         ]
     );
     let minimal = Capabilities::default();
@@ -525,10 +527,10 @@ fn entity_table_snapshot() {
 }
 
 #[test]
-fn table_keys_are_unique_and_cover_1_to_43() {
+fn table_keys_are_unique_and_cover_1_to_46() {
     let mut keys: Vec<u32> = ENTITIES.iter().map(|d| d.key.get()).collect();
     keys.sort_unstable();
-    assert_eq!(keys, (1..=43).collect::<Vec<_>>());
+    assert_eq!(keys, (1..=46).collect::<Vec<_>>());
 }
 
 #[test]
@@ -552,6 +554,7 @@ fn typed_ids_map_to_table_entries() {
             SwitchId::WakeDryRun,
             SwitchId::WakeSound,
             SwitchId::ClockColonBlink,
+            SwitchId::Bluetooth,
         ],
         SwitchId::key,
         EntityKindTag::Switch,
@@ -603,7 +606,7 @@ fn typed_ids_map_to_table_entries() {
     );
     check(&[EventId::Button], EventId::key, EntityKindTag::Event);
     check(
-        &[TextSensorId::Zigbee],
+        &[TextSensorId::Zigbee, TextSensorId::Bluetooth],
         TextSensorId::key,
         EntityKindTag::TextSensor,
     );
@@ -612,6 +615,7 @@ fn typed_ids_map_to_table_entries() {
             ActionId::ClockShowText,
             ActionId::ClockShowFace,
             ActionId::LedShow,
+            ActionId::Bluetooth,
         ],
         ActionId::key,
         EntityKindTag::Action,
@@ -626,6 +630,9 @@ fn typed_ids_map_to_table_entries() {
         SwitchId::ClockAutoBrightness.key(),
         SwitchId::WakeEventRecording.key(),
         SwitchId::WakeDryRun.key(),
+        SwitchId::WakeSound.key(),
+        SwitchId::ClockColonBlink.key(),
+        SwitchId::Bluetooth.key(),
         SensorId::Illuminance.key(),
         BinarySensorId::HwMicMute.key(),
         NumberId::ClockBrightness.key(),
@@ -647,9 +654,11 @@ fn typed_ids_map_to_table_entries() {
         ButtonId::WakeMissed.key(),
         EventId::Button.key(),
         TextSensorId::Zigbee.key(),
+        TextSensorId::Bluetooth.key(),
         ActionId::ClockShowText.key(),
         ActionId::ClockShowFace.key(),
         ActionId::LedShow.key(),
+        ActionId::Bluetooth.key(),
     ];
     keys.sort_unstable();
     let before = keys.len();

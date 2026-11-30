@@ -26,6 +26,12 @@ pub fn now_ms() -> i64 {
     sys::monotonic_ms()
 }
 
+pub fn audio_start_order() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MusicFrame {
     pub bands: [f32; 8],
@@ -53,4 +59,6 @@ pub enum ClockShot {
     Pause,
     Next,
     Previous,
+    BluetoothConnected,
+    BluetoothDisconnected,
 }

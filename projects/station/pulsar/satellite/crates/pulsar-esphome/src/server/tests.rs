@@ -50,6 +50,7 @@ fn all_caps() -> Capabilities {
         case_colors: true,
         voice_colors: true,
         zigbee: true,
+        bluetooth: false,
     }
 }
 

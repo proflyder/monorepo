@@ -31,6 +31,20 @@ pub fn spawn(
     server::spawn(id, cfg)
 }
 
+pub use transport::TcpListener as ApiListener;
+
+pub fn bind(port: u16) -> Result<ApiListener, SpawnError> {
+    ApiListener::bind(port)
+}
+
+pub fn spawn_bound(
+    listener: ApiListener,
+    id: DeviceIdentity,
+    cfg: ApiConfig,
+) -> Result<(ApiHandle, UnboundedReceiver<ApiEvent>), SpawnError> {
+    server::spawn_with(Box::new(listener), id, cfg)
+}
+
 #[derive(Clone)]
 pub struct ApiHandle {
     cmds: Handle<Cmd>,

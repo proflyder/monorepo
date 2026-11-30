@@ -414,7 +414,16 @@ fn volume_click_gating() {
 #[test]
 fn idle_and_auto_update() {
     use AutoUpdate::*;
-    let idle = |phase, a, r, m, ss, z| idle_for_update(phase, a, r, m, ss, z);
+    let idle = |phase, a, r, m, ss, z| idle_for_update(phase, a, r, m, ss, false, z);
+    assert!(!idle_for_update(
+        Phase::Idle,
+        false,
+        false,
+        PlayState::Idle,
+        false,
+        true,
+        false
+    ));
     assert!(idle(
         Phase::Idle,
         false,
@@ -765,4 +774,23 @@ fn capabilities_per_model() {
     let mini2 = pulsar_model::profile_from_compatible(b"yandex,station-mini2\0").unwrap();
     let c = capabilities(mini2, true, true, false, false, false);
     assert!(c.clock && c.lux && c.auto_brightness);
+}
+
+#[test]
+fn bluetooth_phrase_in_stt_text_needs_the_exact_command() {
+    for (text, want) in [
+        ("включи блютуз", Some(true)),
+        ("Включи Bluetooth.", Some(true)),
+        ("Рикардо, включи блютус", Some(true)),
+        ("выключи блютуз", Some(false)),
+        ("отключить bluetooth!", Some(false)),
+        ("блютуз", None),
+        ("включи", None),
+        ("включи свет", None),
+        ("выключи блютуз пожалуйста", None),
+        ("пожалуйста включи блютуз", None),
+        ("", None),
+    ] {
+        assert_eq!(stt_bluetooth(text), want, "{text:?}");
+    }
 }

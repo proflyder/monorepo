@@ -885,16 +885,12 @@ pub fn health_check(
             read_line("roll back to the previous binary? [Y/n] ")
         };
         if !ans.starts_with('n') && !ans.starts_with('N') {
-            let _ = adb.sh_to(
-                ui.out,
-                s,
-                &format!(
-                    "cd {DATA_DIR} && cp -p pulsar.prev pulsar.rb && mv pulsar pulsar.bad &&\n        mv pulsar.rb pulsar && sync && ./ctl.sh restart"
-                ),
-            );
-            ui.error(&format!(
-                "{s}: rolled back (bad binary kept as {DATA_DIR}/pulsar.bad)"
-            ));
+            match adb.sh_to(ui.out, s, &format!("{DATA_DIR}/ctl.sh rollback")) {
+                Ok(_) => ui.error(&format!(
+                    "{s}: rolled back (bad binary kept as {DATA_DIR}/pulsar.bad)"
+                )),
+                Err(e) => ui.error(&format!("{s}: rollback failed: {e}")),
+            }
         }
     }
     false

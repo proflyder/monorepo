@@ -84,6 +84,7 @@ fn switch_id(key: u32) -> Option<SwitchId> {
         k if k == key::SW_WAKE_DRY_RUN.get() => SwitchId::WakeDryRun,
         k if k == key::SW_WAKE_SOUND.get() => SwitchId::WakeSound,
         k if k == key::SW_CLOCK_COLON_BLINK.get() => SwitchId::ClockColonBlink,
+        k if k == key::SW_BLUETOOTH.get() => SwitchId::Bluetooth,
         _ => return None,
     })
 }
@@ -210,7 +211,9 @@ impl super::Server {
 
     fn on_switch_cmd(&mut self, payload: &[u8]) {
         let m: SwitchCommandRequest = decode(payload);
-        if let Some(id) = switch_id(m.key.unwrap_or(0)) {
+        if let Some(id) = switch_id(m.key.unwrap_or(0))
+            && (id != SwitchId::Bluetooth || self.cfg.capabilities.bluetooth)
+        {
             self.emit(ApiEvent::Switch(id, m.state.unwrap_or(false)));
         }
     }
@@ -306,15 +309,27 @@ impl super::Server {
         let args = &m.args;
         let want = if k == key::ACTION_LED_SHOW.get() {
             3
+        } else if k == key::ACTION_BT.get() {
+            1
         } else {
             2
         };
         if !(k == key::ACTION_CLOCK_TEXT.get()
             || k == key::ACTION_CLOCK_FACE.get()
-            || k == key::ACTION_LED_SHOW.get())
+            || k == key::ACTION_LED_SHOW.get()
+            || k == key::ACTION_BT.get())
             || args.len() != want
         {
             warn!("api: bad action call key={k} args={}", args.len());
+            return;
+        }
+        if k == key::ACTION_BT.get() {
+            let action = args[0].string_.as_deref().unwrap_or_default();
+            if self.cfg.capabilities.bluetooth && !action.is_empty() {
+                self.emit(ApiEvent::Bluetooth {
+                    action: action.to_owned(),
+                });
+            }
             return;
         }
         if k == key::ACTION_LED_SHOW.get() {

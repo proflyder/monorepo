@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use pulsar_arbiter::{ArbiterEvent, ArbiterHandle};
 use pulsar_audio::{FrontendEvent, FrontendHandle};
+use pulsar_bt::{BtEvent, BtHandle, BtProbe};
 use pulsar_call::{CallConfig, CallEvent, CallHandle, Downlink};
 use pulsar_clock::ClockHandle;
 use pulsar_esphome::{ApiConfig, ApiEvent, ApiHandle, DeviceIdentity, WakeWordInfo};
@@ -20,8 +21,8 @@ use tracing::{debug, error, info, warn};
 
 use super::logic::{self, Ports};
 use super::ports::{
-    Arbiter, Clock, Display, Frontend, HaLink, Leds, Mdns, Mixer as MixerPort, Player, Radio,
-    Sendspin, Updater,
+    Arbiter, Bluetooth, Clock, Display, Frontend, HaLink, Leds, Mdns, Mixer as MixerPort, Player,
+    Radio, Sendspin, Updater,
 };
 use super::{RICARDO_MODEL, Rx, WAKE_EVENTS_DIR, media, model_dir};
 use crate::settings::Store;
@@ -41,6 +42,17 @@ pub enum StartError {
     Ports,
     #[error("ESPHome API server failed to start")]
     Api(#[source] pulsar_esphome::SpawnError),
+}
+
+fn playback_spec(model: &DeviceProfile) -> pulsar_alsa::PlaybackSpec {
+    let playback = &model.audio.playback;
+    pulsar_alsa::PlaybackSpec {
+        pcm: playback.pcm,
+        gates: pulsar_alsa::OutputGates {
+            amp_enable_paths: playback.amp_enable_paths,
+            spk_mute_ctl: playback.spk_mute_ctl,
+        },
+    }
 }
 
 pub fn prepare_process(model: &DeviceProfile) {
@@ -159,9 +171,33 @@ impl Boot {
         }
     }
 
+    async fn probe_bluetooth(&self) -> Option<BtProbe> {
+        match pulsar_bt::probe(playback_spec(self.model)).await {
+            Ok(probe) => Some(probe),
+            Err(reason) => {
+                warn!("bluetooth: unavailable until Pulsar restarts: {reason}");
+                None
+            }
+        }
+    }
+
+    fn start_bluetooth(
+        &self,
+        probe: Option<BtProbe>,
+    ) -> Option<(BtHandle, UnboundedReceiver<BtEvent>)> {
+        let probe = probe?;
+        Some(pulsar_bt::spawn(
+            playback_spec(self.model),
+            self.store.bluetooth_enabled,
+            probe,
+        ))
+    }
+
     fn bind_api(
         &self,
+        listener: pulsar_esphome::ApiListener,
         lux_present: bool,
+        bluetooth: bool,
     ) -> Result<(ApiHandle, UnboundedReceiver<ApiEvent>), StartError> {
         let strings = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         let with_none = |l: Vec<String>| std::iter::once("None".to_owned()).chain(l).collect();
@@ -170,7 +206,7 @@ impl Boot {
             .clock
             .as_ref()
             .is_some_and(pulsar_clock::panel_present);
-        let capabilities = logic::capabilities(
+        let mut capabilities = logic::capabilities(
             self.model,
             panel_present,
             lux_present,
@@ -178,6 +214,7 @@ impl Boot {
             !self.voice_colors.is_empty(),
             self.zigbee.is_some(),
         );
+        capabilities.bluetooth = bluetooth;
         let cfg = ApiConfig {
             port: self.ports.api,
             capabilities,
@@ -202,7 +239,7 @@ impl Boot {
                 .map_or_else(Vec::new, |z| z.labels.clone()),
             key_path: Some(logic::in_dir(&self.dir, "api_key")),
         };
-        pulsar_esphome::spawn(self.id.clone(), cfg).map_err(StartError::Api)
+        pulsar_esphome::spawn_bound(listener, self.id.clone(), cfg).map_err(StartError::Api)
     }
 
     fn spawn_player(&self) -> (PlayerHandle, UnboundedReceiver<PlayerEvent>) {
@@ -485,12 +522,15 @@ pub struct Wired {
     pub persist_on_start: bool,
 }
 
-pub fn wire(model: &'static DeviceProfile, state_path: PathBuf) -> Result<Wired, StartError> {
+pub async fn wire(model: &'static DeviceProfile, state_path: PathBuf) -> Result<Wired, StartError> {
     let mut boot = Boot::load(model, state_path)?;
     pulsar_metrics::init(VERSION, model.identity.model_name);
     pulsar_metrics::start_http(boot.ports.metrics);
     let lux_rx = boot.open_sensor();
-    let (api, api_rx) = boot.bind_api(lux_rx.is_some())?;
+    let api_listener = pulsar_esphome::bind(boot.ports.api).map_err(StartError::Api)?;
+    let bt_probe = boot.probe_bluetooth().await;
+    let (api, api_rx) = boot.bind_api(api_listener, lux_rx.is_some(), bt_probe.is_some())?;
+    let bluetooth = boot.start_bluetooth(bt_probe);
     let (player, player_rx) = boot.spawn_player();
     let (arbiter, arbiter_rx) = boot.spawn_arbiter();
     let (mixer, clock, leds) = boot.start_hardware();
@@ -504,6 +544,7 @@ pub fn wire(model: &'static DeviceProfile, state_path: PathBuf) -> Result<Wired,
 
     let (sendspin_handle, sendspin_rx) = sendspin.unzip();
     let (radio_handle, radio_rx) = radio.unzip();
+    let (bt_handle, bt_rx) = bluetooth.unzip();
     let hw_mic_muted = input.as_ref().is_some_and(InputHandle::hw_muted);
     let Boot {
         ports: _,
@@ -524,6 +565,7 @@ pub fn wire(model: &'static DeviceProfile, state_path: PathBuf) -> Result<Wired,
         deps: super::ports::Deps {
             sendspin: sendspin_handle.map(|h| Box::new(h) as Box<dyn Sendspin>),
             radio: radio_handle.map(|h| Box::new(h) as Box<dyn Radio>),
+            bluetooth: bt_handle.map(|h| Box::new(h) as Box<dyn Bluetooth>),
             updater: Box::new(updater) as Box<dyn Updater>,
             arbiter: Box::new(arbiter) as Box<dyn Arbiter>,
             _input: input,
@@ -547,6 +589,7 @@ pub fn wire(model: &'static DeviceProfile, state_path: PathBuf) -> Result<Wired,
             lux: lux_rx,
             sendspin: sendspin_rx,
             zigbee: radio_rx,
+            bluetooth: bt_rx,
             updater: Some(updater_rx),
             call: Some(call_rx),
         },

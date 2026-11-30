@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use pulsar_audio::Outcome;
+use pulsar_bt::{BtAction, BtEvent, BtState, Playback};
 use pulsar_clock::{ClockFace, ClockMusicStyle};
 use pulsar_core::{MusicFrame, UiState};
 use pulsar_esphome::{
@@ -18,8 +19,8 @@ use pulsar_update::{Release, RequestId};
 use tokio::sync::mpsc::unbounded_channel;
 
 use super::ports::{
-    Arbiter, Call, Clock, Display, Frontend, HaLink, Leds, Mdns, Mixer, Player, Radio, Sendspin,
-    Updater,
+    Arbiter, Bluetooth, Call, Clock, Display, Frontend, HaLink, Leds, Mdns, Mixer, Player, Radio,
+    Sendspin, Updater,
 };
 use super::wake::ClaimToken;
 use super::{Controller, Pending, RunMetric, Tk, wiring};
@@ -105,6 +106,11 @@ impl Player for FakePlayer {
 
     fn set_channel_gain(&self, ch: Channel, gain: f32) {
         self.rec.push(format!("player.gain {ch:?} {gain}"));
+    }
+
+    fn stop_music_before(&self, order: u64) -> Option<PlayId> {
+        self.rec.push(format!("player.stop_music_before {order}"));
+        None
     }
 }
 
@@ -324,6 +330,14 @@ impl Leds for FakeLeds {
         self.rec.push(format!("leds.muted {muted}"));
     }
 
+    fn set_bt_pairing(&self, pairing: bool) {
+        self.rec.push(format!("leds.bt_pairing {pairing}"));
+    }
+
+    fn show_bt_link(&self, connected: bool) {
+        self.rec.push(format!("leds.bt_link {connected}"));
+    }
+
     fn set_user_light(&self, on: bool, color: Rgb, brightness: f32, effect: Effect, ms: u32) {
         self.rec.push(format!(
             "leds.light {on} {color:?} {brightness} {effect:?} {ms}"
@@ -530,12 +544,53 @@ impl Sendspin for FakeSendspin {
         self.rec.push("sendspin.yield".into());
     }
 
+    fn pause_for_bluetooth(&self) {
+        self.rec.push("sendspin.pause_for_bluetooth".into());
+    }
+
     fn confirm_pairing_window(&self) {
         self.rec.push("sendspin.pairing".into());
     }
 
     fn goodbye_restart(&self) {
         self.rec.push("sendspin.goodbye".into());
+    }
+}
+
+struct FakeBluetooth {
+    rec: Rc<Rec>,
+    state: Rc<RefCell<BtState>>,
+}
+
+impl Bluetooth for FakeBluetooth {
+    fn state(&self) -> BtState {
+        self.state.borrow().clone()
+    }
+
+    fn playing(&self) -> bool {
+        let state = self.state.borrow();
+        state.admitted && state.playback == Some(Playback::Playing)
+    }
+
+    fn set_enabled(&self, on: bool) {
+        self.state.borrow_mut().enabled = on;
+        self.rec.push(format!("bt.enabled {on}"));
+    }
+
+    fn avr(&self, action: BtAction) {
+        self.rec.push(format!("bt.avr {action:?}"));
+    }
+
+    fn set_gain(&self, gain: f32) {
+        self.rec.push(format!("bt.gain {gain}"));
+    }
+
+    fn preempt_before(&self, order: u64) {
+        self.rec.push(format!("bt.preempt_before {order}"));
+    }
+
+    fn admit(&self, starts: u64) {
+        self.rec.push(format!("bt.admit {starts}"));
     }
 }
 
@@ -575,6 +630,7 @@ struct Fixture {
     arb_ok: Rc<Cell<bool>>,
     call_phase: Rc<Cell<pulsar_call::CallPhase>>,
     call_muted: Rc<Cell<bool>>,
+    bt: Rc<RefCell<BtState>>,
 }
 
 impl Drop for Fixture {
@@ -594,14 +650,18 @@ impl Fixture {
 }
 
 fn controller() -> Fixture {
-    build(None)
+    build(None, false)
 }
 
 fn controller_with_radio() -> Fixture {
-    build(Some(Box::new(FakeRadio)))
+    build(Some(Box::new(FakeRadio)), false)
 }
 
-fn build(radio: Option<Box<dyn Radio>>) -> Fixture {
+fn controller_with_bluetooth() -> Fixture {
+    build(None, true)
+}
+
+fn build(radio: Option<Box<dyn Radio>>, bluetooth: bool) -> Fixture {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
         "pulsar-controller-{}-{}",
@@ -619,6 +679,10 @@ fn build(radio: Option<Box<dyn Radio>>) -> Fixture {
     let arb_next = Rc::new(Cell::new(0));
     let call_phase = Rc::new(Cell::new(pulsar_call::CallPhase::Idle));
     let call_muted = Rc::new(Cell::new(false));
+    let bt = Rc::new(RefCell::new(BtState {
+        status: "off".into(),
+        ..BtState::default()
+    }));
     let model = pulsar_model::profile_from_compatible(b"yandex,cucumber\0").unwrap();
     let store = Store::load(dir.join("state.conf"));
     let wired = wiring::Wired {
@@ -629,6 +693,12 @@ fn build(radio: Option<Box<dyn Radio>>) -> Fixture {
                 connected,
             })),
             radio,
+            bluetooth: bluetooth.then(|| {
+                Box::new(FakeBluetooth {
+                    rec: rec.clone(),
+                    state: bt.clone(),
+                }) as Box<dyn Bluetooth>
+            }),
             updater: Box::new(FakeUpdater { rec: rec.clone() }),
             arbiter: Box::new(FakeArbiter {
                 rec: rec.clone(),
@@ -668,6 +738,7 @@ fn build(radio: Option<Box<dyn Radio>>) -> Fixture {
             lux: None,
             sendspin: Some(unbounded_channel().1),
             zigbee: None,
+            bluetooth: None,
             updater: Some(unbounded_channel().1),
             call: Some(unbounded_channel().1),
         },
@@ -691,6 +762,7 @@ fn build(radio: Option<Box<dyn Radio>>) -> Fixture {
         arb_ok,
         call_phase,
         call_muted,
+        bt,
     }
 }
 
@@ -1675,4 +1747,211 @@ async fn wake_to_answer_is_sampled_at_tts_start() {
         "sample is taken when TTS playback starts"
     );
     assert_eq!(run.started_ms, started);
+}
+
+#[tokio::test]
+async fn bluetooth_switch_is_persisted_at_once_and_the_state_comes_from_the_service() {
+    let mut f = controller_with_bluetooth();
+    f.calls();
+    f.c.on_api(ApiEvent::Switch(SwitchId::Bluetooth, true));
+    let calls = f.calls();
+    assert!(calls.contains(&"bt.enabled true".to_owned()), "{calls:?}");
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.starts_with("publish_switch Bluetooth")),
+        "{calls:?}"
+    );
+    let text = std::fs::read_to_string(f.path()).unwrap();
+    assert!(text.contains("\nbluetooth_enabled=1\n"), "{text}");
+
+    f.bt.borrow_mut().status = "discoverable".into();
+    f.bt.borrow_mut().pairing = true;
+    f.c.on_bluetooth(BtEvent::Changed { connection: None });
+    let calls = f.calls();
+    assert!(
+        calls.contains(&"publish_switch Bluetooth true".to_owned()),
+        "{calls:?}"
+    );
+    assert!(
+        calls.contains(&"publish_text_sensor Bluetooth 'discoverable'".to_owned()),
+        "{calls:?}"
+    );
+    assert!(
+        calls.contains(&"leds.bt_pairing true".to_owned()),
+        "{calls:?}"
+    );
+
+    f.c.on_api(ApiEvent::Bluetooth {
+        action: "off".into(),
+    });
+    assert!(f.calls().contains(&"bt.enabled false".to_owned()));
+    let text = std::fs::read_to_string(f.path()).unwrap();
+    assert!(text.contains("\nbluetooth_enabled=0\n"), "{text}");
+}
+
+#[tokio::test]
+async fn bluetooth_action_sends_avrcp_and_rejects_unknown_actions() {
+    let mut f = controller_with_bluetooth();
+    f.calls();
+    f.c.on_api(ApiEvent::Bluetooth {
+        action: "next".into(),
+    });
+    f.c.on_api(ApiEvent::Bluetooth {
+        action: "prev".into(),
+    });
+    f.c.on_api(ApiEvent::Bluetooth {
+        action: "reboot".into(),
+    });
+    let calls = f.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.starts_with("bt."))
+            .collect::<Vec<_>>(),
+        ["bt.avr Next", "bt.avr Previous"]
+    );
+}
+
+#[tokio::test]
+async fn four_mute_presses_enable_bluetooth_and_without_the_service_nothing_happens() {
+    let mut f = controller_with_bluetooth();
+    f.calls();
+    f.c.on_input(pulsar_hw::InputEvent::BluetoothPairing);
+    assert!(f.calls().contains(&"bt.enabled true".to_owned()));
+    assert!(f.c.st.bluetooth_enabled);
+
+    let mut f = controller();
+    f.calls();
+    f.c.on_input(pulsar_hw::InputEvent::BluetoothPairing);
+    f.c.on_api(ApiEvent::Switch(SwitchId::Bluetooth, true));
+    assert!(!f.c.st.bluetooth_enabled);
+    assert!(!f.calls().iter().any(|c| c.starts_with("bt.")));
+}
+
+#[tokio::test]
+async fn bluetooth_connection_shows_ring_clock_and_takes_audio_by_start_order() {
+    let mut f = controller_with_bluetooth();
+    f.calls();
+    {
+        let mut st = f.bt.borrow_mut();
+        st.enabled = true;
+        st.connection = Some(1);
+        st.status = "connected: Phone".into();
+    }
+    f.c.on_bluetooth(BtEvent::Changed {
+        connection: Some(1),
+    });
+    let calls = f.calls();
+    assert!(calls.contains(&"leds.bt_link true".to_owned()), "{calls:?}");
+    assert!(
+        calls.contains(&"clock.play BluetoothConnected".to_owned()),
+        "{calls:?}"
+    );
+
+    let phone = pulsar_core::audio_start_order();
+    {
+        let mut st = f.bt.borrow_mut();
+        st.admitted = true;
+        st.starts = phone;
+        st.playback = Some(Playback::Playing);
+    }
+    f.c.on_bluetooth(BtEvent::Changed {
+        connection: Some(1),
+    });
+    let calls = f.calls();
+    assert!(
+        calls.contains(&format!("player.stop_music_before {phone}")),
+        "{calls:?}"
+    );
+    assert!(
+        calls.contains(&"sendspin.pause_for_bluetooth".to_owned()),
+        "{calls:?}"
+    );
+    assert!(calls.contains(&format!("bt.admit {phone}")), "{calls:?}");
+    assert!(
+        !calls.iter().any(|c| c.starts_with("clock.play")),
+        "{calls:?}"
+    );
+
+    let music = pulsar_core::audio_start_order();
+    f.c.on_player(pulsar_media::PlayerEvent::MusicStarted {
+        id: PlayId(7),
+        order: music,
+    });
+    let calls = f.calls();
+    assert!(
+        calls.contains(&format!("bt.preempt_before {music}")),
+        "{calls:?}"
+    );
+
+    f.c.on_bluetooth(BtEvent::Changed {
+        connection: Some(1),
+    });
+    assert!(!f.calls().iter().any(|c| c.starts_with("bt.admit")));
+
+    f.c.on_sendspin(pulsar_sendspin::SendspinEvent::Stream(true));
+    let calls = f.calls();
+    assert!(
+        calls.iter().any(|c| c.starts_with("bt.preempt_before ")),
+        "{calls:?}"
+    );
+
+    f.bt.borrow_mut().connection = None;
+    f.c.on_bluetooth(BtEvent::Changed { connection: None });
+    let calls = f.calls();
+    assert!(
+        calls.contains(&"leds.bt_link false".to_owned()),
+        "{calls:?}"
+    );
+    assert!(
+        calls.contains(&"clock.play BluetoothDisconnected".to_owned()),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn bluetooth_follows_the_music_gain_so_mute_and_ducking_reach_the_phone() {
+    let mut f = controller_with_bluetooth();
+    f.calls();
+    f.c.set_muted(true);
+    assert!(f.calls().contains(&"bt.gain 0".to_owned()));
+    f.c.set_muted(false);
+    let unducked = f.c.media.music_gain(f.c.st.volume, false);
+    assert!(f.calls().contains(&format!("bt.gain {unducked}")));
+    f.c.on_api(ApiEvent::Announce(AnnounceRequest {
+        media_id: "http://192.0.2.10/a.mp3".into(),
+        text: String::new(),
+        preannounce_media_id: String::new(),
+        start_conversation: false,
+    }));
+    let ducked = f.c.media.music_gain(f.c.st.volume, false);
+    assert!(ducked < unducked);
+    let calls = f.calls();
+    assert!(calls.contains(&format!("bt.gain {ducked}")), "{calls:?}");
+}
+
+#[tokio::test]
+async fn spotter_pause_goes_to_the_phone_that_started_last() {
+    let mut f = controller_with_bluetooth();
+    let phone = pulsar_core::audio_start_order();
+    {
+        let mut st = f.bt.borrow_mut();
+        st.enabled = true;
+        st.connection = Some(1);
+        st.admitted = true;
+        st.starts = phone;
+        st.playback = Some(Playback::Playing);
+    }
+    f.c.on_bluetooth(BtEvent::Changed {
+        connection: Some(1),
+    });
+    f.calls();
+    f.c.on_command("пауза");
+    let calls = f.calls();
+    assert!(calls.contains(&"bt.avr Pause".to_owned()), "{calls:?}");
+    assert!(
+        !calls.iter().any(|c| c.starts_with("sendspin.transport")),
+        "{calls:?}"
+    );
 }

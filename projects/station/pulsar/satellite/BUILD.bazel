@@ -1,9 +1,15 @@
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":station_binary.bzl", "station_binary")
 
 package(default_visibility = ["//visibility:public"])
 
 LINUX = ["@platforms//os:linux"]
+
+exports_files([
+    "deploy/ctl.sh",
+    "deploy/supervise.sh",
+])
 
 _CRATES = [
     "//projects/station/pulsar/satellite/crates/pulsar:pulsar",
@@ -13,6 +19,8 @@ _CRATES = [
     "//projects/station/pulsar/satellite/crates/pulsar-alsa:pulsar_alsa",
     "//projects/station/pulsar/satellite/crates/pulsar-probes:alsa_abi_probe",
     "//projects/station/pulsar/satellite/crates/pulsar-alsa:pulsar_alsa_unit_tests",
+    "//projects/station/pulsar/satellite/crates/pulsar-bt:pulsar_bt",
+    "//projects/station/pulsar/satellite/crates/pulsar-bt:pulsar_bt_unit_tests",
     "//projects/station/pulsar/satellite/crates/pulsar-audio:pulsar_audio",
     "//projects/station/pulsar/satellite/crates/pulsar-probes:frontend_probe",
     "//projects/station/pulsar/satellite/crates/pulsar-probes:ww_offline",
@@ -77,4 +85,17 @@ station_binary(
     name = "station_binary",
     binary = "//projects/station/pulsar/satellite/crates/pulsar:pulsar",
     target_compatible_with = LINUX + ["@zig_0_14_1//:station"],
+)
+
+sh_test(
+    name = "bt_ownership_test",
+    size = "medium",
+    srcs = ["deploy/test-bt-ownership.sh"],
+    data = [
+        "deploy/ctl.sh",
+        "deploy/supervise.sh",
+        "//projects/station/pulsar/tools:station.sh",
+    ],
+    env = {"PULSAR_DEPLOY_DIR": "projects/station/pulsar/satellite/deploy"},
+    target_compatible_with = LINUX,
 )
