@@ -647,10 +647,10 @@ fn example_configs_are_valid() {
         }
         if variable == "WORK_INSTANCE_CONFIG" {
             assert!(config.tracks.is_some());
-            assert!(config.chat.speaker.is_none(), "voice belongs to personal");
+            assert!(config.chat.speaker.is_some());
             let sessions = agent_host::conversations::system_sessions(&config);
             assert!(sessions.contains(&agent_host::tracks::SESSION.to_owned()));
-            assert!(!sessions.contains(&agent_host::conversations::SPEAKER_SESSION.to_owned()));
+            assert!(sessions.contains(&agent_host::conversations::SPEAKER_SESSION.to_owned()));
         }
         if variable == "PERSONAL_INSTANCE_CONFIG" {
             assert!(config.chat.speaker.is_some());
