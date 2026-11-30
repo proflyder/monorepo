@@ -7,7 +7,7 @@ metadata:
     proflyder.dev/source: "initial pin from live cluster 2026-11-10"
     proflyder.dev/source-commit: "9ddfbb0bfe87c524e986f13db7a89988c4d29f89"
     proflyder.dev/source-tree: "9f5122da0bed743d606d1bc5f1ae88199182e473"
-    proflyder.dev/verified-at: "2026-11-30T08:01:54Z"
+    proflyder.dev/verified-at: "2026-11-30T08:02:15Z"
     proflyder.dev/run: "https://github.com/proflyder/monorepo/actions/runs/46377716840"
 data:
   AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host@sha256:ce62bcefc330ca23ed8e858da48d346d9a062889441dacfdae8d333060a47542"
