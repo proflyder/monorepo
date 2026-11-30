@@ -161,10 +161,22 @@ impl Cron {
         (first..first.checked_add(SEARCH_MINUTES)?)
             .map(|minute| minute * MINUTE_MS)
             .find(|millis| {
-                jiff::Timestamp::from_millisecond(*millis)
-                    .is_ok_and(|stamp| self.matches(&stamp.to_zoned(zone.clone())))
+                jiff::Timestamp::from_millisecond(*millis).is_ok_and(|stamp| {
+                    let local = stamp.to_zoned(zone.clone());
+                    self.matches(&local) && first_occurrence(&local, stamp, zone)
+                })
             })
     }
+}
+
+fn first_occurrence(
+    local: &jiff::Zoned,
+    stamp: jiff::Timestamp,
+    zone: &jiff::tz::TimeZone,
+) -> bool {
+    zone.to_ambiguous_timestamp(local.datetime())
+        .earlier()
+        .is_ok_and(|earliest| earliest == stamp)
 }
 
 fn field(text: &str, low: usize, high: usize) -> Result<Vec<bool>, String> {
@@ -260,5 +272,43 @@ mod tests {
             sunday.next_after(friday_evening, &utc),
             Some(at("2026-11-29T00:00:00Z"))
         );
+    }
+
+    #[test]
+    fn cron_skips_the_missing_dst_hour() {
+        let berlin = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+        let night = Cron::parse("30 2 * * *").unwrap();
+        assert_eq!(
+            night.next_after(at("2026-03-28T12:00:00Z"), &berlin),
+            Some(at("2026-03-30T00:30:00Z"))
+        );
+        let evening = Cron::parse("0 20 * * *").unwrap();
+        assert_eq!(
+            evening.next_after(at("2026-03-29T12:00:00Z"), &berlin),
+            Some(at("2026-03-29T18:00:00Z"))
+        );
+    }
+
+    #[test]
+    fn cron_runs_once_in_the_repeated_dst_hour() {
+        let berlin = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+        let night = Cron::parse("30 2 * * *").unwrap();
+        let first = night
+            .next_after(at("2026-10-24T12:00:00Z"), &berlin)
+            .unwrap();
+        assert_eq!(first, at("2026-10-25T00:30:00Z"));
+        let second = night.next_after(first, &berlin).unwrap();
+        assert_eq!(second, at("2026-10-26T01:30:00Z"));
+    }
+
+    #[test]
+    fn missed_cron_runs_once_after_restart() {
+        let utc = jiff::tz::TimeZone::UTC;
+        let daily = Schedule::parse("0 20 * * *").unwrap();
+        let last = at("2026-11-27T20:00:00Z");
+        let now = at("2026-11-30T09:00:00Z");
+        let due = daily.next(Some(last), now, &utc);
+        assert!(due <= now);
+        assert_eq!(daily.next(Some(now), now, &utc), at("2026-11-30T20:00:00Z"));
     }
 }

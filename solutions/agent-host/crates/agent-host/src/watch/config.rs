@@ -306,6 +306,16 @@ fn is_id(text: &str, limit: usize, extra: char) -> bool {
 }
 
 pub fn validate(config: &InstanceConfig) -> Result<(), String> {
+    if config
+        .mcp_servers
+        .get(super::mcp::SERVER)
+        .is_some_and(|server| !server.builtin)
+    {
+        return Err(format!(
+            "mcp_servers.{} is reserved for the built-in watch tools",
+            super::mcp::SERVER
+        ));
+    }
     let mut ids = BTreeSet::new();
     for watch in &config.watches {
         let id = &watch.id;

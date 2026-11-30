@@ -1,0 +1,243 @@
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+use crate::config::InstanceConfig;
+use crate::host::Host;
+use crate::watch::{CHANNEL_PREFIX, WatchConfig};
+
+pub const POLL: Duration = Duration::from_secs(10);
+pub const IDLE_WAIT_LIMIT: Duration = Duration::from_secs(600);
+const WATCHES_KEY: &str = "watches";
+
+#[derive(Clone, Debug)]
+pub enum Decision {
+    Unchanged,
+    Watches(Vec<WatchConfig>),
+    Restart(String),
+    Invalid(String),
+}
+
+#[derive(Default)]
+struct Loaded {
+    revision: String,
+    text: String,
+    loaded_at: Option<i64>,
+    checked_at: Option<i64>,
+    error: Option<String>,
+    rejected: Option<String>,
+    restart_pending: Option<String>,
+}
+
+pub struct ConfigReload {
+    host: Arc<Host>,
+    path: PathBuf,
+    clock: crate::watch::Clock,
+    loaded: Mutex<Loaded>,
+    restart: CancellationToken,
+}
+
+#[must_use]
+pub fn revision(text: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+fn tree_without_watches(text: &str) -> Option<Value> {
+    let mut tree: Value = serde_saphyr::from_str(text).ok()?;
+    if let Value::Object(map) = &mut tree {
+        map.remove(WATCHES_KEY);
+    }
+    Some(tree)
+}
+
+fn watch_channels(config: &InstanceConfig) -> String {
+    config
+        .channels
+        .iter()
+        .filter(|(name, _)| name.starts_with(CHANNEL_PREFIX))
+        .map(|(name, channel)| format!("{name}={channel:?}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn ids(watches: &[WatchConfig]) -> Vec<&str> {
+    watches.iter().map(|watch| watch.id.as_str()).collect()
+}
+
+#[must_use]
+pub fn decide(
+    running: &InstanceConfig,
+    old_text: &str,
+    new_text: &str,
+    candidate: Result<InstanceConfig, String>,
+) -> Decision {
+    if old_text == new_text {
+        return Decision::Unchanged;
+    }
+    let candidate = match candidate {
+        Ok(candidate) => candidate,
+        Err(error) => return Decision::Invalid(error),
+    };
+    if tree_without_watches(old_text) != tree_without_watches(new_text) {
+        return Decision::Restart("instance settings outside watches changed".into());
+    }
+    if ids(&running.watches) != ids(&candidate.watches) {
+        return Decision::Restart("watches were added or removed".into());
+    }
+    if watch_channels(running) != watch_channels(&candidate) {
+        return Decision::Restart("watch channels, models or tools changed".into());
+    }
+    Decision::Watches(candidate.watches)
+}
+
+impl ConfigReload {
+    #[must_use]
+    pub fn new(
+        host: Arc<Host>,
+        path: PathBuf,
+        clock: crate::watch::Clock,
+        restart: CancellationToken,
+    ) -> Arc<Self> {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let now = clock();
+        Arc::new(Self {
+            host,
+            path,
+            loaded: Mutex::new(Loaded {
+                revision: revision(&text),
+                text,
+                loaded_at: Some(now),
+                checked_at: Some(now),
+                ..Loaded::default()
+            }),
+            clock,
+            restart,
+        })
+    }
+
+    fn candidate(&self) -> Result<InstanceConfig, String> {
+        let base = InstanceConfig::load(&self.path).map_err(|error| error.to_string())?;
+        match &self.host.runtime {
+            Some(runtime) => runtime.with_overlay(&base),
+            None => Ok(base),
+        }
+    }
+
+    pub fn check(&self) -> Decision {
+        let now = (self.clock)();
+        let Ok(text) = std::fs::read_to_string(&self.path) else {
+            return Decision::Unchanged;
+        };
+        let old_text = {
+            let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+            loaded.checked_at = Some(now);
+            if loaded.text == text {
+                loaded.error = None;
+                loaded.rejected = None;
+                return Decision::Unchanged;
+            }
+            if loaded.rejected.as_ref() == Some(&text) {
+                return Decision::Unchanged;
+            }
+            loaded.text.clone()
+        };
+        let decision = decide(&self.host.config, &old_text, &text, self.candidate());
+        let current = self.host.watches.get().map(|watches| watches.configs());
+        let decision = match (decision, current) {
+            (Decision::Watches(next), Some(_)) => Decision::Watches(next),
+            (Decision::Watches(_), None) => Decision::Unchanged,
+            (other, _) => other,
+        };
+        let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        match &decision {
+            Decision::Unchanged | Decision::Watches(_) => {
+                loaded.revision = revision(&text);
+                loaded.text = text;
+                loaded.loaded_at = Some(now);
+                loaded.error = None;
+                loaded.rejected = None;
+            }
+            Decision::Invalid(error) => {
+                loaded.error = Some(error.clone());
+                loaded.rejected = Some(text);
+            }
+            Decision::Restart(reason) => {
+                loaded.error = None;
+                loaded.restart_pending = Some(reason.clone());
+            }
+        }
+        drop(loaded);
+        if let Decision::Watches(next) = &decision
+            && let Some(watches) = self.host.watches.get()
+        {
+            watches.replace(next.clone());
+        }
+        let event = match &decision {
+            Decision::Unchanged => return decision,
+            Decision::Watches(_) => json!({ "event": "config_reloaded", "scope": "watches" }),
+            Decision::Restart(reason) => {
+                json!({ "event": "config_restart_pending", "reason": reason })
+            }
+            Decision::Invalid(error) => {
+                json!({ "event": "config_reload_rejected", "error": error })
+            }
+        };
+        eprintln!("{event}");
+        decision
+    }
+
+    #[must_use]
+    pub fn status(&self) -> Value {
+        let loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        let stamp = |millis: Option<i64>| {
+            millis
+                .and_then(|millis| jiff::Timestamp::from_millisecond(millis).ok())
+                .map(|stamp| stamp.to_string())
+        };
+        json!({
+            "revision": loaded.revision,
+            "loaded_at": stamp(loaded.loaded_at),
+            "checked_at": stamp(loaded.checked_at),
+            "error": loaded.error,
+            "restart_pending": loaded.restart_pending,
+        })
+    }
+
+    fn restart_pending(&self) -> bool {
+        self.loaded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .restart_pending
+            .is_some()
+    }
+
+    pub async fn run(self: Arc<Self>, stop: CancellationToken) {
+        let busy = self.host.busy_turns();
+        let mut waiting_since: Option<tokio::time::Instant> = None;
+        loop {
+            tokio::select! {
+                () = stop.cancelled() => return,
+                () = tokio::time::sleep(POLL) => {}
+            }
+            if !self.restart_pending() {
+                let _decision = self.check();
+            }
+            if !self.restart_pending() {
+                continue;
+            }
+            let since = *waiting_since.get_or_insert_with(tokio::time::Instant::now);
+            if busy() == 0 || since.elapsed() >= IDLE_WAIT_LIMIT {
+                eprintln!("{}", json!({ "event": "config_restart" }));
+                self.restart.cancel();
+                return;
+            }
+        }
+    }
+}

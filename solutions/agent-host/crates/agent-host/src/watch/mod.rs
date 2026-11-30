@@ -1,11 +1,12 @@
 mod config;
+pub mod mcp;
 pub mod schedule;
 mod state;
 pub mod text;
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use home_chat::{Chat, SystemSession};
@@ -21,7 +22,7 @@ pub use state::{Item, ItemStatus, Link, Reply, Report, WatchState};
 
 use crate::host::Host;
 use crate::runner::{BoxFuture, Event, FailureKind, McpAuth, TurnInput};
-use crate::telegram::fill;
+pub use crate::telegram::fill;
 
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
@@ -33,6 +34,8 @@ const BUSY_PAUSE: Duration = Duration::from_secs(5);
 const MAX_ITEMS: usize = 50;
 const CARD_CHARS: usize = 3800;
 const DETAIL_CHARS: usize = 600;
+const NOTE_ITEMS: usize = 10;
+const NOTE_TITLE_CHARS: usize = 120;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -160,6 +163,7 @@ pub struct WatchTurn {
     pub session: String,
     pub label: String,
     pub text: String,
+    pub shown: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -179,11 +183,13 @@ pub struct WatchStatus {
 pub struct Watches {
     host: Arc<Host>,
     chat: Arc<Chat>,
-    configs: Vec<WatchConfig>,
+    configs: RwLock<Vec<WatchConfig>>,
+    reloaded: tokio::sync::Notify,
     dir: PathBuf,
     clock: Clock,
     delivery: Mutex<Option<Arc<dyn Delivery>>>,
     running: Arc<Mutex<HashSet<String>>>,
+    tool_token: Mutex<Option<String>>,
 }
 
 struct Running {
@@ -241,7 +247,7 @@ fn due_followups(watch: &WatchConfig, state: &WatchState, now: i64) -> Vec<Strin
 }
 
 fn next_wake(watch: &WatchConfig, state: &WatchState, now: i64) -> i64 {
-    let last = state.last_run.max(state.last_tick);
+    let last = state.schedule_anchor();
     let scheduled = watch.schedule.next(last, now, &watch.zone());
     let Some(until) = state.sleep_until.filter(|until| *until > now) else {
         return scheduled;
@@ -255,6 +261,39 @@ fn next_wake(watch: &WatchConfig, state: &WatchState, now: i64) -> i64 {
     });
     let resume = scheduled.max(until);
     followup.map_or(resume, |check| resume.min(check))
+}
+
+#[must_use]
+pub fn render_reply(reply: &str) -> String {
+    let Some(report) = Report::parse(reply).filter(|report| !report.items.is_empty()) else {
+        return reply.to_owned();
+    };
+    let mut cards: Vec<String> = report
+        .items
+        .iter()
+        .take(MAX_ITEMS)
+        .map(|item| card_text(item, None))
+        .collect();
+    if !report.notes.trim().is_empty() {
+        cards.push(format!("{}\n{}", text::NOTES_LABEL, report.notes.trim()));
+    }
+    cards.join(text::CARD_SEPARATOR)
+}
+
+#[must_use]
+pub fn outcome_text(id: &str, outcome: &RunOutcome) -> String {
+    if outcome.failures.is_empty() {
+        fill(
+            text::DONE_TEXT,
+            &[
+                ("id", id),
+                ("delivered", &outcome.delivered.to_string()),
+                ("pending", &outcome.pending.to_string()),
+            ],
+        )
+    } else {
+        fill(text::FAILED_TEXT, &[("id", id)])
+    }
 }
 
 #[must_use]
@@ -323,12 +362,88 @@ impl Watches {
         Ok(Arc::new(Self {
             host,
             chat,
-            configs,
+            configs: RwLock::new(configs),
+            reloaded: tokio::sync::Notify::new(),
             dir,
             clock,
             delivery: Mutex::new(None),
             running: Arc::default(),
+            tool_token: Mutex::new(None),
         }))
+    }
+
+    pub fn post_summary(
+        &self,
+        id: &str,
+    ) -> impl FnOnce(RunOutcome) -> BoxFuture<'static, ()> + Send + 'static {
+        let chat = Arc::clone(&self.chat);
+        let id = id.to_owned();
+        let session = format!("{SESSION_PREFIX}{id}");
+        move |outcome| {
+            Box::pin(async move {
+                let _posted = chat.post_notified(&session, &outcome_text(&id, &outcome));
+            })
+        }
+    }
+
+    pub fn post_text_summary(
+        &self,
+        id: &str,
+    ) -> impl FnOnce(String) -> BoxFuture<'static, ()> + Send + 'static {
+        let chat = Arc::clone(&self.chat);
+        let session = format!("{SESSION_PREFIX}{}", id.trim());
+        move |summary| {
+            Box::pin(async move {
+                let _posted = chat.post_notified(&session, &summary);
+            })
+        }
+    }
+
+    #[must_use]
+    pub fn session_note(&self, session: &str) -> Option<String> {
+        let watch = self.by_session(session)?;
+        let state = self.state(&watch.id);
+        let recent: Vec<String> = state
+            .recent
+            .iter()
+            .rev()
+            .take(NOTE_ITEMS)
+            .filter_map(|key| state.items.get(key))
+            .map(|item| {
+                let title = if item.title.trim().is_empty() {
+                    item.key.as_str()
+                } else {
+                    item.title.trim()
+                };
+                format!("- {}", home_chat::store::truncate(title, NOTE_TITLE_CHARS))
+            })
+            .collect();
+        let mut note = fill(
+            text::SESSION_NOTE,
+            &[("id", &watch.id), ("title", watch.session_title.trim())],
+        );
+        if !recent.is_empty() {
+            note.push('\n');
+            note.push_str(text::SESSION_NOTE_RECENT);
+            note.push('\n');
+            note.push_str(&recent.join("\n"));
+        }
+        Some(note)
+    }
+
+    pub fn set_tool_token(&self, token: String) {
+        *self
+            .tool_token
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(token);
+    }
+
+    #[must_use]
+    pub fn tool_token(&self) -> Option<String> {
+        self.tool_token
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn set_delivery(&self, delivery: Arc<dyn Delivery>) {
@@ -343,13 +458,51 @@ impl Watches {
     }
 
     #[must_use]
-    pub fn configs(&self) -> &[WatchConfig] {
-        &self.configs
+    pub fn configs(&self) -> Vec<WatchConfig> {
+        self.configs
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     #[must_use]
-    pub fn config(&self, id: &str) -> Option<&WatchConfig> {
-        self.configs.iter().find(|watch| watch.id == id)
+    pub fn config(&self, id: &str) -> Option<WatchConfig> {
+        self.configs
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|watch| watch.id == id)
+            .cloned()
+    }
+
+    #[must_use]
+    pub fn by_session(&self, session: &str) -> Option<WatchConfig> {
+        self.configs
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|watch| watch.session() == session)
+            .cloned()
+    }
+
+    pub fn replace(&self, configs: Vec<WatchConfig>) {
+        for watch in &configs {
+            let session = SystemSession {
+                id: watch.session(),
+                title: watch.session_title.clone(),
+            };
+            if let Err(key) = self
+                .chat
+                .ensure_system_session(&session, home_chat::model::SessionKind::Watch)
+            {
+                eprintln!(
+                    "{}",
+                    json!({ "event": "watch_session_not_updated", "watch": watch.id, "error": key.as_str() })
+                );
+            }
+        }
+        *self.configs.write().unwrap_or_else(PoisonError::into_inner) = configs;
+        self.reloaded.notify_waiters();
     }
 
     fn path(&self, id: &str) -> PathBuf {
@@ -397,9 +550,82 @@ impl Watches {
         self.run(id, Trigger::Scheduled).await
     }
 
+    pub fn start_run<F>(self: &Arc<Self>, id: &str, done: F) -> Result<(), RunError>
+    where
+        F: FnOnce(RunOutcome) -> BoxFuture<'static, ()> + Send + 'static,
+    {
+        let watch = self.config(id).ok_or(RunError::Unknown)?;
+        let running = self.begin(id).ok_or(RunError::Busy)?;
+        let watches = Arc::clone(self);
+        tokio::spawn(async move {
+            let outcome = watches.run_reserved(&watch, running, Trigger::Manual).await;
+            done(outcome).await;
+        });
+        Ok(())
+    }
+
+    pub fn run_command<F>(self: &Arc<Self>, id: Option<&str>, done: F) -> String
+    where
+        F: FnOnce(String) -> BoxFuture<'static, ()> + Send + 'static,
+    {
+        let Some(id) = id.map(str::trim).filter(|id| !id.is_empty()) else {
+            return self.run_list();
+        };
+        let owned = id.to_owned();
+        let started = self.start_run(id, move |outcome| done(outcome_text(&owned, &outcome)));
+        match started {
+            Ok(()) => fill(text::STARTED_TEXT, &[("id", id)]),
+            Err(RunError::Busy) => fill(text::BUSY_TEXT, &[("id", id)]),
+            Err(RunError::Unknown) => fill(text::UNKNOWN_TEXT, &[("id", id)]),
+        }
+    }
+
+    #[must_use]
+    pub fn run_list(&self) -> String {
+        let statuses = self.statuses();
+        if statuses.is_empty() {
+            return text::NONE_TEXT.to_owned();
+        }
+        let lines: Vec<String> = statuses
+            .iter()
+            .map(|status| {
+                let next = if status.running {
+                    text::RUNNING_NOW_TEXT
+                } else {
+                    status.next_run.as_deref().unwrap_or(text::NEVER_TEXT)
+                };
+                fill(
+                    text::RUN_LIST_LINE,
+                    &[
+                        ("id", &status.id),
+                        ("title", &status.title),
+                        ("next_run", next),
+                    ],
+                )
+            })
+            .collect();
+        format!(
+            "{}\n{}\n\n{}",
+            text::RUN_LIST_HEADER,
+            lines.join("\n"),
+            text::RUN_USAGE_TEXT
+        )
+    }
+
     async fn run(&self, id: &str, trigger: Trigger) -> Result<RunOutcome, RunError> {
-        let watch = self.config(id).ok_or(RunError::Unknown)?.clone();
-        let _running = self.begin(id).ok_or(RunError::Busy)?;
+        let watch = self.config(id).ok_or(RunError::Unknown)?;
+        let running = self.begin(id).ok_or(RunError::Busy)?;
+        Ok(self.run_reserved(&watch, running, trigger).await)
+    }
+
+    async fn run_reserved(
+        &self,
+        watch: &WatchConfig,
+        _running: Running,
+        trigger: Trigger,
+    ) -> RunOutcome {
+        let id = watch.id.as_str();
+        let watch = watch.clone();
         let mut state = self.state(id);
         let now = (self.clock)();
         let mut outcome = RunOutcome::default();
@@ -412,12 +638,17 @@ impl Watches {
         } else {
             Phase::Poll
         };
-        state.last_tick = Some(now);
+        if trigger == Trigger::Scheduled {
+            state.last_tick = Some(now);
+            state.last_scheduled = Some(now);
+        } else if state.last_scheduled.is_none() {
+            state.last_scheduled = state.schedule_anchor();
+        }
         if phase == Phase::Followup && due.is_empty() {
             outcome.skipped = true;
             outcome.pending = state.pending.len();
             self.save(id, &state);
-            return Ok(outcome);
+            return outcome;
         }
         let channel = match phase {
             Phase::Poll => watch.poll_channel(),
@@ -451,7 +682,7 @@ impl Watches {
         outcome.pending = state.pending.len();
         outcome.failures = failures;
         self.save(id, &state);
-        Ok(outcome)
+        outcome
     }
 
     fn keep_hints(
@@ -701,7 +932,7 @@ impl Watches {
         }
         if !report.notes.trim().is_empty() {
             let notes = format!("{}\n{}", text::NOTES_LABEL, report.notes.trim());
-            if self.chat.post(&watch.session(), &notes).is_err() {
+            if self.chat.post_notified(&watch.session(), &notes).is_err() {
                 failures.push(Failure::new(
                     FailureCode::Other,
                     "chat",
@@ -745,7 +976,7 @@ impl Watches {
         reply_to: Option<i64>,
     ) -> Option<i64> {
         let text = card_text(item, mark);
-        if let Err(key) = self.chat.post(&watch.session(), &text) {
+        if let Err(key) = self.chat.post_notified(&watch.session(), &text) {
             eprintln!(
                 "{}",
                 json!({ "event": "watch_card_not_stored", "watch": watch.id, "error": key.as_str() })
@@ -776,7 +1007,7 @@ impl Watches {
     }
 
     fn card_state(&self, message: i64) -> Option<(WatchConfig, WatchState, String)> {
-        self.configs.iter().find_map(|watch| {
+        self.configs().into_iter().find_map(|watch| {
             let state = self.state(&watch.id);
             let key = state.cards.get(&message.to_string())?.clone();
             state
@@ -802,6 +1033,7 @@ impl Watches {
                     session: watch.session(),
                     label: text::SEND_LABEL_STARTED.to_owned(),
                     text: send_turn_text(&reply),
+                    shown: Some(text::SEND_LABEL_STARTED.to_owned()),
                 }))
             }
             SKIP_ACTION => {
@@ -843,10 +1075,10 @@ impl Watches {
     }
 
     pub async fn replace_draft(&self, message: i64, draft: &str) -> bool {
-        let found = self.configs.iter().find_map(|watch| {
+        let found = self.configs().into_iter().find_map(|watch| {
             let state = self.state(&watch.id);
             let card = state.edits.get(&message.to_string())?.clone();
-            Some((watch.clone(), state, card))
+            Some((watch, state, card))
         });
         let Some((watch, mut state, card)) = found else {
             return false;
@@ -906,11 +1138,11 @@ impl Watches {
 
     #[must_use]
     pub fn card(&self, message: i64) -> Option<(WatchConfig, Item)> {
-        self.configs.iter().find_map(|watch| {
+        self.configs().into_iter().find_map(|watch| {
             let state = self.state(&watch.id);
             let key = state.cards.get(&message.to_string())?;
             let item = state.items.get(key)?.clone();
-            Some((watch.clone(), item))
+            Some((watch, item))
         })
     }
 
@@ -936,6 +1168,7 @@ impl Watches {
             session: watch.session(),
             label: action.label.clone(),
             text,
+            shown: Some(action.label.clone()),
         })
     }
 
@@ -951,13 +1184,14 @@ impl Watches {
                 item_context(&item),
                 text::OWNER_HEADER
             ),
+            shown: Some(owner_text.to_owned()),
         })
     }
 
     #[must_use]
     pub fn statuses(&self) -> Vec<WatchStatus> {
         let now = (self.clock)();
-        self.configs
+        self.configs()
             .iter()
             .map(|watch| {
                 let state = self.state(&watch.id);
@@ -986,22 +1220,24 @@ impl Watches {
     }
 
     pub fn spawn(self: &Arc<Self>, stop: &CancellationToken) {
-        for watch in &self.configs {
+        for watch in &self.configs() {
             tokio::spawn(Arc::clone(self).schedule(watch.id.clone(), stop.clone()));
         }
     }
 
     async fn schedule(self: Arc<Self>, id: String, stop: CancellationToken) {
-        let Some(watch) = self.config(&id).cloned() else {
-            return;
-        };
         let mut earliest = (self.clock)().saturating_add(STARTUP_DELAY_MS);
         loop {
+            let reloaded = self.reloaded.notified();
+            let Some(watch) = self.config(&id) else {
+                return;
+            };
             let now = (self.clock)();
             let next = next_wake(&watch, &self.state(&id), now).max(earliest);
             let wait = u64::try_from(next.saturating_sub(now)).unwrap_or_default();
             tokio::select! {
                 () = stop.cancelled() => return,
+                () = reloaded => continue,
                 () = tokio::time::sleep(Duration::from_millis(wait)) => {}
             }
             if matches!(self.run_scheduled(&id).await, Err(RunError::Busy)) {

@@ -18,6 +18,7 @@ pub mod mcp_catalog;
 pub mod overlay;
 pub mod policy;
 pub mod process;
+pub mod reload;
 pub mod runner;
 pub mod runtime;
 pub mod sessions;
@@ -88,6 +89,8 @@ pub struct Prepared {
     pub runtime: Arc<runtime::Runtime>,
     pub bb_token: Option<String>,
     pub tracks_token: Option<String>,
+    pub watches_token: Option<String>,
+    pub config_source: Option<std::path::PathBuf>,
 }
 
 pub async fn prepare(mut base: InstanceConfig) -> anyhow::Result<Prepared> {
@@ -111,6 +114,10 @@ pub async fn prepare(mut base: InstanceConfig) -> anyhow::Result<Prepared> {
     if let Some(token) = &tracks_token {
         tracks::register(&mut base, token);
     }
+    let watches_token = watch::mcp::enabled(&base).then(bb_tools::new_token);
+    if let Some(token) = &watches_token {
+        watch::mcp::register(&mut base, token);
+    }
     base.validate()?;
     if let Some(process) = base.process() {
         helpers::verify(process, &base.state_dir)
@@ -123,12 +130,15 @@ pub async fn prepare(mut base: InstanceConfig) -> anyhow::Result<Prepared> {
         .map(|config| workspace::Workspace::from_env(config, &base.state_dir))
         .transpose()
         .map_err(|error| anyhow::anyhow!("workspace: {error}"))?;
+    let config_source = base.source.clone();
     let (runtime, config) = runtime::Runtime::start(base, workspace, skipped).await;
     Ok(Prepared {
         config,
         runtime,
         bb_token,
         tracks_token,
+        watches_token,
+        config_source,
     })
 }
 
@@ -171,6 +181,8 @@ pub async fn serve(
         runtime,
         bb_token,
         tracks_token,
+        watches_token,
+        config_source,
     } = prepare(config).await?;
     let api = config
         .api
@@ -222,6 +234,9 @@ pub async fn serve(
     } else {
         let watches =
             watch::Watches::start(Arc::clone(&host), Arc::clone(&chat), watch::system_clock())?;
+        if let Some(token) = watches_token {
+            watches.set_tool_token(token);
+        }
         let _first = host.watches.set(Arc::clone(&watches));
         Some(watches)
     };
@@ -275,6 +290,7 @@ pub async fn serve(
             &config.skill_commands(&telegram.channel),
         );
         if watches.is_some() {
+            menu.push(("run".to_owned(), watch::text::RUN_COMMAND_TEXT.to_owned()));
             menu.push(("watch".to_owned(), watch::text::COMMAND_TEXT.to_owned()));
         }
         if tracks.is_some() {
@@ -330,6 +346,16 @@ pub async fn serve(
     }
     if let Some(watches) = &watches {
         watches.spawn(&stop);
+    }
+    if let Some(path) = config_source {
+        let reload = reload::ConfigReload::new(
+            Arc::clone(&host),
+            path,
+            watch::system_clock(),
+            runtime.restart_token(),
+        );
+        let _first = host.reload.set(Arc::clone(&reload));
+        tokio::spawn(reload.run(stop.clone()));
     }
     let compactor = compaction::Compactor::new(Arc::clone(&host));
     let _first = host.compactor.set(Arc::clone(&compactor));
