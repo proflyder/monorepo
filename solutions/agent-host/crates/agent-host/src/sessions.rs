@@ -50,8 +50,8 @@ impl SessionTable {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn start(&self, instance: &str, spec: &SessionSpec) -> Result<SessionHandle, RunnerError> {
-        let id = SessionId::derive(instance, &spec.conversation, spec.generation);
+    pub fn start(&self, spec: &SessionSpec) -> Result<SessionHandle, RunnerError> {
+        let id = spec.id.clone();
         let mut entries = self.lock();
         if entries.contains_key(&id) {
             return Err(RunnerError::SessionExists(id));

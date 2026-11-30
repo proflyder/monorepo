@@ -68,14 +68,9 @@ impl Host {
         self
     }
 
-    pub fn idle_flag(&self) -> impl Fn() -> bool + Send + 'static {
+    pub fn busy_turns(&self) -> impl Fn() -> usize + Send + 'static {
         let active = Arc::clone(&self.active);
-        move || {
-            active
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_empty()
-        }
+        move || active.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 
     pub fn route_next_turn(&self, session: &str, channel: &str) {
@@ -93,8 +88,12 @@ impl Host {
     }
 
     #[must_use]
-    pub fn runner_session(&self, session: &str) -> SessionId {
-        SessionId::derive(&self.config.instance, session, 0)
+    pub fn runner_session(&self, session: &str) -> Option<SessionId> {
+        self.store
+            .handle(session)
+            .ok()
+            .flatten()
+            .map(|handle| handle.id)
     }
 
     #[must_use]
@@ -106,18 +105,21 @@ impl Host {
     }
 
     async fn ensure(&self, session: &str, channel: &str) -> Result<SessionId, HostError> {
-        let id = self.runner_session(session);
-        if self.runner.session(&id).is_some() {
-            return Ok(id);
+        if let Some(stored) = self.store.handle(session)? {
+            let live = self.runner.session(&stored.id);
+            if live.as_ref().is_some_and(|handle| handle.established) {
+                return Ok(stored.id);
+            }
+            if live.is_none() && stored.established {
+                return Ok(self.runner.resume(stored).await?.id);
+            }
         }
-        if let Some(handle) = self.store.handle(session)? {
-            self.runner.resume(handle).await?;
-            return Ok(id);
-        }
-        match self.runner.start(SessionSpec::new(session, channel)).await {
-            Ok(_) | Err(RunnerError::SessionExists(_)) => Ok(id),
-            Err(error) => Err(error.into()),
-        }
+        let handle = self
+            .runner
+            .start(SessionSpec::new(session, channel))
+            .await?;
+        self.store.set_handle(session, &handle)?;
+        Ok(handle.id)
     }
 
     pub async fn turn(
@@ -245,9 +247,9 @@ impl Host {
     }
 
     pub async fn cancel(&self, session: &str) -> bool {
-        self.runner
-            .cancel(self.runner_session(session))
-            .await
-            .unwrap_or(false)
+        let Some(id) = self.runner_session(session) else {
+            return false;
+        };
+        self.runner.cancel(id).await.unwrap_or(false)
     }
 }

@@ -132,7 +132,7 @@ impl Harness {
         )
         .unwrap();
         let config = Arc::new(config);
-        let runner: Arc<dyn Runner> = FakeRunner::new(config.instance.clone());
+        let runner: Arc<dyn Runner> = FakeRunner::new();
         let store = Arc::new(Store::in_memory().unwrap());
         let mut host = Host::new(config, runner, Arc::clone(&store));
         if let Some(login) = login {

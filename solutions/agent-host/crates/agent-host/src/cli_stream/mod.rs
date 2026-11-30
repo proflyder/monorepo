@@ -42,7 +42,6 @@ pub const STREAM_COMMANDS: [(&str, &str); 3] = [
 ];
 
 pub struct CliStreamRunner {
-    instance: String,
     commands: BTreeMap<String, Vec<RunnerCommand>>,
     shared: Arc<Shared>,
     sessions: Arc<SessionTable>,
@@ -91,7 +90,6 @@ impl CliStreamRunner {
             Duration::from_millis(runner.process.cancel_grace_ms),
         );
         Ok(Arc::new(Self {
-            instance: config.instance.clone(),
             commands: channel_commands(config, &STREAM_COMMANDS),
             shared: Arc::new(Shared {
                 process: runner.process.clone(),
@@ -438,7 +436,7 @@ impl Runner for CliStreamRunner {
             if !self.shared.channels.contains_key(&spec.channel) {
                 return Err(RunnerError::UnknownChannel(spec.channel));
             }
-            self.sessions.start(&self.instance, &spec)
+            self.sessions.start(&spec)
         })
     }
 

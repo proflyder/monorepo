@@ -63,7 +63,6 @@ struct Shared {
 }
 
 pub struct CliRpcRunner {
-    instance: String,
     commands: BTreeMap<String, Vec<RunnerCommand>>,
     shared: Arc<Shared>,
     sessions: Arc<SessionTable>,
@@ -114,7 +113,6 @@ impl CliRpcRunner {
             Duration::from_millis(runner.process.cancel_grace_ms),
         );
         Ok(Arc::new(Self {
-            instance: config.instance.clone(),
             commands: channel_commands(config, &RPC_COMMANDS),
             shared: Arc::new(Shared {
                 process: runner.process.clone(),
@@ -740,7 +738,7 @@ impl Runner for CliRpcRunner {
             if !self.shared.channels.contains_key(&spec.channel) {
                 return Err(RunnerError::UnknownChannel(spec.channel));
             }
-            self.sessions.start(&self.instance, &spec)
+            self.sessions.start(&spec)
         })
     }
 

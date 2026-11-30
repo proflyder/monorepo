@@ -22,6 +22,11 @@ impl SessionId {
     }
 
     #[must_use]
+    pub fn fresh() -> Self {
+        Self(Uuid::new_v4().to_string())
+    }
+
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -100,7 +105,7 @@ pub const COMMAND_DONE_TEXT: &str = "выполнено";
 pub struct SessionSpec {
     pub conversation: String,
     pub channel: String,
-    pub generation: u32,
+    pub id: SessionId,
 }
 
 impl SessionSpec {
@@ -109,8 +114,14 @@ impl SessionSpec {
         Self {
             conversation: conversation.into(),
             channel: channel.into(),
-            generation: 0,
+            id: SessionId::fresh(),
         }
+    }
+
+    #[must_use]
+    pub fn with_id(mut self, id: SessionId) -> Self {
+        self.id = id;
+        self
     }
 }
 
@@ -326,6 +337,19 @@ mod tests {
         assert_ne!(first, SessionId::derive("work", "chat-2", 0));
         assert_ne!(first, SessionId::derive("work", "chat-1", 1));
         assert!(Uuid::parse_str(first.as_str()).is_ok());
+    }
+
+    #[test]
+    fn fresh_session_specs_never_share_an_id() {
+        let first = SessionSpec::new("watch-run-0", "chat");
+        let second = SessionSpec::new("watch-run-0", "chat");
+        assert_ne!(first.id, second.id);
+        assert_eq!(
+            Uuid::parse_str(first.id.as_str())
+                .unwrap()
+                .get_version_num(),
+            4
+        );
     }
 
     #[test]
