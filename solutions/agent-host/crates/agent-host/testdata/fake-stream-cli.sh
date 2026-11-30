@@ -5,11 +5,15 @@ all_args="$*"
 session=""
 resumed=new
 stream_input=0
+tool_config=""
+allowed=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --new-session) session="$2"; shift 2 ;;
     --resume-session) session="$2"; resumed=resumed; shift 2 ;;
     --stream-input) stream_input=1; shift ;;
+    --tool-config) tool_config="$2"; shift 2 ;;
+    --allow) allowed="$2"; shift 2 ;;
     --interactive-login)
       printf 'Visit https://login.example.invalid/authorize?code=true\nPaste code here if prompted > '
       IFS= read -r code
@@ -45,6 +49,32 @@ emit_turn() {
     *tool*)
       printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__home__state"}]}}\n'
       printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false}]}}\n'
+      ;;
+  esac
+  case "$prompt" in
+    *use-watch-run*)
+      {
+        printf 'config=%s\n' "$tool_config"
+        printf 'token=%s\n' "${AGENT_HOST_WATCHES_MCP_TOKEN:-}"
+        printf 'tools=%s\n' "$allowed"
+      } > "$FAKE_TOOL_CALLS"
+      printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"w1","name":"mcp__watches__watch_run"}]}}\n'
+      printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"w1","is_error":false}]}}\n'
+      ;;
+    *digest-report*)
+      case "$prompt" in
+        *slow*)
+          n=0
+          while [ "$n" -lt 300 ]; do
+            delta "chunk of text "
+            n=$((n + 1))
+            [ $((n % 30)) -eq 0 ] && sleep 0.1
+          done
+          ;;
+      esac
+      printf '{"type":"result","subtype":"success","is_error":false,"result":"{\\"items\\":[{\\"key\\":\\"day-1\\",\\"title\\":\\"IT digest\\",\\"summary\\":\\"- Release (Source)\\"}]}","session_id":"%s"}\n' "$session"
+      resumed=resumed
+      return 0
       ;;
   esac
   case "$prompt" in

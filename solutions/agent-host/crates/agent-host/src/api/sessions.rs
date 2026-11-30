@@ -215,6 +215,77 @@ impl Frames {
     }
 }
 
+struct AppMirror {
+    chat: std::sync::Arc<home_chat::Chat>,
+    session: String,
+    reply: String,
+}
+
+impl AppMirror {
+    fn begin(state: &Shared, session: &str, question: &str) -> Option<Self> {
+        let chat = state.chat.clone()?;
+        chat.session(session).ok()?;
+        let client_id = format!("api-{}", Uuid::new_v4().simple());
+        match chat.begin_external(session, &client_id, question) {
+            Ok((_, reply, _)) => Some(Self {
+                chat,
+                session: session.to_owned(),
+                reply: reply.id,
+            }),
+            Err(key) => {
+                eprintln!(
+                    "{}",
+                    json!({ "event": "api_turn_not_mirrored", "session": session, "error": key.as_str() })
+                );
+                None
+            }
+        }
+    }
+
+    fn finish(&self, outcome: Result<&str, home_chat::model::ErrorKey>) {
+        if let Err(key) = self
+            .chat
+            .finish_external(&self.session, &self.reply, outcome)
+        {
+            eprintln!(
+                "{}",
+                json!({ "event": "api_turn_not_mirrored", "session": self.session, "error": key.as_str() })
+            );
+        }
+    }
+}
+
+struct Route {
+    channel: String,
+    text: String,
+    watch: bool,
+}
+
+fn route(state: &Shared, session: &str, text: &str) -> Route {
+    let watches = state.host.watches.get();
+    let watch_channel = watches
+        .and_then(|watches| watches.by_session(session))
+        .map(|watch| watch.channel_name());
+    let note = watches.and_then(|watches| watches.session_note(session));
+    watch_channel.map_or_else(
+        || Route {
+            channel: state.api.sessions_channel.clone(),
+            text: text.to_owned(),
+            watch: false,
+        },
+        |channel| Route {
+            channel,
+            text: note.map_or_else(|| text.to_owned(), |note| format!("{note}\n\n{text}")),
+            watch: true,
+        },
+    )
+}
+
+fn command_reply(state: &Shared, text: &str) -> Option<String> {
+    let watches = state.host.watches.get()?;
+    crate::conversations::run_command(watches, text)
+}
+
 pub async fn chat_stream(
     State(state): State<Shared>,
     Path(id): Path<String>,
@@ -233,10 +304,55 @@ pub async fn chat_stream(
             "invalid_message",
         );
     }
-    let channel = state.api.sessions_channel.clone();
+    let message_id = format!("msg_{}", Uuid::new_v4().simple());
+    let mut frames = Frames {
+        session: id.clone(),
+        run: format!("run_{}", Uuid::new_v4().simple()),
+        seq: 0,
+    };
+    let user_message = body.message;
+    if let Some(reply) = command_reply(&state, &text) {
+        if let Some(mirror) = AppMirror::begin(&state, &id, &text) {
+            mirror.finish(Ok(&reply));
+        }
+        let (sender, receiver) = sse::channel();
+        tokio::spawn(async move {
+            let batch = [
+                frames.next(
+                    "run.started",
+                    json!({ "user_message": { "role": "user", "content": user_message } }),
+                ),
+                frames.next(
+                    "message.started",
+                    json!({ "message": { "id": message_id, "role": "assistant" } }),
+                ),
+                frames.next(
+                    "assistant.completed",
+                    json!({ "message_id": message_id, "content": reply }),
+                ),
+                frames.next(
+                    "run.completed",
+                    json!({ "message_id": message_id, "messages": [], "usage": null }),
+                ),
+                frames.next("done", json!({})),
+            ];
+            for frame in batch {
+                if sender.send(frame).await.is_err() {
+                    return;
+                }
+            }
+        });
+        return sse::response(receiver);
+    }
+    let route = route(&state, &id, &text);
     let mut events = match state
         .host
-        .turn(&id, &channel, TurnInput::text(text), &body.message)
+        .turn(
+            &id,
+            &route.channel,
+            TurnInput::text(route.text),
+            &user_message,
+        )
         .await
     {
         Ok(events) => events,
@@ -255,26 +371,12 @@ pub async fn chat_stream(
             );
         }
     };
+    let mirror = AppMirror::begin(&state, &id, &text);
+    let rendered = route.watch;
     let (sender, receiver) = sse::channel();
-    let message_id = format!("msg_{}", Uuid::new_v4().simple());
-    let mut frames = Frames {
-        session: id,
-        run: format!("run_{}", Uuid::new_v4().simple()),
-        seq: 0,
-    };
-    let user_message = body.message;
-    let mirror = state
-        .chat
-        .clone()
-        .filter(|chat| chat.session(&frames.session).is_ok())
-        .map(|chat| {
-            (
-                chat,
-                content_text(&user_message),
-                format!("api-{}", Uuid::new_v4().simple()),
-            )
-        });
     tokio::spawn(async move {
+        let mut open = true;
+        let mut finished = false;
         let opening = [
             frames.next(
                 "run.started",
@@ -286,13 +388,12 @@ pub async fn chat_stream(
             ),
         ];
         for frame in opening {
-            if sender.send(frame).await.is_err() {
-                return;
-            }
+            open = open && sender.send(frame).await.is_ok();
         }
         while let Some(event) = events.recv().await {
             let terminal = event.is_terminal();
             let batch = match event {
+                Event::TextDelta { .. } if rendered => Vec::new(),
                 Event::TextDelta { text } => vec![frames.next("assistant.delta", json!({ "message_id": message_id, "delta": text }))],
                 Event::ToolStarted { name, .. } => vec![frames.next("tool.started", json!({ "message_id": message_id, "tool_name": name, "preview": null, "args": null }))],
                 Event::ToolCompleted { name, ok, .. } => {
@@ -302,35 +403,45 @@ pub async fn chat_stream(
                 Event::ToolDenied { name } => vec![frames.next("tool.failed", json!({ "message_id": message_id, "tool_name": name, "preview": "denied", "args": null }))],
                 Event::McpStatus { .. } => Vec::new(),
                 Event::Completed { text, usage } => {
-                    if let Some((chat, question, client_id)) = &mirror
-                        && let Err(key) = chat.record(&frames.session, client_id, question, &text)
-                    {
-                        eprintln!("{}", json!({ "event": "api_turn_not_mirrored", "session": frames.session, "error": key.as_str() }));
+                    let text = if rendered { crate::watch::render_reply(&text) } else { text };
+                    if let Some(mirror) = &mirror {
+                        mirror.finish(Ok(&text));
                     }
+                    finished = true;
                     vec![
                     frames.next("assistant.completed", json!({ "message_id": message_id, "content": text })),
                     frames.next("run.completed", json!({ "message_id": message_id, "messages": [], "usage": usage })),
                 ]
                 }
-                Event::Failed { kind: FailureKind::Cancelled, message } => {
-                    vec![frames.next("run.cancelled", json!({ "message_id": message_id, "error": message }))]
+                Event::Failed { kind, message } => {
+                    if let Some(mirror) = &mirror {
+                        mirror.finish(Err(crate::conversations::failure_key(kind)));
+                    }
+                    finished = true;
+                    if kind == FailureKind::Cancelled {
+                        vec![frames.next("run.cancelled", json!({ "message_id": message_id, "error": message }))]
+                    } else {
+                        vec![frames.next(
+                            "run.failed",
+                            json!({ "message_id": message_id, "error": super::completions::failure_text(kind, &message), "kind": kind }),
+                        )]
+                    }
                 }
-                Event::Failed { kind, message } => vec![frames.next(
-                    "run.failed",
-                    json!({ "message_id": message_id, "error": super::completions::failure_text(kind, &message), "kind": kind }),
-                )],
             };
             for frame in batch {
-                if sender.send(frame).await.is_err() {
-                    return;
-                }
+                open = open && sender.send(frame).await.is_ok();
             }
             if terminal {
                 break;
             }
         }
-        let done = frames.next("done", json!({}));
-        let _ = sender.send(done).await;
+        if !finished && let Some(mirror) = &mirror {
+            mirror.finish(Err(home_chat::model::ErrorKey::ChatInterrupted));
+        }
+        if open {
+            let done = frames.next("done", json!({}));
+            let _ = sender.send(done).await;
+        }
     });
     sse::response(receiver)
 }

@@ -87,11 +87,31 @@ fn resolve_channel(
         .unwrap_or_else(|| config.mcp_servers.keys().cloned().collect());
     dedup(&mut allow);
     dedup(&mut deny);
-    Ok(ChannelPolicy {
+    let mut policy = ChannelPolicy {
         allow,
         deny,
         mcp_servers,
-    })
+    };
+    let builtin: Vec<String> = config
+        .mcp_servers
+        .iter()
+        .filter(|(name, server)| server.builtin && !policy.mcp_servers.contains(name))
+        .filter(|(name, _)| offers_tools(&policy, name))
+        .map(|(name, _)| name.clone())
+        .collect();
+    policy.mcp_servers.extend(builtin);
+    Ok(policy)
+}
+
+fn offers_tools(policy: &ChannelPolicy, server: &str) -> bool {
+    let whole = format!("mcp__{server}__*");
+    if policy.deny.iter().any(|pattern| matches(pattern, &whole)) {
+        return false;
+    }
+    match server_tools(policy, server) {
+        ServerTools::All | ServerTools::Discover => true,
+        ServerTools::Exact(tools) => !tools.is_empty(),
+    }
 }
 
 pub const SERVER_TOOLS_PLACEHOLDER: &str = "{server_tools}";
@@ -149,6 +169,29 @@ fn dedup(values: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn builtin_config(channels: &str) -> InstanceConfig {
+        let text = format!(
+            "instance: t\nstate_dir: /tmp/t\npersona_file: Cargo.toml\nmcp_servers:\n  home: {{ url: \"http://192.0.2.1/mcp\" }}\nchannels:\n{channels}runner:\n  kind: fake\napi:\n  listen: 127.0.0.1:8642\n  key_env: UNUSED\n  completions_channel: chat\n  sessions_channel: chat\nwatches:\n  - id: digest\n    schedule: 1h\n    session_title: Digest\n    channel: news\n    prompt: Collect.\n"
+        );
+        let mut config =
+            InstanceConfig::parse(&text, std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
+                .expect("config");
+        crate::watch::mcp::register(&mut config, "token");
+        config
+    }
+
+    #[test]
+    fn builtin_servers_join_channels_with_explicit_server_lists() {
+        let config = builtin_config(
+            "  chat: { mcp_servers: [home] }\n  news: { mcp_servers: [] }\n  quiet: { mcp_servers: [], deny_tools: [\"mcp__watches__*\"] }\n",
+        );
+        let policies = resolve(&config, &[]).expect("policies");
+        assert_eq!(policies["chat"].mcp_servers, ["home", "watches"]);
+        assert_eq!(policies["news"].mcp_servers, ["watches"]);
+        assert_eq!(policies["watch-digest"].mcp_servers, ["watches"]);
+        assert!(policies["quiet"].mcp_servers.is_empty());
+    }
 
     #[test]
     fn wildcard_patterns() {

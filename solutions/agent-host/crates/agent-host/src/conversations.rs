@@ -23,6 +23,15 @@ const BUSY_ATTEMPTS: u32 = 600;
 const RECAP_CHARS: usize = 300;
 const RUN_COMMAND: &str = "/run";
 
+pub fn run_command(watches: &Arc<crate::watch::Watches>, text: &str) -> Option<String> {
+    let mut words = text.split_whitespace();
+    if words.next()? != RUN_COMMAND {
+        return None;
+    }
+    let id = words.next();
+    Some(watches.run_command(id, watches.post_text_summary(id.unwrap_or_default())))
+}
+
 #[derive(Clone, Debug)]
 pub struct SpeakerRoute {
     pub channel: String,
@@ -121,13 +130,7 @@ impl HostTurns {
     }
 
     fn command(&self, text: &str) -> Option<String> {
-        let watches = self.host.watches.get()?;
-        let mut words = text.split_whitespace();
-        if words.next()? != RUN_COMMAND {
-            return None;
-        }
-        let id = words.next();
-        Some(watches.run_command(id, watches.post_text_summary(id.unwrap_or_default())))
+        run_command(self.host.watches.get()?, text)
     }
 
     fn plan(&self, session: &str, text: String) -> Planned {

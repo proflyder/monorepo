@@ -332,7 +332,7 @@ allowlist отклоняется (`tool_denied`, итог хода при это
 | `POST /api/sessions` | `201 {object: assistant.session, session}`; занятый id — `409`, неверный — `400` |
 | `GET/PATCH/DELETE /api/sessions/{id}` | `assistant.session` / `assistant.session.deleted`; нет — `404`, идёт ход — `409` на DELETE |
 | `GET /api/sessions/{id}/messages` | `{object: list, session_id, data: [message]}` |
-| `POST /api/sessions/{id}/chat/stream` | SSE: `run.started`, `message.started`, `assistant.delta`, `tool.started/completed/failed`, `assistant.completed`, `run.completed/failed/cancelled`, `done`; ход в сессию, которая есть в истории приложения, зеркалируется туда (SSE и push) |
+| `POST /api/sessions/{id}/chat/stream` | SSE: `run.started`, `message.started`, `assistant.delta`, `tool.started/completed/failed`, `assistant.completed`, `run.completed/failed/cancelled`, `done`; ход в сессию, которая есть в истории приложения, пишется туда с начала хода и независимо от клиента (SSE и push); в сессии наблюдения — её канал и карточки, `/run` без модели ([WATCH-RUNS.md](WATCH-RUNS.md)) |
 | `GET /api/watches` | `{object: list, data: [watch status]}` |
 | `POST /api/watches/{id}/run` | `202 {id, status: started}`; `?wait=true` — `200 {status: completed, outcome}`; идёт запуск — `409`, нет — `404` |
 | `POST /mcp/watches` | встроенный MCP `watch_list`/`watch_run`, свой токен на запуск (не ключ API) |

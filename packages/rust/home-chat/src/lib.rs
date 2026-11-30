@@ -270,6 +270,20 @@ impl Chat {
         question: &str,
         answer: &str,
     ) -> Result<(Message, Message), ErrorKey> {
+        let (message, reply, created) = self.begin_external(session, client_id, question)?;
+        if !created {
+            return Ok((message, reply));
+        }
+        let reply = self.finish_external(session, &reply.id, Ok(answer))?;
+        Ok((message, reply))
+    }
+
+    pub fn begin_external(
+        &self,
+        session: &str,
+        client_id: &str,
+        question: &str,
+    ) -> Result<(Message, Message, bool), ErrorKey> {
         validate_client_id(client_id)?;
         self.session(session)?;
         let turn = NewTurn {
@@ -284,26 +298,45 @@ impl Chat {
             now: (self.now)(),
         };
         let (message, reply, created) = self.store.insert_turn(&turn).map_err(storage_key)?;
-        if !created {
-            return Ok((message, reply));
+        if created {
+            self.publish(Event::Message(Box::new(message.clone())));
+            self.publish(Event::Message(Box::new(reply.clone())));
         }
-        self.publish(Event::Message(Box::new(message.clone())));
-        let update = Update {
-            text: Some(answer),
-            status: Status::Done,
-            error: None,
-            now: (self.now)(),
+        Ok((message, reply, created))
+    }
+
+    pub fn finish_external(
+        &self,
+        session: &str,
+        reply_id: &str,
+        outcome: Result<&str, ErrorKey>,
+    ) -> Result<Message, ErrorKey> {
+        let update = match outcome {
+            Ok(answer) => Update {
+                text: Some(answer),
+                status: Status::Done,
+                error: None,
+                now: (self.now)(),
+            },
+            Err(key) => Update {
+                text: None,
+                status: Status::Failed,
+                error: Some(key),
+                now: (self.now)(),
+            },
         };
-        let reply = self.store.update(&reply.id, &update).map_err(storage_key)?;
+        let reply = self.store.update(reply_id, &update).map_err(storage_key)?;
         self.publish(Event::Message(Box::new(reply.clone())));
-        self.push_message(
-            Module::Chat,
-            self.notify.assistant_title.clone(),
-            answer,
-            &reply,
-        );
+        if let Some(answer) = update.text {
+            self.push_message(
+                Module::Chat,
+                self.notify.assistant_title.clone(),
+                answer,
+                &reply,
+            );
+        }
         self.ensure_title(session);
-        Ok((message, reply))
+        Ok(reply)
     }
 
     fn alerts_session(&self) -> &str {

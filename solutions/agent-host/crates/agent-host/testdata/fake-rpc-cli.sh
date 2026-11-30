@@ -9,6 +9,32 @@ if [ -n "${FAKE_CLI_LOG:-}" ]; then
   printf 'spawn %s\n' "$*" >> "$FAKE_CLI_LOG"
 fi
 
+watch_url=""
+watch_token_env=""
+watch_tools=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --tool-server) case "$2" in watches=*) watch_url="${2#watches=}" ;; esac; shift 2 ;;
+    --tool-server-token-env) case "$2" in watches=*) watch_token_env="${2#watches=}" ;; esac; shift 2 ;;
+    --tool-server-tools) case "$2" in watches=*) watch_tools="${2#watches=}" ;; esac; shift 2 ;;
+    *) shift ;;
+  esac
+done
+
+request_watch_run() {
+  watch_token=""
+  if [ -n "$watch_token_env" ]; then
+    eval "watch_token=\${$watch_token_env:-}"
+  fi
+  {
+    printf 'url=%s\n' "$watch_url"
+    printf 'token=%s\n' "$watch_token"
+    printf 'tools=%s\n' "$watch_tools"
+  } > "$FAKE_TOOL_CALLS"
+  printf '{"method":"item/started","params":{"item":{"id":"w1","type":"mcpToolCall","server":"watches","tool":"watch_run"}}}\n'
+  printf '{"method":"item/completed","params":{"item":{"id":"w1","type":"mcpToolCall","server":"watches","tool":"watch_run","status":"completed"}}}\n'
+}
+
 log() {
   if [ -n "${FAKE_CLI_LOG:-}" ]; then
     printf '%s\n' "$1" >> "$FAKE_CLI_LOG"
@@ -78,7 +104,22 @@ while IFS= read -r line; do
           esac
           resumed=resumed
           ;;
+        *use-watch-run*)
+          request_watch_run
+          complete "$resumed" "started"
+          resumed=resumed
+          ;;
         *digest-report*)
+          case "$line" in
+            *slow*)
+              n=0
+              while [ "$n" -lt 300 ]; do
+                printf '{"method":"item/agentMessage/delta","params":{"delta":"chunk of text "}}\n'
+                n=$((n + 1))
+                [ $((n % 30)) -eq 0 ] && sleep 0.1
+              done
+              ;;
+          esac
           printf '{"method":"item/completed","params":{"item":{"type":"agentMessage","text":"{\\"items\\":[{\\"key\\":\\"day-1\\",\\"title\\":\\"IT digest\\",\\"summary\\":\\"- Release (Source)\\"}]}"}}}\n'
           printf '{"method":"turn/completed","params":{"turn":{"id":"turn-%s","status":"completed"}}}\n' "$turns"
           resumed=resumed
