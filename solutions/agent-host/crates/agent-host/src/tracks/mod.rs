@@ -161,23 +161,15 @@ pub fn status_label(status: TrackStatus) -> &'static str {
 #[must_use]
 pub fn card_text(track: &Track) -> String {
     let mut lines = vec![
-        format!("[{}] {}", track.id, track.title),
+        crate::markup::bold_line(&format!("[{}] {}", track.id, track.title)),
         fill(text::STATUS_LINE, &[("status", status_label(track.status))]),
     ];
     if !track.next_step.trim().is_empty() {
         lines.push(fill(text::NEXT_LINE, &[("next", track.next_step.trim())]));
     }
-    let links: Vec<String> = track
-        .links
-        .iter()
-        .map(|link| match link.label.trim() {
-            "" => link.url.trim().to_owned(),
-            label => format!("{label}: {}", link.url.trim()),
-        })
-        .collect();
-    if !links.is_empty() {
+    if let Some(links) = watch::links_line(&track.links) {
         lines.push(String::new());
-        lines.extend(links);
+        lines.push(links);
     }
     if let Some(reply) = track.open_reply() {
         lines.push(String::new());

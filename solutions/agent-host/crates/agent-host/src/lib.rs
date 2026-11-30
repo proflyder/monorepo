@@ -14,6 +14,7 @@ pub mod host;
 pub mod isolation;
 pub mod lenient;
 pub mod login;
+pub mod markup;
 pub mod mcp_catalog;
 pub mod overlay;
 pub mod policy;

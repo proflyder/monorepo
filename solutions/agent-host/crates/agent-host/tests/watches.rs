@@ -229,8 +229,12 @@ async fn items_are_delivered_once_and_deduplicated_by_key() {
     assert!(first.failures.is_empty());
     let cards = harness.cards();
     assert_eq!(cards.len(), 2);
-    assert!(cards[0].text.starts_with("Item a\nNeeds an answer"));
-    assert!(cards[0].text.contains("Open: https://example.org/item"));
+    assert!(cards[0].text.starts_with("**Item a**\nNeeds an answer"));
+    assert!(
+        cards[0]
+            .text
+            .contains("Ссылки: [Open](https://example.org/item)")
+    );
     assert_eq!(
         cards[0].actions,
         vec![
@@ -242,7 +246,7 @@ async fn items_are_delivered_once_and_deduplicated_by_key() {
     assert!(
         posted
             .iter()
-            .any(|message| message.text.starts_with("Item a"))
+            .any(|message| message.text.starts_with("**Item a**"))
     );
 
     harness.advance(HOUR);
@@ -467,6 +471,7 @@ struct FakeApi {
     updates: Mutex<VecDeque<Value>>,
     calls: Mutex<Vec<(String, Value)>>,
     next_message: Mutex<i64>,
+    rejects_markup: bool,
 }
 
 impl FakeApi {
@@ -492,6 +497,14 @@ async fn bot_api(
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         return Json(json!({ "ok": true, "result": ready }));
+    }
+    if api.rejects_markup && body["parse_mode"] == "HTML" {
+        api.calls.lock().unwrap().push((method, body));
+        return Json(json!({
+            "ok": false,
+            "error_code": 400,
+            "description": "Bad Request: can't parse entities: unsupported start tag",
+        }));
     }
     let result = if method == "sendMessage" {
         let mut next = api.next_message.lock().unwrap();
@@ -643,6 +656,96 @@ async fn telegram_cards_carry_buttons_that_only_the_owner_can_press() {
     })
     .await;
     stop.cancel();
+}
+
+async fn delivery_with(api: &Arc<FakeApi>) -> TelegramDelivery {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let router = axum::Router::new()
+        .route("/{bot}/{method}", post(bot_api))
+        .with_state(Arc::clone(api));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = TelegramClient::new(&base, "TEST-TOKEN", None, Duration::ZERO).unwrap();
+    TelegramDelivery::new(Arc::new(client), OWNER)
+}
+
+fn digest_card(summary: &str) -> Card {
+    let item: agent_host::watch::Item = serde_json::from_value(json!({
+        "key": "rm",
+        "title": "Release <train> & builds",
+        "verdict": "Needs review",
+        "summary": summary,
+        "links": [
+            { "label": "RM-8148", "url": "https://tracker.example.org/RM-8148" },
+            { "label": "PR 552", "url": "https://git.example.org/pr/552?a=1&b=2" },
+        ],
+    }))
+    .unwrap();
+    Card {
+        watch: "digest".to_owned(),
+        key: "rm".to_owned(),
+        text: agent_host::watch::card_text(&item, None),
+        actions: vec![("draft".to_owned(), "Draft a reply".to_owned())],
+        reply_to: Some(7),
+    }
+}
+
+#[tokio::test]
+async fn telegram_cards_are_sent_as_html_with_inline_links_and_no_previews() {
+    let api = Arc::new(FakeApi::default());
+    let delivery = delivery_with(&api).await;
+    let card = digest_card("**Сборка** упала: _flaky_ `test_a`\n- первый пункт");
+    assert_eq!(delivery.card(&card).await, Some(1));
+    let sent = api.calls("sendMessage");
+    assert_eq!(sent.len(), 1);
+    let body = &sent[0];
+    assert_eq!(body["parse_mode"], "HTML");
+    assert_eq!(body["link_preview_options"]["is_disabled"], true);
+    assert_eq!(body["reply_parameters"]["message_id"], 7);
+    assert_eq!(
+        body["text"],
+        "<b>Release &lt;train&gt; &amp; builds</b>\nNeeds review\n\n<b>Сборка</b> упала: <i>flaky</i> <code>test_a</code>\n• первый пункт\n\nСсылки: <a href=\"https://tracker.example.org/RM-8148\">RM-8148</a> · <a href=\"https://git.example.org/pr/552?a=1&amp;b=2\">PR 552</a>"
+    );
+    assert!(body["reply_markup"]["inline_keyboard"].is_array());
+}
+
+#[tokio::test]
+async fn rejected_markup_is_resent_as_the_same_text_in_plain() {
+    let api = Arc::new(FakeApi {
+        rejects_markup: true,
+        ..FakeApi::default()
+    });
+    let delivery = delivery_with(&api).await;
+    let card = digest_card("**Сборка** упала");
+    assert_eq!(delivery.card(&card).await, Some(1));
+    let sent = api.calls("sendMessage");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0]["parse_mode"], "HTML");
+    assert!(sent[1].get("parse_mode").is_none());
+    assert_eq!(
+        sent[1]["text"],
+        "Release <train> & builds\nNeeds review\n\nСборка упала\n\nСсылки: RM-8148 · PR 552"
+    );
+    assert_eq!(sent[1]["reply_markup"], sent[0]["reply_markup"]);
+}
+
+#[tokio::test]
+async fn long_cards_split_on_sections_and_keep_buttons_on_the_last_part() {
+    let api = Arc::new(FakeApi::default());
+    let delivery = delivery_with(&api).await;
+    let section = format!("**Раздел** {}", "слово & ".repeat(60));
+    let card = digest_card(&[section.trim_end(); 12].join("\n\n"));
+    let last = delivery.card(&card).await.unwrap();
+    let sent = api.calls("sendMessage");
+    assert!(sent.len() > 1);
+    assert_eq!(last, i64::try_from(sent.len()).unwrap());
+    for (index, body) in sent.iter().enumerate() {
+        let text = body["text"].as_str().unwrap();
+        assert!(text.chars().count() <= 4096);
+        assert_eq!(text.matches("<b>").count(), text.matches("</b>").count());
+        assert_eq!(body["reply_markup"].is_object(), index == sent.len() - 1);
+        assert_eq!(body["reply_parameters"].is_object(), index == 0);
+    }
 }
 
 const ENVELOPE_BEFORE_BYTES: usize = 4510;
