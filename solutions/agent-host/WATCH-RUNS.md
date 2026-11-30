@@ -19,7 +19,8 @@
    (`watch-<id>.poll` или `watch-<id>`, `watch-<id>.followup`) — тот же канал и
    та же политика `write_tools`, что у планового запуска;
 6. разбор ответа (`Report::parse`), `cache`/`cursor`/`sleep_until` (не дальше
-   `now + max_sleep`), дедупликация по `key`, карточки, `notes`;
+   `now + max_sleep`), дедупликация по `key`, карточки в сессию доставки
+   (`session` или `watch-<id>`), `notes` — в состояние и лог;
 7. ошибки: подпись ошибки, сообщение владельцу один раз на подпись;
 8. запись состояния: `runs`, `last_run`, `last_success`, `last_error`.
 
@@ -55,6 +56,9 @@
 - `/run <id>`: неизвестный id — короткая ошибка; идёт запуск — «уже
   выполняется»; иначе «Запускаю» и итог (`новых N, ожидают M`) или «ошибка,
   подробности отдельно». `/watch <id> run` — тот же путь.
+- Тихий запуск (нет новых, обновлённых и просроченных элементов, ничего не
+  ожидает, нет ошибок) итога не шлёт ни в приложение, ни в Telegram; `?wait`
+  API и `/health` показывают его как обычно.
 - Карточки идут как у планового запуска: в сессию `watch-<id>` (приложение) и
   владельцу в Telegram с кнопками `actions`.
 
@@ -108,6 +112,8 @@
   Ошибка — старый конфиг остаётся, `/health.config.error` и строка
   `config_reload_rejected` в логе один раз на версию файла; возврат файла
   к загруженной версии снимает ошибку.
+- Изменился `session` любого наблюдения — перезапуск (уборка сессий идёт
+  при старте).
 - Изменились только поля наблюдений, не влияющие на каналы (`schedule`,
   `timezone`, `prompt`, `session_title`, `followup.after/prompt`,
   `stale_after`, `timeout`, `max_sleep`, подписи и промпты `actions`) и набор
@@ -124,7 +130,7 @@
 
 ## Доставка в приложение (часть D)
 
-- Карточки, итоги и `notes` наблюдений пишутся в историю чата
+- Карточки и итоги наблюдений пишутся в историю чата
   (`Chat::post`), событие `message` уходит всем подписчикам SSE, открытая
   сессия обновляется без переоткрытия. Новое: `Chat::post_notified`
   дополнительно шлёт push (модуль чата, заголовок — заголовок сессии,
@@ -174,7 +180,11 @@
 | инструмент `watch_run` | `started`/`busy`/ошибка; токен отдельный от ключа API | `watch_tools_list_and_start_runs`, `the_builtin_watch_server_is_registered_on_the_api_port` |
 | API | `202`/`200 ?wait`/`409`/`404`/`401` | `the_api_starts_runs_and_mirrors_external_turns_into_the_app` |
 | приложение: открытая сессия, переподключение, повтор | событие SSE `message` с `version`; переподключение догоняет по `after`; повтор `client_id` не дублирует | `posted_watch_cards_reach_live_subscribers_and_push`, `an_external_turn_is_recorded_once_with_live_events_and_push` (home-chat) |
-| push в фоне | карточки, итоги, `notes` и зеркалированные ответы шлют push со ссылкой на сообщение | те же |
+| push в фоне | карточки, нетихие итоги и зеркалированные ответы шлют push со ссылкой на сообщение | те же |
+| тихий запуск, `notes` | итог не пишется никуда; `notes` — только `/health.last_notes` и лог; ожидающие, ошибки и новые элементы итог шлют | `quiet_runs_and_model_notes_stay_out_of_the_chat`, `cli_*_offers_and_runs_watches_from_every_entry_point` (builtin_tools.rs) |
+| доставка в чужую сессию | карточки, итоги, ошибки — в `session`; своя сессия не создаётся; канал, фазы, состояние свои; чат в общей сессии — канал владельца и заметки всех пишущих наблюдений | `a_watch_can_deliver_into_another_watch_session`, `a_watch_delivers_into_the_tracks_session_and_chat_there_keeps_the_tracks_channel` (tracks.rs), `cli_*_runs_a_watch_that_delivers_into_the_tracks_session` (builtin_tools.rs) |
+| `session` добавлен/убран при перечитывании | перезапуск; прочие горячие поля — без перезапуска | `adding_or_removing_a_session_redirect_restarts_on_reload` |
+| осиротевшие закреплённые сессии | архив без вида и закрепления при старте, история сохраняется, удаление разрешено | `orphaned_watch_sessions_are_retired_on_start`, `unconfigured_system_sessions_are_retired_with_their_history` (home-chat) |
 | старое приложение | события и поля прежние | те же |
 | встроенный сервер в канале со своим `mcp_servers` (`[]` у `news` → `watch-digest`) | сервер добавляется, если политика разрешает его инструменты; `deny_tools` на весь сервер убирает | `builtin_servers_join_channels_with_explicit_server_lists` (policy.rs), `example_configs_are_valid` (runners.rs) |
 | `watch_run` из чата на обоих исполнителях | фейковый cli-stream и cli-rpc получают сервер, токен и инструмент, вызов по их URL запускает наблюдение: приложение (сессия наблюдения и обычная), `/run` в приложении, Telegram текст и `/run`, API run, плановый запуск, `/run` через API | `cli_stream_offers_and_runs_watches_from_every_entry_point`, `cli_rpc_offers_and_runs_watches_from_every_entry_point` (builtin_tools.rs) |

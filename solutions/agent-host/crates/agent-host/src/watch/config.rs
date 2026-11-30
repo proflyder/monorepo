@@ -52,6 +52,8 @@ pub struct WatchConfig {
     pub model: Option<String>,
     #[serde(default)]
     pub reasoning: Option<String>,
+    #[serde(default)]
+    pub session: Option<String>,
     #[serde(skip)]
     pub split_phases: BTreeSet<String>,
 }
@@ -178,8 +180,22 @@ impl WatchConfig {
     }
 
     #[must_use]
-    pub fn session(&self) -> String {
+    pub fn own_session(&self) -> String {
         format!("{SESSION_PREFIX}{}", self.id)
+    }
+
+    #[must_use]
+    pub fn session(&self) -> String {
+        self.session
+            .as_deref()
+            .map(str::trim)
+            .filter(|target| !target.is_empty())
+            .map_or_else(|| self.own_session(), str::to_owned)
+    }
+
+    #[must_use]
+    pub fn has_own_session(&self) -> bool {
+        self.session() == self.own_session()
     }
 
     #[must_use]
@@ -371,6 +387,14 @@ pub fn validate(config: &InstanceConfig) -> Result<(), String> {
         {
             return Err(format!("watches.{id}: unknown timezone {zone}"));
         }
+        if !watch.has_own_session() && !shared_target_exists(config, watch) {
+            return Err(format!(
+                "watches.{id}: session {} must be a pinned session of this instance: {}, {} with chat.alerts, or watch-<id> of a watch without session",
+                watch.session(),
+                crate::tracks::SESSION,
+                crate::conversations::ALERTS_SESSION,
+            ));
+        }
         if let Some(channel) = &watch.channel
             && !config
                 .channels
@@ -413,6 +437,15 @@ pub fn validate(config: &InstanceConfig) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn shared_target_exists(config: &InstanceConfig, watch: &WatchConfig) -> bool {
+    let target = watch.session();
+    (target == crate::tracks::SESSION && config.tracks.is_some())
+        || (target == crate::conversations::ALERTS_SESSION && config.chat.alerts.is_some())
+        || config.watches.iter().any(|other| {
+            other.id != watch.id && other.has_own_session() && other.own_session() == target
+        })
 }
 
 pub fn check_connectors(config: &InstanceConfig, owner: &str) -> Result<(), String> {
@@ -773,6 +806,50 @@ runner:
                 .unwrap_err()
                 .contains("reserved")
         );
+    }
+
+    #[test]
+    fn a_watch_may_deliver_only_into_a_pinned_session_of_the_instance() {
+        let second = |session: &str| {
+            format!(
+                "  - id: second\n    schedule: 1h\n    session_title: Second\n    prompt: Look.\n    session: {session}\n"
+            )
+        };
+        let tracks = "tracks:\n  listen: 127.0.0.1:8651\n";
+        let alerts = "chat:\n  alerts: { title: Alerts }\n";
+        let ok = [
+            format!("{BASE}{}{}{tracks}", watch(""), second("tracks")),
+            format!("{BASE}{}{}", watch(""), second("watch-inbox")),
+            format!("{BASE}{}{}{alerts}", watch(""), second("home-app")),
+        ];
+        for text in ok {
+            let config = check(&text).unwrap();
+            let second = &config.watches[1];
+            assert!(!second.has_own_session());
+            assert_eq!(second.own_session(), "watch-second");
+            assert!(config.channels.contains_key("watch-second"));
+        }
+        let bad = [
+            format!("{BASE}{}{}", watch(""), second("tracks")),
+            format!("{BASE}{}{}", watch(""), second("home-app")),
+            format!("{BASE}{}{}", watch(""), second("speaker")),
+            format!("{BASE}{}{}", watch(""), second("watch-missing")),
+            format!("{BASE}{}{}", watch(""), second("main")),
+            format!(
+                "{BASE}{}{}{}",
+                watch("    session: watch-second\n"),
+                second("watch-third"),
+                "  - id: third\n    schedule: 1h\n    session_title: Third\n    prompt: Look.\n"
+            ),
+        ];
+        for text in bad {
+            let error = check(&text).unwrap_err();
+            assert!(error.contains("pinned session"), "{error}");
+        }
+        for own in ["\"\"", "watch-second"] {
+            let config = check(&format!("{BASE}{}{}", watch(""), second(own))).unwrap();
+            assert!(config.watches[1].has_own_session(), "{own}");
+        }
     }
 
     #[test]

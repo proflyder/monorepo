@@ -57,6 +57,9 @@ emit_turn() {
         printf 'config=%s\n' "$tool_config"
         printf 'token=%s\n' "${AGENT_HOST_WATCHES_MCP_TOKEN:-}"
         printf 'tools=%s\n' "$allowed"
+        case "$prompt" in
+          *"watch_run tool with id"*) printf 'note=yes\n' ;;
+        esac
       } > "$FAKE_TOOL_CALLS"
       printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"w1","name":"mcp__watches__watch_run"}]}}\n'
       printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"w1","is_error":false}]}}\n'

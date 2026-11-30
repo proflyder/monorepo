@@ -65,7 +65,8 @@ impl Routes {
             watches: config
                 .watches
                 .iter()
-                .map(|watch| (watch.session(), watch.channel_name()))
+                .filter(|watch| watch.has_own_session())
+                .map(|watch| (watch.own_session(), watch.channel_name()))
                 .chain(config.tracks.as_ref().map(|_| {
                     (
                         crate::tracks::SESSION.to_owned(),
@@ -105,14 +106,12 @@ impl HostTurns {
             let _sent = sink.send(TurnEvent::Completed(reply)).await;
             return;
         }
-        let watch = self
-            .host
-            .watches
-            .get()
-            .cloned()
-            .filter(|watches| watches.by_session(turn.session).is_some());
+        let watches = self.host.watches.get().cloned();
+        let rendered = watches
+            .as_ref()
+            .is_some_and(|watches| watches.owner_of(turn.session).is_some());
         let text = self.host.take_context(turn.session, &text).unwrap_or(text);
-        let text = match watch
+        let text = match watches
             .as_ref()
             .and_then(|watches| watches.session_note(turn.session))
         {
@@ -121,7 +120,7 @@ impl HostTurns {
         };
         let planned = self.plan(turn.session, text);
         match self.start(&planned).await {
-            Ok(events) if watch.is_some() => forward_rendered(events, &sink).await,
+            Ok(events) if rendered => forward_rendered(events, &sink).await,
             Ok(events) => forward(events, &sink).await,
             Err(key) => {
                 let _sent = sink.send(TurnEvent::Failed(key)).await;
@@ -450,6 +449,54 @@ impl ChatPaths {
                 .clone()
                 .unwrap_or_else(|| config.state_dir.join("chat-media")),
         }
+    }
+}
+
+#[must_use]
+pub fn system_sessions(config: &InstanceConfig) -> Vec<String> {
+    let speaker = config
+        .chat
+        .speaker
+        .as_ref()
+        .map(|_| SPEAKER_SESSION.to_owned());
+    let alerts = config
+        .chat
+        .alerts
+        .as_ref()
+        .map(|_| ALERTS_SESSION.to_owned());
+    let tracks = config
+        .tracks
+        .as_ref()
+        .map(|_| crate::tracks::SESSION.to_owned());
+    let watches = config
+        .watches
+        .iter()
+        .filter(|watch| watch.has_own_session())
+        .map(crate::watch::WatchConfig::own_session);
+    speaker
+        .into_iter()
+        .chain(alerts)
+        .chain(tracks)
+        .chain(watches)
+        .collect()
+}
+
+pub fn retire_orphans(config: &InstanceConfig, chat: &Chat) {
+    let keep = system_sessions(config);
+    let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
+    match chat.retire_system_sessions(&keep) {
+        Ok(retired) => {
+            for session in retired {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({ "event": "system_session_retired", "session": session.id })
+                );
+            }
+        }
+        Err(key) => eprintln!(
+            "{}",
+            serde_json::json!({ "event": "system_session_not_retired", "error": key.as_str() })
+        ),
     }
 }
 
