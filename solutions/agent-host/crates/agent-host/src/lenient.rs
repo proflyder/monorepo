@@ -17,7 +17,14 @@ pub struct Parsed<T> {
     pub ignored: Vec<String>,
 }
 
-pub fn parse<T: DeserializeOwned>(mut tree: Value) -> Result<Parsed<T>, String> {
+pub fn parse<T: DeserializeOwned>(tree: Value) -> Result<Parsed<T>, String> {
+    parse_where(tree, |parent| !is_strict(parent))
+}
+
+pub fn parse_where<T: DeserializeOwned>(
+    mut tree: Value,
+    tolerates: impl Fn(&[String]) -> bool,
+) -> Result<Parsed<T>, String> {
     let mut ignored = Vec::new();
     loop {
         let error = match serde_path_to_error::deserialize::<_, T>(&tree) {
@@ -33,7 +40,9 @@ pub fn parse<T: DeserializeOwned>(mut tree: Value) -> Result<Parsed<T>, String> 
             parent.pop();
         }
         let path = dotted(&parent, &field);
-        if is_strict(&parent) || ignored.len() >= MAX_IGNORED || !remove(&mut tree, &parent, &field)
+        if !tolerates(&parent)
+            || ignored.len() >= MAX_IGNORED
+            || !remove(&mut tree, &parent, &field)
         {
             return Err(format!("{path}: {message}"));
         }

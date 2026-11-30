@@ -416,6 +416,65 @@ fn invalid_overlays_leave_the_base_configuration() {
     }
 }
 
+const FUTURE_WATCH: &str = "watches:
+  - id: inbox
+    schedule: 30m
+    session_title: Inbox watch
+    prompt: Check the inbox.
+    priority_from_the_future: high
+    followup:
+      after: 2h
+      prompt: Re-check the inbox.
+      jitter_from_the_future: 5m
+    actions:
+      - id: draft
+        label: Draft a reply
+        prompt: Draft a reply.
+        icon_from_the_future: pen
+";
+
+fn apply_overlay(text: &str) -> overlay::Outcome {
+    let state = tempfile::tempdir().unwrap();
+    let base = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
+    let root = state.path().join("workspace");
+    for (path, content) in valid_workspace_files() {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, content).unwrap();
+    }
+    std::fs::write(root.join(".agent-host/instance.yaml"), text).unwrap();
+    overlay::apply(&base, Some(&root), Path::new(".agent-host/instance.yaml"))
+}
+
+#[test]
+fn unknown_watch_fields_in_the_overlay_are_ignored_and_reported() {
+    let outcome = apply_overlay(&format!("{VALID_OVERLAY}{FUTURE_WATCH}"));
+    assert_eq!(outcome.state, OverlayState::Applied);
+    assert_eq!(outcome.config.watches.len(), 1);
+    assert_eq!(outcome.config.watches[0].actions.len(), 1);
+    assert!(outcome.config.watches[0].followup.is_some());
+    assert_eq!(
+        outcome.config.ignored_fields,
+        [
+            "overlay.watches.0.actions.0.icon_from_the_future",
+            "overlay.watches.0.followup.jitter_from_the_future",
+            "overlay.watches.0.priority_from_the_future",
+        ]
+    );
+}
+
+#[test]
+fn unknown_top_level_overlay_fields_still_fail() {
+    let outcome = apply_overlay(&format!(
+        "{VALID_OVERLAY}{FUTURE_WATCH}runner_from_the_future: on\n"
+    ));
+    assert!(
+        matches!(outcome.state, OverlayState::Invalid(_)),
+        "{:?}",
+        outcome.state
+    );
+}
+
 #[test]
 fn missing_overlay_keeps_the_base_and_the_workspace_directory() {
     let state = tempfile::tempdir().unwrap();

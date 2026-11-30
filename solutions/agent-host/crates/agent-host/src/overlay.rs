@@ -28,6 +28,8 @@ pub struct Overlay {
     pub bb: Option<BbDefaults>,
     #[serde(default)]
     pub watches: Vec<crate::watch::WatchConfig>,
+    #[serde(skip)]
+    pub ignored_fields: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -89,9 +91,17 @@ pub fn read(root: &Path, relative: &Path) -> Result<Option<(Overlay, String)>, S
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("{}: {error}", relative.display())),
     };
-    let overlay: Overlay = serde_saphyr::from_str(&text)
-        .map_err(|error| format!("{}: {error}", relative.display()))?;
+    let invalid = |error: String| format!("{}: {error}", relative.display());
+    let tree: Value = serde_saphyr::from_str(&text).map_err(|error| invalid(error.to_string()))?;
+    let parsed =
+        crate::lenient::parse_where::<Overlay>(tree, tolerated_in_overlay).map_err(invalid)?;
+    let mut overlay = parsed.value;
+    overlay.ignored_fields = parsed.ignored;
     Ok(Some((overlay, text)))
+}
+
+fn tolerated_in_overlay(parent: &[String]) -> bool {
+    parent.len() >= 2 && parent[0] == "watches"
 }
 
 pub fn inside(root: &Path, relative: &Path) -> Result<PathBuf, String> {
@@ -251,6 +261,13 @@ pub fn merge(
         }
     }
     config.watches.extend(overlay.watches.iter().cloned());
+    for field in &overlay.ignored_fields {
+        eprintln!(
+            "{}",
+            json!({ "event": "overlay_field_ignored", "field": field })
+        );
+        config.ignored_fields.push(format!("overlay.{field}"));
+    }
     crate::watch::install_channels(&mut config)?;
     config.validate().map_err(|error| error.to_string())?;
     Ok(config)
