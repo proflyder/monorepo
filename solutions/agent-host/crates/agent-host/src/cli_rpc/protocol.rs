@@ -284,6 +284,10 @@ impl TurnTracker {
                     cache_write_tokens: 0,
                     cost_usd: None,
                     duration_ms: None,
+                    context_window: params["tokenUsage"]["modelContextWindow"]
+                        .as_u64()
+                        .and_then(std::num::NonZeroU64::new),
+                    model: None,
                 });
                 Vec::new()
             }
@@ -401,7 +405,7 @@ mod tests {
             "{\"method\":\"item/started\",\"params\":{\"item\":{\"id\":\"i1\",\"type\":\"mcpToolCall\",\"server\":\"home\",\"tool\":\"state\"}}}",
             "{\"method\":\"item/completed\",\"params\":{\"item\":{\"id\":\"i1\",\"type\":\"mcpToolCall\",\"server\":\"home\",\"tool\":\"state\",\"status\":\"failed\"}}}",
             "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"agentMessage\",\"text\":\"Hi there\"}}}",
-            "{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"tokenUsage\":{\"last\":{\"inputTokens\":5,\"outputTokens\":2,\"cachedInputTokens\":1}}}}",
+            "{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"tokenUsage\":{\"last\":{\"inputTokens\":5,\"outputTokens\":2,\"cachedInputTokens\":1},\"modelContextWindow\":258000}}}",
             "{\"method\":\"turn/completed\",\"params\":{\"turn\":{\"id\":\"t\",\"status\":\"completed\"}}}",
         ]);
         assert_eq!(events[0], Event::TextDelta { text: "Hi".into() });
@@ -425,10 +429,12 @@ mod tests {
         };
         assert_eq!(text, "Hi there");
         assert_eq!(
-            usage
-                .as_ref()
-                .map(|usage| (usage.input_tokens, usage.cache_read_tokens)),
-            Some((4, 1))
+            usage.as_ref().map(|usage| (
+                usage.input_tokens,
+                usage.cache_read_tokens,
+                usage.context_window.map(std::num::NonZeroU64::get)
+            )),
+            Some((4, 1, Some(258_000)))
         );
     }
 

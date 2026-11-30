@@ -140,6 +140,7 @@ fn result(value: &Value) -> Vec<Event> {
 fn usage(value: &Value) -> Usage {
     let counters = &value["usage"];
     let count = |key: &str| counters[key].as_u64().unwrap_or(0);
+    let main_model = busiest_model(value);
     Usage {
         input_tokens: count("input_tokens"),
         output_tokens: count("output_tokens"),
@@ -147,7 +148,28 @@ fn usage(value: &Value) -> Usage {
         cache_write_tokens: count("cache_creation_input_tokens"),
         cost_usd: value["total_cost_usd"].as_f64(),
         duration_ms: value["duration_ms"].as_u64(),
+        context_window: main_model
+            .and_then(|(_, counters)| counters["contextWindow"].as_u64())
+            .and_then(std::num::NonZeroU64::new),
+        model: main_model.map(|(name, _)| name.as_str().into()),
     }
+}
+
+fn busiest_model(value: &Value) -> Option<(&String, &Value)> {
+    let prompt_tokens = |counters: &Value| {
+        [
+            "inputTokens",
+            "cacheReadInputTokens",
+            "cacheCreationInputTokens",
+        ]
+        .iter()
+        .filter_map(|key| counters[*key].as_u64())
+        .sum::<u64>()
+    };
+    value["modelUsage"]
+        .as_object()?
+        .iter()
+        .max_by_key(|(_, counters)| prompt_tokens(counters))
 }
 
 fn mcp_statuses(init: &Value) -> Vec<Event> {
@@ -210,7 +232,8 @@ mod tests {
             "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Hello\"}]}}\n",
             "not json\n",
             "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Hello\",\"duration_ms\":12,\"total_cost_usd\":0.5,",
-            "\"usage\":{\"input_tokens\":3,\"output_tokens\":2,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":1}}\n",
+            "\"usage\":{\"input_tokens\":3,\"output_tokens\":2,\"cache_read_input_tokens\":7,\"cache_creation_input_tokens\":1},",
+            "\"modelUsage\":{\"small-model\":{\"inputTokens\":1,\"contextWindow\":100000},\"main-model\":{\"inputTokens\":3,\"cacheReadInputTokens\":7,\"contextWindow\":400000}}}\n",
         ));
         assert!(parser.initialized);
         assert_eq!(parser.native_session.as_deref(), Some("s1"));
@@ -228,6 +251,8 @@ mod tests {
                         cache_write_tokens: 1,
                         cost_usd: Some(0.5),
                         duration_ms: Some(12),
+                        context_window: std::num::NonZeroU64::new(400_000),
+                        model: Some("main-model".into()),
                     }),
                 },
             ]

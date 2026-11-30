@@ -88,6 +88,7 @@ pub fn router(state: Shared) -> Router {
                 .delete(sessions::delete),
         )
         .route("/api/sessions/{id}/messages", get(sessions::messages))
+        .route("/api/compaction/run", post(run_compaction))
         .route(
             "/api/sessions/{id}/chat/stream",
             post(sessions::chat_stream),
@@ -153,6 +154,27 @@ async fn health(State(state): State<Shared>) -> axum::Json<Value> {
         "watches": state.host.watches.get().map(|watches| watches.status()),
         "compaction": state.host.compactor.get().map(|compactor| compactor.status()),
     }))
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct CompactionRequest {
+    dry_run: bool,
+}
+
+async fn run_compaction(
+    State(state): State<Shared>,
+    axum::Json(request): axum::Json<CompactionRequest>,
+) -> Response {
+    let Some(compactor) = state.host.compactor.get() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "compaction is not running",
+            "compaction_unavailable",
+        );
+    };
+    let sessions = compactor.run(crate::store::now(), request.dry_run).await;
+    axum::Json(json!({ "dry_run": request.dry_run, "sessions": sessions })).into_response()
 }
 
 async fn models(State(state): State<Shared>) -> axum::Json<Value> {

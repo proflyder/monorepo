@@ -43,7 +43,8 @@ solutions/agent-host/
     src/watch/                 наблюдения по расписанию: запуск, состояние, карточки, эскалации
     src/cli.rs                 интерактивный CLI экземпляра с окружением ходов
     src/login.rs               состояние входа CLI и MCP, уведомления, поток /login
-    src/main.rs                agent-host serve | check | login | cli | smoke | turn
+    src/compaction.rs          автокомпакция: окно контекста, бэкфилл, обход
+    src/main.rs                agent-host serve | check | login | cli | smoke | turn | compact
     tests/runners.rs           контракт и тесты cli-stream/cli-rpc на фейковых CLI
     tests/api.rs               контракт API с клиентами mcp-gateway и voice-proxy
     tests/telegram.rs          Telegram-канал против фейкового Bot API
@@ -657,19 +658,70 @@ compaction:
   idle: 15m
   threshold: 0.30
   context_window: 200000
+  session_files: /data/cli-config
 ```
 
 Раз в `interval` agent-host обходит все сессии store (чаты app и Telegram,
 закреплённые сессии, сессии watch) и сжимает те, где нет хода, последняя
 активность была не позже чем `idle` назад, а контекст последнего хода
-(`input + cache_read + cache_write` из `usage`) больше `threshold` от
-`context_window`. Сжатие идёт штатным механизмом раннера (`Runner::compact`:
+(`input + cache_read + cache_write` из `usage`) больше `threshold` от окна
+контекста. Сжатие идёт штатным механизмом раннера (`Runner::compact`:
 команда compact у cli-stream, `thread/compact/start` у cli-rpc) только для
 подтверждённой сессии, в store сообщение не пишется, в каналы ничего не
 уходит; итог — строка в логе и блок `compaction` в `/health` (`sweeps`,
-`compacted`, `failed`, `last_compaction`). После сжатия счётчик контекста
-сессии обнуляется, поэтому повторно сессия сжимается только после новых ходов.
-Счётчик хранится в settings store и переживает рестарт.
+`compacted`, `failed`, `backfilled`, `window_unknown`, `last_compaction`).
+После сжатия счётчик контекста сессии обнуляется, поэтому повторно сессия
+сжимается только после новых ходов. Счётчики хранятся в settings store и
+переживают рестарт.
+
+### Окно контекста
+
+Окно не угадывается. Источник по порядку:
+
+1. `compaction.context_window` — только явное переопределение, по умолчанию
+   не задано.
+2. Окно, которое исполнитель сообщил для этой сессии: cli-stream —
+   `modelUsage.<model>.contextWindow` в событии `result` (берётся модель с
+   наибольшим входом), cli-rpc — `tokenUsage.modelContextWindow` в
+   `thread/tokenUsage/updated`. Хранится в settings рядом с контекстом
+   (`compaction.window.<session>`, `compaction.model.<session>`).
+3. Окно той же модели, которое сообщила любая другая сессия
+   (`compaction.model_window.<model>`).
+
+Если окно неизвестно, сессия пропускается со строкой в логе и решением
+`window_unknown`.
+
+### Бэкфилл из файлов сессий CLI
+
+Сессии без хода после деплоя не имеют сохранённого контекста. При старте и
+на каждом обходе для них читаются собственные файлы сессий CLI на PVC; id
+берётся из сохранённого `SessionHandle` (`native_id`, иначе `id`). Корень —
+`compaction.session_files`, по умолчанию значение переменной
+`guarantees.config_dir_env` из `process.env`. Знание формата — в
+`cli_stream/session_files.rs` и `cli_rpc/session_files.rs`:
+
+| Исполнитель | Файл | Что берётся |
+|---|---|---|
+| cli-stream | `<root>/projects/*/<id>.jsonl` | последнее `assistant` не из sidechain с ненулевым `usage`: `input + cache_read + cache_creation`, модель |
+| cli-rpc | `<root>/sessions/**/*<thread_id>.jsonl` | последнее `event_msg` `token_count`: `last_token_usage.input_tokens` (иначе `total_token_usage`), `model_context_window`; модель из последнего `turn_context` |
+
+У cli-stream в файле нет окна: оно берётся из переопределения или из окна
+модели, сообщённого живыми ходами.
+
+### Ручная проверка: `agent-host compact --all`
+
+```bash
+agent-host compact --config <instance.yaml> --all --dry-run
+agent-host compact --config <instance.yaml> --all
+```
+
+Команда запускается в поде и вызывает `POST /api/compaction/run` работающего
+сервера на `127.0.0.1:<порт api.listen>` с ключом из `api.key_env`: обход
+выполняет тот же процесс, что держит сессии, поэтому занятость ходов
+учитывается. Правило то же, что у обхода, включая `idle`. Вывод — таблица
+`session tokens window used model decision`; решения: `busy`, `recent`,
+`no_usage`, `window_unknown`, `below_threshold`, `would_compact` (dry-run),
+`compacted`, `not_established`, `failed`.
 
 ## Заметки к коду: id сессий раннера
 

@@ -132,6 +132,36 @@ pub async fn prepare(mut base: InstanceConfig) -> anyhow::Result<Prepared> {
     })
 }
 
+fn local_api_url(listen: &str) -> String {
+    let port = listen.rsplit_once(':').map_or(listen, |(_, port)| port);
+    format!("http://127.0.0.1:{port}")
+}
+
+pub async fn compact_all(config: &InstanceConfig, dry_run: bool) -> anyhow::Result<String> {
+    let api = config
+        .api
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("instance config has no api block"))?;
+    let key = env_value(&api.key_env)?;
+    let response = reqwest::Client::new()
+        .post(format!("{}/api/compaction/run", local_api_url(&api.listen)))
+        .bearer_auth(key)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(serde_json::json!({ "dry_run": dry_run }).to_string())
+        .send()
+        .await
+        .map_err(|error| anyhow::anyhow!("compaction request: {}", error.without_url()))?;
+    let status = response.status();
+    let body: serde_json::Value =
+        serde_json::from_str(&response.text().await.unwrap_or_default()).unwrap_or_default();
+    if !status.is_success() {
+        anyhow::bail!("compaction request failed with {status}: {body}");
+    }
+    let assessments: Vec<compaction::Assessment> =
+        serde_json::from_value(body["sessions"].clone())?;
+    Ok(compaction::render(&assessments))
+}
+
 pub async fn serve(
     config: InstanceConfig,
     shutdown: impl Future<Output = ()> + Send + 'static,

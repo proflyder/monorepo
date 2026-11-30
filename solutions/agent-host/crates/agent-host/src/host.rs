@@ -99,13 +99,8 @@ impl Host {
     }
 
     #[must_use]
-    pub fn context_tokens(&self, session: &str) -> u64 {
-        self.store
-            .setting(&context_key(session))
-            .ok()
-            .flatten()
-            .and_then(|raw| raw.parse().ok())
-            .unwrap_or(0)
+    pub fn context(&self, session: &str) -> Option<crate::compaction::ContextUsage> {
+        crate::compaction::stored_context(&self.store, session)
     }
 
     pub async fn compact(&self, session: &str) -> Result<bool, HostError> {
@@ -134,7 +129,7 @@ impl Host {
             Err(RunnerError::Busy(_)) => return Err(HostError::Busy(session.to_owned())),
             Err(error) => return Err(error.into()),
         }
-        self.store.set_setting(&context_key(session), "0")?;
+        crate::compaction::reset_context(&self.store, session)?;
         Ok(true)
     }
 
@@ -231,10 +226,11 @@ impl Host {
                     }
                     Event::Completed { text, usage } => {
                         if let Some(usage) = usage {
-                            let tokens = usage.input_tokens
-                                + usage.cache_read_tokens
-                                + usage.cache_write_tokens;
-                            let _ = store.set_setting(&context_key(&session), &tokens.to_string());
+                            let _ = crate::compaction::record_context(
+                                &store,
+                                &session,
+                                &crate::compaction::ContextUsage::from(usage),
+                            );
                         }
                         let _ = store.append(
                             &session,
@@ -300,8 +296,4 @@ impl Host {
         };
         self.runner.cancel(id).await.unwrap_or(false)
     }
-}
-
-fn context_key(session: &str) -> String {
-    format!("compaction.context.{session}")
 }
