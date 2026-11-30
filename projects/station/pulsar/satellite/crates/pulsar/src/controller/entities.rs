@@ -92,6 +92,10 @@ impl Publisher {
             ha.publish_select(SelectId::ZigbeeMode, role);
             ha.publish_text_sensor(TextSensorId::Zigbee, status);
         }
+        if let Some((enabled, status)) = s.bluetooth {
+            ha.publish_switch(SwitchId::Bluetooth, enabled);
+            ha.publish_text_sensor(TextSensorId::Bluetooth, status);
+        }
         ha.publish_light(s.light);
         if self.last_lux_published >= 0.0 {
             ha.publish_sensor(SensorId::Illuminance, self.last_lux_published);
@@ -105,6 +109,7 @@ pub struct ClientSnapshot<'a> {
     pub case_color: &'a str,
     pub hw_mic_muted: bool,
     pub zigbee: Option<(&'a str, &'a str)>,
+    pub bluetooth: Option<(bool, &'a str)>,
 }
 
 impl Controller {
@@ -141,6 +146,7 @@ impl Controller {
                 color,
                 seconds,
             } => self.on_led_show(&effect, &color, seconds),
+            ApiEvent::Bluetooth { action } => self.on_bluetooth_action(&action),
             ApiEvent::Time { epoch, posix_tz } => self.on_time(epoch, &posix_tz),
             ApiEvent::Restart => self.on_restart(),
             ApiEvent::VoiceStartFailed { run } => self.on_voice_start_failed(run),
@@ -169,6 +175,10 @@ impl Controller {
         let zigbee = zigbee
             .as_ref()
             .map(|(role, status)| (*role, status.as_str()));
+        let bluetooth = self.deps.bluetooth.as_ref().map(|bt| bt.state());
+        let bluetooth = bluetooth
+            .as_ref()
+            .map(|state| (state.enabled, state.status.as_str()));
         self.entity.on_client_connected(
             &*self.deps.ha,
             &ClientSnapshot {
@@ -177,6 +187,7 @@ impl Controller {
                 case_color: self.case_color_option(),
                 hw_mic_muted: self.hw_mic_muted,
                 zigbee,
+                bluetooth,
             },
         );
     }
@@ -250,6 +261,7 @@ impl Controller {
                 self.st.clock_colon_blink = state;
                 self.deps.display.clock.set_colon_blink(state);
             }
+            SwitchId::Bluetooth => return self.set_bluetooth(state),
             SwitchId::WakeSound => self.st.wake_sound = state,
             SwitchId::AutoUpdate => self.st.auto_update = state,
             SwitchId::NearestAnswers => self.st.nearest_answers = state,
@@ -552,6 +564,7 @@ impl Controller {
 
     pub(super) fn on_input(&mut self, ev: InputEvent) {
         match ev {
+            InputEvent::BluetoothPairing => self.set_bluetooth(true),
             InputEvent::Mute(m) => {
                 if m {
                     self.cancel_arbitration();
@@ -697,6 +710,7 @@ impl Controller {
             self.timers_ha.ringing(),
             self.deps.player.state(Channel::Music),
             self.sendspin_streaming(),
+            self.bluetooth_playing(),
             self.zigbee_flashing(),
         )
     }
@@ -726,11 +740,9 @@ impl Controller {
             warn!("update: not while the Zigbee radio is being written");
             return;
         }
-        let Ok(exe) = std::fs::read_link("/proc/self/exe") else {
-            error!("update: cannot find the running binary");
+        let Some(binary) = installed_binary() else {
             return;
         };
-        let binary = std::path::PathBuf::from(logic::strip_deleted(exe.as_os_str()));
         let Some(r) = self.entity.release.clone() else {
             return;
         };
@@ -823,4 +835,28 @@ impl Controller {
         self.deps.display.clock.set_updating(false);
         self.publish_update();
     }
+}
+
+fn installed_binary() -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("PULSAR_INSTALLED_BINARY").filter(|path| !path.is_empty())
+    {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let same_inode = std::fs::metadata("/proc/self/exe").and_then(|running| {
+            let installed = std::fs::metadata(&path)?;
+            Ok((installed.dev(), installed.ino()) == (running.dev(), running.ino()))
+        });
+        if !matches!(same_inode, Ok(true)) {
+            warn!("update: installed binary no longer matches the running binary");
+            return None;
+        }
+        return Some(std::path::PathBuf::from(path));
+    }
+    let Ok(exe) = std::fs::read_link("/proc/self/exe") else {
+        error!("update: cannot find the running binary");
+        return None;
+    };
+    Some(std::path::PathBuf::from(logic::strip_deleted(
+        exe.as_os_str(),
+    )))
 }

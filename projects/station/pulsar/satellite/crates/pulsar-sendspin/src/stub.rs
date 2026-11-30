@@ -41,6 +41,10 @@ impl SendspinHandle {
         let _: () = self.never();
     }
 
+    pub fn pause_for_bluetooth(&self) {
+        let _: () = self.never();
+    }
+
     pub fn confirm_pairing_window(&self) {
         let _: () = self.never();
     }

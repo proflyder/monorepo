@@ -3047,6 +3047,7 @@ dependencies = [
  "pulsar-alsa",
  "pulsar-arbiter",
  "pulsar-audio",
+ "pulsar-bt",
  "pulsar-call",
  "pulsar-clock",
  "pulsar-core",
@@ -3107,6 +3108,20 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "pulsar-bt"
+version = "0.0.0"
+dependencies = [
+ "futures-util",
+ "libc",
+ "pulsar-alsa",
+ "pulsar-core",
+ "serde",
+ "tokio",
+ "tracing",
+ "zbus",
 ]
 
 [[package]]

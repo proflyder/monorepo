@@ -13,6 +13,7 @@ DEPS = [
     "@crates//:tokio",
     "//projects/station/pulsar/satellite/crates/pulsar-alsa:pulsar_alsa",
     "//projects/station/pulsar/satellite/crates/pulsar-audio:pulsar_audio",
+    "//projects/station/pulsar/satellite/crates/pulsar-bt:pulsar_bt",
     "//projects/station/pulsar/satellite/crates/pulsar-clock:pulsar_clock",
     "//projects/station/pulsar/satellite/crates/pulsar-core:pulsar_core",
     "//projects/station/pulsar/satellite/crates/pulsar-metrics:pulsar_metrics",
@@ -57,7 +58,10 @@ rust_binary(
 rust_test(
     name = "pulsar_unit_tests",
     crate = ":pulsar",
-    data = glob(["tests/golden/settings/**"]),
+    data = glob(["tests/golden/settings/**"]) + [
+        "//projects/station/pulsar/satellite:deploy/ctl.sh",
+        "//projects/station/pulsar/satellite:deploy/supervise.sh",
+    ],
     edition = "2024",
     lint_config = ":workspace_lints",
     env = {

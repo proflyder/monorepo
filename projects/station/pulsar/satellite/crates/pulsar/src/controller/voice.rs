@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use pulsar_audio::endpoint::{EndpointPrior, EndpointRun, pcm_level_db};
+use pulsar_bt::BtAction;
 use pulsar_core::{ClockShot, UiState, now_ms};
 use pulsar_esphome::{AnnounceRequest, VaEvent};
 use pulsar_media::{Channel, PlayState};
@@ -416,6 +417,18 @@ impl Controller {
     fn on_stt_end(&mut self, text: &str) {
         self.session.record_stt(text);
         if self.session.in_voice_request()
+            && self.session.wake_dialog()
+            && self.deps.bluetooth.is_some()
+            && let Some(on) = logic::stt_bluetooth(text)
+        {
+            info!(
+                "voice command: Bluetooth speaker {}",
+                if on { "on" } else { "off" }
+            );
+            self.set_bluetooth(on);
+            return self.cancel_dialog();
+        }
+        if self.session.in_voice_request()
             && logic::stt_stop_action(text, self.session.wake_dialog())
                 == logic::SttStopAction::Cancel
         {
@@ -649,6 +662,7 @@ impl Controller {
             self.deps.player.state(Channel::Music),
             PlayState::Playing | PlayState::Loading
         ) || self.sendspin_streaming()
+            || self.bluetooth_playing()
             || self.session.announcing()
             || self.timers_ha.ringing()
             || self.session.is_speaking();
@@ -668,6 +682,10 @@ impl Controller {
     }
 
     pub(super) fn music_pause(&self) -> bool {
+        if let Some(bt) = self.deps.bluetooth.as_ref().filter(|bt| bt.playing()) {
+            bt.avr(BtAction::Pause);
+            return true;
+        }
         let mut paused = matches!(
             self.deps.player.state(Channel::Music),
             PlayState::Playing | PlayState::Loading
@@ -719,11 +737,33 @@ impl Controller {
         }
         let sounding =
             self.session.is_speaking() || self.session.announcing() || self.timers_ha.ringing();
-        if !logic::command_allowed(c, false, false, sounding, self.owns_music()) {
+        let local_music = self.owns_music();
+        let bluetooth_action = match c {
+            VoiceCommand::Pause => Some(BtAction::Pause),
+            VoiceCommand::Resume => Some(BtAction::Play),
+            VoiceCommand::Next => Some(BtAction::Next),
+            VoiceCommand::Prev => Some(BtAction::Previous),
+            VoiceCommand::Stop | VoiceCommand::Louder | VoiceCommand::Quieter => None,
+        }
+        .filter(|_| self.bluetooth_transport_source(local_music).is_some());
+        let owns_music = local_music
+            || bluetooth_action.is_some()
+            || (matches!(c, VoiceCommand::Louder | VoiceCommand::Quieter)
+                && self.bluetooth_playback().is_some());
+        if !logic::command_allowed(c, false, false, sounding, owns_music) {
             info!("voice command '{word}' ignored: not for this station");
             return;
         }
         info!("voice command '{word}'");
+        if let Some(action) = bluetooth_action
+            && let Some(bt) = self.bluetooth_transport_source(local_music)
+        {
+            bt.avr(action);
+            if action == BtAction::Pause {
+                self.deps.display.clock.play(ClockShot::Pause);
+            }
+            return;
+        }
         match c {
             VoiceCommand::Stop => self.stop_word(),
             VoiceCommand::Pause => {

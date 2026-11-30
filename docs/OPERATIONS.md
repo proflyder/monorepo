@@ -298,6 +298,12 @@ adb -s 192.0.2.13:5555 shell 'cd /data/pulsar && cp -p pulsar.prev pulsar.rollba
 
 `mise run rollback pulsar` печатает эту команду, станцию не трогает.
 
+Со скриптами Bluetooth-режима (`supervise.sh` / `ctl.sh` из установщика) короче
+`/data/pulsar/ctl.sh rollback`: он под тем же замком возвращает Bluetooth штатному
+`bluealsa-aplay` и ставит `.prev`. Команда выше тоже безопасна: перед запуском другого
+бинарника супервизор сам выполняет `ctl.sh bt-restore` и при ошибке ничего не запускает
+(контракт — `projects/station/pulsar/docs/bluetooth.md`).
+
 Локальный endpointing (экспериментальный) включается только переменной
 процесса: `PULSAR_LOCAL_ENDPOINTING=1 /data/pulsar/ctl.sh reload`; reload без
 переменной выключает. Не boot-persistent; `deploy.py` модели перезапускает

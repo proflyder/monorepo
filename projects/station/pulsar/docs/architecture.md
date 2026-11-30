@@ -4,7 +4,8 @@
 модель исполнения для всех крейтов, плавающая точка, линковка sendspin-cpp, формат `state.conf`
 для отката на `.prev`, порты. Здесь нет поведения отдельных сервисов и железа: поведение кода — в
 коде, обоснования — в комментариях у кода; модели и библиотеки прошивки — [hardware.md](hardware.md),
-голос и арбитраж — [voice.md](voice.md), Zigbee — [zigbee.md](zigbee.md), сборка, установка и
+голос и арбитраж — [voice.md](voice.md), Zigbee — [zigbee.md](zigbee.md), Bluetooth-колонка —
+[bluetooth.md](bluetooth.md), сборка, установка и
 релизы — [development.md](development.md).
 
 ## Workspace
@@ -35,6 +36,7 @@
 | `pulsar-zbhci` | транспорт радио Zigbee Миди: кадрирование zbhci, линк и reset/boot (tty — `home-linux`) |
 | `pulsar-deconz` | протокол deCONZ: SLIP, параметры и сервер для ZHA / Zigbee2MQTT |
 | `pulsar-zigbee` | радио Zigbee Миди: роли, координатор, роутер, прошивка и сервис; внутренний API — в `//!` `src/lib.rs` |
+| `pulsar-bt` | входящий A2DP поверх BlueZ и BlueALSA прошивки, управляемый PCM-выход, AVRCP и захват штатного проигрывателя; [контракт Bluetooth](bluetooth.md) |
 | `pulsar-update` | бэкенд сущности обновления «Firmware» в HA |
 | `pulsar-call` | звонок на колонку как endpoint intercom: клиент сигналинга (Connect JSON), WebRTC на `str0m` (ICE/DTLS-SRTP), Opus, джиттер-буфер; без модели, HA и UI |
 

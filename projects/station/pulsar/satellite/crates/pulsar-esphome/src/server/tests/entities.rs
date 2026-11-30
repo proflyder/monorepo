@@ -656,6 +656,7 @@ async fn mini_has_no_clock_lux_mute_case_or_button_entities() {
                 case_colors: false,
                 voice_colors: true,
                 zigbee: false,
+                bluetooth: false,
             };
             cfg.case_colors = vec!["None".into()];
             cfg.zigbee_modes.clear();

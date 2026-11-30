@@ -5,6 +5,7 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
 use home_linux::{EMPTY_EVENT, Evdev, KeyBits, RawInputEvent, SwBits};
 use pulsar_core::Timers;
@@ -33,6 +34,9 @@ const GPIO_DIR: &str = "/sys/class/gpio";
 const GPIO_POLL_MS: u64 = 100;
 const MIN_ACTION_PRESS_MS: i64 = 56;
 const MIN_ACTION_GAP_MS: i64 = 300;
+const MUTE_PRESS_MIN: Duration = Duration::from_millis(50);
+const MUTE_PRESS_MAX: Duration = Duration::from_millis(500);
+const BLUETOOTH_MUTE_PRESSES: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InputError {
@@ -58,6 +62,7 @@ pub enum InputEvent {
     Button(Button, Press),
     Mute(bool),
     MuteToggle,
+    BluetoothPairing,
 }
 
 #[derive(Clone)]
@@ -244,6 +249,7 @@ struct Machine {
     tx: UnboundedSender<InputEvent>,
     action_key: Option<u16>,
     mute_key: Option<u16>,
+    mute_series: Option<(Duration, u8)>,
     action_down: Option<i64>,
     last_action_ms: Option<i64>,
     action_long_sent: bool,
@@ -276,6 +282,7 @@ impl Machine {
             tx,
             action_key,
             mute_key,
+            mute_series: None,
             action_down: None,
             last_action_ms: None,
             action_long_sent: false,
@@ -441,7 +448,26 @@ impl Machine {
         }
     }
 
+    fn mute_press(&mut self, e: &RawInputEvent) {
+        let now = Duration::new(e.sec as _, (e.usec * 1000) as _);
+        let count = match self.mute_series {
+            Some((last, count)) => match now.checked_sub(last) {
+                Some(gap) if gap < MUTE_PRESS_MIN => return,
+                Some(gap) if gap <= MUTE_PRESS_MAX => count + 1,
+                _ => 1,
+            },
+            None => 1,
+        };
+        self.mute_series = if count == BLUETOOTH_MUTE_PRESSES {
+            let _ = self.tx.send(InputEvent::BluetoothPairing);
+            None
+        } else {
+            Some((now, count))
+        };
+    }
+
     fn read_mute_state(&mut self, bits: io::Result<SwBits>, notify: bool) {
+        self.mute_series = None;
         match bits {
             Ok(b) => self.set_muted(test_bit(&b, SW_MUTE_DEVICE), notify),
             Err(e) => warn!("input: EVIOCGSW: {}", crate::errstr(&e)),
@@ -486,6 +512,7 @@ impl Machine {
             if e.type_ == EV_SYN {
                 if e.code == SYN_DROPPED {
                     warn!("input: events dropped on fd {fd}, resyncing");
+                    self.mute_series = None;
                     self.set_dropped(dev, true);
                 } else if e.code == SYN_REPORT && dropped {
                     self.set_dropped(dev, false);
@@ -501,8 +528,16 @@ impl Machine {
             }
             if e.type_ == EV_KEY && dev == Dev::Keys {
                 self.on_key(e.code, e.value);
+                if e.value == 1 && self.mute_key == Some(e.code) {
+                    self.mute_press(e);
+                }
             } else if e.type_ == EV_SW && e.code == SW_MUTE_DEVICE {
-                self.set_muted(e.value != 0, true);
+                let muted = e.value != 0;
+                let press = matches!(e.value, 0 | 1) && self.muted.get() != muted;
+                self.set_muted(muted, true);
+                if press {
+                    self.mute_press(e);
+                }
             }
         }
     }
@@ -531,6 +566,7 @@ impl Devices {
     }
 
     fn close(&mut self, dev: Dev, m: &mut Machine) {
+        m.mute_series = None;
         match dev {
             Dev::Keys => {
                 m.release_all();
@@ -576,6 +612,7 @@ impl Devices {
                 };
                 error!("input: read gpio{number}: {}", crate::errstr(&e));
                 self.mute_gpio = None;
+                m.mute_series = None;
                 m.disarm(Tick::MuteGpio);
             }
         }

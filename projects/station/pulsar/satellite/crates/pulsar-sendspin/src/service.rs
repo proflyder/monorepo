@@ -189,6 +189,17 @@ impl SendspinHandle {
         self.client.leave();
     }
 
+    pub fn pause_for_bluetooth(&self) {
+        if !self.status.streaming() {
+            return;
+        }
+        self.sink.release();
+        if !self.transport(Transport::Pause) {
+            info!("sendspin: Bluetooth took over, leaving the group");
+            self.client.leave();
+        }
+    }
+
     pub fn confirm_pairing_window(&self) {
         let _ = self.cmd.send(Cmd::ConfirmPairingWindow);
     }

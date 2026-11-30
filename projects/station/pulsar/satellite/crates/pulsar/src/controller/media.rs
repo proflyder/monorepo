@@ -106,6 +106,9 @@ impl Controller {
         if let Some(ss) = &self.deps.sendspin {
             ss.set_duck_gain(music);
         }
+        if let Some(bt) = &self.deps.bluetooth {
+            bt.set_gain(music);
+        }
     }
 
     pub(super) fn set_announce_speech(&mut self, speech: bool) {
@@ -276,6 +279,9 @@ impl Controller {
     pub(super) fn on_sendspin(&mut self, ev: SendspinEvent) {
         match ev {
             SendspinEvent::Stream(active) => {
+                if active {
+                    self.sendspin_takes_audio();
+                }
                 if active && self.deps.player.state(Channel::Music) != PlayState::Idle {
                     self.deps.player.stop(Channel::Music);
                 }

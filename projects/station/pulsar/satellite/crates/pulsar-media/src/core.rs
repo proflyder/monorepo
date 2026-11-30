@@ -68,6 +68,7 @@ pub struct PlayId(pub u64);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PlayerEvent {
     State(Channel, PlayState),
+    MusicStarted { id: PlayId, order: u64 },
     Done { id: PlayId, ok: bool },
 }
 
@@ -221,9 +222,14 @@ impl<T: Exec + ?Sized> Exec for &T {
     }
 }
 
+struct PendingPlay {
+    id: PlayId,
+    order: u64,
+}
+
 pub struct Shared {
     states: [AtomicU8; 2],
-    pending: Mutex<[Option<PlayId>; 2]>,
+    pending: Mutex<[Option<PendingPlay>; 2]>,
     events: UnboundedSender<PlayerEvent>,
 }
 
@@ -246,14 +252,53 @@ impl Shared {
 
     pub fn supersede(&self, ch: Channel, new: Option<PlayId>) {
         let mut p = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let new = new.map(|id| PendingPlay {
+            id,
+            order: if ch == Channel::Music {
+                pulsar_core::audio_start_order()
+            } else {
+                0
+            },
+        });
         if let Some(old) = std::mem::replace(&mut p[ch.index()], new) {
-            self.send(PlayerEvent::Done { id: old, ok: false });
+            self.send(PlayerEvent::Done {
+                id: old.id,
+                ok: false,
+            });
         }
+    }
+
+    pub(crate) fn music_started(&self, id: PlayId) {
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let event = if let Some(play) = &mut pending[Channel::Music.index()]
+            && play.id == id
+        {
+            play.order = pulsar_core::audio_start_order();
+            PlayerEvent::MusicStarted {
+                id,
+                order: play.order,
+            }
+        } else {
+            PlayerEvent::State(Channel::Music, PlayState::Playing)
+        };
+        self.states[Channel::Music.index()].store(PlayState::Playing as u8, Ordering::Relaxed);
+        self.send(event);
+        drop(pending);
+    }
+
+    pub fn cancel_music_before(&self, order: u64) -> Option<PlayId> {
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let music = &mut pending[Channel::Music.index()];
+        let id = music.as_ref().filter(|play| play.order < order)?.id;
+        *music = None;
+        self.send(PlayerEvent::Done { id, ok: false });
+        drop(pending);
+        Some(id)
     }
 
     pub fn complete(&self, ch: Channel, id: PlayId, ok: bool) {
         let mut p = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
-        if p[ch.index()] == Some(id) {
+        if p[ch.index()].as_ref().is_some_and(|play| play.id == id) {
             p[ch.index()] = None;
             drop(p);
             self.send(PlayerEvent::Done { id, ok });
@@ -269,6 +314,7 @@ struct Chan {
     want_play: bool,
     buffering: bool,
     reached_playing: bool,
+    music_start_reported: bool,
     out_gen: u64,
     all_ok: bool,
     retries: u32,
@@ -290,6 +336,7 @@ impl Chan {
             want_play: false,
             buffering: false,
             reached_playing: false,
+            music_start_reported: false,
             out_gen: 0,
             all_ok: true,
             retries: 0,
@@ -321,13 +368,19 @@ impl Machine {
     }
 
     fn set_state(&mut self, ch: Channel, s: PlayState) {
-        let prev =
-            PlayState::from_u8(self.shared.states[ch.index()].swap(s as u8, Ordering::Relaxed));
+        let prev = self.shared.state(ch);
         if prev == s {
             return;
         }
         debug!("player: ch{} {} -> {}", ch.index(), prev.name(), s.name());
-        self.shared.send(PlayerEvent::State(ch, s));
+        let c = &mut self.chans[ch.index()];
+        if ch == Channel::Music && s == PlayState::Playing && !c.music_start_reported {
+            c.music_start_reported = true;
+            self.shared.music_started(c.item);
+        } else {
+            self.shared.states[ch.index()].store(s as u8, Ordering::Relaxed);
+            self.shared.send(PlayerEvent::State(ch, s));
+        }
     }
 
     fn loading_or_paused(&self, ch: Channel) -> PlayState {
@@ -620,6 +673,7 @@ impl Machine {
         c.item = id;
         c.active = true;
         c.want_play = true;
+        c.music_start_reported = false;
         c.all_ok = true;
         c.retries = 0;
         c.resume_ns = 0;
@@ -641,11 +695,8 @@ impl Machine {
             return;
         }
         c.want_play = true;
+        c.music_start_reported = false;
         self.apply_target_state(ch);
-        let c = &self.chans[ch.index()];
-        if c.reached_playing && !c.buffering {
-            self.set_state(ch, PlayState::Playing);
-        }
     }
 
     pub fn stop(&mut self, ch: Channel) {
@@ -726,7 +777,7 @@ mod tests {
 
     use Channel::{Announce, Music};
     use PlayState::{Error as Failed, Idle, Loading, Paused, Playing};
-    use PlayerEvent::{Done, State};
+    use PlayerEvent::{Done, MusicStarted, State};
 
     fn unescape(s: &str) -> String {
         let mut out = String::new();
@@ -1063,14 +1114,91 @@ mod tests {
         assert_eq!(r.h.state(Music), Loading);
         r.state_changed(Music, GstState::Paused);
         assert!(r.events().is_empty());
+        let other_audio = pulsar_core::audio_start_order();
         r.state_changed(Music, GstState::Playing);
-        assert_eq!(r.events(), [State(Music, Playing)]);
+        assert!(matches!(
+            r.events().as_slice(),
+            [MusicStarted { id: started, order }] if *started == id && *order > other_audio
+        ));
         assert_eq!(r.h.state(Music), Playing);
         r.msg(Music, Msg::Eos);
         assert_eq!(r.calls(), ["ch0 Null"]);
         assert_eq!(r.events(), [State(Music, Idle), Done { id, ok: true }]);
         r.msg(Music, Msg::Eos);
         assert!(r.events().is_empty());
+    }
+
+    #[test]
+    fn bluetooth_takeover_keeps_newer_playing_even_if_its_event_is_unread() {
+        let mut r = Rig::new();
+        let id = r.h.play(Music, urls(&["/a.mp3"]));
+        r.pump();
+        r.events();
+        r.calls();
+        let other = pulsar_core::audio_start_order();
+        r.state_changed(Music, GstState::Playing);
+
+        assert_eq!(r.h.stop_music_before(other), None);
+        r.pump();
+        assert_eq!(r.h.state(Music), Playing);
+        assert!(r.calls().is_empty());
+        assert!(matches!(
+            r.events().as_slice(),
+            [MusicStarted { id: started, order }] if *started == id && *order > other
+        ));
+        assert_eq!(r.h.stop_music_before(other), None);
+
+        let newer = pulsar_core::audio_start_order();
+        assert_eq!(r.h.stop_music_before(newer), Some(id));
+        r.pump();
+        assert_eq!(r.events(), [Done { id, ok: false }, State(Music, Idle)]);
+    }
+
+    #[test]
+    fn bluetooth_takeover_compares_the_replacement_request_until_playing() {
+        let mut r = Rig::new();
+        let old = r.h.play(Music, urls(&["/a.mp3"]));
+        r.pump();
+        r.state_changed(Music, GstState::Playing);
+        r.events();
+        let other = pulsar_core::audio_start_order();
+        let new = r.h.play(Music, urls(&["/b.mp3"]));
+
+        assert_eq!(r.h.state(Music), Playing);
+        assert_eq!(r.h.stop_music_before(other), None);
+        assert_eq!(r.events(), [Done { id: old, ok: false }]);
+        r.pump();
+        assert_eq!(r.events(), [State(Music, Loading)]);
+
+        let newer = pulsar_core::audio_start_order();
+        assert_eq!(r.h.stop_music_before(newer), Some(new));
+        r.state_changed(Music, GstState::Playing);
+        r.pump();
+        assert_eq!(
+            r.events(),
+            [
+                Done { id: new, ok: false },
+                State(Music, Playing),
+                State(Music, Idle),
+            ]
+        );
+    }
+
+    #[test]
+    fn music_failing_before_playing_never_claims_the_audio_output() {
+        let mut r = Rig::new();
+        let id = r.h.play(Music, urls(&["/missing.mp3"]));
+        r.pump();
+        r.msg(Music, Msg::Error(err(None, None)));
+        assert_eq!(
+            r.events(),
+            [
+                State(Music, Loading),
+                State(Music, Failed),
+                State(Music, Idle),
+                Done { id, ok: false }
+            ]
+        );
     }
 
     #[test]
@@ -1191,14 +1319,14 @@ mod tests {
         assert_eq!(r.events(), [State(Music, Loading)]);
         r.state_changed(Music, GstState::Playing);
         r.msg(Music, Msg::Eos);
-        assert_eq!(
-            r.events(),
+        assert!(matches!(
+            r.events().as_slice(),
             [
-                State(Music, Playing),
+                MusicStarted { id: started, .. },
                 State(Music, Idle),
-                Done { id: b, ok: true }
-            ]
-        );
+                Done { id: ended, ok: true }
+            ] if *started == b && *ended == b
+        ));
     }
 
     #[test]
@@ -1268,7 +1396,7 @@ mod tests {
         r.pump();
         assert!(r.events().is_empty());
         assert!(r.calls().is_empty());
-        r.h.play(Music, urls(&["/a.mp3"]));
+        let id = r.h.play(Music, urls(&["/a.mp3"]));
         r.pump();
         r.state_changed(Music, GstState::Playing);
         r.events();
@@ -1280,10 +1408,38 @@ mod tests {
         r.h.pause(Music);
         r.pump();
         assert!(r.calls().is_empty());
+        let other = pulsar_core::audio_start_order();
         r.h.resume(Music);
         r.pump();
         assert_eq!(r.calls(), ["ch0 Playing"]);
-        assert_eq!(r.events(), [State(Music, Playing)]);
+        assert!(r.events().is_empty());
+        assert_eq!(r.h.state(Music), Paused);
+        r.state_changed(Music, GstState::Playing);
+        assert_eq!(r.h.stop_music_before(other), None);
+        assert!(matches!(
+            r.events().as_slice(),
+            [MusicStarted { id: resumed, order }] if *resumed == id && *order > other
+        ));
+    }
+
+    #[test]
+    fn bluetooth_is_not_preempted_by_resume_queued_after_stop() {
+        let mut r = Rig::new();
+        let id = r.h.play(Music, urls(&["/a.mp3"]));
+        r.pump();
+        r.state_changed(Music, GstState::Playing);
+        r.h.pause(Music);
+        r.pump();
+        r.events();
+        r.calls();
+
+        r.h.stop(Music);
+        assert_eq!(r.h.state(Music), Paused);
+        r.h.resume(Music);
+        r.pump();
+        r.state_changed(Music, GstState::Playing);
+        assert_eq!(r.calls(), ["ch0 Null"]);
+        assert_eq!(r.events(), [Done { id, ok: false }, State(Music, Idle)]);
     }
 
     #[test]
@@ -1312,7 +1468,7 @@ mod tests {
     #[test]
     fn buffering_holds_the_pipeline_and_reports_loading() {
         let mut r = Rig::new();
-        r.h.play(Music, urls(&["http://192.168.1.50/a.mp3"]));
+        let id = r.h.play(Music, urls(&["http://192.168.1.50/a.mp3"]));
         r.pump();
         r.calls();
         r.msg(Music, Msg::Buffering(10));
@@ -1322,7 +1478,10 @@ mod tests {
         r.msg(Music, Msg::Buffering(100));
         assert_eq!(r.calls(), ["ch0 Playing"]);
         r.state_changed(Music, GstState::Playing);
-        assert_eq!(r.events(), [State(Music, Loading), State(Music, Playing)]);
+        assert!(matches!(
+            r.events().as_slice(),
+            [State(Music, Loading), MusicStarted { id: started, .. }] if *started == id
+        ));
         r.msg(Music, Msg::Buffering(20));
         assert_eq!(r.calls(), ["ch0 Paused"]);
         assert_eq!(r.events(), [State(Music, Loading)]);

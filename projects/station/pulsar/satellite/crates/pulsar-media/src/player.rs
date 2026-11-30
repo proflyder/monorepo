@@ -118,6 +118,12 @@ impl PlayerHandle {
         self.invoke(move |m| m.stop(ch));
     }
 
+    pub fn stop_music_before(&self, order: u64) -> Option<PlayId> {
+        let id = self.inner.shared.cancel_music_before(order)?;
+        self.invoke(|m| m.stop(Channel::Music));
+        Some(id)
+    }
+
     pub fn state(&self, ch: Channel) -> crate::PlayState {
         self.inner.shared.state(ch)
     }

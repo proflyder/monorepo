@@ -143,6 +143,14 @@ impl LedsHandle {
         self.send(LedCommand::Muted(muted));
     }
 
+    pub fn set_bt_pairing(&self, pairing: bool) {
+        self.send(LedCommand::BtPairing(pairing));
+    }
+
+    pub fn show_bt_link(&self, connected: bool) {
+        self.send(LedCommand::BtLink(connected));
+    }
+
     pub fn set_user_light(
         &self,
         on: bool,

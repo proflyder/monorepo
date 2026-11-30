@@ -22,9 +22,12 @@
 > «Громкость объявлений».
 > Из upstream `v0.7.0` взяты сигнал начала прослушивания при продолжении
 > диалога и после `start_conversation` (#91) и подпись активной фразы как
-> `wake_word_phrase` при голосовом старте (#95). Режим Bluetooth-колонки,
-> Лайт 1, индикация Станции 2 и активационные фразы из моделей прошивки
-> в форк не перенесены (см. `RICARDO.md`).
+> `wake_word_phrase` при голосовом старте (#95) и режим Bluetooth-колонки
+> (#96, продолжение #89) — с отличиями форка: ключи сущностей 44–46, голосовая
+> команда через текст распознавания HA после «Рикардо», только Миди (см.
+> [Bluetooth-режим колонки](#bluetooth-режим-колонки)). Лайт 1, индикация
+> Станции 2 и активационные фразы из моделей прошивки в форк не перенесены
+> (см. `RICARDO.md`).
 > Отличия, сборка и границы приёмки — [`RICARDO.md`](RICARDO.md).
 
 Вместо штатного стека Яндекса (`maind`) на колонке работает небольшой нативный демон. Он говорит с
@@ -44,6 +47,9 @@ Home Assistant по протоколу ESPHome Native API и выглядит в
 - **Динамики** — воспроизведение HTTP-потоков через GStreamer прошивки, громкость через ALSA.
 - **Кольцо светодиодов, часы, кнопки, переключатель микрофона, датчик освещённости** — по моделям;
   у Мини нет части из них (см. [Мини](#мини)).
+- **Bluetooth-режим колонки (Миди, экспериментально)** — музыка с телефона по A2DP через штатные
+  BlueZ и BlueALSA, с управлением на колонке и в HA (см. [Bluetooth-режим
+  колонки](#bluetooth-режим-колонки)).
 - **Zigbee (Миди, экспериментально)** — встроенный Zigbee-модуль колонки на собственной прошивке
   pulsar работает полноценным координатором для Zigbee2MQTT и ZHA (как USB-стик ConBee) или
   роутером (ретранслятором) в существующей сети (см. [Zigbee](#zigbee-миди)); в профиле Ricardo
@@ -94,7 +100,9 @@ Home Assistant по протоколу ESPHome Native API и выглядит в
 | Switch «Auto update» | Ставить новые версии автоматически (по умолчанию выключен) |
 | Switch «Nearest station answers» | Отвечает ближайшая колонка (по умолчанию выключен; в профиле Ricardo включается отдельно, см. [Несколько колонок](#несколько-колонок)) |
 | Switch «Command right after wake word» | Команда, сказанная сразу после активационной фразы, без паузы («Алиса который час»), не теряет начало: звук сразу после фразы идёт в запрос, его длина подобрана так, чтобы сама фраза в распознавание не попадала. По умолчанию включён; выключите, если в тексте запроса появляется кусок «Алиса» / «Яндекс» (звук после срабатывания всё равно не теряется). У Мини нет: длина для неё не измерена |
-| Диагностика | «Wi-Fi signal» (дБм), «Uptime», «IP address», «Version» |
+| Switch «Bluetooth speaker» | Разрешает входящий Bluetooth-звук; новое сопряжение открывается на две минуты (см. [Bluetooth-режим колонки](#bluetooth-режим-колонки)). Есть, только если при запуске проверен тракт входящего A2DP |
+| Action `bt` | `esphome.<устройство>_bt` (`action`): `on` / `off` — то же, что «Bluetooth speaker»; `play`, `pause`, `stop`, `next`, `prev` — AVRCP-команды подключённому телефону |
+| Диагностика | «Wi-Fi signal» (дБм), «Uptime», «IP address», «Version», «Bluetooth» (состояние входящего Bluetooth-звука, если режим доступен) |
 
 Часовой пояс для часов берётся из Home Assistant. Журнал демона виден в HA (журналы устройства
 ESPHome). К колонке могут одновременно подключаться несколько клиентов (до 4), например HA и
@@ -167,7 +175,7 @@ upstream, в форке нет: upstream не выключает спотер н
 | пауза | пауза |
 | продолжи / играй | продолжить воспроизведение |
 | громче / тише | громкость на деление шкалы Алисы (10 %) вверх / вниз; с промежуточной громкости — до ближайшего деления |
-| дальше / следующий, назад | следующий / предыдущий трек (Sendspin) |
+| дальше / следующий, назад | следующий / предыдущий трек (Bluetooth-телефон, если он запустил звук последним, иначе Sendspin) |
 
 ### Несколько колонок
 
@@ -348,19 +356,77 @@ Zigbee-модуль выключен (`FEATURES.zigbee = false`), поэтому
 Откат на предыдущую версию вручную:
 
 ```sh
-cd /data/pulsar && mv pulsar.prev pulsar && ./ctl.sh restart
+cd /data/pulsar && ./ctl.sh rollback
+```
+
+После отката Bluetooth возвращается штатному стеку; сущности Bluetooth не появятся до установки
+бинарника с поддержкой режима. Автоматический откат супервизора и `ctl.sh disable` тоже сначала
+возвращают штатный тракт (`ctl.sh bt-restore`); при ошибке возврата супервизор не запускает ни
+другой бинарник, ни стек Яндекса и повторяет попытку.
+
+В установках со старыми скриптами (до поддержки Bluetooth) допустим прежний способ, только
+если нет снимка владения Bluetooth:
+
+```sh
+cd /data/pulsar && read -r boot < /proc/sys/kernel/random/boot_id &&
+  test ! -e ".pulsar-bt-owner.$boot" && test ! -L ".pulsar-bt-owner.$boot" &&
+  test ! -e /tmp/pulsar-bt-owner && test ! -L /tmp/pulsar-bt-owner &&
+  mv -f pulsar.prev pulsar && ./ctl.sh restart
 ```
 
 ### Удаление
 
-Вернуть стек Яндекса, удалить `/data/pulsar` и скрипт автозапуска (корневую ФС нужно ненадолго
-перемонтировать на запись):
+Вернуть стек Яндекса, удалить скрипт автозапуска и только затем удалить `/data/pulsar`.
+Для удаления скрипта корневую ФС нужно ненадолго перемонтировать на запись:
 
 ```sh
-/data/pulsar/ctl.sh disable
-rm -rf /data/pulsar
-mount -o remount,rw / && rm -f /etc/init.d/S99zpulsar; mount -o remount,ro /
+/data/pulsar/ctl.sh disable && mount -o remount,rw / &&
+  (
+    removed=0
+    rm -f /etc/init.d/S99zpulsar || removed=$?
+    mount -o remount,ro / && [ "$removed" -eq 0 ]
+  ) &&
+  rm -rf /data/pulsar
 ```
+
+Если `disable` сообщает об ошибке восстановления Bluetooth или не удалось удалить скрипт
+автозапуска и вернуть корневую ФС в режим чтения, `/data/pulsar` остаётся на месте. Устраните
+причину и повторите удаление.
+
+## Bluetooth-режим колонки
+
+Режим экспериментальный и проверяется только на Миди: поддержка определяется при запуске трактом
+звука и службами прошивки (BlueZ, BlueALSA, её ALSA-плагин), а не наличием адаптера. Pulsar
+забирает штатный проигрыватель `bluealsa-aplay` только при обновлённом супервизоре: новые
+`supervise.sh` и `ctl.sh` ставит установщик, обновление из HA меняет только бинарник. Со старыми
+скриптами режим выключен, сущностей Bluetooth нет, штатный Bluetooth работает как раньше.
+
+- Включение: переключатель «Bluetooth speaker» в HA, действие `bt` с `on`, фраза «Рикардо,
+  включи блютуз» или четыре быстрых нажатия кнопки mute (интервал 50–500 мс; каждое нажатие
+  по-прежнему меняет mute, после четырёх микрофоны в исходном состоянии). Голосовая команда
+  разбирается из текста распознавания HA, поэтому нужен работающий Assist: в форке спотер команд
+  выключен во время диалога. Принимается только сама фраза (`включи` / `выключи` / `отключи` +
+  `блютуз` / `блютус` / `bluetooth`); запрос тихо отменяется, ответа HA нет.
+- Бегущий синий огонёк показывает двухминутное окно новых сопряжений. При подключении телефона
+  окно закрывается, кольцо коротко вспыхивает синим, на включённых часах на секунду появляется `bt`.
+  Джингл звучит, если он есть в прошивке, звук не выключен и станция не занята диалогом, объявлением
+  или таймером. Второй телефон не вытесняет первый. После окна или перезапуска разрешение
+  сохраняется, но подключиться для воспроизведения могут только известные телефоны.
+- При отключении телефона синяя вспышка плавно гаснет, на часах исчезает `bt`, звучит другой
+  джингл. Пауза трека не считается отключением.
+- Выключение (HA, `bt off`, «Рикардо, выключи блютуз») блокирует входящий звук, не удаляя
+  сопряжения. При первом запуске режим выключен; состояние хранится в `state.conf`
+  (`bluetooth_enabled`).
+- Громкость на телефоне меняет только его звук. Кнопки станции и «Media player» в HA задают
+  общий уровень, mute колонки глушит и телефон.
+- Музыка с телефона вытесняет Music Assistant и локальное воспроизведение, и наоборот: решает
+  момент начала воспроизведения. Если колонка играет Sendspin, Pulsar отправляет в группу паузу,
+  а если команду отправить не удалось — выходит из группы. Подключение без воспроизведения музыку
+  не прерывает; вытесненный источник сам не возобновляется.
+- Во время диалога, объявления и звонка таймера телефон звучит тише (то же приглушение, что у
+  музыки). Локальные команды «стоп», «пауза», «продолжи», «дальше», «назад» уходят телефону, если
+  он запустил звук последним; «громче» / «тише» меняют общий уровень.
+- Строка состояния и контракт с прошивкой — [docs/bluetooth.md](docs/bluetooth.md).
 
 ## Music Assistant
 
@@ -806,6 +872,27 @@ Platform-Tools с сайта Google, они распространяются н�
 - `satellite/crates/pulsar-audio/src/lib.rs` — Microphone front-end of the daemon: ALSA capture -> Yandex VQE -> wake word and command spotters -> 16 kHz stream, and music features of the speaker reference. The Yandex engines come from the firmware's libyandex_evil.so (C API, loaded with dlopen; never copied into the repository).
 - `satellite/crates/pulsar-audio/src/ricardo.rs` — Safe wrapper around the C++ microWakeWord detector (`ricardo/microwakeword.cpp`).
 - `satellite/crates/pulsar-audio/src/wake_events.rs` — Публичный фасад контракта v1: реализация живёт в `pulsar-wake-events`, здесь — прежние пути для контроллера и утилит.
+- `satellite/crates/pulsar-bt/src/bus.rs` — D-Bus BlueZ и BlueALSA: снимок `GetManagedObjects`, сигналы в порядке приёма с меткой времени и порядком старта, кандидаты A2DP и громкость телефона.
+  - До `GetNameOwner` отправителя нельзя проверить, но порядок приёма уже важен: сигналы помечаются при приёме, а не когда актор их обработает. При переполнении очереди состояние переснимается.
+  - Новая пара после снимка не считается известной до явного включения режима; удаление и повторное сопряжение того же пути тоже дают новую пару.
+  - Барьер `settle` подтверждает постановку сигналов в очередь, но не их применение; проверяется и краткая смена владельца имени с возвратом между снимками.
+  - Отказ одного флага адаптера не должен оставить второй разрешённым; AVRCP и остальные управляющие вызовы ограничены таймаутом.
+- `satellite/crates/pulsar-bt/src/lib.rs` — Входящий A2DP поверх штатных BlueZ и BlueALSA, с управляемым ALSA-выходом (docs/bluetooth.md, «Владение аудиовыходом»). `BtAction` — команды AVRCP-пульта подключённому телефону: строки действия `bt` и методы `org.bluez.MediaPlayer1`.
+- `satellite/crates/pulsar-bt/src/pcm.rs` — Вывод входящего A2DP: один поток ALSA на все поколения сеанса.
+  - Поколение уникально и сначала закрыто для вывода; заявка забирается потоком один раз, но поколение остаётся в затворе до отзыва. После отзыва очередь старого допуска недействительна, даже если затвор сразу откроется.
+  - Даже неблокирующий `writei` может застрять на семафоре dmix: уже зарезервированную запись не прервать, но она не удерживает затвор.
+  - Первый буфер после открытия не отличим от продолжения старого потока: он ждёт решения о допуске, второй буфер служит для захвата без накопления очереди. Новый фронт заменяет старый буфер.
+  - При отмене во время `snd_pcm_open` выход закрывается без настройки; при ошибке оставшиеся кадры не доигрываются. `snd_pcm_recover` при suspend может ждать resume неограниченно, поэтому ESTRPIPE лечится `prepare`.
+- `satellite/crates/pulsar-bt/src/policy.rs` — Разрешение, окно сопряжения, известные пары, владелец и порядок стартов телефона.
+  - Смена источника статуса AVRCP → PCM не делает старый фронт новым. Явное выключение и включение может вернуть прежний допуск, но не вытеснить локальную музыку, начавшуюся после наблюдаемого старта телефона.
+- `satellite/crates/pulsar-bt/src/service.rs` — Актор Bluetooth и handle контроллера: проба возможностей при запуске, захват штатного проигрывателя, выбор телефона, допуск PCM по порядку старта.
+  - За время проверки PCM адаптер мог измениться: снимок отката учитывает и эти сигналы, не продлевая общий срок пробы.
+  - AVRCP может пережить разрыв самого A2DP; новое открытие PCM не означает новый старт уже идущего потока. Только пауза после подтверждённого Playing отделяет новый AVRCP-старт; исходный Paused может быть устаревшим.
+  - BlueZ может перезапуститься, пока BlueALSA недоступен: старые подтверждения не доказывают, что адаптер закрыт для новых пар. Контроллер получает фронт только вместе с готовностью выхода.
+- `satellite/crates/pulsar-bt/src/stock.rs` — Владение штатным `bluealsa-aplay`: снимок `v2`, маркер `.pending`, замок `.pulsar-bt-lock`, остановка через init-скрипт и возврат через `ctl.sh bt-restore`.
+  - Сначала `.pending`, затем снимок, затем первая мутация: после сбоя между шагами снимка либо нет, либо его можно только восстановить. Снимок без соседнего маркера означает подтверждённый захват.
+  - flock переносится через `exec` как тот же open file description; оболочка держит его до конца `stop`, даже если Pulsar уже завершился, и не убивается при таймауте: `stop` ещё может менять систему.
+  - Регистрация плагина BlueALSA ищется и в штатном `conf.d`, подключаемом через include `<confdir:alsa.conf>`.
 - `satellite/crates/pulsar-call/src/codec.rs` — Кодек звонка и апсемплинг uplink.
 - `satellite/crates/pulsar-call/src/config.rs` — Конфигурация звонка: endpoint intercom, device token и CA.
   - База сервиса без завершающего `/`, например `https://intercom.example/v1`.
@@ -1084,9 +1171,12 @@ Platform-Tools с сайта Google, они распространяются н�
   - Never stop the Yandex stack when there is nothing to replace it with.
   - Once per boot: two hooks (S99zpulsar and a leftover rootkeeper.sh line) may start this at the same time, and both would pass the pidof checks below before either supervisor exists. Never removed: releasing it before the exec would reopen that window;
   - never two supervisors Supported models only (see satellite/crates/pulsar-core/src/model.rs); anything else keeps the Yandex stack. The first-generation Mini has no yandex,* compatibility entry: the Amlogic S420 board id alone is not Yandex-specific, so …
-- `satellite/deploy/ctl.sh` — pulsar control: enable | disable | restart | reload | status | log | api-key enable - stop the Yandex stack, run pulsar now and on every boot disable - stop pulsar, start the Yandex stack again (also after reboot) reload - restart the supervisor and the daemon (after supervise.sh was replaced);
+- `satellite/deploy/ctl.sh` — pulsar control: enable | disable | restart | reload | rollback | status | log | api-key | bt-restore enable - stop the Yandex stack, run pulsar now and on every boot disable - stop pulsar, start the Yandex stack again (also after reboot) reload - restart the supervisor and the daemon (after supervise.sh was replaced);
+  - `rollback` ставит `.prev` после возврата штатного Bluetooth; `bt-restore` возвращает флаги адаптера и штатный проигрыватель после остановки pulsar. Снимок нельзя прочитать до блокировки: другой возврат мог уже его заменить. Без `flock` новый захват запрещён, но станции без снимка возврат не нужен. Штатный init-скрипт сверяет и exe, и имя процесса; обе записи флагов адресуются одному экземпляру BlueZ, даже если имя перехватили.
 - `satellite/deploy/dist.sh` — Assembles the release archive for one host OS: pulsar-install, both daemon builds, the Midi radio's firmware images, dropbear and the device scripts in the repository layout (pulsar-install finds them next to itself). Usage: satellite/deploy/dist.sh <out.zip|out.tar.gz> <pulsar-install binary> (needs: bazel build ...:station_binary for both arches copied to satellite/build/<arch>; radio/build.sh;
 - `satellite/deploy/supervise.sh` — Keeps pulsar running while /data/pulsar/enabled exists. Log: /tmp/pulsar.log (tmpfs, rotated at 1 MB, one .1 kept).
+  - Старый `ctl.sh` не гарантирует возврат проигрывателя при `disable` или откате, поэтому захват разрешается только при протоколе `pulsar-bt-owner-lock/2`. Запускается закреплённый на эту загрузку inode (имя `pulsar` нужно для `pidof`); при замене бинарника снимок не перепривязывается к чужому inode, новый `boot_id` не применяет флаги прошлой загрузки. Ни один стек не запускается, пока владение не возвращено; при `disable` решение о запуске штатного стека принимает `ctl.sh`.
+- `satellite/deploy/test-bt-ownership.sh` — Изолированный тест протокола владения Bluetooth для `ctl.sh`, `supervise.sh` и `tools/station.sh` без станции: фальшивые `stat`, `readlink`, init-скрипт и `/proc` имитируют чужой UID, краш-цикл, откат, старые скрипты и прерванные операции.
 - `satellite/station_binary.bzl` — Strips the station binary and keeps a separate debug file.
 - `satellite/version.bzl` — Build-time version environment for the station binary.
 - `ssh/build.sh` — Builds static (musl) dropbear + OpenSSH sftp-server with zig into ssh/out/<arch>/ for aarch64 (Station Midi) and armhf (Station Lite 2). Usage: ssh/build.sh (host tools: zig >= 0.13, curl, make; ZIG=/path/to/zig to override)

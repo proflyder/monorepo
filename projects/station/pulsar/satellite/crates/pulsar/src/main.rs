@@ -39,8 +39,17 @@ fn arm_teardown_watchdog(status: i32) {
 }
 
 fn main() -> ExitCode {
-    let arg = std::env::args_os().nth(1);
+    let mut args = std::env::args_os().skip(1);
+    let arg = args.next();
     if arg.as_deref() == Some(OsStr::new("--version")) {
+        if args.next().as_deref() == Some(OsStr::new("--supervisor-protocol"))
+            && args.next().is_none()
+        {
+            return match writeln!(std::io::stdout(), "{}", pulsar_bt::SUPERVISOR_PROTOCOL) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
         let _ = writeln!(std::io::stdout(), "pulsar {VERSION}");
         return ExitCode::SUCCESS;
     }
@@ -70,7 +79,7 @@ fn main() -> ExitCode {
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .join("enabled");
-        let mut ctl = match Controller::start(model, state) {
+        let mut ctl = match Controller::start(model, state).await {
             Ok(c) => c,
             Err(e) => {
                 error!("{e}");
@@ -114,6 +123,25 @@ fn supervisor_restarts(enabled: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn deploy_script(name: &str) -> String {
+        let crate_dir = std::env::var_os("PULSAR_MANIFEST_DIR")
+            .map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from);
+        std::fs::read_to_string(crate_dir.join("../../deploy").join(name)).unwrap()
+    }
+
+    #[test]
+    fn supervisor_enables_bluetooth_only_for_the_protocol_this_binary_prints() {
+        let supervise = deploy_script("supervise.sh");
+        assert!(
+            supervise.contains(&format!("printf '{}\\n'", pulsar_bt::SUPERVISOR_PROTOCOL)),
+            "supervise.sh must compare --supervisor-protocol output with the binary's string"
+        );
+        assert!(supervise.contains("--version --supervisor-protocol"));
+        let ctl = deploy_script("ctl.sh");
+        assert!(ctl.contains("printf '%s\\n' pulsar-bt-owner-lock/2"));
+        assert!(supervise.contains("= pulsar-bt-owner-lock/2 ]"));
+    }
 
     #[test]
     fn supervisor_restart_follows_the_enabled_file_next_to_the_state() {

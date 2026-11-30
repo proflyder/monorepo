@@ -51,6 +51,7 @@ pub struct Settings {
     pub clock_brightness: f32,
     pub clock_auto_brightness: bool,
     pub clock_colon_blink: bool,
+    pub bluetooth_enabled: bool,
     pub clock_scroll_ms: i32,
     pub light: Light,
     pub wake_word: String,
@@ -88,6 +89,7 @@ impl Default for Settings {
             clock_brightness: 1.0,
             clock_auto_brightness: true,
             clock_colon_blink: true,
+            bluetooth_enabled: false,
             clock_scroll_ms: 400,
             light: Light::default(),
             wake_word: "ricardo".into(),
@@ -152,6 +154,7 @@ impl Settings {
                 b"clock_brightness" => self.clock_brightness = fv,
                 b"clock_auto_brightness" => self.clock_auto_brightness = on,
                 b"clock_colon_blink" => self.clock_colon_blink = on,
+                b"bluetooth_enabled" => self.bluetooth_enabled = on,
                 b"clock_scroll_ms" => self.clock_scroll_ms = (fv as i32).clamp(100, 2000),
                 b"light_on" => self.light.on = on,
                 b"light_brightness" => self.light.brightness = fv,
@@ -217,7 +220,7 @@ impl Settings {
              led_speed={}\nvoice_indication={}\nled_case_color={}\nvoice_color={}\nclock_music={}\n\
              wake_preroll={}\nclock_auto_brightness={}\nfollowup_duration_s={}\n\
              wake_event_recording={}\nwake_dry_run={}\nannounce_volume={}\nmic_gain_db={}\n\
-             wake_sound={}\nclock_colon_blink={}\n",
+             wake_sound={}\nclock_colon_blink={}\nbluetooth_enabled={}\n",
             f(self.volume),
             f(self.volume_legacy),
             b(self.muted),
@@ -253,6 +256,7 @@ impl Settings {
             self.mic_gain_db,
             b(self.wake_sound),
             b(self.clock_colon_blink),
+            b(self.bluetooth_enabled),
         )
     }
 

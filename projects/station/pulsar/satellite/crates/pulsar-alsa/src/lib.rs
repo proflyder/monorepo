@@ -318,6 +318,12 @@ impl Pcm {
             .map_err(|e| AlsaError::new(HwStep::Write, e))
     }
 
+    pub fn writei_s16(&mut self, buf: &[i16], frames: usize) -> Result<usize, AlsaError> {
+        self.raw
+            .writei_s16(buf, frames, self.frame_bytes)
+            .map_err(|e| AlsaError::new(HwStep::Write, e))
+    }
+
     pub fn wait(&mut self, timeout_ms: i32) -> Result<bool, AlsaError> {
         let rc = self.raw.wait(timeout_ms);
         AlsaError::of(HwStep::Wait, rc).map(|()| rc > 0)
@@ -371,8 +377,16 @@ pub fn enable_output(gates: &OutputGates) {
 }
 
 pub fn open_playback(spec: &PlaybackSpec) -> Result<Pcm, AlsaError> {
+    open_playback_with_mode(spec, false)
+}
+
+pub fn open_playback_nonblock(spec: &PlaybackSpec) -> Result<Pcm, AlsaError> {
+    open_playback_with_mode(spec, true)
+}
+
+fn open_playback_with_mode(spec: &PlaybackSpec, nonblock: bool) -> Result<Pcm, AlsaError> {
     enable_output(&spec.gates);
-    let pcm = Pcm::open(spec.pcm, Stream::Playback, false)?;
+    let pcm = Pcm::open(spec.pcm, Stream::Playback, nonblock)?;
     enable_output(&spec.gates);
     Ok(pcm)
 }

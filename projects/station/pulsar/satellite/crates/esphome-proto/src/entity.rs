@@ -60,6 +60,9 @@ pub mod key {
     pub const NUMBER_MIC_GAIN: EntityKey = EntityKey(41);
     pub const SW_WAKE_SOUND: EntityKey = EntityKey(42);
     pub const SW_CLOCK_COLON_BLINK: EntityKey = EntityKey(43);
+    pub const SW_BLUETOOTH: EntityKey = EntityKey(44);
+    pub const TEXT_BLUETOOTH: EntityKey = EntityKey(45);
+    pub const ACTION_BT: EntityKey = EntityKey(46);
 }
 
 pub const VOICE_FEATURES: u32 = 1 | 4 | 8 | 16 | 32;
@@ -211,6 +214,7 @@ pub enum Capability {
     CaseColors,
     VoiceColors,
     Zigbee,
+    Bluetooth,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -234,6 +238,7 @@ pub struct Capabilities {
     pub case_colors: bool,
     pub voice_colors: bool,
     pub zigbee: bool,
+    pub bluetooth: bool,
 }
 
 impl Capabilities {
@@ -249,6 +254,7 @@ impl Capabilities {
             Capability::CaseColors => self.case_colors,
             Capability::VoiceColors => self.voice_colors,
             Capability::Zigbee => self.zigbee,
+            Capability::Bluetooth => self.bluetooth,
         }
     }
 }
@@ -298,6 +304,7 @@ id_enum!(SwitchId {
     WakeDryRun = 9 => SW_WAKE_DRY_RUN,
     WakeSound = 10 => SW_WAKE_SOUND,
     ClockColonBlink = 11 => SW_CLOCK_COLON_BLINK,
+    Bluetooth = 12 => SW_BLUETOOTH,
 });
 
 id_enum!(SensorId {
@@ -339,6 +346,7 @@ id_enum!(ButtonId {
 
 id_enum!(TextSensorId {
     Zigbee = 1 => TEXT_ZIGBEE,
+    Bluetooth = 2 => TEXT_BLUETOOTH,
 });
 
 id_enum!(EventId {
@@ -349,6 +357,7 @@ id_enum!(ActionId {
     ClockShowText = 1 => ACTION_CLOCK_TEXT,
     ClockShowFace = 2 => ACTION_CLOCK_FACE,
     LedShow = 3 => ACTION_LED_SHOW,
+    Bluetooth = 4 => ACTION_BT,
 });
 
 const EVENT_TYPES: &[&str] = &["action", "action_long", "volume_up", "volume_down"];
@@ -356,6 +365,7 @@ const ACTION_CLOCK_TEXT_ARGS: &[(&str, u32)] =
     &[("text", SERVICE_ARG_STRING), ("seconds", SERVICE_ARG_INT)];
 const ACTION_CLOCK_FACE_ARGS: &[(&str, u32)] =
     &[("face", SERVICE_ARG_STRING), ("seconds", SERVICE_ARG_INT)];
+const ACTION_BT_ARGS: &[(&str, u32)] = &[("action", SERVICE_ARG_STRING)];
 const ACTION_LED_SHOW_ARGS: &[(&str, u32)] = &[
     ("effect", SERVICE_ARG_STRING),
     ("color", SERVICE_ARG_STRING),
@@ -468,6 +478,16 @@ pub const ENTITIES: &[EntityDef] = &[
         "Wake sound",
         Some("mdi:volume-high"),
         Capability::Always,
+    ),
+    ent(
+        key::SW_BLUETOOTH,
+        EntityKind::Switch {
+            category: Category::None,
+        },
+        "bluetooth",
+        "Bluetooth speaker",
+        Some("mdi:bluetooth"),
+        Capability::Bluetooth,
     ),
     ent(
         key::SW_WAKE_PREROLL,
@@ -815,6 +835,16 @@ pub const ENTITIES: &[EntityDef] = &[
         Capability::Zigbee,
     ),
     ent(
+        key::TEXT_BLUETOOTH,
+        EntityKind::TextSensor {
+            category: Category::Diagnostic,
+        },
+        "bluetooth",
+        "Bluetooth",
+        Some("mdi:bluetooth"),
+        Capability::Bluetooth,
+    ),
+    ent(
         key::ACTION_CLOCK_TEXT,
         EntityKind::Action {
             args: ACTION_CLOCK_TEXT_ARGS,
@@ -844,6 +874,16 @@ pub const ENTITIES: &[EntityDef] = &[
         None,
         Capability::Always,
     ),
+    ent(
+        key::ACTION_BT,
+        EntityKind::Action {
+            args: ACTION_BT_ARGS,
+        },
+        "bt",
+        "bt",
+        None,
+        Capability::Bluetooth,
+    ),
 ];
 
 pub const REPLAY_ORDER: &[EntityKey] = &[
@@ -856,6 +896,7 @@ pub const REPLAY_ORDER: &[EntityKey] = &[
     key::SW_NEAREST_ANSWERS,
     key::SW_VOICE_INDICATION,
     key::SW_WAKE_SOUND,
+    key::SW_BLUETOOTH,
     key::SW_WAKE_PREROLL,
     key::SW_WAKE_EVENT_RECORDING,
     key::SW_WAKE_DRY_RUN,
@@ -881,6 +922,7 @@ pub const REPLAY_ORDER: &[EntityKey] = &[
     key::TEXT_ZIGBEE,
     key::NUMBER_ANNOUNCE_VOLUME,
     key::NUMBER_MIC_GAIN,
+    key::TEXT_BLUETOOTH,
 ];
 
 pub fn find(key: EntityKey) -> Option<&'static EntityDef> {
