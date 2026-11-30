@@ -5,13 +5,13 @@ metadata:
   namespace: flux-system
   annotations:
     proflyder.dev/source: "initial pin from live cluster 2026-11-10"
-    proflyder.dev/source-commit: "9ddfbb0bfe87c524e986f13db7a89988c4d29f89"
-    proflyder.dev/source-tree: "9f5122da0bed743d606d1bc5f1ae88199182e473"
-    proflyder.dev/verified-at: "2026-11-30T08:03:12Z"
-    proflyder.dev/run: "https://github.com/proflyder/monorepo/actions/runs/46377716840"
+    proflyder.dev/source-commit: "8f128b96b93e0762e6f6f9afc0468ff2ef57357d"
+    proflyder.dev/source-tree: "cae17b27d17d86d6ead91f2de2799e27fd8f0030"
+    proflyder.dev/verified-at: "2026-11-30T11:27:56Z"
+    proflyder.dev/run: "https://github.com/proflyder/monorepo/actions/runs/46409371664"
 data:
   AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host@sha256:1e506e77dddf7a07952d33c519a93b7d1294cbb52270d1a4565d4b7f03e37b40"
-  BUILD_ID: "9ddfbb0bfe87"
+  BUILD_ID: "8f128b96b93e"
   CURRENCY_BOT_IMAGE: "ghcr.io/proflyder/currency-bot@sha256:17ef9272818cb64e1047b63f111c2debac4162f8eec16627f57d2803c7a19ace"
   HA_BRIDGE_IMAGE: "ghcr.io/proflyder/ha-bridge@sha256:63dcf6722c8614329a00014e7187c48b6dad7a5809653b694e2478d149e18d7b"
   HA_CONFIG_SYNC_IMAGE: "ghcr.io/proflyder/ha-config-sync@sha256:0765e7cbe36387677e3d0db8d77ab8c6324b2dd77847e1fd77676c983d9ecc1b"
@@ -24,7 +24,7 @@ data:
   INTERCOM_IMAGE: "ghcr.io/proflyder/intercom@sha256:d1b93c648a0bc640543c7b357eebbe3d0582b48be2f97da98bad65ab38dc5fbc"
   MCP_GATEWAY_IMAGE: "ghcr.io/proflyder/mcp-gateway@sha256:39157c695a9c8ade31ff1ab79d3136b0630781252808ccc4643ec85a82e5f198"
   PHONE_PUSH_IMAGE: "ghcr.io/proflyder/phone-push@sha256:9b9e529efb18f387c1d7a61964a2344bb155814156b96153334867a00d41e976"
-  SCHEDULER_IMAGE: "ghcr.io/proflyder/scheduler@sha256:21599a09fa6ea03937fa368d6e50b61bf18e54a95a5602e88694e1a2d7b287be"
+  SCHEDULER_IMAGE: "ghcr.io/proflyder/scheduler@sha256:a9faf17c7f3254ab1a95962b8bf304a96b9e3b032355fc754d248fe50e4c3256"
   SECRETS_GATEWAY_IMAGE: "ghcr.io/proflyder/secrets-gateway@sha256:6fdeef90b78245ccedb9547968aae9960badb6f97f956a40b34198b1f30f090b"
   VOICE_PROXY_IMAGE: "ghcr.io/proflyder/voice-proxy@sha256:218448727c7501c61680a18887485394c3b9b6105291572a7d5a23cc561b5d19"
   WAKEGRANT_IMAGE: "ghcr.io/proflyder/wakegrant@sha256:f3116bc1ee516e500dc26b211ebd9482e29963f63dea23ad1f0a87ddb5c93635"
