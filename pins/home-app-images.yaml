@@ -5,13 +5,13 @@ metadata:
   namespace: flux-system
   annotations:
     proflyder.dev/source: "initial pin from live cluster 2026-11-10"
-    proflyder.dev/source-commit: "6abff614a38ec5d7958fdb85075d5ceb9322625a"
-    proflyder.dev/source-tree: "8aef71d57a4fe507bb110170c8aa2c4d357b0b70"
-    proflyder.dev/verified-at: "2026-11-30T17:45:37Z"
-    proflyder.dev/run: "https://github.com/proflyder/monorepo/actions/runs/46476638003"
+    proflyder.dev/source-commit: "552e2d6532cac085ee2dd610da310e6ca184fa50"
+    proflyder.dev/source-tree: "8aafb955fbf83358e76ed8f8ce3248dc45d07cc3"
+    proflyder.dev/verified-at: "2026-11-30T18:51:51Z"
+    proflyder.dev/run: "https://github.com/proflyder/monorepo/actions/runs/46488783230"
 data:
   AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host@sha256:88d6943568cb3369f7894718908e4a293d0b69cb7db2c80e217be4fe59979453"
-  BUILD_ID: "6abff614a38e"
+  BUILD_ID: "552e2d6532ca"
   CURRENCY_BOT_IMAGE: "ghcr.io/proflyder/currency-bot@sha256:17ef9272818cb64e1047b63f111c2debac4162f8eec16627f57d2803c7a19ace"
   HA_BRIDGE_IMAGE: "ghcr.io/proflyder/ha-bridge@sha256:63dcf6722c8614329a00014e7187c48b6dad7a5809653b694e2478d149e18d7b"
   HA_CONFIG_SYNC_IMAGE: "ghcr.io/proflyder/ha-config-sync@sha256:0765e7cbe36387677e3d0db8d77ab8c6324b2dd77847e1fd77676c983d9ecc1b"
@@ -22,7 +22,7 @@ data:
   HERMES_IMAGE: "ghcr.io/proflyder/hermes@sha256:279eb49ba33287da637e8febc209ccf88aa95d5c3072814bb499b9c50c87d7b3"
   HOME_DEPLOY_IMAGE: "ghcr.io/proflyder/home-deploy@sha256:8ab78a906619d391003bd198693afebf1b80e8920b71404e33455f60c01d45b8"
   INTERCOM_IMAGE: "ghcr.io/proflyder/intercom@sha256:d1b93c648a0bc640543c7b357eebbe3d0582b48be2f97da98bad65ab38dc5fbc"
-  MCP_GATEWAY_IMAGE: "ghcr.io/proflyder/mcp-gateway@sha256:80bac734a6067354e5faaa5eaf5b1fcbcf034323f9ba4e697eb2f0511ef97991"
+  MCP_GATEWAY_IMAGE: "ghcr.io/proflyder/mcp-gateway@sha256:84d5eb2a8f99db69d39c9d51c8e49b7404b3f9fc3154b20011d8b497f6533124"
   PHONE_PUSH_IMAGE: "ghcr.io/proflyder/phone-push@sha256:9b9e529efb18f387c1d7a61964a2344bb155814156b96153334867a00d41e976"
   SCHEDULER_IMAGE: "ghcr.io/proflyder/scheduler@sha256:a9faf17c7f3254ab1a95962b8bf304a96b9e3b032355fc754d248fe50e4c3256"
   SECRETS_GATEWAY_IMAGE: "ghcr.io/proflyder/secrets-gateway@sha256:6fdeef90b78245ccedb9547968aae9960badb6f97f956a40b34198b1f30f090b"
