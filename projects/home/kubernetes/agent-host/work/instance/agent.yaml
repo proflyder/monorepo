@@ -100,3 +100,6 @@ telegram:
   channel: telegram
 chat:
   stt_addrs: ["${NODE_LAN_IP}:10305", "${NODE_LAN_IP}:10300"]
+  speaker:
+    title: Колонка
+    context_turns: 6
