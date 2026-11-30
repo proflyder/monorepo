@@ -438,7 +438,7 @@ async fn cards_from_a_manual_run_carry_actions_and_reach_the_app() {
         ("explain".to_owned(), "Explain".to_owned())
     );
     let texts = harness.texts("watch-digest");
-    assert!(texts.iter().any(|(_, text)| text.starts_with("Item a")));
+    assert!(texts.iter().any(|(_, text)| text.starts_with("**Item a**")));
     assert!(texts.iter().all(|(_, text)| !text.contains('{')));
     let turn = harness.watches.action_turn(100, "explain").unwrap();
     assert_eq!(turn.shown.as_deref(), Some("Explain"));
@@ -483,7 +483,7 @@ async fn chat_in_the_watch_session_gets_the_note_and_renders_json_as_cards() {
     harness.reply(&json!({ "items": [item("z", "new")], "notes": "Quiet day." }));
     let reply = harness.send("watch-digest", "c-1", "what is new?");
     let text = harness.settled("watch-digest", &reply).await;
-    assert!(text.starts_with("Item z"));
+    assert!(text.starts_with("**Item z**"));
     assert!(text.contains("Quiet day."));
     assert!(!text.contains('{'));
     let prompt = harness.runner.prompts().last().cloned().unwrap();
@@ -836,7 +836,7 @@ async fn quiet_runs_and_model_notes_stay_out_of_the_chat() {
     harness.reply(&json!({ "items": [item("a", "new")], "notes": "Looked at 40 threads." }));
     harness.watches.run_now("digest").await.unwrap();
     let texts = harness.texts("watch-digest");
-    assert!(texts.iter().any(|(_, text)| text.starts_with("Item a")));
+    assert!(texts.iter().any(|(_, text)| text.starts_with("**Item a**")));
     assert!(
         texts
             .iter()
@@ -935,7 +935,7 @@ async fn a_watch_can_deliver_into_another_watch_session() {
         harness
             .texts("watch-digest")
             .iter()
-            .any(|(_, text)| text.starts_with("Item s"))
+            .any(|(_, text)| text.starts_with("**Item s**"))
     );
     assert_eq!(
         harness.runner.channels().last().map(String::as_str),
@@ -953,7 +953,7 @@ async fn a_watch_can_deliver_into_another_watch_session() {
     harness.reply(&json!({ "items": [item("z", "new")] }));
     let reply = harness.send("watch-digest", "c-1", "news?");
     let text = harness.settled("watch-digest", &reply).await;
-    assert!(text.starts_with("Item z"), "{text}");
+    assert!(text.starts_with("**Item z**"), "{text}");
     assert_eq!(
         harness.runner.channels().last().map(String::as_str),
         Some("watch-digest")

@@ -908,7 +908,7 @@ watches:
     assert!(
         posted
             .iter()
-            .any(|message| message.text.starts_with("IT digest"))
+            .any(|message| message.text.starts_with("**IT digest**"))
     );
     let log = setup.log_text();
     let start = log

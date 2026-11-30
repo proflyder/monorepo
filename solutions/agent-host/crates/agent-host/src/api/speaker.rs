@@ -129,7 +129,7 @@ fn streamed(completion: Completion, mut received: mpsc::UnboundedReceiver<Spoken
 
 fn spoken_text(reply: Result<Message, ErrorKey>) -> String {
     match reply {
-        Ok(message) if message.status == Status::Done => message.text,
+        Ok(message) if message.status == Status::Done => crate::markup::to_plain(&message.text),
         Ok(message) => failure_text(message.error.unwrap_or(ErrorKey::ChatUpstreamFailed)),
         Err(key) => failure_text(key),
     }
