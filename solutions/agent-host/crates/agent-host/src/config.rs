@@ -63,6 +63,12 @@ pub struct InstanceConfig {
 #[serde(deny_unknown_fields)]
 pub struct AccountConnectors {
     pub replace_arg_groups: Vec<ArgReplacement>,
+    #[serde(default)]
+    pub drop_arg_groups: Vec<Vec<String>>,
+    #[serde(default)]
+    pub deny_builtin_tools: Vec<String>,
+    #[serde(default)]
+    pub allow_tools: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]

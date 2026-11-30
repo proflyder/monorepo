@@ -191,12 +191,12 @@ pub fn write_mcp_config(
 
 #[must_use]
 pub fn connector_base(config: &InstanceConfig, base: &[Vec<String>]) -> Vec<Vec<String>> {
-    let replacements = config
-        .account_connectors
-        .as_ref()
-        .map(|connectors| connectors.replace_arg_groups.as_slice())
-        .unwrap_or_default();
+    let Some(connectors) = config.account_connectors.as_ref() else {
+        return base.to_vec();
+    };
+    let replacements = &connectors.replace_arg_groups;
     base.iter()
+        .filter(|group| !connectors.drop_arg_groups.contains(group))
         .filter_map(|group| {
             match replacements
                 .iter()
