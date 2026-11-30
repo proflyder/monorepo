@@ -473,7 +473,11 @@ mod tests {
         )
         .unwrap();
         assert!(plugin_registered(&config, &confdir, &etc_alsa));
-        fs::write(&config, "# <confdir:alsa.conf>\npcm.station { type plug }\n").unwrap();
+        fs::write(
+            &config,
+            "# <confdir:alsa.conf>\npcm.station { type plug }\n",
+        )
+        .unwrap();
         assert!(!plugin_registered(&config, &confdir, &etc_alsa));
         fs::remove_dir_all(dir).unwrap();
     }

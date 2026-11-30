@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+here=$(CDPATH= cd -- "${PULSAR_DEPLOY_DIR:-$(dirname -- "$0")}" && pwd)
 station=$here/../../tools/station.sh
 BT_FIXTURE=$(mktemp -d /tmp/pulsar-bt-test.XXXXXX)
 fixture_process_start() (

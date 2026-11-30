@@ -96,5 +96,6 @@ sh_test(
         "deploy/supervise.sh",
         "//projects/station/pulsar/tools:station.sh",
     ],
+    env = {"PULSAR_DEPLOY_DIR": "projects/station/pulsar/satellite/deploy"},
     target_compatible_with = LINUX,
 )
