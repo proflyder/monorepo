@@ -21,6 +21,7 @@ const APP_SOURCE: &str = "app";
 const BUSY_RETRY: Duration = Duration::from_millis(200);
 const BUSY_ATTEMPTS: u32 = 600;
 const RECAP_CHARS: usize = 300;
+const RUN_COMMAND: &str = "/run";
 
 #[derive(Clone, Debug)]
 pub struct SpeakerRoute {
@@ -91,13 +92,42 @@ impl HostTurns {
 
     async fn run_turn(&self, turn: Turn<'_>, sink: mpsc::Sender<TurnEvent>) {
         let text = content_text(&turn.message);
+        if let Some(reply) = self.command(&text) {
+            let _sent = sink.send(TurnEvent::Completed(reply)).await;
+            return;
+        }
+        let watch = self
+            .host
+            .watches
+            .get()
+            .cloned()
+            .filter(|watches| watches.by_session(turn.session).is_some());
+        let text = self.host.take_context(turn.session, &text).unwrap_or(text);
+        let text = match watch
+            .as_ref()
+            .and_then(|watches| watches.session_note(turn.session))
+        {
+            Some(note) => format!("{note}\n\n{text}"),
+            None => text,
+        };
         let planned = self.plan(turn.session, text);
         match self.start(&planned).await {
+            Ok(events) if watch.is_some() => forward_rendered(events, &sink).await,
             Ok(events) => forward(events, &sink).await,
             Err(key) => {
                 let _sent = sink.send(TurnEvent::Failed(key)).await;
             }
         }
+    }
+
+    fn command(&self, text: &str) -> Option<String> {
+        let watches = self.host.watches.get()?;
+        let mut words = text.split_whitespace();
+        if words.next()? != RUN_COMMAND {
+            return None;
+        }
+        let id = words.next();
+        Some(watches.run_command(id, watches.post_text_summary(id.unwrap_or_default())))
     }
 
     fn plan(&self, session: &str, text: String) -> Planned {
@@ -348,6 +378,24 @@ fn content_text(message: &Value) -> String {
 async fn forward(mut events: mpsc::Receiver<Event>, sink: &mpsc::Sender<TurnEvent>) {
     while let Some(event) = events.recv().await {
         let Some(mapped) = turn_event(event) else {
+            continue;
+        };
+        if sink.send(mapped).await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn forward_rendered(mut events: mpsc::Receiver<Event>, sink: &mpsc::Sender<TurnEvent>) {
+    while let Some(event) = events.recv().await {
+        let mapped = match event {
+            Event::Completed { text, .. } => {
+                Some(TurnEvent::Completed(crate::watch::render_reply(&text)))
+            }
+            Event::TextDelta { .. } => None,
+            other => turn_event(other),
+        };
+        let Some(mapped) = mapped else {
             continue;
         };
         if sink.send(mapped).await.is_err() {

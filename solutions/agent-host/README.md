@@ -14,7 +14,8 @@ completions и sessions), Telegram-канал, egress-прокси, смоук �
 [`projects/home/kubernetes/agent-host`](../../projects/home/kubernetes/agent-host/README.md).
 Наблюдения по расписанию с карточками в Telegram, предложенные ответы с
 отправкой по кнопке и политика записывающих инструментов —
-[WATCHES.md](WATCHES.md); треки — раздел «Треки» ниже.
+[WATCHES.md](WATCHES.md); ручной запуск, перечитывание конфига и доставка в
+приложение — [WATCH-RUNS.md](WATCH-RUNS.md); треки — раздел «Треки» ниже.
 
 ## Состав
 
@@ -321,7 +322,7 @@ allowlist отклоняется (`tool_denied`, итог хода при это
 
 | Эндпоинт | Ответ |
 |---|---|
-| `GET /health`, `GET /v1/health` | `{status: ok, platform, version}` |
+| `GET /health`, `GET /v1/health` | `{status: ok, platform, version, config: {revision, loaded_at, checked_at, error, restart_pending, ignored_fields}, watches, ...}` |
 | `GET /v1/models` | `{object: list, data: [{id: api.model_id, object: model, ...}]}` |
 | `GET /v1/capabilities` | `features`: `chat_completions`, `sessions`, `session_chat_stream`, ...; `run_submission: false` |
 | `GET /v1/skills` | `{object: list, data: [{name, description, category?}]}` из `SKILL.md` (front matter или первая строка текста) |
@@ -331,7 +332,10 @@ allowlist отклоняется (`tool_denied`, итог хода при это
 | `POST /api/sessions` | `201 {object: assistant.session, session}`; занятый id — `409`, неверный — `400` |
 | `GET/PATCH/DELETE /api/sessions/{id}` | `assistant.session` / `assistant.session.deleted`; нет — `404`, идёт ход — `409` на DELETE |
 | `GET /api/sessions/{id}/messages` | `{object: list, session_id, data: [message]}` |
-| `POST /api/sessions/{id}/chat/stream` | SSE: `run.started`, `message.started`, `assistant.delta`, `tool.started/completed/failed`, `assistant.completed`, `run.completed/failed/cancelled`, `done` |
+| `POST /api/sessions/{id}/chat/stream` | SSE: `run.started`, `message.started`, `assistant.delta`, `tool.started/completed/failed`, `assistant.completed`, `run.completed/failed/cancelled`, `done`; ход в сессию, которая есть в истории приложения, зеркалируется туда (SSE и push) |
+| `GET /api/watches` | `{object: list, data: [watch status]}` |
+| `POST /api/watches/{id}/run` | `202 {id, status: started}`; `?wait=true` — `200 {status: completed, outcome}`; идёт запуск — `409`, нет — `404` |
+| `POST /mcp/watches` | встроенный MCP `watch_list`/`watch_run`, свой токен на запуск (не ключ API) |
 
 Chat completions без состояния на стороне клиента: каждый запрос приносит всю
 историю. Оболочка хранит ключ продолжения — UUIDv5 от истории вместе с
@@ -423,7 +427,7 @@ chat_session_protected`). Весь голос экземпляра — `POST
 - Меню команд бот регистрирует сам при старте: `deleteMyCommands` по scope
   `default`, `all_private_chats`, `all_group_chats` (убирает меню, оставшееся
   от прошлых владельцев токена), затем `setMyCommands` для `default` и
-  `all_private_chats`. Состав: `/new`, `/chats`, `/cancel` (и `/watch`, `/sync`, если
+  `all_private_chats`. Состав: `/new`, `/chats`, `/cancel` (и `/run`, `/watch`, `/sync`, если
   есть наблюдения и треки), затем команды
   исполнителя для канала (`commands(channel)`), затем навыки канала из
   `skills.commands` (имя навыка → описание; навык должен быть в

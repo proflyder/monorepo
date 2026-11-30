@@ -152,6 +152,22 @@ impl Runtime {
         (runtime, outcome.config)
     }
 
+    pub fn with_overlay(&self, base: &InstanceConfig) -> Result<InstanceConfig, String> {
+        let root = self
+            .workspace
+            .as_ref()
+            .filter(|workspace| workspace.has_checkout())
+            .map(|workspace| workspace.dir().to_path_buf());
+        if root.is_none() {
+            return Ok(base.clone());
+        }
+        let outcome = overlay::apply(base, root.as_deref(), &self.overlay_path);
+        match outcome.state {
+            OverlayState::Invalid(error) => Err(error),
+            _ => Ok(outcome.config),
+        }
+    }
+
     #[must_use]
     pub fn workspace(&self) -> Option<&Arc<Workspace>> {
         self.workspace.as_ref()

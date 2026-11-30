@@ -29,8 +29,10 @@ pub struct Host {
     pub watches: std::sync::OnceLock<Arc<crate::watch::Watches>>,
     pub tracks: std::sync::OnceLock<Arc<crate::tracks::Tracks>>,
     pub compactor: std::sync::OnceLock<Arc<crate::compaction::Compactor>>,
+    pub reload: std::sync::OnceLock<Arc<crate::reload::ConfigReload>>,
     active: Arc<Mutex<HashSet<String>>>,
     next_channel: Mutex<HashMap<String, String>>,
+    hidden_context: Mutex<HashMap<(String, String), String>>,
 }
 
 struct ActiveMark {
@@ -59,8 +61,10 @@ impl Host {
             watches: std::sync::OnceLock::new(),
             tracks: std::sync::OnceLock::new(),
             compactor: std::sync::OnceLock::new(),
+            reload: std::sync::OnceLock::new(),
             active: Arc::default(),
             next_channel: Mutex::default(),
+            hidden_context: Mutex::default(),
         }
     }
 
@@ -73,6 +77,21 @@ impl Host {
     pub fn busy_turns(&self) -> impl Fn() -> usize + Send + 'static {
         let active = Arc::clone(&self.active);
         move || active.lock().unwrap_or_else(PoisonError::into_inner).len()
+    }
+
+    pub fn stash_context(&self, session: &str, shown: &str, full: String) {
+        self.hidden_context
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((session.to_owned(), shown.trim().to_owned()), full);
+    }
+
+    #[must_use]
+    pub fn take_context(&self, session: &str, shown: &str) -> Option<String> {
+        self.hidden_context
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(session.to_owned(), shown.trim().to_owned()))
     }
 
     pub fn route_next_turn(&self, session: &str, channel: &str) {
