@@ -1,4 +1,4 @@
-rollout id: 8b563b62b17b
+rollout id: b07d0a3d30f9
 rendered input/currency-bot.yaml -> out/currency-bot.yaml
 rendered input/cloudflared.yaml -> out/cloudflared.yaml
 rendered input/network-policies.yaml -> out/network-policies.yaml

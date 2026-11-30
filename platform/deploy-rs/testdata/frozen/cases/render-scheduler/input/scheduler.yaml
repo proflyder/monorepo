@@ -35,7 +35,7 @@ metadata:
     app.kubernetes.io/part-of: home
   annotations:
     # Traceability only: a Deployment metadata change never rolls pods.
-    proflyder.dev/build: ${BUILD_ID}
+    proflyder.dev/build: "${BUILD_ID}"
 spec:
   replicas: 1
   # SQLite is single-writer: never run two pods against the same volume.
