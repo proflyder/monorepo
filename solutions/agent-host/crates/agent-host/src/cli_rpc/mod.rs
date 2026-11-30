@@ -1,4 +1,5 @@
 mod protocol;
+pub mod session_files;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
