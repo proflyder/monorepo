@@ -63,6 +63,8 @@ pub struct InstanceConfig {
     pub compaction: crate::compaction::CompactionConfig,
     #[serde(skip)]
     pub ignored_fields: Vec<String>,
+    #[serde(skip)]
+    pub source: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -550,7 +552,9 @@ impl InstanceConfig {
         let text = std::fs::read_to_string(path)?;
         let absolute = std::path::absolute(path)?;
         let base = absolute.parent().unwrap_or_else(|| Path::new("/"));
-        Self::parse(&text, base)
+        let mut config = Self::parse(&text, base)?;
+        config.source = Some(absolute);
+        Ok(config)
     }
 
     pub fn parse(text: &str, base: &Path) -> Result<Self, RunnerError> {

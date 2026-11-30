@@ -177,6 +177,7 @@ pub enum Command {
     Cancel,
     Login(String),
     Watch(String),
+    Run(String),
     Sync,
 }
 
@@ -277,6 +278,13 @@ fn command_of(command: &str) -> Option<Command> {
                 .to_owned(),
         )),
         "sync" => Some(Command::Sync),
+        "run" => Some(Command::Run(
+            command
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or_default()
+                .to_owned(),
+        )),
         "watch" => Some(Command::Watch(
             command
                 .split_whitespace()
@@ -662,11 +670,12 @@ impl TelegramBot {
                     });
                     match card_turn {
                         Some(turn) => {
+                            let text = self.hide_context(&turn);
                             self.send_into(
                                 chat,
                                 message,
                                 turn.session,
-                                turn.text,
+                                text,
                                 format!("tg-{chat}-{message}"),
                             )
                             .await;
@@ -686,6 +695,7 @@ impl TelegramBot {
             Command::Cancel => self.cancel(chat).await,
             Command::Login(target) => self.login(chat, target).await,
             Command::Watch(args) => self.watch(chat, args).await,
+            Command::Run(id) => self.run_watch(chat, id).await,
             Command::Sync => self.sync(chat).await,
         }
     }
@@ -784,14 +794,43 @@ impl TelegramBot {
             &[("label", &turn.label)],
         );
         let _ = self.client.answer_callback(callback, &started).await;
+        let text = self.hide_context(&turn);
         self.send_into(
             chat,
             message,
             turn.session,
-            turn.text,
+            text,
             format!("tg-action-{callback}"),
         )
         .await;
+    }
+
+    fn hide_context(&self, turn: &crate::watch::WatchTurn) -> String {
+        turn.shown
+            .as_deref()
+            .map(str::trim)
+            .filter(|shown| !shown.is_empty())
+            .map_or_else(
+                || turn.text.clone(),
+                |shown| {
+                    self.host
+                        .stash_context(&turn.session, shown, turn.text.clone());
+                    shown.to_owned()
+                },
+            )
+    }
+
+    async fn run_watch(&self, chat: i64, id: &str) {
+        let Some(watches) = self.watches.clone() else {
+            return self.say(chat, crate::watch::text::NONE_TEXT).await;
+        };
+        let client = Arc::clone(&self.client);
+        let reply = watches.run_command(Some(id).filter(|id| !id.is_empty()), move |summary| {
+            Box::pin(async move {
+                let _ = client.send_message(chat, &summary, None).await;
+            })
+        });
+        self.say(chat, &reply).await;
     }
 
     async fn watch(&self, chat: i64, args: &str) {
@@ -802,37 +841,7 @@ impl TelegramBot {
         let words: Vec<&str> = args.split_whitespace().collect();
         match words.as_slice() {
             [] => self.say(chat, &watch_list(&watches)).await,
-            [id, "run"] => {
-                if watches.config(id).is_none() {
-                    return self
-                        .say(chat, &fill(watch_text::UNKNOWN_TEXT, &[("id", id)]))
-                        .await;
-                }
-                self.say(chat, &fill(watch_text::STARTED_TEXT, &[("id", id)]))
-                    .await;
-                let client = Arc::clone(&self.client);
-                let id = (*id).to_owned();
-                tokio::spawn(async move {
-                    let reply = match watches.run_now(&id).await {
-                        Ok(outcome) if outcome.failures.is_empty() => fill(
-                            watch_text::DONE_TEXT,
-                            &[
-                                ("id", &id),
-                                ("delivered", &outcome.delivered.to_string()),
-                                ("pending", &outcome.pending.to_string()),
-                            ],
-                        ),
-                        Ok(_) => fill(watch_text::FAILED_TEXT, &[("id", &id)]),
-                        Err(crate::watch::RunError::Busy) => {
-                            fill(watch_text::BUSY_TEXT, &[("id", &id)])
-                        }
-                        Err(crate::watch::RunError::Unknown) => {
-                            fill(watch_text::UNKNOWN_TEXT, &[("id", &id)])
-                        }
-                    };
-                    let _ = client.send_message(chat, &reply, None).await;
-                });
-            }
+            [id, "run"] => self.run_watch(chat, id).await,
             _ => self.say(chat, watch_text::USAGE_TEXT).await,
         }
     }

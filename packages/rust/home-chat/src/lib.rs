@@ -250,6 +250,62 @@ impl Chat {
         Ok(message)
     }
 
+    pub fn post_notified(&self, session: &str, text: &str) -> Result<Message, ErrorKey> {
+        let message = self.post(session, text)?;
+        let title = self
+            .store
+            .session(session)
+            .ok()
+            .flatten()
+            .and_then(|stored| stored.title)
+            .unwrap_or_else(|| self.notify.assistant_title.clone());
+        self.push_message(Module::Chat, title, text, &message);
+        Ok(message)
+    }
+
+    pub fn record(
+        &self,
+        session: &str,
+        client_id: &str,
+        question: &str,
+        answer: &str,
+    ) -> Result<(Message, Message), ErrorKey> {
+        validate_client_id(client_id)?;
+        self.session(session)?;
+        let turn = NewTurn {
+            session_id: session,
+            client_id,
+            text: question.trim(),
+            kind: Kind::Text,
+            attachments: &[],
+            reply_to: None,
+            user_id: (self.new_id)(),
+            reply_id: (self.new_id)(),
+            now: (self.now)(),
+        };
+        let (message, reply, created) = self.store.insert_turn(&turn).map_err(storage_key)?;
+        if !created {
+            return Ok((message, reply));
+        }
+        self.publish(Event::Message(Box::new(message.clone())));
+        let update = Update {
+            text: Some(answer),
+            status: Status::Done,
+            error: None,
+            now: (self.now)(),
+        };
+        let reply = self.store.update(&reply.id, &update).map_err(storage_key)?;
+        self.publish(Event::Message(Box::new(reply.clone())));
+        self.push_message(
+            Module::Chat,
+            self.notify.assistant_title.clone(),
+            answer,
+            &reply,
+        );
+        self.ensure_title(session);
+        Ok((message, reply))
+    }
+
     fn alerts_session(&self) -> &str {
         self.alerts
             .as_ref()

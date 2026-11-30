@@ -376,6 +376,7 @@ impl Tracks {
                 text::TRACK_HEADER,
                 track_context(track)
             ),
+            shown: Some(label.to_owned()).filter(|label| !label.trim().is_empty()),
         }
     }
 
@@ -418,6 +419,7 @@ impl Tracks {
                     session: SESSION.to_owned(),
                     label: watch::text::SEND_LABEL_STARTED.to_owned(),
                     text: watch::send_turn_text(&reply),
+                    shown: Some(watch::text::SEND_LABEL_STARTED.to_owned()),
                 }))
             }
             SKIP_ACTION => {

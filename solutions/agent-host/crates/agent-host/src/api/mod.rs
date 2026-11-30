@@ -3,6 +3,7 @@ mod completions;
 mod sessions;
 mod speaker;
 mod sse;
+mod watches;
 
 use std::sync::Arc;
 
@@ -89,6 +90,8 @@ pub fn router(state: Shared) -> Router {
         )
         .route("/api/sessions/{id}/messages", get(sessions::messages))
         .route("/api/compaction/run", post(run_compaction))
+        .route("/api/watches", get(watches::list))
+        .route("/api/watches/{id}/run", post(watches::run))
         .route(
             "/api/sessions/{id}/chat/stream",
             post(sessions::chat_stream),
@@ -100,6 +103,7 @@ pub fn router(state: Shared) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/v1/health", get(health))
+        .route(crate::watch::mcp::PATH, post(watches::mcp))
         .merge(protected)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(state)
@@ -150,10 +154,20 @@ async fn health(State(state): State<Shared>) -> axum::Json<Value> {
         "login": state.host.login.status(),
         "auth": state.host.login.report(),
         "instance": state.host.runtime.as_ref().map(|runtime| runtime.status()),
-        "config": { "ignored_fields": state.host.config.ignored_fields },
+        "config": config_status(&state),
         "watches": state.host.watches.get().map(|watches| watches.status()),
         "compaction": state.host.compactor.get().map(|compactor| compactor.status()),
     }))
+}
+
+fn config_status(state: &Shared) -> Value {
+    let mut status = state
+        .host
+        .reload
+        .get()
+        .map_or_else(|| json!({}), |reload| reload.status());
+    status["ignored_fields"] = json!(state.host.config.ignored_fields);
+    status
 }
 
 #[derive(serde::Deserialize, Default)]

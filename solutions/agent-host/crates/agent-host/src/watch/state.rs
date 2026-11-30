@@ -229,12 +229,20 @@ pub struct WatchState {
     #[serde(default)]
     pub last_tick: Option<i64>,
     #[serde(default)]
+    pub last_scheduled: Option<i64>,
+    #[serde(default)]
     pub closed_replies: BTreeSet<String>,
     #[serde(default)]
     pub edits: BTreeMap<String, String>,
 }
 
 impl WatchState {
+    #[must_use]
+    pub fn schedule_anchor(&self) -> Option<i64> {
+        self.last_scheduled
+            .or_else(|| self.last_run.max(self.last_tick))
+    }
+
     #[must_use]
     pub fn load(path: &Path) -> Self {
         std::fs::read(path)

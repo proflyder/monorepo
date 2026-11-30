@@ -1473,3 +1473,68 @@ async fn a_watch_session_is_pinned_protected_and_takes_posted_notes() {
         Err(ErrorKey::ChatSessionNotFound)
     );
 }
+
+fn watch_session(chat: &Chat) {
+    chat.ensure_system_session(
+        &super::SystemSession {
+            id: "watch-digest".to_owned(),
+            title: "Digest".to_owned(),
+        },
+        super::model::SessionKind::Watch,
+    )
+    .expect("session");
+}
+
+#[tokio::test]
+async fn posted_watch_cards_reach_live_subscribers_and_push() {
+    let push = Arc::new(RecordingPush::default());
+    let chat = alerting_chat(ScriptedTurns::with(vec![]), Arc::clone(&push));
+    watch_session(&chat);
+    let mut events = chat.subscribe();
+    let card = chat
+        .post_notified("watch-digest", "Item one\nsummary")
+        .expect("posted");
+    settle_tasks().await;
+    let Ok(Event::Message(live)) = events.recv().await else {
+        panic!("no live message");
+    };
+    assert_eq!(live.id, card.id);
+    let sent = push.sent.lock().expect("sent").clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, "Digest");
+    assert_eq!(
+        sent[0].3.as_deref(),
+        Some(format!("home://chat/session/watch-digest/message/{}", card.id).as_str())
+    );
+}
+
+#[tokio::test]
+async fn an_external_turn_is_recorded_once_with_live_events_and_push() {
+    let push = Arc::new(RecordingPush::default());
+    let chat = alerting_chat(ScriptedTurns::with(vec![]), Arc::clone(&push));
+    watch_session(&chat);
+    let mut events = chat.subscribe();
+    let (question, answer) = chat
+        .record("watch-digest", "api-1", "what is new?", "Two items.")
+        .expect("recorded");
+    assert_eq!(answer.status, Status::Done);
+    assert_eq!(answer.text, "Two items.");
+    let again = chat
+        .record("watch-digest", "api-1", "what is new?", "Two items.")
+        .expect("deduplicated");
+    assert_eq!(again.0.id, question.id);
+    let recent = chat.recent("watch-digest", 10).expect("recent");
+    assert_eq!(recent.len(), 2);
+    let mut seen = Vec::new();
+    while let Ok(Event::Message(message)) = events.try_recv() {
+        seen.push((message.id.clone(), message.status));
+    }
+    assert_eq!(seen.first().map(|(id, _)| id.clone()), Some(question.id));
+    assert_eq!(seen.last(), Some(&(answer.id.clone(), Status::Done)));
+    settle_tasks().await;
+    assert_eq!(push.sent.lock().expect("sent").len(), 1);
+    assert_eq!(
+        chat.record("missing", "api-2", "q", "a").unwrap_err(),
+        ErrorKey::ChatSessionNotFound
+    );
+}

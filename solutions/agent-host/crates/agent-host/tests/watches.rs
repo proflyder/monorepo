@@ -596,9 +596,18 @@ async fn telegram_cards_carry_buttons_that_only_the_owner_can_press() {
             .recent("watch-inbox", 20)
             .unwrap()
             .iter()
-            .any(|message| message.text.starts_with("Draft a reply to this item."))
+            .any(|message| message.text == "Draft a reply")
     })
     .await;
+    assert!(
+        harness
+            .chat
+            .recent("watch-inbox", 20)
+            .unwrap()
+            .iter()
+            .filter(|message| message.role == home_chat::model::Role::User)
+            .all(|message| !message.text.contains("\"key\""))
+    );
 
     let before_reply = harness.runner.prompts().len();
     api.updates.lock().unwrap().push_back(json!({

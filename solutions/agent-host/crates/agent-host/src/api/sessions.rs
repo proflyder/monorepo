@@ -263,6 +263,17 @@ pub async fn chat_stream(
         seq: 0,
     };
     let user_message = body.message;
+    let mirror = state
+        .chat
+        .clone()
+        .filter(|chat| chat.session(&frames.session).is_ok())
+        .map(|chat| {
+            (
+                chat,
+                content_text(&user_message),
+                format!("api-{}", Uuid::new_v4().simple()),
+            )
+        });
     tokio::spawn(async move {
         let opening = [
             frames.next(
@@ -290,10 +301,17 @@ pub async fn chat_stream(
                 }
                 Event::ToolDenied { name } => vec![frames.next("tool.failed", json!({ "message_id": message_id, "tool_name": name, "preview": "denied", "args": null }))],
                 Event::McpStatus { .. } => Vec::new(),
-                Event::Completed { text, usage } => vec![
+                Event::Completed { text, usage } => {
+                    if let Some((chat, question, client_id)) = &mirror
+                        && let Err(key) = chat.record(&frames.session, client_id, question, &text)
+                    {
+                        eprintln!("{}", json!({ "event": "api_turn_not_mirrored", "session": frames.session, "error": key.as_str() }));
+                    }
+                    vec![
                     frames.next("assistant.completed", json!({ "message_id": message_id, "content": text })),
                     frames.next("run.completed", json!({ "message_id": message_id, "messages": [], "usage": usage })),
-                ],
+                ]
+                }
                 Event::Failed { kind: FailureKind::Cancelled, message } => {
                     vec![frames.next("run.cancelled", json!({ "message_id": message_id, "error": message }))]
                 }

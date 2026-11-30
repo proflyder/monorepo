@@ -74,6 +74,9 @@ fn resolve_channel(
     if config.tracks.is_some() {
         allow.push(crate::tracks::TOOL_PATTERN.to_owned());
     }
+    if crate::watch::mcp::enabled(config) {
+        allow.push(crate::watch::mcp::TOOL_PATTERN.to_owned());
+    }
     allow.extend(config.write_tools.grants(&channel.write_scopes));
     let mut deny = default_deny.to_vec();
     deny.extend(channel.deny_tools.iter().cloned());
