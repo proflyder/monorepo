@@ -204,6 +204,7 @@ rust_test(
     deps = DEPS + [
         ":agent_host",
         "@crates//:tempfile",
+        "@crates//:tower",
     ],
 )
 

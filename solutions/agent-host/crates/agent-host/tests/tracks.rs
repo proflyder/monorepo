@@ -18,6 +18,7 @@ use axum::routing::post;
 use home_chat::Chat;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
+use tower::ServiceExt;
 
 const OWNER: i64 = 4242;
 const TOKEN: &str = "tracks-test-token";
@@ -402,33 +403,31 @@ async fn watch_items_are_promoted_and_then_absorbed_by_their_track() {
 #[tokio::test]
 async fn the_mcp_endpoint_needs_the_token() {
     let harness = Harness::start();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
-    let router = Arc::clone(&harness.tracks).router();
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let client = reqwest::Client::new();
     let post = |body: Value, token: Option<&str>| {
-        let mut request = client
-            .post(&url)
-            .header("content-type", "application/json")
-            .body(body.to_string());
+        let mut request =
+            axum::http::Request::post("/mcp").header("content-type", "application/json");
         if let Some(token) = token {
-            request = request.bearer_auth(token);
+            request = request.header("authorization", format!("Bearer {token}"));
         }
-        request.send()
+        let request = request
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap();
+        let router = Arc::clone(&harness.tracks).router();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (
+                status,
+                serde_json::from_slice::<Value>(&bytes).unwrap_or_default(),
+            )
+        }
     };
     let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
-    let denied = post(list.clone(), None).await.unwrap();
-    assert_eq!(denied.status(), 401);
-    let listed: Value = serde_json::from_slice(
-        &post(list, Some(TOKEN))
-            .await
-            .unwrap()
-            .bytes()
-            .await
-            .unwrap(),
-    )
-    .unwrap();
+    assert_eq!(post(list.clone(), None).await.0, 401);
+    let (_, listed) = post(list, Some(TOKEN)).await;
     let names: Vec<&str> = listed["result"]["tools"]
         .as_array()
         .unwrap()
@@ -441,15 +440,7 @@ async fn the_mcp_endpoint_needs_the_token() {
     );
     let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
                        "params": { "name": "track_upsert", "arguments": { "title": "Via MCP" } } });
-    let called: Value = serde_json::from_slice(
-        &post(call, Some(TOKEN))
-            .await
-            .unwrap()
-            .bytes()
-            .await
-            .unwrap(),
-    )
-    .unwrap();
+    let (_, called) = post(call, Some(TOKEN)).await;
     assert_eq!(called["result"]["isError"], false);
     assert_eq!(
         harness.tracks.store.list(false).unwrap()[0].title,
