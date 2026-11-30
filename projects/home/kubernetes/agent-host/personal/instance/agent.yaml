@@ -181,7 +181,7 @@ chat:
     title: Алерты
 watches:
   - id: digest
-    schedule: "0 9 * * *"
+    schedule: "0 20 * * *"
     timezone: Asia/Almaty
     session_title: Дайджест
     channel: news
@@ -197,6 +197,16 @@ watches:
       5. Умные устройства: смартфоны (Xiaomi и HyperOS с особым вниманием, включая обновления прошивок), часы, браслеты, наушники.
       6. Умный дом: светильники, пульты, датчики, хабы, Matter, Zigbee, Thread, Home Assistant, необычные гаджеты.
       7. Компьютерное железо: процессоры, видеокарты, ноутбуки.
+      8. Игры: крупные анонсы AAA, трейлеры, даты выхода и переносы ожидаемых игр (владелец ждёт The Witcher 4 и следующую Metro), важные новости игровых платформ и железа.
+      Источники: по каждой теме сначала ищи через site: по своим доменам, затем общим поиском; дату проверяй в статье.
+      1: anthropic.com, docs.claude.com, openai.com, blog.google, deepmind.google, developers.googleblog.com, github.blog, blog.jetbrains.com/ai, mistral.ai, simonwillison.net, latent.space, the-decoder.com.
+      2: developer.android.com/blog, blog.jetbrains.com/kotlin, androidweekly.net, kotlinweekly.net, proandroiddev.com, github.com releases авторов библиотек, github.com/trending/kotlin; затем news.ycombinator.com, github.com/trending, pragmaticengineer.com, thenewstack.io, infoq.com, habr.com.
+      3: cisa.gov, bleepingcomputer.com, therecord.media, krebsonsecurity.com, securityweek.com, googleprojectzero.blogspot.com, source.android.com, securitylab.ru, xakep.ru, securelist.ru, habr.com.
+      4: theverge.com, techcrunch.com, reuters.com, bloomberg.com, arstechnica.com, cnews.ru, rbc.ru, 3dnews.ru.
+      5: mi.com, xiaomitime.com, xiaomiui.net, miuirom.org, notebookcheck.net, gsmarena.com, androidauthority.com, 9to5google.com, mi92.ru, ixbt.com, 4pda.to.
+      6: home-assistant.io/blog, csa-iot.org, matteralpha.com, matter-smarthome.de, theverge.com, androidcentral.com, ixbt.com, habr.com.
+      7: tomshardware.com, techpowerup.com, videocardz.com, notebookcheck.net, phoronix.com, 3dnews.ru, ixbt.com, overclockers.ru.
+      8: thewitcher.com, cdprojekt.com, 4a-games.com.mt, videogameschronicle.com, ign.com, eurogamer.net, gameinformer.com, stopgame.ru, igromania.ru.
       Без повторов: в живом кэше лежит covered — короткие slug уже рассказанных сюжетов. Не повторяй их; вернуть сюжет из covered можно только при существенно новом развитии, тогда начни пункт со слова «обновление:». Верни cache.covered = прежний список плюс slug сегодняшних пунктов (не больше 150 последних) с expires_at через 7 дней.
       Верни ровно один элемент:
       key — "digest-" и сегодняшняя дата (YYYY-MM-DD, Asia/Almaty);
