@@ -69,8 +69,19 @@ async fn start() -> Server {
 }
 
 async fn start_with(login: Option<agent_host::login::LoginState>) -> Server {
+    start_scripted(login, &[]).await
+}
+
+async fn start_scripted(
+    login: Option<agent_host::login::LoginState>,
+    replies: &[agent_host::fake::FakeReply],
+) -> Server {
     let config = Arc::new(config());
-    let runner: Arc<dyn Runner> = FakeRunner::new(config.instance.clone());
+    let fake = FakeRunner::new(config.instance.clone());
+    for reply in replies {
+        fake.script(reply.clone());
+    }
+    let runner: Arc<dyn Runner> = fake;
     let store = Arc::new(Store::in_memory().expect("store"));
     let api = config.api.clone().expect("api");
     let mut host = Host::new(config, runner, store);
@@ -580,4 +591,46 @@ async fn health_lists_the_ignored_fields() {
         health["config"]["ignored_fields"],
         json!(["future_top_level"])
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn completions_stream_speaks_only_the_final_reply() {
+    use agent_host::runner::Event;
+    let server = start_scripted(
+        None,
+        &[agent_host::fake::FakeReply::Events(vec![
+            Event::TextDelta {
+                text: "Calling the phone. ".into(),
+            },
+            Event::ToolStarted {
+                id: "t1".into(),
+                name: "phone_find".into(),
+            },
+            Event::ToolCompleted {
+                id: "t1".into(),
+                name: "phone_find".into(),
+                ok: false,
+            },
+            Event::TextDelta {
+                text: "Could not reach the phone.".into(),
+            },
+            Event::Completed {
+                text: "Could not reach the phone.".into(),
+                usage: None,
+            },
+        ])],
+    )
+    .await;
+    let body = json!({ "model": "agent", "stream": true, "messages": [{ "role": "user", "content": "find the phone" }] });
+    let text = completion(&server, &body).await.text().await.unwrap();
+    let data = sse_data(&text);
+    let content: String = data[..data.len() - 1]
+        .iter()
+        .filter_map(|line| {
+            serde_json::from_str::<Value>(line).expect("chunk")["choices"][0]["delta"]["content"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(content, "Could not reach the phone.");
 }

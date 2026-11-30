@@ -24,9 +24,20 @@ genrule(
     visibility = ["//visibility:private"],
 )
 
+genrule(
+    name = "agent_rpc_cli_code_mode_host",
+    srcs = ["@agent_rpc_cli_code_mode_host_linux_amd64//:codex-code-mode-host-x86_64-unknown-linux-musl"],
+    outs = ["codex-code-mode-host"],
+    cmd = "cp $< $@",
+    visibility = ["//visibility:private"],
+)
+
 pkg_tar(
     name = "agent_rpc_cli_layer",
-    srcs = [":agent_rpc_cli_binary"],
+    srcs = [
+        ":agent_rpc_cli_binary",
+        ":agent_rpc_cli_code_mode_host",
+    ],
     mode = "0755",
     package_dir = "/opt/agent-rpc-cli/bin",
     visibility = ["//visibility:private"],

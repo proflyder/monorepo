@@ -51,7 +51,7 @@ pub fn validate(config: &InstanceConfig) -> Result<(), RunnerError> {
         return Ok(());
     };
     let guarantees = parts.guarantees;
-    if guarantees.arg_groups.is_empty() && guarantees.params.is_empty() {
+    if !guarantees.full_access && guarantees.arg_groups.is_empty() && guarantees.params.is_empty() {
         return invalid(
             "guarantees must list the arguments or parameters that deny unlisted tools".into(),
         );
@@ -76,6 +76,7 @@ pub fn validate(config: &InstanceConfig) -> Result<(), RunnerError> {
         }
     }
     if parts.pins_builtin_tools
+        && !guarantees.full_access
         && !guarantees
             .arg_groups
             .iter()
@@ -409,5 +410,36 @@ runner:
 ";
         assert!(check(text).unwrap_err().contains("approvals"));
         assert!(check(&text.replace("approvals: never", "approvals: on-request")).is_ok());
+    }
+
+    #[test]
+    fn full_access_must_be_explicit() {
+        let open = "
+instance: work
+state_dir: /srv/agent
+persona_file: persona.md
+channels:
+  chat: {}
+runner:
+  kind: cli-stream
+  args:
+    base:
+      - [\"--permission-mode\", \"bypassPermissions\"]
+  guarantees:
+    config_dir_env: CLI_CONFIG
+  process:
+    program: /bin/cli
+    env:
+      HOME: /srv/agent/home
+      CLI_CONFIG: /srv/agent/cli
+";
+        assert!(check(open).is_err());
+        let explicit = open.replace(
+            "    config_dir_env: CLI_CONFIG\n",
+            "    config_dir_env: CLI_CONFIG\n    full_access: true\n",
+        );
+        assert!(check(&explicit).unwrap().full_access());
+        let leaked = explicit.replace("HOME: /srv/agent/home", "HOME: /home/owner");
+        assert!(check(&leaked).unwrap_err().contains("inside state_dir"));
     }
 }

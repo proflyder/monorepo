@@ -335,6 +335,8 @@ pub struct Guarantees {
     #[serde(default)]
     pub params: BTreeMap<String, serde_json::Value>,
     pub config_dir_env: String,
+    #[serde(default)]
+    pub full_access: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -443,8 +445,17 @@ pub struct ProcessConfig {
     pub default_deny_tools: Vec<String>,
     #[serde(default = "default_forbidden_patterns")]
     pub forbidden_arg_patterns: Vec<String>,
+    #[serde(default)]
+    pub feature_helpers: Option<FeatureHelpers>,
     #[serde(skip)]
     pub secret_env: SecretEnv,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeatureHelpers {
+    pub list_args: Vec<String>,
+    pub helpers: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -728,7 +739,7 @@ impl InstanceConfig {
     }
 
     fn check_arguments(&self) -> Result<(), RunnerError> {
-        if let Some(process) = self.process() {
+        if let Some(process) = self.process().filter(|_| !self.full_access()) {
             let mut strings: Vec<&str> = Vec::new();
             for group in self.interactive().into_iter().chain(
                 self.mcp_servers
@@ -824,6 +835,15 @@ impl InstanceConfig {
             RunnerConfig::Fake => None,
             RunnerConfig::CliStream(runner) => Some(&mut runner.process),
             RunnerConfig::CliRpc(runner) => Some(&mut runner.process),
+        }
+    }
+
+    #[must_use]
+    pub const fn full_access(&self) -> bool {
+        match &self.runner {
+            RunnerConfig::Fake => false,
+            RunnerConfig::CliStream(runner) => runner.guarantees.full_access,
+            RunnerConfig::CliRpc(runner) => runner.guarantees.full_access,
         }
     }
 
