@@ -4,11 +4,33 @@ Q=${PULSAR_Q:-/system/vendor/quasar/q}
 bt_legacy=/tmp/pulsar-bt-owner
 bt_test_dir=/tmp/pulsar-test
 
+file_meta() {
+  file_meta_line=$(ls -ldn -- "$1" 2>/dev/null) || return 1
+  printf '%s\n' "$file_meta_line" | awk '{ m = 0; for (i = 2; i <= 10; i++) m = m * 2 + (substr($1, i, 1) != "-"); printf "%d:%o:%d\n", $3, m, $5 }'
+}
+
+resolve_symlinks() {
+  resolved=$1 hops=0
+  while target=$(readlink "$resolved" 2>/dev/null); do
+    case "$target" in
+      /*) resolved=$target ;;
+      *) resolved=${resolved%/*}/$target ;;
+    esac
+    hops=$((hops + 1))
+    [ "$hops" -le 16 ] || return 1
+  done
+  printf '%s\n' "$resolved"
+}
+
+file_owner() { file_meta "$1" | { IFS=: read -r owner _ _ && echo "$owner"; }; }
+
+file_owner_mode() { file_meta "$1" | { IFS=: read -r owner mode _ && echo "$owner:$mode"; }; }
+
 bt_test_owner=$bt_test_dir/bt-owner
 
 bt_test_dir_trusted() {
   [ -d "$bt_test_dir" ] && [ ! -L "$bt_test_dir" ] &&
-    bt_test_uid=$(id -u) && [ "$(stat -c '%u:%a' "$bt_test_dir" 2>/dev/null)" = "$bt_test_uid:700" ]
+    bt_test_uid=$(id -u) && [ "$(file_owner_mode "$bt_test_dir" 2>/dev/null)" = "$bt_test_uid:700" ]
 }
 
 bt_test_clear() {
@@ -53,7 +75,7 @@ bt_owner_lock_path() {
   bt_lock=$bt_lock_dir/.pulsar-bt-lock
   if [ -e "$bt_lock" ] || [ -L "$bt_lock" ]; then
     [ ! -L "$bt_lock" ] && [ -f "$bt_lock" ] &&
-      [ "$(stat -c '%u:%a' "$bt_lock")" = "$(id -u):600" ] || return 1
+      [ "$(file_owner_mode "$bt_lock")" = "$(id -u):600" ] || return 1
   fi
   printf '%s\n' "$bt_lock"
 }
@@ -84,8 +106,8 @@ bt_for_owners() {
 
 bt_no_lock() {
   bt_lock_uid=$(id -u) || return 1
-  if [ "$(stat -c '%u' "$bt_owner" 2>/dev/null)" = "$bt_lock_uid" ] ||
-    [ "$(stat -c '%u' "$bt_owner.pending" 2>/dev/null)" = "$bt_lock_uid" ]; then
+  if [ "$(file_owner "$bt_owner" 2>/dev/null)" = "$bt_lock_uid" ] ||
+    [ "$(file_owner "$bt_owner.pending" 2>/dev/null)" = "$bt_lock_uid" ]; then
     bt_error 'для возврата владения нужен flock'
   fi
 }
@@ -248,7 +270,7 @@ bt_read_owner() {
   bt_flags=
   [ -L "$bt_owner" ] || [ -e "$bt_owner" ] || return 0
   bt_uid=$(id -u) || return 1
-  if ! bt_meta=$(stat -c '%u:%a:%s' "$bt_owner" 2>/dev/null); then
+  if ! bt_meta=$(file_meta "$bt_owner" 2>/dev/null); then
     [ ! -L "$bt_owner" ] && [ ! -e "$bt_owner" ] && return 0
     bt_error 'не удалось проверить файл снимка'
     return 1
@@ -312,7 +334,7 @@ bt_hide() {
 
 bt_restore_pending() {
   [ ! -L "$bt_pending" ] && [ -f "$bt_pending" ] &&
-    [ "$(stat -c '%u:%a:%s' "$bt_pending" 2>/dev/null)" = "$bt_uid:600:0" ] ||
+    [ "$(file_meta "$bt_pending" 2>/dev/null)" = "$bt_uid:600:0" ] ||
     bt_error 'некорректный файл незавершённой передачи'
 }
 
@@ -337,7 +359,7 @@ bt_restore() {
   bt_pending=$bt_owner.pending
   if [ "$bt_owner" = "$bt_legacy" ]; then
     if { [ ! -e "$bt_pending" ] && [ ! -L "$bt_pending" ]; } ||
-      { bt_meta=$(stat -c '%u' "$bt_pending" 2>/dev/null) && [ "$bt_meta" != "$(id -u)" ]; }; then
+      { bt_meta=$(file_owner "$bt_pending" 2>/dev/null) && [ "$bt_meta" != "$(id -u)" ]; }; then
       bt_pending=
     fi
   fi
@@ -358,7 +380,7 @@ bt_restore() {
 
   bt_init=${PULSAR_BT_INIT:-/etc/init.d/S53bluealsa-aplay}
   if [ "${bt_flags##* }" = 1 ]; then
-    bt_player=$(readlink -f /usr/bin/bluealsa-aplay) &&
+    bt_player=$(resolve_symlinks /usr/bin/bluealsa-aplay) &&
       [ -x "$bt_player" ] && [ -x "$bt_init" ] && [ -d "$bt_proc" ] ||
       { bt_error 'штатный bluealsa-aplay недоступен'; return 1; }
   fi

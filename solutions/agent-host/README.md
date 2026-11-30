@@ -411,6 +411,11 @@ chat_session_protected`). Весь голос экземпляра — `POST
 `toolsets`, `egress`, `bb`. Неизвестное поле там по-прежнему ошибка: новая
 настройка безопасности не должна молча пропадать на старом образе.
 
+Оверлей workspace строгий, кроме записей `watches[]` (включая `followup` и
+`actions[]`): там неизвестное поле тоже отбрасывается, в stderr пишется
+`overlay_field_ignored`, а в `config.ignored_fields` оно попадает с префиксом
+`overlay.` (например, `overlay.watches.0.model` на старом образе).
+
 ## Egress
 
 Блок `egress`: `listen` (только loopback), `allow_hosts` (точные имена или
