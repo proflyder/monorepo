@@ -21,7 +21,7 @@ metadata:
     app.kubernetes.io/part-of: home
   annotations:
     # Traceability only: a Deployment metadata change never rolls pods.
-    proflyder.dev/build: 0123456789ab
+    proflyder.dev/build: "0123456789ab"
 spec:
   replicas: 1
   # A second replica would double the pending-action store and the cooldown
@@ -40,7 +40,7 @@ spec:
         app.kubernetes.io/name: mcp-gateway
       annotations:
         # Content-addressed: identical rendered content keeps the pod template.
-        proflyder.dev/rollout: ef1abfb369f2
+        proflyder.dev/rollout: bd1a9510222d
     spec:
       enableServiceLinks: false
       serviceAccountName: mcp-gateway

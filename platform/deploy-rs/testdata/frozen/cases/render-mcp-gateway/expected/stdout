@@ -1,4 +1,4 @@
-rollout id: ef1abfb369f2
+rollout id: bd1a9510222d
 rendered input/deployment.yaml -> out/deployment.yaml
 rendered input/network-policies.yaml -> out/network-policies.yaml
 rendered input/servicemonitor.yaml -> out/servicemonitor.yaml
