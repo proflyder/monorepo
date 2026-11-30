@@ -35,7 +35,7 @@ metadata:
     app.kubernetes.io/part-of: home
   annotations:
     # Traceability only: a Deployment metadata change never rolls pods.
-    proflyder.dev/build: ${BUILD_ID}
+    proflyder.dev/build: "${BUILD_ID}"
 spec:
   replicas: 0
   # One executor per queue. A second replica would duplicate HA side effects.
