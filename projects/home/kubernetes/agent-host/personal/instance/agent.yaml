@@ -133,6 +133,10 @@ runner:
       sandbox: read-only
   process:
     program: /opt/agent-rpc-cli/bin/agent-rpc-cli
+    feature_helpers:
+      list_args: [features, list]
+      helpers:
+        code_mode_host: codex-code-mode-host
     model: gpt-5.6-luna
     env_passthrough: [TZ, HOME_MCP_TOKEN, MUSIC_MCP_TOKEN, INFRA_MCP_TOKEN]
     env:

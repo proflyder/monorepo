@@ -443,8 +443,17 @@ pub struct ProcessConfig {
     pub default_deny_tools: Vec<String>,
     #[serde(default = "default_forbidden_patterns")]
     pub forbidden_arg_patterns: Vec<String>,
+    #[serde(default)]
+    pub feature_helpers: Option<FeatureHelpers>,
     #[serde(skip)]
     pub secret_env: SecretEnv,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeatureHelpers {
+    pub list_args: Vec<String>,
+    pub helpers: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
