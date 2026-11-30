@@ -26,6 +26,7 @@ pub struct FakeRunner {
     replies: Mutex<VecDeque<FakeReply>>,
     prompts: Mutex<Vec<String>>,
     channels: Mutex<Vec<String>>,
+    compacted: Mutex<Vec<SessionId>>,
 }
 
 impl FakeRunner {
@@ -36,6 +37,7 @@ impl FakeRunner {
             replies: Mutex::default(),
             prompts: Mutex::default(),
             channels: Mutex::default(),
+            compacted: Mutex::default(),
         })
     }
 
@@ -49,6 +51,14 @@ impl FakeRunner {
     #[must_use]
     pub fn channels(&self) -> Vec<String> {
         self.channels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    #[must_use]
+    pub fn compacted(&self) -> Vec<SessionId> {
+        self.compacted
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -119,6 +129,17 @@ impl Runner for FakeRunner {
             }
             let _guard = self.sessions.begin_turn(&id)?;
             Ok(format!("fake {name}: {args}").trim_end().to_owned())
+        })
+    }
+
+    fn compact(&self, id: SessionId) -> BoxFuture<'_, Result<(), RunnerError>> {
+        Box::pin(async move {
+            let _guard = self.sessions.begin_turn(&id)?;
+            self.compacted
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(id);
+            Ok(())
         })
     }
 

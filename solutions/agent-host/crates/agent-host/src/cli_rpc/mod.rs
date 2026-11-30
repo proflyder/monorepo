@@ -733,6 +733,18 @@ impl Runner for CliRpcRunner {
         })
     }
 
+    fn compact(&self, id: SessionId) -> BoxFuture<'_, Result<(), RunnerError>> {
+        Box::pin(async move {
+            let mut guard = self.sessions.begin_turn(&id)?;
+            let channel = &self.shared.channels[&guard.handle.channel.clone()];
+            self.shared
+                .command(channel, &mut guard, crate::runner::COMPACT_COMMAND, "")
+                .await
+                .map(drop)
+                .map_err(RunnerError::Command)
+        })
+    }
+
     fn start(&self, spec: SessionSpec) -> BoxFuture<'_, Result<SessionHandle, RunnerError>> {
         Box::pin(async move {
             if !self.shared.channels.contains_key(&spec.channel) {

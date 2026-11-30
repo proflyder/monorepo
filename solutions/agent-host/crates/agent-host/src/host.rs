@@ -28,6 +28,7 @@ pub struct Host {
     pub runtime: Option<Arc<crate::runtime::Runtime>>,
     pub watches: std::sync::OnceLock<Arc<crate::watch::Watches>>,
     pub tracks: std::sync::OnceLock<Arc<crate::tracks::Tracks>>,
+    pub compactor: std::sync::OnceLock<Arc<crate::compaction::Compactor>>,
     active: Arc<Mutex<HashSet<String>>>,
     next_channel: Mutex<HashMap<String, String>>,
 }
@@ -57,6 +58,7 @@ impl Host {
             runtime: None,
             watches: std::sync::OnceLock::new(),
             tracks: std::sync::OnceLock::new(),
+            compactor: std::sync::OnceLock::new(),
             active: Arc::default(),
             next_channel: Mutex::default(),
         }
@@ -94,6 +96,46 @@ impl Host {
             .ok()
             .flatten()
             .map(|handle| handle.id)
+    }
+
+    #[must_use]
+    pub fn context_tokens(&self, session: &str) -> u64 {
+        self.store
+            .setting(&context_key(session))
+            .ok()
+            .flatten()
+            .and_then(|raw| raw.parse().ok())
+            .unwrap_or(0)
+    }
+
+    pub async fn compact(&self, session: &str) -> Result<bool, HostError> {
+        let inserted = self
+            .active
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(session.to_owned());
+        if !inserted {
+            return Err(HostError::Busy(session.to_owned()));
+        }
+        let _mark = ActiveMark {
+            active: Arc::clone(&self.active),
+            session: session.to_owned(),
+        };
+        let Some(stored) = self.store.handle(session)? else {
+            return Ok(false);
+        };
+        let id = match self.runner.session(&stored.id) {
+            Some(live) if live.established => live.id,
+            None if stored.established => self.runner.resume(stored).await?.id,
+            Some(_) | None => return Ok(false),
+        };
+        match self.runner.compact(id).await {
+            Ok(()) => {}
+            Err(RunnerError::Busy(_)) => return Err(HostError::Busy(session.to_owned())),
+            Err(error) => return Err(error.into()),
+        }
+        self.store.set_setting(&context_key(session), "0")?;
+        Ok(true)
     }
 
     #[must_use]
@@ -187,7 +229,13 @@ impl Host {
                     Event::McpStatus { server, status } if configured.contains(server) => {
                         login.mcp_status(server, *status);
                     }
-                    Event::Completed { text, .. } => {
+                    Event::Completed { text, usage } => {
+                        if let Some(usage) = usage {
+                            let tokens = usage.input_tokens
+                                + usage.cache_read_tokens
+                                + usage.cache_write_tokens;
+                            let _ = store.set_setting(&context_key(&session), &tokens.to_string());
+                        }
                         let _ = store.append(
                             &session,
                             "assistant",
@@ -252,4 +300,8 @@ impl Host {
         };
         self.runner.cancel(id).await.unwrap_or(false)
     }
+}
+
+fn context_key(session: &str) -> String {
+    format!("compaction.context.{session}")
 }

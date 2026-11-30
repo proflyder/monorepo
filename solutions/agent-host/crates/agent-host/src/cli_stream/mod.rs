@@ -431,6 +431,14 @@ impl Runner for CliStreamRunner {
         })
     }
 
+    fn compact(&self, id: SessionId) -> BoxFuture<'_, Result<(), RunnerError>> {
+        Box::pin(async move {
+            command_as_turn(self, id, crate::runner::COMPACT_COMMAND, "")
+                .await
+                .map(drop)
+        })
+    }
+
     fn start(&self, spec: SessionSpec) -> BoxFuture<'_, Result<SessionHandle, RunnerError>> {
         Box::pin(async move {
             if !self.shared.channels.contains_key(&spec.channel) {

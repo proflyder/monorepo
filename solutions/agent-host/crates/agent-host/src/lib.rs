@@ -3,6 +3,7 @@ pub mod bb_tools;
 pub mod cli;
 pub mod cli_rpc;
 pub mod cli_stream;
+pub mod compaction;
 pub mod config;
 pub mod contract;
 pub mod conversations;
@@ -300,6 +301,9 @@ pub async fn serve(
     if let Some(watches) = &watches {
         watches.spawn(&stop);
     }
+    let compactor = compaction::Compactor::new(Arc::clone(&host));
+    let _first = host.compactor.set(Arc::clone(&compactor));
+    compactor.spawn(&stop);
     let state = api::ApiState::with_chat(host, api, key, chat);
     let stopping = stop.clone();
     let server = axum::serve(listener, api::router(state))

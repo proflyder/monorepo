@@ -100,6 +100,7 @@ pub async fn command_as_turn(
 }
 
 pub const COMMAND_DONE_TEXT: &str = "выполнено";
+pub const COMPACT_COMMAND: &str = "compact";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionSpec {
@@ -320,6 +321,13 @@ pub trait Runner: Send + Sync {
         _args: String,
     ) -> BoxFuture<'_, Result<String, RunnerError>> {
         Box::pin(async move { Err(RunnerError::UnknownCommand(name)) })
+    }
+
+    fn compact(&self, id: SessionId) -> BoxFuture<'_, Result<(), RunnerError>> {
+        Box::pin(async move {
+            let _ = id;
+            Err(RunnerError::UnknownCommand(COMPACT_COMMAND.to_owned()))
+        })
     }
 
     fn shutdown(&self) -> BoxFuture<'_, ()>;
