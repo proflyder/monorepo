@@ -210,6 +210,28 @@ rust_test(
 )
 
 rust_test(
+    name = "builtin_tools_tests",
+    size = "small",
+    srcs = ["tests/builtin_tools.rs"],
+    data = [
+        "testdata/fake-rpc-cli.sh",
+        "testdata/fake-stream-cli.sh",
+        ":instance_fixture",
+    ],
+    edition = "2024",
+    env = {
+        "FAKE_RPC_CLI": "$(rootpath testdata/fake-rpc-cli.sh)",
+        "FAKE_STREAM_CLI": "$(rootpath testdata/fake-stream-cli.sh)",
+        "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
+    },
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        ":agent_host",
+        "@crates//:tempfile",
+    ],
+)
+
+rust_test(
     name = "session_ids_tests",
     size = "small",
     srcs = ["tests/session_ids.rs"],
