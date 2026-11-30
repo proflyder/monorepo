@@ -8,6 +8,7 @@ pub mod contract;
 pub mod conversations;
 pub mod egress;
 pub mod fake;
+pub mod helpers;
 pub mod host;
 pub mod isolation;
 pub mod lenient;
@@ -99,6 +100,11 @@ pub async fn prepare(mut base: InstanceConfig) -> anyhow::Result<Prepared> {
         bb_tools::register(&mut base, token);
     }
     base.validate()?;
+    if let Some(process) = base.process() {
+        helpers::verify(process, &base.state_dir)
+            .await
+            .map_err(|error| anyhow::anyhow!(error))?;
+    }
     let workspace = base
         .workspace
         .as_ref()

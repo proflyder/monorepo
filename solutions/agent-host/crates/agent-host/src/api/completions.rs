@@ -241,17 +241,16 @@ pub async fn chat_completions(
             return;
         }
         while let Some(event) = events.recv().await {
-            let delta = match event {
-                Event::TextDelta { text } => Some(text),
+            let content = match event {
                 Event::Completed { text, .. } => {
                     remember(&text);
-                    None
+                    text
                 }
-                Event::Failed { kind, message } => Some(failure_text(kind, &message)),
+                Event::Failed { kind, message } => failure_text(kind, &message),
                 _ => continue,
             };
-            if let Some(content) = delta {
-                if frames
+            if !content.is_empty()
+                && frames
                     .send(send(chunk(
                         &id,
                         created,
@@ -261,10 +260,8 @@ pub async fn chat_completions(
                     )))
                     .await
                     .is_err()
-                {
-                    return;
-                }
-                continue;
+            {
+                return;
             }
             break;
         }

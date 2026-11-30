@@ -168,10 +168,26 @@ NetworkPolicy), CLI — через egress-прокси; домены MCP из о
 4. Merge. Без секретов из шага 2 `ExternalSecret` не готов, и Flux
    Kustomization экземпляра не проходит health check.
 
+## Полный доступ внутри пода
+
+Оба экземпляра идут с `guarantees.full_access: true`: `personal` —
+`approvalPolicy: never`, `sandbox: danger-full-access`, все встроенные
+инструменты; `work` — `--permission-mode bypassPermissions` без `--tools`,
+во всех каналах и наблюдениях. Граница безопасности — под: Telegram только
+владельца, egress allowlist и NetworkPolicy, свои namespace и PVC, нет
+токена serviceaccount и RBAC, конфиг `work` — только из оверлея workspace.
+Цена: модель может прочитать всё смонтированное в под (токены MCP, учётку
+CLI, ключ bb) и отправить на хосты из allowlist. Подробно —
+[`solutions/agent-host`](../../../../solutions/agent-host/README.md)
+(«Полный доступ»).
+
 ## Личный экземпляр (`personal`)
 
 - Исполнитель `cli-rpc`, бинарник `/opt/agent-rpc-cli/bin/agent-rpc-cli`
-  (`MODULE.bazel`, `agent_rpc_cli_linux_amd64`). Вход — штатный
+  (`MODULE.bazel`, `agent_rpc_cli_linux_amd64`) и рядом его code-mode host
+  (`agent_rpc_cli_code_mode_host_linux_amd64`, тот же релиз): функция
+  `code_mode_host` включена в CLI по умолчанию, без файла падает каждый
+  MCP-вызов. `process.feature_helpers` не даёт поду стартовать без него. Вход — штатный
   `login --device-auth`, учётка в `/data/cli-config/auth.json` на PVC.
 - Каналы: `voice` (completions для голоса и HA-агента `conversation.assistant`,
   `effort: low`, закреплённая сессия «Колонка»), `app` (сессии приложения и

@@ -25,34 +25,6 @@ account_connectors:
   replace_arg_groups:
     - from: ["--strict-mcp-config", "--mcp-config", "{mcp_config}"]
       to: ["--mcp-config", "{mcp_config}"]
-  drop_arg_groups:
-    - ["--tools", "{builtin_tools}"]
-  allow_tools: [ToolSearch]
-  deny_builtin_tools:
-    - Bash
-    - BashOutput
-    - KillShell
-    - PowerShell
-    - Read
-    - Glob
-    - Grep
-    - LS
-    - Edit
-    - MultiEdit
-    - Write
-    - NotebookEdit
-    - WebFetch
-    - WebSearch
-    - Task
-    - Agent
-    - Skill
-    - SlashCommand
-    - EnterWorktree
-    - ExitWorktree
-    - Monitor
-    - CronCreate
-    - CronDelete
-    - RemoteTrigger
 cli_config_files:
   - path: .claude.json
     merge:
@@ -68,9 +40,8 @@ runner:
   args:
     base:
       - ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
-      - ["--permission-mode", "dontAsk"]
+      - ["--permission-mode", "bypassPermissions"]
       - ["--setting-sources", ""]
-      - ["--tools", "{builtin_tools}"]
       - ["--strict-mcp-config", "--mcp-config", "{mcp_config}"]
       - ["--allowedTools", "{allowed_tools}"]
       - ["--disallowedTools", "{denied_tools}"]
@@ -84,11 +55,10 @@ runner:
     credentials_file: /data/cli-config/.credentials.json
   guarantees:
     config_dir_env: CLAUDE_CONFIG_DIR
+    full_access: true
     arg_groups:
-      - ["--permission-mode", "dontAsk"]
+      - ["--permission-mode", "bypassPermissions"]
       - ["--setting-sources", ""]
-      - ["--tools", "{builtin_tools}"]
-      - ["--strict-mcp-config", "--mcp-config", "{mcp_config}"]
   process:
     program: /opt/agent-cli/bin/agent-cli
     env_passthrough: [TZ]
@@ -104,7 +74,6 @@ runner:
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
       DISABLE_TELEMETRY: "1"
       DISABLE_ERROR_REPORTING: "1"
-    default_deny_tools: [Bash, Edit, Write, NotebookEdit, WebFetch, WebSearch]
     turn_timeout_ms: 300000
     idle_timeout_ms: 1800000
 egress:

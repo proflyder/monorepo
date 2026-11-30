@@ -102,8 +102,8 @@ cli:
   args:
     - ["-c", "check_for_update_on_startup=false"]
     - ["-c", "analytics.enabled=false"]
-    - ["-c", "approval_policy=\"untrusted\""]
-    - ["-c", "sandbox_mode=\"read-only\""]
+    - ["-c", "approval_policy=\"never\""]
+    - ["-c", "sandbox_mode=\"danger-full-access\""]
     - ["--model", "{model}"]
 runner:
   kind: cli-rpc
@@ -121,18 +121,23 @@ runner:
   thread_params:
     model: "{model}"
     developerInstructions: "{system_prompt}"
-    approvalPolicy: untrusted
-    sandbox: read-only
+    approvalPolicy: never
+    sandbox: danger-full-access
   login:
     args: [["login", "--device-auth"]]
     credentials_file: /data/cli-config/auth.json
   guarantees:
     config_dir_env: CODEX_HOME
+    full_access: true
     params:
-      approvalPolicy: untrusted
-      sandbox: read-only
+      approvalPolicy: never
+      sandbox: danger-full-access
   process:
     program: /opt/agent-rpc-cli/bin/agent-rpc-cli
+    feature_helpers:
+      list_args: [features, list]
+      helpers:
+        code_mode_host: codex-code-mode-host
     model: gpt-5.6-luna
     env_passthrough: [TZ, HOME_MCP_TOKEN, MUSIC_MCP_TOKEN, INFRA_MCP_TOKEN]
     env:
@@ -144,7 +149,6 @@ runner:
       HTTP_PROXY: http://127.0.0.1:3128
       NO_PROXY: ${HAOS_IP},.svc.cluster.local,127.0.0.1,localhost
       no_proxy: ${HAOS_IP},.svc.cluster.local,127.0.0.1,localhost
-    default_deny_tools: [shell, edit]
     turn_timeout_ms: 300000
     idle_timeout_ms: 1800000
 egress:
