@@ -13,6 +13,22 @@ use crate::workspace::Workspace;
 
 const MAX_SECRET_BYTES: u64 = 64 * 1024;
 const IDLE_POLL: Duration = Duration::from_secs(5);
+const RESTART_WAIT_LIMIT: Duration = Duration::from_secs(120);
+
+#[derive(Clone, Copy, Debug)]
+pub struct RestartPolicy {
+    pub poll: Duration,
+    pub wait_limit: Duration,
+}
+
+impl Default for RestartPolicy {
+    fn default() -> Self {
+        Self {
+            poll: IDLE_POLL,
+            wait_limit: RESTART_WAIT_LIMIT,
+        }
+    }
+}
 
 pub type Notifier = Arc<dyn Fn(String) -> BoxFuture<'static, ()> + Send + Sync>;
 
@@ -242,7 +258,8 @@ impl Runtime {
 
     pub async fn run(
         self: Arc<Self>,
-        idle: impl Fn() -> bool + Send + 'static,
+        busy_turns: impl Fn() -> usize + Send + 'static,
+        policy: RestartPolicy,
         stop: CancellationToken,
     ) {
         let Some(workspace) = self.workspace.clone() else {
@@ -250,6 +267,7 @@ impl Runtime {
         };
         let interval = workspace.refresh_interval();
         let mut next = tokio::time::Instant::now() + interval;
+        let mut waiting_since: Option<tokio::time::Instant> = None;
         loop {
             tokio::select! {
                 () = stop.cancelled() => return,
@@ -257,13 +275,27 @@ impl Runtime {
                     let _ = workspace.sync().await;
                     next = tokio::time::Instant::now() + interval;
                 }
-                () = tokio::time::sleep(IDLE_POLL) => {}
+                () = tokio::time::sleep(policy.poll) => {}
             }
             self.check().await;
-            if self.restart_pending.load(Ordering::SeqCst) && idle() {
-                self.restart.cancel();
-                return;
+            if !self.restart_pending.load(Ordering::SeqCst) {
+                continue;
             }
+            let since = *waiting_since.get_or_insert_with(tokio::time::Instant::now);
+            let busy = busy_turns();
+            let waited = since.elapsed();
+            if busy == 0 {
+                eprintln!("agent-host: restarting for the workspace overlay: no turns in flight");
+            } else if waited >= policy.wait_limit {
+                eprintln!(
+                    "agent-host: restarting for the workspace overlay: {busy} turns still in flight after {}s",
+                    waited.as_secs()
+                );
+            } else {
+                continue;
+            }
+            self.restart.cancel();
+            return;
         }
     }
 }

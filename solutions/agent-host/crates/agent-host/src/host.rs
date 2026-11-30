@@ -28,6 +28,7 @@ pub struct Host {
     pub runtime: Option<Arc<crate::runtime::Runtime>>,
     pub watches: std::sync::OnceLock<Arc<crate::watch::Watches>>,
     pub tracks: std::sync::OnceLock<Arc<crate::tracks::Tracks>>,
+    pub compactor: std::sync::OnceLock<Arc<crate::compaction::Compactor>>,
     active: Arc<Mutex<HashSet<String>>>,
     next_channel: Mutex<HashMap<String, String>>,
 }
@@ -57,6 +58,7 @@ impl Host {
             runtime: None,
             watches: std::sync::OnceLock::new(),
             tracks: std::sync::OnceLock::new(),
+            compactor: std::sync::OnceLock::new(),
             active: Arc::default(),
             next_channel: Mutex::default(),
         }
@@ -68,14 +70,9 @@ impl Host {
         self
     }
 
-    pub fn idle_flag(&self) -> impl Fn() -> bool + Send + 'static {
+    pub fn busy_turns(&self) -> impl Fn() -> usize + Send + 'static {
         let active = Arc::clone(&self.active);
-        move || {
-            active
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_empty()
-        }
+        move || active.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 
     pub fn route_next_turn(&self, session: &str, channel: &str) {
@@ -93,8 +90,52 @@ impl Host {
     }
 
     #[must_use]
-    pub fn runner_session(&self, session: &str) -> SessionId {
-        SessionId::derive(&self.config.instance, session, 0)
+    pub fn runner_session(&self, session: &str) -> Option<SessionId> {
+        self.store
+            .handle(session)
+            .ok()
+            .flatten()
+            .map(|handle| handle.id)
+    }
+
+    #[must_use]
+    pub fn context_tokens(&self, session: &str) -> u64 {
+        self.store
+            .setting(&context_key(session))
+            .ok()
+            .flatten()
+            .and_then(|raw| raw.parse().ok())
+            .unwrap_or(0)
+    }
+
+    pub async fn compact(&self, session: &str) -> Result<bool, HostError> {
+        let inserted = self
+            .active
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(session.to_owned());
+        if !inserted {
+            return Err(HostError::Busy(session.to_owned()));
+        }
+        let _mark = ActiveMark {
+            active: Arc::clone(&self.active),
+            session: session.to_owned(),
+        };
+        let Some(stored) = self.store.handle(session)? else {
+            return Ok(false);
+        };
+        let id = match self.runner.session(&stored.id) {
+            Some(live) if live.established => live.id,
+            None if stored.established => self.runner.resume(stored).await?.id,
+            Some(_) | None => return Ok(false),
+        };
+        match self.runner.compact(id).await {
+            Ok(()) => {}
+            Err(RunnerError::Busy(_)) => return Err(HostError::Busy(session.to_owned())),
+            Err(error) => return Err(error.into()),
+        }
+        self.store.set_setting(&context_key(session), "0")?;
+        Ok(true)
     }
 
     #[must_use]
@@ -106,18 +147,21 @@ impl Host {
     }
 
     async fn ensure(&self, session: &str, channel: &str) -> Result<SessionId, HostError> {
-        let id = self.runner_session(session);
-        if self.runner.session(&id).is_some() {
-            return Ok(id);
+        if let Some(stored) = self.store.handle(session)? {
+            let live = self.runner.session(&stored.id);
+            if live.as_ref().is_some_and(|handle| handle.established) {
+                return Ok(stored.id);
+            }
+            if live.is_none() && stored.established {
+                return Ok(self.runner.resume(stored).await?.id);
+            }
         }
-        if let Some(handle) = self.store.handle(session)? {
-            self.runner.resume(handle).await?;
-            return Ok(id);
-        }
-        match self.runner.start(SessionSpec::new(session, channel)).await {
-            Ok(_) | Err(RunnerError::SessionExists(_)) => Ok(id),
-            Err(error) => Err(error.into()),
-        }
+        let handle = self
+            .runner
+            .start(SessionSpec::new(session, channel))
+            .await?;
+        self.store.set_handle(session, &handle)?;
+        Ok(handle.id)
     }
 
     pub async fn turn(
@@ -185,7 +229,13 @@ impl Host {
                     Event::McpStatus { server, status } if configured.contains(server) => {
                         login.mcp_status(server, *status);
                     }
-                    Event::Completed { text, .. } => {
+                    Event::Completed { text, usage } => {
+                        if let Some(usage) = usage {
+                            let tokens = usage.input_tokens
+                                + usage.cache_read_tokens
+                                + usage.cache_write_tokens;
+                            let _ = store.set_setting(&context_key(&session), &tokens.to_string());
+                        }
                         let _ = store.append(
                             &session,
                             "assistant",
@@ -245,9 +295,13 @@ impl Host {
     }
 
     pub async fn cancel(&self, session: &str) -> bool {
-        self.runner
-            .cancel(self.runner_session(session))
-            .await
-            .unwrap_or(false)
+        let Some(id) = self.runner_session(session) else {
+            return false;
+        };
+        self.runner.cancel(id).await.unwrap_or(false)
     }
+}
+
+fn context_key(session: &str) -> String {
+    format!("compaction.context.{session}")
 }

@@ -57,7 +57,7 @@ async fn start(context_turns: usize) -> Server {
 
 async fn start_with(context_turns: usize, alerts: bool) -> Server {
     let config = Arc::new(config(context_turns, alerts));
-    let runner: Arc<dyn Runner> = FakeRunner::new(config.instance.clone());
+    let runner: Arc<dyn Runner> = FakeRunner::new();
     let api = config.api.clone().expect("api");
     let host = Arc::new(Host::new(
         config,

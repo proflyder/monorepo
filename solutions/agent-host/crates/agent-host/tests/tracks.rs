@@ -115,7 +115,7 @@ impl Harness {
         );
         tracks::register(&mut config, TOKEN);
         let config = Arc::new(config);
-        let runner = FakeRunner::new(config.instance.clone());
+        let runner = FakeRunner::new();
         let dyn_runner: Arc<dyn Runner> = Arc::clone(&runner) as Arc<dyn Runner>;
         let host = Arc::new(Host::new(
             config,

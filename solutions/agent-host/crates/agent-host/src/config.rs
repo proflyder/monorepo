@@ -59,6 +59,8 @@ pub struct InstanceConfig {
     pub write_tools: crate::writes::WriteTools,
     #[serde(default)]
     pub tracks: Option<crate::tracks::TracksConfig>,
+    #[serde(default)]
+    pub compaction: crate::compaction::CompactionConfig,
     #[serde(skip)]
     pub ignored_fields: Vec<String>,
 }
@@ -617,6 +619,7 @@ impl InstanceConfig {
 
     pub fn validate(&self) -> Result<(), RunnerError> {
         let invalid = |message: String| Err(RunnerError::Config(message));
+        self.compaction.validate().map_err(RunnerError::Config)?;
         if self.instance.is_empty()
             || !self
                 .instance

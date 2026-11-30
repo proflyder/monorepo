@@ -77,7 +77,7 @@ async fn start_scripted(
     replies: &[agent_host::fake::FakeReply],
 ) -> Server {
     let config = Arc::new(config());
-    let fake = FakeRunner::new(config.instance.clone());
+    let fake = FakeRunner::new();
     for reply in replies {
         fake.script(reply.clone());
     }
@@ -568,7 +568,7 @@ fn unknown_fields_in_isolation_sections_still_fail() {
 async fn health_lists_the_ignored_fields() {
     let text = format!("{BASE_CONFIG}future_top_level: on\n");
     let config = Arc::new(InstanceConfig::parse(&text, &instance_dir()).expect("config"));
-    let runner: Arc<dyn Runner> = FakeRunner::new(config.instance.clone());
+    let runner: Arc<dyn Runner> = FakeRunner::new();
     let api = config.api.clone().expect("api");
     let host = Host::new(config, runner, Arc::new(Store::in_memory().expect("store")));
     let app = router(ApiState::new(host, api, KEY.to_owned()));

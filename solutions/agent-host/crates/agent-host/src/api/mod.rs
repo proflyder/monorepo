@@ -151,6 +151,7 @@ async fn health(State(state): State<Shared>) -> axum::Json<Value> {
         "instance": state.host.runtime.as_ref().map(|runtime| runtime.status()),
         "config": { "ignored_fields": state.host.config.ignored_fields },
         "watches": state.host.watches.get().map(|watches| watches.status()),
+        "compaction": state.host.compactor.get().map(|compactor| compactor.status()),
     }))
 }
 

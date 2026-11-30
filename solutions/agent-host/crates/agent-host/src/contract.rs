@@ -15,7 +15,7 @@ pub struct Fixture {
 pub type Factory<'a> = &'a dyn Fn() -> Fixture;
 
 pub async fn run_all(factory: Factory<'_>) {
-    session_ids_are_deterministic(factory).await;
+    session_ids_are_never_reused(factory).await;
     turn_ends_with_one_completion(factory).await;
     second_turn_resumes(factory).await;
     one_active_turn_per_session(factory).await;
@@ -53,17 +53,19 @@ fn assert_completed(events: &[Event]) -> String {
     text.clone()
 }
 
-pub async fn session_ids_are_deterministic(factory: Factory<'_>) {
+pub async fn session_ids_are_never_reused(factory: Factory<'_>) {
     let first = factory();
     let second = factory();
     let spec = SessionSpec::new("conversation-a", first.channel.clone());
     let a = first.runner.start(spec.clone()).await.expect("start");
     let b = second.runner.start(spec).await.expect("start");
     assert_eq!(a.id, b.id);
-    assert_eq!(
-        a.id,
-        SessionId::derive(&first.instance, "conversation-a", 0)
-    );
+    let again = second
+        .runner
+        .start(SessionSpec::new("conversation-a", first.channel.clone()))
+        .await
+        .expect("start");
+    assert_ne!(a.id, again.id);
     assert!(!a.established);
     let other = first
         .runner
@@ -236,7 +238,7 @@ mod tests {
     #[tokio::test]
     async fn fake_runner_satisfies_the_contract() {
         let factory = || Fixture {
-            runner: FakeRunner::new("contract".into()),
+            runner: FakeRunner::new(),
             instance: "contract".into(),
             channel: "chat".into(),
             hold_prompt: HOLD_PROMPT.into(),

@@ -18,25 +18,26 @@ pub enum FakeReply {
     Text(String),
     Events(Vec<Event>),
     Hang,
+    FailBeforeInit(String),
 }
 
 pub struct FakeRunner {
-    instance: String,
     sessions: Arc<SessionTable>,
     replies: Mutex<VecDeque<FakeReply>>,
     prompts: Mutex<Vec<String>>,
     channels: Mutex<Vec<String>>,
+    compacted: Mutex<Vec<SessionId>>,
 }
 
 impl FakeRunner {
     #[must_use]
-    pub fn new(instance: String) -> Arc<Self> {
+    pub fn new() -> Arc<Self> {
         Arc::new(Self {
-            instance,
             sessions: Arc::default(),
             replies: Mutex::default(),
             prompts: Mutex::default(),
             channels: Mutex::default(),
+            compacted: Mutex::default(),
         })
     }
 
@@ -50,6 +51,14 @@ impl FakeRunner {
     #[must_use]
     pub fn channels(&self) -> Vec<String> {
         self.channels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    #[must_use]
+    pub fn compacted(&self) -> Vec<SessionId> {
+        self.compacted
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -72,6 +81,7 @@ async fn scripted(
     let events = match reply {
         FakeReply::Text(text) => vec![Event::Completed { text, usage: None }],
         FakeReply::Events(events) => events,
+        FakeReply::FailBeforeInit(message) => vec![Event::failed(FailureKind::Agent, message)],
         FakeReply::Hang => {
             cancel.cancelled().await;
             vec![Event::failed(FailureKind::Cancelled, "turn cancelled")]
@@ -122,8 +132,19 @@ impl Runner for FakeRunner {
         })
     }
 
+    fn compact(&self, id: SessionId) -> BoxFuture<'_, Result<(), RunnerError>> {
+        Box::pin(async move {
+            let _guard = self.sessions.begin_turn(&id)?;
+            self.compacted
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(id);
+            Ok(())
+        })
+    }
+
     fn start(&self, spec: SessionSpec) -> BoxFuture<'_, Result<SessionHandle, RunnerError>> {
-        Box::pin(async move { self.sessions.start(&self.instance, &spec) })
+        Box::pin(async move { self.sessions.start(&spec) })
     }
 
     fn resume(&self, handle: SessionHandle) -> BoxFuture<'_, Result<SessionHandle, RunnerError>> {
@@ -164,7 +185,9 @@ impl Runner for FakeRunner {
             if let Some(reply) = reply {
                 tokio::spawn(async move {
                     let cancel = guard.cancel.clone();
-                    guard.established(None);
+                    if !matches!(reply, FakeReply::FailBeforeInit(_)) {
+                        guard.established(None);
+                    }
                     scripted(sender, reply, cancel).await;
                     drop(guard);
                 });

@@ -192,6 +192,35 @@ rust_test(
 )
 
 rust_test(
+    name = "session_ids_tests",
+    size = "small",
+    srcs = ["tests/session_ids.rs"],
+    data = [":instance_fixture"],
+    edition = "2024",
+    env = {
+        "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
+    },
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        ":agent_host",
+        "@crates//:tempfile",
+    ],
+)
+
+rust_test(
+    name = "compaction_tests",
+    size = "small",
+    srcs = ["tests/compaction.rs"],
+    data = [":instance_fixture"],
+    edition = "2024",
+    env = {
+        "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
+    },
+    lint_config = ":workspace_lints",
+    deps = DEPS + [":agent_host"],
+)
+
+rust_test(
     name = "tracks_tests",
     size = "small",
     srcs = ["tests/tracks.rs"],
