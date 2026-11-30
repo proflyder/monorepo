@@ -1,4 +1,5 @@
 mod parse;
+pub mod session_files;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

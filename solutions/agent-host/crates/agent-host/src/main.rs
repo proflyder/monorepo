@@ -50,6 +50,14 @@ enum Command {
         #[arg(long, default_value_t = 240)]
         retry_window_s: u64,
     },
+    Compact {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, required = true)]
+        all: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
     Turn {
         #[arg(long)]
         config: PathBuf,
@@ -136,6 +144,16 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     ExitCode::FAILURE
                 },
             )
+        }
+        Command::Compact {
+            config,
+            all: _,
+            dry_run,
+        } => {
+            let config = InstanceConfig::load(&config)?;
+            let report = agent_host::compact_all(&config, dry_run).await?;
+            print!("{report}");
+            Ok(ExitCode::SUCCESS)
         }
         Command::Smoke {
             url,

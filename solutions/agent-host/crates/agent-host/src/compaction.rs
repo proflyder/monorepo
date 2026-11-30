@@ -1,27 +1,36 @@
+use std::io::BufRead;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::config::{InstanceConfig, RunnerConfig};
 use crate::host::{Host, HostError};
+use crate::runner::Usage;
+use crate::store::{SessionRow, Store, StoreError};
 use crate::watch::schedule::Span;
 
 const DEFAULT_INTERVAL: Span = Span(15 * 60);
 const DEFAULT_IDLE: Span = Span(15 * 60);
 const DEFAULT_THRESHOLD: f64 = 0.30;
-const DEFAULT_CONTEXT_WINDOW: u64 = 200_000;
 const ALL_SESSIONS: i64 = i64::MAX;
+const TOKENS_KEY: &str = "compaction.context";
+const WINDOW_KEY: &str = "compaction.window";
+const MODEL_KEY: &str = "compaction.model";
+const MODEL_WINDOW_KEY: &str = "compaction.model_window";
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct CompactionConfig {
     pub enabled: bool,
     pub interval: Span,
     pub idle: Span,
     pub threshold: f64,
-    pub context_window: u64,
+    pub context_window: Option<u64>,
+    pub session_files: Option<PathBuf>,
 }
 
 impl Default for CompactionConfig {
@@ -31,7 +40,8 @@ impl Default for CompactionConfig {
             interval: DEFAULT_INTERVAL,
             idle: DEFAULT_IDLE,
             threshold: DEFAULT_THRESHOLD,
-            context_window: DEFAULT_CONTEXT_WINDOW,
+            context_window: None,
+            session_files: None,
         }
     }
 }
@@ -41,17 +51,144 @@ impl CompactionConfig {
         if !(self.threshold > 0.0 && self.threshold <= 1.0) {
             return Err("compaction.threshold must be in (0, 1]".into());
         }
-        if self.context_window == 0 {
+        if self.context_window == Some(0) {
             return Err("compaction.context_window must be positive".into());
         }
         Ok(())
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ContextUsage {
+    pub tokens: u64,
+    pub window: Option<u64>,
+    pub model: Option<String>,
+}
+
+impl From<&Usage> for ContextUsage {
+    fn from(usage: &Usage) -> Self {
+        Self {
+            tokens: usage.context_tokens(),
+            window: usage.context_window.map(std::num::NonZeroU64::get),
+            model: usage.model.as_deref().map(str::to_owned),
+        }
+    }
+}
+
+fn key(prefix: &str, name: &str) -> String {
+    format!("{prefix}.{name}")
+}
+
+fn setting(store: &Store, key: &str) -> Option<String> {
+    store.setting(key).ok().flatten()
+}
+
+#[must_use]
+pub fn stored_context(store: &Store, session: &str) -> Option<ContextUsage> {
+    let tokens = setting(store, &key(TOKENS_KEY, session))?.parse().ok()?;
+    Some(ContextUsage {
+        tokens,
+        window: setting(store, &key(WINDOW_KEY, session)).and_then(|raw| raw.parse().ok()),
+        model: setting(store, &key(MODEL_KEY, session)),
+    })
+}
+
+pub fn record_context(
+    store: &Store,
+    session: &str,
+    usage: &ContextUsage,
+) -> Result<(), StoreError> {
+    store.set_setting(&key(TOKENS_KEY, session), &usage.tokens.to_string())?;
+    if let Some(model) = &usage.model {
+        store.set_setting(&key(MODEL_KEY, session), model)?;
+    }
+    if let Some(window) = usage.window {
+        store.set_setting(&key(WINDOW_KEY, session), &window.to_string())?;
+        if let Some(model) = &usage.model {
+            store.set_setting(&key(MODEL_WINDOW_KEY, model), &window.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn reset_context(store: &Store, session: &str) -> Result<(), StoreError> {
+    store.set_setting(&key(TOKENS_KEY, session), "0")
+}
+
+#[must_use]
+pub fn model_window(store: &Store, model: &str) -> Option<u64> {
+    setting(store, &key(MODEL_WINDOW_KEY, model)).and_then(|raw| raw.parse().ok())
+}
+
+pub fn last_matching_line<T>(path: &Path, extract: impl Fn(&Value) -> Option<T>) -> Option<T> {
+    let file = std::fs::File::open(path).ok()?;
+    std::io::BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
+        .filter_map(|line| extract(&line))
+        .last()
+}
+
+#[derive(Clone, Debug)]
+pub enum SessionFiles {
+    Stream(PathBuf),
+    Rpc(PathBuf),
+}
+
+impl SessionFiles {
+    #[must_use]
+    pub fn from_config(config: &InstanceConfig) -> Option<Self> {
+        let (guarantees, process) = match &config.runner {
+            RunnerConfig::Fake => return None,
+            RunnerConfig::CliStream(runner) => (&runner.guarantees, &runner.process),
+            RunnerConfig::CliRpc(runner) => (&runner.guarantees, &runner.process),
+        };
+        let root = config.compaction.session_files.clone().or_else(|| {
+            process
+                .env
+                .get(&guarantees.config_dir_env)
+                .map(PathBuf::from)
+        })?;
+        Some(match &config.runner {
+            RunnerConfig::CliRpc(_) => Self::Rpc(root),
+            RunnerConfig::CliStream(_) | RunnerConfig::Fake => Self::Stream(root),
+        })
+    }
 
     #[must_use]
-    pub fn above_threshold(&self, context_tokens: u64) -> bool {
-        let used = context_tokens as f64 / self.context_window as f64;
-        used > self.threshold
+    pub fn read(&self, native_id: &str) -> Option<ContextUsage> {
+        match self {
+            Self::Stream(root) => crate::cli_stream::session_files::read(root, native_id),
+            Self::Rpc(root) => crate::cli_rpc::session_files::read(root, native_id),
+        }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Busy,
+    Recent,
+    NoUsage,
+    WindowUnknown,
+    BelowThreshold,
+    WouldCompact,
+    Compacted,
+    NotEstablished,
+    Failed,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Assessment {
+    pub session: String,
+    pub tokens: Option<u64>,
+    pub window: Option<u64>,
+    pub model: Option<String>,
+    pub used: Option<f64>,
+    pub decision: Decision,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Default)]
@@ -59,6 +196,8 @@ struct Status {
     sweeps: u64,
     compacted: u64,
     failed: u64,
+    backfilled: u64,
+    window_unknown: u64,
     last_sweep: Option<f64>,
     last_compaction: Option<f64>,
     last_error: Option<String>,
@@ -67,16 +206,24 @@ struct Status {
 pub struct Compactor {
     host: Arc<Host>,
     config: CompactionConfig,
+    files: Option<SessionFiles>,
     status: Mutex<Status>,
 }
 
 impl Compactor {
     #[must_use]
     pub fn new(host: Arc<Host>) -> Arc<Self> {
-        let config = host.config.compaction;
+        let files = SessionFiles::from_config(&host.config);
+        Self::with_files(host, files)
+    }
+
+    #[must_use]
+    pub fn with_files(host: Arc<Host>, files: Option<SessionFiles>) -> Arc<Self> {
+        let config = host.config.compaction.clone();
         Arc::new(Self {
             host,
             config,
+            files,
             status: Mutex::default(),
         })
     }
@@ -88,6 +235,7 @@ impl Compactor {
         let compactor = Arc::clone(self);
         let stop = stop.clone();
         tokio::spawn(async move {
+            compactor.backfill();
             let period = Duration::from_secs(compactor.config.interval.0);
             loop {
                 tokio::select! {
@@ -99,51 +247,146 @@ impl Compactor {
         });
     }
 
-    pub async fn sweep(&self, now: f64) -> usize {
-        let idle_seconds = self.config.idle.0 as f64;
-        let rows = match self.host.store.list(None, ALL_SESSIONS, 0) {
-            Ok(rows) => rows,
-            Err(error) => {
-                eprintln!("agent-host: compaction sweep cannot list sessions: {error}");
-                return 0;
-            }
+    fn sessions(&self) -> Vec<SessionRow> {
+        self.host
+            .store
+            .list(None, ALL_SESSIONS, 0)
+            .unwrap_or_else(|error| {
+                eprintln!("agent-host: compaction cannot list sessions: {error}");
+                Vec::new()
+            })
+    }
+
+    pub fn backfill(&self) -> usize {
+        let Some(files) = &self.files else {
+            return 0;
         };
-        let mut compacted = 0;
-        for row in rows {
-            if self.host.is_active(&row.id) || now - row.last_active < idle_seconds {
+        let mut filled = 0;
+        for row in self.sessions() {
+            if self.host.context(&row.id).is_some() {
                 continue;
             }
-            let tokens = self.host.context_tokens(&row.id);
-            if !self.config.above_threshold(tokens) {
+            let Ok(Some(handle)) = self.host.store.handle(&row.id) else {
                 continue;
-            }
-            match self.host.compact(&row.id).await {
-                Ok(true) => {
-                    compacted += 1;
-                    eprintln!(
-                        "agent-host: compacted idle session {} at {tokens} context tokens",
-                        row.id
-                    );
-                    let mut status = self.lock();
-                    status.compacted += 1;
-                    status.last_compaction = Some(now);
-                }
-                Ok(false) | Err(HostError::Busy(_)) => {}
-                Err(error) => {
-                    eprintln!(
-                        "agent-host: compaction of session {} failed: {error}",
-                        row.id
-                    );
-                    let mut status = self.lock();
-                    status.failed += 1;
-                    status.last_error = Some(error.to_string());
-                }
+            };
+            let native = handle
+                .native_id
+                .unwrap_or_else(|| handle.id.as_str().to_owned());
+            let Some(usage) = files.read(&native) else {
+                continue;
+            };
+            if record_context(&self.host.store, &row.id, &usage).is_ok() {
+                filled += 1;
             }
         }
-        let mut status = self.lock();
-        status.sweeps += 1;
-        status.last_sweep = Some(now);
-        compacted
+        if filled > 0 {
+            eprintln!("agent-host: compaction backfilled context usage of {filled} sessions");
+            self.lock().backfilled += filled as u64;
+        }
+        filled
+    }
+
+    fn window(&self, usage: &ContextUsage) -> Option<u64> {
+        self.config.context_window.or(usage.window).or_else(|| {
+            usage
+                .model
+                .as_deref()
+                .and_then(|model| model_window(&self.host.store, model))
+        })
+    }
+
+    #[must_use]
+    pub fn assess(&self, row: &SessionRow, now: f64) -> Assessment {
+        let usage = self.host.context(&row.id);
+        let window = usage.as_ref().and_then(|usage| self.window(usage));
+        let tokens = usage.as_ref().map(|usage| usage.tokens);
+        let used = tokens
+            .zip(window)
+            .map(|(tokens, window)| tokens as f64 / window as f64);
+        let decision = if self.host.is_active(&row.id) {
+            Decision::Busy
+        } else if now - row.last_active < self.config.idle.0 as f64 {
+            Decision::Recent
+        } else if tokens.is_none() {
+            Decision::NoUsage
+        } else if let Some(used) = used {
+            if used > self.config.threshold {
+                Decision::WouldCompact
+            } else {
+                Decision::BelowThreshold
+            }
+        } else {
+            Decision::WindowUnknown
+        };
+        Assessment {
+            session: row.id.clone(),
+            tokens,
+            window,
+            model: usage.and_then(|usage| usage.model),
+            used,
+            decision,
+            error: None,
+        }
+    }
+
+    pub async fn run(&self, now: f64, dry_run: bool) -> Vec<Assessment> {
+        self.backfill();
+        let mut assessments = Vec::new();
+        for row in self.sessions() {
+            let mut assessment = self.assess(&row, now);
+            if assessment.decision == Decision::WindowUnknown {
+                eprintln!(
+                    "agent-host: compaction skips session {}: context window unknown",
+                    row.id
+                );
+                self.lock().window_unknown += 1;
+            }
+            if assessment.decision == Decision::WouldCompact && !dry_run {
+                self.compact(&mut assessment, now).await;
+            }
+            assessments.push(assessment);
+        }
+        if !dry_run {
+            let mut status = self.lock();
+            status.sweeps += 1;
+            status.last_sweep = Some(now);
+        }
+        assessments
+    }
+
+    async fn compact(&self, assessment: &mut Assessment, now: f64) {
+        let session = assessment.session.clone();
+        match self.host.compact(&session).await {
+            Ok(true) => {
+                assessment.decision = Decision::Compacted;
+                eprintln!(
+                    "agent-host: compacted idle session {session} at {} of {} context tokens",
+                    assessment.tokens.unwrap_or_default(),
+                    assessment.window.unwrap_or_default()
+                );
+                let mut status = self.lock();
+                status.compacted += 1;
+                status.last_compaction = Some(now);
+            }
+            Ok(false) => assessment.decision = Decision::NotEstablished,
+            Err(HostError::Busy(_)) => assessment.decision = Decision::Busy,
+            Err(error) => {
+                eprintln!("agent-host: compaction of session {session} failed: {error}");
+                assessment.decision = Decision::Failed;
+                assessment.error = Some(error.to_string());
+                let mut status = self.lock();
+                status.failed += 1;
+                status.last_error = Some(error.to_string());
+            }
+        }
+    }
+
+    pub async fn sweep(&self, now: f64) -> usize {
+        self.run(now, false)
+            .await
+            .iter()
+            .filter(|assessment| assessment.decision == Decision::Compacted)
+            .count()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Status> {
@@ -158,13 +401,44 @@ impl Compactor {
             "interval_s": self.config.interval.0,
             "idle_s": self.config.idle.0,
             "threshold": self.config.threshold,
-            "context_window": self.config.context_window,
+            "context_window_override": self.config.context_window,
+            "session_files": self.files.is_some(),
             "sweeps": status.sweeps,
             "compacted": status.compacted,
             "failed": status.failed,
+            "backfilled": status.backfilled,
+            "window_unknown": status.window_unknown,
             "last_sweep": status.last_sweep,
             "last_compaction": status.last_compaction,
             "last_error": status.last_error,
         })
     }
+}
+
+#[must_use]
+pub fn render(assessments: &[Assessment]) -> String {
+    let mut out = String::from("session\ttokens\twindow\tused\tmodel\tdecision\n");
+    let unknown = || "-".to_owned();
+    for item in assessments {
+        let line = format!(
+            "{}\t{}\t{}\t{}\t{}\t{}{}\n",
+            item.session,
+            item.tokens
+                .map_or_else(unknown, |tokens| tokens.to_string()),
+            item.window
+                .map_or_else(unknown, |window| window.to_string()),
+            item.used
+                .map_or_else(unknown, |used| format!("{:.0}%", used * 100.0)),
+            item.model.clone().unwrap_or_else(unknown),
+            serde_json::to_value(item.decision)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_default(),
+            item.error
+                .as_ref()
+                .map_or_else(String::new, |error| format!(": {error}")),
+        );
+        out.push_str(&line);
+    }
+    out
 }

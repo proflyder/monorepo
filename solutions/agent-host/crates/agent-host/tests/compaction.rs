@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent_host::compaction::Compactor;
+use agent_host::compaction::{Compactor, ContextUsage, Decision, SessionFiles};
 use agent_host::fake::{FakeReply, FakeRunner};
 use agent_host::host::Host;
 use agent_host::store::{self, Store};
-use agent_host::{Event, InstanceConfig, TurnInput, Usage};
+use agent_host::{Event, InstanceConfig, SessionHandle, SessionId, TurnInput, Usage};
 use serde_json::Value;
 
 const IDLE_S: f64 = 900.0;
@@ -18,22 +18,38 @@ fn instance_dir() -> PathBuf {
     std::fs::canonicalize(path).expect("instance dir")
 }
 
+const STREAM_SESSION: &str = "11111111-1111-4111-8111-111111111111";
+const RPC_THREAD: &str = "22222222-2222-4222-8222-222222222222";
+
+fn session_files_dir() -> PathBuf {
+    let path = std::env::var("SESSION_FILES_DIR").map_or_else(
+        |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/session-files"),
+        PathBuf::from,
+    );
+    std::fs::canonicalize(path).expect("session files dir")
+}
+
 fn host(runner: &Arc<FakeRunner>) -> Arc<Host> {
-    let text = "
+    host_with_override(runner, "  context_window: 1000\n")
+}
+
+fn host_with_override(runner: &Arc<FakeRunner>, extra: &str) -> Arc<Host> {
+    let text = format!(
+        "
 instance: compaction
 state_dir: state
 persona_file: persona.md
 channels:
-  app: {}
+  app: {{}}
 runner:
   kind: fake
 compaction:
   interval: 15m
   idle: 15m
   threshold: 0.30
-  context_window: 1000
-";
-    let config = Arc::new(InstanceConfig::parse(text, &instance_dir()).expect("config"));
+{extra}"
+    );
+    let config = Arc::new(InstanceConfig::parse(&text, &instance_dir()).expect("config"));
     let store = Arc::new(Store::in_memory().expect("store"));
     let runner: Arc<dyn agent_host::Runner> = Arc::clone(runner) as _;
     Arc::new(Host::new(config, runner, store))
@@ -109,4 +125,131 @@ async fn a_turn_in_flight_blocks_compaction() {
     assert!(runner.compacted().is_empty());
     assert!(host.cancel("busy").await);
     drop(events);
+}
+
+fn remembered(host: &Host, session: &str, native_id: Option<&str>) {
+    host.store.create(session, "app", None).expect("create");
+    let handle = SessionHandle {
+        id: SessionId::fresh(),
+        channel: "app".into(),
+        established: true,
+        native_id: native_id.map(str::to_owned),
+    };
+    host.store.set_handle(session, &handle).expect("handle");
+}
+
+#[test]
+fn stream_session_file_yields_last_main_assistant_usage() {
+    let files = SessionFiles::Stream(session_files_dir().join("stream"));
+    assert_eq!(
+        files.read(STREAM_SESSION),
+        Some(ContextUsage {
+            tokens: 80_000,
+            window: None,
+            model: Some("main-model".into()),
+        })
+    );
+    assert_eq!(files.read("33333333-3333-4333-8333-333333333333"), None);
+}
+
+#[test]
+fn rpc_rollout_yields_last_token_count_with_window() {
+    let files = SessionFiles::Rpc(session_files_dir().join("rpc"));
+    assert_eq!(
+        files.read(RPC_THREAD),
+        Some(ContextUsage {
+            tokens: 120_000,
+            window: Some(258_000),
+            model: Some("rpc-model".into()),
+        })
+    );
+}
+
+#[tokio::test]
+async fn sessions_without_turns_since_deploy_are_backfilled_and_compacted() {
+    let runner = FakeRunner::new();
+    let host = host_with_override(&runner, "");
+    remembered(&host, "old", Some(RPC_THREAD));
+    remembered(
+        &host,
+        "missing",
+        Some("44444444-4444-4444-8444-444444444444"),
+    );
+    let files = Some(SessionFiles::Rpc(session_files_dir().join("rpc")));
+    let compactor = Compactor::with_files(Arc::clone(&host), files);
+    assert_eq!(compactor.backfill(), 1);
+    assert_eq!(host.context("old").map(|usage| usage.tokens), Some(120_000));
+    let report = compactor.run(idle_now(), true).await;
+    let decision = |session: &str| {
+        report
+            .iter()
+            .find(|item| item.session == session)
+            .map(|item| item.decision)
+    };
+    assert_eq!(decision("old"), Some(Decision::WouldCompact));
+    assert_eq!(decision("missing"), Some(Decision::NoUsage));
+    assert!(runner.compacted().is_empty());
+    assert_eq!(compactor.sweep(idle_now()).await, 1);
+    assert_eq!(runner.compacted().len(), 1);
+    assert_eq!(host.context("old").map(|usage| usage.tokens), Some(0));
+}
+
+#[tokio::test]
+async fn unknown_window_is_skipped_until_the_runner_reports_one() {
+    let runner = FakeRunner::new();
+    let host = host_with_override(&runner, "");
+    remembered(&host, "quiet", Some(STREAM_SESSION));
+    let files = Some(SessionFiles::Stream(session_files_dir().join("stream")));
+    let compactor = Compactor::with_files(Arc::clone(&host), files);
+    let report = compactor.run(idle_now(), false).await;
+    assert_eq!(report[0].decision, Decision::WindowUnknown);
+    assert_eq!(report[0].tokens, Some(80_000));
+    assert_eq!(report[0].window, None);
+    assert!(runner.compacted().is_empty());
+    assert_eq!(compactor.status()["window_unknown"], 1);
+
+    host.store.create("live", "app", None).expect("create");
+    runner.script(FakeReply::Events(vec![Event::Completed {
+        text: "done".into(),
+        usage: Some(Usage {
+            input_tokens: 10,
+            context_window: std::num::NonZeroU64::new(200_000),
+            model: Some("main-model".into()),
+            ..Usage::default()
+        }),
+    }]));
+    let mut events = host
+        .turn("live", "app", TurnInput::text("hi"), &Value::from("hi"))
+        .await
+        .expect("turn");
+    while events.recv().await.is_some() {}
+    let report = compactor.run(idle_now(), false).await;
+    let quiet = report.iter().find(|item| item.session == "quiet").unwrap();
+    assert_eq!(quiet.window, Some(200_000));
+    assert_eq!(quiet.decision, Decision::Compacted);
+}
+
+#[tokio::test]
+async fn detected_window_beats_missing_config() {
+    let runner = FakeRunner::new();
+    let host = host_with_override(&runner, "");
+    host.store.create("big", "app", None).expect("create");
+    runner.script(FakeReply::Events(vec![Event::Completed {
+        text: "done".into(),
+        usage: Some(Usage {
+            input_tokens: 400,
+            context_window: std::num::NonZeroU64::new(1000),
+            ..Usage::default()
+        }),
+    }]));
+    let mut events = host
+        .turn("big", "app", TurnInput::text("hi"), &Value::from("hi"))
+        .await
+        .expect("turn");
+    while events.recv().await.is_some() {}
+    let compactor = Compactor::with_files(Arc::clone(&host), None);
+    let report = compactor.run(idle_now(), true).await;
+    assert_eq!(report[0].window, Some(1000));
+    assert_eq!(report[0].decision, Decision::WouldCompact);
+    assert!(agent_host::compaction::render(&report).contains("would_compact"));
 }
