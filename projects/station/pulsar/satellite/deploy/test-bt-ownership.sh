@@ -47,7 +47,8 @@ REAL_READLINK=$(command -v readlink)
 REAL_CP=$(command -v cp)
 REAL_SLEEP=$(command -v sleep)
 REAL_MV=$(command -v mv)
-REAL_STAT=$(command -v stat)
+REAL_LS=$(command -v ls)
+REAL_AWK=$(command -v awk)
 REAL_DATE=$(command -v date)
 REAL_PIDOF=$(command -v pidof)
 REAL_MKTEMP=$(command -v mktemp)
@@ -55,7 +56,7 @@ REAL_FLOCK=$(command -v flock)
 REAL_LN=$(command -v ln)
 REAL_ENV=$(command -v env)
 export REAL_LN REAL_ENV
-export BT_FIXTURE REAL_READLINK REAL_SLEEP REAL_MV REAL_STAT REAL_CP
+export BT_FIXTURE REAL_READLINK REAL_SLEEP REAL_MV REAL_LS REAL_AWK REAL_CP
 export REAL_DATE REAL_PIDOF REAL_MKTEMP
 export REAL_FLOCK
 export PULSAR_DIR=$BT_FIXTURE/data PULSAR_LOG=$BT_FIXTURE/supervise.log PULSAR_Q=$BT_FIXTURE/bin/quasar
@@ -73,24 +74,27 @@ chmod +x "$BT_FIXTURE/bluealsa-aplay"
 
 cat > "$BT_FIXTURE/bin/readlink" <<'EOF'
 #!/bin/sh
-if [ "$*" = '-f /usr/bin/bluealsa-aplay' ]; then
+case "$1" in -*) echo "readlink: option $1 is not available in BusyBox" >&2; exit 1 ;; esac
+if [ "$*" = /usr/bin/bluealsa-aplay ]; then
   echo "$BT_FIXTURE/bluealsa-aplay"
 else
   exec "$REAL_READLINK" "$@"
 fi
 EOF
-cat > "$BT_FIXTURE/bin/stat" <<'EOF'
+cat > "$BT_FIXTURE/bin/ls" <<'EOF'
 #!/bin/sh
-# Имитируем другой UID без root и chown на тестовом хосте.
-if [ "$1" = -c ] &&
+if [ "$1" = -ldn ] &&
    { { [ "${FOREIGN_OWNER:-0}" = 1 ] && [ "$3" = "${FOREIGN_MARKER:-$PULSAR_BT_OWNER}" ]; } ||
      { [ "${FOREIGN_TEST_DIR:-0}" = 1 ] && [ "$3" = "$BT_FIXTURE/test" ]; }; }; then
-  meta=$("$REAL_STAT" "$@") || exit 1
-  case "$meta" in *:*) echo "-1:${meta#*:}" ;; *) echo -1 ;; esac
+  listing=$("$REAL_LS" "$@") || exit 1
+  printf '%s\n' "$listing" | "$REAL_AWK" '{ $3 = 99999; print }'
 else
-  exec "$REAL_STAT" "$@"
+  exec "$REAL_LS" "$@"
 fi
 EOF
+for tool in stat realpath timeout; do
+  printf '#!/bin/sh\necho "sh: %s: not found" >&2\nexit 127\n' "$tool" > "$BT_FIXTURE/bin/$tool"
+done
 cat > "$BT_FIXTURE/bin/dbus-send" <<'EOF'
 #!/bin/sh
 set -eu
@@ -742,7 +746,7 @@ quasar:start'
 
 no_flock=$BT_FIXTURE/no-flock
 mkdir "$no_flock"
-for command in awk cat date id ipcs killall mv pidof rm setsid sleep stat touch wc; do
+for command in awk cat date id ipcs killall ls mv pidof readlink rm setsid sleep touch wc; do
   ln -s "$(command -v "$command")" "$no_flock/$command"
 done
 cat > "$BT_FIXTURE/no-flock-binary" <<'EOF'

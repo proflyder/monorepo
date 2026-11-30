@@ -114,7 +114,7 @@ EOF
 TEST_DIR_CHECK=$(cat <<'EOF'
 test_dir_check() {
   if [ -d "$1" ] && [ ! -L "$1" ] && uid=$(id -u); then
-    case $(stat -c '%u:%a' "$1") in
+    case $(ls -ldn -- "$1" | awk '{ m = 0; for (i = 2; i <= 10; i++) m = m * 2 + (substr($1, i, 1) != "-"); printf "%d:%o\n", $3, m }') in
       "$uid:700") return 0 ;;
       "$uid:755")
         echo "legacy test directory: if no test or Bluetooth recovery is pending, move $1 to an unused name, keep it for inspection, and push fresh files" >&2 ;;
@@ -202,7 +202,7 @@ done
 uid=\$(id -u) || exit 1
 for marker in '$BT_OWNER' '$BT_OWNER.pending'; do
   [ -e \"\$marker\" ] || [ -L \"\$marker\" ] || continue
-  owner=\$(stat -c '%u' \"\$marker\") && [ \"\$owner\" != \"\$uid\" ] || reject_bt_marker \"\$marker\"
+  owner=\$(ls -ldn -- \"\$marker\") && owner=\$(printf '%s\\n' \"\$owner\" | awk '{ print \$3 }') && [ \"\$owner\" != \"\$uid\" ] || reject_bt_marker \"\$marker\"
 done"
 PROD_REPLACE="stage_replace() {
   stage=\$(mktemp -d .station-replace.XXXXXX) || exit 1
