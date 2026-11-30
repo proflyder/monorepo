@@ -189,37 +189,28 @@ fn import_seed_record(
     };
     let modules_json = serde_json::to_string(&clean_modules(&modules, record.owner)?)
         .map_err(|error| StoreError::invalid(error.to_string()))?;
-    let stored: Option<(String, String, i64)> = transaction
+    let stored: Option<(String, String, i64, i64)> = transaction
         .query_row(
-            "SELECT sha256, name, revoked_unix FROM app_tokens WHERE id = ?1",
+            "SELECT sha256, modules_json, is_owner, revoked_unix FROM app_tokens WHERE id = ?1",
             params![record.id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let name_free = !name_taken(transaction, &name, Some(&record.id))?;
-    if !name_free {
-        tracing::warn!(
-            id = record.id.as_str(),
-            name = name.as_str(),
-            "seed token name is already used by another token; keeping the stored name"
-        );
-    }
     match stored {
-        Some((_, _, revoked)) if revoked != 0 => {
+        Some((_, _, _, revoked)) if revoked != 0 => {
             tracing::warn!(id = record.id.as_str(), "seed token was revoked; skipped");
             Ok(false)
         }
-        Some((digest, stored_name, _)) => {
+        Some((digest, stored_modules, is_owner, _)) => {
             if !record.owner {
                 return Ok(false);
             }
-            let target_name = if name_free { name } else { stored_name.clone() };
-            if digest == record.sha256 && target_name == stored_name {
+            if digest == record.sha256 && stored_modules == modules_json && is_owner == 1 {
                 return Ok(false);
             }
             transaction.execute(
-                "UPDATE app_tokens SET sha256 = ?1, modules_json = ?2, name = ?3, is_owner = 1, updated_unix = ?4 WHERE id = ?5",
-                params![record.sha256, modules_json, target_name, now_unix, record.id],
+                "UPDATE app_tokens SET sha256 = ?1, modules_json = ?2, is_owner = 1, updated_unix = ?3 WHERE id = ?4",
+                params![record.sha256, modules_json, now_unix, record.id],
             )?;
             Ok(true)
         }
@@ -228,7 +219,12 @@ fn import_seed_record(
                 tracing::warn!("another owner token already exists; seed owner skipped");
                 return Ok(false);
             }
-            if !name_free {
+            if name_taken(transaction, &name, Some(&record.id))? {
+                tracing::warn!(
+                    id = record.id.as_str(),
+                    name = name.as_str(),
+                    "seed token name is already used by another token; skipped"
+                );
                 return Ok(false);
             }
             transaction.execute(
@@ -803,6 +799,38 @@ mod tests {
                 .expect("history")
                 .entries
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_seed_keeps_the_name_the_owner_gave_in_the_app() {
+        let store = store();
+        assert!(
+            store
+                .access_import_seed(&owner_seed(OWNER_TOKEN_ID, "owner", "owner-1"), 10)
+                .expect("insert")
+        );
+        store
+            .access_update(OWNER_TOKEN_ID, Some("Стас"), None, 11)
+            .expect("rename");
+        assert!(
+            !store
+                .access_import_seed(&owner_seed(OWNER_TOKEN_ID, "owner", "owner-1"), 12)
+                .expect("the same seed again")
+        );
+        assert!(
+            store
+                .access_import_seed(&owner_seed(OWNER_TOKEN_ID, "owner", "owner-2"), 13)
+                .expect("rotation")
+        );
+        let owner = store.access_token(OWNER_TOKEN_ID).expect("owner");
+        assert_eq!(owner.name, "Стас");
+        assert!(
+            store
+                .access_snapshot()
+                .expect("snapshot")
+                .authenticate_token("owner-2")
+                .is_some()
         );
     }
 

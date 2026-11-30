@@ -98,6 +98,10 @@ channels:
     deny_tools: *home_time_writers
     skills: [report, alert]
     process: warm
+  news:
+    toolsets: []
+    mcp_servers: []
+    skills: []
 cli:
   args:
     - ["-c", "check_for_update_on_startup=false"]
@@ -175,3 +179,22 @@ chat:
     context_turns: 6
   alerts:
     title: Алерты
+watches:
+  - id: digest
+    schedule: "0 9 * * *"
+    timezone: Asia/Almaty
+    session_title: Дайджест
+    channel: news
+    timeout: 10m
+    prompt: |
+      Собери дайджест самых важных новостей IT и технологий за последние 24 часа.
+      Ищи веб-поиском, бери первоисточники и крупные издания, повторы и слухи отбрасывай.
+      topics: []
+      Если список topics не пуст, бери только эти темы; пустой список значит все темы IT.
+      Верни ровно один элемент:
+      key — "digest-" и сегодняшняя дата (YYYY-MM-DD, Asia/Almaty);
+      title — "IT-дайджест" и дата;
+      summary — 5–10 пунктов на русском, каждый с новой строки в виде
+      "• суть одной фразой — название источника", без ссылок и адресов в тексте;
+      links — ссылки на статьи пунктов, label — название источника;
+      status — "new".

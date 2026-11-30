@@ -55,6 +55,10 @@ pub struct InstanceConfig {
     pub account_connectors: Option<AccountConnectors>,
     #[serde(default)]
     pub cli_config_files: Vec<CliConfigFile>,
+    #[serde(default)]
+    pub write_tools: crate::writes::WriteTools,
+    #[serde(default)]
+    pub tracks: Option<crate::tracks::TracksConfig>,
     #[serde(skip)]
     pub ignored_fields: Vec<String>,
 }
@@ -413,6 +417,8 @@ pub struct Channel {
     pub account_connectors: bool,
     #[serde(skip)]
     pub synthesized: bool,
+    #[serde(skip)]
+    pub write_scopes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -559,6 +565,7 @@ impl InstanceConfig {
         config.ignored_fields = parsed.ignored;
         config.resolve_paths(base);
         crate::watch::install_channels(&mut config).map_err(RunnerError::Config)?;
+        crate::tracks::install_channels(&mut config).map_err(RunnerError::Config)?;
         config.validate()?;
         Ok(config)
     }
@@ -734,6 +741,8 @@ impl InstanceConfig {
             }
         }
         crate::watch::validate(self).map_err(RunnerError::Config)?;
+        self.write_tools.check().map_err(RunnerError::Config)?;
+        crate::tracks::validate(self).map_err(RunnerError::Config)?;
         self.check_arguments()?;
         crate::isolation::validate(self)
     }
@@ -864,7 +873,7 @@ impl InstanceConfig {
     }
 }
 
-fn is_loopback(listen: &str) -> bool {
+pub fn is_loopback(listen: &str) -> bool {
     listen
         .parse::<std::net::SocketAddr>()
         .is_ok_and(|address| address.ip().is_loopback())

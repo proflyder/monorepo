@@ -45,6 +45,28 @@ pub struct Link {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reply {
+    #[serde(default, deserialize_with = "text_field")]
+    pub target: String,
+    #[serde(default, deserialize_with = "text_field")]
+    pub draft: String,
+}
+
+impl Reply {
+    #[must_use]
+    pub fn is_usable(&self) -> bool {
+        !self.target.trim().is_empty() && !self.draft.trim().is_empty()
+    }
+}
+
+fn reply_field<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Reply>, D::Error> {
+    let raw = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<Reply>(raw)
+        .ok()
+        .filter(Reply::is_usable))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     #[serde(default, deserialize_with = "text_field")]
     pub key: String,
@@ -60,6 +82,12 @@ pub struct Item {
     pub status: ItemStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub followup_due: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "reply_field",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reply: Option<Reply>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -200,6 +228,10 @@ pub struct WatchState {
     pub sleep_until: Option<i64>,
     #[serde(default)]
     pub last_tick: Option<i64>,
+    #[serde(default)]
+    pub closed_replies: BTreeSet<String>,
+    #[serde(default)]
+    pub edits: BTreeMap<String, String>,
 }
 
 impl WatchState {
@@ -280,7 +312,15 @@ impl WatchState {
                 break;
             }
             self.items.remove(&oldest);
+            self.closed_replies.remove(&oldest);
+            let forgotten: Vec<String> = self
+                .cards
+                .iter()
+                .filter(|(_, key)| **key == oldest)
+                .map(|(card, _)| card.clone())
+                .collect();
             self.cards.retain(|_, key| *key != oldest);
+            self.edits.retain(|_, card| !forgotten.contains(card));
         }
     }
 }
@@ -298,6 +338,19 @@ mod tests {
         assert_eq!(report.notes, "n");
         assert!(Report::parse("no json here").is_none());
         assert!(Report::parse("[1,2]").is_none());
+        let with_reply = Report::parse(
+            "{\"items\":[{\"key\":\"a\",\"reply\":{\"target\":\"thread 1\",\"draft\":\"Done.\"}},{\"key\":\"b\",\"reply\":{\"target\":\"\",\"draft\":\"x\"}},{\"key\":\"c\",\"reply\":\"text\"}]}",
+        )
+        .unwrap();
+        assert_eq!(
+            with_reply.items[0].reply,
+            Some(Reply {
+                target: "thread 1".into(),
+                draft: "Done.".into()
+            })
+        );
+        assert_eq!(with_reply.items[1].reply, None);
+        assert_eq!(with_reply.items[2].reply, None);
     }
 
     #[test]

@@ -27,6 +27,7 @@ pub struct Host {
     pub store: Arc<Store>,
     pub runtime: Option<Arc<crate::runtime::Runtime>>,
     pub watches: std::sync::OnceLock<Arc<crate::watch::Watches>>,
+    pub tracks: std::sync::OnceLock<Arc<crate::tracks::Tracks>>,
     active: Arc<Mutex<HashSet<String>>>,
     next_channel: Mutex<HashMap<String, String>>,
 }
@@ -55,6 +56,7 @@ impl Host {
             store,
             runtime: None,
             watches: std::sync::OnceLock::new(),
+            tracks: std::sync::OnceLock::new(),
             active: Arc::default(),
             next_channel: Mutex::default(),
         }

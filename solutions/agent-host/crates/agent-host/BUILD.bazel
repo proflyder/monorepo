@@ -192,6 +192,23 @@ rust_test(
 )
 
 rust_test(
+    name = "tracks_tests",
+    size = "small",
+    srcs = ["tests/tracks.rs"],
+    data = [":instance_fixture"],
+    edition = "2024",
+    env = {
+        "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
+    },
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        ":agent_host",
+        "@crates//:tempfile",
+        "@crates//:tower",
+    ],
+)
+
+rust_test(
     name = "workspace_tests",
     size = "small",
     srcs = ["tests/workspace.rs"],
