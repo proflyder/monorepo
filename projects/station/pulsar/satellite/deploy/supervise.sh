@@ -10,6 +10,22 @@ MINUP=5
 BACKOFF_MIN=3
 BACKOFF_MAX=30
 
+file_meta() {
+  file_meta_line=$(ls -ldn -- "$1" 2>/dev/null) || return 1
+  printf '%s\n' "$file_meta_line" | awk '{ m = 0; for (i = 2; i <= 10; i++) m = m * 2 + (substr($1, i, 1) != "-"); printf "%d:%o:%d\n", $3, m, $5 }'
+}
+
+file_owner() { file_meta "$1" | { IFS=: read -r owner _ _ && echo "$owner"; }; }
+
+file_size() { file_meta "$1" | { IFS=: read -r _ _ size && echo "$size"; }; }
+
+file_owner_mode() { file_meta "$1" | { IFS=: read -r owner mode _ && echo "$owner:$mode"; }; }
+
+file_identity() {
+  file_identity_line=$(ls -Lidn -- "$1" 2>/dev/null) || return 1
+  printf '%s\n' "$file_identity_line" | awk '{ print $1 ":" $6 ":" $7 " " $8 " " $9 }'
+}
+
 uptime_s() { read -r u _ < /proc/uptime; echo "${u%%.*}"; }
 
 rotate() {
@@ -43,7 +59,7 @@ bt_test_clear() {
     { bt_exists "$bt_test_dir/bt-reserved" || bt_exists "$bt_test_dir/bt-owner" ||
       bt_exists "$bt_test_dir/bt-owner.pending"; } &&
     bt_test_uid=$(id -u) &&
-    [ "$(stat -c '%u:%a' "$bt_test_dir" 2>/dev/null)" = "$bt_test_uid:700" ] || return 0
+    [ "$(file_owner_mode "$bt_test_dir" 2>/dev/null)" = "$bt_test_uid:700" ] || return 0
   say 'Bluetooth тестового экземпляра не восстановлен: выполните test-stop'
   return 1
 }
@@ -69,7 +85,7 @@ remember_bt_executable() {
 }
 
 bt_protocol_supported() {
-  probe_inode=$(stat -Lc '%d:%i' "$bt_executable") || return 2
+  probe_inode=$(file_identity "$bt_executable") || return 2
   if [ "$probe_inode" != "$bt_protocol_inode" ]; then
     probe_output=$(mktemp "$D/.bt-probe.XXXXXX") || return 2
     probe_result=2
@@ -82,7 +98,7 @@ bt_protocol_supported() {
       fi
     fi
     rm -f "$probe_output" || return 2
-    [ "$probe_result" != 2 ] && [ "$probe_inode" = "$(stat -Lc '%d:%i' "$bt_executable")" ] || return 2
+    [ "$probe_result" != 2 ] && [ "$probe_inode" = "$(file_identity "$bt_executable")" ] || return 2
     bt_protocol_inode=$probe_inode bt_protocol=$probe_result
   fi
   return "$bt_protocol"
@@ -97,7 +113,7 @@ restore_bt() {
     fi
     for marker in "$restore_owner" "$restore_owner.pending"; do
       if bt_exists "$marker" &&
-        [ "$(stat -c '%u' "$marker" 2>/dev/null)" = "$(id -u)" ]; then
+        [ "$(file_owner "$marker" 2>/dev/null)" = "$(id -u)" ]; then
         say "Bluetooth restore left an ownership marker in place"
         return 1
       fi
@@ -206,8 +222,8 @@ fails=0 swapped=0 backoff=$BACKOFF_MIN last_inode= bt_protocol_inode= bt_protoco
 bt_test_clear || exit 1
 if [ -z "${PULSAR_BT_OWNER:-}" ] &&
   uid=$(id -u) &&
-  { [ "$(stat -c '%u' "$bt_legacy" 2>/dev/null)" = "$uid" ] ||
-    [ "$(stat -c '%u' "$bt_legacy.pending" 2>/dev/null)" = "$uid" ]; }; then
+  { [ "$(file_owner "$bt_legacy" 2>/dev/null)" = "$uid" ] ||
+    [ "$(file_owner "$bt_legacy.pending" 2>/dev/null)" = "$uid" ]; }; then
   wait_restore_bt "$bt_legacy" || exit 0
 fi
 if [ -z "$bt_owner" ] && [ -n "$boot_id" ]; then
@@ -226,7 +242,7 @@ while [ -f "$D/enabled" ]; do
     fi
     give_back "no usable binary"
   fi
-  inode=$(stat -Lc '%d:%i' "$BIN") || { say "could not identify $BIN"; exit 1; }
+  inode=$(file_identity "$BIN") || { say "could not identify $BIN"; exit 1; }
   clear_dmix
   bt_managed=0 launch=$BIN installed_binary=
   if bt_blocked_now; then
@@ -237,7 +253,7 @@ while [ -f "$D/enabled" ]; do
     if [ "$have_flock" = 1 ] && [ "$bt_allowed" = 1 ] &&
       bt_lock_protocol=$("$D/ctl.sh" bt-restore --owner-lock 2>/dev/null) &&
       [ "$bt_lock_protocol" = pulsar-bt-owner-lock/2 ]; then
-      if [ "$(stat -c '%s' "$bt_owner" 2>/dev/null)" = 6 ]; then
+      if [ "$(file_size "$bt_owner")" = 6 ]; then
         wait_restore_bt || exit 0
       fi
       if ! bt_pinned_now; then
@@ -275,7 +291,7 @@ while [ -f "$D/enabled" ]; do
     exec 7>&-
     continue
   fi
-  if [ "$inode" != "$(stat -Lc '%d:%i' "$BIN")" ] ||
+  if [ "$inode" != "$(file_identity "$BIN")" ] ||
     { [ "$bt_managed" = 1 ] && ! bt_pinned_now; }; then
     exec 7>&-
     continue
@@ -321,7 +337,7 @@ while [ -f "$D/enabled" ]; do
   if [ $fails -ge $CRASHES ]; then
     if [ "$swapped" = 0 ] && [ -f "$BIN.prev" ] && ! cmp -s "$BIN" "$BIN.prev"; then
       wait_restore_bt || exit 0
-      [ "$last_inode" = "$(stat -Lc '%d:%i' "$BIN")" ] || continue
+      [ "$last_inode" = "$(file_identity "$BIN")" ] || continue
       if { [ "$BIN" -ef "$BIN.bad" ] || ln -f "$BIN" "$BIN.bad"; } && install_prev; then
         swapped=1 fails=0 backoff=$BACKOFF_MIN
         note=; [ -f "$D/api_key" ] && note="; api_key is set: the previous binary may not support API encryption, so Home Assistant (which holds the key) may be unable to connect - remove the key in HA or re-add the device"

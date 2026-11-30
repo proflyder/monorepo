@@ -195,6 +195,21 @@ ssh root@<ip> 'cd /data/pulsar && cp pulsar pulsar.prev &&
 `=== supervise`. Строка `=== alsa: removed stale dmix lock (…)`, которую `supervise.sh` пишет перед
 запуском, если что-то удалил, — штатная очистка и сбоем считаться не должна.
 
+### Только BusyBox
+
+`satellite/deploy/*.sh` и удалённые команды `tools/station.sh` выполняются в BusyBox v1.36.1
+прошивки Midi. Апплета `stat` там нет (`sh: stat: not found`: супервизор не опознавал
+`/data/pulsar/pulsar` и не запускал демон), `realpath` и `timeout` тоже не рассчитывать.
+Замены:
+
+- владелец, права, размер — `ls -ldn` + `awk` (`file_meta`, `file_owner`, `file_owner_mode`);
+- идентичность бинарника — `ls -Lidn`: inode, размер и mtime (`file_identity`). Число ссылок
+  не входит: супервизор сам делает жёсткие ссылки на бинарник;
+- канонический путь — цикл по `readlink` без флагов (`resolve_symlinks`), не `readlink -f`.
+
+`bt_ownership_test` кладёт первыми в `PATH` заглушки `stat`, `realpath`, `timeout`
+(«not found») и `readlink`, отвергающую флаги, — такой вызов роняет CI.
+
 ## Обновления из HA
 
 `pulsar-update`, сущности «Firmware» и «Auto update»; поведение для пользователя — README,
