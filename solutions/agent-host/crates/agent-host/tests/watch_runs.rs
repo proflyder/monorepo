@@ -39,6 +39,7 @@ struct Shape<'a> {
     timezone: &'a str,
     extra_watch: bool,
     model: &'a str,
+    extra_session: &'a str,
 }
 
 const SHAPE: Shape<'static> = Shape {
@@ -47,13 +48,21 @@ const SHAPE: Shape<'static> = Shape {
     timezone: "UTC",
     extra_watch: false,
     model: "small",
+    extra_session: "",
 };
 
 fn config_text(state_dir: &std::path::Path, shape: &Shape<'_>) -> String {
     let extra = if shape.extra_watch {
-        "  - id: second\n    schedule: 1h\n    session_title: Second\n    prompt: Second watch.\n"
+        let session = if shape.extra_session.is_empty() {
+            String::new()
+        } else {
+            format!("    session: {}\n", shape.extra_session)
+        };
+        format!(
+            "  - id: second\n    schedule: 1h\n    session_title: Second\n    prompt: Second watch.\n{session}"
+        )
     } else {
-        ""
+        String::new()
     };
     format!(
         "instance: watch-runs
@@ -132,9 +141,13 @@ struct Harness {
 
 impl Harness {
     fn start() -> Self {
+        Self::start_shape(&SHAPE)
+    }
+
+    fn start_shape(shape: &Shape<'_>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("agent.yaml");
-        std::fs::write(&path, config_text(dir.path(), &SHAPE)).unwrap();
+        std::fs::write(&path, config_text(dir.path(), shape)).unwrap();
         let config = Arc::new(InstanceConfig::load(&path).unwrap());
         let runner = FakeRunner::new();
         let host = Arc::new(Host::new(
@@ -801,4 +814,231 @@ async fn a_run_in_flight_finishes_with_its_own_config() {
     harness.reply(&json!({ "items": [] }));
     harness.watches.run_now("digest").await.unwrap();
     assert!(harness.runner.prompts()[1].starts_with("Reloaded prompt."));
+}
+
+const SHARED: Shape<'static> = Shape {
+    extra_watch: true,
+    extra_session: "watch-digest",
+    ..SHAPE
+};
+
+#[tokio::test]
+async fn quiet_runs_and_model_notes_stay_out_of_the_chat() {
+    let harness = Harness::start();
+    let summaries = |harness: &Harness| -> Vec<String> {
+        harness
+            .texts("watch-digest")
+            .into_iter()
+            .map(|(_, text)| text)
+            .filter(|text| text.starts_with("Наблюдение digest"))
+            .collect()
+    };
+    harness.reply(&json!({ "items": [item("a", "new")], "notes": "Looked at 40 threads." }));
+    harness.watches.run_now("digest").await.unwrap();
+    let texts = harness.texts("watch-digest");
+    assert!(texts.iter().any(|(_, text)| text.starts_with("Item a")));
+    assert!(
+        texts
+            .iter()
+            .all(|(_, text)| !text.contains("Looked at 40 threads.") && !text.contains("Заметки")),
+        "{texts:?}"
+    );
+    assert_eq!(
+        harness.watches.statuses()[0].last_notes.as_deref(),
+        Some("Looked at 40 threads.")
+    );
+
+    harness.reply(&json!({ "items": [item("a", "new")], "notes": "Nothing new." }));
+    harness
+        .watches
+        .start_run("digest", harness.watches.post_summary("digest"))
+        .unwrap();
+    eventually(|| {
+        harness.watches.statuses()[0].runs == 2 && !harness.watches.statuses()[0].running
+    })
+    .await;
+    harness.reply(&json!({ "items": [] }));
+    let reply = harness.send("main", "c-1", "/run digest");
+    harness.settled("main", &reply).await;
+    eventually(|| {
+        harness.watches.statuses()[0].runs == 3 && !harness.watches.statuses()[0].running
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(summaries(&harness).is_empty(), "{:?}", summaries(&harness));
+    assert_eq!(harness.watches.statuses()[0].last_notes, None);
+
+    harness.reply(&json!({ "items": [item("p", "pending")] }));
+    harness
+        .watches
+        .start_run("digest", harness.watches.post_summary("digest"))
+        .unwrap();
+    eventually(|| summaries(&harness).len() == 1).await;
+    assert_eq!(
+        summaries(&harness)[0],
+        "Наблюдение digest: новых 1, ожидают 1."
+    );
+
+    harness.reply(&json!({ "items": [item("p", "pending")] }));
+    harness
+        .watches
+        .start_run("digest", harness.watches.post_summary("digest"))
+        .unwrap();
+    eventually(|| summaries(&harness).len() == 2).await;
+    assert_eq!(
+        summaries(&harness)[1],
+        "Наблюдение digest: новых 0, ожидают 1."
+    );
+
+    harness
+        .runner
+        .script(FakeReply::Text("not json".to_owned()));
+    harness
+        .watches
+        .start_run("digest", harness.watches.post_summary("digest"))
+        .unwrap();
+    eventually(|| summaries(&harness).len() == 3).await;
+    assert!(
+        summaries(&harness)[2].contains("ошибк"),
+        "{:?}",
+        summaries(&harness)
+    );
+    assert!(!harness.recorder.escalations.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_watch_can_deliver_into_another_watch_session() {
+    let harness = Harness::start_shape(&SHARED);
+    assert!(harness.chat.session("watch-second").is_err());
+    let second = harness.watches.config("second").unwrap();
+    assert_eq!(second.session(), "watch-digest");
+    assert_eq!(second.own_session(), "watch-second");
+    assert_eq!(
+        harness.watches.owner_of("watch-digest").unwrap().id,
+        "digest"
+    );
+    assert!(harness.watches.owner_of("watch-second").is_none());
+
+    harness.reply(&json!({ "items": [item("s", "new")], "notes": "n" }));
+    harness
+        .watches
+        .start_run("second", harness.watches.post_summary("second"))
+        .unwrap();
+    eventually(|| {
+        harness
+            .texts("watch-digest")
+            .iter()
+            .any(|(_, text)| text == "Наблюдение second: новых 1, ожидают 0.")
+    })
+    .await;
+    assert!(
+        harness
+            .texts("watch-digest")
+            .iter()
+            .any(|(_, text)| text.starts_with("Item s"))
+    );
+    assert_eq!(
+        harness.runner.channels().last().map(String::as_str),
+        Some("watch-second")
+    );
+    assert!(
+        harness
+            .host
+            .store
+            .get("watch-second-run-0")
+            .unwrap()
+            .is_none()
+    );
+
+    harness.reply(&json!({ "items": [item("z", "new")] }));
+    let reply = harness.send("watch-digest", "c-1", "news?");
+    let text = harness.settled("watch-digest", &reply).await;
+    assert!(text.starts_with("Item z"), "{text}");
+    assert_eq!(
+        harness.runner.channels().last().map(String::as_str),
+        Some("watch-digest")
+    );
+    let prompt = harness.runner.prompts().last().cloned().unwrap();
+    assert!(prompt.contains("scheduled watch \"digest\" (Digest)"));
+    assert!(prompt.contains("watch \"second\" (Second) also posts"));
+    assert!(prompt.contains("- Item s"));
+
+    let reply = harness.send("main", "c-2", "/run second");
+    harness.settled("main", &reply).await;
+    let listed = harness.watches.call_tool("watch_list", &json!({})).unwrap();
+    assert_eq!(listed["watches"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn orphaned_watch_sessions_are_retired_on_start() {
+    let harness = Harness::start_shape(&SHARED);
+    harness
+        .chat
+        .ensure_system_session(
+            &home_chat::SystemSession {
+                id: "watch-second".to_owned(),
+                title: "Second".to_owned(),
+            },
+            home_chat::model::SessionKind::Watch,
+        )
+        .unwrap();
+    harness
+        .chat
+        .ensure_system_session(
+            &home_chat::SystemSession {
+                id: "watch-removed".to_owned(),
+                title: "Removed".to_owned(),
+            },
+            home_chat::model::SessionKind::Watch,
+        )
+        .unwrap();
+    harness.chat.post("watch-removed", "old card").unwrap();
+    agent_host::conversations::retire_orphans(&harness.host.config, &harness.chat);
+    let active: Vec<String> = harness
+        .chat
+        .sessions(false)
+        .unwrap()
+        .sessions
+        .into_iter()
+        .map(|session| session.id)
+        .collect();
+    assert!(active.contains(&"watch-digest".to_owned()), "{active:?}");
+    assert!(!active.contains(&"watch-second".to_owned()), "{active:?}");
+    assert!(!active.contains(&"watch-removed".to_owned()), "{active:?}");
+    assert_eq!(harness.texts("watch-removed")[0].1, "old card");
+    harness.chat.delete_session("watch-removed").unwrap();
+    assert!(harness.chat.delete_session("watch-digest").is_err());
+}
+
+#[tokio::test]
+async fn adding_or_removing_a_session_redirect_restarts_on_reload() {
+    let plain = Shape {
+        extra_watch: true,
+        ..SHAPE
+    };
+    let harness = Harness::start_shape(&plain);
+    let reload = harness.reload();
+    harness.rewrite(&SHARED);
+    match reload.check() {
+        Decision::Restart(reason) => assert!(reason.contains("session"), "{reason}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(harness.watches.config("second").unwrap().session.is_none());
+
+    let harness = Harness::start_shape(&SHARED);
+    let reload = harness.reload();
+    harness.rewrite(&plain);
+    assert!(matches!(reload.check(), Decision::Restart(_)));
+
+    let harness = Harness::start_shape(&SHARED);
+    let reload = harness.reload();
+    harness.rewrite(&Shape {
+        schedule: "45m",
+        ..SHARED
+    });
+    assert!(matches!(reload.check(), Decision::Watches(_)));
+    assert_eq!(
+        harness.watches.config("second").unwrap().session(),
+        "watch-digest"
+    );
 }

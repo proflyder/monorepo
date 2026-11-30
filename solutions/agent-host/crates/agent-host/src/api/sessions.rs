@@ -263,22 +263,20 @@ struct Route {
 
 fn route(state: &Shared, session: &str, text: &str) -> Route {
     let watches = state.host.watches.get();
-    let watch_channel = watches
-        .and_then(|watches| watches.by_session(session))
+    let owner = watches
+        .and_then(|watches| watches.owner_of(session))
         .map(|watch| watch.channel_name());
+    let shared = (session == crate::tracks::SESSION && state.host.config.tracks.is_some())
+        .then(|| crate::tracks::CHANNEL.to_owned());
     let note = watches.and_then(|watches| watches.session_note(session));
-    watch_channel.map_or_else(
-        || Route {
-            channel: state.api.sessions_channel.clone(),
-            text: text.to_owned(),
-            watch: false,
-        },
-        |channel| Route {
-            channel,
-            text: note.map_or_else(|| text.to_owned(), |note| format!("{note}\n\n{text}")),
-            watch: true,
-        },
-    )
+    Route {
+        channel: owner
+            .clone()
+            .or(shared)
+            .unwrap_or_else(|| state.api.sessions_channel.clone()),
+        text: note.map_or_else(|| text.to_owned(), |note| format!("{note}\n\n{text}")),
+        watch: owner.is_some(),
+    }
 }
 
 fn command_reply(state: &Shared, text: &str) -> Option<String> {

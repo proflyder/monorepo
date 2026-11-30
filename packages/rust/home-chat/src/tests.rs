@@ -1538,3 +1538,66 @@ async fn an_external_turn_is_recorded_once_with_live_events_and_push() {
         ErrorKey::ChatSessionNotFound
     );
 }
+
+#[tokio::test]
+async fn unconfigured_system_sessions_are_retired_with_their_history() {
+    let chat = chat_with_speaker(
+        Arc::new(Store::in_memory().expect("store")),
+        ScriptedTurns::with(Vec::new()),
+    );
+    watch_session(&chat);
+    chat.post("watch-digest", "old card").expect("post");
+    chat.post("speaker", "old voice").expect("post");
+    let mut events = chat.subscribe();
+    let retired = chat
+        .retire_system_sessions(&["watch-digest"])
+        .expect("retired");
+    assert_eq!(
+        retired
+            .iter()
+            .map(|session| session.id.as_str())
+            .collect::<Vec<_>>(),
+        ["speaker"]
+    );
+    let Ok(Event::Session(live)) = events.recv().await else {
+        panic!("no live session event");
+    };
+    assert!(live.archived && !live.pinned && live.kind.is_none());
+    let active = chat.sessions(false).expect("sessions").sessions;
+    assert!(active.iter().all(|session| session.id != "speaker"));
+    assert!(active.iter().any(|session| session.id == "watch-digest"));
+    assert_eq!(
+        chat.recent("speaker", 5).expect("history kept")[0].text,
+        "old voice"
+    );
+    let restore = super::model::SessionPatch {
+        archived: Some(false),
+        ..super::model::SessionPatch::default()
+    };
+    chat.patch_session("speaker", &restore).expect("unarchived");
+    let archive = super::model::SessionPatch {
+        archived: Some(true),
+        ..super::model::SessionPatch::default()
+    };
+    chat.patch_session("speaker", &archive).expect("archivable");
+    chat.delete_session("speaker").expect("deletable");
+    assert_eq!(
+        chat.delete_session("watch-digest"),
+        Err(ErrorKey::ChatSessionProtected)
+    );
+    assert!(
+        chat.retire_system_sessions(&["watch-digest"])
+            .expect("again")
+            .is_empty()
+    );
+    let again = chat
+        .ensure_system_session(
+            &super::SystemSession {
+                id: "watch-digest".to_owned(),
+                title: "Digest".to_owned(),
+            },
+            super::model::SessionKind::Watch,
+        )
+        .expect("ensured");
+    assert!(again.pinned && !again.archived);
+}

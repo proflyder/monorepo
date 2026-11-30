@@ -30,6 +30,9 @@ request_watch_run() {
     printf 'url=%s\n' "$watch_url"
     printf 'token=%s\n' "$watch_token"
     printf 'tools=%s\n' "$watch_tools"
+    case "$line" in
+      *"watch_run tool with id"*) printf 'note=yes\n' ;;
+    esac
   } > "$FAKE_TOOL_CALLS"
   printf '{"method":"item/started","params":{"item":{"id":"w1","type":"mcpToolCall","server":"watches","tool":"watch_run"}}}\n'
   printf '{"method":"item/completed","params":{"item":{"id":"w1","type":"mcpToolCall","server":"watches","tool":"watch_run","status":"completed"}}}\n'

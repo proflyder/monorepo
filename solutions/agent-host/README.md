@@ -384,7 +384,8 @@ agent-host отдаёт его API `/v1/chat/*` под тем же bearer-клю
 
 `chat.speaker: {title, channel, context_turns}` создаёт системную сессию
 `speaker`: закреплена первой, не удаляется и не архивируется (`409
-chat_session_protected`). Весь голос экземпляра — `POST
+chat_session_protected`). Без блока сессия при старте уходит в архив с
+историей и удаляется как обычная (см. WATCHES.md, «Доставка»). Весь голос экземпляра — `POST
 /v1/chat/completions` от voice-proxy/HA — записывается в неё: в ход идёт
 только последнее сообщение пользователя, `system` и история вызывающего
 игнорируются (промпт и инструменты — из канала `chat.speaker.channel`, по

@@ -234,6 +234,8 @@ pub struct WatchState {
     pub closed_replies: BTreeSet<String>,
     #[serde(default)]
     pub edits: BTreeMap<String, String>,
+    #[serde(default)]
+    pub last_notes: Option<String>,
 }
 
 impl WatchState {

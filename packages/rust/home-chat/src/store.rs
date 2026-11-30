@@ -368,6 +368,41 @@ impl Store {
         })
     }
 
+    pub fn retire_system_sessions(
+        &self,
+        keep: &[&str],
+        now: i64,
+    ) -> Result<Vec<Session>, StoreError> {
+        self.with(|connection| {
+            let transaction = connection.transaction()?;
+            let orphans: Vec<String> = {
+                let mut statement =
+                    transaction.prepare("SELECT id FROM chat_sessions WHERE kind IS NOT NULL")?;
+                let ids: Vec<String> = statement
+                    .query_map([], |row| row.get(0))?
+                    .collect::<Result<_, _>>()?;
+                ids.into_iter()
+                    .filter(|id| !keep.contains(&id.as_str()))
+                    .collect()
+            };
+            for id in &orphans {
+                transaction.execute(
+                    "UPDATE chat_sessions SET kind = NULL, pinned = 0, archived = 1, \
+                     updated_at = ?2 WHERE id = ?1",
+                    params![id, now],
+                )?;
+            }
+            let mut retired = Vec::new();
+            for id in &orphans {
+                if let Some(session) = fetch_session(&transaction, id)? {
+                    retired.push(session);
+                }
+            }
+            transaction.commit()?;
+            Ok(retired)
+        })
+    }
+
     pub fn unfinished_in(&self, session_id: &str) -> Result<Vec<String>, StoreError> {
         self.with(|connection| {
             let mut statement = connection.prepare(

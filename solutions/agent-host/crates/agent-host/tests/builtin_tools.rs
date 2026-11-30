@@ -21,6 +21,8 @@ const KEY: &str = "test-key";
 const TOOL_TOKEN: &str = "watch-tool-token";
 const OWNER: i64 = 4242;
 const DIGEST_TITLE: &str = "IT digest";
+const TRACKS_TOKEN: &str = "tracks-tool-token";
+const QUIET_SUMMARY: &str = "Наблюдение digest: новых 0, ожидают 0";
 
 #[derive(Clone, Copy, Debug)]
 enum Kind {
@@ -108,7 +110,13 @@ fn runner_block(kind: Kind, root: &Path) -> String {
     }
 }
 
-fn config_text(kind: Kind, root: &Path, port: u16) -> String {
+fn config_text(kind: Kind, root: &Path, port: u16, shared: bool) -> String {
+    let tracks = if shared {
+        "tracks:\n  listen: 127.0.0.1:0\n  session_title: Треки\n"
+    } else {
+        ""
+    };
+    let session = if shared { "    session: tracks\n" } else { "" };
     format!(
         "instance: builtin
 state_dir: {state}
@@ -132,7 +140,7 @@ telegram:
   token_env: UNUSED_TOKEN
   owner_id_env: UNUSED_OWNER
   channel: telegram
-watches:
+{tracks}watches:
   - id: digest
     schedule: \"0 20 * * *\"
     timezone: UTC
@@ -140,7 +148,7 @@ watches:
     channel: news
     timeout: 20s
     prompt: digest-report of the day
-",
+{session}",
         state = root.join("state").display(),
         runner = runner_block(kind, root),
     )
@@ -177,10 +185,13 @@ struct ToolCall {
     url: String,
     token: String,
     offered: Vec<String>,
+    config: String,
+    note: bool,
 }
 
 struct Rig {
     kind: Kind,
+    session: &'static str,
     root: tempfile::TempDir,
     config: Arc<InstanceConfig>,
     host: Arc<Host>,
@@ -194,7 +205,7 @@ struct Rig {
 }
 
 impl Rig {
-    async fn start(kind: Kind) -> Self {
+    async fn start(kind: Kind, shared: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         std::fs::copy(
             instance_dir().join("persona.md"),
@@ -204,8 +215,10 @@ impl Rig {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let mut config =
-            InstanceConfig::parse(&config_text(kind, root.path(), port), root.path()).unwrap();
+            InstanceConfig::parse(&config_text(kind, root.path(), port, shared), root.path())
+                .unwrap();
         mcp::register(&mut config, TOOL_TOKEN);
+        agent_host::tracks::register(&mut config, TRACKS_TOKEN);
         config.validate().unwrap();
         let config = Arc::new(config);
         let runner: Arc<dyn Runner> = agent_host::build_runner(&config).unwrap();
@@ -220,6 +233,26 @@ impl Rig {
             None,
         )
         .unwrap();
+        if shared {
+            chat.ensure_system_session(
+                &home_chat::SystemSession {
+                    id: "watch-digest".to_owned(),
+                    title: "Digest".to_owned(),
+                },
+                home_chat::model::SessionKind::Watch,
+            )
+            .unwrap();
+            chat.post("watch-digest", "card of the previous version")
+                .unwrap();
+            let tracks = agent_host::tracks::Tracks::start(
+                Arc::clone(&host),
+                Arc::clone(&chat),
+                TRACKS_TOKEN.to_owned(),
+                agent_host::watch::system_clock(),
+            )
+            .unwrap();
+            let _first = host.tracks.set(tracks);
+        }
         let watches = Watches::start(
             Arc::clone(&host),
             Arc::clone(&chat),
@@ -228,6 +261,7 @@ impl Rig {
         .unwrap();
         watches.set_tool_token(TOOL_TOKEN.to_owned());
         let _first = host.watches.set(Arc::clone(&watches));
+        agent_host::conversations::retire_orphans(&config, &chat);
         let app = router(ApiState::with_chat(
             Arc::clone(&host),
             config.api.clone().unwrap(),
@@ -263,6 +297,7 @@ impl Rig {
         tokio::spawn(telegram.run(stop.clone()));
         Self {
             kind,
+            session: if shared { "tracks" } else { "watch-digest" },
             root,
             config,
             host,
@@ -364,6 +399,8 @@ impl Rig {
             .filter_map(|line| line.split_once('='))
             .collect();
         let token = fields.get("token").copied().unwrap_or_default().to_owned();
+        let note = fields.get("note") == Some(&"yes");
+        let config_path = fields.get("config").copied().unwrap_or_default().to_owned();
         let tools = fields.get("tools").copied().unwrap_or_default();
         match self.kind {
             Kind::Rpc => ToolCall {
@@ -371,6 +408,8 @@ impl Rig {
                 token,
                 offered: serde_json::from_str::<Vec<String>>(tools)
                     .unwrap_or_else(|_| vec!["*".to_owned()]),
+                config: config_path,
+                note,
             },
             Kind::Stream => {
                 let config: Value =
@@ -385,6 +424,8 @@ impl Rig {
                     url: server["url"].as_str().unwrap_or_default().to_owned(),
                     token,
                     offered: tools.split(',').map(str::to_owned).collect(),
+                    config: config_path,
+                    note,
                 }
             }
         }
@@ -476,20 +517,26 @@ async fn eventually(what: &str, check: impl Fn() -> bool) {
 }
 
 async fn app_chat_in_the_watch_session_offers_and_runs_the_watch(rig: &Rig) {
-    let reply = rig.send("watch-digest", "c-watch", "use-watch-run, сделай дайджест");
-    let _text = rig.settled("watch-digest", &reply).await;
+    let session = rig.session;
+    let reply = rig.send(session, "c-watch", "use-watch-run, сделай дайджест");
+    let _text = rig.settled(session, &reply).await;
     let call = rig.take_tool_call().await;
+    assert!(call.note, "{:?}: no watch note in {session}", rig.kind);
+    if matches!(rig.kind, Kind::Stream) {
+        let channel = if session == "tracks" {
+            "tracks.json"
+        } else {
+            "watch-digest.json"
+        };
+        assert!(call.config.ends_with(channel), "{}", call.config);
+    }
     rig.use_watch_run(&call).await;
     assert!(
-        rig.texts("watch-digest")
+        rig.texts(session)
             .iter()
-            .any(|(role, text)| *role == Role::System && text.starts_with(DIGEST_TITLE))
-            || rig
-                .texts("watch-digest")
-                .iter()
-                .any(|(_, text)| text.starts_with(DIGEST_TITLE)),
+            .any(|(_, text)| text.starts_with(DIGEST_TITLE)),
         "{:?}",
-        rig.texts("watch-digest")
+        rig.texts(session)
     );
 }
 
@@ -497,6 +544,7 @@ async fn app_chat_in_another_session_offers_the_watch(rig: &Rig) {
     let reply = rig.send("main", "c-main", "use-watch-run please");
     let _text = rig.settled("main", &reply).await;
     let call = rig.take_tool_call().await;
+    assert!(!call.note);
     rig.use_watch_run(&call).await;
 }
 
@@ -523,7 +571,16 @@ async fn telegram_run_command_runs_the_watch(rig: &Rig) {
     rig.bot_said(&text::STARTED_TEXT.replace("{id}", "digest"))
         .await;
     rig.idle_after(runs).await;
-    rig.bot_said("Наблюдение digest: новых").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        rig.bot
+            .texts
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|text| !text.contains("Наблюдение digest")),
+        "a quiet run reached telegram"
+    );
 }
 
 async fn api_run_runs_the_watch(rig: &Rig) {
@@ -549,15 +606,16 @@ async fn scheduled_run_runs_the_watch(rig: &Rig) {
 }
 
 async fn api_chat_turns_reach_the_app_even_when_the_client_leaves(rig: &Rig) {
-    let _created = rig.host.store.create("watch-digest", "test", None);
+    let session = rig.session;
+    let _created = rig.host.store.create(session, "test", None);
     leave_after_first_frame(
         &rig.base,
-        "/api/sessions/watch-digest/chat/stream",
+        &format!("/api/sessions/{session}/chat/stream"),
         &json!({ "message": "slow digest-report from a script" }),
     )
     .await;
     eventually("the external turn reached the app", || {
-        let texts = rig.texts("watch-digest");
+        let texts = rig.texts(session);
         texts
             .iter()
             .any(|(role, text)| *role == Role::User && text == "slow digest-report from a script")
@@ -566,17 +624,51 @@ async fn api_chat_turns_reach_the_app_even_when_the_client_leaves(rig: &Rig) {
                 .any(|(role, text)| *role == Role::Assistant && text.starts_with(DIGEST_TITLE))
     })
     .await;
-    assert!(
-        rig.texts("watch-digest")
+    if session == "watch-digest" {
+        assert!(
+            rig.texts(session)
+                .iter()
+                .all(|(_, text)| !text.contains("\"items\"")),
+            "{:?}",
+            rig.texts(session)
+        );
+    }
+    eventually("the session is idle", || !rig.host.is_active(session)).await;
+}
+
+fn quiet_runs_post_nothing(rig: &Rig) {
+    for session in [rig.session, "main"] {
+        assert!(
+            rig.texts(session)
+                .iter()
+                .all(|(_, text)| !text.contains(QUIET_SUMMARY)),
+            "{session}: {:?}",
+            rig.texts(session)
+        );
+    }
+}
+
+fn the_shared_session_replaces_the_watch_session(rig: &Rig) {
+    let status = &rig.watches.statuses()[0];
+    assert_eq!(status.session, rig.session);
+    let active = rig.chat.sessions(false).unwrap().sessions;
+    let ids: Vec<&str> = active.iter().map(|session| session.id.as_str()).collect();
+    if rig.session == "tracks" {
+        assert!(!ids.contains(&"watch-digest"), "{ids:?}");
+        let archived = rig.chat.sessions(true).unwrap().sessions;
+        let old = archived
             .iter()
-            .all(|(_, text)| !text.contains("\"items\"")),
-        "{:?}",
-        rig.texts("watch-digest")
-    );
-    eventually("the session is idle", || {
-        !rig.host.is_active("watch-digest")
-    })
-    .await;
+            .find(|session| session.id == "watch-digest")
+            .expect("the old watch session is archived");
+        assert!(old.kind.is_none() && !old.pinned);
+        assert_eq!(
+            rig.texts("watch-digest")[0].1,
+            "card of the previous version"
+        );
+        rig.chat.delete_session("watch-digest").unwrap();
+    } else {
+        assert!(ids.contains(&"watch-digest"), "{ids:?}");
+    }
 }
 
 async fn leave_after_first_frame(base: &str, path: &str, body: &Value) {
@@ -617,8 +709,8 @@ async fn api_run_command_in_a_session_starts_the_watch(rig: &Rig) {
     rig.idle_after(runs).await;
 }
 
-async fn exercise(kind: Kind) {
-    let rig = Rig::start(kind).await;
+async fn exercise(kind: Kind, shared: bool) {
+    let rig = Rig::start(kind, shared).await;
     assert!(rig.config.mcp_servers[mcp::SERVER].builtin);
     app_chat_in_the_watch_session_offers_and_runs_the_watch(&rig).await;
     app_chat_in_another_session_offers_the_watch(&rig).await;
@@ -629,14 +721,26 @@ async fn exercise(kind: Kind) {
     scheduled_run_runs_the_watch(&rig).await;
     api_chat_turns_reach_the_app_even_when_the_client_leaves(&rig).await;
     api_run_command_in_a_session_starts_the_watch(&rig).await;
+    quiet_runs_post_nothing(&rig);
+    the_shared_session_replaces_the_watch_session(&rig);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cli_stream_offers_and_runs_watches_from_every_entry_point() {
-    exercise(Kind::Stream).await;
+    exercise(Kind::Stream, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cli_rpc_offers_and_runs_watches_from_every_entry_point() {
-    exercise(Kind::Rpc).await;
+    exercise(Kind::Rpc, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_stream_runs_a_watch_that_delivers_into_the_tracks_session() {
+    exercise(Kind::Stream, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_rpc_runs_a_watch_that_delivers_into_the_tracks_session() {
+    exercise(Kind::Rpc, true).await;
 }

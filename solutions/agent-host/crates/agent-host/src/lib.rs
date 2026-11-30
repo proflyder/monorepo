@@ -261,6 +261,7 @@ pub async fn serve(
         }
         _ => None,
     };
+    conversations::retire_orphans(&config, &chat);
     let restart = runtime.restart_token();
     if let Some(telegram) = config.telegram.clone() {
         let token = env_value(&telegram.token_env)?;
