@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 
 use super::schedule::{Schedule, Span};
-use crate::config::{Channel, InstanceConfig, ProcessMode, RunnerConfig};
+use crate::config::{AccountConnectors, Channel, InstanceConfig, ProcessMode, RunnerConfig};
 use crate::isolation::BUILTIN_TOOLS_PLACEHOLDER;
 
 pub const CHANNEL_PREFIX: &str = "watch-";
@@ -230,6 +230,16 @@ pub fn install_channels(config: &mut InstanceConfig) -> Result<(), String> {
         channel.allow_tools.extend(watch.tools.iter().cloned());
         channel.allow_tools.extend(watch.connectors.iter().cloned());
         channel.account_connectors = !watch.connectors.is_empty();
+        if channel.account_connectors
+            && let Some(connectors) = &config.account_connectors
+        {
+            channel
+                .allow_tools
+                .extend(connectors.allow_tools.iter().cloned());
+            channel
+                .deny_tools
+                .extend(connectors.deny_builtin_tools.iter().cloned());
+        }
         channel.synthesized = true;
         for (phase, tuning) in watch.phases() {
             let mut tuned = channel.clone();
@@ -386,6 +396,85 @@ fn check_connectors(config: &InstanceConfig, id: &str) -> Result<(), String> {
             );
         }
     }
+    check_dropped_groups(config, connectors, base)
+}
+
+fn check_dropped_groups(
+    config: &InstanceConfig,
+    connectors: &AccountConnectors,
+    base: &[Vec<String>],
+) -> Result<(), String> {
+    if connectors
+        .allow_tools
+        .iter()
+        .chain(&connectors.deny_builtin_tools)
+        .any(|tool| tool.trim().is_empty())
+    {
+        return Err("account_connectors: tool names must not be empty".into());
+    }
+    if let Some(tool) = connectors.allow_tools.iter().find(|tool| {
+        connectors
+            .deny_builtin_tools
+            .iter()
+            .any(|pattern| crate::policy::matches(pattern, tool))
+    }) {
+        return Err(format!(
+            "account_connectors: allow_tools {tool} is in deny_builtin_tools"
+        ));
+    }
+    if connectors.drop_arg_groups.is_empty() {
+        return Ok(());
+    }
+    for group in &connectors.drop_arg_groups {
+        if !base.contains(group) {
+            return Err(format!(
+                "account_connectors: dropped group {group:?} is not one of the base argument groups"
+            ));
+        }
+        let has = |placeholder: &str| group.iter().any(|arg| arg.contains(placeholder));
+        if !has(BUILTIN_TOOLS_PLACEHOLDER)
+            || POLICY_PLACEHOLDERS[1..]
+                .iter()
+                .any(|placeholder| has(placeholder))
+        {
+            return Err(format!(
+                "account_connectors may only drop the groups that pin {BUILTIN_TOOLS_PLACEHOLDER}"
+            ));
+        }
+    }
+    if connectors.deny_builtin_tools.is_empty() {
+        return Err(
+            "account_connectors: dropping the built-in tool set needs deny_builtin_tools".into(),
+        );
+    }
+    let kept = crate::cli_stream::connector_base(config, base);
+    for placeholder in &POLICY_PLACEHOLDERS[1..] {
+        if !kept.iter().flatten().any(|arg| arg.contains(placeholder)) {
+            return Err(format!(
+                "account_connectors: connector channels must keep {placeholder}"
+            ));
+        }
+    }
+    let guarantees = match &config.runner {
+        RunnerConfig::CliStream(runner) => &runner.guarantees.arg_groups,
+        _ => return Ok(()),
+    };
+    let replaced = |group: &Vec<String>| {
+        connectors
+            .replace_arg_groups
+            .iter()
+            .any(|replacement| &replacement.from == group)
+            || connectors.drop_arg_groups.contains(group)
+    };
+    if !guarantees
+        .iter()
+        .any(|group| !replaced(group) && kept.contains(group))
+    {
+        return Err(
+            "account_connectors: connector channels must keep a guaranteed deny-unlisted group"
+                .into(),
+        );
+    }
     Ok(())
 }
 
@@ -494,6 +583,112 @@ runner:
                 .unwrap_err()
                 .contains("forbidden")
         );
+    }
+
+    const DROP: &str = "  drop_arg_groups:
+    - [\"--builtin\", \"{builtin_tools}\"]
+  deny_builtin_tools: [run_shell, write_file]
+  allow_tools: [find_tools]
+";
+
+    fn rendered(config: &InstanceConfig, channel: &str) -> Vec<String> {
+        let crate::config::RunnerConfig::CliStream(runner) = &config.runner else {
+            unreachable!()
+        };
+        let policies = crate::policy::resolve(config, &runner.process.default_deny_tools).unwrap();
+        let policy = &policies[channel];
+        let base = if config.channels[channel].account_connectors {
+            crate::cli_stream::connector_base(config, &runner.args.base)
+        } else {
+            runner.args.base.clone()
+        };
+        let mut vars = std::collections::BTreeMap::new();
+        vars.insert("builtin_tools", String::new());
+        vars.insert("mcp_config", "mcp.json".to_owned());
+        vars.insert("allowed_tools", policy.allow.join(","));
+        vars.insert("denied_tools", policy.deny.join(","));
+        crate::process::expand(&base, &vars)
+    }
+
+    #[test]
+    fn connector_channels_drop_the_builtin_pin_and_deny_builtins() {
+        let text = format!(
+            "{}{}{CONNECTORS}{DROP}",
+            BASE.replace(
+                "      - [\"--allow\", \"{allowed_tools}\"]\n",
+                "      - [\"--allow\", \"{allowed_tools}\"]\n      - [\"--deny\", \"{denied_tools}\"]\n",
+            ),
+            watch("    tools: [\"mcp__notes__*\"]\n    connectors: [\"mcp__account_mail__*\"]\n")
+        );
+        let config = check(&text).unwrap();
+        assert_eq!(
+            rendered(&config, "watch-inbox"),
+            [
+                "--deny-unlisted",
+                "--servers",
+                "mcp.json",
+                "--allow",
+                "mcp__notes__*,mcp__account_mail__*,find_tools",
+                "--deny",
+                "run_shell,write_file",
+            ]
+        );
+        assert_eq!(
+            rendered(&config, "chat"),
+            [
+                "--deny-unlisted",
+                "--builtin",
+                "",
+                "--only-these-servers",
+                "--servers",
+                "mcp.json",
+            ]
+        );
+    }
+
+    #[test]
+    fn dropping_groups_cannot_widen_the_tool_policy() {
+        let text = format!(
+            "{BASE}{}{CONNECTORS}",
+            watch("    connectors: [\"mcp__account_mail__*\"]\n")
+        );
+        let cases = [
+            (
+                DROP.replace("[run_shell, write_file]", "[]"),
+                "deny_builtin_tools",
+            ),
+            (
+                DROP.replace(
+                    "[\"--builtin\", \"{builtin_tools}\"]",
+                    "[\"--deny-unlisted\"]",
+                ),
+                "only drop",
+            ),
+            (
+                DROP.replace(
+                    "[\"--builtin\", \"{builtin_tools}\"]",
+                    "[\"--allow\", \"{allowed_tools}\"]",
+                ),
+                "only drop",
+            ),
+            (
+                DROP.replace("find_tools", "run_shell"),
+                "deny_builtin_tools",
+            ),
+            (DROP.to_owned(), "{denied_tools}"),
+        ];
+        for (drop, expected) in cases {
+            let error = check(&format!("{text}{drop}")).unwrap_err();
+            assert!(error.contains(expected), "{drop}: {error}");
+        }
+        let no_guarantee = text
+            .replace(
+                "      - [\"--allow\", \"{allowed_tools}\"]\n",
+                "      - [\"--allow\", \"{allowed_tools}\"]\n      - [\"--deny\", \"{denied_tools}\"]\n",
+            )
+            .replace("    arg_groups:\n      - [\"--deny-unlisted\"]\n", "    arg_groups:\n");
+        let error = check(&format!("{no_guarantee}{DROP}")).unwrap_err();
+        assert!(error.contains("guaranteed"), "{error}");
     }
 
     #[test]
