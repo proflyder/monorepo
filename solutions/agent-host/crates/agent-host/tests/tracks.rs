@@ -192,6 +192,13 @@ async fn the_session_and_channels_exist_and_every_channel_may_use_the_track_tool
     for name in ["telegram", "app", "watch-inbox", tracks::CHANNEL] {
         assert!(policies[name].allows("mcp__tracks__track_upsert"), "{name}");
         assert!(
+            policies[name]
+                .mcp_servers
+                .iter()
+                .any(|server| server == tracks::SERVER),
+            "{name}"
+        );
+        assert!(
             !policies[name].allows("mcp__account_chat__send_message"),
             "{name}"
         );

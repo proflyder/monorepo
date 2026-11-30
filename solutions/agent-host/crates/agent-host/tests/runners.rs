@@ -662,6 +662,42 @@ fn example_configs_are_valid() {
                 Some(&[][..])
             );
         }
+        if agent_host::watch::mcp::enabled(&config) {
+            agent_host::watch::mcp::register(&mut config, "token");
+            config
+                .validate()
+                .expect("instance with built-in watch tools");
+            let deny = config
+                .process()
+                .map(|process| process.default_deny_tools.clone())
+                .unwrap_or_default();
+            let policies = agent_host::policy::resolve(&config, &deny).expect("policies");
+            for (channel, policy) in &policies {
+                assert!(
+                    policy
+                        .mcp_servers
+                        .iter()
+                        .any(|server| server == agent_host::watch::mcp::SERVER),
+                    "{name}: channel {channel} lacks the built-in watch tools"
+                );
+            }
+        }
+        if config.tracks.is_some() {
+            let deny = config
+                .process()
+                .map(|process| process.default_deny_tools.clone())
+                .unwrap_or_default();
+            let policies = agent_host::policy::resolve(&config, &deny).expect("policies");
+            for (channel, policy) in &policies {
+                assert!(
+                    policy
+                        .mcp_servers
+                        .iter()
+                        .any(|server| server == agent_host::tracks::SERVER),
+                    "{name}: channel {channel} lacks the built-in track tools"
+                );
+            }
+        }
     }
 }
 
