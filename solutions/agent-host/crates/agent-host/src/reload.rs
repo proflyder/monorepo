@@ -71,6 +71,10 @@ fn ids(watches: &[WatchConfig]) -> Vec<&str> {
     watches.iter().map(|watch| watch.id.as_str()).collect()
 }
 
+fn sessions(watches: &[WatchConfig]) -> Vec<String> {
+    watches.iter().map(WatchConfig::session).collect()
+}
+
 #[must_use]
 pub fn decide(
     running: &InstanceConfig,
@@ -90,6 +94,9 @@ pub fn decide(
     }
     if ids(&running.watches) != ids(&candidate.watches) {
         return Decision::Restart("watches were added or removed".into());
+    }
+    if sessions(&running.watches) != sessions(&candidate.watches) {
+        return Decision::Restart("watch sessions changed".into());
     }
     if watch_channels(running) != watch_channels(&candidate) {
         return Decision::Restart("watch channels, models or tools changed".into());

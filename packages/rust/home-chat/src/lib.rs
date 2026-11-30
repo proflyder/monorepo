@@ -241,6 +241,17 @@ impl Chat {
         Ok(stored)
     }
 
+    pub fn retire_system_sessions(&self, keep: &[&str]) -> Result<Vec<Session>, ErrorKey> {
+        let retired = self
+            .store
+            .retire_system_sessions(keep, (self.now)())
+            .map_err(storage_key)?;
+        for session in &retired {
+            self.publish(Event::Session(Box::new(session.clone())));
+        }
+        Ok(retired)
+    }
+
     pub fn post(&self, session: &str, text: &str) -> Result<Message, ErrorKey> {
         let message = self
             .store

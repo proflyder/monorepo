@@ -30,6 +30,16 @@ fn instance_dir() -> PathBuf {
     )
 }
 
+const REFRESH_WATCH: &str = "  - id: tracks-refresh
+    schedule: 1h
+    session_title: Tracks refresh
+    prompt: Refresh the tracks.
+    session: tracks
+    model: small
+    actions:
+      - { id: explain, label: Explain, prompt: Explain it. }
+";
+
 fn config_text(state_dir: &std::path::Path) -> String {
     format!(
         "instance: tracks-test
@@ -102,9 +112,13 @@ struct Harness {
 
 impl Harness {
     fn start() -> Self {
+        Self::start_with("")
+    }
+
+    fn start_with(extra_watches: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut config = InstanceConfig::parse(
-            &config_text(dir.path()),
+            &format!("{}{extra_watches}", config_text(dir.path())),
             &std::fs::canonicalize(instance_dir()).unwrap(),
         )
         .unwrap();
@@ -140,6 +154,7 @@ impl Harness {
         )
         .unwrap();
         let _first = host.tracks.set(Arc::clone(&tracks));
+        let _watches = host.watches.set(Arc::clone(&watches));
         let recorder = Arc::new(Recorder::default());
         watches.set_delivery(Arc::clone(&recorder) as Arc<dyn Delivery>);
         tracks.set_delivery(Arc::clone(&recorder) as Arc<dyn Delivery>);
@@ -635,4 +650,143 @@ async fn telegram_sync_edit_and_send_flow() {
     })
     .await;
     stop.cancel();
+}
+
+fn texts(chat: &Chat, session: &str) -> Vec<String> {
+    chat.recent(session, 50)
+        .unwrap()
+        .into_iter()
+        .map(|message| message.text)
+        .collect()
+}
+
+async fn settled(chat: &Chat, session: &str, reply: &str) -> String {
+    for _ in 0..250 {
+        if let Some(message) = chat
+            .recent(session, 50)
+            .unwrap()
+            .into_iter()
+            .find(|message| message.id == reply && message.status.is_final())
+        {
+            return message.text;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("reply {reply} did not settle");
+}
+
+fn send(chat: &Chat, session: &str, client: &str, text: &str) -> String {
+    chat.send(&home_chat::model::SendRequest {
+        client_id: client.to_owned(),
+        session_id: Some(session.to_owned()),
+        text: text.to_owned(),
+        reply_to: None,
+        attachments: Vec::new(),
+    })
+    .unwrap()
+    .reply
+    .id
+}
+
+#[tokio::test]
+async fn a_watch_delivers_into_the_tracks_session_and_chat_there_keeps_the_tracks_channel() {
+    let harness = Harness::start_with(REFRESH_WATCH);
+    let refresh = harness.watches.config("tracks-refresh").unwrap();
+    assert_eq!(refresh.session(), tracks::SESSION);
+    assert!(harness.chat.session("watch-tracks-refresh").is_err());
+    assert!(harness.watches.owner_of(tracks::SESSION).is_none());
+
+    harness.runner.script(FakeReply::Text(
+        json!({ "items": [{ "key": "r-1", "title": "Refreshed" }], "notes": "Checked 3 tracks." })
+            .to_string(),
+    ));
+    let outcome = harness.watches.run_now("tracks-refresh").await.unwrap();
+    assert_eq!(outcome.delivered, 1);
+    assert_eq!(
+        harness.runner.channels().last().map(String::as_str),
+        Some("watch-tracks-refresh.poll")
+    );
+    let session_texts = texts(&harness.chat, tracks::SESSION);
+    assert!(
+        session_texts
+            .iter()
+            .any(|text| text.starts_with("Refreshed"))
+    );
+    assert!(
+        session_texts
+            .iter()
+            .all(|text| !text.contains("Checked 3 tracks."))
+    );
+    let status = harness
+        .watches
+        .statuses()
+        .into_iter()
+        .find(|status| status.id == "tracks-refresh")
+        .unwrap();
+    assert_eq!(status.session, tracks::SESSION);
+    assert_eq!(status.last_notes.as_deref(), Some("Checked 3 tracks."));
+    let card = harness.cards().last().unwrap().clone();
+    assert_eq!(card.watch, "tracks-refresh");
+
+    harness
+        .runner
+        .script(FakeReply::Text("Two tracks wait.".to_owned()));
+    let reply = send(&harness.chat, tracks::SESSION, "c-1", "what is open?");
+    assert_eq!(
+        settled(&harness.chat, tracks::SESSION, &reply).await,
+        "Two tracks wait."
+    );
+    assert_eq!(
+        harness.runner.channels().last().map(String::as_str),
+        Some(tracks::CHANNEL)
+    );
+    let prompt = harness.runner.prompts().last().cloned().unwrap();
+    assert!(
+        prompt.contains("watch \"tracks-refresh\" (Tracks refresh)"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("watch_run"));
+    assert!(prompt.contains("- Refreshed"));
+    assert!(prompt.ends_with("what is open?"));
+
+    let message = 100 + i64::try_from(harness.cards().len() - 1).unwrap();
+    let turn = harness.watches.action_turn(message, "explain").unwrap();
+    assert_eq!(turn.session, tracks::SESSION);
+    assert_eq!(
+        harness.run_in(tracks::SESSION, tracks::CHANNEL).await,
+        "watch-tracks-refresh",
+        "a card button runs in the watch channel"
+    );
+    let reply = harness.watches.reply_turn(message, "why?").unwrap();
+    assert_eq!(reply.session, tracks::SESSION);
+    assert_eq!(
+        harness.run_in(tracks::SESSION, tracks::CHANNEL).await,
+        "watch-tracks-refresh"
+    );
+    assert_eq!(
+        harness.run_in(tracks::SESSION, tracks::CHANNEL).await,
+        tracks::CHANNEL
+    );
+
+    let reply = send(&harness.chat, tracks::SESSION, "c-2", "/run tracks-refresh");
+    assert_eq!(
+        settled(&harness.chat, tracks::SESSION, &reply).await,
+        "Запускаю наблюдение tracks-refresh."
+    );
+}
+
+#[tokio::test]
+async fn the_tracks_session_without_a_redirected_watch_gets_no_watch_note() {
+    let harness = Harness::start();
+    harness.runner.script(FakeReply::Text("ok".to_owned()));
+    let reply = send(&harness.chat, tracks::SESSION, "c-1", "hello");
+    assert_eq!(settled(&harness.chat, tracks::SESSION, &reply).await, "ok");
+    assert_eq!(
+        harness.runner.prompts().last().map(String::as_str),
+        Some("hello")
+    );
+    assert_eq!(
+        harness.runner.channels().last().map(String::as_str),
+        Some(tracks::CHANNEL)
+    );
 }

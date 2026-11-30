@@ -92,6 +92,17 @@ pub struct RunOutcome {
     pub skipped: bool,
 }
 
+impl RunOutcome {
+    #[must_use]
+    pub fn is_quiet(&self) -> bool {
+        self.failures.is_empty()
+            && self.delivered == 0
+            && self.updated == 0
+            && self.stale == 0
+            && self.pending == 0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Trigger {
     Manual,
@@ -178,6 +189,8 @@ pub struct WatchStatus {
     pub next_run: Option<String>,
     pub sleep_until: Option<String>,
     pub pending: usize,
+    pub session: String,
+    pub last_notes: Option<String>,
 }
 
 pub struct Watches {
@@ -281,8 +294,11 @@ pub fn render_reply(reply: &str) -> String {
 }
 
 #[must_use]
-pub fn outcome_text(id: &str, outcome: &RunOutcome) -> String {
-    if outcome.failures.is_empty() {
+pub fn outcome_text(id: &str, outcome: &RunOutcome) -> Option<String> {
+    if outcome.is_quiet() {
+        return None;
+    }
+    Some(if outcome.failures.is_empty() {
         fill(
             text::DONE_TEXT,
             &[
@@ -293,7 +309,7 @@ pub fn outcome_text(id: &str, outcome: &RunOutcome) -> String {
         )
     } else {
         fill(text::FAILED_TEXT, &[("id", id)])
-    }
+    })
 }
 
 #[must_use]
@@ -351,9 +367,9 @@ impl Watches {
         let configs = host.config.watches.clone();
         let dir = host.config.state_dir.join(STATE_DIR);
         std::fs::create_dir_all(&dir)?;
-        for watch in &configs {
+        for watch in configs.iter().filter(|watch| watch.has_own_session()) {
             let session = SystemSession {
-                id: watch.session(),
+                id: watch.own_session(),
                 title: watch.session_title.clone(),
             };
             chat.ensure_system_session(&session, home_chat::model::SessionKind::Watch)
@@ -377,11 +393,13 @@ impl Watches {
         id: &str,
     ) -> impl FnOnce(RunOutcome) -> BoxFuture<'static, ()> + Send + 'static {
         let chat = Arc::clone(&self.chat);
+        let session = self.delivery_session(id);
         let id = id.to_owned();
-        let session = format!("{SESSION_PREFIX}{id}");
         move |outcome| {
             Box::pin(async move {
-                let _posted = chat.post_notified(&session, &outcome_text(&id, &outcome));
+                if let Some(summary) = outcome_text(&id, &outcome) {
+                    let _posted = chat.post_notified(&session, &summary);
+                }
             })
         }
     }
@@ -391,7 +409,7 @@ impl Watches {
         id: &str,
     ) -> impl FnOnce(String) -> BoxFuture<'static, ()> + Send + 'static {
         let chat = Arc::clone(&self.chat);
-        let session = format!("{SESSION_PREFIX}{}", id.trim());
+        let session = self.delivery_session(id.trim());
         move |summary| {
             Box::pin(async move {
                 let _posted = chat.post_notified(&session, &summary);
@@ -399,9 +417,23 @@ impl Watches {
         }
     }
 
+    fn delivery_session(&self, id: &str) -> String {
+        self.config(id)
+            .map_or_else(|| format!("{SESSION_PREFIX}{id}"), |watch| watch.session())
+    }
+
     #[must_use]
     pub fn session_note(&self, session: &str) -> Option<String> {
-        let watch = self.by_session(session)?;
+        let notes: Vec<String> = self
+            .configs()
+            .iter()
+            .filter(|watch| watch.session() == session)
+            .map(|watch| self.watch_note(watch))
+            .collect();
+        (!notes.is_empty()).then(|| notes.join("\n\n"))
+    }
+
+    fn watch_note(&self, watch: &WatchConfig) -> String {
         let state = self.state(&watch.id);
         let recent: Vec<String> = state
             .recent
@@ -418,8 +450,13 @@ impl Watches {
                 format!("- {}", home_chat::store::truncate(title, NOTE_TITLE_CHARS))
             })
             .collect();
+        let template = if watch.has_own_session() {
+            text::SESSION_NOTE
+        } else {
+            text::SHARED_SESSION_NOTE
+        };
         let mut note = fill(
-            text::SESSION_NOTE,
+            template,
             &[("id", &watch.id), ("title", watch.session_title.trim())],
         );
         if !recent.is_empty() {
@@ -428,7 +465,7 @@ impl Watches {
             note.push('\n');
             note.push_str(&recent.join("\n"));
         }
-        Some(note)
+        note
     }
 
     pub fn set_tool_token(&self, token: String) {
@@ -476,19 +513,19 @@ impl Watches {
     }
 
     #[must_use]
-    pub fn by_session(&self, session: &str) -> Option<WatchConfig> {
+    pub fn owner_of(&self, session: &str) -> Option<WatchConfig> {
         self.configs
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .find(|watch| watch.session() == session)
+            .find(|watch| watch.has_own_session() && watch.own_session() == session)
             .cloned()
     }
 
     pub fn replace(&self, configs: Vec<WatchConfig>) {
-        for watch in &configs {
+        for watch in configs.iter().filter(|watch| watch.has_own_session()) {
             let session = SystemSession {
-                id: watch.session(),
+                id: watch.own_session(),
                 title: watch.session_title.clone(),
             };
             if let Err(key) = self
@@ -572,7 +609,10 @@ impl Watches {
             return self.run_list();
         };
         let owned = id.to_owned();
-        let started = self.start_run(id, move |outcome| done(outcome_text(&owned, &outcome)));
+        let started = self.start_run(id, move |outcome| match outcome_text(&owned, &outcome) {
+            Some(summary) => done(summary),
+            None => Box::pin(async {}),
+        });
         match started {
             Ok(()) => fill(text::STARTED_TEXT, &[("id", id)]),
             Err(RunError::Busy) => fill(text::BUSY_TEXT, &[("id", id)]),
@@ -655,10 +695,10 @@ impl Watches {
             Phase::Followup => watch.followup_channel(),
         };
         let prompt = Self::prompt(&watch, &state, &due, now, phase);
-        let (report, mut failures) = self.ask(&watch, state.runs, &channel, prompt).await;
+        let (report, failures) = self.ask(&watch, state.runs, &channel, prompt).await;
         if let Some(report) = report {
             Self::keep_hints(&watch, &mut state, &report, now, phase);
-            self.apply(&watch, &mut state, report, now, &mut outcome, &mut failures)
+            self.apply(&watch, &mut state, report, now, &mut outcome)
                 .await;
         }
         if let Some(followup) = &watch.followup {
@@ -770,7 +810,7 @@ impl Watches {
         channel: &str,
         prompt: String,
     ) -> (Option<Report>, Vec<Failure>) {
-        let session = format!("{}-run-{run}", watch.session());
+        let session = format!("{}-run-{run}", watch.own_session());
         let _created = self.host.store.create(&session, RUN_SOURCE, None);
         let content = Value::String(prompt.clone());
         let started = self
@@ -873,7 +913,6 @@ impl Watches {
         report: Report,
         now: i64,
         outcome: &mut RunOutcome,
-        failures: &mut Vec<Failure>,
     ) {
         let followup_after = watch.followup.as_ref().map(|followup| followup.after);
         let due_of = |item: &Item| {
@@ -930,15 +969,14 @@ impl Watches {
             state.remember(item, card);
             outcome.delivered += 1;
         }
-        if !report.notes.trim().is_empty() {
-            let notes = format!("{}\n{}", text::NOTES_LABEL, report.notes.trim());
-            if self.chat.post_notified(&watch.session(), &notes).is_err() {
-                failures.push(Failure::new(
-                    FailureCode::Other,
-                    "chat",
-                    "chat storage failed",
-                ));
-            }
+        let notes = report.notes.trim();
+        state.last_notes =
+            (!notes.is_empty()).then(|| home_chat::store::truncate(notes, DETAIL_CHARS));
+        if let Some(notes) = &state.last_notes {
+            eprintln!(
+                "{}",
+                json!({ "event": "watch_notes", "watch": watch.id, "notes": notes })
+            );
         }
     }
 
@@ -1151,7 +1189,7 @@ impl Watches {
         let (watch, item) = self.card(message)?;
         let action = watch.action(action)?;
         let channel = watch.action_channel(&action.id);
-        if channel != watch.channel_name() {
+        if channel != watch.channel_name() || !watch.has_own_session() {
             self.host.route_next_turn(&watch.session(), &channel);
         }
         let mut text = format!(
@@ -1175,6 +1213,10 @@ impl Watches {
     #[must_use]
     pub fn reply_turn(&self, message: i64, owner_text: &str) -> Option<WatchTurn> {
         let (watch, item) = self.card(message)?;
+        if !watch.has_own_session() {
+            self.host
+                .route_next_turn(&watch.session(), &watch.channel_name());
+        }
         Some(WatchTurn {
             session: watch.session(),
             label: String::new(),
@@ -1209,6 +1251,8 @@ impl Watches {
                         .filter(|until| *until > now)
                         .and_then(rfc3339),
                     pending: state.pending.len(),
+                    session: watch.session(),
+                    last_notes: state.last_notes.clone(),
                 }
             })
             .collect()
