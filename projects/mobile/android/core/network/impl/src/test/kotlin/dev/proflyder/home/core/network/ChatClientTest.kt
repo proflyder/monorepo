@@ -167,7 +167,7 @@ class ChatClientTest {
         server.enqueue(MockResponse().setBody(fixture("card_action")))
         val message = (client().act("m_1", "reply-edit", "Later.") as Outcome.Success).value
         val request = server.takeRequest()
-        assertEquals("/api/chat/messages/m_1/actions/reply-edit", request.path)
+        assertEquals("/v1/chat/messages/m_1/actions/reply-edit", request.path)
         assertEquals("POST", request.method)
         assertEquals("Later.", Json.parseToJsonElement(request.body.readUtf8()).jsonObject.getValue("text").jsonPrimitive.content)
         val card = checkNotNull(message.card)
@@ -260,7 +260,7 @@ class ChatClientTest {
     fun commandsMapOptionsAndSkipNamelessEntries() = runBlocking {
         server.enqueue(MockResponse().setBody(fixture("commands")))
         val commands = (client().commands("watch-inbox") as Outcome.Success).value
-        assertEquals("/api/chat/sessions/watch-inbox/commands", server.takeRequest().path)
+        assertEquals("/v1/chat/sessions/watch-inbox/commands", server.takeRequest().path)
         assertEquals(listOf("run", "sync"), commands.map { it.name })
         assertEquals("[наблюдение]", commands[0].args)
         assertEquals(listOf("inbox"), commands[0].options.map { it.value })
@@ -281,7 +281,7 @@ class ChatClientTest {
         server.enqueue(MockResponse().setBody(fixture("header")))
         server.enqueue(MockResponse().setBody("{}"))
         val header = checkNotNull((client().header("watch-inbox") as Outcome.Success).value)
-        assertEquals("/api/chat/sessions/watch-inbox/header", server.takeRequest().path)
+        assertEquals("/v1/chat/sessions/watch-inbox/header", server.takeRequest().path)
         assertEquals(ChatHeaderKind.WATCH, header.kind)
         assertEquals("таймаут", header.lastError)
         assertEquals(1_800_000_000_000L, header.nextRunMillis)
@@ -295,10 +295,12 @@ class ChatClientTest {
         server.enqueue(MockResponse().setResponseCode(202).setBody(fixture("run_started")))
         server.enqueue(MockResponse().setResponseCode(409).setBody(fixture("run_busy")))
         server.enqueue(MockResponse().setResponseCode(404).setBody(fixture("error")))
-        assertEquals(Outcome.Success(ChatRunResult.STARTED), client().runWatch("inbox"))
-        assertEquals("/api/watches/inbox/run", server.takeRequest().path)
-        assertEquals(Outcome.Success(ChatRunResult.BUSY), client().runWatch("inbox"))
-        assertTrue(client().runWatch("missing") is Outcome.Failure)
+        assertEquals(Outcome.Success(ChatRunResult.STARTED), client().runSessionWatch("watch-inbox"))
+        val run = server.takeRequest()
+        assertEquals("/v1/chat/sessions/watch-inbox/run", run.path)
+        assertEquals("POST", run.method)
+        assertEquals(Outcome.Success(ChatRunResult.BUSY), client().runSessionWatch("watch-inbox"))
+        assertTrue(client().runSessionWatch("main") is Outcome.Failure)
     }
 
     @Test

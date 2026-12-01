@@ -100,7 +100,7 @@ internal interface ChatRepository {
 
     suspend fun commands(): List<ChatCommand>
 
-    suspend fun runWatch(id: String): Outcome<ChatRunResult>
+    suspend fun runWatch(): Outcome<ChatRunResult>
 }
 
 internal class LiveChatRepository(
@@ -186,7 +186,7 @@ internal class LiveChatRepository(
         is Outcome.Failure -> emptyList()
     }
 
-    override suspend fun runWatch(id: String): Outcome<ChatRunResult> = client.runWatch(id)
+    override suspend fun runWatch(): Outcome<ChatRunResult> = client.runSessionWatch(sessionId)
 
     private suspend fun loadHeader() {
         val header = (client.header(sessionId) as? Outcome.Success)?.value ?: return

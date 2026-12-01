@@ -97,6 +97,13 @@ pub fn router(state: Shared) -> Router {
             "/api/chat/messages/{id}/actions/{action}",
             post(cards::press),
         )
+        .route("/v1/chat/sessions/{id}/commands", get(palette::commands))
+        .route("/v1/chat/sessions/{id}/header", get(palette::header))
+        .route("/v1/chat/sessions/{id}/run", post(watches::run_session))
+        .route(
+            "/v1/chat/messages/{id}/actions/{action}",
+            post(cards::press),
+        )
         .route("/api/compaction/run", post(run_compaction))
         .route("/api/watches", get(watches::list))
         .route("/api/watches/{id}/run", post(watches::run))
