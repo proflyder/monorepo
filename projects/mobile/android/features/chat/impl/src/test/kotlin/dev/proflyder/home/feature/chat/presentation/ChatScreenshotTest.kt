@@ -61,6 +61,7 @@ class ChatScreenshotTest {
         timeline: ChatTimeline,
         playback: VoicePlayback? = null,
         prepare: (FragmentChatBinding) -> Unit = ::showReply,
+        scrollUp: Int = 0,
     ): FragmentChatBinding {
         val context = themed(theme)
         val binding = FragmentChatBinding.inflate(LayoutInflater.from(context))
@@ -77,6 +78,8 @@ class ChatScreenshotTest {
         layout(binding.root)
         binding.chatList.scrollToPosition(adapter.itemCount - 1)
         shadowOf(android.os.Looper.getMainLooper()).idle()
+        binding.chatList.scrollBy(0, -scrollUp)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
         save(name, binding.root)
         return binding
     }
@@ -309,42 +312,90 @@ class ChatScreenshotTest {
         ChatSessionBar(binding) {}.render(SessionHeaders.view(header, ChatFixtures.NOON, ZoneOffset.ofHours(5), requested = false))
     }
 
-    private val watchTimeline = ChatTimeline(
-        messages = listOf(ChatFixtures.card("m40", 40, ChatFixtures.watchCard)),
+    private val readingTimeline = ChatTimeline(
+        messages = listOf(ChatFixtures.card("m41", 41, ChatFixtures.longTrackCard)),
         loaded = true,
     )
 
+    private val longTimeline = ChatTimeline(
+        messages = (1..3).map { ChatFixtures.card("m6$it", 60L + it, ChatFixtures.longTrackCard) },
+        loaded = true,
+    )
+
+    private fun overlapped(name: String, prepare: (FragmentChatBinding) -> Unit): FragmentChatBinding {
+        val context = themed(AppTheme.EMERALD)
+        val scroll = (OVERLAP_DP * context.resources.displayMetrics.density).toInt()
+        return render(name, AppTheme.EMERALD, longTimeline, prepare = prepare, scrollUp = scroll)
+    }
+
+    @Test
+    @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
+    fun darkPaletteCoversScrolledMessagesAndScrollsLongLists() {
+        val binding = overlapped("chat_palette_open_dark") { binding ->
+            binding.chatInput.setText(ChatFixtures.SLASH_DRAFT)
+            ChatPaletteViews(binding) {}.render(ChatPalette.entries(ChatFixtures.SLASH_DRAFT, ChatFixtures.manyCommands))
+        }
+        val row = binding.root.resources.getDimensionPixelSize(R.dimen.chat_palette_row_height)
+        assertTrue(binding.chatPalette.childCount >= 7)
+        assertTrue(binding.chatPalettePanel.height < binding.chatPalette.height)
+        assertTrue(binding.chatPalettePanel.height <= row * 5)
+        assertEquals(255, binding.chatInputPill.background?.alpha)
+        assertEquals(255, binding.chatTitlePill.background?.alpha)
+    }
+
+    @Test
+    @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
+    fun darkClosedPaletteKeepsGlassUntouched() {
+        val binding = overlapped("chat_palette_closed_dark") { binding ->
+            val palette = ChatPaletteViews(binding) {}
+            palette.render(ChatPalette.entries(ChatFixtures.SLASH_DRAFT, ChatFixtures.manyCommands))
+            palette.render(emptyList())
+        }
+        assertEquals(0, (binding.chatInputPill.background as android.graphics.drawable.ColorDrawable).color)
+        assertEquals(0, (binding.chatTitlePill.background as android.graphics.drawable.ColorDrawable).color)
+    }
+
+    @Test
+    @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
+    fun darkTracksHeaderCoversScrolledMessages() {
+        val binding = overlapped("chat_header_tracks_dark", header(ChatFixtures.tracksHeader))
+        assertEquals(1, binding.chatSessionBarStatus.lineCount)
+    }
+
     @Test
     fun paletteOpensAboveTheComposerAndFilters() {
-        val binding = interactive("chat_palette_filtered", watchTimeline) { binding ->
+        val binding = interactive("chat_palette_filtered", readingTimeline) { binding ->
             binding.chatInput.setText(ChatFixtures.RUN_DRAFT)
             ChatPaletteViews(binding) {}.render(ChatPalette.entries(ChatFixtures.RUN_DRAFT, ChatFixtures.commands, ChatFixtures.NOON, ZoneOffset.ofHours(5)))
         }
         assertEquals(View.VISIBLE, binding.chatPalette.visibility)
         assertEquals(2, binding.chatPalette.childCount)
-        interactive("chat_palette_open", watchTimeline) { binding ->
+        val open = interactive("chat_palette_open", readingTimeline) { binding ->
             binding.chatInput.setText(ChatFixtures.SLASH_DRAFT)
             ChatPaletteViews(binding) {}.render(ChatPalette.entries(ChatFixtures.SLASH_DRAFT, ChatFixtures.commands))
         }
+        assertEquals(open.chatPanel.width, open.chatPalettePanel.width)
+        assertEquals(open.chatPalettePanel.bottom + open.chatPanel.resources.getDimensionPixelSize(R.dimen.chat_floating_gap), open.chatComposeRow.top)
     }
 
     @Test
     fun watchHeaderIdleAndRunning() {
-        val idle = interactive("chat_header_watch_idle", watchTimeline, header(ChatFixtures.watchHeader()))
+        val idle = interactive("chat_header_watch_idle", readingTimeline, header(ChatFixtures.watchHeader()))
         assertEquals(View.VISIBLE, idle.chatSessionBar.visibility)
         assertEquals("следующий запуск сегодня в 06:07", idle.chatSessionBarStatus.text.toString())
         assertTrue(idle.chatSessionBarAction.isEnabled)
-        val running = interactive("chat_header_watch_running", watchTimeline, header(ChatFixtures.watchHeader(running = true)))
+        val running = interactive("chat_header_watch_running", readingTimeline, header(ChatFixtures.watchHeader(running = true)))
         assertEquals("следующий запуск сегодня в 06:07 · выполняется", running.chatSessionBarStatus.text.toString())
         assertEquals(false, running.chatSessionBarAction.isEnabled)
-        val failed = interactive("chat_header_watch_failed", watchTimeline, header(ChatFixtures.watchHeader(error = "таймаут")))
+        val failed = interactive("chat_header_watch_failed", readingTimeline, header(ChatFixtures.watchHeader(error = "таймаут")))
         assertTrue(failed.chatSessionBarStatus.text.endsWith("ошибка: таймаут"))
     }
 
     @Test
     fun tracksHeaderShowsCountsAndSync() {
-        val binding = interactive("chat_header_tracks", watchTimeline, header(ChatFixtures.tracksHeader))
-        assertEquals("Ждут меня 2 · Ждут других 1 · В работе 4", binding.chatSessionBarStatus.text.toString())
+        val binding = interactive("chat_header_tracks", readingTimeline, header(ChatFixtures.tracksHeader))
+        assertEquals("Ждут меня 4 · Ждут других 8 · В работе 4", binding.chatSessionBarStatus.text.toString())
+        assertEquals(1, binding.chatSessionBarStatus.lineCount)
         assertEquals("Синхронизировать", binding.chatSessionBarAction.text.toString())
     }
 
@@ -358,6 +409,7 @@ class ChatScreenshotTest {
     }
 
     private companion object {
+        const val OVERLAP_DP = 180f
         const val PNG_QUALITY = 100
         const val PHOTO_WIDTH = 640
         const val PHOTO_HEIGHT = 480

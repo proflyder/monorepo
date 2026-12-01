@@ -102,6 +102,13 @@ internal object ChatFixtures {
         ),
     )
 
+    val longTrackCard = trackCard.copy(
+        title = "Сборки для клиента",
+        meta = "Ждут меня · обновлён 2026-11-30 13:45",
+        body = "Статус: Ждут меня\nСледующий шаг: Ответить на два вопроса: как сделать лучше со стороны клиента " +
+            "и как иначе выгружать сборки.\n\nОтвет в личные сообщения.\n\nПоследнее: изучаю оба вопроса, вернусь с ответом.",
+    )
+
     val doneCard = trackCard.copy(
         title = "Сертификат VPN",
         meta = "Закрыт · обновлён вчера",
@@ -248,6 +255,13 @@ internal object ChatFixtures {
         dev.proflyder.home.core.model.ChatCommand("chats", "Список чатов"),
     )
 
+    val manyCommands: List<dev.proflyder.home.core.model.ChatCommand> = commands + listOf(
+        dev.proflyder.home.core.model.ChatCommand("tracks", "Показать треки"),
+        dev.proflyder.home.core.model.ChatCommand("digest", "Собрать дайджест"),
+        dev.proflyder.home.core.model.ChatCommand("alerts", "Последние алерты"),
+        dev.proflyder.home.core.model.ChatCommand("help", "Справка по командам"),
+    )
+
     fun watchHeader(running: Boolean = false, error: String? = null) = dev.proflyder.home.core.model.ChatSessionHeader(
         sessionId = "watch-inbox",
         kind = dev.proflyder.home.core.model.ChatHeaderKind.WATCH,
@@ -265,8 +279,8 @@ internal object ChatFixtures {
         kind = dev.proflyder.home.core.model.ChatHeaderKind.TRACKS,
         title = "Треки",
         counts = listOf(
-            dev.proflyder.home.core.model.ChatStatusCount("waiting_me", "Ждут меня", 2),
-            dev.proflyder.home.core.model.ChatStatusCount("waiting_others", "Ждут других", 1),
+            dev.proflyder.home.core.model.ChatStatusCount("waiting_me", "Ждут меня", 4),
+            dev.proflyder.home.core.model.ChatStatusCount("waiting_others", "Ждут других", 8),
             dev.proflyder.home.core.model.ChatStatusCount("in_progress", "В работе", 4),
         ),
         actions = listOf(
