@@ -56,6 +56,8 @@ pub struct WatchConfig {
     pub session: Option<String>,
     #[serde(default)]
     pub telegram_chat: Option<ChatRef>,
+    #[serde(default)]
+    pub telegram_threads: bool,
     #[serde(skip)]
     pub split_phases: BTreeSet<String>,
 }
@@ -94,7 +96,8 @@ impl ChatRef {
         }
     }
 
-    fn is_valid(&self) -> bool {
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
         if self.id().is_some_and(|id| id != 0) {
             return true;
         }
@@ -498,6 +501,11 @@ pub fn validate(config: &InstanceConfig) -> Result<(), String> {
                     "watches.{id}: telegram_chat needs the telegram block of the instance"
                 ));
             }
+        }
+        if watch.telegram_threads && watch.telegram_chat.is_none() {
+            return Err(format!(
+                "watches.{id}: telegram_threads needs telegram_chat"
+            ));
         }
     }
     Ok(())

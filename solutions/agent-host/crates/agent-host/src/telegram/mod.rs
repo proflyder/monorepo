@@ -704,6 +704,14 @@ impl TelegramBot {
                 if let Some(id) = update["update_id"].as_i64() {
                     offset = offset.max(id + 1);
                 }
+                if self
+                    .host
+                    .threads
+                    .get()
+                    .is_some_and(|threads| threads.observe(&update))
+                {
+                    continue;
+                }
                 let card_chats = self
                     .watches
                     .as_ref()

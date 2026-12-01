@@ -115,6 +115,8 @@ pub struct ChatConfig {
 #[serde(deny_unknown_fields)]
 pub struct AlertsConfig {
     pub title: String,
+    #[serde(default)]
+    pub telegram_chat: Option<crate::watch::ChatRef>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -712,6 +714,17 @@ impl InstanceConfig {
             && alerts.title.trim().is_empty()
         {
             return invalid("chat.alerts needs a title".into());
+        }
+        if let Some(target) = self
+            .chat
+            .alerts
+            .as_ref()
+            .and_then(|alerts| alerts.telegram_chat.as_ref())
+            && !target.is_valid()
+        {
+            return invalid(
+                "chat.alerts.telegram_chat must be a numeric chat id or @username".into(),
+            );
         }
         if let Some(egress) = &self.egress {
             if !is_loopback(&egress.listen) {
