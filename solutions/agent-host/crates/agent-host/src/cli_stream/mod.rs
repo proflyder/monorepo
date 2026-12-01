@@ -109,7 +109,7 @@ impl CliStreamRunner {
     }
 }
 
-pub const SUGGESTIONS_RULE: &str = "You may end a reply with up to 3 short follow-ups the owner is likely to tap, on the last line as [[suggest: first | second | /command]]. Each is at most 40 characters and is sent as the owner's next message when tapped. Skip the line when no follow-up is obvious.";
+pub const SUGGESTIONS_RULE: &str = "You may end a reply with up to 3 short follow-ups the owner is likely to tap, on the last line as [[suggest: Short Russian phrase | Another phrase => /command args]]. Each label is a human phrase of at most 40 characters, never a raw command; a tap sends the label, or the text after => when given. Skip the line when no follow-up is obvious.";
 
 pub fn prepare_prompts(config: &InstanceConfig) -> Result<BTreeMap<String, PathBuf>, RunnerError> {
     let read = |path: &Path| {

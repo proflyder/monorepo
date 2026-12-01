@@ -1729,13 +1729,15 @@ fn the_card_column_is_added_to_an_existing_database() {
 #[test]
 fn suggestions_are_parsed_and_stripped_from_the_reply() {
     use super::suggestions::{Suggestion, SuggestionKind, strip, visible_prefix};
-    let found = strip("Готово, два элемента.\n\n[[suggest: Показать ещё | /run inbox |  | Нет]]\n");
+    let found = strip(
+        "Готово, два элемента.\n\n[[suggest: Показать ещё | Запустить снова => /run inbox | /run raw |  | Нет]]\n",
+    );
     assert_eq!(found.text, "Готово, два элемента.");
     assert_eq!(
         found.suggestions,
         vec![
             Suggestion::new("Показать ещё", "Показать ещё"),
-            Suggestion::new("/run inbox", "/run inbox"),
+            Suggestion::new("Запустить снова", "/run inbox"),
             Suggestion::new("Нет", "Нет"),
         ]
     );
@@ -1758,8 +1760,10 @@ fn suggestions_are_parsed_and_stripped_from_the_reply() {
         assert_eq!(kept.text, untouched);
         assert!(kept.suggestions.is_empty());
     }
-    assert_eq!(visible_prefix("Ответ\n[[sugg"), "Ответ\n[[sugg");
-    assert_eq!(visible_prefix("Ответ\n[[suggest: a |"), "Ответ");
+    assert_eq!(visible_prefix("Ответ\n[[sugg"), "Ответ\n");
+    assert_eq!(visible_prefix("Ответ\n[[suggest: a |"), "Ответ\n");
+    assert_eq!(visible_prefix("Ответ ["), "Ответ ");
+    assert_eq!(visible_prefix("Ответ [ссылка]"), "Ответ [ссылка]");
     let decoded: Suggestion =
         serde_json::from_value(json!({"label": "x", "text": "y", "kind": "future", "extra": 1}))
             .expect("forward compatible");
@@ -1770,16 +1774,30 @@ fn suggestions_are_parsed_and_stripped_from_the_reply() {
 async fn a_reply_with_suggestions_stores_them_and_strips_the_marker() {
     let store = Arc::new(Store::in_memory().expect("store"));
     let turns = ScriptedTurns::with(vec![vec![
-        TurnEvent::Delta("Нашёл два.".to_owned()),
-        TurnEvent::Completed("Нашёл два.\n[[suggest: Показать ещё | /run inbox]]".to_owned()),
+        TurnEvent::Delta("Нашёл два.\n[".to_owned()),
+        TurnEvent::Delta("[suggest: Показать ещё | Запустить ".to_owned()),
+        TurnEvent::Delta("снова => /run inbox]]".to_owned()),
+        TurnEvent::Completed(
+            "Нашёл два.\n[[suggest: Показать ещё | Запустить снова => /run inbox]]".to_owned(),
+        ),
     ]]);
     let chat = chat_with(Arc::clone(&store), turns);
     let app = super::router::<()>(Arc::clone(&chat));
+    let mut events = chat.subscribe();
     let sent = chat
         .send(&request("c-1", "что нового?", None))
         .expect("send");
     let reply = settled(&chat, &sent.reply.id).await;
+    let mut streamed = String::new();
+    while let Ok(event) = events.try_recv() {
+        if let Event::Delta(delta) = event {
+            assert_eq!(delta.offset, super::utf16_len(&streamed));
+            streamed.push_str(&delta.text);
+        }
+    }
+    assert_eq!(streamed, "Нашёл два.\n");
     assert_eq!(reply.text, "Нашёл два.");
+    assert_eq!(reply.suggestions[1].label, "Запустить снова");
     assert_eq!(reply.suggestions.len(), 2);
     assert_eq!(reply.suggestions[1].text, "/run inbox");
     let (status, page) = call(&app, "GET", "/v1/chat/messages", None).await;

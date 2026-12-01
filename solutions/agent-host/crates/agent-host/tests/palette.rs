@@ -471,7 +471,7 @@ async fn a_watch_run_pushes_header_updates_and_a_second_run_is_refused() {
         .iter()
         .map(|suggestion| suggestion.label.as_str())
         .collect();
-    assert_eq!(labels, ["Показать ещё", "/run inbox"]);
+    assert_eq!(labels, ["Показать ещё", "Запустить снова"]);
     assert_eq!(summary.suggestions[1].text, "/run inbox");
     harness.runner.script(FakeReply::Hang);
     let (status, _) = harness
@@ -540,9 +540,19 @@ async fn tracks_changes_and_sync_push_the_tracks_header() {
 #[tokio::test]
 async fn telegram_replies_offer_suggestions_that_send_their_text() {
     let harness = Harness::start().await;
-    harness.runner.script(FakeReply::Text(
-        "Ответ готов.\n[[suggest: Подробнее | /run inbox]]".to_owned(),
-    ));
+    let full = "Ответ готов.\n[[suggest: Подробнее | Запустить снова => /run inbox]]";
+    harness.runner.script(FakeReply::Events(vec![
+        agent_host::Event::TextDelta {
+            text: "Ответ готов.\n[".to_owned(),
+        },
+        agent_host::Event::TextDelta {
+            text: "[suggest: Подробнее | Запустить снова => /run inbox]]".to_owned(),
+        },
+        agent_host::Event::Completed {
+            text: full.to_owned(),
+            usage: None,
+        },
+    ]));
     harness.api.push(json!({
         "update_id": 3000,
         "message": { "message_id": 77, "chat": { "id": OWNER, "type": "private" }, "from": { "id": OWNER }, "text": "что нового?" },
@@ -564,7 +574,7 @@ async fn telegram_replies_offer_suggestions_that_send_their_text() {
         buttons,
         [
             ("Подробнее".to_owned(), "say:Подробнее".to_owned()),
-            ("/run inbox".to_owned(), "say:/run inbox".to_owned())
+            ("Запустить снова".to_owned(), "say:/run inbox".to_owned())
         ]
     );
     let reply_id = markup["message_id"].as_i64().unwrap();
@@ -575,7 +585,18 @@ async fn telegram_replies_offer_suggestions_that_send_their_text() {
         .filter_map(|edit| edit["text"].as_str().map(str::to_owned))
         .collect();
     assert_eq!(shown.last().map(String::as_str), Some("Ответ готов."));
-    assert!(shown.iter().all(|text| !text.contains("[[suggest")));
+    let sent: Vec<String> = harness
+        .api
+        .calls("sendMessage")
+        .iter()
+        .filter_map(|body| body["text"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        shown
+            .iter()
+            .chain(&sent)
+            .all(|text| !text.contains("[[") && !text.ends_with('['))
+    );
     harness
         .runner
         .script(FakeReply::Text("Подробности.".to_owned()));

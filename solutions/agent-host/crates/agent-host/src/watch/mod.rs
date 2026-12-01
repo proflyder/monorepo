@@ -235,10 +235,9 @@ impl Drop for Running {
 
 #[must_use]
 pub fn summary_suggestions(id: &str) -> Vec<Suggestion> {
-    let run = format!("/run {id}");
     vec![
         Suggestion::new(text::MORE_LABEL, text::MORE_REQUEST),
-        Suggestion::new(run.clone(), run),
+        Suggestion::new(text::RUN_AGAIN_LABEL, format!("/run {id}")),
     ]
 }
 

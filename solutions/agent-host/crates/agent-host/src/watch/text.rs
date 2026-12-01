@@ -64,3 +64,4 @@ pub const NO_ANSWER_REASON: &str = "нет ответа";
 pub const RUN_NOW_LABEL: &str = "Запустить сейчас";
 pub const MORE_LABEL: &str = "Показать ещё";
 pub const MORE_REQUEST: &str = "Покажи ещё";
+pub const RUN_AGAIN_LABEL: &str = "Запустить снова";

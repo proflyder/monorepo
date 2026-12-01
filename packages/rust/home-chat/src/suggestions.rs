@@ -5,6 +5,8 @@ pub const MAX_SUGGESTION_CHARS: usize = 40;
 pub const MARKER_OPEN: &str = "[[suggest:";
 pub const MARKER_CLOSE: &str = "]]";
 pub const MARKER_SEPARATOR: char = '|';
+pub const LABEL_SEPARATOR: &str = "=>";
+const HOLD_FROM: &str = "[[";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -39,10 +41,15 @@ impl Suggestion {
     }
 
     #[must_use]
-    pub fn of_text(text: &str) -> Option<Self> {
-        let text = text.trim();
-        let fits = !text.is_empty() && text.chars().count() <= MAX_SUGGESTION_CHARS;
-        fits.then(|| Self::new(text, text))
+    pub fn of_text(raw: &str) -> Option<Self> {
+        let (label, text) = raw
+            .split_once(LABEL_SEPARATOR)
+            .map_or((raw.trim(), raw.trim()), |(label, text)| {
+                (label.trim(), text.trim())
+            });
+        let fits = |value: &str| !value.is_empty() && value.chars().count() <= MAX_SUGGESTION_CHARS;
+        let human = !label.starts_with('/');
+        (fits(label) && fits(text) && human).then(|| Self::new(label, text))
     }
 }
 
@@ -84,7 +91,8 @@ pub fn strip(reply: &str) -> Stripped {
 
 #[must_use]
 pub fn visible_prefix(streamed: &str) -> &str {
-    streamed
-        .rfind(MARKER_OPEN)
-        .map_or(streamed, |start| streamed[..start].trim_end())
+    if let Some(start) = streamed.rfind(HOLD_FROM) {
+        return &streamed[..start];
+    }
+    streamed.strip_suffix('[').unwrap_or(streamed)
 }

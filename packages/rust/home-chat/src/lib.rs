@@ -1143,7 +1143,12 @@ impl Chat {
                 }
                 self.ensure_title(&request.session_id);
             }
-            TurnEvent::Failed(key) => self.update(reply_id, Some(text), Status::Failed, Some(key)),
+            TurnEvent::Failed(key) => self.update(
+                reply_id,
+                Some(suggestions::visible_prefix(text)),
+                Status::Failed,
+                Some(key),
+            ),
             TurnEvent::Delta(_) | TurnEvent::Tool { .. } => {}
         }
     }
@@ -1190,19 +1195,24 @@ impl Chat {
         delta: &str,
         persisted: &mut Instant,
     ) {
-        let offset = utf16_len(text);
+        let shown = suggestions::visible_prefix(text).len();
+        let offset = utf16_len(&text[..shown]);
         text.push_str(delta);
-        self.set_live(reply_id, Some(text.clone()));
-        self.publish(Event::Delta(Delta {
-            id: reply_id.to_owned(),
-            session_id: request.session_id.clone(),
-            offset,
-            text: delta.to_owned(),
-        }));
+        let visible = suggestions::visible_prefix(text);
+        let fresh = visible.get(shown..).unwrap_or_default();
+        self.set_live(reply_id, Some(visible.to_owned()));
+        if !fresh.is_empty() {
+            self.publish(Event::Delta(Delta {
+                id: reply_id.to_owned(),
+                session_id: request.session_id.clone(),
+                offset,
+                text: fresh.to_owned(),
+            }));
+        }
         if persisted.elapsed() >= PERSIST_EVERY {
             *persisted = Instant::now();
             let update = Update {
-                text: Some(text),
+                text: Some(visible),
                 status: Status::Streaming,
                 error: None,
                 now: (self.now)(),

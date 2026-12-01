@@ -276,6 +276,6 @@ internal object ChatFixtures {
 
     val suggestions = listOf(
         dev.proflyder.home.core.model.ChatSuggestion("Показать ещё", "Покажи ещё"),
-        dev.proflyder.home.core.model.ChatSuggestion("/run inbox", "/run inbox"),
+        dev.proflyder.home.core.model.ChatSuggestion("Запустить снова", "/run inbox"),
     )
 }
