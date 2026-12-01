@@ -185,6 +185,8 @@ impl ConfigReload {
             && let Some(watches) = self.host.watches.get()
         {
             watches.replace(next.clone());
+            let checked = Arc::clone(watches);
+            tokio::spawn(async move { checked.check_targets().await });
         }
         let event = match &decision {
             Decision::Unchanged => return decision,

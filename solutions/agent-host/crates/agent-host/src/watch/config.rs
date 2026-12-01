@@ -54,8 +54,60 @@ pub struct WatchConfig {
     pub reasoning: Option<String>,
     #[serde(default)]
     pub session: Option<String>,
+    #[serde(default)]
+    pub telegram_chat: Option<ChatRef>,
     #[serde(skip)]
     pub split_phases: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum ChatRef {
+    Id(i64),
+    Name(String),
+}
+
+impl ChatRef {
+    #[must_use]
+    pub fn id(&self) -> Option<i64> {
+        match self {
+            Self::Id(id) => Some(*id),
+            Self::Name(name) => name.trim().parse().ok(),
+        }
+    }
+
+    #[must_use]
+    pub fn chat_id(&self) -> serde_json::Value {
+        match (self.id(), self) {
+            (Some(id), _) => serde_json::Value::from(id),
+            (None, Self::Name(name)) => serde_json::Value::from(name.trim()),
+            (None, Self::Id(id)) => serde_json::Value::from(*id),
+        }
+    }
+
+    #[must_use]
+    pub fn label(&self) -> String {
+        match (self.id(), self) {
+            (Some(id), _) => id.to_string(),
+            (None, Self::Name(name)) => name.trim().to_owned(),
+            (None, Self::Id(id)) => id.to_string(),
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        if self.id().is_some_and(|id| id != 0) {
+            return true;
+        }
+        match self {
+            Self::Name(name) => name.trim().strip_prefix('@').is_some_and(|handle| {
+                (4..=32).contains(&handle.len())
+                    && handle
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            }),
+            Self::Id(_) => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -434,6 +486,18 @@ pub fn validate(config: &InstanceConfig) -> Result<(), String> {
         }
         if !watch.connectors.is_empty() {
             check_connectors(config, &format!("watches.{id}"))?;
+        }
+        if let Some(target) = &watch.telegram_chat {
+            if !target.is_valid() {
+                return Err(format!(
+                    "watches.{id}: telegram_chat must be a numeric chat id or @username"
+                ));
+            }
+            if config.telegram.is_none() {
+                return Err(format!(
+                    "watches.{id}: telegram_chat needs the telegram block of the instance"
+                ));
+            }
         }
     }
     Ok(())

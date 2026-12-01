@@ -17,6 +17,8 @@ use crate::watch::{
 const CHAT_OF: &str = "card.chat.";
 const KEY_OF: &str = "card.key.";
 const LAST_LOCAL: &str = "card.local";
+const REMOTE_OF: &str = "card.remote.";
+const REMOTE_KEY: &str = "card.remote-key.";
 const CLIENT_PREFIX: &str = "card-";
 const FAILURE_REASON_CHARS: usize = 200;
 const SENT_MARKERS: [&str; 2] = ["sent", "отправлен"];
@@ -145,6 +147,47 @@ fn local_key(host: &Host) -> i64 {
     next
 }
 
+pub struct Published {
+    pub key: Option<i64>,
+    pub fell_back: bool,
+}
+
+fn remember_remote(host: &Host, key: i64, chat: i64, message: i64) {
+    let stored = host
+        .store
+        .set_setting(&format!("{REMOTE_OF}{key}"), &format!("{chat}:{message}"))
+        .and_then(|()| {
+            host.store
+                .set_setting(&format!("{REMOTE_KEY}{chat}.{message}"), &key.to_string())
+        });
+    if let Err(error) = stored {
+        eprintln!(
+            "{}",
+            json!({ "event": "card_not_linked", "key": key, "error": error.to_string() })
+        );
+    }
+}
+
+#[must_use]
+pub fn remote_of(host: &Host, key: i64) -> Option<(i64, i64)> {
+    let raw = host
+        .store
+        .setting(&format!("{REMOTE_OF}{key}"))
+        .ok()
+        .flatten()?;
+    let (chat, message) = raw.split_once(':')?;
+    Some((chat.parse().ok()?, message.parse().ok()?))
+}
+
+#[must_use]
+pub fn remote_key(host: &Host, chat: i64, message: i64) -> Option<i64> {
+    host.store
+        .setting(&format!("{REMOTE_KEY}{chat}.{message}"))
+        .ok()
+        .flatten()
+        .and_then(|raw| raw.parse().ok())
+}
+
 pub async fn publish(
     host: &Host,
     chat: &Chat,
@@ -153,6 +196,19 @@ pub async fn publish(
     card: &Card,
     notify: bool,
 ) -> Option<i64> {
+    publish_card(host, chat, delivery, session, card, notify)
+        .await
+        .key
+}
+
+pub async fn publish_card(
+    host: &Host,
+    chat: &Chat,
+    delivery: Option<Arc<dyn Delivery>>,
+    session: &str,
+    card: &Card,
+    notify: bool,
+) -> Published {
     let posted = chat
         .post_card(session, &card.text, &card.view, notify)
         .inspect_err(|key| {
@@ -162,15 +218,35 @@ pub async fn publish(
             );
         })
         .ok();
-    let sent = match delivery {
-        Some(delivery) => delivery.card(card).await,
-        None => None,
+    let mut fell_back = false;
+    let sent = match (delivery, card.chat) {
+        (None, _) => None,
+        (Some(delivery), None) => delivery.card(card).await,
+        (Some(delivery), Some(remote)) => {
+            if let Some(message) = delivery.card(card).await {
+                let key = local_key(host);
+                remember_remote(host, key, remote, message);
+                if let Some(posted) = &posted {
+                    link(host, key, &posted.id);
+                }
+                return Published {
+                    key: Some(key),
+                    fell_back,
+                };
+            }
+            fell_back = true;
+            let owner = Card {
+                chat: None,
+                ..card.clone()
+            };
+            delivery.card(&owner).await
+        }
     };
-    let key = sent.or_else(|| posted.as_ref().map(|_| local_key(host)))?;
-    if let Some(message) = &posted {
+    let key = sent.or_else(|| posted.as_ref().map(|_| local_key(host)));
+    if let (Some(key), Some(message)) = (key, &posted) {
         link(host, key, &message.id);
     }
-    Some(key)
+    Published { key, fell_back }
 }
 
 pub async fn settle(
@@ -188,8 +264,16 @@ pub async fn settle(
         return Some(message);
     }
     let updated = chat.update_card(&id, None, &next).ok()?;
-    if let Some(delivery) = delivery.filter(|_| key > 0) {
-        delivery.update(key, &updated.text, &next).await;
+    match (delivery, remote_of(host, key)) {
+        (Some(delivery), Some((remote, message))) => {
+            delivery
+                .update_in(remote, message, &updated.text, &next)
+                .await;
+        }
+        (Some(delivery), None) if key > 0 => {
+            delivery.update(key, &updated.text, &next).await;
+        }
+        _ => {}
     }
     Some(updated)
 }

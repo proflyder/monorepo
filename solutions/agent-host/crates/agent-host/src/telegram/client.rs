@@ -144,9 +144,16 @@ impl TelegramClient {
             .ok_or(TelegramError::Decode("sendMessage"))
     }
 
+    pub async fn get_chat(&self, chat: &Value) -> Result<i64, TelegramError> {
+        let result = self.call("getChat", &json!({ "chat_id": chat })).await?;
+        result["id"]
+            .as_i64()
+            .ok_or(TelegramError::Decode("getChat"))
+    }
+
     pub async fn send_rich(
         &self,
-        chat: i64,
+        chat: impl serde::Serialize,
         part: &crate::markup::Part,
         keyboard: &Value,
         reply_to: Option<i64>,
@@ -208,7 +215,7 @@ impl TelegramClient {
 
     pub async fn edit_rich(
         &self,
-        chat: i64,
+        chat: impl serde::Serialize,
         message: i64,
         part: &crate::markup::Part,
         keyboard: &Value,
@@ -240,7 +247,7 @@ impl TelegramClient {
 
     pub async fn edit_keyboard(
         &self,
-        chat: i64,
+        chat: impl serde::Serialize,
         message: i64,
         keyboard: &Value,
     ) -> Result<(), TelegramError> {

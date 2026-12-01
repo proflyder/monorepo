@@ -688,6 +688,7 @@ fn digest_card(summary: &str) -> Card {
         actions: vec![("draft".to_owned(), "Draft a reply".to_owned())],
         reply_to: Some(7),
         view: home_chat::model::Card::default(),
+        chat: None,
     }
 }
 

@@ -40,6 +40,7 @@ pub const KIND_UNPARSABLE: &str = "ответ не разобран как JSON"
 pub const KIND_NEEDS_AUTH: &str = "нужен вход";
 pub const KIND_TOOL_MISSING: &str = "нет инструмента";
 pub const KIND_OTHER: &str = "проблема";
+pub const KIND_DELIVERY: &str = "чат Telegram недоступен, карточки идут владельцу";
 
 pub const REPLY_LABEL: &str = "**Ответ** в {target}:";
 pub const REPLY_DM: &str = "DM";
@@ -61,3 +62,6 @@ pub const SENDING_NOTE: &str = "Отправка ответа…";
 pub const SENT_NOTE: &str = "Ответ отправлен";
 pub const SEND_FAILED_NOTE: &str = "Не удалось отправить: {reason}";
 pub const NO_ANSWER_REASON: &str = "нет ответа";
+pub const NO_TELEGRAM_TEXT: &str = "Telegram не настроен";
+pub const CHAT_SEND_FAILED_TEXT: &str = "бот не смог отправить сообщение в чат";
+pub const CHAT_UNCHECKED_TEXT: &str = "чат ещё не проверен";
