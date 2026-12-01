@@ -99,7 +99,7 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
         render({ HeaderStatus(it.activeTool, it.stoppableReplyId != null) }, ::renderStatusLine)
         render(ChatUiState::recording, ::renderRecording)
         render(ChatUiState::items, ::renderItems)
-        render(ChatUiState::header, ChatSessionBar(binding) { dispatch(ChatIntent.HeaderAction(it)) }::render)
+        render({ SessionToolbar(it.header, it.activeTool != null || it.stoppableReplyId != null) }, ChatSessionBar(binding) { dispatch(ChatIntent.HeaderAction(it)) }::render)
         render(ChatUiState::palette, ChatPaletteViews(binding) { dispatch(ChatIntent.PickCommand(it)) }::render)
     }
 
