@@ -220,6 +220,7 @@
 | Случай | Решение | Тест |
 |---|---|---|
 | ручной запуск во время планового и наоборот | резерв до старта задачи; ручной — `busy`, плановый — пауза 5 с и повтор | `a_started_run_is_reserved_before_it_spawns`, `unknown_and_concurrent_runs_are_refused` (watches.rs) |
+| ход сессии прогона не дождался освобождения сессии за `timeout` | прогон пропускается тихо: `last_notes` = «Skipped: …», событие `watch_run_skipped_busy`, ошибки исполнителя нет | `a_turn_that_cannot_wait_reports_busy_instead_of_starting` (session_ids.rs) |
 | два `/run` подряд, неизвестный id, список | второй — «уже выполняется», неизвестный — «Нет наблюдения», `/run` — список с `next_run` или «выполняется сейчас» | `the_run_command_lists_starts_and_reports_busy` |
 | запуск при остановке пода | ход прерывается, состояние не пишется, якорь прежний, резерв снимается | `an_interrupted_run_keeps_the_schedule_anchor` |
 | ручной запуск спящего наблюдения | всегда полный опрос; `sleep_until` пересчитывается по ответу | `sleep_until_holds_scheduled_runs_but_not_manual_or_due_followups` (watches.rs) |

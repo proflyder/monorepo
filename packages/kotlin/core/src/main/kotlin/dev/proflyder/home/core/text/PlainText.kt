@@ -1,6 +1,6 @@
-package dev.proflyder.home.feature.chat.presentation.sessions
+package dev.proflyder.home.core.text
 
-internal object PreviewText {
+object PlainText {
     private val fence = Regex("^(```|~~~).*")
     private val rule = Regex("^[-*_=\\s]{3,}$")
     private val blockMarker = Regex("^(#{1,6}\\s+|>\\s*|[-*+•]\\s+(\\[[ xX]]\\s+)?|\\d+[.)]\\s+)")
@@ -10,13 +10,16 @@ internal object PreviewText {
     private val edgeUnderscore = Regex("(?<![\\p{L}\\p{N}])_+|_+(?![\\p{L}\\p{N}])")
     private val spaces = Regex("\\s+")
 
-    fun plain(text: String): String =
+    fun firstLine(text: String): String = plainLines(text).firstOrNull().orEmpty()
+
+    fun lines(text: String): String = plainLines(text).joinToString("\n")
+
+    private fun plainLines(text: String): Sequence<String> =
         text.lineSequence()
             .map(String::trim)
             .filterNot(::isDecoration)
             .map(::plainLine)
-            .firstOrNull(String::isNotEmpty)
-            .orEmpty()
+            .filter(String::isNotEmpty)
 
     private fun isDecoration(line: String): Boolean = fence.matches(line) || rule.matches(line)
 

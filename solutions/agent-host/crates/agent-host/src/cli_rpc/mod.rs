@@ -774,7 +774,9 @@ impl Runner for CliRpcRunner {
         input: TurnInput,
     ) -> BoxFuture<'_, Result<TurnStream, RunnerError>> {
         Box::pin(async move {
-            let mut guard = self.sessions.begin_turn(&id)?;
+            let wait =
+                Duration::from_millis(self.shared.process.turn_timeout_ms) + self.shared.grace();
+            let mut guard = self.sessions.queue_turn(&id, wait).await?;
             if !self.shared.channels.contains_key(&guard.handle.channel) {
                 return Err(RunnerError::UnknownChannel(guard.handle.channel.clone()));
             }

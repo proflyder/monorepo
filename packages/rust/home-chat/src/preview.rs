@@ -12,11 +12,19 @@ pub fn card_preview(card: &Card) -> String {
 
 #[must_use]
 pub fn plain_preview(text: &str) -> String {
+    plain_lines(text).next().unwrap_or_default()
+}
+
+#[must_use]
+pub fn plain_text(text: &str) -> String {
+    plain_lines(text).collect::<Vec<_>>().join("\n")
+}
+
+fn plain_lines(text: &str) -> impl Iterator<Item = String> + '_ {
     text.lines()
         .filter(|line| !is_decoration(line.trim()))
         .map(plain_line)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
+        .filter(|line| !line.is_empty())
 }
 
 fn is_decoration(line: &str) -> bool {
