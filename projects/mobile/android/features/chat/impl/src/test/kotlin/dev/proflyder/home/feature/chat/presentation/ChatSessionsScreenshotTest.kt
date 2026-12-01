@@ -32,6 +32,7 @@ import dev.proflyder.home.core.ui.ContentInsets
 import dev.proflyder.home.core.ui.applyContentInsets
 import dev.proflyder.home.core.ui.pinAboveKeyboard
 import dev.proflyder.home.feature.chat.ChatFixtures
+import dev.proflyder.home.feature.chat.PreviewFixtures
 import dev.proflyder.home.feature.chat.data.ChatTimeline
 import dev.proflyder.home.feature.chat.impl.R
 import dev.proflyder.home.feature.chat.impl.databinding.FragmentChatBinding
@@ -116,6 +117,23 @@ class ChatSessionsScreenshotTest {
         val binding = sessionList("chat-sessions-light")
         val active = ChatFixtures.sessions.count { !it.archived }
         assertEquals(HEADER_AND_ARCHIVE + active, binding.chatSessionsList.adapter?.itemCount)
+    }
+
+    @Test
+    fun markdownPreviewsArePlain() {
+        val context = ChatShots.themed(AppTheme.EMERALD)
+        val binding = pageView(context, null, PreviewFixtures.markdownSessions)
+        show("chat-sessions-markdown-preview-light", binding.root)
+        val list = binding.chatSessionsList
+        val shown = (HEADER_ONLY until HEADER_ONLY + PreviewFixtures.markdownSessions.size).map { position ->
+            list.findViewHolderForAdapterPosition(position)?.itemView?.findViewById<TextView>(R.id.chat_session_preview)?.text.toString()
+        }
+        val expected = listOf(
+            PreviewFixtures.cases[0].plain,
+            context.getString(R.string.chat_session_preview_me, PreviewFixtures.cases[3].plain),
+            PreviewFixtures.cases[4].plain,
+        )
+        assertEquals(expected, shown)
     }
 
     @Test
