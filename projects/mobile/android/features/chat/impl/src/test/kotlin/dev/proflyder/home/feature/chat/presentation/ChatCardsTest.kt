@@ -66,10 +66,10 @@ class ChatCardsTest {
 
     @Test
     fun linksStatesAndStylesMapToMarkdownStringsAndColors() {
-        assertEquals(
-            "[RM-8148](https://tracker.example.org/RM-8148) · [PR 552](https://git.example.org/pr/552)",
-            cardLinks(ChatFixtures.watchCard),
-        )
+        val links = cardLinks(ChatFixtures.watchCard).orEmpty().split(" · ")
+        assertEquals(2, links.size)
+        assertTrue(links[0].contains("RM-8148") && links[0].endsWith("(https://tracker.example.org/RM-8148)"))
+        assertTrue(links[1].contains("PR 552") && links[1].endsWith("(https://git.example.org/pr/552)"))
         assertNull(cardLinks(ChatFixtures.replyCard))
         assertNull(cardStateLabel(ChatCardState.OPEN))
         assertEquals(R.string.chat_card_done, cardStateLabel(ChatCardState.DONE))

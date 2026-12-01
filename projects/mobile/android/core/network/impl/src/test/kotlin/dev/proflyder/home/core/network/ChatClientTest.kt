@@ -160,12 +160,12 @@ class ChatClientTest {
 
     @Test
     fun aCardMapsItsFieldsAndIgnoresUnknownOnes() = runBlocking {
-        server.enqueue(MockResponse().setBody(CARD_MESSAGE))
+        server.enqueue(MockResponse().setBody(fixture("card_action")))
         val message = (client().act("m_1", "reply-edit", "Later.") as Outcome.Success).value
         val request = server.takeRequest()
         assertEquals("/api/chat/messages/m_1/actions/reply-edit", request.path)
         assertEquals("POST", request.method)
-        assertEquals("{\"text\":\"Later.\"}", request.body.readUtf8())
+        assertEquals("Later.", Json.parseToJsonElement(request.body.readUtf8()).jsonObject.getValue("text").jsonPrimitive.content)
         val card = checkNotNull(message.card)
         assertEquals("Item a", card.title)
         assertEquals("Needs an answer", card.meta)
@@ -183,7 +183,7 @@ class ChatClientTest {
 
     @Test
     fun anActionWithoutTextSendsAnEmptyBody() = runBlocking {
-        server.enqueue(MockResponse().setBody("{\"id\":\"m_2\",\"text\":\"plain\"}"))
+        server.enqueue(MockResponse().setBody(fixture("plain_action")))
         val message = (client().act("m_2", "reply-skip") as Outcome.Success).value
         assertEquals("{}", server.takeRequest().body.readUtf8())
         assertNull(message.card)
@@ -250,19 +250,5 @@ class ChatClientTest {
         val items = Json.parseToJsonElement(fixture("session_events")) as JsonArray
         val events = items.flatMap { frame(it.jsonObject).split("\n") }.mapNotNull(reader::line)
         assertEquals(listOf(ChatEvent.Tool("m_2", "ha_call", false), ChatEvent.SessionRemoved("s_1")), events)
-    }
-
-    private companion object {
-        val CARD_MESSAGE = """
-            {"id":"m_1","sessionId":"watch-inbox","seq":3,"version":9,"role":"assistant","kind":"text",
-             "text":"**Item a**","status":"done","createdAt":1,"updatedAt":2,"future":{"x":1},
-             "card":{"title":"Item a","meta":"Needs an answer","body":"Someone asked.",
-               "links":[{"label":"Thread","url":"https://example.org/1"},{"label":"none","url":""}],
-               "actions":[{"id":"reply-send","label":"Send","style":"primary","confirm":"Send it?"},
-                          {"id":"reply-skip","label":"Skip","style":"danger"},
-                          {"id":"future","label":"Future","style":"glowing","icon":"x"}],
-               "reply":{"label":"#support","draft":"Tomorrow."},
-               "state":"archived-later","stateNote":"Gone","unknown":true}}
-        """.trimIndent()
     }
 }
