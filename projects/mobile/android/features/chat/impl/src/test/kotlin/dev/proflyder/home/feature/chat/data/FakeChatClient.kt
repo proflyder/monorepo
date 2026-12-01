@@ -135,7 +135,8 @@ internal class FakeChatClient : ChatClient {
 
     override suspend fun header(sessionId: String): Outcome<ChatSessionHeader?> = header
 
-    override suspend fun runWatch(id: String): Outcome<ChatRunResult> = runResult.also { runs += id }
+    override suspend fun runSessionWatch(sessionId: String): Outcome<ChatRunResult> =
+        runResult.also { runs += sessionId }
 
     fun accepted(clientId: String, text: String): ChatSent {
         seq += 2

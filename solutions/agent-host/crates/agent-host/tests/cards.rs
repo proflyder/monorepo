@@ -1109,3 +1109,53 @@ fn send_outcomes_are_read_from_the_reply() {
         Some("chat_interrupted")
     );
 }
+
+#[tokio::test]
+async fn card_actions_are_served_under_v1_chat_and_hide_alerts() {
+    let harness = Harness::start().await;
+    harness.deliver(json!([reply_item("a")])).await;
+    let card = harness.card_message("watch-inbox", "Item a");
+    let uri = format!("/v1/chat/messages/{}/actions/reply-skip", card.id);
+    let (status, _) = harness.post(&uri, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = harness.post(&uri, Some(KEY), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], json!(card.id));
+    let webhook: home_chat::alerts::Webhook = serde_json::from_value(json!({
+        "alerts": [{
+            "status": "firing",
+            "labels": { "alertname": "PodCrashLooping", "severity": "critical" },
+            "annotations": { "summary": "restarting" },
+            "startsAt": "2026-11-20T08:00:00Z",
+            "fingerprint": "f00dfeed"
+        }]
+    }))
+    .unwrap();
+    assert_eq!(harness.chat.ingest(&webhook), 1);
+    let alert = harness
+        .chat
+        .page_for(None, None, Some(50), true)
+        .unwrap()
+        .messages
+        .into_iter()
+        .find(|message| message.alert.is_some())
+        .unwrap();
+    let alert_uri = format!("/v1/chat/messages/{}/actions/reply-skip", alert.id);
+    let (status, body) = harness.post(&alert_uri, Some(KEY), None).await;
+    assert_eq!(
+        (status, body["code"].clone()),
+        (StatusCode::NOT_FOUND, json!("chat_card_not_found"))
+    );
+    let request = Request::builder()
+        .method("POST")
+        .uri(&alert_uri)
+        .header("authorization", format!("Bearer {KEY}"))
+        .header(home_chat::ALERTS_HIDDEN_HEADER, "1")
+        .body(Body::empty())
+        .unwrap();
+    let response = harness.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["code"], "chat_not_found");
+}

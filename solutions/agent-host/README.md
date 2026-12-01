@@ -337,6 +337,8 @@ allowlist отклоняется (`tool_denied`, итог хода при это
 | `POST /api/watches/{id}/run` | `202 {id, status: started}`; `?wait=true` — `200 {status: completed, outcome}`; идёт запуск — `409`, нет — `404` |
 | `GET /api/chat/sessions/{id}/commands` | палитра: `{commands: [{name, description, args?, options?}]}` по экземпляру; нет сессии — `404` ([WATCH-RUNS.md](WATCH-RUNS.md), «Интерактивность приложения») |
 | `GET /api/chat/sessions/{id}/header` | `{header}` наблюдения или треков, иначе `{}`; живые обновления — событие SSE `header` |
+| `GET /v1/chat/sessions/{id}/commands`, `GET /v1/chat/sessions/{id}/header`, `POST /v1/chat/messages/{id}/actions/{action}` | те же ответы, что у `/api/chat/...`; эти пути приложение использует через mcp-gateway, который проксирует только `/v1/chat/*`; `/api/chat/...` оставлены для старых сборок. С `x-home-chat-alerts-hidden` действие над алертом — `404 chat_not_found` |
+| `POST /v1/chat/sessions/{id}/run` | запуск наблюдения, которому принадлежит сессия: `202 {id, status: started}`, `409` — идёт запуск, сессия без своего наблюдения — `404`; другие наблюдения так не запустить |
 | `POST /mcp/watches` | встроенный MCP `watch_list`/`watch_run`, свой токен на запуск (не ключ API) |
 
 Chat completions без состояния на стороне клиента: каждый запрос приносит всю

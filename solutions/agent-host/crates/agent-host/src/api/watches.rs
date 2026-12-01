@@ -75,6 +75,27 @@ pub async fn run(
     }
 }
 
+pub async fn run_session(State(state): State<Shared>, Path(session): Path<String>) -> Response {
+    let Some(watches) = watches(&state) else {
+        return no_watches();
+    };
+    let Some(owner) = watches.owner_of(&session) else {
+        return error(
+            StatusCode::NOT_FOUND,
+            &format!("No watch owns session {session}"),
+            "watch_not_found",
+        );
+    };
+    match watches.start_run(&owner.id, watches.post_summary(&owner.id)) {
+        Ok(()) => (
+            StatusCode::ACCEPTED,
+            axum::Json(json!({ "id": owner.id, "status": "started" })),
+        )
+            .into_response(),
+        Err(failure) => run_error(&owner.id, failure),
+    }
+}
+
 pub async fn mcp(
     State(state): State<Shared>,
     headers: HeaderMap,

@@ -655,3 +655,59 @@ fn chat_channels_get_the_suggestion_rule_in_their_prompt() {
     let telegram = std::fs::read_to_string(&prompts["telegram"]).unwrap();
     assert!(telegram.contains("[[suggest:"));
 }
+
+#[tokio::test]
+async fn the_app_routes_are_served_under_v1_chat() {
+    let harness = Harness::start().await;
+    let (status, _) = harness
+        .get("/v1/chat/sessions/watch-inbox/commands", None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = harness
+        .get("/v1/chat/sessions/watch-inbox/commands", Some(KEY))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(names(&body), ["run", "sync", "new", "chats"]);
+    let (status, body) = harness
+        .get("/v1/chat/sessions/missing/commands", Some(KEY))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["code"], "chat_session_not_found");
+    let (status, header) = harness
+        .get("/v1/chat/sessions/watch-inbox/header", Some(KEY))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(header["header"]["actions"][0]["watchId"], "inbox");
+    let (_, tracks) = harness
+        .get("/v1/chat/sessions/tracks/header", Some(KEY))
+        .await;
+    assert_eq!(tracks["header"]["kind"], "tracks");
+}
+
+#[tokio::test]
+async fn a_session_run_starts_only_the_watch_that_owns_the_session() {
+    let harness = Harness::start().await;
+    let (status, _) = harness
+        .post("/v1/chat/sessions/watch-inbox/run", None, None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    for session in ["tracks", "inbox", "missing"] {
+        let (status, body) = harness
+            .post(&format!("/v1/chat/sessions/{session}/run"), Some(KEY), None)
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{session}");
+        assert_eq!(body["error"]["code"], "watch_not_found", "{session}");
+    }
+    assert_eq!(harness.watches.statuses()[0].runs, 0);
+    harness.runner.script(FakeReply::Hang);
+    let (status, body) = harness
+        .post("/v1/chat/sessions/watch-inbox/run", Some(KEY), None)
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(body, json!({ "id": "inbox", "status": "started" }));
+    let (status, busy) = harness
+        .post("/v1/chat/sessions/watch-inbox/run", Some(KEY), None)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(busy["status"], "busy");
+}

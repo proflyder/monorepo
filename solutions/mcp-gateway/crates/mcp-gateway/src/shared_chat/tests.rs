@@ -225,3 +225,69 @@ async fn the_proxy_hides_alerts_unless_the_caller_holds_the_alerts_grant() {
     assert_eq!(hidden(chat_only).await, "true");
     assert_eq!(hidden(alerting).await, "false");
 }
+
+const APP_CHAT_ENDPOINTS: [(&str, &str); 15] = [
+    ("GET", "/v1/chat/sessions?archived=false"),
+    ("POST", "/v1/chat/sessions"),
+    ("PATCH", "/v1/chat/sessions/s1"),
+    ("DELETE", "/v1/chat/sessions/s1"),
+    ("GET", "/v1/chat/sessions/s1/commands"),
+    ("GET", "/v1/chat/sessions/s1/header"),
+    ("POST", "/v1/chat/sessions/s1/run"),
+    ("GET", "/v1/chat/messages?session=s1&limit=50"),
+    ("POST", "/v1/chat/messages"),
+    ("POST", "/v1/chat/messages/m1/retry"),
+    ("POST", "/v1/chat/messages/m1/stop"),
+    ("POST", "/v1/chat/messages/m1/actions/reply-skip"),
+    ("POST", "/v1/chat/attachments?name=a.png"),
+    ("GET", "/v1/chat/attachments/f1"),
+    ("GET", "/v1/chat/events?after=0&session=s1"),
+];
+
+#[tokio::test]
+async fn every_app_chat_endpoint_reaches_the_instance_through_the_gateway() {
+    let seen: Seen = Arc::default();
+    let proxy = ChatProxy::new(&Upstream {
+        url: fake_upstream(Arc::clone(&seen)).await,
+        token: "work-key".to_owned(),
+    })
+    .expect("proxy");
+    let assistants = Arc::new(crate::assistants::Assistants::new(
+        "personal".to_owned(),
+        vec![crate::assistants::Assistant {
+            id: "personal".to_owned(),
+            title: "Personal".to_owned(),
+            chat: Some(router(Arc::new(proxy))),
+            panel: None,
+        }],
+    ));
+    let app: Router =
+        crate::assistants::router(assistants).layer(axum::Extension(principal_with(&["chat"])));
+    for (method, path) in APP_CHAT_ENDPOINTS {
+        let method = Method::from_bytes(method.as_bytes()).expect("method");
+        let (status, _, _) = send(&app, method.clone(), path).await;
+        assert_eq!(status, StatusCode::OK, "{method} {path}");
+        let last = seen
+            .lock()
+            .expect("seen")
+            .last()
+            .cloned()
+            .expect("forwarded");
+        assert_eq!(
+            last,
+            (
+                method.to_string(),
+                path.to_owned(),
+                "Bearer work-key".to_owned()
+            )
+        );
+    }
+    for path in [
+        "/api/chat/sessions/s1/commands",
+        "/api/chat/sessions/s1/header",
+        "/api/watches/inbox/run",
+    ] {
+        let (status, _, _) = send(&app, Method::GET, path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+}

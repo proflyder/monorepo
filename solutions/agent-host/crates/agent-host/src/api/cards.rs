@@ -1,6 +1,7 @@
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use home_chat::cards::{ActionRequest, MAX_ACTION_TEXT_CHARS};
 use home_chat::model::ErrorKey;
@@ -27,11 +28,19 @@ fn request_of(body: &[u8]) -> Result<ActionRequest, ErrorKey> {
 pub async fn press(
     State(state): State<Shared>,
     Path((id, action)): Path<(String, String)>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     let Some(chat) = state.chat.clone() else {
         return home_chat::error_response(ErrorKey::ChatNotFound);
     };
+    if headers.contains_key(home_chat::ALERTS_HIDDEN_HEADER)
+        && chat
+            .message(&id)
+            .is_ok_and(|message| message.alert.is_some())
+    {
+        return home_chat::error_response(ErrorKey::ChatNotFound);
+    }
     let request = match request_of(&body) {
         Ok(request) => request,
         Err(key) => return home_chat::error_response(key),

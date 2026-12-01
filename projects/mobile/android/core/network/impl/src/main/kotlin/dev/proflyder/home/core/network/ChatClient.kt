@@ -297,7 +297,7 @@ internal interface ChatApi {
     @POST("v1/chat/messages/{id}/stop")
     suspend fun stop(@Path("id") id: String, @Body body: EmptyBody): Outcome<ChatMessageDto>
 
-    @POST("api/chat/messages/{id}/actions/{action}")
+    @POST("v1/chat/messages/{id}/actions/{action}")
     suspend fun act(
         @Path("id") id: String,
         @Path("action") action: String,
@@ -305,15 +305,15 @@ internal interface ChatApi {
     ): Outcome<ChatMessageDto>
 
     @Idempotent
-    @GET("api/chat/sessions/{id}/commands")
+    @GET("v1/chat/sessions/{id}/commands")
     suspend fun commands(@Path("id") id: String): Outcome<ChatCommandListDto>
 
     @Idempotent
-    @GET("api/chat/sessions/{id}/header")
+    @GET("v1/chat/sessions/{id}/header")
     suspend fun header(@Path("id") id: String): Outcome<ChatHeaderResponseDto>
 
-    @POST("api/watches/{id}/run")
-    suspend fun runWatch(@Path("id") id: String, @Body body: EmptyBody): Outcome<WatchRunDto>
+    @POST("v1/chat/sessions/{id}/run")
+    suspend fun runSessionWatch(@Path("id") id: String, @Body body: EmptyBody): Outcome<WatchRunDto>
 
     @Idempotent
     @GET("v1/chat/sessions")
@@ -578,8 +578,8 @@ class HttpChatClient(private val http: HomeHttp) : ChatClient {
     override suspend fun header(sessionId: String): Outcome<ChatSessionHeader?> =
         api.header(sessionId).mapResult { it.header?.toDomain() }
 
-    override suspend fun runWatch(id: String): Outcome<ChatRunResult> =
-        api.runWatch(id, EmptyBody).toRunResult()
+    override suspend fun runSessionWatch(sessionId: String): Outcome<ChatRunResult> =
+        api.runSessionWatch(sessionId, EmptyBody).toRunResult()
 
     override fun events(sessionId: String?, after: Long): Flow<ChatEvent> =
         http.stream(Target.Control, StreamRequest(eventsPath(sessionId, after), EVENT_STREAM), ChatSseDecoder)
