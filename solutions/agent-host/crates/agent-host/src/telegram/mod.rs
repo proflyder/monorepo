@@ -184,8 +184,13 @@ pub enum Command {
 
 #[must_use]
 pub fn classify(update: &Value, owner: i64) -> Inbound {
+    classify_with(update, owner, &[])
+}
+
+#[must_use]
+pub fn classify_with(update: &Value, owner: i64, card_chats: &[i64]) -> Inbound {
     if update["callback_query"].is_object() {
-        return classify_choice(&update["callback_query"], owner);
+        return classify_choice(&update["callback_query"], owner, card_chats);
     }
     let message = &update["message"];
     if !message.is_object() {
@@ -232,14 +237,15 @@ pub fn classify(update: &Value, owner: i64) -> Inbound {
     }
 }
 
-fn classify_choice(query: &Value, owner: i64) -> Inbound {
+fn classify_choice(query: &Value, owner: i64, card_chats: &[i64]) -> Inbound {
     let chat = query["message"]["chat"]["id"].as_i64().unwrap_or_default();
-    let owned = query["from"]["id"].as_i64() == Some(owner) && chat == owner;
+    let by_owner = query["from"]["id"].as_i64() == Some(owner);
+    let owned = by_owner && chat == owner;
     let action = query["data"]
         .as_str()
         .and_then(|data| data.strip_prefix(ACTION_PREFIX));
     if let (true, Some(action), Some(callback), Some(message)) = (
-        owned,
+        owned || (by_owner && card_chats.contains(&chat)),
         action,
         query["id"].as_str(),
         query["message"]["message_id"].as_i64(),
@@ -337,10 +343,12 @@ impl crate::watch::Delivery for TelegramDelivery {
             let mut sent = None;
             for (index, part) in parts.iter().enumerate() {
                 let buttons = if index == last { &keyboard } else { &none };
-                let reply_to = card.reply_to.filter(|id| index == 0 && *id > 0);
+                let reply_to = card
+                    .reply_to
+                    .filter(|id| index == 0 && *id > 0 && card.chat.is_none());
                 match self
                     .client
-                    .send_rich(self.owner, part, buttons, reply_to)
+                    .send_rich(card.chat.unwrap_or(self.owner), part, buttons, reply_to)
                     .await
                 {
                     Ok(id) => sent = Some(id),
@@ -363,21 +371,35 @@ impl crate::watch::Delivery for TelegramDelivery {
         text: &'a str,
         view: &'a home_chat::model::Card,
     ) -> crate::runner::BoxFuture<'a, ()> {
+        self.update_in(self.owner, message, text, view)
+    }
+
+    fn check<'a>(
+        &'a self,
+        chat: &'a crate::watch::ChatRef,
+    ) -> crate::runner::BoxFuture<'a, Result<i64, String>> {
+        Box::pin(async move {
+            self.client
+                .get_chat(&chat.chat_id())
+                .await
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    fn update_in<'a>(
+        &'a self,
+        chat: i64,
+        message: i64,
+        text: &'a str,
+        view: &'a home_chat::model::Card,
+    ) -> crate::runner::BoxFuture<'a, ()> {
         Box::pin(async move {
             let keyboard = action_keyboard(&crate::cards::pairs_of(view));
             let shown = crate::cards::telegram_text(text, view);
             let parts = crate::markup::split_for_telegram(&shown, text::MESSAGE_LIMIT);
             let edited = match parts.as_slice() {
-                [part] => {
-                    self.client
-                        .edit_rich(self.owner, message, part, &keyboard)
-                        .await
-                }
-                _ => {
-                    self.client
-                        .edit_keyboard(self.owner, message, &keyboard)
-                        .await
-                }
+                [part] => self.client.edit_rich(chat, message, part, &keyboard).await,
+                _ => self.client.edit_keyboard(chat, message, &keyboard).await,
             };
             if let Err(error) = edited {
                 eprintln!(
@@ -658,7 +680,13 @@ impl TelegramBot {
                 if let Some(id) = update["update_id"].as_i64() {
                     offset = offset.max(id + 1);
                 }
-                self.handle(classify(&update, self.options.owner)).await;
+                let card_chats = self
+                    .watches
+                    .as_ref()
+                    .map(|watches| watches.card_chats())
+                    .unwrap_or_default();
+                self.handle(classify_with(&update, self.options.owner, &card_chats))
+                    .await;
             }
             let _ = self.host.store.set_setting(OFFSET_KEY, &offset.to_string());
         }
@@ -767,12 +795,23 @@ impl TelegramBot {
             .with_sources(self.watches.clone(), self.tracks.clone())
     }
 
-    async fn act(&self, chat: i64, callback: &str, message: i64, action: &str) {
+    async fn act(&self, from: i64, callback: &str, pressed: i64, action: &str) {
+        let owner = self.options.owner;
+        let (key, chat, message) = if from == owner {
+            Some((pressed, owner, pressed))
+        } else {
+            crate::cards::remote_key(&self.host, from, pressed).map(|key| (key, owner, 0))
+        }
+        .unwrap_or((0, owner, 0));
         let actions = self.card_actions();
-        let Ok(pressing) = actions
-            .press(crate::cards::Target::Telegram(message), action, None)
-            .await
-        else {
+        let pressing = if key == 0 {
+            Err(ErrorKey::ChatCardNotFound)
+        } else {
+            actions
+                .press(crate::cards::Target::Telegram(key), action, None)
+                .await
+        };
+        let Ok(pressing) = pressing else {
             let _ = self
                 .client
                 .answer_callback(callback, crate::watch::text::ACTION_GONE_TEXT)
@@ -787,7 +826,10 @@ impl TelegramBot {
             }
             Some(Pressed::Notice(notice)) => {
                 let _ = self.client.answer_callback(callback, &notice).await;
-                let _ = self.client.send_message(chat, &notice, Some(message)).await;
+                let _ = self
+                    .client
+                    .send_message(chat, &notice, Some(message).filter(|id| *id > 0))
+                    .await;
                 return;
             }
             Some(Pressed::Edit) => {
@@ -797,10 +839,14 @@ impl TelegramBot {
                     .await;
                 if let Ok(prompt) = self
                     .client
-                    .send_message(chat, crate::watch::text::EDIT_PROMPT_TEXT, Some(message))
+                    .send_message(
+                        chat,
+                        crate::watch::text::EDIT_PROMPT_TEXT,
+                        Some(message).filter(|id| *id > 0),
+                    )
                     .await
                 {
-                    actions.begin_edit(message, prompt);
+                    actions.begin_edit(key, prompt);
                 }
                 return;
             }
@@ -1135,7 +1181,11 @@ impl Reply {
                 }
                 continue;
             }
-            let reply_to = self.sent.is_empty().then_some(self.reply_to);
+            let reply_to = self
+                .sent
+                .is_empty()
+                .then_some(self.reply_to)
+                .filter(|id| *id > 0);
             if let Ok(id) = self.client.send_message(self.chat, part, reply_to).await {
                 self.sent.push((id, part.to_owned()));
             }
