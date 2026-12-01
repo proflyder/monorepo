@@ -302,6 +302,15 @@ Push в `develop` CI не запускает: туда попадают толь
   md-контент, который попадает в образ или читается тестом, добавлять в
   `paths` юнита явно. `quality` и `ci-ok` идут всегда, `docs_only` — по
   полному списку изменений.
+- `platform/ci/**` и `platform/mise-tasks/**` маршрутизирует
+  `ci_scripts.mjs`: файлы, достижимые из `.github/workflows/ci.yml` по
+  `uses: ./…`, путям `platform/…`, `mise run <task>` и относительным
+  импортам (кроме ветки `_quality.yml`), → все юниты без деплоя; остальные
+  (операторские инструменты вроде `safe-merge.mjs`, `pr/merge.sh`,
+  скрипты только deploy/cleanup workflow и тесты) → только `quality`.
+  Glob вроде `platform/ci/*.test.mjs` ссылкой не считается.
+  `ci_scripts.test.mjs` падает, если скрипт из workflow классифицирован как
+  операторский.
 - База PR — `HEAD^1` merge-коммита, а не `pull_request.base.sha` (иначе в
   diff попадают чужие PR); push — `github.event.before`.
 
