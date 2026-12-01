@@ -3,6 +3,7 @@ package dev.proflyder.home.feature.chat
 import dev.proflyder.home.feature.chat.data.ChatRepositoryTest
 import dev.proflyder.home.feature.chat.data.ChatTimelineTest
 import dev.proflyder.home.feature.chat.data.OutboxCodecTest
+import dev.proflyder.home.feature.chat.presentation.ChatCardsTest
 import dev.proflyder.home.feature.chat.presentation.ChatItemsTest
 import dev.proflyder.home.feature.chat.presentation.ChatMarkdownTest
 import dev.proflyder.home.feature.chat.presentation.ChatScreenshotTest
@@ -20,6 +21,7 @@ import org.junit.runners.Suite
     OutboxCodecTest::class,
     ChatRepositoryTest::class,
     ChatItemsTest::class,
+    ChatCardsTest::class,
     ChatMarkdownTest::class,
     ChatScreenshotTest::class,
     ChatViewModelsTest::class,

@@ -412,6 +412,14 @@ impl TrackStore {
         .map(Some)
     }
 
+    pub fn reopen_reply(&self, id: &str, now: i64) -> Result<Track, TrackError> {
+        self.update(id, now, |track| {
+            if let Some(reply) = &mut track.reply {
+                reply.state = ReplyState::Open;
+            }
+        })
+    }
+
     pub fn set_draft(&self, id: &str, draft: &str, now: i64) -> Result<Option<Track>, TrackError> {
         let track = self.get(id)?;
         if track.open_reply().is_none() || draft.trim().is_empty() {
@@ -459,6 +467,19 @@ impl TrackStore {
         self.lock()
             .query_row(
                 "SELECT track FROM track_cards WHERE message = ?1",
+                params![message],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    #[must_use]
+    pub fn edit_card(&self, message: i64) -> Option<i64> {
+        self.lock()
+            .query_row(
+                "SELECT card FROM track_edits WHERE message = ?1",
                 params![message],
                 |row| row.get(0),
             )

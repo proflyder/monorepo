@@ -1,0 +1,56 @@
+{
+  "id": "m_1",
+  "sessionId": "watch-inbox",
+  "seq": 3,
+  "version": 9,
+  "role": "assistant",
+  "kind": "text",
+  "text": "**Item a**",
+  "status": "done",
+  "createdAt": 1,
+  "updatedAt": 2,
+  "future": {
+    "x": 1
+  },
+  "card": {
+    "title": "Item a",
+    "meta": "Needs an answer",
+    "body": "Someone asked.",
+    "links": [
+      {
+        "label": "Thread",
+        "url": "https://example.org/1"
+      },
+      {
+        "label": "none",
+        "url": ""
+      }
+    ],
+    "actions": [
+      {
+        "id": "reply-send",
+        "label": "Send",
+        "style": "primary",
+        "confirm": "Send it?"
+      },
+      {
+        "id": "reply-skip",
+        "label": "Skip",
+        "style": "danger"
+      },
+      {
+        "id": "future",
+        "label": "Future",
+        "style": "glowing",
+        "icon": "x"
+      }
+    ],
+    "reply": {
+      "label": "#support",
+      "draft": "Tomorrow."
+    },
+    "state": "archived-later",
+    "stateNote": "Gone",
+    "unknown": true
+  }
+}

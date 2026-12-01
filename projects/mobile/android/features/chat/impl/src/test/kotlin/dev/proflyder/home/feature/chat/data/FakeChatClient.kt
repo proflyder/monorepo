@@ -71,6 +71,16 @@ internal class FakeChatClient : ChatClient {
     val deleted = mutableListOf<String>()
     var sessionFailure: RemoteFailure? = null
 
+    val acted = mutableListOf<Triple<String, String, String?>>()
+    var actResult: suspend (String, String, String?) -> Outcome<ChatMessage> = { id, _, _ ->
+        Outcome.Success(ChatFixtures.message(id, STOPPED_SEQ, ChatRole.ASSISTANT, "card"))
+    }
+
+    override suspend fun act(messageId: String, action: String, text: String?): Outcome<ChatMessage> {
+        acted += Triple(messageId, action, text)
+        return actResult(messageId, action, text)
+    }
+
     override suspend fun stop(id: String): Outcome<ChatMessage> {
         stopped += id
         return Outcome.Success(ChatFixtures.message(id, STOPPED_SEQ, ChatRole.ASSISTANT, "Начал", status = ChatStatus.FAILED))

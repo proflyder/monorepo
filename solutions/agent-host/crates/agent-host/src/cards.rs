@@ -1,0 +1,497 @@
+use std::sync::Arc;
+
+use home_chat::Chat;
+use home_chat::model::{
+    ActionStyle, Card as View, CardAction, CardLink, CardState, ErrorKey, Message, SendRequest,
+};
+use serde_json::json;
+
+use crate::host::Host;
+use crate::telegram::fill;
+use crate::tracks::{self, Tracks};
+use crate::watch::{
+    self, Card, Delivery, EDIT_ACTION, PROMOTE_ACTION, Pressed, SEND_ACTION, SKIP_ACTION,
+    WatchTurn, Watches, text,
+};
+
+const CHAT_OF: &str = "card.chat.";
+const KEY_OF: &str = "card.key.";
+const LAST_LOCAL: &str = "card.local";
+const CLIENT_PREFIX: &str = "card-";
+const FAILURE_REASON_CHARS: usize = 200;
+const SENT_MARKERS: [&str; 2] = ["sent", "отправлен"];
+
+pub const REPLY_ACTIONS: [&str; 3] = [SEND_ACTION, EDIT_ACTION, SKIP_ACTION];
+pub const BUILTIN_ACTIONS: [&str; 8] = [
+    SEND_ACTION,
+    EDIT_ACTION,
+    SKIP_ACTION,
+    PROMOTE_ACTION,
+    tracks::REFRESH_ACTION,
+    tracks::NEXT_ACTION,
+    tracks::CLOSE_ACTION,
+    tracks::PROPOSE_ACTION,
+];
+
+#[must_use]
+pub fn style_of(id: &str) -> ActionStyle {
+    match id {
+        SEND_ACTION => ActionStyle::Primary,
+        tracks::CLOSE_ACTION => ActionStyle::Danger,
+        _ => ActionStyle::Secondary,
+    }
+}
+
+#[must_use]
+pub fn confirm_of(id: &str) -> Option<String> {
+    match id {
+        SEND_ACTION => Some(text::SEND_CONFIRM_TEXT.to_owned()),
+        tracks::CLOSE_ACTION => Some(tracks::text::CLOSE_CONFIRM_TEXT.to_owned()),
+        _ => None,
+    }
+}
+
+#[must_use]
+pub fn actions_of(pairs: &[(String, String)]) -> Vec<CardAction> {
+    pairs
+        .iter()
+        .map(|(id, label)| CardAction {
+            id: id.clone(),
+            label: label.clone(),
+            style: style_of(id),
+            confirm: confirm_of(id),
+        })
+        .collect()
+}
+
+#[must_use]
+pub fn links_of(links: &[watch::Link]) -> Vec<CardLink> {
+    links
+        .iter()
+        .filter(|link| crate::markup::is_link_url(link.url.trim()))
+        .map(|link| CardLink {
+            label: link.label.trim().to_owned(),
+            url: link.url.trim().to_owned(),
+        })
+        .collect()
+}
+
+#[must_use]
+pub fn pairs_of(view: &View) -> Vec<(String, String)> {
+    if !view.state.is_open() {
+        return Vec::new();
+    }
+    view.actions
+        .iter()
+        .map(|action| (action.id.clone(), action.label.clone()))
+        .collect()
+}
+
+#[must_use]
+pub fn telegram_text(text: &str, view: &View) -> String {
+    view.state_note
+        .as_deref()
+        .map(str::trim)
+        .filter(|note| !note.is_empty())
+        .map_or_else(
+            || text.to_owned(),
+            |note| format!("{}\n\n{}", text.trim_end(), crate::markup::italic(note)),
+        )
+}
+
+pub fn link(host: &Host, key: i64, message: &str) {
+    let stored = host
+        .store
+        .set_setting(&format!("{CHAT_OF}{key}"), message)
+        .and_then(|()| {
+            host.store
+                .set_setting(&format!("{KEY_OF}{message}"), &key.to_string())
+        });
+    if let Err(error) = stored {
+        eprintln!(
+            "{}",
+            json!({ "event": "card_not_linked", "key": key, "error": error.to_string() })
+        );
+    }
+}
+
+#[must_use]
+pub fn message_of(host: &Host, key: i64) -> Option<String> {
+    host.store
+        .setting(&format!("{CHAT_OF}{key}"))
+        .ok()
+        .flatten()
+}
+
+#[must_use]
+pub fn key_of(host: &Host, message: &str) -> Option<i64> {
+    host.store
+        .setting(&format!("{KEY_OF}{message}"))
+        .ok()
+        .flatten()
+        .and_then(|raw| raw.parse().ok())
+}
+
+fn local_key(host: &Host) -> i64 {
+    let last: i64 = host
+        .store
+        .setting(LAST_LOCAL)
+        .ok()
+        .flatten()
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or_default();
+    let next = last.min(0) - 1;
+    let _stored = host.store.set_setting(LAST_LOCAL, &next.to_string());
+    next
+}
+
+pub async fn publish(
+    host: &Host,
+    chat: &Chat,
+    delivery: Option<Arc<dyn Delivery>>,
+    session: &str,
+    card: &Card,
+    notify: bool,
+) -> Option<i64> {
+    let posted = chat
+        .post_card(session, &card.text, &card.view, notify)
+        .inspect_err(|key| {
+            eprintln!(
+                "{}",
+                json!({ "event": "card_not_stored", "source": card.watch, "error": key.as_str() })
+            );
+        })
+        .ok();
+    let sent = match delivery {
+        Some(delivery) => delivery.card(card).await,
+        None => None,
+    };
+    let key = sent.or_else(|| posted.as_ref().map(|_| local_key(host)))?;
+    if let Some(message) = &posted {
+        link(host, key, &message.id);
+    }
+    Some(key)
+}
+
+pub async fn settle(
+    host: &Host,
+    chat: &Chat,
+    delivery: Option<Arc<dyn Delivery>>,
+    key: i64,
+    change: impl FnOnce(View) -> View,
+) -> Option<Message> {
+    let id = message_of(host, key)?;
+    let message = chat.message(&id).ok()?;
+    let view = message.card.clone()?;
+    let next = change(view.clone());
+    if next == view {
+        return Some(message);
+    }
+    let updated = chat.update_card(&id, None, &next).ok()?;
+    if let Some(delivery) = delivery.filter(|_| key > 0) {
+        delivery.update(key, &updated.text, &next).await;
+    }
+    Some(updated)
+}
+
+#[must_use]
+pub fn hide_context(host: &Host, turn: &WatchTurn) -> String {
+    turn.shown
+        .as_deref()
+        .map(str::trim)
+        .filter(|shown| !shown.is_empty())
+        .map_or_else(
+            || turn.text.clone(),
+            |shown| {
+                host.stash_context(&turn.session, shown, turn.text.clone());
+                shown.to_owned()
+            },
+        )
+}
+
+#[must_use]
+pub fn send_failure(outcome: &Result<Message, ErrorKey>) -> Option<String> {
+    match outcome {
+        Err(key) => Some(key.as_str().to_owned()),
+        Ok(message) if message.status == home_chat::model::Status::Failed => {
+            Some(message.error.map_or_else(
+                || text::NO_ANSWER_REASON.to_owned(),
+                |key| key.as_str().to_owned(),
+            ))
+        }
+        Ok(message) => {
+            let answer = message.text.trim();
+            let lowered = answer.to_lowercase();
+            let sent = SENT_MARKERS
+                .iter()
+                .any(|marker| lowered.starts_with(marker));
+            (!sent).then(|| {
+                if answer.is_empty() {
+                    text::NO_ANSWER_REASON.to_owned()
+                } else {
+                    home_chat::store::truncate(answer, FAILURE_REASON_CHARS)
+                }
+            })
+        }
+    }
+}
+
+#[must_use]
+pub fn after_send(view: View, failure: Option<&str>) -> View {
+    let Some(reason) = failure else {
+        return view.noted(text::SENT_NOTE);
+    };
+    let restored = actions_of(&[
+        (SEND_ACTION.to_owned(), text::SEND_LABEL.to_owned()),
+        (EDIT_ACTION.to_owned(), text::EDIT_LABEL.to_owned()),
+    ]);
+    let mut view = view.without(&REPLY_ACTIONS).settled(
+        CardState::Open,
+        Some(fill(text::SEND_FAILED_NOTE, &[("reason", reason)])),
+    );
+    let at = view
+        .actions
+        .iter()
+        .position(|action| action.id == PROMOTE_ACTION)
+        .unwrap_or(view.actions.len());
+    view.actions.splice(at..at, restored);
+    view
+}
+
+#[must_use]
+pub fn next_view(view: View, action: &str, pressed: Option<&Pressed>) -> View {
+    match pressed {
+        None => view.settled(CardState::Expired, Some(text::ACTION_GONE_TEXT.to_owned())),
+        Some(Pressed::Edit) => view,
+        Some(Pressed::Turn(_)) if action == SEND_ACTION => {
+            view.without(&REPLY_ACTIONS).noted(text::SENDING_NOTE)
+        }
+        Some(Pressed::Turn(turn)) => {
+            view.noted(fill(text::ACTION_STARTED_TEXT, &[("label", &turn.label)]))
+        }
+        Some(Pressed::Notice(notice)) if action == tracks::CLOSE_ACTION => {
+            view.settled(CardState::Done, Some(notice.clone()))
+        }
+        Some(Pressed::Notice(notice)) if action == PROMOTE_ACTION => {
+            view.without(&[PROMOTE_ACTION]).noted(notice.clone())
+        }
+        Some(Pressed::Notice(notice)) if REPLY_ACTIONS.contains(&action) => {
+            view.without(&REPLY_ACTIONS).noted(notice.clone())
+        }
+        Some(Pressed::Notice(notice)) => view.noted(notice.clone()),
+    }
+}
+
+pub enum Target<'a> {
+    Message(&'a str),
+    Telegram(i64),
+}
+
+pub struct Pressing {
+    pub key: i64,
+    pub message: Option<Message>,
+    pub pressed: Option<Pressed>,
+}
+
+impl Pressing {
+    #[must_use]
+    pub fn note(&self) -> Option<String> {
+        self.message
+            .as_ref()
+            .and_then(|message| message.card.as_ref())
+            .and_then(|card| card.state_note.clone())
+    }
+}
+
+pub struct Actions {
+    host: Arc<Host>,
+    chat: Arc<Chat>,
+    watches: Option<Arc<Watches>>,
+    tracks: Option<Arc<Tracks>>,
+}
+
+impl Actions {
+    #[must_use]
+    pub fn new(host: Arc<Host>, chat: Arc<Chat>) -> Self {
+        let watches = host.watches.get().cloned();
+        let tracks = host.tracks.get().cloned();
+        Self {
+            host,
+            chat,
+            watches,
+            tracks,
+        }
+    }
+
+    #[must_use]
+    pub fn with_sources(
+        mut self,
+        watches: Option<Arc<Watches>>,
+        tracks: Option<Arc<Tracks>>,
+    ) -> Self {
+        self.watches = watches.or(self.watches);
+        self.tracks = tracks.or(self.tracks);
+        self
+    }
+
+    fn watches(&self) -> Option<Arc<Watches>> {
+        self.watches.clone()
+    }
+
+    fn tracks(&self) -> Option<Arc<Tracks>> {
+        self.tracks.clone()
+    }
+
+    #[must_use]
+    pub fn delivery(&self) -> Option<Arc<dyn Delivery>> {
+        self.tracks()
+            .and_then(|tracks| tracks.delivery())
+            .or_else(|| self.watches().and_then(|watches| watches.delivery()))
+    }
+
+    fn on_track(&self, key: i64) -> Option<Arc<Tracks>> {
+        self.tracks().filter(|tracks| tracks.owns(key))
+    }
+
+    fn known(&self, key: i64, action: &str) -> bool {
+        BUILTIN_ACTIONS.contains(&action)
+            || self
+                .watches()
+                .and_then(|watches| watches.card(key))
+                .is_some_and(|(watch, _)| watch.action(action).is_some())
+    }
+
+    fn resolve(&self, target: &Target<'_>) -> Result<(i64, Option<Message>), ErrorKey> {
+        match target {
+            Target::Message(id) => {
+                let message = self.chat.message(id)?;
+                let key = message
+                    .card
+                    .as_ref()
+                    .and_then(|_| key_of(&self.host, id))
+                    .ok_or(ErrorKey::ChatCardNotFound)?;
+                Ok((key, Some(message)))
+            }
+            Target::Telegram(key) => Ok((
+                *key,
+                message_of(&self.host, *key).and_then(|id| self.chat.message(&id).ok()),
+            )),
+        }
+    }
+
+    pub async fn press(
+        &self,
+        target: Target<'_>,
+        action: &str,
+        draft: Option<&str>,
+    ) -> Result<Pressing, ErrorKey> {
+        let (key, message) = self.resolve(&target)?;
+        if let Some(view) = message.as_ref().and_then(|message| message.card.as_ref()) {
+            let offered = view.action(action).is_some();
+            if !offered && !self.known(key, action) {
+                return Err(ErrorKey::ChatActionUnknown);
+            }
+            if !offered || !view.state.is_open() {
+                return Ok(Pressing {
+                    key,
+                    message,
+                    pressed: None,
+                });
+            }
+        }
+        let pressed = self.dispatch(key, action, draft).await;
+        let settled = settle(&self.host, &self.chat, self.delivery(), key, |view| {
+            next_view(view, action, pressed.as_ref())
+        })
+        .await;
+        Ok(Pressing {
+            key,
+            message: settled.or(message),
+            pressed,
+        })
+    }
+
+    async fn dispatch(&self, key: i64, action: &str, draft: Option<&str>) -> Option<Pressed> {
+        match (action, draft) {
+            (PROMOTE_ACTION, _) => self.promote(key).await.map(Pressed::Notice),
+            (EDIT_ACTION, Some(draft)) => self
+                .edit_draft(key, draft)
+                .await
+                .then(|| Pressed::Notice(text::DRAFT_UPDATED_MARK.to_owned())),
+            _ => self.on_track(key).map_or_else(
+                || {
+                    self.watches()
+                        .and_then(|watches| watches.press(key, action))
+                },
+                |tracks| tracks.press(key, action),
+            ),
+        }
+    }
+
+    async fn promote(&self, key: i64) -> Option<String> {
+        let (watch, item) = self.watches()?.card(key)?;
+        self.tracks()?.promote(&watch.session_title, &item).await
+    }
+
+    async fn edit_draft(&self, key: i64, draft: &str) -> bool {
+        match self.on_track(key) {
+            Some(tracks) => tracks.edit_draft(key, draft).await,
+            None => match self.watches() {
+                Some(watches) => watches.edit_draft(key, draft).await,
+                None => false,
+            },
+        }
+    }
+
+    pub fn begin_edit(&self, key: i64, prompt: i64) -> bool {
+        self.on_track(key).map_or_else(
+            || {
+                self.watches()
+                    .is_some_and(|watches| watches.begin_edit(key, prompt))
+            },
+            |tracks| tracks.begin_edit(key, prompt),
+        )
+    }
+
+    pub fn follow_send(&self, key: i64, reply_id: String) {
+        let host = Arc::clone(&self.host);
+        let chat = Arc::clone(&self.chat);
+        let delivery = self.delivery();
+        let watches = self.watches();
+        let tracks = self.on_track(key);
+        let events = chat.subscribe();
+        tokio::spawn(async move {
+            let outcome = chat.follow(events, &reply_id, |_| {}).await;
+            let failure = send_failure(&outcome);
+            if failure.is_some() {
+                let reopened = tracks.map_or_else(
+                    || watches.is_some_and(|watches| watches.reopen_reply(key)),
+                    |tracks| tracks.reopen_reply(key),
+                );
+                if !reopened {
+                    eprintln!("{}", json!({ "event": "reply_not_reopened", "key": key }));
+                }
+            }
+            settle(&host, &chat, delivery, key, |view| {
+                after_send(view, failure.as_deref())
+            })
+            .await;
+        });
+    }
+
+    pub fn start_turn(&self, turn: &WatchTurn) -> Result<Message, ErrorKey> {
+        let text = hide_context(&self.host, turn);
+        self.chat
+            .send(&SendRequest {
+                client_id: format!(
+                    "{CLIENT_PREFIX}{}",
+                    home_chat::random_id().trim_start_matches("m_")
+                ),
+                session_id: Some(turn.session.clone()),
+                text,
+                reply_to: None,
+                attachments: Vec::new(),
+            })
+            .map(|sent| sent.reply)
+    }
+}

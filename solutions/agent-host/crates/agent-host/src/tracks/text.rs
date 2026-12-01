@@ -18,6 +18,7 @@ pub const MORE_TEXT: &str = "Ещё {count} без карточек: /sync по�
 pub const REFRESH_LABEL: &str = "Обновить";
 pub const NEXT_LABEL: &str = "Следующий шаг";
 pub const CLOSE_LABEL: &str = "Закрыть";
+pub const CLOSE_CONFIRM_TEXT: &str = "Закрыть трек? Карточка станет неактивной.";
 pub const PROPOSE_LABEL: &str = "Предложить ответ";
 pub const CLOSED_TEXT: &str = "Трек {id} закрыт.";
 pub const PROMOTED_TEXT: &str = "Трек {id} создан.";

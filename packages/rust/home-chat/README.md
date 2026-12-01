@@ -24,3 +24,6 @@
   миграции. `import` идемпотентен (`INSERT OR IGNORE`), версии назначаются
   заново, незавершённые ответы становятся прерванными.
 - Эталоны API — `src/testdata/contract/*.json` (`UPDATE_CHAT_GOLDEN=1`).
+- `Message.card` (`src/cards.rs`) — интерактивная карточка; `Chat::post_card`
+  и `Chat::update_card` пишут её с новой версией и событием `message`.
+  Колонка `card` добавляется миграцией к старой базе.

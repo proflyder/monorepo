@@ -30,6 +30,14 @@ import dev.proflyder.home.core.ui.setVisible
 import dev.proflyder.home.feature.chat.impl.R
 import dev.proflyder.home.feature.chat.impl.databinding.ItemChatAlertBinding
 import dev.proflyder.home.feature.chat.impl.databinding.ItemChatBubbleBinding
+import dev.proflyder.home.feature.chat.impl.databinding.ItemChatCardActionBinding
+import dev.proflyder.home.feature.chat.impl.databinding.ItemChatCardBinding
+import android.graphics.Typeface
+import android.widget.TextView
+import com.google.android.material.button.MaterialButton
+import dev.proflyder.home.core.model.ChatActionStyle
+import dev.proflyder.home.core.model.ChatCard
+import dev.proflyder.home.core.model.ChatCardAction
 import dev.proflyder.home.feature.chat.impl.databinding.ItemChatDayBinding
 import dev.proflyder.home.feature.chat.impl.databinding.ItemChatOlderBinding
 import dev.proflyder.home.feature.chat.impl.databinding.ItemChatTypingBinding
@@ -53,6 +61,8 @@ internal open class ChatAdapterCallbacks : BaseAdapterCallback<ChatItem>() {
     open fun onAlertReply(alert: ChatItem.Alert) = Unit
 
     open fun onLink(url: String) = Unit
+
+    open fun onCardAction(card: ChatItem.Card, action: ChatCardAction) = Unit
 }
 
 private typealias ChatHolder = BaseViewHolder<ChatItem, ViewBinding, ChatAdapterCallbacks>
@@ -66,6 +76,7 @@ internal class ChatAdapter(
     override fun viewTypeOf(item: ChatItem): Int = when (item) {
         is ChatItem.Bubble -> TYPE_BUBBLE
         is ChatItem.Alert -> TYPE_ALERT
+        is ChatItem.Card -> TYPE_CARD
         is ChatItem.Day -> TYPE_DAY
         ChatItem.Typing -> TYPE_TYPING
         ChatItem.Older -> TYPE_OLDER
@@ -76,6 +87,7 @@ internal class ChatAdapter(
             TYPE_DAY -> DayHolder(ItemChatDayBinding.inflate(inflater, parent, false), callback)
             TYPE_TYPING -> TypingHolder(ItemChatTypingBinding.inflate(inflater, parent, false), callback)
             TYPE_ALERT -> AlertHolder(ItemChatAlertBinding.inflate(inflater, parent, false), callback)
+            TYPE_CARD -> CardHolder(ItemChatCardBinding.inflate(inflater, parent, false), callback)
             TYPE_OLDER -> OlderHolder(ItemChatOlderBinding.inflate(inflater, parent, false), callback)
             else -> BubbleHolder(ItemChatBubbleBinding.inflate(inflater, parent, false), callback)
         }
@@ -127,6 +139,82 @@ internal class ChatAdapter(
             views.chatAlertRunbook.updateLayoutParams<ViewGroup.MarginLayoutParams> {
                 marginStart = if (card.resolved) 0 else views.root.resources.getDimensionPixelSize(R.dimen.chat_alert_button_gap)
             }
+        }
+    }
+
+    private class CardHolder(
+        private val views: ItemChatCardBinding,
+        callback: ChatAdapterCallbacks,
+    ) : ChatHolder(views, callback) {
+        private val markdown = ChatMarkdown(markdownStyle(views.root))
+
+        init {
+            views.chatCard.setOnLongClickListener { openMenu() }
+        }
+
+        private fun openMenu(): Boolean {
+            callback.onBubbleMenu((item as ChatItem.Card).asBubble(), views.chatCard)
+            return true
+        }
+
+        override fun bind(item: ChatItem) {
+            val card = item as ChatItem.Card
+            views.chatCard.strokeColor = MaterialColors.getColor(views.chatCard, cardStroke(card))
+            views.chatCardProgress.setVisible(card.pending)
+            bindText(card.card)
+            bindReply(card.card)
+            bindState(card.card)
+            bindActions(card)
+        }
+
+        private fun bindText(card: ChatCard) {
+            views.chatCardTitle.text = card.title
+            views.chatCardMeta.setVisible(card.meta != null)
+            views.chatCardMeta.text = card.meta
+            showMarkdown(views.chatCardBody, card.body.takeIf { it.isNotBlank() })
+            showMarkdown(views.chatCardLinks, cardLinks(card))
+        }
+
+        private fun showMarkdown(view: TextView, source: String?) {
+            view.setVisible(source != null)
+            val rendered = source?.let(markdown::render) ?: return
+            view.text = rendered
+            val hasLinks = (rendered as? Spanned)?.getSpans<URLSpan>()?.isNotEmpty() == true
+            view.movementMethod = if (hasLinks) LinkMovementMethod.getInstance() else null
+        }
+
+        private fun bindReply(card: ChatCard) {
+            val reply = card.reply
+            views.chatCardReply.setVisible(reply != null)
+            reply ?: return
+            views.chatCardReplyLabel.setVisible(reply.label.isNotBlank())
+            views.chatCardReplyLabel.text = views.root.context.getString(R.string.chat_card_reply_to, reply.label)
+            views.chatCardReplyDraft.text = reply.draft
+        }
+
+        private fun bindState(card: ChatCard) {
+            val state = cardStateText(views.root.context, card)
+            views.chatCardState.setVisible(state != null)
+            views.chatCardState.text = state
+        }
+
+        private fun bindActions(card: ChatItem.Card) {
+            views.chatCardActions.removeAllViews()
+            val shown = card.card.actions.takeIf { card.card.open }.orEmpty()
+            views.chatCardActions.setVisible(shown.isNotEmpty())
+            shown.forEach { views.chatCardActions.addView(actionButton(card, it)) }
+        }
+
+        private fun actionButton(card: ChatItem.Card, action: ChatCardAction): MaterialButton {
+            val inflater = LayoutInflater.from(views.root.context)
+            val button = ItemChatCardActionBinding.inflate(inflater, views.chatCardActions, false).root
+            button.text = action.label
+            button.isEnabled = card.enabled
+            button.setTypeface(null, if (action.style == ChatActionStyle.PRIMARY) Typeface.BOLD else Typeface.NORMAL)
+            button.setTextColor(MaterialColors.getColor(button, actionColor(action.style)))
+            button.alpha = if (card.enabled) 1f else DISABLED_ALPHA
+            button.setOnClickListener { callback.onCardAction(card, action) }
+            return button
         }
     }
 
@@ -287,6 +375,8 @@ internal class ChatAdapter(
         const val TYPE_TYPING = 2
         const val TYPE_OLDER = 3
         const val TYPE_ALERT = 4
+        const val TYPE_CARD = 5
+        const val DISABLED_ALPHA = 0.38f
         const val DIM_ALPHA = 0.25f
         const val PULSE_MILLIS = 450L
         const val PULSE_STEP_MILLIS = 150L

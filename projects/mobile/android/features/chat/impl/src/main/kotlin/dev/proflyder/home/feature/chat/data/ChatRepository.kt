@@ -93,6 +93,8 @@ internal interface ChatRepository {
     suspend fun retryReply(id: String): Outcome<Unit>
 
     suspend fun stop(id: String): Outcome<Unit>
+
+    suspend fun act(messageId: String, action: String, text: String? = null): Outcome<Unit>
 }
 
 internal class LiveChatRepository(
@@ -166,6 +168,12 @@ internal class LiveChatRepository(
         is Outcome.Success -> Outcome.Success(Unit).also { accept(result.value) }
         is Outcome.Failure -> result
     }
+
+    override suspend fun act(messageId: String, action: String, text: String?): Outcome<Unit> =
+        when (val result = client.act(messageId, action, text)) {
+            is Outcome.Success -> Outcome.Success(Unit).also { accept(result.value) }
+            is Outcome.Failure -> result
+        }
 
     private fun accept(message: ChatMessage) = state.update { it.upsert(message) }
 

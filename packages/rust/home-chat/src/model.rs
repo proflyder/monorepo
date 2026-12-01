@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub use super::alerts::AlertCard;
+pub use super::cards::{ActionStyle, Card, CardAction, CardLink, CardReply, CardState};
 pub use super::media::Attachment;
 
 pub const MAX_TEXT_CHARS: usize = 4000;
@@ -134,6 +135,9 @@ pub enum ErrorKey {
     ChatTitleInvalid,
     ChatNotStoppable,
     ChatSessionProtected,
+    ChatCardNotFound,
+    ChatActionUnknown,
+    ChatActionFailed,
 }
 
 impl ErrorKey {
@@ -161,6 +165,9 @@ impl ErrorKey {
             Self::ChatTitleInvalid => "chat_title_invalid",
             Self::ChatNotStoppable => "chat_not_stoppable",
             Self::ChatSessionProtected => "chat_session_protected",
+            Self::ChatCardNotFound => "chat_card_not_found",
+            Self::ChatActionUnknown => "chat_action_unknown",
+            Self::ChatActionFailed => "chat_action_failed",
         }
     }
 
@@ -188,6 +195,9 @@ impl ErrorKey {
             Self::ChatTitleInvalid,
             Self::ChatNotStoppable,
             Self::ChatSessionProtected,
+            Self::ChatCardNotFound,
+            Self::ChatActionUnknown,
+            Self::ChatActionFailed,
         ]
         .into_iter()
         .find(|key| key.as_str() == raw)
@@ -225,6 +235,8 @@ pub struct Message {
     pub transcript: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alert: Option<AlertCard>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<Card>,
     pub created_at: i64,
     pub updated_at: i64,
 }

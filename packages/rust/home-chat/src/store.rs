@@ -4,6 +4,7 @@ use std::sync::{Mutex, PoisonError};
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, Row, params};
 
 use super::alerts::AlertCard;
+use super::cards::Card;
 use super::model::{
     Attachment, ErrorKey, Kind, Message, PREVIEW_CHARS, Preview, Quote, Role, Session, SessionKind,
     SessionPatch, Status,
@@ -48,14 +49,15 @@ const ALERT_INDEX: &str =
 CREATE INDEX IF NOT EXISTS chat_messages_session ON chat_messages(session_id, seq);";
 
 const COLUMNS: &str = "m.seq, m.id, m.version, m.client_id, m.role, m.kind, m.text, m.status, \
-     m.error, m.created_at, m.updated_at, q.id, q.role, q.text, m.attachments, m.transcript, m.alert, m.session_id";
+     m.error, m.created_at, m.updated_at, q.id, q.role, q.text, m.attachments, m.transcript, m.alert, m.session_id, m.card";
 
-const ADDED_COLUMNS: [(&str, &str); 5] = [
+const ADDED_COLUMNS: [(&str, &str); 6] = [
     ("attachments", "TEXT"),
     ("transcript", "TEXT"),
     ("alert", "TEXT"),
     ("alert_key", "TEXT"),
     ("session_id", "TEXT"),
+    ("card", "TEXT"),
 ];
 
 const SESSION_COLUMNS: &str = "s.id, s.title, s.pinned, s.archived, s.created_at, s.updated_at, \
@@ -542,6 +544,18 @@ impl Store {
         text: &str,
         now: i64,
     ) -> Result<Message, StoreError> {
+        self.insert_card(session_id, id, text, None, now)
+    }
+
+    pub fn insert_card(
+        &self,
+        session_id: &str,
+        id: &str,
+        text: &str,
+        card: Option<&Card>,
+        now: i64,
+    ) -> Result<Message, StoreError> {
+        let encoded = card.map(encode_card);
         self.with(|connection| {
             if fetch_session(connection, session_id)?.is_none() {
                 return Err(StoreError::SessionNotFound);
@@ -549,10 +563,35 @@ impl Store {
             let version = next_version(connection)?;
             connection.execute(
                 "INSERT INTO chat_messages (id, version, role, kind, text, status, created_at, \
-                 updated_at, session_id) VALUES (?1, ?2, 'assistant', 'text', ?3, 'done', ?4, ?4, ?5)",
-                params![id, version, text, now, session_id],
+                 updated_at, session_id, card) VALUES (?1, ?2, 'assistant', 'text', ?3, 'done', ?4, ?4, ?5, ?6)",
+                params![id, version, text, now, session_id, encoded],
             )?;
             fetch(connection, id)?.ok_or(StoreError::NotFound)
+        })
+    }
+
+    pub fn update_card(
+        &self,
+        id: &str,
+        text: Option<&str>,
+        card: &Card,
+        now: i64,
+    ) -> Result<Message, StoreError> {
+        let encoded = encode_card(card);
+        self.with(|connection| {
+            let transaction = connection.transaction()?;
+            let version = next_version(&transaction)?;
+            let changed = transaction.execute(
+                "UPDATE chat_messages SET card = ?2, text = COALESCE(?3, text), version = ?4, \
+                 updated_at = ?5 WHERE id = ?1",
+                params![id, encoded, text, version, now],
+            )?;
+            if changed == 0 {
+                return Err(StoreError::NotFound);
+            }
+            let message = fetch(&transaction, id)?.ok_or(StoreError::NotFound)?;
+            transaction.commit()?;
+            Ok(message)
         })
     }
 
@@ -933,6 +972,10 @@ fn settled(message: &ArchivedMessage) -> (&str, Option<&str>) {
     (message.status.as_str(), message.error.as_deref())
 }
 
+fn encode_card(card: &Card) -> String {
+    serde_json::to_string(card).unwrap_or_default()
+}
+
 fn encode_attachments(attachments: &[Attachment]) -> Option<String> {
     (!attachments.is_empty()).then(|| serde_json::to_string(attachments).unwrap_or_default())
 }
@@ -986,6 +1029,9 @@ fn read_message(row: &Row<'_>) -> rusqlite::Result<Message> {
         session_id: row.get::<_, Option<String>>(17)?.unwrap_or_default(),
         alert: row
             .get::<_, Option<String>>(16)?
+            .and_then(|raw| serde_json::from_str(&raw).ok()),
+        card: row
+            .get::<_, Option<String>>(18)?
             .and_then(|raw| serde_json::from_str(&raw).ok()),
         seq: row.get(0)?,
         id: row.get(1)?,

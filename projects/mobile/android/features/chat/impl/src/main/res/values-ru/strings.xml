@@ -81,4 +81,9 @@
     <string name="chat_error_chat_session_not_found">Чат удалён.</string>
     <string name="chat_error_chat_title_invalid">Название должно быть от 1 до 80 символов.</string>
     <string name="chat_error_chat_not_stoppable">Ответ уже завершён.</string>
+    <string name="chat_card_reply_to">Ответ в %1$s</string>
+    <string name="chat_card_done">Готово</string>
+    <string name="chat_card_expired">Больше не доступно</string>
+    <string name="chat_card_cancel">Отмена</string>
+    <string name="chat_card_editing">Правка ответа</string>
 </resources>

@@ -1,6 +1,12 @@
 package dev.proflyder.home.feature.chat
 
+import dev.proflyder.home.core.model.ChatActionStyle
 import dev.proflyder.home.core.model.ChatAlert
+import dev.proflyder.home.core.model.ChatCard
+import dev.proflyder.home.core.model.ChatCardAction
+import dev.proflyder.home.core.model.ChatCardLink
+import dev.proflyder.home.core.model.ChatCardReply
+import dev.proflyder.home.core.model.ChatCardState
 import dev.proflyder.home.core.model.ChatAttachment
 import dev.proflyder.home.core.model.ChatAttachmentKind
 import dev.proflyder.home.core.model.ChatKind
@@ -58,6 +64,54 @@ internal object ChatFixtures {
         kind = ChatKind.FILE,
         attachments = listOf(ChatAttachment("f_l", ChatAttachmentKind.FILE, "text/plain", 18_432, "scheduler.log", null)),
     )
+
+    val watchCard = ChatCard(
+        title = "Релиз 7.2: сборка упала",
+        meta = "Нужно решение до 18:00",
+        body = "**Сборка** `android-release` упала на тесте `CheckoutFlow`.\n- повтор не помог\n- флейк исключён",
+        links = listOf(ChatCardLink("RM-8148", "https://tracker.example.org/RM-8148"), ChatCardLink("PR 552", "https://git.example.org/pr/552")),
+        actions = listOf(
+            ChatCardAction("draft", "Черновик ответа"),
+            ChatCardAction("explain", "Объяснить"),
+            ChatCardAction("to-track", "В трек"),
+        ),
+    )
+
+    val replyCard = ChatCard(
+        title = "Вопрос от поддержки",
+        meta = "Ждут ответа",
+        body = "Спрашивают, когда выйдет исправление.",
+        actions = listOf(
+            ChatCardAction("reply-send", "Отправить", ChatActionStyle.PRIMARY, "Отправить этот ответ?"),
+            ChatCardAction("reply-edit", "Изменить"),
+            ChatCardAction("reply-skip", "Не отвечать"),
+        ),
+        reply = ChatCardReply("#support", "Исправление выйдет завтра утром."),
+    )
+
+    val trackCard = ChatCard(
+        title = "Договор с подрядчиком",
+        meta = "Ждут меня · обновлён сегодня",
+        body = "**Дальше:** согласовать правки с юристом",
+        links = listOf(ChatCardLink("Тред", "https://chat.example.org/t/42")),
+        actions = listOf(
+            ChatCardAction("track-refresh", "Обновить"),
+            ChatCardAction("track-next", "Следующий шаг"),
+            ChatCardAction("track-close", "Закрыть", ChatActionStyle.DANGER, "Закрыть трек?"),
+            ChatCardAction("track-propose", "Предложить ответ"),
+        ),
+    )
+
+    val doneCard = trackCard.copy(
+        title = "Сертификат VPN",
+        meta = "Закрыт · обновлён вчера",
+        body = "",
+        state = ChatCardState.DONE,
+        stateNote = "Трек T-12 закрыт.",
+    )
+
+    fun card(id: String, seq: Long, card: ChatCard, text: String = card.title): ChatMessage =
+        message(id, seq, ChatRole.ASSISTANT, text).copy(card = card)
 
     fun alert(id: String, seq: Long, severity: String, resolved: Boolean): ChatMessage =
         message(id, seq, ChatRole.SYSTEM, "🔴 KubePodCrashLooping\n🔎 a1b2c3d4e5f6").copy(

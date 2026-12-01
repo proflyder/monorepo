@@ -3,6 +3,7 @@ package dev.proflyder.home.feature.chat.presentation
 import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.proflyder.home.core.model.ChatCardAction
 import dev.proflyder.home.core.model.ChatQuote
 import dev.proflyder.home.core.model.ChatRole
 import dev.proflyder.home.core.model.Outcome
@@ -37,6 +38,7 @@ import dev.zacsweers.metro.binding
 import java.time.ZoneId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingCommand
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -45,6 +47,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
 
 internal data class ChatUiState(
     val items: List<ChatItem> = emptyList(),
@@ -58,9 +61,12 @@ internal data class ChatUiState(
     val session: ChatSession? = null,
     val activeTool: String? = null,
     val stoppableReplyId: String? = null,
+    val editing: CardEdit? = null,
 ) {
     val canSend: Boolean get() = draft.isNotBlank() || pending.isNotEmpty()
 }
+
+internal data class CardEdit(val messageId: String, val action: String)
 
 internal sealed interface ChatIntent {
     data class InputChanged(val text: String) : ChatIntent
@@ -79,6 +85,7 @@ internal sealed interface ChatIntent {
     data class ToggleVoice(val media: BubbleMedia) : ChatIntent
     data object Stop : ChatIntent
     data class Act(val action: SessionAction) : ChatIntent
+    data class CardAction(val card: ChatItem.Card, val action: ChatCardAction) : ChatIntent
 }
 
 internal sealed interface ChatEvent {
@@ -103,6 +110,7 @@ internal class ChatViewModel(
 ) : StateViewModel<ChatUiState, ChatIntent, ChatEvent>(ChatUiState()) {
     private val recording = VoiceRecording(capture, viewModelScope)
     private val repository: ChatRepository = sources.repository
+    private val acting = MutableStateFlow(emptySet<String>())
     val sessionId: String get() = sources.sessionId
 
     init {
@@ -118,11 +126,12 @@ internal class ChatViewModel(
             ChatIntent.Refresh -> launch { report(repository.refresh()) }
             ChatIntent.LoadOlder -> if (currentState.hasMore) launch { repository.loadOlder() }
             is ChatIntent.ReplyTo -> replyTo(intent.bubble)
-            ChatIntent.CancelReply -> updateState { copy(replyTo = null) }
+            ChatIntent.CancelReply -> updateState { copy(replyTo = null, editing = null) }
             is ChatIntent.Retry -> retry(intent.bubble)
             is ChatIntent.Discard -> discard(intent.bubble)
             ChatIntent.Stop -> stop()
             is ChatIntent.Act -> act(intent.action)
+            is ChatIntent.CardAction -> onCardAction(intent.card, intent.action)
             else -> handleMedia(intent)
         }
     }
@@ -151,11 +160,11 @@ internal class ChatViewModel(
             .launchIn(viewModelScope)
     }
 
-    private fun timelineState(): Flow<Unit> = combine(repository.timeline, player.playback, ::onTimeline)
+    private fun timelineState(): Flow<Unit> = combine(repository.timeline, player.playback, acting, ::onTimeline)
 
-    private fun onTimeline(timeline: ChatTimeline, voice: VoicePlayback?) = updateState {
+    private fun onTimeline(timeline: ChatTimeline, voice: VoicePlayback?, busy: Set<String>) = updateState {
         copy(
-            items = ChatItems.build(timeline, zone(), voice),
+            items = ChatItems.build(timeline, zone(), voice, busy),
             loaded = timeline.loaded,
             failure = timeline.failure,
             hasMore = timeline.hasMore,
@@ -190,8 +199,43 @@ internal class ChatViewModel(
     private fun send() {
         val state = currentState
         if (!state.canSend) return
+        state.editing?.let { return sendEdit(it, state.draft) }
         repository.send(state.draft, state.replyTo, state.pending)
         updateState { copy(draft = "", replyTo = null, pending = emptyList()) }
+    }
+
+    private fun sendEdit(edit: CardEdit, text: String) {
+        updateState { copy(draft = "", replyTo = null, editing = null) }
+        perform(edit.messageId, edit.action, text.trim())
+    }
+
+    private fun onCardAction(card: ChatItem.Card, action: ChatCardAction) {
+        if (!card.enabled) return
+        when (action.id) {
+            EDIT_ACTION -> editCard(card, action)
+            else -> perform(card.messageId, action.id, null)
+        }
+    }
+
+    private fun editCard(card: ChatItem.Card, action: ChatCardAction) {
+        val draft = card.card.reply?.draft ?: return
+        updateState {
+            copy(
+                draft = draft,
+                replyTo = ChatQuote(card.messageId, ChatRole.ASSISTANT, draft),
+                editing = CardEdit(card.messageId, action.id),
+                pending = emptyList(),
+            )
+        }
+    }
+
+    private fun perform(messageId: String, action: String, text: String?) {
+        if (messageId in acting.value) return
+        acting.update { it + messageId }
+        launch {
+            report(repository.act(messageId, action, text))
+            acting.update { it - messageId }
+        }
     }
 
     private fun finishRecording(send: Boolean) {
@@ -213,7 +257,7 @@ internal class ChatViewModel(
 
     private fun replyTo(bubble: ChatItem.Bubble) {
         val id = bubble.messageId ?: return
-        updateState { copy(replyTo = ChatQuote(id, if (bubble.mine) ChatRole.USER else ChatRole.ASSISTANT, bubble.text)) }
+        updateState { copy(replyTo = ChatQuote(id, if (bubble.mine) ChatRole.USER else ChatRole.ASSISTANT, bubble.text), editing = null) }
     }
 
     private fun retry(bubble: ChatItem.Bubble) {
@@ -242,6 +286,7 @@ internal class ChatViewModel(
 
     private companion object {
         const val MAX_PENDING = 4
+        const val EDIT_ACTION = "reply-edit"
     }
 }
 

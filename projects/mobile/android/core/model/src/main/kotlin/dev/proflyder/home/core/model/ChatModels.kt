@@ -31,6 +31,40 @@ data class ChatAlert(
 
 enum class ChatStatus { PENDING, STREAMING, DONE, FAILED }
 
+enum class ChatCardState { OPEN, DONE, EXPIRED }
+
+enum class ChatActionStyle { PRIMARY, SECONDARY, DANGER }
+
+data class ChatCardLink(
+    val label: String,
+    val url: String,
+)
+
+data class ChatCardAction(
+    val id: String,
+    val label: String,
+    val style: ChatActionStyle = ChatActionStyle.SECONDARY,
+    val confirm: String? = null,
+)
+
+data class ChatCardReply(
+    val label: String,
+    val draft: String,
+)
+
+data class ChatCard(
+    val title: String,
+    val meta: String? = null,
+    val body: String = "",
+    val links: List<ChatCardLink> = emptyList(),
+    val actions: List<ChatCardAction> = emptyList(),
+    val reply: ChatCardReply? = null,
+    val state: ChatCardState = ChatCardState.OPEN,
+    val stateNote: String? = null,
+) {
+    val open: Boolean get() = state == ChatCardState.OPEN
+}
+
 data class ChatQuote(
     val id: String,
     val role: ChatRole,
@@ -54,6 +88,7 @@ data class ChatMessage(
     val attachments: List<ChatAttachment> = emptyList(),
     val transcript: String? = null,
     val alert: ChatAlert? = null,
+    val card: ChatCard? = null,
 )
 
 data class ChatPage(

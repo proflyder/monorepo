@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
+use home_chat::model::{Card as CardView, CardReply, CardState};
 use home_chat::{Chat, SystemSession};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -128,12 +129,22 @@ pub struct Card {
     pub text: String,
     pub actions: Vec<(String, String)>,
     pub reply_to: Option<i64>,
+    pub view: home_chat::model::Card,
 }
 
 pub trait Delivery: Send + Sync {
     fn card<'a>(&'a self, card: &'a Card) -> BoxFuture<'a, Option<i64>>;
 
     fn escalate<'a>(&'a self, text: &'a str) -> BoxFuture<'a, ()>;
+
+    fn update<'a>(
+        &'a self,
+        _message: i64,
+        _text: &'a str,
+        _view: &'a home_chat::model::Card,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
 }
 
 pub const SEND_ACTION: &str = "reply-send";
@@ -337,6 +348,32 @@ pub fn card_text(item: &Item, mark: Option<&str>) -> String {
         lines.push(reply_text(reply));
     }
     home_chat::store::truncate(&lines.join("\n"), CARD_CHARS)
+}
+
+#[must_use]
+pub fn card_view(item: &Item, mark: Option<&str>, actions: &[(String, String)]) -> CardView {
+    let title = if item.title.trim().is_empty() {
+        item.key.as_str()
+    } else {
+        item.title.trim()
+    };
+    let view = CardView {
+        title: title.to_owned(),
+        meta: Some(item.verdict.trim().to_owned()).filter(|verdict| !verdict.is_empty()),
+        body: home_chat::store::truncate(item.summary.trim(), CARD_CHARS),
+        links: crate::cards::links_of(&item.links),
+        actions: crate::cards::actions_of(actions),
+        reply: item.reply.as_ref().map(|reply| CardReply {
+            label: reply_place(reply),
+            draft: reply.draft.trim().to_owned(),
+        }),
+        state: CardState::Open,
+        state_note: None,
+    };
+    match mark {
+        Some(mark) => view.without(&[]).noted(mark),
+        None => view,
+    }
 }
 
 #[must_use]
@@ -602,7 +639,8 @@ impl Watches {
         *self.delivery.lock().unwrap_or_else(PoisonError::into_inner) = Some(delivery);
     }
 
-    fn delivery(&self) -> Option<Arc<dyn Delivery>> {
+    #[must_use]
+    pub fn delivery(&self) -> Option<Arc<dyn Delivery>> {
         self.delivery
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1048,6 +1086,8 @@ impl Watches {
                 if item.status == ItemStatus::Done {
                     self.deliver(watch, &item, Some(text::DONE_MARK), pending.card)
                         .await;
+                    self.close_card(pending.card, CardState::Done, text::DONE_MARK)
+                        .await;
                     state.pending.remove(&item.key);
                     state.remember(item, None);
                     outcome.updated += 1;
@@ -1116,9 +1156,21 @@ impl Watches {
             });
             self.deliver(watch, &item, Some(text::STALE_MARK), pending.card)
                 .await;
+            self.close_card(pending.card, CardState::Expired, text::STALE_MARK)
+                .await;
             state.pending.remove(&key);
             outcome.stale += 1;
         }
+    }
+
+    async fn close_card(&self, key: Option<i64>, state: CardState, note: &str) {
+        let Some(key) = key else {
+            return;
+        };
+        crate::cards::settle(&self.host, &self.chat, self.delivery(), key, |view| {
+            view.settled(state, Some(note.to_owned()))
+        })
+        .await;
     }
 
     async fn deliver(
@@ -1129,13 +1181,6 @@ impl Watches {
         reply_to: Option<i64>,
     ) -> Option<i64> {
         let text = card_text(item, mark);
-        if let Err(key) = self.chat.post_notified(&watch.session(), &text) {
-            eprintln!(
-                "{}",
-                json!({ "event": "watch_card_not_stored", "watch": watch.id, "error": key.as_str() })
-            );
-        }
-        let delivery = self.delivery()?;
         let mut actions: Vec<(String, String)> = watch
             .actions
             .iter()
@@ -1152,11 +1197,20 @@ impl Watches {
         let card = Card {
             watch: watch.id.clone(),
             key: item.key.clone(),
+            view: card_view(item, mark, &actions),
             text,
             actions,
             reply_to,
         };
-        delivery.card(&card).await
+        crate::cards::publish(
+            &self.host,
+            &self.chat,
+            self.delivery(),
+            &watch.session(),
+            &card,
+            true,
+        )
+        .await
     }
 
     fn card_state(&self, message: i64) -> Option<(WatchConfig, WatchState, String)> {
@@ -1216,6 +1270,15 @@ impl Watches {
         }
     }
 
+    pub fn reopen_reply(&self, key: i64) -> bool {
+        let Some((watch, mut state, item_key)) = self.card_state(key) else {
+            return false;
+        };
+        state.closed_replies.remove(&item_key);
+        self.save(&watch.id, &state);
+        true
+    }
+
     pub fn begin_edit(&self, card: i64, prompt: i64) -> bool {
         let Some((watch, mut state, _)) = self.card_state(card) else {
             return false;
@@ -1237,23 +1300,35 @@ impl Watches {
             return false;
         };
         state.edits.retain(|_, target| *target != card);
-        let Some(key) = state.cards.get(&card).cloned() else {
-            self.save(&watch.id, &state);
+        self.save(&watch.id, &state);
+        match card.parse() {
+            Ok(key) => self.edit_draft(key, draft).await,
+            Err(_) => false,
+        }
+    }
+
+    pub async fn edit_draft(&self, key: i64, draft: &str) -> bool {
+        let Some((watch, mut state, item_key)) = self.card_state(key) else {
             return false;
         };
-        let Some(mut item) = state.items.get(&key).cloned() else {
-            self.save(&watch.id, &state);
+        if state.closed_replies.contains(&item_key) {
+            return false;
+        }
+        let Some(mut item) = state.items.get(&item_key).cloned() else {
             return false;
         };
         let Some(reply) = item.reply.as_mut() else {
-            self.save(&watch.id, &state);
             return false;
         };
         draft.trim().clone_into(&mut reply.draft);
-        let reply_to = card.parse().ok();
-        let shown = self.deliver(&watch, &item, None, reply_to).await;
+        let shown = self.deliver(&watch, &item, None, Some(key)).await;
         state.remember(item, shown);
         self.save(&watch.id, &state);
+        crate::cards::settle(&self.host, &self.chat, self.delivery(), key, |view| {
+            view.without(&crate::cards::REPLY_ACTIONS)
+                .noted(text::DRAFT_UPDATED_MARK)
+        })
+        .await;
         true
     }
 

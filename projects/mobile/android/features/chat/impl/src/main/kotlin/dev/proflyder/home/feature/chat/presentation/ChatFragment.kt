@@ -39,6 +39,7 @@ import dev.proflyder.home.core.ui.setVisible
 import dev.proflyder.home.core.ui.userMessage
 import dev.proflyder.home.feature.chat.ChatFocus
 import dev.proflyder.home.feature.chat.data.AttachmentSource
+import dev.proflyder.home.core.model.ChatCardAction
 import dev.proflyder.home.core.model.ChatQuote
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.feature.chat.data.LocalAttachment
@@ -89,7 +90,7 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
         chatErrorRetry.setOnClickListener { dispatch(ChatIntent.Refresh) }
         render({ ChatStatus(it.loaded, it.failure, it.items.isEmpty()) }, ::renderStatus)
         render({ Composer(it.draft, it.canSend, it.stoppableReplyId != null) }, ::renderComposer)
-        render(ChatUiState::replyTo, ::renderReply)
+        render({ ReplyBar(it.replyTo, it.editing != null) }, ::renderReply)
         render(ChatUiState::pending, ::renderPending)
         render({ it.replyTo != null || it.pending.isNotEmpty() }, chatExtras::setVisible)
         render(ChatUiState::session, ::renderSession)
@@ -164,7 +165,7 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
     }
 
     private fun positionOf(messageId: String): Int? = adapter.currentList.indexOfFirst {
-        (it as? ChatItem.Bubble)?.messageId == messageId || (it as? ChatItem.Alert)?.messageId == messageId
+        it.messageId() == messageId
     }.takeIf { it >= 0 }
 
     private fun renderComposer(composer: Composer) = with(binding) {
@@ -216,10 +217,11 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
         return viewModel.state.value.recording is RecordingState.Active
     }
 
-    private fun renderReply(quote: ChatQuote?) {
+    private fun renderReply(bar: ReplyBar) {
+        val quote = bar.quote
         binding.chatReplyBar.setVisible(quote != null)
         quote ?: return
-        binding.chatReplyAuthor.setText(chatAuthor(quote.role))
+        binding.chatReplyAuthor.setText(if (bar.editing) R.string.chat_card_editing else chatAuthor(quote.role))
         binding.chatReplyText.text = ChatMarkdown(MarkdownStyle(0, 0, 0, 0)).render(quote.text).toString()
     }
 
@@ -288,6 +290,20 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
         MaterialAlertDialogBuilder(requireContext()).setView(view).show()
     }
 
+    internal fun pressCard(card: ChatItem.Card, action: ChatCardAction) {
+        val confirm = action.confirm ?: return startCardAction(card, action)
+        MaterialAlertDialogBuilder(requireContext())
+            .setMessage(confirm)
+            .setNegativeButton(R.string.chat_card_cancel, null)
+            .setPositiveButton(action.label) { _, _ -> startCardAction(card, action) }
+            .show()
+    }
+
+    private fun startCardAction(card: ChatItem.Card, action: ChatCardAction) {
+        dispatch(ChatIntent.CardAction(card, action))
+        if (viewModel.state.value.editing != null) binding.chatInput.requestFocus()
+    }
+
     internal fun openLink(url: String) {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
     }
@@ -312,6 +328,8 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
         }
 
         override fun onLink(url: String) = openLink(url)
+
+        override fun onCardAction(card: ChatItem.Card, action: ChatCardAction) = pressCard(card, action)
     }
 
     private inner class Recording : RecordGesture {
@@ -338,6 +356,8 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
 }
 
 internal data class ChatStatus(val loaded: Boolean, val failure: RemoteFailure?, val empty: Boolean)
+
+internal data class ReplyBar(val quote: ChatQuote?, val editing: Boolean)
 
 internal data class Composer(val draft: String, val canSend: Boolean, val answering: Boolean)
 
