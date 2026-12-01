@@ -340,7 +340,9 @@ class ChatScreenshotTest {
         assertTrue(binding.chatPalettePanel.height < binding.chatPalette.height)
         assertTrue(binding.chatPalettePanel.height <= row * 5)
         assertEquals(255, binding.chatInputPill.background?.alpha)
-        assertEquals(255, binding.chatTitlePill.background?.alpha)
+        listOf(binding.chatBackPill, binding.chatTitlePill, binding.chatActionsPill).forEach {
+            assertEquals(0, (it.background as android.graphics.drawable.ColorDrawable).color)
+        }
     }
 
     @Test

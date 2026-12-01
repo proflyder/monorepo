@@ -3,7 +3,6 @@ package dev.proflyder.home.feature.chat.presentation
 import android.animation.ValueAnimator
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
-import android.view.View
 import androidx.core.animation.doOnEnd
 import androidx.core.graphics.drawable.toDrawable
 import com.google.android.material.R as MaterialR
@@ -11,10 +10,9 @@ import com.google.android.material.color.MaterialColors
 import dev.proflyder.home.feature.chat.impl.databinding.FragmentChatBinding
 
 internal class ChatPaletteScrim(private val binding: FragmentChatBinding) {
-    private val pills: List<View>
-        get() = with(binding) { listOf(chatBackPill, chatTitlePill, chatActionsPill, chatInputPill) }
-    private val originals = mutableMapOf<View, Drawable?>()
-    private val scrims = mutableMapOf<View, ColorDrawable>()
+    private val pill get() = binding.chatInputPill
+    private var original: Drawable? = null
+    private var scrim: ColorDrawable? = null
     private var shown = false
     private var animator: ValueAnimator? = null
 
@@ -22,40 +20,41 @@ internal class ChatPaletteScrim(private val binding: FragmentChatBinding) {
         if (visible == shown) return
         shown = visible
         animator?.cancel()
-        val drawables = pills.map { it.scrim() }
+        val drawable = scrim ?: install()
         val target = if (visible) OPAQUE else 0
         when (binding.root.isAttachedToWindow) {
-            true -> animate(drawables, target)
-            false -> settle(drawables, target)
+            true -> animate(drawable, target)
+            false -> settle(drawable, target)
         }
     }
 
-    private fun animate(drawables: List<ColorDrawable>, target: Int) {
-        animator = ValueAnimator.ofInt(drawables.first().alpha, target).apply {
+    private fun animate(drawable: ColorDrawable, target: Int) {
+        animator = ValueAnimator.ofInt(drawable.alpha, target).apply {
             duration = binding.root.resources.getInteger(android.R.integer.config_shortAnimTime).toLong()
-            addUpdateListener { update -> drawables.forEach { it.alpha = update.animatedValue as Int } }
-            doOnEnd { settle(drawables, target) }
+            addUpdateListener { update -> drawable.alpha = update.animatedValue as Int }
+            doOnEnd { settle(drawable, target) }
             start()
         }
     }
 
-    private fun settle(drawables: List<ColorDrawable>, target: Int) {
-        drawables.forEach { it.alpha = target }
+    private fun settle(drawable: ColorDrawable, target: Int) {
+        drawable.alpha = target
         if (target == 0) restore()
     }
 
     private fun restore() {
-        originals.forEach { (pill, original) -> pill.background = original }
-        originals.clear()
-        scrims.clear()
+        pill.background = original
+        original = null
+        scrim = null
     }
 
-    private fun View.scrim(): ColorDrawable = scrims.getOrPut(this) {
-        MaterialColors.getColor(binding.root, MaterialR.attr.colorSurface).toDrawable().also {
-            it.alpha = 0
-            originals[this] = background
-            background = it
-        }
+    private fun install(): ColorDrawable {
+        val drawable = MaterialColors.getColor(binding.root, MaterialR.attr.colorSurface).toDrawable()
+        drawable.alpha = 0
+        original = pill.background
+        pill.background = drawable
+        scrim = drawable
+        return drawable
     }
 
     private companion object {
