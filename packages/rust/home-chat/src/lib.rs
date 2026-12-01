@@ -1396,8 +1396,9 @@ async fn list(
     State(chat): State<Arc<Chat>>,
     Query(query): Query<ListQuery>,
     principal: Option<Extension<Principal>>,
+    headers: HeaderMap,
 ) -> Response<Body> {
-    let alerts = alerts_allowed(principal.as_ref());
+    let alerts = alerts_allowed(principal.as_ref(), &headers);
     respond(chat.page_for(query.session.as_deref(), query.before, query.limit, alerts))
 }
 
@@ -1463,9 +1464,10 @@ async fn events(
     State(chat): State<Arc<Chat>>,
     Query(query): Query<EventsQuery>,
     principal: Option<Extension<Principal>>,
+    headers: HeaderMap,
 ) -> Response<Body> {
     let filter = Filter {
-        alerts: alerts_allowed(principal.as_ref()),
+        alerts: alerts_allowed(principal.as_ref(), &headers),
         session: query.session.filter(|id| !id.trim().is_empty()),
     };
     let receiver = chat.subscribe();
@@ -1487,10 +1489,13 @@ async fn events(
         .into_response()
 }
 
-fn alerts_allowed(principal: Option<&Extension<Principal>>) -> bool {
-    principal
-        .as_ref()
-        .is_some_and(|principal| principal.0.allows(Module::Alerts))
+pub const ALERTS_HIDDEN_HEADER: &str = "x-home-chat-alerts-hidden";
+
+fn alerts_allowed(principal: Option<&Extension<Principal>>, headers: &HeaderMap) -> bool {
+    principal.map_or_else(
+        || !headers.contains_key(ALERTS_HIDDEN_HEADER),
+        |principal| principal.0.allows(Module::Alerts),
+    )
 }
 
 #[derive(Debug, Clone)]

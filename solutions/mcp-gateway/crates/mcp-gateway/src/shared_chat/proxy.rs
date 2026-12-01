@@ -5,6 +5,7 @@ use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{HeaderName, Response, StatusCode, header};
 use axum::routing::{any, post};
+use home_app_auth::{Module, Principal};
 use serde_json::json;
 
 use crate::assistants::Upstream;
@@ -51,6 +52,9 @@ impl ChatProxy {
             .request(method, target)
             .bearer_auth(&self.token)
             .body(bytes);
+        if !alerts_granted(parts.extensions.get::<Principal>()) {
+            outgoing = outgoing.header(home_chat::ALERTS_HIDDEN_HEADER, "1");
+        }
         for name in FORWARDED_REQUEST_HEADERS {
             if let Some(value) = parts.headers.get(&name) {
                 outgoing = outgoing.header(name.as_str(), value.as_bytes());
@@ -62,6 +66,10 @@ impl ChatProxy {
             .map_err(|error| format!("upstream: {}", error.without_url()))?;
         Ok(relay_response(upstream))
     }
+}
+
+fn alerts_granted(principal: Option<&Principal>) -> bool {
+    principal.is_some_and(|principal| principal.allows(Module::Alerts))
 }
 
 fn relay_response(upstream: reqwest::Response) -> Response<Body> {

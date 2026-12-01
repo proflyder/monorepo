@@ -177,3 +177,51 @@ async fn alerts_reach_the_default_instance_with_its_key_and_nothing_else_passes(
         )]
     );
 }
+
+fn principal_with(modules: &[&str]) -> home_app_auth::Principal {
+    home_app_auth::AccessSnapshot {
+        revision: 1,
+        tokens: vec![home_app_auth::TokenRecord {
+            id: "phone".to_owned(),
+            name: "phone".to_owned(),
+            sha256: home_app_auth::sha256_hex("phone-token"),
+            owner: false,
+            modules: modules.iter().map(|module| (*module).to_owned()).collect(),
+        }],
+    }
+    .authenticate_token("phone-token")
+    .expect("principal")
+}
+
+async fn hiding_upstream() -> String {
+    let app = Router::new().fallback(any(|request: Request| async move {
+        request
+            .headers()
+            .contains_key(home_chat::ALERTS_HIDDEN_HEADER)
+            .to_string()
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    format!("http://{address}")
+}
+
+#[tokio::test]
+async fn the_proxy_hides_alerts_unless_the_caller_holds_the_alerts_grant() {
+    let proxy = Arc::new(
+        ChatProxy::new(&Upstream {
+            url: hiding_upstream().await,
+            token: "work-key".to_owned(),
+        })
+        .expect("proxy"),
+    );
+    let anonymous = router(Arc::clone(&proxy));
+    let chat_only = router(Arc::clone(&proxy)).layer(axum::Extension(principal_with(&["chat"])));
+    let alerting = router(proxy).layer(axum::Extension(principal_with(&["chat", "alerts"])));
+    let hidden = |app| async move { send(&app, Method::GET, "/v1/chat/messages").await.2 };
+    assert_eq!(hidden(anonymous).await, "true");
+    assert_eq!(hidden(chat_only).await, "true");
+    assert_eq!(hidden(alerting).await, "false");
+}

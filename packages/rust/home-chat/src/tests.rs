@@ -1965,3 +1965,64 @@ fn session_previews_are_plain_text() {
     );
     assert_eq!(preview("s_card").as_deref(), Some("Сборка готова"));
 }
+
+fn principal_with(modules: &[&str]) -> home_app_auth::Principal {
+    home_app_auth::AccessSnapshot {
+        revision: 1,
+        tokens: vec![home_app_auth::TokenRecord {
+            id: "phone".to_owned(),
+            name: "phone".to_owned(),
+            sha256: home_app_auth::sha256_hex("phone-token"),
+            owner: false,
+            modules: modules.iter().map(|module| (*module).to_owned()).collect(),
+        }],
+    }
+    .authenticate_token("phone-token")
+    .expect("principal")
+}
+
+async fn alert_count(app: &Router, hidden: bool) -> usize {
+    let mut request = Request::builder()
+        .method("GET")
+        .uri(format!("/v1/chat/messages?session={DEFAULT_SESSION}"));
+    if hidden {
+        request = request.header(super::ALERTS_HIDDEN_HEADER, "1");
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::empty()).expect("request"))
+        .await
+        .expect("response");
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let page: Value = serde_json::from_slice(&bytes).expect("json");
+    page["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["kind"] == "alert")
+        .count()
+}
+
+#[tokio::test]
+async fn alerts_follow_the_caller_grant() {
+    let chat = alerting_chat(
+        ScriptedTurns::with(vec![]),
+        Arc::new(RecordingPush::default()),
+    );
+    let alerts: Router = super::alerts_router(Arc::clone(&chat));
+    call(&alerts, "POST", "/v1/chat/alerts", Some(webhook("firing"))).await;
+    let app: Router = super::router(Arc::clone(&chat));
+    assert_eq!(alert_count(&app, false).await, 1);
+    assert_eq!(alert_count(&app, true).await, 0);
+    let chat_only = app
+        .clone()
+        .layer(axum::Extension(principal_with(&["chat"])));
+    assert_eq!(alert_count(&chat_only, false).await, 0);
+    let alerting = app.layer(axum::Extension(principal_with(&["chat", "alerts"])));
+    assert_eq!(alert_count(&alerting, true).await, 1);
+}
