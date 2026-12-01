@@ -290,15 +290,17 @@ async fn sync_shows_a_grouped_summary_and_one_card_per_open_track() {
             .await;
     }
     assert_eq!(harness.tracks.sync().await, 3);
-    let summary = harness.recorder.messages.lock().unwrap()[0].clone();
-    assert!(summary.starts_with("Треки: открытых 3"), "{summary}");
+    let all_cards = harness.cards();
+    let summary = all_cards[0].text.clone();
+    assert!(all_cards[0].actions.is_empty());
+    assert!(summary.starts_with("**Треки** · 3 открытых"), "{summary}");
     let me = summary.find(tracks::text::WAITING_ME).unwrap();
     let others = summary.find(tracks::text::WAITING_OTHERS).unwrap();
     let progress = summary.find(tracks::text::IN_PROGRESS).unwrap();
     assert!(me < others && others < progress);
-    assert!(summary.contains("• t1 Budget — Budget next"));
+    assert!(summary.contains("- t1 Budget — _Budget next_"));
     assert!(!summary.contains("Old"));
-    let cards = harness.cards();
+    let cards = all_cards[1..].to_vec();
     assert_eq!(cards.len(), 3);
     let ids: Vec<&str> = cards[0].actions.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(
@@ -314,10 +316,11 @@ async fn sync_shows_a_grouped_summary_and_one_card_per_open_track() {
     assert!(
         mirrored
             .iter()
-            .any(|message| message.text.starts_with("Треки: открытых 3"))
+            .any(|message| message.text.starts_with("**Треки** · 3 открытых"))
     );
-    assert!(harness.tracks.owns(100));
-    let Some(Pressed::Turn(refresh)) = harness.tracks.press(100, tracks::REFRESH_ACTION) else {
+    assert!(!harness.tracks.owns(100));
+    assert!(harness.tracks.owns(101));
+    let Some(Pressed::Turn(refresh)) = harness.tracks.press(101, tracks::REFRESH_ACTION) else {
         panic!("refresh starts a turn");
     };
     assert_eq!(refresh.session, tracks::SESSION);
@@ -325,14 +328,14 @@ async fn sync_shows_a_grouped_summary_and_one_card_per_open_track() {
     let card_track = cards[0].key.clone();
     assert!(refresh.text.contains(&format!("\"id\": \"{card_track}\"")));
     assert!(matches!(
-        harness.tracks.press(100, tracks::CLOSE_ACTION),
+        harness.tracks.press(101, tracks::CLOSE_ACTION),
         Some(Pressed::Notice(_))
     ));
     assert_eq!(
         harness.tracks.store.get(&card_track).unwrap().status,
         TrackStatus::Done
     );
-    let quoted = harness.tracks.reply_turn(101, "add the vendor").unwrap();
+    let quoted = harness.tracks.reply_turn(102, "add the vendor").unwrap();
     assert!(quoted.text.ends_with("Owner: add the vendor"));
 }
 
@@ -599,7 +602,7 @@ async fn telegram_sync_edit_and_send_flow() {
         sent[1]["text"]
             .as_str()
             .unwrap()
-            .starts_with("Треки: открытых 1")
+            .starts_with("<b>Треки</b> · 1 открытых")
     );
     let synced_card = 3;
     assert_eq!(
@@ -620,7 +623,7 @@ async fn telegram_sync_edit_and_send_flow() {
         api.calls("sendMessage").iter().any(|body| {
             body["text"]
                 .as_str()
-                .is_some_and(|text| text.ends_with("We agree, see attached."))
+                .is_some_and(|text| text.ends_with("<i>We agree, see attached.</i>"))
         })
     })
     .await;
@@ -789,4 +792,184 @@ async fn the_tracks_session_without_a_redirected_watch_gets_no_watch_note() {
         harness.runner.channels().last().map(String::as_str),
         Some(tracks::CHANNEL)
     );
+}
+
+const NOW: i64 = 1_764_500_000;
+const DAY: i64 = 86_400;
+
+fn sample_track(id: &str, status: TrackStatus, url: Option<&str>) -> tracks::Track {
+    tracks::Track {
+        id: id.to_owned(),
+        title: format!("{id} title"),
+        status,
+        next_step: format!("{id} next"),
+        links: url
+            .map(|url| {
+                vec![watch::Link {
+                    label: "source".into(),
+                    url: url.into(),
+                }]
+            })
+            .unwrap_or_default(),
+        created: NOW - 3 * DAY,
+        updated: NOW - DAY,
+        ..tracks::Track::default()
+    }
+}
+
+fn with_reply(mut track: tracks::Track, target: &str, label: &str) -> tracks::Track {
+    track.reply = Some(tracks::TrackReply {
+        target: target.into(),
+        label: label.into(),
+        draft: "Line one.\nLine two.".into(),
+        ..tracks::TrackReply::default()
+    });
+    track
+}
+
+#[test]
+fn card_links_the_title_and_shows_a_compact_meta_line() {
+    let linked = tracks::card_text(
+        &sample_track(
+            "t13",
+            TrackStatus::WaitingMe,
+            Some("https://example.com/m/1"),
+        ),
+        NOW,
+    );
+    assert_eq!(
+        linked,
+        "**[t13 title](https://example.com/m/1)**\n_ждут меня · обновлён вчера_\n**Дальше:** t13 next\n\nСсылки: [source](https://example.com/m/1)"
+    );
+    let html = agent_host::markup::to_telegram_html(&linked);
+    assert!(html.starts_with("<b><a href=\"https://example.com/m/1\">t13 title</a></b>\n<i>ждут меня · обновлён вчера</i>\n<b>Дальше:</b> t13 next"), "{html}");
+    let plain = agent_host::markup::to_plain(&linked);
+    assert!(
+        plain.starts_with("t13 title\nждут меня · обновлён вчера\nДальше: t13 next"),
+        "{plain}"
+    );
+
+    let bare = tracks::card_text(&sample_track("t2", TrackStatus::InProgress, None), NOW);
+    assert!(
+        bare.starts_with("**t2 title**\n_в работе · обновлён вчера_"),
+        "{bare}"
+    );
+    assert!(!bare.contains("Ссылки"));
+    assert_eq!(tracks::updated_text(NOW, NOW), "сегодня");
+    assert_eq!(tracks::updated_text(NOW - 3 * DAY, NOW), "3 дн. назад");
+    assert_eq!(tracks::updated_text(NOW - 15 * DAY, NOW), "2 нед. назад");
+}
+
+#[test]
+fn reply_block_uses_the_label_and_hides_raw_ids() {
+    let labelled = with_reply(
+        sample_track("t13", TrackStatus::WaitingMe, None),
+        "DM U057N4C5WM7 1764490000.123456",
+        "DM с Иваном",
+    );
+    let card = tracks::card_text(&labelled, NOW);
+    assert!(
+        card.ends_with("\n\n**Ответ** в DM с Иваном:\n_Line one._\n_Line two._"),
+        "{card}"
+    );
+    assert_eq!(
+        labelled.reply.as_ref().unwrap().reply().target,
+        "DM U057N4C5WM7 1764490000.123456"
+    );
+
+    let raw = with_reply(
+        sample_track("t13", TrackStatus::WaitingMe, None),
+        "DM с Иваном Петровым (U057N4C5WM7), 2026-11-30 13:45 +05",
+        "",
+    );
+    let card = tracks::card_text(&raw, NOW);
+    assert!(card.contains("**Ответ** в DM:"), "{card}");
+    for hidden in ["U057N4C5WM7", "2026-11-30", "13:45", "+05"] {
+        assert!(!card.contains(hidden), "{hidden} in {card}");
+    }
+
+    let place = |target: &str, label: &str| {
+        watch::reply_place(&watch::Reply {
+            target: target.into(),
+            label: label.into(),
+            draft: "x".into(),
+        })
+    };
+    assert_eq!(place("#team-build C0123ABCD", ""), "#team-build");
+    assert_eq!(
+        place("thread 1764490000.123456 in #team-build", ""),
+        "тред в #team-build"
+    );
+    assert_eq!(place("D0ABCDEF12", ""), "DM");
+    assert_eq!(place("C0123ABCD 1764490000.123456", ""), "чат");
+    assert_eq!(place("team thread", ""), "team thread");
+    assert_eq!(place("#ops", "U057N4C5WM7"), "#ops");
+    assert_eq!(place("#ops", "тред в #ops (C0123ABCD)"), "тред в #ops");
+}
+
+#[test]
+fn replies_without_a_label_still_parse_and_render() {
+    let old: tracks::TrackReply =
+        serde_json::from_value(json!({ "target": "#ops", "draft": "Ok." })).unwrap();
+    assert!(old.label.is_empty());
+    assert!(!serde_json::to_string(&old).unwrap().contains("label"));
+    assert_eq!(watch::reply_text(&old.reply()), "**Ответ** в #ops:\n_Ok._");
+    let item: watch::Item = serde_json::from_value(json!({
+        "key": "k",
+        "title": "Question",
+        "reply": { "target": "thread 1764490000.123456 in #ops", "label": "тред в #ops", "draft": "Да." }
+    }))
+    .unwrap();
+    let card = watch::card_text(&item, None);
+    assert!(card.ends_with("**Ответ** в тред в #ops:\n_Да._"), "{card}");
+    let html = agent_host::markup::to_telegram_html(&card);
+    assert!(
+        html.ends_with("<b>Ответ</b> в тред в #ops:\n<i>Да.</i>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn sync_summary_groups_links_and_splits_long_lists() {
+    let summary = tracks::summary_text(&[
+        sample_track(
+            "t13",
+            TrackStatus::WaitingMe,
+            Some("https://example.com/m/13"),
+        ),
+        sample_track("t14", TrackStatus::WaitingMe, None),
+        sample_track("t15", TrackStatus::InProgress, None),
+    ]);
+    assert_eq!(
+        summary,
+        "**Треки** · 3 открытых\n\n**Ждут меня · 2**\n- [t13](https://example.com/m/13) t13 title — _t13 next_\n- t14 t14 title — _t14 next_\n\n**В работе · 1**\n- t15 t15 title — _t15 next_"
+    );
+    let html = agent_host::markup::to_telegram_html(&summary);
+    assert!(html.contains("<b>Ждут меня · 2</b>\n• <a href=\"https://example.com/m/13\">t13</a> t13 title — <i>t13 next</i>"), "{html}");
+
+    let many: Vec<tracks::Track> = (0..200)
+        .map(|index| {
+            sample_track(
+                &format!("t{index}"),
+                TrackStatus::WaitingMe,
+                Some("https://example.com/m/long-path-for-size"),
+            )
+        })
+        .collect();
+    let long = tracks::summary_text(&many);
+    let parts = agent_host::markup::split_for_telegram(&long, 4096);
+    assert!(parts.len() > 1);
+    for part in &parts {
+        assert!(part.html.chars().count() <= 4096);
+        assert_eq!(
+            part.html.matches("<a ").count(),
+            part.html.matches("</a>").count()
+        );
+    }
+    let joined: String = parts
+        .iter()
+        .map(|part| part.plain.clone())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joined.contains("t199 t199 title — t199 next"));
 }

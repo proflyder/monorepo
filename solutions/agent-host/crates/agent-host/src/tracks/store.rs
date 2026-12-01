@@ -71,6 +71,8 @@ pub enum ReplyState {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrackReply {
     pub target: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
     pub draft: String,
     #[serde(default)]
     pub state: ReplyState,
@@ -81,6 +83,7 @@ impl TrackReply {
     pub fn reply(&self) -> Reply {
         Reply {
             target: self.target.clone(),
+            label: self.label.clone(),
             draft: self.draft.clone(),
         }
     }
@@ -343,11 +346,14 @@ impl TrackStore {
             match request.reply {
                 Some(Some(reply)) if reply.is_usable() => {
                     let changed = track.open_reply().is_none_or(|open| {
-                        open.draft != reply.draft.trim() || open.target != reply.target.trim()
+                        open.draft != reply.draft.trim()
+                            || open.target != reply.target.trim()
+                            || open.label != reply.label.trim()
                     });
                     if changed {
                         track.reply = Some(TrackReply {
                             target: reply.target.trim().to_owned(),
+                            label: reply.label.trim().to_owned(),
                             draft: reply.draft.trim().to_owned(),
                             state: ReplyState::Open,
                         });
@@ -564,6 +570,7 @@ mod tests {
         let reply = Reply {
             target: "thread".into(),
             draft: "Yes.".into(),
+            ..Reply::default()
         };
         let proposal = Upsert {
             id: Some("t1".into()),
