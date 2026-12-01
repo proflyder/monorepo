@@ -1,14 +1,18 @@
 pub const COMMAND_TEXT: &str = "Треки: сводка и карточки открытых";
 pub const NONE_TEXT: &str = "Треки не настроены.";
 pub const EMPTY_TEXT: &str = "Открытых треков нет.";
-pub const SUMMARY_HEADER: &str = "Треки: открытых {count}";
+pub const SUMMARY_HEADER: &str = "**Треки** · {count} открытых";
+pub const GROUP_HEADER: &str = "**{status} · {count}**";
 pub const WAITING_ME: &str = "Ждут меня";
 pub const WAITING_OTHERS: &str = "Ждут других";
 pub const IN_PROGRESS: &str = "В работе";
 pub const DONE: &str = "Закрыт";
-pub const STATUS_LINE: &str = "Статус: {status}";
-pub const NEXT_LINE: &str = "Следующий шаг: {next}";
-pub const UPDATED_LINE: &str = "Обновлён: {updated}";
+pub const META_LINE: &str = "{status} · обновлён {updated}";
+pub const NEXT_LINE: &str = "**Дальше:** {next}";
+pub const TODAY: &str = "сегодня";
+pub const YESTERDAY: &str = "вчера";
+pub const DAYS_AGO: &str = "{count} дн. назад";
+pub const WEEKS_AGO: &str = "{count} нед. назад";
 pub const MORE_TEXT: &str = "Ещё {count} без карточек: /sync показывает первые {shown}.";
 
 pub const REFRESH_LABEL: &str = "Обновить";

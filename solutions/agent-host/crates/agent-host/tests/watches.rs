@@ -978,7 +978,7 @@ async fn a_proposed_reply_is_sent_only_by_the_button_with_the_exact_draft() {
     harness.watches.run_now("inbox").await.unwrap();
     let cards = harness.cards();
     assert!(cards[0].text.contains("thread 42"));
-    assert!(cards[0].text.ends_with("Yes, on Friday."));
+    assert!(cards[0].text.ends_with("_Yes, on Friday._"));
     let ids: Vec<&str> = cards[0].actions.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(
         ids,
@@ -996,7 +996,7 @@ async fn a_proposed_reply_is_sent_only_by_the_button_with_the_exact_draft() {
     assert!(harness.watches.replace_draft(150, "Yes, on Monday.").await);
     let edited = harness.cards().last().cloned().unwrap();
     assert_eq!(edited.reply_to, Some(100));
-    assert!(edited.text.ends_with("Yes, on Monday."));
+    assert!(edited.text.ends_with("_Yes, on Monday._"));
     assert!(
         !harness.watches.replace_draft(150, "again").await,
         "one edit per press"

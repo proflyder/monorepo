@@ -47,7 +47,7 @@ pub fn tool_list() -> Value {
                 "note": { "type": "string", "description": "history entry" },
                 "reply": {
                     "type": ["object", "null"],
-                    "properties": { "target": { "type": "string" }, "draft": { "type": "string" } },
+                    "properties": { "target": { "type": "string" }, "label": { "type": "string", "description": "short human place name without ids or timestamps, e.g. DM, #channel, thread in #channel" }, "draft": { "type": "string" } },
                     "required": ["target", "draft"],
                 },
             }),
@@ -102,7 +102,7 @@ pub fn upsert_request(args: &Value) -> Result<Upsert, String> {
         Some(Value::Null) => Some(None),
         Some(raw) => Some(Some(
             serde_json::from_value::<Reply>(raw.clone())
-                .map_err(|_| "reply must be {target, draft}".to_owned())?,
+                .map_err(|_| "reply must be {target, label?, draft}".to_owned())?,
         )),
     };
     Ok(Upsert {
