@@ -10,6 +10,10 @@ import dev.proflyder.home.core.model.ChatAttachmentKind
 import dev.proflyder.home.core.model.ChatCardReply
 import dev.proflyder.home.core.model.ChatCardState
 import dev.proflyder.home.core.model.ChatEvent
+import dev.proflyder.home.core.model.ChatHeaderActionKind
+import dev.proflyder.home.core.model.ChatHeaderKind
+import dev.proflyder.home.core.model.ChatRunResult
+import dev.proflyder.home.core.model.ChatSuggestion
 import dev.proflyder.home.core.model.ChatKind
 import dev.proflyder.home.core.model.ChatRole
 import dev.proflyder.home.core.model.ChatSessionPatch
@@ -250,5 +254,72 @@ class ChatClientTest {
         val items = Json.parseToJsonElement(fixture("session_events")) as JsonArray
         val events = items.flatMap { frame(it.jsonObject).split("\n") }.mapNotNull(reader::line)
         assertEquals(listOf(ChatEvent.Tool("m_2", "ha_call", false), ChatEvent.SessionRemoved("s_1")), events)
+    }
+
+    @Test
+    fun commandsMapOptionsAndSkipNamelessEntries() = runBlocking {
+        server.enqueue(MockResponse().setBody(fixture("commands")))
+        val commands = (client().commands("watch-inbox") as Outcome.Success).value
+        assertEquals("/api/chat/sessions/watch-inbox/commands", server.takeRequest().path)
+        assertEquals(listOf("run", "sync"), commands.map { it.name })
+        assertEquals("[наблюдение]", commands[0].args)
+        assertEquals(listOf("inbox"), commands[0].options.map { it.value })
+        assertEquals(1_800_000_000_000L, commands[0].options[0].nextRunMillis)
+        assertFalse(commands[1].takesArgs)
+    }
+
+    @Test
+    fun anOldServerWithoutTheCommandEndpointFails() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(404))
+        assertTrue(client().commands("main") is Outcome.Failure)
+        server.enqueue(MockResponse().setResponseCode(404))
+        assertTrue(client().header("main") is Outcome.Failure)
+    }
+
+    @Test
+    fun theHeaderMapsWatchStateAndAnEmptyBodyMeansNoHeader() = runBlocking {
+        server.enqueue(MockResponse().setBody(fixture("header")))
+        server.enqueue(MockResponse().setBody("{}"))
+        val header = checkNotNull((client().header("watch-inbox") as Outcome.Success).value)
+        assertEquals("/api/chat/sessions/watch-inbox/header", server.takeRequest().path)
+        assertEquals(ChatHeaderKind.WATCH, header.kind)
+        assertEquals("таймаут", header.lastError)
+        assertEquals(1_800_000_000_000L, header.nextRunMillis)
+        assertEquals(ChatHeaderActionKind.RUN, header.actions.single().kind)
+        assertEquals("inbox", header.actions.single().watchId)
+        assertNull((client().header("main") as Outcome.Success).value)
+    }
+
+    @Test
+    fun runNowMapsAcceptedAndConflict() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(202).setBody(fixture("run_started")))
+        server.enqueue(MockResponse().setResponseCode(409).setBody(fixture("run_busy")))
+        server.enqueue(MockResponse().setResponseCode(404).setBody(fixture("error")))
+        assertEquals(Outcome.Success(ChatRunResult.STARTED), client().runWatch("inbox"))
+        assertEquals("/api/watches/inbox/run", server.takeRequest().path)
+        assertEquals(Outcome.Success(ChatRunResult.BUSY), client().runWatch("inbox"))
+        assertTrue(client().runWatch("missing") is Outcome.Failure)
+    }
+
+    @Test
+    fun suggestionsFallBackToTheirTextAndDropEmptyOnes() = runBlocking {
+        server.enqueue(MockResponse().setBody(fixture("suggested")))
+        val message = (client().retry("m_9") as Outcome.Success).value
+        assertEquals(
+            listOf(ChatSuggestion("Показать ещё", "Покажи ещё"), ChatSuggestion("/run inbox", "/run inbox")),
+            message.suggestions,
+        )
+    }
+
+    @Test
+    fun headerEventsAreDecodedAndUnknownEventsIgnored() {
+        val reader = ChatSseReader()
+        val items = Json.parseToJsonElement(fixture("header_events")) as JsonArray
+        val events = items.flatMap { frame(it.jsonObject).split("\n") }.mapNotNull(reader::line)
+        val header = (events.single() as ChatEvent.HeaderChanged).header
+        assertEquals(ChatHeaderKind.TRACKS, header.kind)
+        assertTrue(header.running)
+        assertEquals(2, header.counts.single().count)
+        assertEquals(listOf(ChatHeaderActionKind.SYNC, ChatHeaderActionKind.OTHER), header.actions.map { it.kind })
     }
 }

@@ -1,0 +1,14 @@
+{
+  "header": {
+    "sessionId": "watch-inbox",
+    "kind": "watch",
+    "title": "Входящие",
+    "nextRun": 1800000000000,
+    "running": false,
+    "lastError": "таймаут",
+    "actions": [
+      { "kind": "run", "label": "Запустить сейчас", "watchId": "inbox", "command": "/run inbox" }
+    ],
+    "future": { "x": 1 }
+  }
+}

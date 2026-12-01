@@ -8,6 +8,7 @@ import dev.proflyder.home.core.model.ChatMessage
 import dev.proflyder.home.core.model.ChatQuote
 import dev.proflyder.home.core.model.ChatRole
 import dev.proflyder.home.core.model.ChatStatus
+import dev.proflyder.home.core.model.ChatSuggestion
 import dev.proflyder.home.feature.chat.data.ChatTimeline
 import dev.proflyder.home.feature.chat.data.Outgoing
 import java.time.Instant
@@ -109,6 +110,10 @@ internal sealed interface ChatItem {
         val quotable: Boolean get() = messageId != null && text.isNotEmpty()
     }
 
+    data class Suggestions(val messageId: String, val suggestions: List<ChatSuggestion>) : ChatItem {
+        override val key: String = "suggest-$messageId"
+    }
+
     data object Typing : ChatItem {
         override val key: String = "typing"
     }
@@ -129,8 +134,15 @@ internal object ChatItems {
         val items = mutableListOf<ChatItem>()
         if (timeline.loadingOlder) items += ChatItem.Older
         bubbles.fold(null as LocalDate?) { day, bubble -> items.addBubble(day, bubble, zone) }
+        timeline.lastSuggestions()?.let { items += it }
         if (timeline.isTyping()) items += ChatItem.Typing
         return items
+    }
+
+    private fun ChatTimeline.lastSuggestions(): ChatItem.Suggestions? {
+        val last = messages.lastOrNull()?.takeIf { outbox.isEmpty() } ?: return null
+        val offered = last.role == ChatRole.ASSISTANT && last.status == ChatStatus.DONE && last.suggestions.isNotEmpty()
+        return if (offered) ChatItem.Suggestions(last.id, last.suggestions) else null
     }
 
     private fun MutableList<ChatItem>.addBubble(day: LocalDate?, bubble: ChatItem, zone: ZoneId): LocalDate {

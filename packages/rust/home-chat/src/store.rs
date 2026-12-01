@@ -9,6 +9,7 @@ use super::model::{
     Attachment, ErrorKey, Kind, Message, PREVIEW_CHARS, Preview, Quote, Role, Session, SessionKind,
     SessionPatch, Status,
 };
+use super::suggestions::Suggestion;
 
 pub const QUOTE_CHARS: usize = 200;
 
@@ -49,15 +50,16 @@ const ALERT_INDEX: &str =
 CREATE INDEX IF NOT EXISTS chat_messages_session ON chat_messages(session_id, seq);";
 
 const COLUMNS: &str = "m.seq, m.id, m.version, m.client_id, m.role, m.kind, m.text, m.status, \
-     m.error, m.created_at, m.updated_at, q.id, q.role, q.text, m.attachments, m.transcript, m.alert, m.session_id, m.card";
+     m.error, m.created_at, m.updated_at, q.id, q.role, q.text, m.attachments, m.transcript, m.alert, m.session_id, m.card, m.suggestions";
 
-const ADDED_COLUMNS: [(&str, &str); 6] = [
+const ADDED_COLUMNS: [(&str, &str); 7] = [
     ("attachments", "TEXT"),
     ("transcript", "TEXT"),
     ("alert", "TEXT"),
     ("alert_key", "TEXT"),
     ("session_id", "TEXT"),
     ("card", "TEXT"),
+    ("suggestions", "TEXT"),
 ];
 
 const SESSION_COLUMNS: &str = "s.id, s.title, s.pinned, s.archived, s.created_at, s.updated_at, \
@@ -595,6 +597,31 @@ impl Store {
         })
     }
 
+    pub fn set_suggestions(
+        &self,
+        id: &str,
+        suggestions: &[Suggestion],
+        now: i64,
+    ) -> Result<Message, StoreError> {
+        let encoded = (!suggestions.is_empty())
+            .then(|| serde_json::to_string(suggestions).unwrap_or_default());
+        self.with(|connection| {
+            let transaction = connection.transaction()?;
+            let version = next_version(&transaction)?;
+            let changed = transaction.execute(
+                "UPDATE chat_messages SET suggestions = ?2, version = ?3, updated_at = ?4 \
+                 WHERE id = ?1",
+                params![id, encoded, version, now],
+            )?;
+            if changed == 0 {
+                return Err(StoreError::NotFound);
+            }
+            let message = fetch(&transaction, id)?.ok_or(StoreError::NotFound)?;
+            transaction.commit()?;
+            Ok(message)
+        })
+    }
+
     pub fn set_transcript(
         &self,
         id: &str,
@@ -1033,6 +1060,10 @@ fn read_message(row: &Row<'_>) -> rusqlite::Result<Message> {
         card: row
             .get::<_, Option<String>>(18)?
             .and_then(|raw| serde_json::from_str(&raw).ok()),
+        suggestions: row
+            .get::<_, Option<String>>(19)?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default(),
         seq: row.get(0)?,
         id: row.get(1)?,
         version: row.get(2)?,

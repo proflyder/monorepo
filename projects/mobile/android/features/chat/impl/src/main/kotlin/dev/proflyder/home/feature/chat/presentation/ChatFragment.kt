@@ -41,6 +41,8 @@ import dev.proflyder.home.feature.chat.ChatFocus
 import dev.proflyder.home.feature.chat.data.AttachmentSource
 import dev.proflyder.home.core.model.ChatCardAction
 import dev.proflyder.home.core.model.ChatQuote
+import dev.proflyder.home.core.model.ChatSuggestion
+import dev.proflyder.home.feature.chat.ChatConversationDestination
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.feature.chat.data.LocalAttachment
 import dev.proflyder.home.feature.chat.impl.R
@@ -97,6 +99,8 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
         render({ HeaderStatus(it.activeTool, it.stoppableReplyId != null) }, ::renderStatusLine)
         render(ChatUiState::recording, ::renderRecording)
         render(ChatUiState::items, ::renderItems)
+        render(ChatUiState::header, ChatSessionBar(binding) { dispatch(ChatIntent.HeaderAction(it)) }::render)
+        render(ChatUiState::palette, ChatPaletteViews(binding) { dispatch(ChatIntent.PickCommand(it)) }::render)
     }
 
     override fun onBindingDestroyed() {
@@ -120,7 +124,9 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
         when (event) {
             is ChatEvent.Failure -> showFailure(event.failure)
             is ChatEvent.Rejected -> showError(chatErrorText(event.key))
-            ChatEvent.Closed -> navigate(Route.Back)
+            ChatEvent.Closed, ChatEvent.ShowSessions -> navigate(Route.Back)
+            is ChatEvent.Open -> navigate(Route.Screen(ChatConversationDestination(event.sessionId)))
+            ChatEvent.WatchBusy -> showMessage(R.string.chat_header_busy)
         }
     }
 
@@ -169,7 +175,7 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
     }.takeIf { it >= 0 }
 
     private fun renderComposer(composer: Composer) = with(binding) {
-        if (chatInput.text?.toString() != composer.draft) chatInput.setText(composer.draft)
+        if (chatInput.text?.toString() != composer.draft) chatInput.setText(composer.draft).also { chatInput.setSelection(composer.draft.length) }
         chatSend.setVisible(composer.canSend)
         chatStop.setVisible(!composer.canSend && composer.answering)
         chatMic.setVisible(!composer.canSend && !composer.answering)
@@ -330,6 +336,8 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
         override fun onLink(url: String) = openLink(url)
 
         override fun onCardAction(card: ChatItem.Card, action: ChatCardAction) = pressCard(card, action)
+
+        override fun onSuggestion(suggestion: ChatSuggestion) = dispatch(ChatIntent.Suggest(suggestion))
     }
 
     private inner class Recording : RecordGesture {

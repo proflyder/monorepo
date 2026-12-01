@@ -229,4 +229,53 @@ internal object ChatFixtures {
             updatedAt = NOON - 30 * DAY,
         ),
     )
+
+    const val RUN_DRAFT = "/run "
+    const val SLASH_DRAFT = "/"
+
+    val commands: List<dev.proflyder.home.core.model.ChatCommand> = listOf(
+        dev.proflyder.home.core.model.ChatCommand(
+            "run",
+            "Запустить наблюдение",
+            "[наблюдение]",
+            listOf(
+                dev.proflyder.home.core.model.ChatCommandOption("inbox", "Входящие", NOON + 2 * 3_600_000),
+                dev.proflyder.home.core.model.ChatCommandOption("digest", "Дайджест", NOON + DAY),
+            ),
+        ),
+        dev.proflyder.home.core.model.ChatCommand("sync", "Синхронизировать треки"),
+        dev.proflyder.home.core.model.ChatCommand("new", "Новый чат"),
+        dev.proflyder.home.core.model.ChatCommand("chats", "Список чатов"),
+    )
+
+    fun watchHeader(running: Boolean = false, error: String? = null) = dev.proflyder.home.core.model.ChatSessionHeader(
+        sessionId = "watch-inbox",
+        kind = dev.proflyder.home.core.model.ChatHeaderKind.WATCH,
+        title = "Входящие",
+        nextRunMillis = NOON + 2 * 3_600_000,
+        running = running,
+        lastError = error,
+        actions = listOf(
+            dev.proflyder.home.core.model.ChatHeaderAction(dev.proflyder.home.core.model.ChatHeaderActionKind.RUN, "Запустить сейчас", "inbox", "/run inbox"),
+        ),
+    )
+
+    val tracksHeader = dev.proflyder.home.core.model.ChatSessionHeader(
+        sessionId = "tracks",
+        kind = dev.proflyder.home.core.model.ChatHeaderKind.TRACKS,
+        title = "Треки",
+        counts = listOf(
+            dev.proflyder.home.core.model.ChatStatusCount("waiting_me", "Ждут меня", 2),
+            dev.proflyder.home.core.model.ChatStatusCount("waiting_others", "Ждут других", 1),
+            dev.proflyder.home.core.model.ChatStatusCount("in_progress", "В работе", 4),
+        ),
+        actions = listOf(
+            dev.proflyder.home.core.model.ChatHeaderAction(dev.proflyder.home.core.model.ChatHeaderActionKind.SYNC, "Синхронизировать", null, "/sync"),
+        ),
+    )
+
+    val suggestions = listOf(
+        dev.proflyder.home.core.model.ChatSuggestion("Показать ещё", "Покажи ещё"),
+        dev.proflyder.home.core.model.ChatSuggestion("Запустить снова", "/run inbox"),
+    )
 }

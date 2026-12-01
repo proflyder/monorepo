@@ -119,6 +119,14 @@ pub fn upsert_request(args: &Value) -> Result<Upsert, String> {
 
 impl Tracks {
     pub async fn call_tool(&self, name: &str, args: &Value) -> Result<Value, String> {
+        let result = self.apply_tool(name, args).await;
+        if result.is_ok() && name != "track_list" {
+            self.publish_header();
+        }
+        result
+    }
+
+    async fn apply_tool(&self, name: &str, args: &Value) -> Result<Value, String> {
         let now = (self.clock)();
         let id = || text(args, "id").ok_or_else(|| "id is required".to_owned());
         match name {

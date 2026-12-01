@@ -1,5 +1,7 @@
 pub const COMMAND_TEXT: &str = "Треки: сводка и карточки открытых";
 pub const NONE_TEXT: &str = "Треки не настроены.";
+pub const SYNC_LABEL: &str = "Синхронизировать";
+pub const SYNC_STARTED_TEXT: &str = "Синхронизирую треки.";
 pub const EMPTY_TEXT: &str = "Открытых треков нет.";
 pub const SUMMARY_HEADER: &str = "**Треки** · {count} открытых";
 pub const GROUP_HEADER: &str = "**{status} · {count}**";

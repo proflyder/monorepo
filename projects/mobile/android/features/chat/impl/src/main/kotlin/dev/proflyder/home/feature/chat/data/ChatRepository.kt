@@ -1,6 +1,8 @@
 package dev.proflyder.home.feature.chat.data
 
 import dev.proflyder.home.core.model.ChatAttachment
+import dev.proflyder.home.core.model.ChatCommand
+import dev.proflyder.home.core.model.ChatRunResult
 import dev.proflyder.home.core.model.ChatMessage
 import dev.proflyder.home.core.model.ChatPage
 import dev.proflyder.home.core.model.ChatQuote
@@ -95,6 +97,10 @@ internal interface ChatRepository {
     suspend fun stop(id: String): Outcome<Unit>
 
     suspend fun act(messageId: String, action: String, text: String? = null): Outcome<Unit>
+
+    suspend fun commands(): List<ChatCommand>
+
+    suspend fun runWatch(id: String): Outcome<ChatRunResult>
 }
 
 internal class LiveChatRepository(
@@ -175,6 +181,18 @@ internal class LiveChatRepository(
             is Outcome.Failure -> result
         }
 
+    override suspend fun commands(): List<ChatCommand> = when (val result = client.commands(sessionId)) {
+        is Outcome.Success -> result.value
+        is Outcome.Failure -> emptyList()
+    }
+
+    override suspend fun runWatch(id: String): Outcome<ChatRunResult> = client.runWatch(id)
+
+    private suspend fun loadHeader() {
+        val header = (client.header(sessionId) as? Outcome.Success)?.value ?: return
+        state.update { it.copy(header = header) }
+    }
+
     private fun accept(message: ChatMessage) = state.update { it.upsert(message) }
 
     private fun liveUpdates(): Flow<Nothing> = flow { emitAll(connectEvents()) }
@@ -184,6 +202,7 @@ internal class LiveChatRepository(
 
     private suspend fun connectEvents(): Flow<ChatEvent> {
         if (!state.value.loaded) refresh()
+        loadHeader()
         return client.events(sessionId, state.value.cursor)
     }
 

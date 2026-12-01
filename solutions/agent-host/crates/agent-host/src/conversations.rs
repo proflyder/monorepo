@@ -32,6 +32,19 @@ pub fn run_command(watches: &Arc<crate::watch::Watches>, text: &str) -> Option<S
     Some(watches.run_command(id, watches.post_text_summary(id.unwrap_or_default())))
 }
 
+pub fn sync_command(host: &Host, text: &str) -> Option<String> {
+    if text.trim() != crate::tracks::SYNC_COMMAND {
+        return None;
+    }
+    let Some(tracks) = host.tracks.get().cloned() else {
+        return Some(crate::tracks::text::NONE_TEXT.to_owned());
+    };
+    tokio::spawn(async move {
+        tracks.sync().await;
+    });
+    Some(crate::tracks::text::SYNC_STARTED_TEXT.to_owned())
+}
+
 #[derive(Clone, Debug)]
 pub struct SpeakerRoute {
     pub channel: String,
@@ -129,7 +142,7 @@ impl HostTurns {
     }
 
     fn command(&self, text: &str) -> Option<String> {
-        run_command(self.host.watches.get()?, text)
+        sync_command(&self.host, text).or_else(|| run_command(self.host.watches.get()?, text))
     }
 
     fn plan(&self, session: &str, text: String) -> Planned {
