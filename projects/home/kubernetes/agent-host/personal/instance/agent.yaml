@@ -179,6 +179,7 @@ chat:
     context_turns: 6
   alerts:
     title: Алерты
+    telegram_chat: -1005967480827
 watches:
   - id: digest
     schedule: "0 20 * * *"

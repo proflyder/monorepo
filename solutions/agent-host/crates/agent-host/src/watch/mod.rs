@@ -173,7 +173,8 @@ pub struct ChatStatus {
 }
 
 impl ChatStatus {
-    fn usable(&self) -> Option<i64> {
+    #[must_use]
+    pub fn usable(&self) -> Option<i64> {
         self.resolved.filter(|_| self.ok)
     }
 }
@@ -235,6 +236,8 @@ pub struct WatchStatus {
     pub last_notes: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub telegram_chat: Option<ChatStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub telegram_threads: Option<crate::threads::Linked>,
 }
 
 pub struct Watches {
@@ -1248,6 +1251,13 @@ impl Watches {
                     state.remember(item, None);
                     outcome.updated += 1;
                 } else {
+                    let changed = state.items.get(&item.key).is_none_or(|before| {
+                        before.verdict != item.verdict || before.summary != item.summary
+                    });
+                    if watch.telegram_threads && changed {
+                        self.deliver(watch, &item, Some(text::UPDATED_MARK), pending.card)
+                            .await;
+                    }
                     pending.next_check = due_of(&item);
                     state.pending.insert(item.key.clone(), pending);
                     state.remember(item, None);
@@ -1338,6 +1348,35 @@ impl Watches {
     ) -> Option<i64> {
         let text = card_text(item, mark);
         let chat = self.route(watch);
+        if let (true, Some(_), Some(threads), Some((head_chat, head))) = (
+            watch.telegram_threads,
+            chat,
+            self.host.threads.get(),
+            reply_to.and_then(|key| crate::cards::remote_of(&self.host, key)),
+        ) {
+            let card = Card {
+                watch: watch.id.clone(),
+                key: item.key.clone(),
+                view: card_view(item, mark, &[]),
+                text: text.clone(),
+                actions: Vec::new(),
+                reply_to: None,
+                chat: None,
+            };
+            let published = crate::cards::publish_card(
+                &self.host,
+                &self.chat,
+                None,
+                &watch.session(),
+                &card,
+                true,
+            )
+            .await;
+            if threads.comment(head_chat, head, &text).await.is_none() {
+                self.mark_undelivered(watch, head_chat);
+            }
+            return published.key;
+        }
         let mut actions: Vec<(String, String)> = watch
             .actions
             .iter()
@@ -1615,6 +1654,10 @@ impl Watches {
                                 error: Some(text::CHAT_UNCHECKED_TEXT.to_owned()),
                             })
                     }),
+                    telegram_threads: self
+                        .route(watch)
+                        .filter(|_| watch.telegram_threads)
+                        .and_then(|chat| self.host.threads.get()?.linked(chat)),
                 }
             })
             .collect()

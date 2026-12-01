@@ -30,6 +30,10 @@ fn instance_dir() -> PathBuf {
 }
 
 fn config_text(state_dir: &std::path::Path, target: &str) -> String {
+    config_with(state_dir, target, "")
+}
+
+fn config_with(state_dir: &std::path::Path, target: &str, extra: &str) -> String {
     format!(
         "instance: watch-chat-test
 state_dir: {}
@@ -55,7 +59,7 @@ watches:
     prompt: Collect the digest.
     timeout: 1s
     telegram_chat: {target}
-    actions:
+{extra}    actions:
       - id: explain
         label: Explain
         prompt: Explain this item.
@@ -139,10 +143,14 @@ struct Harness {
 
 impl Harness {
     async fn start(api: FakeApi) -> Self {
+        Self::start_with(api, "").await
+    }
+
+    async fn start_with(api: FakeApi, extra: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let config = Arc::new(
             InstanceConfig::parse(
-                &config_text(dir.path(), &CHANNEL.to_string()),
+                &config_with(dir.path(), &CHANNEL.to_string(), extra),
                 &std::fs::canonicalize(instance_dir()).unwrap(),
             )
             .unwrap(),
@@ -174,10 +182,16 @@ impl Harness {
             .route("/{bot}/{method}", post(bot_api))
             .with_state(Arc::clone(&api));
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let client = TelegramClient::new(&base, "TEST-TOKEN", None, Duration::ZERO).unwrap();
-        watches.set_delivery(
-            Arc::new(TelegramDelivery::new(Arc::new(client), OWNER)) as Arc<dyn Delivery>
-        );
+        let client =
+            Arc::new(TelegramClient::new(&base, "TEST-TOKEN", None, Duration::ZERO).unwrap());
+        let _ = host
+            .threads
+            .set(agent_host::threads::Threads::with_copy_wait(
+                Arc::clone(&client),
+                Arc::clone(&host.store),
+                Duration::from_millis(50),
+            ));
+        watches.set_delivery(Arc::new(TelegramDelivery::new(client, OWNER)) as Arc<dyn Delivery>);
         watches.check_targets().await;
         Self {
             dir,
@@ -429,4 +443,45 @@ async fn chat_cards_are_linked_for_owner_actions_only() {
         classify_with(&press(OWNER, OTHER_CHANNEL), OWNER, &chats),
         Inbound::Ignore
     ));
+}
+
+#[tokio::test]
+async fn threaded_items_comment_under_their_head_card() {
+    let harness = Harness::start_with(FakeApi::default(), "    telegram_threads: true\n").await;
+    let mut pending = item("ci", "build red");
+    pending["status"] = json!("pending");
+    pending["verdict"] = json!("investigating");
+    harness.run(Some(&report(&[pending.clone()]))).await;
+    let heads = harness.api.sent_to(CHANNEL);
+    assert_eq!(heads.len(), 1);
+    let head = 1;
+    harness.api.reset();
+
+    pending["verdict"] = json!("flaky test");
+    harness.run(Some(&report(&[pending.clone()]))).await;
+    let comments = harness.api.sent_to(CHANNEL);
+    assert_eq!(comments.len(), 1, "a verdict change is one comment");
+    assert_eq!(comments[0]["reply_parameters"]["message_id"], json!(head));
+    assert!(comments[0].get("reply_markup").is_none());
+    harness.api.reset();
+
+    harness.run(Some(&report(&[pending.clone()]))).await;
+    assert!(
+        harness.api.sent_to(CHANNEL).is_empty(),
+        "an unchanged verdict stays quiet"
+    );
+
+    pending["status"] = json!("done");
+    harness.run(Some(&report(&[pending]))).await;
+    let comments = harness.api.sent_to(CHANNEL);
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0]["reply_parameters"]["message_id"], json!(head));
+    let edits = harness.api.calls("editMessageText");
+    assert!(
+        edits
+            .iter()
+            .any(|edit| edit["chat_id"] == json!(CHANNEL) && edit["message_id"] == json!(head))
+    );
+    assert!(harness.api.sent_to(OWNER).is_empty());
+    assert!(harness.app_cards() >= 3, "the app session keeps every card");
 }

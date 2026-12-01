@@ -74,10 +74,9 @@
   `currency`, `intercom`, `secrets`, `vault`, `passwords`, `nexus`. Grafana
   также LAN
   NodePort `30300`.
-- Алерты: Alertmanager → личный чат владельца через личного бота ассистента
-  (Secret `alertmanager-telegram`, шаблон
-  `projects/home/kubernetes/observability/alertmanager/telegram.tmpl`) и
-  вебхук в чат приложения. Dead-man switch: `Watchdog` → Cloudflare Worker
+- Алерты: Alertmanager (Secret `alertmanager-telegram`) → только вебхук в
+  чат приложения; в Telegram их доставляет личный agent-host
+  (`chat.alerts.telegram_chat`: канал, тред на каждый алерт). Dead-man switch: `Watchdog` → Cloudflare Worker
   `home-heartbeat` (`solutions/heartbeat`), тишина > 15 мин → «дом молчит».
   Правила: `home-backup-alerts`, `home-pod-alerts`.
 

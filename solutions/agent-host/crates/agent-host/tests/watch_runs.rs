@@ -698,7 +698,7 @@ async fn a_config_reload_swaps_schedule_prompt_and_timezone() {
         timezone: "Asia/Almaty",
         ..SHAPE
     });
-    assert!(matches!(reload.check(), Decision::Watches(_)));
+    assert!(matches!(reload.check(), Decision::Live { .. }));
     let watch = harness.watches.config("digest").unwrap();
     assert_eq!(watch.timezone.as_deref(), Some("Asia/Almaty"));
     let after = reload.status();
@@ -734,7 +734,7 @@ async fn a_config_reload_recomputes_next_run_with_schedulers_running() {
         prompt: "Changed prompt.",
         ..SHAPE
     });
-    assert!(matches!(reload.check(), Decision::Watches(_)));
+    assert!(matches!(reload.check(), Decision::Live { .. }));
     assert_eq!(harness.next_run(), stamp(START + MINUTE));
     assert_eq!(
         harness.watches.config("digest").unwrap().prompt,
@@ -808,7 +808,7 @@ async fn a_run_in_flight_finishes_with_its_own_config() {
         prompt: "Reloaded prompt.",
         ..SHAPE
     });
-    assert!(matches!(reload.check(), Decision::Watches(_)));
+    assert!(matches!(reload.check(), Decision::Live { .. }));
     let _outcome = finished.await.unwrap();
     assert!(harness.runner.prompts()[0].starts_with("Collect the digest."));
     harness.reply(&json!({ "items": [] }));
@@ -1036,7 +1036,7 @@ async fn adding_or_removing_a_session_redirect_restarts_on_reload() {
         schedule: "45m",
         ..SHARED
     });
-    assert!(matches!(reload.check(), Decision::Watches(_)));
+    assert!(matches!(reload.check(), Decision::Live { .. }));
     assert_eq!(
         harness.watches.config("second").unwrap().session(),
         "watch-digest"

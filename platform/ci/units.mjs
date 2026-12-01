@@ -979,7 +979,6 @@ export const config = {
         "projects/home/kubernetes/ingress/routes/external-secret-cloudflare.yaml",
         "projects/home/kubernetes/observability/manifests/external-secret-grafana-admin.yaml",
         "projects/home/kubernetes/observability/manifests/external-secret-alertmanager-telegram.yaml",
-        "projects/home/kubernetes/observability/alertmanager/**",
         "projects/home/kubernetes/currency-bot/manifests/external-secrets.yaml",
         "projects/home/kubernetes/mcp-gateway/manifests/external-secrets.yaml",
         "projects/home/kubernetes/wakegrant/manifests/external-secrets.yaml",

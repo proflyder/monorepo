@@ -144,8 +144,12 @@ impl TelegramClient {
             .ok_or(TelegramError::Decode("sendMessage"))
     }
 
+    pub async fn get_chat_info(&self, chat: &Value) -> Result<Value, TelegramError> {
+        self.call("getChat", &json!({ "chat_id": chat })).await
+    }
+
     pub async fn get_chat(&self, chat: &Value) -> Result<i64, TelegramError> {
-        let result = self.call("getChat", &json!({ "chat_id": chat })).await?;
+        let result = self.get_chat_info(chat).await?;
         result["id"]
             .as_i64()
             .ok_or(TelegramError::Decode("getChat"))

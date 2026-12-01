@@ -215,7 +215,7 @@
   },
   "k8s/home-assistant/assistant-telegram": {
    "purpose": "personal assistant bot token and owner chat id for senders: token, owner_id (copy of k8s/agent-host-personal/telegram)",
-   "consumer": "ESO → home-assistant (mcp-gateway-telegram), monitoring (alertmanager-telegram)"
+   "consumer": "ESO → home-assistant (mcp-gateway-telegram)"
   },
   "k8s/home-assistant/assistant-keys": {
    "purpose": "agent-host API keys for the callers in home-assistant: work, personal (copies of k8s/agent-host-*/api#key)",

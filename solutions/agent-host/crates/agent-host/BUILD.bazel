@@ -192,6 +192,22 @@ rust_test(
 )
 
 rust_test(
+    name = "alert_chat_tests",
+    size = "small",
+    srcs = ["tests/alert_chat.rs"],
+    data = [":instance_fixture"],
+    edition = "2024",
+    env = {
+        "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
+    },
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        ":agent_host",
+        "@crates//:tempfile",
+    ],
+)
+
+rust_test(
     name = "watch_chat_tests",
     size = "small",
     srcs = ["tests/watch_chat.rs"],
