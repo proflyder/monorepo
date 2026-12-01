@@ -72,7 +72,22 @@ pub trait CurrencyApi: Send + Sync {
         to: Timestamp,
     ) -> BoxFuture<'_, Result<Vec<Snapshot>, CurrencyError>>;
 
-    fn check(&self) -> BoxFuture<'_, Result<(), CurrencyError>>;
+    fn render(&self) -> BoxFuture<'_, Result<String, CurrencyError>>;
+
+    fn check(&self) -> BoxFuture<'_, Result<Option<String>, CurrencyError>>;
+}
+
+#[derive(Debug, Deserialize)]
+struct Rendered {
+    #[serde(default)]
+    html: Option<String>,
+}
+
+fn rendered_html(text: &str) -> Option<String> {
+    serde_json::from_str::<Rendered>(text)
+        .ok()
+        .and_then(|rendered| rendered.html)
+        .filter(|html| !html.trim().is_empty())
 }
 
 #[derive(Clone)]
@@ -177,7 +192,14 @@ impl CurrencyApi for Client {
         })
     }
 
-    fn check(&self) -> BoxFuture<'_, Result<(), CurrencyError>> {
+    fn render(&self) -> BoxFuture<'_, Result<String, CurrencyError>> {
+        Box::pin(async move {
+            let text = self.get_text("/api/render", &[]).await?;
+            rendered_html(&text).ok_or_else(invalid)
+        })
+    }
+
+    fn check(&self) -> BoxFuture<'_, Result<Option<String>, CurrencyError>> {
         Box::pin(async move {
             let response = self
                 .http
@@ -190,14 +212,15 @@ impl CurrencyApi for Client {
                 .map_err(|_| {
                     CurrencyError::Unavailable("currency service request failed".to_owned())
                 })?;
-            if response.status().is_success() {
-                Ok(())
-            } else {
-                Err(CurrencyError::Unavailable(format!(
+            let status = response.status();
+            if !status.is_success() {
+                return Err(CurrencyError::Unavailable(format!(
                     "currency service returned HTTP {}",
-                    response.status().as_u16()
-                )))
+                    status.as_u16()
+                )));
             }
+            let text = response.text().await.unwrap_or_default();
+            Ok(rendered_html(&text))
         })
     }
 }

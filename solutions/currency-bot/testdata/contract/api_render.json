@@ -1,0 +1,24 @@
+{
+  "name": "api_render",
+  "description": "GET /api/render returns the channel message HTML for fresh rates without sending it.",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/render",
+        "headers": {
+          "Authorization": "Bearer test-api-key"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "html": "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>487.20</code> ₸\n💸 Продажа: <code>485.50</code> ₸\n\n🇷🇺 <b>RUB → KZT</b>\n💵 Покупка: <code>4.92</code> ₸\n💸 Продажа: <code>4.85</code> ₸\n"
+        }
+      }
+    }
+  ]
+}

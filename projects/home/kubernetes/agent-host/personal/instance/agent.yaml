@@ -180,7 +180,7 @@ commands:
   - name: rates
     description: "Курсы валют; /rates day|week|month — сводка"
     server: infra
-    tool: currency_latest
+    tool: currency_message
     arg_tool: currency_history
     arg: period
   - name: currency_check

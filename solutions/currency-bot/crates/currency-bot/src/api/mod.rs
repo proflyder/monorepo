@@ -86,6 +86,7 @@ pub fn api_router(state: Arc<ApiState>) -> Router {
         )
         .route("/api/latest", get(history::latest))
         .route("/api/trigger", post(history::trigger))
+        .route("/api/render", get(history::render))
         .route_layer(middleware::from_fn_with_state(
             Arc::clone(&state),
             require_auth,
@@ -199,6 +200,7 @@ fn matched_route(path: &str) -> &'static str {
         "/api/history" => "/api/history",
         "/api/latest" => "/api/latest",
         "/api/trigger" => "/api/trigger",
+        "/api/render" => "/api/render",
         _ => "other",
     }
 }

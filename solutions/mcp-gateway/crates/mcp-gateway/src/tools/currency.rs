@@ -16,6 +16,8 @@ pub const MAX_RANGE_DAYS: i64 = 35;
 
 const LATEST_DESCRIPTION: &str = "Текущий курс доллара (USD/KZT) и рубля (RUB/KZT) с kurs.kz: покупка и продажа в тенге и время снимка. Вызывай на любой вопрос о курсе валют, например «какой курс доллара». Отвечай по полю speech.";
 const HISTORY_DESCRIPTION: &str = "Сводка курсов USD/KZT и RUB/KZT за период: минимум, максимум, среднее и изменение. period: hour, day, week или month (по умолчанию day); либо from и to в RFC3339 с офсетом, не длиннее 35 дней.";
+const MESSAGE_DESCRIPTION: &str = "Сводка курсов в формате канала курсов: свежие курсы kurs.kz и сработавшие пороги, HTML в details.html ровно как в канале. Ничего не отправляет. Для команды /rates; на вопросы голосом используй currency_latest.";
+const MESSAGE_SPEECH: &str = "Сводка курсов kurs.kz готова.";
 const CHECK_DESCRIPTION: &str = "Проверить курсы прямо сейчас: сервис курсов заново читает kurs.kz и отправляет свежие курсы и сработавшие пороги в канал курсов в Telegram. Только по явной просьбе владельца.";
 
 pub struct CurrencyGroup {
@@ -39,6 +41,12 @@ impl ToolGroup for CurrencyGroup {
             ToolSpec {
                 name: "currency_latest",
                 description: LATEST_DESCRIPTION,
+                input_schema: json!({"type": "object", "additionalProperties": false, "properties": {}}),
+                annotations: Annotations::read_only(),
+            },
+            ToolSpec {
+                name: "currency_message",
+                description: MESSAGE_DESCRIPTION,
                 input_schema: json!({"type": "object", "additionalProperties": false, "properties": {}}),
                 annotations: Annotations::read_only(),
             },
@@ -77,6 +85,7 @@ impl ToolGroup for CurrencyGroup {
         Box::pin(async move {
             match name {
                 "currency_latest" => Ok(latest(&self.deps).await),
+                "currency_message" => Ok(message(&self.deps).await),
                 "currency_history" => Ok(history(&self.deps, &arguments).await),
                 "currency_check" => Ok(check(&self.deps).await),
                 other => Err(format!("unknown tool {other:?}")),
@@ -160,6 +169,22 @@ async fn latest(deps: &Deps) -> ToolOutcome {
                 "rub_kzt": Labeled::from(snapshot.rates.rub),
                 "labels": "buy = цена покупки валюты владельцем (лучшая из дешёвых котировок), sell = цена продажи",
             })),
+        ),
+        Err(error) => failure(
+            unavailable_text(&error),
+            Some(json!({"error": error.to_string()})),
+        ),
+    }
+}
+
+async fn message(deps: &Deps) -> ToolOutcome {
+    let Some(api) = deps.currency() else {
+        return failure("Сервис курсов не настроен.", None::<Value>);
+    };
+    match api.render().await {
+        Ok(html) => respond(
+            MESSAGE_SPEECH,
+            Some(json!({"html": html, "source": "kurs.kz"})),
         ),
         Err(error) => failure(
             unavailable_text(&error),
@@ -361,10 +386,14 @@ async fn check(deps: &Deps) -> ToolOutcome {
     };
     deps.audit("currency_check", "currency", "started");
     match api.check().await {
-        Ok(()) => {
+        Ok(html) => {
             deps.audit("currency_check", "currency", "ok");
             let text = "Курсы проверены, свежая сводка отправлена в канал курсов.";
-            respond(text, Some(json!({"display": text})))
+            let details = html.map_or_else(
+                || json!({"display": text}),
+                |html| json!({"display": text, "html": html}),
+            );
+            respond(text, Some(details))
         }
         Err(error) => {
             deps.audit("currency_check", "currency", "failed");
@@ -394,6 +423,7 @@ mod tests {
     use crate::metrics::Metrics;
 
     const TOKEN: &str = "api-token";
+    const CHANNEL_HTML: &str = "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>487.20</code> ₸\n💸 Продажа: <code>485.50</code> ₸\n";
 
     struct FixedClock;
 
@@ -465,7 +495,19 @@ mod tests {
         if !authorized(&headers) {
             return StatusCode::UNAUTHORIZED.into_response();
         }
-        axum::Json(json!({"message": "ok", "executionTimeMs": 1})).into_response()
+        axum::Json(json!({"message": "ok", "executionTimeMs": 1, "html": CHANNEL_HTML}))
+            .into_response()
+    }
+
+    async fn render_route(
+        State(fake): State<Shared>,
+        headers: HeaderMap,
+    ) -> axum::response::Response {
+        fake.calls.lock().expect("calls").push("render".to_owned());
+        if !authorized(&headers) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        axum::Json(json!({"html": CHANNEL_HTML})).into_response()
     }
 
     async fn serve(fake: Shared) -> (String, tokio::task::JoinHandle<()>) {
@@ -473,6 +515,7 @@ mod tests {
             .route("/api/latest", get(latest_route))
             .route("/api/history", get(history_route))
             .route("/api/trigger", post(trigger_route))
+            .route("/api/render", get(render_route))
             .with_state(fake);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -613,6 +656,21 @@ mod tests {
         server.abort();
         assert_eq!(fake.calls.lock().expect("calls").as_slice(), ["trigger"]);
         assert!(outcome.speech.starts_with("Курсы проверены"));
+        assert_eq!(outcome.structured()["details"]["html"], CHANNEL_HTML);
+    }
+
+    #[tokio::test]
+    async fn message_returns_the_channel_html_verbatim_without_sending() {
+        let fake = Shared::default();
+        let (group, server) = start_group(&fake, TOKEN).await;
+        let outcome = group
+            .call("currency_message", json!({}))
+            .await
+            .expect("call");
+        server.abort();
+        assert_eq!(fake.calls.lock().expect("calls").as_slice(), ["render"]);
+        assert_eq!(outcome.structured()["details"]["html"], CHANNEL_HTML);
+        assert!(!outcome.speech.contains('<'));
     }
 
     #[tokio::test]

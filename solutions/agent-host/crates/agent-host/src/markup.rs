@@ -42,6 +42,24 @@ pub fn escape_html(text: &str) -> String {
 }
 
 #[must_use]
+pub fn html_to_plain(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for character in html.chars() {
+        match character {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            other if !in_tag => out.push(other),
+            _ => {}
+        }
+    }
+    out.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&")
+}
+
+#[must_use]
 pub fn bold_line(text: &str) -> String {
     let clean: String = text.chars().filter(|character| *character != '*').collect();
     match clean.trim() {

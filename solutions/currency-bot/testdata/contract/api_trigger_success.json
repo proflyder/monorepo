@@ -1,6 +1,6 @@
 {
   "name": "api_trigger_success",
-  "description": "POST /api/trigger forces a send to the chatId from the body; executionTimeMs is normalized to <any>.",
+  "description": "POST /api/trigger forces a send to the chatId from the body and returns the sent HTML; executionTimeMs is normalized to <any>.",
   "steps": [
     {
       "request": {
@@ -21,7 +21,8 @@
         },
         "body": {
           "executionTimeMs": "<any>",
-          "message": "Currency rates updated and sent to Telegram successfully"
+          "message": "Currency rates updated and sent to Telegram successfully",
+          "html": "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>487.20</code> ₸\n💸 Продажа: <code>485.50</code> ₸\n\n🇷🇺 <b>RUB → KZT</b>\n💵 Покупка: <code>4.92</code> ₸\n💸 Продажа: <code>4.85</code> ₸\n"
         }
       }
     }
