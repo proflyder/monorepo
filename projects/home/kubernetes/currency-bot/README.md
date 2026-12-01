@@ -27,7 +27,7 @@ Secrets (`docs/SECRETS.md`):
 | OpenBao path | Keys |
 |---|---|
 | `secret/k8s/currency-bot/currency-bot` | `API_TOKEN`, `CHAT_ID` (rates channel); `API_TOKEN` is also read by mcp-gateway (`mcp-gateway-currency`) |
-| `secret/k8s/agent-host-personal/telegram` | `token` → `BOT_TOKEN` (the assistant's bot, not duplicated) |
+| `secret/k8s/home-assistant/assistant-telegram` | `token` → `BOT_TOKEN` via `currency-bot-telegram`: the assistant bot's existing sender copy (as Alertmanager and mcp-gateway reports), no new value |
 | `secret/k8s/currency-bot/cloudflared-tunnel` | `TUNNEL_TOKEN` |
 | `secret/k8s/flux-system/app-settings` | `CURRENCY_BOT_NODE_PORT`, `LAN_CIDR`, `NODE_LAN_IP` |
 

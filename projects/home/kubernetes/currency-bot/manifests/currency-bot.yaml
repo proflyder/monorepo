@@ -54,7 +54,7 @@ spec:
             - name: BOT_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: currency-bot
+                  name: currency-bot-telegram
                   key: BOT_TOKEN
             - name: CHAT_ID
               valueFrom:
