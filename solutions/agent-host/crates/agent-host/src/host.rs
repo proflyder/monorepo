@@ -2,13 +2,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use crate::config::InstanceConfig;
 use crate::runner::{Event, Runner, RunnerError, SessionId, SessionSpec, TurnInput};
 use crate::store::{Store, StoreError};
 
 const FORWARD_BUFFER: usize = 256;
+pub const TURN_QUEUE_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 #[derive(Debug, thiserror::Error)]
 pub enum HostError {
@@ -33,12 +34,14 @@ pub struct Host {
     pub alerts: std::sync::OnceLock<Arc<crate::alert_relay::AlertRelay>>,
     pub threads: std::sync::OnceLock<Arc<crate::threads::Threads>>,
     active: Arc<Mutex<HashSet<String>>>,
+    released: Arc<Notify>,
     next_channel: Mutex<HashMap<String, String>>,
     hidden_context: Mutex<HashMap<(String, String), String>>,
 }
 
 struct ActiveMark {
     active: Arc<Mutex<HashSet<String>>>,
+    released: Arc<Notify>,
     session: String,
 }
 
@@ -48,6 +51,7 @@ impl Drop for ActiveMark {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.session);
+        self.released.notify_waiters();
     }
 }
 
@@ -67,6 +71,7 @@ impl Host {
             alerts: std::sync::OnceLock::new(),
             threads: std::sync::OnceLock::new(),
             active: Arc::default(),
+            released: Arc::default(),
             next_channel: Mutex::default(),
             hidden_context: Mutex::default(),
         }
@@ -127,17 +132,8 @@ impl Host {
     }
 
     pub async fn compact(&self, session: &str) -> Result<bool, HostError> {
-        let inserted = self
-            .active
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(session.to_owned());
-        if !inserted {
+        let Some(_mark) = self.try_reserve(session) else {
             return Err(HostError::Busy(session.to_owned()));
-        }
-        let _mark = ActiveMark {
-            active: Arc::clone(&self.active),
-            session: session.to_owned(),
         };
         let Some(stored) = self.store.handle(session)? else {
             return Ok(false);
@@ -182,28 +178,64 @@ impl Host {
         Ok(handle.id)
     }
 
+    fn mark(&self, session: &str) -> ActiveMark {
+        ActiveMark {
+            active: Arc::clone(&self.active),
+            released: Arc::clone(&self.released),
+            session: session.to_owned(),
+        }
+    }
+
+    fn try_reserve(&self, session: &str) -> Option<ActiveMark> {
+        self.active
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(session.to_owned())
+            .then(|| self.mark(session))
+    }
+
+    async fn reserve(
+        &self,
+        session: &str,
+        wait: std::time::Duration,
+    ) -> Result<ActiveMark, HostError> {
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let released = self.released.notified();
+            tokio::pin!(released);
+            released.as_mut().enable();
+            if let Some(mark) = self.try_reserve(session) {
+                return Ok(mark);
+            }
+            if tokio::time::timeout_at(deadline, released).await.is_err() {
+                return Err(HostError::Busy(session.to_owned()));
+            }
+        }
+    }
+
     pub async fn turn(
+        &self,
+        session: &str,
+        channel: &str,
+        input: TurnInput,
+        user_content: &Value,
+    ) -> Result<mpsc::Receiver<Event>, HostError> {
+        self.turn_within(session, channel, input, user_content, TURN_QUEUE_WAIT)
+            .await
+    }
+
+    pub async fn turn_within(
         &self,
         session: &str,
         channel: &str,
         mut input: TurnInput,
         user_content: &Value,
+        wait: std::time::Duration,
     ) -> Result<mpsc::Receiver<Event>, HostError> {
         if input.channel.is_none() {
             input.channel = self.take_next_channel(session);
         }
-        let inserted = self
-            .active
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(session.to_owned());
-        if !inserted {
-            return Err(HostError::Busy(session.to_owned()));
-        }
-        let mark = ActiveMark {
-            active: Arc::clone(&self.active),
-            session: session.to_owned(),
-        };
+        let mark = self.reserve(session, wait).await?;
         if let Some(workspace) = self
             .runtime
             .as_ref()
@@ -286,17 +318,8 @@ impl Host {
         name: &str,
         args: &str,
     ) -> Result<String, HostError> {
-        let inserted = self
-            .active
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(session.to_owned());
-        if !inserted {
+        let Some(_mark) = self.try_reserve(session) else {
             return Err(HostError::Busy(session.to_owned()));
-        }
-        let _mark = ActiveMark {
-            active: Arc::clone(&self.active),
-            session: session.to_owned(),
         };
         let id = self.ensure(session, channel).await?;
         let outcome = self

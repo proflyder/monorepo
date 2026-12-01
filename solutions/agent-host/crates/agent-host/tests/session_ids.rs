@@ -154,3 +154,67 @@ async fn an_established_conversation_continues_through_resume_after_a_restart() 
     assert_eq!(host.runner_session("chat"), Some(first));
     assert!(matches!(last, Some(Event::Completed { text, .. }) if text.starts_with("resumed")));
 }
+
+async fn start_turn(host: &Host, session: &str, text: &str) -> tokio::sync::mpsc::Receiver<Event> {
+    host.turn(session, "app", TurnInput::text(text), &Value::from(text))
+        .await
+        .expect("turn starts")
+}
+
+async fn terminal(mut events: tokio::sync::mpsc::Receiver<Event>) -> Event {
+    let mut last = None;
+    while let Some(event) = events.recv().await {
+        last = Some(event);
+    }
+    last.expect("terminal event")
+}
+
+#[tokio::test]
+async fn a_second_turn_on_a_shared_session_waits_for_the_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let runner = FakeRunner::new();
+    let host = Arc::new(host(&dir.path().join("store.db"), &runner));
+    let _created = host.store.create("tracks", "app", None);
+    runner.script(FakeReply::Hang);
+    let first = start_turn(&host, "tracks", "scheduled").await;
+    let queued = {
+        let host = Arc::clone(&host);
+        tokio::spawn(async move { terminal(start_turn(&host, "tracks", "manual").await).await })
+    };
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!queued.is_finished());
+    assert_eq!(runner.prompts().len(), 1);
+    assert!(host.cancel("tracks").await);
+    assert!(matches!(
+        terminal(first).await,
+        Event::Failed {
+            kind: agent_host::FailureKind::Cancelled,
+            ..
+        }
+    ));
+    let second = queued.await.expect("queued turn");
+    assert!(matches!(&second, Event::Completed { text, .. } if text == "resumed: manual"));
+}
+
+#[tokio::test]
+async fn a_turn_that_cannot_wait_reports_busy_instead_of_starting() {
+    let dir = tempfile::tempdir().unwrap();
+    let runner = FakeRunner::new();
+    let host = host(&dir.path().join("store.db"), &runner);
+    let _created = host.store.create("tracks", "app", None);
+    runner.script(FakeReply::Hang);
+    let _first = start_turn(&host, "tracks", "scheduled").await;
+    let second = host
+        .turn_within(
+            "tracks",
+            "app",
+            TurnInput::text("manual"),
+            &Value::from("manual"),
+            std::time::Duration::ZERO,
+        )
+        .await;
+    assert!(matches!(second, Err(agent_host::host::HostError::Busy(_))));
+    assert_eq!(runner.prompts().len(), 1);
+}
