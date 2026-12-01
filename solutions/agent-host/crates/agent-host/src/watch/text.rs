@@ -70,3 +70,4 @@ pub const RUN_AGAIN_LABEL: &str = "Запустить снова";
 pub const NO_TELEGRAM_TEXT: &str = "Telegram не настроен";
 pub const CHAT_SEND_FAILED_TEXT: &str = "бот не смог отправить сообщение в чат";
 pub const CHAT_UNCHECKED_TEXT: &str = "чат ещё не проверен";
+pub const SESSION_BUSY_NOTE: &str = "Skipped: the agent session was still busy with another turn.";

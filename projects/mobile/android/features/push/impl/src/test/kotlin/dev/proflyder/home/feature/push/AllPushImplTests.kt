@@ -11,6 +11,13 @@ import org.junit.Test
 
 class PushPayloadsTest {
     @Test
+    fun aMarkdownNotificationIsShownAsPlainText() {
+        val message = PushPayloads.decode(PushFixtures.markdownNotify, null, null) as PushMessage.Notify
+        assertEquals(PushFixtures.PLAIN_TITLE, message.title)
+        assertEquals(PushFixtures.PLAIN_BODY, message.body)
+    }
+
+    @Test
     fun aSyncDataMessageBecomesASyncSignalWithoutContent() {
         val message = PushPayloads.decode(
             data = mapOf("type" to "sync", "entity" to "reminders", "op" to "delete", "id" to " r-1 "),

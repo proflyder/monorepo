@@ -12,6 +12,7 @@ import dev.proflyder.home.core.model.ChatPreview
 import dev.proflyder.home.core.model.ChatRole
 import dev.proflyder.home.core.model.ChatSession
 import dev.proflyder.home.core.model.ChatStatus
+import dev.proflyder.home.core.text.PlainText
 import dev.proflyder.home.feature.chat.impl.R
 
 internal sealed interface SessionRow {
@@ -47,7 +48,7 @@ private fun ChatPreview.body(context: Context): String = when {
     role == ChatRole.ASSISTANT && (status == ChatStatus.PENDING || status == ChatStatus.STREAMING) && text.isEmpty() ->
         context.getString(R.string.chat_session_preview_typing)
     role == ChatRole.ASSISTANT && status == ChatStatus.FAILED && text.isEmpty() -> context.getString(R.string.chat_session_preview_failed)
-    else -> PreviewText.plain(text).ifEmpty { context.getString(kindLabel(kind)) }
+    else -> PlainText.firstLine(text).ifEmpty { context.getString(kindLabel(kind)) }
 }
 
 private fun kindLabel(kind: ChatKind): Int = when (kind) {

@@ -3,6 +3,7 @@ package dev.proflyder.home.feature.push
 import dev.proflyder.home.core.data.SyncEntity
 import dev.proflyder.home.core.data.SyncOp
 import dev.proflyder.home.core.data.SyncSignal
+import dev.proflyder.home.core.text.PlainText
 import dev.proflyder.home.feature.chat.ChatFocus
 import dev.proflyder.home.feature.chat.ChatRoute
 
@@ -45,8 +46,8 @@ internal object PushPayloads {
         val type = data[KEY_TYPE]?.trim()
         if (type == TYPE_FIND) return find(data)
         if (type == TYPE_SYNC) return sync(data)
-        val title = firstNonBlank(data[KEY_TITLE], notificationTitle).take(MAX_TITLE_CHARS)
-        val body = firstNonBlank(data[KEY_BODY], notificationBody).take(MAX_BODY_CHARS)
+        val title = PlainText.firstLine(firstNonBlank(data[KEY_TITLE], notificationTitle)).take(MAX_TITLE_CHARS)
+        val body = PlainText.lines(firstNonBlank(data[KEY_BODY], notificationBody)).take(MAX_BODY_CHARS)
         if (title.isEmpty() || body.isEmpty()) return null
         return PushMessage.Notify(
             title = title,

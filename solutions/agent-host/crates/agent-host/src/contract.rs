@@ -127,12 +127,15 @@ pub async fn one_active_turn_per_session(factory: Factory<'_>) {
         .expect("turn");
     let second = fixture
         .runner
-        .turn(handle.id.clone(), TurnInput::text("again"))
-        .await;
-    assert!(
-        matches!(second, Err(RunnerError::Busy(_))),
-        "second concurrent turn is refused"
-    );
+        .turn(handle.id.clone(), TurnInput::text("again"));
+    tokio::pin!(second);
+    for _ in 0..20 {
+        assert!(
+            futures::poll!(second.as_mut()).is_pending(),
+            "second concurrent turn waits for the first"
+        );
+        tokio::task::yield_now().await;
+    }
     assert!(
         fixture
             .runner
@@ -141,6 +144,17 @@ pub async fn one_active_turn_per_session(factory: Factory<'_>) {
             .expect("cancel")
     );
     let _ = tokio::time::timeout(EVENT_DEADLINE, held.collect()).await;
+    let queued = tokio::time::timeout(EVENT_DEADLINE, second)
+        .await
+        .expect("queued turn starts")
+        .expect("queued turn");
+    let events = tokio::time::timeout(EVENT_DEADLINE, queued.collect())
+        .await
+        .expect("queued turn ends");
+    assert!(
+        matches!(events.last(), Some(Event::Completed { .. })),
+        "queued turn completes after the first: {events:?}"
+    );
     fixture.runner.shutdown().await;
 }
 

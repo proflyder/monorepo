@@ -1509,6 +1509,40 @@ async fn posted_watch_cards_reach_live_subscribers_and_push() {
 }
 
 #[tokio::test]
+async fn pushes_carry_plain_text_and_cards_push_their_title() {
+    let push = Arc::new(RecordingPush::default());
+    let chat = alerting_chat(ScriptedTurns::with(vec![]), Arc::clone(&push));
+    watch_session(&chat);
+    chat.post_notified(
+        "watch-digest",
+        "**Дайджест 1 декабря 2026**\n\n- [Сборка](https://example.test/b) _готова_\n```\n…\n```",
+    )
+    .expect("posted");
+    let card = crate::cards::Card {
+        title: "**Дайджест 1 декабря 2026**".to_owned(),
+        body: "## Детали".to_owned(),
+        ..crate::cards::Card::default()
+    };
+    chat.post_card("watch-digest", "**сырой** текст", &card, true)
+        .expect("card");
+    settle_tasks().await;
+    let bodies: Vec<String> = push
+        .sent
+        .lock()
+        .expect("sent")
+        .iter()
+        .map(|sent| sent.2.clone())
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            "Дайджест 1 декабря 2026\nСборка готова\n…",
+            "Дайджест 1 декабря 2026"
+        ]
+    );
+}
+
+#[tokio::test]
 async fn an_external_turn_is_recorded_once_with_live_events_and_push() {
     let push = Arc::new(RecordingPush::default());
     let chat = alerting_chat(ScriptedTurns::with(vec![]), Arc::clone(&push));

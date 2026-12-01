@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
@@ -13,6 +14,7 @@ struct Entry {
 #[derive(Default)]
 pub struct SessionTable {
     entries: Mutex<HashMap<SessionId, Entry>>,
+    released: tokio::sync::Notify,
 }
 
 pub struct TurnGuard {
@@ -42,6 +44,7 @@ impl Drop for TurnGuard {
         if let Some(entry) = self.table.lock().get_mut(&self.handle.id) {
             entry.active = None;
         }
+        self.table.released.notify_waiters();
     }
 }
 
@@ -107,6 +110,27 @@ impl SessionTable {
         })
     }
 
+    pub async fn queue_turn(
+        self: &Arc<Self>,
+        id: &SessionId,
+        wait: Duration,
+    ) -> Result<TurnGuard, RunnerError> {
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let released = self.released.notified();
+            tokio::pin!(released);
+            released.as_mut().enable();
+            match self.begin_turn(id) {
+                Err(RunnerError::Busy(_)) => {
+                    if tokio::time::timeout_at(deadline, released).await.is_err() {
+                        return Err(RunnerError::Busy(id.clone()));
+                    }
+                }
+                other => return other,
+            }
+        }
+    }
+
     pub fn cancel(&self, id: &SessionId) -> Result<bool, RunnerError> {
         let token = self
             .lock()
@@ -126,5 +150,37 @@ impl SessionTable {
                 token.cancel();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_queued_turn_starts_only_after_the_running_one_releases_the_session() {
+        let table = Arc::new(SessionTable::default());
+        let handle = table
+            .start(&SessionSpec::new("tracks", "app"))
+            .expect("start");
+        let running = table.begin_turn(&handle.id).expect("first");
+        let queued = {
+            let table = Arc::clone(&table);
+            let id = handle.id.clone();
+            tokio::spawn(
+                async move { table.queue_turn(&id, Duration::from_secs(60)).await.is_ok() },
+            )
+        };
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!queued.is_finished());
+        drop(running);
+        assert!(queued.await.expect("queued"));
+        let _held = table.begin_turn(&handle.id).expect("free again");
+        assert!(matches!(
+            table.queue_turn(&handle.id, Duration::ZERO).await,
+            Err(RunnerError::Busy(_))
+        ));
     }
 }

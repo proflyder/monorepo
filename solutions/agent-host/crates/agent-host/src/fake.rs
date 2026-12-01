@@ -169,7 +169,7 @@ impl Runner for FakeRunner {
         input: TurnInput,
     ) -> BoxFuture<'_, Result<TurnStream, RunnerError>> {
         Box::pin(async move {
-            let mut guard = self.sessions.begin_turn(&id)?;
+            let mut guard = self.sessions.queue_turn(&id, HOLD_LIMIT).await?;
             let (sender, stream) = TurnStream::channel();
             let prompt = input.render();
             self.channels

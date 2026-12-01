@@ -280,7 +280,7 @@ impl Chat {
             .map_err(storage_key)?;
         self.publish(Event::Message(Box::new(message.clone())));
         if notify {
-            self.notify_posted(session, text, &message);
+            self.notify_posted(session, &preview::card_preview(card), &message);
         }
         Ok(message)
     }
@@ -349,7 +349,7 @@ impl Chat {
             .flatten()
             .and_then(|stored| stored.title)
             .unwrap_or_else(|| self.notify.assistant_title.clone());
-        self.push_message(Module::Chat, title, text, message);
+        self.push_message(Module::Chat, &title, text, message);
     }
 
     pub fn record(
@@ -432,12 +432,7 @@ impl Chat {
         let reply = self.store.update(reply_id, &update).map_err(storage_key)?;
         self.publish(Event::Message(Box::new(reply.clone())));
         if let Some(answer) = update.text {
-            self.push_message(
-                Module::Chat,
-                self.notify.assistant_title.clone(),
-                answer,
-                &reply,
-            );
+            self.push_message(Module::Chat, &self.notify.assistant_title, answer, &reply);
         }
         self.ensure_title(session);
         Ok(reply)
@@ -751,17 +746,18 @@ impl Chat {
         };
         self.push_message(
             Module::Alerts,
-            format!("{icon} {}", card.name),
+            &format!("{icon} {}", card.name),
             &body,
             message,
         );
     }
 
-    fn push_message(&self, module: Module, title: String, body: &str, message: &Message) {
+    fn push_message(&self, module: Module, title: &str, body: &str, message: &Message) {
         let Some(push) = self.push.clone() else {
             return;
         };
-        let body = store::truncate(body.trim(), PUSH_BODY_CHARS);
+        let title = preview::plain_preview(title);
+        let body = store::truncate(&preview::plain_text(body), PUSH_BODY_CHARS);
         if body.is_empty() {
             return;
         }
@@ -1137,7 +1133,7 @@ impl Chat {
                 if let Ok(Some(reply)) = self.store.get(reply_id) {
                     self.push_message(
                         Module::Chat,
-                        self.notify.assistant_title.clone(),
+                        &self.notify.assistant_title,
                         &final_text,
                         &reply,
                     );

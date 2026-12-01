@@ -264,6 +264,20 @@ impl Shared {
         Duration::from_millis(self.process.cancel_grace_ms)
     }
 
+    fn queue_wait(&self) -> Duration {
+        Duration::from_millis(self.process.turn_timeout_ms) + self.grace()
+    }
+
+    async fn await_exit(&self, mut agent: AgentProcess) {
+        let grace = self.grace();
+        if tokio::time::timeout(grace, agent.child.wait())
+            .await
+            .is_err()
+        {
+            agent.stop(grace).await;
+        }
+    }
+
     fn deadline(&self) -> tokio::time::Instant {
         tokio::time::Instant::now() + Duration::from_millis(self.process.turn_timeout_ms)
     }
@@ -274,7 +288,11 @@ impl Shared {
         guard: &mut TurnGuard,
         input: &TurnInput,
         sender: &TurnSender,
+        exiting: &mut Option<AgentProcess>,
     ) -> Event {
+        if let Some(idle) = self.warm.take(&guard.handle.id).await {
+            idle.stop(self.grace()).await;
+        }
         let mut agent = match self.spawn(setup, &guard.handle, ProcessMode::Cold) {
             Ok(agent) => agent,
             Err(event) => return event,
@@ -296,15 +314,7 @@ impl Shared {
         }
         match pumped {
             Pumped::Terminal(event) => {
-                let grace = self.grace();
-                tokio::spawn(async move {
-                    if tokio::time::timeout(grace, agent.child.wait())
-                        .await
-                        .is_err()
-                    {
-                        agent.stop(grace).await;
-                    }
-                });
+                *exiting = Some(agent);
                 event
             }
             Pumped::Eof => agent.exit_failure(self.grace()).await,
@@ -474,7 +484,10 @@ impl Runner for CliStreamRunner {
         input: TurnInput,
     ) -> BoxFuture<'_, Result<TurnStream, RunnerError>> {
         Box::pin(async move {
-            let mut guard = self.sessions.begin_turn(&id)?;
+            let mut guard = self
+                .sessions
+                .queue_turn(&id, self.shared.queue_wait())
+                .await?;
             let channel = input
                 .channel
                 .clone()
@@ -487,12 +500,20 @@ impl Runner for CliStreamRunner {
             let (sender, stream) = TurnStream::channel();
             tokio::spawn(async move {
                 let setup = &shared.channels[&channel];
+                let mut exiting = None;
                 let event = match setup.mode {
-                    ProcessMode::Cold => shared.cold(setup, &mut guard, &input, &sender).await,
+                    ProcessMode::Cold => {
+                        shared
+                            .cold(setup, &mut guard, &input, &sender, &mut exiting)
+                            .await
+                    }
                     ProcessMode::Warm => shared.warm(setup, &mut guard, &input, &sender).await,
                 };
-                drop(guard);
                 let _ = sender.send(event).await;
+                if let Some(agent) = exiting {
+                    shared.await_exit(agent).await;
+                }
+                drop(guard);
             });
             Ok(stream)
         })

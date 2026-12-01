@@ -23,7 +23,7 @@ pub use config::{
 };
 pub use state::{Item, ItemStatus, Link, Reply, Report, WatchState};
 
-use crate::host::Host;
+use crate::host::{Host, HostError};
 use crate::runner::{BoxFuture, Event, FailureKind, McpAuth, TurnInput};
 pub use crate::telegram::fill;
 
@@ -1060,7 +1060,19 @@ impl Watches {
             self.check_target(&watch).await;
         }
         let prompt = Self::prompt(&watch, &state, &due, now, phase);
-        let (report, mut failures) = self.ask(&watch, state.runs, &channel, prompt).await;
+        let Some((report, mut failures)) = self.ask(&watch, state.runs, &channel, prompt).await
+        else {
+            state.last_notes = Some(text::SESSION_BUSY_NOTE.to_owned());
+            eprintln!(
+                "{}",
+                json!({ "event": "watch_run_skipped_busy", "watch": watch.id })
+            );
+            outcome.skipped = true;
+            outcome.pending = state.pending.len();
+            self.save(id, &state);
+            self.publish_header(id, false);
+            return outcome;
+        };
         if let Some(report) = report {
             Self::keep_hints(&watch, &mut state, &report, now, phase);
             self.apply(&watch, &mut state, report, now, &mut outcome)
@@ -1176,31 +1188,32 @@ impl Watches {
         run: u64,
         channel: &str,
         prompt: String,
-    ) -> (Option<Report>, Vec<Failure>) {
+    ) -> Option<(Option<Report>, Vec<Failure>)> {
         let session = format!("{}-run-{run}", watch.own_session());
         let _created = self.host.store.create(&session, RUN_SOURCE, None);
         let content = Value::String(prompt.clone());
+        let limit = watch
+            .timeout
+            .map_or(DEFAULT_TIMEOUT, |span| Duration::from_secs(span.0));
         let started = self
             .host
-            .turn(&session, channel, TurnInput::text(prompt), &content)
+            .turn_within(&session, channel, TurnInput::text(prompt), &content, limit)
             .await;
         let mut events = match started {
             Ok(events) => events,
+            Err(HostError::Busy(_)) => return None,
             Err(error) => {
                 let _removed = self.host.store.delete(&session);
-                return (
+                return Some((
                     None,
                     vec![Failure::new(
                         FailureCode::Runner,
                         "start",
                         &error.to_string(),
                     )],
-                );
+                ));
             }
         };
-        let limit = watch
-            .timeout
-            .map_or(DEFAULT_TIMEOUT, |span| Duration::from_secs(span.0));
         let mut failures = Vec::new();
         let mut reply = None;
         let configured = &self.host.config.mcp_servers;
@@ -1255,11 +1268,11 @@ impl Watches {
         }
         let _removed = self.host.store.delete(&session);
         let Some(reply) = reply else {
-            return (None, failures);
+            return Some((None, failures));
         };
         let Some(report) = Report::parse(&reply) else {
             failures.push(Failure::new(FailureCode::Unparsable, "reply", &reply));
-            return (None, failures);
+            return Some((None, failures));
         };
         failures.extend(report.problems.iter().map(|problem| {
             let code = match problem.kind.as_str() {
@@ -1270,7 +1283,7 @@ impl Watches {
             let subject = home_chat::store::truncate(problem.detail.trim(), 80);
             Failure::new(code, &subject, &problem.detail)
         }));
-        (Some(report), failures)
+        Some((Some(report), failures))
     }
 
     async fn apply(

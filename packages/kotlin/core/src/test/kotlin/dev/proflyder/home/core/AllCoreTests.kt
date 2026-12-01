@@ -10,5 +10,6 @@ import org.junit.runners.Suite
     dev.proflyder.home.core.time.TimeTextTest::class,
     dev.proflyder.home.core.nav.PendingTransitionsTest::class,
     dev.proflyder.home.core.nav.TabRouteStackTest::class,
+    dev.proflyder.home.core.text.PlainTextTest::class,
 )
 class AllCoreTests
