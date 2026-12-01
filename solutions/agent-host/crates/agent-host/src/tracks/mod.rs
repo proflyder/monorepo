@@ -403,6 +403,7 @@ impl Tracks {
             view: card_view(track, now, &actions),
             actions,
             reply_to,
+            chat: None,
         };
         let message = crate::cards::publish(
             &self.host,
@@ -494,6 +495,7 @@ impl Tracks {
                 actions: Vec::new(),
                 reply_to: None,
                 view: home_chat::model::Card::default(),
+                chat: None,
             };
             let _sent = delivery.card(&card).await;
         }

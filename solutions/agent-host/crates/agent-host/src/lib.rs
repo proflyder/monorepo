@@ -322,6 +322,8 @@ pub async fn serve(
                 bot.client(),
                 owner,
             )));
+            let checked = Arc::clone(watches);
+            tokio::spawn(async move { checked.check_targets().await });
             bot = bot.with_watches(Arc::clone(watches));
         }
         if let Some(tracks) = &tracks {
