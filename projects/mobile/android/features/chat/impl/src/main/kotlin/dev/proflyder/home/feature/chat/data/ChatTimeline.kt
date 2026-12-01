@@ -7,6 +7,7 @@ import dev.proflyder.home.core.model.ChatPage
 import dev.proflyder.home.core.model.ChatQuote
 import dev.proflyder.home.core.model.ChatRole
 import dev.proflyder.home.core.model.ChatSent
+import dev.proflyder.home.core.model.ChatSessionHeader
 import dev.proflyder.home.core.model.ChatStatus
 import dev.proflyder.home.core.model.RemoteFailure
 
@@ -40,6 +41,7 @@ internal data class ChatTimeline(
     val loadingOlder: Boolean = false,
     val failure: RemoteFailure? = null,
     val tools: Map<String, String> = emptyMap(),
+    val header: ChatSessionHeader? = null,
 ) {
     val activeTool: String? get() = tools.values.lastOrNull()
 
@@ -81,6 +83,7 @@ internal data class ChatTimeline(
         is ChatEvent.Upsert -> upsert(event.message)
         is ChatEvent.Delta -> appendDelta(event)
         is ChatEvent.Tool -> withTool(event)
+        is ChatEvent.HeaderChanged -> copy(header = event.header)
         is ChatEvent.SessionChanged, is ChatEvent.SessionRemoved -> this
     }
 

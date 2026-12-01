@@ -109,6 +109,8 @@ impl CliStreamRunner {
     }
 }
 
+pub const SUGGESTIONS_RULE: &str = "You may end a reply with up to 3 short follow-ups the owner is likely to tap, on the last line as [[suggest: first | second | /command]]. Each is at most 40 characters and is sent as the owner's next message when tapped. Skip the line when no follow-up is obvious.";
+
 pub fn prepare_prompts(config: &InstanceConfig) -> Result<BTreeMap<String, PathBuf>, RunnerError> {
     let read = |path: &Path| {
         std::fs::read_to_string(path)
@@ -131,6 +133,10 @@ pub fn prepare_prompts(config: &InstanceConfig) -> Result<BTreeMap<String, PathB
         {
             text.push_str("\n\n");
             text.push_str(read(prompt)?.trim_end());
+        }
+        if config.serves_chat(name) {
+            text.push_str("\n\n");
+            text.push_str(SUGGESTIONS_RULE);
         }
         text.push('\n');
         let path = dir.join(format!("{name}.md"));

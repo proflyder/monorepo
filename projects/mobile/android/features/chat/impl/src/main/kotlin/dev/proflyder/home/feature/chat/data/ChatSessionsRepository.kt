@@ -170,7 +170,7 @@ internal class LiveChatSessionsRepository(
         when (event) {
             is ChatEvent.SessionChanged -> updateCurrent { it.with(event.session) }
             is ChatEvent.SessionRemoved -> updateCurrent { it.without(event.id) }
-            is ChatEvent.Upsert, is ChatEvent.Delta, is ChatEvent.Tool -> Unit
+            is ChatEvent.Upsert, is ChatEvent.Delta, is ChatEvent.Tool, is ChatEvent.HeaderChanged -> Unit
         }
     }
 }

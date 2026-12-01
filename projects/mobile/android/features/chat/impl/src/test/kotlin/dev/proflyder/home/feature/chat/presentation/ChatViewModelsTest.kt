@@ -297,11 +297,11 @@ class ChatViewModelsTest {
         assertEquals(RemoteFailure.Timeout, listStatus(model.state.value).failure)
     }
 
-    private fun TestScope.conversation(sessionId: String = "s_k3s"): ChatViewModel {
+    private fun TestScope.conversation(sessionId: String = "s_k3s", now: Long = ChatFixtures.NOON): ChatViewModel {
         val sessions = sessionsRepository()
         val repository = LiveChatRepository(sessionId, client, MemoryOutboxStore(), lifetime(), OpenGate)
         val sources = ConversationSources(sessionId, repository, sessions, SessionActions(sessions) { forgotten += it })
-        return ChatViewModel(sources, NoMedia, SilentCapture, SilentPlayer, zone = { ZoneOffset.ofHours(5) })
+        return ChatViewModel(sources, NoMedia, SilentCapture, SilentPlayer, zone = { ZoneOffset.ofHours(5) }, now = { now })
     }
 
     @Test
@@ -430,6 +430,115 @@ class ChatViewModelsTest {
         advanceUntilIdle()
         assertTrue(closed.isCompleted)
         assertEquals(listOf("s_k3s"), client.deleted)
+    }
+
+    @Test
+    fun typingASlashOpensThePaletteAndFiltersAsYouType() = runTest {
+        client.commands = dev.proflyder.home.core.model.Outcome.Success(ChatFixtures.commands)
+        val model = conversation()
+        model.dispatch(ChatIntent.InputChanged("/"))
+        advanceUntilIdle()
+        assertEquals(listOf("/run [наблюдение]", "/sync", "/new", "/chats"), model.state.value.palette.map { it.title })
+        model.dispatch(ChatIntent.InputChanged("/s"))
+        assertEquals(listOf("/sync"), model.state.value.palette.map { it.title })
+        model.dispatch(ChatIntent.InputChanged("/run "))
+        assertEquals(listOf("/run inbox", "/run digest"), model.state.value.palette.map { it.title })
+        assertEquals(RunMoment.Today(java.time.LocalTime.of(6, 7)), model.state.value.palette[0].nextRun)
+        model.dispatch(ChatIntent.InputChanged("/run дай"))
+        assertEquals(listOf("/run digest"), model.state.value.palette.map { it.title })
+        model.dispatch(ChatIntent.InputChanged("привет /run"))
+        assertTrue(model.state.value.palette.isEmpty())
+    }
+
+    @Test
+    fun pickingACommandFillsOrSendsIt() = runTest {
+        client.commands = dev.proflyder.home.core.model.Outcome.Success(ChatFixtures.commands)
+        val model = conversation()
+        val watcher = backgroundScope.launch { model.state.collect { } }
+        model.dispatch(ChatIntent.InputChanged("/"))
+        advanceUntilIdle()
+        model.dispatch(ChatIntent.PickCommand(model.state.value.palette.first { it.title.startsWith("/run") }))
+        assertEquals("/run ", model.state.value.draft)
+        assertEquals(2, model.state.value.palette.size)
+        model.dispatch(ChatIntent.PickCommand(model.state.value.palette.first()))
+        advanceUntilIdle()
+        assertEquals("", model.state.value.draft)
+        assertTrue(model.state.value.palette.isEmpty())
+        assertEquals(1, client.sentIds.size)
+        model.dispatch(ChatIntent.InputChanged("/sy"))
+        model.dispatch(ChatIntent.PickCommand(model.state.value.palette.single()))
+        advanceUntilIdle()
+        assertEquals(2, client.sentIds.size)
+        watcher.cancel()
+    }
+
+    @Test
+    fun localCommandsOpenANewChatOrTheList() = runTest {
+        client.commands = dev.proflyder.home.core.model.Outcome.Success(ChatFixtures.commands)
+        val model = conversation()
+        val events = mutableListOf<ChatEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.events.collect { events += it } }
+        model.dispatch(ChatIntent.InputChanged("/n"))
+        advanceUntilIdle()
+        model.dispatch(ChatIntent.PickCommand(model.state.value.palette.single()))
+        advanceUntilIdle()
+        model.dispatch(ChatIntent.InputChanged("/chats"))
+        model.dispatch(ChatIntent.PickCommand(model.state.value.palette.single()))
+        advanceUntilIdle()
+        assertEquals(listOf(ChatEvent.Open("s_new"), ChatEvent.ShowSessions), events)
+        assertTrue(client.sentIds.isEmpty())
+    }
+
+    @Test
+    fun anOldServerWithoutCommandsShowsNoPaletteAndNoError() = runTest {
+        val model = conversation()
+        val events = mutableListOf<ChatEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.events.collect { events += it } }
+        model.dispatch(ChatIntent.InputChanged("/"))
+        advanceUntilIdle()
+        assertTrue(model.state.value.palette.isEmpty())
+        assertNull(model.state.value.header)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun theWatchHeaderRunsNowAndReportsABusyWatch() = runTest {
+        client.header = dev.proflyder.home.core.model.Outcome.Success(ChatFixtures.watchHeader())
+        client.events = flow {
+            emit(WireEvent.HeaderChanged(ChatFixtures.watchHeader(running = true)))
+            awaitCancellation()
+        }
+        val model = conversation("watch-inbox")
+        val events = mutableListOf<ChatEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.events.collect { events += it } }
+        val watcher = backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        val header = checkNotNull(model.state.value.header)
+        assertEquals(HeaderState.Running, header.state)
+        assertEquals(false, header.actionEnabled)
+        client.runResult = dev.proflyder.home.core.model.Outcome.Success(dev.proflyder.home.core.model.ChatRunResult.BUSY)
+        model.dispatch(ChatIntent.HeaderAction(checkNotNull(header.action)))
+        advanceUntilIdle()
+        assertEquals(listOf("inbox"), client.runs)
+        assertEquals(listOf<ChatEvent>(ChatEvent.WatchBusy), events)
+        assertTrue(client.sentIds.isEmpty())
+        watcher.cancel()
+    }
+
+    @Test
+    fun theTracksHeaderSyncsAndSuggestionsSendTheirText() = runTest {
+        client.header = dev.proflyder.home.core.model.Outcome.Success(ChatFixtures.tracksHeader)
+        val model = conversation("tracks")
+        val watcher = backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        val header = checkNotNull(model.state.value.header)
+        assertEquals(listOf(2, 1, 4), header.counts.map { it.count })
+        model.dispatch(ChatIntent.HeaderAction(checkNotNull(header.action)))
+        model.dispatch(ChatIntent.Suggest(ChatFixtures.suggestions.first()))
+        advanceUntilIdle()
+        assertEquals(2, client.sentIds.size)
+        assertTrue(client.runs.isEmpty())
+        watcher.cancel()
     }
 
     private object OpenGate : dev.proflyder.home.core.network.RouteGate {

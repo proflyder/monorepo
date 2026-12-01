@@ -22,6 +22,8 @@ use crate::watch::Pressed;
 const OFFSET_KEY: &str = "telegram.offset";
 const CHOICE_PREFIX: &str = "chat:";
 pub const ACTION_PREFIX: &str = "watch:";
+pub const SUGGESTION_PREFIX: &str = "say:";
+const CALLBACK_DATA_BYTES: usize = 64;
 const ACTIONS_PER_ROW: usize = 2;
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 const TYPING_INTERVAL: Duration = Duration::from_secs(4);
@@ -161,6 +163,12 @@ pub enum Inbound {
         message: i64,
         action: String,
     },
+    Suggestion {
+        chat: i64,
+        callback: String,
+        message: i64,
+        text: String,
+    },
     Text {
         chat: i64,
         message: i64,
@@ -249,6 +257,22 @@ fn classify_choice(query: &Value, owner: i64) -> Inbound {
             callback: callback.to_owned(),
             message,
             action: action.to_owned(),
+        };
+    }
+    let suggestion = query["data"]
+        .as_str()
+        .and_then(|data| data.strip_prefix(SUGGESTION_PREFIX));
+    if let (true, Some(text), Some(callback), Some(message)) = (
+        owned,
+        suggestion,
+        query["id"].as_str(),
+        query["message"]["message_id"].as_i64(),
+    ) {
+        return Inbound::Suggestion {
+            chat,
+            callback: callback.to_owned(),
+            message,
+            text: text.to_owned(),
         };
     }
     let session = query["data"]
@@ -685,6 +709,12 @@ impl TelegramBot {
                 message,
                 action,
             } => self.act(chat, &callback, message, &action).await,
+            Inbound::Suggestion {
+                chat,
+                callback,
+                message,
+                text,
+            } => self.suggest(chat, &callback, message, text).await,
             Inbound::Text {
                 chat,
                 message,
@@ -738,6 +768,18 @@ impl TelegramBot {
             Command::Watch(args) => self.watch(chat, args).await,
             Command::Run(id) => self.run_watch(chat, id).await,
             Command::Sync => self.sync(chat).await,
+        }
+    }
+
+    async fn suggest(&self, chat: i64, callback: &str, message: i64, text: String) {
+        let _ = self.client.answer_callback(callback, &text).await;
+        let _ = self
+            .client
+            .edit_keyboard(chat, message, &Value::Array(Vec::new()))
+            .await;
+        match text.strip_prefix('/').and_then(command_of) {
+            Some(command) => self.command(chat, &command).await,
+            None => self.start_turn(chat, message, text, None).await,
         }
     }
 
@@ -837,9 +879,10 @@ impl TelegramBot {
             return self.say(chat, crate::watch::text::NONE_TEXT).await;
         };
         let client = Arc::clone(&self.client);
+        let keyboard = suggestion_keyboard(&crate::watch::summary_suggestions(id));
         let reply = watches.run_command(Some(id).filter(|id| !id.is_empty()), move |summary| {
             Box::pin(async move {
-                let _ = client.send_message(chat, &summary, None).await;
+                let _ = client.send_choices(chat, &summary, &keyboard).await;
             })
         });
         self.say(chat, &reply).await;
@@ -1174,11 +1217,50 @@ async fn stream_reply(
                     last_typing = Instant::now();
                 }
             }
-            Some(Update::Final(outcome)) => break final_text(*outcome, &buffer),
-            None => break final_text(Err(ErrorKey::ChatInterrupted), &buffer),
+            Some(Update::Final(outcome)) => {
+                let keyboard = outcome
+                    .as_ref()
+                    .as_ref()
+                    .map(|message| suggestion_keyboard(&message.suggestions))
+                    .unwrap_or_default();
+                break (final_text(*outcome, &buffer), keyboard);
+            }
+            None => {
+                break (
+                    final_text(Err(ErrorKey::ChatInterrupted), &buffer),
+                    Value::Array(Vec::new()),
+                );
+            }
         }
     };
+    let (shown, keyboard) = shown;
     reply.render(&shown).await;
+    if let Some((last, _)) = reply
+        .sent
+        .last()
+        .filter(|_| keyboard.as_array().is_some_and(|rows| !rows.is_empty()))
+    {
+        let _ = client.edit_keyboard(chat, *last, &keyboard).await;
+    }
+}
+
+#[must_use]
+pub fn suggestion_keyboard(suggestions: &[home_chat::suggestions::Suggestion]) -> Value {
+    let row: Vec<Value> = suggestions
+        .iter()
+        .map(|suggestion| {
+            (
+                suggestion,
+                format!("{SUGGESTION_PREFIX}{}", suggestion.text),
+            )
+        })
+        .filter(|(_, data)| data.len() <= CALLBACK_DATA_BYTES)
+        .map(|(suggestion, data)| json!({ "text": suggestion.label, "callback_data": data }))
+        .collect();
+    match row.is_empty() {
+        true => Value::Array(Vec::new()),
+        false => json!([row]),
+    }
 }
 
 #[cfg(test)]

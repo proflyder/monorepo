@@ -2,8 +2,10 @@ pub mod alerts;
 pub mod cards;
 pub mod media;
 pub mod model;
+pub mod palette;
 pub mod store;
 pub mod stt;
+pub mod suggestions;
 pub mod turn;
 
 use std::collections::HashMap;
@@ -56,6 +58,7 @@ pub enum Event {
     Tool(Tool),
     Session(Box<Session>),
     SessionRemoved(String),
+    Header(Box<palette::SessionHeader>),
 }
 
 impl Event {
@@ -66,6 +69,7 @@ impl Event {
             Self::Tool(tool) => &tool.session_id,
             Self::Session(session) => &session.id,
             Self::SessionRemoved(id) => id,
+            Self::Header(header) => &header.session_id,
         }
     }
 }
@@ -294,6 +298,35 @@ impl Chat {
         Ok(message)
     }
 
+    pub fn post_suggested(
+        &self,
+        session: &str,
+        text: &str,
+        suggestions: &[suggestions::Suggestion],
+        notify: bool,
+    ) -> Result<Message, ErrorKey> {
+        let posted = self
+            .store
+            .insert_note(session, &(self.new_id)(), text, (self.now)())
+            .map_err(storage_key)?;
+        let message = match suggestions.is_empty() {
+            true => posted,
+            false => self
+                .store
+                .set_suggestions(&posted.id, suggestions, (self.now)())
+                .map_err(storage_key)?,
+        };
+        self.publish(Event::Message(Box::new(message.clone())));
+        if notify {
+            self.notify_posted(session, text, &message);
+        }
+        Ok(message)
+    }
+
+    pub fn publish_header(&self, header: palette::SessionHeader) {
+        self.publish(Event::Header(Box::new(header)));
+    }
+
     pub fn message(&self, id: &str) -> Result<Message, ErrorKey> {
         self.store
             .get(id)
@@ -366,17 +399,32 @@ impl Chat {
         reply_id: &str,
         outcome: Result<&str, ErrorKey>,
     ) -> Result<Message, ErrorKey> {
-        let update = match outcome {
-            Ok(answer) => Update {
-                text: Some(answer),
+        let stripped = outcome.ok().map(suggestions::strip);
+        if let Some(found) = stripped
+            .as_ref()
+            .filter(|found| !found.suggestions.is_empty())
+        {
+            self.store
+                .set_suggestions(reply_id, &found.suggestions, (self.now)())
+                .map_err(storage_key)?;
+        }
+        let update = match (outcome, stripped.as_ref()) {
+            (Ok(_), Some(found)) => Update {
+                text: Some(found.text.as_str()),
                 status: Status::Done,
                 error: None,
                 now: (self.now)(),
             },
-            Err(key) => Update {
+            (Err(key), _) => Update {
                 text: None,
                 status: Status::Failed,
                 error: Some(key),
+                now: (self.now)(),
+            },
+            (Ok(answer), None) => Update {
+                text: Some(answer),
+                status: Status::Done,
+                error: None,
                 now: (self.now)(),
             },
         };
@@ -1072,7 +1120,18 @@ impl Chat {
 
     fn finish_turn(&self, request: &Message, reply_id: &str, text: &str, terminal: TurnEvent) {
         match terminal {
-            TurnEvent::Completed(final_text) => {
+            TurnEvent::Completed(raw_text) => {
+                let suggestions::Stripped {
+                    text: final_text,
+                    suggestions,
+                } = suggestions::strip(&raw_text);
+                if !suggestions.is_empty()
+                    && let Err(error) =
+                        self.store
+                            .set_suggestions(reply_id, &suggestions, (self.now)())
+                {
+                    tracing::warn!(%error, "chat: suggestions not stored");
+                }
                 self.update(reply_id, Some(&final_text), Status::Done, None);
                 if let Ok(Some(reply)) = self.store.get(reply_id) {
                     self.push_message(
@@ -1465,6 +1524,7 @@ fn sse_event(event: &Event, alerts: bool) -> Option<SseEvent> {
         Event::Tool(tool) => Some(json_event("tool", tool)),
         Event::Session(session) => Some(json_event("session", session)),
         Event::SessionRemoved(id) => Some(json_event("session_removed", &json!({"id": id}))),
+        Event::Header(header) => Some(json_event("header", header)),
     }
 }
 

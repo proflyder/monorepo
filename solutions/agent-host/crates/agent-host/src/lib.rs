@@ -18,6 +18,7 @@ pub mod login;
 pub mod markup;
 pub mod mcp_catalog;
 pub mod overlay;
+pub mod palette;
 pub mod policy;
 pub mod process;
 pub mod reload;

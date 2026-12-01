@@ -86,4 +86,14 @@
     <string name="chat_card_expired">Больше не доступно</string>
     <string name="chat_card_cancel">Отмена</string>
     <string name="chat_card_editing">Правка ответа</string>
+    <string name="chat_header_next_today">следующий запуск сегодня в %1$s</string>
+    <string name="chat_header_next_tomorrow">следующий запуск завтра в %1$s</string>
+    <string name="chat_header_next_later">следующий запуск %1$s в %2$s</string>
+    <string name="chat_header_running">выполняется</string>
+    <string name="chat_header_failed">ошибка: %1$s</string>
+    <string name="chat_header_count">%1$s %2$d</string>
+    <string name="chat_header_separator">" · "</string>
+    <string name="chat_header_busy">Уже выполняется</string>
+    <string name="chat_palette_detail">%1$s · %2$s</string>
+    <string name="chat_suggestions">Предложенные ответы</string>
 </resources>

@@ -1725,3 +1725,184 @@ fn the_card_column_is_added_to_an_existing_database() {
     assert_eq!(updated.card, Some(sample_card()));
     assert_eq!(updated.text, "hello again");
 }
+
+#[test]
+fn suggestions_are_parsed_and_stripped_from_the_reply() {
+    use super::suggestions::{Suggestion, SuggestionKind, strip, visible_prefix};
+    let found = strip("Готово, два элемента.\n\n[[suggest: Показать ещё | /run inbox |  | Нет]]\n");
+    assert_eq!(found.text, "Готово, два элемента.");
+    assert_eq!(
+        found.suggestions,
+        vec![
+            Suggestion::new("Показать ещё", "Показать ещё"),
+            Suggestion::new("/run inbox", "/run inbox"),
+            Suggestion::new("Нет", "Нет"),
+        ]
+    );
+    assert_eq!(found.suggestions[1].kind, SuggestionKind::Command);
+    let capped = strip("x [[suggest: a | b | c | d]]");
+    assert_eq!(capped.suggestions.len(), 3);
+    assert_eq!(capped.text, "x");
+    let long = "й".repeat(41);
+    assert!(
+        strip(&format!("x [[suggest: {long} | ok]]")).suggestions
+            == vec![Suggestion::new("ok", "ok")]
+    );
+    for untouched in [
+        "plain [[suggest: a]] then more",
+        "no marker",
+        "[[suggest: a | b",
+        "a ]]",
+    ] {
+        let kept = strip(untouched);
+        assert_eq!(kept.text, untouched);
+        assert!(kept.suggestions.is_empty());
+    }
+    assert_eq!(visible_prefix("Ответ\n[[sugg"), "Ответ\n[[sugg");
+    assert_eq!(visible_prefix("Ответ\n[[suggest: a |"), "Ответ");
+    let decoded: Suggestion =
+        serde_json::from_value(json!({"label": "x", "text": "y", "kind": "future", "extra": 1}))
+            .expect("forward compatible");
+    assert_eq!(decoded.kind, SuggestionKind::Text);
+}
+
+#[tokio::test]
+async fn a_reply_with_suggestions_stores_them_and_strips_the_marker() {
+    let store = Arc::new(Store::in_memory().expect("store"));
+    let turns = ScriptedTurns::with(vec![vec![
+        TurnEvent::Delta("Нашёл два.".to_owned()),
+        TurnEvent::Completed("Нашёл два.\n[[suggest: Показать ещё | /run inbox]]".to_owned()),
+    ]]);
+    let chat = chat_with(Arc::clone(&store), turns);
+    let app = super::router::<()>(Arc::clone(&chat));
+    let sent = chat
+        .send(&request("c-1", "что нового?", None))
+        .expect("send");
+    let reply = settled(&chat, &sent.reply.id).await;
+    assert_eq!(reply.text, "Нашёл два.");
+    assert_eq!(reply.suggestions.len(), 2);
+    assert_eq!(reply.suggestions[1].text, "/run inbox");
+    let (status, page) = call(&app, "GET", "/v1/chat/messages", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let last = page["messages"]
+        .as_array()
+        .and_then(|all| all.last())
+        .cloned()
+        .expect("last");
+    assert_eq!(last["suggestions"][0]["label"], "Показать ещё");
+    assert_eq!(last["suggestions"][1]["kind"], "command");
+    let plain = serde_json::to_value(&sent.message).expect("json");
+    assert!(plain.get("suggestions").is_none());
+}
+
+#[tokio::test]
+async fn external_turns_and_posted_notes_carry_suggestions() {
+    let store = Arc::new(Store::in_memory().expect("store"));
+    let chat = chat_with(Arc::clone(&store), ScriptedTurns::with(vec![]));
+    let posted = chat
+        .post_suggested(
+            DEFAULT_SESSION,
+            "Наблюдение inbox: новых 2.",
+            &[super::suggestions::Suggestion::new(
+                "/run inbox",
+                "/run inbox",
+            )],
+            false,
+        )
+        .expect("posted");
+    assert_eq!(posted.suggestions.len(), 1);
+    assert_eq!(
+        chat.message(&posted.id).expect("read").suggestions,
+        posted.suggestions
+    );
+    let (_, pending, _) = chat
+        .begin_external(DEFAULT_SESSION, "api-9", "вопрос")
+        .expect("begin");
+    let done = chat
+        .finish_external(
+            DEFAULT_SESSION,
+            &pending.id,
+            Ok("Ответ [[suggest: Да | Нет]]"),
+        )
+        .expect("finish");
+    assert_eq!(done.text, "Ответ");
+    assert_eq!(done.suggestions.len(), 2);
+}
+
+#[tokio::test]
+async fn session_headers_reach_only_their_session_stream() {
+    use super::palette::{HeaderKind, SessionHeader};
+    let chat = chat_with(
+        Arc::new(Store::in_memory().expect("store")),
+        ScriptedTurns::with(vec![]),
+    );
+    let mut events = chat.subscribe();
+    chat.publish_header(SessionHeader {
+        session_id: "watch-digest".to_owned(),
+        kind: HeaderKind::Watch,
+        title: "Digest".to_owned(),
+        running: true,
+        ..SessionHeader::default()
+    });
+    let Ok(Event::Header(header)) = events.recv().await else {
+        panic!("no header event");
+    };
+    assert!(header.running);
+    let mine = super::Filter {
+        alerts: false,
+        session: Some("watch-digest".to_owned()),
+    };
+    let other = super::Filter {
+        alerts: false,
+        session: Some("main".to_owned()),
+    };
+    let event = Event::Header(header);
+    assert!(mine.admits(&event));
+    assert!(!other.admits(&event));
+    assert!(super::sse_event(&event, false).is_some());
+    let encoded = serde_json::to_value(match &event {
+        Event::Header(header) => header.as_ref(),
+        _ => unreachable!(),
+    })
+    .expect("json");
+    assert_eq!(encoded["sessionId"], "watch-digest");
+    assert_eq!(encoded["kind"], "watch");
+    assert!(encoded.get("counts").is_none());
+    let future: SessionHeader =
+        serde_json::from_value(json!({"sessionId": "x", "kind": "calendar", "title": "t", "actions": [{"kind": "open", "label": "l"}]}))
+            .expect("forward compatible");
+    assert_eq!(future.kind, HeaderKind::Other);
+}
+
+#[test]
+fn the_suggestions_column_is_added_to_an_existing_database() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("chat.db");
+    {
+        let connection = rusqlite::Connection::open(&path).expect("open");
+        connection
+            .execute_batch(
+                "CREATE TABLE chat_messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, \
+                 version INTEGER NOT NULL, client_id TEXT UNIQUE, role TEXT NOT NULL, kind TEXT NOT NULL, \
+                 text TEXT NOT NULL, reply_to TEXT, request_id TEXT, status TEXT NOT NULL, error TEXT, \
+                 created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+                 INSERT INTO chat_messages (id, version, role, kind, text, status, created_at, updated_at) \
+                 VALUES ('old', 1, 'assistant', 'text', 'hello', 'done', 1, 1);",
+            )
+            .expect("legacy schema");
+    }
+    let store = Store::open(&path).expect("migrated");
+    assert!(
+        store
+            .get("old")
+            .expect("get")
+            .expect("old")
+            .suggestions
+            .is_empty()
+    );
+    let updated = store
+        .set_suggestions("old", &[super::suggestions::Suggestion::new("Да", "Да")], 2)
+        .expect("set");
+    assert_eq!(updated.suggestions.len(), 1);
+    assert!(updated.version > 1);
+}

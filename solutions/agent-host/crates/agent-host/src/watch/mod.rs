@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use home_chat::model::{Card as CardView, CardReply, CardState};
+use home_chat::palette::{HeaderAction, HeaderActionKind, HeaderKind, SessionHeader};
+use home_chat::suggestions::Suggestion;
 use home_chat::{Chat, SystemSession};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -35,6 +37,7 @@ const BUSY_PAUSE: Duration = Duration::from_secs(5);
 const MAX_ITEMS: usize = 50;
 const CARD_CHARS: usize = 3800;
 const DETAIL_CHARS: usize = 600;
+const HEADER_ERROR_CHARS: usize = 120;
 const NOTE_ITEMS: usize = 10;
 const NOTE_TITLE_CHARS: usize = 120;
 
@@ -228,6 +231,15 @@ impl Drop for Running {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.id);
     }
+}
+
+#[must_use]
+pub fn summary_suggestions(id: &str) -> Vec<Suggestion> {
+    let run = format!("/run {id}");
+    vec![
+        Suggestion::new(text::MORE_LABEL, text::MORE_REQUEST),
+        Suggestion::new(run.clone(), run),
+    ]
 }
 
 #[must_use]
@@ -550,7 +562,8 @@ impl Watches {
         move |outcome| {
             Box::pin(async move {
                 if let Some(summary) = outcome_text(&id, &outcome) {
-                    let _posted = chat.post_notified(&session, &summary);
+                    let _posted =
+                        chat.post_suggested(&session, &summary, &summary_suggestions(&id), true);
                 }
             })
         }
@@ -562,9 +575,10 @@ impl Watches {
     ) -> impl FnOnce(String) -> BoxFuture<'static, ()> + Send + 'static {
         let chat = Arc::clone(&self.chat);
         let session = self.delivery_session(id.trim());
+        let suggestions = summary_suggestions(id.trim());
         move |summary| {
             Box::pin(async move {
-                let _posted = chat.post_notified(&session, &summary);
+                let _posted = chat.post_suggested(&session, &summary, &suggestions, true);
             })
         }
     }
@@ -719,10 +733,50 @@ impl Watches {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(id.to_owned());
-        inserted.then(|| Running {
-            set: Arc::clone(&self.running),
-            id: id.to_owned(),
+        inserted.then(|| {
+            self.publish_header(id, true);
+            Running {
+                set: Arc::clone(&self.running),
+                id: id.to_owned(),
+            }
         })
+    }
+
+    #[must_use]
+    pub fn header(&self, session: &str) -> Option<SessionHeader> {
+        let watch = self.owner_of(session)?;
+        let running = self.is_running(&watch.id);
+        Some(self.header_of(&watch, running))
+    }
+
+    fn header_of(&self, watch: &WatchConfig, running: bool) -> SessionHeader {
+        let state = self.state(&watch.id);
+        let now = (self.clock)();
+        SessionHeader {
+            session_id: watch.own_session(),
+            kind: HeaderKind::Watch,
+            title: watch.session_title.clone(),
+            next_run: Some(next_wake(watch, &state, now)),
+            running,
+            last_run: state.last_run,
+            last_error: state
+                .last_error
+                .as_deref()
+                .map(|error| home_chat::store::truncate(error.trim(), HEADER_ERROR_CHARS)),
+            counts: Vec::new(),
+            actions: vec![HeaderAction {
+                kind: HeaderActionKind::Run,
+                label: text::RUN_NOW_LABEL.to_owned(),
+                watch_id: Some(watch.id.clone()),
+                command: Some(format!("/run {}", watch.id)),
+            }],
+        }
+    }
+
+    fn publish_header(&self, id: &str, running: bool) {
+        if let Some(watch) = self.config(id).filter(WatchConfig::has_own_session) {
+            self.chat.publish_header(self.header_of(&watch, running));
+        }
     }
 
     fn is_running(&self, id: &str) -> bool {
@@ -841,6 +895,7 @@ impl Watches {
             outcome.skipped = true;
             outcome.pending = state.pending.len();
             self.save(id, &state);
+            self.publish_header(id, false);
             return outcome;
         }
         let channel = match phase {
@@ -875,6 +930,7 @@ impl Watches {
         outcome.pending = state.pending.len();
         outcome.failures = failures;
         self.save(id, &state);
+        self.publish_header(id, false);
         outcome
     }
 

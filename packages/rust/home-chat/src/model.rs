@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 pub use super::alerts::AlertCard;
 pub use super::cards::{ActionStyle, Card, CardAction, CardLink, CardReply, CardState};
 pub use super::media::Attachment;
+pub use super::suggestions::{Suggestion, SuggestionKind};
 
 pub const MAX_TEXT_CHARS: usize = 4000;
 pub const MAX_CLIENT_ID_CHARS: usize = 64;
@@ -237,6 +238,8 @@ pub struct Message {
     pub alert: Option<AlertCard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<Card>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suggestions: Vec<Suggestion>,
     pub created_at: i64,
     pub updated_at: i64,
 }

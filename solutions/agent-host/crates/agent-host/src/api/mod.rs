@@ -1,6 +1,7 @@
 mod cards;
 mod catalog;
 mod completions;
+mod palette;
 mod sessions;
 mod speaker;
 mod sse;
@@ -90,6 +91,8 @@ pub fn router(state: Shared) -> Router {
                 .delete(sessions::delete),
         )
         .route("/api/sessions/{id}/messages", get(sessions::messages))
+        .route("/api/chat/sessions/{id}/commands", get(palette::commands))
+        .route("/api/chat/sessions/{id}/header", get(palette::header))
         .route(
             "/api/chat/messages/{id}/actions/{action}",
             post(cards::press),
@@ -222,6 +225,9 @@ async fn capabilities(State(state): State<Shared>) -> axum::Json<Value> {
             "sessions": true,
             "session_chat_stream": true,
             "shared_chats": state.chat.is_some(),
+            "chat_commands": state.chat.is_some(),
+            "chat_headers": state.chat.is_some(),
+            "chat_suggestions": state.chat.is_some(),
             "skills": true,
             "toolsets": true,
             "run_submission": false,
