@@ -19,6 +19,7 @@ const HISTORY_SERVICE: &str = "CurrencyHistoryController.getHistory";
 const LATEST_SERVICE: &str = "CurrencyHistoryController.getLatest";
 const DELETE_SERVICE: &str = "CurrencyHistoryController.deleteHistory";
 const TRIGGER_SERVICE: &str = "TriggerController.triggerCurrencyUpdate";
+const RENDER_SERVICE: &str = "TriggerController.renderCurrencyMessage";
 
 #[derive(Debug, Serialize)]
 struct ExchangeRateDto {
@@ -237,6 +238,29 @@ struct TriggerResponse {
     message: &'static str,
     #[serde(rename = "executionTimeMs")]
     execution_time_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    html: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct RenderResponse {
+    html: String,
+}
+
+pub async fn render(State(state): State<Arc<ApiState>>) -> Response {
+    match state.pipeline.render().await {
+        Ok(html) => Json(RenderResponse { html }).into_response(),
+        Err(error) => write_error(
+            &state,
+            "/api/render",
+            StatusCode::BAD_GATEWAY,
+            "Bad Gateway",
+            format!("Failed to render currency rates: {error}"),
+            "EXTERNAL_SERVICE_ERROR",
+            RENDER_SERVICE,
+            None,
+        ),
+    }
 }
 
 pub async fn trigger(State(state): State<Arc<ApiState>>, body: Bytes) -> Response {
@@ -254,9 +278,10 @@ pub async fn trigger(State(state): State<Arc<ApiState>>, body: Bytes) -> Respons
     let result = state.pipeline.run("trigger", &chat_id, true, false).await;
     let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
     match result {
-        Ok(()) => Json(TriggerResponse {
+        Ok(html) => Json(TriggerResponse {
             message: "Currency rates updated and sent to Telegram successfully",
             execution_time_ms: elapsed,
+            html,
         })
         .into_response(),
         Err(error) => {

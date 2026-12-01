@@ -89,6 +89,37 @@ pub fn menu(config: &InstanceConfig) -> Vec<(String, String)> {
         .collect()
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LocalReply {
+    Markdown(String),
+    Html(String),
+}
+
+impl LocalReply {
+    #[must_use]
+    pub fn plain(&self) -> String {
+        match self {
+            Self::Markdown(text) => text.clone(),
+            Self::Html(html) => crate::markup::html_to_plain(html),
+        }
+    }
+}
+
+#[must_use]
+pub fn reply_html(result: &Value) -> Option<String> {
+    let html = result["structuredContent"]["details"]["html"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| {
+            result["content"].as_array()?.iter().find_map(|part| {
+                let value = serde_json::from_str::<Value>(part["text"].as_str()?).ok()?;
+                value["details"]["html"].as_str().map(str::to_owned)
+            })
+        })?;
+    let html = html.trim();
+    (!html.is_empty() && html.chars().count() <= MAX_REPLY_CHARS).then(|| html.to_owned())
+}
+
 #[must_use]
 pub fn reply_text(result: &Value) -> Option<String> {
     let structured = &result["structuredContent"];
@@ -116,22 +147,30 @@ pub fn reply_text(result: &Value) -> Option<String> {
     (!display.is_empty()).then(|| display.chars().take(MAX_REPLY_CHARS).collect())
 }
 
-pub async fn run(config: &InstanceConfig, text: &str) -> Option<String> {
+pub async fn run(config: &InstanceConfig, text: &str) -> Option<LocalReply> {
     let (command, args) = find(config, text)?;
     let Some(server) = config.mcp_servers.get(&command.server) else {
-        return Some(format!("{FAILED_TEXT} {UNAVAILABLE_TEXT}"));
+        return Some(LocalReply::Markdown(format!(
+            "{FAILED_TEXT} {UNAVAILABLE_TEXT}"
+        )));
     };
     let (tool, arguments) = command.plan(args);
     let reply = match crate::mcp_catalog::call_tool(server, &tool, arguments).await {
-        Ok(result) => {
-            reply_text(&result).unwrap_or_else(|| format!("{FAILED_TEXT} {UNAVAILABLE_TEXT}"))
-        }
+        Ok(result) => reply_html(&result).map_or_else(
+            || {
+                LocalReply::Markdown(
+                    reply_text(&result)
+                        .unwrap_or_else(|| format!("{FAILED_TEXT} {UNAVAILABLE_TEXT}")),
+                )
+            },
+            LocalReply::Html,
+        ),
         Err(error) => {
             eprintln!(
                 "{}",
                 json!({ "event": "local_command_failed", "command": command.name, "error": error })
             );
-            format!("{FAILED_TEXT} {UNAVAILABLE_TEXT}")
+            LocalReply::Markdown(format!("{FAILED_TEXT} {UNAVAILABLE_TEXT}"))
         }
     };
     Some(reply)

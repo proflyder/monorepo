@@ -53,26 +53,63 @@ impl fmt::Debug for Pipeline {
 }
 
 impl Pipeline {
+    async fn fetch(&self, job: &str) -> Result<Rates, PipelineError> {
+        self.metrics.inc_job_run(job);
+        let started = Instant::now();
+        let fetched = self.source.fetch().await;
+        self.metrics
+            .observe_parse(job, started.elapsed().as_secs_f64());
+        fetched.map_err(|cause| {
+            self.metrics.inc_job_failure(job);
+            tracing::error!(job, error = %cause, "failed to fetch currency rates");
+            PipelineError(cause)
+        })
+    }
+
+    fn plan(&self, rates: &Rates, force_notification: bool, now: jiff::Timestamp) -> alerts::Plan {
+        let store = Arc::clone(&self.store);
+        alerts::plan(
+            rates,
+            force_notification,
+            move |period| {
+                let cutoff_ms = now
+                    .as_millisecond()
+                    .saturating_sub(period.seconds.saturating_mul(1_000));
+                let cutoff = jiff::Timestamp::from_millisecond(cutoff_ms)
+                    .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+                match store.record_before(cutoff) {
+                    Ok(record) => Some(record),
+                    Err(crate::store::StoreError::NotFound) => None,
+                    Err(error) => {
+                        tracing::error!(%error, period = period.name, "failed to get historical data");
+                        None
+                    }
+                }
+            },
+            |key| match store_get(&self.store, key) {
+                Ok(value) => value,
+                Err(error) => {
+                    tracing::error!(%error, period = %key.period, "failed to read sent alert");
+                    None
+                }
+            },
+        )
+    }
+
+    pub async fn render(&self) -> Result<String, PipelineError> {
+        let rates = self.fetch("render").await?;
+        let plan = self.plan(&rates, true, self.clock.now());
+        Ok(message::format(&rates, &plan.alerts))
+    }
+
     pub async fn run(
         &self,
         job: &str,
         chat_id: &str,
         force_notification: bool,
         save_to_history: bool,
-    ) -> Result<(), PipelineError> {
-        self.metrics.inc_job_run(job);
-        let started = Instant::now();
-        let fetched = self.source.fetch().await;
-        self.metrics
-            .observe_parse(job, started.elapsed().as_secs_f64());
-        let rates = match fetched {
-            Ok(rates) => rates,
-            Err(cause) => {
-                self.metrics.inc_job_failure(job);
-                tracing::error!(job, error = %cause, "failed to fetch currency rates");
-                return Err(PipelineError(cause));
-            }
-        };
+    ) -> Result<Option<String>, PipelineError> {
+        let rates = self.fetch(job).await?;
         let now = self.clock.now();
 
         self.metrics.set_rates(
@@ -96,35 +133,7 @@ impl Pipeline {
             tracing::info!("skipping history save (manual trigger)");
         }
 
-        let plan = {
-            let store = Arc::clone(&self.store);
-            alerts::plan(
-                &rates,
-                force_notification,
-                move |period| {
-                    let cutoff_ms = now
-                        .as_millisecond()
-                        .saturating_sub(period.seconds.saturating_mul(1_000));
-                    let cutoff = jiff::Timestamp::from_millisecond(cutoff_ms)
-                        .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
-                    match store.record_before(cutoff) {
-                        Ok(record) => Some(record),
-                        Err(crate::store::StoreError::NotFound) => None,
-                        Err(error) => {
-                            tracing::error!(%error, period = period.name, "failed to get historical data");
-                            None
-                        }
-                    }
-                },
-                |key| match store_get(&self.store, key) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        tracing::error!(%error, period = %key.period, "failed to read sent alert");
-                        None
-                    }
-                },
-            )
-        };
+        let plan = self.plan(&rates, force_notification, now);
 
         for key in &plan.clears {
             if let Err(error) = self.store.clear_sent_alert(key) {
@@ -134,7 +143,7 @@ impl Pipeline {
 
         if plan.alerts.is_empty() && !force_notification {
             tracing::info!("no thresholds exceeded, skipping telegram notification");
-            return Ok(());
+            return Ok(None);
         }
 
         let text = message::format(&rates, &plan.alerts);
@@ -158,7 +167,7 @@ impl Pipeline {
                 tracing::error!(%error, pair = alert.pair.as_str(), "failed to record sent alert");
             }
         }
-        Ok(())
+        Ok(Some(text))
     }
 }
 
@@ -239,20 +248,26 @@ mod tests {
     }
 
     fn pipeline(source: Result<Rates, String>, fail: bool) -> Pipeline {
+        pipeline_with_sender(source, fail).0
+    }
+
+    fn pipeline_with_sender(source: Result<Rates, String>, fail: bool) -> (Pipeline, Arc<Sender>) {
         let now: jiff::Timestamp = "2026-10-31T12:00:00Z".parse().expect("now");
-        Pipeline {
+        let sender = Arc::new(Sender {
+            sent: std::sync::Mutex::new(Vec::new()),
+            fail,
+        });
+        let pipeline = Pipeline {
             source: Arc::new(Source {
                 result: source,
                 calls: AtomicUsize::new(0),
             }),
             store: Arc::new(Store::open_in_memory().expect("store")),
-            sender: Arc::new(Sender {
-                sent: std::sync::Mutex::new(Vec::new()),
-                fail,
-            }),
+            sender: Arc::clone(&sender) as Arc<dyn MessageSender>,
             metrics: Arc::new(Metrics::new()),
             clock: Arc::new(FixedClock(now)),
-        }
+        };
+        (pipeline, sender)
     }
 
     #[tokio::test]
@@ -311,5 +326,57 @@ mod tests {
             .expect("run");
         let sent = pipeline.store.count_sent_alerts().expect("sent");
         assert!(sent > 0, "hourly alert should be recorded");
+    }
+
+    #[tokio::test]
+    async fn the_rendered_text_is_exactly_what_the_channel_receives() {
+        let (pipeline, sender) = pipeline_with_sender(Ok(rates()), false);
+        pipeline
+            .store
+            .save_record(&Record {
+                timestamp: "2026-10-01T11:00:00Z".parse().expect("time"),
+                rates: Rates {
+                    usd_to_kzt: ExchangeRate {
+                        buy: 500.0,
+                        sell: 501.0,
+                    },
+                    rub_to_kzt: ExchangeRate {
+                        buy: 4.8,
+                        sell: 4.85,
+                    },
+                },
+            })
+            .expect("seed");
+        let rendered = pipeline.render().await.expect("render");
+        let returned = pipeline
+            .run("trigger", "123", true, false)
+            .await
+            .expect("run")
+            .expect("text");
+        let sent = sent_texts(&sender);
+        assert_eq!(sent, vec![rendered.clone()]);
+        assert_eq!(returned, rendered);
+        assert!(rendered.contains("━━━━━━━━"));
+        assert!(pipeline.store.count_sent_alerts().expect("sent") > 0);
+    }
+
+    #[tokio::test]
+    async fn rendering_sends_nothing_and_records_nothing() {
+        let (pipeline, sender) = pipeline_with_sender(Ok(rates()), false);
+        let rendered = pipeline.render().await.expect("render");
+        assert!(rendered.starts_with("💱 <b>Курсы валют на kurs.kz</b>\n"));
+        assert!(sent_texts(&sender).is_empty());
+        assert_eq!(pipeline.store.count_records().expect("records"), 0);
+        assert_eq!(pipeline.store.count_sent_alerts().expect("sent"), 0);
+    }
+
+    fn sent_texts(sender: &Sender) -> Vec<String> {
+        sender
+            .sent
+            .lock()
+            .expect("lock")
+            .iter()
+            .map(|(_, text)| text.clone())
+            .collect()
     }
 }

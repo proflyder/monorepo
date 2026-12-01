@@ -9,8 +9,8 @@ use super::model::{
     Attachment, ErrorKey, Kind, Message, PREVIEW_CHARS, Preview, Quote, Role, Session, SessionKind,
     SessionPatch, Status,
 };
-use super::suggestions::Suggestion;
 use super::preview::{card_preview, plain_preview};
+use super::suggestions::Suggestion;
 
 pub const QUOTE_CHARS: usize = 200;
 

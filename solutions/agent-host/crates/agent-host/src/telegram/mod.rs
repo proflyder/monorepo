@@ -789,7 +789,7 @@ impl TelegramBot {
                     }
                     if let Some(reply) = crate::local_commands::run(&self.host.config, &text).await
                     {
-                        self.say_rich(chat, &reply).await;
+                        self.say_local(chat, &reply).await;
                         return;
                     }
                     self.start_turn(chat, message, text, quoted).await;
@@ -961,6 +961,25 @@ impl TelegramBot {
 
     async fn say(&self, chat: i64, text: &str) {
         let _ = self.client.send_message(chat, text, None).await;
+    }
+
+    async fn say_local(&self, chat: i64, reply: &crate::local_commands::LocalReply) {
+        match reply {
+            crate::local_commands::LocalReply::Markdown(text) => self.say_rich(chat, text).await,
+            crate::local_commands::LocalReply::Html(html) => {
+                let part = crate::markup::Part {
+                    html: html.clone(),
+                    plain: reply.plain(),
+                };
+                let none = Value::Array(Vec::new());
+                if let Err(error) = self.client.send_rich(chat, &part, &none, None).await {
+                    eprintln!(
+                        "{}",
+                        json!({ "event": "local_command_reply_failed", "error": error.to_string() })
+                    );
+                }
+            }
+        }
     }
 
     async fn say_rich(&self, chat: i64, text: &str) {

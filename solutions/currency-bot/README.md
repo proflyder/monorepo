@@ -57,6 +57,13 @@ deployment is described in
   (the assistant's `currency_check`) skips dedup reads and always send, but still write
   `sent_alerts` and never save history. This can suppress the next scheduled
   alert until the rate leaves the re-alert band.
+- **One message formatter.** `domain::message::format` is the only renderer
+  of the channel message. `GET /api/render` (the assistant's `/rates`) runs
+  the same fetch and alert plan as the manual trigger and returns that text
+  without sending, saving history or touching `sent_alerts`;
+  `pipeline::tests` asserts the rendered text equals what the sender gets.
+- **Labels.** «Покупка» is the `sell` field and «Продажа» is `buy`, as the
+  channel has always shown them; every assistant tool keeps that mapping.
 
 ## Configuration
 
@@ -94,7 +101,8 @@ There is no `.env` loader and no secret has a default. The retired
 | `GET` | `/api/history` | Bearer | Full history or a filtered range. |
 | `GET` | `/api/latest` | Bearer | Newest stored snapshot (`404` when empty). |
 | `DELETE` | `/api/history` | Bearer | Deletes all history (not `sent_alerts`). |
-| `POST` | `/api/trigger` | Bearer | Runs the pipeline in-process, always sends. |
+| `POST` | `/api/trigger` | Bearer | Runs the pipeline in-process, always sends; `html` is the sent message. |
+| `GET` | `/api/render` | Bearer | Fresh rates rendered as the channel message (`html`), nothing sent or stored. |
 
 Auth is `Authorization: Bearer <API_TOKEN>` with a constant-time comparison.
 
