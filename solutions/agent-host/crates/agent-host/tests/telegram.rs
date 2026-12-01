@@ -708,6 +708,8 @@ async fn needs_auth_is_reported_to_the_owner_once() {
     );
 }
 
+const CHANNEL_HTML: &str = "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>487.20</code> ₸\n💸 Продажа: <code>485.50</code> ₸";
+
 #[derive(Default)]
 struct FakeMcp {
     calls: Mutex<Vec<Value>>,
@@ -730,6 +732,13 @@ async fn mcp(
             let tool = body["params"]["name"].as_str().unwrap_or_default();
             if tool == "broken" {
                 return Json(json!({"jsonrpc": "2.0", "id": body["id"], "error": {"code": -32000, "message": "down"}})).into_response();
+            }
+            if tool == "currency_message" {
+                return Json(json!({"jsonrpc": "2.0", "id": body["id"], "result": {
+                    "content": [{"type": "text", "text": "{}"}],
+                    "structuredContent": {"speech": "plain", "details": {"html": CHANNEL_HTML}},
+                }}))
+                .into_response();
             }
             let display = format!("**USD/KZT** {tool} {}", body["params"]["arguments"]);
             Json(json!({"jsonrpc": "2.0", "id": body["id"], "result": {
@@ -755,7 +764,7 @@ async fn fake_mcp() -> (Arc<FakeMcp>, String) {
 
 fn commands_config(url: &str) -> String {
     format!(
-        "instance: tg\nstate_dir: state\npersona_file: persona.md\nmcp_servers:\n  infra: {{ url: \"{url}\" }}\ncommands:\n  - {{ name: rates, description: Курсы, server: infra, tool: currency_latest, arg_tool: currency_history, arg: period }}\n  - {{ name: currency_check, description: Проверить, server: infra, tool: currency_check }}\n  - {{ name: broken, description: Сломано, server: infra, tool: broken }}\nchannels:\n  telegram: {{ quote_context: true }}\n  app: {{}}\n  voice: {{}}\nrunner:\n  kind: fake\napi:\n  listen: 127.0.0.1:0\n  key_env: UNUSED\n  completions_channel: voice\n  sessions_channel: app\nchat:\n  speaker: {{ title: Колонка }}\n"
+        "instance: tg\nstate_dir: state\npersona_file: persona.md\nmcp_servers:\n  infra: {{ url: \"{url}\" }}\ncommands:\n  - {{ name: rates, description: Курсы, server: infra, tool: currency_message, arg_tool: currency_history, arg: period }}\n  - {{ name: currency_check, description: Проверить, server: infra, tool: currency_check }}\n  - {{ name: broken, description: Сломано, server: infra, tool: broken }}\nchannels:\n  telegram: {{ quote_context: true }}\n  app: {{}}\n  voice: {{}}\nrunner:\n  kind: fake\napi:\n  listen: 127.0.0.1:0\n  key_env: UNUSED\n  completions_channel: voice\n  sessions_channel: app\nchat:\n  speaker: {{ title: Колонка }}\n"
     )
 }
 
@@ -775,7 +784,7 @@ async fn local_commands_call_the_tool_without_a_model_turn() {
     let calls = fake.calls.lock().unwrap().clone();
     assert_eq!(
         calls[0],
-        json!({"name": "currency_latest", "arguments": {}})
+        json!({"name": "currency_message", "arguments": {}})
     );
     assert_eq!(
         calls[1],
@@ -783,7 +792,7 @@ async fn local_commands_call_the_tool_without_a_model_turn() {
     );
     assert_eq!(calls[2], json!({"name": "currency_check", "arguments": {}}));
     let sent = harness.api.calls("sendMessage");
-    assert_eq!(sent[0]["text"], "<b>USD/KZT</b> currency_latest {}");
+    assert_eq!(sent[0]["text"], CHANNEL_HTML);
     assert_eq!(sent[0]["parse_mode"], "HTML");
     assert_eq!(
         sent[1]["text"],
@@ -813,8 +822,21 @@ async fn local_commands_are_in_the_menu_and_answer_in_the_app() {
     assert_eq!(menu[0], ("rates".to_owned(), "Курсы".to_owned()));
     let reply = agent_host::local_commands::run(&config, "/rates month").await;
     assert_eq!(
-        reply.as_deref(),
+        reply.map(|reply| reply.plain()).as_deref(),
         Some("**USD/KZT** currency_history {\"period\":\"month\"}")
+    );
+    let reply = agent_host::local_commands::run(&config, "/rates").await;
+    assert_eq!(
+        reply,
+        Some(agent_host::local_commands::LocalReply::Html(
+            CHANNEL_HTML.to_owned()
+        ))
+    );
+    assert_eq!(
+        reply.map(|reply| reply.plain()).as_deref(),
+        Some(
+            "💱 Курсы валют на kurs.kz\n\n🇺🇸 USD → KZT\n💵 Покупка: 487.20 ₸\n💸 Продажа: 485.50 ₸"
+        )
     );
     assert_eq!(
         agent_host::local_commands::run(&config, "/other").await,
@@ -824,5 +846,5 @@ async fn local_commands_are_in_the_menu_and_answer_in_the_app() {
         agent_host::local_commands::run(&config, "rates").await,
         None
     );
-    assert_eq!(fake.calls.lock().unwrap().len(), 1);
+    assert_eq!(fake.calls.lock().unwrap().len(), 2);
 }

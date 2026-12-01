@@ -176,5 +176,5 @@ async fn contract_fixtures() {
     let count = run(dir, new_router, ContractOptions::default())
         .await
         .expect("all currency-bot contract fixtures pass");
-    assert_eq!(count, 11);
+    assert_eq!(count, 12);
 }
