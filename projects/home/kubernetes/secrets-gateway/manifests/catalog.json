@@ -154,15 +154,15 @@
    "consumer": "ESO → cert-manager"
   },
   "k8s/currency-bot/cloudflared-tunnel": {
-   "purpose": "Cloudflare Tunnel token for the Telegram webhook",
+   "purpose": "Cloudflare Tunnel token (public Nexus route)",
    "consumer": "ESO → currency-bot"
   },
   "k8s/currency-bot/currency-bot": {
-   "purpose": "currency bot Telegram/API credentials",
-   "consumer": "ESO → currency-bot"
+   "purpose": "currency bot API_TOKEN (also mcp-gateway currency tools) and CHAT_ID of the rates channel; BOT_TOKEN and WEBHOOK_SECRET are unused",
+   "consumer": "ESO → currency-bot, home-assistant (mcp-gateway-currency)"
   },
   "k8s/flux-system/app-settings": {
-   "purpose": "non-secret app env for Flux postBuild (LAN IPs of PVE/HAOS/station/VPN/bb CT, NodePorts, HA URL, bb project/thread ids, currency webhook URL)",
+   "purpose": "non-secret app env for Flux postBuild (LAN IPs of PVE/HAOS/station/VPN/bb CT, NodePorts, HA URL, bb project/thread ids; CURRENCY_WEBHOOK_URL is unused)",
    "consumer": "ESO → flux-system (flux-app-settings)"
   },
   "k8s/flux-system/git-deploy-key": {
@@ -214,8 +214,8 @@
    "consumer": "ESO → agent-host-personal (SecretStore openbao, agent-host-bb-ssh)"
   },
   "k8s/home-assistant/assistant-telegram": {
-   "purpose": "personal assistant bot token and owner chat id for senders: token, owner_id (copy of k8s/agent-host-personal/telegram)",
-   "consumer": "ESO → home-assistant (mcp-gateway-telegram)"
+   "purpose": "personal assistant bot token and owner chat id for senders: token, owner_id (copy of k8s/agent-host-personal/telegram); token also sends currency-bot alerts",
+   "consumer": "ESO → home-assistant (mcp-gateway-telegram), currency-bot (currency-bot-telegram)"
   },
   "k8s/home-assistant/assistant-keys": {
    "purpose": "agent-host API keys for the callers in home-assistant: work, personal (copies of k8s/agent-host-*/api#key)",
