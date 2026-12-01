@@ -584,6 +584,7 @@ fn the_head_text_bolds_the_title_and_links_the_runbook() {
         transcript: None,
         alert: None,
         card: None,
+        suggestions: Vec::new(),
         created_at: 0,
         updated_at: 0,
     };
