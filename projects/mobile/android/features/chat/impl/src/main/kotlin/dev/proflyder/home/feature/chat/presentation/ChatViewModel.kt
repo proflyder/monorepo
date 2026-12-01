@@ -208,18 +208,17 @@ internal class ChatViewModel(
     }
 
     private fun onHeaderAction(action: ChatHeaderAction) {
-        val watch = action.watchId
         when {
-            action.kind == ChatHeaderActionKind.RUN && watch != null -> runWatch(watch)
+            action.kind == ChatHeaderActionKind.RUN && action.watchId != null -> runWatch()
             else -> action.command?.let(::sendCommand)
         }
     }
 
-    private fun runWatch(id: String) {
+    private fun runWatch() {
         if (requested.value) return
         requested.value = true
         launch {
-            ranWatch(repository.runWatch(id))
+            ranWatch(repository.runWatch())
             requested.value = false
         }
     }

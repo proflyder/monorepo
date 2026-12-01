@@ -48,7 +48,7 @@ interface ChatClient {
 
     suspend fun header(sessionId: String): Outcome<ChatSessionHeader?>
 
-    suspend fun runWatch(id: String): Outcome<ChatRunResult>
+    suspend fun runSessionWatch(sessionId: String): Outcome<ChatRunResult>
 
     fun events(sessionId: String?, after: Long): Flow<ChatEvent>
 }

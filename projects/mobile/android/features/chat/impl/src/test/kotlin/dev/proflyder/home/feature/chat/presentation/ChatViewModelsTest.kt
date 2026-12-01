@@ -519,7 +519,7 @@ class ChatViewModelsTest {
         client.runResult = dev.proflyder.home.core.model.Outcome.Success(dev.proflyder.home.core.model.ChatRunResult.BUSY)
         model.dispatch(ChatIntent.HeaderAction(checkNotNull(header.action)))
         advanceUntilIdle()
-        assertEquals(listOf("inbox"), client.runs)
+        assertEquals(listOf("watch-inbox"), client.runs)
         assertEquals(listOf<ChatEvent>(ChatEvent.WatchBusy), events)
         assertTrue(client.sentIds.isEmpty())
         watcher.cancel()
