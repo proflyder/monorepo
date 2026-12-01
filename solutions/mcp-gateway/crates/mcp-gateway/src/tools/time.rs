@@ -1236,6 +1236,7 @@ mod tests {
                 Arc::new(FixedClock("2026-11-12T12:00:00+05:00".parse().unwrap())),
             )),
             bb_mode: Arc::new(AgentMode::new()),
+            currency: None,
             scheduler: Some(scheduler),
             push: None,
         }

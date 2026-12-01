@@ -2,8 +2,11 @@
 
 One static Rust binary scrapes
 [kurs.kz](https://kurs.kz), stores USD/KZT and RUB/KZT snapshots in SQLite,
-alerts a Telegram chat when a threshold is crossed, and serves a small internal
-JSON API. The crate lives in `crates/currency-bot`; the home
+sends threshold alerts to one Telegram chat, and serves a small internal JSON
+API. It has no bot of its own: it sends with the personal assistant's bot token
+and only calls `sendMessage`. Commands and questions about rates go to the
+assistant (`/rates`, `/currency_check`, MCP tools `currency_*` in
+`solutions/mcp-gateway`). The crate lives in `crates/currency-bot`; the home
 deployment is described in
 [`projects/home/kubernetes/currency-bot/README.md`](../../projects/home/kubernetes/currency-bot/README.md).
 
@@ -21,8 +24,7 @@ deployment is described in
   being parsed. A non-positive or non-finite rate is skipped by the threshold
   check, so a broken historical row cannot produce a `+Inf` alert.
 - **Alerts only.** The scheduled job does **not** broadcast rates. It sends a
-  message only when at least one threshold fires. `/help` still claims an hourly
-  broadcast; the text is kept verbatim for compatibility.
+  message only when at least one threshold fires.
 - **Thresholds** are evaluated in this order: HOUR, DAY, WEEK, MONTH. Each
   period compares against the newest stored record that is **at least** that
   old (not the record closest to the cutoff).
@@ -45,11 +47,14 @@ deployment is described in
   When a threshold no longer fires, the corresponding row is cleared.
 - **Retention.** A weekly job at `CLEANUP_WEEKDAY` `CLEANUP_HOUR` (default
   Sunday 00:00) deletes history older than 35 days.
-- **`setWebhook`** is retried with exponential backoff in `[1s, 60s]`; a
-  Telegram outage at start-up does not crashloop the pod or affect readiness.
+- **Shared bot token.** The assistant long-polls the same bot, so this service
+  must never call `setWebhook`, `deleteWebhook` or `getUpdates`: a webhook would
+  silently stop the assistant's polling. `telegram::tests` fails the build if
+  any production source names those methods, and checks that a send hits only
+  `sendMessage`.
 - **Time zone.** Schedules run in `TZ` (default `UTC`, any IANA zone).
-- **Manual trigger asymmetry (kept intentionally).** `/trigger` and
-  `POST /api/trigger` skip dedup reads and always send, but still write
+- **Manual trigger asymmetry (kept intentionally).** `POST /api/trigger`
+  (the assistant's `currency_check`) skips dedup reads and always send, but still write
   `sent_alerts` and never save history. This can suppress the next scheduled
   alert until the rate leaves the re-alert band.
 
@@ -60,14 +65,11 @@ variable is missing.
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
-| `BOT_TOKEN` | yes | — | Telegram bot token. Never logged. |
-| `CHAT_ID` | yes | — | Allowlist of chat ids, comma separated. The first is the default scheduled/trigger chat. Messages from other chats are ignored. |
-| `WEBHOOK_SECRET` | yes | — | Expected `X-Telegram-Bot-Api-Secret-Token`. Never logged. |
+| `BOT_TOKEN` | yes | — | Telegram bot token used only for `sendMessage` (the assistant's bot). Never logged. |
+| `CHAT_ID` | yes | — | Alert chat id. A comma-separated value is accepted; only the first entry is used. |
 | `API_TOKEN` | yes | — | Bearer token for the internal API. Never logged. |
-| `WEBHOOK_URL` | no | — | When set, calls `setWebhook` at startup with `allowed_updates=["message"]`. |
 | `DB_PATH` | no | `/data/currency-bot.db` | SQLite file (WAL enabled). |
 | `HTTP_ADDR` | no | `:8080` | Internal API listener. |
-| `WEBHOOK_ADDR` | no | `:8081` | Telegram webhook listener (only `/telegram/webhook`). |
 | `TZ` | no | `UTC` | IANA zone for both schedules. |
 | `KURS_URL` | no | `https://kurs.kz` | Rates page (tests/overrides). |
 | `TELEGRAM_API_URL` | no | `https://api.telegram.org` | Bot API base URL (tests). |
@@ -76,11 +78,12 @@ variable is missing.
 | `CLEANUP_HOUR` | no | `0` | Hour of the weekly cleanup. |
 | `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn`, `error`. |
 
-There is no `.env` loader and no secret has a default.
+There is no `.env` loader and no secret has a default. The retired
+`WEBHOOK_SECRET`, `WEBHOOK_URL` and `WEBHOOK_ADDR` are ignored if still set.
 
 ## HTTP
 
-### Main listener (`HTTP_ADDR`, default `:8080`)
+### Listener (`HTTP_ADDR`, default `:8080`)
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
@@ -128,23 +131,6 @@ Errors use the compatibility envelope (`timestamp`, `status`, `error`,
 return `502 EXTERNAL_SERVICE_ERROR` with
 `Failed to update and send currency rates: <cause>`.
 
-### Webhook listener (`WEBHOOK_ADDR`, default `:8081`)
-
-Only `POST /telegram/webhook` is served. Requests must carry
-`X-Telegram-Bot-Api-Secret-Token: <WEBHOOK_SECRET>` (constant-time compare);
-otherwise `401`. A request with a valid secret always gets `200 OK`, even when
-the JSON is malformed or handling fails: Telegram retries every non-2xx
-response, which would re-run `/trigger`. `/trigger` is acknowledged first and
-runs in the background, and a seen `update_id` is ignored, so a retried update
-cannot fetch and send twice. Failures are logged only.
-
-Commands are matched by prefix:
-`/trigger`, `/start`, `/help`. Replies go to the chat that sent the command, and
-only when that chat is in `CHAT_ID`. Other chats are logged by id only (never
-with message text) and ignored. `/trigger` sends no acknowledgement on success;
-the rates message itself is the response. On failure the sender gets
-`❌ Не удалось обновить курсы: <error>`.
-
 ## Metrics
 
 | Metric | Type | Labels |
@@ -167,7 +153,7 @@ JSON via `home-telemetry` to stdout (no files, no Promtail). Every line has
   `duration_ms`;
 - `event=job_started`, `job_failed`, `cleanup_completed`.
 
-`BOT_TOKEN`, `API_TOKEN`, `WEBHOOK_SECRET` and message bodies are never logged.
+`BOT_TOKEN`, `API_TOKEN` and message bodies are never logged.
 
 ## Storage
 

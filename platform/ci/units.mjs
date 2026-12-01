@@ -13,7 +13,6 @@ export const config = {
         "platform/bazel/**",
         "mise.toml",
         "mise.lock",
-        "platform/mise-tasks/**",
         "platform/workstation/bin/**",
         "fnox.toml",
       ],
@@ -79,7 +78,7 @@ export const config = {
       deploy: false,
     },
     {
-      paths: [".github/workflows/**", ".github/actions/**", "platform/ci/**"],
+      paths: [".github/workflows/**", ".github/actions/**", "platform/ci/**", "platform/mise-tasks/**"],
       platforms: ["quality"],
       deploy: false,
     },

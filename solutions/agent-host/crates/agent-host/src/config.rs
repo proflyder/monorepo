@@ -61,6 +61,8 @@ pub struct InstanceConfig {
     pub tracks: Option<crate::tracks::TracksConfig>,
     #[serde(default)]
     pub compaction: crate::compaction::CompactionConfig,
+    #[serde(default)]
+    pub commands: Vec<crate::local_commands::LocalCommand>,
     #[serde(skip)]
     pub ignored_fields: Vec<String>,
     #[serde(skip)]
@@ -777,6 +779,7 @@ impl InstanceConfig {
         crate::watch::validate(self).map_err(RunnerError::Config)?;
         self.write_tools.check().map_err(RunnerError::Config)?;
         crate::tracks::validate(self).map_err(RunnerError::Config)?;
+        crate::local_commands::validate(self).map_err(RunnerError::Config)?;
         self.check_arguments()?;
         crate::isolation::validate(self)
     }

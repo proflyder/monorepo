@@ -62,10 +62,13 @@
     Environment `Station` идёт через VPN и OIDC, вызывает HA `update.install` и
     проверяет версию. Откат — на станции (`.prev` + `ctl.sh reload`), не CI.
     Egress станции: HTTPS только к диапазонам GitHub, остальной WAN — DROP.
-21. **Currency bot — Rust, Cloudflare Tunnel, токены в OpenBao.** SQLite,
-    webhook на отдельном порту с Telegram `secret_token` и allowlist чатов.
-    Наружу — только путь webhook через Tunnel; API — LAN/VPN. Деплой — Flux
-    по pins (решение 54).
+21. **Currency bot — Rust-бэкенд без своего бота, токены в OpenBao.** SQLite,
+    алерты в канал курсов токеном бота личного ассистента, только
+    `sendMessage`: ассистент держит long-poll того же бота, поэтому
+    `setWebhook`/`deleteWebhook`/`getUpdates` в currency-bot запрещены
+    (тест). Команды и вопросы о курсе — ассистент через `currency_*`
+    mcp-gateway; входящего публичного пути нет; API — LAN/VPN. Деплой —
+    Flux по pins (решение 54).
 22. **Один MCP-шлюз, перезапуск только с подтверждением.** Инфра-диагностика —
     только через `solutions/mcp-gateway`; у ассистентов нет SA-токена и kubectl.
     Группы `infra.read`, `infra.fix` (единственная мутация — rollout restart

@@ -15,6 +15,7 @@ pub mod helpers;
 pub mod host;
 pub mod isolation;
 pub mod lenient;
+pub mod local_commands;
 pub mod login;
 pub mod markup;
 pub mod mcp_catalog;
@@ -301,6 +302,11 @@ pub async fn serve(
         }
         if tracks.is_some() {
             menu.push(("sync".to_owned(), tracks::text::COMMAND_TEXT.to_owned()));
+        }
+        for entry in local_commands::menu(&config) {
+            if !menu.iter().any(|(name, _)| *name == entry.0) {
+                menu.push(entry);
+            }
         }
         let mut bot = telegram::TelegramBot::new(
             client,

@@ -1,6 +1,6 @@
 {
   "name": "api_health",
-  "description": "Liveness and readiness bodies. Ready means the store ping succeeded and, in production, the Telegram webhook is registered.",
+  "description": "Liveness and readiness bodies. Ready means the store ping succeeded.",
   "steps": [
     {
       "request": {
