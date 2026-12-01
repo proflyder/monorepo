@@ -57,3 +57,7 @@ pub const CLOSED_REPLY_TEXT: &str = "Ответ уже отправлен или
 pub const DRAFT_UPDATED_MARK: &str = "Черновик ответа обновлён.";
 pub const SEND_RULE: &str = "The owner pressed Send. Post the text below to the target exactly as given, once, with the messaging tool. Do not change, shorten or extend it and do not call any other write tool. Answer with one line: sent, or the error.";
 pub const SEND_LABEL_STARTED: &str = "Отправка ответа";
+pub const SENDING_NOTE: &str = "Отправка ответа…";
+pub const SENT_NOTE: &str = "Ответ отправлен";
+pub const SEND_FAILED_NOTE: &str = "Не удалось отправить: {reason}";
+pub const NO_ANSWER_REASON: &str = "нет ответа";

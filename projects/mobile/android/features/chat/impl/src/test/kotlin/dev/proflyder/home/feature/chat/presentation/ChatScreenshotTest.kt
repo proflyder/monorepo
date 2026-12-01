@@ -178,14 +178,30 @@ class ChatScreenshotTest {
         assertTrue(renderCard("chat-card-expired-emerald", expired).isEmpty())
     }
 
+    private fun replyAfterSend(note: String, vararg ids: String) = ChatFixtures.replyCard.copy(
+        actions = (ChatFixtures.replyCard.actions + dev.proflyder.home.core.model.ChatCardAction("to-track", "В трек"))
+            .filter { it.id in ids },
+        stateNote = note,
+    )
+
     @Test
-    fun removedButtonsDisappearInsteadOfStayingDisabled() {
-        val sent = ChatFixtures.replyCard.copy(
-            actions = ChatFixtures.replyCard.actions.filterNot { it.id == "reply-send" },
-            stateNote = "Отправка ответа",
-        )
-        val buttons = renderCard("chat-card-sent-emerald", sent)
-        assertEquals(listOf("Изменить", "Не отвечать"), buttons.map { it.text.toString() })
+    fun sendingReplyHidesAllReplyButtonsAndKeepsOthers() {
+        val buttons = renderCard("chat-card-sending-emerald", replyAfterSend("Отправка ответа…", "to-track"))
+        assertEquals(listOf("В трек"), buttons.map { it.text.toString() })
+    }
+
+    @Test
+    fun sentReplyShowsTheNoteWithoutReplyButtons() {
+        val buttons = renderCard("chat-card-sent-emerald", replyAfterSend("Ответ отправлен", "to-track"))
+        assertEquals(listOf("В трек"), buttons.map { it.text.toString() })
+        assertEquals("Ответ отправлен", lastBinding?.chatList?.findViewById<android.widget.TextView>(R.id.chat_card_state)?.text?.toString())
+    }
+
+    @Test
+    fun failedSendBringsBackSendAndEdit() {
+        val card = replyAfterSend("Не удалось отправить: канал в архиве", "reply-send", "reply-edit", "to-track")
+        val buttons = renderCard("chat-card-send-failed-emerald", card)
+        assertEquals(listOf("Отправить", "Изменить", "В трек"), buttons.map { it.text.toString() })
         assertTrue(buttons.all { it.isEnabled })
     }
 

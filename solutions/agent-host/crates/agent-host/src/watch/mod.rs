@@ -1270,6 +1270,15 @@ impl Watches {
         }
     }
 
+    pub fn reopen_reply(&self, key: i64) -> bool {
+        let Some((watch, mut state, item_key)) = self.card_state(key) else {
+            return false;
+        };
+        state.closed_replies.remove(&item_key);
+        self.save(&watch.id, &state);
+        true
+    }
+
     pub fn begin_edit(&self, card: i64, prompt: i64) -> bool {
         let Some((watch, mut state, _)) = self.card_state(card) else {
             return false;

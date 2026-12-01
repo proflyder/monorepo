@@ -44,10 +44,14 @@ pub async fn press(
         Ok(pressing) => pressing,
         Err(key) => return home_chat::error_response(key),
     };
-    if let Some(Pressed::Turn(turn)) = &pressing.pressed
-        && let Err(key) = actions.start_turn(turn)
-    {
-        return home_chat::error_response(key);
+    if let Some(Pressed::Turn(turn)) = &pressing.pressed {
+        match actions.start_turn(turn) {
+            Ok(reply) if action == crate::watch::SEND_ACTION => {
+                actions.follow_send(pressing.key, reply.id);
+            }
+            Ok(_) => {}
+            Err(key) => return home_chat::error_response(key),
+        }
     }
     pressing.message.map_or_else(
         || home_chat::error_response(ErrorKey::ChatCardNotFound),

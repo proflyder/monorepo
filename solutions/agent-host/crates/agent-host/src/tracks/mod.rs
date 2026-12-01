@@ -545,6 +545,12 @@ impl Tracks {
         }
     }
 
+    pub fn reopen_reply(&self, card: i64) -> bool {
+        self.store
+            .card(card)
+            .is_some_and(|id| self.store.reopen_reply(&id, self.now()).is_ok())
+    }
+
     pub fn begin_edit(&self, card: i64, prompt: i64) -> bool {
         self.owns(card) && self.store.begin_edit(card, prompt).is_ok()
     }

@@ -818,14 +818,18 @@ impl TelegramBot {
         );
         let _ = self.client.answer_callback(callback, &started).await;
         let text = crate::cards::hide_context(&self.host, &turn);
-        self.send_into(
-            chat,
-            message,
-            turn.session,
-            text,
-            format!("tg-action-{callback}"),
-        )
-        .await;
+        let reply = self
+            .send_into(
+                chat,
+                message,
+                turn.session,
+                text,
+                format!("tg-action-{callback}"),
+            )
+            .await;
+        if let Some(reply) = reply.filter(|_| action == crate::watch::SEND_ACTION) {
+            actions.follow_send(pressing.key, reply);
+        }
     }
 
     async fn run_watch(&self, chat: i64, id: &str) {
@@ -961,7 +965,7 @@ impl TelegramBot {
         session: String,
         text: String,
         client_id: String,
-    ) {
+    ) -> Option<String> {
         let events = self.chat.subscribe();
         let request = SendRequest {
             client_id,
@@ -972,14 +976,18 @@ impl TelegramBot {
         };
         let reply_id = match self.chat.send(&request) {
             Ok(sent) => sent.reply.id,
-            Err(key) => return self.say(chat, &chat_failure_text(key)).await,
+            Err(key) => {
+                self.say(chat, &chat_failure_text(key)).await;
+                return None;
+            }
         };
         let (updates, received) = mpsc::unbounded_channel();
         let follower = Arc::clone(&self.chat);
+        let followed = reply_id.clone();
         tokio::spawn(async move {
             let deltas = updates.clone();
             let reply = follower
-                .follow(events, &reply_id, |delta| {
+                .follow(events, &followed, |delta| {
                     let _sent = deltas.send(Update::Delta(delta.to_owned()));
                 })
                 .await;
@@ -988,6 +996,7 @@ impl TelegramBot {
         let client = Arc::clone(&self.client);
         let interval = self.options.edit_interval;
         tokio::spawn(stream_reply(client, chat, message, received, interval));
+        Some(reply_id)
     }
 }
 

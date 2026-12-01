@@ -18,6 +18,8 @@ const CHAT_OF: &str = "card.chat.";
 const KEY_OF: &str = "card.key.";
 const LAST_LOCAL: &str = "card.local";
 const CLIENT_PREFIX: &str = "card-";
+const FAILURE_REASON_CHARS: usize = 200;
+const SENT_MARKERS: [&str; 2] = ["sent", "отправлен"];
 
 pub const REPLY_ACTIONS: [&str; 3] = [SEND_ACTION, EDIT_ACTION, SKIP_ACTION];
 pub const BUILTIN_ACTIONS: [&str; 8] = [
@@ -208,12 +210,61 @@ pub fn hide_context(host: &Host, turn: &WatchTurn) -> String {
 }
 
 #[must_use]
+pub fn send_failure(outcome: &Result<Message, ErrorKey>) -> Option<String> {
+    match outcome {
+        Err(key) => Some(key.as_str().to_owned()),
+        Ok(message) if message.status == home_chat::model::Status::Failed => {
+            Some(message.error.map_or_else(
+                || text::NO_ANSWER_REASON.to_owned(),
+                |key| key.as_str().to_owned(),
+            ))
+        }
+        Ok(message) => {
+            let answer = message.text.trim();
+            let lowered = answer.to_lowercase();
+            let sent = SENT_MARKERS
+                .iter()
+                .any(|marker| lowered.starts_with(marker));
+            (!sent).then(|| {
+                if answer.is_empty() {
+                    text::NO_ANSWER_REASON.to_owned()
+                } else {
+                    home_chat::store::truncate(answer, FAILURE_REASON_CHARS)
+                }
+            })
+        }
+    }
+}
+
+#[must_use]
+pub fn after_send(view: View, failure: Option<&str>) -> View {
+    let Some(reason) = failure else {
+        return view.noted(text::SENT_NOTE);
+    };
+    let restored = actions_of(&[
+        (SEND_ACTION.to_owned(), text::SEND_LABEL.to_owned()),
+        (EDIT_ACTION.to_owned(), text::EDIT_LABEL.to_owned()),
+    ]);
+    let mut view = view.without(&REPLY_ACTIONS).settled(
+        CardState::Open,
+        Some(fill(text::SEND_FAILED_NOTE, &[("reason", reason)])),
+    );
+    let at = view
+        .actions
+        .iter()
+        .position(|action| action.id == PROMOTE_ACTION)
+        .unwrap_or(view.actions.len());
+    view.actions.splice(at..at, restored);
+    view
+}
+
+#[must_use]
 pub fn next_view(view: View, action: &str, pressed: Option<&Pressed>) -> View {
     match pressed {
         None => view.settled(CardState::Expired, Some(text::ACTION_GONE_TEXT.to_owned())),
         Some(Pressed::Edit) => view,
-        Some(Pressed::Turn(turn)) if action == SEND_ACTION => {
-            view.without(&REPLY_ACTIONS).noted(turn.label.clone())
+        Some(Pressed::Turn(_)) if action == SEND_ACTION => {
+            view.without(&REPLY_ACTIONS).noted(text::SENDING_NOTE)
         }
         Some(Pressed::Turn(turn)) => {
             view.noted(fill(text::ACTION_STARTED_TEXT, &[("label", &turn.label)]))
@@ -400,6 +451,32 @@ impl Actions {
             },
             |tracks| tracks.begin_edit(key, prompt),
         )
+    }
+
+    pub fn follow_send(&self, key: i64, reply_id: String) {
+        let host = Arc::clone(&self.host);
+        let chat = Arc::clone(&self.chat);
+        let delivery = self.delivery();
+        let watches = self.watches();
+        let tracks = self.on_track(key);
+        let events = chat.subscribe();
+        tokio::spawn(async move {
+            let outcome = chat.follow(events, &reply_id, |_| {}).await;
+            let failure = send_failure(&outcome);
+            if failure.is_some() {
+                let reopened = tracks.map_or_else(
+                    || watches.is_some_and(|watches| watches.reopen_reply(key)),
+                    |tracks| tracks.reopen_reply(key),
+                );
+                if !reopened {
+                    eprintln!("{}", json!({ "event": "reply_not_reopened", "key": key }));
+                }
+            }
+            settle(&host, &chat, delivery, key, |view| {
+                after_send(view, failure.as_deref())
+            })
+            .await;
+        });
     }
 
     pub fn start_turn(&self, turn: &WatchTurn) -> Result<Message, ErrorKey> {
