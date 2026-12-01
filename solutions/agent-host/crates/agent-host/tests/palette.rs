@@ -514,27 +514,31 @@ async fn tracks_changes_and_sync_push_the_tracks_header() {
             attachments: Vec::new(),
         })
         .unwrap();
-    eventually(|| {
-        harness
-            .chat
-            .recent("tracks", 50)
-            .unwrap()
+    let started = next_header(&mut events).await;
+    assert!(started.running);
+    let finished = next_header(&mut events).await;
+    assert!(!finished.running);
+    let messages = harness.chat.recent("tracks", 50).unwrap();
+    assert!(
+        messages
             .iter()
             .any(|message| message.text == "Синхронизирую треки.")
+    );
+    assert!(messages.iter().any(|message| message.card.is_some()));
+}
+
+async fn next_header(
+    events: &mut tokio::sync::broadcast::Receiver<home_chat::Event>,
+) -> home_chat::palette::SessionHeader {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let home_chat::Event::Header(header) = events.recv().await.unwrap() {
+                return *header;
+            }
+        }
     })
-    .await;
-    eventually(|| {
-        harness
-            .chat
-            .recent("tracks", 50)
-            .unwrap()
-            .iter()
-            .any(|message| message.card.is_some())
-    })
-    .await;
-    let seen = harness.headers(&mut events);
-    assert!(seen.iter().any(|header| header.running));
-    assert!(!seen.last().unwrap().running);
+    .await
+    .expect("header event")
 }
 
 #[tokio::test]
