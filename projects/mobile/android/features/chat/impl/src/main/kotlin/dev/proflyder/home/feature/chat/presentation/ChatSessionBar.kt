@@ -2,7 +2,12 @@ package dev.proflyder.home.feature.chat.presentation
 
 import android.content.Context
 import android.view.LayoutInflater
+import android.view.ViewGroup
 import android.widget.TextView
+import androidx.core.graphics.drawable.toDrawable
+import androidx.core.view.updateLayoutParams
+import com.google.android.material.R as MaterialR
+import com.google.android.material.color.MaterialColors
 import dev.proflyder.home.core.model.ChatHeaderAction
 import dev.proflyder.home.core.model.ChatStatusCount
 import dev.proflyder.home.core.model.ChatSuggestion
@@ -18,6 +23,7 @@ internal class ChatSessionBar(
 ) {
     fun render(view: SessionHeaderView?) = with(binding) {
         chatSessionBar.setVisible(view != null)
+        chatHeader.background = view?.let { MaterialColors.getColor(root, MaterialR.attr.colorSurface).toDrawable() }
         view ?: return@with
         chatSessionBarAction.setOnClickListener { view.action?.let(onAction) }
         chatSessionBarTitle.text = view.title
@@ -32,10 +38,26 @@ internal class ChatPaletteViews(
     private val binding: FragmentChatBinding,
     private val onPick: (PaletteEntry) -> Unit,
 ) {
+    private val scrim = ChatPaletteScrim(binding)
+
     fun render(entries: List<PaletteEntry>) = with(binding.chatPalette) {
-        setVisible(entries.isNotEmpty())
+        binding.chatPalettePanel.setVisible(entries.isNotEmpty())
+        scrim.show(entries.isNotEmpty())
         removeAllViews()
         entries.forEach { addView(row(it)) }
+        binding.chatPalettePanel.updateLayoutParams { height = panelHeight(entries.size) }
+    }
+
+    private fun panelHeight(rows: Int): Int {
+        val row = binding.root.resources.getDimensionPixelSize(R.dimen.chat_palette_row_height)
+        return when (rows > MAX_VISIBLE_ROWS) {
+            true -> (row * MAX_VISIBLE_ROWS).toInt()
+            false -> ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+    }
+
+    private companion object {
+        const val MAX_VISIBLE_ROWS = 4.5f
     }
 
     private fun row(entry: PaletteEntry) = ItemChatCommandBinding.inflate(LayoutInflater.from(binding.root.context), binding.chatPalette, false).apply {
@@ -45,7 +67,7 @@ internal class ChatPaletteViews(
     }.root
 }
 
-internal fun suggestionPill(inflater: LayoutInflater, parent: android.view.ViewGroup, suggestion: ChatSuggestion, onTap: (ChatSuggestion) -> Unit): TextView =
+internal fun suggestionPill(inflater: LayoutInflater, parent: ViewGroup, suggestion: ChatSuggestion, onTap: (ChatSuggestion) -> Unit): TextView =
     (inflater.inflate(R.layout.item_chat_pill, parent, false) as TextView).apply {
         text = suggestion.label
         setOnClickListener { onTap(suggestion) }

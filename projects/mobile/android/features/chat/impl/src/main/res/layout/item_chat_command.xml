@@ -1,32 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
-    android:layout_width="wrap_content"
-    android:layout_height="@dimen/ds_control_s"
-    android:layout_marginTop="@dimen/chat_palette_gap"
-    android:background="@drawable/chat_bg_pill"
+    android:layout_width="match_parent"
+    android:layout_height="@dimen/chat_palette_row_height"
+    android:foreground="?attr/selectableItemBackground"
+    android:baselineAligned="true"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="@dimen/ds_pill_padding_horizontal"
-    android:paddingEnd="@dimen/ds_pill_padding_horizontal">
+    android:paddingStart="@dimen/ds_space_l"
+    android:paddingEnd="@dimen/ds_space_l">
 
     <TextView
         android:id="@+id/chat_command_title"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:maxLines="1"
-        android:textAppearance="@style/TextAppearance.Home.PillTab"
-        android:textColor="?attr/colorOnSecondaryContainer"
+        android:textAppearance="?attr/textAppearanceBodyLarge"
+        android:textColor="?attr/colorOnSurface"
         tools:ignore="SelectableText" />
 
     <TextView
         android:id="@+id/chat_command_detail"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="@dimen/ds_space_s"
+        android:layout_marginStart="@dimen/ds_space_m"
+        android:layout_weight="1"
         android:ellipsize="end"
+        android:gravity="end"
         android:maxLines="1"
-        android:textAppearance="?attr/textAppearanceBodySmall"
-        android:textColor="?attr/colorOnSecondaryContainer"
+        android:textAppearance="?attr/textAppearanceBodyMedium"
+        android:textColor="?attr/colorOnSurfaceVariant"
         tools:ignore="SelectableText" />
 </LinearLayout>
