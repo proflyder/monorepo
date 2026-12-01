@@ -4,7 +4,7 @@ pub mod schedule;
 mod state;
 pub mod text;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 pub use config::{
-    CHANNEL_PREFIX, Followup, SESSION_PREFIX, WatchAction, WatchConfig, base_channel,
+    CHANNEL_PREFIX, ChatRef, Followup, SESSION_PREFIX, WatchAction, WatchConfig, base_channel,
     check_connectors, derive_channel, install_channels, validate,
 };
 pub use state::{Item, ItemStatus, Link, Reply, Report, WatchState};
@@ -46,6 +46,7 @@ pub enum FailureCode {
     Unparsable,
     NeedsAuth,
     ToolMissing,
+    Delivery,
     Other,
 }
 
@@ -57,6 +58,7 @@ impl FailureCode {
             Self::Unparsable => text::KIND_UNPARSABLE,
             Self::NeedsAuth => text::KIND_NEEDS_AUTH,
             Self::ToolMissing => text::KIND_TOOL_MISSING,
+            Self::Delivery => text::KIND_DELIVERY,
             Self::Other => text::KIND_OTHER,
         }
     }
@@ -130,6 +132,7 @@ pub struct Card {
     pub actions: Vec<(String, String)>,
     pub reply_to: Option<i64>,
     pub view: home_chat::model::Card,
+    pub chat: Option<i64>,
 }
 
 pub trait Delivery: Send + Sync {
@@ -144,6 +147,34 @@ pub trait Delivery: Send + Sync {
         _view: &'a home_chat::model::Card,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async {})
+    }
+
+    fn update_in<'a>(
+        &'a self,
+        _chat: i64,
+        _message: i64,
+        _text: &'a str,
+        _view: &'a home_chat::model::Card,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
+    fn check<'a>(&'a self, _chat: &'a ChatRef) -> BoxFuture<'a, Result<i64, String>> {
+        Box::pin(async { Err(text::NO_TELEGRAM_TEXT.to_owned()) })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChatStatus {
+    pub chat: String,
+    pub resolved: Option<i64>,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+impl ChatStatus {
+    fn usable(&self) -> Option<i64> {
+        self.resolved.filter(|_| self.ok)
     }
 }
 
@@ -202,6 +233,8 @@ pub struct WatchStatus {
     pub pending: usize,
     pub session: String,
     pub last_notes: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub telegram_chat: Option<ChatStatus>,
 }
 
 pub struct Watches {
@@ -212,6 +245,7 @@ pub struct Watches {
     dir: PathBuf,
     clock: Clock,
     delivery: Mutex<Option<Arc<dyn Delivery>>>,
+    routes: Mutex<HashMap<String, ChatStatus>>,
     running: Arc<Mutex<HashSet<String>>>,
     tool_token: Mutex<Option<String>>,
 }
@@ -535,6 +569,7 @@ impl Watches {
             dir,
             clock,
             delivery: Mutex::new(None),
+            routes: Mutex::default(),
             running: Arc::default(),
             tool_token: Mutex::new(None),
         }))
@@ -691,8 +726,125 @@ impl Watches {
                 );
             }
         }
+        self.routes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|id, status| {
+                configs.iter().any(|watch| {
+                    &watch.id == id
+                        && watch
+                            .telegram_chat
+                            .as_ref()
+                            .is_some_and(|target| target.label() == status.chat)
+                })
+            });
         *self.configs.write().unwrap_or_else(PoisonError::into_inner) = configs;
         self.reloaded.notify_waiters();
+    }
+
+    #[must_use]
+    pub fn chat_status(&self, id: &str) -> Option<ChatStatus> {
+        self.routes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned()
+    }
+
+    #[must_use]
+    pub fn card_chats(&self) -> Vec<i64> {
+        let mut chats: Vec<i64> = self
+            .routes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter_map(|status| status.resolved)
+            .collect();
+        chats.sort_unstable();
+        chats.dedup();
+        chats
+    }
+
+    fn set_route(&self, id: &str, status: ChatStatus) {
+        if !status.ok {
+            eprintln!(
+                "{}",
+                json!({ "event": "watch_chat_unavailable", "watch": id, "chat": status.chat, "error": status.error })
+            );
+        }
+        self.routes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.to_owned(), status);
+    }
+
+    pub async fn check_targets(&self) {
+        for watch in self.configs() {
+            if watch.telegram_chat.is_some() {
+                self.check_target(&watch).await;
+            }
+        }
+    }
+
+    async fn check_target(&self, watch: &WatchConfig) -> Option<i64> {
+        let target = watch.telegram_chat.as_ref()?;
+        let checked = match self.delivery() {
+            Some(delivery) => delivery.check(target).await,
+            None => Err(text::NO_TELEGRAM_TEXT.to_owned()),
+        };
+        let status = match checked {
+            Ok(resolved) => ChatStatus {
+                chat: target.label(),
+                resolved: Some(resolved),
+                ok: true,
+                error: None,
+            },
+            Err(error) => ChatStatus {
+                chat: target.label(),
+                resolved: target.id(),
+                ok: false,
+                error: Some(error),
+            },
+        };
+        let usable = status.usable();
+        self.set_route(&watch.id, status);
+        usable
+    }
+
+    fn route(&self, watch: &WatchConfig) -> Option<i64> {
+        let target = watch.telegram_chat.as_ref()?;
+        self.chat_status(&watch.id)
+            .filter(|status| status.chat == target.label())
+            .and_then(|status| status.usable())
+    }
+
+    fn mark_undelivered(&self, watch: &WatchConfig, chat: i64) {
+        let label = watch
+            .telegram_chat
+            .as_ref()
+            .map_or_else(|| chat.to_string(), ChatRef::label);
+        self.set_route(
+            &watch.id,
+            ChatStatus {
+                chat: label,
+                resolved: Some(chat),
+                ok: false,
+                error: Some(text::CHAT_SEND_FAILED_TEXT.to_owned()),
+            },
+        );
+    }
+
+    fn route_failure(&self, watch: &WatchConfig) -> Option<Failure> {
+        let target = watch.telegram_chat.as_ref()?;
+        let status = self.chat_status(&watch.id)?;
+        if status.ok {
+            return None;
+        }
+        Some(Failure::new(
+            FailureCode::Delivery,
+            &target.label(),
+            &format!("{}: {}", target.label(), status.error.unwrap_or_default()),
+        ))
     }
 
     fn path(&self, id: &str) -> PathBuf {
@@ -847,8 +999,11 @@ impl Watches {
             Phase::Poll => watch.poll_channel(),
             Phase::Followup => watch.followup_channel(),
         };
+        if watch.telegram_chat.is_some() && self.route(&watch).is_none() {
+            self.check_target(&watch).await;
+        }
         let prompt = Self::prompt(&watch, &state, &due, now, phase);
-        let (report, failures) = self.ask(&watch, state.runs, &channel, prompt).await;
+        let (report, mut failures) = self.ask(&watch, state.runs, &channel, prompt).await;
         if let Some(report) = report {
             Self::keep_hints(&watch, &mut state, &report, now, phase);
             self.apply(&watch, &mut state, report, now, &mut outcome)
@@ -863,6 +1018,7 @@ impl Watches {
                 }
             }
         }
+        failures.extend(self.route_failure(&watch));
         self.escalate(&watch, &mut state, &failures).await;
         state.runs += 1;
         state.last_run = Some(now);
@@ -1181,12 +1337,13 @@ impl Watches {
         reply_to: Option<i64>,
     ) -> Option<i64> {
         let text = card_text(item, mark);
+        let chat = self.route(watch);
         let mut actions: Vec<(String, String)> = watch
             .actions
             .iter()
             .map(|action| (action.id.clone(), action.label.clone()))
             .collect();
-        if mark.is_none() {
+        if mark.is_none() && chat.is_none() {
             if item.reply.is_some() {
                 actions.extend(reply_buttons());
             }
@@ -1200,9 +1357,10 @@ impl Watches {
             view: card_view(item, mark, &actions),
             text,
             actions,
-            reply_to,
+            reply_to: reply_to.filter(|_| chat.is_none()),
+            chat,
         };
-        crate::cards::publish(
+        let published = crate::cards::publish_card(
             &self.host,
             &self.chat,
             self.delivery(),
@@ -1210,7 +1368,11 @@ impl Watches {
             &card,
             true,
         )
-        .await
+        .await;
+        if let (Some(chat), true) = (chat, published.fell_back) {
+            self.mark_undelivered(watch, chat);
+        }
+        published.key
     }
 
     fn card_state(&self, message: i64) -> Option<(WatchConfig, WatchState, String)> {
@@ -1443,6 +1605,16 @@ impl Watches {
                     pending: state.pending.len(),
                     session: watch.session(),
                     last_notes: state.last_notes.clone(),
+                    telegram_chat: watch.telegram_chat.as_ref().map(|target| {
+                        self.chat_status(&watch.id)
+                            .filter(|status| status.chat == target.label())
+                            .unwrap_or_else(|| ChatStatus {
+                                chat: target.label(),
+                                resolved: target.id(),
+                                ok: false,
+                                error: Some(text::CHAT_UNCHECKED_TEXT.to_owned()),
+                            })
+                    }),
                 }
             })
             .collect()
