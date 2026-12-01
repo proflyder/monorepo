@@ -200,8 +200,9 @@ internal class ChatAdapter(
 
         private fun bindActions(card: ChatItem.Card) {
             views.chatCardActions.removeAllViews()
-            views.chatCardActions.setVisible(card.card.actions.isNotEmpty())
-            card.card.actions.forEach { views.chatCardActions.addView(actionButton(card, it)) }
+            val shown = card.card.actions.takeIf { card.card.open }.orEmpty()
+            views.chatCardActions.setVisible(shown.isNotEmpty())
+            shown.forEach { views.chatCardActions.addView(actionButton(card, it)) }
         }
 
         private fun actionButton(card: ChatItem.Card, action: ChatCardAction): MaterialButton {

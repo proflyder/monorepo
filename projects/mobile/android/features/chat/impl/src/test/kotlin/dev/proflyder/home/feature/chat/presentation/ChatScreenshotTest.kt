@@ -128,6 +128,8 @@ class ChatScreenshotTest {
         loaded = true,
     )
 
+    private var lastBinding: FragmentChatBinding? = null
+
     private fun cards(card: dev.proflyder.home.core.model.ChatCard): ChatTimeline = ChatTimeline(
         messages = listOf(ChatFixtures.card("m40", 40, card)),
         loaded = true,
@@ -135,6 +137,7 @@ class ChatScreenshotTest {
 
     private fun renderCard(name: String, card: dev.proflyder.home.core.model.ChatCard): List<com.google.android.material.button.MaterialButton> {
         val binding = render(name, AppTheme.EMERALD, cards(card), prepare = {})
+        lastBinding = binding
         val group = binding.chatList.findViewById<android.view.ViewGroup>(R.id.chat_card_actions)
         assertEquals(card.title, binding.chatList.findViewById<android.widget.TextView>(R.id.chat_card_title).text.toString())
         return (0 until group.childCount).map { group.getChildAt(it) as com.google.android.material.button.MaterialButton }
@@ -160,9 +163,30 @@ class ChatScreenshotTest {
     }
 
     @Test
-    fun doneCardDisablesItsButtonsAndShowsTheNote() {
+    fun doneCardHidesItsButtonsAndShowsTheNote() {
         val buttons = renderCard("chat-card-done-emerald", ChatFixtures.doneCard)
-        assertTrue(buttons.none { it.isEnabled })
+        assertTrue(buttons.isEmpty())
+        assertEquals(
+            ChatFixtures.doneCard.stateNote,
+            lastBinding?.chatList?.findViewById<android.widget.TextView>(R.id.chat_card_state)?.text?.toString(),
+        )
+    }
+
+    @Test
+    fun expiredCardHidesItsButtons() {
+        val expired = ChatFixtures.replyCard.copy(state = dev.proflyder.home.core.model.ChatCardState.EXPIRED, stateNote = null)
+        assertTrue(renderCard("chat-card-expired-emerald", expired).isEmpty())
+    }
+
+    @Test
+    fun removedButtonsDisappearInsteadOfStayingDisabled() {
+        val sent = ChatFixtures.replyCard.copy(
+            actions = ChatFixtures.replyCard.actions.filterNot { it.id == "reply-send" },
+            stateNote = "Отправка ответа",
+        )
+        val buttons = renderCard("chat-card-sent-emerald", sent)
+        assertEquals(listOf("Изменить", "Не отвечать"), buttons.map { it.text.toString() })
+        assertTrue(buttons.all { it.isEnabled })
     }
 
     @Test
