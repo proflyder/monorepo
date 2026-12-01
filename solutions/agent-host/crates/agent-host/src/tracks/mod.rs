@@ -162,12 +162,12 @@ pub fn status_label(status: TrackStatus) -> &'static str {
     }
 }
 
-const DAY_SECONDS: i64 = 86_400;
+const DAY_MILLIS: i64 = 86_400_000;
 const WEEK_DAYS: i64 = 7;
 
 #[must_use]
-pub fn updated_text(updated: i64, now: i64) -> String {
-    let days = (now - updated).max(0) / DAY_SECONDS;
+pub fn updated_text(updated_ms: i64, now_ms: i64) -> String {
+    let days = now_ms.saturating_sub(updated_ms).max(0) / DAY_MILLIS;
     match days {
         0 => text::TODAY.to_owned(),
         1 => text::YESTERDAY.to_owned(),

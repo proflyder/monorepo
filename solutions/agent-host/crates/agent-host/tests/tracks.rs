@@ -794,8 +794,8 @@ async fn the_tracks_session_without_a_redirected_watch_gets_no_watch_note() {
     );
 }
 
-const NOW: i64 = 1_764_500_000;
-const DAY: i64 = 86_400;
+const NOW: i64 = 1_796_153_660_844;
+const DAY: i64 = 86_400_000;
 
 fn sample_track(id: &str, status: TrackStatus, url: Option<&str>) -> tracks::Track {
     tracks::Track {
@@ -858,6 +858,22 @@ fn card_links_the_title_and_shows_a_compact_meta_line() {
     assert_eq!(tracks::updated_text(NOW, NOW), "сегодня");
     assert_eq!(tracks::updated_text(NOW - 3 * DAY, NOW), "3 дн. назад");
     assert_eq!(tracks::updated_text(NOW - 15 * DAY, NOW), "2 нед. назад");
+}
+
+#[test]
+fn updated_text_reads_unix_milliseconds() {
+    let updated = 1_796_041_340_844;
+    let now = updated + 13 * DAY / 10;
+    assert_eq!(tracks::updated_text(updated, now), "вчера");
+    assert_eq!(
+        tracks::updated_text(updated, updated + 3 * DAY),
+        "3 дн. назад"
+    );
+    assert_eq!(
+        tracks::updated_text(updated, updated + 15 * DAY),
+        "2 нед. назад"
+    );
+    assert_eq!(tracks::updated_text(updated, updated + DAY - 1), "сегодня");
 }
 
 #[test]
