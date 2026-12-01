@@ -49,6 +49,14 @@ impl FakeRunner {
     }
 
     #[must_use]
+    pub fn unclaimed_replies(&self) -> usize {
+        self.replies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
+    #[must_use]
     pub fn channels(&self) -> Vec<String> {
         self.channels
             .lock()

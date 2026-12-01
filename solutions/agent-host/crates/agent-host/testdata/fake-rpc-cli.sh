@@ -33,7 +33,7 @@ request_watch_run() {
     case "$line" in
       *"watch_run tool with id"*) printf 'note=yes\n' ;;
     esac
-  } > "$FAKE_TOOL_CALLS"
+  } > "$FAKE_TOOL_CALLS.partial" && mv "$FAKE_TOOL_CALLS.partial" "$FAKE_TOOL_CALLS"
   printf '{"method":"item/started","params":{"item":{"id":"w1","type":"mcpToolCall","server":"watches","tool":"watch_run"}}}\n'
   printf '{"method":"item/completed","params":{"item":{"id":"w1","type":"mcpToolCall","server":"watches","tool":"watch_run","status":"completed"}}}\n'
 }

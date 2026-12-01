@@ -64,10 +64,10 @@
 | `infra/vpn/owner` | owner VPN login: password, TOTP seed and QR | owner |
 | `infra/vpn/wireguard` | WireGuard server key on CT 102 (`private_key`, `public_key`, `address`, `listen_port`) | owner (`install-wireguard.sh`) |
 | `k8s/cert-manager/cloudflare-api-token` | Cloudflare DNS-01 token for the wildcard certificate | ESO → cert-manager |
-| `k8s/currency-bot/cloudflared-tunnel` | Cloudflare Tunnel token for the Telegram webhook | ESO → currency-bot |
-| `k8s/currency-bot/currency-bot` | currency bot Telegram/API credentials | ESO → currency-bot |
+| `k8s/currency-bot/cloudflared-tunnel` | Cloudflare Tunnel token (public Nexus route) | ESO → currency-bot |
+| `k8s/currency-bot/currency-bot` | currency bot `API_TOKEN` (also mcp-gateway currency tools) and `CHAT_ID` of the rates channel; `BOT_TOKEN` and `WEBHOOK_SECRET` are unused | ESO → currency-bot, home-assistant (`mcp-gateway-currency`) |
 | `k8s/flux-system/git-deploy-key` | Flux GitRepository read-only deploy key and pinned github.com host key | ESO → flux-system (GitRepository) |
-| `k8s/flux-system/app-settings` | non-secret app env for Flux postBuild (`PVE_IP`, `HAOS_IP`, `STATION_IP`, `VPN_CT_IP`, `BB_CT_IP`, NodePorts, `HA_URL`, bb project/thread ids, `CURRENCY_WEBHOOK_URL`) | ESO → flux-system (`flux-app-settings`) |
+| `k8s/flux-system/app-settings` | non-secret app env for Flux postBuild (`PVE_IP`, `HAOS_IP`, `STATION_IP`, `VPN_CT_IP`, `BB_CT_IP`, NodePorts, `HA_URL`, bb project/thread ids; `CURRENCY_WEBHOOK_URL` is unused) | ESO → flux-system (`flux-app-settings`) |
 | `k8s/flux-system/runtime-values` | приватные values релиза `runtime` без токенов (поле `values`: узел, storage, STT/TTS и exporter) | ESO → flux-system (`runtime-values`, `valuesFrom`) |
 | `k8s/flux-system/settings` | Flux deployment settings (`NEXUS_HOST`, `NEXUS_PUBLIC_HOST`, `NODE_LAN_IP`, `HOME_DOMAIN`, `LAN_CIDR`, `HAOS_ADDRESS`, `PVE_NODE_TARGET`) | ESO → flux-system (postBuild substitution) |
 | `k8s/agent-host-work/api` | рабочий agent-host: `key` — bearer API (32+ случайных символа), им же ходит смоук после деплоя | ESO → agent-host-work (`SecretStore openbao`, `agent-host-api`) |
@@ -80,7 +80,7 @@
 | `k8s/agent-host-work/bb-ssh` | клиент bb экземпляра `work`: `id_ed25519` (ключ с forced command `bb-dispatch --client agent-host-work`), `known_hosts` (ключ хоста CT 103) | ESO → agent-host-work (`agent-host-bb-ssh`) |
 | `k8s/agent-host-personal/bb-ssh` | клиент bb экземпляра `personal`: `id_ed25519` (ключ с forced command `bb-dispatch --client agent-host-personal`), `known_hosts` (ключ хоста CT 103) | ESO → agent-host-personal (`agent-host-bb-ssh`) |
 | `k8s/home-assistant/assistant-keys` | копии ключей API экземпляров: `work`, `personal` | ESO → home-assistant (`assistant-keys`: voice-proxy, mcp-gateway) |
-| `k8s/home-assistant/assistant-telegram` | копия `k8s/agent-host-personal/telegram` для отправителей: `token`, `owner_id` (отчёты mcp-gateway) | ESO → home-assistant (`mcp-gateway-telegram`) |
+| `k8s/home-assistant/assistant-telegram` | копия `k8s/agent-host-personal/telegram` для отправителей: `token`, `owner_id` (отчёты mcp-gateway, алерты курсов currency-bot — только `sendMessage`) | ESO → home-assistant (`mcp-gateway-telegram`), currency-bot (`currency-bot-telegram`) |
 | `k8s/home-assistant/ha-bridge-ha` | HA long-lived token for ha-bridge | ESO → home-assistant |
 | `k8s/home-assistant/ha-service-token` | HA long-lived token (`token`): чтение профиля колонки и объявления voice-proxy, ha-config-sync | ESO → home-assistant (`ha-service-token`, `ha-config-sync`) |
 | `k8s/home-assistant/ha-config-sync` | HAOS forced-command agent key and pinned host key for ha-config-sync | ESO → home-assistant |

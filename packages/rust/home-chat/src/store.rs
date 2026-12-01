@@ -10,6 +10,7 @@ use super::model::{
     SessionPatch, Status,
 };
 use super::suggestions::Suggestion;
+use super::preview::{card_preview, plain_preview};
 
 pub const QUOTE_CHARS: usize = 200;
 
@@ -63,7 +64,7 @@ const ADDED_COLUMNS: [(&str, &str); 7] = [
 ];
 
 const SESSION_COLUMNS: &str = "s.id, s.title, s.pinned, s.archived, s.created_at, s.updated_at, \
-     m.role, m.kind, m.text, m.transcript, m.status, m.created_at, s.kind";
+     m.role, m.kind, m.text, m.transcript, m.status, m.created_at, s.kind, m.card";
 
 const ADDED_SESSION_COLUMNS: [(&str, &str); 1] = [("kind", "TEXT")];
 
@@ -748,15 +749,18 @@ fn read_session(row: &Row<'_>) -> rusqlite::Result<Session> {
 fn read_preview(row: &Row<'_>, role: &str) -> rusqlite::Result<Preview> {
     let text: String = row.get(8)?;
     let transcript: Option<String> = row.get(9)?;
-    let shown = if text.is_empty() {
-        transcript.unwrap_or_default()
-    } else {
-        text
+    let card: Option<Card> = row
+        .get::<_, Option<String>>(13)?
+        .and_then(|raw| serde_json::from_str(&raw).ok());
+    let shown = match card {
+        Some(card) => card_preview(&card),
+        None if text.is_empty() => plain_preview(&transcript.unwrap_or_default()),
+        None => plain_preview(&text),
     };
     Ok(Preview {
         role: Role::parse(role),
         kind: Kind::parse(&row.get::<_, String>(7)?),
-        text: truncate(shown.trim(), PREVIEW_CHARS),
+        text: truncate(&shown, PREVIEW_CHARS),
         status: Status::parse(&row.get::<_, String>(10)?),
     })
 }

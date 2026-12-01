@@ -12,6 +12,7 @@ import {
   findDeployRun,
   isCiGlobalPath,
   parseArgs,
+  runQueue,
   runSafeMerge,
 } from "./safe-merge.mjs";
 
@@ -156,6 +157,8 @@ test("parseArgs reads the PR number, flags and timeout", () => {
     noUpdate: false,
     alwaysRefresh: false,
     timeoutMin: 90,
+    queue: null,
+    deployWait: false,
     help: false,
   });
   assert.deepEqual(parseArgs(["42", "--dry-run", "--no-update", "--timeout", "5"]), {
@@ -164,6 +167,8 @@ test("parseArgs reads the PR number, flags and timeout", () => {
     noUpdate: true,
     alwaysRefresh: false,
     timeoutMin: 5,
+    queue: null,
+    deployWait: false,
     help: false,
   });
   assert.equal(parseArgs(["42", "--always-refresh"]).alwaysRefresh, true);
@@ -673,4 +678,223 @@ test("findDeployRun returns null when no run appears in time", async () => {
     sleep: async () => {},
   });
   assert.equal(run, null);
+});
+
+test("parseArgs reads a queue with --deploy-wait and rejects bad combinations", () => {
+  const args = parseArgs(["--queue", "492", "494", "495", "--deploy-wait"]);
+  assert.deepEqual(args.queue, [492, 494, 495]);
+  assert.equal(args.deployWait, true);
+  assert.equal(args.pr, null);
+  assert.deepEqual(parseArgs(["492", "--queue", "494"]).queue, [492, 494]);
+  assert.throws(() => parseArgs(["--queue"]), /at least one/);
+  assert.throws(() => parseArgs(["--queue", "1", "1"]), /queued twice/);
+  assert.throws(() => parseArgs(["--queue", "1", "--dry-run"]), /does not support/);
+  assert.throws(() => parseArgs(["1", "--deploy-wait"]), /only with --queue/);
+});
+
+function sha(n) {
+  return n.toString(16).padStart(40, "0");
+}
+
+function fakeQueueGh(specs) {
+  const calls = [];
+  let counter = 0x1000;
+  let develop = sha(counter);
+  const ci = new Map();
+  const prs = new Map();
+  for (const [number, spec] of Object.entries(specs)) {
+    counter += 1;
+    const head = sha(counter);
+    ci.set(head, spec.ci ?? "success");
+    prs.set(Number(number), {
+      number: Number(number),
+      head,
+      behind: spec.behind ?? 1,
+      conflict: spec.conflict ?? false,
+      ciAfterUpdate: [...(spec.ciAfterUpdate ?? ["success"])],
+      state: "OPEN",
+      mergeCommit: null,
+    });
+  }
+  const byHead = (head) => [...prs.values()].find((pr) => pr.head === head);
+  const exec = (command, args) => {
+    calls.push(args.join(" "));
+    const [group, action, target] = args;
+    if (group === "pr" && action === "view") {
+      const pr = prs.get(Number(target));
+      return JSON.stringify({
+        number: pr.number,
+        state: pr.state,
+        baseRefName: "develop",
+        headRefOid: pr.head,
+        mergeable: pr.conflict ? "CONFLICTING" : "MERGEABLE",
+        mergeCommit: pr.mergeCommit,
+        url: `https://github.com/acme/home-lab/pull/${pr.number}`,
+        title: `PR ${pr.number}`,
+      });
+    }
+    if (group === "pr" && action === "ready") {
+      return "";
+    }
+    if (group === "pr" && action === "update-branch") {
+      const pr = prs.get(Number(target));
+      if (pr.conflict) {
+        throw new Error("merge conflict");
+      }
+      counter += 1;
+      pr.head = sha(counter);
+      pr.behind = 0;
+      ci.set(pr.head, pr.ciAfterUpdate.length > 1 ? pr.ciAfterUpdate.shift() : pr.ciAfterUpdate[0]);
+      return "";
+    }
+    if (group === "pr" && action === "merge") {
+      const pr = prs.get(Number(target));
+      assert.equal(args[args.indexOf("--match-head-commit") + 1], pr.head);
+      assert.equal(pr.behind, 0);
+      assert.equal(ci.get(pr.head), "success");
+      counter += 1;
+      develop = sha(counter);
+      pr.state = "MERGED";
+      pr.mergeCommit = { oid: develop };
+      for (const other of prs.values()) {
+        if (other !== pr) {
+          other.behind += 1;
+        }
+      }
+      return "";
+    }
+    if (group === "api" && action.includes("/compare/develop...")) {
+      return JSON.stringify({ behind_by: byHead(action.split("...")[1]).behind });
+    }
+    if (group === "api" && action.includes("/git/ref/heads/develop")) {
+      return JSON.stringify({ object: { sha: develop } });
+    }
+    if (group === "api" && action.includes("/check-runs")) {
+      const head = action.split("/commits/")[1].split("/")[0];
+      const conclusion = ci.get(head);
+      return JSON.stringify({
+        check_runs: [{ id: 1, name: "ci-ok", status: "completed", conclusion }],
+      });
+    }
+    if (group === "run" && action === "list") {
+      const commit = args[args.indexOf("--commit") + 1];
+      return JSON.stringify([{ databaseId: parseInt(commit.slice(-4), 16), status: "queued", url: `https://github.com/acme/home-lab/actions/runs/${commit.slice(-4)}` }]);
+    }
+    if (group === "run" && action === "view") {
+      return JSON.stringify({ status: "completed", conclusion: "success", url: "" });
+    }
+    throw new Error(`unexpected gh call: ${args.join(" ")}`);
+  };
+  return { calls, exec, prs };
+}
+
+function runQueueFlow(exec, prs, overrides = {}) {
+  const logs = [];
+  return runQueue({
+    prs,
+    repository: REPO,
+    exec,
+    pollMs: 1,
+    updateWaitMs: 10,
+    deployWaitMs: 10,
+    deployPollMs: 1,
+    timeoutMin: 1,
+    now: clock(),
+    sleep: async () => {},
+    log: (line) => logs.push(line),
+    ...overrides,
+  }).then((result) => ({ result, logs }));
+}
+
+const indexOfCall = (calls, text, from = 0) => calls.findIndex((call, index) => index >= from && call === text);
+
+test("queue readies and updates every PR up front, then merges in order", async () => {
+  const { calls, exec } = fakeQueueGh({ 492: {}, 494: {}, 495: {} });
+  const { result, logs } = await runQueueFlow(exec, [495, 492, 494]);
+  assert.deepEqual(result.merged.map((entry) => entry.pr), [495, 492, 494]);
+  assert.deepEqual(result.skipped, []);
+  const firstMerge = calls.findIndex((call) => call.startsWith("pr merge"));
+  for (const pr of [492, 494, 495]) {
+    assert.ok(indexOfCall(calls, `pr ready ${pr}`) < firstMerge);
+    assert.ok(indexOfCall(calls, `pr update-branch ${pr}`) < firstMerge);
+  }
+  const merges = calls.filter((call) => call.startsWith("pr merge")).map((call) => call.split(" ")[2]);
+  assert.deepEqual(merges, ["495", "492", "494"]);
+  assert.ok(logs.includes("#495 queued"));
+  assert.ok(logs.some((line) => /^#492 updated: /.test(line)));
+  assert.ok(logs.some((line) => /^#495 merged as [0-9a-f]{40}$/.test(line)));
+  assert.ok(logs.some((line) => /^#494 ci state at [0-9a-f]{12}: pass/.test(line)));
+});
+
+test("queue updates the remaining PRs right after each merge", async () => {
+  const { calls, exec } = fakeQueueGh({ 1: {}, 2: {}, 3: {} });
+  await runQueueFlow(exec, [1, 2, 3]);
+  const mergeOne = calls.findIndex((call) => call.startsWith("pr merge 1 "));
+  const mergeTwo = calls.findIndex((call) => call.startsWith("pr merge 2 "));
+  const updatesBetween = calls
+    .slice(mergeOne, mergeTwo)
+    .filter((call) => call.startsWith("pr update-branch"));
+  assert.deepEqual(updatesBetween, ["pr update-branch 2", "pr update-branch 3"]);
+  assert.ok(!calls.slice(mergeOne, mergeTwo).some((call) => call.startsWith("run list")));
+});
+
+test("queue skips a red or conflicting PR and continues with the next one", async () => {
+  const { exec } = fakeQueueGh({
+    1: { ciAfterUpdate: ["failure"] },
+    2: { conflict: true },
+    3: {},
+  });
+  const { result, logs } = await runQueueFlow(exec, [1, 2, 3]);
+  assert.deepEqual(result.merged.map((entry) => entry.pr), [3]);
+  assert.deepEqual(result.skipped.map((entry) => entry.pr), [1, 2]);
+  assert.match(result.skipped[0].reason, /ci-ok concluded 'failure'/);
+  assert.match(result.skipped[1].reason, /conflict/);
+  assert.ok(logs.some((line) => /^#1 skipped: /.test(line)));
+  assert.ok(logs.some((line) => /^#2 skipped: /.test(line)));
+  assert.match(logs.at(-1), /merged #3; skipped #1 #2/);
+});
+
+test("queue retries a skipped PR once when it turned green after a later merge", async () => {
+  const { calls, exec } = fakeQueueGh({
+    1: { ciAfterUpdate: ["failure", "success"] },
+    2: {},
+  });
+  const { result, logs } = await runQueueFlow(exec, [1, 2]);
+  assert.deepEqual(result.merged.map((entry) => entry.pr), [2, 1]);
+  assert.deepEqual(result.skipped, []);
+  assert.ok(logs.some((line) => /^#1 retrying: /.test(line)));
+  assert.equal(calls.filter((call) => call.startsWith("pr merge 1 ")).length, 1);
+});
+
+test("queue does not retry a PR that is still red", async () => {
+  let attempts = 0;
+  const { exec } = fakeQueueGh({ 1: { ciAfterUpdate: ["failure"] }, 2: {} });
+  const { result } = await runQueueFlow(exec, [1, 2], {
+    mergeOne: (options) => {
+      attempts += options.pr === 1 ? 1 : 0;
+      return runSafeMerge(options);
+    },
+  });
+  assert.equal(attempts, 1);
+  assert.match(result.skipped[0].reason, /^retry: ci-ok concluded 'failure'/);
+});
+
+test("queue --deploy-wait prints each deploy run and waits for conclusions", async () => {
+  const { exec } = fakeQueueGh({ 1: {}, 2: {} });
+  const { result, logs } = await runQueueFlow(exec, [1, 2], { deployWait: true });
+  assert.equal(result.merged.length, 2);
+  assert.ok(result.merged.every((entry) => entry.deployConclusion === "success"));
+  assert.equal(logs.filter((line) => /deploy-home: https:/.test(line)).length, 2);
+  assert.equal(logs.filter((line) => /deploy-home https:\S+: success$/.test(line)).length, 2);
+});
+
+test("single mode still looks up the deploy run after merge", async () => {
+  const { calls, exec } = fakeGh({
+    view: pullView(),
+    runs: [[{ databaseId: 5, status: "queued", url: "https://github.com/acme/home-lab/actions/runs/5" }]],
+  });
+  const { result } = await runFlow(exec);
+  assert.equal(result.deployRun.databaseId, 5);
+  assert.ok(hasCall(calls, "run", "list"));
+  assert.ok(!hasCall(calls, "pr", "ready"));
 });

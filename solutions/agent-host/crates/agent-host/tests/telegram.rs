@@ -27,6 +27,7 @@ struct FakeApi {
     updates: Mutex<VecDeque<Value>>,
     calls: Mutex<Vec<(String, Value)>>,
     next_message: Mutex<i64>,
+    changed: tokio::sync::Notify,
 }
 
 impl FakeApi {
@@ -80,6 +81,7 @@ async fn handle(
     }
     let refused = method == "deleteMyCommands" && body["scope"]["type"] == "all_group_chats";
     api.calls.lock().unwrap().push((method.clone(), body));
+    api.changed.notify_waiters();
     if refused {
         return Json(json!({ "ok": false, "error_code": 400, "description": "Bad Request" }));
     }
@@ -223,6 +225,21 @@ impl Harness {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("{what} never happened; seen {:?}", self.api.texts());
+    }
+
+    async fn signalled(&self, what: &str, done: impl Fn() -> bool) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let changed = self.api.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if done() {
+                return;
+            }
+            if tokio::time::timeout_at(deadline, changed).await.is_err() {
+                panic!("{what} never happened; seen {:?}", self.api.texts());
+            }
+        }
     }
 
     async fn wait_text(&self, expected: &str) {
@@ -689,4 +706,123 @@ async fn needs_auth_is_reported_to_the_owner_once() {
         harness.login.report()["mcp"]["notes"],
         serde_json::json!("needs_auth")
     );
+}
+
+#[derive(Default)]
+struct FakeMcp {
+    calls: Mutex<Vec<Value>>,
+}
+
+async fn mcp(
+    State(fake): State<Arc<FakeMcp>>,
+    Json(body): Json<Value>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let method = body["method"].as_str().unwrap_or_default();
+    match method {
+        "initialize" => (
+            [("mcp-session-id", "s1")],
+            Json(json!({"jsonrpc": "2.0", "id": body["id"], "result": {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "fake", "version": "0"}}})),
+        )
+            .into_response(),
+        "tools/call" => {
+            fake.calls.lock().unwrap().push(body["params"].clone());
+            let tool = body["params"]["name"].as_str().unwrap_or_default();
+            if tool == "broken" {
+                return Json(json!({"jsonrpc": "2.0", "id": body["id"], "error": {"code": -32000, "message": "down"}})).into_response();
+            }
+            let display = format!("**USD/KZT** {tool} {}", body["params"]["arguments"]);
+            Json(json!({"jsonrpc": "2.0", "id": body["id"], "result": {
+                "content": [{"type": "text", "text": "{}"}],
+                "structuredContent": {"speech": "plain", "details": {"display": display}},
+            }}))
+            .into_response()
+        }
+        _ => axum::http::StatusCode::ACCEPTED.into_response(),
+    }
+}
+
+async fn fake_mcp() -> (Arc<FakeMcp>, String) {
+    let fake = Arc::new(FakeMcp::default());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let router = axum::Router::new()
+        .route("/mcp", post(mcp))
+        .with_state(Arc::clone(&fake));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (fake, url)
+}
+
+fn commands_config(url: &str) -> String {
+    format!(
+        "instance: tg\nstate_dir: state\npersona_file: persona.md\nmcp_servers:\n  infra: {{ url: \"{url}\" }}\ncommands:\n  - {{ name: rates, description: Курсы, server: infra, tool: currency_latest, arg_tool: currency_history, arg: period }}\n  - {{ name: currency_check, description: Проверить, server: infra, tool: currency_check }}\n  - {{ name: broken, description: Сломано, server: infra, tool: broken }}\nchannels:\n  telegram: {{ quote_context: true }}\n  app: {{}}\n  voice: {{}}\nrunner:\n  kind: fake\napi:\n  listen: 127.0.0.1:0\n  key_env: UNUSED\n  completions_channel: voice\n  sessions_channel: app\nchat:\n  speaker: {{ title: Колонка }}\n"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_commands_call_the_tool_without_a_model_turn() {
+    let (fake, url) = fake_mcp().await;
+    let harness = Harness::start_full(Some(commands_config(&url)), None).await;
+    harness.owner_text("/rates");
+    harness.owner_text("/rates week");
+    harness.owner_text("/currency_check");
+    harness.owner_text("/broken");
+    harness
+        .signalled("four command replies", || {
+            harness.api.calls("sendMessage").len() >= 4
+        })
+        .await;
+    let calls = fake.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls[0],
+        json!({"name": "currency_latest", "arguments": {}})
+    );
+    assert_eq!(
+        calls[1],
+        json!({"name": "currency_history", "arguments": {"period": "week"}})
+    );
+    assert_eq!(calls[2], json!({"name": "currency_check", "arguments": {}}));
+    let sent = harness.api.calls("sendMessage");
+    assert_eq!(sent[0]["text"], "<b>USD/KZT</b> currency_latest {}");
+    assert_eq!(sent[0]["parse_mode"], "HTML");
+    assert_eq!(
+        sent[1]["text"],
+        "<b>USD/KZT</b> currency_history {&quot;period&quot;:&quot;week&quot;}"
+    );
+    assert_eq!(sent[3]["text"], "Команда не выполнена: сервис недоступен");
+    assert!(
+        harness
+            .api
+            .texts()
+            .iter()
+            .all(|text| !text.starts_with("new:"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_commands_are_in_the_menu_and_answer_in_the_app() {
+    let (fake, url) = fake_mcp().await;
+    let dir = std::env::var("INSTANCE_DIR").map_or_else(
+        |_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/instance"),
+        PathBuf::from,
+    );
+    let config =
+        InstanceConfig::parse(&commands_config(&url), &std::fs::canonicalize(dir).unwrap())
+            .unwrap();
+    let menu = agent_host::local_commands::menu(&config);
+    assert_eq!(menu[0], ("rates".to_owned(), "Курсы".to_owned()));
+    let reply = agent_host::local_commands::run(&config, "/rates month").await;
+    assert_eq!(
+        reply.as_deref(),
+        Some("**USD/KZT** currency_history {\"period\":\"month\"}")
+    );
+    assert_eq!(
+        agent_host::local_commands::run(&config, "/other").await,
+        None
+    );
+    assert_eq!(
+        agent_host::local_commands::run(&config, "rates").await,
+        None
+    );
+    assert_eq!(fake.calls.lock().unwrap().len(), 1);
 }

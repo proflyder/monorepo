@@ -155,6 +155,24 @@ MCP-клиент при переподключении может не пере�
 `deviceId`), а FCM service account — единственный секрет `phone-push`;
 gateway и ассистент его не видят. `MCP_GROUPS` должен включать `phone`.
 
+### `currency` (ассистент: курсы валют)
+
+Группа читает внутренний API `solutions/currency-bot` (`MCP_CURRENCY_URL`,
+Bearer `API_TOKEN` из `MCP_CURRENCY_TOKEN_FILE`). В `details.display` —
+Markdown-подмножество для Telegram и приложения (его показывают команды
+`/rates` agent-host без хода модели), в `speech` — одна фраза без разметки
+для голоса.
+
+| Инструмент | Что делает |
+|---|---|
+| `currency_latest()` | Последний снимок USD/KZT и RUB/KZT. «Покупка» — поле `sell` модели (лучшие дешёвые котировки, цена для владельца), «продажа» — `buy`; то же правило, что в алертах. |
+| `currency_history(period? \| from+to)` | `period`: `hour`/`day`/`week`/`month` (по умолчанию `day`) или RFC3339-диапазон до 35 дней. Сводка по каждой стороне: первый → последний, мин/макс/среднее, изменение в процентах; битые значения пропускаются. |
+| `currency_check()` | `POST /api/trigger`: свежий скрейп и сводка в канал курсов (без записи в историю, см. README currency-bot). |
+
+Недоступный сервис — короткая фраза («Сервис курсов сейчас недоступен.»);
+пустая история — «Курсов пока нет». Тесты — `tools/currency.rs` против
+фейкового HTTP API currency-bot.
+
 ### Голосовой вход (`/v1/voice/*`)
 
 Отдельный Bearer-токен, только для voice proxy в том же namespace.
@@ -445,6 +463,8 @@ Read-only экран «Ассистент» Android-приложения (вхо
 | `MCP_SCHEDULER_SERVICE_TOKEN_FILE` | для `time`/app | — | обязательный service-token планировщика (`scheduler-auth#service_token`). |
 | `MCP_PUSH_URL` | для `phone` | — | База `solutions/phone-push`, например `http://phone-push.home-assistant.svc.cluster.local:8095`. |
 | `MCP_PUSH_SERVICE_TOKEN_FILE` | для `phone` | — | обязательный service-token phone-push. |
+| `MCP_CURRENCY_URL` | для `currency` | — | База `solutions/currency-bot`, например `http://currency-bot.currency-bot.svc.cluster.local:8080`. |
+| `MCP_CURRENCY_TOKEN_FILE` | для `currency` | — | `API_TOKEN` currency-bot. |
 | `MCP_APP_API` | нет | `false` | `true` включает `/v1/system/*` и `/v1/chat/*`; требует `MCP_SCHEDULER_URL` и `MCP_SCHEDULER_SERVICE_TOKEN_FILE`. |
 | `MCP_CHAT_DB` | нет | `/var/lib/mcp-gateway/chat.db` | Прежняя SQLite чата: только источник миграции в экземпляр по умолчанию. |
 | `MCP_CHAT_MEDIA_DIR` | нет | `/var/lib/mcp-gateway/media` | Вложения прежнего чата (источник миграции). |

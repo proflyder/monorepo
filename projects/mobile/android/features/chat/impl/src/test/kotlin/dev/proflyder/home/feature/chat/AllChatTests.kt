@@ -11,6 +11,7 @@ import dev.proflyder.home.feature.chat.presentation.ChatViewModelsTest
 import dev.proflyder.home.feature.chat.presentation.ChatSessionsScreenshotTest
 import dev.proflyder.home.feature.chat.presentation.ChatScrollTest
 import dev.proflyder.home.feature.chat.presentation.ChatSearchBackTest
+import dev.proflyder.home.feature.chat.presentation.PreviewTextTest
 import dev.proflyder.home.feature.chat.presentation.SwipeReplyMathTest
 import org.junit.runner.RunWith
 import org.junit.runners.Suite
@@ -29,5 +30,6 @@ import org.junit.runners.Suite
     ChatScrollTest::class,
     ChatSearchBackTest::class,
     SwipeReplyMathTest::class,
+    PreviewTextTest::class,
 )
 class AllChatTests

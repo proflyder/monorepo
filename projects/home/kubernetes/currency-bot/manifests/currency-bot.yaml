@@ -54,25 +54,18 @@ spec:
             - name: BOT_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: currency-bot
+                  name: currency-bot-telegram
                   key: BOT_TOKEN
             - name: CHAT_ID
               valueFrom:
                 secretKeyRef:
                   name: currency-bot
                   key: CHAT_ID
-            - name: WEBHOOK_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: currency-bot
-                  key: WEBHOOK_SECRET
             - name: API_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: currency-bot
                   key: API_TOKEN
-            - name: WEBHOOK_URL
-              value: ${CURRENCY_WEBHOOK_URL}
             - name: DB_PATH
               value: /data/currency-bot.db
             - name: TZ
@@ -80,9 +73,6 @@ spec:
           ports:
             - name: http
               containerPort: 8080
-              protocol: TCP
-            - name: webhook
-              containerPort: 8081
               protocol: TCP
           readinessProbe:
             httpGet:
@@ -142,21 +132,3 @@ spec:
       targetPort: http
       protocol: TCP
       nodePort: ${CURRENCY_BOT_NODE_PORT}
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: currency-bot-webhook
-  namespace: currency-bot
-  labels:
-    app.kubernetes.io/name: currency-bot
-    app.kubernetes.io/part-of: home
-spec:
-  type: ClusterIP
-  selector:
-    app.kubernetes.io/name: currency-bot
-  ports:
-    - name: webhook
-      port: 8081
-      targetPort: webhook
-      protocol: TCP

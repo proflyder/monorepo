@@ -489,7 +489,7 @@ test("real repo: every changed unit path is a release (computed version)", () =>
 test("real repo: a shared input rebuilds native units without releasing them", () => {
   const config = affected.loadConfig();
   const result = withDeps({}, () =>
-    affected.route(config, ["platform/mise-tasks/admin/service-token-init.sh"], {
+    affected.route(config, ["platform/mise-tasks/ci/unit.sh"], {
       root: REPO,
       base: "b",
     }),

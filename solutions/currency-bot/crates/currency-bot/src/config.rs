@@ -2,13 +2,12 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use home_config::LogLevel;
-use home_secret::{Secret, Token};
+use home_secret::Token;
 use jiff::tz::TimeZone;
 use thiserror::Error;
 
 pub const DEFAULT_DB_PATH: &str = "/data/currency-bot.db";
 pub const DEFAULT_HTTP_ADDR: &str = ":8080";
-pub const DEFAULT_WEBHOOK_ADDR: &str = ":8081";
 pub const DEFAULT_TIMEZONE: &str = "UTC";
 pub const DEFAULT_KURS_URL: &str = "https://kurs.kz";
 pub const DEFAULT_TELEGRAM_API: &str = "https://api.telegram.org";
@@ -17,14 +16,11 @@ pub const RETENTION_DAYS: i64 = 35;
 #[derive(Debug, Clone)]
 pub struct Config {
     pub bot_token: Token,
-    pub allowed_chats: Vec<String>,
-    pub webhook_secret: Secret,
+    pub chat_id: String,
     pub api_token: Token,
-    pub webhook_url: Option<String>,
 
     pub db_path: PathBuf,
     pub http_addr: String,
-    pub webhook_addr: String,
     pub kurs_url: String,
     pub telegram_api: String,
     pub timezone: String,
@@ -52,14 +48,12 @@ impl Config {
 
         let bot_token = trimmed("BOT_TOKEN").unwrap_or_default();
         let chat_raw = trimmed("CHAT_ID").unwrap_or_default();
-        let webhook_secret = trimmed("WEBHOOK_SECRET").unwrap_or_default();
         let api_token = trimmed("API_TOKEN").unwrap_or_default();
 
         let mut missing = Vec::new();
         for (name, value) in [
             ("BOT_TOKEN", bot_token.as_str()),
             ("CHAT_ID", chat_raw.as_str()),
-            ("WEBHOOK_SECRET", webhook_secret.as_str()),
             ("API_TOKEN", api_token.as_str()),
         ] {
             if value.is_empty() {
@@ -71,15 +65,14 @@ impl Config {
             return Err(ConfigError::Missing(missing.join(", ")));
         }
 
-        let allowed_chats: Vec<String> = chat_raw
+        let Some(chat_id) = chat_raw
             .split(',')
             .map(str::trim)
-            .filter(|chat| !chat.is_empty())
+            .find(|chat| !chat.is_empty())
             .map(str::to_owned)
-            .collect();
-        if allowed_chats.is_empty() {
+        else {
             return Err(ConfigError::EmptyChats);
-        }
+        };
 
         let timezone = value_or("TZ", DEFAULT_TIMEZONE);
         let location =
@@ -94,13 +87,10 @@ impl Config {
 
         Ok(Self {
             bot_token: Token::new(bot_token),
-            allowed_chats,
-            webhook_secret: Secret::new(webhook_secret),
+            chat_id,
             api_token: Token::new(api_token),
-            webhook_url: trimmed("WEBHOOK_URL").filter(|value| !value.is_empty()),
             db_path: PathBuf::from(value_or("DB_PATH", DEFAULT_DB_PATH)),
             http_addr: value_or("HTTP_ADDR", DEFAULT_HTTP_ADDR),
-            webhook_addr: value_or("WEBHOOK_ADDR", DEFAULT_WEBHOOK_ADDR),
             kurs_url: value_or("KURS_URL", DEFAULT_KURS_URL),
             telegram_api: value_or("TELEGRAM_API_URL", DEFAULT_TELEGRAM_API),
             timezone,
@@ -220,7 +210,6 @@ mod tests {
         &[
             ("BOT_TOKEN", "bot"),
             ("CHAT_ID", "123, -100999"),
-            ("WEBHOOK_SECRET", "secret"),
             ("API_TOKEN", "api"),
         ]
     }
@@ -230,15 +219,12 @@ mod tests {
         let config = Config::load_from(&env(base().to_vec())).expect("load");
         assert_eq!(config.db_path, PathBuf::from(DEFAULT_DB_PATH));
         assert_eq!(config.http_addr, ":8080");
-        assert_eq!(config.webhook_addr, ":8081");
         assert_eq!(config.timezone, "UTC");
-        assert_eq!(config.allowed_chats, ["123", "-100999"]);
+        assert_eq!(config.chat_id, "123");
         assert_eq!(config.hourly_minute, 0);
         assert_eq!(config.cleanup_weekday, 0);
         assert_eq!(config.retention_days, 35);
-        assert_eq!(config.webhook_url, None);
         assert_eq!(format!("{:?}", config.bot_token), "Token(***)");
-        assert_eq!(format!("{:?}", config.webhook_secret), "Secret(***)");
     }
 
     #[test]
@@ -246,7 +232,7 @@ mod tests {
         let error = Config::load_from(&env(vec![("API_TOKEN", "api")])).expect_err("missing");
         assert_eq!(
             error.to_string(),
-            "missing required environment variables: BOT_TOKEN, CHAT_ID, WEBHOOK_SECRET"
+            "missing required environment variables: BOT_TOKEN, CHAT_ID"
         );
     }
 
@@ -255,7 +241,6 @@ mod tests {
         let error = Config::load_from(&env(vec![
             ("BOT_TOKEN", "bot"),
             ("CHAT_ID", " , "),
-            ("WEBHOOK_SECRET", "secret"),
             ("API_TOKEN", "api"),
         ]))
         .expect_err("chats");
@@ -270,7 +255,6 @@ mod tests {
         let config = Config::load_from(&env(vec![
             ("BOT_TOKEN", "bot"),
             ("CHAT_ID", "1"),
-            ("WEBHOOK_SECRET", "secret"),
             ("API_TOKEN", "api"),
             ("HOURLY_MINUTE", "45"),
             ("CLEANUP_HOUR", "3"),
@@ -297,6 +281,16 @@ mod tests {
                 "{key}={value}"
             );
         }
+    }
+
+    #[test]
+    fn retired_webhook_variables_are_ignored() {
+        let mut values = base().to_vec();
+        values.push(("WEBHOOK_SECRET", "secret"));
+        values.push(("WEBHOOK_URL", "https://example.invalid/telegram/webhook"));
+        values.push(("WEBHOOK_ADDR", "nope"));
+        let config = Config::load_from(&env(values)).expect("load");
+        assert_eq!(config.chat_id, "123");
     }
 
     #[test]

@@ -53,6 +53,23 @@ class ExternalSecretsContracts(unittest.TestCase):
                     found[(ns, name)] = extract
                 self.assertEqual(found, expected)
 
+    def test_currency_bot_sends_with_the_assistant_bot_token_only(self):
+        path = ROOT / "projects/home/kubernetes/currency-bot/manifests/external-secret-telegram.yaml"
+        docs = [d for d in yaml.safe_load_all(path.read_text()) if d]
+        self.assertEqual(len(docs), 1)
+        spec = docs[0]["spec"]
+        self.assertEqual(docs[0]["metadata"]["namespace"], "currency-bot")
+        self.assertEqual(docs[0]["metadata"]["name"], "currency-bot-telegram")
+        self.assertEqual(spec["secretStoreRef"], {"name": "openbao", "kind": "ClusterSecretStore"})
+        self.assertEqual(spec["refreshInterval"], "1h")
+        self.assertEqual(spec["target"]["name"], "currency-bot-telegram")
+        self.assertEqual(spec["target"]["creationPolicy"], "Owner")
+        self.assertEqual(spec["target"]["deletionPolicy"], "Retain")
+        self.assertNotIn("dataFrom", spec)
+        refs = {(d["secretKey"], d["remoteRef"]["key"], d["remoteRef"]["property"])
+                for d in spec["data"]}
+        self.assertEqual(refs, {("BOT_TOKEN", "k8s/home-assistant/assistant-telegram", "token")})
+
     def test_alertmanager_sends_alerts_only_to_the_chat_webhook(self):
         path = ROOT / "projects/home/kubernetes/observability/manifests/external-secret-alertmanager-telegram.yaml"
         docs = [d for d in yaml.safe_load_all(path.read_text()) if d]

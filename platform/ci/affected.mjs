@@ -6,6 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { ciScriptGraph, classifyCiScript, inCiScriptScope } from "./ci_scripts.mjs";
 import unitModule from "./units.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -1942,6 +1943,28 @@ export function routableChanges(config, changed) {
   return changed.filter((item) => !isMarkdownPath(item) || pathMatches(item, explicit));
 }
 
+export function prCiScriptChanges(changed, root, scriptGraph = null) {
+  const scoped = changed.filter(inCiScriptScope);
+  if (!scoped.length) {
+    return { files: [], warnings: [] };
+  }
+  let graphOfScripts = scriptGraph;
+  if (graphOfScripts === null) {
+    try {
+      graphOfScripts = ciScriptGraph(root ?? ".");
+    } catch (error) {
+      return {
+        files: scoped,
+        warnings: [`cannot trace CI workflow scripts (${error.message}); treating CI script changes as global`],
+      };
+    }
+  }
+  return {
+    files: scoped.filter((file) => classifyCiScript(file, graphOfScripts) === "pr-ci"),
+    warnings: [],
+  };
+}
+
 export function route(
   config,
   changed,
@@ -1952,6 +1975,7 @@ export function route(
     bazel = "bazel",
     graph = null,
     graphLoader = null,
+    scriptGraph = null,
   } = {},
 ) {
   const scoped = scopeChanges(changed, root, base, head);
@@ -1959,12 +1983,21 @@ export function route(
   changed = routableChanges(config, allChanged);
   const cargo = analyzeCargo(root, base, head, changed);
   const invalidated = invalidatedPlatforms(config, changed);
+  const ciScripts = prCiScriptChanges(changed, root, scriptGraph);
+  if (ciScripts.files.length) {
+    for (const platform of PLATFORMS) {
+      invalidated.add(platform);
+    }
+  }
   if (cargo.mode === "all") {
     for (const platform of ["bazel", "native", "python"]) {
       invalidated.add(platform);
     }
   }
-  const warnings = [...scoped.warnings, ...cargo.warnings];
+  const warnings = [...scoped.warnings, ...cargo.warnings, ...ciScripts.warnings];
+  if (ciScripts.files.length) {
+    warnings.push(`PR CI executes changed ${ciScripts.files.join(", ")}; running every unit`);
+  }
   const routes = routePlatforms(
     config,
     changed,

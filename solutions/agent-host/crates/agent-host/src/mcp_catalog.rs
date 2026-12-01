@@ -11,6 +11,7 @@ const SESSION_HEADER: &str = "mcp-session-id";
 const MAX_PAGES: usize = 20;
 pub const DEFAULT_TTL: Duration = Duration::from_secs(300);
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(45);
 
 pub struct ToolCatalog {
     http: reqwest::Client,
@@ -70,29 +71,7 @@ impl ToolCatalog {
                 .or_else(|| std::env::var(name).ok())
                 .filter(|value| !value.trim().is_empty())
         };
-        let token = definition.bearer_env().and_then(lookup);
-        let mut headers = Vec::new();
-        for (name, value) in &definition.headers {
-            if name.eq_ignore_ascii_case("authorization") {
-                continue;
-            }
-            match header_value(value) {
-                Ok(HeaderValue::Literal(literal)) => {
-                    headers.push((name.clone(), literal.to_owned()));
-                }
-                Ok(HeaderValue::Env(env)) => {
-                    if let Some(resolved) = lookup(env) {
-                        headers.push((name.clone(), resolved));
-                    }
-                }
-                Ok(HeaderValue::BearerEnv(env)) => {
-                    if let Some(resolved) = lookup(env) {
-                        headers.push((name.clone(), format!("Bearer {resolved}")));
-                    }
-                }
-                Err(_) => {}
-            }
-        }
+        let (token, headers) = credentials(definition, &lookup);
         let session = Session {
             http: &self.http,
             url: &definition.url,
@@ -105,6 +84,63 @@ impl ToolCatalog {
     }
 }
 
+fn credentials(
+    definition: &McpServer,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> (Option<String>, Vec<(String, String)>) {
+    let token = definition.bearer_env().and_then(lookup);
+    let mut headers = Vec::new();
+    for (name, value) in &definition.headers {
+        if name.eq_ignore_ascii_case("authorization") {
+            continue;
+        }
+        match header_value(value) {
+            Ok(HeaderValue::Literal(literal)) => {
+                headers.push((name.clone(), literal.to_owned()));
+            }
+            Ok(HeaderValue::Env(env)) => {
+                if let Some(resolved) = lookup(env) {
+                    headers.push((name.clone(), resolved));
+                }
+            }
+            Ok(HeaderValue::BearerEnv(env)) => {
+                if let Some(resolved) = lookup(env) {
+                    headers.push((name.clone(), format!("Bearer {resolved}")));
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    (token, headers)
+}
+
+pub async fn call_tool(
+    definition: &McpServer,
+    tool: &str,
+    arguments: Value,
+) -> Result<Value, String> {
+    home_tls::install_crypto_provider();
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(CALL_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|error| error.without_url().to_string())?;
+    let lookup = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+    };
+    let (token, headers) = credentials(definition, &lookup);
+    let session = Session {
+        http: &http,
+        url: &definition.url,
+        token: token.as_deref(),
+        headers: &headers,
+    };
+    session.call(tool, arguments).await
+}
+
 struct Session<'a> {
     http: &'a reqwest::Client,
     url: &'a str,
@@ -113,7 +149,7 @@ struct Session<'a> {
 }
 
 impl Session<'_> {
-    async fn list(&self) -> Result<Vec<String>, String> {
+    async fn open(&self) -> Result<Option<String>, String> {
         let initialize = json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -127,6 +163,23 @@ impl Session<'_> {
         let (session_id, _) = self.post(None, &initialize, Some(1)).await?;
         let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
         self.post(session_id.as_deref(), &initialized, None).await?;
+        Ok(session_id)
+    }
+
+    async fn call(&self, tool: &str, arguments: Value) -> Result<Value, String> {
+        let session_id = self.open().await?;
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": tool, "arguments": arguments },
+        });
+        let (_, result) = self.post(session_id.as_deref(), &request, Some(2)).await?;
+        Ok(result.unwrap_or(Value::Null))
+    }
+
+    async fn list(&self) -> Result<Vec<String>, String> {
+        let session_id = self.open().await?;
         let mut names = Vec::new();
         let mut cursor: Option<String> = None;
         for page in 0..MAX_PAGES {

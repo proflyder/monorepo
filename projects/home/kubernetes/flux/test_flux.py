@@ -817,7 +817,7 @@ class MigratedApps(unittest.TestCase):
         "currency-bot": ({"PersistentVolumeClaim", "Deployment", "Service",
                           "NetworkPolicy", "ServiceMonitor", "ExternalSecret"},
                          {"CURRENCY_BOT_IMAGE", "BUILD_ID", "CURRENCY_BOT_NODE_PORT",
-                          "CURRENCY_WEBHOOK_URL", "LAN_CIDR", "NODE_LAN_IP"}),
+                          "LAN_CIDR", "NODE_LAN_IP"}),
         "mcp-gateway": ({"PersistentVolumeClaim", "Deployment", "Service", "NetworkPolicy", "ServiceMonitor",
                          "ConfigMap", "ServiceAccount", "Role", "RoleBinding",
                          "ClusterRole", "ClusterRoleBinding", "ExternalSecret"},

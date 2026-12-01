@@ -119,6 +119,10 @@ impl HostTurns {
             let _sent = sink.send(TurnEvent::Completed(reply)).await;
             return;
         }
+        if let Some(reply) = crate::local_commands::run(&self.host.config, &text).await {
+            let _sent = sink.send(TurnEvent::Completed(reply)).await;
+            return;
+        }
         let watches = self.host.watches.get().cloned();
         let rendered = watches
             .as_ref()

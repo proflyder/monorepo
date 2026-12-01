@@ -6,6 +6,7 @@ resources:
   - network-policies.yaml
   - servicemonitor.yaml
   - external-secrets.yaml
+  - external-secret-telegram.yaml
 patches:
   - target:
       kind: PersistentVolumeClaim

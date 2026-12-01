@@ -74,6 +74,9 @@ pub struct Config {
     pub push_url: String,
     pub push_service_token_file: String,
     pub push_token: String,
+    pub currency_url: String,
+    pub currency_token_file: String,
+    pub currency_token: String,
 
     pub chat_db: String,
     pub chat_media_dir: String,
@@ -142,6 +145,9 @@ impl Config {
             push_url: trimmed(getenv, "MCP_PUSH_URL"),
             push_service_token_file: trimmed(getenv, "MCP_PUSH_SERVICE_TOKEN_FILE"),
             push_token: String::new(),
+            currency_url: trimmed(getenv, "MCP_CURRENCY_URL"),
+            currency_token_file: trimmed(getenv, "MCP_CURRENCY_TOKEN_FILE"),
+            currency_token: String::new(),
             chat_db: value_or(getenv, "MCP_CHAT_DB", DEFAULT_CHAT_DB),
             chat_media_dir: value_or(getenv, "MCP_CHAT_MEDIA_DIR", DEFAULT_CHAT_MEDIA_DIR),
             chat_alerts_token_file: trimmed(getenv, "MCP_CHAT_ALERTS_TOKEN_FILE"),
@@ -229,6 +235,7 @@ impl Config {
         load_ha_files(&mut cfg, read_file)?;
         load_scheduler_files(&mut cfg, read_file)?;
         load_push_files(&mut cfg, read_file)?;
+        load_currency_files(&mut cfg, read_file)?;
         load_bb_files(&mut cfg, read_file)?;
         load_chat_files(&mut cfg, read_file)?;
         Ok(cfg)
@@ -359,6 +366,23 @@ fn load_push_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), Str
     Ok(())
 }
 
+fn load_currency_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), String> {
+    if !cfg.groups.iter().any(|name| name == "currency") {
+        return Ok(());
+    }
+    if cfg.currency_url.is_empty() || cfg.currency_token_file.is_empty() {
+        return Err(
+            "group currency requires MCP_CURRENCY_URL and MCP_CURRENCY_TOKEN_FILE".to_owned(),
+        );
+    }
+    cfg.currency_token = read_secret(
+        read_file,
+        &cfg.currency_token_file,
+        "MCP_CURRENCY_TOKEN_FILE",
+    )?;
+    Ok(())
+}
+
 fn load_scheduler_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), String> {
     if !cfg.groups.iter().any(|name| name == "time") && !cfg.app_api {
         return Ok(());
@@ -402,7 +426,7 @@ fn validate_groups(cfg: &Config) -> Result<(), String> {
                     );
                 }
             }
-            "bb.read" | "bb.act" | "time" | "phone" => {}
+            "bb.read" | "bb.act" | "time" | "phone" | "currency" => {}
             other => return Err(format!("unknown tool group {other:?}")),
         }
     }
@@ -560,6 +584,29 @@ mod tests {
         let config = Config::load_from(&env(&pairs), &read).expect("config");
         assert_eq!(config.scheduler_token, "secret");
         assert_eq!(config.groups, vec!["time"]);
+    }
+
+    #[test]
+    fn currency_group_requires_the_service_url_and_token() {
+        let pairs = [
+            ("MCP_AUTH_TOKEN_FILE", "/token"),
+            ("MCP_GROUPS", "currency"),
+        ];
+        let read = |path: &str| match path {
+            "/token" => Ok(b"mcp".to_vec()),
+            "/currency-token" => Ok(b"api".to_vec()),
+            _ => Err(std::io::Error::other("missing")),
+        };
+        let error = Config::load_from(&env(&pairs), &read).expect_err("missing currency");
+        assert!(error.contains("MCP_CURRENCY_URL"), "{error}");
+        let pairs = [
+            ("MCP_AUTH_TOKEN_FILE", "/token"),
+            ("MCP_GROUPS", "currency"),
+            ("MCP_CURRENCY_URL", "http://currency-bot:8080"),
+            ("MCP_CURRENCY_TOKEN_FILE", "/currency-token"),
+        ];
+        let config = Config::load_from(&env(&pairs), &read).expect("currency");
+        assert_eq!(config.currency_token, "api");
     }
 
     #[test]

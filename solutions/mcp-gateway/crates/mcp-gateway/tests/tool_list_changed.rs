@@ -56,6 +56,7 @@ fn deps() -> Arc<Deps> {
         bb_targets: None,
         bb_pending: Arc::new(KeyedStore::new(Duration::from_secs(90), clock)),
         bb_mode: Arc::new(AgentMode::new()),
+        currency: None,
     })
 }
 

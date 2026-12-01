@@ -6,9 +6,8 @@ use home_runtime::{Supervisor, shutdown_signal};
 use home_telemetry::{LevelFilter, TelemetryBuilder};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
 
-use crate::api::{ApiState, StoreReadiness, api_router, webhook_router};
+use crate::api::{ApiState, StoreReadiness, api_router};
 use crate::config::Config;
 use crate::domain::clock::{Clock, SystemClock};
 use crate::domain::schedule::{next_hourly, next_weekly};
@@ -22,10 +21,6 @@ use home_config::LogLevel;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
-const WEBHOOK_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
-const WEBHOOK_RETRY_INITIAL: Duration = Duration::from_secs(1);
-const WEBHOOK_RETRY_MAX: Duration = Duration::from_secs(60);
-const WEBHOOK_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(15);
 const JOB_HOURLY: &str = "hourly";
 const JOB_CLEANUP: &str = "cleanup";
 
@@ -54,63 +49,34 @@ pub async fn run() -> anyhow::Result<()> {
 
     let supervisor = Supervisor::new();
     let cancel = supervisor.token();
-    let tasks = TaskTracker::new();
     let state = Arc::new(ApiState {
         token: config.api_token.clone(),
-        webhook_secret: config.webhook_secret.clone(),
-        allowed_chats: config.allowed_chats.clone(),
-        default_chat: config
-            .allowed_chats
-            .first()
-            .cloned()
-            .expect("configuration requires one chat"),
+        default_chat: config.chat_id.clone(),
         pipeline: Arc::clone(&pipeline),
         store: Arc::clone(&store),
-        sender: Arc::clone(&sender) as Arc<dyn crate::pipeline::MessageSender>,
         metrics: Arc::clone(&metrics),
         clock: Arc::new(SystemClock),
         readiness: Arc::new(StoreReadiness::new(Arc::clone(&store))),
-        tasks: tasks.clone(),
-        cancel: cancel.clone(),
-        dedup: std::sync::Mutex::new(crate::api::UpdateDedup::default()),
-        dispatch_inline: false,
     });
 
     let http_addr = crate::config::normalize_listen(&config.http_addr)
         .map_err(anyhow::Error::msg)
         .context("HTTP_ADDR")?;
-    let webhook_addr = crate::config::normalize_listen(&config.webhook_addr)
-        .map_err(anyhow::Error::msg)
-        .context("WEBHOOK_ADDR")?;
     let api_listener = TcpListener::bind(&http_addr)
         .await
         .with_context(|| format!("bind {http_addr}"))?;
-    let webhook_listener = TcpListener::bind(&webhook_addr)
-        .await
-        .with_context(|| format!("bind {webhook_addr}"))?;
     tracing::info!(
         service = "currency-bot",
         version = VERSION,
         http_addr = %api_listener.local_addr().context("api address")?,
-        webhook_addr = %webhook_listener.local_addr().context("webhook address")?,
         db = %config.db_path.display(),
         timezone = %config.timezone,
-        chats = config.allowed_chats.len(),
         hourly_minute = config.hourly_minute,
         cleanup_weekday = config.cleanup_weekday,
         cleanup_hour = config.cleanup_hour,
         retention_days = config.retention_days,
         "currency-bot listening"
     );
-
-    if let Some(url) = config.webhook_url.clone() {
-        let sender = Arc::clone(&sender);
-        let secret = config.webhook_secret.clone();
-        let cancel = cancel.clone();
-        supervisor.spawn("webhook", async move {
-            register_webhook(sender, url, secret, cancel).await;
-        });
-    }
 
     let chat_id = state.default_chat.clone();
     {
@@ -145,21 +111,12 @@ pub async fn run() -> anyhow::Result<()> {
     }
 
     let api_server = home_http::serve(api_listener, api_router(Arc::clone(&state)), cancel.clone());
-    let webhook_server = home_http::serve(
-        webhook_listener,
-        webhook_router(Arc::clone(&state)),
-        cancel.clone(),
-    );
     tokio::pin!(api_server);
-    tokio::pin!(webhook_server);
     let serve_result = tokio::select! {
         result = &mut api_server => result.context("serve api"),
-        result = &mut webhook_server => result.context("serve webhook"),
         () = shutdown_signal() => {
             cancel.cancel();
-            let api = api_server.await.context("serve api");
-            let webhook = webhook_server.await.context("serve webhook");
-            api.and(webhook)
+            api_server.await.context("serve api")
         }
     };
 
@@ -170,13 +127,6 @@ pub async fn run() -> anyhow::Result<()> {
             ?unfinished,
             "tasks did not stop before the shutdown timeout"
         );
-    }
-    tasks.close();
-    if tokio::time::timeout(WEBHOOK_DRAIN_TIMEOUT, tasks.wait())
-        .await
-        .is_err()
-    {
-        tracing::warn!("webhook tasks did not finish before the shutdown timeout");
     }
     drop(state);
     drop(pipeline);
@@ -276,41 +226,6 @@ async fn sleep_until(deadline: jiff::Timestamp, cancel: &CancellationToken) -> b
     tokio::select! {
         () = cancel.cancelled() => false,
         () = tokio::time::sleep(delay) => !cancel.is_cancelled(),
-    }
-}
-
-async fn register_webhook(
-    sender: Arc<TelegramSender>,
-    url: String,
-    secret: home_secret::Secret,
-    cancel: CancellationToken,
-) {
-    let mut delay = WEBHOOK_RETRY_INITIAL;
-    loop {
-        let attempt = tokio::select! {
-            () = cancel.cancelled() => return,
-            result = tokio::time::timeout(
-                WEBHOOK_ATTEMPT_TIMEOUT,
-                sender.set_webhook(&url, &secret, &["message"]),
-            ) => result,
-        };
-        match attempt {
-            Ok(Ok(())) => {
-                tracing::info!("telegram webhook registered");
-                return;
-            }
-            Ok(Err(error)) => {
-                tracing::error!(error = %error, retry_in = ?delay, "failed to register telegram webhook; retrying");
-            }
-            Err(_elapsed) => {
-                tracing::error!(retry_in = ?delay, "telegram webhook registration timed out; retrying");
-            }
-        }
-        tokio::select! {
-            () = cancel.cancelled() => return,
-            () = tokio::time::sleep(delay) => {}
-        }
-        delay = (delay * 2).min(WEBHOOK_RETRY_MAX);
     }
 }
 

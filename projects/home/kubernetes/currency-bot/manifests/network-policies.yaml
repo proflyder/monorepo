@@ -12,12 +12,15 @@ spec:
     - Ingress
   ingress:
     - from:
-        - podSelector:
+        - namespaceSelector:
             matchLabels:
-              app.kubernetes.io/name: cloudflared
+              kubernetes.io/metadata.name: home-assistant
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mcp-gateway
       ports:
         - protocol: TCP
-          port: 8081
+          port: 8080
     - from:
         - namespaceSelector:
             matchLabels:
@@ -121,13 +124,6 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: currency-bot
-      ports:
-        - protocol: TCP
-          port: 8081
     - to:
         - namespaceSelector:
             matchLabels:

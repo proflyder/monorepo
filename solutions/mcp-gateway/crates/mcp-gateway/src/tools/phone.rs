@@ -663,6 +663,7 @@ mod tests {
                 Arc::new(FixedClock),
             )),
             bb_mode: Arc::new(AgentMode::new()),
+            currency: None,
         })
     }
 

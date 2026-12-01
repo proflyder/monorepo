@@ -1156,6 +1156,7 @@ fn build_deps(catalog: Arc<Catalog>, world: &Arc<World>) -> Arc<Deps> {
             clock,
         )),
         bb_mode: Arc::new(AgentMode::new()),
+        currency: None,
     })
 }
 
@@ -1246,6 +1247,7 @@ fn server_router(_scenario: &str, _worlds: &Worlds) -> Router {
             clock,
         )),
         bb_mode: Arc::new(AgentMode::new()),
+        currency: None,
     });
     let groups: Vec<Arc<dyn ToolGroup>> = vec![Arc::new(ReadGroup::new(deps.clone()))];
     server::router(server::Options {

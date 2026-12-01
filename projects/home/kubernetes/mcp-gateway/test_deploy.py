@@ -406,8 +406,12 @@ class ManifestTests(unittest.TestCase):
         env = {entry["name"]: entry.get("value") for entry in container["env"]}
         self.assertEqual(
             env["MCP_GROUPS"],
-            "infra.read,infra.fix,infra.report,bb.read,bb.act,time,phone",
+            "infra.read,infra.fix,infra.report,bb.read,bb.act,time,phone,currency",
         )
+        self.assertEqual(
+            env["MCP_CURRENCY_URL"], "http://currency-bot.currency-bot.svc.cluster.local:8080"
+        )
+        self.assertEqual(env["MCP_CURRENCY_TOKEN_FILE"], "/run/secrets/mcp-gateway-currency/token")
         self.assertEqual(env["MCP_TIMEZONE"], "Asia/Almaty")
         self.assertEqual(env["MCP_AUTH_TOKEN_FILE"], "/run/secrets/mcp-gateway-auth/token")
         self.assertEqual(env["MCP_INFRA_CATALOG_FILE"], "/etc/mcp-gateway/catalog.yaml")
