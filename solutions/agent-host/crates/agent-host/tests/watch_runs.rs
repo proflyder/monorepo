@@ -652,6 +652,7 @@ async fn the_api_starts_runs_and_mirrors_external_turns_into_the_app() {
         .body(Body::empty())
         .unwrap();
     assert_eq!(call(&app, listed).await.1["data"][0]["running"], true);
+    eventually(|| harness.runner.unclaimed_replies() == 0).await;
 
     let _created = harness.host.store.create("main", "test", None);
     let _session = harness.chat.ensure_system_session(
