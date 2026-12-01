@@ -8,19 +8,19 @@
 - Стенд только для своих устройств в своей сети.
 - Не публиковать `secrets/`, ключи, архивы, HA auth, логи с токенами.
 - Не пробрасывать HA/MA/ADB/Zigbee в интернет.
-- Публичный доступ — собственный VPN (WireGuard, ocserv), webhook currency-bot и
-  read-only `/repository/*` Nexus через Cloudflare Tunnel; больше наружу
-  ничего не публикуется.
+- Публичный доступ — собственный VPN (WireGuard, ocserv) и read-only
+  `/repository/*` Nexus через Cloudflare Tunnel; больше наружу ничего не
+  публикуется.
 
 ## Сеть
 
 - HAOS `.28`: `8123`, `8095/8097/8927` — LAN/VPN, login/MFA.
 - K3s `.27`: `30300` Grafana — LAN/VPN, login; `8643` — только
   HAOS/K3s/loopback; `6443/10250/9100/9116/9118/8472` — firewall.
-- currency-bot: `8081` webhook — только cloudflared, `8080` API/metrics —
+- currency-bot: входящего webhook нет, `8080` API/metrics — mcp-gateway,
   кластер/узел/LAN и Traefik; API `currency.home.example.com` — LAN/VPN,
-  Bearer. Публично только `tg.example.com/telegram/webhook` и
-  `ci-nexus.<public-zone>/repository/*` через туннель.
+  Bearer. Токен бота ассистента он использует только для `sendMessage`.
+  Публично только `ci-nexus.<public-zone>/repository/*` через туннель.
 - Станция `.13`: `6053`, `8928`, `8099`, `9101`, `5555`, `22` — только LAN.
   `8099` — bearer token; `9101` — метрики, доступ только с адреса
   Prometheus; ADB root без пароля; SSH root по паролю.
@@ -60,20 +60,15 @@
 - Remotely-managed tunnel `home-k3s` запущен как Deployment `cloudflared` в
   namespace `currency-bot`; он только исходящий: `7844/udp` (QUIC) +
   `443/tcp` fallback и DNS. Входящих портов на роутере не добавляет.
-- Публичных маршрута два: `tg.example.com` путь `^/telegram/webhook$` →
-  `currency-bot-webhook:8081` и `ci-nexus.<public-zone>` путь `^/repository/`
+- Публичный маршрут один: `ci-nexus.<public-zone>` путь `^/repository/`
   → `nexus.nexus.svc:8081` (read-only `ci-reader`); остальные пути — 404.
   Туннель не даёт доступа к HA, API, Grafana, OpenBao, K3s API или админке
   Nexus.
-- Webhook проверяет `X-Telegram-Bot-Api-Secret-Token` (constant time) и
-  allowlist `CHAT_ID`; без секрета — 401. После успешной аутентификации
-  всегда 200, чтобы Telegram не ретраил и не повторял `/trigger`.
 - `TUNNEL_TOKEN` — только OpenBao `k8s/currency-bot/cloudflared-tunnel` → ESO Secret
   `cloudflared-tunnel`; Cloudflare API token и tunnel credentials — в
   `secrets/currency-bot/`. Токены не логировать.
-- `cloudflared` egress ограничен NetworkPolicy: webhook — `currency-bot-webhook:8081`,
-  CI-кэш — `nexus.nexus.svc:8081`; webhook ingress — только от подов
-  cloudflared.
+- `cloudflared` egress ограничен NetworkPolicy: только CI-кэш
+  `nexus.nexus.svc:8081`.
 
 ## Egress guard
 

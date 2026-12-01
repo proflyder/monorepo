@@ -3,14 +3,10 @@ use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use home_contracttest::{Options as ContractOptions, run};
-use home_secret::{Secret, Token};
+use home_secret::Token;
 use jiff::Timestamp;
-use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
 
-use crate::api::{
-    AlwaysReady, ApiState, NeverReady, StoreReadiness, UpdateDedup, api_router, webhook_router,
-};
+use crate::api::{AlwaysReady, ApiState, NeverReady, StoreReadiness, api_router};
 use crate::domain::clock::FixedClock;
 use crate::domain::model::{ExchangeRate, Rates, Record};
 use crate::metrics::Metrics;
@@ -160,26 +156,14 @@ fn new_router(scenario: &str) -> Router {
 
     let state = Arc::new(ApiState {
         token: Token::new("test-api-key"),
-        webhook_secret: Secret::new("test-secret"),
-        allowed_chats: vec!["123".to_owned(), "-100999".to_owned()],
         default_chat: "123".to_owned(),
         pipeline,
         store: Arc::clone(&store),
-        sender: Arc::clone(&sender_trait),
         metrics,
         clock,
         readiness,
-        tasks: TaskTracker::new(),
-        cancel: CancellationToken::new(),
-        dedup: Mutex::new(UpdateDedup::default()),
-        dispatch_inline: true,
     });
-
-    if scenario.starts_with("webhook_") {
-        webhook_router(state)
-    } else {
-        api_router(state)
-    }
+    api_router(state)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -192,5 +176,5 @@ async fn contract_fixtures() {
     let count = run(dir, new_router, ContractOptions::default())
         .await
         .expect("all currency-bot contract fixtures pass");
-    assert_eq!(count, 14);
+    assert_eq!(count, 11);
 }

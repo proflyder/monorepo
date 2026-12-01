@@ -4,6 +4,7 @@ pub mod bb;
 pub mod chat;
 pub mod checks;
 pub mod config;
+pub mod currency;
 pub mod domain;
 pub mod health;
 pub mod kubernetes;

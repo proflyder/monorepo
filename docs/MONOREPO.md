@@ -12,7 +12,7 @@ solutions/               переиспользуемые решения
   ha-bridge/             executor-адаптер HA ↔ scheduler (бинари ha-bridge, ha-control, ha-scenario)
   ha-config-sync/        pull-синхронизация конфигурации HA
   mcp-gateway/           MCP Streamable HTTP: infra.read / infra.fix / infra.report, чат приложения
-  currency-bot/          курсы, алерты, Telegram webhook
+  currency-bot/          курсы, алерты в Telegram, внутренний API
   voice-proxy/           голосовой прокси колонки к ассистентам (Piper TTS)
   intercom/              сигналинг WebRTC-звонка телефон ↔ колонка
   phone-push/            доставка на телефон через FCM

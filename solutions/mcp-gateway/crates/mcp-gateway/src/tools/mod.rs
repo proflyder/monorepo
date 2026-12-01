@@ -1,5 +1,6 @@
 pub mod backends;
 pub mod bb;
+pub mod currency;
 pub mod infra_fix;
 pub mod infra_read;
 pub mod infra_report;
@@ -307,6 +308,7 @@ pub struct Deps {
     pub bb_targets: Option<Arc<crate::bb::BbResolver>>,
     pub bb_pending: Arc<KeyedStore<crate::bb::SpawnAction>>,
     pub bb_mode: Arc<AgentMode>,
+    pub currency: Option<Arc<dyn crate::currency::CurrencyApi>>,
 }
 
 impl Deps {
@@ -361,6 +363,11 @@ impl Deps {
         self.scheduler
             .as_deref()
             .filter(|backend| backend.configured())
+    }
+
+    #[must_use]
+    pub fn currency(&self) -> Option<&dyn crate::currency::CurrencyApi> {
+        self.currency.as_deref()
     }
 
     #[must_use]

@@ -70,7 +70,7 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - name: MCP_GROUPS
-              value: infra.read,infra.fix,infra.report,bb.read,bb.act,time,phone
+              value: infra.read,infra.fix,infra.report,bb.read,bb.act,time,phone,currency
             - name: MCP_HTTP_ADDR
               value: ":8080"
             - name: MCP_TIMEZONE
@@ -117,6 +117,10 @@ spec:
               value: http://phone-push.home-assistant.svc.cluster.local:8095
             - name: MCP_PUSH_SERVICE_TOKEN_FILE
               value: /run/secrets/mcp-gateway-scheduler/service_token
+            - name: MCP_CURRENCY_URL
+              value: http://currency-bot.currency-bot.svc.cluster.local:8080
+            - name: MCP_CURRENCY_TOKEN_FILE
+              value: /run/secrets/mcp-gateway-currency/token
             - name: MCP_APP_API
               value: "true"
             - name: MCP_CHAT_DB
@@ -181,6 +185,9 @@ spec:
               readOnly: true
             - name: chat-alerts
               mountPath: /run/secrets/mcp-gateway-chat-alerts
+              readOnly: true
+            - name: currency
+              mountPath: /run/secrets/mcp-gateway-currency
               readOnly: true
             - name: chat-data
               mountPath: /var/lib/mcp-gateway
@@ -248,6 +255,13 @@ spec:
         - name: chat-alerts
           secret:
             secretName: mcp-gateway-chat-alerts
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
+        - name: currency
+          secret:
+            secretName: mcp-gateway-currency
             defaultMode: 0440
             items:
               - key: token
