@@ -10,6 +10,7 @@ pub const CONFIRM_RULE: &str = "Do not perform any external write yet. Draft the
 
 pub const STALE_MARK: &str = "Нет ответа дольше срока, проверьте вручную.";
 pub const DONE_MARK: &str = "Готово.";
+pub const UPDATED_MARK: &str = "Обновление.";
 pub const LINKS_LABEL: &str = "Ссылки:";
 pub const NOTES_LABEL: &str = "Заметки:";
 pub const FAILURE_TEXT: &str = "Наблюдение {watch}: {kind}.\n{detail}";

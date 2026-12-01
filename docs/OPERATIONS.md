@@ -266,8 +266,8 @@ mise run kubectl -- -n monitoring annotate externalsecret alertmanager-telegram 
 Ротация `PING_TOKEN`: env → `admin:heartbeat -- --secrets` → запись в
 OpenBao. Смена Telegram-бота — то же плюс
 `secret/k8s/home-assistant/assistant-telegram` и
-`secret/k8s/agent-host-personal/telegram`, чтобы Alertmanager и личный
-ассистент остались на одном боте. Outage-тест — silence только на `Watchdog`:
+`secret/k8s/agent-host-personal/telegram`, чтобы heartbeat, отчёты
+mcp-gateway и личный ассистент остались на одном боте. Outage-тест — silence только на `Watchdog`:
 
 ```bash
 mise run kubectl -- -n monitoring exec alertmanager-monitoring-alertmanager-0 -c alertmanager -- \

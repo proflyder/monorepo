@@ -30,9 +30,3 @@ configMapGenerator:
       - values/alloy.yaml
     options:
       disableNameSuffixHash: true
-  - name: alertmanager-templates
-    namespace: monitoring
-    files:
-      - alertmanager/telegram.tmpl
-    options:
-      disableNameSuffixHash: true
