@@ -7,6 +7,16 @@ import dev.proflyder.home.core.model.ChatCardAction
 import dev.proflyder.home.core.model.ChatCardLink
 import dev.proflyder.home.core.model.ChatCardReply
 import dev.proflyder.home.core.model.ChatCardState
+import dev.proflyder.home.core.model.ChatCommand
+import dev.proflyder.home.core.model.ChatCommandOption
+import dev.proflyder.home.core.model.ChatHeaderAction
+import dev.proflyder.home.core.model.ChatHeaderActionKind
+import dev.proflyder.home.core.model.ChatHeaderKind
+import dev.proflyder.home.core.model.ChatRunResult
+import dev.proflyder.home.core.model.ChatSessionHeader
+import dev.proflyder.home.core.model.ChatStatusCount
+import dev.proflyder.home.core.model.ChatSuggestion
+import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.ChatAttachment
 import dev.proflyder.home.core.model.ChatAttachmentKind
 import dev.proflyder.home.core.model.ChatEvent
@@ -129,6 +139,72 @@ internal data class ChatMessageDto(
     val transcript: String? = null,
     val alert: ChatAlertDto? = null,
     val card: ChatCardDto? = null,
+    val suggestions: List<ChatSuggestionDto> = emptyList(),
+)
+
+@Serializable
+internal data class ChatSuggestionDto(
+    val label: String = "",
+    val text: String = "",
+)
+
+@Serializable
+internal data class ChatCommandOptionDto(
+    val value: String = "",
+    val label: String = "",
+    val nextRun: Long? = null,
+)
+
+@Serializable
+internal data class ChatCommandDto(
+    val name: String = "",
+    val description: String = "",
+    val args: String? = null,
+    val options: List<ChatCommandOptionDto> = emptyList(),
+)
+
+@Serializable
+internal data class ChatCommandListDto(
+    val commands: List<ChatCommandDto> = emptyList(),
+)
+
+@Serializable
+internal data class ChatHeaderActionDto(
+    val kind: String = "",
+    val label: String = "",
+    val watchId: String? = null,
+    val command: String? = null,
+)
+
+@Serializable
+internal data class ChatStatusCountDto(
+    val status: String = "",
+    val label: String = "",
+    val count: Int = 0,
+)
+
+@Serializable
+internal data class ChatSessionHeaderDto(
+    val sessionId: String = "",
+    val kind: String = "",
+    val title: String = "",
+    val nextRun: Long? = null,
+    val running: Boolean = false,
+    val lastRun: Long? = null,
+    val lastError: String? = null,
+    val counts: List<ChatStatusCountDto> = emptyList(),
+    val actions: List<ChatHeaderActionDto> = emptyList(),
+)
+
+@Serializable
+internal data class ChatHeaderResponseDto(
+    val header: ChatSessionHeaderDto? = null,
+)
+
+@Serializable
+internal data class WatchRunDto(
+    val id: String = "",
+    val status: String = "",
 )
 
 @Serializable
@@ -227,6 +303,17 @@ internal interface ChatApi {
         @Path("action") action: String,
         @Body body: ChatActionRequestDto,
     ): Outcome<ChatMessageDto>
+
+    @Idempotent
+    @GET("api/chat/sessions/{id}/commands")
+    suspend fun commands(@Path("id") id: String): Outcome<ChatCommandListDto>
+
+    @Idempotent
+    @GET("api/chat/sessions/{id}/header")
+    suspend fun header(@Path("id") id: String): Outcome<ChatHeaderResponseDto>
+
+    @POST("api/watches/{id}/run")
+    suspend fun runWatch(@Path("id") id: String, @Body body: EmptyBody): Outcome<WatchRunDto>
 
     @Idempotent
     @GET("v1/chat/sessions")
@@ -344,7 +431,51 @@ internal fun ChatMessageDto.toDomain(): ChatMessage = ChatMessage(
         )
     },
     card = card?.toDomain(),
+    suggestions = suggestions.filter { it.text.isNotBlank() }.map { ChatSuggestion(it.label.ifBlank { it.text }, it.text) },
 )
+
+internal fun ChatCommandDto.toDomain(): ChatCommand = ChatCommand(
+    name = name,
+    description = description,
+    args = args,
+    options = options.filter { it.value.isNotBlank() }.map { ChatCommandOption(it.value, it.label.ifBlank { it.value }, it.nextRun) },
+)
+
+internal fun String.toHeaderKind(): ChatHeaderKind = when (this) {
+    "watch" -> ChatHeaderKind.WATCH
+    "tracks" -> ChatHeaderKind.TRACKS
+    else -> ChatHeaderKind.OTHER
+}
+
+internal fun String.toHeaderActionKind(): ChatHeaderActionKind = when (this) {
+    "run" -> ChatHeaderActionKind.RUN
+    "sync" -> ChatHeaderActionKind.SYNC
+    else -> ChatHeaderActionKind.OTHER
+}
+
+internal fun ChatSessionHeaderDto.toDomain(): ChatSessionHeader = ChatSessionHeader(
+    sessionId = sessionId,
+    kind = kind.toHeaderKind(),
+    title = title,
+    nextRunMillis = nextRun,
+    running = running,
+    lastRunMillis = lastRun,
+    lastError = lastError?.takeIf { it.isNotBlank() },
+    counts = counts.map { ChatStatusCount(it.status, it.label, it.count) },
+    actions = actions.map { ChatHeaderAction(it.kind.toHeaderActionKind(), it.label, it.watchId, it.command) },
+)
+
+internal fun Outcome<WatchRunDto>.toRunResult(): Outcome<ChatRunResult> = when (this) {
+    is Outcome.Success -> Outcome.Success(ChatRunResult.STARTED)
+    is Outcome.Failure -> busyOr(failure)
+}
+
+private fun busyOr(failure: RemoteFailure): Outcome<ChatRunResult> = when ((failure as? RemoteFailure.Server)?.httpStatus) {
+    HTTP_CONFLICT -> Outcome.Success(ChatRunResult.BUSY)
+    else -> Outcome.Failure(failure)
+}
+
+private const val HTTP_CONFLICT = 409
 
 internal fun ChatSessionDto.toDomain(): ChatSession = ChatSession(
     id = id,
@@ -394,6 +525,7 @@ internal class ChatSseReader {
         "tool" -> NetworkJson.decodeFromString(ChatToolDto.serializer(), payload).let { ChatEvent.Tool(it.id, it.name, it.done) }
         "session" -> ChatEvent.SessionChanged(NetworkJson.decodeFromString(ChatSessionDto.serializer(), payload).toDomain())
         "session_removed" -> ChatEvent.SessionRemoved(NetworkJson.decodeFromString(ChatRemovedDto.serializer(), payload).id)
+        "header" -> ChatEvent.HeaderChanged(NetworkJson.decodeFromString(ChatSessionHeaderDto.serializer(), payload).toDomain())
         else -> null
     }
 
@@ -439,6 +571,15 @@ class HttpChatClient(private val http: HomeHttp) : ChatClient {
 
     override suspend fun deleteSession(id: String): Outcome<Unit> =
         api.deleteSession(id).mapResult { }
+
+    override suspend fun commands(sessionId: String): Outcome<List<ChatCommand>> =
+        api.commands(sessionId).mapResult { list -> list.commands.filter { it.name.isNotBlank() }.map { it.toDomain() } }
+
+    override suspend fun header(sessionId: String): Outcome<ChatSessionHeader?> =
+        api.header(sessionId).mapResult { it.header?.toDomain() }
+
+    override suspend fun runWatch(id: String): Outcome<ChatRunResult> =
+        api.runWatch(id, EmptyBody).toRunResult()
 
     override fun events(sessionId: String?, after: Long): Flow<ChatEvent> =
         http.stream(Target.Control, StreamRequest(eventsPath(sessionId, after), EVENT_STREAM), ChatSseDecoder)

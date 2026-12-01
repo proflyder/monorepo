@@ -3,7 +3,10 @@ pub mod store;
 pub mod text;
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+
+use home_chat::palette::{HeaderAction, HeaderActionKind, HeaderKind, SessionHeader, StatusCount};
 
 use home_chat::{Chat, SystemSession};
 use serde::Deserialize;
@@ -24,6 +27,7 @@ pub const TOKEN_ENV: &str = "AGENT_HOST_TRACKS_MCP_TOKEN";
 pub const TOOL_PATTERN: &str = "mcp__tracks__*";
 pub const CHANNEL: &str = "tracks";
 pub const SESSION: &str = "tracks";
+pub const SYNC_COMMAND: &str = "/sync";
 pub const REPLY_CHANNEL: &str = "tracks.action.reply";
 pub const REFRESH_ACTION: &str = "track-refresh";
 pub const NEXT_ACTION: &str = "track-next";
@@ -311,6 +315,7 @@ pub struct Tracks {
     pub(crate) token: String,
     pub(crate) clock: Clock,
     delivery: Mutex<Option<Arc<dyn Delivery>>>,
+    syncing: AtomicBool,
 }
 
 impl Tracks {
@@ -351,6 +356,7 @@ impl Tracks {
             token,
             clock,
             delivery: Mutex::new(None),
+            syncing: AtomicBool::new(false),
         }))
     }
 
@@ -422,7 +428,52 @@ impl Tracks {
         summary_text(&self.store.list(false).unwrap_or_default())
     }
 
+    #[must_use]
+    pub fn header(&self) -> SessionHeader {
+        let open = self.store.list(false).unwrap_or_default();
+        let counts = TrackStatus::OPEN
+            .into_iter()
+            .map(|status| StatusCount {
+                status: status.as_str().to_owned(),
+                label: status_label(status).to_owned(),
+                count: open.iter().filter(|track| track.status == status).count(),
+            })
+            .collect();
+        SessionHeader {
+            session_id: SESSION.to_owned(),
+            kind: HeaderKind::Tracks,
+            title: self
+                .chat
+                .session(SESSION)
+                .ok()
+                .and_then(|session| session.title)
+                .unwrap_or_default(),
+            running: self.syncing.load(Ordering::SeqCst),
+            counts,
+            actions: vec![HeaderAction {
+                kind: HeaderActionKind::Sync,
+                label: text::SYNC_LABEL.to_owned(),
+                watch_id: None,
+                command: Some(SYNC_COMMAND.to_owned()),
+            }],
+            ..SessionHeader::default()
+        }
+    }
+
+    pub fn publish_header(&self) {
+        self.chat.publish_header(self.header());
+    }
+
     pub async fn sync(&self) -> usize {
+        self.syncing.store(true, Ordering::SeqCst);
+        self.publish_header();
+        let shown = self.sync_cards().await;
+        self.syncing.store(false, Ordering::SeqCst);
+        self.publish_header();
+        shown
+    }
+
+    async fn sync_cards(&self) -> usize {
         let open = self.store.list(false).unwrap_or_default();
         let mut summary = summary_text(&open);
         if open.len() > CARDS_SHOWN {

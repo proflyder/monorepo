@@ -1,6 +1,9 @@
 package dev.proflyder.home.core.network
 
 import dev.proflyder.home.core.model.ChatAttachment
+import dev.proflyder.home.core.model.ChatCommand
+import dev.proflyder.home.core.model.ChatRunResult
+import dev.proflyder.home.core.model.ChatSessionHeader
 import dev.proflyder.home.core.model.ChatEvent
 import dev.proflyder.home.core.model.ChatMessage
 import dev.proflyder.home.core.model.ChatPage
@@ -40,6 +43,12 @@ interface ChatClient {
     suspend fun patchSession(id: String, patch: ChatSessionPatch): Outcome<ChatSession>
 
     suspend fun deleteSession(id: String): Outcome<Unit>
+
+    suspend fun commands(sessionId: String): Outcome<List<ChatCommand>>
+
+    suspend fun header(sessionId: String): Outcome<ChatSessionHeader?>
+
+    suspend fun runWatch(id: String): Outcome<ChatRunResult>
 
     fun events(sessionId: String?, after: Long): Flow<ChatEvent>
 }

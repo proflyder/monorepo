@@ -324,7 +324,7 @@ allowlist отклоняется (`tool_denied`, итог хода при это
 |---|---|
 | `GET /health`, `GET /v1/health` | `{status: ok, platform, version, config: {revision, loaded_at, checked_at, error, restart_pending, ignored_fields}, watches, ...}` |
 | `GET /v1/models` | `{object: list, data: [{id: api.model_id, object: model, ...}]}` |
-| `GET /v1/capabilities` | `features`: `chat_completions`, `sessions`, `session_chat_stream`, ...; `run_submission: false` |
+| `GET /v1/capabilities` | `features`: `chat_completions`, `sessions`, `session_chat_stream`, `chat_commands`, `chat_headers`, `chat_suggestions`, ...; `run_submission: false` |
 | `GET /v1/skills` | `{object: list, data: [{name, description, category?}]}` из `SKILL.md` (front matter или первая строка текста) |
 | `GET /v1/toolsets` | наборы конфига и `mcp-<server>` с `enabled` для канала сессий |
 | `POST /v1/chat/completions` | формат chat completions, SSE-чанки и `[DONE]` при `stream: true` |
@@ -335,6 +335,8 @@ allowlist отклоняется (`tool_denied`, итог хода при это
 | `POST /api/sessions/{id}/chat/stream` | SSE: `run.started`, `message.started`, `assistant.delta`, `tool.started/completed/failed`, `assistant.completed`, `run.completed/failed/cancelled`, `done`; ход в сессию, которая есть в истории приложения, пишется туда с начала хода и независимо от клиента (SSE и push); в сессии наблюдения — её канал и карточки, `/run` без модели ([WATCH-RUNS.md](WATCH-RUNS.md)) |
 | `GET /api/watches` | `{object: list, data: [watch status]}` |
 | `POST /api/watches/{id}/run` | `202 {id, status: started}`; `?wait=true` — `200 {status: completed, outcome}`; идёт запуск — `409`, нет — `404` |
+| `GET /api/chat/sessions/{id}/commands` | палитра: `{commands: [{name, description, args?, options?}]}` по экземпляру; нет сессии — `404` ([WATCH-RUNS.md](WATCH-RUNS.md), «Интерактивность приложения») |
+| `GET /api/chat/sessions/{id}/header` | `{header}` наблюдения или треков, иначе `{}`; живые обновления — событие SSE `header` |
 | `POST /mcp/watches` | встроенный MCP `watch_list`/`watch_run`, свой токен на запуск (не ключ API) |
 
 Chat completions без состояния на стороне клиента: каждый запрос приносит всю

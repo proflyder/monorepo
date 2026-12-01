@@ -138,6 +138,7 @@ fn reply(status: Status, text: &str) -> Message {
         transcript: None,
         alert: None,
         card: None,
+        suggestions: Vec::new(),
         created_at: 0,
         updated_at: 0,
     }

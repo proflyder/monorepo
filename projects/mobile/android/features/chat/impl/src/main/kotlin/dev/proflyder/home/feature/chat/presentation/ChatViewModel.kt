@@ -4,6 +4,11 @@ import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.proflyder.home.core.model.ChatCardAction
+import dev.proflyder.home.core.model.ChatCommand
+import dev.proflyder.home.core.model.ChatHeaderAction
+import dev.proflyder.home.core.model.ChatHeaderActionKind
+import dev.proflyder.home.core.model.ChatRunResult
+import dev.proflyder.home.core.model.ChatSuggestion
 import dev.proflyder.home.core.model.ChatQuote
 import dev.proflyder.home.core.model.ChatRole
 import dev.proflyder.home.core.model.Outcome
@@ -62,6 +67,9 @@ internal data class ChatUiState(
     val activeTool: String? = null,
     val stoppableReplyId: String? = null,
     val editing: CardEdit? = null,
+    val commands: List<ChatCommand>? = null,
+    val palette: List<PaletteEntry> = emptyList(),
+    val header: SessionHeaderView? = null,
 ) {
     val canSend: Boolean get() = draft.isNotBlank() || pending.isNotEmpty()
 }
@@ -86,12 +94,18 @@ internal sealed interface ChatIntent {
     data object Stop : ChatIntent
     data class Act(val action: SessionAction) : ChatIntent
     data class CardAction(val card: ChatItem.Card, val action: ChatCardAction) : ChatIntent
+    data class PickCommand(val entry: PaletteEntry) : ChatIntent
+    data class Suggest(val suggestion: ChatSuggestion) : ChatIntent
+    data class HeaderAction(val action: ChatHeaderAction) : ChatIntent
 }
 
 internal sealed interface ChatEvent {
     data class Failure(val failure: RemoteFailure) : ChatEvent
     data class Rejected(val key: String) : ChatEvent
     data object Closed : ChatEvent
+    data class Open(val sessionId: String) : ChatEvent
+    data object ShowSessions : ChatEvent
+    data object WatchBusy : ChatEvent
 }
 
 internal class ConversationSources(
@@ -107,10 +121,12 @@ internal class ChatViewModel(
     capture: VoiceCapture,
     private val player: VoicePlayer,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
+    private val now: () -> Long = System::currentTimeMillis,
 ) : StateViewModel<ChatUiState, ChatIntent, ChatEvent>(ChatUiState()) {
     private val recording = VoiceRecording(capture, viewModelScope)
     private val repository: ChatRepository = sources.repository
     private val acting = MutableStateFlow(emptySet<String>())
+    private val requested = MutableStateFlow(false)
     val sessionId: String get() = sources.sessionId
 
     init {
@@ -121,7 +137,7 @@ internal class ChatViewModel(
 
     override fun handle(intent: ChatIntent) {
         when (intent) {
-            is ChatIntent.InputChanged -> updateState { copy(draft = intent.text) }
+            is ChatIntent.InputChanged -> onInput(intent.text)
             ChatIntent.Send -> send()
             ChatIntent.Refresh -> launch { report(repository.refresh()) }
             ChatIntent.LoadOlder -> if (currentState.hasMore) launch { repository.loadOlder() }
@@ -132,13 +148,88 @@ internal class ChatViewModel(
             ChatIntent.Stop -> stop()
             is ChatIntent.Act -> act(intent.action)
             is ChatIntent.CardAction -> onCardAction(intent.card, intent.action)
-            else -> handleMedia(intent)
+            else -> handleInteractive(intent)
         }
     }
 
     suspend fun thumbnail(item: BubbleMedia, width: Int): Bitmap? = media.thumbnail(item.ref, width)
 
     suspend fun waveLevels(item: BubbleMedia): FloatArray? = media.waveLevels(item.ref, VoiceWaveView.BARS)
+
+    private fun handleInteractive(intent: ChatIntent) {
+        when (intent) {
+            is ChatIntent.PickCommand -> pick(intent.entry)
+            is ChatIntent.Suggest -> repository.send(intent.suggestion.text, null)
+            is ChatIntent.HeaderAction -> onHeaderAction(intent.action)
+            else -> handleMedia(intent)
+        }
+    }
+
+    private fun onInput(text: String) {
+        updateState { copy(draft = text, palette = ChatPalette.entries(text, commands.orEmpty(), now(), zone())) }
+        if (ChatPalette.opens(text) && currentState.commands == null) loadCommands()
+    }
+
+    private fun loadCommands() {
+        updateState { copy(commands = emptyList()) }
+        launch { onCommands(repository.commands()) }
+    }
+
+    private fun onCommands(commands: List<ChatCommand>) = updateState {
+        copy(commands = commands, palette = ChatPalette.entries(draft, commands, now(), zone()))
+    }
+
+    private fun pick(entry: PaletteEntry) {
+        when {
+            entry.local != null -> runLocal(entry.local)
+            entry.sendNow -> sendCommand(entry.text)
+            else -> onInput(entry.text)
+        }
+    }
+
+    private fun runLocal(command: LocalCommand) {
+        updateState { copy(draft = "", palette = emptyList()) }
+        when (command) {
+            LocalCommand.NEW_CHAT -> launch { opened(sources.sessions.create()) }
+            LocalCommand.CHATS -> emit(ChatEvent.ShowSessions)
+        }
+    }
+
+    private fun opened(outcome: Outcome<ChatSession>) {
+        when (outcome) {
+            is Outcome.Success -> emit(ChatEvent.Open(outcome.value.id))
+            is Outcome.Failure -> report(outcome)
+        }
+    }
+
+    private fun sendCommand(text: String) {
+        repository.send(text, null)
+        updateState { copy(draft = "", palette = emptyList(), replyTo = null) }
+    }
+
+    private fun onHeaderAction(action: ChatHeaderAction) {
+        val watch = action.watchId
+        when {
+            action.kind == ChatHeaderActionKind.RUN && watch != null -> runWatch(watch)
+            else -> action.command?.let(::sendCommand)
+        }
+    }
+
+    private fun runWatch(id: String) {
+        if (requested.value) return
+        requested.value = true
+        launch {
+            ranWatch(repository.runWatch(id))
+            requested.value = false
+        }
+    }
+
+    private fun ranWatch(outcome: Outcome<ChatRunResult>) {
+        when (outcome) {
+            is Outcome.Success -> if (outcome.value == ChatRunResult.BUSY) emit(ChatEvent.WatchBusy)
+            is Outcome.Failure -> report(outcome)
+        }
+    }
 
     private fun handleMedia(intent: ChatIntent) {
         when (intent) {
@@ -160,9 +251,9 @@ internal class ChatViewModel(
             .launchIn(viewModelScope)
     }
 
-    private fun timelineState(): Flow<Unit> = combine(repository.timeline, player.playback, acting, ::onTimeline)
+    private fun timelineState(): Flow<Unit> = combine(repository.timeline, player.playback, acting, requested, ::onTimeline)
 
-    private fun onTimeline(timeline: ChatTimeline, voice: VoicePlayback?, busy: Set<String>) = updateState {
+    private fun onTimeline(timeline: ChatTimeline, voice: VoicePlayback?, busy: Set<String>, asked: Boolean) = updateState {
         copy(
             items = ChatItems.build(timeline, zone(), voice, busy),
             loaded = timeline.loaded,
@@ -170,6 +261,7 @@ internal class ChatViewModel(
             hasMore = timeline.hasMore,
             activeTool = timeline.activeTool,
             stoppableReplyId = timeline.streamingReplyId,
+            header = timeline.header?.let { SessionHeaders.view(it, now(), zone(), asked) },
         )
     }
 
@@ -201,7 +293,7 @@ internal class ChatViewModel(
         if (!state.canSend) return
         state.editing?.let { return sendEdit(it, state.draft) }
         repository.send(state.draft, state.replyTo, state.pending)
-        updateState { copy(draft = "", replyTo = null, pending = emptyList()) }
+        updateState { copy(draft = "", replyTo = null, pending = emptyList(), palette = emptyList()) }
     }
 
     private fun sendEdit(edit: CardEdit, text: String) {
@@ -274,7 +366,7 @@ internal class ChatViewModel(
         if (bubble.messageId == null) repository.discardOutgoing(clientId)
     }
 
-    private fun report(outcome: Outcome<Unit>) {
+    private fun report(outcome: Outcome<*>) {
         val failure = (outcome as? Outcome.Failure)?.failure ?: return
         if (currentState.loaded || currentState.items.isNotEmpty()) emit(ChatEvent.Failure(failure))
     }

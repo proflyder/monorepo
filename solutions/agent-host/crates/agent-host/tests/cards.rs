@@ -1089,6 +1089,7 @@ fn send_outcomes_are_read_from_the_reply() {
         transcript: None,
         alert: None,
         card: None,
+        suggestions: Vec::new(),
         created_at: 0,
         updated_at: 0,
     };

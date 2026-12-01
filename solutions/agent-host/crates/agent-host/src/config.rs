@@ -289,6 +289,20 @@ impl Channel {
 
 impl InstanceConfig {
     #[must_use]
+    pub fn serves_chat(&self, channel: &str) -> bool {
+        let app = self
+            .chat
+            .channel
+            .as_deref()
+            .or_else(|| self.api.as_ref().map(|api| api.sessions_channel.as_str()));
+        let telegram = self
+            .telegram
+            .as_ref()
+            .map(|telegram| telegram.channel.as_str());
+        app == Some(channel) || telegram == Some(channel)
+    }
+
+    #[must_use]
     pub fn skill_commands(&self, channel: &str) -> Vec<(String, String)> {
         let allowed = self
             .channels

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.chip.ChipGroup xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/chat_suggestions"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:contentDescription="@string/chat_suggestions"
+    android:paddingStart="@dimen/chat_list_indent"
+    android:paddingTop="@dimen/chat_bubble_gap"
+    android:paddingEnd="@dimen/chat_list_indent"
+    android:paddingBottom="@dimen/chat_bubble_gap"
+    app:chipSpacingHorizontal="@dimen/chat_pill_gap"
+    app:chipSpacingVertical="@dimen/chat_pill_gap" />

@@ -2,6 +2,10 @@ package dev.proflyder.home.feature.chat.data
 
 import dev.proflyder.home.core.model.ChatAttachment
 import dev.proflyder.home.core.model.ChatAttachmentKind
+import dev.proflyder.home.core.model.ChatCommand
+import dev.proflyder.home.core.model.ConnectCode
+import dev.proflyder.home.core.model.ChatRunResult
+import dev.proflyder.home.core.model.ChatSessionHeader
 import dev.proflyder.home.core.model.ChatEvent
 import dev.proflyder.home.core.model.ChatMessage
 import dev.proflyder.home.core.model.ChatPage
@@ -122,6 +126,17 @@ internal class FakeChatClient : ChatClient {
         return Outcome.Success(Unit)
     }
 
+    var commands: Outcome<List<ChatCommand>> = Outcome.Failure(RemoteFailure.Server(NOT_FOUND, ConnectCode.NOT_FOUND, ""))
+    var header: Outcome<ChatSessionHeader?> = Outcome.Success(null)
+    var runResult: Outcome<ChatRunResult> = Outcome.Success(ChatRunResult.STARTED)
+    val runs = mutableListOf<String>()
+
+    override suspend fun commands(sessionId: String): Outcome<List<ChatCommand>> = commands
+
+    override suspend fun header(sessionId: String): Outcome<ChatSessionHeader?> = header
+
+    override suspend fun runWatch(id: String): Outcome<ChatRunResult> = runResult.also { runs += id }
+
     fun accepted(clientId: String, text: String): ChatSent {
         seq += 2
         return ChatSent(
@@ -132,6 +147,7 @@ internal class FakeChatClient : ChatClient {
 }
 
 private const val STOPPED_SEQ = 99L
+private const val NOT_FOUND = 404
 
 internal class MemoryOutboxStore(initial: List<OutgoingRecord> = emptyList()) : ChatOutboxStore {
     var records: List<OutgoingRecord> = initial

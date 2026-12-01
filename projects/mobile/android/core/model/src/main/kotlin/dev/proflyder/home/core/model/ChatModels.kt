@@ -89,7 +89,59 @@ data class ChatMessage(
     val transcript: String? = null,
     val alert: ChatAlert? = null,
     val card: ChatCard? = null,
+    val suggestions: List<ChatSuggestion> = emptyList(),
 )
+
+data class ChatSuggestion(
+    val label: String,
+    val text: String,
+)
+
+data class ChatCommandOption(
+    val value: String,
+    val label: String,
+    val nextRunMillis: Long? = null,
+)
+
+data class ChatCommand(
+    val name: String,
+    val description: String,
+    val args: String? = null,
+    val options: List<ChatCommandOption> = emptyList(),
+) {
+    val takesArgs: Boolean get() = args != null
+}
+
+enum class ChatHeaderKind { WATCH, TRACKS, OTHER }
+
+enum class ChatHeaderActionKind { RUN, SYNC, OTHER }
+
+data class ChatHeaderAction(
+    val kind: ChatHeaderActionKind,
+    val label: String,
+    val watchId: String? = null,
+    val command: String? = null,
+)
+
+data class ChatStatusCount(
+    val status: String,
+    val label: String,
+    val count: Int,
+)
+
+data class ChatSessionHeader(
+    val sessionId: String,
+    val kind: ChatHeaderKind,
+    val title: String,
+    val nextRunMillis: Long? = null,
+    val running: Boolean = false,
+    val lastRunMillis: Long? = null,
+    val lastError: String? = null,
+    val counts: List<ChatStatusCount> = emptyList(),
+    val actions: List<ChatHeaderAction> = emptyList(),
+)
+
+enum class ChatRunResult { STARTED, BUSY }
 
 data class ChatPage(
     val messages: List<ChatMessage>,
@@ -112,6 +164,8 @@ sealed interface ChatEvent {
     data class SessionChanged(val session: ChatSession) : ChatEvent
 
     data class SessionRemoved(val id: String) : ChatEvent
+
+    data class HeaderChanged(val header: ChatSessionHeader) : ChatEvent
 }
 
 data class ChatPreview(

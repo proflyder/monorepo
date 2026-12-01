@@ -1,0 +1,15 @@
+{
+  "commands": [
+    {
+      "name": "run",
+      "description": "Запустить наблюдение",
+      "args": "[наблюдение]",
+      "options": [
+        { "value": "inbox", "label": "Входящие", "nextRun": 1800000000000 },
+        { "value": "", "label": "broken" }
+      ]
+    },
+    { "name": "sync", "description": "Синхронизировать треки", "future": true },
+    { "name": "", "description": "nameless" }
+  ]
+}

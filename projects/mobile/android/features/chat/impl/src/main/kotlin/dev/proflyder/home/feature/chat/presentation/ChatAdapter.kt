@@ -40,6 +40,8 @@ import dev.proflyder.home.core.model.ChatCard
 import dev.proflyder.home.core.model.ChatCardAction
 import dev.proflyder.home.feature.chat.impl.databinding.ItemChatDayBinding
 import dev.proflyder.home.feature.chat.impl.databinding.ItemChatOlderBinding
+import dev.proflyder.home.feature.chat.impl.databinding.ItemChatSuggestionsBinding
+import dev.proflyder.home.core.model.ChatSuggestion
 import dev.proflyder.home.feature.chat.impl.databinding.ItemChatTypingBinding
 import com.google.android.material.R as MaterialR
 import dev.proflyder.home.core.theme.R as ThemeR
@@ -63,6 +65,8 @@ internal open class ChatAdapterCallbacks : BaseAdapterCallback<ChatItem>() {
     open fun onLink(url: String) = Unit
 
     open fun onCardAction(card: ChatItem.Card, action: ChatCardAction) = Unit
+
+    open fun onSuggestion(suggestion: ChatSuggestion) = Unit
 }
 
 private typealias ChatHolder = BaseViewHolder<ChatItem, ViewBinding, ChatAdapterCallbacks>
@@ -80,6 +84,7 @@ internal class ChatAdapter(
         is ChatItem.Day -> TYPE_DAY
         ChatItem.Typing -> TYPE_TYPING
         ChatItem.Older -> TYPE_OLDER
+        is ChatItem.Suggestions -> TYPE_SUGGESTIONS
     }
 
     override fun onCreateHolder(inflater: LayoutInflater, parent: ViewGroup, viewType: Int): ChatHolder =
@@ -88,6 +93,7 @@ internal class ChatAdapter(
             TYPE_TYPING -> TypingHolder(ItemChatTypingBinding.inflate(inflater, parent, false), callback)
             TYPE_ALERT -> AlertHolder(ItemChatAlertBinding.inflate(inflater, parent, false), callback)
             TYPE_CARD -> CardHolder(ItemChatCardBinding.inflate(inflater, parent, false), callback)
+            TYPE_SUGGESTIONS -> SuggestionsHolder(ItemChatSuggestionsBinding.inflate(inflater, parent, false), callback)
             TYPE_OLDER -> OlderHolder(ItemChatOlderBinding.inflate(inflater, parent, false), callback)
             else -> BubbleHolder(ItemChatBubbleBinding.inflate(inflater, parent, false), callback)
         }
@@ -215,6 +221,17 @@ internal class ChatAdapter(
             button.alpha = if (card.enabled) 1f else DISABLED_ALPHA
             button.setOnClickListener { callback.onCardAction(card, action) }
             return button
+        }
+    }
+
+    private class SuggestionsHolder(
+        private val views: ItemChatSuggestionsBinding,
+        callback: ChatAdapterCallbacks,
+    ) : ChatHolder(views, callback) {
+        override fun bind(item: ChatItem) {
+            val inflater = LayoutInflater.from(views.root.context)
+            views.chatSuggestions.removeAllViews()
+            (item as ChatItem.Suggestions).suggestions.forEach { views.chatSuggestions.addView(suggestionPill(inflater, views.chatSuggestions, it, callback::onSuggestion)) }
         }
     }
 
@@ -376,6 +393,7 @@ internal class ChatAdapter(
         const val TYPE_OLDER = 3
         const val TYPE_ALERT = 4
         const val TYPE_CARD = 5
+        const val TYPE_SUGGESTIONS = 6
         const val DISABLED_ALPHA = 0.38f
         const val DIM_ALPHA = 0.25f
         const val PULSE_MILLIS = 450L

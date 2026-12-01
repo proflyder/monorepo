@@ -1,0 +1,17 @@
+{
+  "id": "m_9",
+  "sessionId": "watch-inbox",
+  "seq": 9,
+  "version": 12,
+  "role": "assistant",
+  "kind": "text",
+  "text": "Наблюдение inbox: новых 2, ожидают 0.",
+  "status": "done",
+  "createdAt": 1795129665000,
+  "updatedAt": 1795129665000,
+  "suggestions": [
+    { "label": "Показать ещё", "text": "Покажи ещё", "kind": "text" },
+    { "label": "", "text": "/run inbox", "kind": "command" },
+    { "label": "empty", "text": "" }
+  ]
+}

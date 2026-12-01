@@ -1,0 +1,22 @@
+[
+  {
+    "event": "header",
+    "data": {
+      "sessionId": "tracks",
+      "kind": "tracks",
+      "title": "Треки",
+      "running": true,
+      "counts": [
+        { "status": "waiting_me", "label": "Ждут меня", "count": 2 }
+      ],
+      "actions": [
+        { "kind": "sync", "label": "Синхронизировать", "command": "/sync" },
+        { "kind": "future", "label": "Позже" }
+      ]
+    }
+  },
+  {
+    "event": "future_event",
+    "data": { "anything": true }
+  }
+]

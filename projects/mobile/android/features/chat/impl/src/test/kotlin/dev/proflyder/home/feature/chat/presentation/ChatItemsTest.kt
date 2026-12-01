@@ -28,6 +28,32 @@ class ChatItemsTest {
     }
 
     @Test
+    fun suggestionsShowOnlyUnderTheLastSettledAssistantMessage() {
+        val offered = ChatFixtures.message("m30", 30, ChatRole.ASSISTANT, "Готово").copy(suggestions = ChatFixtures.suggestions)
+        val last = ChatItems.build(ChatTimeline(messages = ChatFixtures.conversation.dropLast(1) + offered), zone)
+        assertEquals(ChatItem.Suggestions("m30", ChatFixtures.suggestions), last.last())
+        val answered = ChatFixtures.message("m31", 31, ChatRole.USER, "Ещё")
+        assertTrue(ChatItems.build(ChatTimeline(messages = listOf(offered, answered)), zone).none { it is ChatItem.Suggestions })
+        val queued = Outgoing("c1", "Ещё", null, ChatFixtures.NOON)
+        assertTrue(ChatItems.build(ChatTimeline(messages = listOf(offered), outbox = listOf(queued)), zone).none { it is ChatItem.Suggestions })
+        val streaming = offered.copy(status = ChatStatus.STREAMING)
+        assertTrue(ChatItems.build(ChatTimeline(messages = listOf(streaming)), zone).none { it is ChatItem.Suggestions })
+    }
+
+    @Test
+    fun headerEventsReplaceTheSessionHeader() {
+        val timeline = ChatTimeline().apply(dev.proflyder.home.core.model.ChatEvent.HeaderChanged(ChatFixtures.watchHeader(running = true)))
+        assertEquals(true, timeline.header?.running)
+        val view = SessionHeaders.view(ChatFixtures.watchHeader(error = "таймаут"), ChatFixtures.NOON, zone, requested = false)
+        assertEquals(HeaderState.Failed("таймаут"), view.state)
+        assertTrue(view.actionEnabled)
+        assertEquals(false, view.copy(requested = true).actionEnabled)
+        val tomorrow = SessionHeaders.runMoment(ChatFixtures.NOON + 86_400_000, ChatFixtures.NOON, zone)
+        assertTrue(tomorrow is RunMoment.Tomorrow)
+        assertTrue(SessionHeaders.runMoment(ChatFixtures.NOON + 3 * 86_400_000, ChatFixtures.NOON, zone) is RunMoment.Later)
+    }
+
+    @Test
     fun everythingALongPressCanQuoteIsAlsoSwipeQuotable() {
         val messages = ChatFixtures.conversation + ChatFixtures.alert("m9", 9, "critical", resolved = false)
         val items = ChatItems.build(ChatTimeline(messages = messages), zone)

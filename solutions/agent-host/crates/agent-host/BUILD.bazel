@@ -337,6 +337,24 @@ rust_test(
 )
 
 rust_test(
+    name = "palette_tests",
+    size = "small",
+    srcs = ["tests/palette.rs"],
+    data = [":instance_fixture"],
+    edition = "2024",
+    env = {
+        "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
+    },
+    lint_config = ":workspace_lints",
+    deps = DEPS + [
+        ":agent_host",
+        "@crates//:http-body-util",
+        "@crates//:tempfile",
+        "@crates//:tower",
+    ],
+)
+
+rust_test(
     name = "workspace_tests",
     size = "small",
     srcs = ["tests/workspace.rs"],

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="wrap_content"
+    android:layout_height="@dimen/ds_control_s"
+    android:layout_marginTop="@dimen/chat_palette_gap"
+    android:background="@drawable/chat_bg_pill"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="@dimen/ds_pill_padding_horizontal"
+    android:paddingEnd="@dimen/ds_pill_padding_horizontal">
+
+    <TextView
+        android:id="@+id/chat_command_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:maxLines="1"
+        android:textAppearance="@style/TextAppearance.Home.PillTab"
+        android:textColor="?attr/colorOnSecondaryContainer"
+        tools:ignore="SelectableText" />
+
+    <TextView
+        android:id="@+id/chat_command_detail"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/ds_space_s"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textAppearance="?attr/textAppearanceBodySmall"
+        android:textColor="?attr/colorOnSecondaryContainer"
+        tools:ignore="SelectableText" />
+</LinearLayout>

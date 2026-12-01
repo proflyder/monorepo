@@ -27,3 +27,10 @@
 - `Message.card` (`src/cards.rs`) — интерактивная карточка; `Chat::post_card`
   и `Chat::update_card` пишут её с новой версией и событием `message`.
   Колонка `card` добавляется миграцией к старой базе.
+- `Message.suggestions` (`src/suggestions.rs`) — подсказки под сообщением.
+  `suggestions::strip` срезает строку `[[suggest: a | b]]` в конце ответа
+  модели (`finish_turn`, `finish_external`), `Chat::post_suggested` пишет
+  заметку с подсказками. Колонка `suggestions` добавляется миграцией.
+- `palette.rs` — модели палитры команд и заголовка сессии;
+  `Chat::publish_header` шлёт событие SSE `header` подписчикам сессии.
+  Неизвестные `kind` читаются как `other`.

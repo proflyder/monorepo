@@ -302,6 +302,61 @@ class ChatScreenshotTest {
         assertEquals(ChatItem.Typing, (binding.chatList.adapter as ChatAdapter).currentList.last())
     }
 
+    private fun interactive(name: String, timeline: ChatTimeline, prepare: (FragmentChatBinding) -> Unit): FragmentChatBinding =
+        render(name, AppTheme.EMERALD, timeline, prepare = prepare)
+
+    private fun header(header: dev.proflyder.home.core.model.ChatSessionHeader): (FragmentChatBinding) -> Unit = { binding ->
+        ChatSessionBar(binding) {}.render(SessionHeaders.view(header, ChatFixtures.NOON, ZoneOffset.ofHours(5), requested = false))
+    }
+
+    private val watchTimeline = ChatTimeline(
+        messages = listOf(ChatFixtures.card("m40", 40, ChatFixtures.watchCard)),
+        loaded = true,
+    )
+
+    @Test
+    fun paletteOpensAboveTheComposerAndFilters() {
+        val binding = interactive("chat_palette_filtered", watchTimeline) { binding ->
+            binding.chatInput.setText(ChatFixtures.RUN_DRAFT)
+            ChatPaletteViews(binding) {}.render(ChatPalette.entries(ChatFixtures.RUN_DRAFT, ChatFixtures.commands, ChatFixtures.NOON, ZoneOffset.ofHours(5)))
+        }
+        assertEquals(View.VISIBLE, binding.chatPalette.visibility)
+        assertEquals(2, binding.chatPalette.childCount)
+        interactive("chat_palette_open", watchTimeline) { binding ->
+            binding.chatInput.setText(ChatFixtures.SLASH_DRAFT)
+            ChatPaletteViews(binding) {}.render(ChatPalette.entries(ChatFixtures.SLASH_DRAFT, ChatFixtures.commands))
+        }
+    }
+
+    @Test
+    fun watchHeaderIdleAndRunning() {
+        val idle = interactive("chat_header_watch_idle", watchTimeline, header(ChatFixtures.watchHeader()))
+        assertEquals(View.VISIBLE, idle.chatSessionBar.visibility)
+        assertEquals("следующий запуск сегодня в 06:07", idle.chatSessionBarStatus.text.toString())
+        assertTrue(idle.chatSessionBarAction.isEnabled)
+        val running = interactive("chat_header_watch_running", watchTimeline, header(ChatFixtures.watchHeader(running = true)))
+        assertEquals("следующий запуск сегодня в 06:07 · выполняется", running.chatSessionBarStatus.text.toString())
+        assertEquals(false, running.chatSessionBarAction.isEnabled)
+        val failed = interactive("chat_header_watch_failed", watchTimeline, header(ChatFixtures.watchHeader(error = "таймаут")))
+        assertTrue(failed.chatSessionBarStatus.text.endsWith("ошибка: таймаут"))
+    }
+
+    @Test
+    fun tracksHeaderShowsCountsAndSync() {
+        val binding = interactive("chat_header_tracks", watchTimeline, header(ChatFixtures.tracksHeader))
+        assertEquals("Ждут меня 2 · Ждут других 1 · В работе 4", binding.chatSessionBarStatus.text.toString())
+        assertEquals("Синхронизировать", binding.chatSessionBarAction.text.toString())
+    }
+
+    @Test
+    fun suggestionChipsSitUnderTheLastAssistantMessage() {
+        val answer = ChatFixtures.message("m50", 50, ChatRole.ASSISTANT, "Наблюдение inbox: новых 2, ожидают 0.").copy(suggestions = ChatFixtures.suggestions)
+        val timeline = ChatTimeline(messages = ChatFixtures.conversation.take(4) + answer, loaded = true)
+        val binding = interactive("chat_suggestions", timeline) {}
+        val adapter = binding.chatList.adapter as ChatAdapter
+        assertTrue(adapter.currentList.last() is ChatItem.Suggestions)
+    }
+
     private companion object {
         const val PNG_QUALITY = 100
         const val PHOTO_WIDTH = 640
