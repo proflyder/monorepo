@@ -154,6 +154,8 @@ export function parseArgs(argv) {
     noUpdate: false,
     alwaysRefresh: false,
     timeoutMin: DEFAULT_TIMEOUT_MIN,
+    queue: null,
+    deployWait: false,
     help: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -176,6 +178,13 @@ export function parseArgs(argv) {
         args.timeoutMin = Number(value);
         index += 1;
         break;
+      case "--queue":
+        args.queue = args.pr === null ? [] : [args.pr];
+        args.pr = null;
+        break;
+      case "--deploy-wait":
+        args.deployWait = true;
+        break;
       case "--help":
       case "-h":
         args.help = true;
@@ -184,14 +193,31 @@ export function parseArgs(argv) {
         if (flag.startsWith("-")) {
           throw new Error(`unrecognized argument: ${flag}`);
         }
-        if (args.pr !== null) {
-          throw new Error(`unexpected extra argument: ${flag}`);
-        }
         if (!/^\d+$/.test(flag) || Number(flag) <= 0) {
           throw new Error(`pull request number must be a positive integer, got '${flag}'`);
         }
+        if (args.queue !== null) {
+          if (args.queue.includes(Number(flag))) {
+            throw new Error(`PR #${flag} is queued twice`);
+          }
+          args.queue.push(Number(flag));
+          break;
+        }
+        if (args.pr !== null) {
+          throw new Error(`unexpected extra argument: ${flag}`);
+        }
         args.pr = Number(flag);
     }
+  }
+  if (args.queue !== null) {
+    if (args.queue.length === 0) {
+      throw new Error("--queue needs at least one pull request number");
+    }
+    if (args.dryRun || args.noUpdate) {
+      throw new Error("--queue does not support --dry-run or --no-update");
+    }
+  } else if (args.deployWait) {
+    throw new Error("--deploy-wait works only with --queue");
   }
   return args;
 }
@@ -495,6 +521,7 @@ export async function runSafeMerge(options) {
     compareWaitMs = DEFAULT_COMPARE_WAIT_MS,
     deployWaitMs = DEFAULT_DEPLOY_WAIT_MS,
     deployPollMs = DEFAULT_DEPLOY_POLL_MS,
+    lookupDeploy = true,
     now = Date.now,
     sleep = defaultSleep,
     log = console.log,
@@ -824,6 +851,9 @@ export async function runSafeMerge(options) {
       sleep,
     });
     log(`merged as ${sha}`);
+    if (!lookupDeploy) {
+      return { status: "merged", head: pull.head, sha, deployRun: null };
+    }
     const deployRun = await findDeployRun({
       exec,
       repository,
@@ -844,6 +874,218 @@ export async function runSafeMerge(options) {
     }
     return { status: "merged", head: pull.head, sha, deployRun };
   }
+}
+
+async function waitForDeployConclusion({ exec, run, timeoutMs, pollMs, now, sleep }) {
+  const deadline = now() + timeoutMs;
+  for (;;) {
+    const view = ghJson(
+      exec,
+      ["run", "view", String(run.databaseId), "--json", "status,conclusion,url"],
+      `deploy-home run ${run.databaseId}`,
+    );
+    if (String(view.status || "").toLowerCase() === "completed") {
+      return view.conclusion || "unknown";
+    }
+    if (now() >= deadline) {
+      return `still ${view.status || "pending"} after ${Math.round(timeoutMs / 60_000)} min`;
+    }
+    await sleep(pollMs);
+  }
+}
+
+export async function runQueue(options) {
+  const {
+    prs,
+    repository,
+    exec,
+    deployWait = false,
+    alwaysRefresh = false,
+    timeoutMin = DEFAULT_TIMEOUT_MIN,
+    pollMs = DEFAULT_POLL_MS,
+    updateWaitMs = DEFAULT_UPDATE_WAIT_MS,
+    deployWaitMs = DEFAULT_DEPLOY_WAIT_MS,
+    deployPollMs = DEFAULT_DEPLOY_POLL_MS,
+    now = Date.now,
+    sleep = defaultSleep,
+    log = console.log,
+    mergeOne = runSafeMerge,
+  } = options;
+  if (!Array.isArray(prs) || prs.length === 0) {
+    throw new Error("a queue of pull request numbers is required");
+  }
+  if (typeof exec !== "function") {
+    throw new Error("exec is required");
+  }
+
+  const merged = [];
+  const skipped = new Map();
+  const done = new Set();
+  const say = (pr, message) => log(`#${pr} ${message}`);
+  const skip = (pr, reason) => {
+    skipped.set(pr, reason);
+    say(pr, `skipped: ${reason}`);
+  };
+
+  async function bringUpToDate(pr) {
+    let pull;
+    try {
+      pull = checkPull(prView(exec, pr));
+    } catch (error) {
+      skip(pr, error.message);
+      return false;
+    }
+    const behind = behindBy(exec, repository, pull.head);
+    if (behind === 0) {
+      say(pr, `up to date at ${pull.head.slice(0, 12)}`);
+      return true;
+    }
+    try {
+      exec("gh", ["pr", "update-branch", String(pr)]);
+    } catch (error) {
+      skip(pr, `cannot update from ${BASE_BRANCH} (conflict?): ${error.message}`);
+      return false;
+    }
+    try {
+      const head = await waitForNewHead({
+        exec,
+        pr,
+        oldHead: pull.head,
+        waitMs: updateWaitMs,
+        pollMs,
+        now,
+        sleep,
+        log: () => {},
+      });
+      say(pr, `updated: ${pull.head.slice(0, 12)} -> ${String(head).slice(0, 12)} (+${behind} from ${BASE_BRANCH})`);
+    } catch (error) {
+      say(pr, `update requested, head not moved yet: ${error.message}`);
+    }
+    return true;
+  }
+
+  async function refreshOthers() {
+    for (const other of prs) {
+      if (!done.has(other)) {
+        await bringUpToDate(other);
+      }
+    }
+  }
+
+  async function attempt(pr) {
+    try {
+      const pull = checkPull(prView(exec, pr));
+      const checks = readChecks(exec, repository, pull.head);
+      say(pr, `ci state at ${pull.head.slice(0, 12)}: ${checks.state} (${checks.reason})`);
+      const result = await mergeOne({
+        pr,
+        repository,
+        exec,
+        alwaysRefresh,
+        timeoutMin,
+        pollMs,
+        updateWaitMs,
+        lookupDeploy: false,
+        now,
+        sleep,
+        log: (line) => say(pr, line),
+      });
+      done.add(pr);
+      skipped.delete(pr);
+      say(pr, `merged as ${result.sha}`);
+      const entry = { pr, sha: result.sha, deployRun: null };
+      merged.push(entry);
+      await refreshOthers();
+      if (deployWait) {
+        entry.deployRun = await findDeployRun({
+          exec,
+          repository,
+          sha: result.sha,
+          waitMs: deployWaitMs,
+          pollMs: deployPollMs,
+          now,
+          sleep,
+        });
+        say(pr, `deploy-home: ${entry.deployRun?.url || `not started yet for ${result.sha}`}`);
+      }
+    } catch (error) {
+      skip(pr, error.message);
+    }
+  }
+
+  for (const pr of prs) {
+    say(pr, "queued");
+  }
+  for (const pr of prs) {
+    try {
+      exec("gh", ["pr", "ready", String(pr)]);
+      say(pr, "ready for review");
+    } catch (error) {
+      say(pr, `gh pr ready failed: ${error.message}`);
+    }
+    await bringUpToDate(pr);
+  }
+
+  for (const pr of prs) {
+    if (!skipped.has(pr)) {
+      await attempt(pr);
+    }
+  }
+
+  for (const pr of prs.filter((candidate) => skipped.has(candidate))) {
+    let checks;
+    try {
+      const pull = checkPull(prView(exec, pr));
+      checks = readChecks(exec, repository, pull.head);
+    } catch (error) {
+      skip(pr, `retry: ${error.message}`);
+      continue;
+    }
+    if (checks.state === "fail") {
+      skip(pr, `retry: ${checks.reason}`);
+      continue;
+    }
+    say(pr, `retrying: ${checks.reason}`);
+    await attempt(pr);
+  }
+
+  if (deployWait) {
+    for (const entry of merged) {
+      if (!entry.deployRun) {
+        entry.deployRun = await findDeployRun({
+          exec,
+          repository,
+          sha: entry.sha,
+          waitMs: deployWaitMs,
+          pollMs: deployPollMs,
+          now,
+          sleep,
+        });
+      }
+      if (!entry.deployRun?.databaseId) {
+        say(entry.pr, `deploy-home: no run found for ${entry.sha}`);
+        continue;
+      }
+      entry.deployConclusion = await waitForDeployConclusion({
+        exec,
+        run: entry.deployRun,
+        timeoutMs: timeoutMin * 60_000,
+        pollMs,
+        now,
+        sleep,
+      });
+      say(entry.pr, `deploy-home ${entry.deployRun.url}: ${entry.deployConclusion}`);
+    }
+  }
+
+  const skippedList = prs
+    .filter((pr) => skipped.has(pr))
+    .map((pr) => ({ pr, reason: skipped.get(pr) }));
+  log(
+    `queue done: merged ${merged.map((entry) => `#${entry.pr}`).join(" ") || "none"}; ` +
+      `skipped ${skippedList.map((entry) => `#${entry.pr}`).join(" ") || "none"}`,
+  );
+  return { merged, skipped: skippedList };
 }
 
 export function spawnExec(command, args, options = {}) {
@@ -877,10 +1119,22 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   if (args.help) {
     console.log(
       "usage: safe-merge.mjs <pr> [--dry-run] [--no-update] [--always-refresh] [--timeout <min>]\n" +
+        "       safe-merge.mjs --queue <pr> <pr>... [--deploy-wait] [--always-refresh] [--timeout <min>]\n" +
         "  merge a PR into develop only when ci-ok ran on the tree that lands;\n" +
         "  a disjoint PR with green ci-ok merges without an update-branch refresh",
     );
     return 0;
+  }
+  if (args.queue !== null) {
+    const outcome = await runQueue({
+      prs: args.queue,
+      repository: repositoryName(spawnExec, env),
+      exec: spawnExec,
+      deployWait: args.deployWait,
+      alwaysRefresh: args.alwaysRefresh,
+      timeoutMin: args.timeoutMin,
+    });
+    return outcome.skipped.length === 0 ? 0 : 1;
   }
   if (args.pr === null) {
     throw new Error(
