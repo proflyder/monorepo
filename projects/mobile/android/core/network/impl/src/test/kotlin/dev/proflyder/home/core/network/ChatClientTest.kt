@@ -5,7 +5,10 @@ import dev.proflyder.home.core.config.ConnectionSettingsStore
 import dev.proflyder.home.core.config.TokenStatus
 import dev.proflyder.home.core.endpoint.EndpointParseResult
 import dev.proflyder.home.core.endpoint.ServerEndpoint
+import dev.proflyder.home.core.model.ChatActionStyle
 import dev.proflyder.home.core.model.ChatAttachmentKind
+import dev.proflyder.home.core.model.ChatCardReply
+import dev.proflyder.home.core.model.ChatCardState
 import dev.proflyder.home.core.model.ChatEvent
 import dev.proflyder.home.core.model.ChatKind
 import dev.proflyder.home.core.model.ChatRole
@@ -153,6 +156,37 @@ class ChatClientTest {
         assertEquals(ChatKind.VOICE, message.kind)
         assertEquals("включи свет в гостиной", message.transcript)
         assertEquals("f_0001", message.attachments.single().id)
+    }
+
+    @Test
+    fun aCardMapsItsFieldsAndIgnoresUnknownOnes() = runBlocking {
+        server.enqueue(MockResponse().setBody(fixture("card_action")))
+        val message = (client().act("m_1", "reply-edit", "Later.") as Outcome.Success).value
+        val request = server.takeRequest()
+        assertEquals("/api/chat/messages/m_1/actions/reply-edit", request.path)
+        assertEquals("POST", request.method)
+        assertEquals("Later.", Json.parseToJsonElement(request.body.readUtf8()).jsonObject.getValue("text").jsonPrimitive.content)
+        val card = checkNotNull(message.card)
+        assertEquals("Item a", card.title)
+        assertEquals("Needs an answer", card.meta)
+        assertEquals(listOf("reply-send", "reply-skip", "future"), card.actions.map { it.id })
+        assertEquals(
+            listOf(ChatActionStyle.PRIMARY, ChatActionStyle.DANGER, ChatActionStyle.SECONDARY),
+            card.actions.map { it.style },
+        )
+        assertEquals("Send it?", card.actions[0].confirm)
+        assertEquals(ChatCardReply("#support", "Tomorrow."), card.reply)
+        assertEquals(ChatCardState.EXPIRED, card.state)
+        assertEquals("Gone", card.stateNote)
+        assertEquals(listOf("https://example.org/1"), card.links.map { it.url })
+    }
+
+    @Test
+    fun anActionWithoutTextSendsAnEmptyBody() = runBlocking {
+        server.enqueue(MockResponse().setBody(fixture("plain_action")))
+        val message = (client().act("m_2", "reply-skip") as Outcome.Success).value
+        assertEquals("{}", server.takeRequest().body.readUtf8())
+        assertNull(message.card)
     }
 
     @Test

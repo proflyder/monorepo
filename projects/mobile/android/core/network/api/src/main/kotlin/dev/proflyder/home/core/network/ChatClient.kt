@@ -31,6 +31,8 @@ interface ChatClient {
 
     suspend fun stop(id: String): Outcome<ChatMessage>
 
+    suspend fun act(messageId: String, action: String, text: String? = null): Outcome<ChatMessage>
+
     suspend fun sessions(archived: Boolean): Outcome<List<ChatSession>>
 
     suspend fun createSession(title: String?): Outcome<ChatSession>

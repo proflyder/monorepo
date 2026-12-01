@@ -1,6 +1,12 @@
 package dev.proflyder.home.core.network
 
+import dev.proflyder.home.core.model.ChatActionStyle
 import dev.proflyder.home.core.model.ChatAlert
+import dev.proflyder.home.core.model.ChatCard
+import dev.proflyder.home.core.model.ChatCardAction
+import dev.proflyder.home.core.model.ChatCardLink
+import dev.proflyder.home.core.model.ChatCardReply
+import dev.proflyder.home.core.model.ChatCardState
 import dev.proflyder.home.core.model.ChatAttachment
 import dev.proflyder.home.core.model.ChatAttachmentKind
 import dev.proflyder.home.core.model.ChatEvent
@@ -68,6 +74,43 @@ internal data class ChatAlertDto(
 )
 
 @Serializable
+internal data class ChatCardLinkDto(
+    val label: String = "",
+    val url: String = "",
+)
+
+@Serializable
+internal data class ChatCardActionDto(
+    val id: String = "",
+    val label: String = "",
+    val style: String = "",
+    val confirm: String? = null,
+)
+
+@Serializable
+internal data class ChatCardReplyDto(
+    val label: String = "",
+    val draft: String = "",
+)
+
+@Serializable
+internal data class ChatCardDto(
+    val title: String = "",
+    val meta: String? = null,
+    val body: String = "",
+    val links: List<ChatCardLinkDto> = emptyList(),
+    val actions: List<ChatCardActionDto> = emptyList(),
+    val reply: ChatCardReplyDto? = null,
+    val state: String = "",
+    val stateNote: String? = null,
+)
+
+@Serializable
+internal data class ChatActionRequestDto(
+    val text: String? = null,
+)
+
+@Serializable
 internal data class ChatMessageDto(
     val id: String = "",
     val sessionId: String = "",
@@ -85,6 +128,7 @@ internal data class ChatMessageDto(
     val attachments: List<ChatAttachmentDto> = emptyList(),
     val transcript: String? = null,
     val alert: ChatAlertDto? = null,
+    val card: ChatCardDto? = null,
 )
 
 @Serializable
@@ -177,6 +221,13 @@ internal interface ChatApi {
     @POST("v1/chat/messages/{id}/stop")
     suspend fun stop(@Path("id") id: String, @Body body: EmptyBody): Outcome<ChatMessageDto>
 
+    @POST("api/chat/messages/{id}/actions/{action}")
+    suspend fun act(
+        @Path("id") id: String,
+        @Path("action") action: String,
+        @Body body: ChatActionRequestDto,
+    ): Outcome<ChatMessageDto>
+
     @Idempotent
     @GET("v1/chat/sessions")
     suspend fun sessions(@Query("archived") archived: Boolean): Outcome<ChatSessionListDto>
@@ -238,6 +289,29 @@ internal fun String.toChatStatus(): ChatStatus = when (this) {
     else -> ChatStatus.DONE
 }
 
+internal fun String.toCardState(): ChatCardState = when (this) {
+    "", "open" -> ChatCardState.OPEN
+    "done" -> ChatCardState.DONE
+    else -> ChatCardState.EXPIRED
+}
+
+internal fun String.toActionStyle(): ChatActionStyle = when (this) {
+    "primary" -> ChatActionStyle.PRIMARY
+    "danger" -> ChatActionStyle.DANGER
+    else -> ChatActionStyle.SECONDARY
+}
+
+internal fun ChatCardDto.toDomain(): ChatCard = ChatCard(
+    title = title,
+    meta = meta?.takeIf { it.isNotBlank() },
+    body = body,
+    links = links.filter { it.url.isNotBlank() }.map { ChatCardLink(it.label.ifBlank { it.url }, it.url) },
+    actions = actions.filter { it.id.isNotBlank() }.map { ChatCardAction(it.id, it.label, it.style.toActionStyle(), it.confirm) },
+    reply = reply?.let { ChatCardReply(it.label, it.draft) },
+    state = state.toCardState(),
+    stateNote = stateNote?.takeIf { it.isNotBlank() },
+)
+
 internal fun ChatMessageDto.toDomain(): ChatMessage = ChatMessage(
     id = id,
     sessionId = sessionId,
@@ -269,6 +343,7 @@ internal fun ChatMessageDto.toDomain(): ChatMessage = ChatMessage(
             runbookUrl = it.runbookUrl,
         )
     },
+    card = card?.toDomain(),
 )
 
 internal fun ChatSessionDto.toDomain(): ChatSession = ChatSession(
@@ -349,6 +424,9 @@ class HttpChatClient(private val http: HomeHttp) : ChatClient {
 
     override suspend fun stop(id: String): Outcome<ChatMessage> =
         api.stop(id, EmptyBody).mapResult { it.toDomain() }
+
+    override suspend fun act(messageId: String, action: String, text: String?): Outcome<ChatMessage> =
+        api.act(messageId, action, ChatActionRequestDto(text)).mapResult { it.toDomain() }
 
     override suspend fun sessions(archived: Boolean): Outcome<List<ChatSession>> =
         api.sessions(archived).mapResult { list -> list.sessions.map { it.toDomain() } }

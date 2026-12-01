@@ -1,3 +1,4 @@
+mod cards;
 mod catalog;
 mod completions;
 mod sessions;
@@ -89,6 +90,10 @@ pub fn router(state: Shared) -> Router {
                 .delete(sessions::delete),
         )
         .route("/api/sessions/{id}/messages", get(sessions::messages))
+        .route(
+            "/api/chat/messages/{id}/actions/{action}",
+            post(cards::press),
+        )
         .route("/api/compaction/run", post(run_compaction))
         .route("/api/watches", get(watches::list))
         .route("/api/watches/{id}/run", post(watches::run))

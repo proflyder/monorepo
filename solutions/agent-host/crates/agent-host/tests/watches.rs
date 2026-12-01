@@ -687,6 +687,7 @@ fn digest_card(summary: &str) -> Card {
         text: agent_host::watch::card_text(&item, None),
         actions: vec![("draft".to_owned(), "Draft a reply".to_owned())],
         reply_to: Some(7),
+        view: home_chat::model::Card::default(),
     }
 }
 

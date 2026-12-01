@@ -128,6 +128,83 @@ class ChatScreenshotTest {
         loaded = true,
     )
 
+    private var lastBinding: FragmentChatBinding? = null
+
+    private fun cards(card: dev.proflyder.home.core.model.ChatCard): ChatTimeline = ChatTimeline(
+        messages = listOf(ChatFixtures.card("m40", 40, card)),
+        loaded = true,
+    )
+
+    private fun renderCard(name: String, card: dev.proflyder.home.core.model.ChatCard): List<com.google.android.material.button.MaterialButton> {
+        val binding = render(name, AppTheme.EMERALD, cards(card), prepare = {})
+        lastBinding = binding
+        val group = binding.chatList.findViewById<android.view.ViewGroup>(R.id.chat_card_actions)
+        assertEquals(card.title, binding.chatList.findViewById<android.widget.TextView>(R.id.chat_card_title).text.toString())
+        return (0 until group.childCount).map { group.getChildAt(it) as com.google.android.material.button.MaterialButton }
+    }
+
+    @Test
+    fun watchCardWithThreeActions() {
+        val buttons = renderCard("chat-card-watch-emerald", ChatFixtures.watchCard)
+        assertEquals(listOf("Черновик ответа", "Объяснить", "В трек"), buttons.map { it.text.toString() })
+        assertTrue(buttons.all { it.isEnabled })
+    }
+
+    @Test
+    fun replyCardShowsTheDraftAsAQuote() {
+        val buttons = renderCard("chat-card-reply-emerald", ChatFixtures.replyCard)
+        assertEquals(listOf("Отправить", "Изменить", "Не отвечать"), buttons.map { it.text.toString() })
+    }
+
+    @Test
+    fun trackCardWithFourButtons() {
+        val buttons = renderCard("chat-card-track-emerald", ChatFixtures.trackCard)
+        assertEquals(4, buttons.size)
+    }
+
+    @Test
+    fun doneCardHidesItsButtonsAndShowsTheNote() {
+        val buttons = renderCard("chat-card-done-emerald", ChatFixtures.doneCard)
+        assertTrue(buttons.isEmpty())
+        assertEquals(
+            ChatFixtures.doneCard.stateNote,
+            lastBinding?.chatList?.findViewById<android.widget.TextView>(R.id.chat_card_state)?.text?.toString(),
+        )
+    }
+
+    @Test
+    fun expiredCardHidesItsButtons() {
+        val expired = ChatFixtures.replyCard.copy(state = dev.proflyder.home.core.model.ChatCardState.EXPIRED, stateNote = null)
+        assertTrue(renderCard("chat-card-expired-emerald", expired).isEmpty())
+    }
+
+    private fun replyAfterSend(note: String, vararg ids: String) = ChatFixtures.replyCard.copy(
+        actions = (ChatFixtures.replyCard.actions + dev.proflyder.home.core.model.ChatCardAction("to-track", "В трек"))
+            .filter { it.id in ids },
+        stateNote = note,
+    )
+
+    @Test
+    fun sendingReplyHidesAllReplyButtonsAndKeepsOthers() {
+        val buttons = renderCard("chat-card-sending-emerald", replyAfterSend("Отправка ответа…", "to-track"))
+        assertEquals(listOf("В трек"), buttons.map { it.text.toString() })
+    }
+
+    @Test
+    fun sentReplyShowsTheNoteWithoutReplyButtons() {
+        val buttons = renderCard("chat-card-sent-emerald", replyAfterSend("Ответ отправлен", "to-track"))
+        assertEquals(listOf("В трек"), buttons.map { it.text.toString() })
+        assertEquals("Ответ отправлен", lastBinding?.chatList?.findViewById<android.widget.TextView>(R.id.chat_card_state)?.text?.toString())
+    }
+
+    @Test
+    fun failedSendBringsBackSendAndEdit() {
+        val card = replyAfterSend("Не удалось отправить: канал в архиве", "reply-send", "reply-edit", "to-track")
+        val buttons = renderCard("chat-card-send-failed-emerald", card)
+        assertEquals(listOf("Отправить", "Изменить", "В трек"), buttons.map { it.text.toString() })
+        assertTrue(buttons.all { it.isEnabled })
+    }
+
     @Test
     fun digestCardInEmerald() {
         val binding = render("chat-digest-card-emerald", AppTheme.EMERALD, digest(), prepare = {})

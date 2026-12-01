@@ -221,6 +221,43 @@ pub fn card_text(track: &Track, now: i64) -> String {
     lines.join("\n")
 }
 
+#[must_use]
+pub fn card_view(track: &Track, now: i64, actions: &[(String, String)]) -> home_chat::model::Card {
+    let meta = fill(
+        text::META_LINE,
+        &[
+            ("status", status_label(track.status)),
+            ("updated", &updated_text(track.updated, now)),
+        ],
+    );
+    let next = track.next_step.trim();
+    let open = TrackStatus::OPEN.contains(&track.status);
+    home_chat::model::Card {
+        title: shown_title(track).to_owned(),
+        meta: Some(meta),
+        body: if next.is_empty() {
+            String::new()
+        } else {
+            fill(text::NEXT_LINE, &[("next", next)])
+        },
+        links: crate::cards::links_of(&track.links),
+        actions: crate::cards::actions_of(actions),
+        reply: track.open_reply().map(|reply| {
+            let reply = reply.reply();
+            home_chat::model::CardReply {
+                label: watch::reply_place(&reply),
+                draft: reply.draft.trim().to_owned(),
+            }
+        }),
+        state: if open {
+            home_chat::model::CardState::Open
+        } else {
+            home_chat::model::CardState::Done
+        },
+        state_note: None,
+    }
+}
+
 fn summary_line(track: &Track) -> String {
     let id = source_url(track).map_or_else(
         || track.id.clone(),
@@ -321,7 +358,8 @@ impl Tracks {
         *self.delivery.lock().unwrap_or_else(PoisonError::into_inner) = Some(delivery);
     }
 
-    fn delivery(&self) -> Option<Arc<dyn Delivery>> {
+    #[must_use]
+    pub fn delivery(&self) -> Option<Arc<dyn Delivery>> {
         self.delivery
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -350,17 +388,25 @@ impl Tracks {
     }
 
     pub async fn show(&self, track: &Track, reply_to: Option<i64>) -> Option<i64> {
-        let text = card_text(track, self.now());
-        let _posted = self.chat.post(SESSION, &text);
-        let delivery = self.delivery()?;
+        let now = self.now();
+        let actions = Self::actions(track);
         let card = Card {
             watch: SERVER.to_owned(),
             key: track.id.clone(),
-            text,
-            actions: Self::actions(track),
+            text: card_text(track, now),
+            view: card_view(track, now, &actions),
+            actions,
             reply_to,
         };
-        let message = delivery.card(&card).await?;
+        let message = crate::cards::publish(
+            &self.host,
+            &self.chat,
+            self.delivery(),
+            SESSION,
+            &card,
+            false,
+        )
+        .await?;
         if let Err(error) = self.store.bind_card(message, &track.id) {
             eprintln!(
                 "{}",
@@ -396,6 +442,7 @@ impl Tracks {
                 text: summary,
                 actions: Vec::new(),
                 reply_to: None,
+                view: home_chat::model::Card::default(),
             };
             let _sent = delivery.card(&card).await;
         }
@@ -498,18 +545,39 @@ impl Tracks {
         }
     }
 
+    pub fn reopen_reply(&self, card: i64) -> bool {
+        self.store
+            .card(card)
+            .is_some_and(|id| self.store.reopen_reply(&id, self.now()).is_ok())
+    }
+
     pub fn begin_edit(&self, card: i64, prompt: i64) -> bool {
         self.owns(card) && self.store.begin_edit(card, prompt).is_ok()
     }
 
     pub async fn replace_draft(&self, message: i64, draft: &str) -> bool {
-        let Ok(Some(id)) = self.store.take_edit(message) else {
+        let Some(card) = self.store.edit_card(message) else {
+            return false;
+        };
+        let Ok(Some(_)) = self.store.take_edit(message) else {
+            return false;
+        };
+        self.edit_draft(card, draft).await
+    }
+
+    pub async fn edit_draft(&self, card: i64, draft: &str) -> bool {
+        let Some(id) = self.store.card(card) else {
             return false;
         };
         let Ok(Some(track)) = self.store.set_draft(&id, draft, self.now()) else {
             return false;
         };
-        self.show(&track, Some(message)).await;
+        self.show(&track, Some(card)).await;
+        crate::cards::settle(&self.host, &self.chat, self.delivery(), card, |view| {
+            view.without(&crate::cards::REPLY_ACTIONS)
+                .noted(watch::text::DRAFT_UPDATED_MARK)
+        })
+        .await;
         true
     }
 

@@ -1601,3 +1601,127 @@ async fn unconfigured_system_sessions_are_retired_with_their_history() {
         .expect("ensured");
     assert!(again.pinned && !again.archived);
 }
+
+fn sample_card() -> super::cards::Card {
+    serde_json::from_value(json!({
+        "title": "Release train",
+        "meta": "Needs review",
+        "body": "**Build** failed: `test_a`",
+        "links": [{ "label": "PR 552", "url": "https://git.example.org/pr/552" }],
+        "actions": [
+            { "id": "reply-send", "label": "Send", "style": "primary", "confirm": "Send the reply?" },
+            { "id": "reply-skip", "label": "Skip" },
+        ],
+        "reply": { "label": "#releases", "draft": "On it." },
+    }))
+    .expect("card")
+}
+
+#[test]
+fn cards_read_unknown_fields_and_values_forward_compatibly() {
+    let card: super::cards::Card = serde_json::from_value(json!({
+        "title": "T",
+        "future": { "nested": true },
+        "state": "archived-later",
+        "actions": [{ "id": "a", "label": "A", "style": "glowing", "extra": 1 }],
+        "links": [{ "label": "L", "url": "https://example.org", "icon": "x" }],
+    }))
+    .expect("card");
+    assert_eq!(card.state, super::cards::CardState::Expired);
+    assert_eq!(card.actions[0].style, super::cards::ActionStyle::Secondary);
+    assert_eq!(card.links[0].url, "https://example.org");
+    let minimal: super::cards::Card = serde_json::from_value(json!({})).expect("minimal");
+    assert_eq!(minimal.state, super::cards::CardState::Open);
+    assert!(minimal.actions.is_empty());
+    let encoded = serde_json::to_value(sample_card()).expect("json");
+    assert_eq!(encoded["state"], "open");
+    assert_eq!(encoded["actions"][0]["style"], "primary");
+    assert_eq!(encoded["actions"][1]["style"], "secondary");
+    assert!(encoded.get("stateNote").is_none());
+    assert!(encoded["actions"][1].get("confirm").is_none());
+}
+
+#[tokio::test]
+async fn messages_without_a_card_keep_their_old_shape() {
+    let store = Arc::new(Store::in_memory().expect("store"));
+    let chat = chat_with(Arc::clone(&store), ScriptedTurns::with(vec![]));
+    let note = chat.post(DEFAULT_SESSION, "plain").expect("post");
+    let encoded = serde_json::to_value(&note).expect("json");
+    assert!(encoded.get("card").is_none());
+    let old: super::model::Message = serde_json::from_value(json!({
+        "id": "x", "sessionId": "s", "seq": 1, "version": 1, "role": "assistant", "kind": "text",
+        "text": "t", "status": "done", "createdAt": 0, "updatedAt": 0, "unknown": [1, 2]
+    }))
+    .expect("old message");
+    assert!(old.card.is_none());
+}
+
+#[tokio::test]
+async fn card_updates_bump_the_version_and_reach_subscribers() {
+    let store = Arc::new(Store::in_memory().expect("store"));
+    let chat = chat_with(Arc::clone(&store), ScriptedTurns::with(vec![]));
+    let card = sample_card();
+    let posted = chat
+        .post_card(DEFAULT_SESSION, "Release train (plain)", &card, false)
+        .expect("post");
+    assert_eq!(posted.card.as_ref(), Some(&card));
+    assert_eq!(posted.text, "Release train (plain)");
+    let mut events = chat.subscribe();
+    let done = card
+        .clone()
+        .without(&["reply-send", "reply-skip"])
+        .settled(super::cards::CardState::Done, Some("Sent".to_owned()));
+    let updated = chat.update_card(&posted.id, None, &done).expect("update");
+    assert!(updated.version > posted.version);
+    assert_eq!(updated.text, posted.text);
+    assert_eq!(
+        updated.card.as_ref().map(|card| card.state),
+        Some(super::cards::CardState::Done)
+    );
+    let Ok(Event::Message(seen)) = events.recv().await else {
+        panic!("no message event");
+    };
+    assert_eq!(seen.id, posted.id);
+    assert_eq!(
+        seen.card.and_then(|card| card.state_note).as_deref(),
+        Some("Sent")
+    );
+    let after = chat.snapshot(posted.version).expect("snapshot");
+    assert_eq!(after.len(), 1);
+    assert_eq!(chat.message(&posted.id).expect("read").card, updated.card);
+    assert_eq!(
+        chat.update_card("missing", None, &done).err(),
+        Some(ErrorKey::ChatNotFound)
+    );
+    let page = chat.page(None, None).expect("page");
+    let encoded = serde_json::to_value(&page.messages[0]).expect("json");
+    assert_eq!(encoded["card"]["stateNote"], "Sent");
+    assert_eq!(encoded["card"]["state"], "done");
+}
+
+#[test]
+fn the_card_column_is_added_to_an_existing_database() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("chat.db");
+    {
+        let connection = rusqlite::Connection::open(&path).expect("open");
+        connection
+            .execute_batch(
+                "CREATE TABLE chat_messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, \
+                 version INTEGER NOT NULL, client_id TEXT UNIQUE, role TEXT NOT NULL, kind TEXT NOT NULL, \
+                 text TEXT NOT NULL, reply_to TEXT, request_id TEXT, status TEXT NOT NULL, error TEXT, \
+                 created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+                 INSERT INTO chat_messages (id, version, role, kind, text, status, created_at, updated_at) \
+                 VALUES ('old', 1, 'assistant', 'text', 'hello', 'done', 1, 1);",
+            )
+            .expect("legacy schema");
+    }
+    let store = Store::open(&path).expect("migrated");
+    let old = store.get("old").expect("get").expect("old");
+    assert!(old.card.is_none());
+    let updated = store
+        .update_card("old", Some("hello again"), &sample_card(), 2)
+        .expect("update");
+    assert_eq!(updated.card, Some(sample_card()));
+    assert_eq!(updated.text, "hello again");
+}
