@@ -9,16 +9,22 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::InstanceConfig;
 use crate::host::Host;
-use crate::watch::{CHANNEL_PREFIX, WatchConfig};
+use crate::watch::{CHANNEL_PREFIX, ChatRef, WatchConfig};
 
 pub const POLL: Duration = Duration::from_secs(10);
 pub const IDLE_WAIT_LIMIT: Duration = Duration::from_secs(600);
 const WATCHES_KEY: &str = "watches";
+const CHAT_KEY: &str = "chat";
+const ALERTS_KEY: &str = "alerts";
+const TELEGRAM_CHAT_KEY: &str = "telegram_chat";
 
 #[derive(Clone, Debug)]
 pub enum Decision {
     Unchanged,
-    Watches(Vec<WatchConfig>),
+    Live {
+        watches: Vec<WatchConfig>,
+        alerts_chat: Option<ChatRef>,
+    },
     Restart(String),
     Invalid(String),
 }
@@ -53,6 +59,12 @@ fn tree_without_watches(text: &str) -> Option<Value> {
     let mut tree: Value = serde_saphyr::from_str(text).ok()?;
     if let Value::Object(map) = &mut tree {
         map.remove(WATCHES_KEY);
+        if let Some(Value::Object(alerts)) = map
+            .get_mut(CHAT_KEY)
+            .and_then(|chat| chat.get_mut(ALERTS_KEY))
+        {
+            alerts.remove(TELEGRAM_CHAT_KEY);
+        }
     }
     Some(tree)
 }
@@ -101,7 +113,15 @@ pub fn decide(
     if watch_channels(running) != watch_channels(&candidate) {
         return Decision::Restart("watch channels, models or tools changed".into());
     }
-    Decision::Watches(candidate.watches)
+    let alerts_chat = candidate
+        .chat
+        .alerts
+        .as_ref()
+        .and_then(|alerts| alerts.telegram_chat.clone());
+    Decision::Live {
+        watches: candidate.watches,
+        alerts_chat,
+    }
 }
 
 impl ConfigReload {
@@ -156,15 +176,9 @@ impl ConfigReload {
             loaded.text.clone()
         };
         let decision = decide(&self.host.config, &old_text, &text, self.candidate());
-        let current = self.host.watches.get().map(|watches| watches.configs());
-        let decision = match (decision, current) {
-            (Decision::Watches(next), Some(_)) => Decision::Watches(next),
-            (Decision::Watches(_), None) => Decision::Unchanged,
-            (other, _) => other,
-        };
         let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
         match &decision {
-            Decision::Unchanged | Decision::Watches(_) => {
+            Decision::Unchanged | Decision::Live { .. } => {
                 loaded.revision = revision(&text);
                 loaded.text = text;
                 loaded.loaded_at = Some(now);
@@ -181,16 +195,27 @@ impl ConfigReload {
             }
         }
         drop(loaded);
-        if let Decision::Watches(next) = &decision
-            && let Some(watches) = self.host.watches.get()
+        if let Decision::Live {
+            watches: next,
+            alerts_chat,
+        } = &decision
         {
-            watches.replace(next.clone());
-            let checked = Arc::clone(watches);
-            tokio::spawn(async move { checked.check_targets().await });
+            if let Some(watches) = self.host.watches.get() {
+                watches.replace(next.clone());
+                let checked = Arc::clone(watches);
+                tokio::spawn(async move { checked.check_targets().await });
+            }
+            if let Some(alerts) = self.host.alerts.get()
+                && alerts.target() != *alerts_chat
+            {
+                alerts.set_target(alerts_chat.clone());
+                let checked = Arc::clone(alerts);
+                tokio::spawn(async move { checked.check().await });
+            }
         }
         let event = match &decision {
             Decision::Unchanged => return decision,
-            Decision::Watches(_) => json!({ "event": "config_reloaded", "scope": "watches" }),
+            Decision::Live { .. } => json!({ "event": "config_reloaded", "scope": "live" }),
             Decision::Restart(reason) => {
                 json!({ "event": "config_restart_pending", "reason": reason })
             }

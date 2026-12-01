@@ -1,3 +1,4 @@
+pub mod alert_relay;
 pub mod api;
 pub mod bb_tools;
 pub mod cards;
@@ -27,6 +28,7 @@ pub mod sessions;
 pub mod smoke;
 pub mod store;
 pub mod telegram;
+pub mod threads;
 pub mod tracks;
 pub mod watch;
 pub mod workspace;
@@ -316,6 +318,21 @@ pub async fn serve(
                 edit_interval: Duration::from_millis(telegram.edit_interval_ms),
             },
         );
+        let threads = threads::Threads::new(bot.client(), Arc::clone(&host.store));
+        let _ = host.threads.set(Arc::clone(&threads));
+        if let Some(alerts) = &config.chat.alerts {
+            let relay = alert_relay::AlertRelay::new(
+                Arc::clone(&host.store),
+                Arc::new(telegram::TelegramDelivery::new(bot.client(), owner)),
+                owner,
+                alerts.telegram_chat.clone(),
+                Some(Arc::clone(&threads)),
+            );
+            let _ = host.alerts.set(Arc::clone(&relay));
+            let checked = Arc::clone(&relay);
+            tokio::spawn(async move { checked.check().await });
+            relay.spawn(&chat, stop.clone());
+        }
         if let Some(watches) = &watches {
             watches.set_delivery(Arc::new(telegram::TelegramDelivery::new(
                 bot.client(),
