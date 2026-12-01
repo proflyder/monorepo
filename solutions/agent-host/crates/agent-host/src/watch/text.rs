@@ -1,4 +1,4 @@
-pub const RESULT_CONTRACT: &str = "Reply with one JSON object only, omit empty fields: {\"items\":[{\"key\":\"stable id\",\"title\":\"\",\"summary\":\"\",\"verdict\":\"\",\"links\":[{\"label\":\"\",\"url\":\"\"}],\"status\":\"new|pending|done\",\"followup_due\":\"RFC3339\",\"reply\":{\"target\":\"where to answer\",\"draft\":\"proposed answer text\"}}],\"notes\":\"\",\"problems\":[{\"kind\":\"needs_auth|tool_missing|other\",\"detail\":\"\"}],\"cursor\":\"read position for the next run\",\"cache\":{\"name\":{\"value\":null,\"expires_at\":\"RFC3339\"}},\"sleep_until\":\"RFC3339\"}. Report only new items and the pending keys from state; due keys need a fresh status. Read only data after cursor. Cache facts you would re-read, expiring when they stop being true. Set sleep_until when nothing can change before then. Missing tools or sign-in go to problems. summary may use **bold**, _italic_, `code`, [text](https://url), \"- \" bullets and blank lines between sections.";
+pub const RESULT_CONTRACT: &str = "Reply with one JSON object only, omit empty fields: {\"items\":[{\"key\":\"stable id\",\"title\":\"\",\"summary\":\"\",\"verdict\":\"\",\"links\":[{\"label\":\"\",\"url\":\"\"}],\"status\":\"new|pending|done\",\"followup_due\":\"RFC3339\",\"reply\":{\"target\":\"where to answer\",\"label\":\"short place name without ids, e.g. DM or #channel\",\"draft\":\"proposed answer text\"}}],\"notes\":\"\",\"problems\":[{\"kind\":\"needs_auth|tool_missing|other\",\"detail\":\"\"}],\"cursor\":\"read position for the next run\",\"cache\":{\"name\":{\"value\":null,\"expires_at\":\"RFC3339\"}},\"sleep_until\":\"RFC3339\"}. Report only new items and the pending keys from state; due keys need a fresh status. Read only data after cursor. Cache facts you would re-read, expiring when they stop being true. Set sleep_until when nothing can change before then. Missing tools or sign-in go to problems. summary may use **bold**, _italic_, `code`, [text](https://url), \"- \" bullets and blank lines between sections.";
 pub const SESSION_NOTE: &str = "This chat is the pinned session of the scheduled watch \"{id}\" ({title}). Its results arrive here as cards. If the owner asks for a fresh result, call the watch_run tool with id \"{id}\" (the owner can also type /run {id}) instead of producing the result yourself. Otherwise answer about the items in plain prose. Never print JSON, the watch reply contract or raw item data.";
 pub const SHARED_SESSION_NOTE: &str = "The scheduled watch \"{id}\" ({title}) also posts its results into this chat as cards. If the owner asks to refresh them, call the watch_run tool with id \"{id}\" (the owner can also type /run {id}). Never print the watch reply contract or raw item JSON.";
 pub const SESSION_NOTE_RECENT: &str = "Recent items:";
@@ -41,7 +41,10 @@ pub const KIND_NEEDS_AUTH: &str = "нужен вход";
 pub const KIND_TOOL_MISSING: &str = "нет инструмента";
 pub const KIND_OTHER: &str = "проблема";
 
-pub const REPLY_LABEL: &str = "Ответ → {target}:";
+pub const REPLY_LABEL: &str = "**Ответ** в {target}:";
+pub const REPLY_DM: &str = "DM";
+pub const REPLY_THREAD: &str = "тред в {channel}";
+pub const REPLY_SOMEWHERE: &str = "чат";
 pub const SEND_LABEL: &str = "Отправить";
 pub const EDIT_LABEL: &str = "Изменить";
 pub const SKIP_LABEL: &str = "Не отвечать";

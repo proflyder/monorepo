@@ -351,11 +351,125 @@ pub fn links_line(links: &[Link]) -> Option<String> {
 
 #[must_use]
 pub fn reply_text(reply: &Reply) -> String {
-    format!(
-        "{}\n{}",
-        fill(text::REPLY_LABEL, &[("target", reply.target.trim())]),
-        reply.draft.trim()
-    )
+    let mut lines = vec![fill(text::REPLY_LABEL, &[("target", &reply_place(reply))])];
+    lines.extend(reply.draft.trim().lines().map(crate::markup::italic));
+    lines.join("\n")
+}
+
+#[must_use]
+pub fn reply_place(reply: &Reply) -> String {
+    let label = readable_place(&reply.label);
+    if !label.is_empty() {
+        return label;
+    }
+    let target = reply.target.trim();
+    if let Some(channel) = channel_name(target) {
+        return if is_thread(target) {
+            fill(text::REPLY_THREAD, &[("channel", &channel)])
+        } else {
+            channel
+        };
+    }
+    if is_direct(target) {
+        return text::REPLY_DM.to_owned();
+    }
+    let readable = readable_place(target);
+    if readable.is_empty() {
+        text::REPLY_SOMEWHERE.to_owned()
+    } else {
+        readable
+    }
+}
+
+const PLACE_PUNCTUATION: &[char] = &['(', ')', '<', '>', '@', ',', '.', ':', ';', '!', '|'];
+const PLACE_TAIL: &[char] = &[',', ';', ':', '-', '—', '→', ' '];
+
+fn bare(token: &str) -> &str {
+    token.trim_matches(PLACE_PUNCTUATION)
+}
+
+fn is_raw_id(token: &str) -> bool {
+    let token = bare(token);
+    token.chars().count() >= 8
+        && token.starts_with(|first: char| first.is_ascii_uppercase())
+        && token.chars().any(|character| character.is_ascii_digit())
+        && token
+            .chars()
+            .all(|character| character.is_ascii_uppercase() || character.is_ascii_digit())
+}
+
+fn is_stamp(token: &str) -> bool {
+    let token = token.trim_matches(|character| matches!(character, '(' | ')' | ',' | ';'));
+    let digits = token.chars().filter(char::is_ascii_digit).count();
+    let separated = token.chars().any(|character| !character.is_ascii_digit());
+    digits >= 2
+        && (separated || digits >= 6)
+        && token
+            .chars()
+            .all(|character| character.is_ascii_digit() || ".-:+/TZ".contains(character))
+}
+
+fn is_message_stamp(token: &str) -> bool {
+    bare(token)
+        .split_once('.')
+        .is_some_and(|(seconds, fraction)| {
+            seconds.len() >= 9
+                && !fraction.is_empty()
+                && seconds
+                    .chars()
+                    .chain(fraction.chars())
+                    .all(|character| character.is_ascii_digit())
+        })
+}
+
+fn readable_place(text: &str) -> String {
+    let kept: Vec<String> = text
+        .split_whitespace()
+        .filter(|token| !is_raw_id(token) && !is_stamp(token) && !token.contains("://"))
+        .map(|token| {
+            token
+                .chars()
+                .filter(|character| !matches!(character, '*' | '_' | '`' | '[' | ']'))
+                .collect::<String>()
+        })
+        .filter(|token| !matches!(token.as_str(), "" | "(" | ")" | "()" | "," | "|"))
+        .collect();
+    kept.join(" ")
+        .replace("()", "")
+        .replace(" ,", ",")
+        .trim_matches(PLACE_TAIL)
+        .trim()
+        .to_owned()
+}
+
+fn channel_name(target: &str) -> Option<String> {
+    target.split_whitespace().find_map(|token| {
+        let name = bare(token).strip_prefix('#')?;
+        (!name.is_empty()
+            && name
+                .chars()
+                .all(|character| character.is_alphanumeric() || matches!(character, '-' | '_')))
+        .then(|| format!("#{name}"))
+    })
+}
+
+fn is_thread(target: &str) -> bool {
+    let lower = target.to_lowercase();
+    ["thread", "тред", "ветк"]
+        .iter()
+        .any(|word| lower.contains(word))
+        || target.split_whitespace().any(is_message_stamp)
+}
+
+fn is_direct(target: &str) -> bool {
+    let lower = target.to_lowercase();
+    lower
+        .split(|character: char| !character.is_alphanumeric())
+        .any(|word| matches!(word, "dm" | "direct" | "im"))
+        || lower.contains("личн")
+        || target
+            .split_whitespace()
+            .any(|token| is_raw_id(token) && bare(token).starts_with(['U', 'W', 'D']))
 }
 
 #[must_use]

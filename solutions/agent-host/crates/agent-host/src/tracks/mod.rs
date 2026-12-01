@@ -158,11 +158,54 @@ pub fn status_label(status: TrackStatus) -> &'static str {
     }
 }
 
+const DAY_SECONDS: i64 = 86_400;
+const WEEK_DAYS: i64 = 7;
+
 #[must_use]
-pub fn card_text(track: &Track) -> String {
+pub fn updated_text(updated: i64, now: i64) -> String {
+    let days = (now - updated).max(0) / DAY_SECONDS;
+    match days {
+        0 => text::TODAY.to_owned(),
+        1 => text::YESTERDAY.to_owned(),
+        days if days < WEEK_DAYS => fill(text::DAYS_AGO, &[("count", &days.to_string())]),
+        days => fill(
+            text::WEEKS_AGO,
+            &[("count", &(days / WEEK_DAYS).to_string())],
+        ),
+    }
+}
+
+#[must_use]
+pub fn source_url(track: &Track) -> Option<&str> {
+    track
+        .links
+        .iter()
+        .map(|link| link.url.trim())
+        .find(|url| crate::markup::is_link_url(url))
+}
+
+fn shown_title(track: &Track) -> &str {
+    match track.title.trim() {
+        "" => track.id.as_str(),
+        title => title,
+    }
+}
+
+#[must_use]
+pub fn card_text(track: &Track, now: i64) -> String {
+    let title = shown_title(track);
+    let heading =
+        source_url(track).map_or_else(|| title.to_owned(), |url| crate::markup::link(title, url));
+    let meta = fill(
+        text::META_LINE,
+        &[
+            ("status", &status_label(track.status).to_lowercase()),
+            ("updated", &updated_text(track.updated, now)),
+        ],
+    );
     let mut lines = vec![
-        crate::markup::bold_line(&format!("[{}] {}", track.id, track.title)),
-        fill(text::STATUS_LINE, &[("status", status_label(track.status))]),
+        crate::markup::bold_line(&heading),
+        crate::markup::italic(&meta),
     ];
     if !track.next_step.trim().is_empty() {
         lines.push(fill(text::NEXT_LINE, &[("next", track.next_step.trim())]));
@@ -178,12 +221,24 @@ pub fn card_text(track: &Track) -> String {
     lines.join("\n")
 }
 
+fn summary_line(track: &Track) -> String {
+    let id = source_url(track).map_or_else(
+        || track.id.clone(),
+        |url| crate::markup::link(&track.id, url),
+    );
+    let next = match track.next_step.trim() {
+        "" => String::new(),
+        next => format!(" — {}", crate::markup::italic(next)),
+    };
+    format!("- {id} {}{next}", shown_title(track))
+}
+
 #[must_use]
 pub fn summary_text(tracks: &[Track]) -> String {
     if tracks.is_empty() {
         return text::EMPTY_TEXT.to_owned();
     }
-    let mut lines = vec![fill(
+    let mut sections = vec![fill(
         text::SUMMARY_HEADER,
         &[("count", &tracks.len().to_string())],
     )];
@@ -195,18 +250,17 @@ pub fn summary_text(tracks: &[Track]) -> String {
         if group.is_empty() {
             continue;
         }
-        lines.push(String::new());
-        lines.push(format!("{} ({}):", status_label(status), group.len()));
-        for track in group {
-            let next = if track.next_step.trim().is_empty() {
-                String::new()
-            } else {
-                format!(" — {}", track.next_step.trim())
-            };
-            lines.push(format!("• {} {}{next}", track.id, track.title));
-        }
+        let mut lines = vec![fill(
+            text::GROUP_HEADER,
+            &[
+                ("status", status_label(status)),
+                ("count", &group.len().to_string()),
+            ],
+        )];
+        lines.extend(group.into_iter().map(summary_line));
+        sections.push(lines.join("\n"));
     }
-    lines.join("\n")
+    sections.join("\n\n")
 }
 
 fn track_context(track: &Track) -> String {
@@ -296,7 +350,7 @@ impl Tracks {
     }
 
     pub async fn show(&self, track: &Track, reply_to: Option<i64>) -> Option<i64> {
-        let text = card_text(track);
+        let text = card_text(track, self.now());
         let _posted = self.chat.post(SESSION, &text);
         let delivery = self.delivery()?;
         let card = Card {
@@ -326,17 +380,24 @@ impl Tracks {
         let mut summary = summary_text(&open);
         if open.len() > CARDS_SHOWN {
             summary.push_str("\n\n");
-            summary.push_str(&fill(
+            summary.push_str(&crate::markup::italic(&fill(
                 text::MORE_TEXT,
                 &[
                     ("count", &(open.len() - CARDS_SHOWN).to_string()),
                     ("shown", &CARDS_SHOWN.to_string()),
                 ],
-            ));
+            )));
         }
         let _posted = self.chat.post(SESSION, &summary);
         if let Some(delivery) = self.delivery() {
-            delivery.escalate(&summary).await;
+            let card = Card {
+                watch: SERVER.to_owned(),
+                key: String::new(),
+                text: summary,
+                actions: Vec::new(),
+                reply_to: None,
+            };
+            let _sent = delivery.card(&card).await;
         }
         let mut shown = 0;
         for track in open.iter().take(CARDS_SHOWN) {

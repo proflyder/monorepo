@@ -48,6 +48,12 @@ pub struct Link {
 pub struct Reply {
     #[serde(default, deserialize_with = "text_field")]
     pub target: String,
+    #[serde(
+        default,
+        deserialize_with = "text_field",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub label: String,
     #[serde(default, deserialize_with = "text_field")]
     pub draft: String,
 }
@@ -356,6 +362,7 @@ mod tests {
             with_reply.items[0].reply,
             Some(Reply {
                 target: "thread 1".into(),
+                label: String::new(),
                 draft: "Done.".into()
             })
         );

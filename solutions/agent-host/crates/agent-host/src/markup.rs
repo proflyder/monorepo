@@ -51,6 +51,15 @@ pub fn bold_line(text: &str) -> String {
 }
 
 #[must_use]
+pub fn italic(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.contains(['_', '*', '`']) {
+        return trimmed.to_owned();
+    }
+    format!("_{trimmed}_")
+}
+
+#[must_use]
 pub fn link(label: &str, url: &str) -> String {
     let url = url.trim();
     let label: String = label
@@ -339,7 +348,8 @@ fn link_token(chars: &[char], at: usize) -> Option<(Node, usize)> {
     })
 }
 
-fn is_link_url(url: &str) -> bool {
+#[must_use]
+pub fn is_link_url(url: &str) -> bool {
     (url.starts_with("https://") || url.starts_with("http://"))
         && url.len() > "https://".len()
         && !url.contains(|character: char| {
