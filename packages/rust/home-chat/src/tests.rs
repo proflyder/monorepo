@@ -1725,3 +1725,44 @@ fn the_card_column_is_added_to_an_existing_database() {
     assert_eq!(updated.card, Some(sample_card()));
     assert_eq!(updated.text, "hello again");
 }
+
+#[test]
+fn session_previews_are_plain_text() {
+    let dir = tempfile::tempdir().expect("dir");
+    let store = Store::open(&dir.path().join("chat.db")).expect("store");
+    store
+        .create_session("s_text", None, 1)
+        .expect("text session");
+    store
+        .insert_card(
+            "s_text",
+            "m_text",
+            "**Рабочий дайджест 2026-12-01**\n- пункт",
+            None,
+            2,
+        )
+        .expect("text");
+    store
+        .create_session("s_card", None, 1)
+        .expect("card session");
+    let card = crate::cards::Card {
+        title: "**Сборка** готова".to_owned(),
+        body: "детали".to_owned(),
+        ..crate::cards::Card::default()
+    };
+    store
+        .insert_card("s_card", "m_card", "## Сырой текст", Some(&card), 3)
+        .expect("card");
+    let preview = |id: &str| {
+        store
+            .session(id)
+            .expect("session")
+            .and_then(|session| session.preview)
+            .map(|preview| preview.text)
+    };
+    assert_eq!(
+        preview("s_text").as_deref(),
+        Some("Рабочий дайджест 2026-12-01")
+    );
+    assert_eq!(preview("s_card").as_deref(), Some("Сборка готова"));
+}

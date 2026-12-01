@@ -2,6 +2,7 @@ pub mod alerts;
 pub mod cards;
 pub mod media;
 pub mod model;
+pub mod preview;
 pub mod store;
 pub mod stt;
 pub mod turn;

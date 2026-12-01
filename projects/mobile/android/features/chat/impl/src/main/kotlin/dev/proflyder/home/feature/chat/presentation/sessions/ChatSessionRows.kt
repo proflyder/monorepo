@@ -47,8 +47,7 @@ private fun ChatPreview.body(context: Context): String = when {
     role == ChatRole.ASSISTANT && (status == ChatStatus.PENDING || status == ChatStatus.STREAMING) && text.isEmpty() ->
         context.getString(R.string.chat_session_preview_typing)
     role == ChatRole.ASSISTANT && status == ChatStatus.FAILED && text.isEmpty() -> context.getString(R.string.chat_session_preview_failed)
-    text.isNotBlank() -> text.lineSequence().first { it.isNotBlank() }
-    else -> context.getString(kindLabel(kind))
+    else -> PreviewText.plain(text).ifEmpty { context.getString(kindLabel(kind)) }
 }
 
 private fun kindLabel(kind: ChatKind): Int = when (kind) {
