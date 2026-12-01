@@ -327,6 +327,101 @@ class ChatViewModelsTest {
         watcher.cancel()
     }
 
+    private fun TestScope.cardConversation(): ChatViewModel {
+        client.page = dev.proflyder.home.core.model.Outcome.Success(
+            dev.proflyder.home.core.model.ChatPage(
+                listOf(
+                    ChatFixtures.card("r1", 21, ChatFixtures.replyCard),
+                    ChatFixtures.card("d1", 22, ChatFixtures.doneCard),
+                ),
+                false,
+                22,
+            ),
+        )
+        return conversation()
+    }
+
+    private fun ChatViewModel.card(id: String): ChatItem.Card =
+        state.value.items.filterIsInstance<ChatItem.Card>().first { it.messageId == id }
+
+    @Test
+    fun aCardActionCallsTheServerShowsProgressAndAppliesTheResult() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val settled = ChatFixtures.card(
+            "r1",
+            21,
+            ChatFixtures.replyCard.copy(actions = emptyList(), state = dev.proflyder.home.core.model.ChatCardState.DONE, stateNote = "Ответ не отправляется."),
+        ).copy(version = 50)
+        client.actResult = { _, _, _ -> gate.await().let { dev.proflyder.home.core.model.Outcome.Success(settled) } }
+        val model = cardConversation()
+        val watcher = backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        val card = model.card("r1")
+        model.dispatch(ChatIntent.CardAction(card, card.card.actions.first { it.id == "reply-skip" }))
+        advanceUntilIdle()
+        assertTrue(model.card("r1").pending)
+        model.dispatch(ChatIntent.CardAction(card, card.card.actions.first { it.id == "reply-skip" }))
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(Triple("r1", "reply-skip", null as String?)), client.acted)
+        val after = model.card("r1")
+        assertEquals(false, after.pending)
+        assertEquals("Ответ не отправляется.", after.card.stateNote)
+        assertEquals(false, after.enabled)
+        watcher.cancel()
+    }
+
+    @Test
+    fun aSettledCardIgnoresPresses() = runTest {
+        val model = cardConversation()
+        val watcher = backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        val done = model.card("d1")
+        model.dispatch(ChatIntent.CardAction(done, done.card.actions.first()))
+        advanceUntilIdle()
+        assertTrue(client.acted.isEmpty())
+        watcher.cancel()
+    }
+
+    @Test
+    fun editingAReplyPrefillsTheComposerAndSendsTheNewTextToTheAction() = runTest {
+        val model = cardConversation()
+        val watcher = backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        val card = model.card("r1")
+        model.dispatch(ChatIntent.CardAction(card, card.card.actions.first { it.id == "reply-edit" }))
+        val editing = model.state.value
+        assertEquals("Исправление выйдет завтра утром.", editing.draft)
+        assertEquals("r1", editing.replyTo?.id)
+        assertEquals("Исправление выйдет завтра утром.", editing.replyTo?.text)
+        assertEquals(CardEdit("r1", "reply-edit"), editing.editing)
+        model.dispatch(ChatIntent.InputChanged("  Выйдет в понедельник.  "))
+        model.dispatch(ChatIntent.Send)
+        advanceUntilIdle()
+        assertEquals(listOf(Triple("r1", "reply-edit", "Выйдет в понедельник." as String?)), client.acted)
+        assertTrue("an edit is not a chat message", client.sentIds.isEmpty())
+        assertNull(model.state.value.editing)
+        assertNull(model.state.value.replyTo)
+        assertEquals("", model.state.value.draft)
+        watcher.cancel()
+    }
+
+    @Test
+    fun cancellingTheReplyBarDropsTheEdit() = runTest {
+        val model = cardConversation()
+        val watcher = backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        val card = model.card("r1")
+        model.dispatch(ChatIntent.CardAction(card, card.card.actions.first { it.id == "reply-edit" }))
+        model.dispatch(ChatIntent.CancelReply)
+        model.dispatch(ChatIntent.InputChanged("обычное сообщение"))
+        model.dispatch(ChatIntent.Send)
+        advanceUntilIdle()
+        assertTrue(client.acted.isEmpty())
+        assertEquals(1, client.sentIds.size)
+        watcher.cancel()
+    }
+
     @Test
     fun deletingTheOpenSessionClosesTheConversation() = runTest {
         val model = conversation()

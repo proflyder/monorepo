@@ -467,6 +467,19 @@ impl TrackStore {
             .flatten()
     }
 
+    #[must_use]
+    pub fn edit_card(&self, message: i64) -> Option<i64> {
+        self.lock()
+            .query_row(
+                "SELECT card FROM track_edits WHERE message = ?1",
+                params![message],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
     pub fn begin_edit(&self, card: i64, prompt: i64) -> Result<(), TrackError> {
         self.locked(|connection| {
             for message in [card, prompt] {

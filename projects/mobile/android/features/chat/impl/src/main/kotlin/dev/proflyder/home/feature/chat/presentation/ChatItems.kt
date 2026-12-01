@@ -2,6 +2,7 @@ package dev.proflyder.home.feature.chat.presentation
 
 import dev.proflyder.home.core.model.ChatAlert
 import dev.proflyder.home.core.model.ChatAttachmentKind
+import dev.proflyder.home.core.model.ChatCard
 import dev.proflyder.home.core.model.ChatKind
 import dev.proflyder.home.core.model.ChatMessage
 import dev.proflyder.home.core.model.ChatQuote
@@ -62,6 +63,30 @@ internal sealed interface ChatItem {
         )
     }
 
+    data class Card(
+        override val key: String,
+        val messageId: String,
+        val card: ChatCard,
+        val text: String,
+        override val atMillis: Long,
+        val pending: Boolean = false,
+    ) : ChatItem, Dated {
+        val enabled: Boolean get() = card.open && !pending
+
+        fun asBubble(): Bubble = Bubble(
+            key = key,
+            messageId = messageId,
+            clientId = null,
+            mine = false,
+            kind = ChatKind.TEXT,
+            text = text,
+            atMillis = atMillis,
+            state = BubbleState.DONE,
+            quote = null,
+            errorKey = null,
+        )
+    }
+
     data class Day(val date: LocalDate) : ChatItem {
         override val key: String = "day-$date"
     }
@@ -94,8 +119,13 @@ internal sealed interface ChatItem {
 }
 
 internal object ChatItems {
-    fun build(timeline: ChatTimeline, zone: ZoneId, playback: VoicePlayback? = null): List<ChatItem> {
-        val bubbles = (timeline.messages.mapNotNull { it.toItem(playback) } + timeline.outbox.map { it.toBubble() })
+    fun build(
+        timeline: ChatTimeline,
+        zone: ZoneId,
+        playback: VoicePlayback? = null,
+        acting: Set<String> = emptySet(),
+    ): List<ChatItem> {
+        val bubbles = (timeline.messages.mapNotNull { it.toItem(playback, acting) } + timeline.outbox.map { it.toBubble() })
         val items = mutableListOf<ChatItem>()
         if (timeline.loadingOlder) items += ChatItem.Older
         bubbles.fold(null as LocalDate?) { day, bubble -> items.addBubble(day, bubble, zone) }
@@ -110,10 +140,10 @@ internal object ChatItems {
         return date
     }
 
-    private fun ChatMessage.toItem(playback: VoicePlayback?): ChatItem? {
-        val card = alert ?: return toBubble()?.withPlayback(playback)
-        return ChatItem.Alert("m-$id", id, card, text, createdAtMillis)
-    }
+    private fun ChatMessage.toItem(playback: VoicePlayback?, acting: Set<String>): ChatItem? =
+        alert?.let { ChatItem.Alert("m-$id", id, it, text, createdAtMillis) }
+            ?: card?.let { ChatItem.Card("m-$id", id, it, text, createdAtMillis, pending = id in acting) }
+            ?: toBubble()?.withPlayback(playback)
 
     private fun ChatTimeline.isTyping(): Boolean = messages.any { it.awaitingFirstWords() }
 
@@ -164,8 +194,16 @@ internal object ChatItems {
     )
 }
 
+internal fun ChatItem.messageId(): String? = when (this) {
+    is ChatItem.Bubble -> messageId
+    is ChatItem.Alert -> messageId
+    is ChatItem.Card -> messageId
+    else -> null
+}
+
 internal fun ChatItem.quote(): ChatItem.Bubble? = when (this) {
     is ChatItem.Bubble -> this
     is ChatItem.Alert -> asBubble()
+    is ChatItem.Card -> asBubble()
     else -> null
 }?.takeIf { it.quotable }

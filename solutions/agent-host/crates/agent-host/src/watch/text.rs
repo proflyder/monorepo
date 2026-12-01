@@ -46,6 +46,7 @@ pub const REPLY_DM: &str = "DM";
 pub const REPLY_THREAD: &str = "тред в {channel}";
 pub const REPLY_SOMEWHERE: &str = "чат";
 pub const SEND_LABEL: &str = "Отправить";
+pub const SEND_CONFIRM_TEXT: &str = "Отправить этот ответ? Текст уйдёт адресату как есть.";
 pub const EDIT_LABEL: &str = "Изменить";
 pub const SKIP_LABEL: &str = "Не отвечать";
 pub const PROMOTE_LABEL: &str = "В трек";

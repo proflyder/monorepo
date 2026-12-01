@@ -17,6 +17,7 @@ use crate::api::chat_failure_text;
 use crate::host::Host;
 use crate::login::{AuthAlert, FlowOutput, LoginFlow};
 use crate::runner::QuotedMessage;
+use crate::watch::Pressed;
 
 const OFFSET_KEY: &str = "telegram.offset";
 const CHOICE_PREFIX: &str = "chat:";
@@ -336,7 +337,7 @@ impl crate::watch::Delivery for TelegramDelivery {
             let mut sent = None;
             for (index, part) in parts.iter().enumerate() {
                 let buttons = if index == last { &keyboard } else { &none };
-                let reply_to = if index == 0 { card.reply_to } else { None };
+                let reply_to = card.reply_to.filter(|id| index == 0 && *id > 0);
                 match self
                     .client
                     .send_rich(self.owner, part, buttons, reply_to)
@@ -353,6 +354,37 @@ impl crate::watch::Delivery for TelegramDelivery {
                 }
             }
             sent
+        })
+    }
+
+    fn update<'a>(
+        &'a self,
+        message: i64,
+        text: &'a str,
+        view: &'a home_chat::model::Card,
+    ) -> crate::runner::BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let keyboard = action_keyboard(&crate::cards::pairs_of(view));
+            let shown = crate::cards::telegram_text(text, view);
+            let parts = crate::markup::split_for_telegram(&shown, text::MESSAGE_LIMIT);
+            let edited = match parts.as_slice() {
+                [part] => {
+                    self.client
+                        .edit_rich(self.owner, message, part, &keyboard)
+                        .await
+                }
+                _ => {
+                    self.client
+                        .edit_keyboard(self.owner, message, &keyboard)
+                        .await
+                }
+            };
+            if let Err(error) = edited {
+                eprintln!(
+                    "{}",
+                    json!({ "event": "card_not_updated", "message": message, "error": error.to_string() })
+                );
+            }
         })
     }
 
@@ -679,7 +711,7 @@ impl TelegramBot {
                     });
                     match card_turn {
                         Some(turn) => {
-                            let text = self.hide_context(&turn);
+                            let text = crate::cards::hide_context(&self.host, &turn);
                             self.send_into(
                                 chat,
                                 message,
@@ -730,37 +762,29 @@ impl TelegramBot {
         }
     }
 
-    async fn promote(&self, callback: &str, message: i64) {
-        let found = self
-            .watches
-            .as_ref()
-            .and_then(|watches| watches.card(message));
-        let notice = match (&self.tracks, found) {
-            (Some(tracks), Some((watch, item))) => {
-                tracks.promote(&watch.session_title, &item).await
-            }
-            _ => None,
-        };
-        let notice = notice.unwrap_or_else(|| crate::watch::text::ACTION_GONE_TEXT.to_owned());
-        let _ = self.client.answer_callback(callback, &notice).await;
+    fn card_actions(&self) -> crate::cards::Actions {
+        crate::cards::Actions::new(Arc::clone(&self.host), Arc::clone(&self.chat))
+            .with_sources(self.watches.clone(), self.tracks.clone())
     }
 
     async fn act(&self, chat: i64, callback: &str, message: i64, action: &str) {
-        use crate::watch::Pressed;
-        if action == crate::watch::PROMOTE_ACTION {
-            return self.promote(callback, message).await;
-        }
-        let on_track = self.tracks.as_ref().filter(|tracks| tracks.owns(message));
-        let pressed = on_track.map_or_else(
-            || {
-                self.watches
-                    .as_ref()
-                    .and_then(|watches| watches.press(message, action))
-            },
-            |tracks| tracks.press(message, action),
-        );
-        let turn = match pressed {
+        let actions = self.card_actions();
+        let Ok(pressing) = actions
+            .press(crate::cards::Target::Telegram(message), action, None)
+            .await
+        else {
+            let _ = self
+                .client
+                .answer_callback(callback, crate::watch::text::ACTION_GONE_TEXT)
+                .await;
+            return;
+        };
+        let turn = match pressing.pressed {
             Some(Pressed::Turn(turn)) => turn,
+            Some(Pressed::Notice(notice)) if action == crate::watch::PROMOTE_ACTION => {
+                let _ = self.client.answer_callback(callback, &notice).await;
+                return;
+            }
             Some(Pressed::Notice(notice)) => {
                 let _ = self.client.answer_callback(callback, &notice).await;
                 let _ = self.client.send_message(chat, &notice, Some(message)).await;
@@ -771,30 +795,20 @@ impl TelegramBot {
                     .client
                     .answer_callback(callback, crate::watch::text::EDIT_LABEL)
                     .await;
-                let Ok(prompt) = self
+                if let Ok(prompt) = self
                     .client
                     .send_message(chat, crate::watch::text::EDIT_PROMPT_TEXT, Some(message))
                     .await
-                else {
-                    return;
-                };
-                match on_track {
-                    Some(tracks) => {
-                        tracks.begin_edit(message, prompt);
-                    }
-                    None => {
-                        if let Some(watches) = &self.watches {
-                            watches.begin_edit(message, prompt);
-                        }
-                    }
+                {
+                    actions.begin_edit(message, prompt);
                 }
                 return;
             }
             None => {
-                let _ = self
-                    .client
-                    .answer_callback(callback, crate::watch::text::ACTION_GONE_TEXT)
-                    .await;
+                let note = pressing
+                    .note()
+                    .unwrap_or_else(|| crate::watch::text::ACTION_GONE_TEXT.to_owned());
+                let _ = self.client.answer_callback(callback, &note).await;
                 return;
             }
         };
@@ -803,7 +817,7 @@ impl TelegramBot {
             &[("label", &turn.label)],
         );
         let _ = self.client.answer_callback(callback, &started).await;
-        let text = self.hide_context(&turn);
+        let text = crate::cards::hide_context(&self.host, &turn);
         self.send_into(
             chat,
             message,
@@ -812,21 +826,6 @@ impl TelegramBot {
             format!("tg-action-{callback}"),
         )
         .await;
-    }
-
-    fn hide_context(&self, turn: &crate::watch::WatchTurn) -> String {
-        turn.shown
-            .as_deref()
-            .map(str::trim)
-            .filter(|shown| !shown.is_empty())
-            .map_or_else(
-                || turn.text.clone(),
-                |shown| {
-                    self.host
-                        .stash_context(&turn.session, shown, turn.text.clone());
-                    shown.to_owned()
-                },
-            )
     }
 
     async fn run_watch(&self, chat: i64, id: &str) {

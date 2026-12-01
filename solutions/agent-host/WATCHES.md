@@ -399,3 +399,26 @@ allowlist вызовы коннекторов падают, отказ виде�
   `long_cards_split_on_sections_and_keep_buttons_on_the_last_part` (watches.rs).
 - Telegram-доставка — `TelegramDelivery` в `src/telegram/mod.rs`; тесты —
   `tests/watches.rs` на сценарном `FakeRunner` (`FakeRunner::script`).
+
+## Карточки в приложении
+
+Карточки наблюдений и треков — одна серверная модель `card` у сообщения
+home-chat: `title`, `meta`, `body` (подмножество Markdown), `links`,
+`actions[{id,label,style,confirm}]`, `reply{label,draft}`,
+`state: open|done|expired`, `stateNote`. `text` остаётся читаемым запасным
+текстом для старых клиентов; неизвестные поля и значения игнорируются обеими
+сторонами (`style` → `secondary`, `state` → `expired`).
+
+- Действие определено один раз и выполняется `cards::Actions::press`
+  (`src/cards.rs`) независимо от поверхности: Telegram `watch:<action>` и
+  `POST /api/chat/messages/{id}/actions/{action}` (тело `{"text"}` для
+  «Изменить»). Ключ карточки — id сообщения Telegram или локальный
+  отрицательный, связь с id сообщения чата — в настройках хранилища
+  (`card.chat.*`, `card.key.*`).
+- После нажатия состояние карточки меняется через версию сообщения
+  (событие `message`) и правкой сообщения Telegram (текст + заметка,
+  клавиатура). Повторное нажатие на закрытую или убранную кнопку — no-op с
+  текущим состоянием; неизвестное действие — 404 `chat_action_unknown`.
+- Каналы и `write_tools` прежние: маршрут задаёт производитель
+  (`route_next_turn`), поэтому отправка ответа из приложения идёт в тот же
+  `*.action.reply`.

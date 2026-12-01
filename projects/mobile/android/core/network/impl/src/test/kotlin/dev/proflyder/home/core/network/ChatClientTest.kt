@@ -5,7 +5,10 @@ import dev.proflyder.home.core.config.ConnectionSettingsStore
 import dev.proflyder.home.core.config.TokenStatus
 import dev.proflyder.home.core.endpoint.EndpointParseResult
 import dev.proflyder.home.core.endpoint.ServerEndpoint
+import dev.proflyder.home.core.model.ChatActionStyle
 import dev.proflyder.home.core.model.ChatAttachmentKind
+import dev.proflyder.home.core.model.ChatCardReply
+import dev.proflyder.home.core.model.ChatCardState
 import dev.proflyder.home.core.model.ChatEvent
 import dev.proflyder.home.core.model.ChatKind
 import dev.proflyder.home.core.model.ChatRole
@@ -156,6 +159,37 @@ class ChatClientTest {
     }
 
     @Test
+    fun aCardMapsItsFieldsAndIgnoresUnknownOnes() = runBlocking {
+        server.enqueue(MockResponse().setBody(CARD_MESSAGE))
+        val message = (client().act("m_1", "reply-edit", "Later.") as Outcome.Success).value
+        val request = server.takeRequest()
+        assertEquals("/api/chat/messages/m_1/actions/reply-edit", request.path)
+        assertEquals("POST", request.method)
+        assertEquals("{\"text\":\"Later.\"}", request.body.readUtf8())
+        val card = checkNotNull(message.card)
+        assertEquals("Item a", card.title)
+        assertEquals("Needs an answer", card.meta)
+        assertEquals(listOf("reply-send", "reply-skip", "future"), card.actions.map { it.id })
+        assertEquals(
+            listOf(ChatActionStyle.PRIMARY, ChatActionStyle.DANGER, ChatActionStyle.SECONDARY),
+            card.actions.map { it.style },
+        )
+        assertEquals("Send it?", card.actions[0].confirm)
+        assertEquals(ChatCardReply("#support", "Tomorrow."), card.reply)
+        assertEquals(ChatCardState.EXPIRED, card.state)
+        assertEquals("Gone", card.stateNote)
+        assertEquals(listOf("https://example.org/1"), card.links.map { it.url })
+    }
+
+    @Test
+    fun anActionWithoutTextSendsAnEmptyBody() = runBlocking {
+        server.enqueue(MockResponse().setBody("{\"id\":\"m_2\",\"text\":\"plain\"}"))
+        val message = (client().act("m_2", "reply-skip") as Outcome.Success).value
+        assertEquals("{}", server.takeRequest().body.readUtf8())
+        assertNull(message.card)
+    }
+
+    @Test
     fun anAlertCardCarriesItsStructuredFields() = runBlocking {
         server.enqueue(MockResponse().setBody(Json.parseToJsonElement(fixture("alert")).toString()))
         val message = (client().retry("m_0001") as Outcome.Success).value
@@ -216,5 +250,19 @@ class ChatClientTest {
         val items = Json.parseToJsonElement(fixture("session_events")) as JsonArray
         val events = items.flatMap { frame(it.jsonObject).split("\n") }.mapNotNull(reader::line)
         assertEquals(listOf(ChatEvent.Tool("m_2", "ha_call", false), ChatEvent.SessionRemoved("s_1")), events)
+    }
+
+    private companion object {
+        val CARD_MESSAGE = """
+            {"id":"m_1","sessionId":"watch-inbox","seq":3,"version":9,"role":"assistant","kind":"text",
+             "text":"**Item a**","status":"done","createdAt":1,"updatedAt":2,"future":{"x":1},
+             "card":{"title":"Item a","meta":"Needs an answer","body":"Someone asked.",
+               "links":[{"label":"Thread","url":"https://example.org/1"},{"label":"none","url":""}],
+               "actions":[{"id":"reply-send","label":"Send","style":"primary","confirm":"Send it?"},
+                          {"id":"reply-skip","label":"Skip","style":"danger"},
+                          {"id":"future","label":"Future","style":"glowing","icon":"x"}],
+               "reply":{"label":"#support","draft":"Tomorrow."},
+               "state":"archived-later","stateNote":"Gone","unknown":true}}
+        """.trimIndent()
     }
 }

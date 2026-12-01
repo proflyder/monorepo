@@ -206,6 +206,55 @@ impl TelegramClient {
         }
     }
 
+    pub async fn edit_rich(
+        &self,
+        chat: i64,
+        message: i64,
+        part: &crate::markup::Part,
+        keyboard: &Value,
+    ) -> Result<(), TelegramError> {
+        let mut body = json!({
+            "chat_id": chat,
+            "message_id": message,
+            "text": part.html,
+            "parse_mode": "HTML",
+            "link_preview_options": { "is_disabled": true },
+            "reply_markup": { "inline_keyboard": keyboard },
+        });
+        let first = self.call("editMessageText", &body).await;
+        let result = match first {
+            Err(error) if error.is_unparsable_markup() => {
+                body["text"] = Value::String(part.plain.clone());
+                if let Some(fields) = body.as_object_mut() {
+                    fields.remove("parse_mode");
+                }
+                self.call("editMessageText", &body).await
+            }
+            other => other,
+        };
+        match result {
+            Err(error) if error.is_not_modified() => Ok(()),
+            other => other.map(|_| ()),
+        }
+    }
+
+    pub async fn edit_keyboard(
+        &self,
+        chat: i64,
+        message: i64,
+        keyboard: &Value,
+    ) -> Result<(), TelegramError> {
+        let body = json!({
+            "chat_id": chat,
+            "message_id": message,
+            "reply_markup": { "inline_keyboard": keyboard },
+        });
+        match self.call("editMessageReplyMarkup", &body).await {
+            Err(error) if error.is_not_modified() => Ok(()),
+            other => other.map(|_| ()),
+        }
+    }
+
     pub async fn send_typing(&self, chat: i64) -> Result<(), TelegramError> {
         self.call(
             "sendChatAction",

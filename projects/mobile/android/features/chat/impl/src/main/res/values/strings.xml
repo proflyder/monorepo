@@ -81,4 +81,9 @@
     <string name="chat_error_chat_session_not_found">The chat was deleted.</string>
     <string name="chat_error_chat_title_invalid">The name must be 1 to 80 characters.</string>
     <string name="chat_error_chat_not_stoppable">The reply has already finished.</string>
+    <string name="chat_card_reply_to">Reply in %1$s</string>
+    <string name="chat_card_done">Done</string>
+    <string name="chat_card_expired">No longer available</string>
+    <string name="chat_card_cancel">Cancel</string>
+    <string name="chat_card_editing">Editing the reply</string>
 </resources>

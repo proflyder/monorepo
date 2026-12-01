@@ -1,4 +1,5 @@
 pub mod alerts;
+pub mod cards;
 pub mod media;
 pub mod model;
 pub mod store;
@@ -261,8 +262,52 @@ impl Chat {
         Ok(message)
     }
 
+    pub fn post_card(
+        &self,
+        session: &str,
+        text: &str,
+        card: &cards::Card,
+        notify: bool,
+    ) -> Result<Message, ErrorKey> {
+        let message = self
+            .store
+            .insert_card(session, &(self.new_id)(), text, Some(card), (self.now)())
+            .map_err(storage_key)?;
+        self.publish(Event::Message(Box::new(message.clone())));
+        if notify {
+            self.notify_posted(session, text, &message);
+        }
+        Ok(message)
+    }
+
+    pub fn update_card(
+        &self,
+        id: &str,
+        text: Option<&str>,
+        card: &cards::Card,
+    ) -> Result<Message, ErrorKey> {
+        let message = self
+            .store
+            .update_card(id, text, card, (self.now)())
+            .map_err(storage_key)?;
+        self.publish(Event::Message(Box::new(message.clone())));
+        Ok(message)
+    }
+
+    pub fn message(&self, id: &str) -> Result<Message, ErrorKey> {
+        self.store
+            .get(id)
+            .map_err(storage_key)?
+            .ok_or(ErrorKey::ChatNotFound)
+    }
+
     pub fn post_notified(&self, session: &str, text: &str) -> Result<Message, ErrorKey> {
         let message = self.post(session, text)?;
+        self.notify_posted(session, text, &message);
+        Ok(message)
+    }
+
+    fn notify_posted(&self, session: &str, text: &str, message: &Message) {
         let title = self
             .store
             .session(session)
@@ -270,8 +315,7 @@ impl Chat {
             .flatten()
             .and_then(|stored| stored.title)
             .unwrap_or_else(|| self.notify.assistant_title.clone());
-        self.push_message(Module::Chat, title, text, &message);
-        Ok(message)
+        self.push_message(Module::Chat, title, text, message);
     }
 
     pub fn record(
@@ -1441,9 +1485,12 @@ fn respond<T: Serialize>(result: Result<T, ErrorKey>) -> Response<Body> {
     }
 }
 
-fn error_response(key: ErrorKey) -> Response<Body> {
+#[must_use]
+pub fn error_response(key: ErrorKey) -> Response<Body> {
     let status = match key {
         ErrorKey::ChatNotFound
+        | ErrorKey::ChatCardNotFound
+        | ErrorKey::ChatActionUnknown
         | ErrorKey::ChatReplyNotFound
         | ErrorKey::ChatAttachmentNotFound
         | ErrorKey::ChatSessionNotFound => StatusCode::NOT_FOUND,
@@ -1456,6 +1503,7 @@ fn error_response(key: ErrorKey) -> Response<Body> {
         | ErrorKey::ChatUpstreamFailed
         | ErrorKey::ChatInterrupted
         | ErrorKey::ChatStopped
+        | ErrorKey::ChatActionFailed
         | ErrorKey::ChatSttFailed => StatusCode::SERVICE_UNAVAILABLE,
         ErrorKey::ChatAttachmentUnsupported
         | ErrorKey::ChatTooManyAttachments

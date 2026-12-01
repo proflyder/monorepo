@@ -1,5 +1,6 @@
 pub mod api;
 pub mod bb_tools;
+pub mod cards;
 pub mod cli;
 pub mod cli_rpc;
 pub mod cli_stream;
