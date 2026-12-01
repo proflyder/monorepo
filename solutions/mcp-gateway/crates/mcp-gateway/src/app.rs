@@ -118,6 +118,20 @@ pub async fn run() -> anyhow::Result<()> {
             None
         };
 
+    let currency: Option<Arc<dyn crate::currency::CurrencyApi>> =
+        if config.groups.iter().any(|name| name == "currency") {
+            Some(Arc::new(
+                crate::currency::Client::new(
+                    &config.currency_url,
+                    config.currency_token.clone(),
+                    config.query_timeout,
+                )
+                .map_err(anyhow::Error::msg)?,
+            ))
+        } else {
+            None
+        };
+
     let bb_targets = if config.bb_targets_file.is_empty() {
         None
     } else {
@@ -181,6 +195,7 @@ pub async fn run() -> anyhow::Result<()> {
             clock,
         )),
         bb_mode: Arc::new(AgentMode::new()),
+        currency,
     });
 
     let voice = if config.voice_token.is_empty() {
@@ -212,6 +227,9 @@ pub async fn run() -> anyhow::Result<()> {
         Arc::new(BbActGroup::new(Arc::clone(&deps))),
         Arc::new(crate::tools::time::TimeGroup::new(Arc::clone(&deps))),
         Arc::new(PhoneGroup::new(Arc::clone(&deps))),
+        Arc::new(crate::tools::currency::CurrencyGroup::new(Arc::clone(
+            &deps,
+        ))),
     ]);
     let groups = registry
         .select(&config.groups)

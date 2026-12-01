@@ -737,20 +737,24 @@ impl TelegramBot {
                                     .and_then(|watches| watches.reply_turn(card, &text))
                             })
                     });
-                    match card_turn {
-                        Some(turn) => {
-                            let text = crate::cards::hide_context(&self.host, &turn);
-                            self.send_into(
-                                chat,
-                                message,
-                                turn.session,
-                                text,
-                                format!("tg-{chat}-{message}"),
-                            )
-                            .await;
-                        }
-                        None => self.start_turn(chat, message, text, quoted).await,
+                    if let Some(turn) = card_turn {
+                        let text = crate::cards::hide_context(&self.host, &turn);
+                        self.send_into(
+                            chat,
+                            message,
+                            turn.session,
+                            text,
+                            format!("tg-{chat}-{message}"),
+                        )
+                        .await;
+                        return;
                     }
+                    if let Some(reply) = crate::local_commands::run(&self.host.config, &text).await
+                    {
+                        self.say_rich(chat, &reply).await;
+                        return;
+                    }
+                    self.start_turn(chat, message, text, quoted).await;
                 }
             },
         }
@@ -906,6 +910,19 @@ impl TelegramBot {
 
     async fn say(&self, chat: i64, text: &str) {
         let _ = self.client.send_message(chat, text, None).await;
+    }
+
+    async fn say_rich(&self, chat: i64, text: &str) {
+        let none = Value::Array(Vec::new());
+        for part in crate::markup::split_for_telegram(text, text::MESSAGE_LIMIT) {
+            if let Err(error) = self.client.send_rich(chat, &part, &none, None).await {
+                eprintln!(
+                    "{}",
+                    json!({ "event": "local_command_reply_failed", "error": error.to_string() })
+                );
+                return;
+            }
+        }
     }
 
     async fn start_new(&self, chat: i64) {

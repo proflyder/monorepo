@@ -263,17 +263,6 @@ fn format_vectors() {
 fn messages_vectors() {
     let vectors = read_json("messages.json");
     assert_eq!(texts::ROOT_BODY, vectors["root"].as_str().expect("root"));
-    assert_eq!(
-        texts::START_MESSAGE,
-        vectors["start"].as_str().expect("start")
-    );
-    assert_eq!(texts::HELP_MESSAGE, vectors["help"].as_str().expect("help"));
-    assert_eq!(
-        texts::trigger_failure("upstream down"),
-        vectors["trigger_failure"]
-            .as_str()
-            .expect("trigger_failure")
-    );
 }
 
 #[test]

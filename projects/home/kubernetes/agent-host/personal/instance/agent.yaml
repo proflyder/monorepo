@@ -61,6 +61,10 @@ toolsets:
     - mcp__infra__phone_find
     - mcp__infra__phone_notify
     - mcp__infra__phone_list
+  currency:
+    - mcp__infra__currency_latest
+    - mcp__infra__currency_history
+    - mcp__infra__currency_check
   bb-threads: ["mcp__bb__*"]
   bb:
     - mcp__infra__bb_status
@@ -70,7 +74,7 @@ toolsets:
 channels:
   voice:
     prompt_file: prompts/voice.md
-    toolsets: [home, music, infra-read, infra-restart, infra-send, time, phone, bb]
+    toolsets: [home, music, infra-read, infra-restart, infra-send, time, phone, currency, bb]
     deny_tools: &home_time_writers
       - mcp__home__StationAlarm*
       - mcp__home__StationTimer*
@@ -87,14 +91,14 @@ channels:
       effort: low
   telegram:
     prompt_file: prompts/telegram.md
-    toolsets: [home, music, infra-read, infra-restart, time, phone, bb, bb-threads]
+    toolsets: [home, music, infra-read, infra-restart, time, phone, currency, bb, bb-threads]
     deny_tools: *home_time_writers
     skills: [report, alert]
     process: warm
     quote_context: true
   app:
     prompt_file: prompts/app.md
-    toolsets: [home, music, infra-read, infra-restart, time, phone, bb, bb-threads]
+    toolsets: [home, music, infra-read, infra-restart, time, phone, currency, bb, bb-threads]
     deny_tools: *home_time_writers
     skills: [report, alert]
     process: warm
@@ -172,6 +176,17 @@ telegram:
   token_env: TELEGRAM_BOT_TOKEN
   owner_id_env: TELEGRAM_OWNER_ID
   channel: telegram
+commands:
+  - name: rates
+    description: "Курсы валют; /rates day|week|month — сводка"
+    server: infra
+    tool: currency_latest
+    arg_tool: currency_history
+    arg: period
+  - name: currency_check
+    description: Проверить курсы сейчас и отправить в канал
+    server: infra
+    tool: currency_check
 chat:
   stt_addrs: ["${NODE_LAN_IP}:10305", "${NODE_LAN_IP}:10300"]
   speaker:

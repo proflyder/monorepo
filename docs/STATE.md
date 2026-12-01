@@ -207,11 +207,14 @@
 
 ## Прочие сервисы
 
-- currency-bot (`solutions/currency-bot`): namespace `currency-bot`, webhook
-  через Cloudflare Tunnel, API `currency.home.<domain>`, голосовой intent
-  «курс валют». VPS сервисов не держит.
+- currency-bot (`solutions/currency-bot`): namespace `currency-bot`, бэкенд
+  курсов без своего бота: алерты по порогам шлёт в канал курсов токеном бота
+  личного ассистента (только `sendMessage`), API `currency.home.<domain>`.
+  Вопросы о курсе, `/rates [day|week|month]` и `/currency_check` отвечает
+  личный ассистент через инструменты `currency_*` mcp-gateway. VPS сервисов
+  не держит.
 - mcp-gateway (`solutions/mcp-gateway`): группы `infra.*`, `bb.*`, `time`,
-  `phone`, голосовые маршруты `/v1/voice/*`, API приложения `/v1/system/*` и
+  `phone`, `currency`, голосовые маршруты `/v1/voice/*`, API приложения `/v1/system/*` и
   `/v1/chat/*`. Мост в bb — SSH forced command на CT 103.
 - phone-push (`solutions/phone-push`): FCM HTTP v1; телефоны хранит scheduler.
 - secrets-gateway (`solutions/secrets-gateway`): owner-only API секретов

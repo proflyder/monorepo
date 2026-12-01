@@ -1,10 +1,8 @@
 mod error;
 mod history;
 mod json;
-mod webhook;
 
-use std::collections::{HashSet, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Instant;
 
 use axum::extract::{Request, State};
@@ -13,20 +11,15 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use home_secret::{Secret, Token};
-use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
+use home_secret::Token;
 
 use crate::domain::clock::Clock;
 use crate::domain::texts;
 use crate::metrics::Metrics;
-use crate::pipeline::{BoxFuture, MessageSender, Pipeline};
+use crate::pipeline::{BoxFuture, Pipeline};
 use crate::store::Store;
 
 pub use error::ErrorEnvelope;
-pub use webhook::handle_webhook;
-
-pub const MAX_WEBHOOK_BYTES: usize = 1 << 20;
 
 pub trait Readiness: Send + Sync {
     fn check(&self) -> BoxFuture<'static, Result<(), String>>;
@@ -66,72 +59,22 @@ impl Readiness for NeverReady {
     }
 }
 
-const UPDATE_WINDOW: usize = 1024;
-
-#[derive(Debug, Default)]
-pub struct UpdateDedup {
-    seen: HashSet<i64>,
-    ring: VecDeque<i64>,
-}
-
-impl UpdateDedup {
-    pub fn mark_seen(&mut self, update_id: i64) -> bool {
-        if update_id == 0 {
-            return true;
-        }
-        if self.seen.contains(&update_id) {
-            return false;
-        }
-        while self.ring.len() >= UPDATE_WINDOW {
-            if let Some(oldest) = self.ring.pop_front() {
-                self.seen.remove(&oldest);
-            }
-        }
-        self.seen.insert(update_id);
-        self.ring.push_back(update_id);
-        true
-    }
-}
-
 pub struct ApiState {
     pub token: Token,
-    pub webhook_secret: Secret,
-    pub allowed_chats: Vec<String>,
     pub default_chat: String,
     pub pipeline: Arc<Pipeline>,
     pub store: Arc<Store>,
-    pub sender: Arc<dyn MessageSender>,
     pub metrics: Arc<Metrics>,
     pub clock: Arc<dyn Clock>,
     pub readiness: Arc<dyn Readiness>,
-    pub tasks: TaskTracker,
-    pub cancel: CancellationToken,
-    pub dedup: Mutex<UpdateDedup>,
-    pub dispatch_inline: bool,
 }
 
 impl std::fmt::Debug for ApiState {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ApiState")
-            .field("allowed_chats", &self.allowed_chats)
             .field("default_chat", &self.default_chat)
             .finish_non_exhaustive()
-    }
-}
-
-impl ApiState {
-    #[must_use]
-    pub fn is_allowed_chat(&self, chat_id: i64) -> bool {
-        let chat_id = chat_id.to_string();
-        self.allowed_chats.contains(&chat_id)
-    }
-
-    pub fn mark_update_seen(&self, update_id: i64) -> bool {
-        self.dedup
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .mark_seen(update_id)
     }
 }
 
@@ -153,13 +96,6 @@ pub fn api_router(state: Arc<ApiState>) -> Router {
         .route("/readyz", get(readyz))
         .route("/metrics", get(metrics));
     open.merge(protected)
-        .layer(middleware::from_fn_with_state(Arc::clone(&state), observe))
-        .with_state(state)
-}
-
-pub fn webhook_router(state: Arc<ApiState>) -> Router {
-    Router::new()
-        .route("/telegram/webhook", post(handle_webhook))
         .layer(middleware::from_fn_with_state(Arc::clone(&state), observe))
         .with_state(state)
 }
@@ -263,7 +199,6 @@ fn matched_route(path: &str) -> &'static str {
         "/api/history" => "/api/history",
         "/api/latest" => "/api/latest",
         "/api/trigger" => "/api/trigger",
-        "/telegram/webhook" => "/telegram/webhook",
         _ => "other",
     }
 }

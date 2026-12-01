@@ -64,16 +64,16 @@
 | `infra/vpn/owner` | owner VPN login: password, TOTP seed and QR | owner |
 | `infra/vpn/wireguard` | WireGuard server key on CT 102 (`private_key`, `public_key`, `address`, `listen_port`) | owner (`install-wireguard.sh`) |
 | `k8s/cert-manager/cloudflare-api-token` | Cloudflare DNS-01 token for the wildcard certificate | ESO → cert-manager |
-| `k8s/currency-bot/cloudflared-tunnel` | Cloudflare Tunnel token for the Telegram webhook | ESO → currency-bot |
-| `k8s/currency-bot/currency-bot` | currency bot Telegram/API credentials | ESO → currency-bot |
+| `k8s/currency-bot/cloudflared-tunnel` | Cloudflare Tunnel token (public Nexus route) | ESO → currency-bot |
+| `k8s/currency-bot/currency-bot` | currency bot `API_TOKEN` (also mcp-gateway currency tools) and `CHAT_ID` of the rates channel; `BOT_TOKEN` and `WEBHOOK_SECRET` are unused | ESO → currency-bot, home-assistant (`mcp-gateway-currency`) |
 | `k8s/flux-system/git-deploy-key` | Flux GitRepository read-only deploy key and pinned github.com host key | ESO → flux-system (GitRepository) |
-| `k8s/flux-system/app-settings` | non-secret app env for Flux postBuild (`PVE_IP`, `HAOS_IP`, `STATION_IP`, `VPN_CT_IP`, `BB_CT_IP`, NodePorts, `HA_URL`, bb project/thread ids, `CURRENCY_WEBHOOK_URL`) | ESO → flux-system (`flux-app-settings`) |
+| `k8s/flux-system/app-settings` | non-secret app env for Flux postBuild (`PVE_IP`, `HAOS_IP`, `STATION_IP`, `VPN_CT_IP`, `BB_CT_IP`, NodePorts, `HA_URL`, bb project/thread ids; `CURRENCY_WEBHOOK_URL` is unused) | ESO → flux-system (`flux-app-settings`) |
 | `k8s/flux-system/runtime-values` | приватные values релиза `runtime` без токенов (поле `values`: узел, storage, STT/TTS и exporter) | ESO → flux-system (`runtime-values`, `valuesFrom`) |
 | `k8s/flux-system/settings` | Flux deployment settings (`NEXUS_HOST`, `NEXUS_PUBLIC_HOST`, `NODE_LAN_IP`, `HOME_DOMAIN`, `LAN_CIDR`, `HAOS_ADDRESS`, `PVE_NODE_TARGET`) | ESO → flux-system (postBuild substitution) |
 | `k8s/agent-host-work/api` | рабочий agent-host: `key` — bearer API (32+ случайных символа), им же ходит смоук после деплоя | ESO → agent-host-work (`SecretStore openbao`, `agent-host-api`) |
 | `k8s/agent-host-work/telegram` | рабочий agent-host: `token` бота, `owner_id` — единственный разрешённый числовой id владельца | ESO → agent-host-work (`agent-host-telegram`) |
 | `k8s/agent-host-personal/api` | личный agent-host: `key` — bearer API, им же ходит смоук | ESO → agent-host-personal (`agent-host-api`) |
-| `k8s/agent-host-personal/telegram` | личный agent-host: `token` личного бота, `owner_id` — единственный разрешённый id владельца | ESO → agent-host-personal (`agent-host-telegram`) |
+| `k8s/agent-host-personal/telegram` | личный agent-host: `token` личного бота, `owner_id` — единственный разрешённый id владельца; `token` же шлёт алерты currency-bot (только `sendMessage`) | ESO → agent-host-personal (`agent-host-telegram`), currency-bot (`BOT_TOKEN`) |
 | `k8s/agent-host-personal/mcp` | личный agent-host: `home_token` (HA), `music_token` (MA), `infra_token` (mcp-gateway) | ESO → agent-host-personal (`agent-host-mcp`) |
 | `k8s/agent-host-work/workspace` | рабочий agent-host: `url` репозитория-workspace (HTTPS, без учётных данных в URL), `token` — read-only токен, `branch` — ветка workspace (`workspace.branch_env`); в git попадает только через askpass, не в argv и не в URL | ESO → agent-host-work (`agent-host-workspace`) |
 | `k8s/agent-host-work/mcp-env` | рабочий agent-host: произвольная map `KEY` → значение для заголовков MCP из оверлея workspace (`${KEY}`); монтируется файлами и передаётся только дочернему CLI | ESO → agent-host-work (`agent-host-mcp-env`, `dataFrom.extract`) |

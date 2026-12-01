@@ -17,8 +17,7 @@
 Интернет
    │
    ├── Cloudflare Tunnel ──► K3s cloudflared
-   │        публично tg.example.com/telegram/webhook
-   │        и ci-nexus.<public-zone>/repository/* (Nexus, read-only)
+   │        публично только ci-nexus.<public-zone>/repository/* (Nexus, read-only)
    │
    └── роутер / gateway / DNS       192.0.2.1
           │
@@ -50,8 +49,8 @@
 - **VPN CT** — вход в домашнюю LAN снаружи: WireGuard и ocserv.
 - **BB CT** — сервер bb и SQLite; входящих портов не публикует, ходит
   исходящим HTTPS к bb Connect.
-- **Cloudflare Tunnel** — единственный публичный HTTP-путь: webhook
-  currency-bot и read-only `/repository/*` Nexus для CI.
+- **Cloudflare Tunnel** — единственный публичный HTTP-путь: read-only
+  `/repository/*` Nexus для CI.
 - **Станция** — Pulsar/ESPHome-спутник и Sendspin-плеер.
 - **Mac** — рабочая машина; адрес может меняться по DHCP.
 
@@ -133,16 +132,17 @@ K3s management/metrics-порты закрыты firewall от обычных LA
 
 ### Currency bot
 
-`currency-bot` webhook Service `:8081` доступен только подам
-`cloudflared`; API и `/metrics` `:8080` — из кластера, узла, LAN CIDR через
-Traefik и Prometheus. Для голосового intent «курс валют» тот же API Service
+У `currency-bot` нет входящего webhook: алерты он шлёт исходящим
+`sendMessage` токеном бота ассистента. API и `/metrics` `:8080` — из
+mcp-gateway (инструменты `currency_*`), кластера, узла, LAN CIDR через Traefik
+и Prometheus. Для голосового intent «курс валют» тот же API Service
 дополнительно публикуется как NodePort (пример `30100`, реальное значение —
 `CURRENCY_BOT_NODE_PORT` в `secrets/home/currency-bot.env`) только в LAN:
 host-nftables фильтр `table inet home_currency_bot` разрешает источник
 `LAN_CIDR` и pod CIDR и дропает IPv6/остальные источники до kube-proxy
 DNAT. Запросы всё равно требуют Bearer. Наружу API выходит только как
-`https://currency.home.example.com/api/*` (LAN/VPN, Bearer); публичный
-webhook — `tg.example.com/telegram/webhook` через Cloudflare Tunnel.
+`https://currency.home.example.com/api/*` (LAN/VPN, Bearer); публичного
+маршрута нет.
 
 ### Nexus
 
@@ -221,9 +221,9 @@ loopback, DHCP, multicast, NTP и `tcp/443` к диапазонам GitHub дл�
   `https://vault.home.example.com/` (OpenBao UI/API),
   `https://passwords.home.example.com/` (Vaultwarden, клиенты Bitwarden),
   `https://nexus.home.example.com/` (Nexus UI/admin, LAN/VPN)
-- Публично (Cloudflare Tunnel): `https://tg.example.com/telegram/webhook`
-  (currency-bot) и `https://ci-nexus.<public-zone>/repository/*` (Nexus,
-  read-only, `ci-reader`); остальные пути — 404.
+- Публично (Cloudflare Tunnel): только
+  `https://ci-nexus.<public-zone>/repository/*` (Nexus, read-only,
+  `ci-reader`); остальные пути — 404.
 - Grafana требует login; анонимный доступ выключен.
 - Matter не имеет отдельного LAN UI: используется HA add-on ingress.
 
@@ -270,7 +270,7 @@ cert-manager с ACME DNS-01 Cloudflare. Wildcard-сертификат
 - WebSocket (`/api/websocket`, Grafana `/api/live/ws`) проходит через прокси.
 - Роутер по-прежнему не пробрасывает `80/443`: имена резолвятся в приватный
   адрес и работают только из LAN/VPN. Публичный HTTP идёт только исходящим
-  Cloudflare Tunnel (webhook currency-bot и read-only Nexus `/repository/*`).
+  Cloudflare Tunnel (read-only Nexus `/repository/*`).
 - `intercom` — долгоживущий server-streaming HTTP/1.1 (`Watch`): Traefik
   маршрут задаёт `flushInterval: 100ms`, а entrypoint `websecure` —
   `writeTimeout: 0s` / `idleTimeout: 1800s`, поэтому кадры не буферизуются
@@ -287,13 +287,9 @@ cert-manager с ACME DNS-01 Cloudflare. Wildcard-сертификат
 
 Remotely-managed Cloudflare Tunnel `home-k3s` работает как Deployment
 `cloudflared` в namespace `currency-bot` и ходит только наружу
-(`7844/udp` QUIC + `443/tcp` fallback и DNS). На стороне Cloudflare два
-маршрута:
+(`7844/udp` QUIC + `443/tcp` fallback и DNS). На стороне Cloudflare один
+маршрут (прежний `tg.example.com` для webhook currency-bot снят):
 
-- `tg.example.com` путь `^/telegram/webhook$` →
-  `http://currency-bot-webhook.currency-bot.svc.cluster.local:8081`; webhook
-  принимает только запросы с Telegram `secret_token` (иначе 401) и только из
-  чатов allowlist.
 - `ci-nexus.<public-zone>` путь `^/repository/` →
   `http://nexus.nexus.svc.cluster.local:8081`, read-only учётка `ci-reader`.
 
@@ -317,8 +313,7 @@ Remotely-managed Cloudflare Tunnel `home-k3s` работает как Deployment
   не пробрасывает, имена `*.home.example.com` работают только из LAN/VPN.
 - Из интернета входят только порты VPN (`443/tcp+udp`, `51820/udp`); SSH в
   VPN-CT остаётся LAN-only. HTTP наружу идёт только исходящим Cloudflare
-  Tunnel: `tg.example.com/telegram/webhook` и read-only
-  `ci-nexus.<public-zone>/repository/*`.
+  Tunnel: read-only `ci-nexus.<public-zone>/repository/*`.
 - `6638` (Zigbee) не имеет auth; при включении не выставлять наружу.
 - Сервер bb (CT 103) не публикует входящих портов: доступ идёт через
   исходящий Connect, SSH — только LAN, а из кластера — только `mcp-gateway`
@@ -348,9 +343,6 @@ curl -fsS -o /dev/null -w 'OpenBao %{http_code}\n' \
   https://vault.home.example.com/v1/sys/health
 curl -fsS https://grafana.home.example.com/api/health
 
-# webhook currency-bot: без secret token ожидается 401
-curl -sS -o /dev/null -w 'webhook %{http_code}\n' \
-  -X POST https://tg.example.com/telegram/webhook
 ```
 
 K3s API не публикуется в LAN; для административного доступа используется

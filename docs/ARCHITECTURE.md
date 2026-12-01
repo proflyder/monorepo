@@ -12,8 +12,7 @@
   ├─ VPN 51820/udp ───► CT 102 vpn (WireGuard wg0): 10.77.2.0/24, как full;
   │      peer'ы выдаёт scheduler (/v1/vpn/profile), CT тянет /v1/vpn/peers
   └─ Cloudflare Tunnel ─► K3s cloudflared
-         публично /telegram/webhook → currency-bot:8081
-         и /repository/* → Nexus (read-only CI cache)
+         публично только /repository/* → Nexus (read-only CI cache)
   │
   ▼
 роутер/DNS 192.0.2.1
@@ -33,12 +32,13 @@
   ha-scenario, intercom, agent-host (`agent-host-work`, `agent-host-personal`),
   currency-bot, Nexus, OpenBao/ESO и наблюдаемость.
 - **VPN CT** — основная точка входа снаружи; через Cloudflare Tunnel публично
-  открыты только webhook currency-bot и read-only `/repository/*` Nexus.
+  открыт только read-only `/repository/*` Nexus.
 - **Станция** — ESPHome-спутник HA и Sendspin-плеер; `maind` остановлен.
 - **Scheduler** — единственный владелец расписаний/таймеров; HA bridge
   исполняет очередь `home`, ha-control — каталог Home и очередь `control`.
-- **Currency bot** — Rust-сервис курсов: SQLite на PVC, алерты в Telegram,
-  webhook через Cloudflare Tunnel, внутренний JSON API
+- **Currency bot** — Rust-бэкенд курсов: SQLite на PVC, алерты в канал
+  Telegram токеном бота личного ассистента, внутренний JSON API; команды и
+  вопросы о курсе — у ассистента через mcp-gateway `currency_*`
   (`solutions/currency-bot/README.md`).
 - **Intercom** — Rust-сигналинг WebRTC-звонка телефон ↔ колонка: SDP/ICE
   relay, server-streaming `Watch`; внутреннее имя
@@ -106,9 +106,8 @@
   `https://<name>.home.example.com`; сертификат — wildcard Let's Encrypt от
   cert-manager (ACME DNS-01 Cloudflare).
 - Трафик снаружи приходит через VPN; исключение — Cloudflare Tunnel
-  `home-k3s`, который публикует `tg.example.com` путь `^/telegram/webhook$`
-  на webhook Service и `ci-nexus.<public-zone>` путь `^/repository/` на
-  Nexus (остальное — 404). Allow-list
+  `home-k3s`, который публикует только `ci-nexus.<public-zone>` путь
+  `^/repository/` на Nexus (остальное — 404). Allow-list
   Traefik пускает LAN и pod CIDR, VPN-клиенты приходят NAT-ом с адреса CT.
 - Станция: egress guard; публичный WAN и Яндекс закрыты, разрешён только
   `tcp/443` к публичным IPv4-диапазонам GitHub для updater'а.
@@ -217,8 +216,7 @@ merge PR в develop, затрагивающего Pulsar
 ## Границы
 
 - Один K3s node, без HA control plane/distributed storage.
-- Публичного HA/Grafana/OpenBao нет; только LAN/VPN, кроме webhook
-  currency-bot `tg.example.com/telegram/webhook` и read-only Nexus
+- Публичного HA/Grafana/OpenBao нет; только LAN/VPN, кроме read-only Nexus
   `/repository/*` через Cloudflare Tunnel.
 - Offsite backup и внешний dead-man switch live; проверенного disaster
   restore с чистого железа пока нет.
