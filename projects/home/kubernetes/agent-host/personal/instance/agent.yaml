@@ -211,7 +211,7 @@ watches:
       8: thewitcher.com, cdprojekt.com, 4a-games.com.mt, videogameschronicle.com, ign.com, eurogamer.net, gameinformer.com, stopgame.ru, igromania.ru.
       Без повторов: в живом кэше лежит covered — короткие slug уже рассказанных сюжетов. Не повторяй их; вернуть сюжет из covered можно только при существенно новом развитии, тогда начни пункт со слова «обновление:». Верни cache.covered = прежний список плюс slug сегодняшних пунктов (не больше 150 последних) с expires_at через 7 дней.
       Верни ровно один элемент:
-      key — "digest-" и сегодняшняя дата (YYYY-MM-DD, Asia/Almaty);
+      key — "digest-" и текущие дата и время (YYYY-MM-DDTHH:MM, Asia/Almaty), чтобы каждый запуск давал новую карточку;
       title — "Дайджест" и дата;
       summary — Markdown (подмножество из WATCHES.md), 6–12 пунктов на русском:
         первая строка — _Главное: самый важный сюжет дня одной фразой_;
