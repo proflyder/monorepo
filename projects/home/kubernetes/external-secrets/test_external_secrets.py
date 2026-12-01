@@ -53,7 +53,7 @@ class ExternalSecretsContracts(unittest.TestCase):
                     found[(ns, name)] = extract
                 self.assertEqual(found, expected)
 
-    def test_alertmanager_config_reads_the_assistant_bot_and_owner_chat(self):
+    def test_alertmanager_sends_alerts_only_to_the_chat_webhook(self):
         path = ROOT / "projects/home/kubernetes/observability/manifests/external-secret-alertmanager-telegram.yaml"
         docs = [d for d in yaml.safe_load_all(path.read_text()) if d]
         self.assertEqual(len(docs), 1)
@@ -64,9 +64,7 @@ class ExternalSecretsContracts(unittest.TestCase):
         self.assertEqual(spec["target"]["deletionPolicy"], "Retain")
         self.assertNotIn("dataFrom", spec)
         refs = {(d["remoteRef"]["key"], d["remoteRef"]["property"]) for d in spec["data"]}
-        self.assertEqual(refs, {("k8s/home-assistant/assistant-telegram", "token"),
-                                ("k8s/home-assistant/assistant-telegram", "owner_id"),
-                                ("k8s/home-assistant/chat-alerts", "token"),
+        self.assertEqual(refs, {("k8s/home-assistant/chat-alerts", "token"),
                                 ("k8s/monitoring/heartbeat", "url"),
                                 ("k8s/monitoring/heartbeat", "token")})
         config = yaml.safe_load(spec["target"]["template"]["data"]["alertmanager.yaml"]
@@ -80,7 +78,9 @@ class ExternalSecretsContracts(unittest.TestCase):
         self.assertEqual(routes[0]["repeat_interval"], "5m")
         self.assertEqual(routes[1]["receiver"], "null")
         self.assertEqual(routes[1]["matchers"], ['alertname = "InfoInhibitor"'])
-        self.assertEqual(routes[2]["receiver"], "telegram")
+        self.assertEqual(routes[2]["receiver"], "chat")
+        self.assertEqual(routes[2]["matchers"], ['severity =~ "warning|critical"'])
+        self.assertEqual(len(config["inhibit_rules"]), 3)
         receivers = {receiver["name"]: receiver for receiver in config["receivers"]}
         webhook = receivers["heartbeat"]["webhook_configs"][0]
         self.assertIs(webhook["send_resolved"], False)
@@ -91,26 +91,21 @@ class ExternalSecretsContracts(unittest.TestCase):
         self.assertIn("{{ .heartbeat_url | trim }}", raw)
         self.assertIn("{{ .heartbeat_token | trim }}", raw)
         self.assertNotIn('Watchdog|InfoInhibitor', raw)
-        self.assertIn('{{ `{{ template "telegram.home.message" . }}` }}', raw)
-        self.assertIn("/etc/alertmanager/configmaps/alertmanager-templates/*.tmpl", raw)
-        self.assertIn("chat_id: {{ .owner_id | trim }}", raw)
-        chat = receivers["telegram"]["webhook_configs"]
+        self.assertNotIn("telegram_configs", raw)
+        self.assertNotIn("templates", config)
+        self.assertEqual(set(receivers["chat"]), {"name", "webhook_configs"})
+        chat = receivers["chat"]["webhook_configs"]
         self.assertEqual(len(chat), 1)
         self.assertEqual(chat[0]["url"], "http://mcp-gateway.home-assistant.svc.cluster.local:8080/v1/chat/alerts")
         self.assertIs(chat[0]["send_resolved"], True)
         self.assertEqual(chat[0]["http_config"]["authorization"]["type"], "Bearer")
-        self.assertEqual(len(receivers["telegram"]["telegram_configs"]), 1)
         self.assertIn("credentials: '{{ .chat_alerts_token | trim }}'", raw)
         self.assertEqual(raw.count(".heartbeat_token"), 1)
-        tmpl = (ROOT / "projects/home/kubernetes/observability/alertmanager/telegram.tmpl").read_text()
-        self.assertIn('{{ define "telegram.home.message" -}}', tmpl)
-        self.assertIn('{{ .Fingerprint | reReplaceAll "^(.{12}).*$" "$1" }}', tmpl)
-        self.assertIn("ответьте на это сообщение", tmpl)
+        self.assertFalse((ROOT / "projects/home/kubernetes/observability/alertmanager").exists())
         values = yaml.safe_load(
             (ROOT / "projects/home/kubernetes/observability/values/prometheus.yaml").read_text()
         )
-        self.assertEqual(values["alertmanager"]["alertmanagerSpec"]["configMaps"],
-                         ["alertmanager-templates"])
+        self.assertNotIn("configMaps", values["alertmanager"]["alertmanagerSpec"])
 
     def test_cluster_secret_store_uses_in_cluster_service_and_kubernetes_auth(self):
         docs = [d for d in yaml.safe_load_all(

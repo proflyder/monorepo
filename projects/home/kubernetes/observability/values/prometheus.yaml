@@ -7,7 +7,6 @@ alertmanager:
   alertmanagerSpec:
     replicas: 1
     configSecret: alertmanager-telegram
-    configMaps: [alertmanager-templates]
     resources:
       requests: {cpu: 25m, memory: 64Mi}
       limits: {memory: 256Mi}

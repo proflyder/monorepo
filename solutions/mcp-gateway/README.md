@@ -290,8 +290,8 @@ agent-host с ключом экземпляра (`src/shared_chat/proxy.rs`), SS
 
 ### Алерты и push
 
-- Alertmanager шлёт тот же набор алертов, что в Telegram (маршрут `telegram`,
-  `warning|critical`), ещё и вебхуком `POST /v1/chat/alerts` (`send_resolved`,
+- Alertmanager шлёт алерты `warning|critical` (маршрут `chat`) только
+  вебхуком `POST /v1/chat/alerts` (`send_resolved`,
   отдельный Bearer `MCP_CHAT_ALERTS_TOKEN_FILE`, realm `home-alerts`;
   OpenBao `k8s/home-assistant/chat-alerts`); шлюз пересылает вебхук в
   экземпляр по умолчанию с его ключом (`shared_chat::proxy::alerts_router`). Каждый алерт — сообщение
