@@ -96,6 +96,7 @@
                 android:orientation="horizontal">
 
                 <dev.proflyder.home.core.designsystem.glass.GlassPillLayout
+                    android:id="@+id/chat_back_pill"
                     android:layout_width="@dimen/chat_floating_control"
                     android:layout_height="@dimen/chat_floating_control">
 
@@ -147,6 +148,7 @@
                 </dev.proflyder.home.core.designsystem.glass.GlassPillLayout>
 
                 <dev.proflyder.home.core.designsystem.glass.GlassPillLayout
+                    android:id="@+id/chat_actions_pill"
                     android:layout_width="@dimen/chat_floating_control"
                     android:layout_height="@dimen/chat_floating_control">
 
@@ -161,46 +163,32 @@
                 </dev.proflyder.home.core.designsystem.glass.GlassPillLayout>
             </LinearLayout>
 
-            <dev.proflyder.home.core.designsystem.glass.GlassPillLayout
+            <LinearLayout
                 android:id="@+id/chat_session_bar"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/chat_floating_gap"
-                android:visibility="gone"
-                app:glassCornerRadius="@dimen/ds_radius_l">
+                android:background="@drawable/chat_bg_session_bar"
+                android:orientation="vertical"
+                android:padding="@dimen/chat_session_bar_padding"
+                android:visibility="gone">
 
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:baselineAligned="false"
                     android:layout_height="wrap_content"
+                    android:baselineAligned="false"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="@dimen/chat_session_bar_padding">
+                    android:orientation="horizontal">
 
-                    <LinearLayout
+                    <TextView
+                        android:id="@+id/chat_session_bar_title"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:id="@+id/chat_session_bar_title"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:textAppearance="?attr/textAppearanceLabelLarge"
-                            android:textColor="?attr/colorOnSurface" />
-
-                        <TextView
-                            android:id="@+id/chat_session_bar_status"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:maxLines="2"
-                            android:textAppearance="?attr/textAppearanceBodySmall"
-                            android:textColor="?attr/colorOnSurfaceVariant" />
-                    </LinearLayout>
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textAppearance="?attr/textAppearanceLabelLarge"
+                        android:textColor="?attr/colorOnSurface" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/chat_session_bar_action"
@@ -208,26 +196,51 @@
                         android:layout_width="wrap_content"
                         android:layout_marginStart="@dimen/ds_space_s" />
                 </LinearLayout>
-            </dev.proflyder.home.core.designsystem.glass.GlassPillLayout>
+
+                <TextView
+                    android:id="@+id/chat_session_bar_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/ds_space_xs"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    app:autoSizeMaxTextSize="@dimen/chat_session_status_max_text"
+                    app:autoSizeMinTextSize="@dimen/chat_session_status_min_text"
+                    app:autoSizeTextType="uniform" />
+            </LinearLayout>
         </LinearLayout>
     </dev.proflyder.home.core.designsystem.glass.FloatingGlassHeader>
 
     <dev.proflyder.home.core.designsystem.glass.FloatingGlassFooter
         android:id="@+id/chat_panel"
         android:layout_width="match_parent"
+        android:clipToPadding="false"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         android:paddingStart="@dimen/chat_floating_margin"
         android:paddingEnd="@dimen/chat_floating_margin"
         android:paddingBottom="@dimen/chat_floating_margin">
 
-        <LinearLayout
-            android:id="@+id/chat_palette"
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/chat_palette_panel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/chat_palette_bleed"
+            android:layout_marginEnd="@dimen/chat_palette_bleed"
             android:layout_marginBottom="@dimen/chat_floating_gap"
-            android:orientation="vertical"
-            android:visibility="gone" />
+            android:background="?attr/colorSurface"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/chat_palette"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:divider="@drawable/chat_palette_divider"
+                android:orientation="vertical"
+                android:showDividers="middle" />
+        </androidx.core.widget.NestedScrollView>
 
         <dev.proflyder.home.core.designsystem.glass.GlassPillLayout
             android:id="@+id/chat_extras"

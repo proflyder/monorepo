@@ -532,7 +532,7 @@ class ChatViewModelsTest {
         val watcher = backgroundScope.launch { model.state.collect { } }
         advanceUntilIdle()
         val header = checkNotNull(model.state.value.header)
-        assertEquals(listOf(2, 1, 4), header.counts.map { it.count })
+        assertEquals(listOf(4, 8, 4), header.counts.map { it.count })
         model.dispatch(ChatIntent.HeaderAction(checkNotNull(header.action)))
         model.dispatch(ChatIntent.Suggest(ChatFixtures.suggestions.first()))
         advanceUntilIdle()

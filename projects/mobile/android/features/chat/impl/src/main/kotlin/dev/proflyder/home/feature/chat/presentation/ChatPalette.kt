@@ -19,7 +19,7 @@ internal data class PaletteEntry(
 internal object ChatPalette {
     const val PREFIX = '/'
     private const val ARGS_SEPARATOR = ' '
-    private const val MAX_ENTRIES = 6
+    private const val MAX_ENTRIES = 20
     private val LOCAL = mapOf("new" to LocalCommand.NEW_CHAT, "chats" to LocalCommand.CHATS)
 
     fun opens(draft: String): Boolean = draft.firstOrNull() == PREFIX && '\n' !in draft
