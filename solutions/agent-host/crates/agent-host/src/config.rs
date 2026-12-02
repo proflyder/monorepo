@@ -170,6 +170,8 @@ pub struct BbDefaults {
     pub model: Option<String>,
     #[serde(default)]
     pub reasoning_level: Option<String>,
+    #[serde(default)]
+    pub machine: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -185,6 +187,50 @@ pub struct BbConfig {
     pub timeout_s: u64,
     #[serde(default)]
     pub defaults: BbDefaults,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub thread_url: Option<String>,
+    #[serde(default = "default_child_reasoning")]
+    pub child_reasoning_level: String,
+    #[serde(default = "default_monitor_interval")]
+    pub monitor_interval_s: u64,
+    #[serde(default)]
+    pub worker_compaction: WorkerCompaction,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerCompaction {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_worker_context_percent")]
+    pub context_percent: u8,
+}
+
+impl Default for WorkerCompaction {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            context_percent: default_worker_context_percent(),
+        }
+    }
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+const fn default_worker_context_percent() -> u8 {
+    70
+}
+
+fn default_child_reasoning() -> String {
+    "low".to_owned()
+}
+
+const fn default_monitor_interval() -> u64 {
+    60
 }
 
 pub const BB_SERVER: &str = "bb";
@@ -758,6 +804,22 @@ impl InstanceConfig {
             }
             if bb.address_env.is_empty() {
                 return invalid("bb.address_env must name the SSH address variable".into());
+            }
+            if bb.monitor_interval_s == 0 {
+                return invalid("bb.monitor_interval_s must be positive".into());
+            }
+            if !(1..=100).contains(&bb.worker_compaction.context_percent) {
+                return invalid("bb.worker_compaction.context_percent must be 1-100".into());
+            }
+            if bb.locked && bb.defaults.project.is_none() {
+                return invalid("bb.locked needs bb.defaults.project".into());
+            }
+            if bb
+                .thread_url
+                .as_deref()
+                .is_some_and(|url| !url.contains("{id}") || !crate::markup::is_link_url(url))
+            {
+                return invalid("bb.thread_url must be an http(s) URL with {id}".into());
             }
             if self
                 .mcp_servers

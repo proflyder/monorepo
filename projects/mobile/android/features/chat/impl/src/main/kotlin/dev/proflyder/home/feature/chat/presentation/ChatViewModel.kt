@@ -304,6 +304,7 @@ internal class ChatViewModel(
         if (!card.enabled) return
         when (action.id) {
             EDIT_ACTION -> editCard(card, action)
+            WORKER_COMMENT_ACTION, WORKER_ANSWER_ACTION -> commentCard(card, action)
             else -> perform(card.messageId, action.id, null)
         }
     }
@@ -314,6 +315,17 @@ internal class ChatViewModel(
             copy(
                 draft = draft,
                 replyTo = ChatQuote(card.messageId, ChatRole.ASSISTANT, draft),
+                editing = CardEdit(card.messageId, action.id),
+                pending = emptyList(),
+            )
+        }
+    }
+
+    private fun commentCard(card: ChatItem.Card, action: ChatCardAction) {
+        updateState {
+            copy(
+                draft = "",
+                replyTo = ChatQuote(card.messageId, ChatRole.ASSISTANT, card.card.title),
                 editing = CardEdit(card.messageId, action.id),
                 pending = emptyList(),
             )
@@ -378,6 +390,8 @@ internal class ChatViewModel(
     private companion object {
         const val MAX_PENDING = 4
         const val EDIT_ACTION = "reply-edit"
+        const val WORKER_COMMENT_ACTION = "track-worker-comment"
+        const val WORKER_ANSWER_ACTION = "track-worker-answer"
     }
 }
 

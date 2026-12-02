@@ -5,7 +5,7 @@ export const METHOD_PARAMS = {
   status: { required: [], optional: ["limit", "profile", "recentHours"] },
   validate_spawn: {
     required: ["profile", "projectId", "providerId", "model", "reasoningLevel"],
-    optional: [],
+    optional: ["machine"],
   },
   spawn: {
     required: [
@@ -18,7 +18,7 @@ export const METHOD_PARAMS = {
       "prompt",
       "idempotencyKey",
     ],
-    optional: [],
+    optional: ["machine"],
   },
   send: {
     required: ["threadId", "text", "idempotencyKey"],
@@ -34,6 +34,10 @@ export const METHOD_PARAMS = {
   },
   stop: {
     required: ["threadId"],
+    optional: ["children"],
+  },
+  compact: {
+    required: ["threadId", "atContextPercent"],
     optional: [],
   },
 };
@@ -43,6 +47,7 @@ const METHODS = new Set(Object.keys(METHOD_PARAMS));
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u;
 const PROFILE_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/u;
 const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u;
+const MACHINE_PATTERN = /^[^\s\u0000-\u001f]{1,128}$/u;
 const REASONING_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 
 export const BODY_LIMIT_BYTES = 16 * 1024;
@@ -117,8 +122,22 @@ function parseParams(method, params) {
         ),
       };
     case "stop":
+      if (params.children !== undefined && typeof params.children !== "boolean") {
+        throw invalid("children должен быть true или false.");
+      }
       return {
         threadId: expectPattern(params.threadId, "threadId", ID_PATTERN),
+        children: params.children === true,
+      };
+    case "compact":
+      return {
+        threadId: expectPattern(params.threadId, "threadId", ID_PATTERN),
+        atContextPercent: expectInteger(
+          params.atContextPercent,
+          "atContextPercent",
+          1,
+          100,
+        ),
       };
     case "updates": {
       const afterSeq =
@@ -157,6 +176,9 @@ function parseSpawnTarget(params) {
       "reasoningLevel",
       REASONING_PATTERN,
     ),
+    ...(params.machine === undefined
+      ? {}
+      : { machine: expectPattern(params.machine, "machine", MACHINE_PATTERN) }),
   };
 }
 

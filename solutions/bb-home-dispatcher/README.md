@@ -210,6 +210,11 @@ online; число активных тредов плагина меньше `wo
 
 Те же поля плюс `title`, `prompt`, `idempotencyKey`.
 
+`machine` (необязательно, у `validate_spawn` и `spawn`) — id или имя машины.
+`threads.spawn` машину не выбирает (берёт машину источника проекта), поэтому
+поле — проверка: машина проекта другая — `machine_mismatch`, не в сети —
+`machine_offline`; тред на другом хосте не создаётся.
+
 Повторяет `validate_spawn`, создаёт **видимый** тред с явным title,
 `permissionMode` (всегда передаётся явно; по умолчанию `auto`, `full`
 запрещён настройкой) и `pluginMetadata` (`dispatcher`, `idempotencyKey`,
@@ -281,9 +286,20 @@ cooldown, чтобы устаревший замер контекста не в�
 
 ### `stop`
 
-`{ threadId }`. Останавливает тред (`threads.stop`, как `bb thread stop`).
+`{ threadId, children? }`. Останавливает тред (`threads.stop`, как `bb thread stop`).
+С `children: true` затем останавливает работающие треды, у которых
+`parentThreadId` или `lifecycleOwnerThreadId` равен `threadId`, и возвращает
+их id в `children`.
 Разрешён для тредов плагина и `dispatcherThreadId`; для клиента — с
 проверкой профиля. Если у SDK нет `threads.stop` — `stop_unsupported`.
+
+### `compact`
+
+`{ threadId, atContextPercent }` (1–100). Права — как у `stop` для клиента.
+Если тред простаивает (`idle`/`error`, без pending interaction) и замер
+`threads.context` не ниже порога — `threads.compact`. Ответ: `compacted`,
+`reason` (`requested`, `busy`, `below_threshold`, `no_usage`, `refused`,
+`gone`), `contextPercent`.
 
 ### `turn_result`
 
@@ -296,7 +312,8 @@ cooldown, чтобы устаревший замер контекста не в�
 Статусы: `running`, `idle`, `failed`, `waiting_input`. Для завершённого хода
 возвращает `spoken` — строку после `🔊` (последнюю в ответе), иначе `null`;
 `text` — первые ~200 символов без markdown; `requestSeq`, `completedSeq`,
-`threadId`, `ref`. Если `🔊` нет, `spoken: null`, а `speech` = «Готово.».
+`threadId`, `ref`, `tail` — последние 2000 символов ответа без очистки (для
+маркерных строк отчёта). Если `🔊` нет, `spoken: null`, а `speech` = «Готово.».
 Если агент ждёт ответа на interaction — `waiting_input`.
 
 ### `updates`
