@@ -128,7 +128,12 @@ pub fn child_command(target: &Target, child_reasoning: &str) -> Option<String> {
 }
 
 #[must_use]
-pub fn worker_prompt(track: &Track, comment: Option<&str>, children: Option<&str>) -> String {
+pub fn worker_prompt(
+    track: &Track,
+    comment: Option<&str>,
+    children: Option<&str>,
+    extra: Option<&str>,
+) -> String {
     let line = |template: &str, value: &str| fill(template, &[("value", value)]);
     let mut lines = vec![
         text::WORKER_PROMPT.to_owned(),
@@ -184,6 +189,10 @@ pub fn worker_prompt(track: &Track, comment: Option<&str>, children: Option<&str
         lines.push(String::new());
         lines.push(text::WORKER_COMMENT_HEADER.to_owned());
         lines.push(comment.to_owned());
+    }
+    if let Some(extra) = extra.map(str::trim).filter(|extra| !extra.is_empty()) {
+        lines.push(String::new());
+        lines.push(extra.to_owned());
     }
     lines.join("\n")
 }
@@ -382,7 +391,13 @@ impl Tracks {
             .as_ref()
             .map_or("low", |bb| bb.child_reasoning_level.as_str());
         let command = child_command(&target, child_reasoning);
-        let prompt = worker_prompt(track, comment, command.as_deref());
+        let extra = self
+            .host
+            .config
+            .tracks
+            .as_ref()
+            .and_then(|tracks| tracks.worker_prompt.as_deref());
+        let prompt = worker_prompt(track, comment, command.as_deref(), extra);
         if prompt.chars().count() > PROMPT_CHARS {
             return Err("prompt is too long".to_owned());
         }

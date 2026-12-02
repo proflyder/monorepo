@@ -52,6 +52,8 @@ pub struct TracksConfig {
     pub tools: Vec<String>,
     #[serde(default)]
     pub connectors: Vec<String>,
+    #[serde(default)]
+    pub worker_prompt: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -61,7 +63,11 @@ pub struct OverlayTracks {
     pub tools: Vec<String>,
     #[serde(default)]
     pub connectors: Vec<String>,
+    #[serde(default)]
+    pub worker_prompt: Option<String>,
 }
+
+pub const WORKER_PROMPT_EXTRA_CHARS: usize = 2000;
 
 fn default_title() -> String {
     DEFAULT_TITLE.to_owned()
@@ -71,6 +77,9 @@ impl TracksConfig {
     pub fn merge(&mut self, extra: &OverlayTracks) {
         self.tools.extend(extra.tools.iter().cloned());
         self.connectors.extend(extra.connectors.iter().cloned());
+        if extra.worker_prompt.is_some() {
+            self.worker_prompt.clone_from(&extra.worker_prompt);
+        }
     }
 }
 
@@ -100,6 +109,16 @@ pub fn validate(config: &InstanceConfig) -> Result<(), String> {
         .any(|pattern| pattern.trim().is_empty())
     {
         return Err("tracks: tool patterns must not be empty".into());
+    }
+    if let Some(extra) = &tracks.worker_prompt {
+        if extra.trim().is_empty() {
+            return Err("tracks.worker_prompt must not be empty".into());
+        }
+        if extra.chars().count() > WORKER_PROMPT_EXTRA_CHARS {
+            return Err(format!(
+                "tracks.worker_prompt must be at most {WORKER_PROMPT_EXTRA_CHARS} characters"
+            ));
+        }
     }
     if !tracks.connectors.is_empty() {
         watch::check_connectors(config, "tracks")?;

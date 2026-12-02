@@ -476,6 +476,53 @@ fn unknown_top_level_overlay_fields_still_fail() {
 }
 
 #[test]
+fn overlay_bb_machine_lands_in_the_defaults() {
+    let outcome = apply_overlay(&format!("{VALID_OVERLAY}  machine: work-mac\n"));
+    assert_eq!(outcome.state, OverlayState::Applied);
+    let defaults = &outcome.config.bb.as_ref().unwrap().defaults;
+    assert_eq!(defaults.machine.as_deref(), Some("work-mac"));
+    assert_eq!(defaults.project.as_deref(), Some("ws-project"));
+    assert_eq!(defaults.provider.as_deref(), Some("provider-a"));
+}
+
+fn apply_locked_overlay(text: &str) -> (InstanceConfig, overlay::Outcome) {
+    let state = tempfile::tempdir().unwrap();
+    let mut base = prepared_base(state.path(), &[("TRACKER_TOKEN", MCP_SECRET)]);
+    base.bb.as_mut().unwrap().locked = true;
+    let root = state.path().join("workspace");
+    for (path, content) in valid_workspace_files() {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, content).unwrap();
+    }
+    std::fs::write(root.join(".agent-host/instance.yaml"), text).unwrap();
+    let outcome = overlay::apply(&base, Some(&root), Path::new(".agent-host/instance.yaml"));
+    (base, outcome)
+}
+
+#[test]
+fn locked_bb_is_validated_after_the_overlay_merge() {
+    let (base, outcome) = apply_locked_overlay(VALID_OVERLAY);
+    base.validate().unwrap();
+    assert_eq!(outcome.state, OverlayState::Applied);
+    let bb = outcome.config.bb.as_ref().unwrap();
+    assert!(bb.locked);
+    assert_eq!(bb.defaults.project.as_deref(), Some("ws-project"));
+
+    let without_project = VALID_OVERLAY.replace("bb:\n  project: ws-project\n", "");
+    let (_, outcome) = apply_locked_overlay(&without_project);
+    assert!(
+        matches!(&outcome.state, OverlayState::Invalid(error) if error.contains("bb.locked needs bb.defaults.project")),
+        "{:?}",
+        outcome.state
+    );
+
+    let mut standalone = base;
+    standalone.workspace = None;
+    assert!(standalone.validate().is_err());
+}
+
+#[test]
 fn missing_overlay_keeps_the_base_and_the_workspace_directory() {
     let state = tempfile::tempdir().unwrap();
     let base = prepared_base(state.path(), &[]);
@@ -939,4 +986,24 @@ async fn overlay_restart_is_immediate_when_no_turn_is_in_flight() {
     tokio::time::timeout(std::time::Duration::from_secs(5), restart.cancelled())
         .await
         .expect("idle restart");
+}
+
+#[tokio::test]
+async fn locked_thread_start_without_a_project_is_refused() {
+    let bridge = Arc::new(FakeBridge::default());
+    let tools = BbTools::with_lock(
+        Arc::clone(&bridge) as Arc<dyn Bridge>,
+        BbDefaults::default(),
+        true,
+        "bb-test-token".into(),
+    );
+    let error = tools
+        .call_tool("bb_thread_start", &json!({ "prompt": "x" }))
+        .await
+        .unwrap_err();
+    assert!(
+        error.contains("locked without a configured project"),
+        "{error}"
+    );
+    assert!(spawns(&bridge).is_empty());
 }

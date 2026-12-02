@@ -1677,3 +1677,49 @@ async fn telegram_worker_start_comment_and_answer_flow() {
     assert_eq!(harness.runner.prompts().len(), prompts, "no model turn");
     stop.cancel();
 }
+
+#[test]
+fn worker_prompt_appends_the_instance_extension_last() {
+    let track = Track {
+        title: "Sample".into(),
+        ..Default::default()
+    };
+    let plain = tracks::worker_prompt(&track, Some("note"), None, None);
+    assert_eq!(
+        tracks::worker_prompt(&track, Some("note"), None, Some("  ")),
+        plain
+    );
+    let extended = tracks::worker_prompt(&track, Some("note"), None, Some(" Extra rule. "));
+    assert_eq!(extended, format!("{plain}\n\nExtra rule."));
+}
+
+#[test]
+fn overlay_worker_prompt_replaces_the_instance_one_and_is_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = InstanceConfig::parse(
+        &config_text(dir.path()),
+        &std::fs::canonicalize(instance_dir()).unwrap(),
+    )
+    .unwrap();
+    let overlay: tracks::OverlayTracks =
+        serde_saphyr::from_str("worker_prompt: Follow the team checklist.\n").unwrap();
+    config.tracks.as_mut().unwrap().merge(&overlay);
+    assert_eq!(
+        config.tracks.as_ref().unwrap().worker_prompt.as_deref(),
+        Some("Follow the team checklist.")
+    );
+    tracks::validate(&config).unwrap();
+    config
+        .tracks
+        .as_mut()
+        .unwrap()
+        .merge(&tracks::OverlayTracks::default());
+    assert!(config.tracks.as_ref().unwrap().worker_prompt.is_some());
+    for bad in [
+        " ".to_owned(),
+        "x".repeat(tracks::WORKER_PROMPT_EXTRA_CHARS + 1),
+    ] {
+        config.tracks.as_mut().unwrap().worker_prompt = Some(bad);
+        assert!(tracks::validate(&config).is_err());
+    }
+}
