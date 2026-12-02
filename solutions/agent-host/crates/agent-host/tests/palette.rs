@@ -16,10 +16,12 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{Request, StatusCode};
 use axum::routing::post;
-use home_chat::Chat;
 use home_chat::model::{Message, SendRequest};
+use home_chat::palette::SessionHeader;
+use home_chat::{Chat, Event};
 use http_body_util::BodyExt as _;
 use serde_json::{Value, json};
+use tokio::sync::{Notify, broadcast};
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt as _;
 
@@ -84,9 +86,36 @@ struct FakeApi {
     updates: Mutex<VecDeque<Value>>,
     calls: Mutex<Vec<(String, Value)>>,
     next_message: Mutex<i64>,
+    called: Notify,
+    pushed: Notify,
 }
 
 impl FakeApi {
+    async fn next_updates(&self) -> Vec<Value> {
+        loop {
+            let pushed = self.pushed.notified();
+            tokio::pin!(pushed);
+            pushed.as_mut().enable();
+            let ready: Vec<Value> = self.updates.lock().unwrap().drain(..).collect();
+            if !ready.is_empty() {
+                return ready;
+            }
+            pushed.await;
+        }
+    }
+
+    async fn until(&self, check: impl Fn(&Self) -> bool) {
+        loop {
+            let called = self.called.notified();
+            tokio::pin!(called);
+            called.as_mut().enable();
+            if check(self) {
+                return;
+            }
+            called.await;
+        }
+    }
+
     fn calls(&self, method: &str) -> Vec<Value> {
         self.calls
             .lock()
@@ -106,6 +135,7 @@ impl FakeApi {
 
     fn push(&self, update: Value) {
         self.updates.lock().unwrap().push_back(update);
+        self.pushed.notify_waiters();
     }
 }
 
@@ -115,11 +145,7 @@ async fn bot_api(
     Json(body): Json<Value>,
 ) -> Json<Value> {
     if method == "getUpdates" {
-        let ready: Vec<Value> = api.updates.lock().unwrap().drain(..).collect();
-        if ready.is_empty() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        return Json(json!({ "ok": true, "result": ready }));
+        return Json(json!({ "ok": true, "result": api.next_updates().await }));
     }
     let result = if method == "sendMessage" {
         let mut next = api.next_message.lock().unwrap();
@@ -129,17 +155,42 @@ async fn bot_api(
         json!(true)
     };
     api.calls.lock().unwrap().push((method, body));
+    api.called.notify_waiters();
     Json(json!({ "ok": true, "result": result }))
 }
 
-async fn eventually(check: impl Fn() -> bool) {
-    for _ in 0..250 {
-        if check() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+async fn collect_until(
+    events: &mut broadcast::Receiver<Event>,
+    done: impl Fn(&[Event]) -> bool,
+) -> Vec<Event> {
+    let mut seen = Vec::new();
+    while !done(&seen) {
+        seen.push(events.recv().await.unwrap());
     }
-    panic!("condition not reached");
+    seen
+}
+
+fn headers_of(events: &[Event]) -> Vec<SessionHeader> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Header(header) => Some((**header).clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn run_finished(events: &[Event]) -> bool {
+    headers_of(events)
+        .iter()
+        .skip_while(|header| !header.running)
+        .any(|header| !header.running)
+}
+
+fn message_seen(events: &[Event], matches: impl Fn(&Message) -> bool) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, Event::Message(message) if matches(message)))
 }
 
 fn press(id: &str, card: i64, data: &str) -> Value {
@@ -298,19 +349,6 @@ impl Harness {
         )
     }
 
-    fn headers(
-        &self,
-        events: &mut tokio::sync::broadcast::Receiver<home_chat::Event>,
-    ) -> Vec<home_chat::palette::SessionHeader> {
-        let mut seen = Vec::new();
-        while let Ok(event) = events.try_recv() {
-            if let home_chat::Event::Header(header) = event {
-                seen.push(*header);
-            }
-        }
-        seen
-    }
-
     fn last_assistant(&self, session: &str) -> Message {
         self.chat
             .recent(session, 50)
@@ -447,20 +485,13 @@ async fn a_watch_run_pushes_header_updates_and_a_second_run_is_refused() {
         .await;
     assert_eq!(status, StatusCode::ACCEPTED);
     assert_eq!(body["status"], "started");
-    eventually(|| {
-        harness.watches.statuses()[0].runs == 1 && !harness.watches.statuses()[0].running
+    let events = collect_until(&mut events, |seen| {
+        run_finished(seen) && message_seen(seen, |message| !message.suggestions.is_empty())
     })
     .await;
-    eventually(|| {
-        harness
-            .chat
-            .recent("watch-inbox", 50)
-            .unwrap()
-            .iter()
-            .any(|message| !message.suggestions.is_empty())
-    })
-    .await;
-    let seen = harness.headers(&mut events);
+    assert_eq!(harness.watches.statuses()[0].runs, 1);
+    assert!(!harness.watches.statuses()[0].running);
+    let seen = headers_of(&events);
     assert!(seen.len() >= 2, "{seen:?}");
     assert!(seen[0].running);
     assert!(!seen.last().unwrap().running);
@@ -501,8 +532,7 @@ async fn tracks_changes_and_sync_push_the_tracks_header() {
         )
         .await
         .unwrap();
-    let seen = harness.headers(&mut events);
-    assert_eq!(seen.len(), 1);
+    let seen = headers_of(&collect_until(&mut events, |seen| !headers_of(seen).is_empty()).await);
     assert_eq!(seen[0].counts[0].count, 1);
     harness
         .chat
@@ -514,31 +544,15 @@ async fn tracks_changes_and_sync_push_the_tracks_header() {
             attachments: Vec::new(),
         })
         .unwrap();
-    let started = next_header(&mut events).await;
-    assert!(started.running);
-    let finished = next_header(&mut events).await;
-    assert!(!finished.running);
-    let messages = harness.chat.recent("tracks", 50).unwrap();
-    assert!(
-        messages
-            .iter()
-            .any(|message| message.text == "Синхронизирую треки.")
-    );
-    assert!(messages.iter().any(|message| message.card.is_some()));
-}
-
-async fn next_header(
-    events: &mut tokio::sync::broadcast::Receiver<home_chat::Event>,
-) -> home_chat::palette::SessionHeader {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if let home_chat::Event::Header(header) = events.recv().await.unwrap() {
-                return *header;
-            }
-        }
+    let events = collect_until(&mut events, |seen| {
+        run_finished(seen)
+            && message_seen(seen, |message| message.text == "Синхронизирую треки.")
+            && message_seen(seen, |message| message.card.is_some())
     })
-    .await
-    .expect("header event")
+    .await;
+    let seen = headers_of(&events);
+    assert!(seen.iter().any(|header| header.running));
+    assert!(!seen.last().unwrap().running);
 }
 
 #[tokio::test]
@@ -561,7 +575,10 @@ async fn telegram_replies_offer_suggestions_that_send_their_text() {
         "update_id": 3000,
         "message": { "message_id": 77, "chat": { "id": OWNER, "type": "private" }, "from": { "id": OWNER }, "text": "что нового?" },
     }));
-    eventually(|| !harness.api.calls("editMessageReplyMarkup").is_empty()).await;
+    harness
+        .api
+        .until(|api| !api.calls("editMessageReplyMarkup").is_empty())
+        .await;
     let markup = harness.api.calls("editMessageReplyMarkup").remove(0);
     let buttons: Vec<(String, String)> = markup["reply_markup"]["inline_keyboard"][0]
         .as_array()
@@ -605,26 +622,38 @@ async fn telegram_replies_offer_suggestions_that_send_their_text() {
         .runner
         .script(FakeReply::Text("Подробности.".to_owned()));
     harness.api.push(press("cb-1", reply_id, "say:Подробнее"));
-    eventually(|| {
+    harness
+        .api
+        .until(|api| {
+            api.calls("sendMessage")
+                .iter()
+                .chain(&api.calls("editMessageText"))
+                .any(|body| body["text"] == "Подробности.")
+        })
+        .await;
+    assert!(
         harness
             .runner
             .prompts()
             .iter()
             .any(|prompt| prompt.contains("Подробнее"))
-    })
-    .await;
+    );
     harness
         .runner
         .script(FakeReply::Text(json!({ "items": [] }).to_string()));
     harness.api.push(press("cb-2", reply_id, "say:/run inbox"));
-    eventually(|| {
-        harness
-            .api
-            .calls("sendMessage")
-            .iter()
-            .any(|body| body["text"] == "Запускаю наблюдение inbox.")
-    })
-    .await;
+    harness
+        .api
+        .until(|api| {
+            api.calls("sendMessage")
+                .iter()
+                .any(|body| body["text"] == "Запускаю наблюдение inbox.")
+                && api
+                    .calls("editMessageReplyMarkup")
+                    .iter()
+                    .any(|body| body["reply_markup"]["inline_keyboard"] == json!([]))
+        })
+        .await;
     let cleared = harness.api.calls("editMessageReplyMarkup");
     assert!(
         cleared

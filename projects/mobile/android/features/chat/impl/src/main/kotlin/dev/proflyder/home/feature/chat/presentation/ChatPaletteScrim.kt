@@ -12,7 +12,7 @@ import dev.proflyder.home.feature.chat.impl.databinding.FragmentChatBinding
 
 internal class ChatPaletteScrim(private val binding: FragmentChatBinding) {
     private val pills: List<View>
-        get() = with(binding) { listOf(chatBackPill, chatTitlePill, chatActionsPill, chatInputPill) }
+        get() = with(binding) { listOf(chatBackPill, chatTitlePill, chatSessionActionPill, chatActionsPill, chatInputPill) }
     private val originals = mutableMapOf<View, Drawable?>()
     private val scrims = mutableMapOf<View, ColorDrawable>()
     private var shown = false

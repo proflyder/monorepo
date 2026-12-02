@@ -122,6 +122,21 @@ impl Track {
             .filter(|reply| reply.state == ReplyState::Open)
     }
 
+    #[must_use]
+    pub fn reply_target(&self) -> Option<&str> {
+        self.reply
+            .as_ref()
+            .map(|reply| reply.target.trim())
+            .filter(|target| !target.is_empty())
+    }
+
+    #[must_use]
+    pub fn can_propose(&self) -> bool {
+        self.status == TrackStatus::WaitingMe
+            && self.open_reply().is_none()
+            && self.reply_target().is_some()
+    }
+
     fn note(&mut self, text: &str, now: i64) {
         let text = clip(text);
         if text.is_empty() {

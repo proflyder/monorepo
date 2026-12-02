@@ -9,7 +9,7 @@ use agent_host::host::Host;
 use agent_host::runner::BoxFuture;
 use agent_host::store::Store;
 use agent_host::telegram::{BotOptions, TelegramBot, TelegramClient, TelegramDelivery};
-use agent_host::tracks::{self, TrackStatus, TrackStore, Tracks};
+use agent_host::tracks::{self, ReplyState, Track, TrackReply, TrackStatus, TrackStore, Tracks};
 use agent_host::watch::{self, Card, Delivery, Pressed, Watches};
 use agent_host::{InstanceConfig, Runner};
 use axum::Json;
@@ -303,15 +303,7 @@ async fn sync_shows_a_grouped_summary_and_one_card_per_open_track() {
     let cards = all_cards[1..].to_vec();
     assert_eq!(cards.len(), 3);
     let ids: Vec<&str> = cards[0].actions.iter().map(|(id, _)| id.as_str()).collect();
-    assert_eq!(
-        ids,
-        [
-            tracks::REFRESH_ACTION,
-            tracks::NEXT_ACTION,
-            tracks::CLOSE_ACTION,
-            tracks::PROPOSE_ACTION
-        ]
-    );
+    assert_eq!(ids, [tracks::REFRESH_ACTION, tracks::CLOSE_ACTION]);
     let mirrored = harness.chat.recent(tracks::SESSION, 10).unwrap();
     assert!(
         mirrored
@@ -320,6 +312,7 @@ async fn sync_shows_a_grouped_summary_and_one_card_per_open_track() {
     );
     assert!(!harness.tracks.owns(100));
     assert!(harness.tracks.owns(101));
+    assert!(harness.tracks.press(101, "track-next").is_none());
     let Some(Pressed::Turn(refresh)) = harness.tracks.press(101, tracks::REFRESH_ACTION) else {
         panic!("refresh starts a turn");
     };
@@ -607,7 +600,7 @@ async fn telegram_sync_edit_and_send_flow() {
     let synced_card = 3;
     assert_eq!(
         sent[2]["reply_markup"]["inline_keyboard"][0][0]["callback_data"],
-        "watch:track-refresh"
+        "watch:reply-send"
     );
 
     api.push(press("edit", card, "watch:reply-edit"));
@@ -797,8 +790,8 @@ async fn the_tracks_session_without_a_redirected_watch_gets_no_watch_note() {
 const NOW: i64 = 1_796_153_660_844;
 const DAY: i64 = 86_400_000;
 
-fn sample_track(id: &str, status: TrackStatus, url: Option<&str>) -> tracks::Track {
-    tracks::Track {
+fn sample_track(id: &str, status: TrackStatus, url: Option<&str>) -> Track {
+    Track {
         id: id.to_owned(),
         title: format!("{id} title"),
         status,
@@ -813,16 +806,16 @@ fn sample_track(id: &str, status: TrackStatus, url: Option<&str>) -> tracks::Tra
             .unwrap_or_default(),
         created: NOW - 3 * DAY,
         updated: NOW - DAY,
-        ..tracks::Track::default()
+        ..Track::default()
     }
 }
 
-fn with_reply(mut track: tracks::Track, target: &str, label: &str) -> tracks::Track {
-    track.reply = Some(tracks::TrackReply {
+fn with_reply(mut track: Track, target: &str, label: &str) -> Track {
+    track.reply = Some(TrackReply {
         target: target.into(),
         label: label.into(),
         draft: "Line one.\nLine two.".into(),
-        ..tracks::TrackReply::default()
+        ..TrackReply::default()
     });
     track
 }
@@ -925,7 +918,7 @@ fn reply_block_uses_the_label_and_hides_raw_ids() {
 
 #[test]
 fn replies_without_a_label_still_parse_and_render() {
-    let old: tracks::TrackReply =
+    let old: TrackReply =
         serde_json::from_value(json!({ "target": "#ops", "draft": "Ok." })).unwrap();
     assert!(old.label.is_empty());
     assert!(!serde_json::to_string(&old).unwrap().contains("label"));
@@ -963,7 +956,7 @@ fn sync_summary_groups_links_and_splits_long_lists() {
     let html = agent_host::markup::to_telegram_html(&summary);
     assert!(html.contains("<b>Ждут меня · 2</b>\n• <a href=\"https://example.com/m/13\">t13</a> t13 title — <i>t13 next</i>"), "{html}");
 
-    let many: Vec<tracks::Track> = (0..200)
+    let many: Vec<Track> = (0..200)
         .map(|index| {
             sample_track(
                 &format!("t{index}"),
@@ -988,4 +981,86 @@ fn sync_summary_groups_links_and_splits_long_lists() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(joined.contains("t199 t199 title — t199 next"));
+}
+
+fn action_ids(track: &Track) -> Vec<String> {
+    Tracks::actions(track)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect()
+}
+
+fn track_with(status: TrackStatus, reply: Option<(&str, ReplyState)>) -> Track {
+    Track {
+        id: "t1".into(),
+        title: "Vendor".into(),
+        status,
+        reply: reply.map(|(target, state)| TrackReply {
+            target: target.into(),
+            draft: "We agree.".into(),
+            state,
+            ..TrackReply::default()
+        }),
+        ..Track::default()
+    }
+}
+
+#[test]
+fn track_without_reply_target_offers_refresh_and_close() {
+    for status in TrackStatus::OPEN {
+        assert_eq!(
+            action_ids(&track_with(status, None)),
+            [tracks::REFRESH_ACTION, tracks::CLOSE_ACTION]
+        );
+    }
+    assert_eq!(
+        action_ids(&track_with(
+            TrackStatus::WaitingMe,
+            Some(("  ", ReplyState::Sent))
+        )),
+        [tracks::REFRESH_ACTION, tracks::CLOSE_ACTION]
+    );
+}
+
+#[test]
+fn waiting_me_track_with_reply_target_offers_propose() {
+    for state in [ReplyState::Sent, ReplyState::Skipped] {
+        assert_eq!(
+            action_ids(&track_with(
+                TrackStatus::WaitingMe,
+                Some(("vendor thread", state))
+            )),
+            [
+                tracks::REFRESH_ACTION,
+                tracks::CLOSE_ACTION,
+                tracks::PROPOSE_ACTION
+            ]
+        );
+    }
+    for status in [TrackStatus::WaitingOthers, TrackStatus::InProgress] {
+        assert_eq!(
+            action_ids(&track_with(
+                status,
+                Some(("vendor thread", ReplyState::Sent))
+            )),
+            [tracks::REFRESH_ACTION, tracks::CLOSE_ACTION]
+        );
+    }
+}
+
+#[test]
+fn open_draft_offers_reply_buttons_without_propose() {
+    assert_eq!(
+        action_ids(&track_with(
+            TrackStatus::WaitingMe,
+            Some(("vendor thread", ReplyState::Open))
+        )),
+        [
+            watch::SEND_ACTION,
+            watch::EDIT_ACTION,
+            watch::SKIP_ACTION,
+            tracks::REFRESH_ACTION,
+            tracks::CLOSE_ACTION
+        ]
+    );
 }
