@@ -96,7 +96,6 @@ internal object ChatFixtures {
         links = listOf(ChatCardLink("Тред", "https://chat.example.org/t/42")),
         actions = listOf(
             ChatCardAction("track-refresh", "Обновить"),
-            ChatCardAction("track-next", "Следующий шаг"),
             ChatCardAction("track-close", "Закрыть", ChatActionStyle.DANGER, "Закрыть трек?"),
             ChatCardAction("track-propose", "Предложить ответ"),
         ),

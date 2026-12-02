@@ -24,13 +24,12 @@ const FAILURE_REASON_CHARS: usize = 200;
 const SENT_MARKERS: [&str; 2] = ["sent", "отправлен"];
 
 pub const REPLY_ACTIONS: [&str; 3] = [SEND_ACTION, EDIT_ACTION, SKIP_ACTION];
-pub const BUILTIN_ACTIONS: [&str; 8] = [
+pub const BUILTIN_ACTIONS: [&str; 7] = [
     SEND_ACTION,
     EDIT_ACTION,
     SKIP_ACTION,
     PROMOTE_ACTION,
     tracks::REFRESH_ACTION,
-    tracks::NEXT_ACTION,
     tracks::CLOSE_ACTION,
     tracks::PROPOSE_ACTION,
 ];

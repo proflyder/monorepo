@@ -160,9 +160,9 @@ class ChatScreenshotTest {
     }
 
     @Test
-    fun trackCardWithFourButtons() {
+    fun trackCardWithThreeButtons() {
         val buttons = renderCard("chat-card-track-emerald", ChatFixtures.trackCard)
-        assertEquals(4, buttons.size)
+        assertEquals(3, buttons.size)
     }
 
     @Test
@@ -309,7 +309,8 @@ class ChatScreenshotTest {
         render(name, AppTheme.EMERALD, timeline, prepare = prepare)
 
     private fun header(header: dev.proflyder.home.core.model.ChatSessionHeader): (FragmentChatBinding) -> Unit = { binding ->
-        ChatSessionBar(binding) {}.render(SessionHeaders.view(header, ChatFixtures.NOON, ZoneOffset.ofHours(5), requested = false))
+        binding.chatTitle.text = header.title
+        ChatSessionBar(binding) {}.render(SessionToolbar(SessionHeaders.view(header, ChatFixtures.NOON, ZoneOffset.ofHours(5), requested = false), busy = false))
     }
 
     private val readingTimeline = ChatTimeline(
@@ -341,6 +342,7 @@ class ChatScreenshotTest {
         assertTrue(binding.chatPalettePanel.height <= row * 5)
         assertEquals(255, binding.chatInputPill.background?.alpha)
         assertEquals(255, binding.chatTitlePill.background?.alpha)
+        assertEquals(255, binding.chatSessionActionPill.background?.alpha)
     }
 
     @Test
@@ -353,13 +355,6 @@ class ChatScreenshotTest {
         }
         assertEquals(0, (binding.chatInputPill.background as android.graphics.drawable.ColorDrawable).color)
         assertEquals(0, (binding.chatTitlePill.background as android.graphics.drawable.ColorDrawable).color)
-    }
-
-    @Test
-    @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
-    fun darkTracksHeaderCoversScrolledMessages() {
-        val binding = overlapped("chat_header_tracks_dark", header(ChatFixtures.tracksHeader))
-        assertEquals(1, binding.chatSessionBarStatus.lineCount)
     }
 
     @Test
@@ -379,24 +374,59 @@ class ChatScreenshotTest {
     }
 
     @Test
-    fun watchHeaderIdleAndRunning() {
-        val idle = interactive("chat_header_watch_idle", readingTimeline, header(ChatFixtures.watchHeader()))
-        assertEquals(View.VISIBLE, idle.chatSessionBar.visibility)
-        assertEquals("следующий запуск сегодня в 06:07", idle.chatSessionBarStatus.text.toString())
-        assertTrue(idle.chatSessionBarAction.isEnabled)
-        val running = interactive("chat_header_watch_running", readingTimeline, header(ChatFixtures.watchHeader(running = true)))
-        assertEquals("следующий запуск сегодня в 06:07 · выполняется", running.chatSessionBarStatus.text.toString())
-        assertEquals(false, running.chatSessionBarAction.isEnabled)
-        val failed = interactive("chat_header_watch_failed", readingTimeline, header(ChatFixtures.watchHeader(error = "таймаут")))
-        assertTrue(failed.chatSessionBarStatus.text.endsWith("ошибка: таймаут"))
+    fun watchToolbarIdleRunningFailed() = assertWatchToolbar(suffix = "")
+
+    @Test
+    @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
+    fun watchToolbarIdleRunningFailedDark() = assertWatchToolbar(suffix = "_dark")
+
+    private fun assertWatchToolbar(suffix: String) {
+        val idle = interactive("chat_toolbar_watch_idle$suffix", readingTimeline, header(ChatFixtures.watchHeader()))
+        assertEquals("следующий запуск сегодня в 06:07", idle.chatSessionStatus.text.toString())
+        assertEquals(View.VISIBLE, idle.chatSessionActionPill.visibility)
+        assertTrue(idle.chatSessionAction.isEnabled)
+        assertEquals("Запустить сейчас", idle.chatSessionAction.contentDescription)
+        assertEquals(idle.chatActionsPill.height, idle.chatSessionActionPill.height)
+        val running = interactive("chat_toolbar_watch_running$suffix", readingTimeline, header(ChatFixtures.watchHeader(running = true)))
+        assertEquals("выполняется · следующий запуск сегодня в 06:07", running.chatSessionStatus.text.toString())
+        assertEquals(false, running.chatSessionAction.isEnabled)
+        assertTrue(running.chatSessionAction.imageAlpha < 255)
+        val failed = interactive("chat_toolbar_watch_failed$suffix", readingTimeline, header(ChatFixtures.watchHeader(error = "таймаут")))
+        assertTrue(failed.chatSessionStatus.text.startsWith("ошибка: таймаут"))
+        assertTrue(failed.chatSessionAction.isEnabled)
     }
 
     @Test
-    fun tracksHeaderShowsCountsAndSync() {
-        val binding = interactive("chat_header_tracks", readingTimeline, header(ChatFixtures.tracksHeader))
-        assertEquals("Ждут меня 4 · Ждут других 8 · В работе 4", binding.chatSessionBarStatus.text.toString())
-        assertEquals(1, binding.chatSessionBarStatus.lineCount)
-        assertEquals("Синхронизировать", binding.chatSessionBarAction.text.toString())
+    fun tracksToolbarShowsCountsAndSync() = assertTracksToolbar(suffix = "")
+
+    @Test
+    @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
+    fun tracksToolbarShowsCountsAndSyncDark() = assertTracksToolbar(suffix = "_dark")
+
+    private fun assertTracksToolbar(suffix: String) {
+        val binding = overlapped("chat_toolbar_tracks$suffix", header(ChatFixtures.tracksHeader))
+        assertEquals("Мне 4 · Другим 8 · В работе 4", binding.chatSessionStatus.text.toString())
+        assertEquals("Ждут меня 4 · Ждут других 8 · В работе 4", binding.chatSessionStatus.contentDescription)
+        assertEquals(0, binding.chatSessionStatus.layout.getEllipsisCount(0))
+        assertEquals(1, binding.chatSessionStatus.lineCount)
+        assertEquals("Синхронизировать", binding.chatSessionAction.contentDescription)
+        assertTrue(binding.chatSessionStatus.bottom <= binding.chatTitlePill.height)
+    }
+
+    @Test
+    fun plainSessionToolbarHasNoStatusOrAction() = assertPlainToolbar(suffix = "")
+
+    @Test
+    @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
+    fun plainSessionToolbarHasNoStatusOrActionDark() = assertPlainToolbar(suffix = "_dark")
+
+    private fun assertPlainToolbar(suffix: String) {
+        val binding = interactive("chat_toolbar_plain$suffix", readingTimeline) { binding ->
+            binding.chatTitle.text = PLAIN_TITLE
+            ChatSessionBar(binding) {}.render(SessionToolbar(null, busy = false))
+        }
+        assertEquals(View.GONE, binding.chatSessionStatus.visibility)
+        assertEquals(View.GONE, binding.chatSessionActionPill.visibility)
     }
 
     @Test
@@ -410,6 +440,7 @@ class ChatScreenshotTest {
 
     private companion object {
         const val OVERLAP_DP = 180f
+        const val PLAIN_TITLE = "Покупки"
         const val PNG_QUALITY = 100
         const val PHOTO_WIDTH = 640
         const val PHOTO_HEIGHT = 480

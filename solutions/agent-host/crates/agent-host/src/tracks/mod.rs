@@ -30,7 +30,6 @@ pub const SESSION: &str = "tracks";
 pub const SYNC_COMMAND: &str = "/sync";
 pub const REPLY_CHANNEL: &str = "tracks.action.reply";
 pub const REFRESH_ACTION: &str = "track-refresh";
-pub const NEXT_ACTION: &str = "track-next";
 pub const CLOSE_ACTION: &str = "track-close";
 pub const PROPOSE_ACTION: &str = "track-propose";
 const DATABASE: &str = "tracks.sqlite";
@@ -378,17 +377,19 @@ impl Tracks {
 
     #[must_use]
     pub fn actions(track: &Track) -> Vec<(String, String)> {
-        let mut actions: Vec<(String, String)> = [
-            (REFRESH_ACTION, text::REFRESH_LABEL),
-            (NEXT_ACTION, text::NEXT_LABEL),
-            (CLOSE_ACTION, text::CLOSE_LABEL),
-            (PROPOSE_ACTION, text::PROPOSE_LABEL),
-        ]
-        .into_iter()
-        .map(|(id, label)| (id.to_owned(), label.to_owned()))
-        .collect();
+        let mut actions = Vec::new();
         if track.open_reply().is_some() {
             actions.extend(watch::reply_buttons());
+        }
+        actions.extend(
+            [
+                (REFRESH_ACTION, text::REFRESH_LABEL),
+                (CLOSE_ACTION, text::CLOSE_LABEL),
+            ]
+            .map(|(id, label)| (id.to_owned(), label.to_owned())),
+        );
+        if track.can_propose() {
+            actions.push((PROPOSE_ACTION.to_owned(), text::PROPOSE_LABEL.to_owned()));
         }
         actions
     }
@@ -541,11 +542,6 @@ impl Tracks {
             REFRESH_ACTION => Some(Pressed::Turn(self.turn(
                 text::REFRESH_LABEL,
                 text::REFRESH_PROMPT,
-                &track,
-            ))),
-            NEXT_ACTION => Some(Pressed::Turn(self.turn(
-                text::NEXT_LABEL,
-                text::NEXT_PROMPT,
                 &track,
             ))),
             PROPOSE_ACTION => Some(Pressed::Turn(self.turn(

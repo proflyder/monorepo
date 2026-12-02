@@ -31,10 +31,7 @@
     <dimen name="chat_session_divider_inset">76dp</dimen>
     <dimen name="chat_session_row_padding_horizontal">16dp</dimen>
     <dimen name="chat_session_row_padding_vertical">10dp</dimen>
-    <dimen name="chat_session_bar_padding">10dp</dimen>
     <dimen name="chat_pill_gap">6dp</dimen>
     <dimen name="chat_palette_row_height">48dp</dimen>
     <dimen name="chat_palette_bleed">-8dp</dimen>
-    <dimen name="chat_session_status_min_text">10sp</dimen>
-    <dimen name="chat_session_status_max_text">12sp</dimen>
 </resources>

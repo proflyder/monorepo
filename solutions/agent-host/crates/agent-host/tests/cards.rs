@@ -778,20 +778,47 @@ async fn track_card(harness: &Harness) -> Message {
     harness.card_message(tracks::SESSION, "Vendor question")
 }
 
+async fn propose_card(harness: &Harness) -> Message {
+    harness
+        .tracks
+        .call_tool(
+            "track_upsert",
+            &json!({ "title": "Vendor follow-up", "reply": { "target": "vendor thread", "draft": "We agree." } }),
+        )
+        .await
+        .unwrap();
+    let track = harness.tracks.store.list(false).unwrap().pop().unwrap();
+    harness
+        .tracks
+        .store
+        .set_reply_state(&track.id, tracks::ReplyState::Skipped, 1)
+        .unwrap();
+    harness.tracks.sync().await;
+    harness.card_message(tracks::SESSION, "Vendor follow-up")
+}
+
 #[tokio::test]
-async fn track_cards_carry_four_buttons_and_the_reply_block() {
+async fn old_track_next_button_is_an_unknown_action() {
+    let harness = Harness::start().await;
+    let card = track_card(&harness).await;
+    let before = harness.runner.prompts().len();
+    let (status, _) = harness.act(&card.id, "track-next", None).await;
+    assert!(status.is_client_error(), "{status}");
+    assert_eq!(harness.runner.prompts().len(), before);
+}
+
+#[tokio::test]
+async fn track_cards_with_an_open_draft_carry_reply_buttons_and_the_reply_block() {
     let harness = Harness::start().await;
     let card = track_card(&harness).await;
     assert_eq!(
         ids(&card),
         [
-            tracks::REFRESH_ACTION,
-            tracks::NEXT_ACTION,
-            tracks::CLOSE_ACTION,
-            tracks::PROPOSE_ACTION,
             "reply-send",
             "reply-edit",
-            "reply-skip"
+            "reply-skip",
+            tracks::REFRESH_ACTION,
+            tracks::CLOSE_ACTION
         ]
     );
     let view = card.card.unwrap();
@@ -810,7 +837,15 @@ async fn track_cards_carry_four_buttons_and_the_reply_block() {
 #[tokio::test]
 async fn track_turn_buttons_run_in_the_tracks_channel_from_either_surface() {
     let harness = Harness::start().await;
-    let card = track_card(&harness).await;
+    let card = propose_card(&harness).await;
+    assert_eq!(
+        ids(&card),
+        [
+            tracks::REFRESH_ACTION,
+            tracks::CLOSE_ACTION,
+            tracks::PROPOSE_ACTION
+        ]
+    );
     let telegram = harness.telegram_of(&card);
     let mut expected = harness.runner.prompts().len();
     for (action, label, prompt) in [
@@ -818,11 +853,6 @@ async fn track_turn_buttons_run_in_the_tracks_channel_from_either_surface() {
             tracks::REFRESH_ACTION,
             tracks::text::REFRESH_LABEL,
             tracks::text::REFRESH_PROMPT,
-        ),
-        (
-            tracks::NEXT_ACTION,
-            tracks::text::NEXT_LABEL,
-            tracks::text::NEXT_PROMPT,
         ),
         (
             tracks::PROPOSE_ACTION,
