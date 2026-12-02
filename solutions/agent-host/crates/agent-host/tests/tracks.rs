@@ -1064,3 +1064,616 @@ fn open_draft_offers_reply_buttons_without_propose() {
         ]
     );
 }
+
+const BB_BLOCK: &str = "bb:
+  listen: 127.0.0.1:0
+  address_env: UNUSED_BB_ADDRESS
+  key_file: /dev/null
+  known_hosts_file: /dev/null
+  locked: true
+  thread_url: https://bb.example.org/t/{id}
+  worker_compaction: { context_percent: 80 }
+  defaults:
+    project: ws-project
+    machine: work-mac
+";
+
+#[derive(Default)]
+struct WorkerBridge {
+    requests: Mutex<Vec<Value>>,
+    offline: bool,
+    result: Mutex<Value>,
+}
+
+impl WorkerBridge {
+    fn new(offline: bool) -> Arc<Self> {
+        Arc::new(Self {
+            offline,
+            result: Mutex::new(json!({ "status": "running" })),
+            ..Self::default()
+        })
+    }
+
+    fn set_result(&self, result: Value) {
+        *self.result.lock().unwrap() = result;
+    }
+
+    fn calls(&self, method: &str) -> Vec<Value> {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|row| row["method"] == method)
+            .map(|row| row["params"].clone())
+            .collect()
+    }
+
+    fn spawns(&self) -> Vec<Value> {
+        self.calls("spawn")
+    }
+}
+
+impl agent_host::bb_tools::Bridge for WorkerBridge {
+    fn call(&self, request: Value) -> BoxFuture<'_, Result<Value, String>> {
+        self.requests.lock().unwrap().push(request.clone());
+        Box::pin(async move {
+            let ok = |result: Value| json!({ "ok": true, "result": result });
+            Ok(match request["method"].as_str().unwrap_or_default() {
+                "spawn" if self.offline => {
+                    json!({ "ok": false, "code": "machine_offline", "speech": "offline" })
+                }
+                "spawn" => ok(json!({ "threadId": "thr_w1" })),
+                "turn_result" => {
+                    let result = self.result.lock().unwrap().clone();
+                    if result["gone"] == true {
+                        json!({ "ok": false, "code": "thread_not_found", "speech": "gone" })
+                    } else {
+                        ok(result)
+                    }
+                }
+                "send" => ok(json!({ "afterSeq": 40 })),
+                "stop" => ok(json!({ "stopped": true, "children": ["thr_c1"] })),
+                "compact" => ok(json!({ "compacted": false })),
+                _ => ok(json!({ "projects": [{
+                    "projectId": "proj_1", "name": "ws-project", "profile": "work",
+                    "providers": [{ "providerId": "provider-a", "models": [
+                        { "model": "model-x", "defaultReasoningLevel": "medium", "reasoningLevels": ["low", "medium"] }
+                    ]}]
+                }]})),
+            })
+        })
+    }
+}
+
+fn worker_harness(offline: bool) -> (Harness, Arc<WorkerBridge>) {
+    let harness = Harness::start_with(BB_BLOCK);
+    let bridge = WorkerBridge::new(offline);
+    let bb = harness.host.config.bb.clone().unwrap();
+    assert!(bb.locked);
+    let tools = agent_host::bb_tools::BbTools::with_lock(
+        Arc::clone(&bridge) as Arc<dyn agent_host::bb_tools::Bridge>,
+        bb.defaults,
+        bb.locked,
+        "t".to_owned(),
+    );
+    let _first = harness.host.bb.set(tools);
+    (harness, bridge)
+}
+
+fn card_ids(chat: &Chat, message: &str) -> Vec<String> {
+    chat.message(message)
+        .unwrap()
+        .card
+        .unwrap()
+        .actions
+        .into_iter()
+        .map(|action| action.id)
+        .collect()
+}
+
+fn card_note(chat: &Chat, message: &str) -> Option<String> {
+    chat.message(message).unwrap().card.unwrap().state_note
+}
+
+fn latest_card(chat: &Chat) -> String {
+    chat.recent(tracks::SESSION, 50)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|message| message.card.is_some())
+        .unwrap()
+        .id
+}
+
+async fn shown_worker_track(harness: &Harness) -> String {
+    let created = harness
+        .call(
+            "track_upsert",
+            json!({
+                "title": "Release blocker",
+                "status": "waiting_me",
+                "next_step": "Check the failing build",
+                "links": [{ "label": "Build", "url": "https://ci.example.org/b/7" }],
+                "note": "Owner asked to look at it",
+                "reply": { "target": "team thread", "draft": "Looking." },
+            }),
+        )
+        .await;
+    let id = created["track"]["id"].as_str().unwrap().to_owned();
+    let track = harness.tracks.store.get(&id).unwrap();
+    harness.tracks.show(&track, None).await.unwrap();
+    latest_card(&harness.chat)
+}
+
+fn has(ids: &[String], id: &str) -> bool {
+    ids.iter().any(|known| known == id)
+}
+
+fn only_track(harness: &Harness) -> Track {
+    harness.tracks.store.list(true).unwrap().remove(0)
+}
+
+async fn started_worker(harness: &Harness) -> String {
+    let message = shown_worker_track(harness).await;
+    let actions =
+        agent_host::cards::Actions::new(Arc::clone(&harness.host), Arc::clone(&harness.chat));
+    actions
+        .press(
+            agent_host::cards::Target::Message(&message),
+            tracks::WORKER_ACTION,
+            None,
+        )
+        .await
+        .unwrap();
+    actions
+        .press(
+            agent_host::cards::Target::Message(&message),
+            tracks::WORKER_START_ACTION,
+            None,
+        )
+        .await
+        .unwrap();
+    message
+}
+
+#[tokio::test]
+async fn the_worker_button_offers_two_choices_and_starts_one_pinned_thread_with_a_comment() {
+    let (harness, bridge) = worker_harness(false);
+    let message = shown_worker_track(&harness).await;
+    assert!(has(
+        &card_ids(&harness.chat, &message),
+        tracks::WORKER_ACTION
+    ));
+    let actions =
+        agent_host::cards::Actions::new(Arc::clone(&harness.host), Arc::clone(&harness.chat));
+    let target = || agent_host::cards::Target::Message(&message);
+
+    let offered = actions
+        .press(target(), tracks::WORKER_ACTION, None)
+        .await
+        .unwrap();
+    assert!(matches!(offered.pressed, Some(Pressed::Swap { .. })));
+    let ids = card_ids(&harness.chat, &message);
+    for choice in tracks::WORKER_CHOICES {
+        assert!(has(&ids, choice));
+    }
+    assert!(!has(&ids, tracks::WORKER_ACTION));
+
+    actions
+        .press(target(), tracks::WORKER_CANCEL_ACTION, None)
+        .await
+        .unwrap();
+    let ids = card_ids(&harness.chat, &message);
+    assert!(has(&ids, tracks::WORKER_ACTION));
+    assert!(!has(&ids, tracks::WORKER_START_ACTION));
+
+    actions
+        .press(target(), tracks::WORKER_ACTION, None)
+        .await
+        .unwrap();
+    let asked = actions
+        .press(target(), tracks::WORKER_COMMENT_ACTION, None)
+        .await
+        .unwrap();
+    assert!(matches!(asked.pressed, Some(Pressed::Edit)));
+    assert!(bridge.spawns().is_empty());
+
+    let prompts = harness.runner.prompts().len();
+    let started = actions
+        .press(
+            target(),
+            tracks::WORKER_COMMENT_ACTION,
+            Some("Start from the logs"),
+        )
+        .await
+        .unwrap();
+    let Some(Pressed::Swap {
+        note: Some(notice), ..
+    }) = started.pressed
+    else {
+        panic!("no notice");
+    };
+    assert!(
+        notice.contains("https://bb.example.org/t/thr_w1"),
+        "{notice}"
+    );
+    assert_eq!(
+        card_note(&harness.chat, &message).as_deref(),
+        Some(notice.as_str())
+    );
+    let ids = card_ids(&harness.chat, &message);
+    assert!(has(&ids, tracks::WORKER_STOP_ACTION));
+    assert!(!has(&ids, tracks::WORKER_ACTION));
+    assert!(!has(&ids, tracks::WORKER_START_ACTION));
+
+    let spawns = bridge.spawns();
+    assert_eq!(spawns.len(), 1);
+    let spawn = &spawns[0];
+    assert_eq!(spawn["title"], "Release blocker");
+    assert_eq!(spawn["machine"], "work-mac");
+    assert_eq!(spawn["providerId"], "provider-a");
+    assert!(
+        spawn["idempotencyKey"]
+            .as_str()
+            .unwrap()
+            .starts_with("track-worker-")
+    );
+    let prompt = spawn["prompt"].as_str().unwrap();
+    for part in [
+        "AGENTS.md",
+        "Title: Release blocker",
+        "Status: waiting_me",
+        "Next step: Check the failing build",
+        "Reply target: team thread",
+        "- Build: https://ci.example.org/b/7",
+        "- Owner asked to look at it",
+        "Owner comment:\nStart from the logs",
+        "TRACK-ASK:",
+        "TRACK-REVIEW:",
+        "bb thread spawn --parent-self --lifecycle-owner-thread \"$BB_THREAD_ID\" --project proj_1 --machine work-mac --provider provider-a --model model-x --reasoning-level low",
+        "never start other threads",
+        "bb thread delete <child id> --yes",
+    ] {
+        assert!(prompt.contains(part), "{part} missing in {prompt}");
+    }
+    assert_eq!(harness.runner.prompts().len(), prompts, "no model turn");
+    assert!(
+        only_track(&harness)
+            .history
+            .iter()
+            .any(|note| note.text.contains("thr_w1"))
+    );
+
+    let again = actions
+        .press(target(), tracks::WORKER_START_ACTION, None)
+        .await
+        .unwrap();
+    assert!(again.pressed.is_none());
+    let busy = actions.press(target(), tracks::WORKER_ACTION, None);
+    assert!(
+        busy.await.unwrap().pressed.is_none(),
+        "the button is gone while a worker runs"
+    );
+    let track = only_track(&harness);
+    assert_eq!(harness.tracks.store.offer_worker(&track.id).unwrap(), None);
+    assert_eq!(bridge.spawns().len(), 1);
+}
+
+#[tokio::test]
+async fn an_unreachable_machine_shows_a_notice_and_keeps_the_worker_button() {
+    let (harness, bridge) = worker_harness(true);
+    let message = started_worker(&harness).await;
+    let note = card_note(&harness.chat, &message).unwrap();
+    assert!(
+        note.contains(agent_host::bb_tools::MACHINE_UNAVAILABLE),
+        "{note}"
+    );
+    assert_eq!(bridge.spawns().len(), 1);
+    assert!(has(
+        &card_ids(&harness.chat, &message),
+        tracks::WORKER_ACTION
+    ));
+    let actions =
+        agent_host::cards::Actions::new(Arc::clone(&harness.host), Arc::clone(&harness.chat));
+    let retried = actions
+        .press(
+            agent_host::cards::Target::Message(&message),
+            tracks::WORKER_ACTION,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(retried.pressed, Some(Pressed::Swap { .. })));
+}
+
+#[tokio::test]
+async fn without_a_bb_block_the_card_has_no_worker_button() {
+    let harness = Harness::start();
+    let message = shown_worker_track(&harness).await;
+    assert!(!has(
+        &card_ids(&harness.chat, &message),
+        tracks::WORKER_ACTION
+    ));
+}
+
+#[tokio::test]
+async fn a_running_worker_shows_its_link_and_compacts_when_idle() {
+    let (harness, bridge) = worker_harness(false);
+    started_worker(&harness).await;
+    harness.tracks.show(&only_track(&harness), None).await;
+    let card = latest_card(&harness.chat);
+    assert!(
+        card_note(&harness.chat, &card)
+            .unwrap()
+            .starts_with("Воркер работает:")
+    );
+    assert_eq!(harness.tracks.watch_workers().await, 0);
+    assert!(
+        bridge.calls("compact").is_empty(),
+        "a busy worker is not compacted"
+    );
+    bridge.set_result(json!({ "status": "idle", "completedSeq": null }));
+    harness.tracks.watch_workers().await;
+    let compact = bridge.calls("compact");
+    assert_eq!(compact.len(), 1);
+    assert_eq!(compact[0]["threadId"], "thr_w1");
+    assert_eq!(compact[0]["atContextPercent"], 80);
+}
+
+#[tokio::test]
+async fn a_worker_question_reaches_the_card_and_the_answer_goes_back() {
+    let (harness, bridge) = worker_harness(false);
+    started_worker(&harness).await;
+    bridge.set_result(json!({
+        "status": "idle", "completedSeq": 12,
+        "tail": "Looked at the logs.\nTRACK-ASK: Revert or patch forward?\n\u{1F50A} Нужен ответ?",
+    }));
+    assert_eq!(harness.tracks.watch_workers().await, 1);
+    let track = only_track(&harness);
+    assert_eq!(track.status, TrackStatus::WaitingMe);
+    assert_eq!(track.next_step, "Revert or patch forward?");
+    let card = latest_card(&harness.chat);
+    let ids = card_ids(&harness.chat, &card);
+    assert!(has(&ids, tracks::WORKER_ANSWER_ACTION));
+    assert!(has(&ids, tracks::WORKER_STOP_ACTION));
+    assert!(
+        card_note(&harness.chat, &card)
+            .unwrap()
+            .starts_with("Воркер ждёт ответа:")
+    );
+    assert_eq!(
+        harness.tracks.watch_workers().await,
+        0,
+        "one completion is handled once"
+    );
+
+    let actions =
+        agent_host::cards::Actions::new(Arc::clone(&harness.host), Arc::clone(&harness.chat));
+    let target = || agent_host::cards::Target::Message(&card);
+    let ask = actions
+        .press(target(), tracks::WORKER_ANSWER_ACTION, None)
+        .await
+        .unwrap();
+    assert!(matches!(ask.pressed, Some(Pressed::Edit)));
+    actions
+        .press(
+            target(),
+            tracks::WORKER_ANSWER_ACTION,
+            Some("Patch forward"),
+        )
+        .await
+        .unwrap();
+    let sent = bridge.calls("send");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["threadId"], "thr_w1");
+    assert_eq!(sent[0]["text"], "Patch forward");
+    let track = only_track(&harness);
+    assert_eq!(track.status, TrackStatus::InProgress);
+    let ids = card_ids(&harness.chat, &card);
+    assert!(!has(&ids, tracks::WORKER_ANSWER_ACTION));
+    assert!(has(&ids, tracks::WORKER_STOP_ACTION));
+
+    bridge.set_result(json!({ "status": "running" }));
+    harness.tracks.watch_workers().await;
+    let cursor = bridge.calls("turn_result").last().unwrap()["afterSeq"].clone();
+    assert_eq!(cursor, 40);
+}
+
+#[tokio::test]
+async fn a_finished_worker_asks_for_review_and_frees_the_track() {
+    let (harness, bridge) = worker_harness(false);
+    started_worker(&harness).await;
+    bridge.set_result(json!({
+        "status": "idle", "completedSeq": 30,
+        "tail": "TRACK-REVIEW: PR ready https://git.example.org/pr/9",
+    }));
+    harness.tracks.watch_workers().await;
+    let track = only_track(&harness);
+    assert_eq!(track.status, TrackStatus::WaitingMe);
+    assert_eq!(track.next_step, "PR ready https://git.example.org/pr/9");
+    assert!(track.history.iter().any(|note| note.text.contains("pr/9")));
+    let card = latest_card(&harness.chat);
+    assert!(has(&card_ids(&harness.chat, &card), tracks::WORKER_ACTION));
+    assert_eq!(card_note(&harness.chat, &card), None);
+    let turns = bridge.calls("turn_result").len();
+    harness.tracks.watch_workers().await;
+    assert_eq!(
+        bridge.calls("turn_result").len(),
+        turns,
+        "a finished worker is not watched"
+    );
+}
+
+#[tokio::test]
+async fn a_done_worker_proposes_closing() {
+    let (harness, bridge) = worker_harness(false);
+    started_worker(&harness).await;
+    bridge.set_result(json!({ "status": "idle", "completedSeq": 5, "tail": "TRACK-DONE: merged" }));
+    harness.tracks.watch_workers().await;
+    let track = only_track(&harness);
+    assert_eq!(
+        track.next_step,
+        "Проверить итог воркера и закрыть трек: merged"
+    );
+}
+
+#[tokio::test]
+async fn worker_failures_waits_and_deletions_update_the_track() {
+    let (harness, bridge) = worker_harness(false);
+    started_worker(&harness).await;
+    bridge.set_result(json!({ "status": "waiting_input" }));
+    harness.tracks.watch_workers().await;
+    assert_eq!(
+        only_track(&harness).next_step,
+        tracks::text::WORKER_BLOCKED_NEXT
+    );
+    bridge.set_result(json!({ "status": "failed", "speech": "Ход прерван." }));
+    harness.tracks.watch_workers().await;
+    let track = only_track(&harness);
+    assert_eq!(track.status, TrackStatus::WaitingMe);
+    assert_eq!(track.next_step, "Воркер: ошибка: Ход прерван.");
+    assert!(harness.tracks.store.active_worker(&track.id).is_none());
+
+    let (harness, bridge) = worker_harness(false);
+    started_worker(&harness).await;
+    bridge.set_result(json!({ "gone": true }));
+    harness.tracks.watch_workers().await;
+    let track = only_track(&harness);
+    assert!(
+        track
+            .history
+            .iter()
+            .any(|note| note.text.contains("удалён"))
+    );
+    assert!(harness.tracks.store.active_worker(&track.id).is_none());
+}
+
+#[tokio::test]
+async fn stop_stops_the_worker_tree_and_brings_the_button_back() {
+    let (harness, bridge) = worker_harness(false);
+    let message = started_worker(&harness).await;
+    let actions =
+        agent_host::cards::Actions::new(Arc::clone(&harness.host), Arc::clone(&harness.chat));
+    let stopped = actions
+        .press(
+            agent_host::cards::Target::Message(&message),
+            tracks::WORKER_STOP_ACTION,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        stopped.pressed,
+        Some(Pressed::Swap { note: Some(_), .. })
+    ));
+    let stop = bridge.calls("stop");
+    assert_eq!(stop.len(), 1);
+    assert_eq!(stop[0]["children"], true);
+    assert!(has(
+        &card_ids(&harness.chat, &message),
+        tracks::WORKER_ACTION
+    ));
+    assert!(harness.tracks.watch_workers().await == 0);
+    assert!(bridge.calls("turn_result").is_empty());
+}
+
+#[tokio::test]
+async fn telegram_worker_start_comment_and_answer_flow() {
+    let (harness, bridge) = worker_harness(false);
+    let api = Arc::new(FakeApi::default());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let router = axum::Router::new()
+        .route("/{bot}/{method}", post(bot_api))
+        .with_state(Arc::clone(&api));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = TelegramClient::new(&base, "TEST-TOKEN", None, Duration::ZERO).unwrap();
+    let bot = TelegramBot::new(
+        client,
+        Arc::clone(&harness.host),
+        Arc::clone(&harness.chat),
+        BotOptions {
+            owner: OWNER,
+            channel: "telegram".to_owned(),
+            commands: Vec::new(),
+            runner_commands: Vec::new(),
+            quote_context: true,
+            poll_timeout: Duration::ZERO,
+            edit_interval: Duration::ZERO,
+        },
+    );
+    harness
+        .tracks
+        .set_delivery(Arc::new(TelegramDelivery::new(bot.client(), OWNER)));
+    let bot = bot
+        .with_watches(Arc::clone(&harness.watches))
+        .with_tracks(Arc::clone(&harness.tracks));
+    let stop = CancellationToken::new();
+    tokio::spawn(bot.run(stop.clone()));
+
+    shown_worker_track(&harness).await;
+    let card = 1;
+    let sent = |text: &str| {
+        api.calls("sendMessage")
+            .iter()
+            .filter(|body| {
+                body["text"]
+                    .as_str()
+                    .is_some_and(|value| value.contains(text))
+            })
+            .count()
+    };
+    let keyboard_has = |id: &str| {
+        api.calls("editMessageReplyMarkup")
+            .iter()
+            .chain(api.calls("editMessageText").iter())
+            .next_back()
+            .is_some_and(|body| body.to_string().contains(&format!("watch:{id}\"")))
+    };
+
+    api.push(press("w1", card, "watch:track-worker"));
+    eventually(|| keyboard_has(tracks::WORKER_START_ACTION)).await;
+    api.push(press("w2", card, "watch:track-worker-start"));
+    api.push(press("w3", card, "watch:track-worker-start"));
+    eventually(|| sent("Воркер запущен") == 1).await;
+    eventually(|| keyboard_has(tracks::WORKER_STOP_ACTION)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(bridge.spawns().len(), 1);
+
+    api.push(press("w4", card, "watch:track-worker-stop"));
+    eventually(|| keyboard_has(tracks::WORKER_ACTION)).await;
+    assert_eq!(bridge.calls("stop").len(), 1);
+
+    api.push(press("w5", card, "watch:track-worker"));
+    eventually(|| keyboard_has(tracks::WORKER_COMMENT_ACTION)).await;
+    api.push(press("w6", card, "watch:track-worker-comment"));
+    eventually(|| sent(tracks::text::WORKER_COMMENT_PROMPT_TEXT) == 1).await;
+    let prompt = *api.next_message.lock().unwrap();
+    let prompts = harness.runner.prompts().len();
+    api.push(message(600, "Ping the owner of the build", Some(prompt)));
+    eventually(|| sent("Воркер запущен") == 2).await;
+    assert_eq!(bridge.spawns().len(), 2);
+    assert!(
+        bridge.spawns()[1]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("Ping the owner of the build")
+    );
+
+    bridge.set_result(
+        json!({ "status": "idle", "completedSeq": 3, "tail": "TRACK-ASK: Which CI job?" }),
+    );
+    harness.tracks.watch_workers().await;
+    let asked = *api.next_message.lock().unwrap();
+    let posted = api.calls("sendMessage").last().cloned().unwrap();
+    assert!(posted.to_string().contains("watch:track-worker-answer"));
+    api.push(press("w7", asked, "watch:track-worker-answer"));
+    eventually(|| sent(tracks::text::WORKER_ANSWER_PROMPT_TEXT) == 1).await;
+    let answer_prompt = *api.next_message.lock().unwrap();
+    api.push(message(601, "The nightly one", Some(answer_prompt)));
+    eventually(|| bridge.calls("send").len() == 1).await;
+    assert_eq!(bridge.calls("send")[0]["text"], "The nightly one");
+    eventually(|| sent(tracks::text::WORKER_ANSWERED_TEXT) == 1).await;
+    assert_eq!(harness.runner.prompts().len(), prompts, "no model turn");
+    stop.cancel();
+}

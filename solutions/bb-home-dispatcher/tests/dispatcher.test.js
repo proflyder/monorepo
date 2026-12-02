@@ -1800,3 +1800,114 @@ test("stop refuses when the bb SDK cannot stop threads", async () => {
   });
   assert.equal(response.body.code, "stop_unsupported");
 });
+
+test("spawn with a machine runs only on that machine", async () => {
+  const { route, world } = await makePlugin();
+  const byName = await callRoute(route, {
+    method: "validate_spawn",
+    params: targetParams({ machine: "mac" }),
+  });
+  assert.equal(byName.body.ok, true);
+
+  const elsewhere = await callRoute(route, {
+    method: "spawn",
+    params: spawnParams({ machine: "host_other" }),
+  });
+  assert.equal(elsewhere.body.code, "machine_mismatch");
+  assert.equal(world.countCalls("threads.spawn"), 0);
+
+  const offline = await callRoute(route, {
+    method: "spawn",
+    params: spawnParams({ projectId: "proj_gamma", machine: "host_off" }),
+  });
+  assert.equal(offline.body.code, "machine_offline");
+  assert.equal(world.countCalls("threads.spawn"), 0);
+
+  const started = await callRoute(route, {
+    method: "spawn",
+    params: spawnParams({ machine: "host_mac" }),
+  });
+  assert.equal(started.body.ok, true);
+  assert.equal(world.countCalls("threads.spawn"), 1);
+});
+
+test("compact compacts an idle plugin thread above the threshold only", async () => {
+  const { route, world } = await makePlugin();
+  const spawned = await callRoute(route, { method: "spawn", params: spawnParams() });
+  const threadId = spawned.body.result.threadId;
+  world.setThreadStatus(threadId, "active");
+  const busy = await callRoute(route, {
+    method: "compact",
+    params: { threadId, atContextPercent: 70 },
+  });
+  assert.equal(busy.body.result.reason, "busy");
+
+  world.setThreadStatus(threadId, "idle");
+  world.contextUsage.set(threadId, { usedTokens: 50, modelContextWindow: 100 });
+  const low = await callRoute(route, {
+    method: "compact",
+    params: { threadId, atContextPercent: 70 },
+  });
+  assert.equal(low.body.result.reason, "below_threshold");
+  assert.equal(low.body.result.contextPercent, 50);
+  assert.equal(world.countCalls("threads.compact"), 0);
+
+  world.contextUsage.set(threadId, { usedTokens: 80, modelContextWindow: 100 });
+  const high = await callRoute(route, {
+    method: "compact",
+    params: { threadId, atContextPercent: 70 },
+  });
+  assert.equal(high.body.result.compacted, true);
+  assert.equal(world.countCalls("threads.compact"), 1);
+});
+
+test("stop with children stops running child threads of the root only", async () => {
+  const { route, world } = await makePlugin();
+  const spawned = await callRoute(route, { method: "spawn", params: spawnParams() });
+  const root = spawned.body.result.threadId;
+  const stopped = [];
+  world.sdk.threads.stop = async ({ threadId }) => {
+    stopped.push(threadId);
+  };
+  const child = (id, fields) =>
+    world.threads.set(id, {
+      id,
+      projectId: "proj_alpha",
+      status: "active",
+      parentThreadId: null,
+      lifecycleOwnerThreadId: null,
+      createdAt: 1,
+      updatedAt: 1,
+      ...fields,
+    });
+  child("thr_child", { parentThreadId: root });
+  child("thr_owned", { lifecycleOwnerThreadId: root });
+  child("thr_idle_child", { parentThreadId: root, status: "idle" });
+  child("thr_other", {});
+  const response = await callRoute(route, {
+    method: "stop",
+    params: { threadId: root, children: true },
+  });
+  assert.equal(response.body.ok, true);
+  assert.deepEqual(stopped.sort(), [root, "thr_child", "thr_owned"].sort());
+  assert.deepEqual(response.body.result.children.sort(), ["thr_child", "thr_owned"]);
+});
+
+test("turn_result returns the answer tail for marker parsing", async () => {
+  const { route, world } = await makePlugin();
+  const spawned = await callRoute(route, { method: "spawn", params: spawnParams() });
+  const threadId = spawned.body.result.threadId;
+  const answer = `${"x".repeat(3000)}\nTRACK-ASK: Which branch?`;
+  world.pushEvent(threadId, "client/turn/requested", { requestId: "r" });
+  world.pushEvent(threadId, "item/completed", {
+    item: { type: "agentMessage", text: answer },
+  });
+  world.pushEvent(threadId, "turn/completed", { status: "completed" });
+  world.setThreadStatus(threadId, "idle");
+  const result = await callRoute(route, {
+    method: "turn_result",
+    params: { threadId, afterSeq: 0 },
+  });
+  assert.equal(result.body.result.tail.length, 2000);
+  assert.match(result.body.result.tail, /TRACK-ASK: Which branch\?$/u);
+});

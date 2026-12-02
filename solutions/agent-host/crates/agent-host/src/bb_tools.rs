@@ -15,6 +15,7 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 const MAX_PROMPT_BYTES: usize = 12 * 1024;
 const MAX_TITLE_CHARS: usize = 80;
 const STATUS_LIMIT: u64 = 100;
+pub const MACHINE_UNAVAILABLE: &str = "машина недоступна";
 
 pub trait Bridge: Send + Sync {
     fn call(&self, request: Value) -> crate::runner::BoxFuture<'_, Result<Value, String>>;
@@ -66,8 +67,11 @@ impl Bridge for SshBridge {
 pub struct BbTools {
     bridge: Arc<dyn Bridge>,
     defaults: BbDefaults,
+    locked: bool,
     token: String,
 }
+
+pub const PINNED_KEYS: [&str; 5] = ["project", "provider", "model", "reasoning_level", "machine"];
 
 #[must_use]
 pub fn new_token() -> String {
@@ -110,11 +114,61 @@ pub fn register(config: &mut InstanceConfig, token: &str) {
 impl BbTools {
     #[must_use]
     pub fn new(bridge: Arc<dyn Bridge>, defaults: BbDefaults, token: String) -> Arc<Self> {
+        Self::with_lock(bridge, defaults, false, token)
+    }
+
+    #[must_use]
+    pub fn with_lock(
+        bridge: Arc<dyn Bridge>,
+        defaults: BbDefaults,
+        locked: bool,
+        token: String,
+    ) -> Arc<Self> {
         Arc::new(Self {
             bridge,
             defaults,
+            locked,
             token,
         })
+    }
+
+    #[must_use]
+    pub fn locked(&self) -> bool {
+        self.locked
+    }
+
+    fn pinned(&self, key: &str) -> Option<&str> {
+        match key {
+            "project" => self.defaults.project.as_deref(),
+            "provider" => self.defaults.provider.as_deref(),
+            "model" => self.defaults.model.as_deref(),
+            "machine" => self.defaults.machine.as_deref(),
+            _ => self.defaults.reasoning_level.as_deref(),
+        }
+    }
+
+    pub fn check_lock(&self, args: &Value) -> Result<(), String> {
+        if !self.locked {
+            return Ok(());
+        }
+        for key in PINNED_KEYS {
+            let Some(given) = args[key]
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            else {
+                continue;
+            };
+            if self
+                .pinned(key)
+                .is_none_or(|pinned| !pinned.eq_ignore_ascii_case(given))
+            {
+                return Err(format!(
+                    "{key} is locked by the instance config; omit it to use the configured value"
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub fn router(self: Arc<Self>) -> Router {
@@ -171,7 +225,15 @@ impl BbTools {
                     .cloned()
                     .ok_or_else(|| format!("thread {id} is not visible to this instance"))
             }
-            "bb_thread_start" => self.start(args).await,
+            "bb_thread_start" => {
+                self.check_lock(args)?;
+                let mut args = args.clone();
+                if let (true, Some(fields)) = (self.locked, args.as_object_mut()) {
+                    fields.retain(|key, _| !PINNED_KEYS.contains(&key.as_str()));
+                }
+                self.start_with(&args, &uuid::Uuid::new_v4().to_string())
+                    .await
+            }
             "bb_thread_send" => {
                 let id = thread()?;
                 let message = text("text").ok_or("text is required")?;
@@ -198,18 +260,11 @@ impl BbTools {
         }
     }
 
-    async fn start(&self, args: &Value) -> Result<Value, String> {
-        let text = |key: &str| {
-            args[key]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-        };
-        let prompt = text("prompt").ok_or("prompt is required")?;
-        if prompt.len() > MAX_PROMPT_BYTES {
-            return Err("prompt is too long".into());
-        }
-        let wanted = text("project")
+    pub async fn resolve(&self, args: &Value) -> Result<Target, String> {
+        let wanted = args["project"]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
             .map(str::to_owned)
             .or_else(|| self.defaults.project.clone())
             .ok_or("project is required: no default project is configured")?;
@@ -226,29 +281,118 @@ impl BbTools {
             })
             .ok_or_else(|| format!("project {wanted} is not available to this instance"))?;
         let choice = choose(project, args, &self.defaults)?;
-        let title: String = text("title")
-            .unwrap_or_else(|| prompt.lines().next().unwrap_or("task"))
-            .chars()
-            .take(MAX_TITLE_CHARS)
-            .collect();
+        let machine = args["machine"]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .or_else(|| self.defaults.machine.clone());
+        Ok(Target {
+            profile: project["profile"].clone(),
+            project_id: project["projectId"].as_str().unwrap_or_default().to_owned(),
+            choice,
+            machine,
+        })
+    }
+
+    pub async fn pinned_target(&self) -> Result<Target, String> {
+        self.resolve(&json!({})).await
+    }
+
+    pub async fn spawn_target(
+        &self,
+        target: &Target,
+        title: &str,
+        prompt: &str,
+        idempotency_key: &str,
+    ) -> Result<Value, String> {
+        if prompt.len() > MAX_PROMPT_BYTES {
+            return Err("prompt is too long".into());
+        }
+        let title: String = title.chars().take(MAX_TITLE_CHARS).collect();
+        let mut params = json!({
+            "profile": target.profile,
+            "projectId": target.project_id,
+            "providerId": target.choice.provider,
+            "model": target.choice.model,
+            "reasoningLevel": target.choice.reasoning,
+            "title": title,
+            "prompt": prompt,
+            "idempotencyKey": idempotency_key,
+        });
+        if let Some(machine) = &target.machine {
+            params["machine"] = json!(machine);
+        }
+        self.plugin("spawn", params).await.map_err(|error| {
+            if error.starts_with("machine_offline") || error.starts_with("machine_mismatch") {
+                format!("{MACHINE_UNAVAILABLE}: {error}")
+            } else {
+                error
+            }
+        })
+    }
+
+    async fn start_with(&self, args: &Value, idempotency_key: &str) -> Result<Value, String> {
+        let text = |key: &str| {
+            args[key]
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        };
+        let prompt = text("prompt").ok_or("prompt is required")?;
+        if prompt.len() > MAX_PROMPT_BYTES {
+            return Err("prompt is too long".into());
+        }
+        let target = self.resolve(args).await?;
+        let title = text("title").unwrap_or_else(|| prompt.lines().next().unwrap_or("task"));
+        self.spawn_target(&target, title, prompt, idempotency_key)
+            .await
+    }
+
+    pub async fn send(
+        &self,
+        thread: &str,
+        text: &str,
+        idempotency_key: &str,
+    ) -> Result<Value, String> {
         self.plugin(
-            "spawn",
-            json!({
-                "profile": project["profile"],
-                "projectId": project["projectId"],
-                "providerId": choice.provider,
-                "model": choice.model,
-                "reasoningLevel": choice.reasoning,
-                "title": title,
-                "prompt": prompt,
-                "idempotencyKey": uuid::Uuid::new_v4().to_string(),
-            }),
+            "send",
+            json!({ "threadId": thread, "text": text, "idempotencyKey": idempotency_key }),
+        )
+        .await
+    }
+
+    pub async fn turn_result(&self, thread: &str, after_seq: i64) -> Result<Value, String> {
+        self.plugin(
+            "turn_result",
+            json!({ "threadId": thread, "afterSeq": after_seq.max(0) }),
+        )
+        .await
+    }
+
+    pub async fn stop_tree(&self, thread: &str) -> Result<Value, String> {
+        self.plugin("stop", json!({ "threadId": thread, "children": true }))
+            .await
+    }
+
+    pub async fn compact(&self, thread: &str, percent: u8) -> Result<Value, String> {
+        self.plugin(
+            "compact",
+            json!({ "threadId": thread, "atContextPercent": percent }),
         )
         .await
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub profile: Value,
+    pub project_id: String,
+    pub choice: Choice,
+    pub machine: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub provider: String,
     pub model: String,
@@ -301,7 +445,7 @@ pub fn choose(project: &Value, args: &Value, defaults: &BbDefaults) -> Result<Ch
 }
 
 #[must_use]
-pub fn tool_list() -> Value {
+pub fn tool_list(locked: bool) -> Value {
     let thread = json!({ "type": "string", "description": "bb thread id" });
     let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
         json!({
@@ -320,19 +464,7 @@ pub fn tool_list() -> Value {
             }),
             &[]
         ),
-        tool(
-            "bb_thread_start",
-            "Start a visible bb thread in a project; the default project comes from the workspace.",
-            json!({
-                "prompt": { "type": "string" },
-                "title": { "type": "string" },
-                "project": { "type": "string", "description": "project name or id" },
-                "provider": { "type": "string" },
-                "model": { "type": "string" },
-                "reasoning_level": { "type": "string" },
-            }),
-            &["prompt"]
-        ),
+        start_tool(locked),
         tool(
             "bb_thread_status",
             "Status of one bb thread.",
@@ -364,6 +496,28 @@ pub fn tool_list() -> Value {
             &["thread_id"]
         ),
     ])
+}
+
+fn start_tool(locked: bool) -> Value {
+    let mut properties = json!({
+        "prompt": { "type": "string" },
+        "title": { "type": "string" },
+    });
+    let description = if locked {
+        "Start a visible bb thread. Project, provider, model, reasoning level and machine are locked by the instance config: omit them; a different value is rejected."
+    } else {
+        properties["project"] = json!({ "type": "string", "description": "project name or id" });
+        properties["machine"] = json!({ "type": "string", "description": "bb machine id or name" });
+        for key in ["provider", "model", "reasoning_level"] {
+            properties[key] = json!({ "type": "string" });
+        }
+        "Start a visible bb thread in a project; the default project comes from the workspace."
+    };
+    json!({
+        "name": "bb_thread_start",
+        "description": description,
+        "inputSchema": { "type": "object", "properties": properties, "required": ["prompt"], "additionalProperties": false },
+    })
 }
 
 pub fn authorized(headers: &HeaderMap, token: &str) -> bool {
@@ -403,7 +557,7 @@ async fn handle(
             "serverInfo": { "name": "agent-host-bb", "version": env!("CARGO_PKG_VERSION") },
         }),
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": tool_list() }),
+        "tools/list" => json!({ "tools": tool_list(tools.locked) }),
         "tools/call" => {
             let name = request["params"]["name"].as_str().unwrap_or_default();
             let args = &request["params"]["arguments"];

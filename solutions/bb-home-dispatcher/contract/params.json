@@ -17,7 +17,7 @@
         "model",
         "reasoningLevel"
       ],
-      "optional": []
+      "optional": ["machine"]
     },
     "spawn": {
       "required": [
@@ -30,7 +30,7 @@
         "prompt",
         "idempotencyKey"
       ],
-      "optional": []
+      "optional": ["machine"]
     },
     "send": {
       "required": ["threadId", "text", "idempotencyKey"],
@@ -46,6 +46,10 @@
     },
     "stop": {
       "required": ["threadId"],
+      "optional": ["children"]
+    },
+    "compact": {
+      "required": ["threadId", "atContextPercent"],
       "optional": []
     }
   }

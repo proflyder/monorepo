@@ -23,6 +23,19 @@ CREATE TABLE IF NOT EXISTS track_edits (
     message INTEGER PRIMARY KEY,
     card INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS track_workers (
+    press TEXT PRIMARY KEY,
+    track TEXT NOT NULL,
+    state TEXT NOT NULL,
+    thread TEXT,
+    cursor INTEGER NOT NULL DEFAULT 0,
+    handled INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS track_worker_prompts (
+    message INTEGER PRIMARY KEY,
+    card INTEGER NOT NULL,
+    action TEXT NOT NULL
+);
 ";
 const MAX_HISTORY: usize = 50;
 const MAX_SOURCES: usize = 50;
@@ -181,6 +194,58 @@ pub enum TrackError {
 
 fn clip(text: &str) -> String {
     home_chat::store::truncate(text.trim(), MAX_TEXT_CHARS)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerState {
+    Starting,
+    Running,
+    Asking,
+    Blocked,
+    Done,
+    Failed,
+    Stopped,
+    Gone,
+}
+
+impl WorkerState {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::Asking => "asking",
+            Self::Blocked => "blocked",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Stopped => "stopped",
+            Self::Gone => "gone",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "starting" => Self::Starting,
+            "running" => Self::Running,
+            "asking" => Self::Asking,
+            "blocked" => Self::Blocked,
+            "done" => Self::Done,
+            "stopped" => Self::Stopped,
+            "gone" => Self::Gone,
+            _ => Self::Failed,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Worker {
+    pub press: String,
+    pub track: String,
+    pub state: WorkerState,
+    pub thread: String,
+    pub cursor: i64,
+    pub handled: i64,
 }
 
 pub struct TrackStore {
@@ -516,6 +581,170 @@ impl TrackStore {
         })
     }
 
+    pub fn offer_worker(&self, track: &str) -> Result<Option<String>, TrackError> {
+        let press = uuid::Uuid::new_v4().simple().to_string();
+        self.locked(|connection| {
+            if Self::active_in(connection, track)?.is_some() {
+                return Ok(None);
+            }
+            connection.execute(
+                "UPDATE track_workers SET state = 'dropped' WHERE track = ?1 AND state = 'offered'",
+                params![track],
+            )?;
+            connection.execute(
+                "INSERT INTO track_workers (press, track, state) VALUES (?1, ?2, 'offered')",
+                params![press, track],
+            )?;
+            Ok(Some(press.clone()))
+        })
+    }
+
+    pub fn drop_worker(&self, track: &str) -> Result<bool, TrackError> {
+        self.locked(|connection| {
+            Ok(connection.execute(
+                "UPDATE track_workers SET state = 'dropped' WHERE track = ?1 AND state = 'offered'",
+                params![track],
+            )? > 0)
+        })
+    }
+
+    pub fn claim_worker(&self, track: &str) -> Result<Option<String>, TrackError> {
+        self.locked(|connection| {
+            if Self::active_in(connection, track)?.is_some() {
+                return Ok(None);
+            }
+            let press: Option<String> = connection
+                .query_row(
+                    "SELECT press FROM track_workers WHERE track = ?1 AND state = 'offered'",
+                    params![track],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(press) = press else {
+                return Ok(None);
+            };
+            let claimed = connection.execute(
+                "UPDATE track_workers SET state = 'starting' WHERE press = ?1 AND state = 'offered'",
+                params![press],
+            )?;
+            Ok((claimed == 1).then_some(press))
+        })
+    }
+
+    pub fn finish_worker(&self, press: &str, thread: Option<&str>) -> Result<(), TrackError> {
+        self.locked(|connection| {
+            connection.execute(
+                "UPDATE track_workers SET state = ?2, thread = ?3 WHERE press = ?1",
+                params![
+                    press,
+                    if thread.is_some() {
+                        WorkerState::Running.as_str()
+                    } else {
+                        WorkerState::Failed.as_str()
+                    },
+                    thread
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn update_worker(&self, worker: &Worker) -> Result<(), TrackError> {
+        self.locked(|connection| {
+            connection.execute(
+                "UPDATE track_workers SET state = ?2, cursor = ?3, handled = ?4 WHERE press = ?1",
+                params![
+                    worker.press,
+                    worker.state.as_str(),
+                    worker.cursor,
+                    worker.handled
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn worker_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Worker> {
+        let state: String = row.get(2)?;
+        Ok(Worker {
+            press: row.get(0)?,
+            track: row.get(1)?,
+            state: WorkerState::parse(&state),
+            thread: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+            cursor: row.get(4)?,
+            handled: row.get(5)?,
+        })
+    }
+
+    fn active_in(connection: &Connection, track: &str) -> Result<Option<Worker>, TrackError> {
+        Ok(connection
+            .query_row(
+                "SELECT press, track, state, thread, cursor, handled FROM track_workers
+                 WHERE track = ?1 AND state IN ('starting', 'running', 'asking', 'blocked')
+                 ORDER BY rowid DESC LIMIT 1",
+                params![track],
+                Self::worker_of,
+            )
+            .optional()?)
+    }
+
+    #[must_use]
+    pub fn active_worker(&self, track: &str) -> Option<Worker> {
+        Self::active_in(&self.lock(), track).ok().flatten()
+    }
+
+    pub fn watched_workers(&self) -> Result<Vec<Worker>, TrackError> {
+        self.locked(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT press, track, state, thread, cursor, handled FROM track_workers
+                 WHERE state IN ('running', 'asking', 'blocked') AND thread IS NOT NULL",
+            )?;
+            let rows = statement.query_map([], Self::worker_of)?;
+            let mut workers = Vec::new();
+            for row in rows {
+                workers.push(row?);
+            }
+            Ok(workers)
+        })
+    }
+
+    pub fn begin_worker_prompt(
+        &self,
+        card: i64,
+        prompt: i64,
+        action: &str,
+    ) -> Result<(), TrackError> {
+        self.locked(|connection| {
+            for message in [card, prompt] {
+                connection.execute(
+                    "INSERT INTO track_worker_prompts (message, card, action) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (message) DO UPDATE SET card = ?2, action = ?3",
+                    params![message, card, action],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn take_worker_prompt(&self, message: i64) -> Result<Option<(i64, String)>, TrackError> {
+        self.locked(|connection| {
+            let found: Option<(i64, String)> = connection
+                .query_row(
+                    "SELECT card, action FROM track_worker_prompts WHERE message = ?1",
+                    params![message],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            if let Some((card, _)) = &found {
+                connection.execute(
+                    "DELETE FROM track_worker_prompts WHERE card = ?1",
+                    params![card],
+                )?;
+            }
+            Ok(found)
+        })
+    }
+
     pub fn take_edit(&self, message: i64) -> Result<Option<String>, TrackError> {
         self.locked(|connection| {
             let card: Option<i64> = connection
@@ -632,6 +861,37 @@ mod tests {
         );
         assert!(store.set_draft("t1", "late", 25).unwrap().is_none());
         assert!(store.upsert(proposal, 26).unwrap().reply_proposed);
+    }
+
+    #[test]
+    fn a_worker_offer_is_claimed_once_and_one_worker_runs_per_track() {
+        let store = TrackStore::in_memory().unwrap();
+        assert_eq!(store.claim_worker("t1").unwrap(), None);
+        let first = store.offer_worker("t1").unwrap().unwrap();
+        let second = store.offer_worker("t1").unwrap().unwrap();
+        assert_ne!(first, second);
+        assert_eq!(
+            store.claim_worker("t1").unwrap().as_deref(),
+            Some(second.as_str())
+        );
+        assert_eq!(store.claim_worker("t1").unwrap(), None);
+        store.finish_worker(&second, Some("thr_1")).unwrap();
+        assert_eq!(store.offer_worker("t1").unwrap(), None);
+        let mut worker = store.active_worker("t1").unwrap();
+        assert_eq!(worker.state, WorkerState::Running);
+        assert_eq!(store.watched_workers().unwrap(), vec![worker.clone()]);
+        worker.state = WorkerState::Done;
+        store.update_worker(&worker).unwrap();
+        assert!(store.watched_workers().unwrap().is_empty());
+        store.offer_worker("t1").unwrap().unwrap();
+        assert!(store.drop_worker("t1").unwrap());
+        assert_eq!(store.claim_worker("t1").unwrap(), None);
+        store.begin_worker_prompt(100, 105, "a").unwrap();
+        assert_eq!(
+            store.take_worker_prompt(105).unwrap(),
+            Some((100, "a".to_owned()))
+        );
+        assert_eq!(store.take_worker_prompt(100).unwrap(), None);
     }
 
     #[test]

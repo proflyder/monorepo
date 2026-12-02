@@ -213,6 +213,10 @@ pub enum Pressed {
     Turn(WatchTurn),
     Notice(String),
     Edit,
+    Swap {
+        actions: Vec<(String, String)>,
+        note: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

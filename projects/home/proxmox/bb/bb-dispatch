@@ -29,6 +29,7 @@ METHODS = frozenset(
         "turn_result",
         "updates",
         "stop",
+        "compact",
     }
 )
 LOOPBACK_HOSTS = frozenset({"localhost"})

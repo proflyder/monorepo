@@ -35,6 +35,7 @@ const SPAWN_INSTRUCTION =
   "🔊 <1–2 фразы для озвучивания по-русски>. " +
   VOICE_ANSWER_RULE;
 
+const TAIL_CHARS = 2000;
 const DEFAULT_COMPACT_AT = "04:30";
 const DEFAULT_COMPACT_AFTER_TURNS = 30;
 const DEFAULT_COMPACT_AT_CONTEXT_PERCENT = 70;
@@ -316,6 +317,9 @@ export function createDispatcher({
       case "stop":
         await requireThreadScope(params.threadId, scope);
         return stop(params);
+      case "compact":
+        await requireThreadScope(params.threadId, scope);
+        return compactThread(params);
       case "updates":
         if (scope !== null) {
           throw new DispatchError(
@@ -421,6 +425,13 @@ export function createDispatcher({
     return sources.find((source) => source.isDefault === true) ?? sources[0];
   }
 
+  function sameMachine(machine, wanted) {
+    return (
+      machine.hostId === wanted ||
+      String(machine.name).toLowerCase() === wanted.toLowerCase()
+    );
+  }
+
   function machineOf(project, hosts) {
     const source = sourceOf(project);
     if (source === null) return null;
@@ -463,6 +474,12 @@ export function createDispatcher({
       throw new DispatchError(
         "machine_missing",
         "У проекта нет машины с исходниками.",
+      );
+    }
+    if (params.machine !== undefined && !sameMachine(machine, params.machine)) {
+      throw new DispatchError(
+        "machine_mismatch",
+        `Проект работает на машине «${machine.name}», а требуется «${params.machine}».`,
       );
     }
     if (!machine.online) {
@@ -600,12 +617,58 @@ export function createDispatcher({
       throw new DispatchError("stop_failed", "Не удалось остановить тред.");
     }
     log.info(`stop ${params.threadId}`);
+    const children = params.children ? await stopChildren(params.threadId) : [];
     return {
       threadId: params.threadId,
       stopped: true,
+      children,
       ref: `thread:${params.threadId}`,
       speech: "Остановил тред.",
     };
+  }
+
+  async function stopChildren(threadId) {
+    const rows = await sdk().threads.list({ includeHidden: true, limit: 200 });
+    const children = (Array.isArray(rows) ? rows : []).filter(
+      (row) =>
+        !row.deletedAt &&
+        (row.parentThreadId === threadId || row.lifecycleOwnerThreadId === threadId),
+    );
+    const stopped = [];
+    for (const child of children) {
+      if (!RUNNING_STATUSES.has(child.status)) continue;
+      try {
+        await sdk().threads.stop({ threadId: child.id });
+        stopped.push(child.id);
+      } catch (cause) {
+        log.warn(`stop failed for child ${child.id}: ${messageOf(cause)}`);
+      }
+    }
+    return stopped;
+  }
+
+  async function compactThread(params) {
+    const thread = await getThread(params.threadId);
+    const result = (compacted, reason, percent = null) => ({
+      threadId: params.threadId,
+      compacted,
+      reason,
+      contextPercent: percent === null ? null : Math.round(percent),
+      speech: compacted ? "Сжимаю контекст." : "Сжатие не нужно.",
+    });
+    if (thread.deletedAt || thread.archivedAt) return result(false, "gone");
+    if (!(await idleForCompaction(thread))) return result(false, "busy");
+    const percent = await contextPercent(params.threadId);
+    if (percent === null) return result(false, "no_usage");
+    if (percent < params.atContextPercent) return result(false, "below_threshold", percent);
+    try {
+      await sdk().threads.compact({ threadId: params.threadId });
+    } catch (cause) {
+      log.warn(`compact refused for ${params.threadId}: ${messageOf(cause)}`);
+      return result(false, "refused", percent);
+    }
+    log.info(`compact ${params.threadId} at ${Math.round(percent)}%`);
+    return result(true, "requested", percent);
   }
 
   async function targets(scope = null) {
@@ -1144,6 +1207,7 @@ export function createDispatcher({
       speech: spoken === null ? "Готово." : `Готово: ${truncate(spoken, 140)}`,
       spoken,
       text: cleaned === "" ? null : truncate(cleaned, 200),
+      tail: typeof text === "string" && text !== "" ? text.slice(-TAIL_CHARS) : null,
       requestSeq: request.seq,
       completedSeq: completion.seq,
     };

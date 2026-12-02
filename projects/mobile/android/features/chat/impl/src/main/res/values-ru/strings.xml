@@ -86,6 +86,8 @@
     <string name="chat_card_expired">Больше не доступно</string>
     <string name="chat_card_cancel">Отмена</string>
     <string name="chat_card_editing">Правка ответа</string>
+    <string name="chat_card_worker_comment">Комментарий воркеру</string>
+    <string name="chat_card_worker_answer">Ответ воркеру</string>
     <string name="chat_header_next_today">следующий запуск сегодня в %1$s</string>
     <string name="chat_header_next_tomorrow">следующий запуск завтра в %1$s</string>
     <string name="chat_header_next_later">следующий запуск %1$s в %2$s</string>

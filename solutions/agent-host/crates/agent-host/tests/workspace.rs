@@ -629,9 +629,136 @@ fn tools(bridge: Arc<FakeBridge>) -> Arc<BbTools> {
             provider: Some("provider-a".into()),
             model: None,
             reasoning_level: Some("low".into()),
+            machine: None,
         },
         "bb-test-token".into(),
     )
+}
+
+fn locked_tools(bridge: Arc<FakeBridge>) -> Arc<BbTools> {
+    BbTools::with_lock(
+        bridge,
+        BbDefaults {
+            project: Some("ws-project".into()),
+            provider: Some("provider-b".into()),
+            model: Some("model-y".into()),
+            reasoning_level: None,
+            machine: Some("work-mac".into()),
+        },
+        true,
+        "bb-test-token".into(),
+    )
+}
+
+fn spawns(bridge: &FakeBridge) -> Vec<Value> {
+    bridge
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|row| row["method"] == "spawn")
+        .cloned()
+        .collect()
+}
+
+#[tokio::test]
+async fn locked_thread_start_rejects_other_targets_and_pins_the_machine() {
+    let bridge = Arc::new(FakeBridge::default());
+    let tools = locked_tools(Arc::clone(&bridge));
+    for (key, value) in [
+        ("project", "other"),
+        ("provider", "provider-a"),
+        ("model", "model-x"),
+        ("reasoning_level", "low"),
+        ("machine", "server"),
+    ] {
+        let error = tools
+            .call_tool("bb_thread_start", &json!({ "prompt": "x", key: value }))
+            .await
+            .unwrap_err();
+        assert!(error.contains(&format!("{key} is locked")), "{error}");
+    }
+    assert!(spawns(&bridge).is_empty());
+    tools
+        .call_tool(
+            "bb_thread_start",
+            &json!({ "prompt": "x", "provider": "provider-b", "machine": "WORK-MAC" }),
+        )
+        .await
+        .unwrap();
+    let spawn = &spawns(&bridge)[0]["params"];
+    assert_eq!(spawn["providerId"], "provider-b");
+    assert_eq!(spawn["model"], "model-y");
+    assert_eq!(spawn["reasoningLevel"], "high");
+    assert_eq!(spawn["machine"], "work-mac");
+    let listed = agent_host::bb_tools::tool_list(true);
+    let start = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "bb_thread_start")
+        .unwrap();
+    assert!(start["description"].as_str().unwrap().contains("locked"));
+    assert!(start["inputSchema"]["properties"].get("model").is_none());
+}
+
+#[tokio::test]
+async fn unlocked_thread_start_keeps_overrides() {
+    let bridge = Arc::new(FakeBridge::default());
+    let tools = tools(Arc::clone(&bridge));
+    tools
+        .call_tool(
+            "bb_thread_start",
+            &json!({ "prompt": "x", "provider": "provider-b", "machine": "laptop" }),
+        )
+        .await
+        .unwrap();
+    let spawn = &spawns(&bridge)[0]["params"];
+    assert_eq!(spawn["providerId"], "provider-b");
+    assert_eq!(spawn["machine"], "laptop");
+}
+
+#[derive(Default)]
+struct OfflineBridge;
+
+impl Bridge for OfflineBridge {
+    fn call(&self, request: Value) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move {
+            Ok(if request["method"] == "spawn" {
+                json!({ "ok": false, "code": "machine_offline", "speech": "offline" })
+            } else {
+                json!({ "ok": true, "result": { "projects": [{
+                    "projectId": "proj_1", "name": "ws-project", "profile": "work",
+                    "providers": [{ "providerId": "provider-b", "models": [
+                        { "model": "model-y", "defaultReasoningLevel": "high", "reasoningLevels": ["high"] }
+                    ]}]
+                }]}})
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_offline_machine_fails_without_fallback() {
+    let tools = BbTools::with_lock(
+        Arc::new(OfflineBridge),
+        BbDefaults {
+            project: Some("ws-project".into()),
+            machine: Some("work-mac".into()),
+            ..BbDefaults::default()
+        },
+        true,
+        "t".into(),
+    );
+    let target = tools.pinned_target().await.unwrap();
+    let error = tools
+        .spawn_target(&target, "T", "p", "k")
+        .await
+        .unwrap_err();
+    assert!(
+        error.starts_with(agent_host::bb_tools::MACHINE_UNAVAILABLE),
+        "{error}"
+    );
 }
 
 #[tokio::test]

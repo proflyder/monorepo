@@ -101,6 +101,25 @@ internal object ChatFixtures {
         ),
     )
 
+    val workerChoicesCard = trackCard.copy(
+        actions = listOf(
+            ChatCardAction("track-refresh", "Обновить"),
+            ChatCardAction("track-worker-start", "Запустить", ChatActionStyle.PRIMARY),
+            ChatCardAction("track-worker-comment", "С комментарием"),
+            ChatCardAction("track-worker-cancel", "Отмена"),
+        ),
+    )
+
+    val workerAskingCard = trackCard.copy(
+        body = "**Дальше:** Откатить или чинить вперёд?",
+        actions = listOf(
+            ChatCardAction("track-refresh", "Обновить"),
+            ChatCardAction("track-worker-answer", "Ответить"),
+            ChatCardAction("track-worker-stop", "Остановить", ChatActionStyle.DANGER, "Остановить воркера?"),
+        ),
+        stateNote = "Воркер ждёт ответа: thr_w1",
+    )
+
     val longTrackCard = trackCard.copy(
         title = "Сборки для клиента",
         meta = "Ждут меня · обновлён 2026-11-30 13:45",

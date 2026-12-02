@@ -1,6 +1,7 @@
 pub mod mcp;
 pub mod store;
 pub mod text;
+pub mod worker;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +13,10 @@ use home_chat::{Chat, SystemSession};
 use serde::Deserialize;
 use serde_json::json;
 
-pub use store::{ReplyState, Track, TrackReply, TrackStatus, TrackStore, Upsert};
+pub use store::{
+    ReplyState, Track, TrackReply, TrackStatus, TrackStore, Upsert, Worker, WorkerState,
+};
+pub use worker::*;
 
 use crate::config::{InstanceConfig, McpServer};
 use crate::host::Host;
@@ -187,7 +191,7 @@ pub fn source_url(track: &Track) -> Option<&str> {
         .find(|url| crate::markup::is_link_url(url))
 }
 
-fn shown_title(track: &Track) -> &str {
+pub(crate) fn shown_title(track: &Track) -> &str {
     match track.title.trim() {
         "" => track.id.as_str(),
         title => title,
@@ -371,8 +375,15 @@ impl Tracks {
             .clone()
     }
 
-    fn now(&self) -> i64 {
+    pub(crate) fn now(&self) -> i64 {
         (self.clock)()
+    }
+
+    #[must_use]
+    pub fn card_actions(&self, track: &Track) -> Vec<(String, String)> {
+        let mut actions = Self::actions(track);
+        actions.extend(self.worker_actions(track));
+        actions
     }
 
     #[must_use]
@@ -396,12 +407,20 @@ impl Tracks {
 
     pub async fn show(&self, track: &Track, reply_to: Option<i64>) -> Option<i64> {
         let now = self.now();
-        let actions = Self::actions(track);
+        let actions = self.card_actions(track);
+        let worker_line = self.worker_line(track);
+        let mut text = card_text(track, now);
+        let mut view = card_view(track, now, &actions);
+        if let Some(line) = worker_line {
+            text.push_str("\n\n");
+            text.push_str(&crate::markup::italic(&line));
+            view.state_note = Some(line);
+        }
         let card = Card {
             watch: SERVER.to_owned(),
             key: track.id.clone(),
-            text: card_text(track, now),
-            view: card_view(track, now, &actions),
+            text,
+            view,
             actions,
             reply_to,
             chat: None,
@@ -514,7 +533,7 @@ impl Tracks {
         self.store.card(message).is_some()
     }
 
-    fn card_track(&self, message: i64) -> Option<Track> {
+    pub(crate) fn card_track(&self, message: i64) -> Option<Track> {
         self.store
             .card(message)
             .and_then(|id| self.store.get(&id).ok())
@@ -585,6 +604,7 @@ impl Tracks {
                     .to_owned(),
                 ))
             }
+            action if ACTIONS.contains(&action) => Some(self.press_worker(&track, action)),
             EDIT_ACTION => Some(if track.open_reply().is_some() {
                 Pressed::Edit
             } else {

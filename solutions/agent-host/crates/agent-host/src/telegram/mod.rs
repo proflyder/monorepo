@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 pub use client::{TelegramClient, TelegramError};
 
 use crate::api::chat_failure_text;
+use crate::cards::Pressing;
 use crate::host::Host;
 use crate::login::{AuthAlert, FlowOutput, LoginFlow};
 use crate::runner::QuotedMessage;
@@ -761,6 +762,11 @@ impl TelegramBot {
                 Some(flow) if flow.answer(&text).await => self.say(chat, LOGIN_ANSWER_TEXT).await,
                 _ => {
                     if let Some(card) = reply_to
+                        && self.worker_comment(chat, card, &text).await
+                    {
+                        return;
+                    }
+                    if let Some(card) = reply_to
                         && self.replace_draft(card, &text).await
                     {
                         return;
@@ -832,6 +838,38 @@ impl TelegramBot {
         }
     }
 
+    async fn worker_comment(&self, chat: i64, prompt: i64, text: &str) -> bool {
+        let Some((card, action)) = self
+            .tracks
+            .as_ref()
+            .and_then(|tracks| tracks.take_worker_prompt(prompt))
+        else {
+            return false;
+        };
+        let pressing = self
+            .card_actions()
+            .press(crate::cards::Target::Telegram(card), &action, Some(text))
+            .await;
+        let notice = match pressing {
+            Ok(Pressing {
+                pressed:
+                    Some(
+                        Pressed::Swap {
+                            note: Some(notice), ..
+                        }
+                        | Pressed::Notice(notice),
+                    ),
+                ..
+            }) => notice,
+            Ok(pressing) => pressing
+                .note()
+                .unwrap_or_else(|| crate::watch::text::ACTION_GONE_TEXT.to_owned()),
+            Err(_) => crate::watch::text::ACTION_GONE_TEXT.to_owned(),
+        };
+        let _ = self.client.send_message(chat, &notice, Some(card)).await;
+        true
+    }
+
     async fn replace_draft(&self, message: i64, text: &str) -> bool {
         if let Some(tracks) = &self.tracks
             && tracks.replace_draft(message, text).await
@@ -887,20 +925,40 @@ impl TelegramBot {
                 return;
             }
             Some(Pressed::Edit) => {
-                let _ = self
-                    .client
-                    .answer_callback(callback, crate::watch::text::EDIT_LABEL)
-                    .await;
+                let (label, ask) = match action {
+                    crate::tracks::WORKER_COMMENT_ACTION => (
+                        crate::tracks::text::WORKER_COMMENT_LABEL,
+                        crate::tracks::text::WORKER_COMMENT_PROMPT_TEXT,
+                    ),
+                    crate::tracks::WORKER_ANSWER_ACTION => (
+                        crate::tracks::text::WORKER_ANSWER_LABEL,
+                        crate::tracks::text::WORKER_ANSWER_PROMPT_TEXT,
+                    ),
+                    _ => (
+                        crate::watch::text::EDIT_LABEL,
+                        crate::watch::text::EDIT_PROMPT_TEXT,
+                    ),
+                };
+                let _ = self.client.answer_callback(callback, label).await;
                 if let Ok(prompt) = self
                     .client
-                    .send_message(
-                        chat,
-                        crate::watch::text::EDIT_PROMPT_TEXT,
-                        Some(message).filter(|id| *id > 0),
-                    )
+                    .send_message(chat, ask, Some(message).filter(|id| *id > 0))
                     .await
                 {
-                    actions.begin_edit(key, prompt);
+                    actions.begin_edit(key, prompt, action);
+                }
+                return;
+            }
+            Some(Pressed::Swap { note, .. }) => {
+                let _ = self
+                    .client
+                    .answer_callback(callback, note.as_deref().unwrap_or_default())
+                    .await;
+                if let Some(note) = note {
+                    let _ = self
+                        .client
+                        .send_message(chat, &note, Some(message).filter(|id| *id > 0))
+                        .await;
                 }
                 return;
             }

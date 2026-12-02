@@ -86,6 +86,8 @@
     <string name="chat_card_expired">No longer available</string>
     <string name="chat_card_cancel">Cancel</string>
     <string name="chat_card_editing">Editing the reply</string>
+    <string name="chat_card_worker_comment">Comment for the worker</string>
+    <string name="chat_card_worker_answer">Answer to the worker</string>
     <string name="chat_header_next_today">next run today at %1$s</string>
     <string name="chat_header_next_tomorrow">next run tomorrow at %1$s</string>
     <string name="chat_header_next_later">next run %1$s at %2$s</string>

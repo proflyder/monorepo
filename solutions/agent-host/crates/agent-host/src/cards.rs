@@ -24,7 +24,7 @@ const FAILURE_REASON_CHARS: usize = 200;
 const SENT_MARKERS: [&str; 2] = ["sent", "отправлен"];
 
 pub const REPLY_ACTIONS: [&str; 3] = [SEND_ACTION, EDIT_ACTION, SKIP_ACTION];
-pub const BUILTIN_ACTIONS: [&str; 7] = [
+pub const BUILTIN_ACTIONS: [&str; 13] = [
     SEND_ACTION,
     EDIT_ACTION,
     SKIP_ACTION,
@@ -32,13 +32,19 @@ pub const BUILTIN_ACTIONS: [&str; 7] = [
     tracks::REFRESH_ACTION,
     tracks::CLOSE_ACTION,
     tracks::PROPOSE_ACTION,
+    tracks::WORKER_ACTION,
+    tracks::WORKER_START_ACTION,
+    tracks::WORKER_COMMENT_ACTION,
+    tracks::WORKER_CANCEL_ACTION,
+    tracks::WORKER_ANSWER_ACTION,
+    tracks::WORKER_STOP_ACTION,
 ];
 
 #[must_use]
 pub fn style_of(id: &str) -> ActionStyle {
     match id {
-        SEND_ACTION => ActionStyle::Primary,
-        tracks::CLOSE_ACTION => ActionStyle::Danger,
+        SEND_ACTION | tracks::WORKER_START_ACTION => ActionStyle::Primary,
+        tracks::CLOSE_ACTION | tracks::WORKER_STOP_ACTION => ActionStyle::Danger,
         _ => ActionStyle::Secondary,
     }
 }
@@ -48,6 +54,7 @@ pub fn confirm_of(id: &str) -> Option<String> {
     match id {
         SEND_ACTION => Some(text::SEND_CONFIRM_TEXT.to_owned()),
         tracks::CLOSE_ACTION => Some(tracks::text::CLOSE_CONFIRM_TEXT.to_owned()),
+        tracks::WORKER_STOP_ACTION => Some(tracks::text::WORKER_STOP_CONFIRM_TEXT.to_owned()),
         _ => None,
     }
 }
@@ -346,6 +353,9 @@ pub fn next_view(view: View, action: &str, pressed: Option<&Pressed>) -> View {
     match pressed {
         None => view.settled(CardState::Expired, Some(text::ACTION_GONE_TEXT.to_owned())),
         Some(Pressed::Edit) => view,
+        Some(Pressed::Swap { actions, note }) => {
+            with_worker_actions(view, action, actions).settled(CardState::Open, note.clone())
+        }
         Some(Pressed::Turn(_)) if action == SEND_ACTION => {
             view.without(&REPLY_ACTIONS).noted(text::SENDING_NOTE)
         }
@@ -363,6 +373,29 @@ pub fn next_view(view: View, action: &str, pressed: Option<&Pressed>) -> View {
         }
         Some(Pressed::Notice(notice)) => view.noted(notice.clone()),
     }
+}
+
+fn with_worker_actions(view: View, pressed: &str, actions: &[(String, String)]) -> View {
+    let at = view
+        .actions
+        .iter()
+        .position(|action| action.id == pressed)
+        .or_else(|| {
+            view.actions
+                .iter()
+                .position(|action| tracks::worker::ACTIONS.contains(&action.id.as_str()))
+        })
+        .unwrap_or(view.actions.len());
+    let before = view.actions[..at]
+        .iter()
+        .filter(|action| tracks::worker::ACTIONS.contains(&action.id.as_str()))
+        .count();
+    let mut view = view;
+    view.actions
+        .retain(|action| !tracks::worker::ACTIONS.contains(&action.id.as_str()));
+    let at = at - before;
+    view.actions.splice(at..at, actions_of(actions));
+    view
 }
 
 pub enum Target<'a> {
@@ -497,6 +530,16 @@ impl Actions {
     async fn dispatch(&self, key: i64, action: &str, draft: Option<&str>) -> Option<Pressed> {
         match (action, draft) {
             (PROMOTE_ACTION, _) => self.promote(key).await.map(Pressed::Notice),
+            (action, _)
+                if tracks::worker::ACTIONS.contains(&action)
+                    && !matches!(action, tracks::WORKER_ACTION | tracks::WORKER_CANCEL_ACTION)
+                    && (draft.is_some() || !tracks::worker::TEXT_ACTIONS.contains(&action)) =>
+            {
+                match self.on_track(key) {
+                    Some(tracks) => tracks.worker_press(key, action, draft).await,
+                    None => None,
+                }
+            }
             (EDIT_ACTION, Some(draft)) => self
                 .edit_draft(key, draft)
                 .await
@@ -526,7 +569,12 @@ impl Actions {
         }
     }
 
-    pub fn begin_edit(&self, key: i64, prompt: i64) -> bool {
+    pub fn begin_edit(&self, key: i64, prompt: i64, action: &str) -> bool {
+        if tracks::worker::TEXT_ACTIONS.contains(&action) {
+            return self
+                .on_track(key)
+                .is_some_and(|tracks| tracks.begin_worker_prompt(key, prompt, action));
+        }
         self.on_track(key).map_or_else(
             || {
                 self.watches()
