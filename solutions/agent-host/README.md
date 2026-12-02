@@ -682,6 +682,7 @@ bb:
   provider: provider-a
   model: model-x
   reasoning_level: medium
+  machine: work-mac
 ```
 
 Правила слияния:
@@ -694,7 +695,8 @@ bb:
 | `channels.<имя>` | только существующие каналы: `prompt_file` дописывается к промпту канала, `toolsets`/`allow_tools`/`deny_tools`/`mcp_servers`/`skills` дополняют списки |
 | `skills` | `dir` — если у базы его нет; `enabled` дополняется |
 | `egress_hosts` | дополняют `egress.allow_hosts` (нужен блок `egress` в базе); имя или `*.suffix` |
-| `bb` | заменяет заданные поля `bb.defaults` |
+| `bb` | заменяет заданные поля `bb.defaults` (`project`, `provider`, `model`, `reasoning_level`, `machine`) |
+| `tracks` | `tools`/`connectors` дополняют списки, `worker_prompt` заменяет базовый (нужен блок `tracks` в базе) |
 
 Заголовок MCP — литерал, `${NAME}` или `Bearer ${NAME}`; любой другой `$`
 отклоняется. `NAME` обязан быть ключом секрета экземпляра (`mcp_env_dir`).
@@ -841,7 +843,7 @@ bb:
 
 - `defaults`: `project`, `provider`, `model`, `reasoning_level`, `machine`
   (id или имя машины bb).
-- `locked: true` (по умолчанию `false`; требует `defaults.project`):
+- `locked: true` (по умолчанию `false`; требует `defaults.project` после слияния с оверлеем workspace, при `workspace` его может задать оверлей; без project запуск треда отклоняется):
   `bb_thread_start` не принимает проект, провайдер, модель, reasoning и
   машину из аргументов. Совпадающее с конфигом значение (без учёта регистра)
   пропускается, любое другое — ошибка `<key> is locked by the instance
@@ -898,7 +900,13 @@ tracks:
   channel: telegram
   tools: []
   connectors: []
+  worker_prompt: Extra rules for track workers.
 ```
+
+`worker_prompt` (необязательно, до 2000 символов, непустой) дописывается
+последним абзацем к промпту воркера после данных трека, комментария и правил.
+Оверлей workspace может задать его в `tracks.worker_prompt`, значение заменяет
+базовое. Без поля промпт воркера не меняется.
 
 - agent-host поднимает встроенный MCP-сервер `tracks` на `listen` (loopback,
   `Authorization: Bearer ${AGENT_HOST_TRACKS_MCP_TOKEN}`, токен случайный на
@@ -948,7 +956,8 @@ tracks:
     title — заголовок трека, prompt — `worker_prompt` (трек: заголовок,
     статус, следующий шаг, адресат ответа, ссылки, последние 10 заметок;
     комментарий владельца; правила AGENTS.md и запрет публиковать в
-    Slack/Jira/PR без одобрения; маркеры отчёта; правила дочерних тредов).
+    Slack/Jira/PR без одобрения; маркеры отчёта; правила дочерних тредов;
+    в конце — `tracks.worker_prompt`, если задан).
     Ошибка — пометка «Воркер не запущен: <причина>» и снова «Воркер».
   - Один корневой воркер на трек: каждое нажатие «Воркер» создаёт строку
     `track_workers` (`offered`), запуск атомарно забирает её (`starting`) и
