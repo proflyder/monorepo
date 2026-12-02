@@ -92,7 +92,7 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
         chatErrorRetry.setOnClickListener { dispatch(ChatIntent.Refresh) }
         render({ ChatStatus(it.loaded, it.failure, it.items.isEmpty()) }, ::renderStatus)
         render({ Composer(it.draft, it.canSend, it.stoppableReplyId != null) }, ::renderComposer)
-        render({ ReplyBar(it.replyTo, it.editing != null) }, ::renderReply)
+        render({ ReplyBar(it.replyTo, it.editing?.action) }, ::renderReply)
         render(ChatUiState::pending, ::renderPending)
         render({ it.replyTo != null || it.pending.isNotEmpty() }, chatExtras::setVisible)
         render(ChatUiState::session, ::renderSession)
@@ -227,7 +227,14 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
         val quote = bar.quote
         binding.chatReplyBar.setVisible(quote != null)
         quote ?: return
-        binding.chatReplyAuthor.setText(if (bar.editing) R.string.chat_card_editing else chatAuthor(quote.role))
+        binding.chatReplyAuthor.setText(
+            when (bar.editing) {
+                null -> chatAuthor(quote.role)
+                WORKER_COMMENT_ACTION -> R.string.chat_card_worker_comment
+                WORKER_ANSWER_ACTION -> R.string.chat_card_worker_answer
+                else -> R.string.chat_card_editing
+            },
+        )
         binding.chatReplyText.text = ChatMarkdown(MarkdownStyle(0, 0, 0, 0)).render(quote.text).toString()
     }
 
@@ -365,7 +372,10 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
 
 internal data class ChatStatus(val loaded: Boolean, val failure: RemoteFailure?, val empty: Boolean)
 
-internal data class ReplyBar(val quote: ChatQuote?, val editing: Boolean)
+internal data class ReplyBar(val quote: ChatQuote?, val editing: String?)
+
+private const val WORKER_COMMENT_ACTION = "track-worker-comment"
+private const val WORKER_ANSWER_ACTION = "track-worker-answer"
 
 internal data class Composer(val draft: String, val canSend: Boolean, val answering: Boolean)
 

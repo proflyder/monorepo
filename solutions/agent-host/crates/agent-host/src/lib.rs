@@ -211,9 +211,12 @@ pub async fn serve(
             stop.clone(),
         ));
     }
+    let mut spawner = None;
     if let (Some(bb), Some(token)) = (config.bb.clone(), bb_token) {
         let bridge = bb_tools::SshBridge::from_env(&bb).map_err(|error| anyhow::anyhow!(error))?;
-        let tools = bb_tools::BbTools::new(Arc::new(bridge), bb.defaults.clone(), token);
+        let tools =
+            bb_tools::BbTools::with_lock(Arc::new(bridge), bb.defaults.clone(), bb.locked, token);
+        spawner = Some(Arc::clone(&tools));
         let listener = tokio::net::TcpListener::bind(&bb.listen).await?;
         let stopping = stop.clone();
         tokio::spawn(async move {
@@ -229,6 +232,9 @@ pub async fn serve(
         host::Host::new(Arc::clone(&config), Arc::clone(&runner), store)
             .with_runtime(Arc::clone(&runtime)),
     );
+    if let Some(tools) = spawner {
+        let _first = host.bb.set(tools);
+    }
     tokio::spawn(Arc::clone(&runtime).run(
         host.busy_turns(),
         runtime::RestartPolicy::default(),
@@ -255,6 +261,10 @@ pub async fn serve(
                 watch::system_clock(),
             )?;
             let _first = host.tracks.set(Arc::clone(&tracks));
+            if let Some(bb) = &config.bb {
+                Arc::clone(&tracks)
+                    .spawn_monitor(Duration::from_secs(bb.monitor_interval_s), stop.clone());
+            }
             let listener = tokio::net::TcpListener::bind(&settings.listen).await?;
             let router = Arc::clone(&tracks).router();
             let stopping = stop.clone();

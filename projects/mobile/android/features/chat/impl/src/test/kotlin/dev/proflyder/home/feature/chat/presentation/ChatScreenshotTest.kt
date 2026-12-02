@@ -166,6 +166,18 @@ class ChatScreenshotTest {
     }
 
     @Test
+    fun trackCardOffersTheTwoWorkerChoices() {
+        val buttons = renderCard("chat-card-worker-choices-emerald", ChatFixtures.workerChoicesCard)
+        assertEquals(listOf("Обновить", "Запустить", "С комментарием", "Отмена"), buttons.map { it.text.toString() })
+    }
+
+    @Test
+    fun askingWorkerCardOffersAnswerAndStop() {
+        val buttons = renderCard("chat-card-worker-asking-emerald", ChatFixtures.workerAskingCard)
+        assertEquals(listOf("Обновить", "Ответить", "Остановить"), buttons.map { it.text.toString() })
+    }
+
+    @Test
     fun doneCardHidesItsButtonsAndShowsTheNote() {
         val buttons = renderCard("chat-card-done-emerald", ChatFixtures.doneCard)
         assertTrue(buttons.isEmpty())

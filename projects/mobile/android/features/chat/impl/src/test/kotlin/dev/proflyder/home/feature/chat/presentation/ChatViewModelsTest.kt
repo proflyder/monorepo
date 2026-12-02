@@ -333,6 +333,8 @@ class ChatViewModelsTest {
                 listOf(
                     ChatFixtures.card("r1", 21, ChatFixtures.replyCard),
                     ChatFixtures.card("d1", 22, ChatFixtures.doneCard),
+                    ChatFixtures.card("w1", 23, ChatFixtures.workerChoicesCard),
+                    ChatFixtures.card("w2", 24, ChatFixtures.workerAskingCard),
                 ),
                 false,
                 22,
@@ -403,6 +405,43 @@ class ChatViewModelsTest {
         assertNull(model.state.value.editing)
         assertNull(model.state.value.replyTo)
         assertEquals("", model.state.value.draft)
+        watcher.cancel()
+    }
+
+    @Test
+    fun aWorkerCommentQuotesTheCardAndSendsTheTextToTheAction() = runTest {
+        val model = cardConversation()
+        val watcher = backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        val card = model.card("w1")
+        model.dispatch(ChatIntent.CardAction(card, card.card.actions.first { it.id == "track-worker-comment" }))
+        val commenting = model.state.value
+        assertEquals("", commenting.draft)
+        assertEquals("w1", commenting.replyTo?.id)
+        assertEquals(ChatFixtures.workerChoicesCard.title, commenting.replyTo?.text)
+        assertEquals(CardEdit("w1", "track-worker-comment"), commenting.editing)
+        assertTrue(client.acted.isEmpty())
+        model.dispatch(ChatIntent.InputChanged(" Начни с логов "))
+        model.dispatch(ChatIntent.Send)
+        advanceUntilIdle()
+        assertEquals(listOf(Triple("w1", "track-worker-comment", "Начни с логов" as String?)), client.acted)
+        assertTrue(client.sentIds.isEmpty())
+        assertNull(model.state.value.editing)
+        watcher.cancel()
+    }
+
+    @Test
+    fun aWorkerAnswerGoesToTheAnswerAction() = runTest {
+        val model = cardConversation()
+        val watcher = backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        val card = model.card("w2")
+        model.dispatch(ChatIntent.CardAction(card, card.card.actions.first { it.id == "track-worker-answer" }))
+        assertEquals(CardEdit("w2", "track-worker-answer"), model.state.value.editing)
+        model.dispatch(ChatIntent.InputChanged("Чинить вперёд"))
+        model.dispatch(ChatIntent.Send)
+        advanceUntilIdle()
+        assertEquals(listOf(Triple("w2", "track-worker-answer", "Чинить вперёд" as String?)), client.acted)
         watcher.cancel()
     }
 
