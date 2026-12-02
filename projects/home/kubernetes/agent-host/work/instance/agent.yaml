@@ -13,6 +13,7 @@ bb:
   address_env: BB_SSH_ADDR
   key_file: /run/secrets/agent-host/bb-ssh/id_ed25519
   known_hosts_file: /run/secrets/agent-host/bb-ssh/known_hosts
+  locked: true
 toolsets:
   bb-threads: ["mcp__bb__*"]
 channels:

@@ -227,6 +227,9 @@ impl BbTools {
             }
             "bb_thread_start" => {
                 self.check_lock(args)?;
+                if self.locked && self.defaults.project.is_none() {
+                    return Err("bb is locked without a configured project; set bb.project in the workspace overlay".into());
+                }
                 let mut args = args.clone();
                 if let (true, Some(fields)) = (self.locked, args.as_object_mut()) {
                     fields.retain(|key, _| !PINNED_KEYS.contains(&key.as_str()));

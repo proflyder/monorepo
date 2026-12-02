@@ -262,6 +262,7 @@ pub fn merge(
             (&mut merged.provider, &defaults.provider),
             (&mut merged.model, &defaults.model),
             (&mut merged.reasoning_level, &defaults.reasoning_level),
+            (&mut merged.machine, &defaults.machine),
         ] {
             if value.is_some() {
                 target.clone_from(value);
@@ -286,6 +287,9 @@ pub fn merge(
     crate::watch::install_channels(&mut config)?;
     crate::tracks::install_channels(&mut config)?;
     config.validate().map_err(|error| error.to_string())?;
+    if let Some(problem) = config.bb_lock_problem() {
+        return Err(problem);
+    }
     Ok(config)
 }
 

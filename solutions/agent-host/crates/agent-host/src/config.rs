@@ -685,6 +685,14 @@ impl InstanceConfig {
         }
     }
 
+    #[must_use]
+    pub fn bb_lock_problem(&self) -> Option<String> {
+        self.bb
+            .as_ref()
+            .filter(|bb| bb.locked && bb.defaults.project.is_none())
+            .map(|_| "bb.locked needs bb.defaults.project".to_owned())
+    }
+
     pub fn validate(&self) -> Result<(), RunnerError> {
         let invalid = |message: String| Err(RunnerError::Config(message));
         self.compaction.validate().map_err(RunnerError::Config)?;
@@ -811,8 +819,10 @@ impl InstanceConfig {
             if !(1..=100).contains(&bb.worker_compaction.context_percent) {
                 return invalid("bb.worker_compaction.context_percent must be 1-100".into());
             }
-            if bb.locked && bb.defaults.project.is_none() {
-                return invalid("bb.locked needs bb.defaults.project".into());
+            if self.workspace.is_none()
+                && let Some(problem) = self.bb_lock_problem()
+            {
+                return invalid(problem);
             }
             if bb
                 .thread_url
