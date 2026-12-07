@@ -36,7 +36,7 @@ pub fn tool_list() -> Value {
         ),
         tool(
             "track_upsert",
-            "Create a track (title required) or update one by id or by a known source key. Lists replace links; sources are added. A reply is only a proposal: the owner sends it with a button.",
+            "Create a track (title required) or update one by id; without an id an open track with the same source key or link (Slack thread, Jira issue, GitHub PR or issue) is updated instead and the result says existing: true. Lists replace links; sources are added. A reply is only a proposal: the owner sends it with a button.",
             json!({
                 "id": id,
                 "title": { "type": "string" },
@@ -145,7 +145,11 @@ impl Tracks {
                 if upserted.reply_proposed {
                     self.show(&upserted.track, None).await;
                 }
-                Ok(json!({ "track": upserted.track, "created": upserted.created }))
+                Ok(json!({
+                    "track": upserted.track,
+                    "created": upserted.created,
+                    "existing": !upserted.created,
+                }))
             }
             "track_note" => {
                 let note = text(args, "note").ok_or("note is required")?;

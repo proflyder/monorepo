@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::keys;
 use crate::watch::{Link, Reply};
 
 const SCHEMA: &str = "
@@ -192,6 +193,16 @@ pub enum TrackError {
     Json(#[from] serde_json::Error),
 }
 
+fn merge_sources(track: &mut Track, sources: Vec<String>) {
+    for source in sources {
+        if !source.is_empty() && !track.sources.contains(&source) {
+            track.sources.push(source);
+        }
+    }
+    let extra = track.sources.len().saturating_sub(MAX_SOURCES);
+    track.sources.drain(..extra);
+}
+
 fn clip(text: &str) -> String {
     home_chat::store::truncate(text.trim(), MAX_TEXT_CHARS)
 }
@@ -266,9 +277,39 @@ impl TrackStore {
 
     fn with(connection: Connection) -> Result<Self, TrackError> {
         connection.execute_batch(SCHEMA)?;
+        Self::backfill_keys(&connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
         })
+    }
+
+    fn backfill_keys(connection: &Connection) -> Result<(), TrackError> {
+        let mut statement = connection.prepare("SELECT seq, body FROM tracks")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut changed = Vec::new();
+        for row in rows {
+            let (seq, body) = row?;
+            let mut track: Track = serde_json::from_str(&body)?;
+            let before = track.sources.clone();
+            let canonical = track
+                .sources
+                .iter()
+                .map(|source| keys::canonical(source))
+                .collect();
+            track.sources = Vec::new();
+            merge_sources(&mut track, canonical);
+            let link_keys = keys::link_keys(&track.links);
+            merge_sources(&mut track, link_keys);
+            if track.sources != before {
+                changed.push((track, seq));
+            }
+        }
+        for (track, seq) in changed {
+            Self::write(connection, &track, seq)?;
+        }
+        Ok(())
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
@@ -331,30 +372,48 @@ impl TrackStore {
     }
 
     pub fn find_open_by_source(&self, source: &str) -> Result<Option<Track>, TrackError> {
-        let source = source.trim();
+        let source = keys::canonical(source);
         if source.is_empty() {
             return Ok(None);
         }
-        Ok(self
-            .list(false)?
-            .into_iter()
-            .find(|track| track.sources.iter().any(|known| known == source)))
+        self.locked(|connection| Self::find_open(connection, &[source]))
+    }
+
+    fn find_open(connection: &Connection, wanted: &[String]) -> Result<Option<Track>, TrackError> {
+        if wanted.is_empty() {
+            return Ok(None);
+        }
+        let mut statement = connection.prepare(
+            "SELECT body FROM tracks WHERE status != 'done' ORDER BY updated DESC, seq DESC",
+        )?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        for row in rows {
+            let track: Track = serde_json::from_str(&row?)?;
+            let link_keys = keys::link_keys(&track.links);
+            let known = |key: &String| track.sources.contains(key) || link_keys.contains(key);
+            if wanted.iter().any(known) {
+                return Ok(Some(track));
+            }
+        }
+        Ok(None)
     }
 
     pub fn upsert(&self, request: Upsert, now: i64) -> Result<Upserted, TrackError> {
         let sources: Vec<String> = request
             .sources
             .iter()
-            .map(|source| source.trim().to_owned())
+            .map(|source| keys::canonical(source))
             .filter(|source| !source.is_empty())
             .collect();
-        let existing = match request.id.as_deref().map(str::trim) {
-            Some(id) if !id.is_empty() => Some(self.get(id)?),
-            _ => sources
-                .iter()
-                .find_map(|source| self.find_open_by_source(source).ok().flatten()),
-        };
+        let mut wanted = sources.clone();
+        if let Some(links) = &request.links {
+            wanted.extend(keys::link_keys(links));
+        }
         self.locked(|connection| {
+            let existing = match request.id.as_deref().map(str::trim) {
+                Some(id) if !id.is_empty() => Some(Self::read(connection, id)?),
+                _ => Self::find_open(connection, &wanted)?,
+            };
             let (mut track, created, seq) = if let Some(track) = existing {
                 let seq: i64 = connection.query_row(
                     "SELECT seq FROM tracks WHERE id = ?1",
@@ -412,13 +471,9 @@ impl TrackStore {
                     .take(MAX_LINKS)
                     .collect();
             }
-            for source in sources {
-                if !track.sources.contains(&source) {
-                    track.sources.push(source);
-                }
-            }
-            let extra = track.sources.len().saturating_sub(MAX_SOURCES);
-            track.sources.drain(..extra);
+            merge_sources(&mut track, sources);
+            let link_keys = keys::link_keys(&track.links);
+            merge_sources(&mut track, link_keys);
             if let Some(note) = &request.note {
                 track.note(note, now);
             }
@@ -785,6 +840,139 @@ mod tests {
             )
             .unwrap()
             .track
+    }
+
+    fn upsert_link(store: &TrackStore, title: &str, url: &str, now: i64) -> Upserted {
+        store
+            .upsert(
+                Upsert {
+                    title: Some(title.into()),
+                    links: Some(vec![Link {
+                        label: "source".into(),
+                        url: url.into(),
+                    }]),
+                    ..Upsert::default()
+                },
+                now,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn same_slack_thread_link_reuses_the_open_track() {
+        let store = TrackStore::in_memory().unwrap();
+        let first = upsert_link(
+            &store,
+            "Question in channel",
+            "https://example-team.slack.com/archives/C0FAKE123/p1700000000123456",
+            10,
+        );
+        assert!(first.created);
+        assert_eq!(
+            first.track.sources,
+            vec!["slack:C0FAKE123:1700000000.123456"]
+        );
+        let second = upsert_link(
+            &store,
+            "Question in channel again",
+            "https://example-team.slack.com/archives/c0fake123/p1700000000123456?thread_ts=1700000000.123456&cid=C0FAKE123",
+            20,
+        );
+        assert!(!second.created);
+        assert_eq!(second.track.id, first.track.id);
+        assert_eq!(store.list(false).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn jira_and_github_links_reuse_the_open_track() {
+        let store = TrackStore::in_memory().unwrap();
+        let jira = upsert_link(
+            &store,
+            "Ticket",
+            "https://example.atlassian.net/browse/ABC-42",
+            10,
+        );
+        let again = upsert_link(
+            &store,
+            "Ticket",
+            "https://example.atlassian.net/browse/abc-42?focusedCommentId=1",
+            20,
+        );
+        assert_eq!(again.track.id, jira.track.id);
+        let pr = upsert_link(
+            &store,
+            "Review",
+            "https://github.com/Example/Repo/pull/17",
+            30,
+        );
+        let by_source = store
+            .upsert(
+                Upsert {
+                    title: Some("Review".into()),
+                    sources: vec!["https://github.com/example/repo/pull/17/files".into()],
+                    ..Upsert::default()
+                },
+                40,
+            )
+            .unwrap();
+        assert!(!by_source.created);
+        assert_eq!(by_source.track.id, pr.track.id);
+        assert_eq!(store.list(false).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn closed_track_does_not_block_a_new_one_and_id_still_updates() {
+        let store = TrackStore::in_memory().unwrap();
+        let url = "https://github.com/example/repo/issues/9";
+        let first = upsert_link(&store, "Issue", url, 10);
+        store.close(&first.track.id, None, 20).unwrap();
+        let second = upsert_link(&store, "Issue again", url, 30);
+        assert!(second.created);
+        assert_ne!(second.track.id, first.track.id);
+        let by_id = store
+            .upsert(
+                Upsert {
+                    id: Some(first.track.id.clone()),
+                    next_step: Some("check later".into()),
+                    ..Upsert::default()
+                },
+                40,
+            )
+            .unwrap();
+        assert!(!by_id.created);
+        assert_eq!(by_id.track.id, first.track.id);
+        assert_eq!(by_id.track.next_step, "check later");
+    }
+
+    #[test]
+    fn startup_backfills_keys_of_stored_tracks() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(SCHEMA).unwrap();
+        let track = Track {
+            id: "t1".into(),
+            title: "Old".into(),
+            links: vec![Link {
+                label: "thread".into(),
+                url: "https://example-team.slack.com/archives/C0FAKE123/p1700000000123456".into(),
+            }],
+            ..Track::default()
+        };
+        TrackStore::write(&connection, &track, 1).unwrap();
+        let store = TrackStore::with(connection).unwrap();
+        assert_eq!(
+            store.get("t1").unwrap().sources,
+            vec!["slack:C0FAKE123:1700000000.123456"]
+        );
+        assert_eq!(
+            store
+                .find_open_by_source(
+                    "https://example-team.slack.com/archives/C0FAKE123/p1700000000123456"
+                )
+                .unwrap()
+                .unwrap()
+                .id,
+            "t1"
+        );
     }
 
     #[test]
