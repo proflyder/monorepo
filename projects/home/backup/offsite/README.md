@@ -103,8 +103,15 @@ cat /var/lib/node-exporter-textfile/offsite_backup.prom
 set -a; . /etc/offsite-backup/env; set +a; restic snapshots
 ```
 
-`restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6` runs daily;
-`--prune` and `restic check --read-data-subset=5%` run on Sundays.
+`restic forget --group-by host,tags --keep-daily 7 --keep-weekly 4
+--keep-monthly 6` runs daily; `--prune` and `restic check
+--read-data-subset=5%` run on Sundays.
+
+Each run stages into a fresh `offsite-XXXXXXXX` directory under
+`OFFSITE_STAGING_ROOT`, so every snapshot has a different path. restic groups
+by `host,paths` by default, which would make each snapshot its own group and
+keep all of them; grouping by `host,tags` (`offsite,home`) applies the policy
+across runs. Snapshots from before this change are covered too.
 
 ## Restore on a fresh machine
 
@@ -131,10 +138,12 @@ new `rclone authorize` on the same Google account.
 4. Restore the newest snapshot to an empty directory:
 
    ```sh
-   restic restore latest --target /srv/offsite-restore
-   cat /srv/offsite-restore/MANIFEST.json
+   restic restore latest --tag offsite,home --target /srv/offsite-restore
+   find /srv/offsite-restore -name MANIFEST.json
    ```
 
+   Files land under the run's staging path
+   (`var/lib/offsite-backup/offsite-XXXXXXXX/`), which differs per snapshot.
    `MANIFEST.json` lists every file with its size, SHA-256 and source timestamp.
    It contains no secrets.
 

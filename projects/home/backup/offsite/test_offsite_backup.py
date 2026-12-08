@@ -347,6 +347,23 @@ class OffsiteBackupTests(unittest.TestCase):
         with sqlite3.connect(dest) as connection:
             self.assertEqual(connection.execute("SELECT value FROM sample").fetchone()[0], "value")
 
+    def test_forget_groups_by_host_and_tags_with_weekly_prune(self) -> None:
+        cfg, _stub = self.config()
+        retention = "--keep-daily 7 --keep-weekly 4 --keep-monthly 6"
+        sunday = self.now
+        weekday = self.now + backup.dt.timedelta(days=1)
+        self.assertEqual(sunday.weekday(), cfg.maintenance_weekday)
+        with patch.dict(os.environ, {"RESTIC_LOG": str(self.restic_log)}):
+            backup.restic_maintenance(cfg, weekday)
+            weekday_calls = self.restic_log.read_text(encoding="utf-8").splitlines()
+            self.restic_log.unlink()
+            backup.restic_maintenance(cfg, sunday)
+            sunday_calls = self.restic_log.read_text(encoding="utf-8").splitlines()
+
+        self.assertEqual(weekday_calls, [f"forget --group-by host,tags {retention}"])
+        self.assertEqual(sunday_calls[0], f"forget --group-by host,tags {retention} --prune")
+        self.assertTrue(sunday_calls[1].startswith("check --read-data-subset=5%"))
+
     def test_full_run_collects_all_sources_and_writes_metrics(self) -> None:
         outer = make_bb_export(self.root, self.now.timestamp() - 1800)
         cfg, _stub = self.config(BB_SSH_TARGET="root@192.0.2.30")
@@ -360,6 +377,7 @@ class OffsiteBackupTests(unittest.TestCase):
         forget = [line for line in calls if line.startswith("forget")]
         self.assertEqual(len(forget), 1)
         self.assertIn("--prune", forget[0])
+        self.assertIn("--group-by host,tags", forget[0])
         self.assertTrue(any(line.startswith("check --read-data-subset=5%") for line in calls))
 
         self.assertEqual(list(self.staging_root.iterdir()), [])
