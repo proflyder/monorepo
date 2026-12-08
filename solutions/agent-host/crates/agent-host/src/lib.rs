@@ -7,6 +7,7 @@ pub mod cli_rpc;
 pub mod cli_stream;
 pub mod compaction;
 pub mod config;
+pub mod connectors;
 pub mod contract;
 pub mod conversations;
 pub mod egress;

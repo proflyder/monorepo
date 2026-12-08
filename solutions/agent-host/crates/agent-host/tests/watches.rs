@@ -207,6 +207,8 @@ async fn watch_session_is_pinned_and_the_channel_carries_the_watch_tools() {
     assert_eq!(session.kind, Some(home_chat::model::SessionKind::Watch));
     let channel = &harness.host.config.channels["watch-inbox"];
     assert!(channel.account_connectors);
+    assert_eq!(channel.required_connectors, ["mcp__account_mail__*"]);
+    assert!(harness.host.connectors.requires("watch-inbox"));
     assert_eq!(
         channel.process,
         agent_host::config::ProcessMode::Cold,

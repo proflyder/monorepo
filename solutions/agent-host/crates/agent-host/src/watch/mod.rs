@@ -1287,6 +1287,25 @@ impl Watches {
             let subject = home_chat::store::truncate(problem.detail.trim(), 80);
             Failure::new(code, &subject, &problem.detail)
         }));
+        let signal = failures
+            .iter()
+            .filter(|failure| {
+                failure.kind == FailureCode::ToolMissing
+                    || crate::connectors::reports_missing_tool(&failure.detail)
+            })
+            .map(|failure| failure.detail.as_str())
+            .chain(
+                report
+                    .items
+                    .iter()
+                    .map(|item| item.verdict.as_str())
+                    .filter(|verdict| crate::connectors::reports_missing_tool(verdict)),
+            )
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !signal.is_empty() {
+            self.host.connector_signal(channel, &signal).await;
+        }
         Some((Some(report), failures))
     }
 
