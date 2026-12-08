@@ -202,6 +202,7 @@ async fn the_session_and_channels_exist_and_every_channel_may_use_the_track_tool
     assert_eq!(session.title.as_deref(), Some("Tracks"));
     let config = &harness.host.config;
     assert!(config.channels[tracks::CHANNEL].account_connectors);
+    assert!(harness.host.connectors.requires(tracks::CHANNEL));
     assert!(config.mcp_servers[tracks::SERVER].builtin);
     let policies = agent_host::policy::resolve(config, &[]).unwrap();
     for name in ["telegram", "app", "watch-inbox", tracks::CHANNEL] {

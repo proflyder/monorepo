@@ -29,7 +29,17 @@ impl StreamParser {
                     return Vec::new();
                 }
                 self.initialized = true;
-                mcp_statuses(&value)
+                let mut events = mcp_statuses(&value);
+                if let Some(tools) = value["tools"].as_array() {
+                    events.push(Event::ToolsReported {
+                        tools: tools
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect(),
+                    });
+                }
+                events
             }
             Some("stream_event") => self.partial(&value),
             Some("assistant") => self.assistant(&value),
@@ -221,6 +231,19 @@ mod tests {
         let mut parser = StreamParser::default();
         let events = lines.lines().flat_map(|line| parser.feed(line)).collect();
         (parser, events)
+    }
+
+    #[test]
+    fn init_reports_the_tool_list() {
+        let (_, events) = feed_all(
+            "{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[\"Read\",\"mcp__home__state\"]}\n",
+        );
+        assert_eq!(
+            events,
+            [Event::ToolsReported {
+                tools: vec!["Read".into(), "mcp__home__state".into()]
+            }]
+        );
     }
 
     #[test]

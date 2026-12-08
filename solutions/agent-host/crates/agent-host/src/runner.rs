@@ -223,6 +223,7 @@ pub enum Event {
     ToolCompleted { id: String, name: String, ok: bool },
     ToolDenied { name: String },
     McpStatus { server: String, status: McpAuth },
+    ToolsReported { tools: Vec<String> },
     Completed { text: String, usage: Option<Usage> },
     Failed { kind: FailureKind, message: String },
 }
@@ -340,6 +341,10 @@ pub trait Runner: Send + Sync {
     }
 
     fn shutdown(&self) -> BoxFuture<'_, ()>;
+
+    fn recycle(&self) -> BoxFuture<'_, usize> {
+        Box::pin(async { 0 })
+    }
 }
 
 #[cfg(test)]

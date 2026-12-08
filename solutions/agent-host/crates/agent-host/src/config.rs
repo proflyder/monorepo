@@ -487,6 +487,8 @@ pub struct Channel {
     pub synthesized: bool,
     #[serde(skip)]
     pub write_scopes: Vec<String>,
+    #[serde(skip)]
+    pub required_connectors: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

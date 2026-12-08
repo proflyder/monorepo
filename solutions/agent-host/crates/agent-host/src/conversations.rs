@@ -428,7 +428,7 @@ fn turn_event(event: Event) -> Option<TurnEvent> {
         Event::TextDelta { text } => Some(TurnEvent::Delta(text)),
         Event::ToolStarted { name, .. } => Some(TurnEvent::Tool { name, done: false }),
         Event::ToolCompleted { name, .. } => Some(TurnEvent::Tool { name, done: true }),
-        Event::ToolDenied { .. } | Event::McpStatus { .. } => None,
+        Event::ToolDenied { .. } | Event::McpStatus { .. } | Event::ToolsReported { .. } => None,
         Event::Completed { text, .. } => Some(TurnEvent::Completed(text)),
         Event::Failed { kind, .. } => Some(TurnEvent::Failed(failure_key(kind))),
     }

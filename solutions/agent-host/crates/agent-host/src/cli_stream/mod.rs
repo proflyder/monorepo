@@ -529,4 +529,12 @@ impl Runner for CliStreamRunner {
             self.shared.warm.stop_all().await;
         })
     }
+
+    fn recycle(&self) -> BoxFuture<'_, usize> {
+        Box::pin(async move {
+            let warm = self.shared.warm.count().await;
+            self.shared.warm.stop_all().await;
+            warm
+        })
+    }
 }

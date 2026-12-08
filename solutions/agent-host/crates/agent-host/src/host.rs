@@ -5,7 +5,10 @@ use serde_json::Value;
 use tokio::sync::{Notify, mpsc};
 
 use crate::config::InstanceConfig;
-use crate::runner::{Event, Runner, RunnerError, SessionId, SessionSpec, TurnInput};
+use crate::connectors::{self, ConnectorHealth};
+use crate::runner::{
+    Event, FailureKind, Runner, RunnerError, SessionId, SessionSpec, TurnInput, TurnStream,
+};
 use crate::store::{Store, StoreError};
 
 const FORWARD_BUFFER: usize = 256;
@@ -34,6 +37,7 @@ pub struct Host {
     pub alerts: std::sync::OnceLock<Arc<crate::alert_relay::AlertRelay>>,
     pub threads: std::sync::OnceLock<Arc<crate::threads::Threads>>,
     pub bb: std::sync::OnceLock<Arc<crate::bb_tools::BbTools>>,
+    pub connectors: Arc<ConnectorHealth>,
     active: Arc<Mutex<HashSet<String>>>,
     released: Arc<Notify>,
     next_channel: Mutex<HashMap<String, String>>,
@@ -61,6 +65,7 @@ impl Host {
     pub fn new(config: Arc<InstanceConfig>, runner: Arc<dyn Runner>, store: Arc<Store>) -> Self {
         Self {
             login: Arc::new(crate::login::LoginState::new(&config)),
+            connectors: Arc::new(ConnectorHealth::from_config(&config)),
             config,
             runner,
             store,
@@ -246,7 +251,7 @@ impl Host {
             workspace.ensure_fresh().await;
         }
         let id = self.ensure(session, channel).await?;
-        let mut stream = match self.runner.turn(id.clone(), input).await {
+        let stream = match self.runner.turn(id.clone(), input.clone()).await {
             Ok(stream) => stream,
             Err(RunnerError::Busy(_)) => return Err(HostError::Busy(session.to_owned())),
             Err(error) => return Err(error.into()),
@@ -254,63 +259,52 @@ impl Host {
         self.store
             .append(session, "user", user_content, None, None)?;
         let (sender, receiver) = mpsc::channel(FORWARD_BUFFER);
-        let store = Arc::clone(&self.store);
-        let runner = Arc::clone(&self.runner);
-        let login = Arc::clone(&self.login);
-        let configured: HashSet<String> = self.config.mcp_servers.keys().cloned().collect();
-        let session = session.to_owned();
-        tokio::spawn(async move {
-            let _mark = mark;
-            while let Some(event) = stream.next().await {
-                let terminal = event.is_terminal();
-                match &event {
-                    Event::ToolCompleted { name, ok, .. } => {
-                        let status = if *ok { "ok" } else { "error" };
-                        let _ = store.append(
-                            &session,
-                            "tool",
-                            &Value::String(status.to_owned()),
-                            Some(name),
-                            None,
-                        );
-                    }
-                    Event::Failed {
-                        kind: crate::runner::FailureKind::Auth,
-                        ..
-                    } => login.auth_failed(),
-                    Event::McpStatus { server, status } if configured.contains(server) => {
-                        login.mcp_status(server, *status);
-                    }
-                    Event::Completed { text, usage } => {
-                        if let Some(usage) = usage {
-                            let _ = crate::compaction::record_context(
-                                &store,
-                                &session,
-                                &crate::compaction::ContextUsage::from(usage),
-                            );
-                        }
-                        let _ = store.append(
-                            &session,
-                            "assistant",
-                            &Value::String(text.clone()),
-                            None,
-                            Some("stop"),
-                        );
-                    }
-                    _ => {}
-                }
-                if terminal && let Some(handle) = runner.session(&id) {
-                    let _ = store.set_handle(&session, &handle);
-                }
-                if sender.send(event).await.is_err() && !terminal {
-                    let _ = runner.cancel(id.clone()).await;
-                }
-                if terminal {
-                    break;
-                }
-            }
-        });
+        let forward = Forward {
+            store: Arc::clone(&self.store),
+            runner: Arc::clone(&self.runner),
+            login: Arc::clone(&self.login),
+            configured: self.config.mcp_servers.keys().cloned().collect(),
+            session: session.to_owned(),
+            id,
+            sender,
+        };
+        let channel = input
+            .channel
+            .clone()
+            .filter(|name| self.config.channels.contains_key(name))
+            .unwrap_or_else(|| channel.to_owned());
+        if self.connectors.requires(&channel) {
+            let gate = Gate {
+                health: Arc::clone(&self.connectors),
+                channel,
+                input,
+            };
+            tokio::spawn(async move {
+                let _mark = mark;
+                gate.run(forward, stream).await;
+            });
+        } else {
+            tokio::spawn(async move {
+                let _mark = mark;
+                forward.run(Vec::new(), Some(stream)).await;
+            });
+        }
         Ok(receiver)
+    }
+
+    pub async fn connector_signal(&self, channel: &str, text: &str) {
+        let labels = self.connectors.mark_missing(channel, text);
+        if labels.is_empty() {
+            return;
+        }
+        let healed = self.connectors.try_heal();
+        eprintln!(
+            "agent-host: connector_missing channel={channel} groups={} source=report heal={healed}",
+            labels.join(",")
+        );
+        if healed {
+            let _ = self.runner.recycle().await;
+        }
     }
 
     pub async fn command(
@@ -343,5 +337,169 @@ impl Host {
             return false;
         };
         self.runner.cancel(id).await.unwrap_or(false)
+    }
+}
+
+struct Forward {
+    store: Arc<Store>,
+    runner: Arc<dyn Runner>,
+    login: Arc<crate::login::LoginState>,
+    configured: HashSet<String>,
+    session: String,
+    id: SessionId,
+    sender: mpsc::Sender<Event>,
+}
+
+impl Forward {
+    async fn run(&self, held: Vec<Event>, stream: Option<TurnStream>) {
+        for event in held {
+            if self.pass(event).await {
+                return;
+            }
+        }
+        let Some(mut stream) = stream else {
+            return;
+        };
+        while let Some(event) = stream.next().await {
+            if self.pass(event).await {
+                return;
+            }
+        }
+    }
+
+    async fn pass(&self, event: Event) -> bool {
+        let terminal = event.is_terminal();
+        let session = &self.session;
+        match &event {
+            Event::ToolCompleted { name, ok, .. } => {
+                let status = if *ok { "ok" } else { "error" };
+                let _ = self.store.append(
+                    session,
+                    "tool",
+                    &Value::String(status.to_owned()),
+                    Some(name),
+                    None,
+                );
+            }
+            Event::Failed {
+                kind: FailureKind::Auth,
+                ..
+            } => self.login.auth_failed(),
+            Event::McpStatus { server, status } if self.configured.contains(server) => {
+                self.login.mcp_status(server, *status);
+            }
+            Event::Completed { text, usage } => {
+                if let Some(usage) = usage {
+                    let _ = crate::compaction::record_context(
+                        &self.store,
+                        session,
+                        &crate::compaction::ContextUsage::from(usage),
+                    );
+                }
+                let _ = self.store.append(
+                    session,
+                    "assistant",
+                    &Value::String(text.clone()),
+                    None,
+                    Some("stop"),
+                );
+            }
+            _ => {}
+        }
+        if terminal && let Some(handle) = self.runner.session(&self.id) {
+            let _ = self.store.set_handle(session, &handle);
+        }
+        if self.sender.send(event).await.is_err() && !terminal {
+            let _ = self.runner.cancel(self.id.clone()).await;
+        }
+        terminal
+    }
+}
+
+enum Probe {
+    Pass(Vec<Event>, Option<TurnStream>),
+    Missing(Vec<String>),
+}
+
+struct Gate {
+    health: Arc<ConnectorHealth>,
+    channel: String,
+    input: TurnInput,
+}
+
+impl Gate {
+    async fn run(self, forward: Forward, stream: TurnStream) {
+        let mut stream = stream;
+        let mut healed = false;
+        loop {
+            let labels = match self.probe(stream).await {
+                Probe::Pass(held, rest) => {
+                    if healed {
+                        eprintln!("agent-host: connector_healed channel={}", self.channel);
+                    }
+                    forward.run(held, rest).await;
+                    return;
+                }
+                Probe::Missing(labels) => labels,
+            };
+            let _ = forward.runner.cancel(forward.id.clone()).await;
+            let retry = !healed && self.health.try_heal();
+            eprintln!(
+                "agent-host: connector_missing channel={} groups={} heal={retry}",
+                self.channel,
+                labels.join(",")
+            );
+            if retry {
+                healed = true;
+                let _ = forward.runner.recycle().await;
+                match forward
+                    .runner
+                    .turn(forward.id.clone(), self.input.clone())
+                    .await
+                {
+                    Ok(next) => {
+                        stream = next;
+                        continue;
+                    }
+                    Err(error) => {
+                        let failed = Event::failed(FailureKind::Crash, error.to_string());
+                        forward.run(vec![failed], None).await;
+                        return;
+                    }
+                }
+            }
+            let failed = Event::failed(FailureKind::Agent, connectors::notice(&labels));
+            forward.run(vec![failed], None).await;
+            return;
+        }
+    }
+
+    async fn probe(&self, mut stream: TurnStream) -> Probe {
+        let mut held = Vec::new();
+        while let Some(event) = stream.next().await {
+            let terminal = event.is_terminal();
+            if let Event::ToolsReported { tools } = &event {
+                let missing = self.health.missing(&self.channel, tools);
+                if !missing.is_empty() {
+                    drain(stream).await;
+                    return Probe::Missing(missing);
+                }
+                held.push(event);
+                return Probe::Pass(held, Some(stream));
+            }
+            held.push(event);
+            if terminal {
+                return Probe::Pass(held, None);
+            }
+        }
+        Probe::Pass(held, None)
+    }
+}
+
+async fn drain(mut stream: TurnStream) {
+    while let Some(event) = stream.next().await {
+        if event.is_terminal() {
+            return;
+        }
     }
 }
