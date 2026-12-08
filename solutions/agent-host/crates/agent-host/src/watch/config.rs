@@ -304,6 +304,7 @@ pub fn derive_channel(
     channel.allow_tools.extend(tools.iter().cloned());
     channel.allow_tools.extend(connectors.iter().cloned());
     channel.account_connectors = !connectors.is_empty();
+    channel.required_connectors = connectors.to_vec();
     if channel.account_connectors
         && let Some(connectors) = &config.account_connectors
     {

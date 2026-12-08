@@ -27,6 +27,7 @@ pub struct FakeRunner {
     prompts: Mutex<Vec<String>>,
     channels: Mutex<Vec<String>>,
     compacted: Mutex<Vec<SessionId>>,
+    recycled: std::sync::atomic::AtomicUsize,
 }
 
 impl FakeRunner {
@@ -38,6 +39,7 @@ impl FakeRunner {
             prompts: Mutex::default(),
             channels: Mutex::default(),
             compacted: Mutex::default(),
+            recycled: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -70,6 +72,11 @@ impl FakeRunner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    #[must_use]
+    pub fn recycled(&self) -> usize {
+        self.recycled.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     #[must_use]
@@ -262,5 +269,13 @@ impl Runner for FakeRunner {
 
     fn shutdown(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move { self.sessions.cancel_all() })
+    }
+
+    fn recycle(&self) -> BoxFuture<'_, usize> {
+        Box::pin(async move {
+            self.recycled
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            0
+        })
     }
 }
