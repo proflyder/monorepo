@@ -811,6 +811,8 @@ def restic_backup(cfg: Config, staging: Path) -> None:
 def restic_maintenance(cfg: Config, now: dt.datetime) -> None:
     forget = [
         "forget",
+        "--group-by",
+        "host,tags",
         "--keep-daily",
         "7",
         "--keep-weekly",
