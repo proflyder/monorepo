@@ -678,8 +678,8 @@ fn digest_card(summary: &str) -> Card {
         "verdict": "Needs review",
         "summary": summary,
         "links": [
-            { "label": "RM-8148", "url": "https://tracker.example.org/RM-8148" },
-            { "label": "PR 552", "url": "https://git.example.org/pr/552?a=1&b=2" },
+            { "label": "ABC-42", "url": "https://tracker.example.org/ABC-42" },
+            { "label": "PR 7", "url": "https://git.example.org/pr/7?a=1&b=2" },
         ],
     }))
     .unwrap();
@@ -708,7 +708,7 @@ async fn telegram_cards_are_sent_as_html_with_inline_links_and_no_previews() {
     assert_eq!(body["reply_parameters"]["message_id"], 7);
     assert_eq!(
         body["text"],
-        "<b>Release &lt;train&gt; &amp; builds</b>\nNeeds review\n\n<b>Сборка</b> упала: <i>flaky</i> <code>test_a</code>\n• первый пункт\n\nСсылки: <a href=\"https://tracker.example.org/RM-8148\">RM-8148</a> · <a href=\"https://git.example.org/pr/552?a=1&amp;b=2\">PR 552</a>"
+        "<b>Release &lt;train&gt; &amp; builds</b>\nNeeds review\n\n<b>Сборка</b> упала: <i>flaky</i> <code>test_a</code>\n• первый пункт\n\nСсылки: <a href=\"https://tracker.example.org/ABC-42\">ABC-42</a> · <a href=\"https://git.example.org/pr/7?a=1&amp;b=2\">PR 7</a>"
     );
     assert!(body["reply_markup"]["inline_keyboard"].is_array());
 }
@@ -728,7 +728,7 @@ async fn rejected_markup_is_resent_as_the_same_text_in_plain() {
     assert!(sent[1].get("parse_mode").is_none());
     assert_eq!(
         sent[1]["text"],
-        "Release <train> & builds\nNeeds review\n\nСборка упала\n\nСсылки: RM-8148 · PR 552"
+        "Release <train> & builds\nNeeds review\n\nСборка упала\n\nСсылки: ABC-42 · PR 7"
     );
     assert_eq!(sent[1]["reply_markup"], sent[0]["reply_markup"]);
 }
