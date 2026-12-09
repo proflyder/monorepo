@@ -696,7 +696,7 @@ bb:
 | `skills` | `dir` — если у базы его нет; `enabled` дополняется |
 | `egress_hosts` | дополняют `egress.allow_hosts` (нужен блок `egress` в базе); имя или `*.suffix` |
 | `bb` | заменяет заданные поля `bb.defaults` (`project`, `provider`, `model`, `reasoning_level`, `machine`) |
-| `tracks` | `tools`/`connectors` дополняют списки, `worker_prompt` заменяет базовый (нужен блок `tracks` в базе) |
+| `tracks` | `tools`/`connectors` дополняют списки, `worker_prompt` и `refresh_watch` заменяют базовые (`refresh_watch` может ссылаться на watch оверлея; нужен блок `tracks` в базе) |
 
 Заголовок MCP — литерал, `${NAME}` или `Bearer ${NAME}`; любой другой `$`
 отклоняется. `NAME` обязан быть ключом секрета экземпляра (`mcp_env_dir`).
