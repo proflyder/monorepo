@@ -76,3 +76,4 @@ pub const WORKER_REPLY_LINE: &str = "Reply target: {value}";
 pub const WORKER_LINKS_HEADER: &str = "Links:";
 pub const WORKER_NOTES_HEADER: &str = "Notes:";
 pub const WORKER_COMMENT_HEADER: &str = "Owner comment:";
+pub const SOURCES_UNCHECKED_TEXT: &str = "Источники не проверены: {reason}";
