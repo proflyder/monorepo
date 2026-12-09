@@ -116,9 +116,24 @@ impl Harness {
     }
 
     fn start_with(extra_watches: &str) -> Self {
+        Self::start_from(extra_watches, "")
+    }
+
+    fn start_refreshing() -> Self {
+        Self::start_from(
+            &format!("{REFRESH_WATCH}    timeout: 1s\n"),
+            "  refresh_watch: tracks-refresh\n",
+        )
+    }
+
+    fn start_from(extra_watches: &str, tracks_extra: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
+        let text = config_text(dir.path()).replace(
+            "  future_field: ignored\n",
+            &format!("  future_field: ignored\n{tracks_extra}"),
+        );
         let mut config = InstanceConfig::parse(
-            &format!("{}{extra_watches}", config_text(dir.path())),
+            &format!("{text}{extra_watches}"),
             &std::fs::canonicalize(instance_dir()).unwrap(),
         )
         .unwrap();
@@ -1723,4 +1738,101 @@ fn overlay_worker_prompt_replaces_the_instance_one_and_is_bounded() {
         config.tracks.as_mut().unwrap().worker_prompt = Some(bad);
         assert!(tracks::validate(&config).is_err());
     }
+}
+
+fn refreshed_report() -> FakeReply {
+    FakeReply::Text(json!({ "items": [], "notes": "Checked." }).to_string())
+}
+
+#[tokio::test]
+async fn sync_runs_the_refresh_watch_before_posting_the_cards() {
+    let harness = Harness::start_refreshing();
+    harness
+        .call(
+            "track_upsert",
+            json!({ "title": "Budget", "status": "waiting_me" }),
+        )
+        .await;
+    harness.runner.script(refreshed_report());
+    assert_eq!(harness.tracks.sync().await, 1);
+    assert_eq!(harness.runner.prompts().len(), 1);
+    assert_eq!(harness.runner.unclaimed_replies(), 0);
+    let cards = harness.cards();
+    assert!(cards[0].text.starts_with("**Треки** · 1 открытых"));
+    assert!(!cards[0].text.contains("Источники не проверены"));
+    assert!(!harness.tracks.header().running);
+}
+
+#[tokio::test]
+async fn sync_awaits_a_refresh_run_already_in_progress_instead_of_starting_another() {
+    let harness = Harness::start_refreshing();
+    harness.runner.script(FakeReply::Hang);
+    harness.runner.script(refreshed_report());
+    harness
+        .watches
+        .start_run("tracks-refresh", |_| Box::pin(async {}))
+        .unwrap();
+    while harness.runner.prompts().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    let tracks = Arc::clone(&harness.tracks);
+    let sync = tokio::spawn(async move { tracks.sync().await });
+    while !harness.tracks.header().running {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(sync.await.unwrap(), 0);
+    assert_eq!(harness.runner.prompts().len(), 1);
+    assert_eq!(harness.runner.unclaimed_replies(), 1);
+    assert!(!harness.tracks.header().running);
+    let summary = harness.cards()[0].text.clone();
+    assert!(summary.contains("Источники не проверены"), "{summary}");
+}
+
+#[tokio::test]
+async fn a_failed_refresh_still_posts_the_cards_with_one_notice_line() {
+    let harness = Harness::start_refreshing();
+    harness
+        .call(
+            "track_upsert",
+            json!({ "title": "Budget", "status": "waiting_me" }),
+        )
+        .await;
+    harness
+        .runner
+        .script(FakeReply::FailBeforeInit("source offline".to_owned()));
+    assert_eq!(harness.tracks.sync().await, 1);
+    let summary = harness.cards()[0].text.clone();
+    assert_eq!(
+        summary.matches("Источники не проверены").count(),
+        1,
+        "{summary}"
+    );
+    assert!(summary.contains("source offline"), "{summary}");
+}
+
+#[tokio::test]
+async fn sync_without_a_refresh_watch_runs_nothing() {
+    let harness = Harness::start_with(REFRESH_WATCH);
+    harness
+        .call(
+            "track_upsert",
+            json!({ "title": "Budget", "status": "waiting_me" }),
+        )
+        .await;
+    assert_eq!(harness.tracks.sync().await, 1);
+    assert!(harness.runner.prompts().is_empty());
+    assert!(!harness.cards()[0].text.contains("Источники не проверены"));
+}
+
+#[test]
+fn an_unknown_refresh_watch_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = config_text(dir.path()).replace(
+        "  future_field: ignored\n",
+        "  future_field: ignored\n  refresh_watch: missing\n",
+    );
+    let error = InstanceConfig::parse(&text, &std::fs::canonicalize(instance_dir()).unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("tracks.refresh_watch"), "{error}");
 }

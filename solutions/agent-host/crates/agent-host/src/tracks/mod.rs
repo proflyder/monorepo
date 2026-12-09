@@ -55,6 +55,8 @@ pub struct TracksConfig {
     pub connectors: Vec<String>,
     #[serde(default)]
     pub worker_prompt: Option<String>,
+    #[serde(default)]
+    pub refresh_watch: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -120,6 +122,11 @@ pub fn validate(config: &InstanceConfig) -> Result<(), String> {
                 "tracks.worker_prompt must be at most {WORKER_PROMPT_EXTRA_CHARS} characters"
             ));
         }
+    }
+    if let Some(id) = &tracks.refresh_watch
+        && !config.watches.iter().any(|watch| &watch.id == id)
+    {
+        return Err(format!("tracks.refresh_watch: unknown watch {id}"));
     }
     if !tracks.connectors.is_empty() {
         watch::check_connectors(config, "tracks")?;
@@ -507,15 +514,43 @@ impl Tracks {
     pub async fn sync(&self) -> usize {
         self.syncing.store(true, Ordering::SeqCst);
         self.publish_header();
-        let shown = self.sync_cards().await;
+        let notice = self
+            .refresh_sources()
+            .await
+            .err()
+            .map(|reason| fill(text::SOURCES_UNCHECKED_TEXT, &[("reason", reason.trim())]));
+        let shown = self.sync_cards(notice).await;
         self.syncing.store(false, Ordering::SeqCst);
         self.publish_header();
         shown
     }
 
-    async fn sync_cards(&self) -> usize {
+    async fn refresh_sources(&self) -> Result<(), String> {
+        let Some(id) = self
+            .host
+            .config
+            .tracks
+            .as_ref()
+            .and_then(|tracks| tracks.refresh_watch.clone())
+        else {
+            return Ok(());
+        };
+        let watches = self
+            .host
+            .watches
+            .get()
+            .cloned()
+            .ok_or_else(|| fill(watch::text::UNKNOWN_TEXT, &[("id", &id)]))?;
+        watches.refresh(&id).await
+    }
+
+    async fn sync_cards(&self, notice: Option<String>) -> usize {
         let open = self.store.list(false).unwrap_or_default();
         let mut summary = summary_text(&open);
+        if let Some(notice) = notice {
+            summary.push_str("\n\n");
+            summary.push_str(&crate::markup::italic(&notice));
+        }
         if open.len() > CARDS_SHOWN {
             summary.push_str("\n\n");
             summary.push_str(&crate::markup::italic(&fill(

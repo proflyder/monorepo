@@ -257,11 +257,13 @@ pub struct Watches {
     delivery: Mutex<Option<Arc<dyn Delivery>>>,
     routes: Mutex<HashMap<String, ChatStatus>>,
     running: Arc<Mutex<HashSet<String>>>,
+    finished: Arc<tokio::sync::Notify>,
     tool_token: Mutex<Option<String>>,
 }
 
 struct Running {
     set: Arc<Mutex<HashSet<String>>>,
+    finished: Arc<tokio::sync::Notify>,
     id: String,
 }
 
@@ -271,7 +273,21 @@ impl Drop for Running {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.id);
+        self.finished.notify_waiters();
     }
+}
+
+const REFRESH_GRACE: Duration = Duration::from_secs(30);
+
+#[must_use]
+pub fn run_limit(watch: &WatchConfig) -> Duration {
+    watch
+        .timeout
+        .map_or(DEFAULT_TIMEOUT, |span| Duration::from_secs(span.0))
+}
+
+fn failure_line(failure: &Failure) -> String {
+    format!("{}: {}", failure.kind.label(), failure.detail)
 }
 
 #[must_use]
@@ -589,6 +605,7 @@ impl Watches {
             delivery: Mutex::new(None),
             routes: Mutex::default(),
             running: Arc::default(),
+            finished: Arc::default(),
             tool_token: Mutex::new(None),
         }))
     }
@@ -895,6 +912,7 @@ impl Watches {
             self.publish_header(id, true);
             Running {
                 set: Arc::clone(&self.running),
+                finished: Arc::clone(&self.finished),
                 id: id.to_owned(),
             }
         })
@@ -942,6 +960,52 @@ impl Watches {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .contains(id)
+    }
+
+    pub async fn refresh(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        let watch = self
+            .config(id)
+            .ok_or_else(|| fill(text::UNKNOWN_TEXT, &[("id", id)]))?;
+        let limit = run_limit(&watch).saturating_add(REFRESH_GRACE);
+        let waited = match self.begin(id) {
+            Some(running) => {
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                let watches = Arc::clone(self);
+                tokio::spawn(async move {
+                    let outcome = watches.run_reserved(&watch, running, Trigger::Manual).await;
+                    let _sent = sender.send(outcome);
+                });
+                tokio::time::timeout(limit, receiver)
+                    .await
+                    .map(|received| match received {
+                        Ok(outcome) => outcome.failures.first().map(failure_line),
+                        Err(_) => Some(text::REFRESH_LOST_TEXT.to_owned()),
+                    })
+            }
+            None => tokio::time::timeout(limit, self.wait_idle(id))
+                .await
+                .map(|()| self.state(id).last_error),
+        };
+        match waited {
+            Ok(None) => Ok(()),
+            Ok(Some(error)) => Err(error),
+            Err(_) => Err(fill(
+                text::REFRESH_TIMEOUT_TEXT,
+                &[("seconds", &limit.as_secs().to_string())],
+            )),
+        }
+    }
+
+    async fn wait_idle(&self, id: &str) {
+        loop {
+            let notified = self.finished.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if !self.is_running(id) {
+                return;
+            }
+            notified.await;
+        }
     }
 
     pub async fn run_now(&self, id: &str) -> Result<RunOutcome, RunError> {
@@ -1095,9 +1159,7 @@ impl Watches {
         self.escalate(&watch, &mut state, &failures).await;
         state.runs += 1;
         state.last_run = Some(now);
-        state.last_error = failures
-            .first()
-            .map(|failure| format!("{}: {}", failure.kind.label(), failure.detail));
+        state.last_error = failures.first().map(failure_line);
         if failures.is_empty() {
             state.last_success = Some(now);
         }
@@ -1196,9 +1258,7 @@ impl Watches {
         let session = format!("{}-run-{run}", watch.own_session());
         let _created = self.host.store.create(&session, RUN_SOURCE, None);
         let content = Value::String(prompt.clone());
-        let limit = watch
-            .timeout
-            .map_or(DEFAULT_TIMEOUT, |span| Duration::from_secs(span.0));
+        let limit = run_limit(watch);
         let started = self
             .host
             .turn_within(&session, channel, TurnInput::text(prompt), &content, limit)

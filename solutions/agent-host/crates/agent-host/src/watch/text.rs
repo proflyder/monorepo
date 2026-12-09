@@ -71,3 +71,5 @@ pub const NO_TELEGRAM_TEXT: &str = "Telegram не настроен";
 pub const CHAT_SEND_FAILED_TEXT: &str = "бот не смог отправить сообщение в чат";
 pub const CHAT_UNCHECKED_TEXT: &str = "чат ещё не проверен";
 pub const SESSION_BUSY_NOTE: &str = "Skipped: the agent session was still busy with another turn.";
+pub const REFRESH_TIMEOUT_TEXT: &str = "наблюдение не уложилось в {seconds} с";
+pub const REFRESH_LOST_TEXT: &str = "прогон наблюдения прервался";
