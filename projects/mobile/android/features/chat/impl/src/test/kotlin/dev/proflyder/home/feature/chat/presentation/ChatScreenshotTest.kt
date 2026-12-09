@@ -459,11 +459,11 @@ class ChatScreenshotTest {
         const val RECORDED_SECONDS = 4L
         const val DIGEST_CARD = "**Релиз 4.12: сборка готова**\nНужно ревью\n\n" +
             "**Что изменилось**\n- Ночная сборка `release_4_12` зелёная\n- _Флейк_ в тесте `checkout_flow` ушёл\n\n" +
-            "**Что сделать**\n- Посмотреть [PR 552](https://git.example.org/pr/552) до вечера\n\n" +
-            "Ссылки: [RM-8148](https://tracker.example.org/RM-8148) · [PR 552](https://git.example.org/pr/552)"
+            "**Что сделать**\n- Посмотреть [PR 7](https://git.example.org/pr/7) до вечера\n\n" +
+            "Ссылки: [ABC-42](https://tracker.example.org/ABC-42) · [PR 7](https://git.example.org/pr/7)"
         const val DIGEST_RENDERED = "Релиз 4.12: сборка готова\nНужно ревью\n\n" +
             "Что изменилось\n•  Ночная сборка release_4_12 зелёная\n•  Флейк в тесте checkout_flow ушёл\n\n" +
-            "Что сделать\n•  Посмотреть PR 552 до вечера\n\n" +
-            "Ссылки: RM-8148 · PR 552"
+            "Что сделать\n•  Посмотреть PR 7 до вечера\n\n" +
+            "Ссылки: ABC-42 · PR 7"
     }
 }

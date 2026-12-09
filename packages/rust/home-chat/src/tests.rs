@@ -1641,7 +1641,7 @@ fn sample_card() -> super::cards::Card {
         "title": "Release train",
         "meta": "Needs review",
         "body": "**Build** failed: `test_a`",
-        "links": [{ "label": "PR 552", "url": "https://git.example.org/pr/552" }],
+        "links": [{ "label": "PR 7", "url": "https://git.example.org/pr/7" }],
         "actions": [
             { "id": "reply-send", "label": "Send", "style": "primary", "confirm": "Send the reply?" },
             { "id": "reply-skip", "label": "Skip" },
