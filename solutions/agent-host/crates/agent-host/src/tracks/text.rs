@@ -77,3 +77,7 @@ pub const WORKER_LINKS_HEADER: &str = "Links:";
 pub const WORKER_NOTES_HEADER: &str = "Notes:";
 pub const WORKER_COMMENT_HEADER: &str = "Owner comment:";
 pub const SOURCES_UNCHECKED_TEXT: &str = "Источники не проверены: {reason}";
+
+pub const GITHUB_MERGED_NOTE: &str = "PR смержен {date}";
+pub const GITHUB_CLOSED_NOTE: &str = "PR закрыт без мержа";
+pub const GITHUB_REVIEWED_NOTE: &str = "ревью оставлено {date}";

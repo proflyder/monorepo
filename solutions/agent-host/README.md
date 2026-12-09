@@ -696,7 +696,7 @@ bb:
 | `skills` | `dir` — если у базы его нет; `enabled` дополняется |
 | `egress_hosts` | дополняют `egress.allow_hosts` (нужен блок `egress` в базе); имя или `*.suffix` |
 | `bb` | заменяет заданные поля `bb.defaults` (`project`, `provider`, `model`, `reasoning_level`, `machine`) |
-| `tracks` | `tools`/`connectors` дополняют списки, `worker_prompt` и `refresh_watch` заменяют базовые (`refresh_watch` может ссылаться на watch оверлея; нужен блок `tracks` в базе) |
+| `tracks` | `tools`/`connectors` дополняют списки, `worker_prompt`, `refresh_watch` и `github` заменяют базовые (`refresh_watch` может ссылаться на watch оверлея; нужен блок `tracks` в базе) |
 
 Заголовок MCP — литерал, `${NAME}` или `Bearer ${NAME}`; любой другой `$`
 отклоняется. `NAME` обязан быть ключом секрета экземпляра (`mcp_env_dir`).
@@ -928,6 +928,10 @@ tracks:
   connectors: []
   worker_prompt: Extra rules for track workers.
   refresh_watch: tracks-refresh
+  github:
+    owner_login: example-owner
+    token_env: GITHUB_TOKEN
+    api_url: https://api.github.com
 ```
 
 `refresh_watch` (необязательно) — id наблюдения, обновляющего треки (обычно
@@ -939,6 +943,26 @@ tracks:
 показывает `running`. Ошибка или таймаут прогона не отменяют сводку: к ней
 добавляется одна строка «Источники не проверены: <причина>». Без поля `/sync`
 только показывает треки из хранилища. Неизвестный id — ошибка конфигурации.
+
+`github` (необязательно) — детерминированное закрытие треков по состоянию PR,
+без модели. Перед каждым `/sync` и перед каждым плановым прогоном
+`refresh_watch` agent-host берёт открытые треки с источником
+`github:owner/repo#N` и читает REST API (`GET /repos/{owner}/{repo}/pulls/{n}`,
+для `waiting_me` ещё `/reviews`): не больше 4 запросов параллельно, таймаут
+15 с, без повторов. Правила: PR смержен — трек закрывается с заметкой
+«PR смержен <дата>»; закрыт без мержа — «PR закрыт без мержа»; у трека в
+статусе `waiting_me` есть ревью `owner_login` со статусом `APPROVED` или
+`CHANGES_REQUESTED` (когда угодно) или `COMMENTED` на текущий head
+(`commit_id` ревью = `head.sha`, то есть после последнего коммита) —
+«ревью оставлено <дата>». Иначе трек не трогается; резолвер никогда не
+переоткрывает треки. Каждое закрытие обновляет карточку как обычно. 404
+(номер — issue, а не PR) пропускается, другие ошибки ничего не меняют.
+Токен ищется в секретах экземпляра (`mcp_env_dir`, ту же переменную можно
+взять у GitHub MCP-сервера), затем в окружении agent-host. Последний прогон —
+в `/health` (`tracks.github.last_run`: `checked`, `closed`, `errors`,
+`error_lines`), события в логе — `track_github_closed`, `track_github_error`,
+`track_github_resolved`. Оверлей workspace может задать блок целиком,
+значение заменяет базовое.
 
 `worker_prompt` (необязательно, до 2000 символов, непустой) дописывается
 последним абзацем к промпту воркера после данных трека, комментария и правил.

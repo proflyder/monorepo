@@ -1094,6 +1094,18 @@ impl Watches {
         trigger: Trigger,
     ) -> RunOutcome {
         let id = watch.id.as_str();
+        if trigger == Trigger::Scheduled
+            && self
+                .host
+                .config
+                .tracks
+                .as_ref()
+                .and_then(|tracks| tracks.refresh_watch.as_deref())
+                == Some(id)
+            && let Some(tracks) = self.host.tracks.get()
+        {
+            tracks.resolve_github().await;
+        }
         let watch = watch.clone();
         let mut state = self.state(id);
         let now = (self.clock)();

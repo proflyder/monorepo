@@ -174,6 +174,7 @@ async fn health(State(state): State<Shared>) -> axum::Json<Value> {
         "alerts": state.host.alerts.get().map(|alerts| alerts.status()),
         "compaction": state.host.compactor.get().map(|compactor| compactor.status()),
         "connectors": state.host.connectors.status(),
+        "tracks": state.host.tracks.get().map(|tracks| tracks.status()),
     }))
 }
 

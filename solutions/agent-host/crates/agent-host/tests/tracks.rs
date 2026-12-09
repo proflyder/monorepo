@@ -1882,3 +1882,275 @@ fn an_overlay_refresh_watch_naming_an_unknown_watch_is_rejected() {
     let error = merge_tracks_overlay(dir.path(), &refresh_overlay("missing")).unwrap_err();
     assert!(error.contains("tracks.refresh_watch"), "{error}");
 }
+
+const GITHUB_TOKEN_ENV: &str = "GITHUB_TEST_TOKEN";
+const GITHUB_OWNER: &str = "owner-user";
+const HEAD: &str = "headsha";
+
+type FakePull = (u16, Value, Value);
+
+#[derive(Clone, Default)]
+struct FakeGithub {
+    pulls: Arc<Mutex<std::collections::HashMap<u64, FakePull>>>,
+    tokens: Arc<Mutex<Vec<String>>>,
+}
+
+async fn fake_pull(
+    State(github): State<FakeGithub>,
+    headers: axum::http::HeaderMap,
+    Path((_, _, number)): Path<(String, String, u64)>,
+) -> (axum::http::StatusCode, Json<Value>) {
+    github.tokens.lock().unwrap().push(
+        headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned(),
+    );
+    let found = github.pulls.lock().unwrap().get(&number).cloned();
+    let (status, pull, _) = found.unwrap_or((404, json!({}), json!([])));
+    (
+        axum::http::StatusCode::from_u16(status).unwrap(),
+        Json(pull),
+    )
+}
+
+async fn fake_reviews(
+    State(github): State<FakeGithub>,
+    Path((_, _, number)): Path<(String, String, u64)>,
+) -> Json<Value> {
+    let pulls = github.pulls.lock().unwrap();
+    Json(
+        pulls
+            .get(&number)
+            .map_or_else(|| json!([]), |entry| entry.2.clone()),
+    )
+}
+
+async fn serve_github(github: FakeGithub) -> String {
+    let app = axum::Router::new()
+        .route(
+            "/repos/{owner}/{repo}/pulls/{number}",
+            axum::routing::get(fake_pull),
+        )
+        .route(
+            "/repos/{owner}/{repo}/pulls/{number}/reviews",
+            axum::routing::get(fake_reviews),
+        )
+        .with_state(github);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    format!("http://{address}")
+}
+
+fn review(login: &str, state: &str, commit: &str) -> Value {
+    json!({
+        "user": { "login": login },
+        "state": state,
+        "commit_id": commit,
+        "submitted_at": "2026-01-05T09:30:00Z",
+    })
+}
+
+fn open_pull() -> Value {
+    json!({ "state": "open", "merged": false, "head": { "sha": HEAD } })
+}
+
+async fn github_harness(github: &FakeGithub) -> Harness {
+    let api = serve_github(github.clone()).await;
+    Harness::start_from(
+        "",
+        &format!(
+            "  github: {{ owner_login: {GITHUB_OWNER}, token_env: {GITHUB_TOKEN_ENV}, api_url: \"{api}\" }}\n"
+        ),
+    )
+}
+
+async fn pr_track(harness: &Harness, number: u64, status: &str) -> String {
+    let created = harness
+        .call(
+            "track_upsert",
+            json!({
+                "title": format!("Review {number}"),
+                "status": status,
+                "links": [{ "label": "PR", "url": format!("https://github.com/example/repo/pull/{number}") }],
+            }),
+        )
+        .await;
+    created["track"]["id"].as_str().unwrap().to_owned()
+}
+
+fn status_of(harness: &Harness, id: &str) -> (TrackStatus, String) {
+    let track = harness.tracks.store.get(id).unwrap();
+    let note = track
+        .history
+        .last()
+        .map(|note| note.text.clone())
+        .unwrap_or_default();
+    (track.status, note)
+}
+
+#[tokio::test]
+async fn the_github_resolver_closes_tracks_from_pull_request_state() {
+    let github = FakeGithub::default();
+    {
+        let mut pulls = github.pulls.lock().unwrap();
+        pulls.insert(
+            1,
+            (
+                200,
+                json!({ "state": "closed", "merged": true, "merged_at": "2026-01-04T12:00:00Z", "head": { "sha": HEAD } }),
+                json!([]),
+            ),
+        );
+        pulls.insert(
+            2,
+            (
+                200,
+                json!({ "state": "closed", "merged": false, "head": { "sha": HEAD } }),
+                json!([]),
+            ),
+        );
+        pulls.insert(
+            3,
+            (
+                200,
+                open_pull(),
+                json!([review("Owner-User", "APPROVED", "old")]),
+            ),
+        );
+        pulls.insert(
+            4,
+            (
+                200,
+                open_pull(),
+                json!([review(GITHUB_OWNER, "COMMENTED", "old")]),
+            ),
+        );
+        pulls.insert(
+            5,
+            (
+                200,
+                open_pull(),
+                json!([review("someone-else", "APPROVED", HEAD)]),
+            ),
+        );
+        pulls.insert(
+            6,
+            (
+                200,
+                open_pull(),
+                json!([review(GITHUB_OWNER, "APPROVED", HEAD)]),
+            ),
+        );
+    }
+    let harness = github_harness(&github).await;
+    let merged = pr_track(&harness, 1, "waiting_others").await;
+    let closed = pr_track(&harness, 2, "in_progress").await;
+    let approved = pr_track(&harness, 3, "waiting_me").await;
+    let stale_comment = pr_track(&harness, 4, "waiting_me").await;
+    let foreign = pr_track(&harness, 5, "waiting_me").await;
+    let not_mine = pr_track(&harness, 6, "waiting_others").await;
+    let cards_before = harness.cards().len();
+
+    let run = harness.tracks.resolve_github().await.unwrap();
+    assert_eq!((run.checked, run.closed, run.errors), (6, 3, 0));
+    assert_eq!(
+        status_of(&harness, &merged),
+        (TrackStatus::Done, "PR смержен 2026-01-04".to_owned())
+    );
+    assert_eq!(
+        status_of(&harness, &closed),
+        (TrackStatus::Done, "PR закрыт без мержа".to_owned())
+    );
+    assert_eq!(
+        status_of(&harness, &approved),
+        (TrackStatus::Done, "ревью оставлено 2026-01-05".to_owned())
+    );
+    for open in [&stale_comment, &foreign, &not_mine] {
+        assert_ne!(status_of(&harness, open).0, TrackStatus::Done, "{open}");
+    }
+    assert_eq!(harness.cards().len(), cards_before + 3);
+    assert!(
+        github
+            .tokens
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|token| token == "Bearer fake-github-token")
+    );
+    let health = harness.tracks.status();
+    assert_eq!(health["github"]["last_run"]["closed"], 3);
+
+    let again = harness.tracks.resolve_github().await.unwrap();
+    assert_eq!((again.checked, again.closed), (3, 0));
+}
+
+#[tokio::test]
+async fn a_github_api_error_changes_nothing_and_shows_in_health() {
+    let github = FakeGithub::default();
+    github
+        .pulls
+        .lock()
+        .unwrap()
+        .insert(7, (502, json!({ "message": "bad gateway" }), json!([])));
+    let harness = github_harness(&github).await;
+    let id = pr_track(&harness, 7, "waiting_me").await;
+    let cards_before = harness.cards().len();
+    let run = harness.tracks.resolve_github().await.unwrap();
+    assert_eq!((run.checked, run.closed, run.errors), (1, 0, 1));
+    assert_eq!(status_of(&harness, &id).0, TrackStatus::WaitingMe);
+    assert_eq!(harness.cards().len(), cards_before);
+    let health = harness.tracks.status();
+    assert_eq!(health["github"]["last_run"]["errors"], 1);
+    assert!(
+        health["github"]["last_run"]["error_lines"][0]
+            .as_str()
+            .unwrap()
+            .contains("github:example/repo#7: HTTP 502")
+    );
+}
+
+#[tokio::test]
+async fn sync_resolves_github_before_posting_the_cards() {
+    let github = FakeGithub::default();
+    github.pulls.lock().unwrap().insert(
+        8,
+        (
+            200,
+            json!({ "state": "closed", "merged": true, "merged_at": "2026-01-04T12:00:00Z", "head": { "sha": HEAD } }),
+            json!([]),
+        ),
+    );
+    let harness = github_harness(&github).await;
+    pr_track(&harness, 8, "waiting_others").await;
+    assert_eq!(harness.tracks.sync().await, 0);
+    assert!(harness.tracks.store.list(false).unwrap().is_empty());
+}
+
+#[test]
+fn an_invalid_github_block_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = config_text(dir.path()).replace(
+        "  future_field: ignored\n",
+        "  future_field: ignored\n  github: { owner_login: \" \", token_env: TOKEN }\n",
+    );
+    let error = InstanceConfig::parse(&text, &std::fs::canonicalize(instance_dir()).unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("tracks.github.owner_login"), "{error}");
+}
+
+#[test]
+fn an_overlay_can_set_the_github_resolver() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = merge_tracks_overlay(
+        dir.path(),
+        "tracks:\n  github: { owner_login: someone, token_env: SOME_TOKEN }\n",
+    )
+    .unwrap();
+    let github = config.tracks.unwrap().github.unwrap();
+    assert_eq!(github.owner_login, "someone");
+    assert_eq!(github.api_url, tracks::github::DEFAULT_API_URL);
+}
