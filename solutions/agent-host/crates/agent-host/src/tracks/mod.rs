@@ -68,6 +68,8 @@ pub struct OverlayTracks {
     pub connectors: Vec<String>,
     #[serde(default)]
     pub worker_prompt: Option<String>,
+    #[serde(default)]
+    pub refresh_watch: Option<String>,
 }
 
 pub const WORKER_PROMPT_EXTRA_CHARS: usize = 2000;
@@ -82,6 +84,9 @@ impl TracksConfig {
         self.connectors.extend(extra.connectors.iter().cloned());
         if extra.worker_prompt.is_some() {
             self.worker_prompt.clone_from(&extra.worker_prompt);
+        }
+        if extra.refresh_watch.is_some() {
+            self.refresh_watch.clone_from(&extra.refresh_watch);
         }
     }
 }

@@ -132,11 +132,15 @@ impl Harness {
             "  future_field: ignored\n",
             &format!("  future_field: ignored\n{tracks_extra}"),
         );
-        let mut config = InstanceConfig::parse(
+        let config = InstanceConfig::parse(
             &format!("{text}{extra_watches}"),
             &std::fs::canonicalize(instance_dir()).unwrap(),
         )
         .unwrap();
+        Self::start_config(dir, config)
+    }
+
+    fn start_config(dir: tempfile::TempDir, mut config: InstanceConfig) -> Self {
         assert!(
             config
                 .ignored_fields
@@ -1834,5 +1838,47 @@ fn an_unknown_refresh_watch_is_rejected() {
     let error = InstanceConfig::parse(&text, &std::fs::canonicalize(instance_dir()).unwrap())
         .unwrap_err()
         .to_string();
+    assert!(error.contains("tracks.refresh_watch"), "{error}");
+}
+
+fn merge_tracks_overlay(state_dir: &std::path::Path, text: &str) -> Result<InstanceConfig, String> {
+    let instance = std::fs::canonicalize(instance_dir()).unwrap();
+    let base = InstanceConfig::parse(&config_text(state_dir), &instance).unwrap();
+    let parsed: agent_host::overlay::Overlay = serde_saphyr::from_str(text).unwrap();
+    agent_host::overlay::merge(&base, &instance, &parsed)
+}
+
+fn refresh_overlay(refresh_watch: &str) -> String {
+    format!(
+        "watches:\n{}    timeout: 1s\ntracks:\n  refresh_watch: {refresh_watch}\n",
+        REFRESH_WATCH
+    )
+}
+
+#[tokio::test]
+async fn an_overlay_refresh_watch_defined_by_the_overlay_drives_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = merge_tracks_overlay(dir.path(), &refresh_overlay("tracks-refresh")).unwrap();
+    assert_eq!(
+        config.tracks.as_ref().unwrap().refresh_watch.as_deref(),
+        Some("tracks-refresh")
+    );
+    let harness = Harness::start_config(dir, config);
+    harness
+        .call(
+            "track_upsert",
+            json!({ "title": "Budget", "status": "waiting_me" }),
+        )
+        .await;
+    harness.runner.script(refreshed_report());
+    assert_eq!(harness.tracks.sync().await, 1);
+    assert_eq!(harness.runner.prompts().len(), 1);
+    assert!(!harness.cards()[0].text.contains("Источники не проверены"));
+}
+
+#[test]
+fn an_overlay_refresh_watch_naming_an_unknown_watch_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = merge_tracks_overlay(dir.path(), &refresh_overlay("missing")).unwrap_err();
     assert!(error.contains("tracks.refresh_watch"), "{error}");
 }
