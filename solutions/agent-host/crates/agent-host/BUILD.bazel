@@ -321,6 +321,7 @@ rust_test(
     data = [":instance_fixture"],
     edition = "2024",
     env = {
+        "GITHUB_TEST_TOKEN": "fake-github-token",
         "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
     },
     lint_config = ":workspace_lints",
