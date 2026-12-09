@@ -391,11 +391,11 @@ mod tests {
     #[test]
     fn subset_becomes_telegram_html() {
         let html = to_telegram_html(
-            "**Сборка** упала: _flaky_ `test_a` и [PR 552](https://example.com/pr/552)\n- первый\n# Итог",
+            "**Сборка** упала: _flaky_ `test_a` и [PR 7](https://example.com/pr/7)\n- первый\n# Итог",
         );
         assert_eq!(
             html,
-            "<b>Сборка</b> упала: <i>flaky</i> <code>test_a</code> и <a href=\"https://example.com/pr/552\">PR 552</a>\n• первый\n<b>Итог</b>"
+            "<b>Сборка</b> упала: <i>flaky</i> <code>test_a</code> и <a href=\"https://example.com/pr/7\">PR 7</a>\n• первый\n<b>Итог</b>"
         );
     }
 
@@ -455,10 +455,8 @@ mod tests {
     #[test]
     fn plain_text_drops_every_mark() {
         assert_eq!(
-            to_plain(
-                "# Итог\n**Сборка** _упала_, `код`, [PR 552](https://example.com/pr)\n- пункт"
-            ),
-            "Итог\nСборка упала, код, PR 552\n• пункт"
+            to_plain("# Итог\n**Сборка** _упала_, `код`, [PR 7](https://example.com/pr)\n- пункт"),
+            "Итог\nСборка упала, код, PR 7\n• пункт"
         );
         assert_eq!(to_plain("2 < 3 & snake_case"), "2 < 3 & snake_case");
     }
@@ -468,8 +466,8 @@ mod tests {
         assert_eq!(bold_line(" a*b "), "**ab**");
         assert_eq!(bold_line("**"), "");
         assert_eq!(
-            link("PR [552]", "https://example.com"),
-            "[PR 552](https://example.com)"
+            link("PR [7]", "https://example.com"),
+            "[PR 7](https://example.com)"
         );
         assert_eq!(
             link("", "https://example.com"),

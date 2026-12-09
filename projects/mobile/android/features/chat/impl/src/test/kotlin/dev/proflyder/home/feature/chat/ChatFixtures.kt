@@ -69,7 +69,7 @@ internal object ChatFixtures {
         title = "Релиз 7.2: сборка упала",
         meta = "Нужно решение до 18:00",
         body = "**Сборка** `android-release` упала на тесте `CheckoutFlow`.\n- повтор не помог\n- флейк исключён",
-        links = listOf(ChatCardLink("RM-8148", "https://tracker.example.org/RM-8148"), ChatCardLink("PR 552", "https://git.example.org/pr/552")),
+        links = listOf(ChatCardLink("ABC-42", "https://tracker.example.org/ABC-42"), ChatCardLink("PR 7", "https://git.example.org/pr/7")),
         actions = listOf(
             ChatCardAction("draft", "Черновик ответа"),
             ChatCardAction("explain", "Объяснить"),
