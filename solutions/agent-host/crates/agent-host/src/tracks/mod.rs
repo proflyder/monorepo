@@ -1,3 +1,4 @@
+pub mod github;
 pub mod keys;
 pub mod mcp;
 pub mod store;
@@ -57,6 +58,8 @@ pub struct TracksConfig {
     pub worker_prompt: Option<String>,
     #[serde(default)]
     pub refresh_watch: Option<String>,
+    #[serde(default)]
+    pub github: Option<github::GithubConfig>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -70,6 +73,8 @@ pub struct OverlayTracks {
     pub worker_prompt: Option<String>,
     #[serde(default)]
     pub refresh_watch: Option<String>,
+    #[serde(default)]
+    pub github: Option<github::GithubConfig>,
 }
 
 pub const WORKER_PROMPT_EXTRA_CHARS: usize = 2000;
@@ -87,6 +92,9 @@ impl TracksConfig {
         }
         if extra.refresh_watch.is_some() {
             self.refresh_watch.clone_from(&extra.refresh_watch);
+        }
+        if extra.github.is_some() {
+            self.github.clone_from(&extra.github);
         }
     }
 }
@@ -132,6 +140,9 @@ pub fn validate(config: &InstanceConfig) -> Result<(), String> {
         && !config.watches.iter().any(|watch| &watch.id == id)
     {
         return Err(format!("tracks.refresh_watch: unknown watch {id}"));
+    }
+    if let Some(github) = &tracks.github {
+        github.check()?;
     }
     if !tracks.connectors.is_empty() {
         watch::check_connectors(config, "tracks")?;
@@ -351,6 +362,8 @@ pub struct Tracks {
     pub(crate) clock: Clock,
     delivery: Mutex<Option<Arc<dyn Delivery>>>,
     syncing: AtomicBool,
+    resolving: tokio::sync::Mutex<()>,
+    github_run: Mutex<Option<github::ResolverRun>>,
 }
 
 impl Tracks {
@@ -392,6 +405,8 @@ impl Tracks {
             clock,
             delivery: Mutex::new(None),
             syncing: AtomicBool::new(false),
+            resolving: tokio::sync::Mutex::new(()),
+            github_run: Mutex::new(None),
         }))
     }
 
@@ -519,6 +534,7 @@ impl Tracks {
     pub async fn sync(&self) -> usize {
         self.syncing.store(true, Ordering::SeqCst);
         self.publish_header();
+        self.resolve_github().await;
         let notice = self
             .refresh_sources()
             .await
