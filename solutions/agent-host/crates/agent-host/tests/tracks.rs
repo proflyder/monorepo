@@ -1329,7 +1329,7 @@ async fn the_worker_button_offers_two_choices_and_starts_one_pinned_thread_with_
     let spawns = bridge.spawns();
     assert_eq!(spawns.len(), 1);
     let spawn = &spawns[0];
-    assert_eq!(spawn["title"], "Release blocker");
+    assert_eq!(spawn["title"], "Release blocker · Start from the logs");
     assert_eq!(spawn["machine"], "work-mac");
     assert_eq!(spawn["providerId"], "provider-a");
     assert!(

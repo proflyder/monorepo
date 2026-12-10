@@ -123,7 +123,7 @@ pub fn child_command(target: &Target, child_reasoning: &str) -> Option<String> {
     parts.push(format!("--provider {}", target.choice.provider));
     parts.push(format!("--model {}", target.choice.model));
     parts.push(format!("--reasoning-level {child_reasoning}"));
-    parts.push("--title \"<short title>\" --prompt-file -".to_owned());
+    parts.push("--title \"<parent ref> · <subtask in a few words>\" --prompt-file -".to_owned());
     Some(parts.join(" "))
 }
 
@@ -404,7 +404,7 @@ impl Tracks {
         let started = tools
             .spawn_target(
                 &target,
-                shown_title(track),
+                &super::title::worker_title(track, comment),
                 &prompt,
                 &format!("track-worker-{press}"),
             )
