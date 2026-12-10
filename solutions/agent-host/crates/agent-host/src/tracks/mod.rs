@@ -3,6 +3,7 @@ pub mod keys;
 pub mod mcp;
 pub mod store;
 pub mod text;
+pub mod title;
 pub mod worker;
 
 use std::collections::BTreeMap;
