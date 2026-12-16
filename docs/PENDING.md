@@ -62,11 +62,13 @@
       Следующий шаг: живая проверка «Рикардо отмена» + повтор, обычных пауз,
       continued conversation и earcon; затем калибровка onset/release/trailing
       и решение о boot-persistent/default-on.
-- [ ] **Wake word v28.** Установлен model-only, `live_voice_acceptance=pending`;
-      у v27 было 0.18 подтверждённых FP/ч. События после установки несут
-      `model_sha256` v28, `report` группирует их отдельно. Следующий шаг: живая приёмка всех манер речи,
-      затем через ~неделю `collect` → `report` и сравнение FP/ч с v27; разметить
-      24 подозрительных hits. Откат — `wakeword-v27.json`, затем `wakeword-v24.json`.
+- [ ] **Wake word v29.** Установлена v28 (0,034 подтверждённых FP/ч за
+      1079 ч против 0,23 у v27, `live_voice_acceptance=pending`). Кандидат v29
+      обучен на снимке `20261216T213208Z`: меньше станционных FP, регрессия
+      160/164 против 164 (`WAKE-WORD.md`, «Обучение v29»). Следующий шаг:
+      решение владельца об установке; после неё живая приёмка тихой речи.
+      Не размечено 64 подозрительных hits. Откат — `wakeword-v28.json`, затем
+      `wakeword-v27.json`.
 - [ ] **deploy.py и local endpointing.** `deploy.py` делает `ctl.sh reload` без
       `PULSAR_LOCAL_ENDPOINTING=1`. Следующий шаг: сохранять переменную при reload
       (или сделать её boot-persistent) и проверять её после установки.
