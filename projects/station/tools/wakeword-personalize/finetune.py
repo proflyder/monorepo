@@ -26,7 +26,28 @@ def negative_key(entry, partition):
     return ("hard_" if entry.get("hard_negative") else "") + partition + "_neg"
 
 
-def mixture_buckets(batch, *, hard, station, synthetic_hard, extra):
+def mixture_buckets(batch, *, hard, station, synthetic_hard, extra, synthetic_positives=True):
+    buckets = _mixture_buckets(batch, hard=hard, station=station,
+                               synthetic_hard=synthetic_hard, extra=extra)
+    if synthetic_positives:
+        return buckets
+    return _real_positives_only(buckets)
+
+
+def _real_positives_only(buckets):
+    moved = sum(count for source, key, _, count in buckets
+                if (source, key) == ("synthetic", "train_pos"))
+    result = []
+    for source, key, label, count in buckets:
+        if (source, key) == ("synthetic", "train_pos"):
+            continue
+        if (source, key) == ("real", "train_pos"):
+            count += moved
+        result.append((source, key, label, count))
+    return result
+
+
+def _mixture_buckets(batch, *, hard, station, synthetic_hard, extra):
     if extra:
         if station:
             if batch % 16:
@@ -75,7 +96,14 @@ def mixture_buckets(batch, *, hard, station, synthetic_hard, extra):
     return buckets
 
 
-def mixture_recipe(*, hard, station, synthetic_hard, extra):
+def mixture_recipe(*, hard, station, synthetic_hard, extra, synthetic_positives=True):
+    recipe = _mixture_recipe(hard=hard, station=station, synthetic_hard=synthetic_hard, extra=extra)
+    if synthetic_positives:
+        return recipe
+    return recipe + "; synthetic positives replaced by real and station positives"
+
+
+def _mixture_recipe(*, hard, station, synthetic_hard, extra):
     if extra:
         if station:
             if hard:
@@ -110,7 +138,7 @@ def mixture_recipe(*, hard, station, synthetic_hard, extra):
     return "25% real-positive / synthetic-positive / real-negative / synthetic-negative"
 
 
-def mixture_shares(batch, *, hard, station, synthetic_hard, extra):
+def mixture_shares(batch, *, hard, station, synthetic_hard, extra, synthetic_positives=True):
     names = {("real", "train_pos"): "real_positive",
              ("synthetic", "train_pos"): "old_positive",
              ("extra", "train_pos"): "extra_positive",
@@ -122,7 +150,8 @@ def mixture_shares(batch, *, hard, station, synthetic_hard, extra):
              ("extra", "train_neg"): "extra_negative"}
     return {names[(source, key)]: count / batch for source, key, _, count
             in mixture_buckets(batch, hard=hard, station=station,
-                               synthetic_hard=synthetic_hard, extra=extra)}
+                               synthetic_hard=synthetic_hard, extra=extra,
+                               synthetic_positives=synthetic_positives)}
 
 
 def merge_manifests(primary, extras):
@@ -298,6 +327,8 @@ def main():
                         help="Directory with positive/negative train/val .npy for an additional voice")
     parser.add_argument("--extra-manifest", type=Path, action="append", default=[],
                         help="Additional schema-1 manifest (e.g. station wake events); repeatable")
+    parser.add_argument("--synthetic-positives", action=argparse.BooleanOptionalAction, default=True,
+                        help="Mix original synthetic positives; --no-synthetic-positives trains on real ones only")
     parser.add_argument("--model-name", default="ru_ricardo_personal_v1")
     parser.add_argument("--manifest-version", type=int, default=2)
     parser.add_argument("--learning-rate", type=float, default=3e-5)
@@ -533,14 +564,14 @@ def main():
                   metrics=[tf.keras.metrics.BinaryAccuracy(), tf.keras.metrics.Recall(), tf.keras.metrics.Precision()])
     batch = cfg["batch_size"]
     arrays = {"real": real, "synthetic": synthetic, "extra": extra}
-    mixture_buckets(batch, hard=hard, station=station,
-                    synthetic_hard=synthetic_hard, extra=extra is not None)
+    synthetic_positives = args.synthetic_positives
+    mixture = dict(hard=hard, station=station, synthetic_hard=synthetic_hard,
+                   extra=extra is not None, synthetic_positives=synthetic_positives)
+    mixture_buckets(batch, **mixture)
     def batches():
         while True:
             xs, ys = [], []
-            for source, key, label, count in mixture_buckets(
-                    batch, hard=hard, station=station,
-                    synthetic_hard=synthetic_hard, extra=extra is not None):
+            for source, key, label, count in mixture_buckets(batch, **mixture):
                 arr = arrays[source][key]
                 xs.append(np.asarray(arr[rng.integers(0, len(arr), count)], dtype=np.float32))
                 ys.append(np.full(count, label, dtype=np.float32))
@@ -554,15 +585,16 @@ def main():
                                    num_parallel_calls=4).batch(batch).prefetch(2)
     vp = real["val_pos"]
     vn = real["val_neg"]
-    xval = np.concatenate([vp, vn, np.asarray(synthetic["val_pos"][:200]), np.asarray(synthetic["val_neg"][:200])])
-    yval = np.concatenate([np.ones(len(vp)), np.zeros(len(vn)), np.ones(200), np.zeros(200)])
-    valweights = np.concatenate([np.full(len(vp), 200 / len(vp)), np.full(len(vn), 200 / len(vn)), np.ones(400)])
+    sp = 200 if synthetic_positives else 0
+    xval = np.concatenate([vp, vn, np.asarray(synthetic["val_pos"][:sp]), np.asarray(synthetic["val_neg"][:200])])
+    yval = np.concatenate([np.ones(len(vp)), np.zeros(len(vn)), np.ones(sp), np.zeros(200)])
+    valweights = np.concatenate([np.full(len(vp), 200 / len(vp)), np.full(len(vn), 200 / len(vn)), np.ones(sp + 200)])
     if hard:
         hn = real["hard_val_neg"]
         xval = np.concatenate([xval, hn])
         yval = np.concatenate([yval, np.zeros(len(hn))])
         valweights = np.concatenate([np.full(len(vp), 200 / len(vp)), np.full(len(vn), 100 / len(vn)),
-                                     np.ones(200), np.full(200, .5), np.full(len(hn), 200 / len(hn))])
+                                     np.ones(sp), np.full(200, .5), np.full(len(hn), 200 / len(hn))])
     if station:
         sn = real["station_val_neg"]
         xval = np.concatenate([xval, sn])
@@ -573,7 +605,7 @@ def main():
         xval = np.concatenate([xval, shn])
         yval = np.concatenate([yval, np.zeros(len(shn))])
         valweights = np.concatenate([np.full(len(vp), 200 / len(vp)), np.full(len(vn), 100 / len(vn)),
-                                     np.ones(200), np.full(200, .5), np.full(len(hn), 100 / len(hn)),
+                                     np.ones(sp), np.full(200, .5), np.full(len(hn), 100 / len(hn)),
                                      np.full(len(shn), 100 / len(shn))])
     if extra is not None:
         ep, en = np.asarray(extra["val_pos"][:200]), np.asarray(extra["val_neg"][:200])
@@ -582,9 +614,7 @@ def main():
         valweights = np.concatenate([valweights, np.ones(len(ep)), np.ones(len(en))])
     if not (len(xval) == len(yval) == len(valweights)):
         raise ValueError("Validation features, labels and weights do not align")
-    bucket_recipe = mixture_recipe(hard=hard, station=station,
-                                   synthetic_hard=synthetic_hard,
-                                   extra=extra is not None)
+    bucket_recipe = mixture_recipe(**mixture)
     best = modeldir / "best.weights.h5"
     selection = []
     protected_selection = (hard or station) and not args.from_scratch
@@ -629,9 +659,9 @@ def main():
         "class_weights": {"0": cfg["negative_class_weight"], "1": cfg["positive_class_weight"]} if args.from_scratch else None,
         "additional_voice_features": str(args.extra_features) if args.extra_features else None,
         "extra_manifests": [str(path) for path in args.extra_manifest],
-        "mixture": (mixture_shares(batch, hard=hard, station=station,
-                                   synthetic_hard=synthetic_hard, extra=True)
-                    if extra is not None else None),
+        "mixture": mixture_shares(batch, **mixture),
+        "synthetic_positives": synthetic_positives,
+        "station_positive_records": sum(1 for e in manifest["records"] if e.get("station_positive")),
         "feature_mode": args.feature_mode,
         "architecture": architecture,
         "freeze_batchnorm": args.freeze_batchnorm and not args.from_scratch,
@@ -652,13 +682,17 @@ def main():
     (run / "training-provenance.json").write_text(json.dumps(provenance, indent=2))
     model.load_weights(str(best))
     model.save_weights(str(modeldir / (cfg["model_name"] + "_mww.weights.h5")))
-    indices = balanced_indices(train_pos_blocks, 250)
-    calibration = np.concatenate([real["train_pos"][indices], np.asarray(synthetic["train_pos"][:250])])
+    synthetic_calibration = 250 if synthetic_positives else 0
+    indices = balanced_indices(train_pos_blocks, 500 - synthetic_calibration)
+    calibration = np.concatenate([real["train_pos"][indices],
+                                  np.asarray(synthetic["train_pos"][:synthetic_calibration])])
     provenance["calibration"] = {"real_train_indices": indices,
-        "speech_blocks": sorted(set(train_pos_blocks)), "synthetic_train_examples": 250}
+        "speech_blocks": sorted(set(train_pos_blocks)),
+        "synthetic_train_examples": synthetic_calibration}
     if extra is not None:
         calibration = np.concatenate([calibration[:375], np.asarray(extra["train_pos"][:125])])
-        provenance["calibration"].update(synthetic_train_examples=125, extra_voice_train_examples=125)
+        provenance["calibration"].update(synthetic_train_examples=min(125, synthetic_calibration),
+                                         extra_voice_train_examples=125)
     (run / "training-provenance.json").write_text(json.dumps(provenance, indent=2))
     np.save(featdir / "positive_train.npy", calibration)
     os.chdir(run)

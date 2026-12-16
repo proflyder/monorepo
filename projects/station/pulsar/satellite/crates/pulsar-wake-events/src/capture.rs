@@ -2,7 +2,9 @@ use pulsar_dsp::Ring;
 
 use super::logic::{self, Kind};
 use super::logic::{NEAR_AFTER_HIT_MS, NEAR_GAP_MS};
-use super::{HIT_PRE_MS, MISS_MS, POST_MS, RING_MS, Recording};
+use super::{
+    DEFAULT_HIT_LABEL, DEFAULT_LABEL_SOURCE, HIT_PRE_MS, MISS_MS, POST_MS, RING_MS, Recording,
+};
 
 const MAX_PENDING: usize = 8;
 
@@ -111,8 +113,8 @@ impl Capture {
                 samples: self
                     .ring
                     .tail(logic::chunks_for(u64::from(HIT_PRE_MS), self.frame)),
-                label: None,
-                label_source: None,
+                label: Some(DEFAULT_HIT_LABEL),
+                label_source: Some(DEFAULT_LABEL_SOURCE),
             };
             let mut dropped = false;
             if self.pending.len() < MAX_PENDING {
@@ -236,6 +238,8 @@ mod tests {
         }
         assert_eq!(done.len(), 1);
         let rec = &done[0];
+        assert_eq!(rec.label, Some(DEFAULT_HIT_LABEL));
+        assert_eq!(rec.label_source, Some(DEFAULT_LABEL_SOURCE));
         assert_eq!(rec.kind, Kind::Hit);
         assert_eq!(
             rec.samples.len(),

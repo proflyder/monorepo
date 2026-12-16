@@ -120,9 +120,10 @@ FP на час прослушивания и добавлять hard negatives �
   `label`, `label_source`, `labeled_utc`. `outcome` заполняется, когда диалог, начатый hit,
   заканчивается: `answered`, `empty_stt`, `cancelled`, `error`, `arbiter_lost`; `dry_run` —
   сразу при записи. `stt_text` — текст STT_END этого диалога. Метки ставит только pulsar:
-  `miss` → `label=missed`, `label_source=user`; кнопка «Wake: ложное срабатывание» помечает
-  `label=false` у самого нового `hit` за последние 10 минут (если такого нет — предупреждение
-  в логе, файлы не меняются).
+  `hit` → `label=true`, `label_source=default`, `labeled_utc` = время записи (метка по
+  умолчанию, не подтверждение); `miss` → `label=missed`, `label_source=user`; кнопка
+  «Wake: ложное срабатывание» ставит `label=false`, `label_source=user` у самого нового
+  `hit` за последние 10 минут (если такого нет — предупреждение в логе, файлы не меняются).
 - Порог и окно берутся из манифеста модели `<stem>.json` рядом с `.tflite`
   (`micro.probability_cutoff` в (0,1), `micro.sliding_window_size` 1..50), иначе 0.9 / 10;
   источник пишется в лог при старте (`wake events: … cutoff … window …`).

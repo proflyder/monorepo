@@ -42,6 +42,9 @@ pub struct WakeEventOptions {
     pub model: PathBuf,
 }
 
+pub const DEFAULT_HIT_LABEL: &str = "true";
+pub const DEFAULT_LABEL_SOURCE: &str = "default";
+
 #[derive(Debug)]
 pub struct Recording {
     pub id: String,
