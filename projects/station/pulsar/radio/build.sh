@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 
 SDK_URL=https://github.com/telink-semi/telink_zigbee_sdk.git
 SDK_REF=7cf1d6dbac6497505d649bd03342efe81f1a8212
-TC_URL=http://wiki.telink-semi.cn/tools_and_sdk/Tools/IDE/telink_riscv_linux_toolchain.zip
+TC_URL=https://web.archive.org/web/20250502232211id_/http://wiki.telink-semi.cn/tools_and_sdk/Tools/IDE/telink_riscv_linux_toolchain.zip
 TC_SHA256=bfe5dd517b268512fed5b9db956d243c64750c62a1a735ac41bbf0dcb6094489
 
 sdk=src/telink_zigbee_sdk
@@ -24,7 +24,7 @@ if [ -z "${TELINK_TC:-}" ]; then
   if [ ! -e toolchain/.fetched ]; then
     rm -rf toolchain
     mkdir -p toolchain
-    curl -fsSL -o toolchain/tc.zip "$TC_URL"
+    curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o toolchain/tc.zip "$TC_URL"
     echo "$TC_SHA256  toolchain/tc.zip" | sha256sum -c - >/dev/null
     unzip -q toolchain/tc.zip -d toolchain
     rm toolchain/tc.zip

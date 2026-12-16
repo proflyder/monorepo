@@ -19,6 +19,10 @@ deCONZ для Zigbee2MQTT / ZHA, либо роутер в чужой сети (�
   [`common/board_cfg.h`](../radio/common/board_cfg.h)). Сборка — заголовок
   [`../radio/build.sh`](../radio/build.sh) (требования к системе) и
   [«Сборка»](development.md#сборка) (инструменты хоста).
+  RISC-V тулчейн Telink качается со снимка Wayback Machine от 2025-05-02:
+  wiki.telink-semi.cn теперь отдаёт редирект на главную страницу вместо
+  архива. Содержимое сверяется по `TC_SHA256` — это тот же архив, что
+  раньше лежал на wiki.
 
 ## Радио Миди
 
