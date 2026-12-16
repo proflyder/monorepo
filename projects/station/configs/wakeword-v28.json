@@ -1,0 +1,9 @@
+{
+  "registry_version": "v28-station-scratch-sel14-20261112",
+  "model_path": "local-data/model-registry/ricardo/v28-station-scratch-sel14-20261112/ru_ricardo_station_v28_e14_mww.tflite",
+  "manifest_path": "local-data/model-registry/ricardo/v28-station-scratch-sel14-20261112/ru_ricardo_station_v28_e14_mww.json",
+  "model_sha256": "a039ed2dba557db38e5b1c8daa5442a37bfa7e8a09ce42ad66dd2113e05efb6e",
+  "personal_weights_private": true,
+  "probability_cutoff": 0.9,
+  "sliding_window_size": 10
+}
