@@ -86,16 +86,26 @@ python station_events.py to-manifest --events local-data/datasets/station-events
   неизменяемый снимок по UTC с `SHA256SUMS`; уже полученные `id`+SHA256
   пропускаются, неизвестная схема sidecar отклоняется, sidecar без аудио не
   принимается. `--prune-labeled` — единственное удаление на устройстве и
-  только для локально проверенных размеченных файлов.
-- `label` пишет локальный `labels.json`; `review` печатает неразмеченные
-  подозрительные `hit` (`empty_stt`/`cancelled`).
+  только для локально проверенных файлов с явной или финальной меткой.
+- Метка по умолчанию: новый `hit` приходит с `label=true`,
+  `label_source=default`. Она становится финальной через `--grace-hours`
+  (24 по умолчанию) от `labeled_utc`; до этого событие считается
+  неразмеченным. `label` пишет локальный `labels.json` и перекрывает метку
+  станции в обе стороны (`--label false` и обратно `--label true`);
+  `review` печатает подозрительные `hit` (`empty_stt`/`cancelled`) без
+  явной метки.
 - `report` считает часы прослушивания (дельты `stats.json`), подтверждённые
-  FP/ч, подозрительные/ч, near-miss/ч и dry-run FP/ч отдельно по `model_sha256`.
+  FP/ч, подозрительные/ч, near-miss/ч и dry-run FP/ч отдельно по `model_sha256`,
+  а также реальные позитивы: явные `true`, финальные default и ещё не
+  финальные (`real_positives`).
 - `to-manifest`: `label=false` hits и `near` → hard negatives (весь клип);
   near за ≤15 с до hit или «не услышала» без метки не берётся
   (`--no-near-negatives` убирает все near); неразмеченные
   `empty_stt`/`cancelled` берёт только `--include-suspected` (риск настоящих
-  обращений); `true`/`missed` → только `review_regions`. Дни UTC делятся
+  обращений); `hit` с явной или финальной `true` → позитив с целью
+  `pre_ms − 0.18 с` (окно признаков кончается на моменте срабатывания),
+  `station_positive=true`; default в grace window пропускается;
+  `missed` → только `review_regions`. Дни UTC делятся
   хешем на train/val/test 70/15/15; нужны и train-, и val-дни, иначе
   `finetune.py` остановится.
 
@@ -127,8 +137,13 @@ python evaluate.py --model "$PRIVATE_RUN/NEW_MODEL_mww.tflite" \
   синтетического голоса; его негативы обязательны, чтобы тембр не стал
   признаком wake word.
 - `--extra-manifest` объединяет станционные события с manifest по
-  уникальному `id`; они идут отдельным bucket. Доли батча — `mixture_buckets`
-  в `finetune.py`.
+  уникальному `id`; ложные идут отдельным bucket, позитивы — в общий
+  `real/train_pos`. Доли батча — `mixture_buckets` в `finetune.py`.
+- `--no-synthetic-positives` убирает исходные синтетические позитивы Piper
+  из батча, validation и калибровки; их доля уходит реальным позитивам
+  (личные треки и станционные `hit`). Для полного отказа от синтетики не
+  передавать и `--extra-features`. Сколько реальных позитивов накоплено —
+  `station_events.py report`.
 - `--feature-mode continuous` извлекает признаки из полной дорожки, затем
   режет окна; `reset` — только для сравнения со старым режимом.
 - Выбор по `val_loss` предварительный: после экспорта все эпохи прогоняются

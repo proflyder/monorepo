@@ -299,11 +299,16 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(records[ident]["effective_seconds"], records[ident]["seconds"])
             self.assertEqual(records[hit]["station_origin"], "confirmed_false")
             self.assertEqual(records[near]["station_origin"], "near_miss")
-            for ident in (confirmed, missed):
-                self.assertEqual(records[ident]["block"], "station")
-                self.assertEqual(records[ident]["targets"], [])
-                self.assertEqual(records[ident]["review_regions"], [[0., records[ident]["seconds"]]])
-                self.assertTrue(records[ident]["review_only"])
+            self.assertEqual(records[missed]["block"], "station")
+            self.assertEqual(records[missed]["targets"], [])
+            self.assertEqual(records[missed]["review_regions"], [[0., records[missed]["seconds"]]])
+            self.assertTrue(records[missed]["review_only"])
+            self.assertTrue(records[confirmed]["station_positive"])
+            self.assertEqual(records[confirmed]["station_label_state"], "explicit")
+            self.assertEqual(records[confirmed]["targets"],
+                             [{"end": 2.82, "partition": records[confirmed]["source_split"],
+                               "speech_style": "station"}])
+            self.assertNotIn("review_only", records[confirmed])
             audio = Path(folder) / "run/recordings" / (hit + ".wav")
             self.assertTrue(audio.is_file())
             self.assertEqual(hashlib.sha256(audio.read_bytes()).hexdigest(), records[hit]["sha256"])
@@ -319,6 +324,89 @@ class ManifestTests(unittest.TestCase):
 
             nearless = station.to_manifest(folder, output, near_negatives=False, force=True)
             self.assertNotIn(near, {record["id"] for record in nearless["records"]})
+
+    def default_events(self):
+        fresh = "20261101T100000Z-hit-30"
+        old = "20261101T090000Z-hit-31"
+        flipped = "20261101T080000Z-hit-32"
+        legacy = "20261101T070000Z-hit-33"
+        return {
+            fresh: (sidecar(fresh, utc="2026-11-01T10:00:00Z", label="true",
+                            label_source="default", labeled_utc="2026-11-01T10:00:04Z"),
+                    wav_bytes()),
+            old: (sidecar(old, utc="2026-11-01T09:00:00Z", label="true",
+                          label_source="default", labeled_utc="2026-11-01T09:00:04Z"),
+                  wav_bytes()),
+            flipped: (sidecar(flipped, utc="2026-11-01T08:00:00Z", label="false",
+                              label_source="user", labeled_utc="2026-11-01T08:01:00Z"),
+                      wav_bytes()),
+            legacy: (sidecar(legacy, utc="2026-11-01T07:00:00Z", outcome="answered"),
+                     wav_bytes()),
+        }, (fresh, old, flipped, legacy)
+
+    def test_default_label_waits_for_the_grace_window(self):
+        events, (fresh, old, flipped, legacy) = self.default_events()
+        now = station.parse_utc("2026-11-02T09:30:00Z")
+        with tempfile.TemporaryDirectory() as folder:
+            pull(folder, bundle(events))
+            by_id = {event["id"]: event for event in station.scan_events(folder)}
+            state = {ident: station.label_state(by_id[ident], {}, now) for ident in by_id}
+            self.assertEqual(state[fresh], (None, "default_pending"))
+            self.assertEqual(state[old], ("true", "default_final"))
+            self.assertEqual(state[flipped], ("false", "explicit"))
+            self.assertEqual(state[legacy], (None, "unlabeled"))
+            self.assertEqual(station.label_state(by_id[fresh], {}, now, grace_hours=12),
+                             ("true", "default_final"))
+            with self.assertRaises(ValueError):
+                station.label_state(by_id[fresh], {}, now, grace_hours=-1)
+
+    def test_local_override_flips_default_and_undoes(self):
+        events, (fresh, *_rest) = self.default_events()
+        now = station.parse_utc("2026-11-01T10:30:00Z")
+        with tempfile.TemporaryDirectory() as folder:
+            pull(folder, bundle(events))
+            event = {item["id"]: item for item in station.scan_events(folder)}[fresh]
+            station.set_label(folder, fresh, "false")
+            self.assertEqual(station.label_state(event, station.load_overrides(folder), now),
+                             ("false", "explicit"))
+            station.set_label(folder, fresh, "true")
+            self.assertEqual(station.label_state(event, station.load_overrides(folder), now),
+                             ("true", "explicit"))
+
+    def test_manifest_takes_final_defaults_as_positives_and_skips_pending(self):
+        events, (fresh, old, flipped, legacy) = self.default_events()
+        now = station.parse_utc("2026-11-02T09:30:00Z")
+        with tempfile.TemporaryDirectory() as folder:
+            pull(folder, bundle(events))
+            output = Path(folder) / "run/station-manifest.json"
+            manifest = station.to_manifest(folder, output, now=now)
+            records = {record["id"]: record for record in manifest["records"]}
+            self.assertEqual(set(records), {old, flipped})
+            self.assertTrue(records[old]["station_positive"])
+            self.assertEqual(records[old]["station_label_state"], "default_final")
+            self.assertEqual(records[old]["targets"][0]["end"], 2.82)
+            self.assertEqual(records[flipped]["station_origin"], "confirmed_false")
+            counts = manifest["station_events"]["counts"]
+            self.assertEqual(counts["positive_default"], 1)
+            self.assertEqual(counts["default_pending"], 1)
+            self.assertEqual(manifest["station_events"]["grace_hours"], 24.0)
+            skipped = dict(manifest["station_events"]["skipped"])
+            self.assertEqual(skipped[fresh], "default label inside the grace window")
+            self.assertEqual(skipped[legacy], "no usable label")
+            self.assertTrue((Path(folder) / "run/recordings" / (old + ".wav")).is_file())
+
+    def test_report_counts_real_positives(self):
+        events, _ = self.default_events()
+        explicit = "20261101T110000Z-hit-34"
+        events[explicit] = (sidecar(explicit, utc="2026-11-01T11:00:00Z", label="true",
+                                    label_source="user"), wav_bytes())
+        with tempfile.TemporaryDirectory() as folder:
+            pull(folder, bundle(events))
+            report = station.build_report(folder, now=station.parse_utc("2026-11-02T09:30:00Z"))
+            self.assertEqual(report["real_positives"], {
+                "explicit": 1, "default_final": 1, "trainable": 2,
+                "default_pending": 1, "grace_hours": 24.0})
+            self.assertIn("Real positives for training: 2", station.report_text(report))
 
     def test_near_miss_followed_by_a_miss_press_is_not_a_negative(self):
         near = "20261101T101530Z-near-18"

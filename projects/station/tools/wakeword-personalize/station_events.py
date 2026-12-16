@@ -20,6 +20,10 @@ KINDS = ("hit", "near", "miss")
 LABELS = ("false", "true", "missed")
 OUTCOMES = ("answered", "empty_stt", "cancelled", "error", "dry_run", "arbiter_lost")
 SUSPECTED_OUTCOMES = ("empty_stt", "cancelled")
+LABEL_SOURCES = ("user", "auto", "default")
+DEFAULT_SOURCE = "default"
+DEFAULT_GRACE_HOURS = 24.0
+HIT_TARGET_GUARD_SECONDS = 0.18
 REMOTE_DIR = "/data/pulsar/wake-events"
 ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_DEST = ROOT / "local-data/datasets/station-events"
@@ -114,7 +118,7 @@ def parse_sidecar(payload, name="<sidecar>"):
     label = payload.get("label")
     _require(label is None or label in LABELS, f"{name}: unknown label {label!r}")
     source = payload.get("label_source")
-    _require(source is None or source in ("user", "auto"),
+    _require(source is None or source in LABEL_SOURCES,
              f"{name}: unknown label_source {source!r}")
     if payload.get("labeled_utc") is not None:
         parse_utc(payload["labeled_utc"], f"{name}: labeled_utc")
@@ -230,11 +234,27 @@ def save_overrides(root, labels):
     os.replace(temporary, path)
 
 
-def effective_label(event, overrides):
+def label_state(event, overrides, now=None, grace_hours=DEFAULT_GRACE_HOURS):
     override = overrides.get(event["id"])
     if override and override.get("label") in LABELS:
-        return override["label"]
-    return event["sidecar"].get("label")
+        return override["label"], "explicit"
+    sidecar = event["sidecar"]
+    label = sidecar.get("label")
+    if label is None:
+        return None, "unlabeled"
+    if sidecar.get("label_source") != DEFAULT_SOURCE:
+        return label, "explicit"
+    if grace_hours < 0:
+        raise ValueError("grace_hours must not be negative")
+    since = parse_utc(sidecar.get("labeled_utc") or sidecar["utc"])
+    elapsed = ((now or utc_now()) - since).total_seconds()
+    if elapsed >= grace_hours * 3600:
+        return label, "default_final"
+    return None, "default_pending"
+
+
+def effective_label(event, overrides, now=None, grace_hours=DEFAULT_GRACE_HOURS):
+    return label_state(event, overrides, now, grace_hours)[0]
 
 
 def set_label(root, ident, label, note=None, source="local"):
@@ -250,18 +270,19 @@ def set_label(root, ident, label, note=None, source="local"):
     return labels[ident]
 
 
-def review_queue(root):
+def review_queue(root, now=None, grace_hours=DEFAULT_GRACE_HOURS):
     overrides = load_overrides(root)
     rows = []
     for event in scan_events(root):
         sidecar = event["sidecar"]
         if sidecar["kind"] != "hit":
             continue
-        if effective_label(event, overrides) is not None:
+        label, state = label_state(event, overrides, now, grace_hours)
+        if label is not None and state != "default_final":
             continue
         if sidecar.get("outcome") not in SUSPECTED_OUTCOMES:
             continue
-        rows.append({"id": event["id"], "utc": sidecar["utc"],
+        rows.append({"id": event["id"], "utc": sidecar["utc"], "label_state": state,
                      "outcome": sidecar.get("outcome"), "dry_run": sidecar["dry_run"],
                      "score_peak": sidecar["score_peak"], "seconds": event["seconds"],
                      "wav": str(event["wav"]), "snapshot": event["snapshot"]})
@@ -435,7 +456,8 @@ def collect(host, dest=DEFAULT_DEST, key=None, runner=subprocess_runner,
     if prune_labeled:
         overrides = load_overrides(dest)
         local = scan_events(dest)
-        labeled = {event["id"] for event in local if effective_label(event, overrides)}
+        labeled = {event["id"] for event in local
+                   if label_state(event, overrides, moment)[1] in ("explicit", "default_final")}
         if labeled:
             code, _, error = runner(ssh_argv(host, key) + ["sh -s"],
                                     prune_script(labeled).encode())
@@ -497,7 +519,7 @@ def _rate(count, hours):
     return round(count / hours, 4) if hours and hours > 0 else None
 
 
-def build_report(root):
+def build_report(root, now=None, grace_hours=DEFAULT_GRACE_HOURS):
     events = scan_events(root)
     overrides = load_overrides(root)
     stats_rows = load_stats_history(root)
@@ -513,9 +535,15 @@ def build_report(root):
     totals = Counter()
     labels = Counter()
     outcomes = Counter()
+    positives = Counter()
     for event in events:
         sidecar = event["sidecar"]
-        label = effective_label(event, overrides)
+        label, state = label_state(event, overrides, now, grace_hours)
+        if sidecar["kind"] == "hit":
+            if label == "true":
+                positives["explicit" if state == "explicit" else "default_final"] += 1
+            elif state == "default_pending":
+                positives["default_pending"] += 1
         model = sidecar["model_sha256"]
         bucket = row(model)
         for key in ("events", "hits", "near", "miss", "confirmed_false",
@@ -583,6 +611,11 @@ def build_report(root):
             "snapshots": len(snapshot_dirs(root)),
             "stats_samples": len(stats_rows),
             "labels": dict(labels), "outcomes": dict(outcomes),
+            "real_positives": {"explicit": positives["explicit"],
+                               "default_final": positives["default_final"],
+                               "trainable": positives["explicit"] + positives["default_final"],
+                               "default_pending": positives["default_pending"],
+                               "grace_hours": grace_hours},
             "combined": combined,
             "models": dict(sorted(per_model.items()))}
 
@@ -602,6 +635,11 @@ def report_text(report):
              f"Near misses: {combined['near']} = {show(combined['near_per_hour'])} / h",
              f"Dry-run confirmed false: {combined['dry_run_confirmed_false']} = "
              f"{show(combined['dry_run_false_per_hour'])} / h"]
+    real = report.get("real_positives")
+    if real:
+        lines.append(f"Real positives for training: {real['trainable']} "
+                     f"(explicit {real['explicit']}, default after {real['grace_hours']:g} h "
+                     f"{real['default_final']}); pending default {real['default_pending']}")
     for model, bucket in report["models"].items():
         lines.append(f"  model {model[:12]}…: {bucket['events']} events, "
                      f"{bucket['listening_hours']:.2f} h, "
@@ -653,6 +691,21 @@ def _positive_candidate(event, split):
     }
 
 
+def _positive_entry(event, split, state, seed):
+    sidecar = event["sidecar"]
+    end = round(sidecar["pre_ms"] / 1000 - HIT_TARGET_GUARD_SECONDS, 3)
+    return {
+        "id": event["id"], "source_split": split, "block": "station",
+        "sha256": event["sha256"], "seconds": round(event["seconds"], 3),
+        "interrupted": False, "station_positive": True,
+        "targets": [{"end": end, "partition": split, "speech_style": "station"}],
+        "station_label": "true", "station_label_state": state,
+        "station_kind": sidecar["kind"], "station_outcome": sidecar.get("outcome"),
+        "station_day": sidecar["utc"][:10], "model_sha256": sidecar["model_sha256"],
+        "dry_run": sidecar["dry_run"], "split_seed": seed,
+    }
+
+
 NEAR_FOLLOWUP_SECONDS = 15
 
 
@@ -664,7 +717,7 @@ def followed_by(moment, followups, seconds=NEAR_FOLLOWUP_SECONDS):
 
 def to_manifest(root, output, include_suspected=False, near_negatives=True,
                 seed="station-events", train=0.70, val=0.15, copy_audio=True,
-                force=False):
+                force=False, now=None, grace_hours=DEFAULT_GRACE_HOURS):
     output = Path(output)
     if output.exists() and not force:
         raise FileExistsError(f"{output} exists; use --force or a new run directory")
@@ -675,7 +728,7 @@ def to_manifest(root, output, include_suspected=False, near_negatives=True,
                        if item["sidecar"]["kind"] in ("hit", "miss"))
     for event in sorted(events, key=lambda item: item["id"]):
         sidecar = event["sidecar"]
-        label = effective_label(event, overrides)
+        label, state = label_state(event, overrides, now, grace_hours)
         day = sidecar["utc"][:10]
         split = assign_split(day, seed, train, val)
         if sidecar["kind"] in ("hit", "near"):
@@ -697,6 +750,12 @@ def to_manifest(root, output, include_suspected=False, near_negatives=True,
                 else:
                     skipped.append((event["id"], "suspected false needs --include-suspected"))
                     counts["suspected_skipped"] += 1
+            elif sidecar["kind"] == "hit" and label == "true":
+                records.append(_positive_entry(event, split, state, seed))
+                counts["positive_" + ("explicit" if state == "explicit" else "default")] += 1
+            elif state == "default_pending":
+                skipped.append((event["id"], "default label inside the grace window"))
+                counts["default_pending"] += 1
             elif label in ("true", "missed"):
                 records.append(_positive_candidate(event, split))
                 counts["positive_candidate"] += 1
@@ -730,13 +789,15 @@ def to_manifest(root, output, include_suspected=False, near_negatives=True,
     manifest = {
         "schema": SCHEMA,
         "annotation": ("Station wake events: user-confirmed false hits and near misses are "
-                       "hard negatives; labelled positives are review-only regions"),
+                       "hard negatives; true hits (explicit or default after the grace window) "
+                       "are positives; missed clips are review-only regions"),
         "test_is_not_for_selection": True,
         "generated_utc": iso_utc(utc_now()),
         "station_events": {
             "source": str(root), "snapshots": [directory.name for directory in snapshot_dirs(root)],
             "seed": seed, "split": {"train": train, "val": val, "test": round(1 - train - val, 4)},
             "include_suspected": include_suspected, "near_negatives": near_negatives,
+            "grace_hours": grace_hours,
             "counts": dict(counts), "skipped": skipped,
             "recordings": str(recordings) if copy_audio else None,
         },
@@ -756,7 +817,7 @@ def cmd_collect(args):
 
 
 def cmd_report(args):
-    result = build_report(args.events)
+    result = build_report(args.events, grace_hours=args.grace_hours)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
@@ -772,7 +833,7 @@ def cmd_label(args):
 
 
 def cmd_review(args):
-    rows = review_queue(args.events)
+    rows = review_queue(args.events, grace_hours=args.grace_hours)
     if args.json:
         print(json.dumps(rows, ensure_ascii=False, indent=2))
         return
@@ -787,7 +848,8 @@ def cmd_review(args):
 def cmd_manifest(args):
     manifest = to_manifest(args.events, args.output, args.include_suspected,
                            not args.no_near_negatives, args.seed, args.train, args.val,
-                           not args.no_copy_audio, args.force)
+                           not args.no_copy_audio, args.force,
+                           grace_hours=args.grace_hours)
     print(json.dumps({"output": str(args.output),
                       "records": len(manifest["records"]),
                       "counts": manifest["station_events"]["counts"]},
@@ -819,6 +881,7 @@ def main(argv=None):
     report.add_argument("--events", required=True, type=Path)
     report.add_argument("--output", type=Path)
     report.add_argument("--json", action="store_true")
+    report.add_argument("--grace-hours", type=float, default=DEFAULT_GRACE_HOURS)
     report.set_defaults(handler=cmd_report)
 
     label = sub.add_parser("label", help="Store a local relabel; originals stay immutable")
@@ -831,6 +894,7 @@ def main(argv=None):
     review = sub.add_parser("review", help="List unlabeled suspected false hits")
     review.add_argument("--events", required=True, type=Path)
     review.add_argument("--json", action="store_true")
+    review.add_argument("--grace-hours", type=float, default=DEFAULT_GRACE_HOURS)
     review.set_defaults(handler=cmd_review)
 
     manifest = sub.add_parser("to-manifest", help="Build a manifest for finetune --extra-manifest")
@@ -844,6 +908,8 @@ def main(argv=None):
     manifest.add_argument("--val", type=float, default=0.15)
     manifest.add_argument("--no-copy-audio", action="store_true")
     manifest.add_argument("--force", action="store_true")
+    manifest.add_argument("--grace-hours", type=float, default=DEFAULT_GRACE_HOURS,
+                          help="Hours before a station default label counts as a positive")
     manifest.set_defaults(handler=cmd_manifest)
 
     calibrate = sub.add_parser("calibrate", help="Forward remaining options to calibrate.py")
