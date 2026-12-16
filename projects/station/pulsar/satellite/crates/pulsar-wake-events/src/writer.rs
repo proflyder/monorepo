@@ -424,14 +424,17 @@ mod tests {
             score_peak: 0.934,
             dry_run: false,
             samples: vec![0; 16000],
-            label: None,
-            label_source: None,
+            label: Some(crate::DEFAULT_HIT_LABEL),
+            label_source: Some(crate::DEFAULT_LABEL_SOURCE),
         };
         let id = rec.id.clone();
         w.save(&rec);
         made(&dir, &id);
         let side = w.read_sidecar(&id).unwrap();
         assert_eq!(side.kind, "hit");
+        assert_eq!(side.label.as_deref(), Some("true"));
+        assert_eq!(side.label_source.as_deref(), Some("default"));
+        assert!(side.labeled_utc.is_some());
         assert_eq!(side.outcome, None);
         assert_eq!(side.window, 10);
         assert_eq!(

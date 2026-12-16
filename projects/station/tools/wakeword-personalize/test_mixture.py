@@ -181,5 +181,21 @@ class MixtureRecipeTests(unittest.TestCase):
         self.assertEqual(sum(shares.values()), 1)
 
 
+    def test_without_synthetic_positives_real_takes_their_share(self):
+        flags = dict(hard=True, station=True, synthetic_hard=False)
+        for extra in (False, True):
+            with_synthetic = counts(extra=extra, **flags)
+            real_only = counts(extra=extra, synthetic_positives=False, **flags)
+            self.assertNotIn(('synthetic', 'train_pos'), real_only)
+            self.assertEqual(real_only[('real', 'train_pos')],
+                             with_synthetic[('real', 'train_pos')]
+                             + with_synthetic[('synthetic', 'train_pos')])
+            self.assertEqual(sum(real_only.values()), BATCH)
+        shares = finetune.mixture_shares(BATCH, synthetic_positives=False, extra=False, **flags)
+        self.assertNotIn('old_positive', shares)
+        self.assertEqual(shares['real_positive'], .5)
+        self.assertTrue(finetune.mixture_recipe(extra=False, synthetic_positives=False, **flags)
+                        .endswith("synthetic positives replaced by real and station positives"))
+
 if __name__ == '__main__':
     unittest.main()
