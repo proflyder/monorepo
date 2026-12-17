@@ -51,7 +51,7 @@ components:
         compare: version
         version_command: /data/pulsar/pulsar --version
         expected:
-          command: node platform/ci/version.mjs --unit pulsar
+          command: node platform/ci/version.mjs --unit pulsar --released
           prefix: "pulsar "
         note: build artifact, compare the computed release version
       - device: /data/pulsar/boot.sh

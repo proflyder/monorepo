@@ -92,6 +92,37 @@ test("version: a shallow clone without a parent fails instead of guessing", () =
   );
 });
 
+test("version: --released reports the release of the last unit change, not one more", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "version-released-"));
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const exec = (command, args) =>
+    execFileSync(command, args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const commit = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", file);
+  };
+  const unit = { id: "u", workdir: "unit", paths: ["unit"] };
+  try {
+    git("init", "-q");
+    commit("unit/VERSION", "1.2\n");
+    commit("unit/a", "1");
+    commit("unit/a", "2");
+    const atRelease = version.resolveVersion({ unit, exec, cwd: dir });
+    commit("other", "x");
+    commit("other", "y");
+    const later = version.resolveVersion({ unit, exec, cwd: dir });
+    const released = version.resolveVersion({ unit, exec, cwd: dir, released: true });
+    assert.equal(atRelease.version, "1.2.2");
+    assert.equal(later.version, "1.2.3");
+    assert.equal(released.version, atRelease.version);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("version: --github-output appends the step outputs to the file", () => {
   const dir = fs.mkdtempSync(path.join(require_tmpdir(), "version-out-"));
   const file = path.join(dir, "out");

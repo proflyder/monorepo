@@ -304,10 +304,11 @@ adb -s 192.0.2.13:5555 shell 'cd /data/pulsar && cp -p pulsar.prev pulsar.rollba
 бинарника супервизор сам выполняет `ctl.sh bt-restore` и при ошибке ничего не запускает
 (контракт — `projects/station/pulsar/docs/bluetooth.md`).
 
-Локальный endpointing (экспериментальный) включается только переменной
-процесса: `PULSAR_LOCAL_ENDPOINTING=1 /data/pulsar/ctl.sh reload`; reload без
-переменной выключает. Не boot-persistent; `deploy.py` модели перезапускает
-Pulsar без неё.
+Локальный endpointing (экспериментальный) задаётся ключом
+`local_endpointing=` в `/data/pulsar/state.conf` (по умолчанию `1`) и переживает
+обновление из HA, `deploy.py`, откат и reboot. Выключить — `local_endpointing=0`
+при остановленном Pulsar (`ctl.sh reload --stop`, правка, `ctl.sh reload`);
+`PULSAR_LOCAL_ENDPOINTING=0`/`1` у процесса перекрывает файл на один запуск.
 
 При возврате на stock (`ctl.sh disable` или crash-loop) снова откроется
 `quasar-server :31116` без auth — перед возвратом закрыть порт правилом INPUT.
