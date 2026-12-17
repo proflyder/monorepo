@@ -197,5 +197,34 @@ class MixtureRecipeTests(unittest.TestCase):
         self.assertTrue(finetune.mixture_recipe(extra=False, synthetic_positives=False, **flags)
                         .endswith("synthetic positives replaced by real and station positives"))
 
+
+class QwenShareTests(unittest.TestCase):
+
+    def test_qwen_takes_positive_slots_from_synthetic(self):
+        flags = dict(hard=True, station=True, synthetic_hard=False, extra=True)
+        for share, qwen in ((0.05, 3), (0.1, 6), (0.2, 13)):
+            got = counts(qwen_share=share, **flags)
+            self.assertEqual(got[('qwen', 'train_pos')], qwen)
+            self.assertEqual(got[('synthetic', 'train_pos')], 32 - qwen)
+            self.assertEqual(sum(got.values()), BATCH)
+
+    def test_zero_share_keeps_mixture(self):
+        flags = dict(hard=True, station=True, synthetic_hard=False, extra=True)
+        self.assertEqual(counts(qwen_share=0., **flags), counts(**flags))
+
+    def test_invalid_shares(self):
+        flags = dict(hard=True, station=True, synthetic_hard=False, extra=True)
+        for share in (-0.1, 0.6, 1.0):
+            with self.assertRaises(ValueError):
+                counts(qwen_share=share, **flags)
+        with self.assertRaises(ValueError):
+            counts(qwen_share=0.1, synthetic_positives=False, **flags)
+
+    def test_shares_name_qwen(self):
+        shares = finetune.mixture_shares(BATCH, hard=True, station=True, synthetic_hard=False,
+                                         extra=True, qwen_share=0.1)
+        self.assertAlmostEqual(shares['qwen_positive'], 6 / BATCH)
+
+
 if __name__ == '__main__':
     unittest.main()
