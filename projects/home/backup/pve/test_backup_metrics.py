@@ -26,22 +26,35 @@ SAMPLE = json.dumps(
         {"vmid": 100, "ctime": 1700100000, "size": 2000, "volid": "backup:backup/vzdump-qemu-100-new.vma.zst"},
         {"vmid": 101, "ctime": 1700050000, "size": 3000, "volid": "backup:backup/vzdump-qemu-101.vma.zst"},
         {"vmid": 102, "ctime": 1700060000, "size": 4000, "volid": "backup:backup/vzdump-lxc-102.tar.zst"},
+        {"vmid": 104, "ctime": 1690000000, "size": 5000, "volid": "backup:backup/vzdump-qemu-104.vma.zst"},
+    ]
+)
+
+RESOURCES = json.dumps(
+    [
+        {"vmid": 100, "name": "haos", "type": "qemu"},
+        {"vmid": 101, "name": "", "type": "qemu"},
+        {"vmid": 102, "name": "vpn", "type": "lxc"},
     ]
 )
 
 
+def is_resources(command: list[str]) -> bool:
+    return command[:3] == ["pvesh", "get", "/cluster/resources"]
+
+
 class VzdumpMetricsTests(unittest.TestCase):
     def test_parse_array_object_and_json_lines(self) -> None:
-        self.assertEqual(len(metrics.parse_pvesm_output(SAMPLE)), 4)
+        self.assertEqual(len(metrics.parse_pvesm_output(SAMPLE)), 5)
         wrapped = json.dumps({"data": json.loads(SAMPLE)})
-        self.assertEqual(len(metrics.parse_pvesm_output(wrapped)), 4)
+        self.assertEqual(len(metrics.parse_pvesm_output(wrapped)), 5)
         lines = "\n".join(json.dumps(item) for item in json.loads(SAMPLE))
-        self.assertEqual(len(metrics.parse_pvesm_output(lines)), 4)
+        self.assertEqual(len(metrics.parse_pvesm_output(lines)), 5)
         self.assertEqual(metrics.parse_pvesm_output("not json"), [])
 
     def test_newest_archive_per_guest_wins(self) -> None:
         guests = metrics.newest_per_guest(metrics.parse_pvesm_output(SAMPLE))
-        self.assertEqual(sorted(guests), [100, 101, 102])
+        self.assertEqual(sorted(guests), [100, 101, 102, 104])
         self.assertEqual(guests[100].ctime, 1700100000)
         self.assertEqual(guests[100].size, 2000)
         self.assertIn("100-new", guests[100].volid)
@@ -80,13 +93,12 @@ class VzdumpMetricsTests(unittest.TestCase):
             output = Path(tmp) / "node-exporter" / "vzdump.prom"
 
             def runner(command: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
+                if is_resources(command):
+                    return completed(command, 0, RESOURCES)
                 if command[:2] == ["pvesh", "get"] and command[2].endswith("/storage/backup/content"):
                     return completed(command, 0, SAMPLE)
-                if command[:2] == ["qm", "config"]:
-                    names = {"100": "haos", "101": "lab-k3s"}
-                    return completed(command, 0, f"name: {names.get(command[2], '')}\n")
-                if command[:2] == ["pct", "config"]:
-                    return completed(command, 0, "hostname: vpn\n")
+                if command[:3] == ["qm", "config", "101"]:
+                    return completed(command, 0, "name: lab-k3s\n")
                 raise AssertionError(command)
 
             with patch.object(metrics, "run_command", side_effect=runner):
@@ -97,7 +109,38 @@ class VzdumpMetricsTests(unittest.TestCase):
             self.assertIn('vmid="101",guest="lab-k3s"', text)
             self.assertIn('vmid="102",guest="vpn"', text)
             self.assertIn("home_vzdump_last_backup_bytes", text)
+            self.assertNotIn('vmid="104"', text)
             self.assertEqual([item.name for item in output.parent.iterdir()], ["vzdump.prom"])
+
+    def test_archives_of_deleted_guests_are_ignored(self) -> None:
+        def runner(command: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
+            if is_resources(command):
+                return completed(command, 0, json.dumps({"data": [{"vmid": 102, "name": "vpn"}]}))
+            if command[2].endswith("/storage/backup/content"):
+                return completed(command, 0, SAMPLE)
+            raise AssertionError(command)
+
+        with patch.object(metrics, "run_command", side_effect=runner):
+            guests = metrics.collect("backup")
+        self.assertEqual([(item.vmid, item.guest) for item in guests], [(102, "vpn")])
+
+    def test_only_deleted_guests_left_fails(self) -> None:
+        def runner(command: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
+            if is_resources(command):
+                return completed(command, 0, "[]")
+            return completed(command, 0, SAMPLE)
+
+        with patch.object(metrics, "run_command", side_effect=runner):
+            self.assertEqual(metrics.main(["--output", "/nonexistent/ignored.prom"]), 1)
+
+    def test_main_fails_when_cluster_resources_fail(self) -> None:
+        def runner(command: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
+            if is_resources(command):
+                return completed(command, 1)
+            return completed(command, 0, SAMPLE)
+
+        with patch.object(metrics, "run_command", side_effect=runner):
+            self.assertEqual(metrics.main(["--output", "/nonexistent/ignored.prom"]), 1)
 
     def test_main_fails_when_pvesm_fails(self) -> None:
         with patch.object(metrics, "run_command", return_value=completed([], 1)):

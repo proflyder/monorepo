@@ -112,17 +112,35 @@ def guest_name(vmid: int, volid: str) -> str:
     return str(vmid)
 
 
+def existing_guests() -> dict[int, str]:
+    result = run_command([
+        "pvesh", "get", "/cluster/resources", "--type", "vm", "--output-format", "json",
+    ])
+    if result.returncode != 0:
+        raise RuntimeError("pvesh cluster resources listing failed")
+    guests: dict[int, str] = {}
+    for item in parse_pvesm_output(result.stdout):
+        try:
+            vmid = int(item["vmid"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        guests[vmid] = str(item.get("name", "") or "")
+    return guests
+
+
 def collect(storage: str) -> list[GuestBackup]:
     node = socket.gethostname().split(".")[0]
+    present = existing_guests()
     result = run_command([
         "pvesh", "get", f"/nodes/{node}/storage/{storage}/content",
         "--content", "backup", "--output-format", "json",
     ])
     if result.returncode != 0:
         raise RuntimeError("pvesh storage content listing failed")
-    guests = newest_per_guest(parse_pvesm_output(result.stdout))
+    archives = newest_per_guest(parse_pvesm_output(result.stdout))
+    guests = {vmid: item for vmid, item in archives.items() if vmid in present}
     for item in guests.values():
-        item.guest = guest_name(item.vmid, item.volid)
+        item.guest = present[item.vmid] or guest_name(item.vmid, item.volid)
     return [guests[vmid] for vmid in sorted(guests)]
 
 
