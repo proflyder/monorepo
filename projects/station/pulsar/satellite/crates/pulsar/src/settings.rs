@@ -74,6 +74,7 @@ pub struct Settings {
     pub update_attempt: String,
     pub zigbee_role: String,
     pub zigbee_flash_failed: u32,
+    pub local_endpointing: bool,
 }
 
 impl Default for Settings {
@@ -112,6 +113,7 @@ impl Default for Settings {
             update_attempt: String::new(),
             zigbee_role: "off".into(),
             zigbee_flash_failed: 0,
+            local_endpointing: true,
         }
     }
 }
@@ -203,6 +205,7 @@ impl Settings {
                     }
                 }
                 b"led_case_color" => self.led_case_color = v,
+                b"local_endpointing" => self.local_endpointing = on,
                 b"voice_color" => self.voice_color = canonical(&VOICE_COLORS, &v, "Violet"),
                 _ => {}
             }
@@ -220,7 +223,8 @@ impl Settings {
              led_speed={}\nvoice_indication={}\nled_case_color={}\nvoice_color={}\nclock_music={}\n\
              wake_preroll={}\nclock_auto_brightness={}\nfollowup_duration_s={}\n\
              wake_event_recording={}\nwake_dry_run={}\nannounce_volume={}\nmic_gain_db={}\n\
-             wake_sound={}\nclock_colon_blink={}\nbluetooth_enabled={}\n",
+             wake_sound={}\nclock_colon_blink={}\nbluetooth_enabled={}\n\
+             local_endpointing={}\n",
             f(self.volume),
             f(self.volume_legacy),
             b(self.muted),
@@ -257,6 +261,7 @@ impl Settings {
             b(self.wake_sound),
             b(self.clock_colon_blink),
             b(self.bluetooth_enabled),
+            b(self.local_endpointing),
         )
     }
 

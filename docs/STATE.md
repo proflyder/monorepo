@@ -128,9 +128,8 @@
   релиз с вычисляемой версией (`v0.6.51`) опубликован в GHCR, на колонку не
   выкачен (`PENDING.md`). Откат — `pulsar.prev` + `ctl.sh reload`. Правила
   форка — `projects/station/pulsar/RICARDO.md`.
-- Local endpointing включается только вручную
-  (`PULSAR_LOCAL_ENDPOINTING=1 /data/pulsar/ctl.sh reload`), не переживает
-  reboot и model-only установку через `deploy.py`.
+- Local endpointing — ключ `local_endpointing=` в `state.conf`, по умолчанию
+  включён и переживает обновление, откат и reboot (`OPERATIONS.md`).
 - Wake word «Рикардо»: модель v28, cutoff 0.90 / window 10, запись
   wake-событий включена; живая приёмка v28 не пройдена. Откат —
   `projects/station/configs/wakeword-v27.json`. Подробности — `WAKE-WORD.md`.

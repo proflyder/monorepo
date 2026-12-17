@@ -241,11 +241,19 @@ pub struct Controller {
     bt_connection: Option<u64>,
 }
 
-fn local_endpointing_enabled() -> bool {
-    matches!(
-        std::env::var("PULSAR_LOCAL_ENDPOINTING").as_deref(),
-        Ok("1")
+fn local_endpointing_enabled(configured: bool) -> bool {
+    local_endpointing_choice(
+        std::env::var("PULSAR_LOCAL_ENDPOINTING").ok().as_deref(),
+        configured,
     )
+}
+
+fn local_endpointing_choice(env: Option<&str>, configured: bool) -> bool {
+    match env {
+        Some("1") => true,
+        Some("0") => false,
+        _ => configured,
+    }
 }
 
 fn clock_face(name: &str) -> pulsar_clock::ClockFace {
@@ -310,6 +318,7 @@ impl Controller {
             hw_mic_muted,
             persist_on_start,
         } = wired;
+        let local_endpointing = local_endpointing_enabled(store.local_endpointing);
         let mut c = Self {
             deps,
             rx,
@@ -330,7 +339,7 @@ impl Controller {
             run_result: None,
             call_started_ms: 0,
             hw_mic_muted,
-            local_endpointing: local_endpointing_enabled(),
+            local_endpointing,
             error_shown: false,
             pending_check: None,
             install_id: None,

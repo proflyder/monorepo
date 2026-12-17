@@ -23,7 +23,7 @@ use super::ports::{
     Sendspin, Updater,
 };
 use super::wake::ClaimToken;
-use super::{Controller, Pending, RunMetric, Tk, wiring};
+use super::{Controller, Pending, RunMetric, Tk, local_endpointing_choice, wiring};
 use crate::settings::Store;
 
 #[derive(Default)]
@@ -1954,4 +1954,14 @@ async fn spotter_pause_goes_to_the_phone_that_started_last() {
         !calls.iter().any(|c| c.starts_with("sendspin.transport")),
         "{calls:?}"
     );
+}
+
+#[test]
+fn local_endpointing_env_overrides_the_state_file() {
+    assert!(local_endpointing_choice(None, true));
+    assert!(!local_endpointing_choice(None, false));
+    assert!(local_endpointing_choice(Some("1"), false));
+    assert!(!local_endpointing_choice(Some("0"), true));
+    assert!(local_endpointing_choice(Some(""), true));
+    assert!(!local_endpointing_choice(Some("yes"), false));
 }
