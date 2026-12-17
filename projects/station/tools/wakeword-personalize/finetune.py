@@ -289,7 +289,60 @@ def feature_window_bounds(end_seconds, count, length=204):
     return (end - length, end) if end >= length else None
 
 
-def continuous_examples(audio, requests, extractor, rng, variants=32):
+class QuietFar:
+    def __init__(self, rirs, beds, share, gain_db=(-30., -10.), floor_dbfs=(-62., -48.)):
+        if not 0 <= share <= 1:
+            raise ValueError("quiet/far share must be within [0, 1]")
+        if share and (not rirs or not beds):
+            raise ValueError("quiet/far augmentation needs impulse responses and background beds")
+        if gain_db[0] > gain_db[1] or floor_dbfs[0] > floor_dbfs[1]:
+            raise ValueError("quiet/far ranges must be (low, high)")
+        self.rirs, self.beds, self.share = rirs, beds, share
+        self.gain_db, self.floor_dbfs = gain_db, floor_dbfs
+
+    @classmethod
+    def from_dirs(cls, rir_dir, background_dir, share, gain_db=(-30., -10.)):
+        import numpy as np
+        import scipy.io.wavfile as wavfile
+
+        def read(paths):
+            arrays = []
+            for path in paths:
+                rate, data = wavfile.read(str(path))
+                if rate != 16000:
+                    continue
+                data = data[:, 0] if data.ndim > 1 else data
+                if np.issubdtype(data.dtype, np.integer):
+                    data = data.astype(np.float32) / 32768.
+                arrays.append(data.astype(np.float32))
+            return arrays
+        rirs = read(sorted(Path(rir_dir).glob("*.wav"))) if rir_dir else []
+        beds = read(sorted(Path(background_dir).rglob("*.wav"))) if background_dir else []
+        return cls(rirs, [b for b in beds if len(b) >= 16000], share, gain_db)
+
+    def chosen(self, rng):
+        return self.share > 0 and float(rng.uniform(0, 1)) < self.share
+
+    def apply(self, audio, rng):
+        import numpy as np
+        from scipy.signal import fftconvolve
+        audio = np.asarray(audio, dtype=np.float32)
+        level = float(np.sqrt(np.mean(audio ** 2))) or 1.
+        rir = self.rirs[int(rng.integers(0, len(self.rirs)))]
+        wet = fftconvolve(audio, rir)[:len(audio)]
+        wet *= level / (float(np.sqrt(np.mean(wet ** 2))) or 1.)
+        wet *= 10 ** (float(rng.uniform(*self.gain_db)) / 20)
+        bed = self.beds[int(rng.integers(0, len(self.beds)))]
+        reps = int(np.ceil(len(audio) / len(bed))) + 1
+        bed = np.tile(bed, reps)
+        start = int(rng.integers(0, len(bed) - len(audio) + 1))
+        bed = bed[start:start + len(audio)]
+        floor = 32768. * 10 ** (float(rng.uniform(*self.floor_dbfs)) / 20)
+        wet += bed * floor / (float(np.sqrt(np.mean(bed ** 2))) or 1.)
+        return wet
+
+
+def continuous_examples(audio, requests, extractor, rng, variants=32, quiet_far=None):
     if any(r["partition"] not in {"train", "val"} for r in requests):
         raise ValueError("Continuous extraction accepts train/val only")
     import numpy as np
@@ -297,9 +350,16 @@ def continuous_examples(audio, requests, extractor, rng, variants=32):
         active = [r for r in requests if r["partition"] == "train" or variant == 0]
         if not active:
             continue
+        degrade = variant > 0 and quiet_far is not None and quiet_far.chosen(rng)
+        if degrade:
+            active = [r for r in active if r["partition"] == "train"]
+            if not active:
+                continue
         ratio = 1. if variant == 0 else float(rng.uniform(.95, 1.05))
-        gain = 1. if variant == 0 else float(rng.uniform(.55, 1.6))
+        gain = 1. if variant == 0 or degrade else float(rng.uniform(.55, 1.6))
         augmented = audio.astype(np.float32) * gain
+        if degrade:
+            augmented = quiet_far.apply(augmented, rng)
         if ratio != 1.:
             augmented = np.interp(np.arange(0, len(augmented), ratio), np.arange(len(augmented)), augmented)
         frames = extractor(np.clip(augmented, -32768, 32767).astype(np.int16))
@@ -325,6 +385,13 @@ def main():
                         help="Random initialization; BatchNorm learns from the full mixture")
     parser.add_argument("--extra-features", type=Path,
                         help="Directory with positive/negative train/val .npy for an additional voice")
+    parser.add_argument("--synthetic-features", type=Path,
+                        help="Directory with positive/negative train/val .npy replacing the original synthetic set")
+    parser.add_argument("--quiet-far-share", type=float, default=0.,
+                        help="Share of augmented personal-positive variants made quiet and distant")
+    parser.add_argument("--far-rir-dir", type=Path, help="Impulse responses for quiet/far variants")
+    parser.add_argument("--background-dir", type=Path, help="Background beds for quiet/far variants")
+    parser.add_argument("--quiet-gain-db", type=float, nargs=2, default=(-30., -10.))
     parser.add_argument("--extra-manifest", type=Path, action="append", default=[],
                         help="Additional schema-1 manifest (e.g. station wake events); repeatable")
     parser.add_argument("--synthetic-positives", action=argparse.BooleanOptionalAction, default=True,
@@ -363,6 +430,12 @@ def main():
         tf.config.experimental.set_memory_growth(gpu, True)
     tf.keras.utils.set_random_seed(42)
     rng = np.random.default_rng(42)
+    quiet_far = (QuietFar.from_dirs(args.far_rir_dir, args.background_dir, args.quiet_far_share,
+                                    tuple(args.quiet_gain_db))
+                 if args.quiet_far_share > 0 else None)
+    if quiet_far is not None:
+        print("QUIET_FAR", "share", args.quiet_far_share, "rirs", len(quiet_far.rirs),
+              "beds", len(quiet_far.beds), flush=True)
     spec = importlib.util.spec_from_file_location("existing_trainer", root / "train_mww.py")
     trainer = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(trainer)
@@ -434,7 +507,7 @@ def main():
                         requests.append({"end": event, "partition": part,
                                          "positive": False, "block": "hard-negative"})
             for request, frames in continuous_examples(audio, requests, trainer.extract_all_frames,
-                    rng, variants=int(e.get("augment_variants", 32))):
+                    rng, variants=int(e.get("augment_variants", 32)), quiet_far=quiet_far):
                 part = request["partition"]
                 key = part + "_pos" if request["positive"] else "hard_" + part + "_neg"
                 real[key].append(frames)
@@ -520,7 +593,8 @@ def main():
         np.save(run / (key + ".npy"), real[key])
         print("PERSONAL_FEATURES", key, real[key].shape, flush=True)
     old = root / "training/output/ru_ricardo"
-    synthetic = {key: np.load(old / "mww_features" / (name + ".npy"), mmap_mode="r")
+    synthetic_dir = args.synthetic_features or old / "mww_features"
+    synthetic = {key: np.load(synthetic_dir / (name + ".npy"), mmap_mode="r")
                  for key, name in [("train_pos", "positive_train"), ("train_neg", "negative_train"),
                                    ("val_pos", "positive_val"), ("val_neg", "negative_val")]}
     extra = None
@@ -663,6 +737,10 @@ def main():
         "synthetic_positives": synthetic_positives,
         "station_positive_records": sum(1 for e in manifest["records"] if e.get("station_positive")),
         "feature_mode": args.feature_mode,
+        "synthetic_features": str(args.synthetic_features or old / "mww_features"),
+        "quiet_far": {"share": args.quiet_far_share, "gain_db": list(args.quiet_gain_db),
+                      "rir_dir": str(args.far_rir_dir) if args.far_rir_dir else None,
+                      "background_dir": str(args.background_dir) if args.background_dir else None},
         "architecture": architecture,
         "freeze_batchnorm": args.freeze_batchnorm and not args.from_scratch,
         "frozen_batchnorm_layers": frozen_bn,

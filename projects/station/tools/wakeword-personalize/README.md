@@ -148,6 +148,53 @@ python evaluate.py --model "$PRIVATE_RUN/NEW_MODEL_mww.tflite" \
   режет окна; `reset` — только для сравнения со старым режимом.
 - Выбор по `val_loss` предварительный: после экспорта все эпохи прогоняются
   непрерывной validation против активной модели, test — один раз после выбора.
+- `--synthetic-features DIR` заменяет исходный `mww_features` (собирает
+  `synthetic_features.py`). `--quiet-far-share`, `--far-rir-dir`,
+  `--background-dir`, `--quiet-gain-db` делают долю аугментированных
+  вариантов личных позитивов тихими и дальними (RIR, ослабление, фон);
+  при `0` поведение прежнее.
+
+## Пересборка синтетических позитивов
+
+Инструменты v30; результаты и выводы — `docs/WAKE-WORD.md`, «Обучение v30».
+
+```sh
+python asr_screen.py PRIVATE_WAV_DIR --output PRIVATE/asr.jsonl --workers 8
+python stress_check.py PRIVATE/pass.json --output PRIVATE/stress.jsonl --margin 1.0
+python qwen_positives.py --models PRIVATE_QWEN_MODELS --output PRIVATE/qwen \
+  --design 7000 --batch 16 --clone-refs PRIVATE/clone-refs.txt --clones-per-ref 10
+python far_rirs.py --output PRIVATE/far-rirs --count 300
+python synthetic_features.py --trainer "$TRAINER" --config ABS/ricardo-w128.yaml \
+  --output PRIVATE/synthetic-features --train PIPER.txt:2 QWEN.txt:4 \
+  --val PIPER_VAL.txt QWEN_VAL.txt --negatives-from "$TRAINER/training/output/ru_ricardo/mww_features" \
+  --far-rir-dir PRIVATE/far-rirs --background-dir "$TRAINER/training/augmentation/background"
+python manifest_audit.py --personal-manifest RUN/manifest.json \
+  --station-manifest RUN/station-manifest.json --recordings RUN/recordings \
+  --station-asr PRIVATE/station-asr.jsonl --station-positives PRIVATE/station-positives.json \
+  --positive-recordings RUN/recordings --output NEW_RUN
+```
+
+- `asr_screen.py` — GigaAM v3 CTC int8 на CPU с предобработкой сервера
+  (resample soxr, int16, по 1 с тишины по краям). Wake word — токен
+  «рикардо» или «рекардо» после ё→е. JSONL дописывается, готовые файлы
+  пропускаются.
+- `stress_check.py` — MMS_FA alignment `rikardo`; вердикт `a`, `i`/`o` (при
+  перевесе над «а» не меньше `--margin`) или `uncertain`. Фильтровать только
+  `i`/`o`. Нужен torchaudio с CUDA.
+- `qwen_positives.py` — Qwen3-TTS VoiceDesign и клоны (`x_vector_only_mode`).
+  `--spelling plain` по умолчанию: акут ухудшает распознавание.
+  `--max-new-tokens` обязателен для пакетной генерации, без него бывают
+  бесконечные генерации. Сплит — sha256 от id или от имени референса.
+- `synthetic_features.py` режет окна как `train_mww.py` (шаг 17 кадров,
+  среднее ≥ 0.5 плюс центральное окно), val — только центральное окно.
+  Негативы — symlink на исходные.
+- `manifest_audit.py` исключает станционные записи (тишина, обрезка,
+  длинные нули, клиппинг > 5%, GigaAM слышит wake word, дубли SHA256,
+  перекрытие), добавляет станционные позитивы
+  (`--station-positive-variants`, по умолчанию 8) и `exclude_intervals`
+  для фона с wake word. Пишет `audit-report.json`.
+- GPU-задачи (Qwen, MMS_FA, обучение) запускать строго по одной: при
+  параллельной нагрузке WSL-хост уходил в BSOD 0xD1.
 
 ## Калибровка
 
