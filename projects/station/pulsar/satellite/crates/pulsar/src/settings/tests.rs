@@ -374,7 +374,7 @@ fn wake_event_switches_round_trip() {
     assert!(
         parsed
             .serialize()
-            .ends_with("clock_colon_blink=1\nbluetooth_enabled=0\n")
+            .ends_with("clock_colon_blink=1\nbluetooth_enabled=0\nlocal_endpointing=1\n")
     );
 }
 
@@ -409,7 +409,7 @@ fn announce_volume_defaults_roundtrips_and_clamps() {
     assert_eq!(st.announce_volume, 1.0);
     assert!(
         st.serialize()
-            .ends_with("clock_colon_blink=1\nbluetooth_enabled=0\n")
+            .ends_with("clock_colon_blink=1\nbluetooth_enabled=0\nlocal_endpointing=1\n")
     );
     for volume in [0.0, 0.25, 0.55, 1.0] {
         st.announce_volume = volume;
