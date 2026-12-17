@@ -69,7 +69,23 @@ export function counterRevision(exec) {
   }
 }
 
-export function resolveVersion({ unit, exec, cwd = process.cwd() }) {
+export function releasedRevision(exec, paths) {
+  const change = exec("git", ["rev-list", "-1", "--first-parent", "HEAD", "--", ...paths]).trim();
+  if (!change) {
+    throw new Error(`no first-parent commit changes ${paths.join(" ")}`);
+  }
+  try {
+    exec("git", ["rev-parse", "--verify", "--quiet", `${change}^1^{commit}`]);
+  } catch {
+    throw new Error(
+      `${change} has no parent: the version counter needs the first-parent history ` +
+        "(fetch-depth: 0 in actions/checkout)",
+    );
+  }
+  return `${change}^1`;
+}
+
+export function resolveVersion({ unit, exec, cwd = process.cwd(), released = false }) {
   const baseFile = path.join(unit.workdir, "VERSION");
   const absolute = path.join(cwd, baseFile);
   if (!fs.existsSync(absolute)) {
@@ -77,7 +93,7 @@ export function resolveVersion({ unit, exec, cwd = process.cwd() }) {
   }
   const baseText = fs.readFileSync(absolute, "utf8");
   const count = readCommitCount(exec, {
-    rev: counterRevision(exec),
+    rev: released ? releasedRevision(exec, unit.paths) : counterRevision(exec),
     paths: unit.paths,
   });
   return { ...computeVersion(baseText, count), baseText: baseText.trim(), baseFile };
@@ -126,7 +142,7 @@ async function nativeUnit(id) {
 }
 
 function parseArgs(argv) {
-  const args = { unit: "", published: "", json: false, githubOutput: false };
+  const args = { unit: "", published: "", json: false, githubOutput: false, released: false };
   for (let index = 0; index < argv.length; index += 1) {
     switch (argv[index]) {
       case "--unit":
@@ -136,6 +152,9 @@ function parseArgs(argv) {
       case "--published":
         args.published = argv[index + 1];
         index += 1;
+        break;
+      case "--released":
+        args.released = true;
         break;
       case "--json":
         args.json = true;
@@ -162,7 +181,7 @@ export async function main(argv = process.argv.slice(2)) {
     return 0;
   }
   const unit = await nativeUnit(args.unit);
-  const result = resolveVersion({ unit, exec });
+  const result = resolveVersion({ unit, exec, released: args.released });
   if (args.json) {
     process.stdout.write(
       `${JSON.stringify({

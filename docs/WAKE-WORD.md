@@ -282,7 +282,7 @@ Rust (`rust-toolchain.toml`), zig и sendspin-cpp Bazel скачивает по
 ## Установка и откат
 
 - Модель — `deploy.py` (`wakeword-personalize/README.md`, «Model-only deploy
-  и откат»); после него вернуть `PULSAR_LOCAL_ENDPOINTING=1 /data/pulsar/ctl.sh reload`.
+  и откат»); local endpointing остаётся включённым (`local_endpointing=` в `state.conf`).
 - Бинарник — `pulsar.prev` (`OPERATIONS.md`); `ctl.sh disable` возвращает
   `maind`, `enable` — Pulsar.
 

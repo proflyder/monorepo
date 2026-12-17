@@ -500,5 +500,18 @@ fn bluetooth_defaults_off_and_persists_enabled() {
     let mut restored = Settings::default();
     restored.parse(s.serialize().as_bytes());
     assert!(restored.bluetooth_enabled);
-    assert!(restored.serialize().ends_with("bluetooth_enabled=1\n"));
+    assert!(restored.serialize().contains("\nbluetooth_enabled=1\n"));
+}
+
+#[test]
+fn local_endpointing_defaults_on_and_persists_disabled() {
+    let mut s = Settings::default();
+    s.parse(b"volume2=0.2\n");
+    assert!(s.local_endpointing, "old files enable local endpointing");
+    s.parse(b"local_endpointing=0\n");
+    assert!(!s.local_endpointing);
+    let mut restored = Settings::default();
+    restored.parse(s.serialize().as_bytes());
+    assert!(!restored.local_endpointing);
+    assert!(restored.serialize().ends_with("local_endpointing=0\n"));
 }
