@@ -22,7 +22,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -36,9 +39,11 @@ import java.util.concurrent.Executors
 @Config(sdk = [35])
 class StationMediaControlsThreadTest {
     private val context: Context = RuntimeEnvironment.getApplication()
+    private val manager = context.getSystemService(NotificationManager::class.java)
     private val background = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val failures = CopyOnWriteArrayList<Throwable>()
     private val scope = CoroutineScope(SupervisorJob() + background + CoroutineExceptionHandler { _, error -> failures += error })
+    private val playing = PlayerState(loading = false, player = MusicFakes.playing)
 
     @After
     fun tearDown() {
@@ -48,34 +53,102 @@ class StationMediaControlsThreadTest {
 
     @Test
     fun sessionIsBuiltOnMainWhenStateArrivesFromBackgroundThread() {
-        val player = FakeMusicPlayer(PlayerState(loading = false, player = MusicFakes.playing))
-        StationMediaControls(context, player, GrantedPermission, IntentToken(context), scope, Dispatchers.Main).start()
+        controls(FakeMusicPlayer(playing)).start()
 
-        val manager = context.getSystemService(NotificationManager::class.java)
-        val posted = awaitNotification(manager)
+        val posted = awaitNotification()
 
         assertEquals(emptyList<Throwable>(), failures.toList())
         assertNotNull(posted)
     }
 
-    private fun awaitNotification(manager: NotificationManager): Notification? =
-        generateSequence { poll(manager) }.take(ATTEMPTS).firstOrNull { it.done }?.notification
+    @Test
+    fun startDuringAppStartIsIdempotentAndPostsOnce() {
+        val controls = controls(FakeMusicPlayer(playing))
+        controls.start()
+        controls.start()
 
-    private fun poll(manager: NotificationManager): Poll {
-        shadowOf(Looper.getMainLooper()).idle()
-        val found = shadowOf(manager).getNotification(PlayerNotification.NOTIFICATION_ID)
-        if (found == null && failures.isEmpty()) Thread.sleep(POLL_MS)
-        return Poll(found, found != null || failures.isNotEmpty())
+        assertNotNull(awaitNotification())
+        assertEquals(1, shadowOf(manager).allNotifications.size)
+        assertEquals(emptyList<Throwable>(), failures.toList())
     }
 
-    private data class Poll(val notification: Notification?, val done: Boolean)
+    @Test
+    fun inactiveStateReleasesSessionAndCancelsNotification() {
+        val player = FakeMusicPlayer(playing)
+        controls(player).start()
+        assertNotNull(awaitNotification())
+
+        player.state.value = PlayerState(loading = false)
+
+        assertTrue(awaitCancelled())
+        assertEquals(emptyList<Throwable>(), failures.toList())
+    }
+
+    @Test
+    fun ownerRenderFromThreadWithoutLooperRunsOnMain() {
+        val owner = MediaSessionOwner(context, GrantedPermission, IntentToken(context), {})
+
+        val error = onPlainThread { owner.render(MediaSnapshot(playing, null)) }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(error)
+        assertTrue(owner.active)
+        assertNotNull(shadowOf(manager).getNotification(PlayerNotification.NOTIFICATION_ID))
+    }
+
+    @Test
+    fun sessionRefusesToBeBuiltOffMain() {
+        val error = onPlainThread { StationSession(context, MainThread()) {} }
+
+        assertTrue(error is IllegalStateException)
+    }
+
+    @Test
+    fun ownerStopFromBackgroundClearsSession() {
+        val owner = MediaSessionOwner(context, GrantedPermission, IntentToken(context), {})
+        owner.render(MediaSnapshot(playing, null))
+
+        onPlainThread(owner::stop)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(owner.active)
+        assertNull(shadowOf(manager).getNotification(PlayerNotification.NOTIFICATION_ID))
+    }
+
+    private fun controls(player: MusicPlayer) =
+        StationMediaControls(context, player, GrantedPermission, IntentToken(context), scope, Dispatchers.Main.immediate)
+
+    private fun onPlainThread(block: () -> Unit): Throwable? {
+        var error: Throwable? = null
+        val thread = Thread { error = runCatching(block).exceptionOrNull() }
+        thread.start()
+        thread.join()
+        return error
+    }
+
+    private fun awaitNotification(): Notification? =
+        awaitUntil { shadowOf(manager).getNotification(PlayerNotification.NOTIFICATION_ID) != null }
+            .let { shadowOf(manager).getNotification(PlayerNotification.NOTIFICATION_ID) }
+
+    private fun awaitCancelled(): Boolean =
+        awaitUntil { shadowOf(manager).getNotification(PlayerNotification.NOTIFICATION_ID) == null }
+
+    private fun awaitUntil(condition: () -> Boolean): Boolean =
+        generateSequence { poll(condition) }.take(ATTEMPTS).any { it }
+
+    private fun poll(condition: () -> Boolean): Boolean {
+        shadowOf(Looper.getMainLooper()).idle()
+        val done = condition() || failures.isNotEmpty()
+        if (!done) Thread.sleep(POLL_MS)
+        return done
+    }
 
     private object GrantedPermission : NotificationPermission {
         override fun granted(): Boolean = true
     }
 
     private class FakeMusicPlayer(initial: PlayerState) : MusicPlayer {
-        override val state: StateFlow<PlayerState> = MutableStateFlow(initial)
+        override val state = MutableStateFlow(initial)
         override val artwork: StateFlow<Artwork?> = MutableStateFlow(null)
 
         override fun refresh() = Unit
