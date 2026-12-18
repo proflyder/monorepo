@@ -601,6 +601,26 @@ export const config = {
     },
 
     {
+      id: "bulb-engine",
+      platform: "bazel",
+      title: "solutions/bulb/engine (native wgpu wallpaper engine, HUD, snapshot, Windows compile check)",
+      paths: ["solutions/bulb/**"],
+      bazel: {
+        roots: ["//solutions/bulb/engine"],
+        test_targets: [
+          "//solutions/bulb/engine:unit_tests",
+          "//solutions/bulb/engine:snapshot_test",
+          "//solutions/bulb/engine:clippy",
+          "//solutions/bulb/engine:rustfmt",
+        ],
+        build_targets: [
+          "//solutions/bulb/engine:bulb-engine",
+          "//solutions/bulb/engine:bulb_engine_windows_check",
+        ],
+      },
+    },
+
+    {
       id: "bulb-android",
       platform: "android",
       title: "solutions/bulb/android (Bulb Android library, JNI bridge built from source)",

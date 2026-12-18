@@ -20,6 +20,7 @@ members = [
     "solutions/secrets-gateway/crates/*",
     "solutions/agent-host/crates/*",
     "solutions/bulb",
+    "solutions/bulb/engine",
 ]
 exclude = ["solutions/bulb/native"]
 resolver = "3"

@@ -1,0 +1,102 @@
+load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+PACKAGE_VERSION = "0.1.0"
+
+DEPS = [
+    "//solutions/bulb",
+    "@crates//:anyhow",
+    "@crates//:bytemuck",
+    "@crates//:clap",
+    "@crates//:cosmic-text",
+    "@crates//:jiff",
+    "@crates//:png",
+    "@crates//:pollster",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:tiny-skia",
+    "@crates//:toml",
+    "@crates//:ureq",
+    "@crates//:wgpu",
+    "@crates//:winit",
+]
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rust_library(
+    name = "bulb_engine",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/main.rs"],
+    ),
+    compile_data = glob(["src/**/*.wgsl"]) + [
+        "//solutions/bulb:hud_fixtures",
+        "//solutions/bulb:shaders",
+    ],
+    crate_name = "bulb_engine",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = PACKAGE_VERSION,
+    deps = DEPS,
+)
+
+rust_binary(
+    name = "bulb-engine",
+    srcs = ["src/main.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = PACKAGE_VERSION,
+    deps = DEPS + [":bulb_engine"],
+)
+
+platform_transition_filegroup(
+    name = "bulb_engine_windows_check",
+    srcs = [":bulb_engine"],
+    target_platform = "//platform/bazel/windows:x86_64_windows",
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    crate = ":bulb_engine",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS,
+)
+
+rust_test(
+    name = "snapshot_test",
+    size = "medium",
+    srcs = ["tests/snapshot.rs"],
+    compile_data = ["//solutions/bulb:hud_fixtures"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + [":bulb_engine"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = [
+        ":bulb-engine",
+        ":bulb_engine",
+        ":snapshot_test",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = [
+        ":bulb-engine",
+        ":bulb_engine",
+        ":snapshot_test",
+    ],
+)
