@@ -634,3 +634,80 @@ async fn completions_stream_speaks_only_the_final_reply() {
         .collect();
     assert_eq!(content, "Could not reach the phone.");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn smoke_treats_provider_quota_as_degraded_without_retrying() {
+    use agent_host::runner::{Event, FailureKind};
+    let server = start_scripted(
+        None,
+        &[agent_host::fake::FakeReply::Events(vec![Event::failed(
+            FailureKind::RateLimited,
+            "usage limit reached",
+        )])],
+    )
+    .await;
+    let options = agent_host::smoke::SmokeOptions {
+        url: server.base.clone(),
+        key: KEY.to_owned(),
+        text: "ping".into(),
+        timeout: Duration::from_secs(10),
+        retry_window: Duration::from_secs(600),
+    };
+    let started = std::time::Instant::now();
+    assert_eq!(
+        agent_host::smoke::run(&options).await,
+        Ok(agent_host::smoke::Outcome::Degraded(
+            agent_host::smoke::PROVIDER_QUOTA
+        ))
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn smoke_still_fails_on_auth_and_agent_errors() {
+    use agent_host::runner::{Event, FailureKind};
+    for kind in [FailureKind::Auth, FailureKind::Crash] {
+        let server = start_scripted(
+            None,
+            &[agent_host::fake::FakeReply::Events(vec![Event::failed(
+                kind, "boom",
+            )])],
+        )
+        .await;
+        let options = agent_host::smoke::SmokeOptions {
+            url: server.base.clone(),
+            key: KEY.to_owned(),
+            text: "ping".into(),
+            timeout: Duration::from_secs(10),
+            retry_window: Duration::ZERO,
+        };
+        let error = agent_host::smoke::run(&options).await.unwrap_err();
+        assert!(error.contains("agent failure"), "{error}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn non_stream_completion_reports_failure_kind() {
+    use agent_host::runner::{Event, FailureKind};
+    let server = start_scripted(
+        None,
+        &[agent_host::fake::FakeReply::Events(vec![Event::failed(
+            FailureKind::RateLimited,
+            "usage limit reached",
+        )])],
+    )
+    .await;
+    let body = json!({ "model": "agent", "messages": [{ "role": "user", "content": "hi" }] });
+    let reply: Value = completion(&server, &body)
+        .await
+        .text()
+        .await
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(reply["agent_failure"]["kind"], "rate_limited");
+    assert_eq!(
+        reply["choices"][0]["message"]["content"],
+        "The agent usage limit is reached; try again later."
+    );
+}
