@@ -185,6 +185,13 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     );
                     Ok(ExitCode::SUCCESS)
                 }
+                Ok(agent_host::smoke::Outcome::Degraded(reason)) => {
+                    println!(
+                        "{}",
+                        serde_json::json!({ "ok": true, "degraded": reason, "warning": "provider usage limit reached; health passed, turn not verified" })
+                    );
+                    Ok(ExitCode::SUCCESS)
+                }
                 Err(error) => {
                     println!("{}", serde_json::json!({ "ok": false, "error": error }));
                     Ok(ExitCode::FAILURE)

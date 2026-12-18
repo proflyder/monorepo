@@ -72,7 +72,10 @@ Telegram) и `personal` (личный, cli-rpc, MCP к HA, Music Assistant и in
 - Смоук: Helm `post-install,post-upgrade` Job из того же образа,
   `agent-host smoke` — `GET /health`, затем короткий chat completion с
   bearer-ключом. Если `login: required`, ход пропускается и смоук успешен с
-  предупреждением, поэтому первый деплой до входа не откатывается. Провал
+  предупреждением, поэтому первый деплой до входа не откатывается.
+  Лимит провайдера (usage/rate limit) тоже не откатывает деплой: смоук
+  успешен с событием `smoke_degraded` (`reason: provider_quota`), без
+  повторов completion. Провал
   смоука откатывает `HelmRelease` (`upgrade.remediation.strategy: rollback`).
 
 ## Ручные шаги владельца

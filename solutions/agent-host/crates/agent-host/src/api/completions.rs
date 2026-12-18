@@ -196,6 +196,7 @@ pub async fn chat_completions(
     if !request.stream {
         let mut text = String::new();
         let mut usage = None;
+        let mut failure = None;
         while let Some(event) = events.recv().await {
             match event {
                 Event::Completed {
@@ -209,20 +210,24 @@ pub async fn chat_completions(
                 }
                 Event::Failed { kind, message } => {
                     text = failure_text(kind, &message);
+                    failure = Some(kind);
                     break;
                 }
                 _ => {}
             }
         }
-        return Json(json!({
+        let mut body = json!({
             "id": id,
             "object": "chat.completion",
             "created": created,
             "model": model,
             "choices": [{ "index": 0, "message": { "role": "assistant", "content": text }, "finish_reason": "stop" }],
             "usage": usage_json(usage.as_ref()),
-        }))
-        .into_response();
+        });
+        if let Some(kind) = failure {
+            body["agent_failure"] = json!({ "kind": kind });
+        }
+        return Json(body).into_response();
     }
     let (frames, receiver) = sse::channel();
     tokio::spawn(async move {
