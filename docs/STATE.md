@@ -130,9 +130,11 @@
   форка — `projects/station/pulsar/RICARDO.md`.
 - Local endpointing — ключ `local_endpointing=` в `state.conf`, по умолчанию
   включён и переживает обновление, откат и reboot (`OPERATIONS.md`).
-- Wake word «Рикардо»: модель v28, cutoff 0.90 / window 10, запись
-  wake-событий включена; живая приёмка v28 не пройдена. Откат —
-  `projects/station/configs/wakeword-v27.json`. Подробности — `WAKE-WORD.md`.
+- Wake word «Рикардо»: с 2026-12-18 модель v32 (временный ансамбль v28 +
+  рецепт v29 в одном tflite), cutoff 0.88 / window 8, запись wake-событий
+  включена; живая приёмка v32 не пройдена. CPU Pulsar 39,4% одного ядра
+  против 38,3% с v28. Откат — `projects/station/configs/wakeword-v28.json`.
+  Подробности — `WAKE-WORD.md`.
 - BLE gateway `Station-Gateway` (`/data/quasar/ble-gateway`): сборка на
   устройстве старше исправления версии и отвечает `ble-gateway 0.0.0`.
   Обновление — `STATION-SOFTWARE.md`.
