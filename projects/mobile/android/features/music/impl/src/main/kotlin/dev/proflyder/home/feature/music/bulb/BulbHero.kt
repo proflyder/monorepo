@@ -2,13 +2,13 @@ package dev.proflyder.home.feature.music.bulb
 
 import android.app.ActivityManager
 import android.content.Context
-import android.content.res.ColorStateList
 import android.opengl.GLSurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.annotation.ColorInt
+import dev.proflyder.home.feature.music.impl.R
 
 internal interface BulbHero {
     fun show(scene: BulbScene)
@@ -28,6 +28,9 @@ internal fun bulbHeroIn(
     else -> PosterBulbHero(poster)
 }
 
+private fun lookOf(context: Context): BulbLook =
+    BulbLook(reflections = context.resources.getBoolean(R.bool.music_bulb_reflections))
+
 private fun supportsBulb(context: Context): Boolean {
     val manager = context.getSystemService(ActivityManager::class.java) ?: return false
     if (manager.deviceConfigurationInfo.reqGlEsVersion < GLES_3) return false
@@ -38,7 +41,7 @@ private const val GLES_3 = 0x30000
 private const val BRIDGE = "bulb_bridge"
 
 private class GlBulbHero(private val host: FrameLayout, poster: ImageView, background: Int, live: LiveControls) : BulbHero {
-    private val renderer = BulbRenderer(host.context.assets, background, live)
+    private val renderer = BulbRenderer(host.context.assets, background, live, lookOf(host.context))
     private val view = GLSurfaceView(host.context).apply {
         setEGLContextClientVersion(GLES_VERSION)
         setEGLConfigChooser(COLOR_BITS, COLOR_BITS, COLOR_BITS, COLOR_BITS, 0, 0)
@@ -84,11 +87,7 @@ private class GlBulbHero(private val host: FrameLayout, poster: ImageView, backg
 }
 
 private class PosterBulbHero(private val poster: ImageView) : BulbHero {
-    private val themed = poster.imageTintList
-
-    override fun show(scene: BulbScene) {
-        poster.imageTintList = scene.palette?.let { ColorStateList.valueOf(it.colors.first()) } ?: themed
-    }
+    override fun show(scene: BulbScene) = Unit
 
     override fun setActive(active: Boolean) = Unit
 

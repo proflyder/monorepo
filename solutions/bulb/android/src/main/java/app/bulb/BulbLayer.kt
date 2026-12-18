@@ -5,13 +5,17 @@ import android.opengl.GLES30 as GL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-class BulbLayer(assets: AssetManager, ribbon: Boolean = false) : java.io.Closeable {
+class BulbLayer private constructor(assets: AssetManager, name: String, private val vertices: Int) : java.io.Closeable {
+    constructor(assets: AssetManager, ribbon: Boolean = false) : this(assets, if (ribbon) "ribbon" else "tide", if (ribbon) 3 else 72)
+
+    companion object {
+        fun spill(assets: AssetManager): BulbLayer = BulbLayer(assets, "spill", 3)
+    }
+
     private var program = GL.glCreateProgram()
     private val ubo = IntArray(1)
     private val data = ByteBuffer.allocateDirect(256).order(ByteOrder.nativeOrder()).asFloatBuffer()
-    private val vertices = if (ribbon) 3 else 72
     init {
-        val name = if (ribbon) "ribbon" else "tide"
         val ok = IntArray(1)
         try {
             for ((type, suffix) in listOf(GL.GL_VERTEX_SHADER to "vert", GL.GL_FRAGMENT_SHADER to "frag")) {

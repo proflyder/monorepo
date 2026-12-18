@@ -4,8 +4,20 @@ class Motion(rate: Int, private val channels: Int) : java.io.Closeable {
     companion object {
         const val CONTROLS = 10
         const val SNAPSHOT = 64
+        const val LOOK = 6
+        const val PALETTE = 9
+        const val PLACE = 4
+        private const val GREY = -4
         init { System.loadLibrary("bulb_bridge") }
         fun external(): Motion = Motion(0, 0)
+
+        @JvmStatic
+        private external fun spillNative(uniforms: FloatArray, place: FloatArray, output: FloatArray): Int
+
+        fun spill(uniforms: FloatArray, place: FloatArray, output: FloatArray) {
+            require(uniforms.size == SNAPSHOT && place.size == PLACE && output.size == SNAPSHOT)
+            check(spillNative(uniforms, place, output) == 0)
+        }
     }
     private val owner = Thread.currentThread()
     private external fun create(rate: Int, channels: Int): Long
@@ -21,6 +33,33 @@ class Motion(rate: Int, private val channels: Int) : java.io.Closeable {
     fun controls(values: FloatArray) {
         require(channels == 0 && values.size == CONTROLS)
         check(controlsNative(current(), values) == 0)
+    }
+    private external fun gapNative(id: Long): Int
+    fun gap() {
+        require(channels == 0)
+        check(gapNative(current()) == 0)
+    }
+    private external fun lookNative(id: Long, values: FloatArray): Int
+    fun look(values: FloatArray) {
+        require(values.size == LOOK)
+        check(lookNative(current(), values) == 0)
+    }
+    private external fun paletteNative(id: Long, rgb: FloatArray, fadeMs: Int): Int
+    fun palette(rgb: FloatArray, fadeMs: Int) {
+        require(rgb.size == PALETTE && fadeMs >= 0)
+        check(paletteNative(current(), rgb, fadeMs) == 0)
+    }
+    private external fun trackNative(id: Long, key: ByteArray, playing: Boolean, loudness: Float): Int
+    fun track(key: String, playing: Boolean, loudness: Float) {
+        require(loudness in 0f..1f)
+        check(trackNative(current(), key.encodeToByteArray(), playing, loudness) == 0)
+    }
+    private external fun artworkNative(id: Long, argb: IntArray, width: Int, height: Int): Int
+    fun artwork(argb: IntArray, width: Int, height: Int): Boolean {
+        require(argb.size == width * height)
+        val code = artworkNative(current(), argb, width, height)
+        check(code == 0 || code == GREY)
+        return code == 0
     }
     private external fun sampleNative(id: Long, us: Long, aspect: Float, output: FloatArray): Int
     private var handle = create(rate, channels).also { require(it != 0L) }

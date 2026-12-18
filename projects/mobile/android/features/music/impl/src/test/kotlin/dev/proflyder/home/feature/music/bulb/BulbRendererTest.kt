@@ -8,19 +8,21 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import kotlin.concurrent.thread
-import kotlin.math.PI
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class BulbRendererTest {
     private val motions = mutableListOf<CountingMotion>()
     private val layers = mutableListOf<CountingLayer>()
+    private val spills = mutableListOf<CountingLayer>()
     private val renderer = BulbRenderer(
         assets = RuntimeEnvironment.getApplication().assets,
         background = Color.BLACK,
         live = LiveControls { false },
         motions = { CountingMotion().also(motions::add) },
         layers = { CountingLayer().also(layers::add) },
+        spills = { CountingLayer().also(spills::add) },
+        spillPort = SpillPort { _, _, _ -> },
     )
 
     @Test
@@ -33,6 +35,22 @@ class BulbRendererTest {
         onGlThread { renderer.release() }
         assertEquals(false, motions[1].closed)
         assertEquals(listOf(true, true), layers.map { it.closed })
+        assertEquals(listOf(true, true), spills.map { it.closed })
+    }
+
+    @Test
+    fun reflectionsOffSkipsTheSpillLayer() {
+        val plain = BulbRenderer(
+            assets = RuntimeEnvironment.getApplication().assets,
+            background = Color.BLACK,
+            live = LiveControls { false },
+            look = BulbLook(reflections = false),
+            motions = { CountingMotion() },
+            layers = { CountingLayer() },
+            spills = { CountingLayer().also(spills::add) },
+        )
+        onGlThread { plain.onSurfaceCreated(null, null) }
+        assertEquals(0, spills.size)
     }
 
     @Test
@@ -47,31 +65,20 @@ class BulbRendererTest {
         assertEquals(listOf(true, true), layers.map { it.closed })
     }
 
-    @Test
-    fun tintRotatesTheFirstThreeColorsAroundTheGreyAxis() {
-        val palette = BulbPalette(listOf(Color.RED, Color.GREEN, Color.BLUE, Color.WHITE))
-        val snapshot = FloatArray(SNAPSHOT)
-        snapshot[HUE_SLOT] = (2 * PI / 3).toFloat()
-        palette.writeTinted(snapshot)
-        assertColor(listOf(0f, 1f, 0f), snapshot, 48)
-        assertColor(listOf(0f, 0f, 1f), snapshot, 52)
-        assertColor(listOf(1f, 0f, 0f), snapshot, 56)
-        assertColor(listOf(1f, 1f, 1f), snapshot, 60)
-        snapshot[HUE_SLOT] = 0f
-        palette.writeTinted(snapshot)
-        assertColor(listOf(1f, 0f, 0f), snapshot, 48)
-    }
-
-    private fun assertColor(expected: List<Float>, snapshot: FloatArray, slot: Int) {
-        expected.forEachIndexed { index, value -> assertEquals(value, snapshot[slot + index], TOLERANCE) }
-    }
-
     private fun onGlThread(block: () -> Unit) = thread(block = block).join()
 
     private class CountingMotion : MotionPort {
         var closed = false
 
         override fun controls(values: FloatArray) = Unit
+
+        override fun gap() = Unit
+
+        override fun look(values: FloatArray) = Unit
+
+        override fun track(key: String, playing: Boolean, loudness: Float) = Unit
+
+        override fun artwork(pixels: ArtworkPixels): Boolean = true
 
         override fun sample(timeUs: Long, aspect: Float, output: FloatArray): Boolean = true
 
@@ -88,11 +95,5 @@ class BulbRendererTest {
         override fun close() {
             closed = true
         }
-    }
-
-    private companion object {
-        const val SNAPSHOT = 64
-        const val HUE_SLOT = 15
-        const val TOLERANCE = 1e-5f
     }
 }

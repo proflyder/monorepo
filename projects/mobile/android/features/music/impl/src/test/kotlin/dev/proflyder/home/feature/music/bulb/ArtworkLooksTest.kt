@@ -16,18 +16,19 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ArtworkLooksTest {
-    private val looks = PaletteArtworkLooks(Dispatchers.Unconfined)
+    private val looks = SampledArtworkLooks(Dispatchers.Unconfined)
 
     @Test
-    fun artworkGivesFourColors() = runBlocking {
+    fun artworkIsSampledForTheCorePalette() = runBlocking {
         val look = looks.lookOf(Artwork("a1", MusicFakes.artworkBytes()))
         assertEquals("a1", look.artwork?.version)
-        assertEquals(BulbPalette.SIZE, look.palette?.colors?.size)
+        assertEquals("a1", look.pixels?.version)
+        assertEquals(SampledArtworkLooks.SIDE * SampledArtworkLooks.SIDE, look.pixels?.argb?.size)
     }
 
     @Test
-    fun brokenOrMissingArtworkKeepsTheDefaultPalette() = runBlocking {
-        assertNull(looks.lookOf(Artwork("bad", byteArrayOf(1, 2, 3))).palette)
+    fun brokenOrMissingArtworkLeavesTheFallbackToTheCore() = runBlocking {
+        assertNull(looks.lookOf(Artwork("bad", byteArrayOf(1, 2, 3))).pixels)
         assertEquals(ArtworkLook(), looks.lookOf(null))
     }
 }

@@ -6,7 +6,7 @@
    "consumer": "CI android-app (OIDC) + android-distribute (OIDC)"
   },
   "ci/deploy-station": {
-   "purpose": "Pulsar rollout through HA (url, token, firmware entity)",
+   "purpose": "Pulsar rollout through HA (url, token, firmware entity, motion stream allow list)",
    "consumer": "CI deploy-station (OIDC)"
   },
   "ci/test": {
@@ -503,6 +503,12 @@
    "file": "ci/pulsar/ha_url",
    "path": "ci/deploy-station",
    "field": "ha_url",
+   "encoding": "text"
+  },
+  {
+   "file": "ci/pulsar/motion_allow",
+   "path": "ci/deploy-station",
+   "field": "motion_allow",
    "encoding": "text"
   },
   {

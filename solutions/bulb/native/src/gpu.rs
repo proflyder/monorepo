@@ -1,6 +1,8 @@
 use super::Result;
 use std::sync::Arc;
 use wgpu as w;
+
+const BULB_RADIUS: f32 = 0.68;
 use winit::{dpi::PhysicalSize, window::Window};
 
 pub struct Renderer {
@@ -11,6 +13,9 @@ pub struct Renderer {
     pipeline: w::RenderPipeline,
     uniform: w::Buffer,
     bindings: w::BindGroup,
+    spill: w::RenderPipeline,
+    spill_uniform: w::Buffer,
+    spill_bindings: w::BindGroup,
     resample: w::RenderPipeline,
     target: Option<(w::TextureView, w::BindGroup)>,
     scale: u32,
@@ -105,6 +110,25 @@ impl Renderer {
             include_str!("../../shaders/tide.wgsl"),
         );
         let resample = pipeline(&device, config.format, include_str!("resample.wgsl"));
+        let spill = pipeline(
+            &device,
+            config.format,
+            include_str!("../../shaders/spill.wgsl"),
+        );
+        let spill_uniform = device.create_buffer(&w::BufferDescriptor {
+            label: Some("Spill"),
+            size: 256,
+            mapped_at_creation: false,
+            usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
+        });
+        let spill_bindings = device.create_bind_group(&w::BindGroupDescriptor {
+            label: None,
+            layout: &spill.get_bind_group_layout(0),
+            entries: &[w::BindGroupEntry {
+                binding: 0,
+                resource: spill_uniform.as_entire_binding(),
+            }],
+        });
         let bindings = device.create_bind_group(&w::BindGroupDescriptor {
             label: None,
             layout: &material.get_bind_group_layout(0),
@@ -122,6 +146,9 @@ impl Renderer {
             resample,
             uniform,
             bindings,
+            spill,
+            spill_uniform,
+            spill_bindings,
             target: None,
             scale: 100,
         })
@@ -224,6 +251,14 @@ impl Renderer {
     ) {
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::cast_slice(values));
+        let aspect = values[0];
+        let reflections = values[46] > 0.;
+        let place = [0., 0., BULB_RADIUS * aspect.min(1.), aspect];
+        self.queue.write_buffer(
+            &self.spill_uniform,
+            0,
+            bytemuck::cast_slice(&bulb::spill(values, place)),
+        );
         let mut draw =
             |view: &w::TextureView, pipeline: &w::RenderPipeline, group: &w::BindGroup| {
                 let mut p = encoder.begin_render_pass(&w::RenderPassDescriptor {
@@ -251,6 +286,11 @@ impl Renderer {
                     }),
                     occlusion_query_set: None,
                 });
+                if reflections && std::ptr::eq(pipeline, &self.pipeline) {
+                    p.set_pipeline(&self.spill);
+                    p.set_bind_group(0, &self.spill_bindings, &[]);
+                    p.draw(0..3, 0..1);
+                }
                 p.set_pipeline(pipeline);
                 if std::ptr::eq(pipeline, &self.pipeline) {
                     let size = clocks.map(|(_, _, size)| size).unwrap_or_else(|| {

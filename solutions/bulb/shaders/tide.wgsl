@@ -54,7 +54,7 @@ fn pulses(x:f32)->vec2f{
  let surge=amp*(hit.x-hit.y);
  let tide=0.68*motion.y+0.29*motion.x;
  let tilt=0.31*sin(slow*0.59-t*0.44)+0.19*hit.w+0.18*sin(0.57*t)+0.19*detail.z+0.13*sin(t*0.83);
- let p=rot(input.uv,0.57+tilt+0.10*tide)/(1.+0.043*bass+0.044*motion.x);
+ let p=rot(input.uv,0.57+tilt+0.10*tide)/(1.+0.043*bass+0.044*motion.x+scene.data[11].x);
  let r=length(p);
  let n=p/max(r,0.001);
  let k=rot(n,t*0.39+0.16*tide);
