@@ -245,6 +245,11 @@ crate.from_cargo(
         "x86_64-unknown-linux-musl",
     ],
 )
+crate.annotation(
+    crate = "windows-targets",
+    rustc_flags = ["--cfg=windows_raw_dylib"],
+    version = "0.52.6",
+)
 use_repo(crate, "crates")
 
 bazel_dep(name = "rules_android", version = "0.8.1")

@@ -30,7 +30,7 @@ test("rebuild: --all selects images, native units and the station", () => {
   const plan = rebuild.plan(config, { all: true, groups: [], units: "" });
   assert.deepEqual(plan.ids, rebuild.deployableIds(config));
   assert.ok(plan.images.some((entry) => entry.id === "scheduler"));
-  assert.deepEqual(plan.native.map((entry) => entry.id), ["logon-provider", "pulsar"]);
+  assert.deepEqual(plan.native.map((entry) => entry.id), ["bulb-engine-windows", "logon-provider", "pulsar"]);
   assert.equal(plan.station, true);
 });
 

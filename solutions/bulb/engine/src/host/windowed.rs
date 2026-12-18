@@ -32,6 +32,7 @@ struct Surface {
     surface: w::Surface<'static>,
     gpu: gpu::Gpu,
     config: w::SurfaceConfiguration,
+    view: crate::engine::ViewId,
 }
 
 struct App {
@@ -79,7 +80,7 @@ impl App {
             color_space: w::SurfaceColorSpace::Auto,
         };
         surface.configure(&gpu.device, &config);
-        self.engine.attach(&gpu.device, format);
+        let view = self.engine.attach(&gpu.device, format);
         let info = gpu.adapter.get_info();
         eprintln!(
             "bulb-engine: {} ({:?}), {}",
@@ -92,6 +93,7 @@ impl App {
             surface,
             gpu,
             config,
+            view,
         });
         Ok(())
     }
@@ -131,13 +133,13 @@ impl App {
             .texture
             .create_view(&w::TextureViewDescriptor::default());
         self.engine
-            .panels(&s.gpu.device, &s.gpu.queue, v, now, false);
+            .panels(s.view, &s.gpu.device, &s.gpu.queue, v, now, false);
         let mut encoder = s
             .gpu
             .device
             .create_command_encoder(&w::CommandEncoderDescriptor::default());
         self.engine
-            .encode(&s.gpu.queue, &mut encoder, &view, v, now);
+            .encode(s.view, &s.gpu.queue, &mut encoder, &view, v, now);
         s.gpu.queue.submit([encoder.finish()]);
         s.window.pre_present_notify();
         s.gpu.queue.present(frame);

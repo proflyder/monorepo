@@ -1,4 +1,10 @@
+pub mod bands;
+#[cfg(target_os = "macos")]
+pub mod sck;
+pub mod select;
 pub mod station;
+#[cfg(windows)]
+pub mod wasapi;
 
 use crate::feed::Input;
 

@@ -51,14 +51,14 @@ pub fn render(
     engine.show_clock = opts.clock && engine.config.clock.enabled;
     engine.snapshot_stamp = Some(format!("SNAP {}", Local::now().hms()));
     engine.warm_up(WARM_UP_STEPS);
-    engine.attach(&gpu.device, FORMAT);
+    let slot = engine.attach(&gpu.device, FORMAT);
     let v = Viewport {
         width: opts.width,
         height: opts.height,
         dpr: opts.scale,
     };
     let now = f64::from(WARM_UP_STEPS) * 0.01;
-    engine.panels(&gpu.device, &gpu.queue, v, now, true);
+    engine.panels(slot, &gpu.device, &gpu.queue, v, now, true);
     let texture = gpu.device.create_texture(&w::TextureDescriptor {
         label: Some("snapshot"),
         size: w::Extent3d {
@@ -86,7 +86,7 @@ pub fn render(
     let mut encoder = gpu
         .device
         .create_command_encoder(&w::CommandEncoderDescriptor::default());
-    engine.encode(&gpu.queue, &mut encoder, &view, v, now);
+    engine.encode(slot, &gpu.queue, &mut encoder, &view, v, now);
     encoder.copy_texture_to_buffer(
         w::TexelCopyTextureInfo {
             texture: &texture,

@@ -422,11 +422,12 @@ test("real repo: native workflow change runs native units without releasing them
   );
   assert.equal(result.routes.native.mode, "all");
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "bulb-engine-windows",
     "logon-provider",
     "pulsar",
   ]);
   const entries = affected.matrixEntries(result, config);
-  assert.deepEqual(entries.native.map((entry) => entry.publish), [false, false]);
+  assert.deepEqual(entries.native.map((entry) => entry.publish), [false, false, false]);
 });
 
 test("real repo: pulsar change routes to the native pulsar unit", () => {
@@ -495,6 +496,7 @@ test("real repo: a shared input rebuilds native units without releasing them", (
     }),
   );
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "bulb-engine-windows",
     "logon-provider",
     "pulsar",
   ]);
@@ -502,6 +504,7 @@ test("real repo: a shared input rebuilds native units without releasing them", (
   assert.deepEqual(
     entries.native.map((entry) => [entry.id, entry.publish]),
     [
+      ["bulb-engine-windows", false],
       ["logon-provider", false],
       ["pulsar", false],
     ],
@@ -1992,6 +1995,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
     assert.deepEqual(result.routes[platform].units, [], platform);
   }
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "bulb-engine-windows",
     "logon-provider",
     "pulsar",
   ]);
@@ -2068,6 +2072,7 @@ test("platform bazel routing: zig toolchain change reaches only native", () => {
     assert.deepEqual(result.routes[platform].units, [], platform);
   }
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "bulb-engine-windows",
     "logon-provider",
     "pulsar",
   ]);
@@ -2079,6 +2084,7 @@ test("platform bazel routing: windows patches reach only native", () => {
   assert.deepEqual(result.changed, [affected.BAZEL_CONFIG_NATIVE]);
   assert.deepEqual(result.routes.android.units, []);
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "bulb-engine-windows",
     "logon-provider",
     "pulsar",
   ]);
@@ -2108,6 +2114,7 @@ test("platform bazel routing: a native toolchain and a scheduler change select b
     "solutions/scheduler/crates/scheduler/src/api/service.rs",
   ]);
   assert.deepEqual(result.routes.native.units.map((unit) => unit.id), [
+    "bulb-engine-windows",
     "logon-provider",
     "pulsar",
   ]);

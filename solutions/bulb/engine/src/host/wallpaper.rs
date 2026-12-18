@@ -1,0 +1,327 @@
+use super::plan::{self, Monitor, Rect, Status};
+use super::{DesktopHost, gpu};
+use crate::engine::{Engine, ViewId};
+use crate::render::pick_format;
+use crate::stage::Viewport;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+use wgpu as w;
+use winit::application::ApplicationHandler;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::monitor::MonitorHandle;
+use winit::window::{Window, WindowId, WindowLevel};
+
+const POLL: Duration = Duration::from_millis(1000);
+
+pub trait Desktop {
+    fn adopt(&mut self, window: &Window, monitor: Rect) -> anyhow::Result<()>;
+    fn poll(&mut self) -> Status;
+    fn resumed(&mut self) {}
+}
+
+pub struct WallpaperHost {
+    pub desktop: Box<dyn Desktop>,
+    pub exit_after: Option<Duration>,
+}
+
+struct Screen {
+    window: Arc<Window>,
+    surface: w::Surface<'static>,
+    config: w::SurfaceConfiguration,
+    view: ViewId,
+    rect: Rect,
+    occluded: bool,
+    active: bool,
+}
+
+struct App {
+    engine: Engine,
+    desktop: Box<dyn Desktop>,
+    exit_after: Option<Duration>,
+    instance: w::Instance,
+    gpu: Option<gpu::Gpu>,
+    screens: Vec<Screen>,
+    monitors: Vec<Monitor>,
+    start: Instant,
+    polled: Option<(Instant, SystemTime)>,
+    error: Option<anyhow::Error>,
+}
+
+fn monitor_rect(m: &MonitorHandle) -> Rect {
+    let p = m.position();
+    let s = m.size();
+    Rect::new(p.x, p.y, s.width, s.height)
+}
+
+fn describe(event_loop: &ActiveEventLoop) -> Vec<(MonitorHandle, Monitor)> {
+    let mut handles: Vec<MonitorHandle> = event_loop.available_monitors().collect();
+    if handles.is_empty() {
+        handles.extend(event_loop.primary_monitor());
+    }
+    let mut all: Vec<(MonitorHandle, Monitor)> = handles
+        .into_iter()
+        .map(|m| {
+            let info = Monitor {
+                rect: monitor_rect(&m),
+                scale: m.scale_factor(),
+            };
+            (m, info)
+        })
+        .collect();
+    all.sort_by_key(|(_, m)| (m.rect.x, m.rect.y));
+    all
+}
+
+impl App {
+    fn now(&self) -> f64 {
+        self.start.elapsed().as_secs_f64()
+    }
+
+    fn clear(&mut self) {
+        for s in self.screens.drain(..) {
+            self.engine.detach(s.view);
+        }
+    }
+
+    fn build(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
+        self.clear();
+        let monitors = describe(event_loop);
+        self.monitors = monitors.iter().map(|(_, m)| m.clone()).collect();
+        for (handle, info) in monitors {
+            let attrs = Window::default_attributes()
+                .with_title("Bulb")
+                .with_decorations(false)
+                .with_resizable(false)
+                .with_visible(false)
+                .with_window_level(WindowLevel::AlwaysOnBottom)
+                .with_position(handle.position())
+                .with_inner_size(handle.size());
+            let window = Arc::new(event_loop.create_window(attrs)?);
+            window.set_cursor_hittest(false).ok();
+            self.desktop.adopt(&window, info.rect)?;
+            window.set_visible(true);
+            let surface = self.instance.create_surface(window.clone())?;
+            if self.gpu.is_none() {
+                self.gpu = Some(pollster::block_on(gpu::open(
+                    self.instance.clone(),
+                    Some(&surface),
+                ))?);
+            }
+            let gpu = self.gpu.as_ref().ok_or_else(|| anyhow::anyhow!("no gpu"))?;
+            let caps = surface.get_capabilities(&gpu.adapter);
+            let format = pick_format(&caps.formats)
+                .ok_or_else(|| anyhow::anyhow!("no 8-bit UNORM surface format"))?;
+            let size = window.inner_size();
+            let config = w::SurfaceConfiguration {
+                usage: w::TextureUsages::RENDER_ATTACHMENT,
+                format,
+                width: size.width.max(1),
+                height: size.height.max(1),
+                present_mode: w::PresentMode::AutoVsync,
+                desired_maximum_frame_latency: 1,
+                alpha_mode: caps
+                    .alpha_modes
+                    .first()
+                    .copied()
+                    .unwrap_or(w::CompositeAlphaMode::Auto),
+                view_formats: vec![],
+                color_space: w::SurfaceColorSpace::Auto,
+            };
+            surface.configure(&gpu.device, &config);
+            let view = self.engine.attach(&gpu.device, format);
+            self.screens.push(Screen {
+                window,
+                surface,
+                config,
+                view,
+                rect: info.rect,
+                occluded: false,
+                active: true,
+            });
+        }
+        if let Some(gpu) = &self.gpu {
+            let info = gpu.adapter.get_info();
+            eprintln!(
+                "bulb-engine: wallpaper on {} screen(s), {} ({:?}), {}",
+                self.screens.len(),
+                info.name,
+                info.backend,
+                self.engine.source_status()
+            );
+        }
+        Ok(())
+    }
+
+    fn poll(&mut self, event_loop: &ActiveEventLoop) {
+        let mono = Instant::now();
+        let wall = SystemTime::now();
+        if let Some((m, w)) = self.polled
+            && mono.duration_since(m) < POLL
+        {
+            let _ = w;
+            return;
+        }
+        let woke = self.polled.is_some_and(|(m, w)| {
+            let wall_delta = wall.duration_since(w).map_or(0., |d| d.as_secs_f64());
+            plan::slept(wall_delta, mono.duration_since(m).as_secs_f64())
+        });
+        self.polled = Some((mono, wall));
+        let status = self.desktop.poll();
+        let changed = !plan::same_monitors(
+            &self.monitors,
+            &describe(event_loop)
+                .into_iter()
+                .map(|(_, m)| m)
+                .collect::<Vec<_>>(),
+        );
+        if woke {
+            self.desktop.resumed();
+        }
+        if status.rebuild || changed || woke || self.screens.is_empty() {
+            if let Err(e) = self.build(event_loop) {
+                eprintln!("bulb-engine: rebuild failed: {e:#}");
+                self.clear();
+            }
+            self.engine.set_paused(false);
+        }
+        let screens: Vec<(Rect, bool)> =
+            self.screens.iter().map(|s| (s.rect, s.occluded)).collect();
+        let decision = plan::decide(&screens, &status);
+        for (s, active) in self.screens.iter_mut().zip(&decision.active) {
+            s.active = *active;
+        }
+        self.engine.set_occluded(decision.all_idle);
+    }
+
+    fn draw_all(&mut self) {
+        let now = self.now();
+        let quiet = self.engine.quiet_for(now);
+        if self.engine.pacer.begin(now, quiet).is_none() {
+            return;
+        }
+        let Some(gpu) = self.gpu.as_ref() else {
+            return;
+        };
+        for s in &self.screens {
+            if !s.active {
+                continue;
+            }
+            let frame = match s.surface.get_current_texture() {
+                w::CurrentSurfaceTexture::Success(f) | w::CurrentSurfaceTexture::Suboptimal(f) => f,
+                w::CurrentSurfaceTexture::Outdated | w::CurrentSurfaceTexture::Lost => {
+                    s.surface.configure(&gpu.device, &s.config);
+                    continue;
+                }
+                _ => continue,
+            };
+            let v = Viewport {
+                width: s.config.width,
+                height: s.config.height,
+                dpr: s.window.scale_factor() as f32,
+            };
+            let view = frame
+                .texture
+                .create_view(&w::TextureViewDescriptor::default());
+            self.engine
+                .panels(s.view, &gpu.device, &gpu.queue, v, now, false);
+            let mut encoder = gpu
+                .device
+                .create_command_encoder(&w::CommandEncoderDescriptor::default());
+            self.engine
+                .encode(s.view, &gpu.queue, &mut encoder, &view, v, now);
+            gpu.queue.submit([encoder.finish()]);
+            s.window.pre_present_notify();
+            gpu.queue.present(frame);
+        }
+    }
+
+    fn screen_mut(&mut self, id: WindowId) -> Option<&mut Screen> {
+        self.screens.iter_mut().find(|s| s.window.id() == id)
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.screens.is_empty()
+            && let Err(e) = self.build(event_loop)
+        {
+            self.error = Some(e);
+            event_loop.exit();
+        }
+    }
+
+    fn window_event(&mut self, _: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let device = self.gpu.as_ref().map(|g| g.device.clone());
+        let Some(s) = self.screen_mut(id) else {
+            return;
+        };
+        match event {
+            WindowEvent::Resized(size) => {
+                s.config.width = size.width.max(1);
+                s.config.height = size.height.max(1);
+                if let Some(d) = device {
+                    s.surface.configure(&d, &s.config);
+                }
+            }
+            WindowEvent::Occluded(on) => {
+                s.occluded = on;
+                self.polled = None;
+            }
+            WindowEvent::ScaleFactorChanged { .. } => self.polled = None,
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.exit_after.is_some_and(|d| self.start.elapsed() >= d) {
+            event_loop.exit();
+            return;
+        }
+        self.poll(event_loop);
+        let now = self.now();
+        self.engine.advance(now);
+        self.draw_all();
+        let quiet = self.engine.quiet_for(now);
+        let wake = self.engine.pacer.next_wake(now, quiet).map_or_else(
+            || Instant::now() + Duration::from_millis(250),
+            |at| self.start + Duration::from_secs_f64(at.max(now + 0.001)),
+        );
+        let poll_at = self.polled.map_or_else(Instant::now, |(m, _)| m + POLL);
+        event_loop.set_control_flow(ControlFlow::WaitUntil(wake.min(poll_at)));
+    }
+}
+
+impl DesktopHost for WallpaperHost {
+    fn name(&self) -> &'static str {
+        "wallpaper"
+    }
+
+    fn run(self: Box<Self>, engine: Engine) -> anyhow::Result<()> {
+        let mut builder = EventLoop::builder();
+        #[cfg(target_os = "macos")]
+        {
+            use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+            builder.with_activation_policy(ActivationPolicy::Accessory);
+        }
+        let event_loop = builder.build()?;
+        let Self {
+            desktop,
+            exit_after,
+        } = *self;
+        let mut app = App {
+            engine,
+            desktop,
+            exit_after,
+            instance: gpu::instance(),
+            gpu: None,
+            screens: Vec::new(),
+            monitors: Vec::new(),
+            start: Instant::now(),
+            polled: None,
+            error: None,
+        };
+        event_loop.run_app(&mut app)?;
+        app.error.map_or(Ok(()), Err)
+    }
+}

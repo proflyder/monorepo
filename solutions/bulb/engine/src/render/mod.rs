@@ -8,6 +8,7 @@ pub const STAGE: &str = include_str!("stage.wgsl");
 pub const WAVE: &str = include_str!("wave.wgsl");
 pub const PANEL: &str = include_str!("panel.wgsl");
 pub const DISC_VERTICES: u32 = 72;
+pub const PANELS: usize = 3;
 
 pub struct Frame<'a> {
     pub size: (u32, u32),
@@ -16,7 +17,7 @@ pub struct Frame<'a> {
     pub spill: Option<&'a [f32; 64]>,
     pub orb: Px,
     pub wave: &'a WaveUniform,
-    pub panels: [Option<Place>; 2],
+    pub panels: [Option<Place>; PANELS],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,7 +55,7 @@ pub struct Renderer {
     spill_bg: w::BindGroup,
     wave_bg: w::BindGroup,
     sampler: w::Sampler,
-    panels: [Option<PanelGpu>; 2],
+    panels: [Option<PanelGpu>; PANELS],
 }
 
 fn pipeline(
@@ -192,7 +193,7 @@ impl Renderer {
             spill_buf,
             wave_buf,
             sampler,
-            panels: [None, None],
+            panels: [None, None, None],
         }
     }
 

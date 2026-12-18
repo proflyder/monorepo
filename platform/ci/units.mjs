@@ -603,7 +603,7 @@ export const config = {
     {
       id: "bulb-engine",
       platform: "bazel",
-      title: "solutions/bulb/engine (native wgpu wallpaper engine, HUD, snapshot, Windows compile check)",
+      title: "solutions/bulb/engine (native wgpu wallpaper engine, HUD, snapshot, desktop hosts)",
       paths: ["solutions/bulb/**"],
       bazel: {
         roots: ["//solutions/bulb/engine"],
@@ -613,10 +613,34 @@ export const config = {
           "//solutions/bulb/engine:clippy",
           "//solutions/bulb/engine:rustfmt",
         ],
-        build_targets: [
-          "//solutions/bulb/engine:bulb-engine",
-          "//solutions/bulb/engine:bulb_engine_windows_check",
-        ],
+        build_targets: ["//solutions/bulb/engine:bulb-engine"],
+      },
+    },
+
+    {
+      id: "bulb-engine-windows",
+      platform: "native",
+      title: "solutions/bulb/engine (Windows bulb-engine.exe, Windows and macOS compile checks)",
+      paths: [
+        "solutions/bulb/**",
+        "platform/bazel/windows/**",
+        "platform/bazel/zig/**",
+        "MODULE.bazel",
+      ],
+      bazel: {
+        roots: ["//solutions/bulb/engine"],
+      },
+      native: {
+        workdir: "solutions/bulb/engine",
+        kind: "script",
+        test: "./check-platforms.sh",
+        build: "./build-windows.sh",
+        artifacts: ["out/bulb-engine.exe"],
+        checksums: "out/SHA256SUMS",
+        publish_script: "solutions/bulb/engine/publish-oci.sh",
+        publish_repository: "ghcr.io/proflyder/bulb-engine-windows",
+        publish_tags: ["{version}", "sha-{commit12}"],
+        publish_attest_glob: "bulb-engine.exe",
       },
     },
 

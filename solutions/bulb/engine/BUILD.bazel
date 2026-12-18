@@ -1,5 +1,6 @@
 load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load(":app.bzl", "macos_app")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
 
 package(default_visibility = ["//visibility:public"])
@@ -22,7 +23,19 @@ DEPS = [
     "@crates//:ureq",
     "@crates//:wgpu",
     "@crates//:winit",
-]
+] + select({
+    "@platforms//os:macos": [
+        "@crates//:block2",
+        "@crates//:dispatch2",
+        "@crates//:objc2",
+        "@crates//:objc2-core-audio-types",
+        "@crates//:objc2-core-media",
+        "@crates//:objc2-foundation",
+        "@crates//:objc2-screen-capture-kit",
+    ],
+    "@platforms//os:windows": ["@crates//:windows"],
+    "//conditions:default": [],
+})
 
 extract_cargo_lints(
     name = "workspace_lints",
@@ -57,9 +70,37 @@ rust_binary(
 )
 
 platform_transition_filegroup(
-    name = "bulb_engine_windows_check",
-    srcs = [":bulb_engine"],
+    name = "bulb_engine_windows",
+    srcs = [":bulb-engine"],
     target_platform = "//platform/bazel/windows:x86_64_windows",
+)
+
+macos_app(
+    name = "Bulb.app",
+    binary = ":bulb-engine",
+    info_plist = "macos/Info.plist",
+    target_compatible_with = ["@platforms//os:macos"],
+    version = PACKAGE_VERSION,
+)
+
+rustfmt_test(
+    name = "rustfmt_windows",
+    size = "small",
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = [
+        ":bulb-engine",
+        ":bulb_engine",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy_windows",
+    size = "small",
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = [
+        ":bulb-engine",
+        ":bulb_engine",
+    ],
 )
 
 rust_test(
