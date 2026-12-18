@@ -2010,6 +2010,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
     "ble-gateway",
     "proto",
     "bulb",
+    "bulb-engine",
     "pulsar-bazel",
     "ha-config-sync",
     "agent-host",
