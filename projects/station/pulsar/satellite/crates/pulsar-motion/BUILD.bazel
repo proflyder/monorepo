@@ -1,0 +1,69 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+LINUX = ["@platforms//os:linux"]
+
+DEPS = [
+    "//solutions/bulb",
+    "@crates//:tracing",
+]
+
+rust_library(
+    name = "pulsar_motion",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/bin/**"],
+    ),
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    target_compatible_with = LINUX,
+    deps = DEPS,
+)
+
+rust_binary(
+    name = "motion_bench",
+    srcs = ["src/bin/motion_bench.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    target_compatible_with = LINUX,
+    deps = [":pulsar_motion"],
+)
+
+rust_test(
+    name = "pulsar_motion_unit_tests",
+    crate = ":pulsar_motion",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    target_compatible_with = LINUX,
+)
+
+rust_test(
+    name = "extract_test",
+    srcs = [
+        "tests/extract.rs",
+        "tests/score/mod.rs",
+    ],
+    crate_root = "tests/extract.rs",
+    data = glob(["tests/fixtures/**"]),
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    target_compatible_with = LINUX,
+    deps = [":pulsar_motion"],
+)
+
+rust_test(
+    name = "stream_test",
+    srcs = ["tests/stream.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    target_compatible_with = LINUX,
+    deps = [":pulsar_motion"],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)

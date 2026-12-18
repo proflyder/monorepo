@@ -32,6 +32,16 @@ class AmbientControlsTest {
     }
 
     @Test
+    fun aTrackChangeIsAnnouncedOnceAsASection() {
+        val output = FloatArray(AmbientControls.SIZE)
+        val controls = AmbientControls(playing)
+        controls.at(1, output)
+        assertTrue(output[SECTION] > 0f)
+        controls.at(2, output)
+        assertEquals(0f, output[SECTION], 0f)
+    }
+
+    @Test
     fun pauseCalmsTheEnergyAndLoudnessRaisesIt() {
         assertTrue(energy(playing.copy(playing = false)) < energy(playing.copy(loudness = 0.1f)))
         assertTrue(energy(playing.copy(loudness = 0.1f)) < energy(playing))
@@ -52,5 +62,6 @@ class AmbientControlsTest {
         const val ENERGY = 3
         const val IMPACT = 7
         const val ACCENT = 8
+        const val SECTION = 9
     }
 }

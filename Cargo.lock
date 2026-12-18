@@ -1490,6 +1490,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "futures-util",
  "home-app-auth",
  "home-config",
  "home-contracttest",
@@ -3061,6 +3062,7 @@ dependencies = [
  "pulsar-media",
  "pulsar-metrics",
  "pulsar-model",
+ "pulsar-motion",
  "pulsar-playback",
  "pulsar-sendspin",
  "pulsar-update",
@@ -3291,6 +3293,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pulsar-motion"
+version = "0.0.0"
+dependencies = [
+ "bulb",
+ "tracing",
+]
+
+[[package]]
 name = "pulsar-playback"
 version = "0.0.0"
 dependencies = [
@@ -3341,6 +3351,7 @@ dependencies = [
  "pulsar-alsa",
  "pulsar-core",
  "pulsar-model",
+ "pulsar-motion",
  "pulsar-playback",
  "thiserror",
  "tokio",

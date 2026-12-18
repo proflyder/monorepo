@@ -3,9 +3,13 @@ package dev.proflyder.home.feature.music.bulb
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 
-internal class HeroSwitch(private val hero: BulbHero) : DefaultLifecycleObserver, BulbHero by hero {
+internal class HeroSwitch(
+    private val hero: BulbHero,
+    private val onShown: (Boolean) -> Unit = {},
+) : DefaultLifecycleObserver, BulbHero by hero {
     private var started = false
     private var wanted = false
+    private var shown = false
 
     fun setWanted(wanted: Boolean) {
         this.wanted = wanted
@@ -22,5 +26,11 @@ internal class HeroSwitch(private val hero: BulbHero) : DefaultLifecycleObserver
         apply()
     }
 
-    private fun apply() = hero.setActive(started && wanted)
+    private fun apply() {
+        val next = started && wanted
+        hero.setActive(next)
+        if (next == shown) return
+        shown = next
+        onShown(next)
+    }
 }

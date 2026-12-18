@@ -16,8 +16,13 @@ internal interface BulbHero {
     fun setActive(active: Boolean)
 }
 
-internal fun bulbHeroIn(host: FrameLayout, poster: ImageView, @ColorInt background: Int): BulbHero = when {
-    supportsBulb(host.context) -> GlBulbHero(host, background)
+internal fun bulbHeroIn(
+    host: FrameLayout,
+    poster: ImageView,
+    @ColorInt background: Int,
+    live: LiveControls,
+): BulbHero = when {
+    supportsBulb(host.context) -> GlBulbHero(host, poster, background, live)
     else -> PosterBulbHero(poster)
 }
 
@@ -30,8 +35,8 @@ private fun supportsBulb(context: Context): Boolean {
 private const val GLES_3 = 0x30000
 private const val BRIDGE = "bulb_bridge"
 
-private class GlBulbHero(host: FrameLayout, background: Int) : BulbHero {
-    private val renderer = BulbRenderer(host.context.assets, background)
+private class GlBulbHero(host: FrameLayout, poster: ImageView, background: Int, live: LiveControls) : BulbHero {
+    private val renderer = BulbRenderer(host.context.assets, background, live)
     private val view = GLSurfaceView(host.context).apply {
         setEGLContextClientVersion(GLES_VERSION)
         setEGLConfigChooser(COLOR_BITS, COLOR_BITS, COLOR_BITS, COLOR_BITS, 0, 0)
@@ -41,6 +46,10 @@ private class GlBulbHero(host: FrameLayout, background: Int) : BulbHero {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         host.addView(this, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         onPause()
+    }
+
+    init {
+        poster.visibility = View.GONE
     }
     private var active = false
 

@@ -24,6 +24,7 @@ pub struct ControlConfig {
     pub exclude: Vec<String>,
     pub toggles: Vec<ToggleRule>,
     pub player_entity: Option<String>,
+    pub motion_address: Option<String>,
     pub cache_ttl: Duration,
     pub listen: String,
     pub control_token: Token,
@@ -50,6 +51,7 @@ impl std::fmt::Debug for ControlConfig {
             .field("exclude", &self.exclude)
             .field("toggles", &self.toggles)
             .field("player_entity", &self.player_entity)
+            .field("motion_address", &self.motion_address)
             .field("cache_ttl", &self.cache_ttl)
             .field("listen", &self.listen)
             .field("consumer_id", &self.consumer_id)
@@ -161,6 +163,16 @@ impl ControlConfig {
             ));
         }
 
+        let motion_address = non_empty(getenv("CONTROL_MOTION_ADDRESS"));
+        if motion_address
+            .as_deref()
+            .is_some_and(|address| split_host_port(address).is_none())
+        {
+            return Err(ControlConfigError::Invalid(
+                "CONTROL_MOTION_ADDRESS must be host:port".to_owned(),
+            ));
+        }
+
         let listen =
             non_empty(getenv("CONTROL_LISTEN")).unwrap_or_else(|| DEFAULT_LISTEN.to_owned());
         if split_host_port(&listen).is_none() {
@@ -224,6 +236,7 @@ impl ControlConfig {
             exclude,
             toggles,
             player_entity,
+            motion_address,
             cache_ttl,
             listen,
             control_token,
@@ -444,6 +457,19 @@ mod tests {
             config.player_entity.as_deref(),
             Some("media_player.station")
         );
+    }
+
+    #[test]
+    fn the_motion_address_is_optional_host_port() {
+        let config = ControlConfig::load_from(&env(&base()), &no_file).expect("load");
+        assert_eq!(config.motion_address, None);
+        let mut values = base();
+        values.push(("CONTROL_MOTION_ADDRESS", "192.0.2.13:8929"));
+        let config = ControlConfig::load_from(&env(&values), &no_file).expect("load");
+        assert_eq!(config.motion_address.as_deref(), Some("192.0.2.13:8929"));
+        let mut bad = base();
+        bad.push(("CONTROL_MOTION_ADDRESS", "station"));
+        assert!(ControlConfig::load_from(&env(&bad), &no_file).is_err());
     }
 
     #[test]

@@ -3,6 +3,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use pulsar_alsa::Format;
 use pulsar_model::Playback;
+use pulsar_motion::MotionTap;
 use pulsar_playback::{AlsaDevice, Backoff, PcmDevice, PcmRequest, Recovery, Stats, recover};
 use tracing::{debug, error, info};
 
@@ -21,6 +22,7 @@ enum Req {
 
 pub struct Sink {
     io: Mutex<Io>,
+    motion: Option<MotionTap>,
     req: Mutex<Req>,
     req_gen: AtomicU32,
     applied_gen: AtomicU32,
@@ -49,8 +51,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Sink {
-    pub(crate) fn new(playback: &'static Playback) -> Self {
+    pub(crate) fn new(playback: &'static Playback, motion: Option<MotionTap>) -> Self {
         Self {
+            motion,
             io: Mutex::new(Io {
                 device: AlsaDevice::from_playback(playback),
                 active: false,
@@ -188,6 +191,9 @@ impl Sink {
             }
         }
         io.scratch = scratch;
+        if let Some(motion) = &self.motion {
+            motion.feed(&data[..frames_done as usize * bpf]);
+        }
         io.gain = gain::ramp_end_gain(io.gain, self.target_gain(), io.rate, frames_done);
 
         if frames_done > 0 {
@@ -248,8 +254,18 @@ impl Sink {
                 rate,
                 channels,
                 bits,
-            } => io.configure(rate, channels, bits, self.target_gain()),
-            Req::Release => io.release(),
+            } => {
+                io.configure(rate, channels, bits, self.target_gain());
+                if let Some(motion) = &self.motion {
+                    motion.configure(rate, channels, bits);
+                }
+            }
+            Req::Release => {
+                io.release();
+                if let Some(motion) = &self.motion {
+                    motion.stop();
+                }
+            }
         }
     }
 }

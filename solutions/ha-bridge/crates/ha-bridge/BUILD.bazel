@@ -17,6 +17,7 @@ LIB_DEPS = [
     "//packages/rust/home-worker:home_worker",
     "@crates//:anyhow",
     "@crates//:axum",
+    "@crates//:futures-util",
     "@crates//:jiff",
     "@crates//:reqwest",
     "@crates//:rustls",

@@ -13,6 +13,7 @@ pub mod discovery;
 pub mod domain;
 pub mod health;
 pub mod ledger;
+pub mod motion;
 pub mod player;
 pub mod scenario;
 pub mod scenario_app;

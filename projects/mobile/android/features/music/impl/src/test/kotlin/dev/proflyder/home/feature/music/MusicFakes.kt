@@ -1,12 +1,16 @@
 package dev.proflyder.home.feature.music
 
 import dev.proflyder.home.core.model.Clock
+import dev.proflyder.home.core.model.MotionPacket
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.PlaybackStatus
 import dev.proflyder.home.core.model.PlayerAction
 import dev.proflyder.home.core.model.PlayerCommand
 import dev.proflyder.home.core.model.StationPlayer
+import dev.proflyder.home.core.network.MotionClient
 import dev.proflyder.home.core.network.PlayerClient
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 internal object MusicFakes {
     val playing = StationPlayer(
@@ -50,4 +54,17 @@ internal class FakeClock(var nanos: Long = 0) : Clock {
     override fun wallMillis(): Long = nanos / 1_000_000
 
     override fun elapsedNanos(): Long = nanos
+}
+
+internal class FakeMotionClient(
+    private val packets: List<MotionPacket>,
+    private val failure: Throwable? = null,
+) : MotionClient {
+    var opened = 0
+
+    override fun packets(): Flow<MotionPacket> = flow {
+        opened += 1
+        packets.forEach { emit(it) }
+        failure?.let { throw it }
+    }
 }

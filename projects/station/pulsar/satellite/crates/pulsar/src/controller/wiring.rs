@@ -121,8 +121,14 @@ impl Boot {
         }
         if ports.offset != 0 {
             info!(
-                "PULSAR_PORT_OFFSET={}: API {}, Sendspin {}, deCONZ {}, arbiter {}, metrics {}, no mDNS",
-                ports.offset, ports.api, ports.sendspin, ports.deconz, ports.arbiter, ports.metrics
+                "PULSAR_PORT_OFFSET={}: API {}, Sendspin {}, deCONZ {}, arbiter {}, metrics {}, motion {}, no mDNS",
+                ports.offset,
+                ports.api,
+                ports.sendspin,
+                ports.deconz,
+                ports.arbiter,
+                ports.metrics,
+                ports.motion
             );
         }
         let id = logic::identity(
@@ -381,6 +387,9 @@ impl Boot {
             state_dir: logic::in_dir(&self.dir, "sendspin"),
             playback: &self.model.audio.playback,
             port: self.ports.sendspin,
+            motion: pulsar_motion::spawn(self.ports.motion)
+                .inspect_err(|e| warn!("motion: stream unavailable: {e}"))
+                .ok(),
         };
         let master = self.media.master_gain(self.store.volume);
         match pulsar_sendspin::spawn(&cfg, self.store.volume, self.store.muted, master) {

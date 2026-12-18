@@ -9,6 +9,10 @@ import dev.proflyder.home.core.presentation.StateViewModel
 import dev.proflyder.home.core.runtime.tickerFlow
 import dev.proflyder.home.core.ui.ViewModelSource
 import dev.proflyder.home.feature.music.MusicPlayer
+import dev.proflyder.home.feature.music.PlayerState
+import dev.proflyder.home.core.network.MotionClient
+import dev.proflyder.home.feature.music.bulb.MotionFrames
+import dev.proflyder.home.feature.music.data.StationMotionFeed
 import dev.proflyder.home.core.runtime.IoDispatcher
 import dev.proflyder.home.feature.music.bulb.ArtworkLooks
 import dev.proflyder.home.feature.music.bulb.PaletteArtworkLooks
@@ -40,18 +44,25 @@ internal class MusicViewModel(
     private val player: MusicPlayer,
     private val clock: Clock,
     @IoDispatcher dispatcher: CoroutineDispatcher,
+    motionClient: MotionClient,
+    private val sheets: PlayerSheetState,
 ) : StateViewModel<MusicUiState, MusicIntent, MusicEvent>(MusicUiState()) {
     private val looks: ArtworkLooks = PaletteArtworkLooks(dispatcher)
     private val drag = MutableStateFlow(UserDrag())
-    private val sheet = MutableStateFlow(PlayerSheet.COLLAPSED)
+    private val heroShown = MutableStateFlow(false)
+
+    val motion = MotionFrames()
 
     init {
         val look = player.artwork.mapLatest(looks::lookOf)
-        combine(player.state, look, drag, sheet, progressTicks()) { state, artwork, dragged, shown, _ ->
+        combine(player.state, look, drag, sheets.sheet, progressTicks()) { state, artwork, dragged, shown, _ ->
             musicUiState(state, artwork, dragged, shown, clock.elapsedNanos())
         }
             .onEach { next -> updateState { next } }
             .launchIn(viewModelScope)
+        val wanted = combine(player.state.map(::isPlaying), heroShown) { playing, shown -> playing && shown }
+        wanted.onEach { if (!it) motion.reset() }.launchIn(viewModelScope)
+        StationMotionFeed(motionClient).packets(wanted).onEach(motion::accept).launchIn(viewModelScope)
         player.refresh()
     }
 
@@ -61,8 +72,9 @@ internal class MusicViewModel(
             MusicIntent.Next -> send(PlayerCommand.Next)
             MusicIntent.Previous -> send(PlayerCommand.Previous)
             MusicIntent.Retry -> player.refresh()
-            MusicIntent.Expand -> sheet.value = PlayerSheet.EXPANDED
-            MusicIntent.Collapse -> sheet.value = PlayerSheet.COLLAPSED
+            MusicIntent.Expand -> sheets.show(PlayerSheet.EXPANDED)
+            MusicIntent.Collapse -> sheets.show(PlayerSheet.COLLAPSED)
+            is MusicIntent.HeroShown -> heroShown.value = intent.shown
             MusicIntent.SeekStarted -> drag.update { it.copy(seekMs = state.value.progress.positionMs) }
             is MusicIntent.SeekMoved -> drag.update { it.copy(seekMs = intent.positionMs) }
             is MusicIntent.SeekFinished -> finishSeek(intent.positionMs)
@@ -71,6 +83,8 @@ internal class MusicViewModel(
             is MusicIntent.VolumeFinished -> finishVolume(intent.level)
         }
     }
+
+    private fun isPlaying(state: PlayerState): Boolean = state.active && state.player?.status == PlaybackStatus.PLAYING
 
     private fun progressTicks(): Flow<Unit> = player.state
         .map { it.player?.status == PlaybackStatus.PLAYING }

@@ -59,6 +59,7 @@ pub struct SendspinConfig {
     pub state_dir: PathBuf,
     pub playback: &'static pulsar_model::Playback,
     pub port: u16,
+    pub motion: Option<pulsar_motion::MotionTap>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +135,7 @@ mod tests {
                 .audio
                 .playback,
             port: 0,
+            motion: None,
         };
         assert_eq!(
             spawn(&cfg, 0.2, false, 1.0).err(),

@@ -17,6 +17,7 @@ import dev.proflyder.home.core.model.AppLogger
 import dev.proflyder.home.core.navigation.AppActivityContribution
 import dev.proflyder.home.core.navigation.AppChromeState
 import dev.proflyder.home.core.navigation.BottomSlotContribution
+import dev.proflyder.home.core.navigation.OverlayContribution
 import dev.proflyder.home.core.navigation.DeepLinkResolver
 import dev.proflyder.home.core.navigation.FeatureRegistry
 import dev.proflyder.home.core.navigation.FragmentRouter
@@ -63,6 +64,9 @@ class MainActivity :
     internal lateinit var bottomSlotContributions: Set<BottomSlotContribution>
 
     @Inject
+    internal lateinit var overlayContributions: Set<OverlayContribution>
+
+    @Inject
     internal lateinit var deepLinks: DeepLinkResolver
 
     @Inject
@@ -94,6 +98,7 @@ class MainActivity :
         chromeSizes = binding.applySystemBarInsets(tabs)
         attachContributions()
         onBackPressedDispatcher.addCallback(this) { if (!router.back()) finish() }
+        overlayContributions.sortedBy { it.order }.forEach { it.attach(this, binding.overlaySlot) }
         deepLinks.open(intent, router)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {

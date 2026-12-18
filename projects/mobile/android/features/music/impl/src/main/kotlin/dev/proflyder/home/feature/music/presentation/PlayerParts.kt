@@ -7,7 +7,6 @@ import com.google.android.material.button.MaterialButton
 import dev.proflyder.home.feature.music.Artwork
 import dev.proflyder.home.feature.music.impl.R
 import dev.proflyder.home.feature.music.impl.databinding.ViewNowPlayingBinding
-import dev.proflyder.home.feature.music.impl.databinding.ViewPlayerBarBinding
 
 internal interface PlayerPart {
     fun renderTrack(track: TrackUi)
@@ -19,22 +18,6 @@ internal interface PlayerPart {
     fun renderProgress(progress: ProgressUi)
 
     fun renderVolume(volume: VolumeUi) = Unit
-}
-
-internal class PlayerBarView(private val binding: ViewPlayerBarBinding) : PlayerPart {
-    override fun renderTrack(track: TrackUi) {
-        binding.barTitle.text = track.title
-        binding.barArtist.text = track.subtitle()
-        binding.barArtist.isVisible = track.subtitle().isNotEmpty()
-    }
-
-    override fun renderArtwork(artwork: Artwork?) = binding.barArtwork.showArtwork(artwork)
-
-    override fun renderTransport(transport: TransportUi) = binding.barPlayPause.showPlayPause(transport)
-
-    override fun renderProgress(progress: ProgressUi) {
-        binding.barProgress.setProgressCompat(progress.permille(), false)
-    }
 }
 
 internal class NowPlayingView(private val binding: ViewNowPlayingBinding) : PlayerPart {
@@ -78,11 +61,7 @@ private fun Context.playPauseLabel(playing: Boolean): String = getString(if (pla
 
 private fun TrackUi.subtitle(): String = artist.ifEmpty { album }
 
-private fun ProgressUi.permille(): Int =
-    if (durationMs <= 0) 0 else (positionMs.coerceIn(0, durationMs) * PERMILLE / durationMs).toInt()
-
 private fun formatTime(ms: Long): String = DateUtils.formatElapsedTime(ms / MILLIS_PER_SECOND)
 
 private const val MAX_VOLUME = 100
 private const val MILLIS_PER_SECOND = 1000L
-private const val PERMILLE = 1000L

@@ -8,6 +8,7 @@ import dev.proflyder.home.core.access.AppAccessSource
 import dev.proflyder.home.MainActivity
 import dev.proflyder.home.core.navigation.AppActivityContribution
 import dev.proflyder.home.core.navigation.BottomSlotContribution
+import dev.proflyder.home.core.navigation.OverlayContribution
 import dev.proflyder.home.core.navigation.DeepLinkResolver
 import dev.proflyder.home.core.navigation.DeepLinkSource
 import dev.proflyder.home.core.navigation.FeatureEntry
@@ -102,4 +103,7 @@ interface ChromeMultibindings {
 
     @Multibinds(allowEmpty = true)
     fun bottomSlotContributions(): Set<BottomSlotContribution>
+
+    @Multibinds(allowEmpty = true)
+    fun overlayContributions(): Set<OverlayContribution>
 }

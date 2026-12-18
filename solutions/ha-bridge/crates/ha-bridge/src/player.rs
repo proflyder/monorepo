@@ -212,9 +212,47 @@ pub fn router(
         })
 }
 
+#[derive(Clone)]
+struct MotionState {
+    access: Arc<AccessClient>,
+    address: Option<String>,
+}
+
+pub fn motion_router(access: Arc<AccessClient>, address: Option<String>) -> Router {
+    Router::new()
+        .route("/v1/player/motion", get(motion))
+        .with_state(MotionState { access, address })
+}
+
+async fn motion(State(state): State<MotionState>, headers: HeaderMap) -> Response {
+    if let Some(response) = authorize(&state.access, &headers).await {
+        return response;
+    }
+    let Some(address) = state.address.as_deref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match crate::motion::open(address).await {
+        Ok(body) => {
+            let mut response = no_store(body.into_response());
+            response.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(crate::motion::CONTENT_TYPE),
+            );
+            response
+        }
+        Err(error) => {
+            tracing::warn!(%error, "motion stream from the station failed");
+            StatusCode::BAD_GATEWAY.into_response()
+        }
+    }
+}
+
 async fn rejection(state: &PlayerState, headers: &HeaderMap) -> Option<Response> {
-    let Some(principal) = state
-        .access
+    authorize(&state.access, headers).await
+}
+
+async fn authorize(access: &AccessClient, headers: &HeaderMap) -> Option<Response> {
+    let Some(principal) = access
         .authenticate(headers.get(header::AUTHORIZATION))
         .await
     else {

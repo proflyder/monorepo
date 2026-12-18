@@ -1,5 +1,6 @@
 package dev.proflyder.home.feature.music.presentation
 
+import android.annotation.SuppressLint
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.appcompat.app.AppCompatActivity
@@ -57,8 +58,10 @@ class MiniPlayerContribution : BottomSlotContribution {
 }
 
 internal class MiniPlayerBinder(private val binding: ViewMiniPlayerBinding) {
+    @SuppressLint("ClickableViewAccessibility")
     fun bind(dispatch: (MiniPlayerIntent) -> Unit) {
         binding.root.setOnClickListener { dispatch(MiniPlayerIntent.Open) }
+        binding.root.setOnTouchListener(SwipeUp(binding.root.context) { dispatch(MiniPlayerIntent.Open) })
         binding.miniPlayPause.setOnClickListener { dispatch(MiniPlayerIntent.PlayPause) }
         binding.miniNext.setOnClickListener { dispatch(MiniPlayerIntent.Next) }
     }

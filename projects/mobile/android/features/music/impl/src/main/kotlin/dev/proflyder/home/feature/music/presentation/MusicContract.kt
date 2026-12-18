@@ -61,6 +61,7 @@ internal sealed interface MusicIntent {
     data object Retry : MusicIntent
     data object Expand : MusicIntent
     data object Collapse : MusicIntent
+    data class HeroShown(val shown: Boolean) : MusicIntent
     data object SeekStarted : MusicIntent
     data class SeekMoved(val positionMs: Long) : MusicIntent
     data class SeekFinished(val positionMs: Long) : MusicIntent
