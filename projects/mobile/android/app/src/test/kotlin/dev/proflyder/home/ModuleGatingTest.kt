@@ -2,6 +2,7 @@ package dev.proflyder.home
 
 import android.content.Context
 import android.view.LayoutInflater
+import android.widget.FrameLayout
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.fragment.app.Fragment
 import com.google.android.material.bottomnavigation.BottomNavigationView
@@ -89,7 +90,7 @@ class ModuleGatingTest {
     @Test
     fun bottomTabsOnlyShowModulesTheTokenAllows() {
         val view = BottomNavigationView(context())
-        val tabs = BottomTabs(view, FeatureRegistry(entries), FakeNavigator("home"))
+        val tabs = BottomTabs(view, FrameLayout(view.context), FeatureRegistry(entries), FakeNavigator("home"))
 
         tabs.render(AppChromeState("home", 0), everything)
         assertEquals(listOf("home", "chat", "system"), tabs.visibleTabIds)

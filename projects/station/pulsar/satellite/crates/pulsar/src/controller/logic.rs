@@ -46,6 +46,7 @@ pub struct Ports {
     pub deconz: u16,
     pub arbiter: u16,
     pub metrics: u16,
+    pub motion: u16,
 }
 
 pub const API_PORT: u16 = 6053;
@@ -53,6 +54,7 @@ pub const SENDSPIN_PORT: u16 = 8928;
 pub const DECONZ_PORT: u16 = 6638;
 pub const ARBITER_PORT: u16 = 6054;
 pub const METRICS_PORT: u16 = pulsar_metrics::DEFAULT_PORT;
+pub const MOTION_PORT: u16 = pulsar_motion::DEFAULT_PORT;
 
 pub fn ports(offset: Option<&OsStr>) -> Option<Ports> {
     let offset = match offset {
@@ -66,6 +68,7 @@ pub fn ports(offset: Option<&OsStr>) -> Option<Ports> {
         deconz: DECONZ_PORT.checked_add(offset)?,
         arbiter: ARBITER_PORT.checked_add(offset)?,
         metrics: METRICS_PORT.checked_add(offset)?,
+        motion: MOTION_PORT.checked_add(offset)?,
     })
 }
 

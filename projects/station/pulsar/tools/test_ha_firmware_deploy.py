@@ -16,7 +16,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ha_firmware_deploy as deployer
 
-ENTITY = "update.station_firmware"
+ENTITY = "update.spalnia_iandeks_stantsiia_midi_firmware"
+MOTION = "text.spalnia_iandeks_stantsiia_midi_music_motion_allow_list"
+DEVICE_ENTITIES = [
+    ENTITY,
+    "text.spalnia_iandeks_stantsiia_midi_wake_word",
+    MOTION,
+    "switch.spalnia_iandeks_stantsiia_midi_mute",
+]
+ALLOW = " 192.0.2.27 , junk"
 OLD = "v0.5.1000"
 TAG = "v0.5.1001"
 
@@ -37,6 +45,11 @@ class FakeStation:
         self.revert_after_polls = None
         self._install_at = None
         self._revert_at = None
+        self.motion = ""
+        self.motion_sets = 0
+        self.motion_rejects = False
+        self.device_entities = list(DEVICE_ENTITIES)
+        self.templates = []
 
     def snapshot(self) -> dict:
         return {
@@ -99,6 +112,9 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if not self._authorized():
             return
+        if self.path == "/api/states/" + MOTION:
+            self._json({"entity_id": MOTION, "state": self.station.motion})
+            return
         if self.path != "/api/states/" + ENTITY:
             self._json({"message": "not found"}, 404)
             return
@@ -110,6 +126,20 @@ class _Handler(BaseHTTPRequestHandler):
             return
         length = int(self.headers.get("Content-Length") or 0)
         payload = json.loads(self.rfile.read(length) or b"{}")
+        if self.path == "/api/template":
+            template = payload.get("template", "")
+            self.station.templates.append(template)
+            if f"device_id('{ENTITY}')" in template:
+                self._json(self.station.device_entities)
+            else:
+                self._json(None)
+            return
+        if self.path == "/api/services/text/set_value" and payload.get("entity_id") == MOTION:
+            self.station.motion_sets += 1
+            if not self.station.motion_rejects:
+                self.station.motion = payload.get("value", "")
+            self._json([])
+            return
         if payload.get("entity_id") != ENTITY:
             self._json({"message": "wrong entity"}, 400)
             return
@@ -135,7 +165,7 @@ def start_server(station: FakeStation) -> ThreadingHTTPServer:
     return server
 
 
-def run_deploy(server: ThreadingHTTPServer, *extra: str) -> int:
+def run_deploy(server: ThreadingHTTPServer, *extra: str, allow: str = ALLOW) -> int:
     port = server.server_address[1]
     argv = [
         "--tag",
@@ -160,13 +190,18 @@ def run_deploy(server: ThreadingHTTPServer, *extra: str) -> int:
         "0.6",
         "--unavailable-tolerance",
         "0.6",
+        "--motion-timeout",
+        "0.5",
         *extra,
     ]
+    if allow:
+        argv += ["--motion-allow", allow]
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         code = deployer.main(argv)
     captured = out.getvalue()
     assert "test-token" not in captured, "the tool printed the HA token"
+    assert "192.0.2.27" not in captured, "the tool printed the allow list"
     return code
 
 
@@ -200,6 +235,7 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(run_deploy(self.server), 0)
         self.assertEqual(self.station.install_calls, 0)
         self.assertEqual(self.station.update_calls, 0)
+        self.assertEqual(self.station.motion, "192.0.2.27")
 
     def test_normal_install(self) -> None:
         self.station.latest_after_updates = 2
@@ -208,6 +244,51 @@ class DeployTests(unittest.TestCase):
         self.assertGreaterEqual(self.station.update_calls, 2)
         self.assertEqual(self.station.install_calls, 1)
         self.assertEqual(self.station.installed, TAG)
+        self.assertEqual(self.station.motion, "192.0.2.27")
+        self.assertEqual(self.station.motion_sets, 1)
+
+    def test_a_matching_allow_list_is_only_verified(self) -> None:
+        self.station.installed = TAG
+        self.station.motion = "192.0.2.27"
+        self.assertEqual(run_deploy(self.server), 0)
+        self.assertEqual(self.station.motion_sets, 0)
+
+    def test_a_station_that_ignores_the_allow_list_fails_the_deploy(self) -> None:
+        self.station.installed = TAG
+        self.station.motion_rejects = True
+        self.assertEqual(run_deploy(self.server), 1)
+        self.assertGreaterEqual(self.station.motion_sets, 1)
+
+    def test_the_allow_list_is_required_and_must_hold_an_address(self) -> None:
+        self.station.installed = TAG
+        self.assertEqual(run_deploy(self.server, allow=""), 1)
+        self.assertEqual(run_deploy(self.server, allow="junk"), 1)
+        self.assertEqual(self.station.motion_sets, 0)
+
+    def test_the_motion_entity_comes_from_the_device_of_the_update_entity(self) -> None:
+        self.station.installed = TAG
+        self.assertEqual(run_deploy(self.server), 0)
+        self.assertEqual(self.station.motion, "192.0.2.27")
+        self.assertEqual(len(self.station.templates), 1)
+
+    def test_an_explicit_motion_entity_skips_the_registry(self) -> None:
+        self.station.installed = TAG
+        self.assertEqual(run_deploy(self.server, "--motion-entity", MOTION), 0)
+        self.assertEqual(self.station.templates, [])
+
+    def test_a_device_without_the_text_entity_fails_the_deploy(self) -> None:
+        self.station.installed = TAG
+        self.station.device_entities = [ENTITY]
+        self.assertEqual(run_deploy(self.server), 1)
+        self.assertEqual(self.station.motion_sets, 0)
+
+    def test_pick_motion_entity(self) -> None:
+        self.assertEqual(deployer.pick_motion_entity(DEVICE_ENTITIES), MOTION)
+        self.assertEqual(deployer.pick_motion_entity(["text.a_motion_allow"]), "text.a_motion_allow")
+        self.assertIsNone(deployer.pick_motion_entity(["sensor.a_motion_allow_list"]))
+        with self.assertRaises(deployer.HaError):
+            deployer.pick_motion_entity(["text.a_motion_allow_list", "text.b_motion_allow_list"])
+        self.assertEqual(deployer.canonical_allow(" ::FFFF:192.0.2.28 ,x, 10.0.0.1"), "::ffff:192.0.2.28,10.0.0.1")
 
     def test_latest_never_appears(self) -> None:
         self.station.latest_after_updates = 10**9

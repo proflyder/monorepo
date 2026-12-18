@@ -16,6 +16,8 @@ internal class SettingsFragment :
 
     override fun onViewReady(binding: FragmentSettingsBinding, savedInstanceState: Bundle?) {
         link(binding.settingsConnection, SettingsLink.CONNECTION)
+        link(binding.settingsScenarios, SettingsLink.SCENARIOS)
+        link(binding.settingsSystem, SettingsLink.SYSTEM)
         link(binding.settingsVpn, SettingsLink.VPN)
         link(binding.settingsNotifications, SettingsLink.NOTIFICATIONS)
         link(binding.settingsAppearance, SettingsLink.APPEARANCE)
@@ -34,6 +36,8 @@ internal class SettingsFragment :
 
     private fun renderLinks(links: Set<SettingsLink>) {
         binding.settingsConnection.isVisible = SettingsLink.CONNECTION in links
+        binding.settingsScenarios.isVisible = SettingsLink.SCENARIOS in links
+        binding.settingsSystem.isVisible = SettingsLink.SYSTEM in links
         binding.settingsVpn.isVisible = SettingsLink.VPN in links
         binding.settingsNotifications.isVisible = SettingsLink.NOTIFICATIONS in links
         binding.settingsAppearance.isVisible = SettingsLink.APPEARANCE in links
@@ -41,8 +45,9 @@ internal class SettingsFragment :
 
     private fun renderUpdate(row: SettingsUpdateRow) {
         binding.settingsUpdates.isVisible = row.visible
-        binding.settingsSectionSystem.isVisible = row.visible
+        binding.settingsSectionApp.isVisible = row.visible
         binding.settingsUpdatesSubtitle.text = updateSubtitle(row)
+        binding.settingsUpdatesSubtitle.isVisible = binding.settingsUpdatesSubtitle.text.isNotEmpty()
     }
 
     private fun updateSubtitle(row: SettingsUpdateRow): String = when (row.status) {

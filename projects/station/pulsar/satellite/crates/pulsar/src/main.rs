@@ -53,6 +53,14 @@ fn main() -> ExitCode {
         let _ = writeln!(std::io::stdout(), "pulsar {VERSION}");
         return ExitCode::SUCCESS;
     }
+    if arg.as_deref() == Some(OsStr::new("--motion-bench")) {
+        let seconds = args
+            .next()
+            .and_then(|s| s.to_str().and_then(|s| s.parse().ok()))
+            .unwrap_or(20);
+        let _ = writeln!(std::io::stdout(), "{}", pulsar_motion::bench(seconds));
+        return ExitCode::SUCCESS;
+    }
     let state = arg.map_or_else(|| PathBuf::from(DEFAULT_STATE), PathBuf::from);
 
     pulsar_core::init_logger();

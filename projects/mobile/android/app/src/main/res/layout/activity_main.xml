@@ -100,6 +100,12 @@
         android:layout_gravity="bottom"
         app:glassEdge="top">
 
+        <LinearLayout
+            android:id="@+id/bottom_above_slot"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
         <com.google.android.material.bottomnavigation.BottomNavigationView
             android:id="@id/home_notice_anchor"
             android:layout_width="match_parent"
@@ -107,4 +113,9 @@
             android:background="@android:color/transparent"
             app:labelVisibilityMode="labeled" />
     </dev.proflyder.home.core.designsystem.glass.GlassChromeLayout>
+
+    <FrameLayout
+        android:id="@+id/overlay_slot"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 </FrameLayout>

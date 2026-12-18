@@ -1,8 +1,10 @@
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use pulsar_alsa::Format;
 use pulsar_model::Playback;
+use pulsar_motion::MotionTap;
 use pulsar_playback::{AlsaDevice, Backoff, PcmDevice, PcmRequest, Recovery, Stats, recover};
 use tracing::{debug, error, info};
 
@@ -21,6 +23,7 @@ enum Req {
 
 pub struct Sink {
     io: Mutex<Io>,
+    motion: Option<MotionTap>,
     req: Mutex<Req>,
     req_gen: AtomicU32,
     applied_gen: AtomicU32,
@@ -49,8 +52,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Sink {
-    pub(crate) fn new(playback: &'static Playback) -> Self {
+    pub(crate) fn new(playback: &'static Playback, motion: Option<MotionTap>) -> Self {
         Self {
+            motion,
             io: Mutex::new(Io {
                 device: AlsaDevice::from_playback(playback),
                 active: false,
@@ -198,6 +202,14 @@ impl Sink {
                 finish_us = now + delay * 1_000_000 / i64::from(io.rate);
                 io.stats.record_delay(delay, now);
             }
+            if let Some(motion) = &self.motion {
+                let starts_in = (finish_us - now_us())
+                    - i64::from(frames_done) * 1_000_000 / i64::from(io.rate);
+                motion.feed(
+                    &data[..frames_done as usize * bpf],
+                    Duration::from_micros(u64::try_from(starts_in).unwrap_or(0)),
+                );
+            }
         }
         io.stats.add_frames(frames_done as usize);
         let (channels, gain) = (io.channels, io.gain);
@@ -248,8 +260,18 @@ impl Sink {
                 rate,
                 channels,
                 bits,
-            } => io.configure(rate, channels, bits, self.target_gain()),
-            Req::Release => io.release(),
+            } => {
+                io.configure(rate, channels, bits, self.target_gain());
+                if let Some(motion) = &self.motion {
+                    motion.configure(rate, channels, bits);
+                }
+            }
+            Req::Release => {
+                io.release();
+                if let Some(motion) = &self.motion {
+                    motion.stop();
+                }
+            }
         }
     }
 }

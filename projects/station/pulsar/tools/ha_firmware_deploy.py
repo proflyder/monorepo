@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -42,6 +44,9 @@ class HaClient:
 
     def state(self, entity: str) -> dict:
         return self._request("GET", "/api/states/" + quote(entity, safe=""))
+
+    def render_template(self, template: str):
+        return self._request("POST", "/api/template", {"template": template})
 
     def call_service(self, domain: str, service: str, payload: dict):
         return self._request("POST", f"/api/services/{domain}/{service}", payload)
@@ -209,6 +214,112 @@ def watch_stability(
         time.sleep(min(poll_interval, max(0.0, deadline - time.monotonic())))
 
 
+def canonical_allow(value: str) -> str:
+    peers = []
+    for part in value.split(","):
+        try:
+            peers.append(str(ipaddress.ip_address(part.strip())))
+        except ValueError:
+            continue
+    return ",".join(peers)
+
+
+ENTITY_ID_PATTERN = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+MOTION_ENTITY_SUFFIXES = ("_motion_allow_list", "_motion_allow")
+
+
+def device_entities(client: HaClient, update_entity: str) -> list[str]:
+    if not ENTITY_ID_PATTERN.match(update_entity):
+        raise HaError(f"invalid entity id {update_entity!r}")
+    template = "{{ device_entities(device_id('%s')) | tojson }}" % update_entity
+    try:
+        entities = client.render_template(template)
+    except urllib.error.HTTPError as error:
+        raise HaError(f"POST /api/template failed with HTTP {error.code}") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        raise HaError(f"POST /api/template failed: {error}") from None
+    except json.JSONDecodeError:
+        raise HaError("POST /api/template returned invalid JSON") from None
+    if not isinstance(entities, list):
+        raise HaError(f"{update_entity} has no device in the Home Assistant registry")
+    return [entity for entity in entities if isinstance(entity, str)]
+
+
+def pick_motion_entity(entities: list[str]) -> str | None:
+    for suffix in MOTION_ENTITY_SUFFIXES:
+        matches = sorted(
+            entity
+            for entity in entities
+            if entity.startswith("text.") and entity.endswith(suffix)
+        )
+        if len(matches) == 1:
+            return matches[0]
+        if matches:
+            raise HaError(f"several motion allow list entities: {', '.join(matches)}")
+    return None
+
+
+def motion_entity(client: HaClient, update_entity: str) -> str:
+    entities = device_entities(client, update_entity)
+    found = pick_motion_entity(entities)
+    if found is None:
+        texts = sorted(entity for entity in entities if entity.startswith("text."))
+        raise HaError(
+            f"the device of {update_entity} has no motion allow list text entity"
+            f" (text entities: {', '.join(texts) or 'none'})"
+        )
+    log(f"motion allow list entity: {found}")
+    return found
+
+
+def _read_text(client: HaClient, entity: str) -> str | None:
+    try:
+        return entity_state(_fetch_state(client, entity))
+    except HaError:
+        return None
+
+
+def _set_text(client: HaClient, entity: str, value: str) -> None:
+    try:
+        client.call_service("text", "set_value", {"entity_id": entity, "value": value})
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as error:
+        log(f"text.set_value on {entity} failed ({type(error).__name__}); retrying")
+
+
+def apply_motion_allow(
+    client: HaClient,
+    entity: str,
+    value: str,
+    *,
+    poll_interval: float,
+    timeout: float,
+) -> None:
+    wanted = canonical_allow(value)
+    if not wanted:
+        raise HaError("the motion allow list has no valid address")
+    count = len(wanted.split(","))
+    deadline = time.monotonic() + timeout
+    while True:
+        if _read_text(client, entity) == wanted:
+            log(f"{entity}: motion allow list verified ({count} address(es))")
+            return
+        _set_text(client, entity, wanted)
+        if time.monotonic() >= deadline:
+            raise HaError(f"{entity} did not take the motion allow list within {timeout:g} s")
+        time.sleep(min(poll_interval, max(0.0, deadline - time.monotonic())))
+
+
+def _apply_motion(args: argparse.Namespace, client: HaClient) -> int:
+    apply_motion_allow(
+        client,
+        args.motion_entity or motion_entity(client, args.entity_id),
+        args.motion_allow,
+        poll_interval=args.poll_interval,
+        timeout=args.motion_timeout,
+    )
+    return 0
+
+
 def deploy(args: argparse.Namespace, token: str) -> int:
     client = HaClient(args.ha_url, token, args.http_timeout)
     entity = args.entity_id
@@ -218,7 +329,7 @@ def deploy(args: argparse.Namespace, token: str) -> int:
     log(f"{entity}: installed_version={before_version!r} state={entity_state(before)!r}")
     if before_version == args.tag:
         log(f"{args.tag} is already installed")
-        return 0
+        return _apply_motion(args, client)
 
     wait_for_latest(
         client,
@@ -252,7 +363,7 @@ def deploy(args: argparse.Namespace, token: str) -> int:
     except HaError:
         after_version = None
     log(f"done: before={before_version!r} after={after_version!r}")
-    return 0
+    return _apply_motion(args, client)
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -314,12 +425,31 @@ def parse_args(argv=None) -> argparse.Namespace:
         default=30.0,
         help="fail after the entity has been unavailable this long (default: %(default)s)",
     )
+    parser.add_argument(
+        "--motion-allow",
+        default=None,
+        help="addresses allowed to read the music motion stream (default: $MOTION_ALLOW)",
+    )
+    parser.add_argument(
+        "--motion-entity",
+        default=None,
+        help="HA text entity for the allow list (default: found on the update entity's device)",
+    )
+    parser.add_argument(
+        "--motion-timeout",
+        type=float,
+        default=120.0,
+        help="how long to wait for the station to take the allow list (default: %(default)s)",
+    )
     return parser.parse_args(argv)
 
 
 def _resolve(args: argparse.Namespace) -> tuple[str, str, str]:
     import os
 
+    args.motion_allow = args.motion_allow or os.environ.get("MOTION_ALLOW") or ""
+    if not args.motion_allow.strip():
+        raise HaError("MOTION_ALLOW or --motion-allow is required")
     ha_url = args.ha_url or os.environ.get("HA_URL")
     entity_id = args.entity_id or os.environ.get("ENTITY_ID")
     if not ha_url:

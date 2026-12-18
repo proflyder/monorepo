@@ -13,6 +13,7 @@ use crate::catalog_api;
 use crate::control::Control;
 use crate::control_config::ControlConfig;
 use crate::discovery::{CatalogSource, Provider};
+use crate::player;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -45,7 +46,16 @@ pub async fn run() -> anyhow::Result<()> {
     )
     .map_err(anyhow::Error::msg)?;
     let router = home_http::with_timeout(
-        catalog_api::router(Arc::clone(&source), access.clone()),
+        catalog_api::router(Arc::clone(&source), access.clone())
+            .merge(player::router(
+                Arc::clone(&ha) as Arc<dyn player::PlayerBackend>,
+                access.clone(),
+                config.player_entity.clone(),
+            ))
+            .merge(player::motion_router(
+                access.clone(),
+                config.motion_address.clone(),
+            )),
         REQUEST_TIMEOUT,
     );
 

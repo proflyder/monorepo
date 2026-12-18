@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="music_title">Music</string>
+    <string name="music_artwork">Album cover</string>
+    <string name="music_play">Play</string>
+    <string name="music_pause">Pause</string>
+    <string name="music_next">Next track</string>
+    <string name="music_previous">Previous track</string>
+    <string name="music_seek">Playback position</string>
+    <string name="music_volume">Station volume</string>
+    <string name="music_retry">Retry</string>
+    <string name="music_idle_title">Nothing is playing</string>
+    <string name="music_idle_hint">Start music by voice, from Spotify Connect or in Music Assistant.</string>
+    <string name="music_offline_title">Player state is unavailable</string>
+    <string name="music_unavailable_title">Station is offline</string>
+    <string name="music_unavailable_hint">Home Assistant does not see the station player right now.</string>
+    <string name="music_not_configured_title">Player is not set up</string>
+    <string name="music_not_configured_hint">The home server has no station player configured.</string>
+    <string name="music_mini_open">Open music</string>
+    <string name="music_channel_name">Station player</string>
+    <string name="music_channel_description">Controls for the music playing on the station</string>
+    <string name="music_collapse">Collapse player</string>
+    <string name="music_bulb">Visualization of the music on the station</string>
+</resources>

@@ -10,7 +10,7 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
 ## Features
 
 - Bottom tabs: **Home** (catalog, live rows, quick-actions dial),
-  **Scenarios** (builder for `home.v1.ScenarioService`), **Time** (pager over
+  **Music** (the station player), **Time** (pager over
   Alarms / Timers / Reminders), **Chat** (assistant sessions: list with
   pin, archive, rename, delete and a fixed new-chat FAB; the server's system
   sessions, the speaker session and the alerts session under it, are always
@@ -18,7 +18,9 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   conversation actions; search opens from the toolbar magnifier and
   turns the title into a field, back or the cross closes it and clears the
   filter; a conversation opens full screen with
-  `ScreenChrome.IMMERSIVE` and its own floating glass header and input bar), **System** (home dashboard from `mcp-gateway`).
+  `ScreenChrome.IMMERSIVE` and its own floating glass header and input bar). **Scenarios** (builder for
+  `home.v1.ScenarioService`) and **System** (home dashboard from `mcp-gateway`)
+  are Settings entries; their routes and deep links are unchanged.
 - Assistant instances: the server directory `GET /v1/instances` (id and
   title per instance, e.g. «Личный | Рабочий») drives a
   switcher (pill tabs over a swipeable pager on the chat list, one page and
@@ -93,6 +95,41 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
 - No offline cache and no generic task UI. `EnqueueTask` is one-shot; the
   phone only queues, the server executors (`ha-control`, `ha-scenario`) run.
 
+- **Music**: the station `media_player` through ha-control `/v1/player*`
+  (`features/music`). `HttpMusicPlayer` polls every 1 s in the foreground while
+  something plays, 5 s otherwise; in the background 5 s playing, 15 s paused, no
+  polling when idle. Commands apply optimistically and re-read after 400 ms. The
+  position is extrapolated locally from `positionMs` normalised to server time.
+  A mini player sits above the bottom navigation on other tabs
+  (`BottomSlotContribution`). `StationMediaControls` keeps a framework
+  `MediaSession` with a remote `VolumeProvider` (hardware volume keys set the
+  station volume while the session is active) and a `MediaStyle` notification
+  when notifications are allowed. No foreground service: the session only
+  mirrors server state, and the notification times out after 10 minutes if
+  the process dies.
+- **Music tab layout** (Spotify-like): the hero is the Bulb «Перелив» scene
+  (`solutions/bulb/android`) with a collapsed player bar below it (artwork,
+  title, play/pause, a 2 dp progress line). Tapping or dragging the bar opens
+  the full player in the same `BottomSheetBehavior` sheet; back, the collapse
+  button or a drag down close it. `MusicUiState.sheet` is the single source of
+  truth; sheet callbacks only dispatch intents. A 404 or `not_found` from the
+  player endpoint is the «not configured» state.
+- **Bulb input without audio**: the phone never receives the station stream, so
+  the scene runs as an external-features session (`Motion.external()`, Bulb C
+  ABI `bulb_create(0,0)`) fed at 100 Hz by `AmbientControls`: slow per-track
+  bands scaled by play state and station volume, `impact`/`accent` always 0.
+  This is Bulb's «track found, audio unavailable» mode (04-platforms): palette
+  changes allowed, beats and tempo off. Music Assistant and Spotify expose no
+  BPM or beat grid we could use. The palette comes from the artwork
+  (`androidx.palette`, four swatches written to snapshot slots 48–62).
+- **Bulb rendering**: one `GLSurfaceView` (GLES 3) per view; `Motion` and
+  `BulbLayer` live on its GL thread (Bulb sessions are thread-local, the thread
+  ends with the view and frees the session). It renders continuously only while
+  the tab is started, playback is playing and the sheet is collapsed; paused
+  playback switches to render-on-demand, and stop/expanded pause the GL thread.
+  Without GLES 3 or the JNI library (Robolectric, old devices) a tinted static
+  poster stays in place.
+
 ## App chrome
 
 `MainActivity` owns the global chrome. The fragment container is full-bleed
@@ -147,7 +184,7 @@ scrolls under the bar, the pinned room and the bar share one glass rect).
 Prerequisites: macOS/Linux, JDK 21, Android SDK platform 36 and build-tools
 36.0.0, NDK `28.2.13676358` (`ANDROID_HOME`, `ANDROID_NDK_HOME` or `ndk/`
 under the SDK), tools from `mise.toml`. The APK targets `arm64-v8a` via
-`//platform/android:android_arm64`. Root contract is `MODULE.bazel`: no
+`//platform/android:arm64-v8a`. Root contract is `MODULE.bazel`: no
 Gradle, no `WORKSPACE`.
 
 ```sh

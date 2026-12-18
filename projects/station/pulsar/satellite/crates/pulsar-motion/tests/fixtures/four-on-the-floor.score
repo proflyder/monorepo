@@ -1,0 +1,6 @@
+rate 48000
+seconds 4
+tone 0 4000 220 0.08
+kick 300 500 7 0.9
+hat 550 500 7 0.25
+silence 3800 200

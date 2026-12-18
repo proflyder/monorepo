@@ -20,6 +20,7 @@
 | `heartbeat/` | JS | Cloudflare Worker: внешний dead-man switch для Alertmanager `Watchdog` |
 | `bb-home-dispatcher/` | TS | плагин bb: детерминированный исполнитель голосовых команд от `mcp-gateway` |
 | `bb-profiles/` | TS | плагин bb: изолированные профили (логины, конфиги, провайдеры, машины) |
+| `bulb/` | Rust (корень решения, C ABI), Kotlin (`android/`), JS (`web/`) | Bulb: библиотека визуализации музыки — анализ PCM, сцена движения, шейдеры, Android-библиотека с JNI из исходников, браузерный плеер, Windows-хост |
 | `windows-logon-provider/` | Rust (`windows-bindgen`/`windows-core`, Bazel + zig) | Windows Credential Provider: плитка входа только при гранте `wakegrant`; конфигурация приходит при установке; публикуется в GHCR как OCI-артефакт |
 
 ## Правила

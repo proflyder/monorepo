@@ -16,6 +16,8 @@ import dev.proflyder.home.core.designsystem.glass.GlassEdgeOwner
 import dev.proflyder.home.core.model.AppLogger
 import dev.proflyder.home.core.navigation.AppActivityContribution
 import dev.proflyder.home.core.navigation.AppChromeState
+import dev.proflyder.home.core.navigation.BottomSlotContribution
+import dev.proflyder.home.core.navigation.OverlayContribution
 import dev.proflyder.home.core.navigation.DeepLinkResolver
 import dev.proflyder.home.core.navigation.FeatureRegistry
 import dev.proflyder.home.core.navigation.FragmentRouter
@@ -59,6 +61,12 @@ class MainActivity :
     internal lateinit var activityContributions: Set<AppActivityContribution>
 
     @Inject
+    internal lateinit var bottomSlotContributions: Set<BottomSlotContribution>
+
+    @Inject
+    internal lateinit var overlayContributions: Set<OverlayContribution>
+
+    @Inject
     internal lateinit var deepLinks: DeepLinkResolver
 
     @Inject
@@ -86,10 +94,11 @@ class MainActivity :
         )
         lifecycle.addObserver(router)
         actionsMenu = ToolbarChrome(binding, router, toolbarActions) { onBackPressedDispatcher.onBackPressed() }
-        tabs = BottomTabs(binding.homeNoticeAnchor, features, router)
+        tabs = BottomTabs(binding.homeNoticeAnchor, binding.bottomAboveSlot, features, router)
         chromeSizes = binding.applySystemBarInsets(tabs)
         attachContributions()
         onBackPressedDispatcher.addCallback(this) { if (!router.back()) finish() }
+        overlayContributions.sortedBy { it.order }.forEach { it.attach(this, binding.overlaySlot) }
         deepLinks.open(intent, router)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -102,6 +111,7 @@ class MainActivity :
         val slots = ToolbarSlots(binding.toolbarTitleRow, binding.toolbarEndSlot, binding.appbarBelowSlot, binding.toolbarTitle)
         toolbarContributions.sortedBy { it.order }.forEach { it.attach(this, slots, router) }
         activityContributions.sortedBy { it.order }.forEach { it.attach(this) }
+        bottomSlotContributions.sortedBy { it.order }.forEach { it.attach(this, binding.bottomAboveSlot, router) }
     }
 
     private fun render(chrome: AppChromeState, accessState: AppAccessState) {

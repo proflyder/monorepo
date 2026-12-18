@@ -39,6 +39,22 @@ class SettingsScreensScreenshotTest {
     }
 
     @Test
+    fun theSettingsListBottomShowsTheAppSection() {
+        val binding = FragmentSettingsBinding.inflate(LayoutInflater.from(theme()))
+        binding.settingsSectionApp.visibility = View.VISIBLE
+        binding.settingsUpdates.visibility = View.VISIBLE
+        binding.settingsUpdatesSubtitle.text = binding.root.context.getString(R.string.settings_updates_version, SAMPLE_VERSION)
+        savePng(binding.root, "settings-hub-bottom-dark.png") { binding.root.scrollTo(0, binding.root.getChildAt(0).height) }
+        assertEquals(1, systemRowTitles(binding.root).size)
+    }
+
+    private fun systemRowTitles(root: View): List<View> {
+        val title = root.context.getString(R.string.settings_system_title)
+        val found = ArrayList<View>().also { root.findViewsWithText(it, title, View.FIND_VIEWS_WITH_TEXT) }
+        return found.filter { (it as? android.widget.TextView)?.text?.toString() == title }
+    }
+
+    @Test
     fun theHistoryListShowsTypeIconTimeAndLinkMarker() {
         val themed = theme()
         val binding = FragmentNotificationHistoryBinding.inflate(LayoutInflater.from(themed))
@@ -192,6 +208,7 @@ class SettingsScreensScreenshotTest {
     private fun exactly(size: Int): Int = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
 
     private companion object {
+        const val SAMPLE_VERSION = "0.1.0"
         const val MILLIS_PER_SECOND = 1_000L
         const val HOUR_MILLIS = 3_600_000L
         const val MINUTE_SECONDS = 60L

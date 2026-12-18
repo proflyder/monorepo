@@ -1,0 +1,12 @@
+[package]
+name = "bulb"
+version = "0.3.2"
+edition = "2021"
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib", "staticlib"]
+
+[lints]
+workspace = true

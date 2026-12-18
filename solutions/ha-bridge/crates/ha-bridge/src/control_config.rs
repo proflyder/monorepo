@@ -23,6 +23,8 @@ pub struct ControlConfig {
     pub profile_label: String,
     pub exclude: Vec<String>,
     pub toggles: Vec<ToggleRule>,
+    pub player_entity: Option<String>,
+    pub motion_address: Option<String>,
     pub cache_ttl: Duration,
     pub listen: String,
     pub control_token: Token,
@@ -48,6 +50,8 @@ impl std::fmt::Debug for ControlConfig {
             .field("profile_label", &self.profile_label)
             .field("exclude", &self.exclude)
             .field("toggles", &self.toggles)
+            .field("player_entity", &self.player_entity)
+            .field("motion_address", &self.motion_address)
             .field("cache_ttl", &self.cache_ttl)
             .field("listen", &self.listen)
             .field("consumer_id", &self.consumer_id)
@@ -150,6 +154,25 @@ impl ControlConfig {
         };
         validate_toggles(&toggles)?;
 
+        let player_entity = non_empty(getenv("CONTROL_PLAYER_ENTITY"));
+        if let Some(entity) = &player_entity
+            && (!valid_entity(entity) || !entity.starts_with("media_player."))
+        {
+            return Err(ControlConfigError::Invalid(
+                "CONTROL_PLAYER_ENTITY must be a media_player entity id".to_owned(),
+            ));
+        }
+
+        let motion_address = non_empty(getenv("CONTROL_MOTION_ADDRESS"));
+        if motion_address
+            .as_deref()
+            .is_some_and(|address| split_host_port(address).is_none())
+        {
+            return Err(ControlConfigError::Invalid(
+                "CONTROL_MOTION_ADDRESS must be host:port".to_owned(),
+            ));
+        }
+
         let listen =
             non_empty(getenv("CONTROL_LISTEN")).unwrap_or_else(|| DEFAULT_LISTEN.to_owned());
         if split_host_port(&listen).is_none() {
@@ -212,6 +235,8 @@ impl ControlConfig {
             profile_label,
             exclude,
             toggles,
+            player_entity,
+            motion_address,
             cache_ttl,
             listen,
             control_token,
@@ -402,6 +427,11 @@ mod tests {
             ("creds in url", "HA_URL", Some("http://u:p@host")),
             ("bad listen", "CONTROL_LISTEN", Some("8099")),
             ("bad execute", "CONTROL_EXECUTE", Some("maybe")),
+            (
+                "player not a media player",
+                "CONTROL_PLAYER_ENTITY",
+                Some("light.lamp"),
+            ),
         ] {
             let (name, key, value) = mutate;
             let mut values = base();
@@ -414,6 +444,32 @@ mod tests {
                 "{name} was accepted"
             );
         }
+    }
+
+    #[test]
+    fn the_player_entity_is_optional() {
+        let config = ControlConfig::load_from(&env(&base()), &no_file).expect("load");
+        assert_eq!(config.player_entity, None);
+        let mut values = base();
+        values.push(("CONTROL_PLAYER_ENTITY", "media_player.station"));
+        let config = ControlConfig::load_from(&env(&values), &no_file).expect("load");
+        assert_eq!(
+            config.player_entity.as_deref(),
+            Some("media_player.station")
+        );
+    }
+
+    #[test]
+    fn the_motion_address_is_optional_host_port() {
+        let config = ControlConfig::load_from(&env(&base()), &no_file).expect("load");
+        assert_eq!(config.motion_address, None);
+        let mut values = base();
+        values.push(("CONTROL_MOTION_ADDRESS", "192.0.2.13:8929"));
+        let config = ControlConfig::load_from(&env(&values), &no_file).expect("load");
+        assert_eq!(config.motion_address.as_deref(), Some("192.0.2.13:8929"));
+        let mut bad = base();
+        bad.push(("CONTROL_MOTION_ADDRESS", "station"));
+        assert!(ControlConfig::load_from(&env(&bad), &no_file).is_err());
     }
 
     #[test]

@@ -17,6 +17,8 @@ LIB_DEPS = [
     "//packages/rust/home-worker:home_worker",
     "@crates//:anyhow",
     "@crates//:axum",
+    "@crates//:futures-util",
+    "@crates//:socket2",
     "@crates//:jiff",
     "@crates//:reqwest",
     "@crates//:rustls",
@@ -80,6 +82,7 @@ rust_test(
     lint_config = ":workspace_lints",
     deps = LIB_DEPS + [
         "@crates//:tempfile",
+        "@crates//:tower",
     ],
 )
 

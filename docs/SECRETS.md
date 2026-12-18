@@ -27,7 +27,7 @@
 | Путь | Что | Кто читает |
 |---|---|---|
 | `ci/android-distribute` | Android: APK release signing key, passwords, alias and certificate; Firebase App Distribution | CI android-distribute + android-cleanup (OIDC) |
-| `ci/deploy-station` | Pulsar rollout through HA (url, token, firmware entity) | CI deploy-station (OIDC) |
+| `ci/deploy-station` | Pulsar rollout through HA (url, token, firmware entity, `motion_allow` — K3s node address for port 8929) | CI deploy-station (OIDC) |
 | `ci/test` | smoke probe, not secret | owner (negative-path check) |
 | `infra/backup/ha` | HA backup encryption key | owner (restore) |
 | `infra/backup/offsite` | restic offsite: env, password, rclone/GDrive OAuth, HA token | owner (offsite install/restore) |

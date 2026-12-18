@@ -39,6 +39,7 @@ the colour roles.
 | Field supporting text | `TextView` + `Widget.Home.FieldSupportingText` (`.Error`) | Status lines under a field: same 16dp indent as the field's helper, 8dp above. |
 | Text field | `TextInputLayout` without `style` (theme default `Widget.Home.TextInput`, card-like) | Chat message field: `Widget.Home.TextInput.Chat`. |
 | Card | `MaterialCardView` + `Widget.Home.Card` / `.Selected` / `.StateOn` | Filled `colorSurfaceContainer`, radius xl. |
+| Hub row icon | `ImageView` + `Widget.Home.HubRowIcon` | Leading icon of a navigation hub row; one `colorPrimary` tint for every row, drawables carry no tint of their own. |
 | Chip | `Chip` + `Widget.Home.Chip.Filter` / `.Assist` / `.Input` | From code: `Components.filterChip(parent)`, `Components.inputChip(parent)`. |
 | Switch | `MaterialSwitch` (theme default `Widget.Home.Switch` from core/theme) | Checked track `colorStateOn`. |
 | Slider | `Slider` without `style` (theme default `Widget.Home.Slider`) | Active track `colorPrimary`, inactive `colorSurfaceContainerHighest`, active ticks `colorOnPrimary`, inactive ticks `colorOnSurfaceVariant`, thumb `colorPrimary`. Gradient sliders: `GradientSlider` + `Widget.Home.Slider.Gradient`; the gradient is the track and ticks are hidden. |

@@ -458,6 +458,8 @@ kind, title, room, icon, device_id, device, role, actions[], state("on"/"off",
 | `CONTROL_PROFILE_LABEL` | нет | `voice_profile` | HA label id роли «профиль» (вид `profile` для `switch`) |
 | `CONTROL_EXCLUDE` | нет | — | Маски entity id через запятую |
 | `CONTROL_TOGGLES` | нет | — | JSON синтетических бинарных элементов (`state`, `on`, `off`, `visibleWhen`) |
+| `CONTROL_MOTION_ADDRESS` | нет | — | `host:port` потока признаков Pulsar для `/v1/player/motion` |
+| `CONTROL_PLAYER_ENTITY` | нет | — | `media_player` станции для `/v1/player*`; без него плеер `configured=false` |
 | `CONTROL_LISTEN` | нет | `127.0.0.1:8099` | Адрес каталога |
 | `CONTROL_QUEUE` | нет | `control` | Очередь команд (не `home`/`tasks`) |
 | `CONTROL_EXECUTE` | нет | `false` | `true` включает исполнение очереди; без него только каталог |
@@ -474,6 +476,23 @@ bazel test //solutions/ha-bridge/...
 
 HTTP-сервер ограничен таймаутом запроса (30 s); Title/Room режутся по
 символам, не по байтам.
+
+### Плеер станции
+
+Вкладка «Музыка» в приложении читает и управляет одним `media_player`
+(Music Assistant в HA), заданным `CONTROL_PLAYER_ENTITY`. Все маршруты требуют
+модуль `home`.
+
+| Маршрут | Что делает |
+|---|---|
+| `GET /v1/player` | `state`, `title`, `artist`, `album`, `source`, `durationMs`, `positionMs` на момент `positionAt`, `serverTime`, `volume` 0–100, `muted`, `actions` из `supported_features`, `artwork` — хэш `entity_picture` для сброса кэша |
+| `POST /v1/player/command` | `{"action": play \| pause \| play_pause \| next \| previous \| seek \| volume \| mute}`, `positionMs`/`level`/`muted` по действию; `200 {"ok":true}` |
+| `GET /v1/player/motion` | поток признаков музыки со станции (`CONTROL_MOTION_ADDRESS`, `host:port` Pulsar `:8929`), байты ретранслируются как есть, формат — `pulsar-motion` в docs/architecture.md Pulsar; без адреса 404, станция недоступна — 502 |
+| `GET /v1/player/artwork` | байты `entity_picture` из HA (только пути `/api/...`, только `image/*`, до 4 МБ) |
+
+Команды плеера идут в HA синхронно, без очереди `control`: это интерактивное
+управление (перемотка, громкость ползунком), задержка lease-цикла и повторы
+после таймаута тут вредны. Ошибка HA — `502`, приложение показывает её сразу.
 
 ### Настройка света
 

@@ -12,6 +12,7 @@ fn port_offset() {
             deconz: 6638,
             arbiter: 6054,
             metrics: 9101,
+            motion: 8929,
         }
     );
     let test = ports(Some(OsStr::new("10000"))).unwrap();
@@ -21,9 +22,10 @@ fn port_offset() {
             test.sendspin,
             test.deconz,
             test.arbiter,
-            test.metrics
+            test.metrics,
+            test.motion
         ),
-        (16053, 18928, 16638, 16054, 19101)
+        (16053, 18928, 16638, 16054, 19101, 18929)
     );
     assert_eq!(ports(Some(OsStr::new("0"))), Some(base));
     for bad in ["", "abc", "-1", "65536", "1e4", " 5", "60000"] {

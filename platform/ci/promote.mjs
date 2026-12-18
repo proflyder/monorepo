@@ -223,27 +223,34 @@ export async function resolvePrHeadDelta({
   if (!TREE.test(headTree)) {
     return { error: `cannot resolve the tree of ${head.slice(0, 12)}` };
   }
+  const delta = await deltaAffectsUnit({ exec, compute, base: head, commit, unit });
+  if (delta.error) {
+    return { error: delta.error };
+  }
+  return { number: pull.number, head, tree: headTree, ...delta };
+}
+
+export async function deltaAffectsUnit({ exec, compute, base, commit, unit }) {
   let changed;
   try {
-    changed = String(exec("git", ["diff", "--name-only", "--no-renames", head, commit]))
+    changed = String(exec("git", ["diff", "--name-only", "--no-renames", base, commit]))
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean)
       .sort();
   } catch (error) {
     return {
-      error: `cannot diff ${head.slice(0, 12)}..${commit.slice(0, 12)}: ${message(error)}`,
+      error: `cannot diff ${base.slice(0, 12)}..${commit.slice(0, 12)}: ${message(error)}`,
     };
   }
-  const result = { number: pull.number, head, tree: headTree, changed, affectsUnit: false };
   if (!changed.length) {
-    return result;
+    return { changed, affectsUnit: false };
   }
   let computed;
   try {
     computed = await compute([
       "--base",
-      head,
+      base,
       "--head",
       commit,
       "--format",
@@ -253,17 +260,74 @@ export async function resolvePrHeadDelta({
   } catch (error) {
     return {
       error:
-        `cannot route the delta ${head.slice(0, 12)}..${commit.slice(0, 12)}: ` +
+        `cannot route the delta ${base.slice(0, 12)}..${commit.slice(0, 12)}: ` +
         `${message(error)}`,
     };
   }
   const selected = computed?.result?.deploySelected;
   const natives = computed?.entries?.native ?? [];
-  result.affectsUnit =
-    Boolean(selected && typeof selected.has === "function" && selected.has(unit)) ||
-    natives.some((entry) => entry.id === unit);
-  result.changed = computed?.result?.changed ?? changed;
-  return result;
+  return {
+    changed: computed?.result?.changed ?? changed,
+    affectsUnit:
+      Boolean(selected && typeof selected.has === "function" && selected.has(unit)) ||
+      natives.some((entry) => entry.id === unit),
+  };
+}
+
+export async function resolveUnitHistory({ exec, compute, images, tree, commit, unit, history }) {
+  const refs = uniqueImages(images).map(imageRef);
+  const tagSets = [];
+  for (const ref of refs) {
+    try {
+      tagSets.push(
+        new Set(
+          String(exec("crane", ["ls", ref]))
+            .split("\n")
+            .map((line) => line.trim())
+            .filter(Boolean),
+        ),
+      );
+    } catch (error) {
+      return { error: `cannot list ${ref}: ${message(error)}` };
+    }
+  }
+  const builtFor = (candidate) => tagSets.every((tags) => tags.has(`tree-${candidate}`));
+  if (builtFor(tree)) {
+    return null;
+  }
+  const lineage = history.map(historyEntry);
+  const entry = lineage.find((item) => item.tree !== tree && builtFor(item.tree));
+  if (!entry) {
+    return { error: `no built tree-<hash> in the last ${lineage.length} first-parent commits` };
+  }
+  const delta = await deltaAffectsUnit({ exec, compute, base: entry.commit, commit, unit });
+  if (delta.error) {
+    return { error: delta.error };
+  }
+  if (delta.affectsUnit) {
+    return {
+      error:
+        `the newest build (${entry.commit.slice(0, 12)}, tree-${entry.tree}) is older than ` +
+        `the last change to ${unit || "the unit"}`,
+    };
+  }
+  return { commit: entry.commit, tree: entry.tree, changed: delta.changed };
+}
+
+export async function prepareUnitHistory({ args, exec, compute = computeAffected }) {
+  try {
+    return await resolveUnitHistory({
+      exec,
+      compute,
+      images: args.images,
+      tree: args.tree,
+      commit: args.commit,
+      unit: args.unit,
+      history: args.history || readHistory(exec, args.historyLimit),
+    });
+  } catch (error) {
+    return { error: message(error) };
+  }
 }
 
 export async function preparePrHead({ args, exec, compute = computeAffected, unit = "", env = process.env }) {
@@ -295,6 +359,7 @@ export function planPromotion({
   allowHistory = false,
   allowPrHead = false,
   prHead = null,
+  unitHistory = null,
   unit = "",
 }) {
   const tag = treeTag(tree);
@@ -399,6 +464,28 @@ export function planPromotion({
     };
   };
 
+  const resolveFromUnitHistory = (ref) => {
+    if (!unitHistory) {
+      return null;
+    }
+    if (unitHistory.error) {
+      return { error: `${tag} is not available; the unit history fallback failed: ${unitHistory.error}` };
+    }
+    const candidateTag = `tree-${unitHistory.tree}`;
+    const resolved = resolveTag(ref, candidateTag);
+    if (resolved.error) {
+      return { error: `${candidateTag} (${unitHistory.commit.slice(0, 12)}): ${resolved.detail}` };
+    }
+    return {
+      digest: resolved.digest,
+      source: unitHistory.commit,
+      sourceTree: unitHistory.tree,
+      detail:
+        `from ${unitHistory.commit.slice(0, 12)}, delta to ${String(commit).slice(0, 12)} ` +
+        `does not affect ${unit || "the unit"}`,
+    };
+  };
+
   for (const [image, isOptional] of [
     ...required.map((image) => [image, false]),
     ...optional.map((image) => [image, true]),
@@ -411,7 +498,7 @@ export function planPromotion({
     if (!current.error) {
       resolved = { digest: current.digest, source: commit, sourceTree: tree };
     } else {
-      const steps = isOptional ? ["history", "pr-head"] : ["pr-head", "history"];
+      const steps = isOptional ? ["history", "pr-head"] : ["pr-head", "unit-history", "history"];
       for (const step of steps) {
         if (step === "pr-head" && allowPrHead) {
           const fromPrHead = resolveFromPrHead(ref);
@@ -421,6 +508,16 @@ export function planPromotion({
           }
           if (fromPrHead && fromPrHead.error) {
             detail = fromPrHead.error;
+          }
+        }
+        if (step === "unit-history" && allowPrHead) {
+          const fromUnitHistory = resolveFromUnitHistory(ref);
+          if (fromUnitHistory && fromUnitHistory.digest) {
+            resolved = fromUnitHistory;
+            break;
+          }
+          if (fromUnitHistory && fromUnitHistory.error) {
+            detail = fromUnitHistory.error;
           }
         }
         if (step === "history" && fallback) {
@@ -1104,6 +1201,7 @@ export function runPromotion({
   env = process.env,
   log = console.log,
   prHead = null,
+  unitHistory = null,
 }) {
   const repository = args.repository || env.GITHUB_REPOSITORY || "";
   const optionalImages = args.optionalImages || [];
@@ -1127,6 +1225,7 @@ export function runPromotion({
     allowHistory: Boolean(args.allowHistory),
     allowPrHead: Boolean(args.allowPrHead),
     prHead,
+    unitHistory,
     unit: args.unit || "",
   });
   log(formatSummary(result));
@@ -1195,7 +1294,10 @@ export async function main(argv = process.argv.slice(2)) {
     runNativePromotion({ args, exec: spawnExec, prHead });
     return 0;
   }
-  runPromotion({ args, exec: spawnExec, prHead });
+  const unitHistory = args.allowPrHead
+    ? await prepareUnitHistory({ args, exec: spawnExec })
+    : null;
+  runPromotion({ args, exec: spawnExec, prHead, unitHistory });
   return 0;
 }
 

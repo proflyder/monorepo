@@ -2,7 +2,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools"
     tools:ignore="DuplicateStrings">
     <string name="settings_title">Настройки</string>
-    <string name="settings_intro">Подключение к серверу, уведомления телефона и то, что этот телефон получил.</string>
+    <string name="settings_intro">Сервер, сценарии и система дома, VPN, уведомления и оформление телефона.</string>
     <string name="settings_connection_title">Соединение</string>
     <string name="settings_connection_subtitle">Адрес домашнего сервера и токен доступа</string>
     <string name="settings_vpn_title">VPN домой</string>
@@ -23,7 +23,7 @@
     <string name="history_type_find">Запрос поиска телефона</string>
     <string name="settings_appearance_title">Оформление</string>
     <string name="settings_appearance_subtitle">Тема и светлый или тёмный режим</string>
-    <string name="settings_section_system">Система</string>
+    <string name="settings_section_app">Приложение</string>
     <string name="settings_updates_title">Проверить обновления</string>
     <string name="settings_updates_version">Версия %1$s</string>
     <string name="settings_updates_checking">Версия %1$s · проверяем…</string>
@@ -43,4 +43,8 @@
     <string name="bell_description">Уведомления</string>
     <string name="bell_description_unread">Уведомления, непрочитанных: %1$d</string>
     <string name="history_deleted">Уведомление удалено.</string>
+    <string name="settings_scenarios_title">Сценарии</string>
+    <string name="settings_scenarios_subtitle">Автоматизации, которые выполняет домашний сервер</string>
+    <string name="settings_system_title">Система</string>
+    <string name="settings_system_subtitle">Сервер, кластер, устройства, доступ и секреты</string>
 </resources>

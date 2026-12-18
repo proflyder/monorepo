@@ -167,6 +167,7 @@ async fn run(args: &Args, model: &'static DeviceProfile) -> Result<Counts, Strin
         state_dir: args.state_dir.clone(),
         playback: &model.audio.playback,
         port: args.port,
+        motion: None,
     };
     let volume = 0.2;
     let master = pulsar_core::volume::master_gain(&model.volume, volume);
