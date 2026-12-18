@@ -36,6 +36,7 @@
 | [12. Разрешение](12-resolution.md) | Как динамически менять масштаб и обеспечить нативную детализацию вплоть до 16K |
 | [13. Одно поведение](13-unified.md) | Общий слой ядра для всех поверхностей: AGC, удары, палитры, обрывы данных, отражения, тесты соответствия |
 | [14. HUD на обоях](14-wallpaper-hud.md) | Часы, погода и HUD домашней инфраструктуры по краям обоев WE, один вызов `/v1/system/hud` |
+| [Нативные обои](engine/README.md) | `bulb-engine` на wgpu: тот же рендер и HUD без браузера, снимок в PNG |
 | [Обои Wallpaper Engine](wallpaper/README.md) | Сборка, установка, свойства, история v1→v3, что осталось |
 
 ### Три условия выпуска
@@ -62,6 +63,7 @@ Bulb живёт в `solutions/bulb`: переиспользуемое решен
 | Android (`android/`) | `//solutions/bulb/android:bulb` — `android_library` с `Motion`, `BulbLayer`, GLSL в `assets/bulb/` и JNI `libbulb_bridge.so` | юнит `bulb-android`: `jni_test` (ELF arm64-v8a и x86_64, экспорт JNI), `apk_test` (фикстура APK) |
 | Web (`web/`, `build.cjs`, `tests/*.cjs`) | вручную, см. ниже | не входит |
 | Обои WE (`wallpaper/`) | `node wallpaper/build.cjs`, см. [README](wallpaper/README.md) | не входит; `tests/conformance.cjs` локально |
+| Нативные обои (`engine/`) | `//solutions/bulb/engine:bulb-engine`, см. [README](engine/README.md) | юнит `bulb-engine`: `unit_tests`, `snapshot_test` (пропуск без GPU), `clippy`, `rustfmt`, компиляция под Windows |
 | Windows-хост (`native/`) | отдельный Cargo-проект со своим `Cargo.lock`, исключён из workspace | не входит |
 
 ### Android и поток признаков станции
