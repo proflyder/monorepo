@@ -1102,7 +1102,15 @@ workspace), статический бинарь agent-host и CLI-агент в
 `agent-host smoke --url <api> --key-env <VAR>` — `GET /health` и короткий
 chat completion с bearer-ключом, повтор до `--retry-window-s`. Текст-ошибка
 агента (`The agent ...`) считается провалом. При `login: required` ход не
-делается, смоук успешен с предупреждением.
+делается, смоук успешен с предупреждением. Если провайдер упёрся в лимит
+(в ответе `agent_failure.kind: rate_limited`), смоук сразу успешен без
+повторов: событие `smoke_degraded` с `reason: provider_quota` в stderr и
+`degraded` в итоговом JSON. Auth, падение CLI, пустой ответ и недоступный
+`/health` по-прежнему провал.
+
+Не-stream ответ `/v1/chat/completions` при провале хода содержит
+`agent_failure.kind` (`rate_limited`, `auth`, `agent`, `crash`, `timeout`,
+`cancelled`, `protocol`) рядом с текстом ошибки в `content`.
 
 Проверено 2026-11-28 локально: образ стартует с корнем только для чтения и
 конфигом `work`, `/health` отвечает, Telegram-клиент доходит до Bot API через

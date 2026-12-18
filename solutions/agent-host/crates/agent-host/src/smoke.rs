@@ -17,7 +17,10 @@ pub struct SmokeOptions {
 pub enum Outcome {
     Reply(String),
     LoginRequired,
+    Degraded(&'static str),
 }
+
+pub const PROVIDER_QUOTA: &str = "provider_quota";
 
 async fn attempt(client: &reqwest::Client, options: &SmokeOptions) -> Result<Outcome, String> {
     let base = options.url.trim_end_matches('/');
@@ -48,6 +51,9 @@ async fn attempt(client: &reqwest::Client, options: &SmokeOptions) -> Result<Out
     let status = response.status().as_u16();
     let body: Value =
         serde_json::from_str(&response.text().await.unwrap_or_default()).unwrap_or(Value::Null);
+    if body["agent_failure"]["kind"] == "rate_limited" {
+        return Ok(Outcome::Degraded(PROVIDER_QUOTA));
+    }
     if status != 200 {
         return Err(format!("completion: HTTP {status}"));
     }
@@ -75,6 +81,10 @@ pub async fn run(options: &SmokeOptions) -> Result<Outcome, String> {
     let deadline = Instant::now() + options.retry_window;
     loop {
         match attempt(&client, options).await {
+            Ok(Outcome::Degraded(reason)) => {
+                eprintln!("{}", json!({ "event": "smoke_degraded", "reason": reason }));
+                return Ok(Outcome::Degraded(reason));
+            }
             Ok(outcome) => return Ok(outcome),
             Err(error) if Instant::now() >= deadline => return Err(error),
             Err(error) => {
