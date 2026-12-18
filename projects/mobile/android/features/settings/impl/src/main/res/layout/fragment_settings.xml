@@ -362,12 +362,12 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
         <TextView
-            android:id="@+id/settings_section_system"
+            android:id="@+id/settings_section_app"
             style="@style/Widget.Home.SectionHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/ds_space_xl"
-            android:text="@string/settings_section_system"
+            android:text="@string/settings_section_app"
             android:visibility="gone" />
 
         <com.google.android.material.card.MaterialCardView

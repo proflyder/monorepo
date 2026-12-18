@@ -15,7 +15,7 @@ expect_library() {
     echo "$library: e_machine $(machine "$library"), expected $expected_machine" >&2
     exit 1
   }
-  for symbol in create gainNative closeNative resetNative pushNative sampleNative; do
+  for symbol in create gainNative closeNative resetNative pushNative controlsNative sampleNative; do
     grep -q "Java_app_bulb_Motion_${symbol}" "$library" || {
       echo "$library does not export Java_app_bulb_Motion_${symbol}" >&2
       exit 1

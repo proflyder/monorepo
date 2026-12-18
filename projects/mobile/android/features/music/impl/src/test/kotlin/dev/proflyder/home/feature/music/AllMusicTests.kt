@@ -1,5 +1,8 @@
 package dev.proflyder.home.feature.music
 
+import dev.proflyder.home.feature.music.bulb.AmbientControlsTest
+import dev.proflyder.home.feature.music.bulb.ArtworkLooksTest
+import dev.proflyder.home.feature.music.bulb.BulbTimelineTest
 import dev.proflyder.home.feature.music.data.PlayerOptimismTest
 import dev.proflyder.home.feature.music.data.PollingMusicPlayerTest
 import dev.proflyder.home.feature.music.media.StationMediaControlsThreadTest
@@ -17,5 +20,8 @@ import org.junit.runners.Suite
     MiniPlayerStateTest::class,
     MusicScreenshotTest::class,
     StationMediaControlsThreadTest::class,
+    AmbientControlsTest::class,
+    BulbTimelineTest::class,
+    ArtworkLooksTest::class,
 )
 class AllMusicTests

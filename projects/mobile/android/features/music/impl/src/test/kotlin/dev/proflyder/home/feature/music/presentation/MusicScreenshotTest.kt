@@ -6,13 +6,18 @@ import android.view.LayoutInflater
 import android.view.View
 import androidx.appcompat.view.ContextThemeWrapper
 import com.google.android.material.color.MaterialColors
+import dev.proflyder.home.core.model.ConnectCode
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.feature.music.Artwork
 import dev.proflyder.home.feature.music.MusicFakes
 import dev.proflyder.home.feature.music.PlayerState
+import dev.proflyder.home.feature.music.bulb.PaletteArtworkLooks
+import dev.proflyder.home.feature.music.bulb.bulbHeroIn
 import dev.proflyder.home.feature.music.impl.databinding.FragmentMusicBinding
 import dev.proflyder.home.feature.music.impl.databinding.ViewMiniPlayerBinding
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,11 +35,21 @@ class MusicScreenshotTest {
     private val playing = PlayerState(loading = false, player = MusicFakes.playing)
 
     @Test
-    fun playingLight() = screen("music-playing-light", musicUiState(playing, artwork, UserDrag(), 0))
+    fun collapsedLight() = screen("music-collapsed-light", playing(PlayerSheet.COLLAPSED))
 
     @Test
     @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
-    fun playingDark() = screen("music-playing-dark", musicUiState(playing, artwork, UserDrag(), 0))
+    fun collapsedDark() = screen("music-collapsed-dark", playing(PlayerSheet.COLLAPSED))
+
+    @Test
+    fun expandedLight() = screen("music-expanded-light", playing(PlayerSheet.EXPANDED))
+
+    @Test
+    @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
+    fun expandedDark() = screen("music-expanded-dark", playing(PlayerSheet.EXPANDED))
+
+    @Test
+    fun notConfiguredLight() = screen("music-not-configured-light", notConfigured())
 
     @Test
     fun idleLight() = screen("music-idle-light", idle())
@@ -57,6 +72,18 @@ class MusicScreenshotTest {
     @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
     fun miniPlayerDark() = mini("music-mini-player-dark")
 
+    private fun playing(sheet: PlayerSheet): MusicUiState {
+        val look = runBlocking { PaletteArtworkLooks(Dispatchers.Unconfined).lookOf(artwork) }
+        return musicUiState(playing, look, UserDrag(), sheet, 0)
+    }
+
+    private fun notConfigured() = musicUiState(
+        PlayerState(loading = false, failure = RemoteFailure.Server(HTTP_NOT_FOUND, ConnectCode.UNKNOWN, "404 page not found")),
+        null,
+        UserDrag(),
+        0,
+    )
+
     private fun idle() = musicUiState(PlayerState(loading = false, player = MusicFakes.idle), null, UserDrag(), 0)
 
     private fun offline() = musicUiState(playing.copy(failure = RemoteFailure.Offline("no route")), null, UserDrag(), 0)
@@ -65,10 +92,15 @@ class MusicScreenshotTest {
 
     private fun screen(name: String, state: MusicUiState) {
         val binding = FragmentMusicBinding.inflate(LayoutInflater.from(themed()))
-        MusicScreenView(binding).render(state)
         surface(binding.root)
+        val background = MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurface)
+        bulbHeroIn(binding.musicBulb, binding.musicBulbPoster, background).show(state.bulb)
+        val screen = MusicScreenView(binding)
+        screen.render(state)
         save(name, binding.root, HEIGHT_DP)
-        assertEquals(state.mode == MusicMode.PLAYING, binding.musicPlayer.visibility == View.VISIBLE)
+        assertEquals(state.mode == MusicMode.PLAYING, binding.musicSheet.visibility == View.VISIBLE)
+        assertEquals(state.sheet == PlayerSheet.EXPANDED && state.mode == MusicMode.PLAYING, screen.full.root.visibility == View.VISIBLE)
+        assertEquals(state.mode != MusicMode.PLAYING && state.mode != MusicMode.LOADING, binding.musicMessage.visibility == View.VISIBLE)
     }
 
     private fun mini(name: String) {
@@ -107,5 +139,6 @@ class MusicScreenshotTest {
         const val HEIGHT_DP = 891
         const val MINI_HEIGHT_DP = 64
         const val PNG_QUALITY = 100
+        const val HTTP_NOT_FOUND = 404
     }
 }

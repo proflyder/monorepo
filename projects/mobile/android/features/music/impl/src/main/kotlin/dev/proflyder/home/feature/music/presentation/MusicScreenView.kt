@@ -1,15 +1,19 @@
 package dev.proflyder.home.feature.music.presentation
 
-import android.text.format.DateUtils
 import androidx.core.view.isVisible
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.ui.userMessage
 import dev.proflyder.home.feature.music.Artwork
-import dev.proflyder.home.feature.music.impl.R
 import dev.proflyder.home.feature.music.impl.databinding.FragmentMusicBinding
+import dev.proflyder.home.feature.music.impl.databinding.ViewNowPlayingBinding
+import dev.proflyder.home.feature.music.impl.databinding.ViewPlayerBarBinding
 
 internal class MusicScreenView(private val binding: FragmentMusicBinding) {
     private val context get() = binding.root.context
+    val bar: ViewPlayerBarBinding = ViewPlayerBarBinding.bind(binding.musicBar)
+    val full: ViewNowPlayingBinding = ViewNowPlayingBinding.bind(binding.musicFull)
+    private val parts: List<PlayerPart> = listOf(PlayerBarView(bar), NowPlayingView(full))
+    val sheet = PlayerSheetView(binding.musicSheet, bar, full)
 
     fun render(state: MusicUiState) {
         renderMode(state.mode)
@@ -19,12 +23,15 @@ internal class MusicScreenView(private val binding: FragmentMusicBinding) {
         renderTransport(state.transport)
         renderProgress(state.progress)
         renderVolume(state.volume)
+        sheet.renderSheet(state.sheet)
     }
 
     fun renderMode(mode: MusicMode) {
+        val playing = mode == MusicMode.PLAYING
         binding.musicLoading.isVisible = mode == MusicMode.LOADING
-        binding.musicPlayer.isVisible = mode == MusicMode.PLAYING
-        binding.musicMessage.isVisible = mode != MusicMode.LOADING && mode != MusicMode.PLAYING
+        binding.musicBulb.isVisible = playing
+        binding.musicSheet.isVisible = playing
+        binding.musicMessage.isVisible = mode != MusicMode.LOADING && !playing
     }
 
     fun renderMessage(mode: MusicMode, failure: RemoteFailure?) {
@@ -35,43 +42,13 @@ internal class MusicScreenView(private val binding: FragmentMusicBinding) {
         binding.musicRetry.isVisible = message.retry
     }
 
-    fun renderTrack(track: TrackUi) {
-        binding.musicTrackTitle.text = track.title
-        binding.musicTrackArtist.text = track.artist.ifEmpty { track.album }
-        binding.musicTrackArtist.isVisible = track.artist.isNotEmpty() || track.album.isNotEmpty()
-    }
+    fun renderTrack(track: TrackUi) = parts.forEach { it.renderTrack(track) }
 
-    fun renderArtwork(artwork: Artwork?) {
-        binding.musicArtwork.showArtwork(artwork)
-    }
+    fun renderArtwork(artwork: Artwork?) = parts.forEach { it.renderArtwork(artwork) }
 
-    fun renderTransport(transport: TransportUi) {
-        binding.musicPlayPause.setIconResource(if (transport.playing) R.drawable.music_ic_pause else R.drawable.music_ic_play)
-        binding.musicPlayPause.contentDescription = context.getString(if (transport.playing) R.string.music_pause else R.string.music_play)
-        binding.musicPlayPause.isEnabled = transport.canPlayPause
-        binding.musicNext.isEnabled = transport.canNext
-        binding.musicPrevious.isEnabled = transport.canPrevious
-    }
+    fun renderTransport(transport: TransportUi) = parts.forEach { it.renderTransport(transport) }
 
-    fun renderProgress(progress: ProgressUi) {
-        val duration = progress.durationMs.coerceAtLeast(1)
-        binding.musicProgress.valueTo = duration.toFloat()
-        binding.musicProgress.value = progress.positionMs.coerceIn(0, duration).toFloat()
-        binding.musicProgress.isEnabled = progress.seekable
-        binding.musicElapsed.text = formatTime(progress.positionMs)
-        binding.musicDuration.text = formatTime(progress.durationMs)
-        binding.musicDuration.isVisible = progress.durationMs > 0
-    }
+    fun renderProgress(progress: ProgressUi) = parts.forEach { it.renderProgress(progress) }
 
-    fun renderVolume(volume: VolumeUi) {
-        binding.musicVolume.value = volume.level.coerceIn(0, MAX_VOLUME).toFloat()
-        binding.musicVolume.isEnabled = volume.enabled
-    }
-
-    private fun formatTime(ms: Long): String = DateUtils.formatElapsedTime(ms / MILLIS_PER_SECOND)
-
-    private companion object {
-        const val MAX_VOLUME = 100
-        const val MILLIS_PER_SECOND = 1000L
-    }
+    fun renderVolume(volume: VolumeUi) = parts.forEach { it.renderVolume(volume) }
 }
