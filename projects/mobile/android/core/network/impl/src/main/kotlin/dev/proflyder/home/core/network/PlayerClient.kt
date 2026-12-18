@@ -55,7 +55,7 @@ internal interface PlayerApi {
 }
 
 internal fun StationPlayerDto.toDomain(): StationPlayer {
-    val status = if (available) state.toPlaybackStatus() else PlaybackStatus.UNAVAILABLE
+    val status = if (available) state.toPlaybackStatus(title.isNotEmpty()) else PlaybackStatus.UNAVAILABLE
     return StationPlayer(
         configured = configured,
         status = status,
@@ -78,12 +78,16 @@ private fun StationPlayerDto.positionAtServerTime(status: PlaybackStatus): Long 
     return if (durationMs > 0) position.coerceIn(0, durationMs) else position.coerceAtLeast(0)
 }
 
-private fun String.toPlaybackStatus(): PlaybackStatus = when (this) {
-    "playing" -> PlaybackStatus.PLAYING
-    "paused" -> PlaybackStatus.PAUSED
-    "off", "standby" -> PlaybackStatus.OFF
+private fun String.toPlaybackStatus(loaded: Boolean): PlaybackStatus = when {
+    this == "playing" -> PlaybackStatus.PLAYING
+    this == "paused" -> PlaybackStatus.PAUSED
+    loaded && this in RESUMABLE_STATES -> PlaybackStatus.PAUSED
+    this in OFF_STATES -> PlaybackStatus.OFF
     else -> PlaybackStatus.IDLE
 }
+
+private val RESUMABLE_STATES = setOf("idle", "on")
+private val OFF_STATES = setOf("off", "standby")
 
 private fun playerAction(wire: String): PlayerAction? = when (wire) {
     "play_pause" -> PlayerAction.PLAY_PAUSE

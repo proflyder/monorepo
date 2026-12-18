@@ -121,11 +121,12 @@ pub fn view_of(entity: &Entity, now_ms: i64) -> PlayerView {
     let attributes = &entity.attributes.other;
     let available = !matches!(entity.state.as_str(), "unavailable" | "unknown" | "");
     let features = number(attributes, "supported_features").map_or(0, |value| value as u64);
+    let title = text(attributes, "media_title");
     PlayerView {
         configured: true,
         available,
-        state: entity.state.clone(),
-        title: text(attributes, "media_title"),
+        state: playback_state(&entity.state, &title).to_owned(),
+        title,
         artist: text(attributes, "media_artist"),
         album: text(attributes, "media_album_name"),
         source: text(attributes, "source"),
@@ -141,6 +142,13 @@ pub fn view_of(entity: &Entity, now_ms: i64) -> PlayerView {
             .and_then(Value::as_bool)
             .unwrap_or(false),
         actions: actions_of(features),
+    }
+}
+
+fn playback_state<'a>(state: &'a str, title: &str) -> &'a str {
+    match state {
+        "idle" | "on" if !title.is_empty() => "paused",
+        _ => state,
     }
 }
 
@@ -404,6 +412,70 @@ mod tests {
             }
         }))
         .expect("entity")
+    }
+
+    fn with_state(state: &str, title: &str) -> Entity {
+        let mut entity = playing();
+        entity.state = state.to_owned();
+        entity
+            .attributes
+            .other
+            .insert("media_title".to_owned(), json!(title));
+        entity
+    }
+
+    fn paused_by_music_assistant() -> Entity {
+        serde_json::from_value(json!({
+            "entity_id": ENTITY,
+            "state": "idle",
+            "attributes": {
+                "volume_level": 0.33,
+                "is_volume_muted": false,
+                "media_content_id": "spotify://track/4uLU6hMCjMI75M1A2tKUQC",
+                "media_content_type": "music",
+                "media_duration": 215,
+                "media_position": 87,
+                "media_position_updated_at": "2026-12-18T10:01:27+00:00",
+                "media_title": "Song",
+                "media_artist": "Artist",
+                "media_album_name": "Album",
+                "app_id": "music_assistant",
+                "entity_picture": "/api/media_player_proxy/media_player.station?token=t",
+                "mass_player_type": "player",
+                "supported_features": 16447
+            }
+        }))
+        .expect("entity")
+    }
+
+    #[test]
+    fn a_stopped_stream_with_a_loaded_track_is_paused() {
+        let view = view_of(&paused_by_music_assistant(), 1_000);
+        assert_eq!(view.state, "paused");
+        assert_eq!(view.title, "Song");
+        assert_eq!(view.position_ms, 87_000);
+    }
+
+    #[test]
+    fn states_keep_their_meaning_around_the_loaded_track() {
+        let cases = [
+            ("playing", "Song", "playing"),
+            ("paused", "Song", "paused"),
+            ("idle", "Song", "paused"),
+            ("on", "Song", "paused"),
+            ("idle", "", "idle"),
+            ("on", "", "on"),
+            ("off", "Song", "off"),
+            ("standby", "Song", "standby"),
+            ("unavailable", "Song", "unavailable"),
+        ];
+        for (state, title, expected) in cases {
+            assert_eq!(
+                view_of(&with_state(state, title), 0).state,
+                expected,
+                "{state} {title:?}"
+            );
+        }
     }
 
     fn access() -> Arc<AccessClient> {

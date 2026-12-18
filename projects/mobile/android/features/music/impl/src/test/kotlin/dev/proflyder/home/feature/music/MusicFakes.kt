@@ -26,6 +26,8 @@ internal object MusicFakes {
         actions = PlayerAction.entries.toSet(),
     )
 
+    val paused = playing.copy(status = PlaybackStatus.PAUSED)
+
     val idle = StationPlayer(configured = true, status = PlaybackStatus.IDLE)
 
     fun artworkBytes(): ByteArray =
