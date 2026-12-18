@@ -1,0 +1,265 @@
+use super::AudioSource;
+use super::bands::{Analyzer, Frame};
+use crate::feed::Input;
+use block2::RcBlock;
+use dispatch2::DispatchQueue;
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
+use objc2_core_audio_types::{AudioBuffer, AudioBufferList};
+use objc2_core_media::{
+    CMBlockBuffer, CMSampleBuffer, CMTime, CMTimeFlags,
+    kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+};
+use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
+use objc2_screen_capture_kit::{
+    SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamOutput,
+    SCStreamOutputType,
+};
+use std::ffi::c_void;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+
+pub const RATE: u32 = 48_000;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(cf: *const c_void);
+}
+
+#[repr(C)]
+struct StereoList {
+    count: u32,
+    buffers: [AudioBuffer; 2],
+}
+
+pub struct Ivars {
+    analyzer: Mutex<Analyzer>,
+    tx: Mutex<Sender<Frame>>,
+    scratch: Mutex<Vec<Frame>>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[name = "BulbEngineAudioOutput"]
+    #[ivars = Ivars]
+    struct Output;
+
+    unsafe impl NSObjectProtocol for Output {}
+
+    unsafe impl SCStreamOutput for Output {
+        #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
+        fn did_output(
+            &self,
+            _stream: &SCStream,
+            buffer: &CMSampleBuffer,
+            kind: SCStreamOutputType,
+        ) {
+            if kind == SCStreamOutputType::Audio {
+                self.consume(buffer);
+            }
+        }
+    }
+);
+
+impl Output {
+    fn create(tx: Sender<Frame>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(Ivars {
+            analyzer: Mutex::new(Analyzer::new(RATE)),
+            tx: Mutex::new(tx),
+            scratch: Mutex::new(Vec::new()),
+        });
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn consume(&self, buffer: &CMSampleBuffer) {
+        let mut list = StereoList {
+            count: 0,
+            buffers: [AudioBuffer {
+                mNumberChannels: 0,
+                mDataByteSize: 0,
+                mData: std::ptr::null_mut(),
+            }; 2],
+        };
+        let mut block: *mut CMBlockBuffer = std::ptr::null_mut();
+        let status = unsafe {
+            buffer.audio_buffer_list_with_retained_block_buffer(
+                std::ptr::null_mut(),
+                (&raw mut list).cast::<AudioBufferList>(),
+                size_of::<StereoList>(),
+                None,
+                None,
+                kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+                &raw mut block,
+            )
+        };
+        if status != 0 {
+            return;
+        }
+        let slice = |b: &AudioBuffer| -> &[f32] {
+            if b.mData.is_null() {
+                return &[];
+            }
+            unsafe {
+                std::slice::from_raw_parts(
+                    b.mData.cast::<f32>(),
+                    b.mDataByteSize as usize / size_of::<f32>(),
+                )
+            }
+        };
+        let ivars = self.ivars();
+        if let (Ok(mut analyzer), Ok(mut out)) = (ivars.analyzer.lock(), ivars.scratch.lock()) {
+            match list.count {
+                0 => {}
+                1 => {
+                    let b = &list.buffers[0];
+                    analyzer.push_interleaved(
+                        slice(b),
+                        b.mNumberChannels.max(1) as usize,
+                        &mut out,
+                    );
+                }
+                _ => {
+                    analyzer.push_planar(
+                        slice(&list.buffers[0]),
+                        slice(&list.buffers[1]),
+                        &mut out,
+                    );
+                }
+            }
+            if let Ok(tx) = ivars.tx.lock() {
+                for frame in out.drain(..) {
+                    tx.send(frame).ok();
+                }
+            }
+        }
+        if !block.is_null() {
+            unsafe { CFRelease(block.cast_const().cast()) };
+        }
+    }
+}
+
+pub struct ScreenCaptureSource {
+    rx: Receiver<Frame>,
+    state: Arc<Mutex<String>>,
+}
+
+fn set(state: &Mutex<String>, text: impl Into<String>) {
+    if let Ok(mut s) = state.lock() {
+        *s = text.into();
+    }
+}
+
+fn describe(error: *mut NSError) -> String {
+    if error.is_null() {
+        return "unknown error".into();
+    }
+    unsafe { (*error).localizedDescription() }.to_string()
+}
+
+fn start(content: &SCShareableContent, output: Retained<Output>, state: &Arc<Mutex<String>>) {
+    let displays = unsafe { content.displays() };
+    let Some(display) = displays.firstObject() else {
+        set(state, "system audio: no display");
+        return;
+    };
+    let filter = unsafe {
+        SCContentFilter::initWithDisplay_excludingWindows(
+            SCContentFilter::alloc(),
+            &display,
+            &NSArray::new(),
+        )
+    };
+    let config = unsafe { SCStreamConfiguration::new() };
+    unsafe {
+        config.setCapturesAudio(true);
+        config.setSampleRate(RATE as isize);
+        config.setChannelCount(2);
+        config.setExcludesCurrentProcessAudio(true);
+        config.setWidth(2);
+        config.setHeight(2);
+        config.setQueueDepth(3);
+        config.setMinimumFrameInterval(CMTime {
+            value: 1,
+            timescale: 1,
+            flags: CMTimeFlags(1),
+            epoch: 0,
+        });
+    }
+    let stream = unsafe {
+        SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &config, None)
+    };
+    let queue = DispatchQueue::new("home.bulb.audio", None);
+    let proto = ProtocolObject::from_ref(&*output);
+    for kind in [SCStreamOutputType::Audio, SCStreamOutputType::Screen] {
+        if let Err(e) = unsafe {
+            stream.addStreamOutput_type_sampleHandlerQueue_error(proto, kind, Some(&queue))
+        } {
+            set(state, format!("system audio: {}", e.localizedDescription()));
+            return;
+        }
+    }
+    let started = state.clone();
+    let done = RcBlock::new(move |error: *mut NSError| {
+        if error.is_null() {
+            set(&started, "system audio (ScreenCaptureKit)");
+        } else {
+            set(&started, format!("system audio: {}", describe(error)));
+        }
+    });
+    unsafe { stream.startCaptureWithCompletionHandler(Some(&done)) };
+    let _ = Retained::into_raw(stream);
+    let _ = Retained::into_raw(output);
+}
+
+impl ScreenCaptureSource {
+    pub fn spawn() -> Result<Self, String> {
+        if !unsafe { CGPreflightScreenCaptureAccess() } {
+            unsafe { CGRequestScreenCaptureAccess() };
+            return Err(
+                "system audio needs Screen & System Audio Recording permission (System Settings, Privacy & Security); restart after granting".into(),
+            );
+        }
+        let (tx, rx) = channel();
+        let state = Arc::new(Mutex::new("system audio: starting".to_owned()));
+        let output = Output::create(tx);
+        let shared = Mutex::new(Some(output));
+        let st = state.clone();
+        let handler = RcBlock::new(
+            move |content: *mut SCShareableContent, error: *mut NSError| {
+                let Some(output) = shared.lock().ok().and_then(|mut o| o.take()) else {
+                    return;
+                };
+                if content.is_null() {
+                    set(&st, format!("system audio: {}", describe(error)));
+                    return;
+                }
+                start(unsafe { &*content }, output, &st);
+            },
+        );
+        unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&handler) };
+        Ok(Self { rx, state })
+    }
+}
+
+impl AudioSource for ScreenCaptureSource {
+    fn name(&self) -> &'static str {
+        "screencapturekit"
+    }
+
+    fn drain(&mut self, out: &mut Vec<Input>) {
+        out.extend(self.rx.try_iter().map(Input::Bands));
+    }
+
+    fn status(&self) -> String {
+        self.state
+            .lock()
+            .map_or_else(|_| "system audio".into(), |s| s.clone())
+    }
+}

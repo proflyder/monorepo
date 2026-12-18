@@ -1,4 +1,10 @@
 pub mod gpu;
+#[cfg(target_os = "macos")]
+pub mod mac;
+pub mod plan;
+pub mod wallpaper;
+#[cfg(windows)]
+pub mod win;
 pub mod windowed;
 
 use crate::engine::Engine;

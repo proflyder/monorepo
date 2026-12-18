@@ -1,5 +1,5 @@
 {
-  "checksum": "27f0fff9e41ec0bd28149717603ac9a7cbc2fb48df1154169d9b03f2871076a8",
+  "checksum": "93c77acd5a4355ebc3f912a47bf800a31e0714a361a810711a8dc182b1961734",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -2659,64 +2659,104 @@
     },
     "bulb-engine 0.1.0": {
       "common_attrs": {
-        "deps": [
-          {
-            "id": "anyhow 1.0.104",
-            "target": "anyhow"
-          },
-          {
-            "id": "bytemuck 1.25.2",
-            "target": "bytemuck"
-          },
-          {
-            "id": "clap 4.6.7",
-            "target": "clap"
-          },
-          {
-            "id": "cosmic-text 0.19.0",
-            "target": "cosmic_text"
-          },
-          {
-            "id": "jiff 0.2.41",
-            "target": "jiff"
-          },
-          {
-            "id": "png 0.18.1",
-            "target": "png"
-          },
-          {
-            "id": "pollster 1.0.3",
-            "target": "pollster"
-          },
-          {
-            "id": "serde 1.0.229",
-            "target": "serde"
-          },
-          {
-            "id": "serde_json 1.0.154",
-            "target": "serde_json"
-          },
-          {
-            "id": "tiny-skia 0.12.0",
-            "target": "tiny_skia"
-          },
-          {
-            "id": "toml 1.2.3+spec-1.1.0",
-            "target": "toml"
-          },
-          {
-            "id": "ureq 3.5.1",
-            "target": "ureq"
-          },
-          {
-            "id": "wgpu 31.0.1",
-            "target": "wgpu"
-          },
-          {
-            "id": "winit 0.30.12",
-            "target": "winit"
+        "deps": {
+          "common": [
+            {
+              "id": "anyhow 1.0.104",
+              "target": "anyhow"
+            },
+            {
+              "id": "bytemuck 1.25.2",
+              "target": "bytemuck"
+            },
+            {
+              "id": "clap 4.6.7",
+              "target": "clap"
+            },
+            {
+              "id": "cosmic-text 0.19.0",
+              "target": "cosmic_text"
+            },
+            {
+              "id": "jiff 0.2.41",
+              "target": "jiff"
+            },
+            {
+              "id": "png 0.18.1",
+              "target": "png"
+            },
+            {
+              "id": "pollster 1.0.3",
+              "target": "pollster"
+            },
+            {
+              "id": "serde 1.0.229",
+              "target": "serde"
+            },
+            {
+              "id": "serde_json 1.0.154",
+              "target": "serde_json"
+            },
+            {
+              "id": "tiny-skia 0.12.0",
+              "target": "tiny_skia"
+            },
+            {
+              "id": "toml 1.2.3+spec-1.1.0",
+              "target": "toml"
+            },
+            {
+              "id": "ureq 3.5.1",
+              "target": "ureq"
+            },
+            {
+              "id": "wgpu 31.0.1",
+              "target": "wgpu"
+            },
+            {
+              "id": "winit 0.30.12",
+              "target": "winit"
+            }
+          ],
+          "selects": {
+            "cfg(target_os = \"macos\")": [
+              {
+                "id": "block2 0.6.2",
+                "target": "block2"
+              },
+              {
+                "id": "dispatch2 0.3.1",
+                "target": "dispatch2"
+              },
+              {
+                "id": "objc2 0.6.5",
+                "target": "objc2"
+              },
+              {
+                "id": "objc2-core-audio-types 0.3.2",
+                "target": "objc2_core_audio_types"
+              },
+              {
+                "id": "objc2-core-media 0.3.2",
+                "target": "objc2_core_media"
+              },
+              {
+                "id": "objc2-foundation 0.3.2",
+                "target": "objc2_foundation"
+              },
+              {
+                "id": "objc2-screen-capture-kit 0.3.2",
+                "target": "objc2_screen_capture_kit"
+              }
+            ],
+            "cfg(windows)": [
+              {
+                "id": "windows 0.62.2",
+                "target": "windows"
+              }
+            ]
           }
-        ],
+        },
         "edition": "2024"
       },
       "library_target_name": "bulb_engine",
@@ -6168,10 +6208,19 @@
     },
     "dispatch2 0.3.1": {
       "common_attrs": {
+        "crate_features": [
+          "alloc",
+          "objc2",
+          "std"
+        ],
         "deps": [
           {
             "id": "bitflags 2.13.2",
             "target": "bitflags"
+          },
+          {
+            "id": "objc2 0.6.5",
+            "target": "objc2"
           }
         ],
         "edition": "2021"
@@ -15201,6 +15250,87 @@
       ],
       "version": "0.2.2"
     },
+    "objc2-core-audio 0.3.2": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "objc2-core-foundation 0.3.2",
+            "target": "objc2_core_foundation"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "objc2_core_audio",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT",
+        "Zlib"
+      ],
+      "name": "objc2-core-audio",
+      "package_url": "https://github.com/madsmtm/objc2",
+      "repository": {
+        "Http": {
+          "sha256": "e1eebcea8b0dbff5f7c8504f3107c68fc061a3eb44932051c8cf8a68d969c3b2",
+          "url": "https://static.crates.io/crates/objc2-core-audio/0.3.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "objc2_core_audio",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.3.2"
+    },
+    "objc2-core-audio-types 0.3.2": {
+      "common_attrs": {
+        "crate_features": [
+          "CoreAudioBaseTypes",
+          "alloc",
+          "bitflags",
+          "objc2",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "bitflags 2.13.2",
+            "target": "bitflags"
+          },
+          {
+            "id": "objc2 0.6.5",
+            "target": "objc2"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "objc2_core_audio_types",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT",
+        "Zlib"
+      ],
+      "name": "objc2-core-audio-types",
+      "package_url": "https://github.com/madsmtm/objc2",
+      "repository": {
+        "Http": {
+          "sha256": "5a89f2ec274a0cf4a32642b2991e8b351a404d290da87bb6a9a9d8632490bd1c",
+          "url": "https://static.crates.io/crates/objc2-core-audio-types/0.3.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "objc2_core_audio_types",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.3.2"
+    },
     "objc2-core-data 0.2.2": {
       "common_attrs": {
         "deps": [
@@ -15421,6 +15551,101 @@
         }
       ],
       "version": "0.2.2"
+    },
+    "objc2-core-media 0.3.2": {
+      "common_attrs": {
+        "crate_features": [
+          "CMBase",
+          "CMBlockBuffer",
+          "CMFormatDescription",
+          "CMSampleBuffer",
+          "CMSync",
+          "CMTime",
+          "alloc",
+          "bitflags",
+          "objc2",
+          "objc2-core-audio-types",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "bitflags 2.13.2",
+            "target": "bitflags"
+          },
+          {
+            "id": "objc2 0.6.5",
+            "target": "objc2"
+          },
+          {
+            "id": "objc2-core-audio-types 0.3.2",
+            "target": "objc2_core_audio_types"
+          },
+          {
+            "id": "objc2-core-foundation 0.3.2",
+            "target": "objc2_core_foundation"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "objc2_core_media",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT",
+        "Zlib"
+      ],
+      "name": "objc2-core-media",
+      "package_url": "https://github.com/madsmtm/objc2",
+      "repository": {
+        "Http": {
+          "sha256": "05ec576860167a15dd9fce7fbee7512beb4e31f532159d3482d1f9c6caedf31d",
+          "url": "https://static.crates.io/crates/objc2-core-media/0.3.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "objc2_core_media",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.3.2"
+    },
+    "objc2-core-video 0.3.2": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "objc2-core-foundation 0.3.2",
+            "target": "objc2_core_foundation"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "objc2_core_video",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT",
+        "Zlib"
+      ],
+      "name": "objc2-core-video",
+      "package_url": "https://github.com/madsmtm/objc2",
+      "repository": {
+        "Http": {
+          "sha256": "d425caf1df73233f29fd8a5c3e5edbc30d2d4307870f802d18f00d83dc5141a6",
+          "url": "https://static.crates.io/crates/objc2-core-video/0.3.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "objc2_core_video",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.3.2"
     },
     "objc2-encode 4.1.0": {
       "common_attrs": {
@@ -15896,6 +16121,66 @@
         {
           "Library": {
             "crate_name": "objc2_quartz_core",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.3.2"
+    },
+    "objc2-screen-capture-kit 0.3.2": {
+      "common_attrs": {
+        "crate_features": [
+          "SCShareableContent",
+          "SCStream",
+          "alloc",
+          "block2",
+          "dispatch2",
+          "objc2-core-media",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "block2 0.6.2",
+            "target": "block2"
+          },
+          {
+            "id": "dispatch2 0.3.1",
+            "target": "dispatch2"
+          },
+          {
+            "id": "objc2 0.6.5",
+            "target": "objc2"
+          },
+          {
+            "id": "objc2-core-media 0.3.2",
+            "target": "objc2_core_media"
+          },
+          {
+            "id": "objc2-foundation 0.3.2",
+            "target": "objc2_foundation"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "objc2_screen_capture_kit",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT",
+        "Zlib"
+      ],
+      "name": "objc2-screen-capture-kit",
+      "package_url": "https://github.com/madsmtm/objc2",
+      "repository": {
+        "Http": {
+          "sha256": "74b7c5390f477482f001bc354d6571a70db7e4f8d5288e860c45521fbce11394",
+          "url": "https://static.crates.io/crates/objc2-screen-capture-kit/0.3.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "objc2_screen_capture_kit",
             "crate_root": "src/lib.rs"
           }
         }
@@ -31339,6 +31624,13 @@
     "windows 0.62.2": {
       "common_attrs": {
         "crate_features": [
+          "Foundation",
+          "Media",
+          "Media_Control",
+          "Storage",
+          "Storage_Streams",
+          "System",
+          "System_UserProfile",
           "Win32",
           "Win32_Devices",
           "Win32_Devices_DeviceAndDriverInstallation",
@@ -31353,20 +31645,32 @@
           "Win32_Graphics_Dxgi",
           "Win32_Graphics_Dxgi_Common",
           "Win32_Graphics_Gdi",
+          "Win32_Media",
+          "Win32_Media_Audio",
           "Win32_Security",
           "Win32_Security_Authentication",
           "Win32_Security_Authentication_Identity",
           "Win32_Security_Cryptography",
           "Win32_System",
+          "Win32_System_Com",
+          "Win32_System_Com_StructuredStorage",
+          "Win32_System_Console",
           "Win32_System_DataExchange",
           "Win32_System_Diagnostics",
           "Win32_System_Diagnostics_Debug",
           "Win32_System_Kernel",
           "Win32_System_Memory",
           "Win32_System_Performance",
+          "Win32_System_Power",
+          "Win32_System_Registry",
+          "Win32_System_StationsAndDesktops",
+          "Win32_System_SystemServices",
           "Win32_System_Threading",
+          "Win32_System_Variant",
           "Win32_System_WindowsProgramming",
           "Win32_UI",
+          "Win32_UI_HiDpi",
+          "Win32_UI_Shell",
           "Win32_UI_WindowsAndMessaging",
           "default",
           "std"
@@ -32045,7 +32349,10 @@
             ]
           }
         },
-        "edition": "2021"
+        "edition": "2021",
+        "rustc_flags": [
+          "--cfg=windows_raw_dylib"
+        ]
       },
       "library_target_name": "windows_targets",
       "license": "MIT OR Apache-2.0",
@@ -34561,6 +34868,7 @@
     "axum 0.8.9",
     "backon 1.6.0",
     "base64 0.23.1",
+    "block2 0.6.2",
     "buffa 0.9.2",
     "bytemuck 1.25.2",
     "bytes 1.12.1",
@@ -34569,6 +34877,7 @@
     "clap 4.6.7",
     "connectrpc 0.9.1",
     "cosmic-text 0.19.0",
+    "dispatch2 0.3.1",
     "flate2 1.1.11",
     "futures 0.3.34",
     "futures-core 0.3.34",
@@ -34582,6 +34891,11 @@
     "libc 0.2.191",
     "libloading 0.9.0",
     "log 0.4.35",
+    "objc2 0.6.5",
+    "objc2-core-audio-types 0.3.2",
+    "objc2-core-media 0.3.2",
+    "objc2-foundation 0.3.2",
+    "objc2-screen-capture-kit 0.3.2",
     "p256 0.14.0",
     "png 0.18.1",
     "pollster 1.0.3",
@@ -34626,6 +34940,7 @@
     "ureq 3.5.1",
     "uuid 1.29.1",
     "wgpu 31.0.1",
+    "windows 0.62.2",
     "windows-core 0.62.2",
     "windows-link 0.2.1",
     "winit 0.30.12",

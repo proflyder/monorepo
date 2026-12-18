@@ -35,6 +35,10 @@ on:
         description: "logon-provider — пересборка Windows credential provider"
         type: boolean
         default: false
+      bulb_engine:
+        description: "bulb-engine — пересборка Windows bulb-engine.exe"
+        type: boolean
+        default: false
       units:
         description: Точный список id через запятую (перекрывает галочки)
         type: string
@@ -81,12 +85,13 @@ jobs:
           INPUT_VOICE_RUNTIME: ${{ inputs.voice_runtime }}
           INPUT_PULSAR: ${{ inputs.pulsar }}
           INPUT_LOGON_PROVIDER: ${{ inputs.logon_provider }}
+          INPUT_BULB_ENGINE: ${{ inputs.bulb_engine }}
         run: |
           set -euo pipefail
           args=()
           if [[ "$ALL" == "true" ]]; then args+=(--all); fi
           if [[ "$UNITS" != "" ]]; then args+=(--units "$UNITS"); fi
-          for group in scheduler ha_bridge home_services ha_config voice_runtime pulsar logon_provider; do
+          for group in scheduler ha_bridge home_services ha_config voice_runtime pulsar logon_provider bulb_engine; do
             value="$(printenv "INPUT_${group^^}")"
             if [[ "$value" == "true" ]]; then args+=("--${group//_/-}"); fi
           done

@@ -51,6 +51,8 @@ pub enum ClockCorner {
 #[serde(rename_all = "lowercase")]
 pub enum SourceKind {
     #[default]
+    Auto,
+    System,
     Station,
     Silent,
 }
@@ -158,6 +160,36 @@ pub struct Audio {
     pub station: String,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LockScreen {
+    pub enabled: bool,
+    pub minutes: u32,
+    pub path: Option<PathBuf>,
+}
+
+impl Default for LockScreen {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            minutes: crate::lockscreen::DEFAULT_MINUTES,
+            path: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Media {
+    pub enabled: bool,
+}
+
+impl Default for Media {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -168,6 +200,8 @@ pub struct Config {
     pub scene: Scene,
     pub render: Render,
     pub audio: Audio,
+    pub lockscreen: LockScreen,
+    pub media: Media,
 }
 
 impl Config {
@@ -202,6 +236,7 @@ impl Config {
         self.render.fps = self.render.fps.clamp(1, 240);
         self.render.idle_fps = self.render.idle_fps.clamp(1, self.render.fps);
         self.render.max_scale = self.render.max_scale.clamp(1., 4.);
+        self.lockscreen.minutes = self.lockscreen.minutes.clamp(1, 24 * 60);
     }
 
     #[must_use]
@@ -282,6 +317,23 @@ mod tests {
         assert!((c.hud.opacity - 20.).abs() < f32::EPSILON);
         assert_eq!((c.render.fps, c.render.idle_fps), (1, 1));
         assert!(Config::parse("[hud]\ncolour = 1\n").is_err());
+    }
+
+    #[test]
+    fn audio_lockscreen_and_media_sections() {
+        let c = Config::parse("").unwrap();
+        assert_eq!(c.audio.source, SourceKind::Auto);
+        assert!(c.lockscreen.enabled && c.media.enabled);
+        assert_eq!(c.lockscreen.minutes, 5);
+        let c = Config::parse(
+            "[audio]\nsource = \"system\"\n[lockscreen]\nminutes = 0\npath = \"/tmp/l.png\"\n[media]\nenabled = false\n",
+        )
+        .unwrap();
+        assert_eq!(c.audio.source, SourceKind::System);
+        assert_eq!(c.lockscreen.minutes, 1);
+        assert_eq!(c.lockscreen.path.unwrap(), PathBuf::from("/tmp/l.png"));
+        assert!(!c.media.enabled);
+        assert!(Config::parse("[audio]\nsource = \"mic\"\n").is_err());
     }
 
     #[test]

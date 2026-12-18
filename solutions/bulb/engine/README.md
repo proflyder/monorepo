@@ -1,6 +1,6 @@
 # Bulb engine · нативные обои
 
-`bulb-engine` рисует обои Bulb без браузера: ядро `//solutions/bulb` напрямую, wgpu + winit, HUD растеризуется на CPU (cosmic-text + tiny-skia). Это фаза A замены `wallpaper/` (wasm + WebGL + DOM HUD): кроссплатформенное ядро и обычное окно. Окно под иконками рабочего стола, захват звука системы и экран блокировки — фаза B.
+`bulb-engine` рисует обои Bulb без браузера: ядро `//solutions/bulb` напрямую, wgpu + winit, HUD растеризуется на CPU (cosmic-text + tiny-skia). Заменяет `wallpaper/` (wasm + WebGL + DOM HUD) и Wallpaper Engine: на Windows окно встаёт под иконки рабочего стола, на macOS — на уровень рабочего стола. Звук берётся из системы, когда что-то играет, иначе со станции. На Windows по расписанию обновляется картинка экрана блокировки.
 
 ## Запуск
 
@@ -10,6 +10,8 @@ cargo run --release -p bulb-engine -- run --silent --width 1920 --height 1080
 cargo run --release -p bulb-engine -- snapshot --out shot.png --width 1920 --height 1080
 cargo run --release -p bulb-engine -- snapshot --out shot.png --hud-json ../tests/fixtures/hud-alerts.json --offline --no-clock
 cargo run --release -p bulb-engine -- config-path
+cargo run --release -p bulb-engine -- run --wallpaper
+cargo run --release -p bulb-engine -- lockscreen --once --out lock.png
 ```
 
 В окне: `Esc` — выход, `F11` — полный экран, `P` — пауза.
@@ -21,8 +23,29 @@ Bazel:
 ```bash
 bazel build //solutions/bulb/engine:bulb-engine
 bazel test //solutions/bulb/engine/...
-bazel build //solutions/bulb/engine:bulb_engine_windows_check
+bazel build -c opt --platforms=//platform/bazel/windows:x86_64_windows //solutions/bulb/engine:bulb-engine
+bazel build -c opt //solutions/bulb/engine:Bulb.app
+./check-platforms.sh
+./build-windows.sh
 ```
+
+`check-platforms.sh` гоняет rustfmt и clippy под Windows-платформой Bazel и `cargo clippy --target aarch64-apple-darwin` с zig из Bazel как C-компилятором (нужен для `ring`), поэтому macOS-код проверяется и на Linux. `build-windows.sh` кладёт `out/bulb-engine.exe` и `out/SHA256SUMS`.
+
+## Установка на Windows
+
+Сборка выходит из CI как native-юнит `bulb-engine-windows`: OCI-артефакт `ghcr.io/<owner>/bulb-engine-windows:<version>` (и `sha-<commit12>`) с `bulb-engine.exe`, `SHA256SUMS` и provenance-аттестацией. Скачать: `oras pull ghcr.io/<owner>/bulb-engine-windows:<version>`, проверить `SHA256SUMS`.
+
+1. Закрыть Wallpaper Engine (или убрать его из автозапуска), чтобы два движка не рисовали фон одновременно.
+2. Под своим пользователем: `bulb-engine.exe install`. Команда копирует exe в `%LOCALAPPDATA%\Programs\Bulb`, создаёт `%APPDATA%\bulb\engine.toml` из настроек обоев Bulb в `config.json` Wallpaper Engine (адрес сервера, токен в `hud.token`, город; файл WE только читается, существующий `engine.toml` не трогается) и регистрирует в Планировщике две задачи: `Bulb\Wallpaper` (при входе, interactive, highest available, перезапуск при сбое) и `Bulb\LockScreen` (при входе и дальше каждые `lockscreen.minutes`). `--no-lockscreen` пропускает вторую задачу.
+3. Один раз от администратора, для экрана блокировки: `bulb-engine.exe lockscreen-setup`. Создаёт `C:\ProgramData\Bulb`, даёт группе «Пользователи» право записи и пишет в `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\PersonalizationCSP` значения `LockScreenImagePath`, `LockScreenImageUrl` = `C:\ProgramData\Bulb\lockscreen.png` и `LockScreenImageStatus` = 1. Это работает на Pro без Enterprise; без шага 3 задача ставит картинку пользовательским API `LockScreen.SetImageFileAsync` в `%LOCALAPPDATA%\Bulb\lockscreen.png`, который ломается, если политика запрещает менять экран блокировки.
+4. `bulb-engine.exe uninstall` снимает обе задачи и удаляет копию exe. Конфиг остаётся. Политику HKLM снимает `bulb-engine.exe lockscreen-setup --remove` от администратора.
+
+## Установка на macOS
+
+1. `bazel build -c opt //solutions/bulb/engine:Bulb.app`, скопировать `bazel-bin/solutions/bulb/engine/Bulb.app` в `/Applications`. Бандл подписан ad-hoc, `LSUIElement`: без Dock и меню.
+2. `/Applications/Bulb.app/Contents/MacOS/bulb-engine install` пишет `~/Library/LaunchAgents/home.bulb.engine.plist` (запуск при входе, перезапуск при сбое, лог в `~/Library/Logs/bulb-engine.log`) и загружает его через `launchctl bootstrap gui/<uid>`.
+3. При первом запуске macOS спросит доступ «Запись экрана и системного звука» (ScreenCaptureKit отдаёт звук только с ним). Разрешить для Bulb в «Конфиденциальность и безопасность» и перезапустить: `launchctl kickstart -k gui/$(id -u)/home.bulb.engine`. Пока доступа нет, звук идёт со станции.
+4. `bulb-engine uninstall` выгружает и удаляет агент.
 
 ## Конфигурация
 
@@ -55,9 +78,18 @@ idle_fps = 10
 idle_after_secs = 5
 
 [audio]
-source = "station"
+source = "auto"
 station = "192.0.2.10"
+
+[media]
+enabled = true
+
+[lockscreen]
+enabled = true
+minutes = 5
 ```
+
+`audio.source`: `auto` (по умолчанию) берёт звук системы, пока его пик за последние 3 с выше порога, и станцию в остальное время; `system`, `station`, `silent` — один источник. `lockscreen.path` задаёт свой файл вместо выбранного автоматически.
 
 `place` разбирается как в web-версии: `lat,lon` или название города. `url` — только https, http допустим для loopback. `token` можно задать прямо, но лучше `token_file`.
 
@@ -68,13 +100,19 @@ station = "192.0.2.10"
 - Поведение #542: многоточие вместо переполнения, PENDING отдельно от DEGRADED, память и диск как `used/totalG`.
 - Часы, дата, погода с почасовыми `HH:00` и прогнозом на 3 дня, зеркалирование угла.
 
-Чего пока нет: названия трека и медиа-интеграции, glitch-анимации HUD, диагностического оверлея. От станции приходят признаки, а не полосы спектра, поэтому волна рисуется точками. Blur немного отличается от CSS, шрифты берутся из системы, spill рисуется в полном разрешении вместо половинного. Windows-сборка проверяется компиляцией библиотеки: линковка exe в Bazel упирается в import-библиотеку `windows-sys 0.52` (зависимость winit 0.30), которая не попадает в sandbox.
+Название трека и исполнитель на Windows берутся из GSMTC (`Windows.Media.Control`) и показываются как в web-версии: строка трека на 68 % высоты, исполнитель капсом на 75 %, при остановке скрываются. На macOS публичного API now-playing нет, строки трека там нет. Чего пока нет: обложки в палитре, glitch-анимации HUD, диагностического оверлея. От станции приходят признаки, а не полосы спектра, поэтому волна рисуется точками. Blur немного отличается от CSS, шрифты берутся из системы, spill рисуется в полном разрешении вместо половинного.
 
 ## Заметки к коду
 
 - `feed.rs` — путь кадров признаков: 128 полос → `Spectrum` → 10 признаков, джиттер-буфер как в Android (prefill 8, предел 40), шаг ядра 100 Гц.
-- `audio/` — `trait AudioSource` (`drain`, `status`). Есть `Silent` и `StationSource`: протокол `BM` v1 с порта 8929 (`/v1/motion`) или через relay `/v1/player/motion` с Bearer-токеном, переподключение через 2 с. Сюда же встанут WASAPI loopback и ScreenCaptureKit.
-- `host/` — `trait DesktopHost` и `Signal{Pause, Occluded}`. Сейчас есть только `WindowedHost`. Хосты фазы B (окно за иконками на Windows, desktop-level окно на macOS) реализуют тот же трейт и передают окклюзию.
+- `audio/` — `trait AudioSource` (`drain`, `status`). `Silent`, `StationSource` (протокол `BM` v1 с порта 8929 или relay `/v1/player/motion` с Bearer-токеном), `wasapi::LoopbackSource` (loopback устройства вывода по умолчанию, переоткрывается при смене устройства), `sck::ScreenCaptureSource` (ScreenCaptureKit, 48 кГц стерео, кадры экрана 2×2 раз в секунду только чтобы поток жил) и `select::Auto`. При переключении `Auto` шлёт `Input::Reset`.
+- `audio/bands.rs` повторяет вход `wallpaperRegisterAudioListener`: 128 значений, 64 левых и 64 правых, около 30 кадров в секунду. Окно Ханна на 2048 отсчётов, шаг `rate/30`, 64 логарифмические полосы 30 Гц–16 кГц, в полосе пик амплитуды, нормированный на сумму окна, и шкала −60…0 дБ → 0…1. Дальше та же `Spectrum::push`, что в web.
+- `host/` — `trait DesktopHost`. `WindowedHost` — обычное окно. `WallpaperHost` — по окну на монитор, общий wgpu-девайс, по `View` на окно в `Engine` (свои панели под размер монитора). Раз в секунду опрашивает `trait Desktop`: блокировка или выключенный дисплей ставят всё на паузу, полноэкранное окно гасит свой монитор, смена мониторов, перезапуск explorer или скачок часов после сна пересоздают окна. Решения — чистые функции в `host/plan.rs`.
+- `host/win.rs`: Progman получает `0x052C`; если WorkerW оказался внутри Progman (Windows 11 24H2), окно становится дочерним Progman сразу под `SHELLDLL_DefView`, иначе дочерним WorkerW за иконками. Стили `WS_CHILD`, `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`. Блокировка — `OpenInputDesktop`, дисплей — `GUID_CONSOLE_DISPLAY_STATE` через `PowerSettingRegisterNotification`, полноэкранный режим — `SHQueryUserNotificationState` и окно переднего плана на весь монитор. Процесс per-monitor DPI aware v2.
+- `host/mac.rs`: уровень `kCGDesktopWindowLevel`, `canJoinAllSpaces | stationary | ignoresCycle`, `ignoresMouseEvents`. Окклюзию (полноэкранное приложение, блокировка, сон дисплея) отдаёт winit через `WindowEvent::Occluded`. Если `CGGetActiveDisplayList` пуст (дисплеи спят), берётся главный монитор, а после пробуждения окна пересоздаются.
+- `lockscreen.rs`: `Schedule` выравнивает запуски по сетке интервала и переживает скачки часов; `atomic_write` пишет во временный файл рядом, делает `fsync` и `rename`, поэтому LogonUI не видит недописанный PNG. `lockscreen` без `--once` сам крутит расписание, задача Планировщика вызывает `--once`.
+- `install.rs` и `migrate.rs`: XML задач Планировщика (UTF-16 с BOM для `schtasks /XML`), plist LaunchAgent, поиск `config.json` Wallpaper Engine в Steam и `libraryfolders.vdf`. Чистые функции покрыты тестами, платформенные части за `cfg`.
+- Линковка exe: `windows-targets 0.52` (через winit) собирается с `--cfg windows_raw_dylib` (аннотация в `MODULE.bazel`), import-библиотека из `windows_x86_64_gnu` не нужна.
 - `pacing.rs` — fps из конфига, `idle_fps` после `idle_after_secs` тишины, остановка шага при паузе или окклюзии. Источник звука при этом продолжает читаться.
 - `hud/` — `data` (терпимый разбор JSON по секциям), `format` (порт `hud.js`), `layout` (блоки из CSS-правил, правый угол выравнивает строки вправо), `paint` (растр и glow по радиусам), `text` (стеки шрифтов как в Chrome).
 - Рендер идёт в UNORM-формат, не sRGB, чтобы цвета совпадали с WebGL.
