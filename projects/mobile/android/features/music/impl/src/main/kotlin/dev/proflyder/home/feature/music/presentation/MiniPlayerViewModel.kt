@@ -38,9 +38,7 @@ internal sealed interface MiniPlayerIntent {
     data object Next : MiniPlayerIntent
 }
 
-internal sealed interface MiniPlayerEvent {
-    data class OpenTab(val tabId: String) : MiniPlayerEvent
-}
+internal sealed interface MiniPlayerEvent
 
 @Inject
 internal class MiniPlayerViewModel(
@@ -58,15 +56,10 @@ internal class MiniPlayerViewModel(
     override fun handle(intent: MiniPlayerIntent) {
         when (intent) {
             is MiniPlayerIntent.TabShown -> tab.value = intent.tabId
-            MiniPlayerIntent.Open -> open()
+            MiniPlayerIntent.Open -> sheets.show(PlayerSheet.EXPANDED)
             MiniPlayerIntent.PlayPause -> send(PlayerCommand.PlayPause)
             MiniPlayerIntent.Next -> send(PlayerCommand.Next)
         }
-    }
-
-    private fun open() {
-        sheets.show(PlayerSheet.EXPANDED)
-        if (tab.value != MusicFeatureEntry.ID) emit(MiniPlayerEvent.OpenTab(MusicFeatureEntry.ID))
     }
 
     private fun send(command: PlayerCommand) {

@@ -25,6 +25,7 @@ class MotionPacket(
 
     companion object {
         const val CONTROLS = 10
+        const val MAX_FRAMES = 25
         private const val BYTE_MASK = 0xFF
         private const val BYTE_MAX = 255f
     }

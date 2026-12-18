@@ -7,18 +7,33 @@ import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import java.io.IOException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.timeout
 import okio.BufferedSource
 
 @SingleIn(AppScope::class)
 @ContributesBinding(AppScope::class)
 @Inject
 class HttpMotionClient(private val http: HomeHttp) : MotionClient {
-    override fun packets(): Flow<MotionPacket> = http.stream(Target.Control, REQUEST, MotionDecoder)
+    override fun packets(): Flow<MotionPacket> = http.stream(Target.Control, REQUEST, MotionDecoder).silenceLimited(SILENCE_LIMIT)
 
-    private companion object {
-        val REQUEST = StreamRequest(path = "v1/player/motion", accept = MotionWire.CONTENT_TYPE)
+    internal companion object {
+        val SILENCE_LIMIT = 4.seconds
+        private val REQUEST = StreamRequest(path = "v1/player/motion", accept = MotionWire.CONTENT_TYPE)
     }
+}
+
+@OptIn(FlowPreview::class)
+internal fun <T> Flow<T>.silenceLimited(limit: Duration): Flow<T> = timeout(limit).catch { throw silenceAsIo(it) }
+
+private fun silenceAsIo(cause: Throwable): Throwable = when (cause) {
+    is TimeoutCancellationException -> IOException("motion: station went silent", cause)
+    else -> cause
 }
 
 internal object MotionDecoder : StreamDecoder<MotionPacket> {
@@ -31,7 +46,6 @@ internal object MotionWire {
     const val CONTENT_TYPE = "application/x-bulb-motion"
     private const val MAGIC = 0x4D42
     private const val VERSION = 1
-    private const val MAX_FRAMES = 25
     private const val BYTE_MASK = 0xFF
     private const val SHORT_MASK = 0xFFFF
     private const val INT_MASK = 0xFFFF_FFFFL
@@ -43,7 +57,7 @@ internal object MotionWire {
         val epoch = source.readShortLe().toInt() and SHORT_MASK
         val seq = source.readIntLe().toLong() and INT_MASK
         val count = source.readByte().toInt() and BYTE_MASK
-        if (count > MAX_FRAMES) throw IOException("motion: too many frames")
+        if (count > MotionPacket.MAX_FRAMES) throw IOException("motion: too many frames")
         val controls = source.readByteArray(count.toLong() * MotionPacket.CONTROLS)
         return MotionPacket(kind, epoch, seq, controls)
     }

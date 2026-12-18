@@ -14,6 +14,8 @@ internal interface BulbHero {
     fun show(scene: BulbScene)
 
     fun setActive(active: Boolean)
+
+    fun release()
 }
 
 internal fun bulbHeroIn(
@@ -35,7 +37,7 @@ private fun supportsBulb(context: Context): Boolean {
 private const val GLES_3 = 0x30000
 private const val BRIDGE = "bulb_bridge"
 
-private class GlBulbHero(host: FrameLayout, poster: ImageView, background: Int, live: LiveControls) : BulbHero {
+private class GlBulbHero(private val host: FrameLayout, poster: ImageView, background: Int, live: LiveControls) : BulbHero {
     private val renderer = BulbRenderer(host.context.assets, background, live)
     private val view = GLSurfaceView(host.context).apply {
         setEGLContextClientVersion(GLES_VERSION)
@@ -62,7 +64,17 @@ private class GlBulbHero(host: FrameLayout, poster: ImageView, background: Int, 
     override fun setActive(active: Boolean) {
         if (active == this.active) return
         this.active = active
-        if (active) view.onResume() else view.onPause()
+        if (active) view.onResume() else pause()
+    }
+
+    override fun release() {
+        setActive(false)
+        host.removeView(view)
+    }
+
+    private fun pause() {
+        view.queueEvent(renderer::release)
+        view.onPause()
     }
 
     private companion object {
@@ -79,4 +91,6 @@ private class PosterBulbHero(private val poster: ImageView) : BulbHero {
     }
 
     override fun setActive(active: Boolean) = Unit
+
+    override fun release() = Unit
 }

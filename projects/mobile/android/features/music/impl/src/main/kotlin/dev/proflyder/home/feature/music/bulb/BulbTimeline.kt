@@ -1,9 +1,11 @@
 package dev.proflyder.home.feature.music.bulb
 
-internal interface MotionPort {
+internal interface MotionPort : AutoCloseable {
     fun controls(values: FloatArray)
 
     fun sample(timeUs: Long, aspect: Float, output: FloatArray): Boolean
+
+    override fun close() = Unit
 }
 
 internal class BulbTimeline(
@@ -36,6 +38,8 @@ internal class BulbTimeline(
         next.palette?.writeTinted(snapshot)
         return snapshot
     }
+
+    fun close() = motion.close()
 
     var liveTicks = 0L
         private set

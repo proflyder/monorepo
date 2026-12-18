@@ -74,6 +74,6 @@ class FullPlayerContribution : OverlayContribution {
 
 internal fun shownSheet(state: MusicUiState): PlayerSheet = if (state.mode == MusicMode.PLAYING) state.sheet else PlayerSheet.COLLAPSED
 
-private class CollapseOnBack(private val collapse: () -> Unit) : OnBackPressedCallback(false) {
+internal class CollapseOnBack(private val collapse: () -> Unit) : OnBackPressedCallback(false) {
     override fun handleOnBackPressed() = collapse()
 }

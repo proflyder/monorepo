@@ -5,6 +5,44 @@ pub const VERSION: u8 = 1;
 pub const HEADER: usize = 11;
 pub const MAX_FRAMES: usize = 25;
 pub const CONTENT_TYPE: &str = "application/x-bulb-motion";
+pub const MAX_PACKET: usize = HEADER + MAX_FRAMES * CONTROLS;
+
+#[derive(Clone, Copy)]
+pub struct Datagram {
+    len: usize,
+    bytes: [u8; MAX_PACKET],
+}
+
+impl Datagram {
+    #[must_use]
+    pub fn encode(kind: Kind, epoch: u16, seq: u32, frames: &[Frame]) -> Self {
+        let count = frames.len().min(MAX_FRAMES);
+        let mut bytes = [0u8; MAX_PACKET];
+        bytes[..2].copy_from_slice(&MAGIC);
+        bytes[2] = VERSION;
+        bytes[3] = kind as u8;
+        bytes[4..6].copy_from_slice(&epoch.to_le_bytes());
+        bytes[6..10].copy_from_slice(&seq.to_le_bytes());
+        bytes[10] = count as u8;
+        for (slot, frame) in bytes[HEADER..]
+            .as_chunks_mut::<CONTROLS>()
+            .0
+            .iter_mut()
+            .zip(&frames[..count])
+        {
+            *slot = *frame;
+        }
+        Self {
+            len: HEADER + count * CONTROLS,
+            bytes,
+        }
+    }
+
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -35,18 +73,9 @@ pub struct Packet {
 impl Packet {
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
-        let count = self.frames.len().min(MAX_FRAMES);
-        let mut out = Vec::with_capacity(HEADER + count * CONTROLS);
-        out.extend_from_slice(&MAGIC);
-        out.push(VERSION);
-        out.push(self.kind as u8);
-        out.extend_from_slice(&self.epoch.to_le_bytes());
-        out.extend_from_slice(&self.seq.to_le_bytes());
-        out.push(count as u8);
-        for frame in &self.frames[..count] {
-            out.extend_from_slice(frame);
-        }
-        out
+        Datagram::encode(self.kind, self.epoch, self.seq, &self.frames)
+            .as_bytes()
+            .to_vec()
     }
 
     #[must_use]

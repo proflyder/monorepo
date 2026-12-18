@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use pulsar_alsa::Format;
 use pulsar_model::Playback;
@@ -191,9 +192,6 @@ impl Sink {
             }
         }
         io.scratch = scratch;
-        if let Some(motion) = &self.motion {
-            motion.feed(&data[..frames_done as usize * bpf]);
-        }
         io.gain = gain::ramp_end_gain(io.gain, self.target_gain(), io.rate, frames_done);
 
         if frames_done > 0 {
@@ -203,6 +201,14 @@ impl Sink {
                 let now = now_us();
                 finish_us = now + delay * 1_000_000 / i64::from(io.rate);
                 io.stats.record_delay(delay, now);
+            }
+            if let Some(motion) = &self.motion {
+                let starts_in = (finish_us - now_us())
+                    - i64::from(frames_done) * 1_000_000 / i64::from(io.rate);
+                motion.feed(
+                    &data[..frames_done as usize * bpf],
+                    Duration::from_micros(u64::try_from(starts_in).unwrap_or(0)),
+                );
             }
         }
         io.stats.add_frames(frames_done as usize);

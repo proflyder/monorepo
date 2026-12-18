@@ -548,6 +548,34 @@ mod tests {
         assert_eq!(body["volume"], 33);
     }
 
+    async fn motion_status(address: Option<String>, token: &str) -> StatusCode {
+        motion_router(access(), address)
+            .oneshot(request("GET", "/v1/player/motion", token, ""))
+            .await
+            .expect("response")
+            .status()
+    }
+
+    #[tokio::test]
+    async fn the_motion_route_checks_access_before_the_station() {
+        assert_eq!(motion_status(None, "wrong").await, StatusCode::UNAUTHORIZED);
+        assert_eq!(motion_status(None, "chat").await, StatusCode::FORBIDDEN);
+        assert_eq!(motion_status(None, "owner").await, StatusCode::NOT_FOUND);
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = closed.local_addr().expect("address").to_string();
+        drop(closed);
+        assert_eq!(
+            motion_status(Some(address.clone()), "wrong").await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            motion_status(Some(address), "owner").await,
+            StatusCode::BAD_GATEWAY
+        );
+    }
+
     #[tokio::test]
     async fn without_an_entity_the_player_is_not_configured() {
         let router = router(fake(), access(), None);

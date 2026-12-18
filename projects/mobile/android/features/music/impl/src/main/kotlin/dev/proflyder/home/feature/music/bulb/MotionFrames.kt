@@ -12,7 +12,9 @@ internal class MotionFrames(
     private val limit: Int = LIMIT,
 ) : LiveControls {
     private val lock = Any()
-    private val queue = ArrayDeque<FloatArray>()
+    private val slots = Array(limit + MotionPacket.MAX_FRAMES) { FloatArray(MotionPacket.CONTROLS) }
+    private var head = 0
+    private var size = 0
     private var epoch = NO_EPOCH
     private var primed = false
 
@@ -30,24 +32,29 @@ internal class MotionFrames(
     override fun next(output: FloatArray): Boolean = synchronized(lock) { take(output) }
 
     private fun take(output: FloatArray): Boolean {
-        primed = primed || queue.size >= prefill
-        val frame = if (primed) queue.removeFirstOrNull() else null
-        primed = frame != null
-        frame?.copyInto(output)
-        return frame != null
+        primed = (primed || size >= prefill) && size > 0
+        if (primed) slots[head].copyInto(output)
+        if (primed) drop(1)
+        return primed
     }
 
-    val buffered: Int get() = synchronized(lock) { queue.size }
+    val buffered: Int get() = synchronized(lock) { size }
 
     private fun enqueue(packet: MotionPacket) {
-        repeat(packet.frames) { index -> queue.addLast(FloatArray(MotionPacket.CONTROLS).also { packet.copyFrame(index, it) }) }
-        if (queue.size > limit) repeat(queue.size - prefill) { queue.removeFirst() }
+        repeat(packet.frames) { index -> packet.copyFrame(index, slots[(head + size++) % slots.size]) }
+        if (size > limit) drop(size - prefill)
+    }
+
+    private fun drop(count: Int) {
+        head = (head + count) % slots.size
+        size -= count
     }
 
     private fun restart(next: Int) {
         epoch = next
         primed = false
-        queue.clear()
+        head = 0
+        size = 0
     }
 
     companion object {

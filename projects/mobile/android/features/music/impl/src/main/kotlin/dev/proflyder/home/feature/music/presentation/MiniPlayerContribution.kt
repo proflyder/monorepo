@@ -43,18 +43,11 @@ class MiniPlayerContribution : BottomSlotContribution {
 
     private fun observe(scope: CoroutineScope, viewModel: MiniPlayerViewModel, binder: MiniPlayerBinder, navigator: Navigator) {
         navigator.chrome.map { it.tabId }.distinctUntilChanged().onEach { tabShown(viewModel, it) }.launchIn(scope)
-        viewModel.events.onEach { event -> onEvent(event, navigator) }.launchIn(scope)
         viewModel.state.map { it.copy(artwork = null) }.distinctUntilChanged().onEach(binder::render).launchIn(scope)
         viewModel.state.map { it.artwork }.distinctUntilChanged().onEach(binder::renderArtwork).launchIn(scope)
     }
 
     private fun tabShown(viewModel: MiniPlayerViewModel, tabId: String) = viewModel.dispatch(MiniPlayerIntent.TabShown(tabId))
-
-    private fun onEvent(event: MiniPlayerEvent, navigator: Navigator) {
-        when (event) {
-            is MiniPlayerEvent.OpenTab -> navigator.selectTab(event.tabId)
-        }
-    }
 }
 
 internal class MiniPlayerBinder(private val binding: ViewMiniPlayerBinding) {

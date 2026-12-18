@@ -26,6 +26,12 @@ internal class HeroSwitch(
         apply()
     }
 
+    override fun onDestroy(owner: LifecycleOwner) {
+        started = false
+        apply()
+        hero.release()
+    }
+
     private fun apply() {
         val next = started && wanted
         hero.setActive(next)

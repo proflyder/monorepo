@@ -60,6 +60,7 @@ internal class MusicViewModel(
         }
             .onEach { next -> updateState { next } }
             .launchIn(viewModelScope)
+        state.map { it.mode }.distinctUntilChanged().onEach(::collapseWhenStopped).launchIn(viewModelScope)
         val wanted = combine(player.state.map(::isPlaying), heroShown) { playing, shown -> playing && shown }
         wanted.onEach { if (!it) motion.reset() }.launchIn(viewModelScope)
         StationMotionFeed(motionClient).packets(wanted).onEach(motion::accept).launchIn(viewModelScope)
@@ -82,6 +83,10 @@ internal class MusicViewModel(
             is MusicIntent.VolumeMoved -> drag.update { it.copy(volume = intent.level) }
             is MusicIntent.VolumeFinished -> finishVolume(intent.level)
         }
+    }
+
+    private fun collapseWhenStopped(mode: MusicMode) {
+        if (mode != MusicMode.PLAYING) sheets.show(PlayerSheet.COLLAPSED)
     }
 
     private fun isPlaying(state: PlayerState): Boolean = state.active && state.player?.status == PlaybackStatus.PLAYING

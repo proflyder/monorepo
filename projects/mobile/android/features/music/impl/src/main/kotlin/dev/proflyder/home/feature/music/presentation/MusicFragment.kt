@@ -4,7 +4,8 @@ import android.os.Bundle
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.slider.Slider
 import dev.proflyder.home.core.presentation.ScreenFragment
-import dev.proflyder.home.core.presentation.tabViewModels
+import androidx.fragment.app.activityViewModels
+import dev.proflyder.home.core.ui.injectedViewModelFactory
 import dev.proflyder.home.core.ui.applySystemBarsPadding
 import dev.proflyder.home.feature.music.bulb.HeroSwitch
 import dev.proflyder.home.feature.music.bulb.bulbHeroIn
@@ -12,7 +13,7 @@ import dev.proflyder.home.feature.music.impl.databinding.FragmentMusicBinding
 
 internal class MusicFragment :
     ScreenFragment<FragmentMusicBinding, MusicUiState, MusicIntent, MusicEvent>(FragmentMusicBinding.Companion::inflate) {
-    override val viewModel: MusicViewModel by tabViewModels()
+    override val viewModel: MusicViewModel by activityViewModels { requireContext().injectedViewModelFactory() }
 
     override fun onViewReady(binding: FragmentMusicBinding, savedInstanceState: Bundle?) {
         val screen = MusicScreenView(binding)

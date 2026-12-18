@@ -12,7 +12,13 @@ import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
@@ -79,5 +85,23 @@ class MotionClientTest {
         assertThrows(IOException::class.java) { MotionWire.read(corrupt) }
         val truncated = Buffer().write("424d01000100000000000201".decodeHex())
         assertThrows(IOException::class.java) { MotionWire.read(truncated) }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aSilentStationFailsWithAnIoErrorAfterTheLimit() = runTest {
+        val packet = MotionPacket(MotionKind.IDLE, 1, 0)
+        val seen = mutableListOf<MotionPacket>()
+        var failure: Throwable? = null
+        flow {
+            emit(packet)
+            awaitCancellation()
+        }
+            .silenceLimited(HttpMotionClient.SILENCE_LIMIT)
+            .catch { failure = it }
+            .collect(seen::add)
+        assertEquals(listOf(packet), seen)
+        assertEquals(IOException::class.java, failure?.javaClass)
+        assertEquals(HttpMotionClient.SILENCE_LIMIT.inWholeMilliseconds, currentTime)
     }
 }

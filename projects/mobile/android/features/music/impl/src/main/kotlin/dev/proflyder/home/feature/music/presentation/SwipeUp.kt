@@ -13,7 +13,18 @@ internal class SwipeUp(context: Context, private val onSwipe: () -> Unit) : View
     private val detector = GestureDetector(context, Fling())
 
     @SuppressLint("ClickableViewAccessibility")
-    override fun onTouch(view: View, event: MotionEvent): Boolean = detector.onTouchEvent(event) && event.actionMasked == MotionEvent.ACTION_UP
+    override fun onTouch(view: View, event: MotionEvent): Boolean {
+        val swiped = detector.onTouchEvent(event) && event.actionMasked == MotionEvent.ACTION_UP
+        if (swiped) cancelPress(view, event)
+        return swiped
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun cancelPress(view: View, event: MotionEvent) {
+        val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+        view.onTouchEvent(cancel)
+        cancel.recycle()
+    }
 
     private inner class Fling : GestureDetector.SimpleOnGestureListener() {
         override fun onFling(start: MotionEvent?, end: MotionEvent, velocityX: Float, velocityY: Float): Boolean {

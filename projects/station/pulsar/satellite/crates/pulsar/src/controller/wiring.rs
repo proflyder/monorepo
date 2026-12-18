@@ -387,9 +387,14 @@ impl Boot {
             state_dir: logic::in_dir(&self.dir, "sendspin"),
             playback: &self.model.audio.playback,
             port: self.ports.sendspin,
-            motion: pulsar_motion::spawn(self.ports.motion)
-                .inspect_err(|e| warn!("motion: stream unavailable: {e}"))
-                .ok(),
+            motion: pulsar_motion::spawn(
+                self.ports.motion,
+                pulsar_motion::Access::parse(
+                    std::env::var(pulsar_motion::ALLOW_ENV).ok().as_deref(),
+                ),
+            )
+            .inspect_err(|e| warn!("motion: stream unavailable: {e}"))
+            .ok(),
         };
         let master = self.media.master_gain(self.store.volume);
         match pulsar_sendspin::spawn(&cfg, self.store.volume, self.store.muted, master) {

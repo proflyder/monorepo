@@ -1,8 +1,12 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
-pub const QUEUE: usize = 64;
+use crate::wire::Datagram;
+
+pub const QUEUE: usize = 16;
+pub const CHUNK_BYTES: usize = 12_288;
 pub const MAX_LISTENERS: usize = 4;
 const LISTENER_QUEUE: usize = 64;
 
@@ -16,15 +20,16 @@ pub struct Format {
 pub struct Chunk {
     pub generation: u32,
     pub pcm: Vec<u8>,
+    pub due: Instant,
 }
-
-pub type Bytes = Arc<[u8]>;
 
 pub struct Shared {
     format: Mutex<Option<Format>>,
     generation: AtomicU32,
     listening: AtomicBool,
-    listeners: Mutex<Vec<SyncSender<Bytes>>>,
+    listeners: Mutex<Vec<SyncSender<Datagram>>>,
+    pool: Mutex<Vec<Vec<u8>>>,
+    pooled: AtomicBool,
     dropped: AtomicU32,
     tx: SyncSender<Chunk>,
 }
@@ -40,7 +45,9 @@ impl Shared {
             format: Mutex::new(None),
             generation: AtomicU32::new(0),
             listening: AtomicBool::new(false),
-            listeners: Mutex::new(Vec::new()),
+            listeners: Mutex::new(Vec::with_capacity(MAX_LISTENERS)),
+            pool: Mutex::new(Vec::with_capacity(QUEUE)),
+            pooled: AtomicBool::new(false),
             dropped: AtomicU32::new(0),
             tx,
         });
@@ -59,22 +66,55 @@ impl Shared {
         self.dropped.swap(0, Relaxed)
     }
 
+    pub fn recycle(&self, mut pcm: Vec<u8>) {
+        if pcm.capacity() < CHUNK_BYTES {
+            return;
+        }
+        pcm.clear();
+        let mut pool = lock(&self.pool);
+        if pool.len() < pool.capacity() {
+            pool.push(pcm);
+        }
+    }
+
+    fn fill_pool(&self) {
+        if self.pooled.swap(true, Relaxed) {
+            return;
+        }
+        lock(&self.pool).resize_with(QUEUE, || Vec::with_capacity(CHUNK_BYTES));
+    }
+
     fn change(&self, format: Option<Format>) {
         *lock(&self.format) = format;
         let generation = self.generation.fetch_add(1, Relaxed).wrapping_add(1);
         self.send(Chunk {
             generation,
             pcm: Vec::new(),
+            due: Instant::now(),
         });
     }
 
     fn send(&self, chunk: Chunk) {
-        if let Err(TrySendError::Full(_)) = self.tx.try_send(chunk) {
+        if let Err(TrySendError::Full(chunk)) = self.tx.try_send(chunk) {
             self.dropped.fetch_add(1, Relaxed);
+            self.recycle(chunk.pcm);
         }
     }
 
-    pub fn subscribe(&self) -> Option<Receiver<Bytes>> {
+    fn copy(&self, pcm: &[u8], due: Instant) {
+        let Some(mut buf) = lock(&self.pool).pop() else {
+            self.dropped.fetch_add(1, Relaxed);
+            return;
+        };
+        buf.extend_from_slice(pcm);
+        self.send(Chunk {
+            generation: self.generation(),
+            pcm: buf,
+            due,
+        });
+    }
+
+    pub fn subscribe(&self) -> Option<Receiver<Datagram>> {
         let (tx, rx) = sync_channel(LISTENER_QUEUE);
         {
             let mut listeners = lock(&self.listeners);
@@ -83,20 +123,18 @@ impl Shared {
             }
             listeners.push(tx);
         }
-        if !self.listening.swap(true, Relaxed) {
+        self.fill_pool();
+        if !self.listening.load(Relaxed) {
             self.generation.fetch_add(1, Relaxed);
+            self.listening.store(true, Relaxed);
         }
         Some(rx)
     }
 
-    pub fn broadcast(&self, bytes: &Bytes) {
+    pub fn broadcast(&self, datagram: &Datagram) {
         let mut listeners = lock(&self.listeners);
-        listeners.retain(|tx| {
-            !matches!(
-                tx.try_send(Arc::clone(bytes)),
-                Err(TrySendError::Disconnected(_))
-            )
-        });
+        listeners
+            .retain(|tx| !matches!(tx.try_send(*datagram), Err(TrySendError::Disconnected(_))));
         self.listening.store(!listeners.is_empty(), Relaxed);
     }
 
@@ -132,13 +170,47 @@ impl MotionTap {
         self.shared.listening.load(Relaxed)
     }
 
-    pub fn feed(&self, pcm: &[u8]) {
+    pub fn feed(&self, pcm: &[u8], plays_in: Duration) {
         if pcm.is_empty() || !self.listening() {
             return;
         }
-        self.shared.send(Chunk {
-            generation: self.shared.generation(),
-            pcm: pcm.to_vec(),
-        });
+        let due = Instant::now() + plays_in;
+        for piece in pcm.chunks(CHUNK_BYTES) {
+            self.shared.copy(piece, due);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn feeding_reuses_pooled_buffers() {
+        let (shared, rx) = Shared::new();
+        let tap = MotionTap::new(Arc::clone(&shared));
+        let _listener = shared.subscribe().unwrap();
+        tap.feed(&[1u8; CHUNK_BYTES + 4], Duration::ZERO);
+        let first = rx.recv().unwrap();
+        let second = rx.recv().unwrap();
+        assert_eq!(first.pcm.len(), CHUNK_BYTES);
+        assert_eq!(second.pcm.len(), 4);
+        let pointer = first.pcm.as_ptr();
+        shared.recycle(second.pcm);
+        shared.recycle(first.pcm);
+        tap.feed(&[2u8; 8], Duration::ZERO);
+        assert_eq!(rx.recv().unwrap().pcm.as_ptr(), pointer);
+    }
+
+    #[test]
+    fn an_empty_pool_drops_instead_of_allocating() {
+        let (shared, rx) = Shared::new();
+        let tap = MotionTap::new(Arc::clone(&shared));
+        let _listener = shared.subscribe().unwrap();
+        for _ in 0..QUEUE + 3 {
+            tap.feed(&[0u8; 4], Duration::ZERO);
+        }
+        assert_eq!(shared.take_dropped(), 3);
+        assert_eq!(rx.try_iter().count(), QUEUE);
     }
 }

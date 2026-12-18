@@ -2,7 +2,9 @@ package dev.proflyder.home.feature.music
 
 import dev.proflyder.home.feature.music.bulb.AmbientControlsTest
 import dev.proflyder.home.feature.music.bulb.ArtworkLooksTest
+import dev.proflyder.home.feature.music.bulb.BulbRendererTest
 import dev.proflyder.home.feature.music.bulb.BulbTimelineTest
+import dev.proflyder.home.feature.music.presentation.PlayerOverlayTest
 import dev.proflyder.home.feature.music.bulb.MotionFramesTest
 import dev.proflyder.home.feature.music.data.StationMotionFeedTest
 import dev.proflyder.home.feature.music.presentation.MusicMotionWiringTest
@@ -25,6 +27,8 @@ import org.junit.runners.Suite
     StationMediaControlsThreadTest::class,
     AmbientControlsTest::class,
     BulbTimelineTest::class,
+    BulbRendererTest::class,
+    PlayerOverlayTest::class,
     ArtworkLooksTest::class,
     MotionFramesTest::class,
     StationMotionFeedTest::class,

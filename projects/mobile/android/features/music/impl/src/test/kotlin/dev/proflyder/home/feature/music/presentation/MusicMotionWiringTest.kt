@@ -80,6 +80,28 @@ class MusicMotionWiringTest {
         assertEquals(true, mini.state.value.visible)
     }
 
+    @Test
+    fun tappingTheMiniPlayerOnAnotherTabOnlyExpandsTheOverlay() {
+        val mini = MiniPlayerViewModel(player, sheets)
+        mini.dispatch(MiniPlayerIntent.TabShown("home"))
+        mini.dispatch(MiniPlayerIntent.Open)
+        idle()
+        assertEquals(PlayerSheet.EXPANDED, sheets.sheet.value)
+        assertEquals(true, mini.state.value.visible)
+    }
+
+    @Test
+    fun stoppingPlaybackCollapsesAnExpandedOverlay() {
+        val viewModel = MusicViewModel(player, FakeClock(), Dispatchers.Unconfined, client, sheets)
+        viewModel.dispatch(MusicIntent.Expand)
+        idle()
+        assertEquals(PlayerSheet.EXPANDED, sheets.sheet.value)
+        player.state.value = PlayerState(loading = false, player = MusicFakes.idle)
+        idle()
+        assertEquals(PlayerSheet.COLLAPSED, sheets.sheet.value)
+        assertEquals(PlayerSheet.COLLAPSED, viewModel.state.value.sheet)
+    }
+
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
     private class StaticPlayer(initial: PlayerState) : MusicPlayer {
