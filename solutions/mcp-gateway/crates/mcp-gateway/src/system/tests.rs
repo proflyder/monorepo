@@ -825,3 +825,154 @@ fn golden_file(name: &str, expected: &str, body: &Value) {
     }
     assert_eq!(rendered, expected, "{name}");
 }
+
+#[test]
+fn flux_health_separates_pending_from_failing() {
+    use super::hud::{FluxHealth, flux_health};
+    assert_eq!(flux_health(Some("True"), None, 30.0), FluxHealth::Ready);
+    assert_eq!(
+        flux_health(Some("False"), Some("DependencyNotReady"), 3.0),
+        FluxHealth::Pending
+    );
+    assert_eq!(
+        flux_health(Some("False"), Some("Progressing"), 0.0),
+        FluxHealth::Pending
+    );
+    assert_eq!(
+        flux_health(Some("Unknown"), Some("Reconciling"), 14.0),
+        FluxHealth::Pending
+    );
+    assert_eq!(flux_health(Some("Unknown"), None, 0.0), FluxHealth::Pending);
+    assert_eq!(
+        flux_health(Some("False"), Some("ReconciliationFailed"), 1.0),
+        FluxHealth::Failing
+    );
+    assert_eq!(
+        flux_health(Some("False"), Some("HealthCheckFailed"), 0.0),
+        FluxHealth::Failing
+    );
+    assert_eq!(flux_health(Some("False"), None, 0.0), FluxHealth::Failing);
+    assert_eq!(
+        flux_health(Some("False"), Some("DependencyNotReady"), 15.0),
+        FluxHealth::Failing
+    );
+    assert_eq!(
+        flux_health(Some("Unknown"), Some("Progressing"), 20.0),
+        FluxHealth::Failing
+    );
+}
+
+#[test]
+fn transient_flux_states_keep_the_hud_nominal() {
+    let label = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    };
+    let sample = |pairs: &[(&str, &str)], value: f64| Sample {
+        labels: label(pairs),
+        value,
+        raw: value.to_string(),
+    };
+    let mut results = Results::default();
+    results.insert(
+        "flux",
+        vec![
+            sample(&[("name", "flux-system"), ("ready", "True")], 1.0),
+            sample(&[("name", "platform"), ("ready", "False")], 1.0),
+            sample(&[("name", "apps"), ("ready", "Unknown")], 1.0),
+        ],
+    );
+    results.insert(
+        "flux_reason",
+        vec![
+            sample(
+                &[("name", "platform"), ("reason", "DependencyNotReady")],
+                1.0,
+            ),
+            sample(&[("name", "apps"), ("reason", "Progressing")], 1.0),
+        ],
+    );
+    results.insert(
+        "flux_stuck",
+        vec![
+            sample(&[("name", "platform")], 4.0),
+            sample(&[("name", "apps")], 2.0),
+        ],
+    );
+    let hosts = build::hosts(
+        &Results::default(),
+        &Results::default(),
+        &Results::default(),
+    );
+    let k8s = build::kubernetes(&Results::default());
+    let devices = build::devices(&Results::default(), None);
+    let hud = |results: &Results| {
+        super::hud::hud(&super::hud::Inputs {
+            hosts: &hosts,
+            k8s: &k8s,
+            devices: &devices,
+            alerts: (true, &[]),
+            extra: results,
+            reached: super::hud::Reached::default(),
+            generated_at: 0,
+        })
+    };
+    let value = hud(&results);
+    assert_eq!(value.flux.status, Level::Ok);
+    assert_eq!(value.flux.not_ready, 0);
+    assert_eq!(value.flux.pending, 2);
+    assert_eq!(value.flux.total, 3);
+    assert_eq!(value.status, Level::Ok);
+    results.insert("flux_stuck", vec![sample(&[("name", "platform")], 16.0)]);
+    let value = hud(&results);
+    assert_eq!(value.flux.status, Level::Warning);
+    assert_eq!(value.flux.names, ["platform"]);
+    assert_eq!(value.flux.pending, 1);
+    assert_eq!(value.status, Level::Warning);
+}
+
+#[test]
+fn guest_memory_prefers_node_available_bytes() {
+    let gib = 1024.0_f64.powi(3);
+    let (used, total) = build::guest_memory(
+        (Some(12.2 * gib), Some(4.0 * gib)),
+        (Some(12.1 * gib), Some(12.2 * gib)),
+    );
+    let ratio = used.expect("used") / total.expect("total");
+    assert!((used.expect("used") - 8.2 * gib).abs() < 1.0);
+    assert!((ratio - 0.672).abs() < 0.001, "{ratio}");
+    assert_eq!(
+        build::guest_memory((None, Some(4.0)), (Some(3.0), Some(8.0))),
+        (Some(3.0), Some(8.0))
+    );
+    assert_eq!(
+        build::guest_memory((Some(0.0), Some(0.0)), (Some(3.0), Some(8.0))),
+        (Some(3.0), Some(8.0))
+    );
+    assert_eq!(
+        build::guest_memory((Some(8.0), Some(9.0)), (None, None)),
+        (Some(0.0), Some(8.0))
+    );
+}
+
+#[test]
+fn k3s_guest_memory_comes_from_node_exporter() {
+    let mut guests = fixture_results(GUESTS, build::GUEST_QUERIES);
+    let node = |value: f64| Sample {
+        labels: BTreeMap::from([("nodename".to_owned(), "lab-k3s".to_owned())]),
+        value,
+        raw: value.to_string(),
+    };
+    guests.insert("node_mem_total", vec![node(12e9)]);
+    guests.insert("node_mem_available", vec![node(4e9)]);
+    let (_, list) = build::guests(&guests);
+    let k3s = list
+        .expect("guests")
+        .into_iter()
+        .find(|guest| guest.name == "lab-k3s")
+        .expect("lab-k3s");
+    assert_eq!(k3s.mem_used_bytes, Some(8e9));
+    assert_eq!(k3s.mem_total_bytes, Some(12e9));
+}

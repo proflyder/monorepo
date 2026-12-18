@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -14,6 +15,14 @@ pub const HUD_QUERIES: &[(&str, &str)] = &[
         r#"max by (name, ready) (gotk_resource_info{customresource_kind="Kustomization",exported_namespace="flux-system",suspended!="true"})"#,
     ),
     (
+        "flux_reason",
+        r#"max by (name, reason) (gotk_resource_ready_reason{customresource_kind="Kustomization",exported_namespace="flux-system"})"#,
+    ),
+    (
+        "flux_stuck",
+        r#"max by (name) (count_over_time((max by (name) (gotk_resource_info{customresource_kind="Kustomization",exported_namespace="flux-system",suspended!="true",ready!="True"}))[16m:1m]))"#,
+    ),
+    (
         "backup",
         "time() - min(home_vzdump_last_backup_timestamp_seconds)",
     ),
@@ -24,6 +33,8 @@ pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const BACKUP_STALE_SECONDS: f64 = 30.0 * 3600.0;
 const BACKUP_LOST_SECONDS: f64 = 72.0 * 3600.0;
 const LIST_LIMIT: usize = 4;
+const FLUX_STUCK_MINUTES: f64 = 15.0;
+const FLUX_TRANSIENT_REASONS: &[&str] = &["DependencyNotReady", "Progressing", "Reconciling"];
 const ALERT_LIMIT: usize = 6;
 
 pub trait Reach: Send + Sync {
@@ -141,7 +152,34 @@ pub struct HudFlux {
     pub status: Level,
     pub total: usize,
     pub not_ready: usize,
+    pub pending: usize,
     pub names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FluxHealth {
+    Ready,
+    Pending,
+    Failing,
+}
+
+#[must_use]
+pub fn flux_health(
+    ready: Option<&str>,
+    reason: Option<&str>,
+    not_ready_minutes: f64,
+) -> FluxHealth {
+    if ready == Some("True") {
+        return FluxHealth::Ready;
+    }
+    if not_ready_minutes >= FLUX_STUCK_MINUTES {
+        return FluxHealth::Failing;
+    }
+    let transient = reason.is_some_and(|reason| FLUX_TRANSIENT_REASONS.contains(&reason));
+    match ready {
+        Some("False") if !transient => FluxHealth::Failing,
+        _ => FluxHealth::Pending,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -338,16 +376,50 @@ fn flux(extra: &Results) -> HudFlux {
             status: Level::Unknown,
             total: 0,
             not_ready: 0,
+            pending: 0,
             names: Vec::new(),
         };
     };
-    let mut names: Vec<String> = samples
+    let reasons: BTreeMap<&str, &str> = extra
+        .get("flux_reason")
+        .unwrap_or_default()
         .iter()
-        .filter(|sample| sample.labels.get("ready").map(String::as_str) != Some("True"))
-        .filter_map(|sample| sample.labels.get("name").cloned())
+        .filter_map(|sample| {
+            Some((
+                sample.labels.get("name")?.as_str(),
+                sample.labels.get("reason")?.as_str(),
+            ))
+        })
         .collect();
-    names.sort();
-    names.dedup();
+    let stuck: BTreeMap<&str, f64> = extra
+        .get("flux_stuck")
+        .unwrap_or_default()
+        .iter()
+        .filter(|sample| sample.value.is_finite())
+        .filter_map(|sample| Some((sample.labels.get("name")?.as_str(), sample.value)))
+        .collect();
+    let mut health: BTreeMap<&str, FluxHealth> = BTreeMap::new();
+    for sample in samples {
+        let Some(name) = sample.labels.get("name") else {
+            continue;
+        };
+        let state = flux_health(
+            sample.labels.get("ready").map(String::as_str),
+            reasons.get(name.as_str()).copied(),
+            stuck.get(name.as_str()).copied().unwrap_or(0.0),
+        );
+        let entry = health.entry(name.as_str()).or_insert(state);
+        *entry = worse_flux(*entry, state);
+    }
+    let mut names: Vec<String> = health
+        .iter()
+        .filter(|(_, state)| **state == FluxHealth::Failing)
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    let pending = health
+        .values()
+        .filter(|state| **state == FluxHealth::Pending)
+        .count();
     let not_ready = names.len();
     names.truncate(LIST_LIMIT);
     HudFlux {
@@ -356,9 +428,23 @@ fn flux(extra: &Results) -> HudFlux {
         } else {
             Level::Warning
         },
-        total: samples.len(),
+        total: health.len(),
         not_ready,
+        pending,
         names,
+    }
+}
+
+fn worse_flux(left: FluxHealth, right: FluxHealth) -> FluxHealth {
+    let rank = |state| match state {
+        FluxHealth::Ready => 0,
+        FluxHealth::Pending => 1,
+        FluxHealth::Failing => 2,
+    };
+    if rank(right) > rank(left) {
+        right
+    } else {
+        left
     }
 }
 

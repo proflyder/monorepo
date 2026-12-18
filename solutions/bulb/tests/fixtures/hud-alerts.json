@@ -80,10 +80,12 @@
  "flux": {
   "status": "warning",
   "total": 9,
-  "notReady": 1,
+  "notReady": 2,
   "names": [
-   "apps"
-  ]
+   "home-observability-dashboards-and-alerting-rules",
+   "platform-ingress-routes-and-certificates"
+  ],
+  "pending": 1
  },
  "alerts": {
   "status": "critical",
@@ -91,7 +93,7 @@
   "count": 4,
   "items": [
    {
-    "name": "PodRestartingFrequently",
+    "name": "KubernetesPersistentVolumeFillingUpVeryQuicklyOnLabNode",
     "severity": "critical"
    },
    {
