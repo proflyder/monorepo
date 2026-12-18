@@ -43,12 +43,39 @@ class BulbTimelineTest {
         assertEquals(listOf(1f, 1f, 1f), snapshot.slice(60..62))
     }
 
+    @Test
+    fun stationFramesDriveTheSceneAndAnUnderrunHoldsWithoutBeats() {
+        val frames = ArrayDeque(listOf(0.9f, 0.4f))
+        val live = LiveControls { output -> frames.removeFirstOrNull()?.let { output.fill(it); true } ?: false }
+        val recording = RecordingMotion()
+        val driven = BulbTimeline(recording, live)
+        driven.advance(scene, START, ASPECT)
+        driven.advance(scene, START + 30 * MILLI, ASPECT)
+        assertEquals(0.9f, recording.history[0][IMPACT], 0f)
+        assertEquals(0.4f, recording.history[1][ENERGY], 0f)
+        assertEquals(0.4f, recording.history[2][ENERGY], 0f)
+        assertEquals(0f, recording.history[2][IMPACT], 0f)
+        assertEquals(2L, driven.liveTicks)
+    }
+
+    @Test
+    fun withoutStationFramesTheAmbientMotionTakesOverAfterTheHold() {
+        val recording = RecordingMotion()
+        val driven = BulbTimeline(recording, LiveControls { false })
+        driven.advance(scene, START, ASPECT)
+        driven.advance(scene, START + 20 * MILLI, ASPECT)
+        val expected = FloatArray(AmbientControls.SIZE).also { AmbientControls(scene).at(1, it) }
+        assertEquals(expected.toList(), recording.history[0].toList())
+    }
+
     private class RecordingMotion : MotionPort {
         var controls = 0
         var sampledUs = -1L
+        val history = mutableListOf<FloatArray>()
 
         override fun controls(values: FloatArray) {
             check(values.size == AmbientControls.SIZE && values.all { it in 0f..1f })
+            history += values.copyOf()
             controls += 1
         }
 
@@ -64,5 +91,7 @@ class BulbTimelineTest {
         const val MILLI = 1_000_000L
         const val SECOND = 1_000_000_000L
         const val ASPECT = 1f
+        const val ENERGY = 3
+        const val IMPACT = 7
     }
 }

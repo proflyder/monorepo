@@ -113,4 +113,9 @@
             android:background="@android:color/transparent"
             app:labelVisibilityMode="labeled" />
     </dev.proflyder.home.core.designsystem.glass.GlassChromeLayout>
+
+    <FrameLayout
+        android:id="@+id/overlay_slot"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 </FrameLayout>

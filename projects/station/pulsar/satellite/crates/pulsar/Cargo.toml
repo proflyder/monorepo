@@ -21,6 +21,7 @@ pulsar-call = { path = "../pulsar-call" }
 pulsar-mdns = { path = "../pulsar-mdns" }
 pulsar-media = { path = "../pulsar-media" }
 pulsar-model = { path = "../pulsar-model" }
+pulsar-motion = { path = "../pulsar-motion" }
 pulsar-playback = { path = "../pulsar-playback" }
 pulsar-sendspin = { path = "../pulsar-sendspin" }
 pulsar-update = { path = "../pulsar-update" }

@@ -38,18 +38,17 @@ internal sealed interface MiniPlayerIntent {
     data object Next : MiniPlayerIntent
 }
 
-internal sealed interface MiniPlayerEvent {
-    data class OpenTab(val tabId: String) : MiniPlayerEvent
-}
+internal sealed interface MiniPlayerEvent
 
 @Inject
 internal class MiniPlayerViewModel(
     private val player: MusicPlayer,
+    private val sheets: PlayerSheetState,
 ) : StateViewModel<MiniPlayerUiState, MiniPlayerIntent, MiniPlayerEvent>(MiniPlayerUiState()) {
     private val tab = MutableStateFlow("")
 
     init {
-        combine(player.state, player.artwork, tab, ::miniPlayerUiState)
+        combine(player.state, player.artwork, tab, sheets.sheet, ::miniPlayerUiState)
             .onEach { next -> updateState { next } }
             .launchIn(viewModelScope)
     }
@@ -57,7 +56,7 @@ internal class MiniPlayerViewModel(
     override fun handle(intent: MiniPlayerIntent) {
         when (intent) {
             is MiniPlayerIntent.TabShown -> tab.value = intent.tabId
-            MiniPlayerIntent.Open -> emit(MiniPlayerEvent.OpenTab(MusicFeatureEntry.ID))
+            MiniPlayerIntent.Open -> sheets.show(PlayerSheet.EXPANDED)
             MiniPlayerIntent.PlayPause -> send(PlayerCommand.PlayPause)
             MiniPlayerIntent.Next -> send(PlayerCommand.Next)
         }
@@ -68,10 +67,15 @@ internal class MiniPlayerViewModel(
     }
 }
 
-internal fun miniPlayerUiState(state: PlayerState, artwork: Artwork?, tabId: String): MiniPlayerUiState {
+internal fun miniPlayerUiState(
+    state: PlayerState,
+    artwork: Artwork?,
+    tabId: String,
+    sheet: PlayerSheet = PlayerSheet.COLLAPSED,
+): MiniPlayerUiState {
     val player = state.player?.takeIf { state.active } ?: return MiniPlayerUiState()
     return MiniPlayerUiState(
-        visible = tabId != MusicFeatureEntry.ID,
+        visible = tabId != MusicFeatureEntry.ID || sheet == PlayerSheet.COLLAPSED,
         title = player.title,
         artist = player.artist.ifEmpty { player.album },
         playing = player.status == PlaybackStatus.PLAYING,

@@ -11,7 +11,6 @@
         android:layout_width="@dimen/music_bulb_size"
         android:layout_height="@dimen/music_bulb_size"
         android:layout_gravity="center"
-        android:layout_marginBottom="@dimen/music_bar_height"
         android:contentDescription="@string/music_bulb"
         android:visibility="gone"
         tools:visibility="visible">
@@ -81,24 +80,4 @@
         android:layout_height="wrap_content"
         android:layout_gravity="center"
         android:indeterminate="true" />
-
-    <FrameLayout
-        android:id="@+id/music_sheet"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="?attr/colorSurfaceContainer"
-        android:visibility="gone"
-        app:behavior_hideable="false"
-        app:behavior_peekHeight="@dimen/music_bar_height"
-        app:layout_behavior="com.google.android.material.bottomsheet.BottomSheetBehavior"
-        tools:visibility="visible">
-
-        <include
-            android:id="@+id/music_full"
-            layout="@layout/view_now_playing" />
-
-        <include
-            android:id="@+id/music_bar"
-            layout="@layout/view_player_bar" />
-    </FrameLayout>
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

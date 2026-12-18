@@ -495,24 +495,19 @@ fn publish_selftest_states(h: &ApiHandle) {
 }
 
 fn fork_only(t: u32, m: &[u8]) -> bool {
-    const KEYS: [u32; 9] = [36, 37, 34, 35, 38, 40, 41, 42, 43];
+    const KEYS: [u32; 10] = [36, 37, 34, 35, 38, 40, 41, 42, 43, 47];
     let key = match t {
-        msg::LIST_SWITCH | msg::LIST_BUTTON | msg::LIST_SELECT | msg::LIST_NUMBER => {
-            field(m, 2).map(Field::u32)
+        msg::LIST_SWITCH
+        | msg::LIST_BUTTON
+        | msg::LIST_SELECT
+        | msg::LIST_NUMBER
+        | msg::LIST_TEXT => field(m, 2).map(Field::u32),
+        msg::SWITCH_STATE | msg::SELECT_STATE | msg::NUMBER_STATE | msg::TEXT_STATE => {
+            field(m, 1).map(Field::u32)
         }
-        msg::SWITCH_STATE | msg::SELECT_STATE | msg::NUMBER_STATE => field(m, 1).map(Field::u32),
         _ => None,
     };
-    matches!(
-        t,
-        msg::LIST_SWITCH
-            | msg::LIST_BUTTON
-            | msg::LIST_SELECT
-            | msg::LIST_NUMBER
-            | msg::SWITCH_STATE
-            | msg::SELECT_STATE
-            | msg::NUMBER_STATE
-    ) && key.is_some_and(|k| KEYS.contains(&k))
+    key.is_some_and(|k| KEYS.contains(&k))
 }
 
 #[tokio::test]

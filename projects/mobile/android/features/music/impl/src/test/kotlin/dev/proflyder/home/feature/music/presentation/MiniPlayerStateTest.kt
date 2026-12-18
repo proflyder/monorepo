@@ -12,12 +12,18 @@ class MiniPlayerStateTest {
     private val playing = PlayerState(loading = false, player = MusicFakes.playing)
 
     @Test
-    fun theMiniPlayerShowsOnOtherTabsWhileSomethingPlays() {
+    fun theMiniPlayerShowsOnEveryTabWhileSomethingPlays() {
         val home = miniPlayerUiState(playing, null, "control")
         assertTrue(home.visible)
         assertTrue(home.playing)
         assertEquals("Midnight City", home.title)
-        assertFalse(miniPlayerUiState(playing, null, "music").visible)
+        assertTrue(miniPlayerUiState(playing, null, "music").visible)
+    }
+
+    @Test
+    fun theExpandedPlayerReplacesTheMiniPlayerOnlyOnTheMusicTab() {
+        assertFalse(miniPlayerUiState(playing, null, "music", PlayerSheet.EXPANDED).visible)
+        assertTrue(miniPlayerUiState(playing, null, "control", PlayerSheet.EXPANDED).visible)
     }
 
     @Test

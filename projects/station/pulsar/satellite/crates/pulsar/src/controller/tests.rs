@@ -23,7 +23,9 @@ use super::ports::{
     Sendspin, Updater,
 };
 use super::wake::ClaimToken;
-use super::{Controller, Pending, RunMetric, Tk, local_endpointing_choice, wiring};
+use super::{
+    Controller, Pending, RunMetric, Tk, local_endpointing_choice, motion_access_choice, wiring,
+};
 use crate::settings::Store;
 
 #[derive(Default)]
@@ -750,6 +752,7 @@ fn build(radio: Option<Box<dyn Radio>>, bluetooth: bool) -> Fixture {
         applied_tz: String::new(),
         hw_mic_muted: false,
         persist_on_start: false,
+        motion_access: pulsar_motion::SharedAccess::default(),
     };
     let c = Controller::new(wired);
     Fixture {
@@ -1964,4 +1967,45 @@ fn local_endpointing_env_overrides_the_state_file() {
     assert!(!local_endpointing_choice(Some("0"), true));
     assert!(local_endpointing_choice(Some(""), true));
     assert!(!local_endpointing_choice(Some("yes"), false));
+}
+
+#[test]
+fn motion_allow_env_overrides_the_state_file_and_defaults_to_loopback() {
+    use pulsar_motion::Access;
+    let peer = "192.0.2.27".parse().unwrap();
+    assert_eq!(motion_access_choice(None, ""), Access::LoopbackOnly);
+    assert_eq!(motion_access_choice(Some("  "), ""), Access::LoopbackOnly);
+    assert!(motion_access_choice(None, "192.0.2.27").permits(peer));
+    assert!(!motion_access_choice(Some("192.0.2.28"), "192.0.2.27").permits(peer));
+    assert!(motion_access_choice(Some(""), "192.0.2.27").permits(peer));
+}
+
+#[tokio::test]
+async fn the_motion_allow_entity_updates_the_live_list_and_the_state_file() {
+    let mut f = controller();
+    let peer = "192.0.2.27".parse().unwrap();
+    assert!(!f.c.motion_access.permits(peer));
+    f.calls();
+    f.c.on_api(ApiEvent::Text(
+        TextId::MotionAllow,
+        " 192.0.2.27 ,junk".into(),
+    ));
+    assert!(f.c.motion_access.permits(peer));
+    assert_eq!(f.c.st.motion_allow, "192.0.2.27");
+    let calls = f.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c == "publish_text MotionAllow '192.0.2.27'"),
+        "{calls:?}"
+    );
+    assert!(
+        !calls.iter().any(|c| c.starts_with("clock.text")),
+        "{calls:?}"
+    );
+    f.c.flush_settings();
+    let text = std::fs::read_to_string(f.path()).unwrap();
+    assert!(text.ends_with("\nmotion_allow=192.0.2.27\n"), "{text}");
+    f.c.on_api(ApiEvent::Text(TextId::MotionAllow, String::new()));
+    assert!(!f.c.motion_access.permits(peer));
 }

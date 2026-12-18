@@ -1,5 +1,5 @@
 {
-  "checksum": "fe1fdfe0e007befafa1b6011b3139a5ec627a5bc47199b3fdc26001fe8dec295",
+  "checksum": "5aa4b4c94391ec65c797b3393b45b3680638d9f9453be216f57bf0be42d9e629",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -7041,6 +7041,10 @@
             "target": "axum"
           },
           {
+            "id": "futures-util 0.3.34",
+            "target": "futures_util"
+          },
+          {
             "id": "jiff 0.2.41",
             "target": "jiff"
           },
@@ -7059,6 +7063,10 @@
           {
             "id": "serde_json 1.0.154",
             "target": "serde_json"
+          },
+          {
+            "id": "socket2 0.6.5",
+            "target": "socket2"
           },
           {
             "id": "thiserror 2.0.21",
@@ -14468,6 +14476,41 @@
         {
           "Library": {
             "crate_name": "pulsar_model",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.0.0"
+    },
+    "pulsar-motion 0.0.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "libc 0.2.191",
+            "target": "libc"
+          },
+          {
+            "id": "socket2 0.6.5",
+            "target": "socket2"
+          },
+          {
+            "id": "tracing 0.1.44",
+            "target": "tracing"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "pulsar_motion",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "pulsar-motion",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "pulsar_motion",
             "crate_root": "src/lib.rs"
           }
         }
@@ -25921,6 +25964,7 @@
     "pulsar-media 0.0.0": "projects/station/pulsar/satellite/crates/pulsar-media",
     "pulsar-metrics 0.0.0": "projects/station/pulsar/satellite/crates/pulsar-metrics",
     "pulsar-model 0.0.0": "projects/station/pulsar/satellite/crates/pulsar-model",
+    "pulsar-motion 0.0.0": "projects/station/pulsar/satellite/crates/pulsar-motion",
     "pulsar-playback 0.0.0": "projects/station/pulsar/satellite/crates/pulsar-playback",
     "pulsar-probes 0.0.0": "projects/station/pulsar/satellite/crates/pulsar-probes",
     "pulsar-sendspin 0.0.0": "projects/station/pulsar/satellite/crates/pulsar-sendspin",
