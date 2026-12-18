@@ -3,7 +3,7 @@ use std::net::IpAddr;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Access {
     #[default]
-    PrivateNetwork,
+    LoopbackOnly,
     Only(Vec<IpAddr>),
 }
 
@@ -16,7 +16,7 @@ impl Access {
             .filter_map(|part| part.trim().parse().ok())
             .collect();
         if peers.is_empty() {
-            return Self::PrivateNetwork;
+            return Self::LoopbackOnly;
         }
         Self::Only(peers)
     }
@@ -25,15 +25,8 @@ impl Access {
     pub fn permits(&self, peer: IpAddr) -> bool {
         match self {
             Self::Only(peers) => peers.contains(&peer.to_canonical()),
-            Self::PrivateNetwork => private(peer.to_canonical()),
+            Self::LoopbackOnly => peer.to_canonical().is_loopback(),
         }
-    }
-}
-
-fn private(peer: IpAddr) -> bool {
-    match peer {
-        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
-        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
     }
 }
 
@@ -56,13 +49,16 @@ mod tests {
     }
 
     #[test]
-    fn without_a_list_only_private_peers_pass() {
+    fn without_a_list_only_loopback_passes() {
         let access = Access::parse(None);
-        assert_eq!(access, Access::parse(Some("")));
-        assert!(access.permits(ip("10.1.2.3")));
+        assert_eq!(access, Access::LoopbackOnly);
+        assert_eq!(access, Access::parse(Some(" , junk")));
         assert!(access.permits(ip("127.0.0.1")));
-        assert!(access.permits(ip("fe80::1")));
+        assert!(access.permits(ip("::1")));
+        assert!(access.permits(ip("::ffff:127.0.0.1")));
+        assert!(!access.permits(ip("192.0.2.27")));
+        assert!(!access.permits(ip("10.1.2.3")));
+        assert!(!access.permits(ip("fe80::1")));
         assert!(!access.permits(ip("8.8.8.8")));
-        assert!(!access.permits(ip("2001:4860::1")));
     }
 }
