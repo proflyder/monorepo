@@ -7,7 +7,6 @@ import android.view.ViewGroup
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
 import dev.proflyder.home.core.theme.AppTheme
 import dev.proflyder.home.core.designsystem.OutlinedFloatingActionButton
@@ -60,7 +59,7 @@ class FabStyleScreenshotTest {
         activity.onBackPressedDispatcher.onBackPressed()
         idle(activity)
 
-        selectTab(activity, 1)
+        openScenarios(activity)
         val extended = root.findViewById<ExtendedFloatingActionButton>(ScenariosR.id.scenarios_add)
         assertSameStroke(fab, extended.strokeWidth, extended.strokeColor?.defaultColor)
         shoot("fab-${theme.key}-scenarios.png", root)
@@ -108,9 +107,8 @@ class FabStyleScreenshotTest {
         return windows.firstNotNullOfOrNull { it.findViewById<View>(ControlR.id.control_dial_root) }
     }
 
-    private fun selectTab(activity: MainActivity, index: Int) {
-        val bottom = activity.findViewById<BottomNavigationView>(R.id.home_notice_anchor)
-        bottom.menu.performIdentifierAction(bottom.menu.getItem(index).itemId, 0)
+    private fun openScenarios(activity: MainActivity) {
+        activity.router.selectTab("scenarios")
         idle(activity)
         layout(activity.window.decorView)
     }

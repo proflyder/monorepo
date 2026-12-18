@@ -26,5 +26,6 @@ import org.junit.runners.Suite
     AccessClientTest::class,
     SecretsClientTest::class,
     AssistantInstancesTest::class,
+    PlayerClientTest::class,
 )
 class AllNetworkTests

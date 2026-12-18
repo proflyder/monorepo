@@ -43,4 +43,8 @@
     <string name="bell_description">Уведомления</string>
     <string name="bell_description_unread">Уведомления, непрочитанных: %1$d</string>
     <string name="history_deleted">Уведомление удалено.</string>
+    <string name="settings_scenarios_title">Сценарии</string>
+    <string name="settings_scenarios_subtitle">Автоматизации, которые выполняет домашний сервер</string>
+    <string name="settings_system_title">Система</string>
+    <string name="settings_system_subtitle">Сервер, кластер, устройства, доступ и секреты</string>
 </resources>

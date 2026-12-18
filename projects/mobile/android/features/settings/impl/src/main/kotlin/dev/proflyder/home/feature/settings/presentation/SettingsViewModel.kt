@@ -51,6 +51,8 @@ internal data class SettingsUiState(
 
 internal enum class SettingsLink(val route: Route, val module: AppModule) {
     CONNECTION(Route.Tab("connection"), AppModule.BASE),
+    SCENARIOS(Route.Tab("scenarios"), AppModule.SCENARIOS),
+    SYSTEM(Route.Tab("system"), AppModule.SYSTEM),
     VPN(Route.Tab("vpn"), AppModule.VPN),
     NOTIFICATIONS(Route.Tab("push"), AppModule.NOTIFICATIONS),
     APPEARANCE(Route.Screen(AppearanceDestination), AppModule.BASE),

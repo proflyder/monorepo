@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="music_content_max_width">480dp</dimen>
+    <dimen name="music_artwork_size">280dp</dimen>
+    <dimen name="music_artwork_placeholder">96dp</dimen>
+    <dimen name="music_volume_icon">20dp</dimen>
+    <dimen name="music_message_icon">56dp</dimen>
+    <dimen name="music_loading_margin">160dp</dimen>
+    <dimen name="music_mini_height">64dp</dimen>
+    <dimen name="music_mini_artwork">44dp</dimen>
+</resources>

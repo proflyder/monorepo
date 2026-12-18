@@ -99,12 +99,12 @@ class HomeFabActivityTest {
         assertNull(popupRoot(activity))
 
         val bottom = activity.findViewById<BottomNavigationView>(R.id.home_notice_anchor)
-        val scenarios = bottom.menu.getItem(1).itemId
-        bottom.menu.performIdentifierAction(scenarios, 0)
+        val music = bottom.menu.getItem(1).itemId
+        bottom.menu.performIdentifierAction(music, 0)
         shadowOf(activity.mainLooper).idle()
         activity.supportFragmentManager.executePendingTransactions()
 
-        assertEquals("scenarios", activity.router.chrome.value.tabId)
+        assertEquals("music", activity.router.chrome.value.tabId)
         assertNull(popupRoot(activity))
     }
 

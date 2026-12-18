@@ -97,6 +97,7 @@ class KeyScreensScreenshotTest {
 
     private fun destinations(): List<Pair<String, String>> = listOf(
         "connection" to CONNECTION_ROUTE,
+        "settings" to "settings/hub",
     )
 
     private fun idle(activity: MainActivity) {
@@ -133,6 +134,7 @@ class KeyScreensScreenshotTest {
         const val PNG_QUALITY = 100
         val TABS = listOf(
             "home" to "control",
+            "music" to "music",
             "scenarios" to "scenarios",
             "time" to "time",
             "chat" to "chat",

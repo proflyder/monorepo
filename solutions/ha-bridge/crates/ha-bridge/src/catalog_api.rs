@@ -249,7 +249,7 @@ pub fn unauthorized() -> Response {
     response
 }
 
-fn module_forbidden(forbidden: Forbidden) -> Response {
+pub fn module_forbidden(forbidden: Forbidden) -> Response {
     (
         StatusCode::FORBIDDEN,
         [(header::CONTENT_TYPE, "application/json")],
