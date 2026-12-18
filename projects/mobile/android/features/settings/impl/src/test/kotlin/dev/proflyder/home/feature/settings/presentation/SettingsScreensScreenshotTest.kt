@@ -39,6 +39,21 @@ class SettingsScreensScreenshotTest {
     }
 
     @Test
+    fun theSettingsListBottomShowsTheAppSection() {
+        val binding = FragmentSettingsBinding.inflate(LayoutInflater.from(theme()))
+        binding.settingsSectionApp.visibility = View.VISIBLE
+        binding.settingsUpdates.visibility = View.VISIBLE
+        savePng(binding.root, "settings-hub-bottom-dark.png") { binding.root.scrollTo(0, binding.root.getChildAt(0).height) }
+        assertEquals(1, systemRowTitles(binding.root).size)
+    }
+
+    private fun systemRowTitles(root: View): List<View> {
+        val title = root.context.getString(R.string.settings_system_title)
+        val found = ArrayList<View>().also { root.findViewsWithText(it, title, View.FIND_VIEWS_WITH_TEXT) }
+        return found.filter { (it as? android.widget.TextView)?.text?.toString() == title }
+    }
+
+    @Test
     fun theHistoryListShowsTypeIconTimeAndLinkMarker() {
         val themed = theme()
         val binding = FragmentNotificationHistoryBinding.inflate(LayoutInflater.from(themed))
