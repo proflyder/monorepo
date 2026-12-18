@@ -1,7 +1,12 @@
 package app.bulb
 
 class Motion(rate: Int, private val channels: Int) : java.io.Closeable {
-    companion object { init { System.loadLibrary("bulb_bridge") } }
+    companion object {
+        const val CONTROLS = 10
+        const val SNAPSHOT = 64
+        init { System.loadLibrary("bulb_bridge") }
+        fun external(): Motion = Motion(0, 0)
+    }
     private val owner = Thread.currentThread()
     private external fun create(rate: Int, channels: Int): Long
     private external fun gainNative(id: Long, gain: Float): Int
@@ -12,6 +17,11 @@ class Motion(rate: Int, private val channels: Int) : java.io.Closeable {
     private external fun closeNative(id: Long): Int
     private external fun resetNative(id: Long): Int
     private external fun pushNative(id: Long, data: FloatArray, frames: Int): Int
+    private external fun controlsNative(id: Long, values: FloatArray): Int
+    fun controls(values: FloatArray) {
+        require(channels == 0 && values.size == CONTROLS)
+        check(controlsNative(current(), values) == 0)
+    }
     private external fun sampleNative(id: Long, us: Long, aspect: Float, output: FloatArray): Int
     private var handle = create(rate, channels).also { require(it != 0L) }
     private var scratch = FloatArray(0)
@@ -21,7 +31,7 @@ class Motion(rate: Int, private val channels: Int) : java.io.Closeable {
     }
     fun push(pcm: FloatArray) {
         val id = current()
-        require(pcm.size % channels == 0)
+        require(channels > 0 && pcm.size % channels == 0)
         val frames = pcm.size / channels
         require(frames in 1..48000)
         val src = if (channels == 2) pcm else {

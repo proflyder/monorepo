@@ -9,6 +9,10 @@ import dev.proflyder.home.core.presentation.StateViewModel
 import dev.proflyder.home.core.runtime.tickerFlow
 import dev.proflyder.home.core.ui.ViewModelSource
 import dev.proflyder.home.feature.music.MusicPlayer
+import dev.proflyder.home.core.runtime.IoDispatcher
+import dev.proflyder.home.feature.music.bulb.ArtworkLooks
+import dev.proflyder.home.feature.music.bulb.PaletteArtworkLooks
+import kotlinx.coroutines.CoroutineDispatcher
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
 import dev.zacsweers.metro.ContributesIntoMap
@@ -24,6 +28,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
@@ -34,12 +39,16 @@ import kotlinx.coroutines.launch
 internal class MusicViewModel(
     private val player: MusicPlayer,
     private val clock: Clock,
+    @IoDispatcher dispatcher: CoroutineDispatcher,
 ) : StateViewModel<MusicUiState, MusicIntent, MusicEvent>(MusicUiState()) {
+    private val looks: ArtworkLooks = PaletteArtworkLooks(dispatcher)
     private val drag = MutableStateFlow(UserDrag())
+    private val sheet = MutableStateFlow(PlayerSheet.COLLAPSED)
 
     init {
-        combine(player.state, player.artwork, drag, progressTicks()) { state, artwork, dragged, _ ->
-            musicUiState(state, artwork, dragged, clock.elapsedNanos())
+        val look = player.artwork.mapLatest(looks::lookOf)
+        combine(player.state, look, drag, sheet, progressTicks()) { state, artwork, dragged, shown, _ ->
+            musicUiState(state, artwork, dragged, shown, clock.elapsedNanos())
         }
             .onEach { next -> updateState { next } }
             .launchIn(viewModelScope)
@@ -52,6 +61,8 @@ internal class MusicViewModel(
             MusicIntent.Next -> send(PlayerCommand.Next)
             MusicIntent.Previous -> send(PlayerCommand.Previous)
             MusicIntent.Retry -> player.refresh()
+            MusicIntent.Expand -> sheet.value = PlayerSheet.EXPANDED
+            MusicIntent.Collapse -> sheet.value = PlayerSheet.COLLAPSED
             MusicIntent.SeekStarted -> drag.update { it.copy(seekMs = state.value.progress.positionMs) }
             is MusicIntent.SeekMoved -> drag.update { it.copy(seekMs = intent.positionMs) }
             is MusicIntent.SeekFinished -> finishSeek(intent.positionMs)

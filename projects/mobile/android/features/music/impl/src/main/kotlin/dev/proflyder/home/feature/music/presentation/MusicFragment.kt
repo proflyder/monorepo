@@ -1,9 +1,13 @@
 package dev.proflyder.home.feature.music.presentation
 
 import android.os.Bundle
+import androidx.activity.OnBackPressedCallback
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.slider.Slider
 import dev.proflyder.home.core.presentation.ScreenFragment
 import dev.proflyder.home.core.presentation.tabViewModels
+import dev.proflyder.home.feature.music.bulb.HeroSwitch
+import dev.proflyder.home.feature.music.bulb.bulbHeroIn
 import dev.proflyder.home.feature.music.impl.databinding.FragmentMusicBinding
 
 internal class MusicFragment :
@@ -11,8 +15,12 @@ internal class MusicFragment :
     override val viewModel: MusicViewModel by tabViewModels()
 
     override fun onViewReady(binding: FragmentMusicBinding, savedInstanceState: Bundle?) {
-        bindControls(binding)
         val screen = MusicScreenView(binding)
+        bindControls(binding, screen)
+        val back = collapseOnBack()
+        val background = MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurface)
+        val hero = HeroSwitch(bulbHeroIn(binding.musicBulb, binding.musicBulbPoster, background))
+        viewLifecycleOwner.lifecycle.addObserver(hero)
         render(MusicUiState::mode, screen::renderMode)
         render({ it.mode to it.failure }) { (mode, failure) -> screen.renderMessage(mode, failure) }
         render(MusicUiState::track, screen::renderTrack)
@@ -20,6 +28,10 @@ internal class MusicFragment :
         render(MusicUiState::transport, screen::renderTransport)
         render(MusicUiState::progress, screen::renderProgress)
         render(MusicUiState::volume, screen::renderVolume)
+        render(MusicUiState::sheet, screen.sheet::renderSheet)
+        render(MusicUiState::sheet) { back.isEnabled = it == PlayerSheet.EXPANDED }
+        render(MusicUiState::bulb, hero::show)
+        render({ it.mode == MusicMode.PLAYING && it.sheet == PlayerSheet.COLLAPSED }, hero::setWanted)
     }
 
     override fun onEvent(event: MusicEvent) {
@@ -28,17 +40,28 @@ internal class MusicFragment :
         }
     }
 
-    private fun bindControls(binding: FragmentMusicBinding) {
-        binding.musicPlayPause.setOnClickListener { dispatch(MusicIntent.PlayPause) }
-        binding.musicNext.setOnClickListener { dispatch(MusicIntent.Next) }
-        binding.musicPrevious.setOnClickListener { dispatch(MusicIntent.Previous) }
+    private fun collapseOnBack(): OnBackPressedCallback {
+        val callback = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() = dispatch(MusicIntent.Collapse)
+        }
+        requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, callback)
+        return callback
+    }
+
+    private fun bindControls(binding: FragmentMusicBinding, screen: MusicScreenView) {
+        val full = screen.full
+        screen.sheet.bind { sheet -> dispatch(if (sheet == PlayerSheet.EXPANDED) MusicIntent.Expand else MusicIntent.Collapse) }
+        screen.bar.barPlayPause.setOnClickListener { dispatch(MusicIntent.PlayPause) }
+        full.fullPlayPause.setOnClickListener { dispatch(MusicIntent.PlayPause) }
+        full.fullNext.setOnClickListener { dispatch(MusicIntent.Next) }
+        full.fullPrevious.setOnClickListener { dispatch(MusicIntent.Previous) }
         binding.musicRetry.setOnClickListener { dispatch(MusicIntent.Retry) }
-        binding.musicProgress.onDrag(
+        full.fullProgress.onDrag(
             started = { dispatch(MusicIntent.SeekStarted) },
             moved = { dispatch(MusicIntent.SeekMoved(it.toLong())) },
             finished = { dispatch(MusicIntent.SeekFinished(it.toLong())) },
         )
-        binding.musicVolume.onDrag(
+        full.fullVolume.onDrag(
             started = { dispatch(MusicIntent.VolumeStarted) },
             moved = { dispatch(MusicIntent.VolumeMoved(it.toInt())) },
             finished = { dispatch(MusicIntent.VolumeFinished(it.toInt())) },

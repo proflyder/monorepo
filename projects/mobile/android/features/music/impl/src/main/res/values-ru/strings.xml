@@ -19,4 +19,7 @@
     <string name="music_mini_open">Открыть музыку</string>
     <string name="music_channel_name">Плеер станции</string>
     <string name="music_channel_description">Управление музыкой, которая играет на станции</string>
+    <string name="music_expand">Открыть плеер</string>
+    <string name="music_collapse">Свернуть плеер</string>
+    <string name="music_bulb">Визуализация музыки на станции</string>
 </resources>
