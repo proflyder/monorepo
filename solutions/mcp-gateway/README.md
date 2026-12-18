@@ -252,7 +252,7 @@ Read-only агрегатор для вкладки «Система» Android-п
 Один вызов для обоев Wallpaper Engine ([solutions/bulb/wallpaper](../bulb/wallpaper/README.md)):
 `v`, `status`, `generatedAt`, `hosts[]` (хост PVE и гости с автозапуском или
 запущенные: `id`, `kind` `host`/`vm`/`ct`, `status`, `up`, доли `cpu`/`mem`/`disk`,
-`temp`, `uptime`), `k8s` (`pods`, `notReady`, до 4 проблемных `ns/pod`),
+байты `memUsed`/`memTotal`/`diskUsed`/`diskTotal`, `temp` в °C, `uptime`), `k8s` (`pods`, `notReady`, до 4 проблемных `ns/pod`),
 `flux` (Kustomization в `flux-system` без `suspend`: `total`, `notReady`, до 4
 имён), `alerts` (`count`, до 6 `{name,severity}`), `backup` (возраст самого
 старого из последних vzdump: больше 30 ч — `warning`, больше 72 ч —
@@ -267,7 +267,9 @@ Read-only агрегатор для вкладки «Система» Android-п
   (округляются до 0,01°), иначе `city` (до 64 символов, геокодер Open-Meteo),
   иначе внешний IP самого шлюза (`ipwho.is`). Прогноз — Open-Meteo без ключа:
   `temp`, `feels`, `condition` (`clear`, `partly`, `cloudy`, `fog`, `drizzle`,
-  `rain`, `snow`, `storm`), `day`, `next[]` на 6 часов. Кэш погоды 10 минут
+  `rain`, `snow`, `storm`), `day`, `next[]` на 6 часов (`hour`, `time` `HH:00`
+  местного времени места, `temp`, `condition`) и `days[]` на 3 дня с сегодняшнего
+  (`date` `YYYY-MM-DD`, `min`, `max`, `condition`). Кэш погоды 10 минут
   на место, геокодинга — сутки; ошибка отдаёт прошлое значение или убирает
   `weather`, HUD остаётся `200`. Неверные `lat`/`lon`/`city` — `400`.
 - Обои открываются с `file://` (origin `null`), поэтому у этого маршрута

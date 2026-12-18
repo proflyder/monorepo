@@ -736,6 +736,21 @@ fn forecast_parses_the_current_hour_and_trend() {
     assert!(!weather.day);
     let hours: Vec<u8> = weather.next.iter().map(|hour| hour.hour).collect();
     assert_eq!(hours, [22, 23, 0, 1, 2]);
+    assert_eq!(weather.next[2].time, "00:00");
+    let days: Vec<(&str, f64, f64, &str)> = weather
+        .days
+        .iter()
+        .map(|day| (day.date.as_str(), day.min, day.max, day.condition))
+        .collect();
+    assert_eq!(
+        days,
+        [
+            ("2026-12-18", -9.0, -5.0, "snow"),
+            ("2026-12-19", -12.0, -2.0, "cloudy"),
+            ("2026-12-20", -4.0, 1.0, "rain"),
+        ]
+    );
+    assert!(super::weather::forecast_url(1.0, 2.0).contains("forecast_days=3"));
     assert_eq!(super::weather::condition(95), "storm");
     assert_eq!(super::weather::condition(45), "fog");
     assert!(

@@ -31,9 +31,13 @@
     {
       "cpu": 0.234,
       "disk": 0.6,
+      "diskTotal": 100000000000,
+      "diskUsed": 60000000000,
       "id": "pve",
       "kind": "host",
       "mem": 0.625,
+      "memTotal": 16000000000,
+      "memUsed": 10000000000,
       "status": "ok",
       "temp": 61.0,
       "up": true,
@@ -42,35 +46,48 @@
     {
       "cpu": 0.02,
       "disk": 0.188,
+      "diskTotal": 16000000000,
+      "diskUsed": 3000000000,
       "id": "bb",
       "kind": "ct",
       "mem": 0.3,
+      "memTotal": 2000000000,
+      "memUsed": 600000000,
       "status": "ok",
       "up": true,
       "uptime": 200000
     },
     {
       "cpu": 0.05,
+      "diskTotal": 32000000000,
       "id": "haos",
       "kind": "vm",
       "mem": 0.525,
+      "memTotal": 4000000000,
+      "memUsed": 2100000000,
       "status": "ok",
       "up": true,
       "uptime": 1490000
     },
     {
       "cpu": 0.31,
+      "diskTotal": 64000000000,
       "id": "lab-k3s",
       "kind": "vm",
       "mem": 0.75,
+      "memTotal": 10000000000,
+      "memUsed": 7500000000,
       "status": "ok",
       "up": true,
       "uptime": 1490100
     },
     {
       "disk": 0.15,
+      "diskTotal": 8000000000,
+      "diskUsed": 1200000000,
       "id": "vpn",
       "kind": "ct",
+      "memTotal": 500000000,
       "status": "critical",
       "up": false
     }
@@ -101,32 +118,57 @@
   "weather": {
     "condition": "snow",
     "day": false,
+    "days": [
+      {
+        "condition": "snow",
+        "date": "2026-12-18",
+        "max": -5.0,
+        "min": -9.0
+      },
+      {
+        "condition": "cloudy",
+        "date": "2026-12-19",
+        "max": -2.0,
+        "min": -12.0
+      },
+      {
+        "condition": "rain",
+        "date": "2026-12-20",
+        "max": 1.0,
+        "min": -4.0
+      }
+    ],
     "feels": -12.0,
     "next": [
       {
         "condition": "snow",
         "hour": 22,
-        "temp": -8.0
+        "temp": -8.0,
+        "time": "22:00"
       },
       {
         "condition": "snow",
         "hour": 23,
-        "temp": -9.0
+        "temp": -9.0,
+        "time": "23:00"
       },
       {
         "condition": "cloudy",
         "hour": 0,
-        "temp": -9.0
+        "temp": -9.0,
+        "time": "00:00"
       },
       {
         "condition": "partly",
         "hour": 1,
-        "temp": -10.0
+        "temp": -10.0,
+        "time": "01:00"
       },
       {
         "condition": "clear",
         "hour": 2,
-        "temp": -11.0
+        "temp": -11.0,
+        "time": "02:00"
       }
     ],
     "place": "Testgrad",
