@@ -1,8 +1,13 @@
 pub mod audio;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffi;
+pub mod palette;
+pub mod pipeline;
+pub mod spectrum;
 mod study;
-pub use study::{fixture, study};
+use palette::Palette;
+use pipeline::{Ambient, Conditioner, TUNING};
+pub use study::{fixture, study, styled};
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
@@ -12,11 +17,51 @@ struct Hit {
     power: f32,
     direction: f32,
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub chroma: f32,
+    pub rays: f32,
+    pub glow: f32,
+    pub clarity: f32,
+    pub optics: f32,
+    pub reflections: f32,
+}
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            chroma: 1.,
+            rays: 1.,
+            glow: 1.,
+            clarity: 0.45,
+            optics: 1.,
+            reflections: 1.,
+        }
+    }
+}
+impl Look {
+    pub fn from_array(v: [f32; 6]) -> Option<Self> {
+        let limits = [(0., 1.), (0., 2.), (0., 2.), (0., 1.), (0., 2.), (0., 2.)];
+        let ok = v
+            .iter()
+            .zip(limits)
+            .all(|(x, (lo, hi))| x.is_finite() && (lo..=hi).contains(x));
+        ok.then_some(Self {
+            chroma: v[0],
+            rays: v[1],
+            glow: v[2],
+            clarity: v[3],
+            optics: v[4],
+            reflections: v[5],
+        })
+    }
+}
+const SIZE: usize = 15;
+const HIT_SLOTS: usize = 7;
 #[derive(Clone, Copy)]
 pub struct Scene {
     tick: u32,
-    current: [f32; 15],
-    prev: [f32; 15],
+    current: [f32; 16],
+    prev: [f32; 16],
     hits: [Hit; 9],
     accents: [Hit; 6],
     quiet: u32,
@@ -25,6 +70,13 @@ pub struct Scene {
     section: f32,
     pub smoothing: f32,
     pub slope: f32,
+    pub look: Look,
+    conditioner: Conditioner,
+    ambient: Ambient,
+    palette: Palette,
+    held: u32,
+    last_input: [f32; 10],
+    last_level: f32,
 }
 impl Default for Scene {
     fn default() -> Self {
@@ -62,8 +114,8 @@ impl Scene {
     pub fn new() -> Self {
         Self {
             tick: 0,
-            current: [0.; 15],
-            prev: [0.; 15],
+            current: [0.; 16],
+            prev: [0.; 16],
             hits: [Hit::default(); 9],
             accents: [Hit::default(); 6],
             quiet: 150,
@@ -72,16 +124,88 @@ impl Scene {
             section: 0.,
             smoothing: 0.5,
             slope: DEFAULT_SLOPE,
+            look: Look::default(),
+            conditioner: Conditioner::default(),
+            ambient: Ambient::default(),
+            palette: Palette::default(),
+            held: pipeline::HOLD_TICKS + pipeline::FADE_TICKS,
+            last_input: [0.; 10],
+            last_level: 0.,
         }
     }
     pub fn push(&mut self, values: [f32; 10]) {
-        self.push_level(values, values[3]);
+        self.live(values, None);
+    }
+    pub fn push_scaled(&mut self, values: [f32; 10], gain: f32) {
+        let v = self.conditioner.apply(values, &TUNING);
+        let level = pipeline::derived_level(&v, &TUNING) * gain;
+        self.commit_live(v, level);
     }
     pub fn push_level(&mut self, values: [f32; 10], level: f32) {
-        self.advance(
+        self.live(
             values,
             Some(if level.is_finite() { sat(level) } else { 0. }),
         );
+    }
+    fn live(&mut self, values: [f32; 10], level: Option<f32>) {
+        let v = self.conditioner.apply(values, &TUNING);
+        let level = level.unwrap_or_else(|| pipeline::derived_level(&v, &TUNING));
+        self.commit_live(v, level);
+    }
+    fn commit_live(&mut self, v: [f32; 10], level: f32) {
+        let level = if level.is_finite() { sat(level) } else { 0. };
+        self.held = 0;
+        self.last_input = v;
+        self.last_level = level;
+        self.advance(v, Some(level));
+        self.current[SIZE] = self.conditioner.size(v[0], &TUNING);
+    }
+    pub fn gap(&mut self) {
+        self.held = self.held.saturating_add(1);
+        let k = pipeline::fade_weight(self.held);
+        let mut held = self.last_input;
+        held[pipeline::IMPACT..].fill(0.);
+        let (v, level) = if k > 0. {
+            let lightness = self.palette.lightness(self.tick);
+            let ambient = self.ambient.at(self.tick + 1, lightness);
+            let level = pipeline::derived_level(&ambient, &TUNING);
+            (
+                pipeline::blend(held, ambient, k),
+                self.last_level + (level - self.last_level) * k,
+            )
+        } else {
+            (held, self.last_level)
+        };
+        self.conditioner.relax(&TUNING);
+        self.advance(v, Some(level));
+        self.current[SIZE] = self.conditioner.size(v[0], &TUNING);
+    }
+    pub fn live_ticks_ago(&self) -> u32 {
+        self.held
+    }
+    pub fn gain(&self) -> f32 {
+        self.conditioner.gain
+    }
+    pub fn set_track(&mut self, seed: u32, energy: f32) {
+        if seed != self.ambient.seed {
+            self.palette.set(
+                palette::fallback(seed),
+                self.tick,
+                palette::DEFAULT_FADE_TICKS,
+            );
+        }
+        self.ambient = Ambient::new(seed, energy);
+    }
+    pub fn set_palette(&mut self, colors: palette::Colors, fade_ticks: u32) {
+        self.palette.set(colors, self.tick, fade_ticks);
+    }
+    pub fn set_artwork(&mut self, rgba: &[u8], width: u32, height: u32) -> bool {
+        palette::extract(rgba, width, height)
+            .map(|c| self.set_palette(c, palette::DEFAULT_FADE_TICKS))
+            .is_some()
+    }
+    pub fn palette(&self) -> palette::Colors {
+        self.palette.at(self.tick)
     }
     fn advance(&mut self, values: [f32; 10], level: Option<f32>) {
         let v = values.map(|x| if x.is_finite() { sat(x) } else { 0. });
@@ -170,7 +294,7 @@ impl Scene {
     pub fn sample(&self, t: f32, aspect: f32) -> [f32; 64] {
         let mut out = [0.; 64];
         let f = sat(t * 100. - self.tick as f32 + 1.);
-        let p: [f32; 15] =
+        let p: [f32; 16] =
             std::array::from_fn(|i| self.prev[i] + (self.current[i] - self.prev[i]) * f);
         let drive = self.last_drive + (self.drive - self.last_drive) * f;
         out[..4].copy_from_slice(&[aspect, p[7], drive, 1.]);
@@ -189,7 +313,7 @@ impl Scene {
             let x = sat(a / 0.38);
             let tail = sat((a - 0.38) / 0.42);
             let strength = ease(a / 0.035) * (1. - 0.4 * x) * (1. - ease(tail)) * h.power;
-            if slot < 8 {
+            if slot < HIT_SLOTS {
                 let j = 16 + slot * 4;
                 out[j..j + 4].copy_from_slice(&[
                     if k == 0 { x } else { 1. - x },
@@ -216,13 +340,27 @@ impl Scene {
             out[51 + i * 4] = x / (1. + x.abs());
         }
         out[63] = p[12] + 0.74 * p[14];
-        out[48..51].copy_from_slice(&[0.19, 0.96, 0.84]);
-        out[52..55].copy_from_slice(&[1., 0.27, 0.16]);
-        out[56..59].copy_from_slice(&[0.36, 0.19, 1.]);
-        out[60..63].copy_from_slice(&[1., 1., 0.45]);
-        tint(&mut out, 1.);
+        out[44] = p[SIZE];
+        out[46] = self.look.reflections;
+        let colors = self.palette.at(self.tick);
+        for (k, j) in [48, 52, 56].into_iter().enumerate() {
+            out[j..j + 3].copy_from_slice(&colors[k * 3..k * 3 + 3]);
+        }
+        let look = self.look;
+        out[60..63].copy_from_slice(&[0.5 + 0.5 * look.rays, look.glow, look.clarity]);
+        tint(&mut out, look.chroma);
+        if look.optics != 1. {
+            out[9] = -1. - look.optics;
+        }
         out
     }
+}
+
+pub fn spill(base: &[f32; 64], place: [f32; 4]) -> [f32; 64] {
+    let mut out = *base;
+    out[16..20].copy_from_slice(&place.map(|x| if x.is_finite() { x } else { 0. }));
+    out[20..44].fill(0.);
+    out
 }
 
 pub fn tint(u: &mut [f32; 64], amount: f32) {

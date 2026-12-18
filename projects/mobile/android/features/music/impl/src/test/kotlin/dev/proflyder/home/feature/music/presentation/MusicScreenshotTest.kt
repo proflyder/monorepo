@@ -18,7 +18,7 @@ import dev.proflyder.home.feature.music.Artwork
 import dev.proflyder.home.feature.music.MusicFakes
 import dev.proflyder.home.feature.music.PlayerState
 import dev.proflyder.home.feature.music.bulb.MotionFrames
-import dev.proflyder.home.feature.music.bulb.PaletteArtworkLooks
+import dev.proflyder.home.feature.music.bulb.SampledArtworkLooks
 import dev.proflyder.home.feature.music.bulb.bulbHeroIn
 import dev.proflyder.home.feature.music.impl.R
 import dev.proflyder.home.feature.music.impl.databinding.FragmentMusicBinding
@@ -105,7 +105,7 @@ class MusicScreenshotTest {
     fun pausedFullPlayerDark() = scaffold("music-paused-full-dark", playing(PlayerSheet.EXPANDED, paused), MUSIC_TAB, paused)
 
     private fun playing(sheet: PlayerSheet, source: PlayerState = playing): MusicUiState {
-        val look = runBlocking { PaletteArtworkLooks(Dispatchers.Unconfined).lookOf(artwork) }
+        val look = runBlocking { SampledArtworkLooks(Dispatchers.Unconfined).lookOf(artwork) }
         return musicUiState(source, look, UserDrag(), sheet, 0)
     }
 

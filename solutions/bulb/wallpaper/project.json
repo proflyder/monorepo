@@ -1,0 +1,36 @@
+{
+  "title": "Bulb",
+  "type": "web",
+  "file": "index.html",
+  "general": {
+    "supportsaudioprocessing": true,
+    "properties": {
+      "blackbackground": {
+        "order": 0,
+        "text": "Чёрный фон",
+        "type": "bool",
+        "value": false
+      },
+      "reflections": {
+        "order": 1,
+        "text": "Отражения света на фоне",
+        "type": "bool",
+        "value": true
+      },
+      "diagnostics": {
+        "order": 2,
+        "text": "Диагностика",
+        "type": "bool",
+        "value": false
+      },
+      "progressleadms": {
+        "order": 3,
+        "text": "Опережение прогресса (мс)",
+        "type": "slider",
+        "min": 0,
+        "max": 3000,
+        "value": 0
+      }
+    }
+  }
+}

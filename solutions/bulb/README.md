@@ -2,7 +2,7 @@
 
 **Рабочая сборка 0.3.2 · 18.12.2026 · спецификация 0.2**
 
-Начать с [обзора версии и интеграции](RELEASE-0.3.md), плеера (`dist/Bulb-Player.html` после `node build.cjs`) и [инструкции](IMPLEMENTATION.md). Есть общее Rust-ядро, автономный браузерный плеер, Windows-хост и интерфейс C. Состояние реализации и фактические ограничения описаны в инструкции. Ниже сохранены проектные цели. [Замеры GPU](GPU-RESULTS.md) · [Проверка аудио](AUDIO-RESULTS.md).
+Начать с [обзора версии и интеграции](RELEASE-0.3.md), плеера (`dist/Bulb-Player.html` после `CARGO_TARGET_DIR=target node build.cjs` из `solutions/bulb`; PowerShell однократно: `cmd /c "set CARGO_TARGET_DIR=target&& node build.cjs"`) и [инструкции](IMPLEMENTATION.md). Есть общее Rust-ядро, автономный браузерный плеер, Windows-хост и интерфейс C. Состояние реализации и фактические ограничения описаны в инструкции. Ниже сохранены проектные цели. [Замеры GPU](GPU-RESULTS.md) · [Проверка аудио](AUDIO-RESULTS.md).
 
 **Разрешение задаёт хост.** По умолчанию каждый пиксель выхода, включая 8K и 16K, вычисляется в родной сетке. Для каждого вида отдельно можно менять renderScale без перезапуска музыки. [Размеры, тайлы и приёмка](12-resolution.md).
 
@@ -34,6 +34,8 @@
 | [10. Передача в разработку](10-handoff.md) | Первое задание, контрольные времена, порядок работ, результаты и критерии |
 | [11. Журнал](11-decisions.md) | Что принято, чем обосновано и что ещё предстоит доказать |
 | [12. Разрешение](12-resolution.md) | Как динамически менять масштаб и обеспечить нативную детализацию вплоть до 16K |
+| [13. Одно поведение](13-unified.md) | Общий слой ядра для всех поверхностей: AGC, удары, палитры, обрывы данных, отражения, тесты соответствия |
+| [Обои Wallpaper Engine](wallpaper/README.md) | Сборка, установка, свойства, история v1→v3, что осталось |
 
 ### Три условия выпуска
 
@@ -55,10 +57,15 @@ Bulb живёт в `solutions/bulb`: переиспользуемое решен
 
 | Часть | Сборка | CI |
 |---|---|---|
-| Rust-ядро (`src/`, `Cargo.toml`) | член корневого Cargo workspace; Bazel `//solutions/bulb:bulb`, staticlib `:bulb_static`, C-заголовок `:c_api` | юнит `bulb`: `unit_tests`, `motion_tests`, `abi_test` (`tests/abi.c` против staticlib), `clippy`, `rustfmt` |
+| Rust-ядро (`src/`, `Cargo.toml`) | член корневого Cargo workspace; Bazel `//solutions/bulb:bulb`, staticlib `:bulb_static`, C-заголовок `:c_api` | юнит `bulb`: `unit_tests`, `motion_tests`, `conformance_tests` (golden-фикстуры), `abi_test` (`tests/abi.c` против staticlib), `clippy`, `rustfmt` |
 | Android (`android/`) | `//solutions/bulb/android:bulb` — `android_library` с `Motion`, `BulbLayer`, GLSL в `assets/bulb/` и JNI `libbulb_bridge.so` | юнит `bulb-android`: `jni_test` (ELF arm64-v8a и x86_64, экспорт JNI), `apk_test` (фикстура APK) |
 | Web (`web/`, `build.cjs`, `tests/*.cjs`) | вручную, см. ниже | не входит |
+| Обои WE (`wallpaper/`) | `node wallpaper/build.cjs`, см. [README](wallpaper/README.md) | не входит; `tests/conformance.cjs` локально |
 | Windows-хост (`native/`) | отдельный Cargo-проект со своим `Cargo.lock`, исключён из workspace | не входит |
+
+### Android и поток признаков станции
+
+Музыкальная вкладка приложения `projects/mobile/android` показывает Bulb «Перелив» как hero и подключает `//solutions/bulb/android:bulb`. Поток признаков идёт со станции: Pulsar `pulsar-motion` считает 10 признаков на шаг 10 мс через `bulb::audio::Analyzer` из PCM Sendspin до программной громкости и отдаёт `GET /v1/motion` (порт 8929); `ha-control` из `solutions/ha-bridge` ретранслирует его как `GET /v1/player/motion` с типом `application/x-bulb-motion`; Android принимает пакеты (`MotionFrames`) и подаёт их в `Motion.external()` (`bulb_create(0,0)`); на тике без кадра вызывается `bulb_gap`. Обложка уходит в ядро пикселями 48×48, палитру, удержание и ambient считает ядро ([13-unified](13-unified.md)). Подробности интеграции — [projects/mobile/android/README.md](../../projects/mobile/android/README.md), протокол — [pulsar-motion](../../projects/station/pulsar/docs/architecture.md#pulsar-motion).
 
 Проверки локально:
 
@@ -67,15 +74,17 @@ mise run test bulb
 mise run test bulb-android
 ```
 
+CI запускает только Bazel-цели `bulb` и `bulb-android`; браузерные `tests/*.cjs`, Windows-хост, физический Android и запись демо остаются локальными — см. [инструкцию](IMPLEMENTATION.md).
+
 ### Android
 
 Приложение подключает `//solutions/bulb/android:bulb` в `deps`. JNI-библиотека собирается из исходников: Rust-ядро — staticlib под `aarch64-linux-android`/`x86_64-linux-android` (`rules_rust`), `src/main/cpp/bridge.c` линкуется NDK из `MODULE.bazel` (`rules_android_ndk`) в `libbulb_bridge.so` с выравниванием страниц 16 КБ и скрытыми символами Rust. Готовые `.a` в репозиторий не кладутся. В host-конфигурации (без `--config=android`) библиотека отдаёт только Kotlin и шейдеры, `.so` добавляется при сборке APK под ABI из `--android_platforms` (сейчас только `arm64-v8a`).
 
-`android/BulbView.kt` (WebView-виджет) в Bazel-цель не входит: ему нужен `Bulb-View.html` из web-сборки в assets. Gradle-обвязка (`build.gradle.kts`, `src/main/cpp/CMakeLists.txt`, `android.ps1`, `package.ps1`) сохранена для сборки вне монорепозитория; `android.ps1` кладёт staticlib в `android/prebuilt/`, каталог игнорируется Git.
+`android/BulbView.kt` (WebView-виджет) в Bazel-цель не входит: ему нужен `Bulb-View.html` из web-сборки в assets. Gradle-обвязка (`build.gradle.kts`, `src/main/cpp/CMakeLists.txt`, `android.ps1`, `package.ps1`) сохранена для сборки вне монорепозитория; `android.ps1` кладёт staticlib в `android/prebuilt/` (каталог игнорируется Git), ожидая локальный `target/<triple>/release/libbulb.a` и собранный `dist/` — в монорепо ему нужен `CARGO_TARGET_DIR=target` (PowerShell: `cmd /c "set CARGO_TARGET_DIR=target&& powershell -NoProfile -File android.ps1"` из `solutions/bulb`). `package.ps1` только упаковывает готовые `dist/`, локальный `target/release` (`bulb.dll`, `libbulb.dll.a`), отдельный `native/target/release/bulb-native.exe` и `android/prebuilt`, сам ничего не собирает; демо-медиа и AAR в архив не входят (подробности в [инструкции](IMPLEMENTATION.md)).
 
 ### Web
 
-`node build.cjs` из `solutions/bulb` после `rustup target add wasm32-unknown-unknown` (цель есть в `rust-toolchain.toml`) и `cargo install naga-cli --version 31.0.1 --locked` собирает `dist/` (плеер, `bulb.mjs`, `Bulb-View.html`, GLSL). Браузерные тесты `tests/*.cjs` требуют `playwright-core@1.66.0` и Chrome и запускаются вручную по [инструкции](IMPLEMENTATION.md); `dist/` игнорируется Git. После изменения `shaders/*.wgsl` пересобрать и скопировать GLSL из `dist/` в `android/src/main/assets/bulb/`.
+Сборка Web в монорепо из `solutions/bulb`: при подготовленных внешних требованиях прежней среды (цель `wasm32-unknown-unknown` из `rust-toolchain.toml`, `naga-cli` 31.0.1; для тестов `playwright-core@1.66.0` и Chrome; установка вне этой инструкции) выполнить `CARGO_TARGET_DIR=target node build.cjs`, PowerShell однократно: `cmd /c "set CARGO_TARGET_DIR=target&& node build.cjs"`. Команда собирает `dist/` (плеер, `bulb.mjs`, `Bulb-View.html`, GLSL). Переменная обязательна на этой команде: в монорепо Cargo по умолчанию пишет wasm в корневой `target/`, а `build.cjs` читает `solutions/bulb/target/wasm32-unknown-unknown/release/bulb.wasm`. Браузерные тесты `tests/*.cjs` запускаются вручную по [инструкции](IMPLEMENTATION.md); `dist/` игнорируется Git. После изменения `shaders/*.wgsl` пересобрать и скопировать GLSL из `dist/` в `android/src/main/assets/bulb/`. Эти файлы — единственная сгенерированная копия GLSL в Git: из неё же собираются обои. Вывод `naga-cli` 31.0.1 и crate `naga` 31.0.1 (`back::glsl`, ES 300, опции по умолчанию) совпадает побайтно.
 
 ### Отличия от исходной копии
 
@@ -119,7 +128,7 @@ ABI 1. Сериализовать вызовы на создавшем пото�
 
 ### Web (`web/`, `build.cjs`, `tests/`)
 
-* `build.cjs` запускать из корня решения с cargo, `wasm32-unknown-unknown` и naga-cli 31.0.1.
+* `build.cjs` запускать из `solutions/bulb` с cargo, подготовленными `wasm32-unknown-unknown`, `naga-cli` 31.0.1 и явным `CARGO_TARGET_DIR=target node build.cjs` (PowerShell однократно: `cmd /c "set CARGO_TARGET_DIR=target&& node build.cjs"`).
 * `engine.js` — анализатор запускать в Worker, вне аудиоколбэка; `onFrame` получает заимствованный вид. У каждого экземпляра своя сцена, GPU-привязки и курсор транспорта. Потоковый вход ограничен; рендер раз на кадр дисплея с долей интерполяции между двумя последними шагами 10 мс, никогда не из аудиоколбэка.
 * `player.js` — показания часов могут быть квантованы или опаздывать на миллисекунды: плеер ведёт гладкую шкалу отображения и после остановки снова привязывается к аудио.
 * `worker.js` — встроенная композиция рендерится в PCM и идёт ровно тем же путём анализа, что и пользовательский звук.

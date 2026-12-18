@@ -31,8 +31,9 @@ class Bulb {
     this.cursor = 0
     this.sourceGain=1
     this.frames = null
-    this.settings = { slope:9, intensity:1, smooth:.5, opacity:1, glow:1, rays:1, optics:1, chroma:1, clarity:.45, scale:1,
-      palette:[.19,.96,.84, 1,.27,.16, .36,.19,1] }
+    this.settings = { slope:9, intensity:1, smooth:.5, opacity:1, glow:1, rays:1, optics:1, chroma:1, clarity:.45, reflections:1, scale:1,
+      palette:null }
+    this.synced=''
     const gl=this.gl=canvas.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,depth:false})
     if(!gl) throw Error('Нужен браузер с включённым WebGL 2')
     this.materials=new Map()
@@ -67,10 +68,10 @@ class Bulb {
     this.gl.useProgram(material.program)
   }
   preset(){
-    return {version:1,material:this.materialId,...this.settings,palette:[...this.settings.palette]}
+    return {version:1,material:this.materialId,...this.settings,palette:[...(this.settings.palette??this.currentPalette())]}
   }
   applyPreset(p,width,height){
-    const limits={slope:[1,20],intensity:[0,1.5],smooth:[0,1],chroma:[0,1],opacity:[0,1],glow:[0,2],rays:[0,2],optics:[0,2],clarity:[0,1],scale:[.25,2]}
+    const limits={slope:[1,20],intensity:[0,1.5],smooth:[0,1],chroma:[0,1],opacity:[0,1],glow:[0,2],rays:[0,2],optics:[0,2],clarity:[0,1],reflections:[0,2],scale:[.25,2]}
     const valid=x=>Number.isFinite(x)&&x>=0&&x<=1
     if(!p||p.version!==1||!this.materials.has(p.material)||!Array.isArray(p.palette)||
        p.palette.length!==9||!Array.from(p.palette).every(valid)||
@@ -78,6 +79,7 @@ class Bulb {
       throw Error('Invalid Bulb preset')
     if(!Object.hasOwn(p,"optics"))p={...p,optics:1}
     if(!Object.hasOwn(p,"slope"))p={...p,slope:9}
+    if(!Object.hasOwn(p,"reflections"))p={...p,reflections:1}
     const next={palette:p.palette.slice()}
     for(const [key,[min,max]] of Object.entries(limits)){
       if(!Number.isFinite(p[key])||p[key]<min||p[key]>max)throw RangeError(key)
@@ -91,12 +93,60 @@ class Bulb {
     if(!Number.isFinite(gain)||gain<0||gain>1)throw RangeError('Expected source gain 0..1')
     this.sourceGain=gain
   }
-  pushFeatures(values,level=values?.[3]){
+  pushFeatures(values,level){
     if(values?.length!==10)throw RangeError('Expected ten features')
-    if(!this.live){this.setTrack(null);this.live=true}
+    this.goLive()
     this.ticks.set(values)
-    this.wasm.push(this.settings.smooth,level*this.sourceGain,this.settings.slope)
+    if(level===undefined)this.wasm.push_frame(this.sourceGain)
+    else this.wasm.push(this.settings.smooth,level*this.sourceGain,this.settings.slope)
     this.cursor++
+  }
+  pushSpectrum(bands){
+    if(!(bands?.length>=128))throw RangeError('Expected 128 bands')
+    this.goLive()
+    this.memory(this.wasm.spectrum_input(),128).set(bands.length===128?bands:Array.prototype.slice.call(bands,0,128))
+    this.wasm.spectrum()
+  }
+  step(){
+    this.goLive()
+    const live=this.wasm.step(this.sourceGain)
+    this.cursor++
+    return live===1
+  }
+  pushGap(){
+    this.goLive()
+    this.wasm.gap()
+    this.cursor++
+  }
+  goLive(){
+    if(!this.live){this.setTrack(null);this.live=true}
+  }
+  memory(ptr,length,type=Float32Array){
+    return new type(this.wasm.memory.buffer,ptr,length)
+  }
+  setTrackInfo(key,playing,loudness=.5){
+    const bytes=new TextEncoder().encode(String(key??''))
+    this.memory(this.wasm.bytes_input(bytes.length),bytes.length,Uint8Array).set(bytes)
+    this.wasm.set_track(Boolean(playing),Math.max(0,Math.min(1,Number(loudness)||0)))
+  }
+  setArtwork(rgba,width,height){
+    if(!(rgba?.length===width*height*4))throw RangeError('Expected RGBA pixels')
+    this.memory(this.wasm.bytes_input(rgba.length),rgba.length,Uint8Array).set(rgba)
+    return this.wasm.set_artwork(width,height)===1
+  }
+  currentPalette(){
+    return Array.from(this.memory(this.wasm.palette_output(),9))
+  }
+  sync(){
+    const cfg=this.settings,key=JSON.stringify([cfg.palette,cfg.chroma,cfg.rays,cfg.glow,cfg.clarity,cfg.optics,cfg.reflections,cfg.smooth,cfg.slope])
+    if(key===this.synced)return
+    const before=this.synced?JSON.parse(this.synced)[0]:null
+    this.synced=key
+    this.wasm.set_look(cfg.chroma,cfg.rays,cfg.glow,cfg.clarity,cfg.optics,cfg.reflections)
+    if(Array.isArray(cfg.palette)&&JSON.stringify(before)!==JSON.stringify(cfg.palette)){
+      this.memory(this.wasm.palette_input(),9).set(cfg.palette)
+      this.wasm.set_palette(before?1500:0)
+    }
   }
   renderLive(fraction=1){
     if(!this.live||!Number.isFinite(fraction))throw Error('Missing live data or invalid phase')
@@ -131,6 +181,7 @@ class Bulb {
     if(!Number.isFinite(t))return
     const engine=this.wasm,cfg=this.settings,frames=this.frames
     t=Math.max(0,t)
+    this.sync()
     if(frames){
       const frame=Math.min(Math.ceil(t*100),frames.length/10)
       if(frame<this.cursor){engine.reset();this.cursor=0}
@@ -152,10 +203,6 @@ class Bulb {
     }else this.staticPose=null
     this.activity=u[2]
     u[2]*=cfg.intensity;u[3]*=cfg.opacity
-    for(let i=0;i<9;i++)u[48+i+Math.floor(i/3)]=cfg.palette[i]
-    u[60]=.5+.5*cfg.rays;u[61]=cfg.glow;u[62]=cfg.clarity
-    engine.tint_palette(cfg.chroma)
-    if(this.materialId==='tide'&&cfg.optics!==1)u[9]=-1-cfg.optics
     gl.bufferSubData(gl.UNIFORM_BUFFER,0,u)
     gl.clear(gl.COLOR_BUFFER_BIT)
     if(this.material.square){gl.enable(gl.SCISSOR_TEST);gl.scissor(...this.bounds)}
@@ -169,3 +216,46 @@ class Bulb {
   }
 }
 
+
+class Spill {
+  constructor(canvas,vs,fs){
+    this.canvas=canvas
+    const gl=this.gl=canvas.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,depth:false})
+    if(!gl)throw Error('WebGL 2 is required')
+    const program=this.program=gl.createProgram()
+    for(const [type,text] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
+      const shader=gl.createShader(type)
+      gl.shaderSource(shader,text);gl.compileShader(shader)
+      if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader))
+      gl.attachShader(program,shader);gl.deleteShader(shader)
+    }
+    gl.linkProgram(program)
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
+    for(let i=0;i<gl.getProgramParameter(program,gl.ACTIVE_UNIFORM_BLOCKS);i++)gl.uniformBlockBinding(program,i,0)
+    this.ubo=gl.createBuffer()
+    gl.bindBuffer(gl.UNIFORM_BUFFER,this.ubo)
+    gl.bufferData(gl.UNIFORM_BUFFER,256,gl.DYNAMIC_DRAW)
+    gl.bindBufferBase(gl.UNIFORM_BUFFER,0,this.ubo)
+    gl.useProgram(program)
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
+  }
+  resize(width,height){
+    const c=this.canvas
+    if(c.width!==width||c.height!==height){c.width=width;c.height=height}
+    this.gl.viewport(0,0,width,height)
+  }
+  draw(bulb,place){
+    const gl=this.gl
+    gl.clearColor(0,0,0,0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    if(!bulb?.u)return
+    const ptr=bulb.wasm.spill(place[0],place[1],place[2],place[3])
+    gl.bufferSubData(gl.UNIFORM_BUFFER,0,new Float32Array(bulb.wasm.memory.buffer,ptr,64))
+    gl.drawArrays(gl.TRIANGLES,0,3)
+  }
+  destroy(){
+    this.gl.deleteBuffer(this.ubo)
+    this.gl.deleteProgram(this.program)
+  }
+}

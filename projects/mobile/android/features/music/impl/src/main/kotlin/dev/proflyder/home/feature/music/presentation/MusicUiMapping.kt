@@ -43,7 +43,7 @@ internal fun musicUiState(
             playing = player.status == PlaybackStatus.PLAYING,
             loudness = (volume.toFloat() / MAX_VOLUME).coerceIn(0f, 1f),
             trackKey = listOf(player.title, player.artist, player.album).joinToString(TRACK_KEY_SEPARATOR),
-            palette = current.palette,
+            artwork = current.pixels,
         ),
     )
 }

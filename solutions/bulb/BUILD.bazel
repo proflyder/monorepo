@@ -57,6 +57,16 @@ rust_test(
     deps = [":bulb"],
 )
 
+rust_test(
+    name = "conformance_tests",
+    size = "small",
+    srcs = ["tests/conformance.rs"],
+    compile_data = glob(["tests/fixtures/*"]),
+    edition = "2021",
+    lint_config = ":workspace_lints",
+    deps = [":bulb"],
+)
+
 cc_test(
     name = "abi_test",
     size = "small",
@@ -71,6 +81,7 @@ rustfmt_test(
     size = "small",
     targets = [
         ":bulb",
+        ":conformance_tests",
         ":motion_tests",
     ],
 )
@@ -80,6 +91,7 @@ rust_clippy_test(
     size = "small",
     targets = [
         ":bulb",
+        ":conformance_tests",
         ":motion_tests",
     ],
 )
