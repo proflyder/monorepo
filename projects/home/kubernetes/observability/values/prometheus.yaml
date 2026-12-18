@@ -148,6 +148,16 @@ kube-state-metrics:
                   ready: [status, conditions, "[type=Ready]", status]
                   suspended: [spec, suspend]
                   revision: [status, lastAppliedRevision]
+              - name: resource_ready_reason
+                help: The reason of the Ready condition of a Flux Kustomization.
+                each:
+                  type: Info
+                  info:
+                    labelsFromPath:
+                      name: [metadata, name]
+                      reason: [status, conditions, "[type=Ready]", reason]
+                labelsFromPath:
+                  exported_namespace: [metadata, namespace]
 
           - groupVersionKind:
               group: helm.toolkit.fluxcd.io

@@ -81,7 +81,8 @@
   "status": "ok",
   "total": 9,
   "notReady": 0,
-  "names": []
+  "names": [],
+  "pending": 0
  },
  "alerts": {
   "status": "ok",

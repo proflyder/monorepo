@@ -253,11 +253,26 @@ Read-only агрегатор для вкладки «Система» Android-п
 `v`, `status`, `generatedAt`, `hosts[]` (хост PVE и гости с автозапуском или
 запущенные: `id`, `kind` `host`/`vm`/`ct`, `status`, `up`, доли `cpu`/`mem`/`disk`,
 байты `memUsed`/`memTotal`/`diskUsed`/`diskTotal`, `temp` в °C, `uptime`), `k8s` (`pods`, `notReady`, до 4 проблемных `ns/pod`),
-`flux` (Kustomization в `flux-system` без `suspend`: `total`, `notReady`, до 4
-имён), `alerts` (`count`, до 6 `{name,severity}`), `backup` (возраст самого
+`flux` (Kustomization в `flux-system` без `suspend`: `total`, `notReady`,
+`pending`, до 4 имён упавших), `alerts` (`count`, до 6 `{name,severity}`), `backup` (возраст самого
 старого из последних vzdump: больше 30 ч — `warning`, больше 72 ч —
 `critical`), `vpn` и `station` (`version`, `wakeModel`, `motion`), `weather`.
 Эталон — `src/system/testdata/contract/hud.json`.
+
+- Flux: `Ready=True` — норма. `Ready=Unknown` или `Ready=False` с причиной
+  `DependencyNotReady`, `Progressing`, `Reconciling` — `pending`, статус не
+  портит. `Ready=False` с другой причиной (или без метрики причины) и любой
+  не-Ready дольше 15 минут — `notReady`, `warning`. Причину отдаёт
+  kube-state-metrics (`gotk_resource_ready_reason`, отдельная метрика, чтобы
+  смена причины не сбрасывала `for:` алертов на `gotk_resource_info`), время —
+  подзапрос `count_over_time(...[16m:1m])`.
+- Алерты — только firing: Alertmanager получает от Prometheus лишь сработавшие
+  правила (pending остаётся в Prometheus), шлюз берёт `active`, без silenced и
+  inhibited.
+- Память гостя: если node-exporter (`job="node-exporter"`) отдаёт узел с тем же
+  `nodename`, что имя гостя в PVE (VM `lab-k3s`), занято = `MemTotal -
+  MemAvailable`. `pve_memory_usage_bytes` для VM считает кэш гостя занятым и
+  показывал ~99%. Остальные гости — по PVE.
 
 - Без адресов: TCP-пробы задаёт `MCP_HUD_PROBES`
   (`vpn=<host>:443,motion=<host>:8929`), в ответе только `up`/`motion`.

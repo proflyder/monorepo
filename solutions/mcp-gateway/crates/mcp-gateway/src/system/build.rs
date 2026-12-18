@@ -98,6 +98,14 @@ pub const GUEST_QUERIES: &[(&str, &str)] = &[
     ("disk_used", "max by (id) (pve_disk_usage_bytes)"),
     ("disk_total", "max by (id) (pve_disk_size_bytes)"),
     ("uptime", "max by (id) (pve_uptime_seconds)"),
+    (
+        "node_mem_total",
+        r#"max by (nodename) (node_memory_MemTotal_bytes{job="node-exporter"} * on (instance) group_left (nodename) node_uname_info{job="node-exporter"})"#,
+    ),
+    (
+        "node_mem_available",
+        r#"max by (nodename) (node_memory_MemAvailable_bytes{job="node-exporter"} * on (instance) group_left (nodename) node_uname_info{job="node-exporter"})"#,
+    ),
 ];
 
 pub const K8S_QUERIES: &[(&str, &str)] = &[
@@ -184,6 +192,19 @@ fn used(total: Option<f64>, available: Option<f64>) -> Option<f64> {
     Some((total? - available?).max(0.0))
 }
 
+#[must_use]
+pub fn guest_memory(
+    node: (Option<f64>, Option<f64>),
+    hypervisor: (Option<f64>, Option<f64>),
+) -> (Option<f64>, Option<f64>) {
+    match node {
+        (Some(total), Some(available)) if total > 0.0 => {
+            (used(Some(total), Some(available)), Some(total))
+        }
+        _ => hypervisor,
+    }
+}
+
 fn host_level(host: &Host) -> Level {
     if !host.up {
         return Level::Critical;
@@ -215,6 +236,8 @@ pub fn guests(results: &Results) -> (Level, Option<Vec<Guest>>) {
     let disk_used = results.by_label("disk_used", "id");
     let disk_total = results.by_label("disk_total", "id");
     let uptime = results.by_label("uptime", "id");
+    let node_mem_total = results.by_label("node_mem_total", "nodename");
+    let node_mem_available = results.by_label("node_mem_available", "nodename");
     let mut guests: Vec<Guest> = info
         .iter()
         .filter_map(|sample| {
@@ -227,16 +250,24 @@ pub fn guests(results: &Results) -> (Level, Option<Vec<Guest>>) {
             } else {
                 Level::Ok
             };
+            let name = sample.labels.get("name").cloned().unwrap_or_default();
+            let (mem_used_bytes, mem_total_bytes) = guest_memory(
+                (
+                    node_mem_total.get(&name).copied(),
+                    node_mem_available.get(&name).copied(),
+                ),
+                (mem_used.get(id).copied(), mem_total.get(id).copied()),
+            );
             Some(Guest {
                 vmid,
-                name: sample.labels.get("name").cloned().unwrap_or_default(),
+                name,
                 kind,
                 running,
                 onboot,
                 status,
                 cpu_ratio: cpu.get(id).copied().filter(|_| running),
-                mem_used_bytes: mem_used.get(id).copied().filter(|_| running),
-                mem_total_bytes: mem_total.get(id).copied(),
+                mem_used_bytes: mem_used_bytes.filter(|_| running),
+                mem_total_bytes,
                 disk_used_bytes: disk_used.get(id).copied().filter(|value| *value > 0.0),
                 disk_total_bytes: disk_total.get(id).copied().filter(|value| *value > 0.0),
                 uptime_seconds: uptime.get(id).copied().filter(|_| running),

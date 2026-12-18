@@ -31,19 +31,14 @@
   const celsius = value => typeof value === "number" ? `${Math.round(value)}\u00b0C` : "";
   const trim = (value, digits) => value.toFixed(digits).replace(/\.0+$/, "");
 
-  function memory(used, total) {
-    if (typeof used !== "number" || typeof total !== "number") return "";
-    return `${trim(used / gib, 1)} / ${trim(total / gib, total / gib < 10 ? 1 : 0)} GB`;
+  function gigabytes(value) {
+    const size = value / gib;
+    return size >= 100 ? String(Math.round(size)) : trim(size, 1);
   }
 
-  function size(bytes) {
-    if (bytes >= 1e12) return `${trim(bytes / 1e12, bytes >= 1e13 ? 0 : 1)} TB`;
-    return `${Math.round(bytes / 1e9)} GB`;
-  }
-
-  function disk(used, total) {
-    if (typeof used !== "number" || typeof total !== "number") return "";
-    return `${size(Math.max(0, total - used))} free / ${size(total)}`;
+  function usage(used, total) {
+    if (typeof used !== "number" || typeof total !== "number" || total <= 0) return "";
+    return `${gigabytes(Math.min(used, total))}/${gigabytes(total)}G`;
   }
 
   function element(tag, className, text) {
@@ -98,7 +93,9 @@
     }
     const flux = data.flux || {};
     if (flux.status === "warning" || flux.status === "critical") {
-      add(flux.status, "FLUX", `${(flux.names || []).slice(0, 2).join(" ")} ${flux.notReady > 1 ? `+${flux.notReady} ` : ""}NOT READY`.trim());
+      add(flux.status, "FLUX", fluxLine(flux));
+    } else if (flux.pending > 0) {
+      add("unknown", "FLUX", `${flux.pending} PENDING`);
     }
     const alerts = data.alerts || {};
     if (alerts.count > 0) {
@@ -116,6 +113,11 @@
     return lines.slice(0, 8);
   }
 
+  function fluxLine(flux) {
+    const name = (flux.names || [])[0];
+    return `${flux.notReady || 1} NOT READY${name ? ` \u00b7 ${name}` : ""}`;
+  }
+
   function meter(grid, label, value, text) {
     const bar = element("span", "meter-bar");
     const fill = element("span", "meter-fill");
@@ -131,8 +133,8 @@
     head.append(element("span", "res-name", short(host.id, 14)), element("span", "res-temp", celsius(host.temp)));
     const grid = element("div", "res-grid");
     meter(grid, "CPU", host.cpu, percent(host.cpu));
-    if (typeof host.mem === "number") meter(grid, "MEM", host.mem, memory(host.memUsed, host.memTotal) || percent(host.mem));
-    if (typeof host.disk === "number") meter(grid, "DSK", host.disk, disk(host.diskUsed, host.diskTotal) || percent(host.disk));
+    if (typeof host.mem === "number") meter(grid, "MEM", host.mem, usage(host.memUsed, host.memTotal) || percent(host.mem));
+    if (typeof host.disk === "number") meter(grid, "DSK", host.disk, usage(host.diskUsed, host.diskTotal) || percent(host.disk));
     box.append(head, grid);
     return box;
   }
