@@ -26,14 +26,35 @@ def negative_key(entry, partition):
     return ("hard_" if entry.get("hard_negative") else "") + partition + "_neg"
 
 
-def mixture_buckets(batch, *, hard, station, synthetic_hard, extra, synthetic_positives=True, qwen_share=0.):
-    buckets = _mixture_buckets(batch, hard=hard, station=station,
-                               synthetic_hard=synthetic_hard, extra=extra)
+def mixture_buckets(batch, *, hard, station, synthetic_hard, extra, synthetic_positives=True, qwen_share=0.,
+                    neighbor_share=0.):
+    buckets = with_neighbor_negatives(_mixture_buckets(batch, hard=hard, station=station,
+                                                       synthetic_hard=synthetic_hard, extra=extra), neighbor_share)
     if not synthetic_positives:
         if qwen_share:
             raise ValueError("Qwen positives replace part of the synthetic positives; keep them enabled")
         return _real_positives_only(buckets)
     return with_qwen_positives(buckets, qwen_share)
+
+
+def with_neighbor_negatives(buckets, share):
+    if not 0 <= share < 1:
+        raise ValueError("Neighbor share must be within [0, 1)")
+    if not share:
+        return buckets
+    negatives = sum(count for _, _, label, count in buckets if label == 0)
+    neighbor = round(share * negatives)
+    synthetic = sum(count for source, key, _, count in buckets if (source, key) == ("synthetic", "train_neg"))
+    if not 0 < neighbor < synthetic:
+        raise ValueError("Neighbor share must take part of the synthetic negative bucket")
+    result = []
+    for source, key, label, count in buckets:
+        if (source, key) == ("synthetic", "train_neg"):
+            result.append((source, key, label, count - neighbor))
+            result.append(("neighbor", "train_neg", label, neighbor))
+        else:
+            result.append((source, key, label, count))
+    return result
 
 
 def with_qwen_positives(buckets, share):
@@ -118,8 +139,11 @@ def _mixture_buckets(batch, *, hard, station, synthetic_hard, extra):
     return buckets
 
 
-def mixture_recipe(*, hard, station, synthetic_hard, extra, synthetic_positives=True, qwen_share=0.):
+def mixture_recipe(*, hard, station, synthetic_hard, extra, synthetic_positives=True, qwen_share=0.,
+                   neighbor_share=0.):
     recipe = _mixture_recipe(hard=hard, station=station, synthetic_hard=synthetic_hard, extra=extra)
+    if neighbor_share:
+        recipe += "; neighbor-word negatives take {:.1%} of negative slots".format(neighbor_share)
     if synthetic_positives:
         return recipe + ("; Qwen positives take {:.1%} of positive slots".format(qwen_share) if qwen_share else "")
     return recipe + "; synthetic positives replaced by real and station positives"
@@ -160,7 +184,8 @@ def _mixture_recipe(*, hard, station, synthetic_hard, extra):
     return "25% real-positive / synthetic-positive / real-negative / synthetic-negative"
 
 
-def mixture_shares(batch, *, hard, station, synthetic_hard, extra, synthetic_positives=True, qwen_share=0.):
+def mixture_shares(batch, *, hard, station, synthetic_hard, extra, synthetic_positives=True, qwen_share=0.,
+                   neighbor_share=0.):
     names = {("real", "train_pos"): "real_positive",
              ("synthetic", "train_pos"): "old_positive",
              ("extra", "train_pos"): "extra_positive",
@@ -170,11 +195,13 @@ def mixture_shares(batch, *, hard, station, synthetic_hard, extra, synthetic_pos
              ("real", "station_train_neg"): "station_negative",
              ("real", "hard_synth_train_neg"): "synthetic_confusable",
              ("synthetic", "train_neg"): "old_negative",
-             ("extra", "train_neg"): "extra_negative"}
+             ("extra", "train_neg"): "extra_negative",
+             ("neighbor", "train_neg"): "neighbor_negative"}
     return {names[(source, key)]: count / batch for source, key, _, count
             in mixture_buckets(batch, hard=hard, station=station,
                                synthetic_hard=synthetic_hard, extra=extra,
-                               synthetic_positives=synthetic_positives, qwen_share=qwen_share)}
+                               synthetic_positives=synthetic_positives, qwen_share=qwen_share,
+                               neighbor_share=neighbor_share)}
 
 
 def merge_manifests(primary, extras):
@@ -419,6 +446,10 @@ def main():
                         help="Directory with positive_train.npy of Qwen3-TTS positives")
     parser.add_argument("--qwen-share", type=float, default=0.,
                         help="Share of all positive batch slots taken from the synthetic positives for Qwen")
+    parser.add_argument("--neighbor-features", type=Path,
+                        help="Directory with negative_train.npy of neighbor-word TTS negatives")
+    parser.add_argument("--neighbor-share", type=float, default=0.,
+                        help="Share of all negative batch slots taken from the synthetic negatives for neighbor words")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--extra-manifest", type=Path, action="append", default=[],
                         help="Additional schema-1 manifest (e.g. station wake events); repeatable")
@@ -669,11 +700,15 @@ def main():
         raise ValueError("--qwen-share and --qwen-features go together")
     qwen = ({"train_pos": np.load(args.qwen_features / "positive_train.npy", mmap_mode="r")}
             if args.qwen_features else None)
-    arrays = {"real": real, "synthetic": synthetic, "extra": extra, "qwen": qwen}
+    if bool(args.neighbor_share) != bool(args.neighbor_features):
+        raise ValueError("--neighbor-share and --neighbor-features go together")
+    neighbor = ({"train_neg": np.load(args.neighbor_features / "negative_train.npy", mmap_mode="r")}
+                if args.neighbor_features else None)
+    arrays = {"real": real, "synthetic": synthetic, "extra": extra, "qwen": qwen, "neighbor": neighbor}
     synthetic_positives = args.synthetic_positives
     mixture = dict(hard=hard, station=station, synthetic_hard=synthetic_hard,
                    extra=extra is not None, synthetic_positives=synthetic_positives,
-                   qwen_share=args.qwen_share)
+                   qwen_share=args.qwen_share, neighbor_share=args.neighbor_share)
     mixture_buckets(batch, **mixture)
     def batches():
         while True:
@@ -772,6 +807,7 @@ def main():
         "feature_mode": args.feature_mode,
         "synthetic_features": str(args.synthetic_features or old / "mww_features"),
         "qwen_features": str(args.qwen_features) if args.qwen_features else None,
+        "neighbor_features": str(args.neighbor_features) if args.neighbor_features else None,
         "seed": args.seed,
         "quiet_far": {"share": args.quiet_far_share, "gain_db": list(args.quiet_gain_db),
                       "rir_dir": str(args.far_rir_dir) if args.far_rir_dir else None,

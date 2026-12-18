@@ -226,5 +226,38 @@ class QwenShareTests(unittest.TestCase):
         self.assertAlmostEqual(shares['qwen_positive'], 6 / BATCH)
 
 
+class NeighborShareTests(unittest.TestCase):
+
+    def test_neighbors_take_negative_slots_from_synthetic(self):
+        flags = dict(hard=True, station=True, synthetic_hard=False, extra=True)
+        for share, neighbor in ((0.0625, 4), (0.125, 8), (0.2, 13)):
+            got = counts(neighbor_share=share, **flags)
+            self.assertEqual(got[('neighbor', 'train_neg')], neighbor)
+            self.assertEqual(got[('synthetic', 'train_neg')], 16 - neighbor)
+            self.assertEqual(sum(got.values()), BATCH)
+
+    def test_zero_share_keeps_mixture(self):
+        flags = dict(hard=True, station=True, synthetic_hard=False, extra=True)
+        self.assertEqual(counts(neighbor_share=0., **flags), counts(**flags))
+
+    def test_invalid_shares(self):
+        flags = dict(hard=True, station=True, synthetic_hard=False, extra=True)
+        for share in (-0.1, 0.3, 1.0):
+            with self.assertRaises(ValueError):
+                counts(neighbor_share=share, **flags)
+
+    def test_combines_with_qwen(self):
+        flags = dict(hard=True, station=True, synthetic_hard=False, extra=True)
+        got = counts(qwen_share=0.05, neighbor_share=0.125, **flags)
+        self.assertEqual(got[('qwen', 'train_pos')], 3)
+        self.assertEqual(got[('neighbor', 'train_neg')], 8)
+        self.assertEqual(sum(got.values()), BATCH)
+
+    def test_shares_and_recipe_name_neighbors(self):
+        flags = dict(hard=True, station=True, synthetic_hard=False, extra=True, neighbor_share=0.125)
+        self.assertAlmostEqual(finetune.mixture_shares(BATCH, **flags)['neighbor_negative'], 8 / BATCH)
+        self.assertIn("neighbor-word negatives take 12.5% of negative slots", finetune.mixture_recipe(**flags))
+
+
 if __name__ == '__main__':
     unittest.main()
