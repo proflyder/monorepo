@@ -89,12 +89,14 @@ const assets = {
 const bundle = ["const ASSETS=" + JSON.stringify(assets), read("web/engine.js"), read("wallpaper/hud.js"), read("wallpaper/wallpaper.js")].join(";\n");
 const page = read("wallpaper/index.html").replace("/*BUNDLE*/", () => bundle.replace(/<\/script/gi, "<\\/script"));
 const project = read("wallpaper/project.json");
+const preview = fs.readFileSync(path.join(root, "wallpaper", "preview.jpg"));
 fs.mkdirSync(out, {recursive: true});
 fs.writeFileSync(path.join(out, "index.html"), page);
 fs.writeFileSync(path.join(out, "project.json"), project);
-const archive = zip([["Bulb/index.html", Buffer.from(page)], ["Bulb/project.json", Buffer.from(project)]]);
+fs.writeFileSync(path.join(out, "preview.jpg"), preview);
+const archive = zip([["Bulb/index.html", Buffer.from(page)], ["Bulb/project.json", Buffer.from(project)], ["Bulb/preview.jpg", preview]]);
 fs.writeFileSync(path.join(out, "Bulb-Wallpaper.zip"), archive);
-for (const name of ["index.html", "project.json", "Bulb-Wallpaper.zip"]) {
+for (const name of ["index.html", "project.json", "preview.jpg", "Bulb-Wallpaper.zip"]) {
   const bytes = fs.readFileSync(path.join(out, name));
   console.log(name, bytes.length, require("node:crypto").createHash("sha256").update(bytes).digest("hex"));
 }

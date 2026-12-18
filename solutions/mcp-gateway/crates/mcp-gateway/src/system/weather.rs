@@ -12,6 +12,7 @@ pub const PLACE_TTL: Duration = Duration::from_secs(24 * 3600);
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CITY_CHARS: usize = 64;
 const TREND_HOURS: usize = 6;
+const FORECAST_DAYS: usize = 3;
 const MAX_BODY: usize = 256 << 10;
 
 const FORECAST_URL: &str = "https://api.open-meteo.com/v1/forecast";
@@ -81,12 +82,22 @@ pub struct Weather {
     pub condition: &'static str,
     pub day: bool,
     pub next: Vec<Hour>,
+    pub days: Vec<Day>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Hour {
     pub hour: u8,
+    pub time: String,
     pub temp: f64,
+    pub condition: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Day {
+    pub date: String,
+    pub min: f64,
+    pub max: f64,
     pub condition: &'static str,
 }
 
@@ -217,7 +228,7 @@ impl Forecasts {
 #[must_use]
 pub fn forecast_url(lat: f64, lon: f64) -> String {
     format!(
-        "{FORECAST_URL}?latitude={lat:.2}&longitude={lon:.2}&current=temperature_2m,apparent_temperature,weather_code,is_day&hourly=temperature_2m,weather_code&forecast_hours={}&timezone=auto",
+        "{FORECAST_URL}?latitude={lat:.2}&longitude={lon:.2}&current=temperature_2m,apparent_temperature,weather_code,is_day&hourly=temperature_2m,weather_code&forecast_hours={}&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days={FORECAST_DAYS}&timezone=auto",
         TREND_HOURS + 1
     )
 }
@@ -241,6 +252,16 @@ struct ForecastBody {
     current: Current,
     #[serde(default)]
     hourly: Option<Hourly>,
+    #[serde(default)]
+    daily: Option<Daily>,
+}
+
+#[derive(Deserialize)]
+struct Daily {
+    time: Vec<String>,
+    weather_code: Vec<Option<u16>>,
+    temperature_2m_max: Vec<Option<f64>>,
+    temperature_2m_min: Vec<Option<f64>>,
 }
 
 #[derive(Deserialize)]
@@ -277,14 +298,41 @@ pub fn parse_forecast(body: &[u8]) -> Result<Weather, String> {
                 .zip(hourly.temperature_2m)
                 .zip(hourly.weather_code)
                 .filter_map(|((time, temp), code)| {
+                    let hour = hour_of(time)?;
                     Some(Hour {
-                        hour: hour_of(time)?,
+                        hour,
+                        time: format!("{hour:02}:00"),
                         temp: temp?.round(),
                         condition: condition(code?),
                     })
                 })
                 .skip_while(|hour| Some(hour.hour) == now_hour)
                 .take(TREND_HOURS)
+                .collect()
+        })
+        .unwrap_or_default();
+    let days = body
+        .daily
+        .map(|daily| {
+            daily
+                .time
+                .into_iter()
+                .zip(daily.weather_code)
+                .zip(
+                    daily
+                        .temperature_2m_min
+                        .into_iter()
+                        .zip(daily.temperature_2m_max),
+                )
+                .filter_map(|((date, code), (min, max))| {
+                    Some(Day {
+                        date,
+                        min: min?.round(),
+                        max: max?.round(),
+                        condition: condition(code?),
+                    })
+                })
+                .take(FORECAST_DAYS)
                 .collect()
         })
         .unwrap_or_default();
@@ -295,6 +343,7 @@ pub fn parse_forecast(body: &[u8]) -> Result<Weather, String> {
         condition: condition(body.current.weather_code),
         day: body.current.is_day == 1,
         next,
+        days,
     })
 }
 

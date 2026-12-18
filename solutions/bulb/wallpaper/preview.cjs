@@ -59,7 +59,8 @@ const liveShots = [
   ["live-no-reflections", {properties: {reflections: {value: false}}, artwork}],
   ["live-black-diagnostics", {properties: {blackbackground: {value: true}, diagnostics: {value: true}, reflections: {value: true}}, artwork}]
 ].filter(([, options]) => options.artwork !== undefined || !("artwork" in options));
-const shots = process.env.HUD_ONLY ? hudShots : [...hudShots, ...liveShots];
+const tileShots = [["tile", {properties: {reflections: {value: true}, hud: {value: false}, clock: {value: false}}}]];
+const shots = process.env.TILE ? tileShots : process.env.HUD_ONLY ? hudShots : [...hudShots, ...liveShots];
 
 fs.mkdirSync(out, {recursive: true});
 for (const [name, options] of shots) {
@@ -68,4 +69,9 @@ for (const [name, options] of shots) {
   const png = path.join(out, name + ".png");
   execFileSync(chrome, ["--headless=new", "--hide-scrollbars", "--window-size=" + (process.env.SIZE || "2560,1440"), "--virtual-time-budget=4200", "--run-all-compositor-stages-before-draw", "--screenshot=" + png, "file://" + html], {stdio: "ignore"});
   console.log(png, fs.statSync(png).size);
+}
+if (process.env.TILE) {
+  const tile = path.join(root, "wallpaper", "preview.jpg");
+  execFileSync("sips", ["-s", "format", "jpeg", "-s", "formatOptions", "80", "-Z", "512", path.join(out, "tile.png"), "--out", tile], {stdio: "ignore"});
+  console.log(tile, fs.statSync(tile).size);
 }
