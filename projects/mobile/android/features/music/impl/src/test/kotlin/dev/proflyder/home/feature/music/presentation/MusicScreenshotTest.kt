@@ -58,6 +58,13 @@ class MusicScreenshotTest {
     fun expandedDark() = scaffold("music-expanded-dark", playing(PlayerSheet.EXPANDED))
 
     @Test
+    fun otherTabLight() = scaffold("music-other-tab-light", playing(PlayerSheet.COLLAPSED), OTHER_TAB)
+
+    @Test
+    @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
+    fun otherTabDark() = scaffold("music-other-tab-dark", playing(PlayerSheet.COLLAPSED), OTHER_TAB)
+
+    @Test
     fun notConfiguredLight() = screen("music-not-configured-light", notConfigured())
 
     @Test
@@ -115,23 +122,26 @@ class MusicScreenshotTest {
         assertEquals(state.mode != MusicMode.PLAYING && state.mode != MusicMode.LOADING, binding.musicMessage.visibility == View.VISIBLE)
     }
 
-    private fun scaffold(name: String, state: MusicUiState) {
+    private fun scaffold(name: String, state: MusicUiState, tab: String = MUSIC_TAB) {
         val context = themed()
-        val toolbar = MaterialToolbar(context).apply { setTitle(R.string.music_title) }
+        val onMusic = tab == MUSIC_TAB
+        val toolbar = MaterialToolbar(context).apply { if (onMusic) setTitle(R.string.music_title) }
         val screen = fragment(state)
+        val content: View = if (onMusic) screen.root else FrameLayout(context)
         val mini = ViewMiniPlayerBinding.inflate(LayoutInflater.from(context))
-        val miniState = miniPlayerUiState(playing, artwork, "music", state.sheet)
+        val miniState = miniPlayerUiState(playing, artwork, tab, state.sheet)
         MiniPlayerBinder(mini).apply {
             render(miniState)
             renderArtwork(miniState.artwork)
         }
         val nav = BottomNavigationView(context).apply {
             repeat(NAV_ITEMS) { menu.add(0, it, it, R.string.music_title).setIcon(R.drawable.music_ic_note) }
+            if (!onMusic) selectedItemId = 1
         }
         val chrome = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(toolbar)
-            addView(screen.root, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(content, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(mini.root)
             addView(nav)
         }
@@ -145,9 +155,10 @@ class MusicScreenshotTest {
         save(name, root)
         val expanded = state.sheet == PlayerSheet.EXPANDED
         assertEquals(expanded, overlay.root.visibility == View.VISIBLE)
-        assertEquals(!expanded, mini.root.visibility == View.VISIBLE)
-        assertEquals(View.VISIBLE, screen.musicBulb.visibility)
-        if (!expanded) assertTrue(mini.root.top > screen.musicBulb.bottom)
+        assertEquals(!expanded || !onMusic, mini.root.visibility == View.VISIBLE)
+        if (onMusic) assertEquals(View.VISIBLE, screen.musicBulb.visibility)
+        if (onMusic && !expanded) assertTrue(mini.root.top > screen.musicBulb.bottom)
+        if (!onMusic) assertTrue(mini.root.bottom <= nav.top)
         if (expanded) assertCovers(overlay.playerSheet, toolbar, nav)
     }
 
@@ -206,5 +217,7 @@ class MusicScreenshotTest {
         const val PNG_QUALITY = 100
         const val HTTP_NOT_FOUND = 404
         const val NAV_ITEMS = 3
+        const val MUSIC_TAB = "music"
+        const val OTHER_TAB = "control"
     }
 }
