@@ -9,10 +9,14 @@
    "status": "ok",
    "up": true,
    "cpu": 0.234,
-   "mem": 0.625,
-   "disk": 0.6,
+   "mem": 0.35,
+   "disk": 0.588,
    "temp": 61,
-   "uptime": 1491534
+   "uptime": 1491534,
+   "memUsed": 12025908428,
+   "memTotal": 34359738368,
+   "diskTotal": 1000000000000,
+   "diskUsed": 588000000000
   },
   {
    "id": "bb",
@@ -22,7 +26,11 @@
    "cpu": 0.02,
    "mem": 0.3,
    "disk": 0.188,
-   "uptime": 200000
+   "uptime": 200000,
+   "memUsed": 644245094,
+   "memTotal": 2147483648,
+   "diskTotal": 16000000000,
+   "diskUsed": 3000000000
   },
   {
    "id": "haos",
@@ -31,7 +39,10 @@
    "up": true,
    "cpu": 0.05,
    "mem": 0.525,
-   "uptime": 1490000
+   "uptime": 1490000,
+   "memUsed": 2254857830,
+   "memTotal": 4294967296,
+   "diskTotal": 32000000000
   },
   {
    "id": "lab-k3s",
@@ -40,7 +51,10 @@
    "up": true,
    "cpu": 0.31,
    "mem": 0.75,
-   "uptime": 1490100
+   "uptime": 1490100,
+   "memUsed": 8053063680,
+   "memTotal": 10737418240,
+   "diskTotal": 64000000000
   },
   {
    "id": "vpn",
@@ -50,7 +64,11 @@
    "cpu": 0.01,
    "mem": 0.2,
    "disk": 0.15,
-   "uptime": 1490000
+   "uptime": 1490000,
+   "memUsed": 107374182,
+   "memTotal": 536870912,
+   "diskTotal": 8000000000,
+   "diskUsed": 1200000000
   }
  ],
  "k8s": {
@@ -98,32 +116,58 @@
    {
     "hour": 22,
     "temp": -8,
-    "condition": "snow"
+    "condition": "snow",
+    "time": "22:00"
    },
    {
     "hour": 23,
     "temp": -9,
-    "condition": "snow"
+    "condition": "snow",
+    "time": "23:00"
    },
    {
     "hour": 0,
     "temp": -9,
-    "condition": "cloudy"
+    "condition": "cloudy",
+    "time": "00:00"
    },
    {
     "hour": 1,
     "temp": -10,
-    "condition": "partly"
+    "condition": "partly",
+    "time": "01:00"
    },
    {
     "hour": 2,
     "temp": -11,
-    "condition": "clear"
+    "condition": "clear",
+    "time": "02:00"
    },
    {
     "hour": 3,
     "temp": -12,
-    "condition": "clear"
+    "condition": "clear",
+    "time": "03:00"
+   }
+  ],
+  "days": [
+   {
+    "date": "2026-12-18",
+    "min": -12,
+    "max": -2,
+    "condition": "cloudy"
+   },
+   {
+    "date": "2026-12-19",
+    "min": -4,
+    "max": 1,
+    "condition": "rain"
+   },
+   {
+    "date": "2026-12-20",
+    "min": -9,
+    "max": -3,
+    "condition": "snow"
    }
   ]
  }

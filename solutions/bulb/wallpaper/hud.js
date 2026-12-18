@@ -20,10 +20,31 @@
 
   const timeFormat = new Intl.DateTimeFormat("ru-RU", {hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
   const dateFormat = new Intl.DateTimeFormat("ru-RU", {weekday: "long", day: "numeric", month: "long"});
+  const weekdayFormat = new Intl.DateTimeFormat("ru-RU", {weekday: "short"});
+  const gib = 1024 ** 3;
 
   const worst = levels => levels.reduce((a, b) => (rank[b] ?? 1) > (rank[a] ?? 1) ? b : a, "ok");
   const pct = value => typeof value === "number" ? String(Math.round(value * 100)).padStart(2, "0") : "--";
   const degrees = value => typeof value === "number" ? `${value < 0 ? "\u2212" : ""}${Math.abs(Math.round(value))}\u00b0` : "--";
+
+  const percent = value => typeof value === "number" ? `${Math.round(value * 100)}%` : "--";
+  const celsius = value => typeof value === "number" ? `${Math.round(value)}\u00b0C` : "";
+  const trim = (value, digits) => value.toFixed(digits).replace(/\.0+$/, "");
+
+  function memory(used, total) {
+    if (typeof used !== "number" || typeof total !== "number") return "";
+    return `${trim(used / gib, 1)} / ${trim(total / gib, total / gib < 10 ? 1 : 0)} GB`;
+  }
+
+  function size(bytes) {
+    if (bytes >= 1e12) return `${trim(bytes / 1e12, bytes >= 1e13 ? 0 : 1)} TB`;
+    return `${Math.round(bytes / 1e9)} GB`;
+  }
+
+  function disk(used, total) {
+    if (typeof used !== "number" || typeof total !== "number") return "";
+    return `${size(Math.max(0, total - used))} free / ${size(total)}`;
+  }
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -95,16 +116,25 @@
     return lines.slice(0, 8);
   }
 
-  function meter(label, value) {
-    const node = element("span", "meter");
-    node.append(element("span", "meter-label", label));
+  function meter(grid, label, value, text) {
     const bar = element("span", "meter-bar");
     const fill = element("span", "meter-fill");
     fill.style.transform = `scaleX(${typeof value === "number" ? Math.max(.02, Math.min(1, value)) : 0})`;
     if (typeof value === "number" && value >= .9) fill.classList.add("hot");
     bar.append(fill);
-    node.append(bar, element("span", "meter-value", pct(value)));
-    return node;
+    grid.append(element("span", "meter-label", label), bar, element("span", "meter-value", text));
+  }
+
+  function resources(host) {
+    const box = element("div", "res");
+    const head = element("div", "res-head");
+    head.append(element("span", "res-name", short(host.id, 14)), element("span", "res-temp", celsius(host.temp)));
+    const grid = element("div", "res-grid");
+    meter(grid, "CPU", host.cpu, percent(host.cpu));
+    if (typeof host.mem === "number") meter(grid, "MEM", host.mem, memory(host.memUsed, host.memTotal) || percent(host.mem));
+    if (typeof host.disk === "number") meter(grid, "DSK", host.disk, disk(host.diskUsed, host.diskTotal) || percent(host.disk));
+    box.append(head, grid);
+    return box;
   }
 
   function renderHud(now) {
@@ -127,11 +157,11 @@
       tags.append(tag);
     }
     hud.append(tags);
-    const host = (data.hosts || []).find(item => item.kind === "host");
-    if (host) {
-      const line = element("div", "hud-line meters");
-      line.append(meter("CPU", host.cpu), meter("MEM", host.mem), meter("DSK", host.disk), element("span", "meter-temp", degrees(host.temp)));
-      hud.append(line);
+    const shown = (data.hosts || []).filter(item => item.up !== false && (item.kind === "host" || item.kind === "vm" && /k3s/i.test(item.id)));
+    if (shown.length) {
+      const block = element("div", "hud-res");
+      for (const item of shown.slice(0, 3)) block.append(resources(item));
+      hud.append(block);
     }
     const issues = lost ? [] : problems(data);
     if (issues.length) {
@@ -192,7 +222,7 @@
     const temps = next.map(hour => hour.temp);
     const low = Math.min(...temps);
     const span = Math.max(1, Math.max(...temps) - low);
-    const width = 132;
+    const width = 200;
     const step = width / (next.length - 1);
     const y = temp => 20 - (temp - low) / span * 14;
     const chart = svg("svg", {viewBox: `-4 0 ${width + 8} 26`, class: "wx-spark", "aria-hidden": "true"});
@@ -200,12 +230,29 @@
     next.forEach((hour, i) => chart.append(svg("circle", {cx: (i * step).toFixed(1), cy: y(hour.temp).toFixed(1), r: 1.6})));
     const labels = element("div", "wx-hours");
     for (const hour of next) {
-      const cell = element("span", "", String(hour.hour).padStart(2, "0"));
+      const cell = element("span", "", hour.time || `${String(hour.hour).padStart(2, "0")}:00`);
       cell.append(element("b", "", degrees(hour.temp)));
       labels.append(cell);
     }
     box.append(chart, labels);
     return box;
+  }
+
+  function range(day) {
+    const node = element("span", "wx-range", degrees(day.max));
+    node.append(element("i", "", degrees(day.min)));
+    return node;
+  }
+
+  function days(list) {
+    const row = element("div", "wx-days");
+    for (const day of (Array.isArray(list) ? list : []).slice(0, 3)) {
+      const date = new Date(`${day.date}T12:00:00`);
+      const cell = element("div", "wx-day");
+      cell.append(element("span", "wx-dow", Number.isNaN(date.getTime()) ? "--" : weekdayFormat.format(date).replace(".", "")), icon(day.condition, true), range(day));
+      row.append(cell);
+    }
+    return row;
   }
 
   function renderWeather() {
@@ -220,6 +267,7 @@
     if (weather.place) numbers.append(element("span", "wx-place", weather.place));
     now.append(numbers);
     weatherBox.append(now, trend(weather.next));
+    if (Array.isArray(weather.days) && weather.days.length) weatherBox.append(days(weather.days));
   }
 
   function renderClock() {

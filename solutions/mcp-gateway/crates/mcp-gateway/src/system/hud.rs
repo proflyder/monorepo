@@ -113,6 +113,14 @@ pub struct HudHost {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disk: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub mem_used: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mem_total: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disk_used: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disk_total: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub temp: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uptime: Option<u64>,
@@ -241,6 +249,15 @@ fn ratio(used: Option<f64>, total: Option<f64>) -> Option<f64> {
     }
 }
 
+fn bytes(value: Option<f64>, total: Option<f64>) -> Option<u64> {
+    match (value, total) {
+        (Some(value), Some(total)) if total > 0.0 && value.is_finite() && value >= 0.0 => {
+            Some(value.min(total).round() as u64)
+        }
+        _ => None,
+    }
+}
+
 fn round3(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0
 }
@@ -260,6 +277,10 @@ fn hosts(source: &Hosts) -> Vec<HudHost> {
         cpu: host.cpu_ratio.map(round3),
         mem: ratio(host.mem_used_bytes, host.mem_total_bytes),
         disk: ratio(host.disk_used_bytes, host.disk_total_bytes),
+        mem_used: bytes(host.mem_used_bytes, host.mem_total_bytes),
+        mem_total: bytes(host.mem_total_bytes, host.mem_total_bytes),
+        disk_used: bytes(host.disk_used_bytes, host.disk_total_bytes),
+        disk_total: bytes(host.disk_total_bytes, host.disk_total_bytes),
         temp: host.temp_celsius.map(f64::round),
         uptime: seconds(host.uptime_seconds),
     });
@@ -278,6 +299,10 @@ fn hosts(source: &Hosts) -> Vec<HudHost> {
             cpu: guest.cpu_ratio.map(round3),
             mem: ratio(guest.mem_used_bytes, guest.mem_total_bytes),
             disk: ratio(guest.disk_used_bytes, guest.disk_total_bytes),
+            mem_used: bytes(guest.mem_used_bytes, guest.mem_total_bytes),
+            mem_total: bytes(guest.mem_total_bytes, guest.mem_total_bytes),
+            disk_used: bytes(guest.disk_used_bytes, guest.disk_total_bytes),
+            disk_total: bytes(guest.disk_total_bytes, guest.disk_total_bytes),
             temp: None,
             uptime: seconds(guest.uptime_seconds),
         })
