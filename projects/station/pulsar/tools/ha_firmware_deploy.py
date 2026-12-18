@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -43,6 +44,9 @@ class HaClient:
 
     def state(self, entity: str) -> dict:
         return self._request("GET", "/api/states/" + quote(entity, safe=""))
+
+    def render_template(self, template: str):
+        return self._request("POST", "/api/template", {"template": template})
 
     def call_service(self, domain: str, service: str, payload: dict):
         return self._request("POST", f"/api/services/{domain}/{service}", payload)
@@ -220,10 +224,52 @@ def canonical_allow(value: str) -> str:
     return ",".join(peers)
 
 
-def motion_entity(update_entity: str) -> str:
-    name = update_entity.split(".", 1)[-1]
-    prefix = name.removesuffix("_firmware")
-    return f"text.{prefix}_motion_allow"
+ENTITY_ID_PATTERN = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+MOTION_ENTITY_SUFFIXES = ("_motion_allow_list", "_motion_allow")
+
+
+def device_entities(client: HaClient, update_entity: str) -> list[str]:
+    if not ENTITY_ID_PATTERN.match(update_entity):
+        raise HaError(f"invalid entity id {update_entity!r}")
+    template = "{{ device_entities(device_id('%s')) | tojson }}" % update_entity
+    try:
+        entities = client.render_template(template)
+    except urllib.error.HTTPError as error:
+        raise HaError(f"POST /api/template failed with HTTP {error.code}") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        raise HaError(f"POST /api/template failed: {error}") from None
+    except json.JSONDecodeError:
+        raise HaError("POST /api/template returned invalid JSON") from None
+    if not isinstance(entities, list):
+        raise HaError(f"{update_entity} has no device in the Home Assistant registry")
+    return [entity for entity in entities if isinstance(entity, str)]
+
+
+def pick_motion_entity(entities: list[str]) -> str | None:
+    for suffix in MOTION_ENTITY_SUFFIXES:
+        matches = sorted(
+            entity
+            for entity in entities
+            if entity.startswith("text.") and entity.endswith(suffix)
+        )
+        if len(matches) == 1:
+            return matches[0]
+        if matches:
+            raise HaError(f"several motion allow list entities: {', '.join(matches)}")
+    return None
+
+
+def motion_entity(client: HaClient, update_entity: str) -> str:
+    entities = device_entities(client, update_entity)
+    found = pick_motion_entity(entities)
+    if found is None:
+        texts = sorted(entity for entity in entities if entity.startswith("text."))
+        raise HaError(
+            f"the device of {update_entity} has no motion allow list text entity"
+            f" (text entities: {', '.join(texts) or 'none'})"
+        )
+    log(f"motion allow list entity: {found}")
+    return found
 
 
 def _read_text(client: HaClient, entity: str) -> str | None:
@@ -266,7 +312,7 @@ def apply_motion_allow(
 def _apply_motion(args: argparse.Namespace, client: HaClient) -> int:
     apply_motion_allow(
         client,
-        args.motion_entity or motion_entity(args.entity_id),
+        args.motion_entity or motion_entity(client, args.entity_id),
         args.motion_allow,
         poll_interval=args.poll_interval,
         timeout=args.motion_timeout,
@@ -387,7 +433,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument(
         "--motion-entity",
         default=None,
-        help="HA text entity for the allow list (default: derived from the update entity)",
+        help="HA text entity for the allow list (default: found on the update entity's device)",
     )
     parser.add_argument(
         "--motion-timeout",
