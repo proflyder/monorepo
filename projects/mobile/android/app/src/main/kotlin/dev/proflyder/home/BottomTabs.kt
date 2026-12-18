@@ -2,6 +2,7 @@ package dev.proflyder.home
 
 import android.view.Menu
 import android.view.MenuItem
+import android.view.View
 import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
 import com.google.android.material.bottomnavigation.BottomNavigationView
@@ -16,6 +17,7 @@ import dev.proflyder.home.core.navigation.Navigator
 
 internal class BottomTabs(
     private val view: BottomNavigationView,
+    private val aboveSlot: View,
     private val features: FeatureRegistry,
     private val navigator: Navigator,
 ) {
@@ -71,6 +73,7 @@ internal class BottomTabs(
 
     private fun renderVisibility() {
         view.isVisible = coversContent
+        aboveSlot.isVisible = coversContent
     }
 
     private fun onItemSelected(item: MenuItem): Boolean {

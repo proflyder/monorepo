@@ -80,6 +80,7 @@ rust_test(
     lint_config = ":workspace_lints",
     deps = LIB_DEPS + [
         "@crates//:tempfile",
+        "@crates//:tower",
     ],
 )
 

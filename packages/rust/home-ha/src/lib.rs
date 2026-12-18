@@ -19,6 +19,8 @@ const WEBSOCKET_PATH: &str = "/api/websocket";
 const REGISTRY_MESSAGE_ID: i64 = 1;
 const MAX_STATE_BYTES: usize = 1 << 20;
 const MAX_STATES_BYTES: usize = 8 << 20;
+const MAX_MEDIA_BYTES: usize = 4 << 20;
+const MEDIA_PREFIX: &str = "/api/";
 const MAX_MESSAGE: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,6 +181,69 @@ impl Client {
         let payload: StatePayload =
             serde_json::from_slice(&body).map_err(|_| Error::Decode { op: OP })?;
         payload.state.ok_or(Error::Decode { op: OP })
+    }
+
+    pub async fn entity(&self, entity: &str) -> Result<Entity, Error> {
+        const OP: &str = "read entity";
+        let entity = entity.trim();
+        if !valid_entity(entity) {
+            return Err(Error::Invalid {
+                op: OP,
+                detail: "empty or invalid entity".to_owned(),
+            });
+        }
+        let request = self
+            .http
+            .get(format!("{}{STATES_PATH}/{entity}", self.base_url))
+            .bearer_auth(self.token.expose())
+            .build()
+            .map_err(|source| Error::Transport { op: OP, source })?;
+        let response = self.send(OP, request).await?;
+        let body = response
+            .bytes()
+            .await
+            .map_err(|source| Error::Transport { op: OP, source })?;
+        if body.len() > MAX_STATE_BYTES {
+            return Err(Error::Decode { op: OP });
+        }
+        serde_json::from_slice(&body).map_err(|_| Error::Decode { op: OP })
+    }
+
+    pub async fn media(&self, path: &str) -> Result<Media, Error> {
+        const OP: &str = "read media";
+        if !path.starts_with(MEDIA_PREFIX) || path.contains("..") || path.contains('#') {
+            return Err(Error::Invalid {
+                op: OP,
+                detail: "media path must be a Home Assistant API path".to_owned(),
+            });
+        }
+        let request = self
+            .http
+            .get(format!("{}{path}", self.base_url))
+            .bearer_auth(self.token.expose())
+            .build()
+            .map_err(|source| Error::Transport { op: OP, source })?;
+        let response = self.send(OP, request).await?;
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_owned();
+        if !content_type.starts_with("image/") {
+            return Err(Error::Decode { op: OP });
+        }
+        let body = response
+            .bytes()
+            .await
+            .map_err(|source| Error::Transport { op: OP, source })?;
+        if body.len() > MAX_MEDIA_BYTES {
+            return Err(Error::Decode { op: OP });
+        }
+        Ok(Media {
+            content_type,
+            bytes: body.to_vec(),
+        })
     }
 
     pub async fn entities(&self) -> Result<Vec<Entity>, Error> {
@@ -463,6 +528,12 @@ impl Entity {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Media {
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct RegistryEntity {
     pub entity_id: String,
@@ -696,6 +767,59 @@ mod tests {
 
     fn client(base_url: &str) -> Client {
         Client::new(base_url, Token::new("voice-token"), Duration::from_secs(1)).expect("client")
+    }
+
+    #[tokio::test]
+    async fn entity_reads_state_and_attributes() {
+        let app = Router::new().route(
+            "/api/states/media_player.station",
+            get(|headers: HeaderMap| async move {
+                if !authorized(&headers) {
+                    return StatusCode::UNAUTHORIZED.into_response();
+                }
+                Json(json!({
+                    "entity_id": "media_player.station",
+                    "state": "playing",
+                    "attributes": {"media_title": "Song", "volume_level": 0.25}
+                }))
+                .into_response()
+            }),
+        );
+        let base = serve(app).await;
+        let entity = client(&base)
+            .entity("media_player.station")
+            .await
+            .expect("entity");
+        assert_eq!(entity.state, "playing");
+        assert_eq!(entity.attributes.other["media_title"], json!("Song"));
+    }
+
+    #[tokio::test]
+    async fn media_reads_images_under_the_api_only() {
+        let app = Router::new()
+            .route(
+                "/api/media_player_proxy/media_player.station",
+                get(|| async { ([("content-type", "image/jpeg")], vec![1_u8, 2, 3]) }),
+            )
+            .route(
+                "/api/text",
+                get(|| async { ([("content-type", "text/html")], "x") }),
+            );
+        let base = serve(app).await;
+        let media = client(&base)
+            .media("/api/media_player_proxy/media_player.station")
+            .await
+            .expect("media");
+        assert_eq!(media.content_type, "image/jpeg");
+        assert_eq!(media.bytes, vec![1, 2, 3]);
+        assert!(client(&base).media("/api/text").await.is_err());
+        assert!(
+            client(&base)
+                .media("https://example.com/a.jpg")
+                .await
+                .is_err()
+        );
+        assert!(client(&base).media("/api/../x").await.is_err());
     }
 
     #[tokio::test]

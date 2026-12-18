@@ -44,4 +44,8 @@
     <string name="bell_description_unread">Notifications, unread: %1$d</string>
     <string name="bell_badge_overflow" translatable="false">99+</string>
     <string name="history_deleted">Notification deleted.</string>
+    <string name="settings_scenarios_title">Scenarios</string>
+    <string name="settings_scenarios_subtitle">Automations that run on the home server</string>
+    <string name="settings_system_title">System</string>
+    <string name="settings_system_subtitle">Home server, cluster, devices, access and secrets</string>
 </resources>

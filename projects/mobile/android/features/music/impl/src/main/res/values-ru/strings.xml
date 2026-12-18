@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="music_title">Музыка</string>
+    <string name="music_artwork">Обложка альбома</string>
+    <string name="music_play">Воспроизвести</string>
+    <string name="music_pause">Пауза</string>
+    <string name="music_next">Следующий трек</string>
+    <string name="music_previous">Предыдущий трек</string>
+    <string name="music_seek">Позиция в треке</string>
+    <string name="music_volume">Громкость станции</string>
+    <string name="music_retry">Повторить</string>
+    <string name="music_idle_title">Сейчас ничего не играет</string>
+    <string name="music_idle_hint">Включите музыку голосом, через Spotify Connect или в Music Assistant.</string>
+    <string name="music_offline_title">Не удалось получить плеер</string>
+    <string name="music_unavailable_title">Станция не в сети</string>
+    <string name="music_unavailable_hint">Home Assistant сейчас не видит плеер станции.</string>
+    <string name="music_not_configured_title">Плеер не настроен</string>
+    <string name="music_not_configured_hint">На домашнем сервере не задан плеер станции.</string>
+    <string name="music_mini_open">Открыть музыку</string>
+    <string name="music_channel_name">Плеер станции</string>
+    <string name="music_channel_description">Управление музыкой, которая играет на станции</string>
+</resources>

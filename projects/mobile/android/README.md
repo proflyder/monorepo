@@ -10,7 +10,7 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
 ## Features
 
 - Bottom tabs: **Home** (catalog, live rows, quick-actions dial),
-  **Scenarios** (builder for `home.v1.ScenarioService`), **Time** (pager over
+  **Music** (the station player), **Time** (pager over
   Alarms / Timers / Reminders), **Chat** (assistant sessions: list with
   pin, archive, rename, delete and a fixed new-chat FAB; the server's system
   sessions, the speaker session and the alerts session under it, are always
@@ -18,7 +18,9 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   conversation actions; search opens from the toolbar magnifier and
   turns the title into a field, back or the cross closes it and clears the
   filter; a conversation opens full screen with
-  `ScreenChrome.IMMERSIVE` and its own floating glass header and input bar), **System** (home dashboard from `mcp-gateway`).
+  `ScreenChrome.IMMERSIVE` and its own floating glass header and input bar). **Scenarios** (builder for
+  `home.v1.ScenarioService`) and **System** (home dashboard from `mcp-gateway`)
+  are Settings entries; their routes and deep links are unchanged.
 - Assistant instances: the server directory `GET /v1/instances` (id and
   title per instance, e.g. «Личный | Рабочий») drives a
   switcher (pill tabs over a swipeable pager on the chat list, one page and
@@ -92,6 +94,19 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   loud find-phone ring. Built-in VPN home (WireGuard, OpenConnect hand-off).
 - No offline cache and no generic task UI. `EnqueueTask` is one-shot; the
   phone only queues, the server executors (`ha-control`, `ha-scenario`) run.
+
+- **Music**: the station `media_player` through ha-control `/v1/player*`
+  (`features/music`). `HttpMusicPlayer` polls every 1 s in the foreground while
+  something plays, 5 s otherwise; in the background 5 s playing, 15 s paused, no
+  polling when idle. Commands apply optimistically and re-read after 400 ms. The
+  position is extrapolated locally from `positionMs` normalised to server time.
+  A mini player sits above the bottom navigation on other tabs
+  (`BottomSlotContribution`). `StationMediaControls` keeps a framework
+  `MediaSession` with a remote `VolumeProvider` (hardware volume keys set the
+  station volume while the session is active) and a `MediaStyle` notification
+  when notifications are allowed. No foreground service: the session only
+  mirrors server state, and the notification times out after 10 minutes if
+  the process dies.
 
 ## App chrome
 
