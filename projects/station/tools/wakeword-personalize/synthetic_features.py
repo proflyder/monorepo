@@ -97,19 +97,24 @@ def build(name, jobs, output, workers, initargs):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Build a synthetic positive feature set for finetune --synthetic-features")
+    parser = argparse.ArgumentParser(description="Build a synthetic positive feature set for finetune --synthetic-features, "
+                                                 "or with --negatives-only a negative_train.npy for --neighbor-features")
     parser.add_argument("--trainer", required=True, type=Path)
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--train", nargs="+", required=True, help="LIST:AUGMENTS pairs of WAV list files")
-    parser.add_argument("--val", nargs="+", required=True, help="LIST files for validation positives")
-    parser.add_argument("--negatives-from", required=True, type=Path)
+    parser.add_argument("--val", nargs="+", default=[], help="LIST files for validation positives")
+    parser.add_argument("--negatives-from", type=Path)
+    parser.add_argument("--negatives-only", action="store_true",
+                        help="Treat --train lists as negatives and write only negative_train.npy")
     parser.add_argument("--far-rir-dir", type=Path)
     parser.add_argument("--background-dir", type=Path)
     parser.add_argument("--quiet-gain-db", type=float, nargs=2, default=(-30., -10.))
     parser.add_argument("--workers", type=int, default=16)
     parser.add_argument("--seed", type=int, default=20261217)
     args = parser.parse_args(argv)
+    if not args.negatives_only and (not args.val or not args.negatives_from):
+        parser.error("positive sets need --val and --negatives-from")
     import yaml
     config = yaml.safe_load(args.config.read_text())
     args.output.mkdir(parents=True, exist_ok=False)
@@ -119,6 +124,12 @@ def main(argv=None):
     for item in args.train:
         listing, augments = item.rsplit(":", 1)
         train_jobs += [(path, int(augments), args.far_rir_dir is not None, STRIDE) for path in read_list(listing)]
+    if args.negatives_only:
+        report = {"negative_train": build("negative_train", train_jobs, args.output, args.workers, initargs),
+                  "train_lists": args.train}
+        (args.output / "neighbor-features.json").write_text(json.dumps(report, indent=1))
+        print("NEGATIVES_COMPLETE", report["negative_train"]["windows"], flush=True)
+        return
     val_jobs = [(path, 2, False, 0) for listing in args.val for path in read_list(listing)]
     report = {"train": build("positive_train", train_jobs, args.output, args.workers, initargs),
               "val": build("positive_val", val_jobs, args.output, args.workers, initargs)}

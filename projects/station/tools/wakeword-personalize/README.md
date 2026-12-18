@@ -157,6 +157,13 @@ python evaluate.py --model "$PRIVATE_RUN/NEW_MODEL_mww.tflite" \
   слотов батча признакам `DIR/positive_train.npy` (Qwen3-TTS), забирая их
   у синтетических позитивов; округление до целого слота. `--seed` задаёт
   seed TensorFlow и выборки батчей (по умолчанию 42).
+- Разброс между seed одного рецепта больше эффекта большинства изменений
+  данных (v32: 1+3 … 11+5 FP на validation). Кандидата сравнивать минимум
+  на двух seed; для установки обучать несколько seed и брать лучший по
+  validation.
+- `--neighbor-features DIR --neighbor-share F` — то же для негативов:
+  `DIR/negative_train.npy` слов-соседей занимает долю `F` всех негативных
+  слотов, забирая их у синтетических негативов.
 
 ## Пересборка синтетических позитивов
 
@@ -199,6 +206,46 @@ python manifest_audit.py --personal-manifest RUN/manifest.json \
   для фона с wake word. Пишет `audit-report.json`.
 - GPU-задачи (Qwen, MMS_FA, обучение) запускать строго по одной: при
   параллельной нагрузке WSL-хост уходил в BSOD 0xD1.
+
+## Негативы-соседи и ансамбль
+
+Инструменты v32; результаты — `docs/WAKE-WORD.md`, «Эксперимент v32».
+
+```sh
+python tts_neighbors.py --kind negative --voice PRIVATE_VOICES/en_US-libritts_r-medium.onnx \
+  --voice PRIVATE_VOICES/es_ES-davefx-medium.onnx --voice "$TRAINER/training/piper_models/ru_RU-irina-medium.onnx" \
+  --output PRIVATE/neighbors --per-speaker 8 --max-speakers 600 --workers 28
+python asr_screen.py PRIVATE/neighbors --output PRIVATE/neighbors-asr.jsonl --workers 14
+python synthetic_features.py --negatives-only --trainer "$TRAINER" --config ABS/ricardo-w128.yaml \
+  --output PRIVATE/neighbor-features --train NEIGHBORS_WITHOUT_WAKE.txt:3
+python finetune.py ... --neighbor-features PRIVATE/neighbor-features --neighbor-share 0.125
+python ensemble_export.py --trainer "$TRAINER" \
+  --member REGISTRY/v28-station-scratch-sel14-20261112/config.json:REGISTRY/v28-station-scratch-sel14-20261112/weights/epoch-014-selected.weights.h5 \
+  --member REGISTRY/MEMBER/config.json:REGISTRY/MEMBER/weights/epochs/epoch-NNN.weights.h5 \
+  --positives RUN/training-output/MODEL/mww_features/positive_train.npy --output PRIVATE/ensemble.tflite
+```
+
+- `tts_neighbors.py` — Piper (пакет `piper-tts`, CPU). Русские голоса
+  читают слова-соседи текстом, остальные — фонемами в `[[ ]]` (слова,
+  которые ложно будили модель на hard-negative дорожке, плюс похожие имена).
+  `--kind positive` — «Рикардо» фонемами для не-русских голосов, конечный
+  гласный в основном [ə]/[ɐ], как у владельца. Многодикторная модель даёт
+  `--max-speakers` дикторов по `--per-speaker` клипов, однодикторная — в 25
+  раз больше клипов на голос. `clips.json` хранит текст, диктора и просодию.
+- `asr_screen.py` перед признаками отсеивает негативы, в которых GigaAM
+  слышит wake word.
+- `synthetic_features.py --negatives-only` пишет только `negative_train.npy`
+  (окна как у позитивов), без val и symlink.
+- `finetune.py --neighbor-share` забирает долю всех негативных слотов батча
+  у исходных синтетических негативов (как `--qwen-share` у позитивов).
+- `ensemble_export.py` строит из весов членов стриминговые модели, усредняет
+  их выход в одной Keras-модели и квантует как `train_mww.py` (int8 вход,
+  uint8 выход, первые 500 позитивов — representative set). Результат —
+  обычный tflite с сигнатурой станции: Pulsar и `evaluate.py` работают с ним
+  как с одной моделью. Члены должны совпадать по stride и длине
+  спектрограммы. Ветки выполняются последовательно, цена вызова растёт
+  пропорционально числу членов. Порог и окно ансамбля подбираются заново
+  (`calibrate.py`) и записываются в его `<stem>.json`.
 
 ## Калибровка
 
