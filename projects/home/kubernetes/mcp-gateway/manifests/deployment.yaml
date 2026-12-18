@@ -123,6 +123,10 @@ spec:
               value: /run/secrets/mcp-gateway-currency/token
             - name: MCP_APP_API
               value: "true"
+            - name: MCP_HUD_PROBES
+              value: vpn=${VPN_CT_IP}:443,motion=${STATION_IP}:8929
+            - name: MCP_HUD_WEATHER
+              value: "true"
             - name: MCP_CHAT_DB
               value: /var/lib/mcp-gateway/chat.db
             - name: MCP_CHAT_MEDIA_DIR

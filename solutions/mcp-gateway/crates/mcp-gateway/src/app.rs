@@ -246,11 +246,21 @@ pub async fn run() -> anyhow::Result<()> {
     } else {
         None
     };
+    let weather = if config.hud_weather {
+        Some(Arc::new(crate::system::weather::Forecasts::new(Arc::new(
+            crate::system::weather::HttpWeather::new().map_err(anyhow::Error::msg)?,
+        ))))
+    } else {
+        None
+    };
     let system = config.app_api.then(|| {
         Arc::new(crate::system::Dashboard::new(crate::system::Sources {
             prom: deps.prom.clone(),
             alerts: deps.alerts.clone(),
             push: deps.push.clone(),
+            reach: Some(Arc::new(crate::system::hud::TcpReach)),
+            probes: config.hud_probes.clone(),
+            weather,
         }))
     });
 

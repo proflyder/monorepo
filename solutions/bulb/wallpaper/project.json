@@ -30,6 +30,110 @@
         "min": 0,
         "max": 3000,
         "value": 0
+      },
+      "clock": {
+        "order": 4,
+        "text": "Часы и дата",
+        "type": "bool",
+        "value": true
+      },
+      "clockcorner": {
+        "order": 5,
+        "text": "Угол часов",
+        "type": "combo",
+        "value": "auto",
+        "options": [
+          {
+            "label": "Напротив HUD",
+            "value": "auto"
+          },
+          {
+            "label": "Слева сверху",
+            "value": "tl"
+          },
+          {
+            "label": "Справа сверху",
+            "value": "tr"
+          },
+          {
+            "label": "Слева снизу",
+            "value": "bl"
+          },
+          {
+            "label": "Справа снизу",
+            "value": "br"
+          }
+        ]
+      },
+      "weather": {
+        "order": 6,
+        "text": "Погода",
+        "type": "bool",
+        "value": true
+      },
+      "weatherplace": {
+        "order": 7,
+        "text": "Город или «широта, долгота» (пусто — по IP сервера)",
+        "type": "textinput",
+        "value": ""
+      },
+      "hud": {
+        "order": 8,
+        "text": "HUD инфраструктуры",
+        "type": "bool",
+        "value": true
+      },
+      "hudcorner": {
+        "order": 9,
+        "text": "Угол HUD",
+        "type": "combo",
+        "value": "tr",
+        "options": [
+          {
+            "label": "Слева сверху",
+            "value": "tl"
+          },
+          {
+            "label": "Справа сверху",
+            "value": "tr"
+          },
+          {
+            "label": "Слева снизу",
+            "value": "bl"
+          },
+          {
+            "label": "Справа снизу",
+            "value": "br"
+          }
+        ]
+      },
+      "hudscale": {
+        "order": 10,
+        "text": "Масштаб HUD и часов (%)",
+        "type": "slider",
+        "min": 50,
+        "max": 200,
+        "value": 100
+      },
+      "hudopacity": {
+        "order": 11,
+        "text": "Непрозрачность HUD и часов (%)",
+        "type": "slider",
+        "min": 20,
+        "max": 100,
+        "value": 85
+      },
+      "serverurl": {
+        "order": 12,
+        "text": "Адрес сервера (https://…)",
+        "type": "textinput",
+        "value": ""
+      },
+      "token": {
+        "order": 13,
+        "text": "Токен приложения (модуль system)",
+        "type": "textinput",
+        "value": ""
       }
     }
   }

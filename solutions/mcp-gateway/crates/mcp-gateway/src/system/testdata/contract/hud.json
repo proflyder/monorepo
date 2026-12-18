@@ -1,0 +1,135 @@
+{
+  "alerts": {
+    "available": true,
+    "count": 2,
+    "items": [
+      {
+        "name": "StationDown",
+        "severity": "critical"
+      },
+      {
+        "name": "PinsStale",
+        "severity": "warning"
+      }
+    ],
+    "status": "critical"
+  },
+  "backup": {
+    "ageSeconds": 100800,
+    "status": "ok"
+  },
+  "flux": {
+    "names": [
+      "apps"
+    ],
+    "notReady": 1,
+    "status": "warning",
+    "total": 4
+  },
+  "generatedAt": 1795129665,
+  "hosts": [
+    {
+      "cpu": 0.234,
+      "disk": 0.6,
+      "id": "pve",
+      "kind": "host",
+      "mem": 0.625,
+      "status": "ok",
+      "temp": 61.0,
+      "up": true,
+      "uptime": 1491534
+    },
+    {
+      "cpu": 0.02,
+      "disk": 0.188,
+      "id": "bb",
+      "kind": "ct",
+      "mem": 0.3,
+      "status": "ok",
+      "up": true,
+      "uptime": 200000
+    },
+    {
+      "cpu": 0.05,
+      "id": "haos",
+      "kind": "vm",
+      "mem": 0.525,
+      "status": "ok",
+      "up": true,
+      "uptime": 1490000
+    },
+    {
+      "cpu": 0.31,
+      "id": "lab-k3s",
+      "kind": "vm",
+      "mem": 0.75,
+      "status": "ok",
+      "up": true,
+      "uptime": 1490100
+    },
+    {
+      "disk": 0.15,
+      "id": "vpn",
+      "kind": "ct",
+      "status": "critical",
+      "up": false
+    }
+  ],
+  "k8s": {
+    "notReady": 1,
+    "pods": 4,
+    "problems": [
+      "currency-bot/currency-bot-6c"
+    ],
+    "status": "critical"
+  },
+  "station": {
+    "motion": false,
+    "status": "warning",
+    "temp": 59.0,
+    "up": true,
+    "uptime": 4000,
+    "version": "v0.5.1020",
+    "wakeModel": "w192 v33"
+  },
+  "status": "critical",
+  "v": 1,
+  "vpn": {
+    "status": "ok",
+    "up": true
+  },
+  "weather": {
+    "condition": "snow",
+    "day": false,
+    "feels": -12.0,
+    "next": [
+      {
+        "condition": "snow",
+        "hour": 22,
+        "temp": -8.0
+      },
+      {
+        "condition": "snow",
+        "hour": 23,
+        "temp": -9.0
+      },
+      {
+        "condition": "cloudy",
+        "hour": 0,
+        "temp": -9.0
+      },
+      {
+        "condition": "partly",
+        "hour": 1,
+        "temp": -10.0
+      },
+      {
+        "condition": "clear",
+        "hour": 2,
+        "temp": -11.0
+      }
+    ],
+    "place": "Testgrad",
+    "temp": -8.0
+  }
+}
