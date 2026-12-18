@@ -100,35 +100,67 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   something plays, 5 s otherwise; in the background 5 s playing, 15 s paused, no
   polling when idle. Commands apply optimistically and re-read after 400 ms. The
   position is extrapolated locally from `positionMs` normalised to server time.
-  A mini player sits above the bottom navigation on other tabs
-  (`BottomSlotContribution`). `StationMediaControls` keeps a framework
+  A paused track stays active: Music Assistant reports a paused Sendspin
+  stream as `idle`/`on` with the title still loaded, and both ha-bridge and
+  `PlayerClient` map that to `PAUSED`, so pause keeps the player, artwork and
+  controls instead of falling to idle. A mini player sits above the bottom
+  navigation on every tab (`BottomSlotContribution`, including **Music** while
+  the full player is collapsed). `StationMediaControls` keeps a framework
   `MediaSession` with a remote `VolumeProvider` (hardware volume keys set the
   station volume while the session is active) and a `MediaStyle` notification
   when notifications are allowed. No foreground service: the session only
-  mirrors server state, and the notification times out after 10 minutes if
-  the process dies.
-- **Music tab layout** (Spotify-like): the hero is the Bulb «Перелив» scene
-  (`solutions/bulb/android`) with a collapsed player bar below it (artwork,
-  title, play/pause, a 2 dp progress line). Tapping or dragging the bar opens
-  the full player in the same `BottomSheetBehavior` sheet; back, the collapse
-  button or a drag down close it. `MusicUiState.sheet` is the single source of
-  truth; sheet callbacks only dispatch intents. A 404 or `not_found` from the
-  player endpoint is the «not configured» state.
-- **Bulb input without audio**: the phone never receives the station stream, so
-  the scene runs as an external-features session (`Motion.external()`, Bulb C
-  ABI `bulb_create(0,0)`) fed at 100 Hz by `AmbientControls`: slow per-track
-  bands scaled by play state and station volume, `impact`/`accent` always 0.
-  This is Bulb's «track found, audio unavailable» mode (04-platforms): palette
-  changes allowed, beats and tempo off. Music Assistant and Spotify expose no
-  BPM or beat grid we could use. The palette comes from the artwork
-  (`androidx.palette`, four swatches written to snapshot slots 48–62).
+  mirrors server state; the notification times out after 10 minutes only while
+  playing (a paused notification has no timeout).
+- **Music UI**: the **Music** tab is the Bulb «Перелив» hero
+  ([`solutions/bulb/android`](../../../solutions/bulb/android)) or the
+  loading/not-configured/unavailable/idle/offline message. The shared mini
+  player (artwork, title, play/pause, next) sits above the bottom navigation
+  on every tab. Tap or swipe up on the mini player to open the full-screen
+  player overlay (artwork, title,
+  seek, previous/play-pause/next, volume) without switching tabs. Back, the
+  collapse button or a drag down closes it; the overlay collapses when the
+  station has no active track (stop/off, not pause). The overlay and the tab
+  share one `MusicViewModel` and one `PlayerSheetState` (`MusicUiState.sheet`
+  is the single source of truth; sheet callbacks only dispatch intents), so
+  state survives opening and closing the overlay and switching tabs. A 404 or
+  `not_found` from the player endpoint is the «not configured» state.
+- **Bulb input**: the phone never receives PCM or the station audio stream.
+  The scene is an external-features session (`Motion.external()`, Bulb C ABI
+  `bulb_create(0,0)`). While the track is playing and the hero is visible,
+  `StationMotionFeed` streams analyzed features from the station at 100 Hz
+  (10-value frames every 10 ms) through ha-control `GET /v1/player/motion`
+  (`MotionClient`, `application/x-bulb-motion`): ha-bridge relays Pulsar's
+  `GET /v1/motion` on port 8929. Empty `motion_allow` admits only loopback;
+  the home deployment sets it to the K3s node. The protocol and access rules
+  are in
+  [Pulsar architecture](../../station/pulsar/docs/architecture.md#pulsar-motion)
+  and [Pulsar README](../../station/pulsar/README.md); the relay is in
+  [ha-bridge](../../../solutions/ha-bridge/README.md). `MotionFrames` is only
+  a frame buffer (prefill 8, at most 40; an epoch change or STOP clears it,
+  IDLE keeps it); `MotionClient` drops the stream after 4 s of silence and
+  `StationMotionFeed` reconnects, and the frame buffer resets when streaming
+  stops (pause or hidden hero). Live
+  features drive the scene; when they stop, continuous features are held for
+  50 ticks (0.5 s) while event values (`impact`, `accent`, `section`) are
+  zeroed immediately, then `AmbientControls` takes over with slow per-track
+  bands scaled by play state, volume and palette lightness. This is Bulb's
+  «track found, audio unavailable» mode
+  ([04-platforms](../../../solutions/bulb/04-platforms.md)): palette changes
+  are allowed, beats and tempo stay off; Music Assistant and Spotify expose no
+  BPM or beat grid. The palette comes from the artwork (`androidx.palette`,
+  four swatches written to snapshot slots 48–62).
 - **Bulb rendering**: one `GLSurfaceView` (GLES 3) per view; `Motion` and
-  `BulbLayer` live on its GL thread (Bulb sessions are thread-local, the thread
-  ends with the view and frees the session). It renders continuously only while
-  the tab is started, playback is playing and the sheet is collapsed; paused
-  playback switches to render-on-demand, and stop/expanded pause the GL thread.
-  Without GLES 3 or the JNI library (Robolectric, old devices) a tinted static
-  poster stays in place.
+  `BulbLayer` live on its GL thread (Bulb sessions are thread-local; a new GL
+  thread gets a fresh native `Motion`). The hero is active only while the tab
+  is started and the station has an active track with the overlay collapsed.
+  While playing it renders continuously; a paused track uses render-on-demand
+  (`requestRender` on scene changes). Leaving the tab, expanding the overlay
+  or stopping closes the timeline/Motion and `BulbLayer` on the GL thread
+  before pausing the surface; recreating them happens on the GL thread again.
+  Without GLES 3 or when the JNI library cannot load (Robolectric, old
+  devices) a static poster tinted with the palette's first colour (or the
+  theme) stays in place. See the [Bulb README](../../../solutions/bulb/README.md)
+  and [Android notes](../../../solutions/bulb/README.md#android).
 
 ## App chrome
 
