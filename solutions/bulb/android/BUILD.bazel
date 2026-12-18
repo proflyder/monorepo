@@ -1,0 +1,111 @@
+load("@aspect_bazel_lib//lib:copy_file.bzl", "copy_file")
+load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+load("@rules_android//android:rules.bzl", "android_binary", "android_library")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_import")
+load("@rules_kotlin//kotlin:android.bzl", "kt_android_library")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+package(default_visibility = ["//visibility:public"])
+
+ANDROID_ONLY = ["@platforms//os:android"]
+
+cc_binary(
+    name = "libbulb_bridge.so",
+    srcs = ["src/main/cpp/bridge.c"],
+    linkopts = [
+        "-Wl,-z,max-page-size=16384",
+        "-Wl,--exclude-libs,ALL",
+        "-Wl,-soname,libbulb_bridge.so",
+        "-landroid",
+        "-llog",
+        "-ldl",
+        "-lm",
+    ],
+    linkshared = True,
+    target_compatible_with = ANDROID_ONLY,
+    deps = ["//solutions/bulb:c_api"],
+)
+
+cc_import(
+    name = "bridge",
+    shared_library = ":libbulb_bridge.so",
+    target_compatible_with = ANDROID_ONLY,
+)
+
+kt_android_library(
+    name = "bulb_kt",
+    srcs = [
+        "src/main/java/app/bulb/BulbLayer.kt",
+        "src/main/java/app/bulb/Motion.kt",
+    ],
+    assets = glob(["src/main/assets/bulb/*"]),
+    assets_dir = "src/main/assets",
+    custom_package = "app.bulb",
+    kotlinc_opts = "//platform/android:jvm17_options",
+    manifest = "src/main/AndroidManifest.xml",
+)
+
+android_library(
+    name = "bulb",
+    custom_package = "app.bulb",
+    manifest = "src/main/AndroidManifest.xml",
+    proguard_specs = ["consumer-rules.pro"],
+    exports = [":bulb_kt"],
+    deps = select({
+        "@platforms//os:android": [":bridge"],
+        "//conditions:default": [],
+    }),
+)
+
+platform_transition_filegroup(
+    name = "jni_arm64",
+    srcs = [":libbulb_bridge.so"],
+    target_platform = "//platform/android:arm64-v8a",
+)
+
+platform_transition_filegroup(
+    name = "jni_x86_64",
+    srcs = [":libbulb_bridge.so"],
+    target_platform = "//platform/android:x86_64",
+)
+
+copy_file(
+    name = "jni_arm64_copy",
+    src = ":jni_arm64",
+    out = "jni/arm64-v8a/libbulb_bridge.so",
+)
+
+copy_file(
+    name = "jni_x86_64_copy",
+    src = ":jni_x86_64",
+    out = "jni/x86_64/libbulb_bridge.so",
+)
+
+sh_test(
+    name = "jni_test",
+    size = "small",
+    srcs = ["test/jni_test.sh"],
+    args = [
+        "$(rootpath :jni_arm64_copy)",
+        "$(rootpath :jni_x86_64_copy)",
+    ],
+    data = [
+        ":jni_arm64_copy",
+        ":jni_x86_64_copy",
+    ],
+)
+
+android_binary(
+    name = "fixture_apk",
+    testonly = True,
+    manifest = "test/AndroidManifest.xml",
+    deps = [":bulb"],
+)
+
+sh_test(
+    name = "apk_test",
+    size = "small",
+    srcs = ["test/apk_test.sh"],
+    args = ["$(location :fixture_apk.apk)"],
+    data = [":fixture_apk.apk"],
+)

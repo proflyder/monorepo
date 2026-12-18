@@ -19,7 +19,9 @@ members = [
     "solutions/phone-push/crates/*",
     "solutions/secrets-gateway/crates/*",
     "solutions/agent-host/crates/*",
+    "solutions/bulb",
 ]
+exclude = ["solutions/bulb/native"]
 resolver = "3"
 
 [workspace.package]

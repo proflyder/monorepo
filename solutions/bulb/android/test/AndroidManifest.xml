@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.bulb.fixture">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <application android:hasCode="true" />
+</manifest>

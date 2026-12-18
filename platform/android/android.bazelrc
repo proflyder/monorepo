@@ -15,7 +15,7 @@
 # A bare `bazel build //projects/mobile/android:app` (no `--config=android`) is
 # a mistake: the version defines below are missing, so manifest expansion fails
 # instead of producing an APK with a literal `$(home_version_code)`. Once
-# `--android_platforms=//platform/android:android_arm64` is added here, the
+# `--android_platforms=//platform/android:arm64-v8a` is added here, the
 # missing config would also silently pick the wrong ABI;
 # `//projects/mobile/android/app:apk_abi_test` guards that.
 
@@ -29,7 +29,7 @@ build:android --define=home_version_name=0.1.0
 # for the phone ABI, not the host CPU: rules_android filters AAR `jni/` entries
 # by the target platform's CPU, and without this flag on a Linux CI host the APK
 # got only x86_64 libs and failed with INSTALL_FAILED_NO_MATCHING_ABIS. The
-# platform is defined in //platform/android:android_arm64; its C++ toolchain
+# platform is defined in //platform/android:arm64-v8a; its C++ toolchain
 # comes from the NDK registered in MODULE.bazel (rules_android_ndk).
 # //projects/mobile/android/app:apk_abi_test guards the packaged ABIs.
 #
@@ -37,7 +37,7 @@ build:android --define=home_version_name=0.1.0
 # whose values are converted with Label() inside the rules_android repository,
 # so a repo-relative `//platform/...` would resolve to @rules_android. The
 # canonical main-repo prefix `@@//` keeps the label pointing at this workspace.
-build:android --android_platforms=@@//platform/android:android_arm64
+build:android --android_platforms=@@//platform/android:arm64-v8a
 
 # Android builder tools and rules_android sources use Java 17 language
 # features (records, sealed types), and the Bazel tools that package them run
