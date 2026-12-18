@@ -36,13 +36,18 @@
 
 - The primary Codex thread owns planning, architecture, task decomposition,
   coordination, review, and acceptance. Delegate research, implementation, and
-  test execution to BB child threads using provider `acp-opencode`.
+  test execution exclusively to BB child threads via `bb thread spawn --parent-self`.
+  This also applies when the user asks for Codex workers. Never use in-process
+  subagents or another delegation mechanism outside BB.
 - Only the primary thread delegates. A worker thread (`bb status` shows a
   parent thread) never runs `bb thread spawn` and never hands its task to
   another thread or model: it does the assigned work itself, whatever its
   provider (Claude Code, Codex, opencode). If the task is too large, it reports
   that to the parent instead of splitting it.
-- Default worker model is `opencode-go/deepseek-v4.1-flash` with
+- When the user requests Codex workers, use provider `codex` with the primary
+  Codex thread's model and `--reasoning-level low` unless otherwise specified.
+  The `mode` options below apply only to `acp-opencode`.
+- Default worker provider is `acp-opencode` and model is `opencode-go/deepseek-v4.1-flash` with
   `--reasoning-level low`. Research workers use `mode=plan`; implementation
   workers use `mode=build`. Prefer Flash throughout; raise the reasoning level
   or switch model only with explicit user approval.
