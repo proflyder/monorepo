@@ -47,6 +47,7 @@ internal class SettingsFragment :
         binding.settingsUpdates.isVisible = row.visible
         binding.settingsSectionApp.isVisible = row.visible
         binding.settingsUpdatesSubtitle.text = updateSubtitle(row)
+        binding.settingsUpdatesSubtitle.isVisible = binding.settingsUpdatesSubtitle.text.isNotEmpty()
     }
 
     private fun updateSubtitle(row: SettingsUpdateRow): String = when (row.status) {
