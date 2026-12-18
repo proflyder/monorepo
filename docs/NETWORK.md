@@ -196,6 +196,7 @@ egress ровно на `${BB_CT_IP}:22`, публикации API bb наруж�
 | `6053/tcp` | ESPHome/Pulsar API | LAN |
 | `8928/tcp` | Sendspin | LAN |
 | `8099/tcp` | HTTP control | LAN, bearer auth |
+| `8929/tcp` | Поток признаков музыки (`pulsar-motion`) | LAN; только с узла K3s (`PULSAR_MOTION_ALLOW`), без auth |
 | `9101/tcp` | Prometheus-метрики Pulsar | LAN; только с адреса Prometheus |
 | `5555/tcp` | ADB | LAN |
 | `22/tcp` | SSH | LAN |

@@ -119,6 +119,21 @@ async fn commands_are_validated_like_cxx() {
                 ]
             );
 
+            let allow = |b: &[u8]| TextCommandRequest {
+                key: Some(key::TEXT_MOTION_ALLOW.get()),
+                state: Some(b.to_vec()),
+            };
+            p.send_msg(msg::TEXT_CMD, &allow(b" 192.0.2.27 ")).await;
+            p.send_msg(msg::TEXT_CMD, &allow(&[b'1'; 256])).await;
+            p.send_msg(msg::TEXT_CMD, &allow(b"")).await;
+            assert_eq!(
+                drain(&mut p, &mut rx).await,
+                [
+                    ApiEvent::Text(TextId::MotionAllow, "192.0.2.27".into()),
+                    ApiEvent::Text(TextId::MotionAllow, String::new()),
+                ]
+            );
+
             let select = |k: u32, s: &str| SelectCommandRequest {
                 key: Some(k),
                 state: Some(s.to_owned()),
@@ -667,7 +682,7 @@ async fn mini_has_no_clock_lux_mute_case_or_button_entities() {
             p.hello("HA").await;
             event(&mut rx).await;
             let keys = list_keys(&mut p).await;
-            assert_eq!(keys.len(), 24, "keys: {keys:?}");
+            assert_eq!(keys.len(), 25, "keys: {keys:?}");
             assert!(keys.contains(&key::NUMBER_FOLLOWUP_DURATION.get()));
             assert!(keys.contains(&key::NUMBER_MIC_GAIN.get()));
             assert!(keys.contains(&key::ACTION_LED_SHOW.get()));

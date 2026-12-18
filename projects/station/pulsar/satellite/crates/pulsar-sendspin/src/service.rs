@@ -219,7 +219,7 @@ pub fn spawn(
     let unpaired = store.unpaired_access();
     let (tx, rx) = unbounded_channel();
     let status = Status::new();
-    let sink = Arc::new(Sink::new(cfg.playback));
+    let sink = Arc::new(Sink::new(cfg.playback, cfg.motion.clone()));
     let initial_gain = if muted { 0.0 } else { master_gain };
     sink.set_gain(initial_gain);
     let handler = Arc::new(EventHandler::new(

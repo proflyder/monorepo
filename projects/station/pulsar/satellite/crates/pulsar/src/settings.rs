@@ -75,6 +75,7 @@ pub struct Settings {
     pub zigbee_role: String,
     pub zigbee_flash_failed: u32,
     pub local_endpointing: bool,
+    pub motion_allow: String,
 }
 
 impl Default for Settings {
@@ -114,6 +115,7 @@ impl Default for Settings {
             zigbee_role: "off".into(),
             zigbee_flash_failed: 0,
             local_endpointing: true,
+            motion_allow: String::new(),
         }
     }
 }
@@ -206,6 +208,9 @@ impl Settings {
                 }
                 b"led_case_color" => self.led_case_color = v,
                 b"local_endpointing" => self.local_endpointing = on,
+                b"motion_allow" => {
+                    self.motion_allow = pulsar_motion::Access::parse(Some(v.as_str())).canonical();
+                }
                 b"voice_color" => self.voice_color = canonical(&VOICE_COLORS, &v, "Violet"),
                 _ => {}
             }
@@ -224,7 +229,7 @@ impl Settings {
              wake_preroll={}\nclock_auto_brightness={}\nfollowup_duration_s={}\n\
              wake_event_recording={}\nwake_dry_run={}\nannounce_volume={}\nmic_gain_db={}\n\
              wake_sound={}\nclock_colon_blink={}\nbluetooth_enabled={}\n\
-             local_endpointing={}\n",
+             local_endpointing={}\nmotion_allow={}\n",
             f(self.volume),
             f(self.volume_legacy),
             b(self.muted),
@@ -262,6 +267,7 @@ impl Settings {
             b(self.clock_colon_blink),
             b(self.bluetooth_enabled),
             b(self.local_endpointing),
+            self.motion_allow,
         )
     }
 

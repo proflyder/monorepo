@@ -1,5 +1,6 @@
 package dev.proflyder.home.feature.music.presentation
 
+import android.annotation.SuppressLint
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.appcompat.app.AppCompatActivity
@@ -42,23 +43,18 @@ class MiniPlayerContribution : BottomSlotContribution {
 
     private fun observe(scope: CoroutineScope, viewModel: MiniPlayerViewModel, binder: MiniPlayerBinder, navigator: Navigator) {
         navigator.chrome.map { it.tabId }.distinctUntilChanged().onEach { tabShown(viewModel, it) }.launchIn(scope)
-        viewModel.events.onEach { event -> onEvent(event, navigator) }.launchIn(scope)
         viewModel.state.map { it.copy(artwork = null) }.distinctUntilChanged().onEach(binder::render).launchIn(scope)
         viewModel.state.map { it.artwork }.distinctUntilChanged().onEach(binder::renderArtwork).launchIn(scope)
     }
 
     private fun tabShown(viewModel: MiniPlayerViewModel, tabId: String) = viewModel.dispatch(MiniPlayerIntent.TabShown(tabId))
-
-    private fun onEvent(event: MiniPlayerEvent, navigator: Navigator) {
-        when (event) {
-            is MiniPlayerEvent.OpenTab -> navigator.selectTab(event.tabId)
-        }
-    }
 }
 
 internal class MiniPlayerBinder(private val binding: ViewMiniPlayerBinding) {
+    @SuppressLint("ClickableViewAccessibility")
     fun bind(dispatch: (MiniPlayerIntent) -> Unit) {
         binding.root.setOnClickListener { dispatch(MiniPlayerIntent.Open) }
+        binding.root.setOnTouchListener(SwipeUp(binding.root.context) { dispatch(MiniPlayerIntent.Open) })
         binding.miniPlayPause.setOnClickListener { dispatch(MiniPlayerIntent.PlayPause) }
         binding.miniNext.setOnClickListener { dispatch(MiniPlayerIntent.Next) }
     }

@@ -4,32 +4,33 @@ import android.view.View
 import androidx.core.view.isVisible
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import dev.proflyder.home.feature.music.impl.databinding.ViewNowPlayingBinding
-import dev.proflyder.home.feature.music.impl.databinding.ViewPlayerBarBinding
 
 internal class PlayerSheetView(
+    private val overlay: View,
     sheet: View,
-    private val bar: ViewPlayerBarBinding,
     private val full: ViewNowPlayingBinding,
 ) {
-    private val behavior = BottomSheetBehavior.from(sheet)
+    private val behavior = BottomSheetBehavior.from(sheet).apply { state = BottomSheetBehavior.STATE_HIDDEN }
+
+    val expanded: Boolean get() = behavior.state == BottomSheetBehavior.STATE_EXPANDED
 
     fun bind(onSheet: (PlayerSheet) -> Unit) {
-        bar.root.setOnClickListener { onSheet(PlayerSheet.EXPANDED) }
         full.fullCollapse.setOnClickListener { onSheet(PlayerSheet.COLLAPSED) }
-        behavior.addBottomSheetCallback(SheetCallback(onSheet, ::reveal))
+        behavior.addBottomSheetCallback(SheetCallback(onSheet, ::reveal, ::settled))
     }
 
     fun renderSheet(sheet: PlayerSheet) {
-        val target = if (sheet == PlayerSheet.EXPANDED) BottomSheetBehavior.STATE_EXPANDED else BottomSheetBehavior.STATE_COLLAPSED
+        val target = if (sheet == PlayerSheet.EXPANDED) BottomSheetBehavior.STATE_EXPANDED else BottomSheetBehavior.STATE_HIDDEN
+        if (target == BottomSheetBehavior.STATE_EXPANDED) overlay.isVisible = true
         if (behavior.state != target) behavior.state = target
-        reveal(if (sheet == PlayerSheet.EXPANDED) 1f else 0f)
+        if (target == BottomSheetBehavior.STATE_EXPANDED) reveal(1f)
+    }
+
+    private fun settled(state: Int) {
+        if (state == BottomSheetBehavior.STATE_HIDDEN) overlay.isVisible = false
     }
 
     private fun reveal(progress: Float) {
-        bar.root.alpha = (1f - progress * BAR_FADE_SPEED).coerceIn(0f, 1f)
-        bar.root.isVisible = bar.root.alpha > 0f
-        full.root.alpha = ((progress - FULL_FADE_START) / (1f - FULL_FADE_START)).coerceIn(0f, 1f)
-        full.root.isVisible = progress > 0f
         val artwork = full.fullArtworkCard
         val scale = ARTWORK_START_SCALE + (1f - ARTWORK_START_SCALE) * progress
         artwork.scaleX = scale
@@ -39,23 +40,23 @@ internal class PlayerSheetView(
     private class SheetCallback(
         private val onSheet: (PlayerSheet) -> Unit,
         private val onSlide: (Float) -> Unit,
+        private val onSettled: (Int) -> Unit,
     ) : BottomSheetBehavior.BottomSheetCallback() {
         override fun onStateChanged(bottomSheet: View, newState: Int) {
+            onSettled(newState)
             sheetOf(newState)?.let(onSheet)
         }
 
-        override fun onSlide(bottomSheet: View, slideOffset: Float) = onSlide(slideOffset.coerceIn(0f, 1f))
+        override fun onSlide(bottomSheet: View, slideOffset: Float) = onSlide((slideOffset + 1f).coerceIn(0f, 1f))
 
         private fun sheetOf(state: Int): PlayerSheet? = when (state) {
             BottomSheetBehavior.STATE_EXPANDED -> PlayerSheet.EXPANDED
-            BottomSheetBehavior.STATE_COLLAPSED -> PlayerSheet.COLLAPSED
+            BottomSheetBehavior.STATE_HIDDEN, BottomSheetBehavior.STATE_COLLAPSED -> PlayerSheet.COLLAPSED
             else -> null
         }
     }
 
     private companion object {
-        const val BAR_FADE_SPEED = 4f
-        const val FULL_FADE_START = 0.2f
         const val ARTWORK_START_SCALE = 0.6f
     }
 }

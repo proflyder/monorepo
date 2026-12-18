@@ -6,7 +6,5 @@
     <dimen name="music_message_icon">56dp</dimen>
     <dimen name="music_mini_height">64dp</dimen>
     <dimen name="music_mini_artwork">44dp</dimen>
-    <dimen name="music_bar_height">64dp</dimen>
-    <dimen name="music_bar_progress">2dp</dimen>
     <dimen name="music_bulb_size">320dp</dimen>
 </resources>

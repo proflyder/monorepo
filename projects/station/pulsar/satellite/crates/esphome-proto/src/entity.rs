@@ -63,6 +63,7 @@ pub mod key {
     pub const SW_BLUETOOTH: EntityKey = EntityKey(44);
     pub const TEXT_BLUETOOTH: EntityKey = EntityKey(45);
     pub const ACTION_BT: EntityKey = EntityKey(46);
+    pub const TEXT_MOTION_ALLOW: EntityKey = EntityKey(47);
 }
 
 pub const VOICE_FEATURES: u32 = 1 | 4 | 8 | 16 | 32;
@@ -76,6 +77,7 @@ pub const NUMBER_MODE_SLIDER: u32 = 2;
 pub const SERVICE_ARG_INT: u32 = 1;
 pub const SERVICE_ARG_STRING: u32 = 3;
 pub const CLOCK_TEXT_MAX: u32 = 64;
+pub const MOTION_ALLOW_MAX: u32 = 255;
 pub const LED_SPEED_MIN: f32 = 0.25;
 pub const LED_SPEED_MAX: f32 = 4.0;
 
@@ -326,6 +328,7 @@ id_enum!(NumberId {
 
 id_enum!(TextId {
     ClockText = 1 => TEXT_CLOCK,
+    MotionAllow = 2 => TEXT_MOTION_ALLOW,
 });
 
 id_enum!(SelectId {
@@ -781,6 +784,16 @@ pub const ENTITIES: &[EntityDef] = &[
         Capability::Clock,
     ),
     ent(
+        key::TEXT_MOTION_ALLOW,
+        EntityKind::Text {
+            max_length: MOTION_ALLOW_MAX,
+        },
+        "motion_allow",
+        "Music motion allow list",
+        Some("mdi:ip-network"),
+        Capability::Always,
+    ),
+    ent(
         key::SELECT_CLOCK_FACE,
         EntityKind::Select {
             options: OptionSet::ClockFaces,
@@ -911,6 +924,7 @@ pub const REPLAY_ORDER: &[EntityKey] = &[
     key::TEXT_VERSION,
     key::NUMBER_CLOCK_SCROLL,
     key::TEXT_CLOCK,
+    key::TEXT_MOTION_ALLOW,
     key::SELECT_CLOCK_FACE,
     key::NUMBER_LED_SPEED,
     key::NUMBER_FOLLOWUP_DURATION,

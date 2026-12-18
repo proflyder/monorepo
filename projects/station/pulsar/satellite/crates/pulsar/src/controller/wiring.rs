@@ -121,8 +121,14 @@ impl Boot {
         }
         if ports.offset != 0 {
             info!(
-                "PULSAR_PORT_OFFSET={}: API {}, Sendspin {}, deCONZ {}, arbiter {}, metrics {}, no mDNS",
-                ports.offset, ports.api, ports.sendspin, ports.deconz, ports.arbiter, ports.metrics
+                "PULSAR_PORT_OFFSET={}: API {}, Sendspin {}, deCONZ {}, arbiter {}, metrics {}, motion {}, no mDNS",
+                ports.offset,
+                ports.api,
+                ports.sendspin,
+                ports.deconz,
+                ports.arbiter,
+                ports.metrics,
+                ports.motion
             );
         }
         let id = logic::identity(
@@ -371,7 +377,10 @@ impl Boot {
         (mic, rx)
     }
 
-    fn start_sendspin(&self) -> Option<(SendspinHandle, UnboundedReceiver<SendspinEvent>)> {
+    fn start_sendspin(
+        &self,
+        motion_access: &pulsar_motion::SharedAccess,
+    ) -> Option<(SendspinHandle, UnboundedReceiver<SendspinEvent>)> {
         let cfg = SendspinConfig {
             name: self.id.friendly_name.clone(),
             product_name: self.id.model.clone(),
@@ -381,6 +390,9 @@ impl Boot {
             state_dir: logic::in_dir(&self.dir, "sendspin"),
             playback: &self.model.audio.playback,
             port: self.ports.sendspin,
+            motion: pulsar_motion::spawn(self.ports.motion, motion_access.clone())
+                .inspect_err(|e| warn!("motion: stream unavailable: {e}"))
+                .ok(),
         };
         let master = self.media.master_gain(self.store.volume);
         match pulsar_sendspin::spawn(&cfg, self.store.volume, self.store.muted, master) {
@@ -520,6 +532,7 @@ pub struct Wired {
     pub applied_tz: String,
     pub hw_mic_muted: bool,
     pub persist_on_start: bool,
+    pub motion_access: pulsar_motion::SharedAccess,
 }
 
 pub async fn wire(model: &'static DeviceProfile, state_path: PathBuf) -> Result<Wired, StartError> {
@@ -538,7 +551,11 @@ pub async fn wire(model: &'static DeviceProfile, state_path: PathBuf) -> Result<
     let (input, input_rx) = boot.start_input();
     let (frontend, frontend_rx) = boot.start_frontend();
     let (call, call_rx) = start_call(model);
-    let sendspin = boot.start_sendspin();
+    let motion_access = pulsar_motion::SharedAccess::new(super::motion_access_choice(
+        std::env::var(pulsar_motion::ALLOW_ENV).ok().as_deref(),
+        &boot.store.motion_allow,
+    ));
+    let sendspin = boot.start_sendspin(&motion_access);
     let mdns = boot.advertise(&api, sendspin.is_some());
     let radio = boot.start_radio(&updater, mdns.as_ref());
 
@@ -601,5 +618,6 @@ pub async fn wire(model: &'static DeviceProfile, state_path: PathBuf) -> Result<
         applied_tz,
         hw_mic_muted,
         persist_on_start: changed,
+        motion_access,
     })
 }

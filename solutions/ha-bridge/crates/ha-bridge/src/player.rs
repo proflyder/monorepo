@@ -212,9 +212,47 @@ pub fn router(
         })
 }
 
+#[derive(Clone)]
+struct MotionState {
+    access: Arc<AccessClient>,
+    address: Option<String>,
+}
+
+pub fn motion_router(access: Arc<AccessClient>, address: Option<String>) -> Router {
+    Router::new()
+        .route("/v1/player/motion", get(motion))
+        .with_state(MotionState { access, address })
+}
+
+async fn motion(State(state): State<MotionState>, headers: HeaderMap) -> Response {
+    if let Some(response) = authorize(&state.access, &headers).await {
+        return response;
+    }
+    let Some(address) = state.address.as_deref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match crate::motion::open(address).await {
+        Ok(body) => {
+            let mut response = no_store(body.into_response());
+            response.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(crate::motion::CONTENT_TYPE),
+            );
+            response
+        }
+        Err(error) => {
+            tracing::warn!(%error, "motion stream from the station failed");
+            StatusCode::BAD_GATEWAY.into_response()
+        }
+    }
+}
+
 async fn rejection(state: &PlayerState, headers: &HeaderMap) -> Option<Response> {
-    let Some(principal) = state
-        .access
+    authorize(&state.access, headers).await
+}
+
+async fn authorize(access: &AccessClient, headers: &HeaderMap) -> Option<Response> {
+    let Some(principal) = access
         .authenticate(headers.get(header::AUTHORIZATION))
         .await
     else {
@@ -508,6 +546,34 @@ mod tests {
         let body: Value = serde_json::from_slice(&body_of(allowed).await).expect("json");
         assert_eq!(body["title"], "Song");
         assert_eq!(body["volume"], 33);
+    }
+
+    async fn motion_status(address: Option<String>, token: &str) -> StatusCode {
+        motion_router(access(), address)
+            .oneshot(request("GET", "/v1/player/motion", token, ""))
+            .await
+            .expect("response")
+            .status()
+    }
+
+    #[tokio::test]
+    async fn the_motion_route_checks_access_before_the_station() {
+        assert_eq!(motion_status(None, "wrong").await, StatusCode::UNAUTHORIZED);
+        assert_eq!(motion_status(None, "chat").await, StatusCode::FORBIDDEN);
+        assert_eq!(motion_status(None, "owner").await, StatusCode::NOT_FOUND);
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = closed.local_addr().expect("address").to_string();
+        drop(closed);
+        assert_eq!(
+            motion_status(Some(address.clone()), "wrong").await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            motion_status(Some(address), "owner").await,
+            StatusCode::BAD_GATEWAY
+        );
     }
 
     #[tokio::test]

@@ -2,23 +2,32 @@ package dev.proflyder.home.feature.music.presentation
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 import androidx.appcompat.view.ContextThemeWrapper
+import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.color.MaterialColors
 import dev.proflyder.home.core.model.ConnectCode
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.feature.music.Artwork
 import dev.proflyder.home.feature.music.MusicFakes
 import dev.proflyder.home.feature.music.PlayerState
+import dev.proflyder.home.feature.music.bulb.MotionFrames
 import dev.proflyder.home.feature.music.bulb.PaletteArtworkLooks
 import dev.proflyder.home.feature.music.bulb.bulbHeroIn
+import dev.proflyder.home.feature.music.impl.R
 import dev.proflyder.home.feature.music.impl.databinding.FragmentMusicBinding
 import dev.proflyder.home.feature.music.impl.databinding.ViewMiniPlayerBinding
+import dev.proflyder.home.feature.music.impl.databinding.ViewPlayerOverlayBinding
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -35,18 +44,25 @@ class MusicScreenshotTest {
     private val playing = PlayerState(loading = false, player = MusicFakes.playing)
 
     @Test
-    fun collapsedLight() = screen("music-collapsed-light", playing(PlayerSheet.COLLAPSED))
+    fun collapsedLight() = scaffold("music-collapsed-light", playing(PlayerSheet.COLLAPSED))
 
     @Test
     @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
-    fun collapsedDark() = screen("music-collapsed-dark", playing(PlayerSheet.COLLAPSED))
+    fun collapsedDark() = scaffold("music-collapsed-dark", playing(PlayerSheet.COLLAPSED))
 
     @Test
-    fun expandedLight() = screen("music-expanded-light", playing(PlayerSheet.EXPANDED))
+    fun expandedLight() = scaffold("music-expanded-light", playing(PlayerSheet.EXPANDED))
 
     @Test
     @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
-    fun expandedDark() = screen("music-expanded-dark", playing(PlayerSheet.EXPANDED))
+    fun expandedDark() = scaffold("music-expanded-dark", playing(PlayerSheet.EXPANDED))
+
+    @Test
+    fun otherTabLight() = scaffold("music-other-tab-light", playing(PlayerSheet.COLLAPSED), OTHER_TAB)
+
+    @Test
+    @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
+    fun otherTabDark() = scaffold("music-other-tab-dark", playing(PlayerSheet.COLLAPSED), OTHER_TAB)
 
     @Test
     fun notConfiguredLight() = screen("music-not-configured-light", notConfigured())
@@ -90,17 +106,77 @@ class MusicScreenshotTest {
 
     private fun themed() = ContextThemeWrapper(RuntimeEnvironment.getApplication(), DesignR.style.Base_Theme_Home)
 
-    private fun screen(name: String, state: MusicUiState) {
+    private fun fragment(state: MusicUiState): FragmentMusicBinding {
         val binding = FragmentMusicBinding.inflate(LayoutInflater.from(themed()))
-        surface(binding.root)
         val background = MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurface)
-        bulbHeroIn(binding.musicBulb, binding.musicBulbPoster, background).show(state.bulb)
-        val screen = MusicScreenView(binding)
-        screen.render(state)
-        save(name, binding.root, HEIGHT_DP)
-        assertEquals(state.mode == MusicMode.PLAYING, binding.musicSheet.visibility == View.VISIBLE)
-        assertEquals(state.sheet == PlayerSheet.EXPANDED && state.mode == MusicMode.PLAYING, screen.full.root.visibility == View.VISIBLE)
+        bulbHeroIn(binding.musicBulb, binding.musicBulbPoster, background, MotionFrames()).show(state.bulb)
+        MusicScreenView(binding).render(state)
+        return binding
+    }
+
+    private fun screen(name: String, state: MusicUiState) {
+        val binding = fragment(state)
+        surface(binding.root)
+        save(name, binding.root)
+        assertEquals(state.mode == MusicMode.PLAYING, binding.musicBulb.visibility == View.VISIBLE)
         assertEquals(state.mode != MusicMode.PLAYING && state.mode != MusicMode.LOADING, binding.musicMessage.visibility == View.VISIBLE)
+    }
+
+    private fun scaffold(name: String, state: MusicUiState, tab: String = MUSIC_TAB) {
+        val context = themed()
+        val onMusic = tab == MUSIC_TAB
+        val toolbar = MaterialToolbar(context).apply { if (onMusic) setTitle(R.string.music_title) }
+        val screen = fragment(state)
+        val content: View = if (onMusic) screen.root else FrameLayout(context)
+        val mini = ViewMiniPlayerBinding.inflate(LayoutInflater.from(context))
+        val miniState = miniPlayerUiState(playing, artwork, tab, state.sheet)
+        MiniPlayerBinder(mini).apply {
+            render(miniState)
+            renderArtwork(miniState.artwork)
+        }
+        val nav = BottomNavigationView(context).apply {
+            repeat(NAV_ITEMS) { menu.add(0, it, it, R.string.music_title).setIcon(R.drawable.music_ic_note) }
+            if (!onMusic) selectedItemId = 1
+        }
+        val chrome = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(toolbar)
+            addView(content, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(mini.root)
+            addView(nav)
+        }
+        val overlay = ViewPlayerOverlayBinding.inflate(LayoutInflater.from(context))
+        FullPlayerView(overlay).render(state)
+        val root = FrameLayout(context).apply {
+            addView(chrome)
+            addView(overlay.root, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.TOP))
+        }
+        surface(root)
+        save(name, root)
+        val expanded = state.sheet == PlayerSheet.EXPANDED
+        assertEquals(expanded, overlay.root.visibility == View.VISIBLE)
+        assertEquals(!expanded || !onMusic, mini.root.visibility == View.VISIBLE)
+        if (onMusic) assertEquals(View.VISIBLE, screen.musicBulb.visibility)
+        if (onMusic && !expanded) assertTrue(mini.root.top > screen.musicBulb.bottom)
+        if (!onMusic) assertTrue(mini.root.bottom <= nav.top)
+        if (expanded) assertCovers(overlay.playerSheet, toolbar, nav)
+    }
+
+    private fun assertCovers(sheet: View, vararg covered: View) {
+        val sheetBounds = sheet.boundsInRoot()
+        covered.forEach { view ->
+            val bounds = view.boundsInRoot()
+            assertTrue("$bounds under $sheetBounds", sheetBounds.contains(bounds))
+        }
+    }
+
+    private fun View.boundsInRoot(): android.graphics.Rect {
+        val origin = IntArray(2)
+        generateSequence(this) { it.parent as? View }.forEach {
+            origin[0] += it.left
+            origin[1] += it.top + it.translationY.toInt()
+        }
+        return android.graphics.Rect(origin[0], origin[1], origin[0] + width, origin[1] + height)
     }
 
     private fun mini(name: String) {
@@ -119,7 +195,7 @@ class MusicScreenshotTest {
         view.setBackgroundColor(MaterialColors.getColor(view, com.google.android.material.R.attr.colorSurface))
     }
 
-    private fun save(name: String, root: View, heightDp: Int) {
+    private fun save(name: String, root: View, heightDp: Int = HEIGHT_DP) {
         val density = root.resources.displayMetrics.density
         val width = (WIDTH_DP * density).toInt()
         val height = (heightDp * density).toInt()
@@ -140,5 +216,8 @@ class MusicScreenshotTest {
         const val MINI_HEIGHT_DP = 64
         const val PNG_QUALITY = 100
         const val HTTP_NOT_FOUND = 404
+        const val NAV_ITEMS = 3
+        const val MUSIC_TAB = "music"
+        const val OTHER_TAB = "control"
     }
 }

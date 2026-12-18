@@ -829,7 +829,7 @@ class MigratedApps(unittest.TestCase):
                        "ExternalSecret"},
                       {"SCHEDULER_IMAGE", "HA_BRIDGE_IMAGE", "HA_CONTROL_IMAGE",
                        "HA_SCENARIO_IMAGE", "BUILD_ID", "HA_URL",
-                       "SCHEDULER_NODE_PORT", "CONTROL_NODE_PORT"}),
+                       "SCHEDULER_NODE_PORT", "CONTROL_NODE_PORT", "STATION_IP"}),
         "ha-config-sync": ({"Deployment", "Service", "ServiceMonitor", "NetworkPolicy",
                             "PrometheusRule", "ExternalSecret"},
                            {"HA_CONFIG_SYNC_IMAGE", "BUILD_ID", "HAOS_IP", "NODE_LAN_IP"}),
