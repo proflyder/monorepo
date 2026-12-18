@@ -419,6 +419,8 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(env["MCP_ALERTMANAGER_URL"], "http://monitoring-alertmanager.monitoring.svc:9093")
         self.assertEqual(env["MCP_LOKI_URL"], "http://loki.monitoring.svc:3100")
         self.assertEqual(env["MCP_HA_URL"], "http://${HAOS_IP}:8123")
+        self.assertEqual(env["MCP_HUD_PROBES"], "vpn=${VPN_CT_IP}:443,motion=${STATION_IP}:8929")
+        self.assertEqual(env["MCP_HUD_WEATHER"], "true")
         self.assertEqual(env["MCP_HA_TOKEN_FILE"], "/run/secrets/mcp-gateway-ha/token")
         self.assertEqual(env["TELEGRAM_BOT_TOKEN_FILE"], "/run/secrets/mcp-gateway-telegram/token")
         self.assertEqual(env["TELEGRAM_CHAT_ID_FILE"], "/run/secrets/mcp-gateway-telegram/chat_id")
@@ -580,7 +582,7 @@ class ManifestTests(unittest.TestCase):
             if {"ipBlock": {"cidr": "${LAN_CIDR}"}} in rule["to"]
         )
         lan_ports = {port["port"] for port in lan_rule["ports"]}
-        self.assertTrue({8123, 8095, 6053, 8928, 8099, 8006} <= lan_ports)
+        self.assertTrue({8123, 8095, 6053, 8928, 8099, 8929, 8006} <= lan_ports)
 
     def test_servicemonitor_selects_the_gateway_service(self):
         monitor = yaml.safe_load(SERVICEMONITOR.read_text())

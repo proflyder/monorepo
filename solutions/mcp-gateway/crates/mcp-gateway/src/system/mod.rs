@@ -1,13 +1,16 @@
 pub mod build;
+pub mod hud;
 pub mod model;
+pub mod weather;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::State;
-use axum::http::{Response, StatusCode, header};
+use axum::extract::{Query, State};
+use axum::http::{HeaderValue, Method, Request, Response, StatusCode, header};
+use axum::middleware::Next;
 use axum::routing::get;
 use serde::Serialize;
 use tokio::sync::Mutex;
@@ -27,6 +30,9 @@ pub struct Sources {
     pub prom: Option<Arc<dyn PromQuerier>>,
     pub alerts: Option<Arc<dyn AlertLister>>,
     pub push: Option<Arc<dyn PushApi>>,
+    pub reach: Option<Arc<dyn hud::Reach>>,
+    pub probes: hud::Probes,
+    pub weather: Option<Arc<weather::Forecasts>>,
 }
 
 struct Cached<T> {
@@ -66,6 +72,7 @@ pub struct Dashboard {
     k8s: Cached<Kubernetes>,
     devices: Cached<Devices>,
     alerts: Cached<(bool, Vec<model::AlertItem>)>,
+    hud: Cached<hud::Hud>,
 }
 
 impl Dashboard {
@@ -83,6 +90,7 @@ impl Dashboard {
             k8s: Cached::default(),
             devices: Cached::default(),
             alerts: Cached::default(),
+            hud: Cached::default(),
         }
     }
 
@@ -205,6 +213,41 @@ impl Dashboard {
             .await
     }
 
+    async fn reach(&self, address: Option<&str>) -> Option<bool> {
+        let address = address?;
+        let reach = self.sources.reach.as_ref()?;
+        Some(
+            tokio::time::timeout(hud::PROBE_TIMEOUT, reach.reachable(address))
+                .await
+                .unwrap_or(false),
+        )
+    }
+
+    pub async fn hud(&self) -> Arc<hud::Hud> {
+        self.hud
+            .get_or(self.ttl, || async {
+                let (hosts, k8s, devices, alerts, extra, vpn, motion) = tokio::join!(
+                    self.hosts(),
+                    self.kubernetes(),
+                    self.devices(),
+                    self.active_alerts(),
+                    self.bounded(self.query(hud::HUD_QUERIES), Results::default),
+                    self.reach(self.sources.probes.vpn.as_deref()),
+                    self.reach(self.sources.probes.motion.as_deref())
+                );
+                hud::hud(&hud::Inputs {
+                    hosts: &hosts,
+                    k8s: &k8s,
+                    devices: &devices,
+                    alerts: (alerts.0, &alerts.1),
+                    extra: &extra,
+                    reached: hud::Reached { vpn, motion },
+                    generated_at: now_unix(),
+                })
+            })
+            .await
+    }
+
     pub async fn summary(&self) -> Summary {
         let (hosts, k8s, devices, alerts) = tokio::join!(
             self.hosts(),
@@ -270,11 +313,79 @@ pub fn router<S: Clone + Send + Sync + 'static>(dashboard: Arc<Dashboard>) -> Ro
         .route("/v1/system/hosts", get(hosts))
         .route("/v1/system/k8s", get(kubernetes))
         .route("/v1/system/devices", get(devices))
+        .route(HUD_PATH, get(hud))
         .with_state(dashboard)
 }
 
 async fn summary(State(dashboard): State<Arc<Dashboard>>) -> Response<Body> {
     json(&dashboard.summary().await)
+}
+
+pub const HUD_PATH: &str = "/v1/system/hud";
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct HudQuery {
+    city: Option<String>,
+    lat: Option<f64>,
+    lon: Option<f64>,
+}
+
+async fn hud(
+    State(dashboard): State<Arc<Dashboard>>,
+    Query(query): Query<HudQuery>,
+) -> Response<Body> {
+    let place = match weather::Place::from_query(query.city.as_deref(), query.lat, query.lon) {
+        Ok(place) => place,
+        Err(error) => {
+            return Response::builder()
+                .status(StatusCode::BAD_REQUEST)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"error": "hud_query_invalid", "message": error}).to_string(),
+                ))
+                .expect("valid response");
+        }
+    };
+    let (snapshot, weather) = tokio::join!(dashboard.hud(), async {
+        match dashboard.sources.weather.as_ref() {
+            Some(forecasts) => forecasts.weather(&place).await,
+            None => None,
+        }
+    });
+    let mut hud = snapshot.as_ref().clone();
+    hud.weather = weather;
+    json(&hud)
+}
+
+pub async fn hud_cors(request: Request<Body>, next: Next) -> Response<Body> {
+    if request.uri().path() != HUD_PATH {
+        return next.run(request).await;
+    }
+    if request.method() == Method::OPTIONS {
+        let mut response = Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, OPTIONS")
+            .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "authorization")
+            .header(header::ACCESS_CONTROL_MAX_AGE, "600")
+            .body(Body::empty())
+            .expect("valid response");
+        allow_any_origin(&mut response);
+        response.headers_mut().insert(
+            "access-control-allow-private-network",
+            HeaderValue::from_static("true"),
+        );
+        return response;
+    }
+    let mut response = next.run(request).await;
+    allow_any_origin(&mut response);
+    response
+}
+
+fn allow_any_origin(response: &mut Response<Body>) {
+    response.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
 }
 
 async fn hosts(State(dashboard): State<Arc<Dashboard>>) -> Response<Body> {

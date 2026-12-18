@@ -1,0 +1,11 @@
+{
+ "results": [
+  {
+   "id": 1,
+   "name": "Testgrad",
+   "latitude": 10.5,
+   "longitude": 20.25,
+   "country": "Testland"
+  }
+ ]
+}

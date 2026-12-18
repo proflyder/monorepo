@@ -66,6 +66,8 @@ pub struct Config {
     pub voice_routes: crate::voice::ProfileRoutes,
 
     pub app_api: bool,
+    pub hud_probes: crate::system::hud::Probes,
+    pub hud_weather: bool,
 
     pub scheduler_url: String,
     pub scheduler_service_token_file: String,
@@ -139,6 +141,16 @@ impl Config {
                 crate::voice::DEFAULT_PROFILE_ROUTES,
             ))?,
             app_api: false,
+            hud_probes: crate::system::hud::Probes::parse(&trimmed(getenv, "MCP_HUD_PROBES"))?,
+            hud_weather: match trimmed(getenv, "MCP_HUD_WEATHER").as_str() {
+                "" | "false" => false,
+                "true" => true,
+                other => {
+                    return Err(format!(
+                        "MCP_HUD_WEATHER must be true or false, got {other:?}"
+                    ));
+                }
+            },
             scheduler_url: trimmed(getenv, "MCP_SCHEDULER_URL"),
             scheduler_service_token_file: trimmed(getenv, "MCP_SCHEDULER_SERVICE_TOKEN_FILE"),
             scheduler_token: String::new(),

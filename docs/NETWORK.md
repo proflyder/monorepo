@@ -284,6 +284,13 @@ cert-manager с ACME DNS-01 Cloudflare. Wildcard-сертификат
   Остальные адреса и порты для пула `10.77.1.0/24` закрыты; правило
   `6443` снято вместе с CI-деплоем.
 
+- `control` → `/v1/system/hud` читают обои Bulb на ПК в LAN: тот же
+  allow-list, токен приложения с модулем `system`, CORS только для этого
+  пути. mcp-gateway для HUD ходит TCP-пробой к ocserv (`VPN_CT_IP:443`) и к
+  motion-порту станции (`STATION_IP:8929`, добавлен в egress
+  `mcp-gateway-egress`), а за погодой — наружу на `443` (Open-Meteo,
+  `ipwho.is`; правило `0.0.0.0/0:443` уже было).
+
 ### Публичные маршруты Cloudflare Tunnel
 
 Remotely-managed Cloudflare Tunnel `home-k3s` работает как Deployment

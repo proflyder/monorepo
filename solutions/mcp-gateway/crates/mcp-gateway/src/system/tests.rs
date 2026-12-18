@@ -22,6 +22,7 @@ const GUESTS: &str = include_str!("testdata/guests.json");
 const TARGETS: &str = include_str!("testdata/targets.json");
 const K8S: &str = include_str!("testdata/k8s.json");
 const STATION: &str = include_str!("testdata/station.json");
+const HUD: &str = include_str!("testdata/hud.json");
 
 fn parse_prometheus(answer: &Value) -> Vec<Sample> {
     assert_eq!(answer["status"], "success");
@@ -68,6 +69,7 @@ impl FixtureProm {
             (K8S, build::K8S_QUERIES),
             (STATION, build::STATION_QUERIES),
             (TARGETS, build::TARGET_QUERIES),
+            (HUD, super::hud::HUD_QUERIES),
         ] {
             let answers: HashMap<String, Value> = serde_json::from_str(fixture).expect("fixture");
             for (key, promql) in table {
@@ -160,6 +162,7 @@ fn dashboard(prom: Arc<FixtureProm>, ttl: Duration) -> Arc<Dashboard> {
             prom: Some(prom),
             alerts: Some(Arc::new(FixtureAlerts)),
             push: Some(Arc::new(FixturePush)),
+            ..Sources::default()
         },
         ttl,
     ))
@@ -420,6 +423,7 @@ async fn a_failing_prometheus_degrades_to_unknown() {
             prom: Some(prom),
             alerts: None,
             push: None,
+            ..Sources::default()
         },
         Duration::ZERO,
     )));
@@ -561,4 +565,248 @@ async fn responses_match_the_app_contract_fixtures() {
     golden("hosts", &get(&app, "/v1/system/hosts").await);
     golden("k8s", &get(&app, "/v1/system/k8s").await);
     golden("devices", &get(&app, "/v1/system/devices").await);
+}
+
+struct FixtureReach;
+
+impl super::hud::Reach for FixtureReach {
+    fn reachable<'a>(&'a self, address: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move { address.starts_with("vpn") })
+    }
+}
+
+struct FixtureWeather {
+    calls: AtomicUsize,
+}
+
+impl super::weather::WeatherApi for FixtureWeather {
+    fn get<'a>(&'a self, url: String) -> BoxFuture<'a, Result<Vec<u8>, String>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let body = if url.contains("api.open-meteo.com/v1/forecast") {
+            Ok(include_str!("testdata/weather/forecast.json"))
+        } else if url.contains("name=Nowhere") {
+            Ok(include_str!("testdata/weather/geocode_empty.json"))
+        } else if url.contains("geocoding-api") {
+            Ok(include_str!("testdata/weather/geocode.json"))
+        } else if url.contains("ipwho.is") {
+            Ok(include_str!("testdata/weather/ip.json"))
+        } else {
+            Err(format!("unexpected {url}"))
+        };
+        Box::pin(async move { body.map(|text| text.as_bytes().to_vec()) })
+    }
+}
+
+fn hud_dashboard(weather: Option<Arc<FixtureWeather>>) -> Arc<Dashboard> {
+    Arc::new(Dashboard::with_ttl(
+        Sources {
+            prom: Some(Arc::new(FixtureProm::new())),
+            alerts: Some(Arc::new(FixtureAlerts)),
+            push: Some(Arc::new(FixturePush)),
+            reach: Some(Arc::new(FixtureReach)),
+            probes: super::hud::Probes {
+                vpn: Some("vpn:443".to_owned()),
+                motion: Some("station:8929".to_owned()),
+            },
+            weather: weather.map(|api| {
+                Arc::new(super::weather::Forecasts::new(
+                    api as Arc<dyn super::weather::WeatherApi>,
+                ))
+            }),
+        },
+        Duration::from_secs(60),
+    ))
+}
+
+#[tokio::test]
+async fn hud_matches_the_wallpaper_contract() {
+    let api = Arc::new(FixtureWeather {
+        calls: AtomicUsize::new(0),
+    });
+    let app: Router = super::router(hud_dashboard(Some(Arc::clone(&api))));
+    let mut hud = get(&app, "/v1/system/hud?city=Testgrad").await;
+    hud["generatedAt"] = json!(1_795_129_665);
+    golden_file("hud", include_str!("testdata/contract/hud.json"), &hud);
+    let again = get(&app, "/v1/system/hud?city=testgrad").await;
+    assert_eq!(again["weather"], hud["weather"]);
+    assert_eq!(api.calls.load(Ordering::SeqCst), 2);
+    let auto = get(&app, "/v1/system/hud").await;
+    assert_eq!(auto["weather"]["place"], "Exampleton");
+    let point = get(&app, "/v1/system/hud?lat=10.123&lon=20.987").await;
+    assert!(point["weather"].get("place").is_none());
+    let missing = get(&app, "/v1/system/hud?city=Nowhere").await;
+    assert!(missing.get("weather").is_none());
+}
+
+#[tokio::test]
+async fn hud_rejects_bad_locations() {
+    let app: Router = super::router(hud_dashboard(None));
+    for query in [
+        "lat=91&lon=0",
+        "lat=10",
+        &format!("city={}", "x".repeat(65)),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/v1/system/hud?{query}"))
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+    }
+    let hud = get(&app, "/v1/system/hud").await;
+    assert!(hud.get("weather").is_none());
+}
+
+#[tokio::test]
+async fn hud_without_sources_is_unknown_not_an_error() {
+    let app: Router = super::router(Arc::new(Dashboard::with_ttl(
+        Sources::default(),
+        Duration::ZERO,
+    )));
+    let hud = get(&app, "/v1/system/hud").await;
+    assert_eq!(hud["status"], "unknown");
+    assert_eq!(hud["hosts"], json!([]));
+    assert_eq!(hud["alerts"]["available"], false);
+    assert_eq!(hud["vpn"], json!({"status": "unknown"}));
+}
+
+#[test]
+fn backup_age_and_flux_drive_levels() {
+    let mut results = fixture_results(HUD, super::hud::HUD_QUERIES);
+    let hosts = build::hosts(
+        &Results::default(),
+        &Results::default(),
+        &Results::default(),
+    );
+    let k8s = build::kubernetes(&Results::default());
+    let devices = build::devices(&Results::default(), None);
+    let hud = |results: &Results| {
+        super::hud::hud(&super::hud::Inputs {
+            hosts: &hosts,
+            k8s: &k8s,
+            devices: &devices,
+            alerts: (true, &[]),
+            extra: results,
+            reached: super::hud::Reached::default(),
+            generated_at: 0,
+        })
+    };
+    let value = hud(&results);
+    assert_eq!(value.flux.not_ready, 1);
+    assert_eq!(value.flux.names, ["apps"]);
+    assert_eq!(value.backup.status, Level::Ok);
+    assert_eq!(value.status, Level::Warning);
+    let sample = |value: f64| Sample {
+        labels: BTreeMap::new(),
+        value,
+        raw: value.to_string(),
+    };
+    results.insert("backup", vec![sample(31.0 * 3600.0)]);
+    assert_eq!(hud(&results).backup.status, Level::Warning);
+    results.insert("backup", vec![sample(80.0 * 3600.0)]);
+    assert_eq!(hud(&results).backup.status, Level::Critical);
+}
+
+#[test]
+fn probes_parse_strictly() {
+    let probes =
+        super::hud::Probes::parse(" vpn=192.0.2.10:443 , motion=192.0.2.20:8929 ").expect("probes");
+    assert_eq!(probes.vpn.as_deref(), Some("192.0.2.10:443"));
+    assert_eq!(probes.motion.as_deref(), Some("192.0.2.20:8929"));
+    assert_eq!(
+        super::hud::Probes::parse("").expect("empty"),
+        super::hud::Probes::default()
+    );
+    assert!(super::hud::Probes::parse("vpn").is_err());
+    assert!(super::hud::Probes::parse("dns=192.0.2.1:53").is_err());
+}
+
+#[test]
+fn forecast_parses_the_current_hour_and_trend() {
+    let weather =
+        super::weather::parse_forecast(include_str!("testdata/weather/forecast.json").as_bytes())
+            .expect("forecast");
+    assert_eq!(weather.temp, -8.0);
+    assert_eq!(weather.feels, -12.0);
+    assert_eq!(weather.condition, "snow");
+    assert!(!weather.day);
+    let hours: Vec<u8> = weather.next.iter().map(|hour| hour.hour).collect();
+    assert_eq!(hours, [22, 23, 0, 1, 2]);
+    assert_eq!(super::weather::condition(95), "storm");
+    assert_eq!(super::weather::condition(45), "fog");
+    assert!(
+        super::weather::parse_geocode(
+            include_str!("testdata/weather/geocode_empty.json").as_bytes()
+        )
+        .is_err()
+    );
+    assert!(super::weather::geocode_url("Нур-Султан").contains("name=%D0%9D"));
+}
+
+#[tokio::test]
+async fn hud_preflight_needs_no_token_and_allows_any_origin() {
+    let prom = Arc::new(FixtureProm::new());
+    let snapshot = home_app_auth::AccessSnapshot {
+        revision: 1,
+        tokens: Vec::new(),
+    };
+    let app = crate::server::router(crate::server::Options {
+        auth_token: "mcp".to_owned(),
+        voice_token: None,
+        voice: None,
+        access: Some(crate::server::AccessBinding {
+            client: home_app_auth::AccessClient::fixed(snapshot),
+        }),
+        system: Some(dashboard(prom, Duration::from_secs(60))),
+        assistants: None,
+        chat_alerts: None,
+        groups: Vec::new(),
+        deps: Arc::new(empty_deps()),
+        metrics: Arc::new(crate::metrics::Metrics::new()),
+        version: "test".to_owned(),
+        ready: true,
+    });
+    let send = |method: &'static str, path: &'static str| {
+        let app = app.clone();
+        async move {
+            app.oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("origin", "null")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response")
+        }
+    };
+    let preflight = send("OPTIONS", "/v1/system/hud").await;
+    assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
+    assert_eq!(preflight.headers()["access-control-allow-origin"], "*");
+    assert_eq!(
+        preflight.headers()["access-control-allow-headers"],
+        "authorization"
+    );
+    let denied = send("GET", "/v1/system/hud").await;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(denied.headers()["access-control-allow-origin"], "*");
+    let other = send("OPTIONS", "/v1/system/summary").await;
+    assert!(other.headers().get("access-control-allow-origin").is_none());
+}
+
+fn golden_file(name: &str, expected: &str, body: &Value) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/system/testdata/contract")
+        .join(format!("{name}.json"));
+    let rendered = format!("{}\n", serde_json::to_string_pretty(body).expect("json"));
+    if std::env::var_os("UPDATE_SYSTEM_GOLDEN").is_some() {
+        std::fs::write(&path, &rendered).expect("write golden");
+        return;
+    }
+    assert_eq!(rendered, expected, "{name}");
 }

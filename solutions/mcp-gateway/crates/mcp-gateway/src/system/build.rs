@@ -19,11 +19,11 @@ impl Results {
         self.answers.insert(key, samples);
     }
 
-    fn get(&self, key: &str) -> Option<&[Sample]> {
+    pub(crate) fn get(&self, key: &str) -> Option<&[Sample]> {
         self.answers.get(key).map(Vec::as_slice)
     }
 
-    fn scalar(&self, key: &str) -> Option<f64> {
+    pub(crate) fn scalar(&self, key: &str) -> Option<f64> {
         self.get(key)?
             .first()
             .map(|sample| sample.value)

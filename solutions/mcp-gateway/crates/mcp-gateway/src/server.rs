@@ -134,7 +134,10 @@ pub fn router(options: Options) -> Router {
         };
         let mut surface = Router::new();
         if let Some(dashboard) = options.system {
-            surface = surface.merge(gated(crate::system::router(dashboard), Module::System));
+            surface = surface.merge(
+                gated(crate::system::router(dashboard), Module::System)
+                    .layer(middleware::from_fn(crate::system::hud_cors)),
+            );
         }
         if let Some(assistants) = options.assistants {
             surface = surface.merge(gated(crate::assistants::router(assistants), Module::Chat));
@@ -408,6 +411,7 @@ fn route_of(path: &str) -> &str {
         "/v1/system/hosts" => "/v1/system/hosts",
         "/v1/system/k8s" => "/v1/system/k8s",
         "/v1/system/devices" => "/v1/system/devices",
+        "/v1/system/hud" => "/v1/system/hud",
         "/v1/assistant/agents" => "/v1/assistant/agents",
         "/v1/assistant/reports" => "/v1/assistant/reports",
         "/v1/assistant/voice" => "/v1/assistant/voice",

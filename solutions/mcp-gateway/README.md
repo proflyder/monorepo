@@ -238,6 +238,7 @@ Read-only агрегатор для вкладки «Система» Android-п
 | `GET /v1/system/hosts` | node exporter PVE (`job="pve-node"`), prometheus-pve-exporter (`job="pve-guests"`) | хост: CPU, ОЗУ, диск `/`, max coretemp, аптайм; гости: VMID, имя, VM/CT, running, onboot, CPU/ОЗУ/диск/аптайм. Остановленный гость с автозапуском — `critical`, проблемные первыми; `targets[]` — каждый scrape-job Prometheus (`count/sum by (job) (up)`): `job`, `up`, `total`, `status` (0 живых — `critical`, часть — `warning`) |
 | `GET /v1/system/k8s` | kube-state-metrics + cAdvisor | неймспейсы → поды: phase, ready/containers, рестарты (всего и за час), waiting reason, CPU, working set, возраст. `Succeeded` скрыты; проблемные неймспейсы и поды первыми |
 | `GET /v1/system/devices` | экспортёр Pulsar (`job="station"`), `phone-push` | колонка: up, версия/модель из `pulsar_info`, задержка = `scrape_duration_seconds`, Wi-Fi RSSI (`pulsar_wifi_rssi_dbm`, если экспортируется), температура, аптайм; телефоны из реестра push (без токенов) |
+| `GET /v1/system/hud?city=…` или `?lat=…&lon=…` | все секции, Alertmanager, Flux (`gotk_resource_info`), vzdump (`home_vzdump_last_backup_timestamp_seconds`), `pulsar_wake_model_info`, TCP-пробы, Open-Meteo | компактная сводка для HUD обоев Bulb, см. ниже |
 
 Числа — JSON numbers; неизвестное значение опускается, а не превращается в `0`.
 Эталонные ответы — `crates/mcp-gateway/src/system/testdata/contract/*.json`
@@ -245,6 +246,35 @@ Read-only агрегатор для вкладки «Система» Android-п
 `UPDATE_SYSTEM_GOLDEN=1 cargo test -p mcp-gateway --lib system`, затем
 скопировать файлы в `projects/mobile/android/core/network/impl/src/test/resources/fixtures/system/`.
 Входные ответы Prometheus — `src/system/testdata/{hosts,guests,k8s,station}.json`.
+
+### HUD обоев (`/v1/system/hud`)
+
+Один вызов для обоев Wallpaper Engine ([solutions/bulb/wallpaper](../bulb/wallpaper/README.md)):
+`v`, `status`, `generatedAt`, `hosts[]` (хост PVE и гости с автозапуском или
+запущенные: `id`, `kind` `host`/`vm`/`ct`, `status`, `up`, доли `cpu`/`mem`/`disk`,
+`temp`, `uptime`), `k8s` (`pods`, `notReady`, до 4 проблемных `ns/pod`),
+`flux` (Kustomization в `flux-system` без `suspend`: `total`, `notReady`, до 4
+имён), `alerts` (`count`, до 6 `{name,severity}`), `backup` (возраст самого
+старого из последних vzdump: больше 30 ч — `warning`, больше 72 ч —
+`critical`), `vpn` и `station` (`version`, `wakeModel`, `motion`), `weather`.
+Эталон — `src/system/testdata/contract/hud.json`.
+
+- Без адресов: TCP-пробы задаёт `MCP_HUD_PROBES`
+  (`vpn=<host>:443,motion=<host>:8929`), в ответе только `up`/`motion`.
+  Проба — голый TCP connect без запроса, таймаут 2 с; motion-порт станции на
+  connect без запроса ничего не открывает. Без пробы поле `unknown`.
+- Погода включается `MCP_HUD_WEATHER=true`. Место: `lat`/`lon`
+  (округляются до 0,01°), иначе `city` (до 64 символов, геокодер Open-Meteo),
+  иначе внешний IP самого шлюза (`ipwho.is`). Прогноз — Open-Meteo без ключа:
+  `temp`, `feels`, `condition` (`clear`, `partly`, `cloudy`, `fog`, `drizzle`,
+  `rain`, `snow`, `storm`), `day`, `next[]` на 6 часов. Кэш погоды 10 минут
+  на место, геокодинга — сутки; ошибка отдаёт прошлое значение или убирает
+  `weather`, HUD остаётся `200`. Неверные `lat`/`lon`/`city` — `400`.
+- Обои открываются с `file://` (origin `null`), поэтому у этого маршрута
+  CORS: `OPTIONS` без токена отвечает `204` с `Access-Control-Allow-Origin: *`,
+  `Allow-Headers: authorization` и `Allow-Private-Network: true`, `GET` по
+  прежнему требует токен с модулем `system`. Cookie не используются, поэтому
+  `*` не расширяет доступ. Остальные `/v1/system/*` CORS не отдают.
 
 ## Чат приложения (`/v1/chat/*`)
 
@@ -467,6 +497,8 @@ Read-only экран «Ассистент» Android-приложения (вхо
 | `MCP_CURRENCY_URL` | для `currency` | — | База `solutions/currency-bot`, например `http://currency-bot.currency-bot.svc.cluster.local:8080`. |
 | `MCP_CURRENCY_TOKEN_FILE` | для `currency` | — | `API_TOKEN` currency-bot. |
 | `MCP_APP_API` | нет | `false` | `true` включает `/v1/system/*` и `/v1/chat/*`; требует `MCP_SCHEDULER_URL` и `MCP_SCHEDULER_SERVICE_TOKEN_FILE`. |
+| `MCP_HUD_PROBES` | нет | пусто | TCP-пробы HUD: `vpn=<host>:<port>,motion=<host>:<port>`; другие имена — ошибка запуска. |
+| `MCP_HUD_WEATHER` | нет | `false` | `true` добавляет погоду в `/v1/system/hud` (исходящий HTTPS к Open-Meteo и `ipwho.is`). |
 | `MCP_CHAT_DB` | нет | `/var/lib/mcp-gateway/chat.db` | Прежняя SQLite чата: только источник миграции в экземпляр по умолчанию. |
 | `MCP_CHAT_MEDIA_DIR` | нет | `/var/lib/mcp-gateway/media` | Вложения прежнего чата (источник миграции). |
 | `MCP_CHAT_ALERTS_TOKEN_FILE` | нет | — | Включает `POST /v1/chat/alerts` (вебхук Alertmanager); токен отличается от остальных. |

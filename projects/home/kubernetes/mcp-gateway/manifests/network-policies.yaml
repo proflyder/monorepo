@@ -123,6 +123,8 @@ spec:
         - protocol: TCP
           port: 8099
         - protocol: TCP
+          port: 8929
+        - protocol: TCP
           port: 8006
         - protocol: TCP
           port: 443

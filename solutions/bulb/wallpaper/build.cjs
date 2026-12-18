@@ -86,7 +86,7 @@ const assets = {
   spillVert: read(shaders + "spill.vert"),
   spillFrag: read(shaders + "spill.frag")
 };
-const bundle = ["const ASSETS=" + JSON.stringify(assets), read("web/engine.js"), read("wallpaper/wallpaper.js")].join(";\n");
+const bundle = ["const ASSETS=" + JSON.stringify(assets), read("web/engine.js"), read("wallpaper/hud.js"), read("wallpaper/wallpaper.js")].join(";\n");
 const page = read("wallpaper/index.html").replace("/*BUNDLE*/", () => bundle.replace(/<\/script/gi, "<\\/script"));
 const project = read("wallpaper/project.json");
 fs.mkdirSync(out, {recursive: true});
