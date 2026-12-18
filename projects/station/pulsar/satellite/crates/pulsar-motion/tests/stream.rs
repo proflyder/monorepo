@@ -2,7 +2,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
-use pulsar_motion::Access;
+use pulsar_motion::{Access, SharedAccess};
 
 use pulsar_motion::wire::{HEADER, Kind, Packet};
 
@@ -47,7 +47,7 @@ fn feed_paced(tap: &pulsar_motion::MotionTap, periods: usize) {
 fn streams_frames_to_a_listener_then_stop() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let tap = pulsar_motion::serve_on(listener, Access::default()).unwrap();
+    let tap = pulsar_motion::serve_on(listener, SharedAccess::default()).unwrap();
 
     let mut missing = connect(port, "/v1/other");
     assert!(head(&mut missing).starts_with("HTTP/1.1 404"));
@@ -90,7 +90,7 @@ fn streams_frames_to_a_listener_then_stop() {
 fn frames_wait_for_the_sink_delay() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let tap = pulsar_motion::serve_on(listener, Access::default()).unwrap();
+    let tap = pulsar_motion::serve_on(listener, SharedAccess::default()).unwrap();
     let mut s = connect(port, "/v1/motion");
     assert!(head(&mut s).starts_with("HTTP/1.1 200"));
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -113,7 +113,7 @@ fn frames_wait_for_the_sink_delay() {
 fn refuses_peers_outside_the_allow_list() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let only = Access::parse(Some("192.0.2.27"));
+    let only = SharedAccess::new(Access::parse(Some("192.0.2.27")));
     let _tap = pulsar_motion::serve_on(listener, only).unwrap();
     let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();

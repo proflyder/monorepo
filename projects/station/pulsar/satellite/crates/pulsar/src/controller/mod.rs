@@ -226,6 +226,7 @@ pub struct Controller {
     wake: Arbitration,
     hw_mic_muted: bool,
     local_endpointing: bool,
+    motion_access: pulsar_motion::SharedAccess,
     error_shown: bool,
     pending_check: Option<pulsar_update::RequestId>,
     install_id: Option<pulsar_update::RequestId>,
@@ -239,6 +240,11 @@ pub struct Controller {
     audio_start: u64,
     bt_starts: u64,
     bt_connection: Option<u64>,
+}
+
+fn motion_access_choice(env: Option<&str>, configured: &str) -> pulsar_motion::Access {
+    let chosen = env.filter(|v| !v.trim().is_empty()).unwrap_or(configured);
+    pulsar_motion::Access::parse(Some(chosen))
 }
 
 fn local_endpointing_enabled(configured: bool) -> bool {
@@ -317,6 +323,7 @@ impl Controller {
             applied_tz,
             hw_mic_muted,
             persist_on_start,
+            motion_access,
         } = wired;
         let local_endpointing = local_endpointing_enabled(store.local_endpointing);
         let mut c = Self {
@@ -340,6 +347,7 @@ impl Controller {
             call_started_ms: 0,
             hw_mic_muted,
             local_endpointing,
+            motion_access,
             error_shown: false,
             pending_check: None,
             install_id: None,

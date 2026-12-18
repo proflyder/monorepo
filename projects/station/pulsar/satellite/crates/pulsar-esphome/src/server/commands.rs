@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use esphome_proto::entity::{
-    ActionId, CLOCK_TEXT_MAX, LED_SPEED_MAX, LED_SPEED_MIN, NumberId, SelectId, SwitchId, TextId,
-    key,
+    ActionId, CLOCK_TEXT_MAX, LED_SPEED_MAX, LED_SPEED_MIN, MOTION_ALLOW_MAX, NumberId, SelectId,
+    SwitchId, TextId, key,
 };
 use esphome_proto::pb::msg;
 use esphome_proto::pb::*;
@@ -30,6 +30,16 @@ fn clock_text(b: &[u8]) -> Option<String> {
         return None;
     }
     Some(s)
+}
+
+fn motion_allow(b: &[u8]) -> Option<String> {
+    let s = lossy(b);
+    let n = s.chars().count();
+    if n > MOTION_ALLOW_MAX as usize {
+        warn!("api: motion allow list too long ({n} chars)");
+        return None;
+    }
+    Some(s.trim().to_owned())
 }
 
 fn va_event(v: u32) -> VaEvent {
@@ -256,11 +266,18 @@ impl super::Server {
 
     fn on_text_cmd(&mut self, payload: &[u8]) {
         let m: TextCommandRequest = decode(payload);
-        if m.key != Some(key::TEXT_CLOCK.get()) {
-            return;
-        }
-        if let Some(s) = clock_text(m.state.as_deref().unwrap_or_default()) {
-            self.emit(ApiEvent::Text(TextId::ClockText, s));
+        let state = m.state.as_deref().unwrap_or_default();
+        let text = match m.key {
+            Some(k) if k == key::TEXT_CLOCK.get() => {
+                clock_text(state).map(|s| (TextId::ClockText, s))
+            }
+            Some(k) if k == key::TEXT_MOTION_ALLOW.get() => {
+                motion_allow(state).map(|s| (TextId::MotionAllow, s))
+            }
+            _ => None,
+        };
+        if let Some((id, s)) = text {
+            self.emit(ApiEvent::Text(id, s));
         }
     }
 

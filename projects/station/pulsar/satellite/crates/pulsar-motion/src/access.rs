@@ -1,4 +1,5 @@
 use std::net::IpAddr;
+use std::sync::{Arc, PoisonError, RwLock};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Access {
@@ -22,11 +23,53 @@ impl Access {
     }
 
     #[must_use]
+    pub fn canonical(&self) -> String {
+        match self {
+            Self::LoopbackOnly => String::new(),
+            Self::Only(peers) => peers
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+        }
+    }
+
+    #[must_use]
     pub fn permits(&self, peer: IpAddr) -> bool {
         match self {
             Self::Only(peers) => peers.contains(&peer.to_canonical()),
             Self::LoopbackOnly => peer.to_canonical().is_loopback(),
         }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SharedAccess(Arc<RwLock<Access>>);
+
+impl SharedAccess {
+    #[must_use]
+    pub fn new(access: Access) -> Self {
+        Self(Arc::new(RwLock::new(access)))
+    }
+
+    pub fn set(&self, access: Access) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = access;
+    }
+
+    #[must_use]
+    pub fn get(&self) -> Access {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    #[must_use]
+    pub fn permits(&self, peer: IpAddr) -> bool {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .permits(peer)
     }
 }
 
@@ -60,5 +103,17 @@ mod tests {
         assert!(!access.permits(ip("10.1.2.3")));
         assert!(!access.permits(ip("fe80::1")));
         assert!(!access.permits(ip("8.8.8.8")));
+    }
+
+    #[test]
+    fn the_shared_list_changes_for_new_connections_and_prints_canonically() {
+        let shared = SharedAccess::default();
+        assert!(!shared.permits(ip("192.0.2.27")));
+        shared.set(Access::parse(Some("192.0.2.27, ::ffff:192.0.2.28")));
+        assert!(shared.permits(ip("192.0.2.27")));
+        assert_eq!(shared.get().canonical(), "192.0.2.27,::ffff:192.0.2.28");
+        shared.set(Access::parse(Some("")));
+        assert!(!shared.permits(ip("192.0.2.27")));
+        assert_eq!(shared.get().canonical(), "");
     }
 }

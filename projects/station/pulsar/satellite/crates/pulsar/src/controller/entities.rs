@@ -190,6 +190,9 @@ impl Controller {
                 bluetooth,
             },
         );
+        self.deps
+            .ha
+            .publish_text(TextId::MotionAllow, &self.motion_access.get().canonical());
     }
 
     fn case_color_option(&self) -> &str {
@@ -375,6 +378,23 @@ impl Controller {
     }
 
     fn on_text(&mut self, id: TextId, value: String) {
+        match id {
+            TextId::ClockText => self.on_clock_text(id, value),
+            TextId::MotionAllow => self.on_motion_allow(&value),
+        }
+    }
+
+    fn on_motion_allow(&mut self, value: &str) {
+        let access = pulsar_motion::Access::parse(Some(value));
+        let canonical = access.canonical();
+        info!("motion: allow list set to [{canonical}]");
+        self.motion_access.set(access);
+        self.deps.ha.publish_text(TextId::MotionAllow, &canonical);
+        self.st.motion_allow = canonical;
+        self.persist();
+    }
+
+    fn on_clock_text(&mut self, id: TextId, value: String) {
         self.deps.display.clock.set_text(value.clone());
         self.deps.ha.publish_text(id, &value);
         let clears_face = !value.is_empty() && self.entity.clock_face != "None";

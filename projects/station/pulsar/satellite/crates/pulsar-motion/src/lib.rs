@@ -8,7 +8,7 @@ mod server;
 mod tap;
 pub mod wire;
 
-pub use access::Access;
+pub use access::{Access, SharedAccess};
 pub use bench::run as bench;
 pub use extract::{Extractor, quantize};
 pub use pcm::SampleFormat;

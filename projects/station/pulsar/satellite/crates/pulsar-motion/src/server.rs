@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use socket2::{SockRef, TcpKeepalive};
 use tracing::{info, warn};
 
-use crate::access::Access;
+use crate::access::SharedAccess;
 use crate::hub::Hub;
 use crate::tap::{MotionTap, Shared};
 use crate::{PATH, priority, wire};
@@ -18,13 +18,13 @@ const HEAD_DEADLINE: Duration = Duration::from_secs(3);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 pub const MAX_CONNECTIONS: usize = 8;
 
-pub fn spawn(port: u16, access: Access) -> io::Result<MotionTap> {
+pub fn spawn(port: u16, access: SharedAccess) -> io::Result<MotionTap> {
     let tap = serve_on(TcpListener::bind(("0.0.0.0", port))?, access)?;
     info!("motion: listening on :{port}{PATH}");
     Ok(tap)
 }
 
-pub fn serve_on(listener: TcpListener, access: Access) -> io::Result<MotionTap> {
+pub fn serve_on(listener: TcpListener, access: SharedAccess) -> io::Result<MotionTap> {
     let (shared, rx) = Shared::new();
     let hub = Hub::new(Arc::clone(&shared));
     thread::Builder::new()
@@ -58,7 +58,7 @@ impl Drop for Slot {
     }
 }
 
-fn serve(listener: &TcpListener, shared: &Arc<Shared>, access: &Access) {
+fn serve(listener: &TcpListener, shared: &Arc<Shared>, access: &SharedAccess) {
     let open = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming().flatten() {
         let admitted = stream

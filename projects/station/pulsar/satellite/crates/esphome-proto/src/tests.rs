@@ -422,7 +422,7 @@ fn entity_key_of(msg_type: u32, payload: &[u8]) -> Option<u32> {
 }
 
 fn fork_only(msg_type: u32, payload: &[u8]) -> bool {
-    const KEYS: [u32; 9] = [
+    const KEYS: [u32; 10] = [
         key::SW_WAKE_EVENT_RECORDING.get(),
         key::SW_WAKE_DRY_RUN.get(),
         key::BUTTON_WAKE_FALSE_ALARM.get(),
@@ -432,10 +432,11 @@ fn fork_only(msg_type: u32, payload: &[u8]) -> bool {
         key::NUMBER_MIC_GAIN.get(),
         key::SW_WAKE_SOUND.get(),
         key::SW_CLOCK_COLON_BLINK.get(),
+        key::TEXT_MOTION_ALLOW.get(),
     ];
     matches!(
         msg_type,
-        msg::LIST_SWITCH | msg::LIST_BUTTON | msg::LIST_SELECT | msg::LIST_NUMBER
+        msg::LIST_SWITCH | msg::LIST_BUTTON | msg::LIST_SELECT | msg::LIST_NUMBER | msg::LIST_TEXT
     ) && entity_key_of(msg_type, payload).is_some_and(|k| KEYS.contains(&k))
 }
 
@@ -514,23 +515,25 @@ fn entity_table_snapshot() {
         keys(&full),
         [
             1, 2, 3, 43, 33, 20, 25, 28, 42, 44, 32, 36, 37, 27, 39, 40, 41, 26, 29, 38, 31, 19, 4,
-            5, 6, 7, 8, 9, 34, 35, 10, 11, 12, 13, 16, 14, 15, 21, 22, 23, 24, 45, 17, 18, 30, 46
+            5, 6, 7, 8, 9, 34, 35, 10, 11, 12, 13, 16, 14, 47, 15, 21, 22, 23, 24, 45, 17, 18, 30,
+            46
         ]
     );
     let minimal = Capabilities::default();
     assert_eq!(
         keys(&minimal),
         [
-            1, 2, 20, 25, 28, 42, 36, 37, 27, 39, 40, 41, 26, 19, 7, 9, 34, 35, 10, 11, 12, 13, 30
+            1, 2, 20, 25, 28, 42, 36, 37, 27, 39, 40, 41, 26, 19, 7, 9, 34, 35, 10, 11, 12, 13, 47,
+            30
         ]
     );
 }
 
 #[test]
-fn table_keys_are_unique_and_cover_1_to_46() {
+fn table_keys_are_unique_and_cover_1_to_47() {
     let mut keys: Vec<u32> = ENTITIES.iter().map(|d| d.key.get()).collect();
     keys.sort_unstable();
-    assert_eq!(keys, (1..=46).collect::<Vec<_>>());
+    assert_eq!(keys, (1..=47).collect::<Vec<_>>());
 }
 
 #[test]
