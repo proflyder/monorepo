@@ -21,6 +21,7 @@ import {
   pullRequestNumber,
   readHistory,
   resolvePrHeadDelta,
+  resolveUnitHistory,
   runNativePromotion,
   runPromotion,
   sameManifestContent,
@@ -1685,4 +1686,131 @@ test("an existing version tag with different bytes is retagged only on request",
   const decision = result.decisions.find((item) => item.tag === "v0.6.50");
   assert.equal(decision.status, "retagged");
   assert.equal(decision.digest, DIGEST_A);
+});
+
+const CANCELLED_COMMIT = "e".repeat(40);
+const CANCELLED_TREE = "f".repeat(40);
+const LATER_HISTORY = [
+  { commit: COMMIT, tree: TREE },
+  { commit: CANCELLED_COMMIT, tree: CANCELLED_TREE },
+  { commit: "9".repeat(40), tree: "8".repeat(40) },
+];
+
+function unitHistoryExec({ tags, diff = "docs/STATE.md\n" }) {
+  return recorder([
+    [isCraneLs, tags.join("\n")],
+    [(command, args) => command === "git" && args[0] === "diff", diff],
+  ]);
+}
+
+test("a unit changed by a cancelled deploy resolves to the merge that built it", async () => {
+  const { calls, exec } = unitHistoryExec({ tags: [`tree-${CANCELLED_TREE}`, "tree-" + "8".repeat(40)] });
+  const compute = async (argv) => {
+    assert.deepEqual(argv.slice(0, 4), ["--base", CANCELLED_COMMIT, "--head", COMMIT]);
+    return { result: { deploySelected: new Set(["android"]), changed: ["docs/STATE.md"] }, entries: { native: [] } };
+  };
+  const result = await resolveUnitHistory({
+    exec,
+    compute,
+    images: ["agent-host"],
+    tree: TREE,
+    commit: COMMIT,
+    unit: "agent-host",
+    history: LATER_HISTORY,
+  });
+  assert.deepEqual(result, { commit: CANCELLED_COMMIT, tree: CANCELLED_TREE, changed: ["docs/STATE.md"] });
+  assert.ok(calls.some(([command, action, , , base]) => command === "git" && action === "diff" && base === CANCELLED_COMMIT));
+});
+
+test("the unit history is skipped when the deploy commit tree is built", async () => {
+  const { exec } = unitHistoryExec({ tags: [`tree-${TREE}`] });
+  const result = await resolveUnitHistory({
+    exec,
+    compute: async () => assert.fail("routing is not needed"),
+    images: ["agent-host"],
+    tree: TREE,
+    commit: COMMIT,
+    unit: "agent-host",
+    history: LATER_HISTORY,
+  });
+  assert.equal(result, null);
+});
+
+test("the unit history refuses a build older than the last change to the unit", async () => {
+  const { exec } = unitHistoryExec({ tags: ["tree-" + "8".repeat(40)], diff: "projects/agent-host/src/main.rs\n" });
+  const result = await resolveUnitHistory({
+    exec,
+    compute: async () => ({
+      result: { deploySelected: new Set(["agent-host"]), changed: ["projects/agent-host/src/main.rs"] },
+      entries: { native: [] },
+    }),
+    images: ["agent-host"],
+    tree: TREE,
+    commit: COMMIT,
+    unit: "agent-host",
+    history: LATER_HISTORY,
+  });
+  assert.match(result.error, /older than the last change to agent-host/);
+});
+
+test("the unit history fails closed when routing fails", async () => {
+  const { exec } = unitHistoryExec({ tags: [`tree-${CANCELLED_TREE}`] });
+  const result = await resolveUnitHistory({
+    exec,
+    compute: async () => {
+      throw new Error("bazel query failed");
+    },
+    images: ["agent-host"],
+    tree: TREE,
+    commit: COMMIT,
+    unit: "agent-host",
+    history: LATER_HISTORY,
+  });
+  assert.match(result.error, /cannot route the delta/);
+});
+
+test("a later merge that skips the unit promotes the build of the cancelled deploy", () => {
+  const ref = imageRef("agent-host");
+  const { calls, exec } = recorder([
+    [(command, args) => isCraneDigest(command, args) && args[1] === `${ref}:tree-${TREE}`, new Error("MANIFEST_UNKNOWN")],
+    [(command, args) => isCraneDigest(command, args) && args[1] === `${ref}:tree-${PR_HEAD_TREE}`, new Error("MANIFEST_UNKNOWN")],
+    [isGhVerify, ""],
+    [isCraneTag, ""],
+    [isCraneDigest, DIGEST_A],
+  ]);
+  const result = planPromotion({
+    images: ["agent-host"],
+    tree: TREE,
+    commit: COMMIT,
+    repository: REPO,
+    exec,
+    allowPrHead: true,
+    unit: "agent-host",
+    prHead: { number: 528, head: PR_HEAD, tree: PR_HEAD_TREE, affectsUnit: false, changed: ["docs/STATE.md"] },
+    unitHistory: { commit: CANCELLED_COMMIT, tree: CANCELLED_TREE, changed: ["docs/STATE.md"] },
+  });
+  assert.equal(result.mode, "prebuilt");
+  assert.equal(result.digests["agent-host"], DIGEST_A);
+  const decision = result.decisions[0];
+  assert.equal(decision.source, CANCELLED_COMMIT);
+  assert.match(decision.detail, /does not affect agent-host/);
+  assert.equal(tagsWritten(calls).length, 2);
+});
+
+test("without a usable unit history the push still refuses to pin", () => {
+  const { calls, exec } = recorder([[isCraneDigest, new Error("MANIFEST_UNKNOWN")]]);
+  const result = planPromotion({
+    images: ["agent-host"],
+    tree: TREE,
+    commit: COMMIT,
+    repository: REPO,
+    exec,
+    allowPrHead: true,
+    unit: "agent-host",
+    prHead: { number: 528, head: PR_HEAD, tree: PR_HEAD_TREE, affectsUnit: false, changed: [] },
+    unitHistory: { error: "the newest build is older than the last change to agent-host" },
+  });
+  assert.equal(result.mode, "build");
+  assert.match(result.decisions[0].detail, /older than the last change/);
+  assert.equal(tagsWritten(calls).length, 0);
 });

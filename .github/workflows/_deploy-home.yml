@@ -477,22 +477,3 @@ jobs:
           ')
           node platform/ci/version.mjs --published "${repository}:latest" --github-output
 
-  deploy-station:
-    name: deploy station
-    needs: [plan, station-version]
-    if: >-
-      !cancelled() &&
-      needs.station-version.result == 'success'
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/_station-deploy.yml
-    with:
-      version: ${{ needs.station-version.outputs.version }}
-      label: ${{ inputs.mode }}
-    secrets:
-      VPN_SERVER: ${{ secrets.VPN_SERVER }}
-      VPN_CERT_P12_B64: ${{ secrets.VPN_CERT_P12_B64 }}
-      VPN_CERT_PASSWORD: ${{ secrets.VPN_CERT_PASSWORD }}
-      OPENBAO_ADDR: ${{ secrets.OPENBAO_ADDR }}
-      OPENBAO_ROLE: ${{ secrets.OPENBAO_ROLE }}
