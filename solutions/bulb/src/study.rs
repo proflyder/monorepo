@@ -50,9 +50,14 @@ thread_local! {static SCRIPT:Vec<Scene>={
  for tick in 1..=1200{s.advance(fixture(tick),None);frames.push(s);}frames
 };}
 pub fn study(t: f32, aspect: f32) -> [f32; 64] {
+    styled(t, aspect, |_| ())
+}
+pub fn styled(t: f32, aspect: f32, style: impl FnOnce(&mut Scene)) -> [f32; 64] {
     let t = t.clamp(0., 12.);
     SCRIPT.with(|frames| {
-        let mut out = frames[(t * 100.).ceil() as usize].sample(t, aspect);
+        let mut scene = frames[(t * 100.).ceil() as usize];
+        style(&mut scene);
+        let mut out = scene.sample(t, aspect);
         out[3] = opacity(t);
         out
     })

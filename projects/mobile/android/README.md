@@ -140,15 +140,19 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   IDLE keeps it); `MotionClient` drops the stream after 4 s of silence and
   `StationMotionFeed` reconnects, and the frame buffer resets when streaming
   stops (pause or hidden hero). Live
-  features drive the scene; when they stop, continuous features are held for
-  50 ticks (0.5 s) while event values (`impact`, `accent`, `section`) are
-  zeroed immediately, then `AmbientControls` takes over with slow per-track
-  bands scaled by play state, volume and palette lightness. This is Bulb's
-  «track found, audio unavailable» mode
-  ([04-platforms](../../../solutions/bulb/04-platforms.md)): palette changes
-  are allowed, beats and tempo stay off; Music Assistant and Spotify expose no
-  BPM or beat grid. The palette comes from the artwork (`androidx.palette`,
-  four swatches written to snapshot slots 48–62).
+  features drive the scene through `Motion.controls`; a tick without a frame
+  calls `Motion.gap()`. Everything after that lives in the Bulb core, the same
+  code the Wallpaper Engine wallpaper runs
+  ([13-unified](../../../solutions/bulb/13-unified.md)): AGC, adaptive beats
+  and accents, the size pulse, a 0.5 s hold without events, a 1.4 s fade into
+  the per-track ambient motion, the palette and its hue rotation. The app only
+  sends the track (`title|artist|album`, playing, volume) and the artwork
+  sampled to 48×48 ARGB (`SampledArtworkLooks`); the core picks the cover
+  palette or one of eight fallback palettes by track and cross-fades in
+  1.5 s. `androidx.palette` is no longer used.
+- **Background reflections**: `BulbRenderer` draws `BulbLayer.spill` (shader
+  `spill.wgsl`) before the bulb in the same `GLSurfaceView`; switch
+  `R.bool.music_bulb_reflections`, default `true`.
 - **Bulb rendering**: one `GLSurfaceView` (GLES 3) per view; `Motion` and
   `BulbLayer` live on its GL thread (Bulb sessions are thread-local; a new GL
   thread gets a fresh native `Motion`). The hero is active only while the tab
@@ -158,8 +162,7 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   or stopping closes the timeline/Motion and `BulbLayer` on the GL thread
   before pausing the surface; recreating them happens on the GL thread again.
   Without GLES 3 or when the JNI library cannot load (Robolectric, old
-  devices) a static poster tinted with the palette's first colour (or the
-  theme) stays in place. See the [Bulb README](../../../solutions/bulb/README.md)
+  devices) the static poster keeps the theme tint. See the [Bulb README](../../../solutions/bulb/README.md)
   and [Android notes](../../../solutions/bulb/README.md#android).
 
 ## App chrome

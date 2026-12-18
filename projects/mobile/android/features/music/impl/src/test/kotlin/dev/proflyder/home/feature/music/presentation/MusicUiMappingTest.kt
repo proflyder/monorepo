@@ -8,7 +8,7 @@ import dev.proflyder.home.feature.music.Artwork
 import dev.proflyder.home.feature.music.MusicFakes
 import dev.proflyder.home.feature.music.PlayerState
 import dev.proflyder.home.feature.music.bulb.ArtworkLook
-import dev.proflyder.home.feature.music.bulb.BulbPalette
+import dev.proflyder.home.feature.music.bulb.ArtworkPixels
 import dev.proflyder.home.feature.music.bulb.BulbScene
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -40,16 +40,16 @@ class MusicUiMappingTest {
 
     @Test
     fun bulbFollowsPlaybackVolumeAndCurrentArtwork() {
-        val palette = BulbPalette(listOf(1, 2, 3, 4))
-        val look = ArtworkLook(Artwork("a1", byteArrayOf(1)), palette)
+        val pixels = ArtworkPixels("a1", 1, intArrayOf(0))
+        val look = ArtworkLook(Artwork("a1", byteArrayOf(1)), pixels)
         val playing = musicUiState(state(MusicFakes.playing), look, UserDrag(), PlayerSheet.EXPANDED, 0)
-        assertEquals(BulbScene(true, 0.35f, "Midnight City|M83|Hurry Up, We're Dreaming", palette), playing.bulb)
+        assertEquals(BulbScene(true, 0.35f, "Midnight City|M83|Hurry Up, We're Dreaming", pixels), playing.bulb)
         assertEquals(PlayerSheet.EXPANDED, playing.sheet)
         val paused = musicUiState(state(MusicFakes.playing.copy(status = PlaybackStatus.PAUSED)), look, UserDrag(volume = 100), PlayerSheet.COLLAPSED, 0)
         assertEquals(false, paused.bulb.playing)
         assertEquals(1f, paused.bulb.loudness, 0f)
         val stale = musicUiState(state(MusicFakes.playing), look.copy(artwork = Artwork("old", byteArrayOf(1))), UserDrag(), PlayerSheet.COLLAPSED, 0)
-        assertNull(stale.bulb.palette)
+        assertNull(stale.bulb.artwork)
     }
 
     @Test

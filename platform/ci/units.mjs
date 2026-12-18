@@ -591,6 +591,7 @@ export const config = {
         test_targets: [
           "//solutions/bulb:unit_tests",
           "//solutions/bulb:motion_tests",
+          "//solutions/bulb:conformance_tests",
           "//solutions/bulb:abi_test",
           "//solutions/bulb:clippy",
           "//solutions/bulb:rustfmt",

@@ -34,6 +34,8 @@
 | [10. Передача в разработку](10-handoff.md) | Первое задание, контрольные времена, порядок работ, результаты и критерии |
 | [11. Журнал](11-decisions.md) | Что принято, чем обосновано и что ещё предстоит доказать |
 | [12. Разрешение](12-resolution.md) | Как динамически менять масштаб и обеспечить нативную детализацию вплоть до 16K |
+| [13. Одно поведение](13-unified.md) | Общий слой ядра для всех поверхностей: AGC, удары, палитры, обрывы данных, отражения, тесты соответствия |
+| [Обои Wallpaper Engine](wallpaper/README.md) | Сборка, установка, свойства, история v1→v3, что осталось |
 
 ### Три условия выпуска
 
@@ -55,14 +57,15 @@ Bulb живёт в `solutions/bulb`: переиспользуемое решен
 
 | Часть | Сборка | CI |
 |---|---|---|
-| Rust-ядро (`src/`, `Cargo.toml`) | член корневого Cargo workspace; Bazel `//solutions/bulb:bulb`, staticlib `:bulb_static`, C-заголовок `:c_api` | юнит `bulb`: `unit_tests`, `motion_tests`, `abi_test` (`tests/abi.c` против staticlib), `clippy`, `rustfmt` |
+| Rust-ядро (`src/`, `Cargo.toml`) | член корневого Cargo workspace; Bazel `//solutions/bulb:bulb`, staticlib `:bulb_static`, C-заголовок `:c_api` | юнит `bulb`: `unit_tests`, `motion_tests`, `conformance_tests` (golden-фикстуры), `abi_test` (`tests/abi.c` против staticlib), `clippy`, `rustfmt` |
 | Android (`android/`) | `//solutions/bulb/android:bulb` — `android_library` с `Motion`, `BulbLayer`, GLSL в `assets/bulb/` и JNI `libbulb_bridge.so` | юнит `bulb-android`: `jni_test` (ELF arm64-v8a и x86_64, экспорт JNI), `apk_test` (фикстура APK) |
 | Web (`web/`, `build.cjs`, `tests/*.cjs`) | вручную, см. ниже | не входит |
+| Обои WE (`wallpaper/`) | `node wallpaper/build.cjs`, см. [README](wallpaper/README.md) | не входит; `tests/conformance.cjs` локально |
 | Windows-хост (`native/`) | отдельный Cargo-проект со своим `Cargo.lock`, исключён из workspace | не входит |
 
 ### Android и поток признаков станции
 
-Музыкальная вкладка приложения `projects/mobile/android` показывает Bulb «Перелив» как hero и подключает `//solutions/bulb/android:bulb`. Поток признаков идёт со станции: Pulsar `pulsar-motion` считает 10 признаков на шаг 10 мс через `bulb::audio::Analyzer` из PCM Sendspin до программной громкости и отдаёт `GET /v1/motion` (порт 8929); `ha-control` из `solutions/ha-bridge` ретранслирует его как `GET /v1/player/motion` с типом `application/x-bulb-motion`; Android принимает пакеты (`MotionFrames`) и подаёт их в `Motion.external()` (`bulb_create(0,0)`), а палитра обложки заменяет слоты снимка 48–62. Без потока `AmbientControls` строит медленные признаки из состояния плеера и громкости станции, `impact`/`accent` при этом нулевые. Подробности интеграции — [projects/mobile/android/README.md](../../projects/mobile/android/README.md), протокол — [pulsar-motion](../../projects/station/pulsar/docs/architecture.md#pulsar-motion).
+Музыкальная вкладка приложения `projects/mobile/android` показывает Bulb «Перелив» как hero и подключает `//solutions/bulb/android:bulb`. Поток признаков идёт со станции: Pulsar `pulsar-motion` считает 10 признаков на шаг 10 мс через `bulb::audio::Analyzer` из PCM Sendspin до программной громкости и отдаёт `GET /v1/motion` (порт 8929); `ha-control` из `solutions/ha-bridge` ретранслирует его как `GET /v1/player/motion` с типом `application/x-bulb-motion`; Android принимает пакеты (`MotionFrames`) и подаёт их в `Motion.external()` (`bulb_create(0,0)`); на тике без кадра вызывается `bulb_gap`. Обложка уходит в ядро пикселями 48×48, палитру, удержание и ambient считает ядро ([13-unified](13-unified.md)). Подробности интеграции — [projects/mobile/android/README.md](../../projects/mobile/android/README.md), протокол — [pulsar-motion](../../projects/station/pulsar/docs/architecture.md#pulsar-motion).
 
 Проверки локально:
 
@@ -81,7 +84,7 @@ CI запускает только Bazel-цели `bulb` и `bulb-android`; бр
 
 ### Web
 
-Сборка Web в монорепо из `solutions/bulb`: при подготовленных внешних требованиях прежней среды (цель `wasm32-unknown-unknown` из `rust-toolchain.toml`, `naga-cli` 31.0.1; для тестов `playwright-core@1.66.0` и Chrome; установка вне этой инструкции) выполнить `CARGO_TARGET_DIR=target node build.cjs`, PowerShell однократно: `cmd /c "set CARGO_TARGET_DIR=target&& node build.cjs"`. Команда собирает `dist/` (плеер, `bulb.mjs`, `Bulb-View.html`, GLSL). Переменная обязательна на этой команде: в монорепо Cargo по умолчанию пишет wasm в корневой `target/`, а `build.cjs` читает `solutions/bulb/target/wasm32-unknown-unknown/release/bulb.wasm`. Браузерные тесты `tests/*.cjs` запускаются вручную по [инструкции](IMPLEMENTATION.md); `dist/` игнорируется Git. После изменения `shaders/*.wgsl` пересобрать и скопировать GLSL из `dist/` в `android/src/main/assets/bulb/`.
+Сборка Web в монорепо из `solutions/bulb`: при подготовленных внешних требованиях прежней среды (цель `wasm32-unknown-unknown` из `rust-toolchain.toml`, `naga-cli` 31.0.1; для тестов `playwright-core@1.66.0` и Chrome; установка вне этой инструкции) выполнить `CARGO_TARGET_DIR=target node build.cjs`, PowerShell однократно: `cmd /c "set CARGO_TARGET_DIR=target&& node build.cjs"`. Команда собирает `dist/` (плеер, `bulb.mjs`, `Bulb-View.html`, GLSL). Переменная обязательна на этой команде: в монорепо Cargo по умолчанию пишет wasm в корневой `target/`, а `build.cjs` читает `solutions/bulb/target/wasm32-unknown-unknown/release/bulb.wasm`. Браузерные тесты `tests/*.cjs` запускаются вручную по [инструкции](IMPLEMENTATION.md); `dist/` игнорируется Git. После изменения `shaders/*.wgsl` пересобрать и скопировать GLSL из `dist/` в `android/src/main/assets/bulb/`. Эти файлы — единственная сгенерированная копия GLSL в Git: из неё же собираются обои. Вывод `naga-cli` 31.0.1 и crate `naga` 31.0.1 (`back::glsl`, ES 300, опции по умолчанию) совпадает побайтно.
 
 ### Отличия от исходной копии
 

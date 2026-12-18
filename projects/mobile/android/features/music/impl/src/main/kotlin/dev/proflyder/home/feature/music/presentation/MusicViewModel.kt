@@ -15,7 +15,7 @@ import dev.proflyder.home.feature.music.bulb.MotionFrames
 import dev.proflyder.home.feature.music.data.StationMotionFeed
 import dev.proflyder.home.core.runtime.IoDispatcher
 import dev.proflyder.home.feature.music.bulb.ArtworkLooks
-import dev.proflyder.home.feature.music.bulb.PaletteArtworkLooks
+import dev.proflyder.home.feature.music.bulb.SampledArtworkLooks
 import kotlinx.coroutines.CoroutineDispatcher
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
@@ -47,7 +47,7 @@ internal class MusicViewModel(
     motionClient: MotionClient,
     private val sheets: PlayerSheetState,
 ) : StateViewModel<MusicUiState, MusicIntent, MusicEvent>(MusicUiState()) {
-    private val looks: ArtworkLooks = PaletteArtworkLooks(dispatcher)
+    private val looks: ArtworkLooks = SampledArtworkLooks(dispatcher)
     private val drag = MutableStateFlow(UserDrag())
     private val heroShown = MutableStateFlow(false)
 

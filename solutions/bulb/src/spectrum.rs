@@ -1,0 +1,91 @@
+pub const BANDS: usize = 64;
+pub const INPUT: usize = BANDS * 2;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spectrum {
+    prev: [f32; BANDS],
+    tone: f32,
+    brightness: f32,
+    flux: f32,
+}
+
+impl Default for Spectrum {
+    fn default() -> Self {
+        Self {
+            prev: [0.; BANDS],
+            tone: 0.,
+            brightness: 0.,
+            flux: 0.,
+        }
+    }
+}
+
+fn positive(v: f32) -> f32 {
+    if v.is_finite() && v > 0. {
+        v
+    } else {
+        0.
+    }
+}
+
+impl Spectrum {
+    pub fn push(&mut self, input: &[f32]) -> Option<[f32; 10]> {
+        if input.len() < INPUT {
+            return None;
+        }
+        let mut bands = [0f32; BANDS];
+        for (i, band) in bands.iter_mut().enumerate() {
+            let l = positive(input[i]);
+            let r = positive(input[BANDS + i]);
+            let stereo = ((l * l + r * r) * 0.5).sqrt();
+            *band = stereo / (1. + stereo);
+        }
+        let mean = |range: std::ops::Range<usize>| {
+            let n = range.len() as f32;
+            bands[range].iter().sum::<f32>() / n
+        };
+        let low = mean(0..8);
+        let body = mean(8..24);
+        let air = mean(36..64);
+        let rms = (bands.iter().map(|b| b * b).sum::<f32>() / BANDS as f32).sqrt();
+        let total: f32 = bands.iter().sum();
+        let weighted: f32 = bands.iter().enumerate().map(|(i, b)| b * i as f32).sum();
+        let centroid = if total > 1e-5 {
+            weighted / total / (BANDS - 1) as f32
+        } else {
+            self.tone
+        };
+        self.tone += (centroid - self.tone) * 0.22;
+        let brightness = if rms > 1e-5 {
+            (air / rms).clamp(0., 1.).powf(1.1)
+        } else {
+            0.
+        };
+        self.brightness += (brightness - self.brightness) * 0.3;
+        let rising = bands
+            .iter()
+            .zip(&self.prev)
+            .map(|(b, p)| (b - p).max(0.).powi(2))
+            .sum::<f32>()
+            / BANDS as f32;
+        self.prev = bands;
+        let flux = 1. - (-rising.sqrt() * 9.).exp();
+        self.flux += (flux - self.flux) * 0.4;
+        Some([
+            1. - (-low * 4.2).exp(),
+            1. - (-body * 4.2).exp(),
+            1. - (-air * 5.6).exp(),
+            1. - (-rms * 3.1).exp(),
+            self.tone.clamp(0., 1.),
+            self.brightness.clamp(0., 1.),
+            self.flux.clamp(0., 1.),
+            0.,
+            0.,
+            0.,
+        ])
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}

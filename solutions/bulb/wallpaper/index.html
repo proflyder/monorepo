@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:">
+<meta name="theme-color" content="#06030e">
+<title>Bulb</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--ink:#f4efff;--orb:min(66vh,56vw);--song:min(3.5vh,5.8vw);--artist:min(1.7vh,2.8vw);--wave-w:clamp(320px,78vw,1120px);--wave-h:min(14vh,132px);color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;overflow:hidden;background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue","Segoe UI",Arial,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
+[hidden]{display:none!important}
+.stage{position:fixed;inset:0;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse 74% 84% at 50% 38%,#120a28 0%,#080413 42%,#04020a 100%);transition:background-color .6s ease}
+body.black .stage{background:#000}
+.bg{position:absolute;inset:-12%;z-index:0;pointer-events:none;background:radial-gradient(ellipse 34% 42% at 50% 35%,rgba(121,76,255,.34) 0%,rgba(83,44,205,.15) 42%,transparent 74%),radial-gradient(ellipse 24% 30% at 39% 46%,rgba(58,228,220,.13) 0%,transparent 72%),radial-gradient(ellipse 26% 34% at 62% 43%,rgba(200,131,255,.15) 0%,transparent 72%),radial-gradient(ellipse 58% 48% at 50% 34%,rgba(61,28,145,.18) 0%,transparent 70%);filter:blur(10px);transition:opacity .6s ease;animation:breathe 11s ease-in-out infinite alternate}
+@keyframes breathe{from{opacity:.82;transform:scale(.985)}to{opacity:1;transform:scale(1.02)}}
+body.black .bg{opacity:0;animation:none}
+.vignette{position:absolute;inset:0;z-index:2;pointer-events:none;background:radial-gradient(ellipse 72% 78% at 50% 42%,transparent 42%,rgba(2,1,7,.5) 100%)}
+.orb-wrap{position:absolute;z-index:1;left:50%;top:37%;width:var(--orb);height:var(--orb);transform:translate(-50%,-50%);pointer-events:none}
+#spill{position:absolute;inset:0;z-index:1;width:100%;height:100%;pointer-events:none;opacity:0;transition:opacity .9s ease}
+body.gl.reflections #spill{opacity:1}
+#orb{display:block;width:100%;height:100%;opacity:0;transition:opacity .9s ease}
+body.gl #orb{opacity:1}
+.diag{position:fixed;z-index:10;left:clamp(10px,1.6vw,22px);bottom:clamp(10px,1.6vw,22px);display:none;margin:0;padding:6px 9px;border-radius:7px;background:rgba(6,3,18,.62);color:rgba(234,228,255,.86);font:500 11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.01em;white-space:pre;pointer-events:none}
+body.diagnostics .diag{display:block}
+.copy{position:absolute;inset:0;z-index:3;pointer-events:none;text-align:center;opacity:0;visibility:hidden;transition:opacity .55s ease,visibility .55s ease}
+body.demo .copy,body.wallpaper.has-media:not(.media-stopped) .copy{opacity:1;visibility:visible}
+.song{position:absolute;left:0;right:0;top:68%;margin:0;padding:0 7vw;font-size:var(--song);line-height:1.15;font-weight:600;letter-spacing:-.025em;color:rgba(247,243,255,.98);text-shadow:0 4px 24px rgba(5,2,15,.75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.artist{position:absolute;left:0;right:0;top:75%;margin:0;padding:0 7vw 0 calc(7vw + .42em);font-size:var(--artist);line-height:1;font-weight:500;letter-spacing:.42em;color:rgba(214,198,248,.82);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#wave{position:absolute;z-index:4;left:50%;top:82%;width:var(--wave-w);height:var(--wave-h);transform:translateX(-50%);overflow:visible;pointer-events:none}
+.theme{position:fixed;z-index:9;top:clamp(14px,2.2vw,34px);right:clamp(14px,2.4vw,38px);display:none;align-items:center;gap:8px;padding:8px 4px;border:0;border-radius:0;background:transparent;color:rgba(224,216,248,.52);font:500 clamp(11px,.86vw,13px)/1 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;letter-spacing:.04em;cursor:pointer;opacity:.62;transition:opacity .25s ease,color .25s ease;-webkit-tap-highlight-color:transparent}
+body.demo .theme{display:inline-flex}
+.theme:hover,.theme:focus-visible{opacity:1;color:rgba(244,238,255,.94);outline:none}
+.theme:focus-visible .theme-mark{box-shadow:0 0 0 3px rgba(190,165,255,.3),0 0 12px rgba(150,120,255,.7)}
+.theme-mark{width:9px;height:9px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff 0 18%,#a6f5ea 30%,#8f6dff 68%,#2b166b 100%);box-shadow:0 0 10px rgba(140,110,255,.8);transition:background .4s ease,box-shadow .4s ease,transform .4s ease}
+body.black .theme-mark{background:#fff;box-shadow:0 0 8px rgba(255,255,255,.55);transform:scale(.82)}
+@media (prefers-reduced-motion:reduce){.bg{animation:none}}
+</style>
+</head>
+<body>
+<main class="stage">
+<div class="bg" aria-hidden="true"></div>
+<canvas id="spill" aria-hidden="true"></canvas>
+<div class="vignette" aria-hidden="true"></div>
+<div class="orb-wrap">
+<canvas id="orb" width="300" height="300" role="img" aria-label="Анимация Bulb"></canvas>
+</div>
+<div class="copy" aria-hidden="true">
+<p class="song"></p>
+<p class="artist" hidden></p>
+</div>
+<canvas id="wave" width="1040" height="96" aria-hidden="true"></canvas>
+<div class="diag" id="diag" hidden></div>
+</main>
+<button class="theme" id="theme" type="button" aria-pressed="false" aria-label="Переключить на чисто чёрный фон"><span class="theme-mark" aria-hidden="true"></span><span id="theme-label">Чёрный фон</span></button>
+<script>
+/*BUNDLE*/
+</script>
+</body>
+</html>
