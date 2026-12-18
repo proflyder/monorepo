@@ -1,0 +1,130 @@
+{
+ "v": 1,
+ "status": "ok",
+ "generatedAt": 1795129665,
+ "hosts": [
+  {
+   "id": "pve",
+   "kind": "host",
+   "status": "ok",
+   "up": true,
+   "cpu": 0.234,
+   "mem": 0.625,
+   "disk": 0.6,
+   "temp": 61,
+   "uptime": 1491534
+  },
+  {
+   "id": "bb",
+   "kind": "ct",
+   "status": "ok",
+   "up": true,
+   "cpu": 0.02,
+   "mem": 0.3,
+   "disk": 0.188,
+   "uptime": 200000
+  },
+  {
+   "id": "haos",
+   "kind": "vm",
+   "status": "ok",
+   "up": true,
+   "cpu": 0.05,
+   "mem": 0.525,
+   "uptime": 1490000
+  },
+  {
+   "id": "lab-k3s",
+   "kind": "vm",
+   "status": "ok",
+   "up": true,
+   "cpu": 0.31,
+   "mem": 0.75,
+   "uptime": 1490100
+  },
+  {
+   "id": "vpn",
+   "kind": "ct",
+   "status": "ok",
+   "up": true,
+   "cpu": 0.01,
+   "mem": 0.2,
+   "disk": 0.15,
+   "uptime": 1490000
+  }
+ ],
+ "k8s": {
+  "status": "ok",
+  "pods": 42,
+  "notReady": 0,
+  "problems": []
+ },
+ "flux": {
+  "status": "ok",
+  "total": 9,
+  "notReady": 0,
+  "names": []
+ },
+ "alerts": {
+  "status": "ok",
+  "available": true,
+  "count": 0,
+  "items": []
+ },
+ "backup": {
+  "status": "ok",
+  "ageSeconds": 64800
+ },
+ "vpn": {
+  "status": "ok",
+  "up": true
+ },
+ "station": {
+  "status": "ok",
+  "up": true,
+  "version": "v0.5.1020",
+  "wakeModel": "w192 v33",
+  "motion": true,
+  "temp": 59,
+  "uptime": 4000
+ },
+ "weather": {
+  "place": "Testgrad",
+  "temp": -8.0,
+  "feels": -13.0,
+  "condition": "snow",
+  "day": false,
+  "next": [
+   {
+    "hour": 22,
+    "temp": -8,
+    "condition": "snow"
+   },
+   {
+    "hour": 23,
+    "temp": -9,
+    "condition": "snow"
+   },
+   {
+    "hour": 0,
+    "temp": -9,
+    "condition": "cloudy"
+   },
+   {
+    "hour": 1,
+    "temp": -10,
+    "condition": "partly"
+   },
+   {
+    "hour": 2,
+    "temp": -11,
+    "condition": "clear"
+   },
+   {
+    "hour": 3,
+    "temp": -12,
+    "condition": "clear"
+   }
+  ]
+ }
+}

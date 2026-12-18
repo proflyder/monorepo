@@ -1,0 +1,85 @@
+{
+ "flux": {
+  "status": "success",
+  "data": {
+   "resultType": "vector",
+   "result": [
+    {
+     "metric": {
+      "name": "flux-system",
+      "ready": "True"
+     },
+     "value": [
+      1795129665.4,
+      "1"
+     ]
+    },
+    {
+     "metric": {
+      "name": "platform",
+      "ready": "True"
+     },
+     "value": [
+      1795129665.4,
+      "1"
+     ]
+    },
+    {
+     "metric": {
+      "name": "apps",
+      "ready": "False"
+     },
+     "value": [
+      1795129665.4,
+      "1"
+     ]
+    },
+    {
+     "metric": {
+      "name": "observability",
+      "ready": "True"
+     },
+     "value": [
+      1795129665.4,
+      "1"
+     ]
+    }
+   ]
+  }
+ },
+ "backup": {
+  "status": "success",
+  "data": {
+   "resultType": "vector",
+   "result": [
+    {
+     "metric": {},
+     "value": [
+      1795129665.4,
+      "100800"
+     ]
+    }
+   ]
+  }
+ },
+ "wake": {
+  "status": "success",
+  "data": {
+   "resultType": "vector",
+   "result": [
+    {
+     "metric": {
+      "__name__": "pulsar_wake_model_info",
+      "job": "station",
+      "model": "w192",
+      "version": "v33"
+     },
+     "value": [
+      1795129665.4,
+      "1"
+     ]
+    }
+   ]
+  }
+ }
+}

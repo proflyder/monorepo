@@ -411,6 +411,7 @@
     }
     const progress = wallpaperMode ? timelineProgress(now) : (animationTime % trackLoop) / trackLoop;
     drawWave(animationTime, progress, wallpaperMode, colors);
+    if (window.bulbHud) window.bulbHud.palette(colors, now);
     if (diagnosticsOn) updateDiagnostics(elapsed);
   }
 
@@ -462,6 +463,7 @@
     const next = Boolean(value);
     if (paused === next) return;
     paused = next;
+    if (window.bulbHud) window.bulbHud.setPaused(next);
     lastDrawAt = 0;
     nextTickAt = 0;
   }
@@ -522,6 +524,7 @@
       if (properties.blackbackground) setBlackBackground(flag(properties.blackbackground.value));
       if (properties.diagnostics) setDiagnostics(flag(properties.diagnostics.value));
       if (properties.reflections) setReflections(flag(properties.reflections.value));
+      if (window.bulbHud) window.bulbHud.apply(properties);
     }
   };
 

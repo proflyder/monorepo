@@ -1,0 +1,148 @@
+{
+ "v": 1,
+ "status": "critical",
+ "generatedAt": 1795129665,
+ "hosts": [
+  {
+   "id": "pve",
+   "kind": "host",
+   "status": "ok",
+   "up": true,
+   "cpu": 0.234,
+   "mem": 0.625,
+   "disk": 0.6,
+   "temp": 61,
+   "uptime": 1491534
+  },
+  {
+   "id": "bb",
+   "kind": "ct",
+   "status": "ok",
+   "up": true,
+   "cpu": 0.02,
+   "mem": 0.3,
+   "disk": 0.188,
+   "uptime": 200000
+  },
+  {
+   "id": "haos",
+   "kind": "vm",
+   "status": "ok",
+   "up": true,
+   "cpu": 0.05,
+   "mem": 0.525,
+   "uptime": 1490000
+  },
+  {
+   "id": "lab-k3s",
+   "kind": "vm",
+   "status": "ok",
+   "up": true,
+   "cpu": 0.31,
+   "mem": 0.75,
+   "uptime": 1490100
+  },
+  {
+   "id": "vpn",
+   "kind": "ct",
+   "status": "critical",
+   "up": false,
+   "disk": 0.15
+  }
+ ],
+ "k8s": {
+  "status": "critical",
+  "pods": 42,
+  "notReady": 1,
+  "problems": [
+   "currency-bot/currency-bot-6c"
+  ]
+ },
+ "flux": {
+  "status": "warning",
+  "total": 9,
+  "notReady": 1,
+  "names": [
+   "apps"
+  ]
+ },
+ "alerts": {
+  "status": "critical",
+  "available": true,
+  "count": 4,
+  "items": [
+   {
+    "name": "PodRestartingFrequently",
+    "severity": "critical"
+   },
+   {
+    "name": "VzdumpBackupStale",
+    "severity": "warning"
+   },
+   {
+    "name": "FluxKustomizationNotReady",
+    "severity": "warning"
+   },
+   {
+    "name": "PinsStale",
+    "severity": "warning"
+   }
+  ]
+ },
+ "backup": {
+  "status": "warning",
+  "ageSeconds": 118800
+ },
+ "vpn": {
+  "status": "critical",
+  "up": false
+ },
+ "station": {
+  "status": "warning",
+  "up": true,
+  "version": "v0.5.1020",
+  "wakeModel": "w192 v33",
+  "motion": false,
+  "temp": 59,
+  "uptime": 4000
+ },
+ "weather": {
+  "place": "Testgrad",
+  "temp": 4.0,
+  "feels": 1.0,
+  "condition": "rain",
+  "day": true,
+  "next": [
+   {
+    "hour": 14,
+    "temp": 4,
+    "condition": "rain"
+   },
+   {
+    "hour": 15,
+    "temp": 5,
+    "condition": "rain"
+   },
+   {
+    "hour": 16,
+    "temp": 5,
+    "condition": "drizzle"
+   },
+   {
+    "hour": 17,
+    "temp": 3,
+    "condition": "cloudy"
+   },
+   {
+    "hour": 18,
+    "temp": 2,
+    "condition": "cloudy"
+   },
+   {
+    "hour": 19,
+    "temp": 1,
+    "condition": "fog"
+   }
+  ]
+ }
+}
