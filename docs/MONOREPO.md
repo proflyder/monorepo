@@ -20,6 +20,7 @@ solutions/               переиспользуемые решения
   agent-host/            оболочка ассистента поверх CLI-агента
   wakegrant/             одноразовые гранты входа для WoL-машины
   windows-logon-provider/ Windows Credential Provider (Rust, Bazel)
+  bulb/                  библиотека визуализации музыки: Rust-ядро, C ABI, Android, web
   heartbeat/             внешний dead-man switch (Cloudflare Worker)
   bb-home-dispatcher/    плагин bb: исполнитель голосовых команд
   bb-profiles/           плагин bb: изолированные профили
@@ -57,6 +58,7 @@ platform/                Bazel/toolchains, CI, deploy-инструменты, qu
 | Pulsar, BLE gateway, станционные helper'ы | Rust (`rules_rust`, zig cross) |
 | Windows logon provider | Rust (`windows-bindgen`, zig `x86_64-pc-windows-gnu`, решение 39) |
 | `projects/mobile/android`, `platform/android/tools` | Kotlin (Views, Metro DI, single Activity) |
+| `solutions/bulb` | Rust-ядро и C ABI; Android-обвязка Kotlin + JNI на C (`rules_android_ndk`); web-плеер JS |
 | `solutions/heartbeat` | JavaScript ES modules (Cloudflare Workers, без npm) |
 | плагины bb | JavaScript/TypeScript |
 | CI-обвязка (`platform/ci`, `platform/quality`) | JavaScript (`node --test`, без npm) |
@@ -92,6 +94,10 @@ rust-toolchain.toml  канал 1.99.1 и targets всех Rust-целей
   `rust_clippy_test` линтуют одно и то же.
 - После добавления зависимости: `Cargo.toml`/`Cargo.lock`, затем
   `CARGO_BAZEL_REPIN=1 bazel build ...`, затем `bazel build` и `bazel test`.
+- Android-платформы `//platform/android:arm64-v8a` и `:x86_64` названы по
+  ABI: rules_android берёт имя платформы как каталог `lib/<имя>/` в APK.
+  Rust-цели для телефона (`aarch64-linux-android`, `x86_64-linux-android`)
+  собираются staticlib и линкуются NDK в JNI `.so` (`solutions/bulb/android`).
 - Pulsar и BLE gateway собираются для станции герметичным zig cc-toolchain
   (`platform/bazel/zig`, `aarch64_linux`/`armhf_linux`); цели Linux-only, на
   macOS пропускаются.

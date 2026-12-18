@@ -1,0 +1,85 @@
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rust_static_library", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+PACKAGE_VERSION = "0.3.2"
+
+CORE_SRCS = glob(["src/**/*.rs"])
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rust_library(
+    name = "bulb",
+    srcs = CORE_SRCS,
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    lint_config = ":workspace_lints",
+    version = PACKAGE_VERSION,
+)
+
+rust_static_library(
+    name = "bulb_static",
+    srcs = CORE_SRCS,
+    crate_name = "bulb",
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    lint_config = ":workspace_lints",
+    version = PACKAGE_VERSION,
+)
+
+cc_library(
+    name = "c_api",
+    hdrs = ["include/bulb.h"],
+    strip_include_prefix = "include",
+    deps = [":bulb_static"],
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    crate = ":bulb",
+    edition = "2021",
+    lint_config = ":workspace_lints",
+)
+
+rust_test(
+    name = "motion_tests",
+    size = "small",
+    srcs = ["tests/motion.rs"],
+    edition = "2021",
+    lint_config = ":workspace_lints",
+    deps = [":bulb"],
+)
+
+cc_test(
+    name = "abi_test",
+    size = "small",
+    srcs = ["tests/abi.c"],
+    copts = ["-UNDEBUG"],
+    linkopts = ["-lm"],
+    deps = [":c_api"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = [
+        ":bulb",
+        ":motion_tests",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = [
+        ":bulb",
+        ":motion_tests",
+    ],
+)

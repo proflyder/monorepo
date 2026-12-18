@@ -580,7 +580,7 @@ test("real repo: the Android-only bazelrc selects only android units", () => {
   assert.equal(result.routes.android.mode, "all");
   assert.deepEqual(
     result.routes.android.units.map((unit) => unit.id),
-    ["android-app", "kotlin-shared"],
+    ["android-app", "kotlin-shared", "bulb-android"],
   );
   for (const platform of ["bazel", "python", "js", "native"]) {
     assert.deepEqual(result.routes[platform].units, [], platform);
@@ -593,7 +593,7 @@ test("real repo: lint rule change runs every android unit including lint in andr
   assert.equal(result.routes.android.mode, "all");
   assert.deepEqual(
     result.routes.android.units.map((unit) => unit.id),
-    ["android-app", "kotlin-shared"],
+    ["android-app", "kotlin-shared", "bulb-android"],
   );
   const entry = affected
     .matrixEntries(result, config)
@@ -606,7 +606,7 @@ test("real repo: lint rule change runs every android unit including lint in andr
     artifact: "",
     artifact_name: "",
     sdk_packages: "cmdline-tools;23.0 ndk;28.2.13676358",
-    universe: "//packages/kotlin/... + //projects/mobile/android/...",
+    universe: "//packages/kotlin/... + //projects/mobile/android/... + //solutions/bulb/android/...",
   });
 });
 
@@ -2009,6 +2009,7 @@ test("module routing: native-only edit reaches native and every Rust Bazel unit"
     "ha-bridge",
     "ble-gateway",
     "proto",
+    "bulb",
     "pulsar-bazel",
     "ha-config-sync",
     "agent-host",

@@ -162,7 +162,7 @@ scrolls under the bar, the pinned room and the bar share one glass rect).
 Prerequisites: macOS/Linux, JDK 21, Android SDK platform 36 and build-tools
 36.0.0, NDK `28.2.13676358` (`ANDROID_HOME`, `ANDROID_NDK_HOME` or `ndk/`
 under the SDK), tools from `mise.toml`. The APK targets `arm64-v8a` via
-`//platform/android:android_arm64`. Root contract is `MODULE.bazel`: no
+`//platform/android:arm64-v8a`. Root contract is `MODULE.bazel`: no
 Gradle, no `WORKSPACE`.
 
 ```sh

@@ -582,6 +582,40 @@ export const config = {
     },
 
     {
+      id: "bulb",
+      platform: "bazel",
+      title: "solutions/bulb (Rust music-visualization core, C ABI, tests, fmt, clippy)",
+      paths: ["solutions/bulb/**"],
+      bazel: {
+        roots: ["//solutions/bulb"],
+        test_targets: [
+          "//solutions/bulb:unit_tests",
+          "//solutions/bulb:motion_tests",
+          "//solutions/bulb:abi_test",
+          "//solutions/bulb:clippy",
+          "//solutions/bulb:rustfmt",
+        ],
+        build_targets: ["//solutions/bulb:all"],
+      },
+    },
+
+    {
+      id: "bulb-android",
+      platform: "android",
+      title: "solutions/bulb/android (Bulb Android library, JNI bridge built from source)",
+      paths: ["solutions/bulb/**"],
+      bazel: {
+        roots: ["//solutions/bulb/android"],
+        test_targets: [
+          "//solutions/bulb/android:jni_test",
+          "//solutions/bulb/android:apk_test",
+        ],
+        build_targets: ["//solutions/bulb/android:bulb"],
+        sdk_packages: ["cmdline-tools;23.0", "ndk;28.2.13676358"],
+      },
+    },
+
+    {
       id: "pulsar-bazel",
       platform: "bazel",
       title: "projects/station/pulsar (Rust host build, tests, fmt, clippy)",

@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.18)
+project(bulb_bridge C)
+add_library(core STATIC IMPORTED)
+set_target_properties(core PROPERTIES IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/../../../prebuilt/${ANDROID_ABI}/libbulb.a")
+add_library(bulb_bridge SHARED bridge.c)
+target_link_options(bulb_bridge PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--exclude-libs,ALL")
+target_link_libraries(bulb_bridge PRIVATE core android log dl m)

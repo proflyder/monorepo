@@ -92,8 +92,10 @@ rust.toolchain(
         ],
     },
     extra_target_triples = [
+        "aarch64-linux-android",
         "aarch64-unknown-linux-gnu",
         "armv7-unknown-linux-gnueabihf",
+        "x86_64-linux-android",
         "x86_64-pc-windows-gnu",
     ],
     versions = ["1.99.1"],
