@@ -37,6 +37,7 @@ internal data class ScenarioEditorDestination(
 class ScenariosFeatureEntry : FeatureEntry {
     override val id: String = "scenarios"
     override val order: Int = 1
+    override val isTab: Boolean = false
     override val module: AppModule = AppModule.SCENARIOS
     override val titleRes: Int = R.string.scenarios_title
     override val iconRes: Int = R.drawable.scenarios_ic_tab

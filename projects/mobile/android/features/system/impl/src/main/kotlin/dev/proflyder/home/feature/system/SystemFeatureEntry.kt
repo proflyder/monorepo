@@ -40,6 +40,7 @@ internal data class SystemDetailDestination(val section: SystemSection) : Destin
 class SystemFeatureEntry : FeatureEntry {
     override val id: String = "system"
     override val order: Int = 3
+    override val isTab: Boolean = false
     override val module: AppModule = AppModule.SYSTEM
     override val titleRes: Int = R.string.system_title
     override val iconRes: Int = R.drawable.system_ic_tab

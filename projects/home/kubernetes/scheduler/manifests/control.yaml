@@ -54,6 +54,8 @@ spec:
               value: scenario
             - name: CONTROL_TOGGLES
               value: '[{"id":"toggle.komp_lock","title":"Блокировка","icon":"lock","state":"binary_sensor.komp_razblokirovan","on":"button.komp_lock","off":"button.komp_unlock","visibleWhen":{"entry":"switch.komp","state":"on"}}]'
+            - name: CONTROL_PLAYER_ENTITY
+              value: media_player.iandeks_stantsiia_midi
             - name: CONTROL_LISTEN
               value: 0.0.0.0:8099
             - name: CONTROL_EXECUTE
