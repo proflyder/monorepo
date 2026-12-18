@@ -5,13 +5,13 @@ metadata:
   namespace: flux-system
   annotations:
     proflyder.dev/source: "initial pin from live cluster 2026-11-10"
-    proflyder.dev/source-commit: "e9a95dd18343cd922448076081a1851d89abf74f"
-    proflyder.dev/source-tree: "ca3d64bd4adc6177651bcbd6f87cb28514d266d4"
-    proflyder.dev/verified-at: "2026-12-18T12:22:27Z"
-    proflyder.dev/run: "https://github.com/proflyder/monorepo/actions/runs/50293141163"
+    proflyder.dev/source-commit: "aa77640477f2cd21185e9175eeb5df2c29f67271"
+    proflyder.dev/source-tree: "99411b4cac23d9df3738d8571e1f6f38dfd409df"
+    proflyder.dev/verified-at: "2026-12-18T13:22:11Z"
+    proflyder.dev/run: "https://github.com/proflyder/monorepo/actions/runs/50303848199"
 data:
   AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host@sha256:54181aabfce38b421d2a56f90567db75d0995a7584a8cd1fd51ad4e44250dece"
-  BUILD_ID: "e9a95dd18343"
+  BUILD_ID: "aa77640477f2"
   CURRENCY_BOT_IMAGE: "ghcr.io/proflyder/currency-bot@sha256:7e46ed70b912e5ff9d469d757a8d1604a3fbb33f227f227d4be26a09d919a503"
   HA_BRIDGE_IMAGE: "ghcr.io/proflyder/ha-bridge@sha256:7daf991bc888359a037ce6a01bc5dbeb7a4146b0a94e328236e16ab7c14a4718"
   HA_CONFIG_SYNC_IMAGE: "ghcr.io/proflyder/ha-config-sync@sha256:5e2818f1bca7cebfc165d462f3e63d7a699899f3ea59d988529f061d6c4f6b60"
