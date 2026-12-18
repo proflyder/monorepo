@@ -2,6 +2,7 @@ package dev.proflyder.home.feature.music.presentation
 
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.feature.music.Artwork
+import dev.proflyder.home.feature.music.bulb.BulbScene
 
 internal enum class MusicMode {
     LOADING,
@@ -36,6 +37,11 @@ internal data class VolumeUi(
     val enabled: Boolean = false,
 )
 
+internal enum class PlayerSheet {
+    COLLAPSED,
+    EXPANDED,
+}
+
 internal data class MusicUiState(
     val mode: MusicMode = MusicMode.LOADING,
     val failure: RemoteFailure? = null,
@@ -44,6 +50,8 @@ internal data class MusicUiState(
     val transport: TransportUi = TransportUi(),
     val progress: ProgressUi = ProgressUi(),
     val volume: VolumeUi = VolumeUi(),
+    val sheet: PlayerSheet = PlayerSheet.COLLAPSED,
+    val bulb: BulbScene = BulbScene(),
 )
 
 internal sealed interface MusicIntent {
@@ -51,6 +59,8 @@ internal sealed interface MusicIntent {
     data object Next : MusicIntent
     data object Previous : MusicIntent
     data object Retry : MusicIntent
+    data object Expand : MusicIntent
+    data object Collapse : MusicIntent
     data object SeekStarted : MusicIntent
     data class SeekMoved(val positionMs: Long) : MusicIntent
     data class SeekFinished(val positionMs: Long) : MusicIntent

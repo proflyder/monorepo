@@ -3,9 +3,6 @@ package dev.proflyder.home.feature.music.media
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadata
-import android.media.VolumeProvider
-import android.os.Handler
-import android.os.Looper
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import dev.proflyder.home.core.model.PlaybackStatus
@@ -16,22 +13,31 @@ import dev.proflyder.home.feature.music.PlayerState
 
 internal class StationSession(
     context: Context,
+    private val main: MainThread,
     private val send: (PlayerCommand) -> Unit,
 ) {
+    init {
+        main.requireCurrent()
+    }
+
     private val volume = StationVolume(send)
-    val session: MediaSession = MediaSession(context, SESSION_TAG).apply {
-        setCallback(Callback(), Handler(Looper.getMainLooper()))
+    private val session: MediaSession = MediaSession(context, SESSION_TAG).apply {
+        setCallback(Callback(), main.handler)
         setPlaybackToRemote(volume)
         isActive = true
     }
 
+    val token: MediaSession.Token get() = session.sessionToken
+
     fun render(state: PlayerState, player: StationPlayer, artwork: Bitmap?) {
+        main.requireCurrent()
         session.setMetadata(metadataOf(player, artwork))
         session.setPlaybackState(playbackOf(state, player))
         volume.currentVolume = player.volume
     }
 
     fun release() {
+        main.requireCurrent()
         session.isActive = false
         session.release()
     }
@@ -82,23 +88,5 @@ internal class StationSession(
     private companion object {
         const val SESSION_TAG = "station"
         const val NANOS_PER_MILLI = 1_000_000L
-    }
-}
-
-internal class StationVolume(private val send: (PlayerCommand) -> Unit) :
-    VolumeProvider(VOLUME_CONTROL_ABSOLUTE, MAX_LEVEL, 0) {
-    override fun onSetVolumeTo(volume: Int) = change(volume)
-
-    override fun onAdjustVolume(direction: Int) = change(currentVolume + direction * STEP)
-
-    private fun change(level: Int) {
-        val next = level.coerceIn(0, MAX_LEVEL)
-        currentVolume = next
-        send(PlayerCommand.Volume(next))
-    }
-
-    private companion object {
-        const val MAX_LEVEL = 100
-        const val STEP = 5
     }
 }

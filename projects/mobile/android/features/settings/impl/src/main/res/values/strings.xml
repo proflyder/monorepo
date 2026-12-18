@@ -2,7 +2,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools"
     tools:ignore="DuplicateStrings">
     <string name="settings_title">Settings</string>
-    <string name="settings_intro">The server connection, phone notifications and what this phone has received.</string>
+    <string name="settings_intro">The server, home scenarios and system, VPN, phone notifications and appearance.</string>
     <string name="settings_connection_title">Connection</string>
     <string name="settings_connection_subtitle">Home server address and access token</string>
     <string name="settings_vpn_title">VPN home</string>
@@ -23,7 +23,7 @@
     <string name="history_type_find">Find phone request</string>
     <string name="settings_appearance_title">Appearance</string>
     <string name="settings_appearance_subtitle">Theme and light or dark mode</string>
-    <string name="settings_section_system">System</string>
+    <string name="settings_section_app">App</string>
     <string name="settings_updates_title">Check for updates</string>
     <string name="settings_updates_version">Version %1$s</string>
     <string name="settings_updates_checking">Version %1$s · checking…</string>
