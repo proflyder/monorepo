@@ -13,6 +13,7 @@ node wallpaper/build.cjs
 
 - `index.html` (~234 КБ, без внешних зависимостей; CSP разрешает только `connect-src https:` для HUD);
 - `project.json`;
+- `preview.jpg` — картинка плитки в браузере обоев WE (`"preview"` в `project.json`), копия `wallpaper/preview.jpg`.
 - `Bulb-Wallpaper.zip` с папкой `Bulb/`. У записей фиксированные даты и порядок, повторная сборка с тем же тулчейном даёт тот же SHA-256 (скрипт печатает хэши).
 
 `--wasm <path>` берёт готовый wasm, `--out <dir>` меняет каталог.
@@ -61,6 +62,7 @@ node wallpaper/build.cjs
 
 - `node tests/conformance.cjs` — wasm обоев на общих фикстурах против golden.
 - `ARTWORK=<png> node wallpaper/preview.cjs` — скриншоты в headless Chrome с имитацией API WE (полосы из `tests/fixtures/spectrum.txt`, метаданные, таймлайн, обложка): `dist/wallpaper/preview/*.png`.
+- `SIZE=1440,1440 TILE=1 node wallpaper/preview.cjs` после сборки — перерисовать `wallpaper/preview.jpg` (512×512, JPEG): реальная сцена без HUD и часов, уменьшенная `sips`. Файл в Git, чтобы сборка не требовала Chrome; перерисовать при заметной смене вида.
 - `HUD_ONLY=1 node wallpaper/preview.cjs` — только снимки HUD, часов и погоды, 2560×1440 (`SIZE=w,h` меняет размер).
 - `node wallpaper/bench.cjs` — время блямбы и отражений на 1440p и 4K, цифры в [13-unified](../13-unified.md).
 

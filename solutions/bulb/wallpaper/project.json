@@ -2,6 +2,7 @@
   "title": "Bulb",
   "type": "web",
   "file": "index.html",
+  "preview": "preview.jpg",
   "general": {
     "supportsaudioprocessing": true,
     "properties": {
