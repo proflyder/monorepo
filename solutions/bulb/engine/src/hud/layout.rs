@@ -735,6 +735,72 @@ pub struct ClockInput<'a> {
     pub snap: Option<&'a str>,
 }
 
+pub const TRACK_TOP: f32 = 0.68;
+const ARTIST_OFFSET: f32 = 0.07;
+const SONG_INK: Rgba = Rgba::rgb(247, 243, 255, 0.98);
+const ARTIST_INK: Rgba = Rgba::rgb(214, 198, 248, 0.82);
+const SHADOW: Rgba = Rgba::rgb(5, 2, 15, 0.75);
+
+#[must_use]
+pub fn track_styles(css_w: f32, css_h: f32) -> (TextStyle, TextStyle) {
+    let song = (0.035 * css_h).min(0.058 * css_w);
+    let artist = (0.017 * css_h).min(0.028 * css_w);
+    (
+        TextStyle {
+            face: Face::Display,
+            size: song,
+            line: song * 1.15,
+            weight: 600,
+            spacing: -0.025,
+        },
+        TextStyle {
+            face: Face::Mono,
+            size: artist,
+            line: artist,
+            weight: 500,
+            spacing: 0.42,
+        },
+    )
+}
+
+pub fn track(
+    m: &mut dyn Measure,
+    song: &str,
+    artist: Option<&str>,
+    css_w: f32,
+    css_h: f32,
+) -> Block {
+    let (song_style, artist_style) = track_styles(css_w, css_h);
+    let max = css_w * 0.86;
+    let song = fit(m, song, &song_style, max);
+    let artist = artist.map(|a| fit(m, &upper(a), &artist_style, max));
+    let sw = m.width(&song, &song_style);
+    let aw = artist.as_ref().map_or(0., |a| m.width(a, &artist_style));
+    let w = sw.max(aw);
+    let artist_y = ARTIST_OFFSET * css_h;
+    let mut b = Block {
+        w,
+        h: if artist.is_some() {
+            artist_y + artist_style.line
+        } else {
+            song_style.line
+        },
+        ..Block::default()
+    };
+    b.text(
+        (w - sw) / 2.,
+        0.,
+        &song,
+        song_style,
+        SONG_INK,
+        &[glow(SHADOW, 24.)],
+    );
+    if let Some(a) = artist.as_deref() {
+        b.text((w - aw) / 2., artist_y, a, artist_style, ARTIST_INK, &[]);
+    }
+    b
+}
+
 #[allow(clippy::too_many_arguments)]
 fn icon_ops(
     b: &mut Block,
@@ -1315,5 +1381,31 @@ pub mod tests {
         let snap_right = first_x(&right, "SNAP 14:05:09").unwrap();
         let snap_w = Fixed.width("SNAP 14:05:09", &mono(metrics.font * 0.82, 1.55, 0.2));
         assert!((snap_right + snap_w - right.w).abs() < 0.01);
+    }
+
+    #[test]
+    fn track_centres_song_and_uppercases_artist() {
+        let b = track(&mut Fixed, "Song", Some("Band"), 1920., 1080.);
+        assert_eq!(b.texts(), vec!["Song", "BAND"]);
+        let xs: Vec<f32> = b
+            .items
+            .iter()
+            .filter_map(|i| match &i.op {
+                Op::Text { x, text, style, .. } => Some(x + Fixed.width(text, style) / 2.),
+                _ => None,
+            })
+            .collect();
+        assert!((xs[0] - b.w / 2.).abs() < 0.01 && (xs[1] - b.w / 2.).abs() < 0.01);
+        let alone = track(&mut Fixed, "Song", None, 1920., 1080.);
+        assert_eq!(alone.texts(), vec!["Song"]);
+        assert!(alone.h < b.h);
+    }
+
+    #[test]
+    fn track_ellipsizes_long_titles() {
+        let long = "x".repeat(400);
+        let b = track(&mut Fixed, &long, None, 800., 600.);
+        assert!(b.texts()[0].ends_with(ELLIPSIS));
+        assert!(b.w <= 800. * 0.86 + 0.01);
     }
 }

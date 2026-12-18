@@ -1,0 +1,394 @@
+use std::path::Path;
+
+pub const WALLPAPER_TASK: &str = "Bulb\\Wallpaper";
+pub const LOCKSCREEN_TASK: &str = "Bulb\\LockScreen";
+pub const AGENT_LABEL: &str = "home.bulb.engine";
+
+#[must_use]
+pub fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trigger {
+    Logon,
+    LogonEvery { minutes: u32 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Task<'a> {
+    pub user: &'a str,
+    pub exe: &'a Path,
+    pub args: &'a str,
+    pub trigger: Trigger,
+    pub description: &'a str,
+    pub time_limit: &'a str,
+}
+
+#[must_use]
+pub fn task_xml(t: &Task) -> String {
+    let user = xml_escape(t.user);
+    let repetition = match t.trigger {
+        Trigger::Logon => String::new(),
+        Trigger::LogonEvery { minutes } => format!(
+            "<Repetition><Interval>PT{}M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>",
+            minutes.clamp(1, 1440)
+        ),
+    };
+    let restart = match t.trigger {
+        Trigger::Logon => {
+            "<RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>"
+        }
+        Trigger::LogonEvery { .. } => "",
+    };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+<RegistrationInfo><Author>{user}</Author><Description>{desc}</Description></RegistrationInfo>
+<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId>{repetition}</LogonTrigger></Triggers>
+<Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun><ExecutionTimeLimit>{limit}</ExecutionTimeLimit><Priority>7</Priority>{restart}</Settings>
+<Actions Context="Author"><Exec><Command>{exe}</Command><Arguments>{args}</Arguments></Exec></Actions>
+</Task>
+"#,
+        desc = xml_escape(t.description),
+        limit = xml_escape(t.time_limit),
+        exe = xml_escape(&t.exe.to_string_lossy()),
+        args = xml_escape(t.args),
+    )
+}
+
+#[must_use]
+pub fn utf16_with_bom(text: &str) -> Vec<u8> {
+    let mut out = vec![0xFF, 0xFE];
+    for unit in text.encode_utf16() {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    out
+}
+
+#[must_use]
+pub fn launch_agent_plist(exe: &Path, args: &[&str], log: &Path) -> String {
+    let program: String = std::iter::once(exe.to_string_lossy().into_owned())
+        .chain(args.iter().map(|a| (*a).to_owned()))
+        .map(|a| format!("<string>{}</string>", xml_escape(&a)))
+        .collect();
+    let log = xml_escape(&log.to_string_lossy());
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<key>Label</key><string>{AGENT_LABEL}</string>
+<key>ProgramArguments</key><array>{program}</array>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+<key>ProcessType</key><string>Interactive</string>
+<key>LimitLoadToSessionType</key><string>Aqua</string>
+<key>ThrottleInterval</key><integer>10</integer>
+<key>StandardErrorPath</key><string>{log}</string>
+<key>StandardOutPath</key><string>{log}</string>
+</dict>
+</plist>
+"#
+    )
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn run(cmd: &str, args: &[&std::ffi::OsStr]) -> anyhow::Result<()> {
+    let status = std::process::Command::new(cmd).args(args).status()?;
+    anyhow::ensure!(status.success(), "{cmd} failed: {status}");
+    Ok(())
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn migrate_config(config: &Path) -> anyhow::Result<()> {
+    if config.exists() {
+        return Ok(());
+    }
+    let Some(found) = crate::migrate::find_wallpaper_engine() else {
+        return Ok(());
+    };
+    let dir = config.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let token_file = (!found.token.is_empty()).then(|| dir.join("hud.token"));
+    if let Some(f) = &token_file {
+        crate::lockscreen::atomic_write(f, found.token.as_bytes())?;
+    }
+    let text = crate::migrate::render_toml(&found, token_file.as_deref());
+    crate::lockscreen::atomic_write(config, text.as_bytes())?;
+    println!(
+        "migrated Wallpaper Engine settings into {}",
+        config.display()
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+pub mod platform {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::path::PathBuf;
+
+    fn user() -> String {
+        let name = std::env::var("USERNAME").unwrap_or_default();
+        match std::env::var("USERDOMAIN") {
+            Ok(domain) if !domain.is_empty() => format!("{domain}\\{name}"),
+            _ => name,
+        }
+    }
+
+    fn install_dir() -> anyhow::Result<PathBuf> {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .ok_or_else(|| anyhow::anyhow!("LOCALAPPDATA is not set"))?;
+        Ok(PathBuf::from(base).join("Programs").join("Bulb"))
+    }
+
+    fn register(name: &str, xml: &str) -> anyhow::Result<()> {
+        let file = std::env::temp_dir().join(format!("bulb-task-{}.xml", std::process::id()));
+        std::fs::write(&file, utf16_with_bom(xml))?;
+        let result = run(
+            "schtasks.exe",
+            &[
+                OsStr::new("/Create"),
+                OsStr::new("/F"),
+                OsStr::new("/TN"),
+                OsStr::new(name),
+                OsStr::new("/XML"),
+                file.as_os_str(),
+            ],
+        );
+        std::fs::remove_file(&file).ok();
+        result
+    }
+
+    pub fn install(config: &Path, lock_minutes: u32, lock_screen: bool) -> anyhow::Result<()> {
+        let dir = install_dir()?;
+        std::fs::create_dir_all(&dir)?;
+        let exe = dir.join("bulb-engine.exe");
+        let current = std::env::current_exe()?;
+        if current != exe {
+            let staged = dir.join("bulb-engine.exe.new");
+            std::fs::copy(&current, &staged)?;
+            std::fs::rename(&staged, &exe)?;
+        }
+        migrate_config(config)?;
+        let user = user();
+        let config_arg = format!("--config \"{}\"", config.display());
+        let wall_args = format!("{config_arg} run --wallpaper");
+        register(
+            WALLPAPER_TASK,
+            &task_xml(&Task {
+                user: &user,
+                exe: &exe,
+                args: &wall_args,
+                trigger: Trigger::Logon,
+                description: "Bulb wallpaper behind the desktop icons",
+                time_limit: "PT0S",
+            }),
+        )?;
+        if lock_screen {
+            let lock_args = format!("{config_arg} lockscreen --once");
+            register(
+                LOCKSCREEN_TASK,
+                &task_xml(&Task {
+                    user: &user,
+                    exe: &exe,
+                    args: &lock_args,
+                    trigger: Trigger::LogonEvery {
+                        minutes: lock_minutes,
+                    },
+                    description: "Bulb lock screen snapshot",
+                    time_limit: "PT5M",
+                }),
+            )?;
+        }
+        run(
+            "schtasks.exe",
+            &[
+                OsStr::new("/Run"),
+                OsStr::new("/TN"),
+                OsStr::new(WALLPAPER_TASK),
+            ],
+        )?;
+        println!("installed {}", exe.display());
+        Ok(())
+    }
+
+    pub fn uninstall() -> anyhow::Result<()> {
+        for name in [WALLPAPER_TASK, LOCKSCREEN_TASK] {
+            run(
+                "schtasks.exe",
+                &[OsStr::new("/End"), OsStr::new("/TN"), OsStr::new(name)],
+            )
+            .ok();
+            run(
+                "schtasks.exe",
+                &[
+                    OsStr::new("/Delete"),
+                    OsStr::new("/F"),
+                    OsStr::new("/TN"),
+                    OsStr::new(name),
+                ],
+            )
+            .ok();
+        }
+        let dir = install_dir()?;
+        let current = std::env::current_exe()?;
+        if !current.starts_with(&dir) {
+            std::fs::remove_dir_all(&dir).ok();
+        }
+        println!("uninstalled; the config stays in place");
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub mod platform {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::path::PathBuf;
+
+    fn home() -> anyhow::Result<PathBuf> {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or_else(|| anyhow::anyhow!("HOME is not set"))
+    }
+
+    fn plist_path() -> anyhow::Result<PathBuf> {
+        Ok(home()?
+            .join("Library/LaunchAgents")
+            .join(format!("{AGENT_LABEL}.plist")))
+    }
+
+    fn domain() -> String {
+        let uid = std::process::Command::new("id")
+            .arg("-u")
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap_or_default();
+        format!("gui/{uid}")
+    }
+
+    pub fn install(config: &Path, _lock_minutes: u32, _lock_screen: bool) -> anyhow::Result<()> {
+        migrate_config(config)?;
+        let exe = std::env::current_exe()?;
+        let plist = plist_path()?;
+        let log = home()?.join("Library/Logs/bulb-engine.log");
+        let config_text = config.to_string_lossy();
+        let text = launch_agent_plist(
+            &exe,
+            &["--config", &config_text, "run", "--wallpaper"],
+            &log,
+        );
+        if let Some(dir) = plist.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        crate::lockscreen::atomic_write(&plist, text.as_bytes())?;
+        let d = domain();
+        run(
+            "launchctl",
+            &[OsStr::new("bootout"), OsStr::new(&d), plist.as_os_str()],
+        )
+        .ok();
+        run(
+            "launchctl",
+            &[OsStr::new("bootstrap"), OsStr::new(&d), plist.as_os_str()],
+        )?;
+        println!("installed {}", plist.display());
+        Ok(())
+    }
+
+    pub fn uninstall() -> anyhow::Result<()> {
+        let plist = plist_path()?;
+        run(
+            "launchctl",
+            &[
+                OsStr::new("bootout"),
+                OsStr::new(&domain()),
+                plist.as_os_str(),
+            ],
+        )
+        .ok();
+        if plist.exists() {
+            std::fs::remove_file(&plist)?;
+        }
+        println!("uninstalled; the config stays in place");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escapes_xml() {
+        assert_eq!(xml_escape(r#"a&b<c>"d'"#), "a&amp;b&lt;c&gt;&quot;d&apos;");
+    }
+
+    #[test]
+    fn wallpaper_task_runs_at_logon_with_restart() {
+        let xml = task_xml(&Task {
+            user: "PC\\user",
+            exe: Path::new("C:\\Users\\user\\AppData\\Local\\Programs\\Bulb\\bulb-engine.exe"),
+            args: "--config \"C:\\a b\\engine.toml\" run --wallpaper",
+            trigger: Trigger::Logon,
+            description: "d",
+            time_limit: "PT0S",
+        });
+        assert!(xml.contains(
+            "<LogonTrigger><Enabled>true</Enabled><UserId>PC\\user</UserId></LogonTrigger>"
+        ));
+        assert!(xml.contains(
+            "<LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel>"
+        ));
+        assert!(xml.contains("<RestartOnFailure>"));
+        assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+        assert!(xml.contains("--config &quot;C:\\a b\\engine.toml&quot; run --wallpaper"));
+        assert!(!xml.contains("<Repetition>"));
+    }
+
+    #[test]
+    fn lock_task_repeats() {
+        let xml = task_xml(&Task {
+            user: "u",
+            exe: Path::new("x.exe"),
+            args: "lockscreen --once",
+            trigger: Trigger::LogonEvery { minutes: 0 },
+            description: "d",
+            time_limit: "PT5M",
+        });
+        assert!(xml.contains("<Repetition><Interval>PT1M</Interval>"));
+        assert!(!xml.contains("<RestartOnFailure>"));
+    }
+
+    #[test]
+    fn utf16_has_bom() {
+        assert_eq!(utf16_with_bom("A"), vec![0xFF, 0xFE, b'A', 0]);
+    }
+
+    #[test]
+    fn plist_lists_arguments() {
+        let p = launch_agent_plist(
+            Path::new("/Applications/Bulb.app/Contents/MacOS/bulb-engine"),
+            &["run", "--wallpaper"],
+            Path::new("/tmp/l&g"),
+        );
+        assert!(p.contains("<string>/Applications/Bulb.app/Contents/MacOS/bulb-engine</string><string>run</string><string>--wallpaper</string>"));
+        assert!(p.contains(AGENT_LABEL));
+        assert!(p.contains("/tmp/l&amp;g"));
+        assert!(p.contains("<key>LimitLoadToSessionType</key><string>Aqua</string>"));
+    }
+}

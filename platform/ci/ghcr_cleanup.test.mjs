@@ -36,6 +36,7 @@ function summary(plan) {
 test("deploy images and native publish repositories of units.mjs are considered", () => {
   assert.deepEqual(deployImagePackages(), [
     "agent-host",
+    "bulb-engine-windows",
     "currency-bot",
     "ha-bridge",
     "ha-config-sync",

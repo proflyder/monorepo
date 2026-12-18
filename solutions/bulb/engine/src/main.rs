@@ -1,13 +1,18 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use anyhow::Context;
+use bulb_engine::audio::select::Auto;
 use bulb_engine::audio::{AudioSource, Silent, station};
 use bulb_engine::config::{self, Config, SourceKind};
 use bulb_engine::engine::Engine;
 use bulb_engine::fetch::Poller;
 use bulb_engine::host::DesktopHost;
+use bulb_engine::host::wallpaper::WallpaperHost;
 use bulb_engine::host::windowed::WindowedHost;
 use bulb_engine::hud::data::Snapshot;
 use bulb_engine::hud::text::Fonts;
-use bulb_engine::snapshot;
+use bulb_engine::lockscreen::{self, Schedule};
+use bulb_engine::{install, platform, snapshot};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -32,6 +37,8 @@ enum Command {
         seconds: Option<u64>,
         #[arg(long)]
         silent: bool,
+        #[arg(long)]
+        wallpaper: bool,
     },
     Snapshot {
         #[arg(long)]
@@ -49,40 +56,105 @@ enum Command {
         #[arg(long)]
         hud_json: Option<PathBuf>,
     },
+    Lockscreen {
+        #[arg(long)]
+        once: bool,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    LockscreenSetup {
+        #[arg(long)]
+        remove: bool,
+    },
+    Install {
+        #[arg(long)]
+        no_lockscreen: bool,
+    },
+    Uninstall,
     ConfigPath,
 }
 
-fn load(path: Option<PathBuf>) -> anyhow::Result<Config> {
-    let path = path
-        .or_else(config::default_path)
-        .context("no config directory")?;
-    Config::load(&path)
+fn config_path(path: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    path.or_else(config::default_path)
+        .context("no config directory")
 }
 
-fn source(config: &Config, silent: bool) -> Box<dyn AudioSource> {
-    if silent || config.audio.source == SourceKind::Silent {
-        return Box::new(Silent);
-    }
+fn load(path: Option<PathBuf>) -> anyhow::Result<Config> {
+    Config::load(&config_path(path)?)
+}
+
+fn station_source(config: &Config) -> Box<dyn AudioSource> {
     station::target(&config.audio.station, &config.server.url, config.token()).map_or_else(
         || Box::new(Silent) as Box<dyn AudioSource>,
         |t| Box::new(station::StationSource::spawn(t)),
     )
 }
 
+fn source(config: &Config, silent: bool) -> Box<dyn AudioSource> {
+    if silent {
+        return Box::new(Silent);
+    }
+    let system = || {
+        platform::system_audio()
+            .inspect_err(|e| eprintln!("bulb-engine: {e}"))
+            .ok()
+    };
+    match config.audio.source {
+        SourceKind::Silent => Box::new(Silent),
+        SourceKind::Station => station_source(config),
+        SourceKind::System => system().unwrap_or_else(|| station_source(config)),
+        SourceKind::Auto => system().map_or_else(
+            || station_source(config),
+            |sys| Box::new(Auto::new(sys, station_source(config))),
+        ),
+    }
+}
+
+fn render_lock(config: &Config, out: &std::path::Path) -> anyhow::Result<()> {
+    let (width, height) = platform::primary_resolution().unwrap_or((1920, 1080));
+    let shared = snapshot::link(config, true);
+    let opts = snapshot::Options {
+        width,
+        height,
+        scale: 1.,
+        clock: false,
+        fetch: true,
+    };
+    let rgba = snapshot::render(config.clone(), shared, Fonts::system(), &opts)?;
+    let png = lockscreen::encode_png(width, height, &rgba)?;
+    lockscreen::atomic_write(out, &png)?;
+    Ok(())
+}
+
+fn lock_once(config: &Config, out: Option<PathBuf>) -> anyhow::Result<()> {
+    let target = match out {
+        Some(p) => platform::LockTarget::File(p),
+        None => platform::lock_target(config.lockscreen.path.as_deref())
+            .context("no place for the lock screen image")?,
+    };
+    let path = match &target {
+        platform::LockTarget::Machine(p)
+        | platform::LockTarget::User(p)
+        | platform::LockTarget::File(p) => p.clone(),
+    };
+    render_lock(config, &path)?;
+    platform::apply_lock(&target)?;
+    println!("{}", path.display());
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
+    platform::attach_console();
     let cli = Cli::parse();
     match cli.command.unwrap_or(Command::Run {
         width: 1280,
         height: 720,
         seconds: None,
         silent: false,
+        wallpaper: false,
     }) {
         Command::ConfigPath => {
-            let path = cli
-                .config
-                .or_else(config::default_path)
-                .context("no config directory")?;
-            println!("{}", path.display());
+            println!("{}", config_path(cli.config)?.display());
             Ok(())
         }
         Command::Snapshot {
@@ -112,21 +184,69 @@ fn main() -> anyhow::Result<()> {
             println!("{}", out.display());
             Ok(())
         }
+        Command::Lockscreen { once, out } => {
+            let config = load(cli.config)?;
+            if once {
+                return lock_once(&config, out);
+            }
+            let mut schedule = Schedule::new(config.lockscreen.minutes);
+            loop {
+                let now = bulb_engine::fetch::unix_now() as u64;
+                if schedule.due(now) {
+                    if let Err(e) = lock_once(&config, out.clone()) {
+                        eprintln!("bulb-engine: lock screen: {e:#}");
+                    }
+                    schedule.done(now);
+                }
+                std::thread::sleep(schedule.wait(now).max(Duration::from_secs(1)));
+            }
+        }
+        Command::LockscreenSetup { remove } => platform::lock_setup(remove),
+        #[cfg(any(windows, target_os = "macos"))]
+        Command::Install { no_lockscreen } => {
+            let path = config_path(cli.config)?;
+            let config = Config::load(&path).unwrap_or_default();
+            install::platform::install(
+                &path,
+                config.lockscreen.minutes,
+                config.lockscreen.enabled && !no_lockscreen,
+            )
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        Command::Uninstall => install::platform::uninstall(),
+        #[cfg(not(any(windows, target_os = "macos")))]
+        Command::Install { .. } | Command::Uninstall => {
+            let _ = install::AGENT_LABEL;
+            anyhow::bail!("install needs Windows or macOS")
+        }
         Command::Run {
             width,
             height,
             seconds,
             silent,
+            wallpaper,
         } => {
             let config = load(cli.config)?;
             let poller = Poller::start(&config);
             let src = source(&config, silent);
-            let engine = Engine::new(config, src, poller.shared.clone(), Fonts::system());
-            let host = Box::new(WindowedHost {
-                width,
-                height,
-                exit_after: seconds.map(Duration::from_secs),
-            });
+            let media = config.media.enabled.then(platform::now_playing).flatten();
+            let mut engine = Engine::new(config, src, poller.shared.clone(), Fonts::system());
+            if let Some(m) = media {
+                engine.set_media(m);
+            }
+            let exit_after = seconds.map(Duration::from_secs);
+            let host: Box<dyn DesktopHost> = if wallpaper {
+                Box::new(WallpaperHost {
+                    desktop: platform::desktop()?,
+                    exit_after,
+                })
+            } else {
+                Box::new(WindowedHost {
+                    width,
+                    height,
+                    exit_after,
+                })
+            };
             let result = host.run(engine);
             drop(poller);
             result

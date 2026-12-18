@@ -22,6 +22,7 @@ export const GROUPS = {
   "agent-host": ["agent-host"],
   pulsar: ["pulsar"],
   "logon-provider": ["logon-provider"],
+  "bulb-engine": ["bulb-engine-windows"],
 };
 
 export function isNative(unit) {

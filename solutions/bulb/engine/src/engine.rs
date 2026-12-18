@@ -6,8 +6,9 @@ use crate::hud::format::{HudView, WeatherView, hud_view, weather_view};
 use crate::hud::layout::{self, ClockInput, Metrics};
 use crate::hud::paint::{self, Panel};
 use crate::hud::text::Fonts;
+use crate::media::{self, TrackLine};
 use crate::pacing::Pacer;
-use crate::render::{Frame, Place, Renderer};
+use crate::render::{Frame, PANELS, Place, Renderer};
 use crate::stage::{self, Viewport};
 use crate::time::{Local, local_hms};
 use bulb::{Look, Scene};
@@ -17,6 +18,7 @@ use wgpu as w;
 
 pub const HUD_SLOT: usize = 0;
 pub const CLOCK_SLOT: usize = 1;
+pub const TRACK_SLOT: usize = 2;
 const TINT_EVERY: f64 = 2.;
 const PANEL_CHECK: f64 = 0.5;
 pub const DEFAULT_TINT: [f32; 3] = [167. / 255., 120. / 255., 1.];
@@ -38,7 +40,16 @@ pub struct Contents {
     pub date: String,
     pub weather: Option<WeatherView>,
     pub snap: Option<String>,
+    pub track: Option<TrackLine>,
 }
+
+struct View {
+    renderer: Renderer,
+    keys: [u64; PANELS],
+    checked_at: f64,
+}
+
+pub type ViewId = usize;
 
 pub struct Engine {
     pub config: Config,
@@ -50,11 +61,11 @@ pub struct Engine {
     link: Shared,
     fonts: Fonts,
     pub pacer: Pacer,
-    renderer: Option<Renderer>,
+    views: Vec<Option<View>>,
     tint: [f32; 3],
     tint_at: f64,
-    checked_at: f64,
-    keys: [u64; 2],
+    media: Option<media::Shared>,
+    track_key: Option<(String, bool)>,
     inputs: Vec<Input>,
     pub snapshot_stamp: Option<String>,
     pub show_clock: bool,
@@ -92,11 +103,11 @@ impl Engine {
             link,
             fonts,
             pacer,
-            renderer: None,
+            views: Vec::new(),
             tint: DEFAULT_TINT,
             tint_at: f64::NEG_INFINITY,
-            checked_at: f64::NEG_INFINITY,
-            keys: [0; 2],
+            media: None,
+            track_key: None,
             inputs: Vec::new(),
             snapshot_stamp: None,
             show_clock,
@@ -104,14 +115,44 @@ impl Engine {
         }
     }
 
-    pub fn attach(&mut self, device: &w::Device, format: w::TextureFormat) {
-        self.renderer = Some(Renderer::new(device, format));
-        self.keys = [0; 2];
-        self.checked_at = f64::NEG_INFINITY;
+    pub fn attach(&mut self, device: &w::Device, format: w::TextureFormat) -> ViewId {
+        let view = View {
+            renderer: Renderer::new(device, format),
+            keys: [0; PANELS],
+            checked_at: f64::NEG_INFINITY,
+        };
+        if let Some(i) = self.views.iter().position(Option::is_none) {
+            self.views[i] = Some(view);
+            i
+        } else {
+            self.views.push(Some(view));
+            self.views.len() - 1
+        }
     }
 
-    pub fn detach(&mut self) {
-        self.renderer = None;
+    pub fn detach(&mut self, id: ViewId) {
+        if let Some(slot) = self.views.get_mut(id) {
+            *slot = None;
+        }
+    }
+
+    pub fn set_media(&mut self, media: media::Shared) {
+        self.media = Some(media);
+    }
+
+    fn sync_track(&mut self) -> Option<TrackLine> {
+        let now = self.media.as_ref().and_then(media::Shared::get);
+        let key = now.as_ref().map(|n| (n.key(), n.energetic()));
+        if key != self.track_key {
+            if let Some((k, energetic)) = &key {
+                self.scene.set_track(
+                    bulb::pipeline::track_seed(k.as_bytes()),
+                    bulb::pipeline::track_energy(*energetic, 0.5),
+                );
+            }
+            self.track_key = key;
+        }
+        now.and_then(|n| n.line())
     }
 
     #[must_use]
@@ -182,7 +223,9 @@ impl Engine {
                     .map(weather_view)
             })
             .flatten();
+        let track = self.sync_track();
         Contents {
+            track,
             hud,
             time: local.hm(),
             date: local.long_date(),
@@ -205,18 +248,22 @@ impl Engine {
         self.tint = [q(p[6]), q(p[7]), q(p[8])];
     }
 
+    #[allow(clippy::too_many_lines)]
     pub fn panels(
         &mut self,
+        id: ViewId,
         device: &w::Device,
         queue: &w::Queue,
         v: Viewport,
         now: f64,
         force: bool,
     ) {
-        if !force && now - self.checked_at < PANEL_CHECK {
+        let Some(Some(view)) = self.views.get(id) else {
+            return;
+        };
+        if !force && now - view.checked_at < PANEL_CHECK {
             return;
         }
-        self.checked_at = now;
         self.refresh_tint(now);
         let contents = self.contents(unix_now());
         let (css_w, _) = v.css();
@@ -235,20 +282,26 @@ impl Engine {
         });
         let right = self.config.clock_corner().right();
         let hud_right = self.config.hud.corner.right();
-        let clock_key = key(&(&clock_input, right), &[tint_bits, size.to_vec()].concat());
-        let Some(renderer) = self.renderer.as_mut() else {
+        let clock_key = key(
+            &(&clock_input, right),
+            &[tint_bits.clone(), size.to_vec()].concat(),
+        );
+        let track_key = key(&contents.track, &[tint_bits, size.to_vec()].concat());
+        let Some(Some(view)) = self.views.get_mut(id) else {
             return;
         };
-        if force || hud_key != self.keys[HUD_SLOT] {
-            self.keys[HUD_SLOT] = hud_key;
+        view.checked_at = now;
+        let renderer = &mut view.renderer;
+        if force || hud_key != view.keys[HUD_SLOT] {
+            view.keys[HUD_SLOT] = hud_key;
             let panel = contents.hud.as_ref().and_then(|view| {
                 let block = layout::hud(&mut self.fonts, view, metrics, self.tint, hud_right);
                 paint::paint(&block, scale, &mut self.fonts)
             });
             renderer.set_panel(device, queue, HUD_SLOT, panel.as_ref());
         }
-        if force || clock_key != self.keys[CLOCK_SLOT] {
-            self.keys[CLOCK_SLOT] = clock_key;
+        if force || clock_key != view.keys[CLOCK_SLOT] {
+            view.keys[CLOCK_SLOT] = clock_key;
             let panel: Option<Panel> =
                 clock_input
                     .as_ref()
@@ -265,12 +318,31 @@ impl Engine {
                     });
             renderer.set_panel(device, queue, CLOCK_SLOT, panel.as_ref());
         }
+        if force || track_key != view.keys[TRACK_SLOT] {
+            view.keys[TRACK_SLOT] = track_key;
+            let (css_w, css_h) = v.css();
+            let panel = contents.track.as_ref().and_then(|t| {
+                let block =
+                    layout::track(&mut self.fonts, &t.song, t.artist.as_deref(), css_w, css_h);
+                paint::paint(&block, v.dpr, &mut self.fonts)
+            });
+            renderer.set_panel(device, queue, TRACK_SLOT, panel.as_ref());
+        }
     }
 
-    fn place(&self, slot: usize, v: Viewport, gap: f32, now: f64) -> Option<Place> {
-        let r = self.renderer.as_ref()?;
+    fn place(&self, id: ViewId, slot: usize, v: Viewport, gap: f32, now: f64) -> Option<Place> {
+        let r = &self.views.get(id)?.as_ref()?.renderer;
         let (w, h) = r.panel_size(slot)?;
         let (mx, my) = r.panel_origin(slot)?;
+        if slot == TRACK_SLOT {
+            let bw = w as f32 - 2. * mx;
+            return Some(Place {
+                x: ((v.width as f32 - bw) / 2. - mx).round(),
+                y: (layout::TRACK_TOP * v.height as f32 - my).round(),
+                opacity: 1.,
+                pulse: 0.,
+            });
+        }
         let corner = if slot == HUD_SLOT {
             self.config.hud.corner
         } else {
@@ -295,15 +367,17 @@ impl Engine {
 
     pub fn encode(
         &mut self,
+        id: ViewId,
         queue: &w::Queue,
         encoder: &mut w::CommandEncoder,
         view: &w::TextureView,
         v: Viewport,
         now: f64,
     ) {
-        let Some(renderer) = self.renderer.as_ref() else {
+        let Some(Some(slot)) = self.views.get(id) else {
             return;
         };
+        let renderer = &slot.renderer;
         let geo = stage::layout(v);
         let t = self.scene_time(now);
         let tide = self.scene.sample(t, 1.);
@@ -317,8 +391,9 @@ impl Engine {
             orb: geo.orb,
             wave: &wave,
             panels: [
-                self.place(HUD_SLOT, v, geo.gap, now),
-                self.place(CLOCK_SLOT, v, geo.gap, now),
+                self.place(id, HUD_SLOT, v, geo.gap, now),
+                self.place(id, CLOCK_SLOT, v, geo.gap, now),
+                self.place(id, TRACK_SLOT, v, geo.gap, now),
             ],
         };
         renderer.draw(queue, encoder, view, &frame);
