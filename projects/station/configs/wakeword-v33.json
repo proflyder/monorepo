@@ -1,0 +1,9 @@
+{
+  "registry_version": "v33-w192-kd-s7-20261218",
+  "model_path": "local-data/model-registry/ricardo/v33-w192-kd-s7-20261218/ru_ricardo_v33_w192_mww.tflite",
+  "manifest_path": "local-data/model-registry/ricardo/v33-w192-kd-s7-20261218/ru_ricardo_v33_w192_mww.json",
+  "model_sha256": "d71614455dfacf09fb9a6a0d2b410b5be9b28790d94de65c8d7033ce2d481c65",
+  "personal_weights_private": true,
+  "probability_cutoff": 0.9,
+  "sliding_window_size": 8
+}
