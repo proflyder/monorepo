@@ -12,6 +12,7 @@ import dev.proflyder.home.feature.music.Artwork
 import dev.proflyder.home.feature.music.MusicFakes
 import dev.proflyder.home.feature.music.MusicPlayer
 import dev.proflyder.home.feature.music.PlayerState
+import dev.proflyder.home.feature.music.impl.R
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +86,21 @@ class StationMediaControlsThreadTest {
     }
 
     @Test
+    fun pauseKeepsTheNotificationWithAPlayActionAndPlayResumes() {
+        val player = FakeMusicPlayer(playing)
+        controls(player).start()
+        assertNotNull(awaitNotification())
+
+        player.state.value = PlayerState(loading = false, player = MusicFakes.paused)
+        assertTrue(awaitUntil { centerAction()?.title == context.getString(R.string.music_play) })
+        assertEquals(0L, posted()?.timeoutAfter)
+
+        player.state.value = playing
+        assertTrue(awaitUntil { centerAction()?.title == context.getString(R.string.music_pause) })
+        assertEquals(emptyList<Throwable>(), failures.toList())
+    }
+
+    @Test
     fun ownerRenderFromThreadWithoutLooperRunsOnMain() {
         val owner = MediaSessionOwner(context, GrantedPermission, IntentToken(context), {})
 
@@ -129,6 +145,10 @@ class StationMediaControlsThreadTest {
     private fun awaitNotification(): Notification? =
         awaitUntil { shadowOf(manager).getNotification(PlayerNotification.NOTIFICATION_ID) != null }
             .let { shadowOf(manager).getNotification(PlayerNotification.NOTIFICATION_ID) }
+
+    private fun posted(): Notification? = shadowOf(manager).getNotification(PlayerNotification.NOTIFICATION_ID)
+
+    private fun centerAction(): Notification.Action? = posted()?.actions?.getOrNull(1)
 
     private fun awaitCancelled(): Boolean =
         awaitUntil { shadowOf(manager).getNotification(PlayerNotification.NOTIFICATION_ID) == null }
