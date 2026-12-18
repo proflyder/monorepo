@@ -43,6 +43,7 @@
                 android:paddingBottom="@dimen/settings_row_padding_vertical">
 
                 <ImageView
+                    style="@style/Widget.Home.HubRowIcon"
                     android:layout_width="@dimen/settings_row_icon"
                     android:layout_height="@dimen/settings_row_icon"
                     android:importantForAccessibility="no"
@@ -99,6 +100,7 @@
                 android:paddingBottom="@dimen/settings_row_padding_vertical">
 
                 <ImageView
+                    style="@style/Widget.Home.HubRowIcon"
                     android:layout_width="@dimen/settings_row_icon"
                     android:layout_height="@dimen/settings_row_icon"
                     android:importantForAccessibility="no"
@@ -155,6 +157,7 @@
                 android:paddingBottom="@dimen/settings_row_padding_vertical">
 
                 <ImageView
+                    style="@style/Widget.Home.HubRowIcon"
                     android:layout_width="@dimen/settings_row_icon"
                     android:layout_height="@dimen/settings_row_icon"
                     android:importantForAccessibility="no"
@@ -212,6 +215,7 @@
                 android:paddingBottom="@dimen/settings_row_padding_vertical">
 
                 <ImageView
+                    style="@style/Widget.Home.HubRowIcon"
                     android:layout_width="@dimen/settings_row_icon"
                     android:layout_height="@dimen/settings_row_icon"
                     android:importantForAccessibility="no"
@@ -269,6 +273,7 @@
                 android:paddingBottom="@dimen/settings_row_padding_vertical">
 
                 <ImageView
+                    style="@style/Widget.Home.HubRowIcon"
                     android:layout_width="@dimen/settings_row_icon"
                     android:layout_height="@dimen/settings_row_icon"
                     android:importantForAccessibility="no"
@@ -326,6 +331,7 @@
                 android:paddingBottom="@dimen/settings_row_padding_vertical">
 
                 <ImageView
+                    style="@style/Widget.Home.HubRowIcon"
                     android:layout_width="@dimen/settings_row_icon"
                     android:layout_height="@dimen/settings_row_icon"
                     android:importantForAccessibility="no"
@@ -392,6 +398,7 @@
                 android:paddingBottom="@dimen/settings_row_padding_vertical">
 
                 <ImageView
+                    style="@style/Widget.Home.HubRowIcon"
                     android:layout_width="@dimen/settings_row_icon"
                     android:layout_height="@dimen/settings_row_icon"
                     android:importantForAccessibility="no"
@@ -444,6 +451,7 @@
                 android:paddingBottom="@dimen/settings_row_padding_vertical">
 
                 <ImageView
+                    style="@style/Widget.Home.HubRowIcon"
                     android:layout_width="@dimen/settings_row_icon"
                     android:layout_height="@dimen/settings_row_icon"
                     android:importantForAccessibility="no"
