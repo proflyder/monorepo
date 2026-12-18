@@ -68,6 +68,31 @@ class PlayerClientTest {
     }
 
     @Test
+    fun aPausedTrackStaysActiveAndKeepsItsPosition() = runBlocking {
+        server.enqueue(MockResponse().setBody(fixture("paused")))
+        val player = (client().state() as Outcome.Success).value
+        assertEquals(PlaybackStatus.PAUSED, player.status)
+        assertEquals(87_000L, player.positionMs)
+        assertTrue(player.active)
+    }
+
+    @Test
+    fun playbackStatesMapByTheLoadedTrack() = runBlocking {
+        val cases = listOf(
+            "paused" to (PlaybackStatus.PAUSED to true),
+            "idle_with_track" to (PlaybackStatus.PAUSED to true),
+            "idle" to (PlaybackStatus.IDLE to false),
+            "off" to (PlaybackStatus.OFF to false),
+            "unavailable" to (PlaybackStatus.UNAVAILABLE to false),
+        )
+        cases.forEach { (name, expected) ->
+            server.enqueue(MockResponse().setBody(fixture(name)))
+            val player = (client().state() as Outcome.Success).value
+            assertEquals(name, expected, player.status to player.active)
+        }
+    }
+
+    @Test
     fun anUnavailablePlayerHasNoMedia() = runBlocking {
         server.enqueue(MockResponse().setBody(fixture("unavailable")))
         val player = (client().state() as Outcome.Success).value

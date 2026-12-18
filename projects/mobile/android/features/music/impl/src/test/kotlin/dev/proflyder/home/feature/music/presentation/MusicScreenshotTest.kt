@@ -12,6 +12,7 @@ import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.color.MaterialColors
 import dev.proflyder.home.core.model.ConnectCode
+import dev.proflyder.home.core.model.PlaybackStatus
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.feature.music.Artwork
 import dev.proflyder.home.feature.music.MusicFakes
@@ -42,6 +43,7 @@ import dev.proflyder.home.core.designsystem.R as DesignR
 class MusicScreenshotTest {
     private val artwork = Artwork("a1", MusicFakes.artworkBytes())
     private val playing = PlayerState(loading = false, player = MusicFakes.playing)
+    private val paused = PlayerState(loading = false, player = MusicFakes.paused)
 
     @Test
     fun collapsedLight() = scaffold("music-collapsed-light", playing(PlayerSheet.COLLAPSED))
@@ -88,9 +90,23 @@ class MusicScreenshotTest {
     @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
     fun miniPlayerDark() = mini("music-mini-player-dark")
 
-    private fun playing(sheet: PlayerSheet): MusicUiState {
+    @Test
+    fun pausedMiniPlayerLight() = scaffold("music-paused-mini-light", playing(PlayerSheet.COLLAPSED, paused), OTHER_TAB, paused)
+
+    @Test
+    @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
+    fun pausedMiniPlayerDark() = scaffold("music-paused-mini-dark", playing(PlayerSheet.COLLAPSED, paused), OTHER_TAB, paused)
+
+    @Test
+    fun pausedFullPlayerLight() = scaffold("music-paused-full-light", playing(PlayerSheet.EXPANDED, paused), MUSIC_TAB, paused)
+
+    @Test
+    @Config(qualifiers = "ru-w411dp-h891dp-night-xxhdpi")
+    fun pausedFullPlayerDark() = scaffold("music-paused-full-dark", playing(PlayerSheet.EXPANDED, paused), MUSIC_TAB, paused)
+
+    private fun playing(sheet: PlayerSheet, source: PlayerState = playing): MusicUiState {
         val look = runBlocking { PaletteArtworkLooks(Dispatchers.Unconfined).lookOf(artwork) }
-        return musicUiState(playing, look, UserDrag(), sheet, 0)
+        return musicUiState(source, look, UserDrag(), sheet, 0)
     }
 
     private fun notConfigured() = musicUiState(
@@ -122,14 +138,14 @@ class MusicScreenshotTest {
         assertEquals(state.mode != MusicMode.PLAYING && state.mode != MusicMode.LOADING, binding.musicMessage.visibility == View.VISIBLE)
     }
 
-    private fun scaffold(name: String, state: MusicUiState, tab: String = MUSIC_TAB) {
+    private fun scaffold(name: String, state: MusicUiState, tab: String = MUSIC_TAB, source: PlayerState = playing) {
         val context = themed()
         val onMusic = tab == MUSIC_TAB
         val toolbar = MaterialToolbar(context).apply { if (onMusic) setTitle(R.string.music_title) }
         val screen = fragment(state)
         val content: View = if (onMusic) screen.root else FrameLayout(context)
         val mini = ViewMiniPlayerBinding.inflate(LayoutInflater.from(context))
-        val miniState = miniPlayerUiState(playing, artwork, tab, state.sheet)
+        val miniState = miniPlayerUiState(source, artwork, tab, state.sheet)
         MiniPlayerBinder(mini).apply {
             render(miniState)
             renderArtwork(miniState.artwork)
@@ -154,6 +170,7 @@ class MusicScreenshotTest {
         surface(root)
         save(name, root)
         val expanded = state.sheet == PlayerSheet.EXPANDED
+        assertEquals(source.player?.status == PlaybackStatus.PLAYING, miniState.playing)
         assertEquals(expanded, overlay.root.visibility == View.VISIBLE)
         assertEquals(!expanded || !onMusic, mini.root.visibility == View.VISIBLE)
         if (onMusic) assertEquals(View.VISIBLE, screen.musicBulb.visibility)

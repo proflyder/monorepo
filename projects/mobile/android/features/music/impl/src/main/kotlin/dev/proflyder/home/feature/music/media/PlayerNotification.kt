@@ -34,11 +34,13 @@ internal class PlayerNotification(private val context: Context) {
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setTimeoutAfter(STALE_AFTER_MS)
+            .setTimeoutAfter(timeoutOf(player))
             .setActions(*actions.toTypedArray())
             .setStyle(Notification.MediaStyle().setMediaSession(token).setShowActionsInCompactView(*compactIndices(actions.size)))
             .build()
     }
+
+    private fun timeoutOf(player: StationPlayer): Long = if (player.status == PlaybackStatus.PLAYING) STALE_AFTER_MS else NO_TIMEOUT
 
     private fun actionsOf(player: StationPlayer): List<Notification.Action> = listOfNotNull(
         action(R.drawable.music_ic_notification_previous, R.string.music_previous, PlayerIntents.PREVIOUS)
@@ -75,6 +77,7 @@ internal class PlayerNotification(private val context: Context) {
         const val CHANNEL_ID = "station_player"
         const val NOTIFICATION_ID = 4101
         const val STALE_AFTER_MS = 10 * 60 * 1000L
+        const val NO_TIMEOUT = 0L
         const val MAX_COMPACT = 3
     }
 }
