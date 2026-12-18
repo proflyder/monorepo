@@ -342,7 +342,15 @@ Maven-часть `MODULE.bazel`).
 (`platform/ci/ci_gate.mjs`). `deploy-home` ничего не собирает: `pins`
 продвигает проверенные `tree-<hash>` и коммитит digest'ы в `deploy/home-apps`,
 `native-release` ставит релизные теги, `deploy-station` ставит версию после
-approve (решения 36, 54, 55). Релиз native-юнита запускают только его
+approve (решения 36, 54, 55). `deploy-station` — job вызывающих файлов
+(`deploy-home.yml`, `deploy-home-manual.yml`), а не `_deploy-home.yml`:
+группа `deploy-home-plan` стоит на job `release` (plan, pins,
+native-release, warm-*), поэтому ожидание approve держит только
+`deploy-home-station` и не блокирует следующие merge. Порядок записей в
+`deploy/home-apps` держит `deploy-home-plan`: в нём одновременно идёт один
+`release`, ожидающий не больше одного (более новый заменяет старый), а
+внутри запуска `pins` идёт с `max-parallel: 1`; сама запись — fetch, правка,
+push без force с повтором (`pins.mjs`). Релиз native-юнита запускают только его
 собственные пути (`publish_when`, иначе `paths`); общие входы пересобирают и
 тестируют юнит без публикации. Job `native / version guard` в `_ci.yml`
 проверяет до merge, что вычисленная версия ещё не занята другим содержимым
@@ -351,7 +359,13 @@ approve (решения 36, 54, 55). Релиз native-юнита запуска
 База диффа `deploy-home` (`platform/ci/deploy_base.mjs`) — `head_sha`
 последнего успешного push-запуска `deploy-home.yml` на `develop`, а не
 `github.event.before`: группа `deploy-home-plan` отменяет ожидающий запуск при
-следующем merge, и его изменения иначе терялись бы. Ручной
+следующем merge, и его изменения иначе терялись бы. Поэтому юнит из
+отменённого деплоя попадает в дифф следующего merge, который его не
+трогал, и `tree-<hash>` нового коммита для него нет. Push-режим `pins`
+(`promote.mjs`, `resolveUnitHistory`) тогда берёт ближайший в
+first-parent истории `develop` коммит с собранным `tree-<hash>` всех
+образов юнита, если дифф от него до деплоя не роутится в юнит; иначе
+отказ, как раньше. Ручной
 `deploy-home-manual.yml` базой не служит — он частичный. Нет успешного
 запуска или API недоступен — `event.before`; база не предок HEAD или
 невалидна — `--all`. Job `plan` поэтому требует `actions: read`.
