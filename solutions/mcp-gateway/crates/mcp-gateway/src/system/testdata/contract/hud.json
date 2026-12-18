@@ -23,6 +23,7 @@
       "apps"
     ],
     "notReady": 1,
+    "pending": 0,
     "status": "warning",
     "total": 4
   },
