@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.VolumeProvider
+import android.os.Handler
+import android.os.Looper
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import dev.proflyder.home.core.model.PlaybackStatus
@@ -18,7 +20,7 @@ internal class StationSession(
 ) {
     private val volume = StationVolume(send)
     val session: MediaSession = MediaSession(context, SESSION_TAG).apply {
-        setCallback(Callback())
+        setCallback(Callback(), Handler(Looper.getMainLooper()))
         setPlaybackToRemote(volume)
         isActive = true
     }
