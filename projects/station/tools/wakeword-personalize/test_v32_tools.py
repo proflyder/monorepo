@@ -15,6 +15,7 @@ def _load(name, filename):
 tts = _load("tts_neighbors_under_test", "tts_neighbors.py")
 ensemble = _load("ensemble_export_under_test", "ensemble_export.py")
 synthetic_features = _load("synthetic_features_v32_under_test", "synthetic_features.py")
+finetune = _load("finetune_v32_under_test", "finetune.py")
 
 
 def speakers(voice):
@@ -82,3 +83,21 @@ class NegativesOnlyArgumentsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DistillTargetTest(unittest.TestCase):
+    def test_target_mixes_hard_label_and_teacher(self):
+        self.assertAlmostEqual(finetune.distill_target(1., .6, .5), .8)
+        self.assertAlmostEqual(finetune.distill_target(0., .9, .5), .45)
+        self.assertAlmostEqual(finetune.distill_target(0., .9, 1.), .9)
+
+    def test_kept_hard_negatives_ignore_the_teacher(self):
+        self.assertEqual(finetune.distill_target(0., .9, .5, kept=1.), 0.)
+        self.assertEqual(finetune.batch_label("station_train_neg", 0, True), finetune.KEPT_HARD_OFFSET)
+        self.assertEqual(finetune.batch_label("hard_train_neg", 0, False), 0)
+        self.assertEqual(finetune.batch_label("train_neg", 0, True), 0)
+
+    def test_alpha_outside_unit_interval_is_rejected(self):
+        for alpha in (0., -.1, 1.5):
+            with self.assertRaises(ValueError):
+                finetune.teacher_targets(None, [], alpha)

@@ -247,6 +247,37 @@ python ensemble_export.py --trainer "$TRAINER" \
   пропорционально числу членов. Порог и окно ансамбля подбираются заново
   (`calibrate.py`) и записываются в его `<stem>.json`.
 
+## Дистилляция и полное расписание
+
+Инструменты одиночной модели после v32; результаты — `docs/WAKE-WORD.md`,
+«Одна модель вместо ансамбля».
+
+```sh
+python finetune.py ... --from-scratch --steps 12000 --learning-rate 0.001 --no-early-stopping \
+  --pointwise-filters 192,192,192,192 \
+  --teacher REGISTRY/TEACHER_A/config.json:REGISTRY/TEACHER_A/weights/epochs/epoch-NNN.weights.h5 \
+  --teacher REGISTRY/TEACHER_B/config.json:REGISTRY/TEACHER_B/weights/epochs/epoch-NNN.weights.h5 \
+  --distill-alpha 0.7 --distill-keep-hard
+```
+
+- `--no-early-stopping` проходит всё косинусное расписание. С остановкой по
+  `val_loss` (patience 8) прогоны v29 обрывались на 13–44 эпохе из 150, при
+  learning rate около 90% от начального, и итог зависел от seed. Берётся
+  последняя эпоха, порог и окно калибруются отдельно.
+- `--teacher CONFIG:WEIGHTS` (повторяемый) — учитель-ансамбль. В tf.data
+  после SpecAugment учителя размечают тот же аугментированный батч, цель
+  студента `(1 - alpha) * y + alpha * p_teacher`, где `p_teacher` —
+  среднее вероятностей учителей. Учителя могут быть другой ширины, каждый
+  строится по своему `config.json`. Validation остаётся с жёсткими метками.
+- `--distill-keep-hard` оставляет метку 0 на реальных hard-негативах и
+  ложных событиях станции (`hard_train_neg`, `station_train_neg`); учитель
+  смягчает остальное. В батче такие примеры помечены смещением метки на
+  `KEPT_HARD_OFFSET`, `teacher_targets` снимает его перед смешиванием.
+- `--focal-gamma` — бинарная focal loss; вероятности ниже, рабочий порог
+  около 0.75–0.80. `--ema` — веса с экспоненциальным средним, сохраняются
+  и валидируются EMA-веса. `--init-weights` — рецепт `--from-scratch`, но
+  с готовых весов вместо случайной инициализации.
+
 ## Калибровка
 
 ```sh

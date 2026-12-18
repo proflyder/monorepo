@@ -10,6 +10,8 @@ import tempfile
 from datetime import datetime, timezone
 import wave
 
+from ensemble_export import parse_member
+
 
 def negative_partition(entry, start, end):
     if entry["source_split"] == "test" or entry["partition"] == "test":
@@ -422,6 +424,37 @@ def continuous_examples(audio, requests, extractor, rng, variants=32, quiet_far=
             yield request, frames[bounds[0]:bounds[1]]
 
 
+KEPT_HARD_OFFSET = 2.
+KEPT_HARD_KEYS = frozenset({"hard_train_neg", "station_train_neg"})
+
+
+def batch_label(key, label, keep_hard):
+    return label + KEPT_HARD_OFFSET if keep_hard and key in KEPT_HARD_KEYS else label
+
+
+def distill_target(labels, teacher, alpha, kept=0.):
+    return kept * labels + (1. - kept) * ((1. - alpha) * labels + alpha * teacher)
+
+
+def teacher_targets(trainer, teachers, alpha):
+    if not 0 < alpha <= 1:
+        raise ValueError("--distill-alpha must be within (0, 1]")
+    import tensorflow as tf
+    models = []
+    for config, weights in teachers:
+        model = trainer._build_model(json.loads(Path(config).read_text()))
+        model.load_weights(str(weights))
+        model.trainable = False
+        models.append(model)
+
+    def soften(x, y):
+        average = tf.add_n([tf.reshape(model(x, training=False), [-1]) for model in models]) / len(models)
+        kept = tf.cast(y >= KEPT_HARD_OFFSET, y.dtype)
+        labels = y - KEPT_HARD_OFFSET * kept
+        return x, distill_target(labels, average, alpha, kept)
+    return soften
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--trainer", required=True, type=Path)
@@ -451,6 +484,20 @@ def main():
     parser.add_argument("--neighbor-share", type=float, default=0.,
                         help="Share of all negative batch slots taken from the synthetic negatives for neighbor words")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--early-stopping", action=argparse.BooleanOptionalAction, default=True,
+                        help="Stop on the selection metric; off runs the whole learning-rate schedule")
+    parser.add_argument("--focal-gamma", type=float, default=0.,
+                        help="Binary focal loss gamma; 0 keeps binary cross-entropy")
+    parser.add_argument("--teacher", type=parse_member, action="append", default=[],
+                        help="CONFIG_JSON:WEIGHTS_H5 of one teacher; repeat for an averaged teacher ensemble")
+    parser.add_argument("--distill-alpha", type=float, default=.5,
+                        help="Weight of the teacher probability in the training target when --teacher is given")
+    parser.add_argument("--init-weights", type=Path,
+                        help="Start the --from-scratch recipe from these weights instead of a random initialization")
+    parser.add_argument("--distill-keep-hard", action="store_true",
+                        help="Keep hard labels on real hard and station negatives; the teacher softens the rest")
+    parser.add_argument("--ema", type=float, default=0.,
+                        help="Exponential moving average momentum of the weights; epochs are saved and validated with EMA weights")
     parser.add_argument("--extra-manifest", type=Path, action="append", default=[],
                         help="Additional schema-1 manifest (e.g. station wake events); repeatable")
     parser.add_argument("--synthetic-positives", action=argparse.BooleanOptionalAction, default=True,
@@ -687,13 +734,25 @@ def main():
                 + ". A width change requires --from-scratch; "
                 + "refusing to partially restore old weights") from error
         origin_hash = hashlib.sha256(weights.read_bytes()).hexdigest()
+    elif args.init_weights:
+        model.load_weights(str(args.init_weights.resolve()))
+        origin_hash = hashlib.sha256(args.init_weights.resolve().read_bytes()).hexdigest()
+        print("SCRATCH_RECIPE_FROM_WEIGHTS", args.init_weights, flush=True)
     else:
         print("RANDOM_INITIALIZATION_NO_CHECKPOINT", flush=True)
     frozen_bn = freeze_batchnorm(model, tf.keras.layers.BatchNormalization) if args.freeze_batchnorm and not args.from_scratch else 0
     print("FROZEN_BATCHNORM", frozen_bn, flush=True)
     learning_rate = (tf.keras.optimizers.schedules.CosineDecay(args.learning_rate, args.steps, alpha=.01)
                      if args.from_scratch else args.learning_rate)
-    model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate), loss="binary_crossentropy", jit_compile=False,
+    if not 0 <= args.ema < 1:
+        raise ValueError("--ema must be within [0, 1)")
+    optimizer = (tf.keras.optimizers.Adam(learning_rate, use_ema=True, ema_momentum=args.ema) if args.ema
+                 else tf.keras.optimizers.Adam(learning_rate))
+    if args.focal_gamma < 0:
+        raise ValueError("--focal-gamma must be non-negative")
+    loss = (tf.keras.losses.BinaryFocalCrossentropy(gamma=args.focal_gamma) if args.focal_gamma
+            else "binary_crossentropy")
+    model.compile(optimizer=optimizer, loss=loss, jit_compile=False,
                   metrics=[tf.keras.metrics.BinaryAccuracy(), tf.keras.metrics.Recall(), tf.keras.metrics.Precision()])
     batch = cfg["batch_size"]
     if bool(args.qwen_share) != bool(args.qwen_features):
@@ -716,7 +775,7 @@ def main():
             for source, key, label, count in mixture_buckets(batch, **mixture):
                 arr = arrays[source][key]
                 xs.append(np.asarray(arr[rng.integers(0, len(arr), count)], dtype=np.float32))
-                ys.append(np.full(count, label, dtype=np.float32))
+                ys.append(np.full(count, batch_label(key, label, args.distill_keep_hard), dtype=np.float32))
             x, y = np.concatenate(xs), np.concatenate(ys)
             order = rng.permutation(batch)
             yield x[order], y[order]
@@ -725,6 +784,12 @@ def main():
     if args.from_scratch:
         train = train.unbatch().map(trainer._make_spec_augment_fn(204, cfg),
                                    num_parallel_calls=4).batch(batch).prefetch(2)
+    if args.init_weights and not args.from_scratch:
+        raise ValueError("--init-weights belongs to the --from-scratch recipe; use --base-weights otherwise")
+    if args.distill_keep_hard and not args.teacher:
+        raise ValueError("--distill-keep-hard needs --teacher")
+    if args.teacher:
+        train = train.map(teacher_targets(trainer, args.teacher, args.distill_alpha))
     vp = real["val_pos"]
     vn = real["val_neg"]
     sp = 200 if synthetic_positives else 0
@@ -809,6 +874,12 @@ def main():
         "qwen_features": str(args.qwen_features) if args.qwen_features else None,
         "neighbor_features": str(args.neighbor_features) if args.neighbor_features else None,
         "seed": args.seed,
+        "early_stopping": args.early_stopping,
+        "ema_momentum": args.ema or None,
+        "focal_gamma": args.focal_gamma or None,
+        "teachers": [str(weights) for _, weights in args.teacher] or None,
+        "distill_alpha": args.distill_alpha if args.teacher else None,
+        "distill_keep_hard": args.distill_keep_hard,
         "quiet_far": {"share": args.quiet_far_share, "gain_db": list(args.quiet_gain_db),
                       "rir_dir": str(args.far_rir_dir) if args.far_rir_dir else None,
                       "background_dir": str(args.background_dir) if args.background_dir else None},
@@ -819,11 +890,13 @@ def main():
     print("START_GPU_FINETUNING", args.steps, "steps", flush=True)
     history = model.fit(train, epochs=max(1, args.steps // 100), steps_per_epoch=100,
               class_weight={0: cfg["negative_class_weight"], 1: cfg["positive_class_weight"]} if args.from_scratch else None,
-              validation_data=(xval, yval, valweights), validation_batch_size=batch, callbacks=selection + [
+              validation_data=(xval, yval, valweights), validation_batch_size=batch, callbacks=(
+                  [tf.keras.callbacks.SwapEMAWeights(swap_on_epoch=True)] if args.ema else []) + selection + [
                   *([] if protected_selection else [tf.keras.callbacks.ModelCheckpoint(str(best), monitor="val_loss", save_best_only=True, save_weights_only=True)]),
                   tf.keras.callbacks.ModelCheckpoint(str(modeldir / "epochs/epoch-{epoch:03d}.weights.h5"), save_weights_only=True),
-                  tf.keras.callbacks.CSVLogger(str(modeldir / "training-metrics.csv")),
-                  tf.keras.callbacks.EarlyStopping(monitor="deployment_selection" if protected_selection else "val_loss", mode="min", patience=10 if protected_selection else 8 if args.from_scratch else 3, start_from_epoch=4 if protected_selection else 10 if args.from_scratch else 0, restore_best_weights=True)], verbose=2)
+                  tf.keras.callbacks.CSVLogger(str(modeldir / "training-metrics.csv"))] + ([
+                  tf.keras.callbacks.EarlyStopping(monitor="deployment_selection" if protected_selection else "val_loss", mode="min", patience=10 if protected_selection else 8 if args.from_scratch else 3, start_from_epoch=4 if protected_selection else 10 if args.from_scratch else 0, restore_best_weights=True)]
+                  if args.early_stopping else []), verbose=2)
     provenance = json.loads((run / "training-provenance.json").read_text())
     provenance.update(completed_epochs=len(history.epoch), completed_steps=len(history.epoch) * 100,
                       selection="protected validation per speech block + hard negatives" if protected_selection else "val_loss",
