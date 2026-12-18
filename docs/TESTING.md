@@ -278,7 +278,7 @@ Push в `develop` CI не запускает: туда попадают толь
 
 | Платформа | Reusable | Что делает |
 |---|---|---|
-| android | `_android.yml` | один `bazel test --keep_going`: APK, тесты, Android Lint, detekt (`android-app`); отчёт по видам проверок; APK artifact |
+| android | `_android.yml` | один `bazel test --keep_going`: APK, тесты, Android Lint, detekt (`android-app`); JNI `.so` и APK-фикстура Bulb (`bulb-android`); отчёт по видам проверок; APK artifact |
 | unit | `_unit.yml` | `kind=bazel` (один `bazel test --keep_going` + отчёт) / `python`, затем образы, push `tree-<hash>` и attestation в том же job |
 | python | `_python.yml` | все затронутые Python-юниты одним job |
 | js | `_js.yml` | `node --test`, без npm |

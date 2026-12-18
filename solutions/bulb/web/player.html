@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#050511"><title>Bulb · Перелив</title><link rel="icon" href="data:,"><style>
+@font-face{font-family:Man;src:url(latin.woff2);font-weight:200 800}@font-face{font-family:Man;src:url(cyrillic.woff2);font-weight:200 800;unicode-range:U+0400-04FF}
+*{box-sizing:border-box}html{color-scheme:dark}body{margin:0;overflow:hidden;height:100vh;height:100dvh;font:550 14px/1.5 Man,sans-serif;display:flex;flex-direction:column;align-items:center;background:#050511;color:#f8f7ff}
+button,input,select{font:inherit;color:inherit;cursor:pointer;accent-color:#b9a8ff}
+button{border:0;background:transparent;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:10px;border-radius:30px;min-height:42px;min-width:42px}
+svg{width:21px;height:21px;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;fill:none}
+button:hover{background:#ffffff15}button:focus-visible{outline:2px solid #a4efde}
+header,footer,.row,.logo,.transport,.group,.track{display:flex;align-items:center;gap:12px}
+header,.transport,.row{justify-content:space-between}
+header{width:100%;padding:22px 3.4vw;z-index:1}
+.logo{font-size:28px;letter-spacing:-1.3px;font-weight:760;gap:8px}
+.logo svg{width:37px;height:37px}
+.logo span{font-size:14px;font-weight:500;letter-spacing:0;border-left:1px solid #fff3;padding-left:19px;margin-left:11px;color:#c1bfd1}
+#open{padding:0 19px;border:1px solid #ffffff38;font-weight:650}
+#open svg{width:18px}
+main{position:relative;flex:1;min-height:0;width:100%;display:grid;place-items:center}
+#space{position:absolute;width:100%;height:100%;inset:0}
+#orb{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:block}
+footer{flex-direction:column;align-items:stretch;width:min(900px,91vw);padding:10px 0 max(35px,env(safe-area-inset-bottom));z-index:1}
+#play{width:56px;height:56px;background:#f7f6ff;color:#131020;flex-shrink:0}
+#play:hover{background:#bbe7eb}#play svg{fill:currentColor;stroke:none;width:25px;height:25px}
+#play:disabled{opacity:.5}
+.track{gap:17px;min-width:0;flex:0 1 220px}
+.track div{overflow:hidden}strong,small{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+strong{font-size:16px;letter-spacing:-.025em}small{font-size:12px;color:#aaaac2;margin-top:3px}
+#clock{font:500 13px Man;font-variant-numeric:tabular-nums;color:#cccde0;white-space:nowrap}
+#progress{height:48px;flex:1;position:relative}
+#graph,#seek{position:absolute;width:100%;inset:0;height:100%;margin:0}
+#seek{opacity:0}#progress:focus-within{outline:1px solid #ffffff55}
+#volume{width:clamp(62px,9vw,102px);height:28px;margin:0;accent-color:#a9eadd}
+#level{width:3.6em;text-align:right;color:#b6eddc;font:500 12px Man;font-variant-numeric:tabular-nums}
+.sound{display:flex;align-items:center;gap:4px}
+@media(max-width:580px){.sound{flex:1 0 100%;justify-content:center}#volume{flex:1}#clock{margin-left:auto}}
+#mute{color:#cbcce0}#sources{padding:0 10px}
+#notice{position:absolute;bottom:4%;padding:10px 18px;border-radius:20px;color:#e4e4f0;background:#19192a;max-width:92vw}
+[hidden]{display:none!important}
+aside{z-index:4;position:fixed;top:80px;right:3vw;width:min(335px,94vw);border:1px solid #ffffff26;background:#10111df5;box-shadow:0 20px 50px #0006;border-radius:24px;padding:17px 24px 24px;max-height:calc(100dvh - 95px);overflow:auto}
+aside label[hidden]{display:none}aside label{margin-top:16px;display:block}aside h2{font-size:20px;margin:0}aside input[type=range]{width:100%;height:12px;margin:10px 0}aside output{color:#a9eadd;font-variant-numeric:tabular-nums}aside select{background:#191b2a;padding:9px;border-radius:10px;width:100%;color:#eee;margin-top:6px;border:1px solid #ffffff30}
+#swatches{display:flex;gap:13px;margin:12px 0}#swatches button{min-width:32px;min-height:32px;border-radius:50%;border:4px solid #151621}
+#swatches [aria-pressed=true]{outline:1px solid white}
+#defaults{padding:0 15px;border:1px solid #fff3;margin-top:18px}
+body.clean header,body.clean footer{opacity:0;pointer-events:none}body.clean{cursor:none}header,footer{transition:opacity .28s}body.drag{outline:3px dashed #94ffe6;outline-offset:-10px}
+@media(max-width:720px){header{padding:16px 4vw}.logo span{display:none}.group{gap:4px}.logo{font-size:24px}.logo svg{width:30px;height:30px}#open{font-size:12px;padding:0 13px}footer{padding-bottom:max(20px,env(safe-area-inset-bottom))}.transport{flex-wrap:wrap;gap:10px}#progress{order:-1;flex:0 0 100%;height:36px}.track{flex:1;gap:12px}#play{width:48px;height:48px}strong{font-size:14px}#clock{font-size:11px}aside{top:70px}}
+@media(max-height:480px){header{padding:6px 3vw}footer{padding-bottom:8px}#progress{flex:1;order:0}.track{max-width:32vw}.track small{display:none}#play{width:42px;height:42px}aside{top:10px;max-height:95dvh}}
+#curveBox{margin:12px 0 16px;padding:14px;background:#191b2a;border:1px solid #ffffff0f;border-radius:16px}
+#curveBox svg{width:100%;height:auto;display:block;stroke:none;fill:#acb0ca;font-size:11px;margin-top:6px;font-variant-numeric:tabular-nums}
+#curveBox label{margin-top:6px;font-size:13px}
+#curveBox small{white-space:normal;line-height:1.45}
+#activity{color:#a9eadd;font-size:19px;font-variant-numeric:tabular-nums}
+</style></head><body>
+<header><div class="logo"><svg viewBox="0 0 42 42"><ellipse id="ring" cx="21" cy="21" rx="11" ry="19" transform="rotate(38 21 21)"/><use href="#ring" transform="rotate(29 21 21)"/><use href="#ring" transform="rotate(58 21 21)"/></svg>Bulb<span>Перелив</span></div>
+<div class="group"><button id="open"><svg viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg>Свой трек</button><input type="file" id="file" accept="audio/*,video/mp4,.wav,.flac,.m4a" hidden>
+<button id="tune" aria-label="Настройки" title="Настройки"><svg viewBox="0 0 24 24"><path d="M3 7h9m6 0h3M3 17h3m6 0h9"/><circle cx="15" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></svg></button>
+<button id="full" title="На весь экран" aria-label="На весь экран"><svg viewBox="0 0 24 24"><path d="M3 9V4h5M16 4h5v5M3 15v5h5m8 0h5v-5"/></svg></button></div></header>
+<main><div id="space"><canvas id="orb"></canvas></div><div id="notice" role="status" hidden></div></main>
+<footer><div class="transport"><div class="track"><button id="play" aria-label="Играть" disabled><svg viewBox="0 0 24 24"><path d="M6 3L21 12L6 21Z"/></svg></button><div><strong id="title">Перелив</strong><small id="kind">Подготовка звука…</small></div></div><div id="progress"><canvas id="graph"></canvas><input type="range" id="seek" aria-label="Позиция" value="0" min="0" max="40" step="0.01"></div><div id="clock">0:00 / 0:40</div><div class="sound"><button id="mute" aria-label="Звук"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Z"/><path id="speaker" d="M16 8q4 4 0 8M19 5q7 7 0 14"/></svg></button><input id="volume" aria-label="Громкость музыки" type="range" min="0" max="100" value="100"><output id="level" for="volume">100%</output></div></div></footer>
+<aside hidden><div class="row"><h2>Перелив</h2><button id="close" aria-label="Закрыть">✕</button></div>
+<label>Источник<select id="source"><option value="music">Встроенный трек</option><option value="study">Этюд · 12 секунд без звука</option><option value="local">Открыть свой трек…</option></select></label>
+<section id="curveBox">
+<div class="row">Реакция на звук <span id="activity">1 / 100</span></div>
+<svg viewBox="0 0 256 151" role="img" aria-label="Зависимость силы движения от входного уровня">
+<defs><linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#56ead0" stop-opacity=".18"/><stop offset="1" stop-color="#56ead0" stop-opacity="0"/></linearGradient></defs>
+<path d="M28 12H244M28 66.55H244M28 120H244M82 12V120M136 12V120M190 12V120M244 12V120" stroke="#ffffff18" fill="none" stroke-width="1"/>
+<path d="M28 120L244 12" stroke="#9f94c8" stroke-width="1.3" stroke-dasharray="4 5"/>
+<path id="fillCurve" fill="url(#shade)"/><path id="responsePath" stroke="#85f4d9" stroke-width="2.5" fill="none"/>
+<path id="guide" stroke="#d8fff5" stroke-width="1" stroke-dasharray="2 3" fill="none"/>
+<circle id="marker" r="4.5" fill="#fff" stroke="#65ddc0" stroke-width="2"/>
+<text x="0" y="16">100</text><text x="3" y="70">50</text><text x="10" y="124">1</text>
+<g text-anchor="middle"><text x="28" y="138">0</text><text x="82" y="138">25</text><text x="136" y="138">50</text><text x="190" y="138">75</text><text x="239" y="138">100</text></g></svg>
+<label><span class="row">Отклик на тихий звук<output id="slopeOut">9×</output></span><input id="slope" type="range" min="1" max="20" step="1" value="9"></label>
+<small>По горизонтали — уровень музыки с учётом громкости. Пунктир — линейный отклик.</small></section><label>Форма<select id="material"><option value="tide">Перелив</option><option value="ribbon">Лента</option></select></label>
+<label class="row">Палитра <output id="colorName">Сумерки</output></label><div id="swatches"></div>
+<details><summary style="cursor:pointer">Свои цвета</summary><label class="row">Дальний слой<input type="color" class="ink"></label><label class="row">Ближний слой<input type="color" class="ink"></label><label class="row">Глубина<input type="color" class="ink"></label></details>
+<div id="settings"></div><small id="pixels"></small>
+<label class="row">Фон<input type="color" id="background" value="#050511"></label>
+<div class="row"><button id="save">Сохранить стиль</button><button id="import">Загрузить</button><input hidden type="file" id="presetFile" accept=".json"></div><button id="defaults">Сбросить настройки</button></aside>
+<script>/*BUNDLE*/</script></body></html>
+

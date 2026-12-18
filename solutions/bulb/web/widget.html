@@ -1,0 +1,66 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'">
+<style>body{margin:0;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+</head><body><canvas></canvas><script>
+/*BUNDLE*/
+const moduleData=new WebAssembly.Module(Uint8Array.from(atob(assets.wasm),c=>c.charCodeAt(0)))
+const view=new Bulb(document.querySelector('canvas'),moduleData,assets.vert,assets.frag)
+view.register('ribbon',...assets.ribbon)
+const size=()=>[Math.max(1,Math.round(innerWidth*devicePixelRatio)),Math.max(1,Math.round(innerHeight*devicePixelRatio))]
+let dsp,scheduled=0,last=0,idleAt=Infinity,disposed=false
+const silence=new Float32Array(10)
+function paint(){
+ scheduled=0
+ const now=performance.now()
+ if(now>=idleAt){
+   const steps=Math.min(10,1+Math.floor((now-idleAt)/10))
+   for(let i=0;i<steps;i++)view.pushFeatures(silence,0)
+   idleAt=Math.max(now,idleAt+10*steps)
+   last=idleAt-10
+ }
+ if(!disposed&&idleAt<Infinity)schedule()
+ if(view.live)view.renderLive((now-last)/10)
+ else view.render(0)
+}
+function schedule(){
+ if(!scheduled&&!document.hidden)scheduled=requestAnimationFrame(paint)
+}
+function receive(values,tick,level){
+ view.pushFeatures(values,level)
+ last=performance.now();idleAt=last+130
+ schedule()
+}
+window.BulbView={
+ reset(rate=48000){
+   if(dsp)dsp.reset(rate)
+   else dsp=new BulbAnalyzer(moduleData,rate)
+   idleAt=Infinity
+   view.setTrack(null)
+   view.pushFeatures(new Float32Array(10))
+   schedule()
+ },
+ pcm16(encoded,channels=2){
+   if(channels!==1&&channels!==2)throw RangeError('channels')
+   const bytes=atob(encoded)
+   const count=bytes.length/(2*channels)
+   if(!Number.isInteger(count)||count>4800)throw RangeError('PCM length')
+   const left=new Float32Array(count),right=channels===2?new Float32Array(count):null
+   const sample=i=>((bytes.charCodeAt(i)|(bytes.charCodeAt(i+1)<<8))<<16>>16)/32768
+   for(let i=0,j=0;i<count;i++,j+=channels*2){
+     left[i]=sample(j)
+     if(right)right[i]=sample(j+2)
+   }
+   dsp.process(left,right,receive)
+ },
+ features:(values,level)=>receive(values,0,level),
+ gain:value=>view.setSourceGain(value),
+ preset:()=>view.preset(),
+ configure(p){view.applyPreset(p,...size());schedule()},
+ dispose(){disposed=true;cancelAnimationFrame(scheduled);window.onresize=null;document.onvisibilitychange=null;view.destroy()}
+}
+window.onresize=()=>{view.resize(...size());schedule()}
+document.onvisibilitychange=schedule
+window.onresize()
+BulbView.reset()
+</script></body></html>
