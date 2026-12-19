@@ -18,6 +18,7 @@ class BulbRendererTest {
     private val renderer = BulbRenderer(
         assets = RuntimeEnvironment.getApplication().assets,
         background = Color.BLACK,
+        bulbSide = BULB_SIDE,
         live = LiveControls { false },
         motions = { CountingMotion().also(motions::add) },
         layers = { CountingLayer().also(layers::add) },
@@ -43,6 +44,7 @@ class BulbRendererTest {
         val plain = BulbRenderer(
             assets = RuntimeEnvironment.getApplication().assets,
             background = Color.BLACK,
+            bulbSide = BULB_SIDE,
             live = LiveControls { false },
             look = BulbLook(reflections = false),
             motions = { CountingMotion() },
@@ -63,6 +65,22 @@ class BulbRendererTest {
         assertEquals(1, motions.size)
         assertEquals(true, motions.single().closed)
         assertEquals(listOf(true, true), layers.map { it.closed })
+    }
+
+    @Test
+    fun spillSpansTheWholeSurfaceWhileTheBulbKeepsItsSide() {
+        renderer.onSurfaceChanged(null, SCREEN_WIDTH, SCREEN_HEIGHT)
+        val place = renderer.spillPlace()
+        assertEquals(0f, place[0], 0f)
+        assertEquals(0f, place[1], 0f)
+        assertEquals(0.68f * BULB_SIDE / SCREEN_HEIGHT, place[2], 1e-6f)
+        assertEquals(SCREEN_WIDTH.toFloat() / SCREEN_HEIGHT, place[3], 1e-6f)
+    }
+
+    @Test
+    fun aSurfaceNarrowerThanTheBulbShrinksIt() {
+        renderer.onSurfaceChanged(null, NARROW, NARROW)
+        assertEquals(0.68f, renderer.spillPlace()[2], 1e-6f)
     }
 
     private fun onGlThread(block: () -> Unit) = thread(block = block).join()
@@ -95,5 +113,12 @@ class BulbRendererTest {
         override fun close() {
             closed = true
         }
+    }
+
+    private companion object {
+        const val BULB_SIDE = 960
+        const val SCREEN_WIDTH = 1220
+        const val SCREEN_HEIGHT = 2200
+        const val NARROW = 600
     }
 }

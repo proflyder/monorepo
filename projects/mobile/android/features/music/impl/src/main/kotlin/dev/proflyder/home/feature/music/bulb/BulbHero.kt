@@ -31,6 +31,8 @@ internal fun bulbHeroIn(
 private fun lookOf(context: Context): BulbLook =
     BulbLook(reflections = context.resources.getBoolean(R.bool.music_bulb_reflections))
 
+private fun bulbSideOf(context: Context): Int = context.resources.getDimensionPixelSize(R.dimen.music_bulb_size)
+
 private fun supportsBulb(context: Context): Boolean {
     val manager = context.getSystemService(ActivityManager::class.java) ?: return false
     if (manager.deviceConfigurationInfo.reqGlEsVersion < GLES_3) return false
@@ -41,7 +43,7 @@ private const val GLES_3 = 0x30000
 private const val BRIDGE = "bulb_bridge"
 
 private class GlBulbHero(private val host: FrameLayout, poster: ImageView, background: Int, live: LiveControls) : BulbHero {
-    private val renderer = BulbRenderer(host.context.assets, background, live, lookOf(host.context))
+    private val renderer = BulbRenderer(host.context.assets, background, bulbSideOf(host.context), live, lookOf(host.context))
     private val view = GLSurfaceView(host.context).apply {
         setEGLContextClientVersion(GLES_VERSION)
         setEGLConfigChooser(COLOR_BITS, COLOR_BITS, COLOR_BITS, COLOR_BITS, 0, 0)
