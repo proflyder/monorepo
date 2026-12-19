@@ -66,6 +66,7 @@ pub struct Engine {
     tint_at: f64,
     media: Option<media::Shared>,
     track_key: Option<(String, bool)>,
+    timeline: media::Timeline,
     inputs: Vec<Input>,
     pub snapshot_stamp: Option<String>,
     pub show_clock: bool,
@@ -108,6 +109,7 @@ impl Engine {
             tint_at: f64::NEG_INFINITY,
             media: None,
             track_key: None,
+            timeline: media::Timeline::default(),
             inputs: Vec::new(),
             snapshot_stamp: None,
             show_clock,
@@ -161,6 +163,14 @@ impl Engine {
             self.track_key = key;
         }
         now.and_then(|n| n.line())
+    }
+
+    pub fn track_progress(&mut self, now: f64) -> Option<f32> {
+        let playing = self.media.as_ref().and_then(media::Shared::get);
+        self.timeline.update(playing.as_ref(), now);
+        playing
+            .and_then(|n| n.line())
+            .and(self.timeline.progress(now))
     }
 
     #[must_use]
@@ -384,6 +394,7 @@ impl Engine {
         v: Viewport,
         now: f64,
     ) {
+        let progress = self.track_progress(now);
         let Some(Some(slot)) = self.views.get(id) else {
             return;
         };
@@ -392,7 +403,13 @@ impl Engine {
         let t = self.scene_time(now);
         let tide = self.scene.sample(t, 1.);
         let spill = (self.config.scene.reflections).then(|| bulb::spill(&tide, geo.spill));
-        let wave = stage::wave_uniform(geo.wave, v.dpr, self.feed.wave(), self.scene.palette());
+        let wave = stage::wave_uniform(
+            geo.wave,
+            v.dpr,
+            self.feed.wave(),
+            self.scene.palette(),
+            progress,
+        );
         let frame = Frame {
             size: (v.width, v.height),
             stage: stage::stage_uniform(v, now, self.config.scene.black_background),
