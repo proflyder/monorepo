@@ -135,6 +135,7 @@ pub struct WaveUniform {
     pub c1: [f32; 4],
     pub c2: [f32; 4],
     pub params: [f32; 4],
+    pub progress: [f32; 4],
     pub halves: [[f32; 4]; MAX_BARS / 4],
 }
 
@@ -148,7 +149,13 @@ pub fn bar_count(span: f32, live: bool) -> usize {
 }
 
 #[must_use]
-pub fn wave_uniform(rect: Px, dpr: f32, bands: &[f32; 64], palette: [f32; 9]) -> WaveUniform {
+pub fn wave_uniform(
+    rect: Px,
+    dpr: f32,
+    bands: &[f32; 64],
+    palette: [f32; 9],
+    progress: Option<f32>,
+) -> WaveUniform {
     let width = rect.w / dpr;
     let height = rect.h / dpr;
     let span = width - 6.;
@@ -173,6 +180,12 @@ pub fn wave_uniform(rect: Px, dpr: f32, bands: &[f32; 64], palette: [f32; 9]) ->
         c1: c(1),
         c2: c(2),
         params: [dpr, bars as f32, (span / 440.).clamp(1.6, 2.4), 0.97],
+        progress: [
+            progress.map_or(-1., |p| p.clamp(0., 1.)),
+            (span / 390.).clamp(2., 2.9),
+            0.,
+            0.,
+        ],
         halves,
     }
 }
@@ -237,13 +250,17 @@ mod tests {
             w: 1120.,
             h: 132.,
         };
-        let u = wave_uniform(rect, 1., &[0.; 64], [0.5; 9]);
+        let u = wave_uniform(rect, 1., &[0.; 64], [0.5; 9], None);
         assert_eq!(u.params[1] as usize, 160);
         assert!((u.halves[0][0] - 0.4).abs() < 1e-6);
         let mut loud = [0.; 64];
         loud[32] = 1.;
-        let u = wave_uniform(rect, 1., &loud, [0.5; 9]);
+        let u = wave_uniform(rect, 1., &loud, [0.5; 9], None);
         assert!(u.halves[20][0] > 1.);
         assert_eq!(bar_count(500., false), 93);
+        assert!((u.progress[0] + 1.).abs() < 1e-6);
+        let u = wave_uniform(rect, 1., &loud, [0.5; 9], Some(1.7));
+        assert!((u.progress[0] - 1.).abs() < 1e-6);
+        assert!((u.progress[1] - 1114. / 390.).abs() < 1e-4);
     }
 }

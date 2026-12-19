@@ -1,4 +1,4 @@
-struct Wave { rect: vec4f, c0: vec4f, c1: vec4f, c2: vec4f, params: vec4f, halves: array<vec4f, 40> }
+struct Wave { rect: vec4f, c0: vec4f, c1: vec4f, c2: vec4f, params: vec4f, progress: vec4f, halves: array<vec4f, 40> }
 @group(0) @binding(0) var<uniform> wave: Wave;
 struct Raster { @builtin(position) pos: vec4f }
 @vertex fn vs_main(@builtin(vertex_index) i: u32) -> Raster {
@@ -54,9 +54,37 @@ fn gradient(u: f32) -> vec3f {
  }
  let alpha = wave.params.w;
  let u = clamp((local.x - left) / span, 0., 1.);
- let ga = clamp(glow, 0., 1.) * alpha;
- let shadow = vec4f(wave.c2.rgb * ga, ga);
- let ca = core * alpha;
- let stroke = vec4f(gradient(u) * ca, ca);
- return stroke + shadow * (1. - ca);
+ let progress = wave.progress.x;
+ if (progress < 0.) {
+  let ga = clamp(glow, 0., 1.) * alpha;
+  let shadow = vec4f(wave.c2.rgb * ga, ga);
+  let ca = core * alpha;
+  let stroke = vec4f(gradient(u) * ca, ca);
+  return stroke + shadow * (1. - ca);
+ }
+ let head = left + span * progress;
+ let played = select(0., 1., local.x <= head + lw);
+ let ca = core * mix(0.38, 1., played);
+ let ga = clamp(glow, 0., 1.) * played;
+ var out = vec4f(gradient(u) * ca, ca) + vec4f(wave.c2.rgb * ga, ga) * (1. - ca);
+ let line_y = height * 0.84;
+ let ly = abs(local.y - line_y);
+ let on_span = local.x >= left && local.x <= left + span;
+ if (on_span) {
+  let base = clamp((0.4 - ly) * dpr + 0.5, 0., 1.) * 0.26;
+  out = vec4f(vec3f(base), base) + out * (1. - base);
+  if (progress > 0.0005 && local.x <= head) {
+   let fill = clamp((0.75 - ly) * dpr + 0.5, 0., 1.);
+   let lg = exp(-ly * ly / (2. * 5. * 5.)) * 0.6;
+   out = vec4f(gradient(u) * fill, fill) + out * (1. - fill);
+   out = out + vec4f(wave.c2.rgb * lg, lg) * (1. - out.a);
+  }
+ }
+ let r = wave.progress.y;
+ let dh = length(local - vec2f(head, line_y));
+ let dot = clamp((r - dh) * dpr + 0.5, 0., 1.);
+ let halo = exp(-dh * dh / (2. * 7.5 * 7.5)) * 0.9;
+ out = vec4f(vec3f(dot), dot) + out * (1. - dot);
+ out = out + vec4f(wave.c2.rgb * halo, halo) * (1. - out.a);
+ return out;
 }

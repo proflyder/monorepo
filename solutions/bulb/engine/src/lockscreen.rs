@@ -4,6 +4,9 @@ use std::time::Duration;
 
 pub const DEFAULT_MINUTES: u32 = 5;
 pub const FILE_NAME: &str = "lockscreen.png";
+pub const KEEP_SNAPSHOTS: usize = 2;
+const SNAPSHOT_PREFIX: &str = "lockscreen-";
+const SNAPSHOT_SUFFIX: &str = ".png";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Schedule {
@@ -72,6 +75,63 @@ pub fn atomic_write(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
+#[must_use]
+pub fn snapshot_name(unix: u64) -> String {
+    format!("{SNAPSHOT_PREFIX}{unix}{SNAPSHOT_SUFFIX}")
+}
+
+#[must_use]
+pub fn snapshot_stamp(name: &str) -> Option<u64> {
+    let digits = name
+        .strip_prefix(SNAPSHOT_PREFIX)?
+        .strip_suffix(SNAPSHOT_SUFFIX)?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+pub fn write_snapshot(dir: &Path, unix: u64, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    let mut stamp = unix;
+    let mut target = dir.join(snapshot_name(stamp));
+    while target.exists() {
+        stamp += 1;
+        target = dir.join(snapshot_name(stamp));
+    }
+    atomic_write(&target, bytes)?;
+    Ok(target)
+}
+
+pub fn prune_snapshots(dir: &Path, current: &Path, keep: usize) -> std::io::Result<Vec<PathBuf>> {
+    let mut stamped: Vec<(u64, PathBuf)> = Vec::new();
+    let mut legacy = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if let Some(stamp) = snapshot_stamp(name) {
+            stamped.push((stamp, path));
+        } else if name == FILE_NAME {
+            legacy.push(path);
+        }
+    }
+    stamped.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let stale = stamped
+        .into_iter()
+        .skip(keep.max(1))
+        .map(|(_, p)| p)
+        .chain(legacy)
+        .filter(|p| p != current);
+    let mut removed = Vec::new();
+    for path in stale {
+        if std::fs::remove_file(&path).is_ok() {
+            removed.push(path);
+        }
+    }
+    Ok(removed)
+}
+
 pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> anyhow::Result<Vec<u8>> {
     let mut out = Vec::new();
     {
@@ -92,7 +152,7 @@ pub mod windows_lock {
     use windows::Win32::System::Registry::{
         HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE,
         REG_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegGetValueW,
-        RegSetValueExW,
+        RegOpenKeyExW, RegSetValueExW,
     };
     use windows::core::{HSTRING, PCWSTR, w};
 
@@ -139,6 +199,23 @@ pub mod windows_lock {
         unsafe { RegSetValueExW(key, name, None, REG_SZ, Some(bytes)) }.ok()
     }
 
+    fn write_csp(key: HKEY, path: &Path) -> windows::core::Result<()> {
+        let text = path.to_string_lossy();
+        set_sz(key, w!("LockScreenImagePath"), &text)?;
+        set_sz(key, w!("LockScreenImageUrl"), &text)?;
+        let one = 1u32.to_le_bytes();
+        unsafe {
+            RegSetValueExW(
+                key,
+                w!("LockScreenImageStatus"),
+                None,
+                REG_DWORD,
+                Some(&one),
+            )
+        }
+        .ok()
+    }
+
     pub fn install_csp(path: &Path) -> windows::core::Result<()> {
         let mut key = HKEY::default();
         unsafe {
@@ -155,24 +232,30 @@ pub mod windows_lock {
             )
         }
         .ok()?;
-        let text = path.to_string_lossy();
-        let result = (|| {
-            set_sz(key, w!("LockScreenImagePath"), &text)?;
-            set_sz(key, w!("LockScreenImageUrl"), &text)?;
-            let one = 1u32.to_le_bytes();
-            unsafe {
-                RegSetValueExW(
-                    key,
-                    w!("LockScreenImageStatus"),
-                    None,
-                    REG_DWORD,
-                    Some(&one),
-                )
-            }
-            .ok()
-        })();
+        let result = write_csp(key, path);
         unsafe { RegCloseKey(key) }.ok().ok();
         result
+    }
+
+    pub fn point_csp(path: &Path) -> windows::core::Result<()> {
+        let mut key = HKEY::default();
+        unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, CSP_KEY, None, KEY_SET_VALUE, &mut key) }
+            .ok()?;
+        let result = write_csp(key, path);
+        unsafe { RegCloseKey(key) }.ok().ok();
+        result
+    }
+
+    pub fn grant_users_csp() -> std::io::Result<std::process::ExitStatus> {
+        let script = "$k = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PersonalizationCSP'; \
+            $acl = Get-Acl -LiteralPath $k; \
+            $sid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-545'; \
+            $rule = New-Object System.Security.AccessControl.RegistryAccessRule($sid, 'QueryValues,SetValue', 'Allow'); \
+            $acl.SetAccessRule($rule); \
+            Set-Acl -LiteralPath $k -AclObject $acl";
+        std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .status()
     }
 
     pub fn remove_csp() -> windows::core::Result<()> {
@@ -235,6 +318,59 @@ mod tests {
         std::fs::create_dir_all(temp_name(&target)).unwrap();
         assert!(atomic_write(&target, b"bad").is_err());
         assert_eq!(std::fs::read(&target).unwrap(), b"good");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn snapshot_names_roundtrip() {
+        assert_eq!(snapshot_name(1_766_000_000), "lockscreen-1766000000.png");
+        assert_eq!(
+            snapshot_stamp("lockscreen-1766000000.png"),
+            Some(1_766_000_000)
+        );
+        assert_eq!(snapshot_stamp(FILE_NAME), None);
+        assert_eq!(snapshot_stamp("lockscreen-.png"), None);
+        assert_eq!(snapshot_stamp("lockscreen-12a.png"), None);
+        assert_eq!(snapshot_stamp("other-12.png"), None);
+    }
+
+    #[test]
+    fn snapshots_get_new_names_and_only_the_last_two_stay() {
+        let dir = std::env::temp_dir().join(format!("bulb-lock-rotate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(FILE_NAME), b"legacy").unwrap();
+        std::fs::write(dir.join("keep.txt"), b"other").unwrap();
+        let mut paths = Vec::new();
+        for (i, unix) in [100u64, 400, 400, 700].into_iter().enumerate() {
+            let path = write_snapshot(&dir, unix, format!("png{i}").as_bytes()).unwrap();
+            prune_snapshots(&dir, &path, KEEP_SNAPSHOTS).unwrap();
+            paths.push(path);
+        }
+        assert_eq!(paths[2], dir.join(snapshot_name(401)));
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec!["keep.txt", "lockscreen-401.png", "lockscreen-700.png"]
+        );
+        assert_eq!(std::fs::read(&paths[3]).unwrap(), b"png3");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn prune_never_removes_the_current_image() {
+        let dir = std::env::temp_dir().join(format!("bulb-lock-current-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = write_snapshot(&dir, 5, b"a").unwrap();
+        write_snapshot(&dir, 6, b"b").unwrap();
+        write_snapshot(&dir, 7, b"c").unwrap();
+        prune_snapshots(&dir, &old, 1).unwrap();
+        assert!(old.exists());
+        assert!(dir.join(snapshot_name(7)).exists());
+        assert!(!dir.join(snapshot_name(6)).exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
