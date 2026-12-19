@@ -7,7 +7,7 @@ metadata:
     proflyder.dev/source: "initial pin from live cluster 2026-11-10"
     proflyder.dev/source-commit: "d140426f7200ff008982e8400de2f16db69adc70"
     proflyder.dev/source-tree: "15ae4b24912e1a9bcc7f26ad5c1aba067dd32019"
-    proflyder.dev/verified-at: "2026-12-19T00:27:09Z"
+    proflyder.dev/verified-at: "2026-12-19T00:27:34Z"
     proflyder.dev/run: "https://github.com/proflyder/monorepo/actions/runs/50417631406"
 data:
   AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host@sha256:c9a41aed65f87b9f724ed0380647aac0a48a8a1a807573fd377001cb14f2c696"
@@ -22,7 +22,7 @@ data:
   HERMES_IMAGE: "ghcr.io/proflyder/hermes@sha256:279eb49ba33287da637e8febc209ccf88aa95d5c3072814bb499b9c50c87d7b3"
   HOME_DEPLOY_IMAGE: "ghcr.io/proflyder/home-deploy@sha256:a8e58fda51c00b4f988d461f879ed2e8bd4b55047fc710aa375222560c3d4c4b"
   INTERCOM_IMAGE: "ghcr.io/proflyder/intercom@sha256:59e0f7718ca366d03bb8a04dc189fcbfab1e847c441bdbb81bd2cf25ae13726a"
-  MCP_GATEWAY_IMAGE: "ghcr.io/proflyder/mcp-gateway@sha256:2ab34f9dc2e99f71cd3f93e2448c1b3d96b9b9d040eb00f5a60fd4763201e3d3"
+  MCP_GATEWAY_IMAGE: "ghcr.io/proflyder/mcp-gateway@sha256:bf6c96e2ff0389b2dc4229ec1ef0726bd0b2c147102e9754e3c34a366d5c7b3a"
   PHONE_PUSH_IMAGE: "ghcr.io/proflyder/phone-push@sha256:07287f273380577b81f9f1c61953981f8bcf96f7aaf2aa99d06c49d0fec1a6a2"
   SCHEDULER_IMAGE: "ghcr.io/proflyder/scheduler@sha256:ca3a0e6e3656f30f5a42297369899d14ebaf085a536d3128ccff4531604c23da"
   SECRETS_GATEWAY_IMAGE: "ghcr.io/proflyder/secrets-gateway@sha256:f58aea148fe9599e996e121372c60d041e127020844927c107f3985280f883f4"
