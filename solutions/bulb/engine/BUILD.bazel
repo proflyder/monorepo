@@ -1,7 +1,7 @@
 load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
-load(":app.bzl", "macos_app")
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+load(":app.bzl", "macos_app", "macos_saver")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_library", "rust_shared_library", "rust_test", "rustfmt_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -75,10 +75,30 @@ platform_transition_filegroup(
     target_platform = "//platform/bazel/windows:x86_64_windows",
 )
 
+rust_shared_library(
+    name = "bulb_saver",
+    srcs = ["saver/lib.rs"],
+    crate_root = "saver/lib.rs",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    target_compatible_with = ["@platforms//os:macos"],
+    version = PACKAGE_VERSION,
+    deps = [":bulb_engine"],
+)
+
+macos_saver(
+    name = "Bulb.saver",
+    info_plist = "macos/Saver-Info.plist",
+    library = ":bulb_saver",
+    target_compatible_with = ["@platforms//os:macos"],
+    version = PACKAGE_VERSION,
+)
+
 macos_app(
     name = "Bulb.app",
     binary = ":bulb-engine",
     info_plist = "macos/Info.plist",
+    resources = [":Bulb.saver"],
     target_compatible_with = ["@platforms//os:macos"],
     version = PACKAGE_VERSION,
 )
@@ -106,7 +126,10 @@ rust_clippy_test(
 rust_test(
     name = "unit_tests",
     size = "small",
-    compile_data = ["macos/Info.plist"],
+    compile_data = [
+        "macos/Info.plist",
+        "macos/Saver-Info.plist",
+    ],
     crate = ":bulb_engine",
     edition = "2024",
     lint_config = ":workspace_lints",

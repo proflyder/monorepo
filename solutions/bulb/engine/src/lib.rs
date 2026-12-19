@@ -13,8 +13,11 @@ pub mod logfile;
 pub mod media;
 pub mod migrate;
 pub mod pacing;
+pub mod pictures;
 pub mod platform;
 pub mod render;
+#[cfg(target_os = "macos")]
+pub mod saver;
 pub mod snapshot;
 pub mod stage;
 pub mod time;
