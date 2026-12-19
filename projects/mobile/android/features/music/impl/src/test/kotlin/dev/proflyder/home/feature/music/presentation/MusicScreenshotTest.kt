@@ -174,7 +174,7 @@ class MusicScreenshotTest {
         assertEquals(expanded, overlay.root.visibility == View.VISIBLE)
         assertEquals(!expanded || !onMusic, mini.root.visibility == View.VISIBLE)
         if (onMusic) assertEquals(View.VISIBLE, screen.musicBulb.visibility)
-        if (onMusic && !expanded) assertTrue(mini.root.top > screen.musicBulb.bottom)
+        if (onMusic && !expanded) assertTrue(mini.root.top >= screen.musicBulb.bottom)
         if (!onMusic) assertTrue(mini.root.bottom <= nav.top)
         if (expanded) assertCovers(overlay.playerSheet, toolbar, nav)
     }

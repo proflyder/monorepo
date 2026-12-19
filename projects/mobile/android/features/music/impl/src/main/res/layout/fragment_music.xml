@@ -8,17 +8,17 @@
 
     <FrameLayout
         android:id="@+id/music_bulb"
-        android:layout_width="@dimen/music_bulb_size"
-        android:layout_height="@dimen/music_bulb_size"
-        android:layout_gravity="center"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
         android:contentDescription="@string/music_bulb"
         android:visibility="gone"
         tools:visibility="visible">
 
         <ImageView
             android:id="@+id/music_bulb_poster"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
+            android:layout_width="@dimen/music_bulb_size"
+            android:layout_height="@dimen/music_bulb_size"
+            android:layout_gravity="center"
             android:importantForAccessibility="no"
             android:src="@drawable/music_bulb_poster"
             app:tint="?attr/colorPrimary" />
