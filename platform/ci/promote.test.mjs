@@ -1932,3 +1932,40 @@ test("native promotion still fails closed when the history fallback has no candi
   assert.equal(result.mode, "build");
   assert.match(result.reason, /first-parent history fallback failed: no built tree/);
 });
+
+const LOGON_REF = "ghcr.io/proflyder/windows-logon-provider";
+
+test("native history: a delta that runs logon-provider tests without releasing it reuses the published tree", async () => {
+  const { exec } = unitHistoryExec({ tags: [`tree-${CANCELLED_TREE}`], diff: "platform/ci/promote.mjs\nMODULE.bazel\n" });
+  const result = await resolveNativeHistory({
+    exec,
+    compute: async () => ({
+      result: { deploySelected: new Set(["logon-provider", "pulsar"]), changed: ["MODULE.bazel#native"] },
+      entries: { native: [{ id: "logon-provider", publish: false }, { id: "pulsar", publish: true }] },
+    }),
+    repository: LOGON_REF,
+    tree: TREE,
+    commit: COMMIT,
+    unit: "logon-provider",
+    history: LATER_HISTORY,
+  });
+  assert.equal(result.commit, CANCELLED_COMMIT);
+  assert.equal(result.tree, CANCELLED_TREE);
+});
+
+test("native history: a logon-provider release change without a published tree still fails", async () => {
+  const { exec } = unitHistoryExec({ tags: [`tree-${CANCELLED_TREE}`], diff: "solutions/windows-logon-provider/build.sh\n" });
+  const result = await resolveNativeHistory({
+    exec,
+    compute: async () => ({
+      result: { deploySelected: new Set(["logon-provider"]), changed: ["solutions/windows-logon-provider/build.sh"] },
+      entries: { native: [{ id: "logon-provider", publish: true }] },
+    }),
+    repository: LOGON_REF,
+    tree: TREE,
+    commit: COMMIT,
+    unit: "logon-provider",
+    history: LATER_HISTORY,
+  });
+  assert.match(result.error, /older than the last change to logon-provider/);
+});
