@@ -6,6 +6,17 @@ pub const LOW_HZ: f32 = bulb::audio::SPECTRUM_LOW_HZ;
 pub const HIGH_HZ: f32 = bulb::audio::SPECTRUM_HIGH_HZ;
 
 pub type Frame = Box<[f32; BANDS]>;
+pub type Captured = (Frame, f32);
+pub const SILENCE_DB: f32 = -120.;
+
+#[must_use]
+pub fn power_db(power: f64) -> f32 {
+    if power > 0. && power.is_finite() {
+        ((10. * power.log10()) as f32).max(SILENCE_DB)
+    } else {
+        SILENCE_DB
+    }
+}
 
 pub fn fft(re: &mut [f32], im: &mut [f32]) {
     let n = re.len();
@@ -67,6 +78,8 @@ pub fn level(amplitude: f32) -> f32 {
 pub struct Analyzer {
     hop: usize,
     since: usize,
+    power: f64,
+    levels: Vec<f32>,
     rings: [Vec<f32>; 2],
     head: usize,
     window: Vec<f32>,
@@ -84,6 +97,8 @@ impl Analyzer {
         Self {
             hop: ((f64::from(rate) / FRAME_HZ).round() as usize).max(1),
             since: 0,
+            power: 0.,
+            levels: Vec::new(),
             rings: [vec![0.; FFT_SIZE], vec![0.; FFT_SIZE]],
             head: 0,
             window,
@@ -101,14 +116,23 @@ impl Analyzer {
 
     fn sample(&mut self, l: f32, r: f32, out: &mut Vec<Frame>) {
         let clean = |v: f32| if v.is_finite() { v } else { 0. };
-        self.rings[0][self.head] = clean(l);
-        self.rings[1][self.head] = clean(r);
+        let (l, r) = (clean(l), clean(r));
+        self.rings[0][self.head] = l;
+        self.rings[1][self.head] = r;
         self.head = (self.head + 1) % FFT_SIZE;
+        self.power += f64::from(l.mul_add(l, r * r)) * 0.5;
         self.since += 1;
         if self.since >= self.hop {
+            self.levels.push(power_db(self.power / self.hop as f64));
             self.since = 0;
+            self.power = 0.;
             out.push(self.frame());
         }
+    }
+
+    pub fn captured(&mut self, frames: &mut Vec<Frame>, out: &mut Vec<Captured>) {
+        let levels = self.levels.drain(..);
+        out.extend(frames.drain(..).zip(levels));
     }
 
     pub fn push_interleaved(&mut self, samples: &[f32], channels: usize, out: &mut Vec<Frame>) {
@@ -266,6 +290,26 @@ mod tests {
         assert!((level(10f32.powf(-30. / 20.)) - 0.5).abs() < 1e-4);
         assert_eq!(level(1e-6), 0.);
         assert_eq!(level(4.), 1.);
+    }
+
+    #[test]
+    fn each_frame_carries_the_rms_of_its_hop_in_dbfs() {
+        let rate = 48_000;
+        let mut a = Analyzer::new(rate);
+        let mut frames = Vec::new();
+        let mut out = Vec::new();
+        a.push_interleaved(&sine(rate, 440., 0.5, rate as usize), 2, &mut frames);
+        a.push_silence(rate as usize / 2, &mut frames);
+        a.captured(&mut frames, &mut out);
+        assert_eq!(out.len(), 45);
+        let expect = 20. * (0.5f32 / 2f32.sqrt()).log10();
+        assert!(
+            (out[10].1 - expect).abs() < 0.3,
+            "{} vs {expect}",
+            out[10].1
+        );
+        assert_eq!(out[44].1, SILENCE_DB);
+        assert!(frames.is_empty());
     }
 
     #[test]
