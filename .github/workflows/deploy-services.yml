@@ -28,7 +28,7 @@ on:
         type: boolean
         default: false
       pulsar:
-        description: "pulsar — честная пересборка прошивки, публикация и деплой на станцию"
+        description: "pulsar — честная пересборка и публикация прошивки; ставит её station-updater в кластере"
         type: boolean
         default: false
       logon_provider:
@@ -69,7 +69,6 @@ jobs:
     outputs:
       image_units: ${{ steps.select.outputs.image_units }}
       native_units: ${{ steps.select.outputs.native_units }}
-      station: ${{ steps.select.outputs.station }}
       selected: ${{ steps.select.outputs.selected }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -148,8 +147,8 @@ jobs:
       images: ${{ matrix.images }}
 
   notify-flux:
-    needs: [select, publish-images]
-    if: ${{ !cancelled() && needs.publish-images.result != 'skipped' }}
+    needs: [select, publish-images, promote-native]
+    if: ${{ !cancelled() && (needs.publish-images.result != 'skipped' || needs.promote-native.result != 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -220,55 +219,3 @@ jobs:
       promote: true
       push_tree_tag: false
       replace_artifact: ${{ inputs.replace_artifacts }}
-
-  station-version:
-    needs: [select, promote-native]
-    if: needs.select.outputs.station == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          sparse-checkout: platform/ci
-      - name: Install pinned crane
-        run: |
-          set -euo pipefail
-          version="v0.22.1"
-          sha256="0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0"
-          archive="$RUNNER_TEMP/crane_${version}_linux_amd64.tar.gz"
-          curl -fsSL --retry 3 --retry-delay 5 -o "$archive" \
-            "https://github.com/google/go-containerregistry/releases/download/${version}/go-containerregistry_Linux_x86_64.tar.gz"
-          echo "${sha256}  ${archive}" | sha256sum -c -
-          tar -xzf "$archive" -C "$RUNNER_TEMP" crane
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Read the promoted version
-        id: version
-        run: |
-          set -euo pipefail
-          repository=$(node --input-type=module -e '
-            const { config } = await import(process.cwd() + "/platform/ci/units.mjs");
-            const unit = config.units.find((entry) => entry.id === "pulsar");
-            console.log(unit.native.publish_repository);
-          ')
-          node platform/ci/version.mjs --published "${repository}:latest" --github-output
-
-  station:
-    needs: [select, station-version]
-    if: needs.select.outputs.station == 'true'
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/_station-deploy.yml
-    with:
-      version: ${{ needs.station-version.outputs.version }}
-      label: rebuild
-    secrets:
-      VPN_SERVER: ${{ secrets.VPN_SERVER }}
-      VPN_CERT_P12_B64: ${{ secrets.VPN_CERT_P12_B64 }}
-      VPN_CERT_PASSWORD: ${{ secrets.VPN_CERT_PASSWORD }}
-      OPENBAO_ADDR: ${{ secrets.OPENBAO_ADDR }}
-      OPENBAO_ROLE: ${{ secrets.OPENBAO_ROLE }}

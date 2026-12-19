@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - manifests/rbac.yaml
+  - manifests/external-secret.yaml
+  - manifests/network-policy.yaml
+  - manifests/deployment.yaml
+configMapGenerator:
+  - name: station-updater-code
+    namespace: home-assistant
+    files:
+      - station_updater.py
+generatorOptions:
+  labels:
+    app.kubernetes.io/name: station-updater

@@ -107,7 +107,7 @@ ha-bridge; `home-assistant/backup_*.tar` — в HA onboarding;
 - ADB/SSH: только LAN; ключ — `~/.ssh/home-lab/station_ed25519`, аварийный
   пароль — OpenBao `secret/infra/station/access#ssh_root_password`.
 - Pulsar: `/data/pulsar`; бинарник — `ghcr.io/proflyder/pulsar-firmware:<version>`
-  (установка — `deploy-station` или `pulsar-install`), откат — `pulsar.prev`
+  (установка — `station-updater` или `pulsar-install`), откат — `pulsar.prev`
   (`OPERATIONS.md`).
 - Wake word: baseline v1 — `artifacts/wakeword/ricardo-v1/`; установленная
   персональная v28 — private `local-data/wakeword/model-registry/ricardo/`,

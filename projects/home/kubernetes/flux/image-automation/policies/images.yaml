@@ -418,3 +418,29 @@ spec:
       range: '>=1.0.0 <1.1.0'
   digestReflectionPolicy: Always
   interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: pulsar-firmware
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/pulsar-firmware
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: pulsar-firmware
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: pulsar-firmware
+  filterTags:
+    pattern: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=0.0.0'

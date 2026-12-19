@@ -342,11 +342,13 @@ projects/station/scripts/restore-ota-fortress.sh   # осторожно, отк�
 1. Обычный PR, squash после зелёного `ci-ok`; `VERSION` руками не правится.
    PR публикует `ghcr.io/proflyder/pulsar-firmware:tree-<hash>` с
    provenance; merge продвигает этот digest на `<version>` и `latest`.
-2. Approve в Environment `Station` → `deploy-station` (VPN группа `ci`,
-   сертификат `ci-pulsar`, OIDC-роль OpenBao `deploy-station`, секрет
-   `secret/ci/deploy-station`) → HA `update_entity` + `update.install`.
-   Job ждёт `installed_version == version` и 90 с стабильности.
-3. Повтор уже опубликованного `latest` — `mise run deploy pulsar --yes`.
+2. `station-updater` в K3s видит новую версию в `ImagePolicy/pulsar-firmware`
+   (скан раз в 10 мин, после merge сразу через Receiver) и ставит её через
+   HA `update_entity` + `update.install`, ждёт `installed_version == version`
+   и 90 с стабильности. Журнал: `mise run kubectl -- -n home-assistant logs
+   deploy/station-updater`.
+3. Немедленно — кнопка HA `input_button.station_firmware_update` (заодно
+   снимает пометку failed) или `gh workflow run deploy-now.yml`.
 4. Сломанный релиз — «Пересобрать и задеплоить сервисы» с галочкой `pulsar`.
 
 Sync upstream — патчем, см. `AGENTS.md` («Вложенные upstream-репозитории»).

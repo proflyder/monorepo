@@ -115,10 +115,9 @@
 ### Секреты
 
 ```text
-GitHub Actions ──OIDC──► OpenBao jwt роли deploy-station (Environment
-                              │  Station), android-distribute / android-release /
+GitHub Actions ──OIDC──► OpenBao jwt роли android-distribute / android-release /
                               │  android-cleanup (Environment Android)
-                              │  secret/ci/deploy-station, secret/ci/android-distribute
+                              │  secret/ci/android-distribute
                               ▼
                          VPN группа ci → Traefik 443 → HA/OpenBao
 
@@ -146,7 +145,7 @@ OpenBao KV v2 secret/k8s/* ──► ESO ClusterSecretStore/openbao
         → publish: verified tree-<hash> → теги 1.0.<N> и develop в GHCR → ping Receiver
              → Flux image automation: setter → машинная ветка deploy/home-apps
              → Flux: ConfigMap/home-app-images → применяет workload из develop
-        → deploy-station: Pulsar через HA (Environment Station)
+        → station-updater в K3s: новая версия pulsar-firmware → HA update.install
 ```
 
 - Все приложения (scheduler/executors, wakegrant, intercom, currency-bot,
@@ -154,11 +153,10 @@ OpenBao KV v2 secret/k8s/* ──► ESO ClusterSecretStore/openbao
   читает OpenBao и не вызывает kubectl/helm. Откат — pins revert (или manifest
   revert), не `kubectl rollout undo`; аварийная заморозка — `flux suspend`.
 - `deploy-home` содержит только `plan`, `publish`, `notify-flux`, `warm-*`,
-  `native-release` и `deploy-station` (публикация и станция — общие reusable
-  `_publish-images.yml` /
-  `_station-deploy.yml`, их же использует ручной `deploy-services.yml`).
-  VPN-группа `ci` (только `tcp/443` до K3s) нужна `deploy-station`
-  (`ci-pulsar`) и Android-джобам OIDC (`ci-android`).
+  `native-release` (публикация — общий reusable `_publish-images.yml`,
+  его же использует ручной `deploy-services.yml`). Станцию обновляет
+  `station-updater` в кластере. VPN-группа `ci` (только `tcp/443` до K3s)
+  нужна Android-джобам OIDC (`ci-android`).
 - Прямой push в `develop` запрещён; merge PR = деплой затронутых юнитов.
 - CI-скачивания Maven/Google Maven/PyPI/npm у Bazel идут напрямую с раннеров,
   а Nexus — запасной путь (второе rewrite-правило) при 429/5xx/обрыве; pip/npm
@@ -186,11 +184,11 @@ merge PR в develop, затрагивающего Pulsar
    → deploy-home plan: юнит pulsar → native_units
    → native-release: проверка tree-<hash>/provenance, теги <version> и :latest
         на тот же digest (повторной сборки нет)
-   → deploy-station: ручной approve в Environment `Station`
-        → VPN группа ci
-        → OIDC в OpenBao: роль deploy-station → secret/ci/deploy-station
-        → HA update_entity + update.install (Firmware станции)
-        → проверка installed_version == version и 90 с стабильности
+   → notify-flux: Receiver deploy-now → ImageRepository pulsar-firmware
+   → station-updater (Deployment в home-assistant): ImagePolicy pulsar-firmware
+        новее installed_version → HA update_entity + update.install
+        → проверка installed_version == version и 90 с стабильности;
+          откат делает supervise.sh станции (.prev), версия помечается failed
 ```
 
 - Версия вычисляется CI: база `VERSION` (`v0.6`) + число коммитов Pulsar

@@ -169,6 +169,10 @@
    "purpose": "Flux GitRepository read-only deploy key and pinned github.com host key",
    "consumer": "ESO → flux-system (GitRepository)"
   },
+  "k8s/home-assistant/station-updater": {
+   "purpose": "in-cluster station firmware updater: ha_token, entity_id (HA update entity), motion_allow",
+   "consumer": "ESO → home-assistant (station-updater)"
+  },
   "k8s/flux-system/git-deploy-key-write": {
    "purpose": "Flux image automation deploy key with write access, used only to push deploy/home-apps; identity and known_hosts",
    "consumer": "ESO → flux-system (flux-pins-write, ImageUpdateAutomation)"

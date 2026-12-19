@@ -58,9 +58,8 @@
     смерженное изменение `projects/station/pulsar/**` — релиз: `native-release`
     продвигает проверенный PR-артефакт `tree-<hash>` на
     `ghcr.io/proflyder/pulsar-firmware:<version>` и `:latest` (решения 36, 60);
-    GitHub Releases и теги не используются. `deploy-station` после approve в
-    Environment `Station` идёт через VPN и OIDC, вызывает HA `update.install` и
-    проверяет версию. Откат — на станции (`.prev` + `ctl.sh reload`), не CI.
+    GitHub Releases и теги не используются. Ставит её `station-updater` в
+    K3s (решение 77) через HA `update.install` без approve и проверяет версию. Откат — на станции (`.prev` + `ctl.sh reload`), не CI.
     Egress станции: HTTPS только к диапазонам GitHub, остальной WAN — DROP.
 21. **Currency bot — Rust-бэкенд без своего бота, токены в OpenBao.** SQLite,
     алерты в канал курсов токеном бота личного ассистента, только
@@ -271,8 +270,8 @@
     PVC несут `kustomize.toolkit.fluxcd.io/prune: disabled`.
 55. **Входящего доступа CI в K3s нет.** `deploy-home` не применяет объекты
     (jobs: `plan`, `publish`, `notify-flux`, `warm-*`, `native-release`,
-    `deploy-station`).
-    VPN-группа `ci` и `443` остаются только для `deploy-station`. Аварийные
+    `station-updater` в кластере).
+    VPN-группа `ci` и `443` остаются только для Android OIDC. Аварийные
     admin-инструменты (`scheduler/deploy.sh`,
     `external-secrets/deploy.sh`) сохранены; штатный путь — merge → publish → Flux.
 56. **Wake word обучается только с нуля** (`--from-scratch`): дообучение во
@@ -529,3 +528,16 @@
     публичный путь `/hook/` того же ingress; его зовут job `notify-flux`
     после публикации и workflow `deploy-now`. Job `pins`, `_pin.yml`,
     `pins.mjs` и режим образов `promote.mjs` удалены.
+77. **Станцию обновляет station-updater в K3s, без approve (2026-12).**
+    Approve в Environment `Station` существовал только потому, что job держал
+    VPN- и OpenBao-секреты. Deployment `home-assistant/station-updater`
+    (stdlib Python в pinned `python:3.13-alpine`, код из ConfigMap) раз в 30 с
+    читает `ImagePolicy/pulsar-firmware` (`^v\d+\.\d+\.\d+$`, semver) и
+    ставит версию новее `installed_version` через HA (`update_entity`,
+    `update.install`, 90 с стабильности, `motion_allow`). Даунгрейд не
+    делает. Откат — supervise.sh станции (`.prev`); версия, после которой
+    станция откатилась или не поднялась, помечается failed и не ставится
+    повторно до нажатия `input_button.station_firmware_update`. Кнопка и
+    Receiver `deploy-now` запрашивают немедленный скан `pulsar-firmware`.
+    `_station-deploy.yml`, `deploy-home-manual.yml` и job'ы `station-version`
+    удалены.

@@ -26,8 +26,9 @@ e2e/             live-проверки (только чтение)
 PR CI собирает обе архитектуры и публикует
 `ghcr.io/proflyder/pulsar-firmware:tree-<hash>` с provenance; merge в `develop`
 продвигает этот digest на `<version>` и `:latest`. Версию вычисляет
-`platform/ci/version.mjs` (`VERSION` — только major.minor). После approve в
-Environment `Station` job `deploy-station` катит образ через HA updater.
+`platform/ci/version.mjs` (`VERSION` — только major.minor). Ставит релиз
+`station-updater` в K3s через HA updater
+(`projects/home/kubernetes/station-updater`).
 GitHub Releases и теги не используются. Процедура — `docs/OPERATIONS.md` и
 `pulsar/RICARDO.md`, «Релизы и деплой». Откат — только на станции
 (`pulsar.prev` + `ctl.sh reload`).

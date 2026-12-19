@@ -84,7 +84,7 @@
   reusable `_*.yml` (`on: workflow_call`); общие шаги — composite action в
   `.github/actions/<name>/`.
 - Вся логика живёт в reusable (`_ci.yml`, `_deploy-home.yml`, `_publish-images.yml`,
-  `_station-deploy.yml`, `_android.yml`, `_android-release.yml`, `_cleanup.yml`,
+  `_android.yml`, `_android-release.yml`, `_cleanup.yml`,
   `_unit.yml`, `_native.yml`, ...). Внутри reusable нельзя ветвиться по
   `github.event_name` (это событие вызывающего файла) — вызывающий передаёт
   явные inputs: `mode`, `dry_run`, `same_repository`, `distribution`,
@@ -175,8 +175,8 @@ git apply -3 --directory=projects/station/pulsar /tmp/pulsar-upstream.patch
 major.minor, patch — число коммитов юнита, `platform/ci/version.mjs`,
 решение 60). PR CI собирает обе архитектуры и публикует
 `ghcr.io/proflyder/pulsar-firmware:tree-<hash>` с provenance; merge в
-`develop` только продвигает этот digest на теги `<version>` и `:latest`, затем `deploy-station` после approve в
-Environment `Station` катит его на колонку. Повторной сборки в деплое нет.
+`develop` только продвигает этот digest на теги `<version>` и `:latest`, затем `station-updater` в K3s
+ставит его на колонку через HA. Повторной сборки в деплое нет.
 GitHub Releases и теги в монорепо запрещены. Процедуры —
 `docs/OPERATIONS.md` и `projects/station/pulsar/RICARDO.md`. Правила самого
 Pulsar — `projects/station/pulsar/AGENTS.md`.

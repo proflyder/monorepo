@@ -1007,6 +1007,16 @@ export const config = {
     },
 
     {
+      id: "station-updater",
+      platform: "python",
+      title: "projects/home/kubernetes/station-updater (in-cluster Pulsar installer through HA)",
+      paths: ["projects/home/kubernetes/station-updater/**"],
+      python: {
+        suites: ["projects/home/kubernetes/station-updater"],
+      },
+    },
+
+    {
       id: "flux-deploy",
       platform: "python",
       title: "projects/home/kubernetes/flux (GitOps toolkit/bootstrap/substitution contract)",

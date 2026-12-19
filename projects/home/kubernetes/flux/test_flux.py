@@ -291,7 +291,7 @@ class Cluster(unittest.TestCase):
             "app-ha-executors", "app-ha-config-sync", "app-voice-runtime", "app-agent-host-work",
             "app-agent-host-personal",
             "app-phone-push", "app-secrets-gateway", "pve-exporter",
-            "flux-image-automation", "flux-image-policies",
+            "flux-image-automation", "flux-image-policies", "app-station-updater",
         })
         sources = {
             "home-app-pins": ("GitRepository", "flux-pins"),
@@ -731,8 +731,11 @@ class ImageAutomation(unittest.TestCase):
         expected = set(json.loads(units.stdout))
         repos = by_name(self.policies, "ImageRepository")
         policies = by_name(self.policies, "ImagePolicy")
-        self.assertEqual(set(repos), expected)
-        self.assertEqual(set(policies), expected)
+        self.assertEqual(set(repos), expected | {"pulsar-firmware"})
+        self.assertEqual(set(policies), expected | {"pulsar-firmware"})
+        firmware = policies.pop("pulsar-firmware")["spec"]
+        self.assertEqual(firmware["filterTags"]["pattern"], r"^v[0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertNotIn("digestReflectionPolicy", firmware)
         for name, policy in policies.items():
             self.assertEqual(repos[name]["spec"]["image"], f"ghcr.io/proflyder/{name}")
             self.assertEqual(policy["spec"]["filterTags"]["pattern"], r"^1\.0\.[0-9]+$")

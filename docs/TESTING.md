@@ -206,10 +206,9 @@ python3 -m unittest discover -s . -p 'test_*.py' -v
 | `pull_request` в `develop` | `ci.yml` (публикует `ci-ok`) | `_ci.yml` |
 | `workflow_dispatch` (все юниты) | `ci-manual.yml` | `_ci.yml` |
 | `workflow_dispatch` (Android-релиз) | `android-release.yml` | `_android.yml` + `_android-release.yml` |
-| `push` в `develop` | `deploy-home.yml` | `_deploy-home.yml` → `_publish-images.yml`, `_native.yml`, `_station-deploy.yml` |
-| `workflow_dispatch` (станция заново) | `deploy-home-manual.yml` | `_deploy-home.yml` |
+| `push` в `develop` | `deploy-home.yml` | `_deploy-home.yml` → `_publish-images.yml`, `_native.yml` |
 | `workflow_dispatch` (Flux сейчас) | `deploy-now.yml` | composite `flux-receiver` |
-| `workflow_dispatch` (пересборка) | `deploy-services.yml` | `_unit.yml`, `_publish-images.yml`, `_native.yml`, `_station-deploy.yml` |
+| `workflow_dispatch` (пересборка) | `deploy-services.yml` | `_unit.yml`, `_publish-images.yml`, `_native.yml` |
 | `schedule` (уборка) | `cleanup.yml` | `_cleanup.yml` |
 | `workflow_dispatch` (уборка, dry run) | `cleanup-manual.yml` | `_cleanup.yml` |
 
@@ -345,12 +344,8 @@ Maven-часть `MODULE.bazel`).
 ставит проверенным `tree-<hash>` теги `1.0.<N>` и `develop`
 (`publish_images.mjs`), `notify-flux` зовёт Receiver, digest'ы в
 `deploy/home-apps` пишет Flux image automation,
-`native-release` ставит релизные теги, `deploy-station` ставит версию после
-approve (решения 36, 54, 55). `deploy-station` — job вызывающих файлов
-(`deploy-home.yml`, `deploy-home-manual.yml`), а не `_deploy-home.yml`:
-группа `deploy-home-plan` стоит на job `release` (plan, publish,
-native-release, warm-*), поэтому ожидание approve держит только
-`deploy-home-station` и не блокирует следующие merge. В `deploy/home-apps`
+`native-release` ставит релизные теги, станцию обновляет `station-updater`
+в кластере (решения 36, 54, 55, 77). В `deploy/home-apps`
 пишет только ImageUpdateAutomation, поэтому гонки записей между юнитами нет. Релиз native-юнита запускают только его
 собственные пути (`publish_when`, иначе `paths`); общие входы пересобирают и
 тестируют юнит без публикации. Job `native / version guard` в `_ci.yml`
@@ -364,8 +359,7 @@ native-release, warm-*), поэтому ожидание approve держит т
 отменённого деплоя попадает в дифф следующего merge, который его не
 трогал, и `tree-<hash>` нового коммита для него нет: `publish` такого
 юнита падает (`missing`), остальные юниты публикуются (`fail-fast: false`);
-версию юнита тогда даёт `deploy-services.yml`. Ручной
-`deploy-home-manual.yml` базой не служит — он частичный. Нет успешного
+версию юнита тогда даёт `deploy-services.yml`. Нет успешного
 запуска или API недоступен — `event.before`; база не предок HEAD или
 невалидна — `--all`. Job `plan` поэтому требует `actions: read`.
 

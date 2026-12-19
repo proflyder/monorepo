@@ -449,3 +449,33 @@ spec:
   wait: false
   dependsOn:
     - name: platform
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: app-station-updater
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 2m
+  timeout: 5m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  path: ./projects/home/kubernetes/station-updater
+  prune: true
+  wait: true
+  dependsOn:
+    - name: platform
+    - name: flux-image-policies
+  postBuild:
+    substituteFrom:
+      - kind: Secret
+        name: flux-settings
+      - kind: Secret
+        name: flux-app-settings
+  healthChecks:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: station-updater
+      namespace: home-assistant
