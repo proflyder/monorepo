@@ -1,5 +1,5 @@
 use super::AudioSource;
-use crate::feed::{CONTROLS, Input, dequantize};
+use crate::feed::{CONTROLS, Input, WAVE_BANDS, dequantize, dequantize_bands};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -8,7 +8,9 @@ use std::time::Duration;
 
 pub const MAGIC: [u8; 2] = *b"BM";
 pub const VERSION: u8 = 1;
+pub const SPECTRUM_VERSION: u8 = 2;
 pub const HEADER: usize = 11;
+pub const BANDS_QUERY: &str = "?bands=64";
 pub const MAX_FRAMES: usize = 25;
 pub const CONTENT_TYPE: &str = "application/x-bulb-motion";
 pub const DIRECT_PATH: &str = "/v1/motion";
@@ -29,6 +31,7 @@ pub struct Packet {
     pub epoch: u16,
     pub seq: u32,
     pub frames: Vec<[u8; CONTROLS]>,
+    pub bands: Vec<[u8; WAVE_BANDS]>,
 }
 
 pub enum Decoded {
@@ -42,7 +45,7 @@ pub fn decode(bytes: &[u8]) -> Decoded {
     let Some(head) = bytes.get(..HEADER) else {
         return Decoded::Need;
     };
-    if head[..2] != MAGIC || head[2] != VERSION {
+    if head[..2] != MAGIC {
         return Decoded::Invalid;
     }
     let kind = match head[3] {
@@ -55,17 +58,35 @@ pub fn decode(bytes: &[u8]) -> Decoded {
     if count > MAX_FRAMES {
         return Decoded::Invalid;
     }
-    let size = HEADER + count * CONTROLS;
-    let Some(body) = bytes.get(HEADER..size) else {
+    let (header, width) = match head[2] {
+        VERSION => (HEADER, 0),
+        SPECTRUM_VERSION => match bytes.get(HEADER) {
+            Some(&w) => (HEADER + 1, usize::from(w)),
+            None => return Decoded::Need,
+        },
+        _ => return Decoded::Invalid,
+    };
+    let stride = CONTROLS + width;
+    let size = header + count * stride;
+    let Some(body) = bytes.get(header..size) else {
         return Decoded::Need;
     };
-    let frames = body.as_chunks::<CONTROLS>().0.to_vec();
+    let mut frames = Vec::with_capacity(count);
+    let mut bands = Vec::new();
+    for hop in body.chunks_exact(stride) {
+        let (controls, spectrum) = hop.split_at(CONTROLS);
+        frames.push(controls.try_into().unwrap_or([0; CONTROLS]));
+        if let Ok(spectrum) = <[u8; WAVE_BANDS]>::try_from(spectrum) {
+            bands.push(spectrum);
+        }
+    }
     Decoded::Packet(
         Packet {
             kind,
             epoch: u16::from_le_bytes([head[4], head[5]]),
             seq: u32::from_le_bytes([head[6], head[7], head[8], head[9]]),
             frames,
+            bands,
         },
         size,
     )
@@ -94,6 +115,11 @@ impl Session {
                         self.epoch = Some(p.epoch);
                     }
                     match p.kind {
+                        Kind::Frames if p.bands.len() == p.frames.len() => {
+                            out.extend(p.frames.iter().zip(&p.bands).map(|(f, b)| {
+                                Input::Station(dequantize(f), Box::new(dequantize_bands(b)))
+                            }));
+                        }
                         Kind::Frames => {
                             out.extend(p.frames.iter().map(|f| Input::Features(dequantize(f))));
                         }
@@ -124,16 +150,16 @@ pub fn target(station: &str, server: &str, token: &str) -> Option<Target> {
     if station.is_empty() {
         let base = server.trim().trim_end_matches('/');
         return base.starts_with("https://").then(|| Target {
-            url: format!("{base}{RELAY_PATH}"),
+            url: format!("{base}{RELAY_PATH}{BANDS_QUERY}"),
             token,
         });
     }
     if station.starts_with("https://") {
         let base = station.trim_end_matches('/');
         let url = if base.ends_with(RELAY_PATH) || base.ends_with(DIRECT_PATH) {
-            base.to_owned()
+            format!("{base}{BANDS_QUERY}")
         } else {
-            format!("{base}{RELAY_PATH}")
+            format!("{base}{RELAY_PATH}{BANDS_QUERY}")
         };
         return Some(Target { url, token });
     }
@@ -151,7 +177,7 @@ pub fn target(station: &str, server: &str, token: &str) -> Option<Target> {
         format!("{host}:8929")
     };
     Some(Target {
-        url: format!("http://{host}{DIRECT_PATH}"),
+        url: format!("http://{host}{DIRECT_PATH}{BANDS_QUERY}"),
         token: None,
     })
 }
@@ -301,6 +327,53 @@ mod tests {
         );
     }
 
+    fn spectrum_packet(epoch: u16, frames: &[([u8; CONTROLS], [u8; WAVE_BANDS])]) -> Vec<u8> {
+        let mut b = vec![b'B', b'M', SPECTRUM_VERSION, 0];
+        b.extend_from_slice(&epoch.to_le_bytes());
+        b.extend_from_slice(&7u32.to_le_bytes());
+        b.push(frames.len() as u8);
+        b.push(WAVE_BANDS as u8);
+        for (c, s) in frames {
+            b.extend_from_slice(c);
+            b.extend_from_slice(s);
+        }
+        b
+    }
+
+    #[test]
+    fn spectrum_packets_carry_bands_with_their_controls() {
+        let mut s = Session::default();
+        let mut out = Vec::new();
+        let mut bands = [0u8; WAVE_BANDS];
+        bands[5] = 255;
+        let bytes = spectrum_packet(
+            1,
+            &[([51; CONTROLS], bands), ([0; CONTROLS], [0; WAVE_BANDS])],
+        );
+        let (a, b) = bytes.split_at(HEADER);
+        s.feed(a, &mut out).unwrap();
+        assert!(out.is_empty());
+        s.feed(b, &mut out).unwrap();
+        assert_eq!(out.len(), 2);
+        let Input::Station(controls, spectrum) = &out[0] else {
+            panic!("{:?}", out[0]);
+        };
+        assert_eq!(*controls, [0.2; CONTROLS]);
+        assert!((spectrum[5] - 1.).abs() < 1e-6);
+        assert_eq!(spectrum[4], 0.);
+    }
+
+    #[test]
+    fn spectrum_of_another_width_still_yields_controls() {
+        let mut b = vec![b'B', b'M', SPECTRUM_VERSION, 0, 1, 0, 0, 0, 0, 0, 1, 32];
+        b.extend_from_slice(&[51; CONTROLS]);
+        b.extend_from_slice(&[9; 32]);
+        let mut s = Session::default();
+        let mut out = Vec::new();
+        s.feed(&b, &mut out).unwrap();
+        assert_eq!(out, vec![Input::Features([0.2; CONTROLS])]);
+    }
+
     #[test]
     fn decode_rejects_oversized_counts() {
         let mut b = packet(0, 1, &[]);
@@ -314,7 +387,7 @@ mod tests {
         assert_eq!(
             target("", "https://control.example/", "t"),
             Some(Target {
-                url: "https://control.example/v1/player/motion".into(),
+                url: "https://control.example/v1/player/motion?bands=64".into(),
                 token: Some("t".into())
             })
         );
@@ -322,17 +395,17 @@ mod tests {
         assert_eq!(
             target("192.0.2.7", "", "t"),
             Some(Target {
-                url: "http://192.0.2.7:8929/v1/motion".into(),
+                url: "http://192.0.2.7:8929/v1/motion?bands=64".into(),
                 token: None
             })
         );
         assert_eq!(
             target("http://192.0.2.7:9000/", "", "").unwrap().url,
-            "http://192.0.2.7:9000/v1/motion"
+            "http://192.0.2.7:9000/v1/motion?bands=64"
         );
         assert_eq!(
             target("https://relay.example", "", "").unwrap().url,
-            "https://relay.example/v1/player/motion"
+            "https://relay.example/v1/player/motion?bands=64"
         );
     }
 

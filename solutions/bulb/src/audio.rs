@@ -3,6 +3,39 @@ use std::f32::consts::TAU;
 const N: usize = 2048;
 const SHORT: usize = N / 2;
 
+pub const SPECTRUM_BANDS: usize = 64;
+pub const SPECTRUM_LOW_HZ: f32 = 30.;
+pub const SPECTRUM_HIGH_HZ: f32 = 16_000.;
+pub const SPECTRUM_FLOOR_DB: f32 = -60.;
+pub const SPECTRUM_CEILING_DB: f32 = 0.;
+const STEREO_POWER_TO_AMPLITUDE: f32 = 3.;
+
+#[must_use]
+pub fn band_edges(rate: u32, size: usize) -> [(usize, usize); SPECTRUM_BANDS] {
+    let bin_hz = rate as f32 / size as f32;
+    let high = SPECTRUM_HIGH_HZ.min(rate as f32 / 2.);
+    let top = (high / bin_hz).floor() as usize;
+    let ratio = (high / SPECTRUM_LOW_HZ).ln();
+    let mut edges = [(0, 0); SPECTRUM_BANDS];
+    let mut prev = ((SPECTRUM_LOW_HZ / bin_hz).floor() as usize).max(1);
+    for (i, edge) in edges.iter_mut().enumerate() {
+        let f = SPECTRUM_LOW_HZ * (ratio * (i + 1) as f32 / SPECTRUM_BANDS as f32).exp();
+        let end = ((f / bin_hz).round() as usize).clamp(prev + 1, top.max(prev + 1));
+        *edge = (prev, end);
+        prev = end;
+    }
+    edges
+}
+
+#[must_use]
+pub fn band_level(amplitude: f32) -> f32 {
+    if amplitude.is_nan() || amplitude <= 0. {
+        return 0.;
+    }
+    let db = 20. * amplitude.log10();
+    ((db - SPECTRUM_FLOOR_DB) / (SPECTRUM_CEILING_DB - SPECTRUM_FLOOR_DB)).clamp(0., 1.)
+}
+
 fn sat(v: f32) -> f32 {
     v.clamp(0.0, 1.0)
 }
@@ -468,6 +501,8 @@ pub struct Analyzer {
     accents: Trigger,
     changes: Changes,
     env: [f32; 7],
+    spectrum_edges: [(usize, usize); SPECTRUM_BANDS],
+    spectrum_fresh: bool,
 }
 
 impl Analyzer {
@@ -503,6 +538,8 @@ impl Analyzer {
             accents: Trigger::new(),
             changes: Changes::default(),
             env: [0.; 7],
+            spectrum_edges: band_edges(sample_rate, N),
+            spectrum_fresh: false,
         }
     }
 
@@ -519,6 +556,21 @@ impl Analyzer {
 
     pub fn level(&self) -> f32 {
         self.level
+    }
+
+    pub fn spectrum(&self, out: &mut [f32; SPECTRUM_BANDS]) {
+        if !self.spectrum_fresh {
+            out.fill(0.);
+            return;
+        }
+        let bins = &self.long.bins;
+        for (band, &(lo, hi)) in out.iter_mut().zip(&self.spectrum_edges) {
+            let peak = bins[lo..hi.min(bins.len())]
+                .iter()
+                .copied()
+                .fold(0., f32::max);
+            *band = band_level((STEREO_POWER_TO_AMPLITUDE * peak).sqrt());
+        }
     }
 
     #[inline]
@@ -583,7 +635,8 @@ impl Analyzer {
         }
         let active = self.open && self.quiet == 0;
         let mut targets = [0.; 7];
-        if self.open && self.seen >= N {
+        self.spectrum_fresh = self.open && self.seen >= N;
+        if self.spectrum_fresh {
             self.long.transform(&self.ring, self.next);
             self.sustain(&mut targets);
         } else {
@@ -755,6 +808,49 @@ mod tests {
                 .sum::<usize>();
         println!("Analyzer state + vector contents: {bytes} bytes");
         assert!(bytes < 160 * 1024);
+    }
+
+    #[test]
+    fn spectrum_puts_a_tone_in_its_band_at_its_level() {
+        let rate = 48000;
+        let mut dsp = Analyzer::new(rate);
+        let mut bands = [0.; SPECTRUM_BANDS];
+        assert!(dsp.push(0., 0.).is_none());
+        dsp.spectrum(&mut bands);
+        assert!(bands.iter().all(|b| *b == 0.));
+        for n in 0..rate as usize {
+            let v = 0.5 * (TAU * 1000. * n as f32 / rate as f32).sin();
+            if dsp.push(v, v).is_some() {
+                dsp.spectrum(&mut bands);
+            }
+        }
+        let edges = band_edges(rate, N);
+        let bin = (1000. * N as f32 / rate as f32).round() as usize;
+        let tone = edges
+            .iter()
+            .position(|&(lo, hi)| (lo..hi).contains(&bin))
+            .unwrap();
+        let far = edges
+            .iter()
+            .position(|&(lo, hi)| (lo..hi).contains(&3))
+            .unwrap();
+        assert!(
+            (bands[tone] - band_level(0.5)).abs() < 0.03,
+            "{}",
+            bands[tone]
+        );
+        assert!(bands[far] < 0.2, "{}", bands[far]);
+        assert!(bands.iter().all(|b| (0.0..=1.0).contains(b)));
+    }
+
+    #[test]
+    fn spectrum_edges_cover_the_range() {
+        for rate in [44_100, 48_000, 96_000] {
+            let e = band_edges(rate, N);
+            assert!(e.windows(2).all(|w| w[0].1 == w[1].0 && w[0].0 < w[0].1));
+            let bin_hz = rate as f32 / N as f32;
+            assert!(e[SPECTRUM_BANDS - 1].1 as f32 * bin_hz >= SPECTRUM_HIGH_HZ - bin_hz);
+        }
     }
 
     #[test]

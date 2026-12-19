@@ -6,7 +6,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -232,14 +232,18 @@ pub fn motion_router(access: Arc<AccessClient>, address: Option<String>) -> Rout
         .with_state(MotionState { access, address })
 }
 
-async fn motion(State(state): State<MotionState>, headers: HeaderMap) -> Response {
+async fn motion(
+    State(state): State<MotionState>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Response {
     if let Some(response) = authorize(&state.access, &headers).await {
         return response;
     }
     let Some(address) = state.address.as_deref() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    match crate::motion::open(address).await {
+    match crate::motion::open(address, query.as_deref()).await {
         Ok(body) => {
             let mut response = no_store(body.into_response());
             response.headers_mut().insert(

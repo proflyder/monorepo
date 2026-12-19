@@ -10,7 +10,7 @@ pub mod wire;
 
 pub use access::{Access, SharedAccess};
 pub use bench::run as bench;
-pub use extract::{Extractor, quantize};
+pub use extract::{Bands, Extractor, Frame, Hop, quantize, quantize_bands};
 pub use pcm::SampleFormat;
 pub use server::{MAX_CONNECTIONS, serve_on, spawn};
 pub use tap::MotionTap;
