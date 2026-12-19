@@ -152,11 +152,16 @@
       Если нет ни `tree-<merge>`, ни `tree-<PR head>`, promotion берёт новейший
       опубликованный `tree-<hash>` по first-parent истории, если дельта от него
       не задевает release-пути юнита (`publish` в `affected.mjs`); иначе отказ.
+      Для native важен только `publish`: то, что дельта гоняет тесты юнита
+      (`deploySelected`), artifact не меняет.
       Тот же артефакт даёт те же теги версии — no-op.
     * `publish` считается по сырым изменённым путям без markdown: правка
       `MODULE.bazel` или `platform/bazel/{windows,zig}/**` публикует юнит,
       у которого эти пути в `paths`, хотя маршрутизация видит их как
-      `MODULE.bazel#native` / `platform/bazel#native`.
+      `MODULE.bazel#native` / `platform/bazel#native`. Исключение —
+      `MODULE.bazel` (и `.lock`), изменённый только в maven/Android, crate
+      universe (как `Cargo.lock`) или добавлением Rust target triples
+      (`moduleBazelReleasesNative`): native-юниты он не публикует.
     * Native-теги (`<version>`, `sha-<12>`) неизменяемы по содержимому: тот же
       набор слоёв — no-op, другой — отказ. `latest` указывает на digest тега
       версии.

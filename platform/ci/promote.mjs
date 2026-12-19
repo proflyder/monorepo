@@ -230,7 +230,7 @@ export async function resolvePrHeadDelta({
   return { number: pull.number, head, tree: headTree, ...delta };
 }
 
-export async function deltaAffectsUnit({ exec, compute, base, commit, unit }) {
+export async function deltaAffectsUnit({ exec, compute, base, commit, unit, native = false }) {
   let changed;
   try {
     changed = String(exec("git", ["diff", "--name-only", "--no-renames", base, commit]))
@@ -266,11 +266,12 @@ export async function deltaAffectsUnit({ exec, compute, base, commit, unit }) {
   }
   const selected = computed?.result?.deploySelected;
   const natives = computed?.entries?.native ?? [];
+  const released = natives.some((entry) => entry.id === unit && entry.publish !== false);
   return {
     changed: computed?.result?.changed ?? changed,
     affectsUnit:
-      Boolean(selected && typeof selected.has === "function" && selected.has(unit)) ||
-      natives.some((entry) => entry.id === unit && entry.publish !== false),
+      released ||
+      (!native && Boolean(selected && typeof selected.has === "function" && selected.has(unit))),
   };
 }
 
@@ -283,6 +284,7 @@ export async function resolveUnitHistory({ exec, compute, images, tree, commit, 
     commit,
     unit,
     history,
+    native: false,
   });
 }
 
@@ -293,10 +295,10 @@ export async function resolveNativeHistory({ exec, compute, repository, tree, co
   } catch (error) {
     return { error: message(error) };
   }
-  return resolvePublishedHistory({ exec, compute, refs: [ref], tree, commit, unit, history });
+  return resolvePublishedHistory({ exec, compute, refs: [ref], tree, commit, unit, history, native: true });
 }
 
-async function resolvePublishedHistory({ exec, compute, refs, tree, commit, unit, history }) {
+async function resolvePublishedHistory({ exec, compute, refs, tree, commit, unit, history, native }) {
   const tagSets = [];
   for (const ref of refs) {
     try {
@@ -321,7 +323,7 @@ async function resolvePublishedHistory({ exec, compute, refs, tree, commit, unit
   if (!entry) {
     return { error: `no built tree-<hash> in the last ${lineage.length} first-parent commits` };
   }
-  const delta = await deltaAffectsUnit({ exec, compute, base: entry.commit, commit, unit });
+  const delta = await deltaAffectsUnit({ exec, compute, base: entry.commit, commit, unit, native });
   if (delta.error) {
     return { error: delta.error };
   }

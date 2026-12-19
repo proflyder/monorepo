@@ -721,6 +721,70 @@ export function moduleBazelScope(oldText, newText) {
   return null;
 }
 
+const EXTRA_TARGET_TRIPLES = "extra_target_triples";
+
+function listArgument(list, key) {
+  for (let index = 0; index + 3 < list.length; index += 1) {
+    if (
+      list[index][0] === "ident" &&
+      list[index][1] === key &&
+      list[index + 1][0] === "punct" &&
+      list[index + 1][1] === "=" &&
+      list[index + 2][0] === "punct" &&
+      list[index + 2][1] === "["
+    ) {
+      let end = index + 3;
+      while (end < list.length && !(list[end][0] === "punct" && list[end][1] === "]")) {
+        end += 1;
+      }
+      if (end >= list.length) {
+        return null;
+      }
+      const items = list.slice(index + 3, end);
+      if (!items.every((token) => token[0] === "string" || (token[0] === "punct" && token[1] === ","))) {
+        return null;
+      }
+      return {
+        start: index + 3,
+        end,
+        values: items.filter((token) => token[0] === "string").map(stringValue),
+      };
+    }
+  }
+  return null;
+}
+
+function withoutAddedTargetTriples(oldList, newList) {
+  const before = listArgument(oldList, EXTRA_TARGET_TRIPLES);
+  const after = listArgument(newList, EXTRA_TARGET_TRIPLES);
+  if (!before || !after || !before.values.every((value) => after.values.includes(value))) {
+    return newList;
+  }
+  return [...newList.slice(0, after.start), ...oldList.slice(before.start, before.end), ...newList.slice(after.end)];
+}
+
+function stripCrateUniverse(list) {
+  const proxy = extensionProxy(list, CRATE_EXTENSION, "crate");
+  return proxy === null ? list : stripProxyUse(list, new Set([proxy]));
+}
+
+function releaseView(list) {
+  const mavenProxy = extensionProxy(list, MAVEN_EXTENSION, "maven");
+  const withoutMaven = mavenProxy === null ? stripAndroid(list) : stripMaven(list, mavenProxy);
+  return stripCrateUniverse(withoutMaven);
+}
+
+export function moduleBazelReleasesNative(oldText, newText) {
+  const oldTokens = tokens(oldText);
+  const newTokens = tokens(newText);
+  if (!balanced(oldTokens) || !balanced(newTokens)) {
+    return true;
+  }
+  const before = releaseView(oldTokens);
+  const after = releaseView(newTokens);
+  return !sameTokens(before, withoutAddedTargetTriples(before, after));
+}
+
 export function moduleBazelIsMavenOnly(oldText, newText) {
   return moduleBazelScope(oldText, newText) === "maven";
 }
@@ -813,11 +877,13 @@ function scopeChanges(changed, root, base, head) {
 
   let moduleVirtual = null;
   let moduleScope = null;
+  let moduleReleases = true;
   if (changed.includes(MODULE_BAZEL) && base) {
     const oldText = internals.gitFileText(root, base, MODULE_BAZEL);
     const newText = internals.gitFileText(root, head, MODULE_BAZEL);
     if (oldText !== null && newText !== null) {
       moduleScope = moduleBazelScope(oldText, newText);
+      moduleReleases = moduleBazelReleasesNative(oldText, newText);
       if (moduleScope !== null) {
         moduleVirtual =
           moduleScope === "maven"
@@ -883,7 +949,17 @@ function scopeChanges(changed, root, base, head) {
         "station/provider toolchains; scoping them to the native platform",
     );
   }
-  return { changed: scoped, warnings };
+  const releaseNeutral =
+    moduleScope !== null && !moduleReleases
+      ? [MODULE_BAZEL, MODULE_BAZEL_LOCK]
+      : [];
+  if (releaseNeutral.length) {
+    warnings.push(
+      "MODULE.bazel changed only in maven, Android, crate universe or added Rust target triples; " +
+        "it does not release native units",
+    );
+  }
+  return { changed: scoped, releaseNeutral, warnings };
 }
 
 
@@ -2067,7 +2143,9 @@ export function route(
     base,
     head,
     changed: allChanged,
-    releaseChanged: routableChanges(config, rawChanged),
+    releaseChanged: routableChanges(config, rawChanged).filter(
+      (item) => !scoped.releaseNeutral.includes(item),
+    ),
     routes,
     docsOnly,
     deployControl,

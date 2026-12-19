@@ -2257,3 +2257,83 @@ test("real repo: markdown inside a native unit does not release it when every un
   assert.deepEqual(native.map((entry) => entry.id).sort(), ["bulb-engine-windows", "logon-provider", "pulsar"]);
   assert.ok(native.every((entry) => entry.publish === false));
 });
+
+const PR_556_CHANGED = [
+  "projects/station/pulsar/docs/architecture.md",
+  "projects/station/pulsar/satellite/crates/pulsar-motion/src/extract.rs",
+  "projects/station/pulsar/satellite/crates/pulsar-motion/src/hub.rs",
+  "projects/station/pulsar/satellite/crates/pulsar-motion/src/lib.rs",
+  "projects/station/pulsar/satellite/crates/pulsar-motion/src/server.rs",
+  "projects/station/pulsar/satellite/crates/pulsar-motion/src/wire.rs",
+  "projects/station/pulsar/satellite/crates/pulsar-motion/tests/extract.rs",
+  "projects/station/pulsar/satellite/crates/pulsar-motion/tests/stream.rs",
+  "solutions/bulb/engine/README.md",
+  "solutions/bulb/engine/src/audio/bands.rs",
+  "solutions/bulb/engine/src/audio/station.rs",
+  "solutions/bulb/engine/src/feed.rs",
+  "solutions/bulb/src/audio.rs",
+  "solutions/ha-bridge/README.md",
+  "solutions/ha-bridge/crates/ha-bridge/src/motion.rs",
+  "solutions/ha-bridge/crates/ha-bridge/src/player.rs",
+];
+
+function nativePublish(result, config) {
+  return Object.fromEntries(
+    affected.matrixEntries(result, config).native.map((entry) => [entry.id, entry.publish]),
+  );
+}
+
+test("real repo: PR #556 changed files do not release logon-provider", () => {
+  const config = affected.loadConfig();
+  const result = withDeps({}, () =>
+    affected.route(config, PR_556_CHANGED, { root: REPO, base: "b" }),
+  );
+  const publish = nativePublish(result, config);
+  assert.notEqual(publish["logon-provider"], true);
+  assert.equal(publish["bulb-engine-windows"], true);
+  assert.equal(publish.pulsar, true);
+});
+
+const MODULE_BAZEL_CRATE_ANNOTATED = MODULE_BAZEL_NATIVE_OLD.replace(
+  'crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")\n',
+  'crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")\n' +
+    'crate.annotation(\n    crate = "windows-targets",\n    rustc_flags = ["--cfg=windows_raw_dylib"],\n    version = "0.52.6",\n)\n',
+);
+
+const MODULE_BAZEL_TRIPLE_ADDED = MODULE_BAZEL_NATIVE_OLD.replace(
+  '        "aarch64-unknown-linux-gnu",\n',
+  '        "aarch64-linux-android",\n        "aarch64-unknown-linux-gnu",\n',
+);
+
+test("module release: the #556 deploy range MODULE.bazel edits do not release native units", () => {
+  const config = affected.loadConfig();
+  for (const head of [MODULE_BAZEL_CRATE_ANNOTATED, MODULE_BAZEL_TRIPLE_ADDED]) {
+    assert.notEqual(head, MODULE_BAZEL_NATIVE_OLD);
+    assert.equal(affected.moduleBazelReleasesNative(MODULE_BAZEL_NATIVE_OLD, head), false);
+    const result = routeModuleFiles(
+      [...PR_556_CHANGED, affected.MODULE_BAZEL, affected.MODULE_BAZEL_LOCK],
+      MODULE_BAZEL_NATIVE_OLD,
+      head,
+    );
+    assert.ok(result.changed.includes(affected.MODULE_BAZEL_NATIVE));
+    const publish = nativePublish(result, config);
+    assert.equal(publish["logon-provider"], false);
+    assert.equal(publish["bulb-engine-windows"], true);
+  }
+});
+
+test("module release: a Rust toolchain or zig change still releases logon-provider", () => {
+  const config = affected.loadConfig();
+  const heads = [
+    MODULE_BAZEL_NATIVE_OLD.replace('versions = ["1.99.1"]', 'versions = ["1.100.0"]'),
+    MODULE_BAZEL_NATIVE_OLD.replace('        "armv7-unknown-linux-gnueabihf",\n', ""),
+    MODULE_BAZEL_NATIVE_OLD.replace('"@zig_0_14_1//:armhf_toolchain",\n', ""),
+    MODULE_BAZEL_NATIVE_NEW,
+  ];
+  for (const head of heads) {
+    assert.notEqual(head, MODULE_BAZEL_NATIVE_OLD);
+    assert.equal(affected.moduleBazelReleasesNative(MODULE_BAZEL_NATIVE_OLD, head), true);
+    const result = routeModuleFiles([affected.MODULE_BAZEL], MODULE_BAZEL_NATIVE_OLD, head);
+    assert.equal(nativePublish(result, config)["logon-provider"], true);
+  }
+});
