@@ -218,14 +218,29 @@ fn start(content: &SCShareableContent, output: Retained<Output>, state: &Arc<Mut
     let _ = Retained::into_raw(output);
 }
 
+pub const NEEDS_PERMISSION: &str = "system audio needs Screen & System Audio Recording permission (System Settings, Privacy & Security); capture starts within seconds of granting it";
+
+#[must_use]
+pub fn screen_capture_allowed() -> bool {
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
+
+#[must_use]
+pub fn system_audio() -> Box<dyn AudioSource> {
+    if !screen_capture_allowed() {
+        unsafe { CGRequestScreenCaptureAccess() };
+        crate::logfile::info(NEEDS_PERMISSION);
+    }
+    Box::new(super::permission::AwaitPermission::new(
+        screen_capture_allowed,
+        || ScreenCaptureSource::spawn().map(|s| Box::new(s) as Box<dyn AudioSource>),
+        super::permission::RECHECK,
+        NEEDS_PERMISSION,
+    ))
+}
+
 impl ScreenCaptureSource {
     pub fn spawn() -> Result<Self, String> {
-        if !unsafe { CGPreflightScreenCaptureAccess() } {
-            unsafe { CGRequestScreenCaptureAccess() };
-            return Err(
-                "system audio needs Screen & System Audio Recording permission (System Settings, Privacy & Security); restart after granting".into(),
-            );
-        }
         let (tx, rx) = channel();
         let state = Arc::new(Mutex::new("system audio: starting".to_owned()));
         let output = Output::create(tx);

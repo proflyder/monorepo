@@ -108,6 +108,7 @@ pub fn launch_agent_plist(exe: &Path, args: &[&str], log: &Path) -> String {
 <dict>
 <key>Label</key><string>{AGENT_LABEL}</string>
 <key>ProgramArguments</key><array>{program}</array>
+<key>AssociatedBundleIdentifiers</key><array><string>{AGENT_LABEL}</string></array>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ProcessType</key><string>Interactive</string>
@@ -595,6 +596,36 @@ mod tests {
         assert!(p.contains(AGENT_LABEL));
         assert!(p.contains("/tmp/l&amp;g"));
         assert!(p.contains("<key>LimitLoadToSessionType</key><string>Aqua</string>"));
+        assert!(p.contains(
+            "<key>AssociatedBundleIdentifiers</key><array><string>home.bulb.engine</string></array>"
+        ));
+        assert!(p.contains("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>"));
+    }
+
+    const APP_PLIST: &str = include_str!("../macos/Info.plist");
+
+    fn plist_string(plist: &str, key: &str) -> Option<String> {
+        let tag = format!("<key>{key}</key><string>");
+        let start = plist.find(&tag)? + tag.len();
+        let len = plist[start..].find("</string>")?;
+        Some(plist[start..start + len].to_owned())
+    }
+
+    #[test]
+    fn app_plist_explains_every_privacy_prompt() {
+        assert_eq!(
+            plist_string(APP_PLIST, "CFBundleIdentifier").as_deref(),
+            Some(AGENT_LABEL)
+        );
+        let local = plist_string(APP_PLIST, "NSLocalNetworkUsageDescription").unwrap_or_default();
+        assert!(local.contains("local network"), "{local}");
+        let screen = plist_string(APP_PLIST, "NSScreenCaptureUsageDescription").unwrap_or_default();
+        assert!(
+            screen.contains("Screen &amp; System Audio Recording"),
+            "{screen}"
+        );
+        assert!(screen.contains("audio"), "{screen}");
+        assert!(plist_string(APP_PLIST, "NSAudioCaptureUsageDescription").is_some());
     }
 
     #[test]

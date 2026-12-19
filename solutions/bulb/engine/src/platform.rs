@@ -34,12 +34,29 @@ pub fn system_audio() -> Result<Box<dyn AudioSource>, String> {
 
 #[cfg(target_os = "macos")]
 pub fn system_audio() -> Result<Box<dyn AudioSource>, String> {
-    crate::audio::sck::ScreenCaptureSource::spawn().map(|s| Box::new(s) as Box<dyn AudioSource>)
+    Ok(crate::audio::sck::system_audio())
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn system_audio() -> Result<Box<dyn AudioSource>, String> {
     Err("system audio capture is not available on this OS".into())
+}
+
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn displays_asleep() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGMainDisplayID() -> u32;
+        fn CGDisplayIsAsleep(display: u32) -> u32;
+    }
+    unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[must_use]
+pub const fn displays_asleep() -> bool {
+    false
 }
 
 #[cfg(windows)]
