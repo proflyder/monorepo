@@ -120,7 +120,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn("*S-1-5-18:(OI)(CI)F", self.text)
         self.assertIn("*S-1-5-32-544:(OI)(CI)F", self.text)
         self.assertIn("*S-1-5-32-545:(OI)(CI)RX", self.text)
-        data_block = self.text.split("-Path $DataDir -Arguments", 1)[1].split("New-Item -Path $ConfigKey", 1)[0]
+        data_block = self.text.split("-Path $DataDir -Arguments", 1)[1].split("$StagingDir = ", 1)[0]
         self.assertNotIn("S-1-5-32-545", data_block)
         for broad in ("S-1-1-0", "S-1-5-11", "Everyone", "Authenticated Users", "BUILTIN\\Users:F"):
             self.assertNotIn(broad, self.text, f"broad ACL grant: {broad}")
@@ -289,6 +289,44 @@ class ProviderSourceTests(unittest.TestCase):
         self.assertIn("UNLOCK_RECEIVE_TIMEOUT_MS", worker)
         self.assertIn("session.cancelled(generation)", worker)
         self.assertIn("ACTIVE_WORKERS", (PROVIDER / "dll.rs").read_text(encoding="utf-8"))
+
+
+class StagedUpdateTests(unittest.TestCase):
+    def test_applier_is_elevated_utf8_with_bom(self):
+        raw, text = read_ps1("apply-staged.ps1")
+        self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
+        self.assertIn("#Requires -RunAsAdministrator", text)
+        self.assertIn("$ErrorActionPreference = 'Stop'", text)
+
+    def test_applier_trusts_only_the_registry_checksums(self):
+        _, text = read_ps1("apply-staged.ps1")
+        self.assertIn("Get-ReleaseChecksums -Tag $tag", text)
+        self.assertIn("SHA256SUMS blob digest mismatch", text)
+        self.assertIn("$actual -ne $expected", text)
+        self.assertIn("^v?[0-9]+\\.[0-9]+\\.[0-9]+$", text)
+
+    def test_applier_restores_the_previous_dll(self):
+        _, text = read_ps1("apply-staged.ps1")
+        self.assertIn("Move-Item -LiteralPath $installed -Destination $old", text)
+        self.assertIn("Move-Item -LiteralPath $old -Destination $installed", text)
+
+    def test_install_registers_the_startup_task_and_staging_acl(self):
+        _, text = read_ps1("install.ps1")
+        self.assertIn("HomeKompLogonApplyStaged", text)
+        self.assertIn("New-ScheduledTaskTrigger -AtStartup", text)
+        self.assertIn("New-ScheduledTaskPrincipal -UserId 'SYSTEM'", text)
+        self.assertIn("'*S-1-5-32-545:(OI)(CI)M'", text)
+        self.assertIn("HomeKompLogonApplyStaged", read_ps1("uninstall.ps1")[1])
+
+    def test_engine_stages_where_the_applier_reads(self):
+        engine = (HERE.parent / "bulb" / "engine" / "src" / "update.rs").read_text(encoding="utf-8")
+        _, applier = read_ps1("apply-staged.ps1")
+        self.assertIn(r'r"C:\ProgramData\Home\KompLogon\staged"', engine)
+        self.assertIn(r"'C:\ProgramData\Home\KompLogon\staged'", applier)
+        self.assertIn('"ghcr.io/proflyder/windows-logon-provider"', engine)
+        self.assertIn("'ghcr.io/proflyder/windows-logon-provider'", applier)
+        self.assertIn('STAGED_STATE: &str = "staged.json"', engine)
+        self.assertIn("'staged.json'", applier)
 
 
 if __name__ == "__main__":

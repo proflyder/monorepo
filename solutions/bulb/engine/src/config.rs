@@ -190,6 +190,24 @@ impl Default for Media {
     }
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Update {
+    pub enabled: bool,
+    pub hours: u32,
+    pub logon_provider: bool,
+}
+
+impl Default for Update {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hours: 6,
+            logon_provider: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -202,6 +220,7 @@ pub struct Config {
     pub audio: Audio,
     pub lockscreen: LockScreen,
     pub media: Media,
+    pub update: Update,
 }
 
 impl Config {
@@ -237,6 +256,7 @@ impl Config {
         self.render.idle_fps = self.render.idle_fps.clamp(1, self.render.fps);
         self.render.max_scale = self.render.max_scale.clamp(1., 4.);
         self.lockscreen.minutes = self.lockscreen.minutes.clamp(1, 24 * 60);
+        self.update.hours = self.update.hours.clamp(1, 24 * 7);
     }
 
     #[must_use]

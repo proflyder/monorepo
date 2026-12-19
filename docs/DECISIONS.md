@@ -541,3 +541,12 @@
     Receiver `deploy-now` запрашивают немедленный скан `pulsar-firmware`.
     `_station-deploy.yml`, `deploy-home-manual.yml` и job'ы `station-version`
     удалены.
+78. **Настольные юниты обновляются сами (2026-12).** `bulb-engine` на
+    Windows раз в `update.hours` (6) берёт наибольший тег `X.Y.Z`
+    `bulb-engine-windows`, сверяет blob digest и `SHA256SUMS`, меняет exe
+    через `.new`/`.old` и перезапускается; `bulb-engine update` — вручную.
+    Даунгрейд от записанного `release.json` не делается. Logon provider
+    горячо не меняется (DLL держит LogonUI): движок с
+    `update.logon_provider` кладёт проверенный DLL в staging, а SYSTEM-задача
+    `HomeKompLogonApplyStaged` при загрузке перепроверяет его по
+    `SHA256SUMS` из GHCR и ставит. macOS-движок в GHCR не публикуется.

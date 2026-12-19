@@ -29,6 +29,16 @@ if (Test-Path -LiteralPath $ClassesKey) {
     Write-Output "Not registered: $ClassesKey"
 }
 
+if (Get-ScheduledTask -TaskName 'HomeKompLogonApplyStaged' -ErrorAction SilentlyContinue) {
+    Unregister-ScheduledTask -TaskName 'HomeKompLogonApplyStaged' -Confirm:$false
+    Write-Output 'Removed task HomeKompLogonApplyStaged'
+}
+foreach ($leftover in @((Join-Path $InstallDir 'apply-staged.ps1'), (Join-Path $DataDir 'staged'))) {
+    if (Test-Path -LiteralPath $leftover) {
+        Remove-Item -LiteralPath $leftover -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 $installedDll = Join-Path $InstallDir $DllName
 if (Test-Path -LiteralPath $installedDll) {
     try {

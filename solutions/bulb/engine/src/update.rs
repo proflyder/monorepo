@@ -1,0 +1,605 @@
+use anyhow::{Context, bail};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+pub const REGISTRY: &str = "https://ghcr.io";
+pub const ENGINE_IMAGE: &str = "ghcr.io/proflyder/bulb-engine-windows";
+pub const ENGINE_FILE: &str = "bulb-engine.exe";
+pub const SUMS_FILE: &str = "SHA256SUMS";
+pub const STATE_SUFFIX: &str = "release.json";
+pub const TITLE_ANNOTATION: &str = "org.opencontainers.image.title";
+pub const MAX_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
+const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
+
+pub type Version = (u64, u64, u64);
+
+#[must_use]
+pub fn parse_version(tag: &str) -> Option<Version> {
+    let mut parts = tag
+        .trim()
+        .strip_prefix('v')
+        .unwrap_or(tag.trim())
+        .split('.');
+    let mut next = || -> Option<u64> {
+        let part = parts.next()?;
+        (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    let version = (next()?, next()?, next()?);
+    parts.next().is_none().then_some(version)
+}
+
+#[must_use]
+pub fn newest(tags: &[String]) -> Option<(String, Version)> {
+    tags.iter()
+        .filter_map(|tag| parse_version(tag).map(|v| (tag.clone(), v)))
+        .max_by_key(|(_, v)| *v)
+}
+
+#[must_use]
+pub fn checksum_for(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|line| {
+        let (hash, file) = line.trim().split_once(char::is_whitespace)?;
+        let file = file.trim_start().trim_start_matches('*');
+        (file == name && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| hash.to_ascii_lowercase())
+    })
+}
+
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Layer {
+    pub digest: String,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub annotations: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Manifest {
+    pub layers: Vec<Layer>,
+}
+
+impl Manifest {
+    #[must_use]
+    pub fn layer(&self, title: &str) -> Option<&Layer> {
+        self.layers.iter().find(|layer| {
+            layer.annotations.get(TITLE_ANNOTATION).map(String::as_str) == Some(title)
+        })
+    }
+}
+
+pub fn verify_blob(bytes: &[u8], digest: &str) -> anyhow::Result<()> {
+    let expected = digest
+        .strip_prefix("sha256:")
+        .context("only sha256 blob digests are accepted")?;
+    let actual = sha256_hex(bytes);
+    if actual != expected {
+        bail!("blob digest mismatch: expected {expected}, got {actual}");
+    }
+    Ok(())
+}
+
+pub fn verify_artifact(bytes: &[u8], sums: &str, name: &str) -> anyhow::Result<String> {
+    let expected =
+        checksum_for(sums, name).with_context(|| format!("{SUMS_FILE} has no entry for {name}"))?;
+    let actual = sha256_hex(bytes);
+    if actual != expected {
+        bail!("{name} checksum mismatch: {SUMS_FILE} says {expected}, download is {actual}");
+    }
+    Ok(actual)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Installed {
+    pub version: String,
+    pub sha256: String,
+}
+
+#[must_use]
+pub fn state_path(target: &Path) -> PathBuf {
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(".");
+    name.push(STATE_SUFFIX);
+    target.with_file_name(name)
+}
+
+#[must_use]
+pub fn read_installed(target: &Path) -> Option<Installed> {
+    serde_json::from_slice(&std::fs::read(state_path(target)).ok()?).ok()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Decision {
+    Update,
+    Current,
+    Ahead,
+}
+
+#[must_use]
+pub fn decide(newest: Version, installed: Option<&Installed>, on_disk_sha: &str) -> Decision {
+    let Some(installed) = installed else {
+        return Decision::Update;
+    };
+    let Some(current) = parse_version(&installed.version) else {
+        return Decision::Update;
+    };
+    if installed.sha256 != on_disk_sha {
+        return Decision::Update;
+    }
+    match newest.cmp(&current) {
+        std::cmp::Ordering::Greater => Decision::Update,
+        std::cmp::Ordering::Equal => Decision::Current,
+        std::cmp::Ordering::Less => Decision::Ahead,
+    }
+}
+
+#[must_use]
+pub fn old_path(target: &Path) -> PathBuf {
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(".old");
+    target.with_file_name(name)
+}
+
+pub fn swap(target: &Path, bytes: &[u8], installed: &Installed) -> anyhow::Result<()> {
+    let mut staged_name = target.file_name().unwrap_or_default().to_os_string();
+    staged_name.push(".new");
+    let staged = target.with_file_name(staged_name);
+    std::fs::write(&staged, bytes).with_context(|| staged.display().to_string())?;
+    if sha256_hex(&std::fs::read(&staged)?) != installed.sha256 {
+        std::fs::remove_file(&staged).ok();
+        bail!("staged file does not match the verified checksum");
+    }
+    let old = old_path(target);
+    std::fs::remove_file(&old).ok();
+    if target.exists() {
+        std::fs::rename(target, &old)
+            .with_context(|| format!("move {} aside", target.display()))?;
+    }
+    if let Err(e) = std::fs::rename(&staged, target) {
+        std::fs::rename(&old, target).ok();
+        return Err(e).with_context(|| format!("put the new {}", target.display()));
+    }
+    std::fs::write(state_path(target), serde_json::to_vec_pretty(installed)?)?;
+    Ok(())
+}
+
+pub fn remove_leftovers(target: &Path) {
+    std::fs::remove_file(old_path(target)).ok();
+}
+
+pub struct Registry {
+    agent: ureq::Agent,
+    repository: String,
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct Token {
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct Tags {
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+const MANIFEST_TYPES: &str = "application/vnd.oci.image.manifest.v1+json";
+
+impl Registry {
+    pub fn connect(image: &str) -> anyhow::Result<Self> {
+        let repository = image
+            .strip_prefix("ghcr.io/")
+            .with_context(|| format!("{image} is not a ghcr.io image"))?;
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(HTTP_TIMEOUT))
+            .http_status_as_error(true)
+            .build()
+            .into();
+        let url = format!("{REGISTRY}/token?scope=repository:{repository}:pull&service=ghcr.io");
+        let body = agent
+            .get(&url)
+            .call()?
+            .into_body()
+            .with_config()
+            .limit(1 << 16)
+            .read_to_vec()?;
+        let token: Token = serde_json::from_slice(&body)?;
+        Ok(Self {
+            agent,
+            repository: repository.to_owned(),
+            token: token.token,
+        })
+    }
+
+    fn get(&self, path: &str, accept: &str) -> anyhow::Result<Vec<u8>> {
+        let url = format!("{REGISTRY}/v2/{}/{path}", self.repository);
+        let response = self
+            .agent
+            .get(&url)
+            .header("Authorization", &format!("Bearer {}", self.token))
+            .header("Accept", accept)
+            .call()
+            .with_context(|| url.clone())?;
+        Ok(response
+            .into_body()
+            .with_config()
+            .limit(MAX_ARTIFACT_BYTES)
+            .read_to_vec()?)
+    }
+
+    pub fn tags(&self) -> anyhow::Result<Vec<String>> {
+        let tags: Tags =
+            serde_json::from_slice(&self.get("tags/list?n=1000", "application/json")?)?;
+        Ok(tags.tags)
+    }
+
+    pub fn manifest(&self, tag: &str) -> anyhow::Result<Manifest> {
+        Ok(serde_json::from_slice(
+            &self.get(&format!("manifests/{tag}"), MANIFEST_TYPES)?,
+        )?)
+    }
+
+    pub fn blob(&self, layer: &Layer) -> anyhow::Result<Vec<u8>> {
+        let bytes = self.get(&format!("blobs/{}", layer.digest), "*/*")?;
+        verify_blob(&bytes, &layer.digest)?;
+        Ok(bytes)
+    }
+}
+
+pub struct Release {
+    pub tag: String,
+    pub files: Vec<(String, Vec<u8>)>,
+    pub sums: String,
+}
+
+pub fn fetch_release(registry: &Registry, tag: &str, files: &[&str]) -> anyhow::Result<Release> {
+    let manifest = registry.manifest(tag)?;
+    let sums_layer = manifest
+        .layer(SUMS_FILE)
+        .with_context(|| format!("{tag} has no {SUMS_FILE}"))?;
+    let sums = String::from_utf8(registry.blob(sums_layer)?).context("SHA256SUMS is not UTF-8")?;
+    let mut out = Vec::new();
+    for name in files {
+        let layer = manifest
+            .layer(name)
+            .with_context(|| format!("{tag} has no {name}"))?;
+        let bytes = registry.blob(layer)?;
+        verify_artifact(&bytes, &sums, name)?;
+        out.push(((*name).to_owned(), bytes));
+    }
+    Ok(Release {
+        tag: tag.to_owned(),
+        files: out,
+        sums,
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Updated(String),
+    Current(String),
+    Ahead(String),
+    NoRelease,
+}
+
+pub fn update_engine(target: &Path) -> anyhow::Result<Outcome> {
+    let registry = Registry::connect(ENGINE_IMAGE)?;
+    let Some((tag, version)) = newest(&registry.tags()?) else {
+        return Ok(Outcome::NoRelease);
+    };
+    let on_disk = sha256_hex(&std::fs::read(target).with_context(|| target.display().to_string())?);
+    match decide(version, read_installed(target).as_ref(), &on_disk) {
+        Decision::Current => return Ok(Outcome::Current(tag)),
+        Decision::Ahead => return Ok(Outcome::Ahead(tag)),
+        Decision::Update => {}
+    }
+    let release = fetch_release(&registry, &tag, &[ENGINE_FILE])?;
+    let (_, bytes) = &release.files[0];
+    let installed = Installed {
+        version: release.tag.clone(),
+        sha256: sha256_hex(bytes),
+    };
+    if installed.sha256 == on_disk {
+        std::fs::write(state_path(target), serde_json::to_vec_pretty(&installed)?)?;
+        return Ok(Outcome::Current(tag));
+    }
+    swap(target, bytes, &installed)?;
+    Ok(Outcome::Updated(tag))
+}
+
+pub const LOGON_IMAGE: &str = "ghcr.io/proflyder/windows-logon-provider";
+pub const LOGON_FILE: &str = "HomeKompLogon.dll";
+pub const LOGON_INSTALLED: &str = r"C:\Program Files\Home\KompLogon\HomeKompLogon.dll";
+pub const LOGON_STAGING: &str = r"C:\ProgramData\Home\KompLogon\staged";
+pub const STAGED_STATE: &str = "staged.json";
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum StageDecision {
+    Stage,
+    Installed,
+    AlreadyStaged,
+}
+
+#[must_use]
+pub fn decide_stage(
+    release_sha: &str,
+    installed_sha: Option<&str>,
+    staged: Option<&Installed>,
+) -> StageDecision {
+    if installed_sha == Some(release_sha) {
+        return StageDecision::Installed;
+    }
+    if staged.is_some_and(|s| s.sha256 == release_sha) {
+        return StageDecision::AlreadyStaged;
+    }
+    StageDecision::Stage
+}
+
+pub fn write_staged(
+    staging: &Path,
+    name: &str,
+    bytes: &[u8],
+    staged: &Installed,
+) -> anyhow::Result<()> {
+    std::fs::create_dir_all(staging)?;
+    let file = staging.join(name);
+    let partial = staging.join(format!("{name}.partial"));
+    std::fs::write(&partial, bytes)?;
+    std::fs::rename(&partial, &file)?;
+    std::fs::write(
+        staging.join(STAGED_STATE),
+        serde_json::to_vec_pretty(staged)?,
+    )?;
+    Ok(())
+}
+
+pub fn stage_logon_provider(installed: &Path, staging: &Path) -> anyhow::Result<Outcome> {
+    let registry = Registry::connect(LOGON_IMAGE)?;
+    let Some((tag, _)) = newest(&registry.tags()?) else {
+        return Ok(Outcome::NoRelease);
+    };
+    let release = fetch_release(&registry, &tag, &[LOGON_FILE])?;
+    let (_, bytes) = &release.files[0];
+    let sha = sha256_hex(bytes);
+    let installed_sha = std::fs::read(installed).ok().map(|b| sha256_hex(&b));
+    let staged: Option<Installed> = std::fs::read(staging.join(STAGED_STATE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    match decide_stage(&sha, installed_sha.as_deref(), staged.as_ref()) {
+        StageDecision::Installed => Ok(Outcome::Current(tag)),
+        StageDecision::AlreadyStaged => Ok(Outcome::Updated(tag)),
+        StageDecision::Stage => {
+            write_staged(
+                staging,
+                LOGON_FILE,
+                bytes,
+                &Installed {
+                    version: tag.clone(),
+                    sha256: sha,
+                },
+            )?;
+            Ok(Outcome::Updated(tag))
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+#[must_use]
+pub fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(Stamp {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+    })
+}
+
+pub fn restart() -> anyhow::Result<()> {
+    let exe = std::env::current_exe()?;
+    std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .spawn()
+        .context("start the updated engine")?;
+    std::process::exit(0);
+}
+
+pub fn run_all(logon_provider: bool) -> Vec<(&'static str, anyhow::Result<Outcome>)> {
+    let mut results = Vec::new();
+    match std::env::current_exe() {
+        Ok(target) => results.push(("engine", update_engine(&target))),
+        Err(e) => results.push(("engine", Err(e.into()))),
+    }
+    if logon_provider {
+        results.push((
+            "logon-provider",
+            stage_logon_provider(Path::new(LOGON_INSTALLED), Path::new(LOGON_STAGING)),
+        ));
+    }
+    results
+}
+
+pub fn spawn_auto(hours: u32, logon_provider: bool) {
+    let Ok(target) = std::env::current_exe() else {
+        return;
+    };
+    remove_leftovers(&target);
+    let started = stamp(&target);
+    let every = Duration::from_secs(u64::from(hours.max(1)) * 3600);
+    std::thread::spawn(move || {
+        let mut next_check = std::time::Instant::now() + Duration::from_secs(120);
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+            if stamp(&target) != started {
+                crate::logfile::info("engine binary changed on disk; restarting");
+                if let Err(e) = restart() {
+                    crate::logfile::error(&format!("restart: {e:#}"));
+                }
+            }
+            if std::time::Instant::now() < next_check {
+                continue;
+            }
+            next_check = std::time::Instant::now() + every;
+            for (what, result) in run_all(logon_provider) {
+                match result {
+                    Ok(outcome) => crate::logfile::info(&format!("update {what}: {outcome:?}")),
+                    Err(e) => crate::logfile::error(&format!("update {what}: {e:#}")),
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tags(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn versions_parse_strictly() {
+        assert_eq!(parse_version("0.1.42"), Some((0, 1, 42)));
+        assert_eq!(parse_version("v1.2.3"), Some((1, 2, 3)));
+        assert_eq!(parse_version("sha-0123456789ab"), None);
+        assert_eq!(parse_version("1.2"), None);
+        assert_eq!(parse_version("1.2.3.4"), None);
+        assert_eq!(parse_version("1.2.x"), None);
+        assert_eq!(parse_version("tree-abc"), None);
+    }
+
+    #[test]
+    fn newest_ignores_non_release_tags() {
+        let picked = newest(&tags(&["sha-0123", "0.1.9", "0.1.10", "tree-x", "0.0.99"]));
+        assert_eq!(picked, Some(("0.1.10".to_owned(), (0, 1, 10))));
+        assert_eq!(newest(&tags(&["latest"])), None);
+    }
+
+    #[test]
+    fn checksum_lines_in_both_formats() {
+        let hash = "a".repeat(64);
+        let sums = format!("{hash}  bulb-engine.exe\n{}  *other.dll\n", "B".repeat(64));
+        assert_eq!(checksum_for(&sums, "bulb-engine.exe"), Some(hash));
+        assert_eq!(checksum_for(&sums, "other.dll"), Some("b".repeat(64)));
+        assert_eq!(checksum_for(&sums, "missing"), None);
+        assert_eq!(
+            checksum_for("short  bulb-engine.exe", "bulb-engine.exe"),
+            None
+        );
+    }
+
+    #[test]
+    fn artifact_and_blob_verification() {
+        let bytes = b"engine";
+        let hash = sha256_hex(bytes);
+        let sums = format!("{hash}  bulb-engine.exe\n");
+        assert_eq!(
+            verify_artifact(bytes, &sums, "bulb-engine.exe").unwrap(),
+            hash
+        );
+        assert!(verify_artifact(b"tampered", &sums, "bulb-engine.exe").is_err());
+        assert!(verify_artifact(bytes, &sums, "other").is_err());
+        assert!(verify_blob(bytes, &format!("sha256:{hash}")).is_ok());
+        assert!(verify_blob(bytes, &format!("sha256:{}", "0".repeat(64))).is_err());
+        assert!(verify_blob(bytes, "sha512:abc").is_err());
+    }
+
+    #[test]
+    fn manifest_layers_by_title() {
+        let json = format!(
+            r#"{{"layers":[{{"digest":"sha256:{a}","size":1,"annotations":{{"{t}":"bulb-engine.exe"}}}},{{"digest":"sha256:{b}","annotations":{{"{t}":"SHA256SUMS"}}}}]}}"#,
+            a = "1".repeat(64),
+            b = "2".repeat(64),
+            t = TITLE_ANNOTATION
+        );
+        let manifest: Manifest = serde_json::from_str(&json).unwrap();
+        assert!(manifest.layer("SHA256SUMS").unwrap().digest.ends_with('2'));
+        assert!(manifest.layer("nope").is_none());
+    }
+
+    #[test]
+    fn decide_updates_only_forward_from_a_known_install() {
+        let installed = Installed {
+            version: "0.1.5".to_owned(),
+            sha256: "x".to_owned(),
+        };
+        assert_eq!(decide((0, 1, 6), Some(&installed), "x"), Decision::Update);
+        assert_eq!(decide((0, 1, 5), Some(&installed), "x"), Decision::Current);
+        assert_eq!(decide((0, 1, 4), Some(&installed), "x"), Decision::Ahead);
+        assert_eq!(decide((0, 1, 5), Some(&installed), "y"), Decision::Update);
+        assert_eq!(decide((0, 1, 5), None, "x"), Decision::Update);
+    }
+
+    #[test]
+    fn stage_decision_skips_installed_and_already_staged() {
+        let staged = Installed {
+            version: "0.2.3".to_owned(),
+            sha256: "s".to_owned(),
+        };
+        assert_eq!(decide_stage("s", Some("s"), None), StageDecision::Installed);
+        assert_eq!(
+            decide_stage("s", Some("old"), Some(&staged)),
+            StageDecision::AlreadyStaged
+        );
+        assert_eq!(
+            decide_stage("n", Some("old"), Some(&staged)),
+            StageDecision::Stage
+        );
+        assert_eq!(decide_stage("n", None, None), StageDecision::Stage);
+    }
+
+    #[test]
+    fn staged_files_land_with_their_state() {
+        let dir = std::env::temp_dir().join(format!("bulb-stage-{}", std::process::id()));
+        let staged = Installed {
+            version: "0.2.4".to_owned(),
+            sha256: sha256_hex(b"dll"),
+        };
+        write_staged(&dir, LOGON_FILE, b"dll", &staged).unwrap();
+        assert_eq!(std::fs::read(dir.join(LOGON_FILE)).unwrap(), b"dll");
+        let state: Installed =
+            serde_json::from_slice(&std::fs::read(dir.join(STAGED_STATE)).unwrap()).unwrap();
+        assert_eq!(state, staged);
+        assert!(!dir.join(format!("{LOGON_FILE}.partial")).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn swap_keeps_the_old_binary_and_records_the_release() {
+        let dir = std::env::temp_dir().join(format!("bulb-update-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("bulb-engine.exe");
+        std::fs::write(&target, b"old").unwrap();
+        let installed = Installed {
+            version: "0.1.7".to_owned(),
+            sha256: sha256_hex(b"new"),
+        };
+        swap(&target, b"new", &installed).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(std::fs::read(old_path(&target)).unwrap(), b"old");
+        assert_eq!(read_installed(&target), Some(installed));
+        let bad = Installed {
+            version: "0.1.8".to_owned(),
+            sha256: "0".repeat(64),
+        };
+        assert!(swap(&target, b"newer", &bad).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        remove_leftovers(&target);
+        assert!(!old_path(&target).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

@@ -257,6 +257,27 @@ powershell -NoProfile -ExecutionPolicy Bypass -File status.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File uninstall.ps1
 ```
 
+## Обновление
+
+Новые релизы ставятся при следующей загрузке, горячей замены нет: DLL
+держит LogonUI. `bulb-engine` с `[update] logon_provider = true` (пользователь)
+кладёт проверенный `HomeKompLogon.dll` и `staged.json` (`version`, `sha256`)
+в `C:\ProgramData\Home\KompLogon\staged` (у `Users` право Modify только на
+этот каталог). `install.ps1` регистрирует задачу `HomeKompLogonApplyStaged`
+(SYSTEM, `AtStartup`), которая запускает `apply-staged.ps1`:
+
+1. тег из `staged.json` должен быть `X.Y.Z`;
+2. `SHA256SUMS` этого тега заново читается из GHCR по HTTPS, digest blob
+   сверяется с манифестом; staged DLL должна совпасть и с ним, и с
+   `staged.json` — подложенный пользователем файл не пройдёт;
+3. текущий DLL переименовывается в `.old` (Windows разрешает переименовать
+   загруженный модуль), копируется новый, проверяется его хеш; при ошибке
+   возвращается прежний;
+4. staged-файлы удаляются, журнал — `C:\ProgramData\Home\KompLogon\update.log`.
+
+Вручную: `bulb-engine update`, затем перезагрузка или от администратора
+`Start-ScheduledTask HomeKompLogonApplyStaged` и выход из сеанса.
+
 ## Журнал
 
 `C:\ProgramData\Home\KompLogon\logon.log`, добавление строк, ротация при
