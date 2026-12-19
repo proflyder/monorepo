@@ -1,4 +1,4 @@
-use super::plan::{Rect, Status};
+use super::plan::{self, Child, Rect, Status};
 use super::wallpaper::Desktop;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
@@ -16,11 +16,11 @@ use windows::Win32::UI::Shell::{
     QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DEVICE_NOTIFY_CALLBACK, EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE,
-    GetClassNameW, GetForegroundWindow, GetParent, GetWindowLongPtrW, GetWindowRect, IsWindow,
-    SMTO_NORMAL, SWP_NOACTIVATE, SWP_SHOWWINDOW, SendMessageTimeoutW, SetParent, SetWindowLongPtrW,
-    SetWindowPos, WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
+    DEVICE_NOTIFY_CALLBACK, EnumWindows, FindWindowExW, FindWindowW, GA_PARENT, GWL_EXSTYLE,
+    GWL_STYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
+    IsWindow, SMTO_NORMAL, SWP_NOACTIVATE, SWP_SHOWWINDOW, SendMessageTimeoutW, SetParent,
+    SetWindowLongPtrW, SetWindowPos, WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
 };
 use windows::core::{BOOL, w};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -234,15 +234,27 @@ impl WinDesktop {
         let Some(t) = self.target else {
             return true;
         };
-        unsafe { IsWindow(Some(t.parent)) }.as_bool()
-            && self.children.iter().all(|c| {
-                unsafe { IsWindow(Some(*c)) }.as_bool()
-                    && unsafe { GetParent(*c) }.ok() == Some(t.parent)
+        let children: Vec<Child<HWND>> = self
+            .children
+            .iter()
+            .map(|c| Child {
+                alive: unsafe { IsWindow(Some(*c)) }.as_bool(),
+                ancestor: Some(unsafe { GetAncestor(*c, GA_PARENT) }).filter(|h| !h.is_invalid()),
             })
+            .collect();
+        plan::attached(
+            unsafe { IsWindow(Some(t.parent)) }.as_bool(),
+            &t.parent,
+            &children,
+        )
     }
 }
 
 impl Desktop for WinDesktop {
+    fn shows_adopted(&self) -> bool {
+        true
+    }
+
     fn adopt(&mut self, window: &Window, monitor: Rect) -> anyhow::Result<()> {
         let hwnd = hwnd_of(window)?;
         if self.target.is_none() || !self.healthy() {
