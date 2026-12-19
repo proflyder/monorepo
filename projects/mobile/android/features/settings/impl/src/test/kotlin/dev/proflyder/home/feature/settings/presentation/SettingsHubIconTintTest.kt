@@ -73,7 +73,7 @@ class SettingsHubIconTintTest {
     }
 
     private companion object {
-        const val HUB_ROWS = 8
+        const val HUB_ROWS = 10
         const val WIDTH_DP = 411
     }
 }

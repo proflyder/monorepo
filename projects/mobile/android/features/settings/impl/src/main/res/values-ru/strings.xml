@@ -47,4 +47,12 @@
     <string name="settings_scenarios_subtitle">Автоматизации, которые выполняет домашний сервер</string>
     <string name="settings_system_title">Система</string>
     <string name="settings_system_subtitle">Сервер, кластер, устройства, доступ и секреты</string>
+    <string name="settings_backup_export_title">Экспорт настроек</string>
+    <string name="settings_backup_export_subtitle">Сохранить настройки в файл, чтобы вернуть их после переустановки. Токен доступа и ключи VPN в файл не попадают.</string>
+    <string name="settings_backup_import_title">Импорт настроек</string>
+    <string name="settings_backup_import_subtitle">Восстановить настройки из сохранённого файла</string>
+    <string name="settings_backup_exported">Настройки сохранены</string>
+    <string name="settings_backup_imported">Настройки восстановлены</string>
+    <string name="settings_backup_unreadable">Это не файл настроек Home</string>
+    <string name="settings_backup_failed">Не удалось открыть файл</string>
 </resources>

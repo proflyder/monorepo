@@ -46,6 +46,8 @@ class SettingsScreensScreenshotTest {
         binding.settingsUpdatesSubtitle.text = binding.root.context.getString(R.string.settings_updates_version, SAMPLE_VERSION)
         savePng(binding.root, "settings-hub-bottom-dark.png") { binding.root.scrollTo(0, binding.root.getChildAt(0).height) }
         assertEquals(1, systemRowTitles(binding.root).size)
+        assertEquals(View.VISIBLE, binding.settingsBackupExport.visibility)
+        assertEquals(View.VISIBLE, binding.settingsBackupImport.visibility)
     }
 
     private fun systemRowTitles(root: View): List<View> {

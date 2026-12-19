@@ -360,10 +360,11 @@ Firebase App Distribution (tester group `admins`, or `HOME_TESTERS_GROUP`).
 - **CI**, on every PR that changes `projects/mobile/android/`,
   `packages/kotlin/` or `platform/android/`: `_android.yml` builds the APK once
   without secrets, with the release `versionCode`/`versionName`, runs
-  `bazel test` with the same `--define`s and uploads `android-app-apk`
+  `bazel test` with the same `--define`s and uploads `android-app-unsigned`
   (`app.apk` + `release-info.json`). `_android-release.yml` (Environment
   `Android`, OpenBao role `android-distribute`) waits for the whole `android`
-  matrix, signs, and runs `distribute.sh --upload-only`. Distribution is not
+  matrix, signs, runs `distribute.sh --upload-only` and uploads the signed APK
+  as `android-app-apk`. Distribution is not
   part of `ci-ok`. A global invalidation (e.g. `MODULE.bazel`) runs the
   checks but publishes nothing. `google-services.json` comes from the
   repository variable `GOOGLE_SERVICES_JSON_B64` (not a secret).
@@ -373,8 +374,8 @@ Firebase App Distribution (tester group `admins`, or `HOME_TESTERS_GROUP`).
 - **Local**: `mise run admin:android-distribute -- --dry-run`, then without
   `--dry-run`. Firebase auth: an existing `npx firebase-tools@15.34.2 login`
   or `GOOGLE_APPLICATION_CREDENTIALS`.
-- **Versions**: uploads use `versionCode` = UTC epoch seconds (monotonic, fits
-  32 bits until 2038) and `versionName` = `0.1.0-<shortsha>`; ordinary builds
+- **Versions**: uploads use `versionCode` = UTC epoch seconds from
+  `platform/ci/android_version_code.mjs` (see [Data across reinstalls](#data-across-reinstalls)) and `versionName` = `0.1.0-<shortsha>`; ordinary builds
   keep 1 / 0.1.0. Both are `--define home_version_code/home_version_name`,
   defaulted in `platform/android/android.bazelrc`.
 - **Retention**: the daily `fad` job of `_cleanup.yml` deletes releases older
@@ -382,6 +383,104 @@ Firebase App Distribution (tester group `admins`, or `HOME_TESTERS_GROUP`).
   service account needs `roles/firebaseappdistro.admin`. Dry run on a
   fixture: `node platform/ci/fad_cleanup.mjs --fixture
   platform/ci/testdata/fad-releases.json --now 2026-11-04T12:00:00Z`.
+
+## Data across reinstalls
+
+An update never needs an uninstall when two conditions hold: the new APK has
+a higher `versionCode` and the same signing certificate. Both are now true for
+every CI channel; the rest of this section covers what still comes back when
+an uninstall does happen.
+
+### Signing per channel
+
+| Channel | Bazel APK | Installed APK | Key |
+|---|---|---|---|
+| PR (same repository) | `android-app-unsigned` (public rules_android debug key) | `android-app-apk` and Firebase App Distribution | release key, OpenBao `ci/android-distribute` |
+| develop / manual `android-release.yml` | same | same | same release key |
+| Local `bazel build :app` | `bazel-bin/.../app.apk` | `adb install` | `platform/android/keys/home-debug.keystore` if present, else the public debug key |
+| Local `:app_preview` | `dev.proflyder.home.preview` | side by side | debug key, separate package |
+
+`_android-release.yml` signs with `sign-release.sh`, which fails closed unless
+the certificate SHA-256 matches `signing_cert_sha256`, so every channel carries
+one certificate. The Bazel intermediate is published only as
+`android-app-unsigned`; installing it over a distributed build fails with
+`INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Install `android-app-apk` (or the
+Firebase build) instead. There is no separate `.preview` application ID in
+CI: PR builds use `dev.proflyder.home`, like develop.
+
+### versionCode
+
+CI and `distribute.sh` take `versionCode` from
+`platform/ci/android_version_code.mjs`: the build time in UTC seconds, checked
+to be above the shipped floor (1 700 000 000) and below the Android maximum
+(2 100 000 000, reached in 2036). PR, develop and manual releases share the
+same clock, so a later build always has a higher code whatever its branch.
+Ordinary local builds keep the cacheable default `1`.
+
+Downgrades that remain:
+
+- installing an APK built earlier than the installed one (an older PR
+  artifact after a newer develop build): Android refuses it by design; take
+  the newer build or uninstall;
+- a local `bazel build :app` (versionCode 1) over a CI build: use
+  `:app_preview`, or build with
+  `--define home_version_code=$(node platform/ci/android_version_code.mjs)`;
+- two runs that stamp in the same second get the same code; the second
+  install is then an equal-version reinstall, which Android accepts.
+
+### What the app stores
+
+There is no Room/SQLite database, no EncryptedSharedPreferences and no
+downloaded track library: music is the station's player, streamed state only.
+
+| Data | Where | Protected by | Auto Backup / device transfer | Export file | After uninstall + reinstall |
+|---|---|---|---|---|---|
+| Server endpoints, timeouts | Firebase Remote Config cache | none | no | no | fetched again on start |
+| Access token | DataStore `home_prefs` `bearer_token_ciphertext` | AES-GCM, Keystore `dev.proflyder.home.connection.token.v1` | ciphertext rides in the file, the key does not; swept on start | no | enter it again in Connection |
+| WireGuard private key, cached VPN profile | `vpn_wireguard_private_key`, `vpn_profile` | Keystore `dev.proflyder.home.vpn.secrets.v1` | swept on start | no | new key pair and profile registered with the server automatically on the next connect |
+| OpenConnect client certificate | `vpn_ocserv_p12`, `vpn_certificate_name` | same Keystore key | swept on start | no | import the `.p12` again |
+| Secrets step-up key | Android Keystore P-256 (StrongBox), aliases in `home_secrets_device` SharedPreferences | non-exportable | never | no | Bind again with a one-time code |
+| Internal intent token | `home_internal_intent` SharedPreferences | none | no | no | regenerated |
+| VPN settings (route, auto-connect, on open, auth mode) | DataStore | none | yes | yes | restored |
+| Appearance, assistant instance, favorites, control filter | DataStore | none | yes | yes | restored |
+| Unsent chat messages (`chat_outbox_*`) | DataStore | none | yes | yes | restored and resent |
+| Device id `push_device_id` | DataStore | none | yes | yes | same device on the server |
+| FCM token and registration bookkeeping | DataStore `push_*` | none | in the file | no | FCM issues a new token, the app registers again |
+| Update check time | DataStore | none | in the file | no | checks again |
+| Chat media | `files/chat-media` | none | no | no | downloaded again on demand; unsent local voice files are lost |
+| Launcher icon alias | PackageManager component state | none | no | no | default icon until the theme is reapplied |
+
+Auto Backup (`allowBackup`, `restoreAnyVersion`, `backup_rules.xml` for API
+26–30, `data_extraction_rules.xml` for cloud backup and device transfer on 31+)
+includes only `files/datastore/`. DataStore keeps all keys in one file, so
+Keystore ciphertexts travel with it; Keystore keys never leave the device.
+`UndecryptableDataSweeper` runs on every start: for each `SealedPreferences`
+group (token, VPN) it removes a value that fails with a permanent cipher error
+(`BadPaddingException`, `IllegalArgumentException`) together with its
+companions, so the app starts as on a fresh install for that credential.
+Transient Keystore errors keep the value. `restoreAnyVersion` lets a backup
+made by a higher versionCode restore into a lower one.
+
+**Settings → Export settings / Import settings** writes or reads
+`home-settings.json` through the system file picker
+(`PreferencesAppDataBackup`). The file has every DataStore key except sealed
+values with their companions and device-bound push state; import merges it
+over current settings and ignores sealed keys even if the file contains them.
+
+### Checking on a phone
+
+```bash
+adb shell bmgr enabled
+adb shell bmgr transport com.android.localtransport/.LocalTransport
+adb shell bmgr backupnow dev.proflyder.home
+adb uninstall dev.proflyder.home
+adb install app-release.apk
+adb shell bmgr restore dev.proflyder.home
+```
+
+Expect theme, VPN settings and favorites back, the Connection screen asking for
+the token, and the VPN registering a new key on connect. Then export settings,
+uninstall, install, import, and check the same.
 
 ## In-app updates
 

@@ -136,7 +136,7 @@ else
     exit 1
   fi
 
-  VERSION_CODE="$(date -u +%s)"
+  VERSION_CODE="$(node "$ROOT/platform/ci/android_version_code.mjs")"
   VERSION_NAME="0.1.0-$SHORT_SHA"
 
   echo "Building //projects/mobile/android:app (versionCode $VERSION_CODE, versionName $VERSION_NAME)"

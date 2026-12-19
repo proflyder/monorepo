@@ -48,4 +48,12 @@
     <string name="settings_scenarios_subtitle">Automations that run on the home server</string>
     <string name="settings_system_title">System</string>
     <string name="settings_system_subtitle">Home server, cluster, devices, access and secrets</string>
+    <string name="settings_backup_export_title">Export settings</string>
+    <string name="settings_backup_export_subtitle">Save settings to a file to restore them after a reinstall. The access token and VPN keys are not included.</string>
+    <string name="settings_backup_import_title">Import settings</string>
+    <string name="settings_backup_import_subtitle">Restore settings from a saved file</string>
+    <string name="settings_backup_exported">Settings saved</string>
+    <string name="settings_backup_imported">Settings restored</string>
+    <string name="settings_backup_unreadable">This file is not a Home settings file</string>
+    <string name="settings_backup_failed">Could not access the file</string>
 </resources>

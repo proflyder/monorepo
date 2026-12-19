@@ -72,7 +72,7 @@ internal class DataStoreVpnSettingsStore(
     private inline fun <reified T : Enum<T>> enumOr(raw: String?, fallback: T): T =
         enumValues<T>().firstOrNull { it.name == raw } ?: fallback
 
-    private companion object {
+    internal companion object {
         val KEY_ROUTE = stringPreferencesKey("vpn_route")
         val KEY_AUTO = booleanPreferencesKey("vpn_auto_connect")
         val KEY_ON_OPEN = booleanPreferencesKey("vpn_connect_on_open")

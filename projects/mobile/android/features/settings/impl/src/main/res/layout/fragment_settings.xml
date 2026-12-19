@@ -373,8 +373,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/ds_space_xl"
-            android:text="@string/settings_section_app"
-            android:visibility="gone" />
+            android:text="@string/settings_section_app" />
 
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/settings_updates"
@@ -426,6 +425,108 @@
                         android:textAppearance="?attr/textAppearanceBodySmall"
                         android:textColor="?attr/colorOnSurfaceVariant"
                         tools:ignore="SelectableText" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/settings_backup_export"
+            style="@style/Widget.Home.Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/ds_space_s"
+            android:clickable="true"
+            android:focusable="true">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:minHeight="@dimen/settings_row_min_height"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/settings_row_padding"
+                android:paddingTop="@dimen/settings_row_padding_vertical"
+                android:paddingEnd="@dimen/settings_row_padding"
+                android:paddingBottom="@dimen/settings_row_padding_vertical">
+
+                <ImageView
+                    style="@style/Widget.Home.HubRowIcon"
+                    android:layout_width="@dimen/settings_row_icon"
+                    android:layout_height="@dimen/settings_row_icon"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/settings_ic_backup_export" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/settings_row_icon_gap"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/settings_backup_export_title"
+                        android:textAppearance="?attr/textAppearanceTitleMedium"
+                        android:textColor="?attr/colorOnSurface" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/ds_space_xs"
+                        android:text="@string/settings_backup_export_subtitle"
+                        android:textAppearance="?attr/textAppearanceBodySmall"
+                        android:textColor="?attr/colorOnSurfaceVariant" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/settings_backup_import"
+            style="@style/Widget.Home.Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/ds_space_s"
+            android:clickable="true"
+            android:focusable="true">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:minHeight="@dimen/settings_row_min_height"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/settings_row_padding"
+                android:paddingTop="@dimen/settings_row_padding_vertical"
+                android:paddingEnd="@dimen/settings_row_padding"
+                android:paddingBottom="@dimen/settings_row_padding_vertical">
+
+                <ImageView
+                    style="@style/Widget.Home.HubRowIcon"
+                    android:layout_width="@dimen/settings_row_icon"
+                    android:layout_height="@dimen/settings_row_icon"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/settings_ic_backup_import" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/settings_row_icon_gap"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/settings_backup_import_title"
+                        android:textAppearance="?attr/textAppearanceTitleMedium"
+                        android:textColor="?attr/colorOnSurface" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/ds_space_xs"
+                        android:text="@string/settings_backup_import_subtitle"
+                        android:textAppearance="?attr/textAppearanceBodySmall"
+                        android:textColor="?attr/colorOnSurfaceVariant" />
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
