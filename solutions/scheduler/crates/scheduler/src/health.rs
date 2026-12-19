@@ -173,3 +173,11 @@ mod tests {
         assert!(error.contains("HTTP 404"));
     }
 }
+
+#[cfg(test)]
+mod experiment_marker {
+    #[test]
+    fn marker() {
+        assert_eq!(1 + 1, 2);
+    }
+}
