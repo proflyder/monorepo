@@ -169,6 +169,18 @@
    "purpose": "Flux GitRepository read-only deploy key and pinned github.com host key",
    "consumer": "ESO → flux-system (GitRepository)"
   },
+  "k8s/home-assistant/station-updater": {
+   "purpose": "in-cluster station firmware updater: ha_token, entity_id (HA update entity), motion_allow",
+   "consumer": "ESO → home-assistant (station-updater)"
+  },
+  "k8s/flux-system/git-deploy-key-write": {
+   "purpose": "Flux image automation deploy key with write access, used only to push deploy/home-apps; identity and known_hosts",
+   "consumer": "ESO → flux-system (flux-pins-write, ImageUpdateAutomation)"
+  },
+  "k8s/flux-system/receiver-token": {
+   "purpose": "token of the Flux Receiver deploy-now (field token); the webhook path is derived from it",
+   "consumer": "ESO → flux-system (flux-receiver-token, Receiver)"
+  },
   "k8s/flux-system/runtime-values": {
    "purpose": "runtime HelmRelease private values without tokens (node, storage, STT/TTS and exporter workloads)",
    "consumer": "ESO → flux-system (runtime-values, valuesFrom)"
