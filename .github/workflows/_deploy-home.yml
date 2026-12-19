@@ -477,3 +477,26 @@ jobs:
           ')
           node platform/ci/version.mjs --published "${repository}:latest" --github-output
 
+
+  report:
+    name: deploy report
+    needs: [plan, native-release, pins, station-version]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: platform/ci
+
+      - name: Report which deploy jobs ran
+        env:
+          STEPS: ${{ toJSON(needs) }}
+        run: |
+          node platform/ci/step_report.mjs --title deploy-home --report-only \
+            --check "plan=plan" \
+            --check "native-release=native release (promote by tree hash)" \
+            --check "pins=image pins" \
+            --check "station-version=station version"

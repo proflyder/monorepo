@@ -270,12 +270,33 @@ export async function deltaAffectsUnit({ exec, compute, base, commit, unit }) {
     changed: computed?.result?.changed ?? changed,
     affectsUnit:
       Boolean(selected && typeof selected.has === "function" && selected.has(unit)) ||
-      natives.some((entry) => entry.id === unit),
+      natives.some((entry) => entry.id === unit && entry.publish !== false),
   };
 }
 
 export async function resolveUnitHistory({ exec, compute, images, tree, commit, unit, history }) {
-  const refs = uniqueImages(images).map(imageRef);
+  return resolvePublishedHistory({
+    exec,
+    compute,
+    refs: uniqueImages(images).map(imageRef),
+    tree,
+    commit,
+    unit,
+    history,
+  });
+}
+
+export async function resolveNativeHistory({ exec, compute, repository, tree, commit, unit, history }) {
+  let ref;
+  try {
+    ref = nativeRepository(repository);
+  } catch (error) {
+    return { error: message(error) };
+  }
+  return resolvePublishedHistory({ exec, compute, refs: [ref], tree, commit, unit, history });
+}
+
+async function resolvePublishedHistory({ exec, compute, refs, tree, commit, unit, history }) {
   const tagSets = [];
   for (const ref of refs) {
     try {
@@ -320,6 +341,22 @@ export async function prepareUnitHistory({ args, exec, compute = computeAffected
       exec,
       compute,
       images: args.images,
+      tree: args.tree,
+      commit: args.commit,
+      unit: args.unit,
+      history: args.history || readHistory(exec, args.historyLimit),
+    });
+  } catch (error) {
+    return { error: message(error) };
+  }
+}
+
+export async function prepareNativeHistory({ args, exec, compute = computeAffected }) {
+  try {
+    return await resolveNativeHistory({
+      exec,
+      compute,
+      repository: args.repository,
       tree: args.tree,
       commit: args.commit,
       unit: args.unit,
@@ -755,6 +792,7 @@ export function planNativePromotion({
   prHead = null,
   unit = "",
   allowRetag = false,
+  unitHistory = null,
 } = {}) {
   const tag = treeTag(tree);
   const ref = nativeRepository(repository);
@@ -798,6 +836,29 @@ export function planNativePromotion({
           : `${artifactTag} did not resolve to a sha256 digest`;
       } catch (error) {
         failure = `${artifactTag} (PR #${prHead.number} head ${prHead.head.slice(0, 12)}) not found: ${message(error)}`;
+      }
+    }
+  }
+  if (failure && allowPrHead && unitHistory) {
+    if (unitHistory.error) {
+      failure = `${failure}; the first-parent history fallback failed: ${unitHistory.error}`;
+    } else {
+      const historyTag = treeTag(unitHistory.tree);
+      try {
+        const found = parseDigest(exec("crane", ["digest", `${ref}:${historyTag}`]));
+        if (found) {
+          digest = found;
+          artifactTag = historyTag;
+          source = unitHistory.commit;
+          deltaNote =
+            `from ${unitHistory.commit.slice(0, 12)}, the newest published tree; ` +
+            `delta to ${String(commit).slice(0, 12)} does not affect ${unit || "the unit"}`;
+          failure = null;
+        } else {
+          failure = `${failure}; ${historyTag} did not resolve to a sha256 digest`;
+        }
+      } catch (error) {
+        failure = `${failure}; ${historyTag} (${unitHistory.commit.slice(0, 12)}) not found: ${message(error)}`;
       }
     }
   }
@@ -1057,6 +1118,7 @@ export function runNativePromotion({
   env = process.env,
   log = console.log,
   prHead = null,
+  unitHistory = null,
 }) {
   const repository = nativeRepository(args.repository);
   log(`promoting native ${repository} for tree ${args.tree}`);
@@ -1072,6 +1134,7 @@ export function runNativePromotion({
     prHead,
     unit: args.unit || "",
     allowRetag: Boolean(args.retag),
+    unitHistory,
   });
   log(formatNativeSummary(result));
   if (env.GITHUB_OUTPUT) {
@@ -1291,7 +1354,10 @@ export async function main(argv = process.argv.slice(2)) {
     ? await preparePrHead({ args, exec: spawnExec, unit: args.unit })
     : null;
   if (args.native) {
-    runNativePromotion({ args, exec: spawnExec, prHead });
+    const unitHistory = args.allowPrHead
+      ? await prepareNativeHistory({ args, exec: spawnExec })
+      : null;
+    runNativePromotion({ args, exec: spawnExec, prHead, unitHistory });
     return 0;
   }
   const unitHistory = args.allowPrHead
