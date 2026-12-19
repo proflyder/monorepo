@@ -109,3 +109,13 @@ test("rebuild: native entries carry the publish contract", () => {
   assert.equal(entry.publish_tags, "{version} latest");
   assert.equal(typeof entry.publish_script, "string");
 });
+
+test("rebuild: the bulb-engine group rebuilds the published Windows native unit", () => {
+  const plan = rebuild.plan(config, { all: false, groups: ["bulb-engine"], units: "" });
+  assert.deepEqual(plan.ids, ["bulb-engine-windows"]);
+  assert.deepEqual(plan.images, []);
+  assert.equal(plan.station, false);
+  const [entry] = plan.native;
+  assert.equal(entry.publish_repository, "ghcr.io/proflyder/bulb-engine-windows");
+  assert.equal(entry.publish_script, "solutions/bulb/engine/publish-oci.sh");
+});
