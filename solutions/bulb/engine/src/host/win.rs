@@ -1,4 +1,4 @@
-use super::plan::{self, Child, Rect, Status};
+use super::plan::{self, Child, Monitor, Rect, Status};
 use super::wallpaper::Desktop;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
@@ -329,6 +329,31 @@ impl Desktop for WinDesktop {
             };
         }
         self.children.push(hwnd);
+        Ok(())
+    }
+
+    fn reposition(&mut self, window: &Window, monitor: &Monitor) -> anyhow::Result<()> {
+        let hwnd = hwnd_of(window)?;
+        let target = self
+            .target
+            .ok_or_else(|| anyhow::anyhow!("no desktop parent"))?;
+        let rect = monitor.rect;
+        let mut origin = [POINT {
+            x: rect.x,
+            y: rect.y,
+        }];
+        unsafe {
+            MapWindowPoints(None, Some(target.parent), &mut origin);
+            SetWindowPos(
+                hwnd,
+                target.after,
+                origin[0].x,
+                origin[0].y,
+                rect.w as i32,
+                rect.h as i32,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )?;
+        }
         Ok(())
     }
 

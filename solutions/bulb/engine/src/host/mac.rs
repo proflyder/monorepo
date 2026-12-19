@@ -1,7 +1,12 @@
 use super::plan::{Rect, Status};
 use super::wallpaper::Desktop;
-use objc2::msg_send;
+use block2::RcBlock;
 use objc2::runtime::AnyObject;
+use objc2::{class, msg_send};
+use objc2_foundation::NSString;
+use std::ptr::NonNull;
+use std::sync::Once;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
@@ -14,6 +19,63 @@ const FULL_SCREEN_NONE: usize = 1 << 9;
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGWindowLevelForKey(key: i32) -> i32;
+}
+
+const NO_EVENT: usize = usize::MAX;
+static LAST_EVENT: AtomicUsize = AtomicUsize::new(NO_EVENT);
+static OBSERVE: Once = Once::new();
+
+struct Watched {
+    name: &'static str,
+    workspace: bool,
+    reason: &'static str,
+}
+
+const WATCHED: [Watched; 3] = [
+    Watched {
+        name: "NSWorkspaceDidWakeNotification",
+        workspace: true,
+        reason: "system woke",
+    },
+    Watched {
+        name: "NSWorkspaceScreensDidWakeNotification",
+        workspace: true,
+        reason: "screens woke",
+    },
+    Watched {
+        name: "NSApplicationDidChangeScreenParametersNotification",
+        workspace: false,
+        reason: "screen parameters changed",
+    },
+];
+
+fn observe() {
+    unsafe {
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let workspace_center: *mut AnyObject = msg_send![workspace, notificationCenter];
+        let default_center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+        for (index, watched) in WATCHED.iter().enumerate() {
+            let center = if watched.workspace {
+                workspace_center
+            } else {
+                default_center
+            };
+            if center.is_null() {
+                continue;
+            }
+            let block = RcBlock::new(move |_: NonNull<AnyObject>| {
+                LAST_EVENT.store(index, Ordering::Relaxed);
+            });
+            let name = NSString::from_str(watched.name);
+            let _: *mut AnyObject = msg_send![
+                center,
+                addObserverForName: &*name,
+                object: std::ptr::null_mut::<AnyObject>(),
+                queue: std::ptr::null_mut::<AnyObject>(),
+                usingBlock: &*block
+            ];
+        }
+    }
 }
 
 #[derive(Default)]
@@ -40,6 +102,12 @@ impl Desktop for MacDesktop {
     }
 
     fn poll(&mut self) -> Status {
+        OBSERVE.call_once(observe);
         Status::default()
+    }
+
+    fn layout_event(&mut self) -> Option<&'static str> {
+        let index = LAST_EVENT.swap(NO_EVENT, Ordering::Relaxed);
+        WATCHED.get(index).map(|w| w.reason)
     }
 }
