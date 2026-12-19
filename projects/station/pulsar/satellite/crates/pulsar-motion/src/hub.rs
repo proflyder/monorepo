@@ -5,17 +5,17 @@ use std::time::{Duration, Instant};
 
 use tracing::{debug, info};
 
-use crate::extract::{CONTROLS, Extractor, Frame};
+use crate::extract::{Extractor, Hop};
 use crate::tap::{Chunk, Shared};
-use crate::wire::{Datagram, Kind};
+use crate::wire::{BATCH, Datagram, Kind};
 
-pub const FRAMES_PER_PACKET: usize = 5;
+pub const FRAMES_PER_PACKET: usize = BATCH;
 pub const IDLE: Duration = Duration::from_secs(1);
 pub const HOP: Duration = Duration::from_millis(10);
 pub const DELAY_SLOTS: usize = 128;
 
 struct Batch {
-    frames: [Frame; FRAMES_PER_PACKET],
+    frames: [Hop; FRAMES_PER_PACKET],
     count: usize,
     seq: u32,
     first: u32,
@@ -25,7 +25,7 @@ struct Batch {
 impl Batch {
     fn new() -> Self {
         Self {
-            frames: [[0; CONTROLS]; FRAMES_PER_PACKET],
+            frames: [Hop::default(); FRAMES_PER_PACKET],
             count: 0,
             seq: 0,
             first: 0,
@@ -33,7 +33,7 @@ impl Batch {
         }
     }
 
-    fn add(&mut self, frame: Frame, due: Instant, epoch: u16) -> Option<(Instant, Datagram)> {
+    fn add(&mut self, frame: Hop, due: Instant, epoch: u16) -> Option<(Instant, Datagram)> {
         if self.count == 0 {
             self.first = self.seq;
             self.due = due;

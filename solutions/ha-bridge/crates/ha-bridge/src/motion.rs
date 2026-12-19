@@ -14,14 +14,25 @@ const HEAD_LIMIT: usize = 2048;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 pub const SILENCE_LIMIT: Duration = Duration::from_secs(4);
 
-pub async fn open(address: &str) -> io::Result<Body> {
+#[must_use]
+pub fn upstream_path(query: Option<&str>) -> String {
+    let bands = query
+        .unwrap_or_default()
+        .split('&')
+        .filter_map(|pair| pair.strip_prefix("bands="))
+        .find_map(|n| n.parse::<u8>().ok().filter(|n| *n > 0));
+    bands.map_or_else(|| PATH.to_owned(), |n| format!("{PATH}?bands={n}"))
+}
+
+pub async fn open(address: &str, query: Option<&str>) -> io::Result<Body> {
+    let path = upstream_path(query);
     let mut station = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(address))
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "station connect timeout"))??;
     keep_alive(&station);
     station
         .write_all(
-            format!("GET {PATH} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n")
+            format!("GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n")
                 .as_bytes(),
         )
         .await?;
@@ -103,13 +114,17 @@ mod tests {
     use tokio::net::TcpListener;
 
     async fn station(reply: &'static [u8]) -> String {
+        station_expecting(reply, b"GET /v1/motion HTTP/1.1\r\n").await
+    }
+
+    async fn station_expecting(reply: &'static [u8], request_line: &'static [u8]) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = [0u8; 512];
             let n = socket.read(&mut request).await.unwrap();
-            assert!(request[..n].starts_with(b"GET /v1/motion HTTP/1.1\r\n"));
+            assert!(request[..n].starts_with(request_line));
             socket.write_all(reply).await.unwrap();
         });
         address
@@ -121,14 +136,37 @@ mod tests {
             b"HTTP/1.1 200 OK\r\nContent-Type: application/x-bulb-motion\r\n\r\nBM\x01\x02",
         )
         .await;
-        let body = open(&address).await.unwrap();
+        let body = open(&address, None).await.unwrap();
         assert_eq!(to_bytes(body, 1024).await.unwrap().as_ref(), b"BM\x01\x02");
+    }
+
+    #[test]
+    fn only_a_numeric_band_count_reaches_the_station() {
+        assert_eq!(upstream_path(None), "/v1/motion");
+        assert_eq!(upstream_path(Some("")), "/v1/motion");
+        assert_eq!(upstream_path(Some("bands=64")), "/v1/motion?bands=64");
+        assert_eq!(upstream_path(Some("x=1&bands=32")), "/v1/motion?bands=32");
+        assert_eq!(upstream_path(Some("bands=0")), "/v1/motion");
+        assert_eq!(upstream_path(Some("bands=64%0d%0aX")), "/v1/motion");
+        assert_eq!(upstream_path(Some("bands=999")), "/v1/motion");
+    }
+
+    #[tokio::test]
+    async fn passes_the_band_request_and_relays_spectrum_packets_unchanged() {
+        let packet: &'static [u8] =
+            b"HTTP/1.1 200 OK\r\n\r\nBM\x02\x02\x01\x00\x00\x00\x00\x00\x00\x40";
+        let address = station_expecting(packet, b"GET /v1/motion?bands=64 HTTP/1.1\r\n").await;
+        let body = open(&address, Some("bands=64")).await.unwrap();
+        assert_eq!(
+            to_bytes(body, 1024).await.unwrap().as_ref(),
+            b"BM\x02\x02\x01\x00\x00\x00\x00\x00\x00\x40"
+        );
     }
 
     #[tokio::test]
     async fn refuses_a_station_error() {
         let address = station(b"HTTP/1.1 503 Service Unavailable\r\n\r\n").await;
-        let error = open(&address).await.unwrap_err();
+        let error = open(&address, None).await.unwrap_err();
         assert!(error.to_string().contains("503"));
     }
 
@@ -156,6 +194,6 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         drop(listener);
-        assert!(open(&address).await.is_err());
+        assert!(open(&address, None).await.is_err());
     }
 }
