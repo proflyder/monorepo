@@ -86,3 +86,36 @@ test("an optional step that a false if: left out of the steps context counts as 
   assert.equal(rows[0].outcome, "skipped");
   assert.deepEqual(failed, []);
 });
+
+test("a deploy report over job results names what succeeded next to a failed native promote", () => {
+  const out = [];
+  const log = console.log;
+  console.log = (...args) => out.push(args.join(" "));
+  try {
+    const code = stepReport.main(
+      [
+        "--title", "deploy-home",
+        "--check", "plan=plan",
+        "--check", "native-release=native release",
+        "--check", "pins=image pins",
+        "--check", "station-version?=station version",
+        "--summary", "",
+        "--report-only",
+      ],
+      {
+        STEPS: JSON.stringify({
+          plan: { result: "success" },
+          "native-release": { result: "failure" },
+          pins: { result: "success" },
+          "station-version": { result: "skipped" },
+        }),
+      },
+    );
+    assert.equal(code, 0);
+    const text = out.join("\n");
+    assert.match(text, /1 of 4 checks failed: native release/);
+    assert.match(text, /succeeded despite the failure: plan, image pins/);
+  } finally {
+    console.log = log;
+  }
+});

@@ -30,7 +30,7 @@ export function parseCheck(spec) {
 
 export function evaluate(steps, checks) {
   const rows = checks.map(({ id, title, optional = false }) => {
-    const outcome = steps?.[id]?.outcome ?? (optional ? "skipped" : "missing");
+    const outcome = steps?.[id]?.outcome ?? steps?.[id]?.result ?? (optional ? "skipped" : "missing");
     return { id, title, outcome, ok: PASSING_OUTCOMES.has(outcome) };
   });
   return { rows, failed: rows.filter((row) => !row.ok) };
@@ -45,7 +45,12 @@ export function renderSummary(title, rows) {
 }
 
 function parseArgs(argv) {
-  const args = { title: "Checks", checks: [], summary: process.env.GITHUB_STEP_SUMMARY ?? "" };
+  const args = {
+    title: "Checks",
+    checks: [],
+    summary: process.env.GITHUB_STEP_SUMMARY ?? "",
+    reportOnly: false,
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     const value = () => {
@@ -64,6 +69,9 @@ function parseArgs(argv) {
         break;
       case "--summary":
         args.summary = value();
+        break;
+      case "--report-only":
+        args.reportOnly = true;
         break;
       default:
         throw new Error(`unrecognized argument: ${arg}`);
@@ -97,7 +105,11 @@ export function main(argv = process.argv.slice(2), env = process.env) {
       console.log(`::error title=${args.title}::${row.title}: ${row.outcome}`);
     }
     console.log(`${failed.length} of ${rows.length} checks failed: ${failed.map((row) => row.title).join(", ")}`);
-    return 1;
+    const passed = rows.filter((row) => row.ok && row.outcome !== "skipped");
+    if (passed.length) {
+      console.log(`succeeded despite the failure: ${passed.map((row) => row.title).join(", ")}`);
+    }
+    return args.reportOnly ? 0 : 1;
   }
   return 0;
 }

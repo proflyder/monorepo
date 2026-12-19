@@ -22,6 +22,8 @@ import {
   readHistory,
   resolvePrHeadDelta,
   resolveUnitHistory,
+  resolveNativeHistory,
+  deltaAffectsUnit,
   runNativePromotion,
   runPromotion,
   sameManifestContent,
@@ -1813,4 +1815,120 @@ test("without a usable unit history the push still refuses to pin", () => {
   assert.equal(result.mode, "build");
   assert.match(result.decisions[0].detail, /older than the last change/);
   assert.equal(tagsWritten(calls).length, 0);
+});
+
+const PULSAR_REF = "ghcr.io/proflyder/pulsar-firmware";
+const BULB_REF = "ghcr.io/proflyder/bulb-engine-windows";
+
+test("native history: pulsar unchanged since its last published merge reuses that tree", async () => {
+  const { calls, exec } = unitHistoryExec({ tags: [`tree-${CANCELLED_TREE}`, "tree-" + "8".repeat(40)], diff: "projects/mobile/android/BUILD.bazel\n" });
+  const compute = async (argv) => {
+    assert.deepEqual(argv.slice(0, 4), ["--base", CANCELLED_COMMIT, "--head", COMMIT]);
+    return {
+      result: { deploySelected: new Set(["android-app"]), changed: ["projects/mobile/android/BUILD.bazel"] },
+      entries: { native: [{ id: "pulsar", publish: false }] },
+    };
+  };
+  const result = await resolveNativeHistory({
+    exec,
+    compute,
+    repository: PULSAR_REF,
+    tree: TREE,
+    commit: COMMIT,
+    unit: "pulsar",
+    history: LATER_HISTORY,
+  });
+  assert.deepEqual(result, { commit: CANCELLED_COMMIT, tree: CANCELLED_TREE, changed: ["projects/mobile/android/BUILD.bazel"] });
+  assert.ok(calls.some(([command, action, ref]) => command === "crane" && action === "ls" && ref === PULSAR_REF));
+});
+
+test("native history: bulb-engine-windows refuses a published tree older than its last release change", async () => {
+  const { exec } = unitHistoryExec({ tags: ["tree-" + "8".repeat(40)], diff: "solutions/bulb/engine/src/main.rs\n" });
+  const result = await resolveNativeHistory({
+    exec,
+    compute: async () => ({
+      result: { deploySelected: new Set(), changed: ["solutions/bulb/engine/src/main.rs"] },
+      entries: { native: [{ id: "bulb-engine-windows", publish: true }] },
+    }),
+    repository: BULB_REF,
+    tree: TREE,
+    commit: COMMIT,
+    unit: "bulb-engine-windows",
+    history: LATER_HISTORY,
+  });
+  assert.match(result.error, /older than the last change to bulb-engine-windows/);
+});
+
+test("native history is skipped when the merged tree is published", async () => {
+  const { exec } = unitHistoryExec({ tags: [`tree-${TREE}`] });
+  const result = await resolveNativeHistory({
+    exec,
+    compute: async () => assert.fail("routing is not needed"),
+    repository: BULB_REF,
+    tree: TREE,
+    commit: COMMIT,
+    unit: "bulb-engine-windows",
+    history: LATER_HISTORY,
+  });
+  assert.equal(result, null);
+});
+
+test("a native unit routed without a release trigger does not count as affected", async () => {
+  const { exec } = recorder([[(command, args) => command === "git" && args[0] === "diff", "platform/ci/android_version_code.mjs\n"]]);
+  const routed = (publish) => async () => ({
+    result: { deploySelected: new Set(), changed: ["platform/ci/android_version_code.mjs"] },
+    entries: { native: [{ id: "pulsar", publish }, { id: "bulb-engine-windows", publish }] },
+  });
+  for (const unit of ["pulsar", "bulb-engine-windows"]) {
+    const quiet = await deltaAffectsUnit({ exec, compute: routed(false), base: CANCELLED_COMMIT, commit: COMMIT, unit });
+    assert.equal(quiet.affectsUnit, false);
+    const release = await deltaAffectsUnit({ exec, compute: routed(true), base: CANCELLED_COMMIT, commit: COMMIT, unit });
+    assert.equal(release.affectsUnit, true);
+  }
+});
+
+test("native promotion falls back to the newest published tree when the PR head is missing too", () => {
+  const { calls, exec } = recorder([
+    ...nativeHandlers({ ref: PULSAR_REF, tree: CANCELLED_TREE, digest: DIGEST_A }),
+  ]);
+  const result = planNativePromotion({
+    repository: PULSAR_REF,
+    tree: TREE,
+    commit: COMMIT,
+    tags: ["{version}", "latest"],
+    githubRepository: REPO,
+    exec,
+    allowPrHead: true,
+    unit: "pulsar",
+    prHead: { number: 549, head: PR_HEAD, tree: PR_HEAD_TREE, affectsUnit: false, changed: [] },
+    unitHistory: { commit: CANCELLED_COMMIT, tree: CANCELLED_TREE, changed: [] },
+    version: "v0.6.61",
+  });
+  assert.equal(result.mode, "promoted");
+  assert.equal(result.source, CANCELLED_COMMIT);
+  const verified = result.decisions.find((entry) => entry.status === "verified");
+  assert.equal(verified.tag, `tree-${CANCELLED_TREE}`);
+  assert.match(verified.detail, /newest published tree.*does not affect pulsar/);
+  assert.ok(tagsWritten(calls).length > 0);
+});
+
+test("native promotion still fails closed when the history fallback has no candidate", () => {
+  const { exec } = recorder([
+    [(command, args) => command === "crane" && args[0] === "digest", new Error("MANIFEST_UNKNOWN")],
+  ]);
+  const result = planNativePromotion({
+    repository: BULB_REF,
+    tree: TREE,
+    commit: COMMIT,
+    tags: ["{version}"],
+    githubRepository: REPO,
+    exec,
+    allowPrHead: true,
+    unit: "bulb-engine-windows",
+    prHead: { number: 549, head: PR_HEAD, tree: PR_HEAD_TREE, affectsUnit: false, changed: [] },
+    unitHistory: { error: "no built tree-<hash> in the last 3 first-parent commits" },
+    version: "v0.1.5",
+  });
+  assert.equal(result.mode, "build");
+  assert.match(result.reason, /first-parent history fallback failed: no built tree/);
 });
