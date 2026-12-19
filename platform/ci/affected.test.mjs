@@ -2141,6 +2141,14 @@ test("MODULE.bazel: rules_android/NDK edits scope to android (#maven)", () => {
     "",
   ].join("\n");
   assert.equal(affected.moduleBazelScope(base, withNdk), "maven");
+  const withLocalNdk = base + [
+    'bazel_dep(name = "rules_android_ndk", version = "0.1.5")',
+    'android_ndk = use_extension("//platform/android:ndk.bzl", "android_ndk")',
+    'use_repo(android_ndk, "androidndk")',
+    'register_toolchains("@androidndk//:all")',
+    "",
+  ].join("\n");
+  assert.equal(affected.moduleBazelScope(base, withLocalNdk), "maven");
   assert.equal(
     affected.moduleBazelScope(base, base.replace('"0.7.3"', '"0.7.4"')),
     "maven",

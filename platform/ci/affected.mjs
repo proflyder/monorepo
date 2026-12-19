@@ -519,7 +519,7 @@ function stripProxyUse(list, proxies) {
 }
 
 const ANDROID_MODULE = /^rules_android(?:_ndk)?$/;
-const ANDROID_EXTENSION_PREFIX = /^@rules_android(?:_ndk)?\/\//;
+const ANDROID_EXTENSION_PREFIX = /^(?:@rules_android(?:_ndk)?\/\/|\/\/platform\/android:)/;
 const ANDROID_TOOLCHAIN_PREFIX = "@androidndk//";
 
 function stringArgNamed(args, key) {

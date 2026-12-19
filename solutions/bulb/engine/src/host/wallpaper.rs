@@ -52,12 +52,37 @@ struct App {
     log: ChangeLog,
     rebuilds: ChangeLog,
     failures: ChangeLog,
+    layout: plan::LayoutWatch,
 }
 
 fn monitor_rect(m: &MonitorHandle) -> Rect {
     let p = m.position();
     let s = m.size();
     Rect::new(p.x, p.y, s.width, s.height)
+}
+
+#[cfg(target_os = "macos")]
+fn place(
+    attrs: winit::window::WindowAttributes,
+    _: &MonitorHandle,
+    info: &Monitor,
+) -> winit::window::WindowAttributes {
+    use winit::dpi::{LogicalPosition, LogicalSize};
+    let f = plan::points_frame(info);
+    attrs
+        .with_position(LogicalPosition::new(f.x, f.y))
+        .with_inner_size(LogicalSize::new(f.w, f.h))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn place(
+    attrs: winit::window::WindowAttributes,
+    handle: &MonitorHandle,
+    _: &Monitor,
+) -> winit::window::WindowAttributes {
+    attrs
+        .with_position(handle.position())
+        .with_inner_size(handle.size())
 }
 
 fn describe(event_loop: &ActiveEventLoop) -> Vec<(MonitorHandle, Monitor)> {
@@ -108,9 +133,8 @@ impl App {
                 .with_decorations(false)
                 .with_resizable(false)
                 .with_visible(false)
-                .with_window_level(WindowLevel::AlwaysOnBottom)
-                .with_position(handle.position())
-                .with_inner_size(handle.size());
+                .with_window_level(WindowLevel::AlwaysOnBottom);
+            let attrs = place(attrs, &handle, &info);
             let window = Arc::new(event_loop.create_window(attrs)?);
             window.set_cursor_hittest(false).ok();
             if !self.desktop.shows_adopted() {
@@ -187,12 +211,13 @@ impl App {
         });
         self.polled = Some((mono, wall));
         let status = self.desktop.poll();
-        let changed = !plan::same_monitors(
+        let seen: Vec<Monitor> = describe(event_loop).into_iter().map(|(_, m)| m).collect();
+        let now = self.now();
+        let changed = self.layout.changed(
             &self.monitors,
-            &describe(event_loop)
-                .into_iter()
-                .map(|(_, m)| m)
-                .collect::<Vec<_>>(),
+            &seen,
+            now,
+            crate::platform::displays_asleep(),
         );
         if woke {
             self.desktop.resumed();
@@ -357,6 +382,7 @@ impl DesktopHost for WallpaperHost {
             log: ChangeLog::default(),
             rebuilds: ChangeLog::default(),
             failures: ChangeLog::default(),
+            layout: plan::LayoutWatch::default(),
         };
         event_loop.run_app(&mut app)?;
         app.error.map_or(Ok(()), Err)

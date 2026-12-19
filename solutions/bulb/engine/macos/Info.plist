@@ -13,7 +13,8 @@
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSScreenCaptureUsageDescription</key><string>Bulb listens to system audio to animate the wallpaper.</string>
+<key>NSScreenCaptureUsageDescription</key><string>Bulb uses Screen &amp; System Audio Recording to capture the audio your Mac plays and animate the wallpaper to it. Bulb captures no screen images.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Bulb connects to the home server and the speaker on your local network to show the clock, weather, track and audio levels.</string>
 <key>NSAudioCaptureUsageDescription</key><string>Bulb listens to system audio to animate the wallpaper.</string>
 </dict>
 </plist>
