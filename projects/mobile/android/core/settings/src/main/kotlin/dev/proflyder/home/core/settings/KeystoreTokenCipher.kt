@@ -4,6 +4,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -12,6 +13,13 @@ import javax.crypto.spec.GCMParameterSpec
 interface TokenCipher {
     fun encrypt(plaintext: String): String
     fun decrypt(encoded: String): String?
+
+    fun isUndecryptable(encoded: String): Boolean = decrypt(encoded) == null
+}
+
+object CipherFailures {
+    fun isPermanent(failure: Throwable): Boolean =
+        failure is BadPaddingException || failure is IllegalArgumentException
 }
 
 class KeystoreTokenCipher(
@@ -33,6 +41,9 @@ class KeystoreTokenCipher(
     override fun decrypt(encoded: String): String? = runCatching {
         decryptInternal(encoded)
     }.getOrElse { null }
+
+    override fun isUndecryptable(encoded: String): Boolean =
+        runCatching { decryptInternal(encoded) }.exceptionOrNull()?.let(CipherFailures::isPermanent) ?: false
 
     private fun decryptInternal(encoded: String): String {
         val envelope = Base64.decode(encoded, Base64.NO_WRAP)

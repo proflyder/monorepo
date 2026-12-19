@@ -74,7 +74,7 @@ internal class VpnCertificateStore(
         context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
     }.getOrNull()
 
-    private companion object {
+    internal companion object {
         const val PKCS12 = "PKCS12"
         const val MAX_BYTES = 64 * 1024
         val KEY_P12 = stringPreferencesKey("vpn_ocserv_p12")

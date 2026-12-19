@@ -29,9 +29,19 @@ require "android.permission.ACCESS_NETWORK_STATE"
 require "android.permission.MODIFY_AUDIO_SETTINGS"
 require "android.permission.WAKE_LOCK"
 
+require_attribute() {
+  if ! grep -Eq ":$1\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)" <<<"$manifest"; then
+    echo "packaged AndroidManifest.xml must set android:$1=true" >&2
+    missing=1
+  fi
+}
+
+require_attribute allowBackup
+require_attribute restoreAnyVersion
+
 if [ "$missing" -ne 0 ]; then
   echo "the call feature manifest was not merged into the APK" >&2
   exit 1
 fi
 
-echo "APK manifest carries CallActivity, both call services and the call permissions"
+echo "APK manifest carries CallActivity, both call services, the call permissions and backup with restoreAnyVersion"

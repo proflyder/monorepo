@@ -9,7 +9,7 @@ import dev.zacsweers.metro.SingleIn
 @SingleIn(AppScope::class)
 @Inject
 internal class VpnSecretBox {
-    private val cipher: TokenCipher by lazy { KeystoreTokenCipher(ALIAS) }
+    val cipher: TokenCipher by lazy { KeystoreTokenCipher(ALIAS) }
 
     fun seal(plaintext: String): String = cipher.encrypt(plaintext)
 

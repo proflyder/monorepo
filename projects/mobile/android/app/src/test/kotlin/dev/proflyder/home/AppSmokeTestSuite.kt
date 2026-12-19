@@ -8,5 +8,6 @@ import org.junit.runners.Suite
     MainActivitySmokeTest::class,
     AppGraphBindingsTest::class,
     ConnectionSettingsClearTest::class,
+    BackupRulesTest::class,
 )
 class AppSmokeTestSuite

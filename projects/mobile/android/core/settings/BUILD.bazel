@@ -1,4 +1,4 @@
-load("//platform/android:defs.bzl", "metro_android_library")
+load("//platform/android:defs.bzl", "home_android_local_test", "metro_android_library")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -12,8 +12,28 @@ metro_android_library(
         "//projects/mobile/android/core/config",
         "//projects/mobile/android/core/model",
         "//projects/mobile/android/core/runtime",
+        "@maven//:androidx_core_core_ktx",
         "@maven//:androidx_datastore_datastore_preferences",
         "@maven//:dev_zacsweers_metro_runtime_jvm",
         "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_android",
+    ],
+)
+
+home_android_local_test(
+    name = "robolectric_test",
+    srcs = glob(["src/test/kotlin/**/*.kt"]),
+    associates = [":settings"],
+    resources = glob(["src/test/resources/**"]),
+    custom_package = "dev.proflyder.home.core.settings",
+    manifest = "src/test/AndroidManifest.xml",
+    test_classes = [
+        "dev.proflyder.home.core.settings.SettingsTestSuite",
+    ],
+    deps = [
+        "//packages/kotlin/core",
+        "@maven//:androidx_datastore_datastore_preferences",
+        "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_android",
+        "@maven//:junit_junit",
+        "@maven//:org_robolectric_robolectric",
     ],
 )

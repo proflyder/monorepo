@@ -62,7 +62,7 @@ internal class StoredTokenSource(
         if (ciphertext != null) this[KEY_TOKEN_CIPHERTEXT] = ciphertext else remove(KEY_TOKEN_CIPHERTEXT)
     }
 
-    private companion object {
+    companion object {
         val KEY_TOKEN_CIPHERTEXT = stringPreferencesKey("bearer_token_ciphertext")
     }
 }
