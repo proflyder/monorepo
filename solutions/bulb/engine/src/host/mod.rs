@@ -1,6 +1,8 @@
 pub mod gpu;
 #[cfg(target_os = "macos")]
 pub mod mac;
+#[cfg(target_os = "macos")]
+pub mod mac_pictures;
 pub mod plan;
 pub mod wallpaper;
 #[cfg(windows)]
