@@ -12,7 +12,7 @@ use bulb_engine::host::windowed::WindowedHost;
 use bulb_engine::hud::data::Snapshot;
 use bulb_engine::hud::text::Fonts;
 use bulb_engine::lockscreen::{self, Schedule};
-use bulb_engine::{install, platform, snapshot};
+use bulb_engine::{install, logfile, platform, snapshot};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -96,7 +96,7 @@ fn source(config: &Config, silent: bool) -> Box<dyn AudioSource> {
     }
     let system = || {
         platform::system_audio()
-            .inspect_err(|e| eprintln!("bulb-engine: {e}"))
+            .inspect_err(|e| logfile::error(e))
             .ok()
     };
     match config.audio.source {
@@ -139,22 +139,55 @@ fn lock_once(config: &Config, out: Option<PathBuf>) -> anyhow::Result<()> {
     };
     render_lock(config, &path)?;
     platform::apply_lock(&target)?;
-    println!("{}", path.display());
+    logfile::say(&path.display().to_string());
     Ok(())
 }
 
-fn main() -> anyhow::Result<()> {
-    platform::attach_console();
-    let cli = Cli::parse();
-    match cli.command.unwrap_or(Command::Run {
+fn main() -> std::process::ExitCode {
+    platform::dpi_aware();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => {
+            platform::attach_console();
+            e.print().ok();
+            return std::process::ExitCode::from(u8::try_from(e.exit_code()).unwrap_or(2));
+        }
+    };
+    let command = cli.command.unwrap_or(Command::Run {
         width: 1280,
         height: 720,
         seconds: None,
         silent: false,
         wallpaper: false,
-    }) {
+    });
+    if !matches!(
+        command,
+        Command::Run {
+            wallpaper: true,
+            ..
+        }
+    ) {
+        platform::attach_console();
+    }
+    logfile::init(logfile::default_path());
+    logfile::info(&format!(
+        "start {} {}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::args().skip(1).collect::<Vec<_>>().join(" ")
+    ));
+    match dispatch(cli.config, command) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            logfile::error(&format!("{e:#}"));
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()> {
+    match command {
         Command::ConfigPath => {
-            println!("{}", config_path(cli.config)?.display());
+            println!("{}", config_path(config_arg)?.display());
             Ok(())
         }
         Command::Snapshot {
@@ -166,7 +199,7 @@ fn main() -> anyhow::Result<()> {
             offline,
             hud_json,
         } => {
-            let config = load(cli.config)?;
+            let config = load(config_arg)?;
             let shared = snapshot::link(&config, !offline && hud_json.is_none());
             if let Some(path) = hud_json {
                 let bytes = std::fs::read(&path).with_context(|| path.display().to_string())?;
@@ -181,11 +214,11 @@ fn main() -> anyhow::Result<()> {
             };
             let rgba = snapshot::render(config, shared, Fonts::system(), &opts)?;
             snapshot::write_png(&out, width, height, &rgba)?;
-            println!("{}", out.display());
+            logfile::say(&out.display().to_string());
             Ok(())
         }
         Command::Lockscreen { once, out } => {
-            let config = load(cli.config)?;
+            let config = load(config_arg)?;
             if once {
                 return lock_once(&config, out);
             }
@@ -194,7 +227,7 @@ fn main() -> anyhow::Result<()> {
                 let now = bulb_engine::fetch::unix_now() as u64;
                 if schedule.due(now) {
                     if let Err(e) = lock_once(&config, out.clone()) {
-                        eprintln!("bulb-engine: lock screen: {e:#}");
+                        logfile::error(&format!("lock screen: {e:#}"));
                     }
                     schedule.done(now);
                 }
@@ -204,7 +237,7 @@ fn main() -> anyhow::Result<()> {
         Command::LockscreenSetup { remove } => platform::lock_setup(remove),
         #[cfg(any(windows, target_os = "macos"))]
         Command::Install { no_lockscreen } => {
-            let path = config_path(cli.config)?;
+            let path = config_path(config_arg)?;
             let config = Config::load(&path).unwrap_or_default();
             install::platform::install(
                 &path,
@@ -226,7 +259,8 @@ fn main() -> anyhow::Result<()> {
             silent,
             wallpaper,
         } => {
-            let config = load(cli.config)?;
+            let config = load(config_arg)?;
+            platform::report_memory();
             let poller = Poller::start(&config);
             let src = source(&config, silent);
             let media = config.media.enabled.then(platform::now_playing).flatten();

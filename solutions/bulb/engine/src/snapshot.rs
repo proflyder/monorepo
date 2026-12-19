@@ -27,7 +27,8 @@ pub fn link(config: &Config, fetch_now: bool) -> Shared {
     let token = config.token();
     let configured = url.is_some() && !token.is_empty();
     let shared = Shared::new(configured);
-    if let (true, true, Some(url)) = (fetch_now, configured && fetch::wanted(config), url) {
+    let active = fetch_now && configured && fetch::wanted(config);
+    if let Some(url) = active.then(|| fetch::located_endpoint(config)).flatten() {
         shared.record(
             fetch::fetch_once(&fetch::agent(), &url, token),
             fetch::unix_now(),

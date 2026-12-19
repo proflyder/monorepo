@@ -45,7 +45,7 @@ impl Local {
 
     #[must_use]
     pub fn now() -> Self {
-        Self::from_zoned(&Zoned::now())
+        Self::at(Timestamp::now(), &zone())
     }
 
     fn from_zoned(z: &Zoned) -> Self {
@@ -90,8 +90,36 @@ pub fn weekday_short(iso: &str) -> String {
 }
 
 #[must_use]
+pub fn zone() -> TimeZone {
+    TimeZone::try_system().unwrap_or_else(|_| os_offset_zone())
+}
+
+fn os_offset_zone() -> TimeZone {
+    jiff::tz::Offset::from_seconds(os_utc_offset_seconds()).map_or(TimeZone::UTC, TimeZone::fixed)
+}
+
+#[cfg(windows)]
+fn os_utc_offset_seconds() -> i32 {
+    use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+    const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
+    let mut info = TIME_ZONE_INFORMATION::default();
+    let id = unsafe { GetTimeZoneInformation(&raw mut info) };
+    let extra = if id == TIME_ZONE_ID_DAYLIGHT {
+        info.DaylightBias
+    } else {
+        info.StandardBias
+    };
+    -(info.Bias + extra) * 60
+}
+
+#[cfg(not(windows))]
+const fn os_utc_offset_seconds() -> i32 {
+    0
+}
+
+#[must_use]
 pub fn local_hms(stamp: Timestamp) -> String {
-    Local::at(stamp, &TimeZone::system()).hms()
+    Local::at(stamp, &zone()).hms()
 }
 
 #[cfg(test)]
@@ -107,5 +135,15 @@ mod tests {
         assert_eq!(l.hms(), "09:05:07");
         assert_eq!(weekday_short("2026-12-20"), "вс");
         assert_eq!(weekday_short("bad"), "--");
+    }
+
+    #[test]
+    fn fixed_offset_shifts_clock_and_date() {
+        let t: Timestamp = "2026-12-18T23:44:00Z".parse().unwrap();
+        let plus5 = TimeZone::fixed(jiff::tz::offset(5));
+        let l = Local::at(t, &plus5);
+        assert_eq!(l.hm(), "04:44");
+        assert_eq!(l.long_date(), "суббота, 19 декабря");
+        assert_eq!(Local::at(t, &TimeZone::UTC).hm(), "23:44");
     }
 }

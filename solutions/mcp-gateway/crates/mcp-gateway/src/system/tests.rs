@@ -737,6 +737,12 @@ fn forecast_parses_the_current_hour_and_trend() {
     let hours: Vec<u8> = weather.next.iter().map(|hour| hour.hour).collect();
     assert_eq!(hours, [22, 23, 0, 1, 2]);
     assert_eq!(weather.next[2].time, "00:00");
+    assert_eq!(weather.next[2].at, Some(1_797_638_400));
+    assert_eq!(
+        super::weather::unix_at("2026-12-19T05:00", 5 * 3600),
+        Some(1_797_638_400)
+    );
+    assert_eq!(super::weather::unix_at("bad", 0), None);
     let days: Vec<(&str, f64, f64, &str)> = weather
         .days
         .iter()
