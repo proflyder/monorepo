@@ -251,26 +251,37 @@ pub fn apply_lock(target: &LockTarget, image: &Path) -> anyhow::Result<()> {
 
 #[cfg(windows)]
 pub fn lock_setup(remove: bool) -> anyhow::Result<()> {
+    use crate::acl::{Object, windows_acl};
     use crate::lockscreen::windows_lock;
+    let path = windows_lock::shared_path();
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let key = windows_lock::csp_object_name();
     if remove {
+        if windows_lock::csp_path().is_some() {
+            windows_acl::revoke_users(&key, Object::RegistryKey).map_err(|e| {
+                anyhow::anyhow!("revoking users access to PersonalizationCSP failed: {e}")
+            })?;
+        }
         windows_lock::remove_csp().map_err(|e| anyhow::anyhow!("{e} (run as administrator)"))?;
+        if dir.exists() {
+            windows_acl::revoke_users(&dir.to_string_lossy(), Object::Directory).map_err(|e| {
+                anyhow::anyhow!("revoking users access to {} failed: {e}", dir.display())
+            })?;
+        }
         crate::logfile::say("removed the PersonalizationCSP lock screen policy");
         return Ok(());
     }
-    let path = windows_lock::shared_path();
-    let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
-    let status = std::process::Command::new("icacls.exe")
-        .arg(dir)
-        .args(["/grant", "*S-1-5-32-545:(OI)(CI)M", "/T", "/Q"])
-        .status()?;
-    anyhow::ensure!(status.success(), "icacls failed: {status}");
+    windows_acl::grant_users(&dir.to_string_lossy(), Object::Directory).map_err(|e| {
+        anyhow::anyhow!(
+            "granting users write access to {} failed: {e}",
+            dir.display()
+        )
+    })?;
     windows_lock::install_csp(&path).map_err(|e| anyhow::anyhow!("{e} (run as administrator)"))?;
-    let status = windows_lock::grant_users_csp()?;
-    anyhow::ensure!(
-        status.success(),
-        "granting users write access to PersonalizationCSP failed: {status}"
-    );
+    windows_acl::grant_users(&key, Object::RegistryKey).map_err(|e| {
+        anyhow::anyhow!("granting users write access to PersonalizationCSP failed: {e}")
+    })?;
     crate::logfile::say(&format!("lock screen policy points to {}", path.display()));
     Ok(())
 }
