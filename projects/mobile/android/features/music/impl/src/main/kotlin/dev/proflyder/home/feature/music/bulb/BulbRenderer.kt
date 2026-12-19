@@ -20,6 +20,7 @@ internal fun interface SpillPort {
 internal class BulbRenderer(
     private val assets: AssetManager,
     private val background: Int,
+    private val bulbSide: Int,
     private val live: LiveControls,
     private val look: BulbLook = BulbLook(),
     private val motions: () -> MotionPort = { NativeMotion(Motion.external()) },
@@ -35,7 +36,8 @@ internal class BulbRenderer(
     private var owner: Thread? = null
     private var layer: LayerPort? = null
     private var spill: LayerPort? = null
-    private var aspect = 1f
+    private var width = 1
+    private var height = 1
     private val place = FloatArray(PLACE)
     private val lit = FloatArray(BulbTimeline.SNAPSHOT)
 
@@ -47,18 +49,29 @@ internal class BulbRenderer(
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-        GLES30.glViewport(0, 0, width, height)
-        aspect = width.toFloat() / height.coerceAtLeast(1)
+        this.width = width.coerceAtLeast(1)
+        this.height = height.coerceAtLeast(1)
     }
 
     override fun onDrawFrame(gl: GL10?) {
         GLES30.glClearColor(channel(Color.red(background)), channel(Color.green(background)), channel(Color.blue(background)), 1f)
+        GLES30.glViewport(0, 0, width, height)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
         val drawn = layer ?: layers(assets).also { layer = it }
-        val snapshot = prepare().advance(scene, now(), aspect) ?: return
+        val snapshot = prepare().advance(scene, now(), SQUARE) ?: return
         spill?.let { drawSpill(it, snapshot) }
+        val side = fittedSide()
+        GLES30.glViewport((width - side) / 2, (height - side) / 2, side, side)
         drawn.draw(snapshot)
     }
+
+    fun spillPlace(): FloatArray {
+        place[RADIUS_SLOT] = BULB_RADIUS * fittedSide() / height
+        place[ASPECT_SLOT] = width.toFloat() / height
+        return place
+    }
+
+    private fun fittedSide(): Int = minOf(bulbSide, width, height)
 
     fun release() {
         timeline?.takeIf { owner === Thread.currentThread() }?.close()
@@ -68,9 +81,7 @@ internal class BulbRenderer(
     }
 
     private fun drawSpill(target: LayerPort, snapshot: FloatArray) {
-        place[RADIUS_SLOT] = BULB_RADIUS * aspect.coerceAtMost(1f)
-        place[ASPECT_SLOT] = aspect
-        spillPort.place(snapshot, place, lit)
+        spillPort.place(snapshot, spillPlace(), lit)
         target.draw(lit)
     }
 
@@ -93,6 +104,7 @@ internal class BulbRenderer(
 
     private companion object {
         const val CHANNEL_MAX = 255f
+        const val SQUARE = 1f
         const val PLACE = 4
         const val RADIUS_SLOT = 2
         const val ASPECT_SLOT = 3
