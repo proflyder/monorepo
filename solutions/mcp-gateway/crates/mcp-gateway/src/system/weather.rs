@@ -89,6 +89,8 @@ pub struct Weather {
 pub struct Hour {
     pub hour: u8,
     pub time: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
     pub temp: f64,
     pub condition: &'static str,
 }
@@ -251,6 +253,8 @@ pub fn geocode_url(city: &str) -> String {
 struct ForecastBody {
     current: Current,
     #[serde(default)]
+    utc_offset_seconds: Option<i32>,
+    #[serde(default)]
     hourly: Option<Hourly>,
     #[serde(default)]
     daily: Option<Daily>,
@@ -289,6 +293,7 @@ pub fn parse_forecast(body: &[u8]) -> Result<Weather, String> {
     let body: ForecastBody =
         serde_json::from_slice(body).map_err(|error| format!("forecast json: {error}"))?;
     let now_hour = hour_of(&body.current.time);
+    let offset = body.utc_offset_seconds;
     let next = body
         .hourly
         .map(|hourly| {
@@ -302,6 +307,7 @@ pub fn parse_forecast(body: &[u8]) -> Result<Weather, String> {
                     Some(Hour {
                         hour,
                         time: format!("{hour:02}:00"),
+                        at: offset.and_then(|seconds| unix_at(time, seconds)),
                         temp: temp?.round(),
                         condition: condition(code?),
                     })
@@ -345,6 +351,12 @@ pub fn parse_forecast(body: &[u8]) -> Result<Weather, String> {
         next,
         days,
     })
+}
+
+pub fn unix_at(local: &str, offset_seconds: i32) -> Option<i64> {
+    let civil: jiff::civil::DateTime = local.parse().ok()?;
+    let offset = jiff::tz::Offset::from_seconds(offset_seconds).ok()?;
+    Some(offset.to_timestamp(civil).ok()?.as_second())
 }
 
 fn hour_of(time: &str) -> Option<u8> {

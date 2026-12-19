@@ -113,6 +113,7 @@ pub struct Hour {
     pub temp: Option<f64>,
     pub condition: String,
     pub time: Option<String>,
+    pub at: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

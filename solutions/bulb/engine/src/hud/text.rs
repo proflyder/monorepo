@@ -42,10 +42,50 @@ fn resolve(db: &fontdb::Database, stack: &[&str]) -> Option<String> {
     })
 }
 
+#[must_use]
+pub fn slim_db(all: &fontdb::Database, families: &[String]) -> fontdb::Database {
+    let mut db = fontdb::Database::new();
+    let keep = |face: &fontdb::FaceInfo| {
+        face.families
+            .iter()
+            .any(|(name, _)| families.iter().any(|f| f.eq_ignore_ascii_case(name)))
+    };
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    for face in all.faces().filter(|f| keep(f)) {
+        match &face.source {
+            fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => {
+                if !files.contains(path) {
+                    files.push(path.clone());
+                }
+            }
+            fontdb::Source::Binary(data) => {
+                db.load_font_source(fontdb::Source::Binary(data.clone()));
+            }
+        }
+    }
+    for path in files {
+        db.load_font_file(&path).ok();
+    }
+    db.set_monospace_family(all.family_name(&Family::Monospace).to_owned());
+    db.set_sans_serif_family(all.family_name(&Family::SansSerif).to_owned());
+    db
+}
+
 impl Fonts {
     #[must_use]
     pub fn system() -> Self {
-        Self::with(FontSystem::new())
+        let (locale, all) = FontSystem::new().into_locale_and_db();
+        let wanted: Vec<String> = [resolve(&all, MONO_STACK), resolve(&all, DISPLAY_STACK)]
+            .into_iter()
+            .flatten()
+            .collect();
+        let slim = slim_db(&all, &wanted);
+        let db = if slim.faces().next().is_some() {
+            slim
+        } else {
+            all
+        };
+        Self::with(FontSystem::new_with_locale_and_db(locale, db))
     }
 
     #[must_use]

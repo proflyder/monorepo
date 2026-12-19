@@ -482,15 +482,26 @@ pub struct WeatherView {
 
 #[must_use]
 pub fn weather_view(w: &Weather) -> WeatherView {
+    weather_view_in(w, &crate::time::zone())
+}
+
+fn hour_label(h: &crate::hud::data::Hour, zone: &jiff::tz::TimeZone) -> String {
+    h.at.and_then(|at| jiff::Timestamp::from_second(at as i64).ok())
+        .map(|stamp| {
+            let local = crate::time::Local::at(stamp, zone);
+            format!("{:02}:{:02}", local.hour, local.minute)
+        })
+        .or_else(|| h.time.clone().filter(|t| !t.is_empty()))
+        .unwrap_or_else(|| format!("{:02}:00", h.hour.map_or(0, |x| x as i64)))
+}
+
+#[must_use]
+pub fn weather_view_in(w: &Weather, zone: &jiff::tz::TimeZone) -> WeatherView {
     let hours = if w.next.len() >= 2 {
         w.next
             .iter()
             .map(|h| HourView {
-                label: h
-                    .time
-                    .clone()
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| format!("{:02}:00", h.hour.map_or(0, |x| x as i64))),
+                label: hour_label(h, zone),
                 temp: degrees(h.temp),
                 value: h.temp.unwrap_or(0.),
             })
@@ -678,5 +689,27 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(w.hours[0].label, "07:00");
+        let hour = |at: f64| crate::hud::data::Hour {
+            hour: Some(22.),
+            time: Some("22:00".into()),
+            at: Some(at),
+            temp: Some(1.),
+            ..Default::default()
+        };
+        let w = Weather {
+            next: vec![hour(1_797_638_400.), hour(1_797_642_000.)],
+            ..Default::default()
+        };
+        let plus5 = jiff::tz::TimeZone::fixed(jiff::tz::offset(5));
+        let labels: Vec<String> = weather_view_in(&w, &plus5)
+            .hours
+            .into_iter()
+            .map(|h| h.label)
+            .collect();
+        assert_eq!(labels, ["05:00", "06:00"]);
+        assert_eq!(
+            weather_view_in(&w, &jiff::tz::TimeZone::UTC).hours[0].label,
+            "00:00"
+        );
     }
 }

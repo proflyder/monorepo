@@ -4,14 +4,23 @@ use crate::media;
 use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
-pub fn attach_console() {
-    use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+pub fn dpi_aware() {
     use windows::Win32::UI::HiDpi::{
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
     };
     unsafe {
-        AttachConsole(ATTACH_PARENT_PROCESS).ok();
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).ok();
+    }
+}
+
+#[cfg(not(windows))]
+pub const fn dpi_aware() {}
+
+#[cfg(windows)]
+pub fn attach_console() {
+    use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS).ok();
     }
 }
 
@@ -46,6 +55,98 @@ pub fn desktop() -> anyhow::Result<Box<dyn Desktop>> {
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn desktop() -> anyhow::Result<Box<dyn Desktop>> {
     anyhow::bail!("wallpaper mode needs Windows or macOS")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Memory {
+    pub resident: u64,
+    pub private: u64,
+}
+
+impl Memory {
+    #[must_use]
+    pub fn describe(&self) -> String {
+        format!(
+            "memory: resident {} MB, private {} MB",
+            self.resident >> 20,
+            self.private >> 20
+        )
+    }
+}
+
+#[cfg(windows)]
+#[must_use]
+pub fn memory() -> Option<Memory> {
+    use windows::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    let mut c = PROCESS_MEMORY_COUNTERS_EX {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            (&raw mut c).cast::<PROCESS_MEMORY_COUNTERS>(),
+            c.cb,
+        )
+        .ok()?;
+    }
+    Some(Memory {
+        resident: c.WorkingSetSize as u64,
+        private: c.PrivateUsage as u64,
+    })
+}
+
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn memory() -> Option<Memory> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct RusageInfoV0 {
+        uuid: [u8; 16],
+        user_time: u64,
+        system_time: u64,
+        pkg_idle_wkups: u64,
+        interrupt_wkups: u64,
+        pageins: u64,
+        wired_size: u64,
+        resident_size: u64,
+        phys_footprint: u64,
+        proc_start_abstime: u64,
+        proc_exit_abstime: u64,
+    }
+    unsafe extern "C" {
+        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut RusageInfoV0) -> i32;
+    }
+    let mut info = RusageInfoV0::default();
+    let pid = i32::try_from(std::process::id()).ok()?;
+    let rc = unsafe { proc_pid_rusage(pid, 0, &raw mut info) };
+    (rc == 0).then_some(Memory {
+        resident: info.resident_size,
+        private: info.phys_footprint,
+    })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+#[must_use]
+pub const fn memory() -> Option<Memory> {
+    None
+}
+
+pub fn report_memory() {
+    std::thread::Builder::new()
+        .name("bulb-memory".into())
+        .spawn(|| {
+            for wait in std::iter::once(60).chain(std::iter::repeat(6 * 3600)) {
+                std::thread::sleep(std::time::Duration::from_secs(wait));
+                if let Some(m) = memory() {
+                    crate::logfile::info(&m.describe());
+                }
+            }
+        })
+        .ok();
 }
 
 #[must_use]
@@ -147,7 +248,7 @@ pub fn lock_setup(remove: bool) -> anyhow::Result<()> {
     use crate::lockscreen::windows_lock;
     if remove {
         windows_lock::remove_csp().map_err(|e| anyhow::anyhow!("{e} (run as administrator)"))?;
-        println!("removed the PersonalizationCSP lock screen policy");
+        crate::logfile::say("removed the PersonalizationCSP lock screen policy");
         return Ok(());
     }
     let path = windows_lock::shared_path();
@@ -159,7 +260,7 @@ pub fn lock_setup(remove: bool) -> anyhow::Result<()> {
         .status()?;
     anyhow::ensure!(status.success(), "icacls failed: {status}");
     windows_lock::install_csp(&path).map_err(|e| anyhow::anyhow!("{e} (run as administrator)"))?;
-    println!("lock screen policy points to {}", path.display());
+    crate::logfile::say(&format!("lock screen policy points to {}", path.display()));
     Ok(())
 }
 

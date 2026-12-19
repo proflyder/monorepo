@@ -29,6 +29,7 @@ pub enum Trigger {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Task<'a> {
     pub user: &'a str,
+    pub author: &'a str,
     pub exe: &'a Path,
     pub args: &'a str,
     pub trigger: Trigger,
@@ -39,6 +40,7 @@ pub struct Task<'a> {
 #[must_use]
 pub fn task_xml(t: &Task) -> String {
     let user = xml_escape(t.user);
+    let author = xml_escape(t.author);
     let repetition = match t.trigger {
         Trigger::Logon => String::new(),
         Trigger::LogonEvery { minutes } => format!(
@@ -55,7 +57,7 @@ pub fn task_xml(t: &Task) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-<RegistrationInfo><Author>{user}</Author><Description>{desc}</Description></RegistrationInfo>
+<RegistrationInfo><Author>{author}</Author><Description>{desc}</Description></RegistrationInfo>
 <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId>{repetition}</LogonTrigger></Triggers>
 <Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
 <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun><ExecutionTimeLimit>{limit}</ExecutionTimeLimit><Priority>7</Priority>{restart}</Settings>
@@ -67,6 +69,20 @@ pub fn task_xml(t: &Task) -> String {
         exe = xml_escape(&t.exe.to_string_lossy()),
         args = xml_escape(t.args),
     )
+}
+
+#[must_use]
+pub fn account_name(domain: &str, name: &str) -> String {
+    if domain.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{domain}\\{name}")
+    }
+}
+
+#[must_use]
+pub fn task_user<'a>(sid: Option<&'a str>, name: &'a str) -> &'a str {
+    sid.filter(|s| s.starts_with("S-1-")).unwrap_or(name)
 }
 
 #[must_use]
@@ -107,8 +123,17 @@ pub fn launch_agent_plist(exe: &Path, args: &[&str], log: &Path) -> String {
 
 #[cfg(any(windows, target_os = "macos"))]
 fn run(cmd: &str, args: &[&std::ffi::OsStr]) -> anyhow::Result<()> {
-    let status = std::process::Command::new(cmd).args(args).status()?;
-    anyhow::ensure!(status.success(), "{cmd} failed: {status}");
+    let out = std::process::Command::new(cmd).args(args).output()?;
+    let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_owned();
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    if !stdout.is_empty() {
+        crate::logfile::say(&stdout);
+    }
+    anyhow::ensure!(
+        out.status.success(),
+        "{cmd} failed ({}): {stderr}",
+        out.status
+    );
     Ok(())
 }
 
@@ -128,10 +153,10 @@ fn migrate_config(config: &Path) -> anyhow::Result<()> {
     }
     let text = crate::migrate::render_toml(&found, token_file.as_deref());
     crate::lockscreen::atomic_write(config, text.as_bytes())?;
-    println!(
+    crate::logfile::say(&format!(
         "migrated Wallpaper Engine settings into {}",
         config.display()
-    );
+    ));
     Ok(())
 }
 
@@ -141,11 +166,64 @@ pub mod platform {
     use std::ffi::OsStr;
     use std::path::PathBuf;
 
-    fn user() -> String {
-        let name = std::env::var("USERNAME").unwrap_or_default();
-        match std::env::var("USERDOMAIN") {
-            Ok(domain) if !domain.is_empty() => format!("{domain}\\{name}"),
-            _ => name,
+    struct Account {
+        sid: Option<String>,
+        name: String,
+    }
+
+    fn wide(buf: &[u16]) -> String {
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..end])
+    }
+
+    fn account() -> anyhow::Result<Account> {
+        use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+        use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+        use windows::Win32::Security::{
+            GetTokenInformation, LookupAccountSidW, SID_NAME_USE, TOKEN_QUERY, TOKEN_USER,
+            TokenUser,
+        };
+        use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        use windows::core::PWSTR;
+        unsafe {
+            let mut token = HANDLE::default();
+            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token)?;
+            let mut size = 0u32;
+            GetTokenInformation(token, TokenUser, None, 0, &raw mut size).ok();
+            let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+            let got = GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buf.as_mut_ptr().cast()),
+                size,
+                &raw mut size,
+            );
+            CloseHandle(token).ok();
+            got?;
+            let psid = (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+            let mut text = PWSTR::null();
+            let sid = ConvertSidToStringSidW(psid, &raw mut text).ok().map(|()| {
+                let s = text.to_string().unwrap_or_default();
+                let _ = LocalFree(Some(HLOCAL(text.0.cast())));
+                s
+            });
+            let mut name = [0u16; 256];
+            let mut domain = [0u16; 256];
+            let (mut name_len, mut domain_len) = (256u32, 256u32);
+            let mut kind = SID_NAME_USE::default();
+            LookupAccountSidW(
+                None,
+                psid,
+                Some(PWSTR(name.as_mut_ptr())),
+                &raw mut name_len,
+                Some(PWSTR(domain.as_mut_ptr())),
+                &raw mut domain_len,
+                &raw mut kind,
+            )?;
+            Ok(Account {
+                sid,
+                name: account_name(&wide(&domain), &wide(&name)),
+            })
         }
     }
 
@@ -184,13 +262,15 @@ pub mod platform {
             std::fs::rename(&staged, &exe)?;
         }
         migrate_config(config)?;
-        let user = user();
+        let account = account()?;
+        let user = task_user(account.sid.as_deref(), &account.name);
         let config_arg = format!("--config \"{}\"", config.display());
         let wall_args = format!("{config_arg} run --wallpaper");
         register(
             WALLPAPER_TASK,
             &task_xml(&Task {
-                user: &user,
+                user,
+                author: &account.name,
                 exe: &exe,
                 args: &wall_args,
                 trigger: Trigger::Logon,
@@ -203,7 +283,8 @@ pub mod platform {
             register(
                 LOCKSCREEN_TASK,
                 &task_xml(&Task {
-                    user: &user,
+                    user,
+                    author: &account.name,
                     exe: &exe,
                     args: &lock_args,
                     trigger: Trigger::LogonEvery {
@@ -222,7 +303,7 @@ pub mod platform {
                 OsStr::new(WALLPAPER_TASK),
             ],
         )?;
-        println!("installed {}", exe.display());
+        crate::logfile::say(&format!("installed {}", exe.display()));
         Ok(())
     }
 
@@ -249,7 +330,7 @@ pub mod platform {
         if !current.starts_with(&dir) {
             std::fs::remove_dir_all(&dir).ok();
         }
-        println!("uninstalled; the config stays in place");
+        crate::logfile::say("uninstalled; the config stays in place");
         Ok(())
     }
 }
@@ -285,7 +366,7 @@ pub mod platform {
         migrate_config(config)?;
         let exe = std::env::current_exe()?;
         let plist = plist_path()?;
-        let log = home()?.join("Library/Logs/bulb-engine.log");
+        let log = home()?.join("Library/Logs/bulb-engine.stderr.log");
         let config_text = config.to_string_lossy();
         let text = launch_agent_plist(
             &exe,
@@ -306,7 +387,7 @@ pub mod platform {
             "launchctl",
             &[OsStr::new("bootstrap"), OsStr::new(&d), plist.as_os_str()],
         )?;
-        println!("installed {}", plist.display());
+        crate::logfile::say(&format!("installed {}", plist.display()));
         Ok(())
     }
 
@@ -324,7 +405,7 @@ pub mod platform {
         if plist.exists() {
             std::fs::remove_file(&plist)?;
         }
-        println!("uninstalled; the config stays in place");
+        crate::logfile::say("uninstalled; the config stays in place");
         Ok(())
     }
 }
@@ -341,7 +422,8 @@ mod tests {
     #[test]
     fn wallpaper_task_runs_at_logon_with_restart() {
         let xml = task_xml(&Task {
-            user: "PC\\user",
+            user: "S-1-5-21-1-2-3-1001",
+            author: "PC\\user",
             exe: Path::new("C:\\Users\\user\\AppData\\Local\\Programs\\Bulb\\bulb-engine.exe"),
             args: "--config \"C:\\a b\\engine.toml\" run --wallpaper",
             trigger: Trigger::Logon,
@@ -349,8 +431,10 @@ mod tests {
             time_limit: "PT0S",
         });
         assert!(xml.contains(
-            "<LogonTrigger><Enabled>true</Enabled><UserId>PC\\user</UserId></LogonTrigger>"
+            "<LogonTrigger><Enabled>true</Enabled><UserId>S-1-5-21-1-2-3-1001</UserId></LogonTrigger>"
         ));
+        assert!(xml.contains("<Author>PC\\user</Author>"));
+        assert!(xml.contains("<Principal id=\"Author\"><UserId>S-1-5-21-1-2-3-1001</UserId>"));
         assert!(xml.contains(
             "<LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel>"
         ));
@@ -364,6 +448,7 @@ mod tests {
     fn lock_task_repeats() {
         let xml = task_xml(&Task {
             user: "u",
+            author: "u",
             exe: Path::new("x.exe"),
             args: "lockscreen --once",
             trigger: Trigger::LogonEvery { minutes: 0 },
@@ -372,6 +457,15 @@ mod tests {
         });
         assert!(xml.contains("<Repetition><Interval>PT1M</Interval>"));
         assert!(!xml.contains("<RestartOnFailure>"));
+    }
+
+    #[test]
+    fn task_user_prefers_sid_over_name() {
+        assert_eq!(account_name("PC", "pl"), "PC\\pl");
+        assert_eq!(account_name("", "pl"), "pl");
+        assert_eq!(task_user(Some("S-1-5-21-9"), "PC\\pl"), "S-1-5-21-9");
+        assert_eq!(task_user(Some(""), "PC\\pl"), "PC\\pl");
+        assert_eq!(task_user(None, "PC\\pl"), "PC\\pl");
     }
 
     #[test]

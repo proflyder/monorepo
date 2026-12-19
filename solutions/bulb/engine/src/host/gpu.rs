@@ -7,10 +7,17 @@ pub struct Gpu {
     pub queue: w::Queue,
 }
 
+#[cfg(windows)]
+pub const DEFAULT_BACKENDS: w::Backends = w::Backends::DX12;
+#[cfg(target_os = "macos")]
+pub const DEFAULT_BACKENDS: w::Backends = w::Backends::METAL;
+#[cfg(not(any(windows, target_os = "macos")))]
+pub const DEFAULT_BACKENDS: w::Backends = w::Backends::PRIMARY;
+
 #[must_use]
 pub fn instance() -> w::Instance {
     let mut desc = w::InstanceDescriptor::new_without_display_handle_from_env();
-    desc.backends = w::Backends::from_env().unwrap_or(w::Backends::PRIMARY);
+    desc.backends = w::Backends::from_env().unwrap_or(DEFAULT_BACKENDS);
     w::Instance::new(desc)
 }
 

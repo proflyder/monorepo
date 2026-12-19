@@ -142,30 +142,35 @@
     "feels": -12.0,
     "next": [
       {
+        "at": 1797631200,
         "condition": "snow",
         "hour": 22,
         "temp": -8.0,
         "time": "22:00"
       },
       {
+        "at": 1797634800,
         "condition": "snow",
         "hour": 23,
         "temp": -9.0,
         "time": "23:00"
       },
       {
+        "at": 1797638400,
         "condition": "cloudy",
         "hour": 0,
         "temp": -9.0,
         "time": "00:00"
       },
       {
+        "at": 1797642000,
         "condition": "partly",
         "hour": 1,
         "temp": -10.0,
         "time": "01:00"
       },
       {
+        "at": 1797645600,
         "condition": "clear",
         "hour": 2,
         "temp": -11.0,
