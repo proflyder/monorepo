@@ -1,5 +1,8 @@
 use std::sync::{Arc, Mutex};
 
+pub mod apple;
+pub mod station;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Playback {
     #[default]
@@ -268,6 +271,42 @@ impl Shared {
     }
 }
 
+#[must_use]
+pub fn pick(candidates: impl IntoIterator<Item = Option<NowPlaying>>) -> Option<NowPlaying> {
+    let mut fallback = None;
+    for n in candidates.into_iter().flatten() {
+        if n.line().is_none() {
+            continue;
+        }
+        if n.playback == Playback::Playing {
+            return Some(n);
+        }
+        fallback = fallback.or(Some(n));
+    }
+    fallback
+}
+
+#[derive(Clone, Default)]
+pub struct Sources(Vec<Shared>);
+
+impl Sources {
+    pub fn add(&mut self) -> Shared {
+        let shared = Shared::default();
+        self.0.push(shared.clone());
+        shared
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[must_use]
+    pub fn get(&self) -> Option<NowPlaying> {
+        pick(self.0.iter().map(Shared::get))
+    }
+}
+
 #[cfg(windows)]
 pub mod gsmtc {
     use super::{NowPlaying, Playback, Shared, TimelineSample};
@@ -473,6 +512,44 @@ mod tests {
         assert_eq!(n.key(), "a|b|c");
         assert!(!n.energetic());
         assert!(NowPlaying::new("a", "", "", Playback::Unknown).energetic());
+    }
+
+    #[test]
+    fn pick_prefers_a_playing_source_then_priority() {
+        let local = NowPlaying::new("local", "", "", Playback::Paused);
+        let station = NowPlaying::new("station", "", "", Playback::Playing);
+        assert_eq!(
+            pick([Some(local.clone()), Some(station.clone())])
+                .unwrap()
+                .title,
+            "station"
+        );
+        let mut both = station.clone();
+        both.title = "first".into();
+        assert_eq!(pick([Some(both), Some(station)]).unwrap().title, "first");
+        let paused_station = NowPlaying::new("station", "", "", Playback::Paused);
+        assert_eq!(
+            pick([None, Some(local.clone()), Some(paused_station)])
+                .unwrap()
+                .title,
+            "local"
+        );
+        let stopped = NowPlaying::new("gone", "", "", Playback::Stopped);
+        assert_eq!(pick([Some(stopped), Some(local)]).unwrap().title, "local");
+        assert_eq!(pick([None, None]), None);
+    }
+
+    #[test]
+    fn sources_select_across_slots() {
+        let mut sources = Sources::default();
+        assert!(sources.is_empty() && sources.get().is_none());
+        let first = sources.add();
+        let second = sources.add();
+        first.set(Some(NowPlaying::new("a", "", "", Playback::Paused)));
+        second.set(Some(NowPlaying::new("b", "", "", Playback::Playing)));
+        assert_eq!(sources.get().unwrap().title, "b");
+        second.set(None);
+        assert_eq!(sources.get().unwrap().title, "a");
     }
 
     #[test]

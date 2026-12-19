@@ -64,7 +64,7 @@ pub struct Engine {
     views: Vec<Option<View>>,
     tint: [f32; 3],
     tint_at: f64,
-    media: Option<media::Shared>,
+    media: Option<media::Sources>,
     track_key: Option<(String, bool)>,
     timeline: media::Timeline,
     inputs: Vec<Input>,
@@ -146,12 +146,12 @@ impl Engine {
             .is_some_and(|v| v.renderer.panel_size(slot).is_some())
     }
 
-    pub fn set_media(&mut self, media: media::Shared) {
+    pub fn set_media(&mut self, media: media::Sources) {
         self.media = Some(media);
     }
 
     fn sync_track(&mut self) -> Option<TrackLine> {
-        let now = self.media.as_ref().and_then(media::Shared::get);
+        let now = self.media.as_ref().and_then(media::Sources::get);
         let key = now.as_ref().map(|n| (n.key(), n.energetic()));
         if key != self.track_key {
             if let Some((k, energetic)) = &key {
@@ -166,7 +166,7 @@ impl Engine {
     }
 
     pub fn track_progress(&mut self, now: f64) -> Option<f32> {
-        let playing = self.media.as_ref().and_then(media::Shared::get);
+        let playing = self.media.as_ref().and_then(media::Sources::get);
         self.timeline.update(playing.as_ref(), now);
         playing
             .and_then(|n| n.line())
