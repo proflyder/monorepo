@@ -14,6 +14,7 @@ const WAVE_FADE: f64 = 1.4;
 pub enum Input {
     Bands(Box<[f32; BANDS]>),
     Features([f32; CONTROLS]),
+    Station([f32; CONTROLS], Box<[f32; WAVE_BANDS]>),
     Reset,
 }
 
@@ -22,10 +23,17 @@ pub fn dequantize(frame: &[u8; CONTROLS]) -> [f32; CONTROLS] {
     frame.map(|q| f32::from(q) / 255.)
 }
 
+#[must_use]
+pub fn dequantize_bands(frame: &[u8; WAVE_BANDS]) -> [f32; WAVE_BANDS] {
+    frame.map(|q| f32::from(q) / 255.)
+}
+
+type Queued = ([f32; CONTROLS], Option<Box<[f32; WAVE_BANDS]>>);
+
 pub struct Feed {
     spectrum: Spectrum,
     pending: Option<[f32; CONTROLS]>,
-    queue: VecDeque<[f32; CONTROLS]>,
+    queue: VecDeque<Queued>,
     primed: bool,
     raw: [f32; WAVE_BANDS],
     wave: [f32; WAVE_BANDS],
@@ -33,6 +41,7 @@ pub struct Feed {
     wave_at: Option<f64>,
     live_at: Option<f64>,
     pub band_frames: u64,
+    pub station_band_frames: u64,
     pub live_ticks: u64,
 }
 
@@ -112,6 +121,7 @@ impl Feed {
             wave_at: None,
             live_at: None,
             band_frames: 0,
+            station_band_frames: 0,
             live_ticks: 0,
         }
     }
@@ -131,13 +141,8 @@ impl Feed {
                 self.band_frames += 1;
                 self.pending = self.spectrum.push(&bands[..]);
             }
-            Input::Features(values) => {
-                self.queue.push_back(values);
-                if self.queue.len() > LIMIT {
-                    let drop = self.queue.len() - PREFILL;
-                    self.queue.drain(..drop);
-                }
-            }
+            Input::Features(values) => self.enqueue((values, None)),
+            Input::Station(values, bands) => self.enqueue((values, Some(bands))),
             Input::Reset => {
                 self.queue.clear();
                 self.primed = false;
@@ -146,18 +151,32 @@ impl Feed {
         }
     }
 
+    fn enqueue(&mut self, item: Queued) {
+        self.queue.push_back(item);
+        if self.queue.len() > LIMIT {
+            let drop = self.queue.len() - PREFILL;
+            self.queue.drain(..drop);
+        }
+    }
+
     fn next_controls(&mut self, now: f64) -> Option<[f32; CONTROLS]> {
         if let Some(v) = self.pending.take() {
             return Some(v);
         }
         self.primed = (self.primed || self.queue.len() >= PREFILL) && !self.queue.is_empty();
-        let v = if self.primed {
+        let (v, bands) = if self.primed {
             self.queue.pop_front()
         } else {
             None
         }?;
         if self.bands_at.is_none_or(|t| now - t > WAVE_DELAY) {
-            self.raw = station_columns(&v, self.live_ticks);
+            match bands {
+                Some(bands) => {
+                    self.raw = *bands;
+                    self.station_band_frames += 1;
+                }
+                None => self.raw = station_columns(&v, self.live_ticks),
+            }
             self.wave_at = Some(now);
         }
         Some(v)
@@ -321,6 +340,52 @@ mod tests {
         assert!(max > 0.2, "{max}");
         assert!(max - min > 0.05, "{min} {max}");
         assert_eq!(feed.band_frames, 0);
+    }
+
+    #[test]
+    fn station_bands_drive_the_wave_like_local_bands() {
+        let mut local = Feed::new();
+        let mut station = Feed::new();
+        let mut s = scene();
+        let mut level = [0f32; WAVE_BANDS];
+        level[..8].fill(0.8);
+        level[40..44].fill(0.5);
+        let mut stereo = Box::new([0f32; BANDS]);
+        stereo[..WAVE_BANDS].copy_from_slice(&level);
+        stereo[WAVE_BANDS..].copy_from_slice(&level);
+        for i in 0..60 {
+            let now = f64::from(i) * STEP_SECS;
+            local.accept(Input::Bands(stereo.clone()), now);
+            local.step(&mut s, now);
+            station.accept(Input::Station([0.5; CONTROLS], Box::new(level)), 0.);
+            station.step(&mut s, now);
+        }
+        assert!(station.station_band_frames > 0);
+        assert_eq!(station.band_frames, 0);
+        for (a, b) in local.wave().iter().zip(station.wave()) {
+            assert!((a - b).abs() < 0.02, "{a} {b}");
+        }
+        assert!(station.wave()[2] > station.wave()[20] + 0.2);
+        assert!(station.wave()[41] > station.wave()[30] + 0.1);
+    }
+
+    #[test]
+    fn local_bands_win_over_station_bands() {
+        let mut feed = Feed::new();
+        let mut s = scene();
+        let mut stereo = Box::new([0f32; BANDS]);
+        stereo[10] = 0.9;
+        stereo[WAVE_BANDS + 10] = 0.9;
+        for i in 0..PREFILL + 5 {
+            feed.accept(Input::Bands(stereo.clone()), 0.);
+            feed.accept(
+                Input::Station([0.5; CONTROLS], Box::new([0.7; WAVE_BANDS])),
+                0.,
+            );
+            feed.step(&mut s, i as f64 * STEP_SECS);
+        }
+        assert_eq!(feed.station_band_frames, 0);
+        assert!(feed.wave()[10] > feed.wave()[30] + 0.1);
     }
 
     #[test]
