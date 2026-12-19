@@ -48,19 +48,34 @@ pub fn render(
         "bad size"
     );
     let gpu = pollster::block_on(gpu::open(gpu::instance(), None))?;
+    render_on(&gpu.device, &gpu.queue, config, shared, fonts, opts)
+}
+
+pub fn render_on(
+    device: &w::Device,
+    queue: &w::Queue,
+    config: Config,
+    shared: Shared,
+    fonts: Fonts,
+    opts: &Options,
+) -> anyhow::Result<Vec<u8>> {
+    anyhow::ensure!(
+        opts.width > 0 && opts.height > 0 && opts.width <= 16384 && opts.height <= 16384,
+        "bad size"
+    );
     let mut engine = Engine::new(config, Box::new(Silent), shared, fonts);
     engine.show_clock = opts.clock && engine.config.clock.enabled;
     engine.snapshot_stamp = Some(format!("SNAP {}", Local::now().hms()));
     engine.warm_up(WARM_UP_STEPS);
-    let slot = engine.attach(&gpu.device, FORMAT);
+    let slot = engine.attach(device, FORMAT);
     let v = Viewport {
         width: opts.width,
         height: opts.height,
         dpr: opts.scale,
     };
     let now = f64::from(WARM_UP_STEPS) * 0.01;
-    engine.panels(slot, &gpu.device, &gpu.queue, v, now, true);
-    let texture = gpu.device.create_texture(&w::TextureDescriptor {
+    engine.panels(slot, device, queue, v, now, true);
+    let texture = device.create_texture(&w::TextureDescriptor {
         label: Some("snapshot"),
         size: w::Extent3d {
             width: v.width,
@@ -78,16 +93,14 @@ pub fn render(
     let view = texture.create_view(&w::TextureViewDescriptor::default());
     let row =
         (4 * v.width).div_ceil(w::COPY_BYTES_PER_ROW_ALIGNMENT) * w::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let buffer = gpu.device.create_buffer(&w::BufferDescriptor {
+    let buffer = device.create_buffer(&w::BufferDescriptor {
         label: Some("readback"),
         size: u64::from(row) * u64::from(v.height),
         usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let mut encoder = gpu
-        .device
-        .create_command_encoder(&w::CommandEncoderDescriptor::default());
-    engine.encode(slot, &gpu.queue, &mut encoder, &view, v, now);
+    let mut encoder = device.create_command_encoder(&w::CommandEncoderDescriptor::default());
+    engine.encode(slot, queue, &mut encoder, &view, v, now);
     encoder.copy_texture_to_buffer(
         w::TexelCopyTextureInfo {
             texture: &texture,
@@ -109,13 +122,13 @@ pub fn render(
             depth_or_array_layers: 1,
         },
     );
-    gpu.queue.submit([encoder.finish()]);
+    queue.submit([encoder.finish()]);
     let slice = buffer.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
     slice.map_async(w::MapMode::Read, move |r| {
         let _ = tx.send(r);
     });
-    gpu.device.poll(w::PollType::wait_indefinitely())?;
+    device.poll(w::PollType::wait_indefinitely())?;
     rx.recv()??;
     let mapped = slice.get_mapped_range()?;
     let mut rgba = Vec::with_capacity((4 * v.width * v.height) as usize);

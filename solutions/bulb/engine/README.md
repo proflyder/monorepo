@@ -1,6 +1,6 @@
 # Bulb engine · нативные обои
 
-`bulb-engine` рисует обои Bulb без браузера: ядро `//solutions/bulb` напрямую, wgpu + winit, HUD растеризуется на CPU (cosmic-text + tiny-skia). Заменяет `wallpaper/` (wasm + WebGL + DOM HUD) и Wallpaper Engine: на Windows окно встаёт под иконки рабочего стола, на macOS — на уровень рабочего стола. Звук берётся из системы, когда что-то играет, иначе со станции. На Windows по расписанию обновляется картинка экрана блокировки.
+`bulb-engine` рисует обои Bulb без браузера: ядро `//solutions/bulb` напрямую, wgpu + winit, HUD растеризуется на CPU (cosmic-text + tiny-skia). Заменяет `wallpaper/` (wasm + WebGL + DOM HUD) и Wallpaper Engine: на Windows окно встаёт под иконки рабочего стола, на macOS — на уровень рабочего стола. Звук берётся из системы, когда что-то играет, иначе со станции. На Windows по расписанию обновляется картинка экрана блокировки, на macOS — картинка рабочего стола, которую показывает экран блокировки; там же есть заставка `Bulb.saver`.
 
 ## Запуск
 
@@ -25,6 +25,7 @@ bazel build //solutions/bulb/engine:bulb-engine
 bazel test //solutions/bulb/engine/...
 bazel build -c opt --platforms=//platform/bazel/windows:x86_64_windows //solutions/bulb/engine:bulb-engine
 bazel build -c opt //solutions/bulb/engine:Bulb.app
+bazel build -c opt //solutions/bulb/engine:Bulb.saver
 ./check-platforms.sh
 ./build-windows.sh
 ```
@@ -46,7 +47,30 @@ bazel build -c opt //solutions/bulb/engine:Bulb.app
 1. `bazel build -c opt //solutions/bulb/engine:Bulb.app`, скопировать `bazel-bin/solutions/bulb/engine/Bulb.app` в `/Applications`. Бандл подписан ad-hoc, `LSUIElement`: без Dock и меню.
 2. `/Applications/Bulb.app/Contents/MacOS/bulb-engine install` пишет `~/Library/LaunchAgents/home.bulb.engine.plist` (запуск при входе, перезапуск при сбое, stderr в `~/Library/Logs/bulb-engine.stderr.log`) и загружает его через `launchctl bootstrap gui/<uid>`.
 3. При первом запуске Bulb запрашивает «Запись экрана и системного звука» (`CGRequestScreenCaptureAccess`), и Bulb появляется в «Конфиденциальность и безопасность». Перезапуск после разрешения не нужен: каждые 10 с Bulb проверяет доступ (`CGPreflightScreenCaptureAccess`) и сам включает захват. Пока доступа нет, звук идёт со станции (`source = "auto"`) или его нет (`source = "system"`). Доступ к локальной сети macOS спрашивает при первом подключении к серверу; без `NSLocalNetworkUsageDescription` в `Info.plist` соединения молча падали с «No route to host».
-4. `bulb-engine uninstall` выгружает и удаляет агент.
+4. `install` копирует `Bulb.app/Contents/Resources/Bulb.saver` в `~/Library/Screen Savers` (через `ditto`, подпись сохраняется). Заставку выбирают в «Заставка» в настройках.
+5. `bulb-engine uninstall` выгружает и удаляет агент, удаляет `~/Library/Screen Savers/Bulb.saver` и возвращает исходные картинки рабочего стола (см. ниже), затем удаляет `~/Library/Application Support/bulb/lockscreen/`.
+
+### Экран блокировки на macOS
+
+На macOS 14+ экран блокировки показывает картинку рабочего стола главного дисплея. Окно обоев закрывает рабочий стол, поэтому сама картинка свободна. Процесс обоев (`run --wallpaper`) при `lockscreen.enabled = true` раз в `lockscreen.minutes` минут рендерит кадр как `snapshot --no-clock` (погода остаётся, часы рисует macOS) для каждого экрана в пикселях его текущего режима (`CGDisplayModeGetPixelWidth/Height`, HUD в масштабе `backingScaleFactor`) и ставит его через `NSWorkspace setDesktopImageURL:forScreen:options:`. Внеочередной кадр — перед сном (`NSWorkspaceWillSleepNotification`, `NSWorkspaceScreensDidSleepNotification`) и при блокировке (`com.apple.screenIsLocked`), не чаще раза в 30 с.
+
+Файлы — `~/Library/Application Support/bulb/lockscreen/screen-<display id>-<unix>.png`, каждый раз новое имя (macOS кэширует по URL), на экран хранятся два последних. Перед первой заменой исходная картинка каждого экрана записывается в `originals.json` рядом; `uninstall` возвращает её на экраны, где стоит наша картинка. Экран, где пользователь сменил картинку сам, не трогается; экрану, которого не было при записи (сменился display id), достаётся первая записанная картинка. Опции масштабирования исходной картинки не сохраняются: при возврате берутся опции по умолчанию.
+
+Что известно про кэш экрана блокировки (macOS 27.3, проверено только чтением, картинки этого Mac не менялись):
+
+- В сеансе пользователя экран блокировки рисует WallpaperAgent по `~/Library/Application Support/com.apple.wallpaper/Store/Index.plist`. Там рабочий стол и экран блокировки связаны (`Linked`), отдельного кэша для блокировки нет, поэтому отдельный шаг обновления не нужен: после `setDesktopImageURL` новая картинка должна появиться при следующей блокировке.
+- `/Library/Caches/Desktop Pictures/<UUID пользователя>/` (группа `_securityagent`) — кэш окна входа до загрузки сеанса (после перезагрузки, FileVault). Каталог этого пользователя пуст; когда система его заполняет, не проверено. Bulb его не трогает, поэтому после перезагрузки окно входа может показывать старую картинку.
+- Если в настройках выбрана отдельная заставка или обои с режимом «Показывать как заставку», экран блокировки может показывать их, а не картинку рабочего стола.
+
+### Заставка Bulb.saver
+
+`Bulb.saver` — бандл с `ScreenSaverView`-подклассом `BulbSaverView`, исполняемый файл — `cdylib` (`//solutions/bulb/engine:bulb_saver`) с тем же движком. Рендер идёт через wgpu/Metal прямо в view заставки (`create_surface_unsafe` с `AppKitWindowHandle`): Metal в `.saver` работает, путь снимков с низким fps не понадобился. Показываются шар, HUD, погода, часы и трек; звук и трек — со станции, как в обоях (`audio.station` или relay сервера, `media.enabled`). Системный звук (ScreenCaptureKit) и Spotify/Music в заставке не используются: эти разрешения выдаются приложению, а заставку запускает системный `legacyScreenSaver`. Конфиг — `engine.toml` из настоящего домашнего каталога (`getpwuid`), потому что `HOME` в песочнице `legacyScreenSaver` указывает в его контейнер; лог пишется в `Library/Logs/bulb-engine.log` этого контейнера.
+
+Особенности `legacyScreenSaver` на macOS 14+ и что с ними сделано:
+
+- Создаёт по view на экран, иногда лишние. Все view делят один `Engine` и один GPU-девайс, у каждой свой `ViewId` и surface; ресурсы создаются на `startAnimation`, освобождаются на `stopAnimation`/`dealloc`, движок закрывается вместе с последней view.
+- `stopAnimation` после выхода из заставки не приходит, процесс продолжает жить и звать `animateOneFrame`. Bulb слушает `com.apple.screensaver.willstop`: если живых preview-view нет, процесс завершается (`exit(0)`, `legacyScreenSaver` перезапустит его при следующем запуске заставки), иначе освобождаются только полноэкранные view.
+- `animationTimeInterval` = `1 / render.fps`. `hasConfigureSheet` — нет, настройки только в `engine.toml`.
 
 ## Конфигурация
 
@@ -90,7 +114,7 @@ enabled = true
 minutes = 5
 ```
 
-`audio.source`: `auto` (по умолчанию) берёт звук системы, пока его пик за последние 3 с выше порога, и станцию в остальное время; `system`, `station`, `silent` — один источник. `lockscreen.path` задаёт свой файл вместо выбранного автоматически.
+`audio.source`: `auto` (по умолчанию) берёт звук системы, пока его пик за последние 3 с выше порога, и станцию в остальное время; `system`, `station`, `silent` — один источник. `lockscreen.path` задаёт свой файл вместо выбранного автоматически (только Windows; на macOS картинки всегда в `bulb/lockscreen/`).
 
 `place` разбирается как в web-версии: `lat,lon` или название города. Если `place` пуст, место определяется само: Windows.Devices.Geolocation или CoreLocation, если доступ к геопозиции уже разрешён, иначе по IP (`ipwho.is`, запасной `ipapi.co`, без ключа). Координаты округляются до 0,01°, кэшируются на сутки в `location.json` рядом с конфигом и в лог не пишутся.
 
@@ -144,4 +168,6 @@ minutes = 5
 - Каждый опрос сверяет рамку окна и монитор под ним с рамкой своего экрана (допуск 2 px, `plan::frame_matches`). Первое расхождение — перестановка окна (`Desktop::reposition`; на Windows `SetWindowPos` в координатах родителя), если и на следующем опросе окно не на месте или перестановка упала — пересборка (`plan::placement`). Пока дисплеи спят, проверка пропускается.
 - Волна без полос FFT (источник — станция, кадры признаков) строится из кадра: низ, середина, верх и уровень переводятся обратно в среднюю энергию полос, по ним идёт огибающая по 64 столбцам с подъёмом у `tone` и рябью от `flux` (`feed::station_columns`), дальше то же сглаживание, что у FFT. Тишина станции оставляет волну плоской.
 - `audio::select::Auto` держит системный захват, пока пик полос выше 0.12 не дольше 1 с назад, иначе переключается на станцию: при Spotify Connect на станцию компьютер молчит, и loopback/ScreenCaptureKit дают тишину.
+- `pictures.rs` — чистая логика картинок рабочего стола на macOS: имена `screen-<id>-<unix>.png`, ротация по экрану (текущий файл не удаляется), `Refresh` (сетка `Schedule` плюс внеочередной запуск по событию не чаще `FORCED_GAP_SECS`), `Originals` (запомнить первую чужую картинку экрана, план возврата). `host/mac_pictures.rs` — AppKit-часть: `NSScreen`, `NSWorkspace`, наблюдатели сна и блокировки; рендер идёт в отдельном потоке на общем wgpu-девайсе обоев (`snapshot::render_on`), картинка ставится в основном потоке на следующем опросе (`Chore` в `WallpaperHost`, раз в секунду).
+- `saver.rs` регистрирует `BulbSaverView` через `ClassBuilder` поверх `ScreenSaverView`; `saver/lib.rs` вызывает регистрацию из `__DATA,__mod_init_func`, чтобы класс существовал к моменту, когда `NSBundle` ищет `NSPrincipalClass`. `CGRect` описан своими структурами с `Encode`, чтобы не включать фичу `NSGeometry` у `objc2-foundation`.
 - Сборка `Bulb.app` не требует Android NDK: `//platform/android:ndk.bzl` создаёт `@androidndk` из `rules_android_ndk` только при заданном `ANDROID_NDK_HOME`, иначе пустой репозиторий без тулчейнов.

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const WALLPAPER_TASK: &str = "Bulb\\Wallpaper";
 pub const LOCKSCREEN_TASK: &str = "Bulb\\LockScreen";
@@ -144,6 +144,19 @@ pub fn retry<T, E>(
 pub fn same_path(a: &Path, b: &Path) -> bool {
     a.to_string_lossy()
         .eq_ignore_ascii_case(&b.to_string_lossy())
+}
+
+pub const SAVER_BUNDLE: &str = "Bulb.saver";
+
+#[must_use]
+pub fn bundled_saver(exe: &Path) -> Option<PathBuf> {
+    let contents = exe.parent()?.parent()?;
+    Some(contents.join("Resources").join(SAVER_BUNDLE))
+}
+
+#[must_use]
+pub fn installed_saver(home: &Path) -> PathBuf {
+    home.join("Library/Screen Savers").join(SAVER_BUNDLE)
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -489,6 +502,7 @@ pub mod platform {
             std::fs::create_dir_all(dir)?;
         }
         crate::lockscreen::atomic_write(&plist, text.as_bytes())?;
+        install_saver(&exe)?;
         let d = domain();
         run(
             "launchctl",
@@ -500,6 +514,23 @@ pub mod platform {
             &[OsStr::new("bootstrap"), OsStr::new(&d), plist.as_os_str()],
         )?;
         crate::logfile::say(&format!("installed {}", plist.display()));
+        Ok(())
+    }
+
+    fn install_saver(exe: &Path) -> anyhow::Result<()> {
+        let Some(source) = bundled_saver(exe).filter(|p| p.is_dir()) else {
+            crate::logfile::info("no Bulb.saver next to the binary; screen saver skipped");
+            return Ok(());
+        };
+        let target = installed_saver(&home()?);
+        if target.exists() {
+            std::fs::remove_dir_all(&target)?;
+        }
+        if let Some(dir) = target.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        run("ditto", &[source.as_os_str(), target.as_os_str()])?;
+        crate::logfile::say(&format!("installed {}", target.display()));
         Ok(())
     }
 
@@ -517,6 +548,14 @@ pub mod platform {
         if plist.exists() {
             std::fs::remove_file(&plist)?;
         }
+        let saver = installed_saver(&home()?);
+        if saver.exists() {
+            std::fs::remove_dir_all(&saver)?;
+            crate::logfile::say(&format!("removed {}", saver.display()));
+        }
+        if let Err(e) = crate::host::mac_pictures::restore_originals() {
+            crate::logfile::error(&format!("restoring desktop pictures: {e:#}"));
+        }
         crate::logfile::say("uninstalled; the config stays in place");
         Ok(())
     }
@@ -525,6 +564,36 @@ pub mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saver_lives_in_app_resources_and_user_screen_savers() {
+        assert_eq!(
+            bundled_saver(Path::new(
+                "/Applications/Bulb.app/Contents/MacOS/bulb-engine"
+            )),
+            Some(PathBuf::from(
+                "/Applications/Bulb.app/Contents/Resources/Bulb.saver"
+            ))
+        );
+        assert_eq!(bundled_saver(Path::new("bulb-engine")), None);
+        assert_eq!(
+            installed_saver(Path::new("/Users/u")),
+            PathBuf::from("/Users/u/Library/Screen Savers/Bulb.saver")
+        );
+    }
+
+    const SAVER_PLIST: &str = include_str!("../macos/Saver-Info.plist");
+
+    #[test]
+    fn saver_plist_names_the_registered_class() {
+        let class = format!(
+            "<key>NSPrincipalClass</key><string>{}</string>",
+            "BulbSaverView"
+        );
+        assert!(SAVER_PLIST.contains(&class));
+        assert!(SAVER_PLIST.contains("<key>CFBundleExecutable</key><string>Bulb</string>"));
+        assert!(SAVER_PLIST.contains("<string>BNDL</string>"));
+    }
 
     #[test]
     fn escapes_xml() {

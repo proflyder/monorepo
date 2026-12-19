@@ -30,9 +30,14 @@ pub trait Desktop {
     }
 }
 
+pub trait Chore {
+    fn poll(&mut self, gpu: &gpu::Gpu);
+}
+
 pub struct WallpaperHost {
     pub desktop: Box<dyn Desktop>,
     pub exit_after: Option<Duration>,
+    pub chores: Vec<Box<dyn Chore>>,
 }
 
 struct Screen {
@@ -50,6 +55,7 @@ struct App {
     engine: Engine,
     desktop: Box<dyn Desktop>,
     exit_after: Option<Duration>,
+    chores: Vec<Box<dyn Chore>>,
     instance: w::Instance,
     gpu: Option<gpu::Gpu>,
     screens: Vec<Screen>,
@@ -313,6 +319,11 @@ impl App {
             s.active = *active;
         }
         self.engine.set_occluded(decision.all_idle);
+        if let Some(gpu) = &self.gpu {
+            for chore in &mut self.chores {
+                chore.poll(gpu);
+            }
+        }
     }
 
     fn misplaced(&mut self) -> bool {
@@ -455,11 +466,13 @@ impl DesktopHost for WallpaperHost {
         let Self {
             desktop,
             exit_after,
+            chores,
         } = *self;
         let mut app = App {
             engine,
             desktop,
             exit_after,
+            chores,
             instance: gpu::instance(),
             gpu: None,
             screens: Vec::new(),
