@@ -37,7 +37,7 @@ internal class VpnKeyVault(
         return runCatching { KeyPair(Key.fromBase64(encoded)) }.getOrNull()
     }
 
-    private companion object {
+    internal companion object {
         val KEY_PRIVATE = stringPreferencesKey("vpn_wireguard_private_key")
     }
 }

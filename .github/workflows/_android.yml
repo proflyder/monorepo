@@ -130,7 +130,7 @@ jobs:
         if: inputs.unit == 'android-app' && inputs.release_version
         run: |
           set -euo pipefail
-          version_code="$(date -u +%s)"
+          version_code="$(node platform/ci/android_version_code.mjs)"
           version_name="0.1.0-$(git rev-parse --short HEAD)"
           {
             echo "version_code=$version_code"
@@ -250,7 +250,7 @@ jobs:
         if: inputs.unit == 'android-app' && inputs.release_version && steps.firebase.outputs.enabled == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: android-app-apk
+          name: android-app-unsigned
           path: |
             ${{ runner.temp }}/android-release/app.apk
             ${{ runner.temp }}/android-release/release-info.json

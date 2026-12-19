@@ -103,7 +103,7 @@ internal class RemoteVpnProfiles(
 
     private suspend fun read(): String? = suspendRunCatching { dataStore.data.first()[KEY_PROFILE] }.getOrNull()
 
-    private companion object {
+    internal companion object {
         val KEY_PROFILE = stringPreferencesKey("vpn_profile")
     }
 }

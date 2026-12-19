@@ -323,7 +323,8 @@ quality; `platform/bazel/zig|windows/**` → native;
 `platform/android/android.bazelrc` → android. Ошибка `bazel query` → все
 android/bazel/native; база не определена → все; пустой diff → только quality.
 
-`android-distribute` (вне `ci-ok`) подписывает и выкладывает готовый
+`android-distribute` (вне `ci-ok`) подписывает релизным ключом и выкладывает
+готовый `android-app-unsigned`, а подписанный APK кладёт в артефакт
 `android-app-apk`, только если изменился реальный вход приложения
 (`projects/mobile/android/**`, `packages/kotlin/**`, `platform/android/**`,
 Maven-часть `MODULE.bazel`).
