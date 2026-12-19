@@ -34,6 +34,31 @@ export function parseDigest(value) {
   return DIGEST.test(text) ? text : null;
 }
 
+export const TAG_SETTLE_DELAYS_MS = [1000, 2000, 4000, 8000];
+
+export function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+export function readTagAfterWrite(
+  exec,
+  reference,
+  { pause = sleepSync, delays = TAG_SETTLE_DELAYS_MS } = {},
+) {
+  let lastError = null;
+  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+    if (attempt > 0) {
+      pause(delays[attempt - 1]);
+    }
+    try {
+      return parseDigest(exec("crane", ["digest", reference]));
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
 export function signerIdentityPattern(repository) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(String(repository || ""))) {
     throw new Error(`invalid GitHub repository '${repository}' (expected owner/repo)`);
@@ -400,6 +425,7 @@ export function planPromotion({
   prHead = null,
   unitHistory = null,
   unit = "",
+  pause = sleepSync,
 }) {
   const tag = treeTag(tree);
   if (!COMMIT.test(String(commit || ""))) {
@@ -628,7 +654,7 @@ export function planPromotion({
     for (const destination of [String(commit), ...PROMOTED_TAGS]) {
       try {
         exec("crane", ["tag", `${item.ref}@${item.digest}`, destination]);
-        const actual = parseDigest(exec("crane", ["digest", `${item.ref}:${destination}`]));
+        const actual = readTagAfterWrite(exec, `${item.ref}:${destination}`, { pause });
         if (actual !== item.digest) {
           throw new Error(`${destination} resolves to ${actual || "an unknown digest"}`);
         }
@@ -795,6 +821,7 @@ export function planNativePromotion({
   unit = "",
   allowRetag = false,
   unitHistory = null,
+  pause = sleepSync,
 } = {}) {
   const tag = treeTag(tree);
   const ref = nativeRepository(repository);
@@ -953,7 +980,7 @@ export function planNativePromotion({
       }
       if (allowRetag) {
         exec("crane", ["tag", `${ref}@${digest}`, destination]);
-        const moved = parseDigest(exec("crane", ["digest", `${ref}:${destination}`]));
+        const moved = readTagAfterWrite(exec, `${ref}:${destination}`, { pause });
         if (moved !== digest) {
           throw new Error(
             `${ref}:${destination} resolves to ${moved || "an unknown digest"}, not ${digest}`,
@@ -974,7 +1001,7 @@ export function planNativePromotion({
       );
     }
     exec("crane", ["tag", `${ref}@${digest}`, destination]);
-    const actual = parseDigest(exec("crane", ["digest", `${ref}:${destination}`]));
+    const actual = readTagAfterWrite(exec, `${ref}:${destination}`, { pause });
     if (actual !== digest) {
       throw new Error(
         `${ref}:${destination} resolves to ${actual || "an unknown digest"}, not ${digest}`,
@@ -1006,7 +1033,7 @@ export function planNativePromotion({
       decisions.push({ tag: "latest", status: "unchanged", digest: target });
     } else {
       exec("crane", ["tag", `${ref}@${target}`, "latest"]);
-      const actual = parseDigest(exec("crane", ["digest", `${ref}:latest`]));
+      const actual = readTagAfterWrite(exec, `${ref}:latest`, { pause });
       if (actual !== target) {
         throw new Error(`${ref}:latest resolves to ${actual || "an unknown digest"}, not ${target}`);
       }
