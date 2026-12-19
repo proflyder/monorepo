@@ -130,6 +130,11 @@ pub fn attached<H: PartialEq>(parent_alive: bool, target: &H, children: &[Child<
             .all(|c| c.alive && c.ancestor.as_ref() == Some(target))
 }
 
+#[must_use]
+pub fn parent_fits(parent: Option<Rect>, monitor: Rect) -> bool {
+    parent.is_some_and(|p| monitor.covered_by(&p))
+}
+
 #[derive(Debug, Default)]
 pub struct ChangeLog {
     last: Option<String>,
@@ -150,6 +155,15 @@ mod tests {
     use super::*;
 
     const LEFT: Rect = Rect::new(0, 0, 2560, 1440);
+
+    #[test]
+    fn desktop_parent_must_cover_the_monitor() {
+        assert!(parent_fits(Some(LEFT), LEFT));
+        assert!(parent_fits(Some(Rect::new(-1920, 0, 4480, 1440)), LEFT));
+        assert!(!parent_fits(Some(Rect::new(640, 0, 1920, 1440)), LEFT));
+        assert!(!parent_fits(Some(Rect::new(0, 0, 0, 0)), LEFT));
+        assert!(!parent_fits(None, LEFT));
+    }
     const RIGHT: Rect = Rect::new(2560, 0, 1920, 1080);
 
     #[test]

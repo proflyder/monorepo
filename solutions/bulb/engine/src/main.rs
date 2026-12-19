@@ -110,7 +110,7 @@ fn source(config: &Config, silent: bool) -> Box<dyn AudioSource> {
     }
 }
 
-fn render_lock(config: &Config, out: &std::path::Path) -> anyhow::Result<()> {
+fn render_lock(config: &Config) -> anyhow::Result<Vec<u8>> {
     let (width, height) = platform::primary_resolution().unwrap_or((1920, 1080));
     let shared = snapshot::link(config, true);
     let opts = snapshot::Options {
@@ -121,9 +121,7 @@ fn render_lock(config: &Config, out: &std::path::Path) -> anyhow::Result<()> {
         fetch: true,
     };
     let rgba = snapshot::render(config.clone(), shared, Fonts::system(), &opts)?;
-    let png = lockscreen::encode_png(width, height, &rgba)?;
-    lockscreen::atomic_write(out, &png)?;
-    Ok(())
+    lockscreen::encode_png(width, height, &rgba)
 }
 
 fn lock_once(config: &Config, out: Option<PathBuf>) -> anyhow::Result<()> {
@@ -132,14 +130,28 @@ fn lock_once(config: &Config, out: Option<PathBuf>) -> anyhow::Result<()> {
         None => platform::lock_target(config.lockscreen.path.as_deref())
             .context("no place for the lock screen image")?,
     };
-    let path = match &target {
-        platform::LockTarget::Machine(p)
-        | platform::LockTarget::User(p)
-        | platform::LockTarget::File(p) => p.clone(),
+    let png = render_lock(config)?;
+    let image = match &target {
+        platform::LockTarget::File(p) => {
+            lockscreen::atomic_write(p, &png)?;
+            p.clone()
+        }
+        platform::LockTarget::Machine(p) | platform::LockTarget::User(p) => {
+            let dir = p.parent().context("lock screen image has no folder")?;
+            std::fs::create_dir_all(dir)?;
+            lockscreen::write_snapshot(dir, bulb_engine::fetch::unix_now() as u64, &png)?
+        }
     };
-    render_lock(config, &path)?;
-    platform::apply_lock(&target)?;
-    logfile::say(&path.display().to_string());
+    if let Err(e) = platform::apply_lock(&target, &image) {
+        std::fs::remove_file(&image).ok();
+        return Err(e);
+    }
+    if !matches!(target, platform::LockTarget::File(_))
+        && let Some(dir) = image.parent()
+    {
+        lockscreen::prune_snapshots(dir, &image, lockscreen::KEEP_SNAPSHOTS)?;
+    }
+    logfile::say(&image.display().to_string());
     Ok(())
 }
 
