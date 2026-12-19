@@ -68,6 +68,61 @@ pub struct Monitor {
     pub scale: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[must_use]
+pub fn points_frame(m: &Monitor) -> Frame {
+    let scale = if m.scale > 0. { m.scale } else { 1. };
+    Frame {
+        x: f64::from(m.rect.x) / scale,
+        y: f64::from(m.rect.y) / scale,
+        w: f64::from(m.rect.w) / scale,
+        h: f64::from(m.rect.h) / scale,
+    }
+}
+
+pub const LAYOUT_SETTLE_SECS: f64 = 3.;
+
+#[derive(Clone, Debug, Default)]
+pub struct LayoutWatch {
+    pending: Option<(Vec<Monitor>, f64)>,
+}
+
+impl LayoutWatch {
+    pub fn changed(
+        &mut self,
+        current: &[Monitor],
+        seen: &[Monitor],
+        now: f64,
+        displays_asleep: bool,
+    ) -> bool {
+        if same_monitors(current, seen) || (displays_asleep && seen.len() < current.len()) {
+            self.pending = None;
+            return false;
+        }
+        match &self.pending {
+            Some((layout, since)) if same_monitors(layout, seen) => {
+                if now - since >= LAYOUT_SETTLE_SECS {
+                    self.pending = None;
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => {
+                self.pending = Some((seen.to_vec(), now));
+                false
+            }
+        }
+    }
+}
+
 #[must_use]
 pub fn same_monitors(a: &[Monitor], b: &[Monitor]) -> bool {
     a.len() == b.len()
@@ -271,5 +326,76 @@ mod tests {
         assert!(!log.fresh("wallpaper on 1 screen(s)"));
         assert!(log.fresh("wallpaper on 2 screen(s)"));
         assert!(log.fresh("wallpaper on 1 screen(s)"));
+    }
+
+    fn mon(x: i32, y: i32, w: u32, h: u32, scale: f64) -> Monitor {
+        Monitor {
+            rect: Rect::new(x, y, w, h),
+            scale,
+        }
+    }
+
+    #[test]
+    fn mixed_dpi_frames_land_on_their_own_screens() {
+        let main = mon(0, 0, 3456, 2234, 2.);
+        let frame = |x: f64, y: f64, w: f64, h: f64| Frame { x, y, w, h };
+        assert_eq!(points_frame(&main), frame(0., 0., 1728., 1117.));
+        assert_eq!(
+            points_frame(&mon(1728, 0, 2560, 1440, 1.)),
+            frame(1728., 0., 2560., 1440.)
+        );
+        assert_eq!(
+            points_frame(&mon(0, -1440, 2560, 1440, 1.)),
+            frame(0., -1440., 2560., 1440.)
+        );
+        assert_eq!(
+            points_frame(&mon(0, 1117, 2560, 1440, 1.)),
+            frame(0., 1117., 2560., 1440.)
+        );
+        assert_eq!(
+            points_frame(&mon(3456, 0, 5120, 2880, 2.)),
+            frame(1728., 0., 2560., 1440.)
+        );
+        let right = points_frame(&mon(1728, 0, 2560, 1440, 1.));
+        let m = points_frame(&main);
+        assert!(right.x >= m.x + m.w);
+    }
+
+    #[test]
+    fn layout_change_waits_until_stable() {
+        let one = vec![mon(0, 0, 3456, 2234, 2.)];
+        let two = vec![one[0].clone(), mon(1728, 0, 2560, 1440, 1.)];
+        let mut watch = LayoutWatch::default();
+        assert!(!watch.changed(&two, &two, 0., false));
+        assert!(!watch.changed(&one, &two, 0., false));
+        assert!(!watch.changed(&one, &two, 2.9, false));
+        assert!(watch.changed(&one, &two, 3., false));
+        assert!(!watch.changed(&two, &two, 3.5, false));
+    }
+
+    #[test]
+    fn flapping_layout_never_rebuilds() {
+        let one = vec![mon(0, 0, 3456, 2234, 2.)];
+        let two = vec![one[0].clone(), mon(1728, 0, 2560, 1440, 1.)];
+        let mut watch = LayoutWatch::default();
+        let mut rebuilt = false;
+        for step in 0..20 {
+            let seen = if step % 2 == 0 { &one } else { &two };
+            rebuilt |= watch.changed(&two, seen, f64::from(step), false);
+        }
+        assert!(!rebuilt);
+    }
+
+    #[test]
+    fn asleep_displays_do_not_drop_screens() {
+        let one = vec![mon(0, 0, 3456, 2234, 2.)];
+        let two = vec![one[0].clone(), mon(1728, 0, 2560, 1440, 1.)];
+        let mut watch = LayoutWatch::default();
+        for t in 0..10 {
+            assert!(!watch.changed(&two, &one, f64::from(t), true));
+            assert!(!watch.changed(&two, &[], f64::from(t), true));
+        }
+        assert!(!watch.changed(&one, &two, 0., true));
+        assert!(watch.changed(&one, &two, 3., true));
     }
 }

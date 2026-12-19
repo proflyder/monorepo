@@ -106,6 +106,7 @@ rust_clippy_test(
 rust_test(
     name = "unit_tests",
     size = "small",
+    compile_data = ["macos/Info.plist"],
     crate = ":bulb_engine",
     edition = "2024",
     lint_config = ":workspace_lints",

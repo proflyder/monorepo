@@ -293,12 +293,8 @@ register_toolchains(
 
 bazel_dep(name = "rules_android_ndk", version = "0.1.5")
 
-android_ndk_repository_extension = use_extension(
-    "@rules_android_ndk//:extension.bzl",
-    "android_ndk_repository_extension",
-)
-android_ndk_repository_extension.configure(api_level = 26)
-use_repo(android_ndk_repository_extension, "androidndk")
+android_ndk = use_extension("//platform/android:ndk.bzl", "android_ndk")
+use_repo(android_ndk, "androidndk")
 
 register_toolchains("@androidndk//:all")
 

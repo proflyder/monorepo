@@ -1,4 +1,5 @@
 pub mod bands;
+pub mod permission;
 #[cfg(target_os = "macos")]
 pub mod sck;
 pub mod select;
