@@ -167,17 +167,16 @@ pub fn report_memory() {
 }
 
 #[must_use]
-pub fn now_playing() -> Option<media::Shared> {
+pub fn now_playing(server: &str, token: &str) -> Option<media::Sources> {
+    let mut sources = media::Sources::default();
     #[cfg(windows)]
-    {
-        let shared = media::Shared::default();
-        media::gsmtc::spawn(shared.clone());
-        Some(shared)
+    media::gsmtc::spawn(sources.add());
+    #[cfg(target_os = "macos")]
+    media::apple::spawn(sources.add());
+    if media::station::url(server).is_some() {
+        media::station::spawn(server, token, sources.add());
     }
-    #[cfg(not(windows))]
-    {
-        None
-    }
+    (!sources.is_empty()).then_some(sources)
 }
 
 #[cfg(windows)]
