@@ -45,7 +45,7 @@ bazel build -c opt //solutions/bulb/engine:Bulb.app
 
 1. `bazel build -c opt //solutions/bulb/engine:Bulb.app`, скопировать `bazel-bin/solutions/bulb/engine/Bulb.app` в `/Applications`. Бандл подписан ad-hoc, `LSUIElement`: без Dock и меню.
 2. `/Applications/Bulb.app/Contents/MacOS/bulb-engine install` пишет `~/Library/LaunchAgents/home.bulb.engine.plist` (запуск при входе, перезапуск при сбое, stderr в `~/Library/Logs/bulb-engine.stderr.log`) и загружает его через `launchctl bootstrap gui/<uid>`.
-3. При первом запуске macOS спросит доступ «Запись экрана и системного звука» (ScreenCaptureKit отдаёт звук только с ним). Разрешить для Bulb в «Конфиденциальность и безопасность» и перезапустить: `launchctl kickstart -k gui/$(id -u)/home.bulb.engine`. Пока доступа нет, звук идёт со станции.
+3. При первом запуске Bulb запрашивает «Запись экрана и системного звука» (`CGRequestScreenCaptureAccess`), и Bulb появляется в «Конфиденциальность и безопасность». Перезапуск после разрешения не нужен: каждые 10 с Bulb проверяет доступ (`CGPreflightScreenCaptureAccess`) и сам включает захват. Пока доступа нет, звук идёт со станции (`source = "auto"`) или его нет (`source = "system"`). Доступ к локальной сети macOS спрашивает при первом подключении к серверу; без `NSLocalNetworkUsageDescription` в `Info.plist` соединения молча падали с «No route to host».
 4. `bulb-engine uninstall` выгружает и удаляет агент.
 
 ## Конфигурация
@@ -132,3 +132,8 @@ minutes = 5
 - `install` пишет в задачу Планировщика SID текущего пользователя из токена процесса (`TokenUser`), имя `DOMAIN\user` из `LookupAccountSidW` идёт только в `Author`. Переменные `USERDOMAIN`/`USERNAME` под OpenSSH дают `WORKGROUP\user`, который schtasks не сопоставляет с SID.
 - Рендер идёт в UNORM-формат, не sRGB, чтобы цвета совпадали с WebGL.
 - `snapshot` прогревает сцену 600 шагами и читает кадр с выравниванием строки 256 байт.
+- LaunchAgent запускает бинарник из `Bulb.app` напрямую и указывает `AssociatedBundleIdentifiers = home.bulb.engine`, чтобы macOS относила процесс и его разрешения к бандлу. Через `/usr/bin/open -W -a Bulb.app` не запускаем: launchd следил бы за `open`, а не за Bulb, и `KeepAlive.SuccessfulExit = false` перестал бы перезапускать упавший процесс.
+- Окна на macOS ставятся в логических точках: winit отдаёт позицию монитора как точки, умноженные на scale этого монитора, а `with_position(Physical…)` делит на scale окна. На встроенном 2x + внешнем 1x окно внешнего монитора оказывалось в правой верхней четверти встроенного и в половину размера. `plan::points_frame` делит на scale своего монитора; на Windows остаются физические координаты (per-monitor DPI).
+- HUD, часы и трек рисуются на каждом экране: у каждого окна свой `ViewId` и свои панели под его размер.
+- Смена раскладки мониторов применяется, только если новая раскладка держится 3 с (`plan::LayoutWatch`). Пока основной дисплей спит (`CGDisplayIsAsleep`), отчёты с меньшим числом экранов игнорируются.
+- Сборка `Bulb.app` не требует Android NDK: `//platform/android:ndk.bzl` создаёт `@androidndk` из `rules_android_ndk` только при заданном `ANDROID_NDK_HOME`, иначе пустой репозиторий без тулчейнов.
