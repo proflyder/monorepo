@@ -174,3 +174,11 @@ mod tests {
         assert!(done.load(Ordering::SeqCst));
     }
 }
+
+#[cfg(test)]
+mod experiment_marker {
+    #[test]
+    fn marker() {
+        assert_eq!(2 + 2, 4);
+    }
+}
