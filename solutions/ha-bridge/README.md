@@ -487,7 +487,7 @@ HTTP-сервер ограничен таймаутом запроса (30 s); T
 |---|---|
 | `GET /v1/player` | `state`, `title`, `artist`, `album`, `source`, `durationMs`, `positionMs` на момент `positionAt`, `serverTime`, `volume` 0–100, `muted`, `actions` из `supported_features`, `artwork` — хэш `entity_picture` для сброса кэша |
 | `POST /v1/player/command` | `{"action": play \| pause \| play_pause \| next \| previous \| seek \| volume \| mute}`, `positionMs`/`level`/`muted` по действию; `200 {"ok":true}` |
-| `GET /v1/player/motion` | поток признаков музыки со станции (`CONTROL_MOTION_ADDRESS`, `host:port` Pulsar `:8929`), байты ретранслируются как есть, формат — `pulsar-motion` в docs/architecture.md Pulsar; без адреса 404, станция недоступна — 502 |
+| `GET /v1/player/motion` | поток признаков музыки со станции (`CONTROL_MOTION_ADDRESS`, `host:port` Pulsar `:8929`), байты ретранслируются как есть, из query на станцию уходит только числовой `bands=N` (спектр, версия 2), формат — `pulsar-motion` в docs/architecture.md Pulsar; без адреса 404, станция недоступна — 502 |
 | `GET /v1/player/artwork` | байты `entity_picture` из HA (только пути `/api/...`, только `image/*`, до 4 МБ) |
 
 Команды плеера идут в HA синхронно, без очереди `control`: это интерактивное

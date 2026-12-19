@@ -2,10 +2,8 @@ use crate::feed::{BANDS, WAVE_BANDS};
 
 pub const FFT_SIZE: usize = 2048;
 pub const FRAME_HZ: f64 = 30.;
-pub const LOW_HZ: f32 = 30.;
-pub const HIGH_HZ: f32 = 16_000.;
-pub const FLOOR_DB: f32 = -60.;
-pub const CEILING_DB: f32 = 0.;
+pub const LOW_HZ: f32 = bulb::audio::SPECTRUM_LOW_HZ;
+pub const HIGH_HZ: f32 = bulb::audio::SPECTRUM_HIGH_HZ;
 
 pub type Frame = Box<[f32; BANDS]>;
 
@@ -58,27 +56,12 @@ pub fn hann(n: usize) -> Vec<f32> {
 
 #[must_use]
 pub fn band_edges(rate: u32, size: usize) -> [(usize, usize); WAVE_BANDS] {
-    let bin_hz = rate as f32 / size as f32;
-    let top = (HIGH_HZ.min(rate as f32 / 2.) / bin_hz).floor() as usize;
-    let ratio = (HIGH_HZ.min(rate as f32 / 2.) / LOW_HZ).ln();
-    let mut edges = [(0, 0); WAVE_BANDS];
-    let mut prev = ((LOW_HZ / bin_hz).floor() as usize).max(1);
-    for (i, edge) in edges.iter_mut().enumerate() {
-        let f = LOW_HZ * (ratio * (i + 1) as f32 / WAVE_BANDS as f32).exp();
-        let end = ((f / bin_hz).round() as usize).clamp(prev + 1, top.max(prev + 1));
-        *edge = (prev, end);
-        prev = end;
-    }
-    edges
+    bulb::audio::band_edges(rate, size)
 }
 
 #[must_use]
 pub fn level(amplitude: f32) -> f32 {
-    if amplitude.is_nan() || amplitude <= 0. {
-        return 0.;
-    }
-    let db = 20. * amplitude.log10();
-    ((db - FLOOR_DB) / (CEILING_DB - FLOOR_DB)).clamp(0., 1.)
+    bulb::audio::band_level(amplitude)
 }
 
 pub struct Analyzer {

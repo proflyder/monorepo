@@ -20,7 +20,7 @@ fn run(name: &str) -> (Vec<[u8; 10]>, Expect) {
     assert!(extractor.configure(score.rate, 2, 16));
     let mut frames = Vec::new();
     for chunk in score.s16_stereo().chunks(4 * 480) {
-        extractor.push(chunk, |f| frames.push(f));
+        extractor.push(chunk, |h| frames.push(h.controls));
     }
     (frames, expect)
 }

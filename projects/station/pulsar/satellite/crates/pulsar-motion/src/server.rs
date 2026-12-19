@@ -11,6 +11,7 @@ use tracing::{info, warn};
 use crate::access::SharedAccess;
 use crate::hub::Hub;
 use crate::tap::{MotionTap, Shared};
+use crate::wire::Layout;
 use crate::{PATH, priority, wire};
 
 const REQUEST_LIMIT: usize = 2048;
@@ -93,11 +94,11 @@ fn client(mut stream: TcpStream, shared: &Shared, _slot: Slot) {
     let Some(head) = read_head(&mut stream, Instant::now() + HEAD_DEADLINE) else {
         return;
     };
-    if !wants_motion(&head) {
+    let Some(layout) = motion_layout(&head) else {
         let _ = stream
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return;
-    }
+    };
     let Some(rx) = shared.subscribe() else {
         let _ = stream.write_all(
             b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -115,8 +116,10 @@ fn client(mut stream: TcpStream, shared: &Shared, _slot: Slot) {
         "motion: listener joined, {} active",
         shared.listener_count()
     );
+    let mut bytes = Vec::with_capacity(wire::MAX_PACKET);
     while let Ok(datagram) = rx.recv() {
-        if stream.write_all(datagram.as_bytes()).is_err() {
+        datagram.write(layout, &mut bytes);
+        if stream.write_all(&bytes).is_err() {
             break;
         }
     }
@@ -140,17 +143,21 @@ fn read_head(stream: &mut TcpStream, deadline: Instant) -> Option<String> {
     String::from_utf8(buf).ok()
 }
 
-pub fn wants_motion(head: &str) -> bool {
+pub fn motion_layout(head: &str) -> Option<Layout> {
     let mut parts = head.lines().next().unwrap_or("").split(' ');
     let method = parts.next();
     let target = parts.next().unwrap_or("");
-    let path = target.split('?').next().unwrap_or("");
-    method == Some("GET") && path == PATH
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    (method == Some("GET") && path == PATH).then(|| Layout::from_query(query))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wants_motion(head: &str) -> bool {
+        motion_layout(head).is_some()
+    }
 
     #[test]
     fn routes_only_motion_get() {
@@ -159,6 +166,14 @@ mod tests {
         assert!(!wants_motion("POST /v1/motion HTTP/1.1\r\n\r\n"));
         assert!(!wants_motion("GET /v1/motions HTTP/1.1\r\n\r\n"));
         assert!(!wants_motion(""));
+        assert_eq!(
+            motion_layout("GET /v1/motion HTTP/1.1\r\n\r\n"),
+            Some(Layout::Controls)
+        );
+        assert_eq!(
+            motion_layout("GET /v1/motion?bands=64 HTTP/1.1\r\n\r\n"),
+            Some(Layout::Spectrum)
+        );
     }
 
     #[test]

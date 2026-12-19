@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use pulsar_motion::{Access, SharedAccess};
 
-use pulsar_motion::wire::{HEADER, Kind, Packet};
+use pulsar_motion::wire::{HEADER, Kind, Packet, SPECTRUM_VERSION};
 
 fn connect(port: u16, path: &str) -> TcpStream {
     let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
@@ -26,11 +26,19 @@ fn head(s: &mut TcpStream) -> String {
 }
 
 fn packet(s: &mut TcpStream) -> Packet {
-    let mut header = [0u8; HEADER];
-    s.read_exact(&mut header).unwrap();
-    let mut body = vec![0u8; usize::from(header[HEADER - 1]) * 10];
+    let mut all = vec![0u8; HEADER];
+    s.read_exact(&mut all).unwrap();
+    let count = usize::from(all[HEADER - 1]);
+    let stride = if all[2] == SPECTRUM_VERSION {
+        let mut width = [0u8; 1];
+        s.read_exact(&mut width).unwrap();
+        all.push(width[0]);
+        10 + usize::from(width[0])
+    } else {
+        10
+    };
+    let mut body = vec![0u8; count * stride];
     s.read_exact(&mut body).unwrap();
-    let mut all = header.to_vec();
     all.extend_from_slice(&body);
     Packet::decode(&all).expect("packet").0
 }
@@ -119,4 +127,33 @@ fn refuses_peers_outside_the_allow_list() {
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut b = [0u8; 1];
     assert!(matches!(s.read(&mut b), Ok(0) | Err(_)));
+}
+
+#[test]
+fn a_listener_that_asks_for_bands_gets_them_and_others_do_not() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let tap = pulsar_motion::serve_on(listener, SharedAccess::default()).unwrap();
+    let mut legacy = connect(port, "/v1/motion");
+    let mut spectrum = connect(port, "/v1/motion?bands=64");
+    assert!(head(&mut legacy).starts_with("HTTP/1.1 200"));
+    assert!(head(&mut spectrum).starts_with("HTTP/1.1 200"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !tap.listening() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    tap.configure(48_000, 2, 16);
+    feed_paced(&tap, 10);
+    let mut p = packet(&mut spectrum);
+    while p.kind != Kind::Frames {
+        p = packet(&mut spectrum);
+    }
+    assert_eq!(p.bands.len(), p.frames.len());
+    let mut p = packet(&mut legacy);
+    while p.kind != Kind::Frames {
+        p = packet(&mut legacy);
+    }
+    assert!(p.bands.is_empty());
+    assert_eq!(p.frames.len(), 5);
 }
