@@ -5,6 +5,40 @@ use std::time::Duration;
 pub const PATH: &str = "/v1/player";
 const POLL: Duration = Duration::from_secs(2);
 const BACKOFF: Duration = Duration::from_secs(15);
+const GRACE: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Outage {
+    failures: u32,
+    since: Option<Duration>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Verdict {
+    pub first: bool,
+    pub clear: bool,
+    pub wait: Duration,
+}
+
+impl Outage {
+    pub fn recover(&mut self) -> bool {
+        let was = self.failures > 0;
+        *self = Self::default();
+        was
+    }
+
+    pub fn fail(&mut self, now: Duration) -> Verdict {
+        let since = *self.since.get_or_insert(now);
+        let first = self.failures == 0;
+        let wait = POLL.saturating_mul(1 << self.failures.min(4)).min(BACKOFF);
+        self.failures = self.failures.saturating_add(1);
+        Verdict {
+            first,
+            clear: now.saturating_sub(since) >= GRACE,
+            wait,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -93,21 +127,35 @@ pub fn spawn(server: &str, token: &str, shared: Shared) {
                 .http_status_as_error(true)
                 .build()
                 .into();
-            let mut failing = false;
+            let start = std::time::Instant::now();
+            let mut outage = Outage::default();
+            let mut cleared = false;
             loop {
                 match fetch(&agent, &url, token.as_deref()) {
                     Ok(view) => {
-                        failing = false;
+                        if outage.recover() {
+                            crate::logfile::info(&format!("station media {url}: recovered"));
+                        }
+                        cleared = false;
                         shared.set(now_playing(&view));
                         std::thread::sleep(POLL);
                     }
                     Err(e) => {
-                        if !failing {
-                            crate::logfile::info(&format!("station media {url}: {e}"));
+                        let verdict = outage.fail(start.elapsed());
+                        if verdict.first {
+                            crate::logfile::info(&format!(
+                                "station media {url}: {e}; keeping last state for {}s",
+                                GRACE.as_secs()
+                            ));
                         }
-                        failing = true;
-                        shared.set(None);
-                        std::thread::sleep(BACKOFF);
+                        if verdict.clear && !cleared {
+                            crate::logfile::info(&format!(
+                                "station media {url}: still failing ({e}); clearing now playing"
+                            ));
+                            shared.set(None);
+                            cleared = true;
+                        }
+                        std::thread::sleep(verdict.wait);
                     }
                 }
             }
@@ -187,6 +235,27 @@ mod tests {
         let mut empty = view("idle", "");
         empty.artist.clear();
         assert_eq!(now_playing(&empty), None);
+    }
+
+    #[test]
+    fn transient_errors_keep_the_last_state_and_back_off() {
+        let mut o = Outage::default();
+        let s = Duration::from_secs;
+        let v = o.fail(s(100));
+        assert!(v.first && !v.clear);
+        assert_eq!(v.wait, s(2));
+        assert_eq!(o.fail(s(102)).wait, s(4));
+        assert_eq!(o.fail(s(106)).wait, s(8));
+        let v = o.fail(s(114));
+        assert!(!v.first && !v.clear);
+        assert_eq!(v.wait, s(15));
+        assert!(!o.fail(s(129)).clear);
+        assert!(o.fail(s(130)).clear);
+        assert!(o.recover());
+        assert!(!o.recover());
+        let v = o.fail(s(200));
+        assert!(v.first && !v.clear);
+        assert_eq!(v.wait, s(2));
     }
 
     #[test]
