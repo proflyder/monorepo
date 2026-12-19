@@ -233,13 +233,19 @@ pub fn lock_target(configured: Option<&Path>) -> Option<LockTarget> {
     choose_lock_target(configured, None, dir)
 }
 
-pub fn apply_lock(target: &LockTarget) -> anyhow::Result<()> {
+pub fn apply_lock(target: &LockTarget, image: &Path) -> anyhow::Result<()> {
     #[cfg(windows)]
-    if let LockTarget::User(path) = target {
-        crate::lockscreen::windows_lock::set_user_image(path)
-            .map_err(|e| anyhow::anyhow!("LockScreen.SetImageFileAsync: {e}"))?;
+    match target {
+        LockTarget::User(_) => crate::lockscreen::windows_lock::set_user_image(image)
+            .map_err(|e| anyhow::anyhow!("LockScreen.SetImageFileAsync: {e}"))?,
+        LockTarget::Machine(_) => crate::lockscreen::windows_lock::point_csp(image).map_err(|e| {
+            anyhow::anyhow!(
+                "PersonalizationCSP: {e} (run bulb-engine.exe lockscreen-setup as administrator to let users update it)"
+            )
+        })?,
+        LockTarget::File(_) => {}
     }
-    let _ = target;
+    let _ = (target, image);
     Ok(())
 }
 
@@ -260,6 +266,11 @@ pub fn lock_setup(remove: bool) -> anyhow::Result<()> {
         .status()?;
     anyhow::ensure!(status.success(), "icacls failed: {status}");
     windows_lock::install_csp(&path).map_err(|e| anyhow::anyhow!("{e} (run as administrator)"))?;
+    let status = windows_lock::grant_users_csp()?;
+    anyhow::ensure!(
+        status.success(),
+        "granting users write access to PersonalizationCSP failed: {status}"
+    );
     crate::logfile::say(&format!("lock screen policy points to {}", path.display()));
     Ok(())
 }

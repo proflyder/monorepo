@@ -729,6 +729,7 @@ pub fn hud(
 }
 
 pub struct ClockInput<'a> {
+    pub show_time: bool,
     pub time: &'a str,
     pub date: &'a str,
     pub weather: Option<&'a WeatherView>,
@@ -840,70 +841,72 @@ pub fn clock(
     let f = metrics.font;
     let mut rows: Vec<(f32, Block)> = Vec::new();
     let mut y = 0.;
-    let time_style = TextStyle {
-        face: Face::Display,
-        size: metrics.clock,
-        line: metrics.clock * 0.95,
-        weight: 200,
-        spacing: 0.02,
-    };
-    let mut row = Block {
-        w: m.width(input.time, &time_style),
-        h: time_style.line,
-        ..Block::default()
-    };
-    row.text(
-        0.,
-        0.,
-        input.time,
-        time_style,
-        WHITE,
-        &[
-            glow(Rgba::tint(tint, 0.45), 18.),
-            glow(Rgba::tint(tint, 0.18), 48.),
-        ],
-    );
-    rows.push((y, row));
-    y += time_style.line + 0.75 * f;
-    let date_style = mono(f, 1., 0.34);
-    let date = upper(input.date);
-    let dash = 2.4 * f;
-    let gap = 0.9 * f;
-    let dw = m.width(&date, &date_style);
-    let mut row = Block {
-        w: dash + gap + dw,
-        h: date_style.line,
-        ..Block::default()
-    };
-    let (dash_x, text_x) = if right {
-        (dw + gap, 0.)
-    } else {
-        (0., dash + gap)
-    };
-    let line_y = (0.7 * f).round() - 0.5;
-    row.glow(
-        Op::Fill {
-            rect: Rect {
-                x: dash_x,
-                y: line_y,
-                w: dash,
-                h: 1.,
+    if input.show_time {
+        let time_style = TextStyle {
+            face: Face::Display,
+            size: metrics.clock,
+            line: metrics.clock * 0.95,
+            weight: 200,
+            spacing: 0.02,
+        };
+        let mut row = Block {
+            w: m.width(input.time, &time_style),
+            h: time_style.line,
+            ..Block::default()
+        };
+        row.text(
+            0.,
+            0.,
+            input.time,
+            time_style,
+            WHITE,
+            &[
+                glow(Rgba::tint(tint, 0.45), 18.),
+                glow(Rgba::tint(tint, 0.18), 48.),
+            ],
+        );
+        rows.push((y, row));
+        y += time_style.line + 0.75 * f;
+        let date_style = mono(f, 1., 0.34);
+        let date = upper(input.date);
+        let dash = 2.4 * f;
+        let gap = 0.9 * f;
+        let dw = m.width(&date, &date_style);
+        let mut row = Block {
+            w: dash + gap + dw,
+            h: date_style.line,
+            ..Block::default()
+        };
+        let (dash_x, text_x) = if right {
+            (dw + gap, 0.)
+        } else {
+            (0., dash + gap)
+        };
+        let line_y = (0.7 * f).round() - 0.5;
+        row.glow(
+            Op::Fill {
+                rect: Rect {
+                    x: dash_x,
+                    y: line_y,
+                    w: dash,
+                    h: 1.,
+                },
+                top: Rgba::tint(tint, 0.8),
+                bottom: Rgba::tint(tint, 0.8),
             },
-            top: Rgba::tint(tint, 0.8),
-            bottom: Rgba::tint(tint, 0.8),
-        },
-        &[glow(Rgba::tint(tint, 0.9), 6.)],
-    );
-    row.text(
-        text_x,
-        0.,
-        &date,
-        date_style,
-        Rgba::tint(tint, 0.95),
-        &[glow(Rgba::tint(tint, 0.5), 8.)],
-    );
-    rows.push((y, row));
-    y += date_style.line;
+            &[glow(Rgba::tint(tint, 0.9), 6.)],
+        );
+        row.text(
+            text_x,
+            0.,
+            &date,
+            date_style,
+            Rgba::tint(tint, 0.95),
+            &[glow(Rgba::tint(tint, 0.5), 8.)],
+        );
+        rows.push((y, row));
+        y += date_style.line;
+    }
     if let Some(snap) = input.snap {
         let style = mono(f * 0.82, 1.55, 0.2);
         let mut row = Block {
@@ -917,7 +920,9 @@ pub fn clock(
         y += style.line;
     }
     if let Some(w) = input.weather {
-        y += 1.6 * f;
+        if !rows.is_empty() {
+            y += 1.6 * f;
+        }
         let base = mono(f, 1.3, 0.12);
         let temp_style = TextStyle {
             face: Face::Display,
@@ -1357,6 +1362,7 @@ pub mod tests {
         let snap = Snapshot::parse(ALERTS.as_bytes()).unwrap();
         let w = weather_view(snap.weather.as_ref().unwrap());
         let input = ClockInput {
+            show_time: true,
             time: "14:05",
             date: "пятница, 18 декабря",
             weather: Some(&w),

@@ -1,8 +1,11 @@
+use bulb_engine::audio::Silent;
 use bulb_engine::config::Config;
+use bulb_engine::engine::{CLOCK_SLOT, Engine, HUD_SLOT};
 use bulb_engine::fetch::Shared;
 use bulb_engine::hud::data::Snapshot;
 use bulb_engine::hud::text::Fonts;
 use bulb_engine::snapshot::{self, Options};
+use bulb_engine::stage::Viewport;
 
 const ALERTS: &str = include_str!("../../tests/fixtures/hud-alerts.json");
 
@@ -66,4 +69,72 @@ fn renders_offscreen_when_an_adapter_exists() {
     let bytes = std::fs::read(&path).unwrap();
     assert_eq!(&bytes[1..4], b"PNG");
     std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn rebuild_keeps_every_layer() {
+    let Ok(gpu) = pollster::block_on(bulb_engine::host::gpu::open(
+        bulb_engine::host::gpu::instance(),
+        None,
+    )) else {
+        eprintln!("skipped: no GPU adapter");
+        return;
+    };
+    let shared = Shared::new(true);
+    shared.record(
+        Snapshot::parse(ALERTS.as_bytes()),
+        bulb_engine::fetch::unix_now(),
+    );
+    let mut engine = Engine::new(Config::default(), Box::new(Silent), shared, Fonts::system());
+    let format = wgpu::TextureFormat::Bgra8Unorm;
+    let v = Viewport {
+        width: 2560,
+        height: 1440,
+        dpr: 1.,
+    };
+    let mut now = 1.;
+    let first = engine.attach(&gpu.device, format);
+    engine.panels(first, &gpu.device, &gpu.queue, v, now, false);
+    assert!(engine.has_panel(first, HUD_SLOT));
+    assert!(engine.has_panel(first, CLOCK_SLOT));
+    for _ in 0..3 {
+        now += 5.;
+        engine.detach(first);
+        let next = engine.attach(&gpu.device, format);
+        engine.panels(next, &gpu.device, &gpu.queue, v, now, false);
+        assert!(engine.has_panel(next, HUD_SLOT));
+        assert!(engine.has_panel(next, CLOCK_SLOT));
+    }
+}
+
+#[test]
+fn lock_snapshot_keeps_weather_without_the_clock() {
+    let Ok(gpu) = pollster::block_on(bulb_engine::host::gpu::open(
+        bulb_engine::host::gpu::instance(),
+        None,
+    )) else {
+        eprintln!("skipped: no GPU adapter");
+        return;
+    };
+    let shared = Shared::new(true);
+    shared.record(
+        Snapshot::parse(ALERTS.as_bytes()),
+        bulb_engine::fetch::unix_now(),
+    );
+    let mut engine = Engine::new(Config::default(), Box::new(Silent), shared, Fonts::system());
+    engine.show_clock = false;
+    assert!(
+        engine
+            .contents(bulb_engine::fetch::unix_now())
+            .weather
+            .is_some()
+    );
+    let view = engine.attach(&gpu.device, wgpu::TextureFormat::Bgra8Unorm);
+    let v = Viewport {
+        width: 2560,
+        height: 1440,
+        dpr: 1.,
+    };
+    engine.panels(view, &gpu.device, &gpu.queue, v, 1., true);
+    assert!(engine.has_panel(view, CLOCK_SLOT));
 }

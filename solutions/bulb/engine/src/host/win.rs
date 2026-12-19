@@ -146,6 +146,17 @@ fn monitor_rect(hwnd: HWND) -> Option<Rect> {
     ))
 }
 
+fn window_rect(hwnd: HWND) -> Option<Rect> {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(hwnd, &raw mut r) }.ok()?;
+    Some(Rect::new(
+        r.left,
+        r.top,
+        (r.right - r.left).max(0) as u32,
+        (r.bottom - r.top).max(0) as u32,
+    ))
+}
+
 fn shell_window(hwnd: HWND) -> bool {
     matches!(
         class_of(hwnd).as_str(),
@@ -264,6 +275,15 @@ impl Desktop for WinDesktop {
         let target = self
             .target
             .ok_or_else(|| anyhow::anyhow!("no Progman window"))?;
+        let parent = window_rect(target.parent);
+        if !plan::parent_fits(parent, monitor) {
+            self.target = None;
+            self.children.clear();
+            anyhow::bail!(
+                "desktop parent {} {parent:?} does not cover monitor {monitor:?}",
+                class_of(target.parent)
+            );
+        }
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
             let style = (style & !(WS_POPUP.0 | WS_CAPTION.0 | WS_THICKFRAME.0))

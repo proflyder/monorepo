@@ -136,6 +136,14 @@ impl Engine {
         }
     }
 
+    #[must_use]
+    pub fn has_panel(&self, id: ViewId, slot: usize) -> bool {
+        self.views
+            .get(id)
+            .and_then(Option::as_ref)
+            .is_some_and(|v| v.renderer.panel_size(slot).is_some())
+    }
+
     pub fn set_media(&mut self, media: media::Shared) {
         self.media = Some(media);
     }
@@ -215,7 +223,7 @@ impl Engine {
             v.snap.clone_from(&self.snapshot_stamp);
             v
         });
-        let weather = (self.config.weather.enabled && self.show_clock)
+        let weather = (self.config.weather.enabled && self.config.clock.enabled)
             .then(|| {
                 link.data
                     .as_ref()
@@ -272,7 +280,8 @@ impl Engine {
         let tint_bits: Vec<u32> = self.tint.iter().map(|x| x.to_bits()).collect();
         let size = [v.width, v.height, v.dpr.to_bits(), scale.to_bits()];
         let hud_key = key(&contents.hud, &[tint_bits.clone(), size.to_vec()].concat());
-        let clock_input = (self.show_clock).then(|| {
+        let show_time = self.show_clock;
+        let clock_input = (show_time || contents.weather.is_some()).then(|| {
             (
                 contents.time.clone(),
                 contents.date.clone(),
@@ -283,7 +292,7 @@ impl Engine {
         let right = self.config.clock_corner().right();
         let hud_right = self.config.hud.corner.right();
         let clock_key = key(
-            &(&clock_input, right),
+            &(&clock_input, show_time, right),
             &[tint_bits.clone(), size.to_vec()].concat(),
         );
         let track_key = key(&contents.track, &[tint_bits, size.to_vec()].concat());
@@ -307,6 +316,7 @@ impl Engine {
                     .as_ref()
                     .and_then(|(time, date, weather, snap)| {
                         let input = ClockInput {
+                            show_time,
                             time,
                             date,
                             weather: weather.as_ref(),
