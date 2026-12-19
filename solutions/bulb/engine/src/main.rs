@@ -275,7 +275,11 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
             platform::report_memory();
             let poller = Poller::start(&config);
             let src = source(&config, silent);
-            let media = config.media.enabled.then(platform::now_playing).flatten();
+            let media = config
+                .media
+                .enabled
+                .then(|| platform::now_playing(&config.server.url, config.token()))
+                .flatten();
             let mut engine = Engine::new(config, src, poller.shared.clone(), Fonts::system());
             if let Some(m) = media {
                 engine.set_media(m);
