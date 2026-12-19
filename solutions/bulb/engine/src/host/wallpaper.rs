@@ -21,6 +21,13 @@ pub trait Desktop {
     fn shows_adopted(&self) -> bool {
         false
     }
+    fn layout_event(&mut self) -> Option<&'static str> {
+        None
+    }
+    fn reposition(&mut self, window: &Window, monitor: &Monitor) -> anyhow::Result<()> {
+        move_window(window, monitor);
+        Ok(())
+    }
 }
 
 pub struct WallpaperHost {
@@ -36,6 +43,7 @@ struct Screen {
     rect: Rect,
     occluded: bool,
     active: bool,
+    repositioned: bool,
 }
 
 struct App {
@@ -53,12 +61,59 @@ struct App {
     rebuilds: ChangeLog,
     failures: ChangeLog,
     layout: plan::LayoutWatch,
+    events: plan::EventWatch,
 }
 
 fn monitor_rect(m: &MonitorHandle) -> Rect {
     let p = m.position();
     let s = m.size();
     Rect::new(p.x, p.y, s.width, s.height)
+}
+
+#[cfg(target_os = "macos")]
+fn monitor_id(m: &MonitorHandle) -> u64 {
+    use winit::platform::macos::MonitorHandleExtMacOS;
+    u64::from(m.native_id())
+}
+
+#[cfg(windows)]
+fn monitor_id(m: &MonitorHandle) -> u64 {
+    use winit::platform::windows::MonitorHandleExtWindows;
+    m.hmonitor() as u64
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn monitor_id(_: &MonitorHandle) -> u64 {
+    0
+}
+
+#[cfg(target_os = "macos")]
+fn move_window(window: &Window, info: &Monitor) {
+    use winit::dpi::{LogicalPosition, LogicalSize};
+    let f = plan::points_frame(info);
+    window.set_outer_position(LogicalPosition::new(f.x, f.y));
+    let _ = window.request_inner_size(LogicalSize::new(f.w, f.h));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn move_window(window: &Window, info: &Monitor) {
+    use winit::dpi::{PhysicalPosition, PhysicalSize};
+    window.set_outer_position(PhysicalPosition::new(info.rect.x, info.rect.y));
+    let _ = window.request_inner_size(PhysicalSize::new(info.rect.w, info.rect.h));
+}
+
+fn window_frame(window: &Window) -> Option<Rect> {
+    let p = window.outer_position().ok()?;
+    let s = window.outer_size();
+    Some(Rect::new(p.x, p.y, s.width, s.height))
+}
+
+fn on_its_screen(window: &Window, info: &Monitor) -> bool {
+    let frame_ok = window_frame(window).is_some_and(|f| plan::frame_matches(f, info.rect));
+    let screen_ok = window
+        .current_monitor()
+        .is_some_and(|m| plan::frame_matches(monitor_rect(&m), info.rect));
+    frame_ok && screen_ok
 }
 
 #[cfg(target_os = "macos")]
@@ -94,6 +149,7 @@ fn describe(event_loop: &ActiveEventLoop) -> Vec<(MonitorHandle, Monitor)> {
         .into_iter()
         .map(|m| {
             let info = Monitor {
+                id: monitor_id(&m),
                 rect: monitor_rect(&m),
                 scale: m.scale_factor(),
             };
@@ -178,6 +234,7 @@ impl App {
                 rect: info.rect,
                 occluded: false,
                 active: true,
+                repositioned: false,
             });
         }
         if let Some(gpu) = &self.gpu {
@@ -213,24 +270,29 @@ impl App {
         let status = self.desktop.poll();
         let seen: Vec<Monitor> = describe(event_loop).into_iter().map(|(_, m)| m).collect();
         let now = self.now();
-        let changed = self.layout.changed(
-            &self.monitors,
-            &seen,
-            now,
-            crate::platform::displays_asleep(),
-        );
+        let asleep = crate::platform::displays_asleep();
+        let changed = self.layout.changed(&self.monitors, &seen, now, asleep);
         if woke {
             self.desktop.resumed();
         }
-        if let Some(reason) =
-            plan::rebuild_reason(self.screens.is_empty(), status.rebuild, changed, woke)
-        {
+        if let Some(event) = self.desktop.layout_event() {
+            crate::logfile::info(&format!(
+                "wallpaper: {event}, rebuild in {}s",
+                plan::LAYOUT_SETTLE_SECS
+            ));
+            self.events.note(event, now);
+        }
+        let reason = plan::rebuild_reason(self.screens.is_empty(), status.rebuild, changed, woke)
+            .or_else(|| self.events.due(now).map(plan::Rebuild::Event))
+            .or_else(|| (!asleep && self.misplaced()).then_some(plan::Rebuild::Misplaced));
+        if let Some(reason) = reason {
             let note = format!("wallpaper rebuild: {}", reason.label());
             if self.rebuilds.fresh(&note) {
                 crate::logfile::info(&note);
             }
             match self.build(event_loop) {
                 Ok(()) => {
+                    self.events = plan::EventWatch::default();
                     self.rebuilds = ChangeLog::default();
                     self.failures = ChangeLog::default();
                 }
@@ -251,6 +313,32 @@ impl App {
             s.active = *active;
         }
         self.engine.set_occluded(decision.all_idle);
+    }
+
+    fn misplaced(&mut self) -> bool {
+        let mut rebuild = false;
+        for (i, s) in self.screens.iter_mut().enumerate() {
+            let Some(info) = self.monitors.get(i) else {
+                return true;
+            };
+            match plan::placement(on_its_screen(&s.window, info), s.repositioned) {
+                plan::Placement::Fine => s.repositioned = false,
+                plan::Placement::Rebuild => rebuild = true,
+                plan::Placement::Reposition => {
+                    crate::logfile::info(&format!(
+                        "wallpaper window {i} at {:?} is off its screen {:?}, repositioning",
+                        window_frame(&s.window),
+                        info.rect
+                    ));
+                    s.repositioned = true;
+                    if let Err(e) = self.desktop.reposition(&s.window, info) {
+                        crate::logfile::error(&format!("reposition failed: {e:#}"));
+                        rebuild = true;
+                    }
+                }
+            }
+        }
+        rebuild
     }
 
     fn draw_all(&mut self) {
@@ -383,6 +471,7 @@ impl DesktopHost for WallpaperHost {
             rebuilds: ChangeLog::default(),
             failures: ChangeLog::default(),
             layout: plan::LayoutWatch::default(),
+            events: plan::EventWatch::default(),
         };
         event_loop.run_app(&mut app)?;
         app.error.map_or(Ok(()), Err)
