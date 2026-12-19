@@ -83,7 +83,7 @@
   `schedule`). Нужны два события — два тонких файла-обёртки, вызывающих один
   reusable `_*.yml` (`on: workflow_call`); общие шаги — composite action в
   `.github/actions/<name>/`.
-- Вся логика живёт в reusable (`_ci.yml`, `_deploy-home.yml`, `_pin.yml`,
+- Вся логика живёт в reusable (`_ci.yml`, `_deploy-home.yml`, `_publish-images.yml`,
   `_station-deploy.yml`, `_android.yml`, `_android-release.yml`, `_cleanup.yml`,
   `_unit.yml`, `_native.yml`, ...). Внутри reusable нельзя ветвиться по
   `github.event_name` (это событие вызывающего файла) — вызывающий передаёт

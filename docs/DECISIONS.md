@@ -257,20 +257,24 @@
     Tunnel) — только `/repository/*` с лимитами; UI/REST — за allow-list. У CI
     только роль чтения. Без `NEXUS_HOST`/секрета (форки) или при недоступном
     Nexus сборка идёт напрямую.
-53. **Чувствительная инфраструктура — pull-based GitOps на Flux.** Только
-    source/kustomize/helm-controller, read-only deploy key из OpenBao; у CI
+53. **Чувствительная инфраструктура — pull-based GitOps на Flux.** Bootstrap —
+    source/kustomize/helm-controller, read-only deploy key из OpenBao; image
+    и notification controllers Flux ставит сам (решение 76); у CI
     нет admin-доступа к кластеру. Cloudflare DNS — ручной шаг.
-54. **Все деплой-юниты приложений катит Flux, CI только пинует digest'ы.**
-    Job `pins` проверяет provenance и коммитит digest в ветку
-    `deploy/home-apps`; Flux читает её как `ConfigMap/home-app-images`. У CI
+54. **Все деплой-юниты приложений катит Flux, CI только публикует версии.**
+    Job `publish` проверяет provenance `tree-<hash>` и ставит тег
+    `1.0.<число коммитов develop>`; Flux image automation (решение 76)
+    пишет digest в ветку `deploy/home-apps`; Flux читает её как
+    `ConfigMap/home-app-images`. У CI
     нет VPN/OpenBao/kubeconfig на этом пути. Режимы исполнителей — в
     Git-патче, не side effect деплоя. Откат — `flux suspend` + revert pins;
     PVC несут `kustomize.toolkit.fluxcd.io/prune: disabled`.
 55. **Входящего доступа CI в K3s нет.** `deploy-home` не применяет объекты
-    (jobs: `plan`, `pins`, `warm-*`, `native-release`, `deploy-station`).
+    (jobs: `plan`, `publish`, `notify-flux`, `warm-*`, `native-release`,
+    `deploy-station`).
     VPN-группа `ci` и `443` остаются только для `deploy-station`. Аварийные
     admin-инструменты (`scheduler/deploy.sh`,
-    `external-secrets/deploy.sh`) сохранены; штатный путь — merge → pins → Flux.
+    `external-secrets/deploy.sh`) сохранены; штатный путь — merge → publish → Flux.
 56. **Wake word обучается только с нуля** (`--from-scratch`): дообучение во
     всех экспериментах ухудшало recall, малый LR и замороженный BatchNorm не
     помогают. Рецепт — `WAKE-WORD.md`.
@@ -513,3 +517,15 @@
     `workloads.hermes` в `runtime-values` (chart его уже не рендерит) и
     пакетов GHCR `hermes`/`hermes-config` — отдельным решением владельца
     (`PENDING.md`).
+76. **Образы сервисов тянет Flux image automation (2026-12).** На merge CI
+    только ставит тег `1.0.<N>` (N — `git rev-list --count --first-parent`
+    `develop`) на проверенный `tree-<hash>`. ImageRepository/ImagePolicy на
+    каждый образ (`filterTags ^1\.0\.[0-9]+$`, semver,
+    `digestReflectionPolicy: Always`) и ImageUpdateAutomation `home-app-pins`
+    пишут setter'ами в `deploy/home-apps`, не в защищённый `develop`;
+    отдельный deploy key с правом записи (`k8s/flux-system/git-deploy-key-write`),
+    read-only ключ остаётся у `flux-pins`. Принудительно — Receiver
+    `deploy-now` (`generic`, токен `k8s/flux-system/receiver-token`) через
+    публичный путь `/hook/` того же ingress; его зовут job `notify-flux`
+    после публикации и workflow `deploy-now`. Job `pins`, `_pin.yml`,
+    `pins.mjs` и режим образов `promote.mjs` удалены.

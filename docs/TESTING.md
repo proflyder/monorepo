@@ -206,9 +206,10 @@ python3 -m unittest discover -s . -p 'test_*.py' -v
 | `pull_request` в `develop` | `ci.yml` (публикует `ci-ok`) | `_ci.yml` |
 | `workflow_dispatch` (все юниты) | `ci-manual.yml` | `_ci.yml` |
 | `workflow_dispatch` (Android-релиз) | `android-release.yml` | `_android.yml` + `_android-release.yml` |
-| `push` в `develop` | `deploy-home.yml` | `_deploy-home.yml` → `_pin.yml`, `_native.yml`, `_station-deploy.yml` |
-| `workflow_dispatch` (допин develop) | `deploy-home-manual.yml` | `_deploy-home.yml` |
-| `workflow_dispatch` (пересборка) | `deploy-services.yml` | `_unit.yml`, `_pin.yml`, `_native.yml`, `_station-deploy.yml` |
+| `push` в `develop` | `deploy-home.yml` | `_deploy-home.yml` → `_publish-images.yml`, `_native.yml`, `_station-deploy.yml` |
+| `workflow_dispatch` (станция заново) | `deploy-home-manual.yml` | `_deploy-home.yml` |
+| `workflow_dispatch` (Flux сейчас) | `deploy-now.yml` | composite `flux-receiver` |
+| `workflow_dispatch` (пересборка) | `deploy-services.yml` | `_unit.yml`, `_publish-images.yml`, `_native.yml`, `_station-deploy.yml` |
 | `schedule` (уборка) | `cleanup.yml` | `_cleanup.yml` |
 | `workflow_dispatch` (уборка, dry run) | `cleanup-manual.yml` | `_cleanup.yml` |
 
@@ -340,18 +341,17 @@ Maven-часть `MODULE.bazel`).
 
 `ci-ok` (`if: always()`) — единственный required check `develop`: зелёный,
 только если все зависимые job'ы `success` или законно `skipped`
-(`platform/ci/ci_gate.mjs`). `deploy-home` ничего не собирает: `pins`
-продвигает проверенные `tree-<hash>` и коммитит digest'ы в `deploy/home-apps`,
+(`platform/ci/ci_gate.mjs`). `deploy-home` ничего не собирает: `publish`
+ставит проверенным `tree-<hash>` теги `1.0.<N>` и `develop`
+(`publish_images.mjs`), `notify-flux` зовёт Receiver, digest'ы в
+`deploy/home-apps` пишет Flux image automation,
 `native-release` ставит релизные теги, `deploy-station` ставит версию после
 approve (решения 36, 54, 55). `deploy-station` — job вызывающих файлов
 (`deploy-home.yml`, `deploy-home-manual.yml`), а не `_deploy-home.yml`:
-группа `deploy-home-plan` стоит на job `release` (plan, pins,
+группа `deploy-home-plan` стоит на job `release` (plan, publish,
 native-release, warm-*), поэтому ожидание approve держит только
-`deploy-home-station` и не блокирует следующие merge. Порядок записей в
-`deploy/home-apps` держит `deploy-home-plan`: в нём одновременно идёт один
-`release`, ожидающий не больше одного (более новый заменяет старый), а
-внутри запуска `pins` идёт с `max-parallel: 1`; сама запись — fetch, правка,
-push без force с повтором (`pins.mjs`). Релиз native-юнита запускают только его
+`deploy-home-station` и не блокирует следующие merge. В `deploy/home-apps`
+пишет только ImageUpdateAutomation, поэтому гонки записей между юнитами нет. Релиз native-юнита запускают только его
 собственные пути (`publish_when`, иначе `paths`); общие входы пересобирают и
 тестируют юнит без публикации. Job `native / version guard` в `_ci.yml`
 проверяет до merge, что вычисленная версия ещё не занята другим содержимым
@@ -362,11 +362,9 @@ push без force с повтором (`pins.mjs`). Релиз native-юнита
 `github.event.before`: группа `deploy-home-plan` отменяет ожидающий запуск при
 следующем merge, и его изменения иначе терялись бы. Поэтому юнит из
 отменённого деплоя попадает в дифф следующего merge, который его не
-трогал, и `tree-<hash>` нового коммита для него нет. Push-режим `pins`
-(`promote.mjs`, `resolveUnitHistory`) тогда берёт ближайший в
-first-parent истории `develop` коммит с собранным `tree-<hash>` всех
-образов юнита, если дифф от него до деплоя не роутится в юнит; иначе
-отказ, как раньше. Ручной
+трогал, и `tree-<hash>` нового коммита для него нет: `publish` такого
+юнита падает (`missing`), остальные юниты публикуются (`fail-fast: false`);
+версию юнита тогда даёт `deploy-services.yml`. Ручной
 `deploy-home-manual.yml` базой не служит — он частичный. Нет успешного
 запуска или API недоступен — `event.before`; база не предок HEAD или
 невалидна — `--all`. Job `plan` поэтому требует `actions: read`.

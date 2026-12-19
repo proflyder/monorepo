@@ -13,7 +13,6 @@ const IMAGE_NAME = /^[a-z0-9][a-z0-9._-]*$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const TREE = /^[0-9a-f]{40}$/;
 const COMMIT = /^[0-9a-f]{7,40}$/;
-export const PROMOTED_TAGS = ["develop"];
 
 export function treeTag(tree) {
   if (!TREE.test(String(tree || ""))) {
@@ -300,19 +299,6 @@ export async function deltaAffectsUnit({ exec, compute, base, commit, unit, nati
   };
 }
 
-export async function resolveUnitHistory({ exec, compute, images, tree, commit, unit, history }) {
-  return resolvePublishedHistory({
-    exec,
-    compute,
-    refs: uniqueImages(images).map(imageRef),
-    tree,
-    commit,
-    unit,
-    history,
-    native: false,
-  });
-}
-
 export async function resolveNativeHistory({ exec, compute, repository, tree, commit, unit, history }) {
   let ref;
   try {
@@ -362,22 +348,6 @@ async function resolvePublishedHistory({ exec, compute, refs, tree, commit, unit
   return { commit: entry.commit, tree: entry.tree, changed: delta.changed };
 }
 
-export async function prepareUnitHistory({ args, exec, compute = computeAffected }) {
-  try {
-    return await resolveUnitHistory({
-      exec,
-      compute,
-      images: args.images,
-      tree: args.tree,
-      commit: args.commit,
-      unit: args.unit,
-      history: args.history || readHistory(exec, args.historyLimit),
-    });
-  } catch (error) {
-    return { error: message(error) };
-  }
-}
-
 export async function prepareNativeHistory({ args, exec, compute = computeAffected }) {
   try {
     return await resolveNativeHistory({
@@ -410,309 +380,6 @@ export async function preparePrHead({ args, exec, compute = computeAffected, uni
   } catch (error) {
     return { error: message(error) };
   }
-}
-
-export function planPromotion({
-  images,
-  optionalImages = [],
-  tree,
-  commit,
-  repository,
-  exec,
-  history = [],
-  allowHistory = false,
-  allowPrHead = false,
-  prHead = null,
-  unitHistory = null,
-  unit = "",
-  pause = sleepSync,
-}) {
-  const tag = treeTag(tree);
-  if (!COMMIT.test(String(commit || ""))) {
-    throw new Error(`commit must be a git sha, got '${commit}'`);
-  }
-  signerIdentityPattern(repository);
-  const required = uniqueImages(images);
-  const optional = (optionalImages.length ? uniqueImages(optionalImages) : []).filter(
-    (image) => !required.includes(image),
-  );
-  const lineage = history.map(historyEntry);
-  const decisions = [];
-  const verified = [];
-  const tagSets = new Map();
-
-  const knownTags = (ref) => {
-    if (!tagSets.has(ref)) {
-      try {
-        tagSets.set(
-          ref,
-          new Set(
-            String(exec("crane", ["ls", ref]))
-              .split("\n")
-              .map((line) => line.trim())
-              .filter(Boolean),
-          ),
-        );
-      } catch {
-        tagSets.set(ref, null);
-      }
-    }
-    return tagSets.get(ref);
-  };
-
-  const resolveTag = (ref, candidateTag) => {
-    let digest;
-    try {
-      digest = parseDigest(exec("crane", ["digest", `${ref}:${candidateTag}`]));
-    } catch (error) {
-      return { error: "missing", detail: `${candidateTag} not found: ${message(error)}` };
-    }
-    if (!digest) {
-      return { error: "missing", detail: `${candidateTag} did not resolve to a sha256 digest` };
-    }
-    try {
-      exec("gh", verifyArgs({ repository, reference: `${ref}@${digest}` }));
-    } catch (error) {
-      return {
-        error: "unverified",
-        digest,
-        detail: `provenance check failed for ${candidateTag}: ${message(error)}`,
-      };
-    }
-    return { digest };
-  };
-
-  const resolveFromHistory = (ref) => {
-    const tags = knownTags(ref);
-    for (const entry of lineage) {
-      if (entry.tree === tree) {
-        continue;
-      }
-      const candidateTag = `tree-${entry.tree}`;
-      if (tags && !tags.has(candidateTag)) {
-        continue;
-      }
-      const resolved = resolveTag(ref, candidateTag);
-      if (!resolved.error) {
-        return { digest: resolved.digest, source: entry.commit, sourceTree: entry.tree };
-      }
-    }
-    return null;
-  };
-
-  const usablePrHead = () =>
-    prHead && !prHead.error && !prHead.affectsUnit ? prHead : null;
-
-  const deltaDetail = (head) =>
-    `from PR head ${String(head).slice(0, 12)}, delta to ${String(commit).slice(0, 12)} ` +
-    `does not affect ${unit || "the unit"}`;
-
-  const resolveFromPrHead = (ref) => {
-    const state = usablePrHead();
-    if (!state) {
-      return null;
-    }
-    const candidateTag = `tree-${state.tree}`;
-    const resolved = resolveTag(ref, candidateTag);
-    if (resolved.error) {
-      return {
-        error:
-          `${candidateTag} (PR #${state.number} head ${state.head.slice(0, 12)}): ` +
-          resolved.detail,
-      };
-    }
-    return {
-      digest: resolved.digest,
-      source: state.head,
-      sourceTree: state.tree,
-      detail: deltaDetail(state.head),
-    };
-  };
-
-  const resolveFromUnitHistory = (ref) => {
-    if (!unitHistory) {
-      return null;
-    }
-    if (unitHistory.error) {
-      return { error: `${tag} is not available; the unit history fallback failed: ${unitHistory.error}` };
-    }
-    const candidateTag = `tree-${unitHistory.tree}`;
-    const resolved = resolveTag(ref, candidateTag);
-    if (resolved.error) {
-      return { error: `${candidateTag} (${unitHistory.commit.slice(0, 12)}): ${resolved.detail}` };
-    }
-    return {
-      digest: resolved.digest,
-      source: unitHistory.commit,
-      sourceTree: unitHistory.tree,
-      detail:
-        `from ${unitHistory.commit.slice(0, 12)}, delta to ${String(commit).slice(0, 12)} ` +
-        `does not affect ${unit || "the unit"}`,
-    };
-  };
-
-  for (const [image, isOptional] of [
-    ...required.map((image) => [image, false]),
-    ...optional.map((image) => [image, true]),
-  ]) {
-    const ref = imageRef(image);
-    const fallback = isOptional || allowHistory;
-    const current = resolveTag(ref, tag);
-    let resolved = null;
-    let detail = current.detail;
-    if (!current.error) {
-      resolved = { digest: current.digest, source: commit, sourceTree: tree };
-    } else {
-      const steps = isOptional ? ["history", "pr-head"] : ["pr-head", "unit-history", "history"];
-      for (const step of steps) {
-        if (step === "pr-head" && allowPrHead) {
-          const fromPrHead = resolveFromPrHead(ref);
-          if (fromPrHead && fromPrHead.digest) {
-            resolved = fromPrHead;
-            break;
-          }
-          if (fromPrHead && fromPrHead.error) {
-            detail = fromPrHead.error;
-          }
-        }
-        if (step === "unit-history" && allowPrHead) {
-          const fromUnitHistory = resolveFromUnitHistory(ref);
-          if (fromUnitHistory && fromUnitHistory.digest) {
-            resolved = fromUnitHistory;
-            break;
-          }
-          if (fromUnitHistory && fromUnitHistory.error) {
-            detail = fromUnitHistory.error;
-          }
-        }
-        if (step === "history" && fallback) {
-          const previous = resolveFromHistory(ref);
-          if (previous) {
-            resolved = previous;
-            break;
-          }
-          detail = `${tag} is not available and no verified tree-<hash> exists in the last ${lineage.length} first-parent commits`;
-        }
-      }
-      if (!resolved && allowPrHead && prHead) {
-        if (prHead.error) {
-          detail = `${tag} is not available; the PR head fallback failed: ${prHead.error}`;
-        } else if (prHead.affectsUnit) {
-          detail =
-            `${tag} is not available; the delta from PR head ${prHead.head.slice(0, 12)} to ` +
-            `${String(commit).slice(0, 12)} changes ${unit || "this unit"} — bring develop ` +
-            "into the PR, wait for CI and merge again, or workflow_dispatch after the next merge";
-        }
-      }
-    }
-    if (!resolved) {
-      decisions.push({
-        image,
-        optional: isOptional,
-        status: current.error || "missing",
-        digest: current.digest || null,
-        detail,
-        source: null,
-      });
-      continue;
-    }
-    verified.push({ image, ref, digest: resolved.digest, source: resolved.source, optional: isOptional });
-    decisions.push({
-      image,
-      optional: isOptional,
-      status: "verified",
-      digest: resolved.digest,
-      source: resolved.source,
-      detail:
-        resolved.detail ??
-        (resolved.source === commit
-          ? "current tree"
-          : `newest verified build in history (tree-${resolved.sourceTree})`),
-    });
-  }
-
-  if (verified.length !== required.length + optional.length) {
-    let reason = "not every image is available and verified";
-    if (allowPrHead && prHead && !prHead.error && prHead.affectsUnit) {
-      reason =
-        `the delta from PR #${prHead.number} head ${prHead.head.slice(0, 12)} to ` +
-        `${String(commit).slice(0, 12)} changes ${unit || "this unit"} — bring develop into ` +
-        "the PR, wait for CI and merge again (or workflow_dispatch after the next merge)";
-    } else if (allowPrHead && prHead?.error) {
-      reason = `this tree has no verified build and the PR head fallback failed: ${prHead.error}`;
-    }
-    return {
-      mode: "build",
-      tag,
-      digests: {},
-      decisions,
-      reason,
-    };
-  }
-
-  for (const item of verified.filter((entry) => !entry.optional)) {
-    for (const destination of [String(commit), ...PROMOTED_TAGS]) {
-      try {
-        exec("crane", ["tag", `${item.ref}@${item.digest}`, destination]);
-        const actual = readTagAfterWrite(exec, `${item.ref}:${destination}`, { pause });
-        if (actual !== item.digest) {
-          throw new Error(`${destination} resolves to ${actual || "an unknown digest"}`);
-        }
-      } catch (error) {
-        decisions.find((entry) => entry.image === item.image).status = "tag-failed";
-        decisions.find((entry) => entry.image === item.image).detail =
-          `could not tag ${destination}: ${message(error)}`;
-        return {
-          mode: "build",
-          tag,
-          digests: {},
-          decisions,
-          reason: `tagging failed for ${item.image}`,
-        };
-      }
-    }
-    decisions.find((entry) => entry.image === item.image).status = "promoted";
-  }
-  for (const item of verified.filter((entry) => entry.optional)) {
-    decisions.find((entry) => entry.image === item.image).status = "reused";
-  }
-
-  return {
-    mode: "prebuilt",
-    tag,
-    digests: Object.fromEntries(verified.map((item) => [item.image, item.digest])),
-    decisions,
-  };
-}
-
-export function formatPrebuilt(digests) {
-  return Object.entries(digests)
-    .map(([image, digest]) => `${image}=${digest}`)
-    .join(",");
-}
-
-export function formatSummary(result) {
-  const lines = [`### image promotion (${result.tag})`, ""];
-  for (const decision of result.decisions) {
-    const digest = decision.digest ? ` \`${decision.digest}\`` : "";
-    const source =
-      decision.status === "verified" || decision.status === "promoted" || decision.status === "reused"
-        ? decision.source
-          ? ` (from ${String(decision.source).slice(0, 12)})`
-          : ""
-        : "";
-    const optional = decision.optional ? " [sibling]" : "";
-    const detail = decision.detail ? ` — ${decision.detail}` : "";
-    lines.push(`- \`${decision.image}\`${optional}: ${decision.status}${digest}${source}${detail}`);
-  }
-  lines.push("", `- path: \`${result.mode}\``);
-  if (result.mode !== "prebuilt") {
-    lines.push(
-      `- not deployable: ${result.reason || "promotion unavailable"}; ` +
-        "deploy-home does not build (DECISIONS 36)",
-    );
-  }
-  return `${lines.join("\n")}\n`;
 }
 
 const NATIVE_REPOSITORY = /^ghcr\.io\/[a-z0-9.-]+\/[a-z0-9._-]+$/;
@@ -1287,53 +954,6 @@ function appendFile(path, text) {
   fs.appendFileSync(path, text, "utf8");
 }
 
-export function runPromotion({
-  args,
-  exec,
-  env = process.env,
-  log = console.log,
-  prHead = null,
-  unitHistory = null,
-}) {
-  const repository = args.repository || env.GITHUB_REPOSITORY || "";
-  const optionalImages = args.optionalImages || [];
-  log(
-    `promoting ${uniqueImages(args.images).join(", ")}` +
-      `${optionalImages.length ? ` (+ siblings ${optionalImages.join(", ")})` : ""}` +
-      ` for tree ${args.tree} (${repository})`,
-  );
-  const wantsHistory = Boolean(args.allowHistory || optionalImages.length);
-  const history = wantsHistory
-    ? args.history || readHistory(exec, args.historyLimit)
-    : [];
-  const result = planPromotion({
-    images: args.images,
-    optionalImages,
-    tree: args.tree,
-    commit: args.commit,
-    repository,
-    exec,
-    history,
-    allowHistory: Boolean(args.allowHistory),
-    allowPrHead: Boolean(args.allowPrHead),
-    prHead,
-    unitHistory,
-    unit: args.unit || "",
-  });
-  log(formatSummary(result));
-  if (env.GITHUB_OUTPUT) {
-    appendFile(env.GITHUB_OUTPUT, `prebuilt_digests=${formatPrebuilt(result.digests)}\n`);
-    appendFile(env.GITHUB_OUTPUT, `mode=${result.mode}\n`);
-  }
-  if (env.GITHUB_ENV) {
-    appendFile(env.GITHUB_ENV, `IMAGE_PROMOTION=${result.mode}\n`);
-  }
-  if (env.GITHUB_STEP_SUMMARY) {
-    appendFile(env.GITHUB_STEP_SUMMARY, formatSummary(result));
-  }
-  return result;
-}
-
 export function spawnExec(command, args, options = {}) {
   const result = spawnSync(command, args, {
     encoding: "utf8",
@@ -1354,10 +974,7 @@ export async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   if (args.help) {
     console.log(
-      "usage: promote.mjs --images 'a b' [--optional-images 'c d'] " +
-        "[--allow-history] [--allow-pr-head --unit <id>] [--history-limit N] " +
-        "--tree <40-hex> --commit <sha> [--repository owner/repo] [--github-repository owner/repo]\n" +
-        "   or: promote.mjs --native --repository ghcr.io/owner/name --tree <40-hex> " +
+      "usage: promote.mjs --native --repository ghcr.io/owner/name --tree <40-hex> " +
         "--commit <sha> --version <vX.Y.Z> --tags '{version} latest' " +
         "[--allow-pr-head --unit <id>] --github-repository owner/repo\n" +
         "   or: promote.mjs --verify-native-releases --tree <40-hex> --native-units '<json>'\n" +
@@ -1389,11 +1006,7 @@ export async function main(argv = process.argv.slice(2)) {
     runNativePromotion({ args, exec: spawnExec, prHead, unitHistory });
     return 0;
   }
-  const unitHistory = args.allowPrHead
-    ? await prepareUnitHistory({ args, exec: spawnExec })
-    : null;
-  runPromotion({ args, exec: spawnExec, prHead, unitHistory });
-  return 0;
+  throw new Error("image promotion moved to publish_images.mjs; promote.mjs only handles --native and --verify-native-releases");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

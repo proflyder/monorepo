@@ -131,26 +131,37 @@ jobs:
     secrets:
       NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}
 
-  pin-images:
+  publish-images:
     needs: [select, build-images]
-    if: needs.select.outputs.image_units != '[]'
+    if: ${{ !cancelled() && needs.select.outputs.image_units != '[]' }}
     permissions:
-      contents: write
+      contents: read
       packages: write
       attestations: read
-      pull-requests: read
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         include: ${{ fromJSON(needs.select.outputs.image_units) }}
-    uses: ./.github/workflows/_pin.yml
+    uses: ./.github/workflows/_publish-images.yml
     with:
       unit: ${{ matrix.id }}
       images: ${{ matrix.images }}
-      optional_images: ${{ matrix.optional_images }}
-      allow_history: false
-      allow_pr_head: false
+
+  notify-flux:
+    needs: [select, publish-images]
+    if: ${{ !cancelled() && needs.publish-images.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/flux-receiver
+        with:
+          url: ${{ secrets.FLUX_RECEIVER_URL }}
+          reason: rebuild
 
   build-native:
     needs: select

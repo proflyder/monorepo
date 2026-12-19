@@ -6,15 +6,16 @@ on:
       mode:
         description: >-
           `push` is the post-merge release (a squash merge on develop);
-          `manual` re-pins the current develop and re-deploys an already
-          published station release. The caller states it — a called workflow
+          `manual` re-deploys an already published station release (service
+          images are pulled by Flux; force them with `deploy-now`). The caller states it — a called workflow
           cannot trust `github.event_name`, which describes the caller.
         required: true
         type: string
       units:
         description: >-
           `all` or a comma separated list of deployable unit ids (manual mode
-          only; a push always pins exactly the routed set).
+          only; only `pulsar` has an effect, service images go through
+          `deploy-now`).
         required: false
         default: all
         type: string
@@ -30,6 +31,8 @@ on:
       OPENBAO_ROLE:
         required: false
       NEXUS_CI_PASSWORD:
+        required: false
+      FLUX_RECEIVER_URL:
         required: false
     outputs:
       units:
@@ -415,27 +418,43 @@ jobs:
       push_tree_tag: false
       save_cache: true
 
-  pins:
-    name: pins ${{ matrix.id }}
+  publish:
+    name: publish ${{ matrix.id }}
     needs: plan
-    if: needs.plan.outputs.units != '[]' && needs.plan.outputs.units != ''
+    if: >-
+      inputs.mode == 'push' &&
+      needs.plan.outputs.units != '[]' &&
+      needs.plan.outputs.units != ''
     permissions:
-      contents: write
+      contents: read
       packages: write
       attestations: read
-      pull-requests: read
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.units) }}
-    uses: ./.github/workflows/_pin.yml
+    uses: ./.github/workflows/_publish-images.yml
     with:
       unit: ${{ matrix.id }}
       images: ${{ matrix.images }}
-      optional_images: ${{ matrix.optional_images }}
-      allow_history: ${{ inputs.mode == 'manual' }}
-      allow_pr_head: ${{ inputs.mode == 'push' }}
+
+  notify-flux:
+    name: notify flux
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: .github/actions
+
+      - uses: ./.github/actions/flux-receiver
+        with:
+          url: ${{ secrets.FLUX_RECEIVER_URL }}
+          reason: merge
 
   station-version:
     name: station version
@@ -480,7 +499,7 @@ jobs:
 
   report:
     name: deploy report
-    needs: [plan, native-release, pins, station-version]
+    needs: [plan, native-release, publish, notify-flux, station-version]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -498,5 +517,6 @@ jobs:
           node platform/ci/step_report.mjs --title deploy-home --report-only \
             --check "plan=plan" \
             --check "native-release=native release (promote by tree hash)" \
-            --check "pins=image pins" \
+            --check "publish=image release tags" \
+            --check "notify-flux=flux receiver" \
             --check "station-version=station version"

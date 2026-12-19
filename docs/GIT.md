@@ -94,7 +94,8 @@ Ruleset машинной ветки `deploy/home-apps` (`Deploy pins branch`):
 - обычный push не ограничен: в личном репозитории GitHub не позволяет
   добавить GitHub Actions в bypass, поэтому правило «пишет только CI» не
   выразить без отдельного deploy key. Писать в ветку может только владелец
-  и `pins` job; руками коммитить туда только для аварийного отката.
+  и Flux image automation (свой deploy key с правом записи); руками коммитить
+  туда только для аварийного отката.
 
 ## Локальная защита
 
@@ -127,9 +128,9 @@ git -c credential.helper= \
 
 ## Выкладка и откат
 
-- Релиз — `.github/workflows/deploy-home.yml` на push в `develop`: job `pins`
-  продвигает проверенные digest'ы затронутых юнитов в `deploy/home-apps`, а
-  Flux применяет манифесты из `develop`. Прямого доступа CI в K3s нет.
+- Релиз — `.github/workflows/deploy-home.yml` на push в `develop`: job `publish`
+  ставит версионные теги затронутым образам, Flux image automation пишет
+  digest'ы в `deploy/home-apps`, а Flux применяет манифесты из `develop`. Прямого доступа CI в K3s нет.
 - Режимы исполнения (`execute`, `shadow`, `control-*`) — Git-состояние в
   `scheduler/manifests/kustomization.yaml`; учения — `flux suspend` плюс
   admin-скрипт, затем `flux resume`.

@@ -9,3 +9,4 @@ resources:
   - vaultwarden.yaml
   - nexus.yaml
   - nexus-provision.yaml
+  - image-automation.yaml

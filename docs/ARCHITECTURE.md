@@ -143,7 +143,8 @@ OpenBao KV v2 secret/k8s/* ──► ESO ClusterSecretStore/openbao
 ветка <type>/<name> → PR → ci.yml (обёртка) → _ci.yml (units.mjs, reusable) → ci-ok
    → squash merge в develop
    → deploy-home.yml (push, обёртка) → _deploy-home.yml plan (units.mjs)
-        → pins job: verified digest → машинная ветка deploy/home-apps
+        → publish: verified tree-<hash> → теги 1.0.<N> и develop в GHCR → ping Receiver
+             → Flux image automation: setter → машинная ветка deploy/home-apps
              → Flux: ConfigMap/home-app-images → применяет workload из develop
         → deploy-station: Pulsar через HA (Environment Station)
 ```
@@ -152,8 +153,9 @@ OpenBao KV v2 secret/k8s/* ──► ESO ClusterSecretStore/openbao
   mcp-gateway, runtime, agent-host) применяет Flux из кластера: CI не входит в VPN, не
   читает OpenBao и не вызывает kubectl/helm. Откат — pins revert (или manifest
   revert), не `kubectl rollout undo`; аварийная заморозка — `flux suspend`.
-- `deploy-home` содержит только `plan`, `pins`, `warm-*`, `native-release` и
-  `deploy-station` (pins и станция — общие reusable `_pin.yml` /
+- `deploy-home` содержит только `plan`, `publish`, `notify-flux`, `warm-*`,
+  `native-release` и `deploy-station` (публикация и станция — общие reusable
+  `_publish-images.yml` /
   `_station-deploy.yml`, их же использует ручной `deploy-services.yml`).
   VPN-группа `ci` (только `tcp/443` до K3s) нужна `deploy-station`
   (`ci-pulsar`) и Android-джобам OIDC (`ci-android`).

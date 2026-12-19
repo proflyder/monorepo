@@ -1,0 +1,43 @@
+name: flux-receiver
+description: Ask the home Flux Receiver deploy-now to rescan the image repositories and run the image automation now.
+
+inputs:
+  url:
+    description: Full webhook URL of Receiver/deploy-now (repository secret FLUX_RECEIVER_URL)
+    required: false
+    default: ""
+  required:
+    description: Fail when the URL is missing or the call fails (deploy-now) instead of warning (post-merge ping)
+    required: false
+    default: "false"
+  reason:
+    description: Short label sent in the request body
+    required: false
+    default: ci
+
+runs:
+  using: composite
+  steps:
+    - name: Call the Flux receiver
+      shell: bash
+      env:
+        RECEIVER_URL: ${{ inputs.url }}
+        REQUIRED: ${{ inputs.required }}
+        REASON: ${{ inputs.reason }}
+      run: |
+        set -uo pipefail
+        report() {
+          if [[ "$REQUIRED" == "true" ]]; then
+            echo "::error title=flux receiver::$1"
+            exit 1
+          fi
+          echo "::warning title=flux receiver::$1; Flux still picks the release up on its 10m poll"
+          exit 0
+        }
+        [[ -n "$RECEIVER_URL" ]] || report "FLUX_RECEIVER_URL is not set"
+        [[ "$RECEIVER_URL" == https://*/hook/* ]] || report "FLUX_RECEIVER_URL is not an https …/hook/<digest> URL"
+        body=$(jq -cn --arg reason "$REASON" --arg run "$GITHUB_RUN_ID" '{reason: $reason, run: $run}')
+        status=$(curl -sS -o /dev/null -w '%{http_code}' --retry 3 --retry-delay 5 --retry-all-errors \
+          --max-time 20 -X POST -H 'Content-Type: application/json' --data "$body" "$RECEIVER_URL") || status=000
+        [[ "$status" == 200 ]] || report "receiver answered HTTP $status"
+        echo "- flux receiver: reconcile requested (\`$REASON\`)" >> "$GITHUB_STEP_SUMMARY"

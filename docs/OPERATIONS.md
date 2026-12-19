@@ -12,8 +12,8 @@
 `mise run units`.
 
 ```bash
-# пересчитать и запинить digest'ы (gh workflow run deploy-home-manual.yml
-# --ref develop -f units=…); применяет Flux, в кластер из CI ничего не катится
+# принудительно подтянуть последние версии образов: gh workflow run deploy-now.yml
+# (-f unit=…) или curl -fsS -X POST "$FLUX_RECEIVER_URL" (см. flux/README.md)
 mise run deploy scheduler --dry-run
 mise run deploy scheduler,ha-bridge --yes --watch
 mise run deploy all --yes

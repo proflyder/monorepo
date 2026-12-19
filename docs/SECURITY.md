@@ -218,8 +218,9 @@
 - Kubeconfig у CI нет: применение в кластере делает Flux in-cluster.
 - Образы неизменяемы и адресуются по digest; GHCR-пакеты должны быть
   публичными (pull без секрета), push выполняет job-scoped `GITHUB_TOKEN` в
-  CI-джобах, собирающих образ (unit/native), с `packages: write`; job `pins`
-  пишет только pins-ветку и имеет `contents: write`.
+  CI-джобах, собирающих образ (unit/native), с `packages: write`; ветку pins
+  пишет только Flux image automation своим deploy key, у CI на этом пути
+  только `contents: read`.
 - Секреты Environment `Station` (VPN p12/пароль,
   `OPENBAO_ADDR`, `OPENBAO_ROLE`) загружаются primary вручную через `gh`; в Git
   их нет. Приватные env приложений лежат в `secret/k8s/flux-system/app-settings`,

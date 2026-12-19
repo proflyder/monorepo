@@ -67,6 +67,8 @@
 | `k8s/currency-bot/cloudflared-tunnel` | Cloudflare Tunnel token (public Nexus route) | ESO → currency-bot |
 | `k8s/currency-bot/currency-bot` | currency bot `API_TOKEN` (also mcp-gateway currency tools) and `CHAT_ID` of the rates channel; `BOT_TOKEN` and `WEBHOOK_SECRET` are unused | ESO → currency-bot, home-assistant (`mcp-gateway-currency`) |
 | `k8s/flux-system/git-deploy-key` | Flux GitRepository read-only deploy key and pinned github.com host key | ESO → flux-system (GitRepository) |
+| `k8s/flux-system/git-deploy-key-write` | Flux image automation deploy key with write access (`identity`, `known_hosts`), pushes only `deploy/home-apps` | ESO → flux-system (`flux-pins-write`) |
+| `k8s/flux-system/receiver-token` | token of the Flux Receiver `deploy-now` (field `token`) | ESO → flux-system (`flux-receiver-token`) |
 | `k8s/flux-system/app-settings` | non-secret app env for Flux postBuild (`PVE_IP`, `HAOS_IP`, `STATION_IP`, `VPN_CT_IP`, `BB_CT_IP`, NodePorts, `HA_URL`, bb project/thread ids; `CURRENCY_WEBHOOK_URL` is unused) | ESO → flux-system (`flux-app-settings`) |
 | `k8s/flux-system/runtime-values` | приватные values релиза `runtime` без токенов (поле `values`: узел, storage, STT/TTS и exporter) | ESO → flux-system (`runtime-values`, `valuesFrom`) |
 | `k8s/flux-system/settings` | Flux deployment settings (`NEXUS_HOST`, `NEXUS_PUBLIC_HOST`, `NODE_LAN_IP`, `HOME_DOMAIN`, `LAN_CIDR`, `HAOS_ADDRESS`, `PVE_NODE_TARGET`) | ESO → flux-system (postBuild substitution) |

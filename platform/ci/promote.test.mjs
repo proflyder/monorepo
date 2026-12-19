@@ -7,8 +7,6 @@ import test from "node:test";
 import {
   expandTags,
   formatNativeSummary,
-  formatPrebuilt,
-  formatSummary,
   githubRepositoryFor,
   imageRef,
   manifestContent,
@@ -16,17 +14,14 @@ import {
   parseDigest,
   planNativePromotion,
   readTagAfterWrite,
-  planPromotion,
   preparePrHead,
   pullRequestForCommit,
   pullRequestNumber,
   readHistory,
   resolvePrHeadDelta,
-  resolveUnitHistory,
   resolveNativeHistory,
   deltaAffectsUnit,
   runNativePromotion,
-  runPromotion,
   sameManifestContent,
   signerIdentityPattern,
   treeTag,
@@ -72,6 +67,34 @@ const isGhVerify = (command) => command === "gh";
 function tagsWritten(calls) {
   return calls.filter(([command, action]) => command === "crane" && action === "tag");
 }
+
+
+const PR_HEAD = "c".repeat(40);
+const PR_HEAD_TREE = "d".repeat(40);
+const REF = imageRef("scheduler");
+
+function prHeadImageHandlers({ ref = REF, headTree = PR_HEAD_TREE, digest = DIGEST_A } = {}) {
+  const currentTag = `${ref}:tree-${TREE}`;
+  const headTag = `${ref}:tree-${headTree}`;
+  return [
+    [
+      (command, args) => command === "crane" && args[0] === "digest" && args[1] === currentTag,
+      new Error("MANIFEST_UNKNOWN: manifest unknown"),
+    ],
+    [
+      (command, args) => command === "crane" && args[0] === "digest" && args[1] === headTag,
+      digest,
+    ],
+    [isGhVerify, ""],
+    [isCraneTag, ""],
+    [isCraneDigest, digest],
+  ];
+}
+
+
+const PULSAR_REF = "ghcr.io/proflyder/pulsar-firmware";
+const BULB_REF = "ghcr.io/proflyder/bulb-engine-windows";
+
 
 test("treeTag requires the full git tree hash", () => {
   assert.equal(treeTag(TREE), `tree-${TREE}`);
@@ -120,61 +143,6 @@ test("verify args pin repository and the signing workflow identity", () => {
   assert.ok(!args.includes("--signer-repo"));
 });
 
-test("an existing, attested tree image is promoted without rebuilding", () => {
-  const treeRef = `ghcr.io/proflyder/scheduler:tree-${TREE}`;
-  const digestRef = `ghcr.io/proflyder/scheduler@${DIGEST_A}`;
-  const { calls, exec } = recorder([
-    [isDigestOf(treeRef), DIGEST_A],
-    [isGhVerify, ""],
-    [isCraneTag, ""],
-    [isCraneDigest, DIGEST_A],
-  ]);
-
-  const result = planPromotion({
-    images: ["scheduler"],
-    tree: TREE,
-    commit: COMMIT,
-    repository: REPO,
-    exec,
-  });
-
-  assert.equal(result.mode, "prebuilt");
-  assert.deepEqual(result.digests, { scheduler: DIGEST_A });
-  assert.deepEqual(tagsWritten(calls), [
-    ["crane", "tag", digestRef, COMMIT],
-    ["crane", "tag", digestRef, "develop"],
-  ]);
-  const firstTag = calls.findIndex(([command, action]) => command === "crane" && action === "tag");
-  const verify = calls.findIndex(([command]) => command === "gh");
-  assert.ok(verify >= 0 && verify < firstTag);
-  assert.equal(result.decisions[0].status, "promoted");
-  assert.deepEqual(
-    calls.filter(([command, action]) => command === "crane" && action === "digest")
-      .map((call) => call[2])
-      .slice(1),
-    [`ghcr.io/proflyder/scheduler:${COMMIT}`, "ghcr.io/proflyder/scheduler:develop"],
-  );
-});
-
-test("a missing tree tag falls back to the build path", () => {
-  const treeRef = `ghcr.io/proflyder/mcp-gateway:tree-${TREE}`;
-  const { calls, exec } = recorder([
-    [isDigestOf(treeRef), new Error("MANIFEST_UNKNOWN: manifest unknown")],
-  ]);
-  const result = planPromotion({
-    images: ["mcp-gateway"],
-    tree: TREE,
-    commit: COMMIT,
-    repository: REPO,
-    exec,
-  });
-  assert.equal(result.mode, "build");
-  assert.deepEqual(result.digests, {});
-  assert.equal(result.decisions[0].status, "missing");
-  assert.match(result.decisions[0].detail, /MANIFEST_UNKNOWN/);
-  assert.equal(tagsWritten(calls).length, 0);
-});
-
 test("readHistory parses first-parent commit/tree pairs newest-first", () => {
   const older = "c".repeat(40);
   const olderTree = "d".repeat(40);
@@ -196,235 +164,6 @@ test("readHistory parses first-parent commit/tree pairs newest-first", () => {
     "HEAD",
   ]);
   assert.throws(() => readHistory(() => "not a pair\n"), /invalid history entry/);
-});
-
-test("history search finds the newest verified tree when the current tree has none", () => {
-  const olderCommit = "c".repeat(40);
-  const olderTree = "d".repeat(40);
-  const olderTag = `tree-${olderTree}`;
-  const ref = "ghcr.io/proflyder/scheduler";
-  const { calls, exec } = recorder([
-    [isCraneLs, `develop\nlatest\nsha-${olderCommit.slice(0, 12)}\n${olderTag}\n`],
-    [isDigestOf(`${ref}:tree-${TREE}`), new Error("MANIFEST_UNKNOWN: manifest unknown")],
-    [isDigestOf(`${ref}:${olderTag}`), DIGEST_A],
-    [isGhVerify, ""],
-    [isCraneTag, ""],
-    [isCraneDigest, DIGEST_A],
-  ]);
-
-  const result = planPromotion({
-    images: ["scheduler"],
-    tree: TREE,
-    commit: COMMIT,
-    repository: REPO,
-    exec,
-    history: [
-      { commit: COMMIT, tree: TREE },
-      { commit: "e".repeat(40), tree: "f".repeat(40) },
-      { commit: olderCommit, tree: olderTree },
-    ],
-    allowHistory: true,
-  });
-
-  assert.equal(result.mode, "prebuilt");
-  assert.deepEqual(result.digests, { scheduler: DIGEST_A });
-  assert.equal(result.decisions[0].status, "promoted");
-  assert.equal(result.decisions[0].source, olderCommit);
-  assert.deepEqual(tagsWritten(calls), [
-    ["crane", "tag", `${ref}@${DIGEST_A}`, COMMIT],
-    ["crane", "tag", `${ref}@${DIGEST_A}`, "develop"],
-  ]);
-  assert.match(formatSummary(result), new RegExp(`from ${olderCommit.slice(0, 12)}`));
-});
-
-test("sibling images resolve from history and are never tagged", () => {
-  const olderCommit = "c".repeat(40);
-  const olderTree = "d".repeat(40);
-  const olderTag = `tree-${olderTree}`;
-  const scheduler = "ghcr.io/proflyder/scheduler";
-  const bridge = "ghcr.io/proflyder/ha-bridge";
-  const { calls, exec } = recorder([
-    [isCraneLs, `${olderTag}\n`],
-    [isDigestOf(`${scheduler}:tree-${TREE}`), DIGEST_A],
-    [isDigestOf(`${bridge}:tree-${TREE}`), new Error("MANIFEST_UNKNOWN: manifest unknown")],
-    [isDigestOf(`${bridge}:${olderTag}`), DIGEST_B],
-    [isGhVerify, ""],
-    [isCraneTag, ""],
-    [isCraneDigest, DIGEST_A],
-  ]);
-
-  const result = planPromotion({
-    images: ["scheduler"],
-    optionalImages: ["ha-bridge"],
-    tree: TREE,
-    commit: COMMIT,
-    repository: REPO,
-    exec,
-    history: [{ commit: olderCommit, tree: olderTree }],
-  });
-
-  assert.equal(result.mode, "prebuilt");
-  assert.deepEqual(result.digests, { scheduler: DIGEST_A, "ha-bridge": DIGEST_B });
-  const sibling = result.decisions.find((decision) => decision.image === "ha-bridge");
-  assert.equal(sibling.status, "reused");
-  assert.equal(sibling.optional, true);
-  assert.equal(sibling.source, olderCommit);
-  assert.deepEqual(
-    tagsWritten(calls).map((call) => call[2]),
-    [`${scheduler}@${DIGEST_A}`, `${scheduler}@${DIGEST_A}`],
-  );
-});
-
-test("failed provenance verification falls back and tags nothing", () => {
-  const treeRef = `ghcr.io/proflyder/wakegrant:tree-${TREE}`;
-  const { calls, exec } = recorder([
-    [isDigestOf(treeRef), DIGEST_A],
-    [isGhVerify, new Error("no attestations found")],
-  ]);
-  const result = planPromotion({
-    images: ["wakegrant"],
-    tree: TREE,
-    commit: COMMIT,
-    repository: REPO,
-    exec,
-  });
-  assert.equal(result.mode, "build");
-  assert.equal(result.decisions[0].status, "unverified");
-  assert.equal(tagsWritten(calls).length, 0);
-});
-
-test("one unusable image falls back for the whole unit before any tag", () => {
-  const okRef = `ghcr.io/proflyder/scheduler:tree-${TREE}`;
-  const badRef = `ghcr.io/proflyder/ha-bridge:tree-${TREE}`;
-  const { calls, exec } = recorder([
-    [isDigestOf(okRef), DIGEST_A],
-    [isDigestOf(badRef), DIGEST_B],
-    [
-      isGhVerify,
-      (command, args) => {
-        if (String(args[2]).includes("ha-bridge")) {
-          throw new Error("certificate identity mismatch");
-        }
-        return "";
-      },
-    ],
-  ]);
-  const result = planPromotion({
-    images: ["scheduler", "ha-bridge"],
-    tree: TREE,
-    commit: COMMIT,
-    repository: REPO,
-    exec,
-  });
-  assert.equal(result.mode, "build");
-  assert.deepEqual(
-    result.decisions.map((decision) => [decision.image, decision.status]),
-    [["scheduler", "verified"], ["ha-bridge", "unverified"]],
-  );
-  assert.equal(tagsWritten(calls).length, 0);
-});
-
-test("a tag that resolves to a different digest falls back", () => {
-  const treeRef = `ghcr.io/proflyder/currency-bot:tree-${TREE}`;
-  const repoRef = "ghcr.io/proflyder/currency-bot";
-  const { calls, exec } = recorder([
-    [isDigestOf(treeRef), DIGEST_A],
-    [isGhVerify, ""],
-    [isCraneTag, ""],
-    [isCraneDigest, DIGEST_B],
-  ]);
-  const result = planPromotion({
-    images: ["currency-bot"],
-    tree: TREE,
-    commit: COMMIT,
-    repository: REPO,
-    exec,
-  });
-  assert.equal(result.mode, "build");
-  assert.equal(result.decisions[0].status, "tag-failed");
-  assert.match(result.decisions[0].detail, /resolves to/);
-  assert.ok(tagsWritten(calls).some((call) => call[2] === `${repoRef}@${DIGEST_A}`));
-});
-
-test("invalid input fails the step instead of falling back", () => {
-  const exec = () => {
-    throw new Error("no command may run");
-  };
-  assert.throws(
-    () => planPromotion({ images: ["scheduler"], tree: "short", commit: COMMIT, repository: REPO, exec }),
-    /tree must be/,
-  );
-  assert.throws(
-    () => planPromotion({ images: [], tree: TREE, commit: COMMIT, repository: REPO, exec }),
-    /no images to promote/,
-  );
-  assert.throws(
-    () => planPromotion({ images: ["scheduler"], tree: TREE, commit: "HEAD", repository: REPO, exec }),
-    /commit must be/,
-  );
-  assert.throws(
-    () => planPromotion({ images: ["scheduler"], tree: TREE, commit: COMMIT, repository: "", exec }),
-    /invalid GitHub repository/,
-  );
-});
-
-test("the workflow contract: promoted digests land in GITHUB_OUTPUT/ENV", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "promote-"));
-  const output = path.join(dir, "output");
-  const envFile = path.join(dir, "env");
-  const summaryFile = path.join(dir, "summary");
-  const treeRef = `ghcr.io/proflyder/scheduler:tree-${TREE}`;
-  const { exec } = recorder([
-    [isDigestOf(treeRef), DIGEST_A],
-    [isGhVerify, ""],
-    [isCraneTag, ""],
-    [isCraneDigest, DIGEST_A],
-  ]);
-  try {
-    const result = runPromotion({
-      args: { images: ["scheduler"], tree: TREE, commit: COMMIT, repository: REPO },
-      exec,
-      env: {
-        GITHUB_REPOSITORY: REPO,
-        GITHUB_OUTPUT: output,
-        GITHUB_ENV: envFile,
-        GITHUB_STEP_SUMMARY: summaryFile,
-      },
-      log: () => {},
-    });
-    assert.equal(result.mode, "prebuilt");
-    assert.equal(
-      fs.readFileSync(output, "utf8"),
-      `prebuilt_digests=scheduler=${DIGEST_A}\nmode=prebuilt\n`,
-    );
-    assert.equal(fs.readFileSync(envFile, "utf8"), "IMAGE_PROMOTION=prebuilt\n");
-    assert.match(fs.readFileSync(summaryFile, "utf8"), /path: `prebuilt`/);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("an unavailable tree emits an empty digest list and mode=build (deploy refuses)", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "promote-"));
-  const output = path.join(dir, "output");
-  const envFile = path.join(dir, "env");
-  const { exec } = recorder([
-    [(command, args) => command === "crane" && args[0] === "digest",
-      new Error("MANIFEST_UNKNOWN")],
-  ]);
-  try {
-    const result = runPromotion({
-      args: { images: ["scheduler"], tree: TREE, commit: COMMIT, repository: REPO },
-      exec,
-      env: { GITHUB_OUTPUT: output, GITHUB_ENV: envFile },
-      log: () => {},
-    });
-    assert.equal(result.mode, "build");
-    assert.equal(fs.readFileSync(output, "utf8"), "prebuilt_digests=\nmode=build\n");
-    assert.equal(fs.readFileSync(envFile, "utf8"), "IMAGE_PROMOTION=build\n");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 test("native signer pattern is bound to ci/_native and the repository", () => {
@@ -1093,129 +832,6 @@ test("native invalid input fails the step instead of falling back", () => {
   );
 });
 
-test("output formats carry the digest list and the chosen path", () => {
-  assert.equal(formatPrebuilt({ scheduler: DIGEST_A, "ha-bridge": DIGEST_B }), `scheduler=${DIGEST_A},ha-bridge=${DIGEST_B}`);
-  assert.equal(formatPrebuilt({}), "");
-  const summary = formatSummary({
-    mode: "build",
-    tag: `tree-${TREE}`,
-    decisions: [{ image: "scheduler", status: "missing", detail: "not found" }],
-    reason: "not every image is available and verified",
-  });
-  assert.match(summary, /image promotion \(tree-/);
-  assert.match(summary, /`scheduler`: missing — not found/);
-  assert.match(summary, /path: `build`/);
-  assert.match(summary, /not deployable: not every image/);
-});
-
-const PR_HEAD = "c".repeat(40);
-const PR_HEAD_TREE = "d".repeat(40);
-const REF = imageRef("scheduler");
-
-function prHeadImageHandlers({ ref = REF, headTree = PR_HEAD_TREE, digest = DIGEST_A } = {}) {
-  const currentTag = `${ref}:tree-${TREE}`;
-  const headTag = `${ref}:tree-${headTree}`;
-  return [
-    [
-      (command, args) => command === "crane" && args[0] === "digest" && args[1] === currentTag,
-      new Error("MANIFEST_UNKNOWN: manifest unknown"),
-    ],
-    [
-      (command, args) => command === "crane" && args[0] === "digest" && args[1] === headTag,
-      digest,
-    ],
-    [isGhVerify, ""],
-    [isCraneTag, ""],
-    [isCraneDigest, digest],
-  ];
-}
-
-test("a delta that does not touch the unit promotes the PR-head tree", () => {
-  const { calls, exec } = recorder(prHeadImageHandlers());
-  const result = planPromotion({
-    images: ["scheduler"],
-    tree: TREE,
-    commit: COMMIT,
-    repository: REPO,
-    exec,
-    allowPrHead: true,
-    unit: "scheduler",
-    prHead: { number: 204, head: PR_HEAD, tree: PR_HEAD_TREE, affectsUnit: false, changed: ["docs/STATE.md"] },
-  });
-  assert.equal(result.mode, "prebuilt");
-  assert.equal(result.digests.scheduler, DIGEST_A);
-  const decision = result.decisions.find((entry) => entry.image === "scheduler");
-  assert.equal(decision.source, PR_HEAD);
-  assert.match(decision.detail, new RegExp(`from PR head ${PR_HEAD.slice(0, 12)}`));
-  assert.match(decision.detail, /does not affect scheduler/);
-  assert.equal(tagsWritten(calls).length, 2);
-  assert.match(formatSummary(result), new RegExp(`from ${PR_HEAD.slice(0, 12)}`));
-});
-
-test("a delta that touches the unit is refused instead of promoted", () => {
-  const { calls, exec } = recorder([
-    [
-      (command, args) => command === "crane" && args[0] === "digest",
-      new Error("MANIFEST_UNKNOWN: manifest unknown"),
-    ],
-  ]);
-  const result = planPromotion({
-    images: ["scheduler"],
-    tree: TREE,
-    commit: COMMIT,
-    repository: REPO,
-    exec,
-    allowPrHead: true,
-    unit: "scheduler",
-    prHead: { number: 204, head: PR_HEAD, tree: PR_HEAD_TREE, affectsUnit: true, changed: ["scheduler/src/main.rs"] },
-  });
-  assert.equal(result.mode, "build");
-  assert.deepEqual(result.digests, {});
-  assert.match(result.reason, /bring develop into the PR/);
-  assert.match(result.decisions[0].detail, /changes scheduler/);
-  assert.equal(tagsWritten(calls).length, 0);
-});
-
-test("a missing pull request refuses the fallback", () => {
-  const { exec } = recorder([
-    [
-      (command, args) => command === "crane" && args[0] === "digest",
-      new Error("MANIFEST_UNKNOWN: manifest unknown"),
-    ],
-  ]);
-  const result = planPromotion({
-    images: ["scheduler"],
-    tree: TREE,
-    commit: COMMIT,
-    repository: REPO,
-    exec,
-    allowPrHead: true,
-    unit: "scheduler",
-    prHead: { error: `no pull request found for ${COMMIT.slice(0, 12)}` },
-  });
-  assert.equal(result.mode, "build");
-  assert.match(result.reason, /PR head fallback failed: no pull request found/);
-  assert.match(result.decisions[0].detail, /PR head fallback failed/);
-});
-
-test("the PR-head tree still needs verified provenance", () => {
-  const handlers = prHeadImageHandlers();
-  handlers[2] = [isGhVerify, new Error("no attestations found")];
-  const { calls, exec } = recorder(handlers);
-  const result = planPromotion({
-    images: ["scheduler"],
-    tree: TREE,
-    commit: COMMIT,
-    repository: REPO,
-    exec,
-    allowPrHead: true,
-    unit: "scheduler",
-    prHead: { number: 204, head: PR_HEAD, tree: PR_HEAD_TREE, affectsUnit: false, changed: [] },
-  });
-  assert.equal(result.mode, "build");
-  assert.equal(tagsWritten(calls).length, 0);
-});
-
 test("native promotion falls back to the PR-head artifact when the delta is unrelated", () => {
   const ref = "ghcr.io/proflyder/pulsar-firmware";
   const { calls, exec } = recorder(
@@ -1422,38 +1038,6 @@ test("resolvePrHeadDelta fails closed when routing fails", async () => {
     unit: "scheduler",
   });
   assert.match(result.error, /cannot route the delta/);
-});
-
-test("a sibling image uses history first, then the PR head", () => {
-  const sibling = imageRef("ha-bridge");
-  const handlers = prHeadImageHandlers();
-  handlers.unshift([isCraneLs, ""]);
-  handlers.splice(1, 0, [
-    (command, args) => command === "crane" && args[0] === "digest" && args[1] === `${sibling}:tree-${TREE}`,
-    new Error("MANIFEST_UNKNOWN: manifest unknown"),
-  ]);
-  handlers.splice(2, 0, [
-    (command, args) => command === "crane" && args[0] === "digest" && args[1] === `${sibling}:tree-${PR_HEAD_TREE}`,
-    DIGEST_B,
-  ]);
-  const { calls, exec } = recorder(handlers);
-  const result = planPromotion({
-    images: ["scheduler"],
-    optionalImages: ["ha-bridge"],
-    tree: TREE,
-    commit: COMMIT,
-    repository: REPO,
-    exec,
-    allowPrHead: true,
-    unit: "scheduler",
-    prHead: { number: 204, head: PR_HEAD, tree: PR_HEAD_TREE, affectsUnit: false, changed: [] },
-  });
-  assert.equal(result.mode, "prebuilt");
-  assert.equal(result.digests["ha-bridge"], DIGEST_B);
-  const decision = result.decisions.find((entry) => entry.image === "ha-bridge");
-  assert.equal(decision.status, "reused");
-  assert.match(decision.detail, /from PR head/);
-  assert.equal(tagsWritten(calls).filter((call) => String(call[2]).includes("ha-bridge")).length, 0);
 });
 
 test("githubRepositoryFor separates the PR repository from the publish repository", () => {
@@ -1767,121 +1351,6 @@ function unitHistoryExec({ tags, diff = "docs/STATE.md\n" }) {
     [(command, args) => command === "git" && args[0] === "diff", diff],
   ]);
 }
-
-test("a unit changed by a cancelled deploy resolves to the merge that built it", async () => {
-  const { calls, exec } = unitHistoryExec({ tags: [`tree-${CANCELLED_TREE}`, "tree-" + "8".repeat(40)] });
-  const compute = async (argv) => {
-    assert.deepEqual(argv.slice(0, 4), ["--base", CANCELLED_COMMIT, "--head", COMMIT]);
-    return { result: { deploySelected: new Set(["android"]), changed: ["docs/STATE.md"] }, entries: { native: [] } };
-  };
-  const result = await resolveUnitHistory({
-    exec,
-    compute,
-    images: ["agent-host"],
-    tree: TREE,
-    commit: COMMIT,
-    unit: "agent-host",
-    history: LATER_HISTORY,
-  });
-  assert.deepEqual(result, { commit: CANCELLED_COMMIT, tree: CANCELLED_TREE, changed: ["docs/STATE.md"] });
-  assert.ok(calls.some(([command, action, , , base]) => command === "git" && action === "diff" && base === CANCELLED_COMMIT));
-});
-
-test("the unit history is skipped when the deploy commit tree is built", async () => {
-  const { exec } = unitHistoryExec({ tags: [`tree-${TREE}`] });
-  const result = await resolveUnitHistory({
-    exec,
-    compute: async () => assert.fail("routing is not needed"),
-    images: ["agent-host"],
-    tree: TREE,
-    commit: COMMIT,
-    unit: "agent-host",
-    history: LATER_HISTORY,
-  });
-  assert.equal(result, null);
-});
-
-test("the unit history refuses a build older than the last change to the unit", async () => {
-  const { exec } = unitHistoryExec({ tags: ["tree-" + "8".repeat(40)], diff: "projects/agent-host/src/main.rs\n" });
-  const result = await resolveUnitHistory({
-    exec,
-    compute: async () => ({
-      result: { deploySelected: new Set(["agent-host"]), changed: ["projects/agent-host/src/main.rs"] },
-      entries: { native: [] },
-    }),
-    images: ["agent-host"],
-    tree: TREE,
-    commit: COMMIT,
-    unit: "agent-host",
-    history: LATER_HISTORY,
-  });
-  assert.match(result.error, /older than the last change to agent-host/);
-});
-
-test("the unit history fails closed when routing fails", async () => {
-  const { exec } = unitHistoryExec({ tags: [`tree-${CANCELLED_TREE}`] });
-  const result = await resolveUnitHistory({
-    exec,
-    compute: async () => {
-      throw new Error("bazel query failed");
-    },
-    images: ["agent-host"],
-    tree: TREE,
-    commit: COMMIT,
-    unit: "agent-host",
-    history: LATER_HISTORY,
-  });
-  assert.match(result.error, /cannot route the delta/);
-});
-
-test("a later merge that skips the unit promotes the build of the cancelled deploy", () => {
-  const ref = imageRef("agent-host");
-  const { calls, exec } = recorder([
-    [(command, args) => isCraneDigest(command, args) && args[1] === `${ref}:tree-${TREE}`, new Error("MANIFEST_UNKNOWN")],
-    [(command, args) => isCraneDigest(command, args) && args[1] === `${ref}:tree-${PR_HEAD_TREE}`, new Error("MANIFEST_UNKNOWN")],
-    [isGhVerify, ""],
-    [isCraneTag, ""],
-    [isCraneDigest, DIGEST_A],
-  ]);
-  const result = planPromotion({
-    images: ["agent-host"],
-    tree: TREE,
-    commit: COMMIT,
-    repository: REPO,
-    exec,
-    allowPrHead: true,
-    unit: "agent-host",
-    prHead: { number: 528, head: PR_HEAD, tree: PR_HEAD_TREE, affectsUnit: false, changed: ["docs/STATE.md"] },
-    unitHistory: { commit: CANCELLED_COMMIT, tree: CANCELLED_TREE, changed: ["docs/STATE.md"] },
-  });
-  assert.equal(result.mode, "prebuilt");
-  assert.equal(result.digests["agent-host"], DIGEST_A);
-  const decision = result.decisions[0];
-  assert.equal(decision.source, CANCELLED_COMMIT);
-  assert.match(decision.detail, /does not affect agent-host/);
-  assert.equal(tagsWritten(calls).length, 2);
-});
-
-test("without a usable unit history the push still refuses to pin", () => {
-  const { calls, exec } = recorder([[isCraneDigest, new Error("MANIFEST_UNKNOWN")]]);
-  const result = planPromotion({
-    images: ["agent-host"],
-    tree: TREE,
-    commit: COMMIT,
-    repository: REPO,
-    exec,
-    allowPrHead: true,
-    unit: "agent-host",
-    prHead: { number: 528, head: PR_HEAD, tree: PR_HEAD_TREE, affectsUnit: false, changed: [] },
-    unitHistory: { error: "the newest build is older than the last change to agent-host" },
-  });
-  assert.equal(result.mode, "build");
-  assert.match(result.decisions[0].detail, /older than the last change/);
-  assert.equal(tagsWritten(calls).length, 0);
-});
-
-const PULSAR_REF = "ghcr.io/proflyder/pulsar-firmware";
-const BULB_REF = "ghcr.io/proflyder/bulb-engine-windows";
 
 test("native history: pulsar unchanged since its last published merge reuses that tree", async () => {
   const { calls, exec } = unitHistoryExec({ tags: [`tree-${CANCELLED_TREE}`, "tree-" + "8".repeat(40)], diff: "projects/mobile/android/BUILD.bazel\n" });

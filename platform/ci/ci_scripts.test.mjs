@@ -82,7 +82,7 @@ test("real repo: operator tools are not PR CI scripts, CI entry points are", () 
     assert.equal(classifyCiScript(file, graph), "pr-ci", file);
   }
   assert.equal(classifyCiScript("platform/mise-tasks/lint/comments.sh", graph), "quality");
-  assert.equal(classifyCiScript("platform/ci/pins.mjs", graph), "workflow");
+  assert.equal(classifyCiScript("platform/ci/publish_images.mjs", graph), "workflow");
 });
 
 test("real repo: no script a workflow references is classified operator-only", () => {
