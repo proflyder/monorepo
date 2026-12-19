@@ -1,5 +1,5 @@
 use super::AudioSource;
-use super::bands::{Analyzer, Frame, SampleFormat, decode};
+use super::bands::{Analyzer, Captured, SampleFormat, decode};
 use crate::feed::Input;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -23,7 +23,7 @@ const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
 const SUBTYPE_FLOAT: GUID = GUID::from_u128(0x0000_0003_0000_0010_8000_00aa_0038_9b71);
 
 pub struct LoopbackSource {
-    rx: Receiver<Frame>,
+    rx: Receiver<Captured>,
     state: Arc<Mutex<String>>,
 }
 
@@ -58,7 +58,7 @@ fn default_id(enumerator: &IMMDeviceEnumerator) -> Option<String> {
     }
 }
 
-fn capture(tx: &Sender<Frame>, state: &Mutex<String>) -> windows::core::Result<()> {
+fn capture(tx: &Sender<Captured>, state: &Mutex<String>) -> windows::core::Result<()> {
     let enumerator: IMMDeviceEnumerator =
         unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
     let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole)? };
@@ -90,6 +90,7 @@ fn capture(tx: &Sender<Frame>, state: &Mutex<String>) -> windows::core::Result<(
     let mut analyzer = Analyzer::new(rate);
     let mut samples = Vec::new();
     let mut frames = Vec::new();
+    let mut captured = Vec::new();
     let mut checked = Instant::now();
     loop {
         std::thread::sleep(TICK);
@@ -111,7 +112,8 @@ fn capture(tx: &Sender<Frame>, state: &Mutex<String>) -> windows::core::Result<(
             }
             unsafe { capture.ReleaseBuffer(count)? };
         }
-        for f in frames.drain(..) {
+        analyzer.captured(&mut frames, &mut captured);
+        for f in captured.drain(..) {
             if tx.send(f).is_err() {
                 unsafe { client.Stop().ok() };
                 return Ok(());
@@ -155,7 +157,10 @@ impl AudioSource for LoopbackSource {
     }
 
     fn drain(&mut self, out: &mut Vec<Input>) {
-        out.extend(self.rx.try_iter().map(Input::Bands));
+        for (bands, db) in self.rx.try_iter() {
+            out.push(Input::Level(db));
+            out.push(Input::Bands(bands));
+        }
     }
 
     fn status(&self) -> String {

@@ -1,5 +1,5 @@
 use super::AudioSource;
-use super::bands::{Analyzer, Frame};
+use super::bands::{Analyzer, Captured, Frame};
 use crate::feed::Input;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -41,7 +41,7 @@ struct StereoList {
 
 pub struct Ivars {
     analyzer: Mutex<Analyzer>,
-    tx: Mutex<Sender<Frame>>,
+    tx: Mutex<Sender<Captured>>,
     scratch: Mutex<Vec<Frame>>,
 }
 
@@ -69,7 +69,7 @@ define_class!(
 );
 
 impl Output {
-    fn create(tx: Sender<Frame>) -> Retained<Self> {
+    fn create(tx: Sender<Captured>) -> Retained<Self> {
         let this = Self::alloc().set_ivars(Ivars {
             analyzer: Mutex::new(Analyzer::new(RATE)),
             tx: Mutex::new(tx),
@@ -133,8 +133,10 @@ impl Output {
                     );
                 }
             }
+            let mut captured = Vec::with_capacity(out.len());
+            analyzer.captured(&mut out, &mut captured);
             if let Ok(tx) = ivars.tx.lock() {
-                for frame in out.drain(..) {
+                for frame in captured {
                     tx.send(frame).ok();
                 }
             }
@@ -146,7 +148,7 @@ impl Output {
 }
 
 pub struct ScreenCaptureSource {
-    rx: Receiver<Frame>,
+    rx: Receiver<Captured>,
     state: Arc<Mutex<String>>,
 }
 
@@ -269,7 +271,10 @@ impl AudioSource for ScreenCaptureSource {
     }
 
     fn drain(&mut self, out: &mut Vec<Input>) {
-        out.extend(self.rx.try_iter().map(Input::Bands));
+        for (bands, db) in self.rx.try_iter() {
+            out.push(Input::Level(db));
+            out.push(Input::Bands(bands));
+        }
     }
 
     fn status(&self) -> String {
