@@ -246,20 +246,19 @@ pub mod windows_lock {
         result
     }
 
-    pub fn grant_users_csp() -> std::io::Result<std::process::ExitStatus> {
-        let script = "$k = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PersonalizationCSP'; \
-            $acl = Get-Acl -LiteralPath $k; \
-            $sid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-545'; \
-            $rule = New-Object System.Security.AccessControl.RegistryAccessRule($sid, 'QueryValues,SetValue', 'Allow'); \
-            $acl.SetAccessRule($rule); \
-            Set-Acl -LiteralPath $k -AclObject $acl";
-        std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .status()
+    pub const CSP_SUBKEY: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PersonalizationCSP";
+
+    #[must_use]
+    pub fn csp_object_name() -> String {
+        crate::acl::hklm_object_name(CSP_SUBKEY)
     }
 
     pub fn remove_csp() -> windows::core::Result<()> {
-        unsafe { RegDeleteKeyW(HKEY_LOCAL_MACHINE, CSP_KEY) }.ok()
+        let status = unsafe { RegDeleteKeyW(HKEY_LOCAL_MACHINE, CSP_KEY) };
+        if status == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        status.ok()
     }
 
     pub fn set_user_image(path: &Path) -> windows::core::Result<()> {
