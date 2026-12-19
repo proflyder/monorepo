@@ -76,6 +76,75 @@ pub fn same_monitors(a: &[Monitor], b: &[Monitor]) -> bool {
             .all(|(x, y)| x.rect == y.rect && (x.scale - y.scale).abs() < 1e-6)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rebuild {
+    Start,
+    Desktop,
+    Monitors,
+    Wake,
+}
+
+impl Rebuild {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Start => "no screens",
+            Self::Desktop => "desktop window replaced",
+            Self::Monitors => "monitor layout changed",
+            Self::Wake => "resumed from sleep",
+        }
+    }
+}
+
+#[must_use]
+pub fn rebuild_reason(
+    no_screens: bool,
+    desktop: bool,
+    monitors_changed: bool,
+    woke: bool,
+) -> Option<Rebuild> {
+    if no_screens {
+        Some(Rebuild::Start)
+    } else if woke {
+        Some(Rebuild::Wake)
+    } else if desktop {
+        Some(Rebuild::Desktop)
+    } else if monitors_changed {
+        Some(Rebuild::Monitors)
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Child<H> {
+    pub alive: bool,
+    pub ancestor: Option<H>,
+}
+
+#[must_use]
+pub fn attached<H: PartialEq>(parent_alive: bool, target: &H, children: &[Child<H>]) -> bool {
+    parent_alive
+        && children
+            .iter()
+            .all(|c| c.alive && c.ancestor.as_ref() == Some(target))
+}
+
+#[derive(Debug, Default)]
+pub struct ChangeLog {
+    last: Option<String>,
+}
+
+impl ChangeLog {
+    pub fn fresh(&mut self, line: &str) -> bool {
+        if self.last.as_deref() == Some(line) {
+            return false;
+        }
+        self.last = Some(line.to_owned());
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,5 +203,59 @@ mod tests {
         b[0].scale = 1.5;
         assert!(!same_monitors(&a, &b));
         assert!(!same_monitors(&a, &[]));
+    }
+
+    #[test]
+    fn restyled_child_stays_attached() {
+        let progman = 1usize;
+        let child = Child {
+            alive: true,
+            ancestor: Some(progman),
+        };
+        assert!(attached(true, &progman, &[child]));
+        assert!(!attached(false, &progman, &[child]));
+        assert!(!attached(
+            true,
+            &progman,
+            &[Child {
+                alive: false,
+                ancestor: Some(progman)
+            }]
+        ));
+        assert!(!attached(
+            true,
+            &progman,
+            &[Child {
+                alive: true,
+                ancestor: Some(7)
+            }]
+        ));
+    }
+
+    #[test]
+    fn steady_desktop_needs_no_rebuild() {
+        assert_eq!(rebuild_reason(false, false, false, false), None);
+        assert_eq!(rebuild_reason(true, true, true, true), Some(Rebuild::Start));
+        assert_eq!(
+            rebuild_reason(false, true, false, false),
+            Some(Rebuild::Desktop)
+        );
+        assert_eq!(
+            rebuild_reason(false, false, true, false),
+            Some(Rebuild::Monitors)
+        );
+        assert_eq!(
+            rebuild_reason(false, true, false, true),
+            Some(Rebuild::Wake)
+        );
+    }
+
+    #[test]
+    fn same_line_is_logged_once() {
+        let mut log = ChangeLog::default();
+        assert!(log.fresh("wallpaper on 1 screen(s)"));
+        assert!(!log.fresh("wallpaper on 1 screen(s)"));
+        assert!(log.fresh("wallpaper on 2 screen(s)"));
+        assert!(log.fresh("wallpaper on 1 screen(s)"));
     }
 }

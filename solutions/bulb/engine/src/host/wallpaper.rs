@@ -1,4 +1,4 @@
-use super::plan::{self, Monitor, Rect, Status};
+use super::plan::{self, ChangeLog, Monitor, Rect, Status};
 use super::{DesktopHost, gpu};
 use crate::engine::{Engine, ViewId};
 use crate::render::pick_format;
@@ -18,6 +18,9 @@ pub trait Desktop {
     fn adopt(&mut self, window: &Window, monitor: Rect) -> anyhow::Result<()>;
     fn poll(&mut self) -> Status;
     fn resumed(&mut self) {}
+    fn shows_adopted(&self) -> bool {
+        false
+    }
 }
 
 pub struct WallpaperHost {
@@ -46,6 +49,9 @@ struct App {
     start: Instant,
     polled: Option<(Instant, SystemTime)>,
     error: Option<anyhow::Error>,
+    log: ChangeLog,
+    rebuilds: ChangeLog,
+    failures: ChangeLog,
 }
 
 fn monitor_rect(m: &MonitorHandle) -> Rect {
@@ -79,8 +85,16 @@ impl App {
     }
 
     fn clear(&mut self) {
+        if self.screens.is_empty() {
+            return;
+        }
         for s in self.screens.drain(..) {
             self.engine.detach(s.view);
+            drop(s.surface);
+            drop(s.window);
+        }
+        if let Some(gpu) = &self.gpu {
+            gpu.device.poll(w::PollType::wait_indefinitely()).ok();
         }
     }
 
@@ -99,8 +113,10 @@ impl App {
                 .with_inner_size(handle.size());
             let window = Arc::new(event_loop.create_window(attrs)?);
             window.set_cursor_hittest(false).ok();
+            if !self.desktop.shows_adopted() {
+                window.set_visible(true);
+            }
             self.desktop.adopt(&window, info.rect)?;
-            window.set_visible(true);
             let surface = self.instance.create_surface(window.clone())?;
             if self.gpu.is_none() {
                 self.gpu = Some(pollster::block_on(gpu::open(
@@ -142,13 +158,16 @@ impl App {
         }
         if let Some(gpu) = &self.gpu {
             let info = gpu.adapter.get_info();
-            crate::logfile::info(&format!(
+            let line = format!(
                 "wallpaper on {} screen(s), {} ({:?}), {}",
                 self.screens.len(),
                 info.name,
                 info.backend,
                 self.engine.source_status()
-            ));
+            );
+            if self.log.fresh(&line) {
+                crate::logfile::info(&line);
+            }
         }
         Ok(())
     }
@@ -178,10 +197,25 @@ impl App {
         if woke {
             self.desktop.resumed();
         }
-        if status.rebuild || changed || woke || self.screens.is_empty() {
-            if let Err(e) = self.build(event_loop) {
-                crate::logfile::error(&format!("rebuild failed: {e:#}"));
-                self.clear();
+        if let Some(reason) =
+            plan::rebuild_reason(self.screens.is_empty(), status.rebuild, changed, woke)
+        {
+            let note = format!("wallpaper rebuild: {}", reason.label());
+            if self.rebuilds.fresh(&note) {
+                crate::logfile::info(&note);
+            }
+            match self.build(event_loop) {
+                Ok(()) => {
+                    self.rebuilds = ChangeLog::default();
+                    self.failures = ChangeLog::default();
+                }
+                Err(e) => {
+                    let line = format!("rebuild failed: {e:#}");
+                    if self.failures.fresh(&line) {
+                        crate::logfile::error(&line);
+                    }
+                    self.clear();
+                }
             }
             self.engine.set_paused(false);
         }
@@ -320,6 +354,9 @@ impl DesktopHost for WallpaperHost {
             start: Instant::now(),
             polled: None,
             error: None,
+            log: ChangeLog::default(),
+            rebuilds: ChangeLog::default(),
+            failures: ChangeLog::default(),
         };
         event_loop.run_app(&mut app)?;
         app.error.map_or(Ok(()), Err)
