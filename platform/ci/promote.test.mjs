@@ -15,6 +15,7 @@ import {
   nativeSignerIdentityPattern,
   parseDigest,
   planNativePromotion,
+  readTagAfterWrite,
   planPromotion,
   preparePrHead,
   pullRequestForCommit,
@@ -556,6 +557,68 @@ test("native artifact is promoted to version and latest without rebuilding", () 
   ]);
   assert.equal(result.decisions.find((item) => item.tag === "latest").status, "moved");
   assert.equal(result.decisions.find((item) => item.tag === "v0.5.1008").status, "tagged");
+});
+
+test("a fresh sha tag that GHCR does not serve yet is read again until it settles", () => {
+  const ref = "ghcr.io/proflyder/bulb-engine-windows";
+  const handlers = nativeHandlers({ ref, tree: TREE, digest: DIGEST_A });
+  const sha = `sha-${COMMIT.slice(0, 12)}`;
+  const tagged = new Set();
+  let lagging = 2;
+  const pauses = [];
+  const { exec } = recorder([
+    [
+      (command, args) => {
+        if (command === "crane" && args[0] === "tag") {
+          tagged.add(args[2]);
+        }
+        return false;
+      },
+      "",
+    ],
+    [
+      (command, args) =>
+        command === "crane" &&
+        args[0] === "digest" &&
+        args[1] === `${ref}:${sha}` &&
+        tagged.has(sha) &&
+        lagging > 0,
+      () => {
+        lagging -= 1;
+        throw new Error("MANIFEST_UNKNOWN: manifest unknown");
+      },
+    ],
+    ...handlers,
+  ]);
+  const result = planNativePromotion({
+    repository: ref,
+    tree: TREE,
+    commit: COMMIT,
+    version: "0.1.62",
+    tags: ["{version}", "sha-{commit12}"],
+    githubRepository: REPO,
+    exec,
+    pause: (ms) => pauses.push(ms),
+  });
+  assert.equal(result.mode, "promoted");
+  assert.equal(result.decisions.find((item) => item.tag === sha).status, "tagged");
+  assert.deepEqual(pauses, [1000, 2000]);
+});
+
+test("readTagAfterWrite gives up with the registry error after the last delay", () => {
+  const pauses = [];
+  const exec = () => {
+    throw new Error("MANIFEST_UNKNOWN: manifest unknown");
+  };
+  assert.throws(
+    () =>
+      readTagAfterWrite(exec, "ghcr.io/proflyder/x:sha-1", {
+        pause: (ms) => pauses.push(ms),
+        delays: [5, 10],
+      }),
+    /MANIFEST_UNKNOWN/,
+  );
+  assert.deepEqual(pauses, [5, 10]);
 });
 
 test("a missing native tree tag is not deployable (no build path)", () => {
