@@ -71,6 +71,7 @@ rules:
       - ha-config-sync
       - phone-push
       - secrets-gateway
+      - station-updater
     verbs: ["patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
