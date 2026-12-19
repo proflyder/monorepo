@@ -121,6 +121,30 @@ pub fn launch_agent_plist(exe: &Path, args: &[&str], log: &Path) -> String {
     )
 }
 
+pub fn retry<T, E>(
+    attempts: u32,
+    pause: std::time::Duration,
+    mut step: impl FnMut() -> Result<T, E>,
+) -> Result<T, E> {
+    let mut left = attempts.max(1);
+    loop {
+        match step() {
+            Ok(v) => return Ok(v),
+            Err(e) if left <= 1 => return Err(e),
+            Err(_) => {
+                left -= 1;
+                std::thread::sleep(pause);
+            }
+        }
+    }
+}
+
+#[must_use]
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy()
+        .eq_ignore_ascii_case(&b.to_string_lossy())
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 fn run(cmd: &str, args: &[&std::ffi::OsStr]) -> anyhow::Result<()> {
     let out = std::process::Command::new(cmd).args(args).output()?;
@@ -165,6 +189,7 @@ pub mod platform {
     use super::*;
     use std::ffi::OsStr;
     use std::path::PathBuf;
+    use std::time::{Duration, Instant};
 
     struct Account {
         sid: Option<String>,
@@ -227,6 +252,88 @@ pub mod platform {
         }
     }
 
+    const RENAME_ATTEMPTS: u32 = 10;
+    const RENAME_PAUSE: Duration = Duration::from_millis(300);
+    const EXIT_GRACE: Duration = Duration::from_secs(5);
+    const POLL_STEP: Duration = Duration::from_millis(200);
+
+    fn image_of(pid: u32) -> Option<PathBuf> {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            QueryFullProcessImageNameW,
+        };
+        use windows::core::PWSTR;
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut buf = [0u16; 1024];
+            let mut len = buf.len() as u32;
+            let got = QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &raw mut len,
+            );
+            CloseHandle(handle).ok();
+            got.ok()?;
+            Some(PathBuf::from(String::from_utf16_lossy(
+                &buf[..len as usize],
+            )))
+        }
+    }
+
+    fn running(exe: &Path) -> Vec<u32> {
+        use windows::Win32::System::ProcessStatus::EnumProcesses;
+        let mut pids = vec![0u32; 4096];
+        let mut bytes = 0u32;
+        let size = (pids.len() * size_of::<u32>()) as u32;
+        if unsafe { EnumProcesses(pids.as_mut_ptr(), size, &raw mut bytes) }.is_err() {
+            return Vec::new();
+        }
+        pids.truncate(bytes as usize / size_of::<u32>());
+        let me = std::process::id();
+        pids.into_iter()
+            .filter(|&pid| pid != 0 && pid != me)
+            .filter(|&pid| image_of(pid).is_some_and(|p| same_path(&p, exe)))
+            .collect()
+    }
+
+    fn kill(pid: u32) {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess,
+            WaitForSingleObject,
+        };
+        unsafe {
+            if let Ok(handle) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) {
+                if TerminateProcess(handle, 1).is_ok() {
+                    WaitForSingleObject(handle, 5000);
+                }
+                CloseHandle(handle).ok();
+            }
+        }
+    }
+
+    fn stop_installed(exe: &Path) {
+        for name in [WALLPAPER_TASK, LOCKSCREEN_TASK] {
+            run(
+                "schtasks.exe",
+                &[OsStr::new("/End"), OsStr::new("/TN"), OsStr::new(name)],
+            )
+            .ok();
+        }
+        let deadline = Instant::now() + EXIT_GRACE;
+        let mut left = running(exe);
+        while !left.is_empty() && Instant::now() < deadline {
+            std::thread::sleep(POLL_STEP);
+            left = running(exe);
+        }
+        for pid in &left {
+            crate::logfile::say(&format!("stopping bulb-engine process {pid}"));
+            kill(*pid);
+        }
+    }
+
     fn install_dir() -> anyhow::Result<PathBuf> {
         let base = std::env::var_os("LOCALAPPDATA")
             .ok_or_else(|| anyhow::anyhow!("LOCALAPPDATA is not set"))?;
@@ -256,10 +363,14 @@ pub mod platform {
         std::fs::create_dir_all(&dir)?;
         let exe = dir.join("bulb-engine.exe");
         let current = std::env::current_exe()?;
-        if current != exe {
+        if !same_path(&current, &exe) {
+            stop_installed(&exe);
             let staged = dir.join("bulb-engine.exe.new");
             std::fs::copy(&current, &staged)?;
-            std::fs::rename(&staged, &exe)?;
+            retry(RENAME_ATTEMPTS, RENAME_PAUSE, || {
+                std::fs::rename(&staged, &exe)
+            })
+            .map_err(|e| anyhow::anyhow!("replacing {} failed: {e}", exe.display()))?;
         }
         migrate_config(config)?;
         let account = account()?;
@@ -484,5 +595,30 @@ mod tests {
         assert!(p.contains(AGENT_LABEL));
         assert!(p.contains("/tmp/l&amp;g"));
         assert!(p.contains("<key>LimitLoadToSessionType</key><string>Aqua</string>"));
+    }
+
+    #[test]
+    fn retry_stops_on_success_or_after_attempts() {
+        let mut calls = 0;
+        let got: Result<u32, &str> = retry(5, std::time::Duration::ZERO, || {
+            calls += 1;
+            if calls < 3 { Err("busy") } else { Ok(calls) }
+        });
+        assert_eq!(got, Ok(3));
+        let mut calls = 0;
+        let got: Result<(), &str> = retry(4, std::time::Duration::ZERO, || {
+            calls += 1;
+            Err("denied")
+        });
+        assert_eq!((got, calls), (Err("denied"), 4));
+    }
+
+    #[test]
+    fn windows_paths_compare_without_case() {
+        assert!(same_path(
+            Path::new("C:\\Users\\u\\Programs\\Bulb\\bulb-engine.exe"),
+            Path::new("c:\\users\\U\\programs\\bulb\\BULB-ENGINE.EXE")
+        ));
+        assert!(!same_path(Path::new("a.exe"), Path::new("b.exe")));
     }
 }
