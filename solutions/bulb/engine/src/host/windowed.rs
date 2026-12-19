@@ -82,12 +82,12 @@ impl App {
         surface.configure(&gpu.device, &config);
         let view = self.engine.attach(&gpu.device, format);
         let info = gpu.adapter.get_info();
-        eprintln!(
-            "bulb-engine: {} ({:?}), {}",
+        crate::logfile::info(&format!(
+            "{} ({:?}), {}",
             info.name,
             info.backend,
             self.engine.source_status()
-        );
+        ));
         self.surface = Some(Surface {
             window,
             surface,

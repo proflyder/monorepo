@@ -38,12 +38,13 @@ bazel build -c opt //solutions/bulb/engine:Bulb.app
 1. Закрыть Wallpaper Engine (или убрать его из автозапуска), чтобы два движка не рисовали фон одновременно.
 2. Под своим пользователем: `bulb-engine.exe install`. Команда копирует exe в `%LOCALAPPDATA%\Programs\Bulb`, создаёт `%APPDATA%\bulb\engine.toml` из настроек обоев Bulb в `config.json` Wallpaper Engine (адрес сервера, токен в `hud.token`, город; файл WE только читается, существующий `engine.toml` не трогается) и регистрирует в Планировщике две задачи: `Bulb\Wallpaper` (при входе, interactive, highest available, перезапуск при сбое) и `Bulb\LockScreen` (при входе и дальше каждые `lockscreen.minutes`). `--no-lockscreen` пропускает вторую задачу.
 3. Один раз от администратора, для экрана блокировки: `bulb-engine.exe lockscreen-setup`. Создаёт `C:\ProgramData\Bulb`, даёт группе «Пользователи» право записи и пишет в `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\PersonalizationCSP` значения `LockScreenImagePath`, `LockScreenImageUrl` = `C:\ProgramData\Bulb\lockscreen.png` и `LockScreenImageStatus` = 1. Это работает на Pro без Enterprise; без шага 3 задача ставит картинку пользовательским API `LockScreen.SetImageFileAsync` в `%LOCALAPPDATA%\Bulb\lockscreen.png`, который ломается, если политика запрещает менять экран блокировки.
-4. `bulb-engine.exe uninstall` снимает обе задачи и удаляет копию exe. Конфиг остаётся. Политику HKLM снимает `bulb-engine.exe lockscreen-setup --remove` от администратора.
+4. Ошибки видны в терминале (команды CLI подключаются к консоли родителя) и в `%LOCALAPPDATA%\Bulb\bulb-engine.log`. exe собран как GUI-приложение, поэтому `cmd` не ждёт его завершения и `%ERRORLEVEL%` остаётся 0; код выхода видно через `start /wait bulb-engine.exe install` и `echo %ERRORLEVEL%` или `(Start-Process bulb-engine.exe install -Wait -PassThru).ExitCode`.
+5. `bulb-engine.exe uninstall` снимает обе задачи и удаляет копию exe. Конфиг остаётся. Политику HKLM снимает `bulb-engine.exe lockscreen-setup --remove` от администратора.
 
 ## Установка на macOS
 
 1. `bazel build -c opt //solutions/bulb/engine:Bulb.app`, скопировать `bazel-bin/solutions/bulb/engine/Bulb.app` в `/Applications`. Бандл подписан ad-hoc, `LSUIElement`: без Dock и меню.
-2. `/Applications/Bulb.app/Contents/MacOS/bulb-engine install` пишет `~/Library/LaunchAgents/home.bulb.engine.plist` (запуск при входе, перезапуск при сбое, лог в `~/Library/Logs/bulb-engine.log`) и загружает его через `launchctl bootstrap gui/<uid>`.
+2. `/Applications/Bulb.app/Contents/MacOS/bulb-engine install` пишет `~/Library/LaunchAgents/home.bulb.engine.plist` (запуск при входе, перезапуск при сбое, stderr в `~/Library/Logs/bulb-engine.stderr.log`) и загружает его через `launchctl bootstrap gui/<uid>`.
 3. При первом запуске macOS спросит доступ «Запись экрана и системного звука» (ScreenCaptureKit отдаёт звук только с ним). Разрешить для Bulb в «Конфиденциальность и безопасность» и перезапустить: `launchctl kickstart -k gui/$(id -u)/home.bulb.engine`. Пока доступа нет, звук идёт со станции.
 4. `bulb-engine uninstall` выгружает и удаляет агент.
 
@@ -91,7 +92,11 @@ minutes = 5
 
 `audio.source`: `auto` (по умолчанию) берёт звук системы, пока его пик за последние 3 с выше порога, и станцию в остальное время; `system`, `station`, `silent` — один источник. `lockscreen.path` задаёт свой файл вместо выбранного автоматически.
 
-`place` разбирается как в web-версии: `lat,lon` или название города. `url` — только https, http допустим для loopback. `token` можно задать прямо, но лучше `token_file`.
+`place` разбирается как в web-версии: `lat,lon` или название города. Если `place` пуст, место определяется само: Windows.Devices.Geolocation или CoreLocation, если доступ к геопозиции уже разрешён, иначе по IP (`ipwho.is`, запасной `ipapi.co`, без ключа). Координаты округляются до 0,01°, кэшируются на сутки в `location.json` рядом с конфигом и в лог не пишутся.
+
+Лог — `%LOCALAPPDATA%\Bulb\bulb-engine.log` на Windows и `~/Library/Logs/bulb-engine.log` на macOS: запуск, адаптер GPU, источник места, ошибки, раз в минуту после старта и дальше раз в 6 часов память процесса. При 1 МБ файл переезжает в `bulb-engine.log.1`.
+
+Время (часы, дата, `SYNC`/`SNAP`, подписи почасового прогноза) идёт в часовом поясе ОС. Сервер отдаёт для каждого часа `at` (unix-время), движок форматирует его локально; без `at` берётся `time`. `url` — только https, http допустим для loopback. `token` можно задать прямо, но лучше `token_file`.
 
 ## Что совпадает с web-обоями
 
@@ -115,5 +120,9 @@ minutes = 5
 - Линковка exe: `windows-targets 0.52` (через winit) собирается с `--cfg windows_raw_dylib` (аннотация в `MODULE.bazel`), import-библиотека из `windows_x86_64_gnu` не нужна.
 - `pacing.rs` — fps из конфига, `idle_fps` после `idle_after_secs` тишины, остановка шага при паузе или окклюзии. Источник звука при этом продолжает читаться.
 - `hud/` — `data` (терпимый разбор JSON по секциям), `format` (порт `hud.js`), `layout` (блоки из CSS-правил, правый угол выравнивает строки вправо), `paint` (растр и glow по радиусам), `text` (стеки шрифтов как в Chrome).
+- Бэкенд wgpu по умолчанию один: DX12 на Windows, Metal на macOS. Иначе instance поднимает и Vulkan, и DX12, и в процесс грузятся оба драйвера. `WGPU_BACKEND=vulkan` переключает. База шрифтов после выбора семейств урезается до файлов этих семейств, остальные mmap системных шрифтов отпускаются.
+- Память на macOS (M3 Pro, окно 1920×1080, Metal): RSS около 100 МБ, `phys_footprint` около 300 МБ, из них около 190 МБ драйвер Metal выделяет на первом submit даже для пустого clear-прохода; размер окна, лимиты устройства и `MemoryHints` на это не влияют.
+- jiff собран с `tz-system`: без этой фичи `TimeZone::system()` всегда UTC. Если пояс ОС не распознан, берётся фиксированное смещение из `GetTimeZoneInformation`.
+- `install` пишет в задачу Планировщика SID текущего пользователя из токена процесса (`TokenUser`), имя `DOMAIN\user` из `LookupAccountSidW` идёт только в `Author`. Переменные `USERDOMAIN`/`USERNAME` под OpenSSH дают `WORKGROUP\user`, который schtasks не сопоставляет с SID.
 - Рендер идёт в UNORM-формат, не sRGB, чтобы цвета совпадали с WebGL.
 - `snapshot` прогревает сцену 600 шагами и читает кадр с выравниванием строки 256 байт.

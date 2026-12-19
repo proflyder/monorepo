@@ -43,6 +43,19 @@ fn point(place: &str) -> Option<(String, String)> {
 }
 
 #[must_use]
+pub fn needs_location(config: &Config) -> bool {
+    config.weather.enabled && config.weather.place.trim().is_empty()
+}
+
+#[must_use]
+pub fn query_at(config: &Config, auto: Option<crate::geo::Point>) -> String {
+    match auto {
+        Some(p) if needs_location(config) => p.query(),
+        _ => query(config),
+    }
+}
+
+#[must_use]
 pub fn query(config: &Config) -> String {
     let place = config.weather.place.trim();
     if !config.weather.enabled || place.is_empty() {
@@ -61,12 +74,26 @@ fn loopback(host: &str) -> bool {
 
 #[must_use]
 pub fn endpoint(config: &Config) -> Option<String> {
+    endpoint_at(config, None)
+}
+
+#[must_use]
+pub fn located_endpoint(config: &Config) -> Option<String> {
+    let base = endpoint(config)?;
+    if !needs_location(config) || !wanted(config) {
+        return Some(base);
+    }
+    endpoint_at(config, crate::geo::locate(unix_now()))
+}
+
+#[must_use]
+pub fn endpoint_at(config: &Config, auto: Option<crate::geo::Point>) -> Option<String> {
     let base = config.server.url.trim().trim_end_matches('/');
     let secure = base.strip_prefix("https://").is_some_and(|rest| {
         !rest.is_empty() && !rest.contains(char::is_whitespace) && !rest.starts_with('/')
     });
     let local = base.strip_prefix("http://").is_some_and(loopback);
-    (secure || local).then(|| format!("{base}{PATH}{}", query(config)))
+    (secure || local).then(|| format!("{base}{PATH}{}", query_at(config, auto)))
 }
 
 #[must_use]
@@ -157,10 +184,11 @@ impl Poller {
         let paused = Arc::new(AtomicBool::new(false));
         if configured && wanted(config) {
             let (s, st, p) = (shared.clone(), stop.clone(), paused.clone());
-            let url = url.unwrap_or_default();
+            let config = config.clone();
             std::thread::Builder::new()
                 .name("bulb-hud".into())
                 .spawn(move || {
+                    let url = located_endpoint(&config).unwrap_or_default();
                     let agent = agent();
                     while !st.load(Ordering::Relaxed) {
                         if !p.load(Ordering::Relaxed) {
@@ -226,6 +254,15 @@ mod tests {
         assert_eq!(
             endpoint(&config("https://c.example", "123, 4")).unwrap(),
             "https://c.example/v1/system/hud?city=123%2C%204"
+        );
+        let auto = crate::geo::Point::new(44.853, 65.509);
+        assert_eq!(
+            endpoint_at(&config("https://c.example", "123, 4"), auto).unwrap(),
+            "https://c.example/v1/system/hud?city=123%2C%204"
+        );
+        assert_eq!(
+            endpoint_at(&config("https://c.example", " "), auto).unwrap(),
+            "https://c.example/v1/system/hud?lat=44.85&lon=65.51"
         );
         assert!(endpoint(&config("http://control.example", "")).is_none());
         assert!(endpoint(&config("ftp://x", "")).is_none());

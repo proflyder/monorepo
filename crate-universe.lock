@@ -1,5 +1,5 @@
 {
-  "checksum": "93c77acd5a4355ebc3f912a47bf800a31e0714a361a810711a8dc182b1961734",
+  "checksum": "380db83e50bea65212f67d3ab52be20cab28e731c8d42b6eab7b14ea25bd71a8",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -12155,6 +12155,7 @@
         "crate_features": [
           "alloc",
           "std",
+          "tz-system",
           "tzdb-bundle-always"
         ],
         "deps": {
@@ -12178,6 +12179,12 @@
               {
                 "id": "portable-atomic-util 0.2.8",
                 "target": "portable_atomic_util"
+              }
+            ],
+            "x86_64-pc-windows-gnu": [
+              {
+                "id": "windows-link 0.2.1",
+                "target": "windows_link"
               }
             ]
           }
@@ -31624,6 +31631,8 @@
     "windows 0.62.2": {
       "common_attrs": {
         "crate_features": [
+          "Devices",
+          "Devices_Geolocation",
           "Foundation",
           "Media",
           "Media_Control",
@@ -31650,6 +31659,7 @@
           "Win32_Security",
           "Win32_Security_Authentication",
           "Win32_Security_Authentication_Identity",
+          "Win32_Security_Authorization",
           "Win32_Security_Cryptography",
           "Win32_System",
           "Win32_System_Com",
@@ -31662,10 +31672,12 @@
           "Win32_System_Memory",
           "Win32_System_Performance",
           "Win32_System_Power",
+          "Win32_System_ProcessStatus",
           "Win32_System_Registry",
           "Win32_System_StationsAndDesktops",
           "Win32_System_SystemServices",
           "Win32_System_Threading",
+          "Win32_System_Time",
           "Win32_System_Variant",
           "Win32_System_WindowsProgramming",
           "Win32_UI",

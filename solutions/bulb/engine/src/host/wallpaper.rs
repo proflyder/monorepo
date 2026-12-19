@@ -142,13 +142,13 @@ impl App {
         }
         if let Some(gpu) = &self.gpu {
             let info = gpu.adapter.get_info();
-            eprintln!(
-                "bulb-engine: wallpaper on {} screen(s), {} ({:?}), {}",
+            crate::logfile::info(&format!(
+                "wallpaper on {} screen(s), {} ({:?}), {}",
                 self.screens.len(),
                 info.name,
                 info.backend,
                 self.engine.source_status()
-            );
+            ));
         }
         Ok(())
     }
@@ -180,7 +180,7 @@ impl App {
         }
         if status.rebuild || changed || woke || self.screens.is_empty() {
             if let Err(e) = self.build(event_loop) {
-                eprintln!("bulb-engine: rebuild failed: {e:#}");
+                crate::logfile::error(&format!("rebuild failed: {e:#}"));
                 self.clear();
             }
             self.engine.set_paused(false);
