@@ -179,6 +179,30 @@ pub fn now_playing(server: &str, token: &str) -> Option<media::Sources> {
     (!sources.is_empty()).then_some(sources)
 }
 
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn wallpaper_chores(
+    config: &crate::config::Config,
+    shared: crate::fetch::Shared,
+) -> Vec<Box<dyn crate::host::wallpaper::Chore>> {
+    if !config.lockscreen.enabled {
+        return Vec::new();
+    }
+    crate::host::mac_pictures::DesktopPictures::new(config.clone(), shared)
+        .map(|p| Box::new(p) as Box<dyn crate::host::wallpaper::Chore>)
+        .into_iter()
+        .collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+#[must_use]
+pub fn wallpaper_chores(
+    _: &crate::config::Config,
+    _: crate::fetch::Shared,
+) -> Vec<Box<dyn crate::host::wallpaper::Chore>> {
+    Vec::new()
+}
+
 #[cfg(windows)]
 #[must_use]
 pub fn primary_resolution() -> Option<(u32, u32)> {

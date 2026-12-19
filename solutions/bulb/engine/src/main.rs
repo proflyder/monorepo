@@ -280,6 +280,11 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
                 .enabled
                 .then(|| platform::now_playing(&config.server.url, config.token()))
                 .flatten();
+            let chores = if wallpaper {
+                platform::wallpaper_chores(&config, poller.shared.clone())
+            } else {
+                Vec::new()
+            };
             let mut engine = Engine::new(config, src, poller.shared.clone(), Fonts::system());
             if let Some(m) = media {
                 engine.set_media(m);
@@ -289,6 +294,7 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
                 Box::new(WallpaperHost {
                     desktop: platform::desktop()?,
                     exit_after,
+                    chores,
                 })
             } else {
                 Box::new(WindowedHost {
