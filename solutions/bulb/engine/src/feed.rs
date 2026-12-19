@@ -30,6 +30,7 @@ pub struct Feed {
     raw: [f32; WAVE_BANDS],
     wave: [f32; WAVE_BANDS],
     bands_at: Option<f64>,
+    wave_at: Option<f64>,
     live_at: Option<f64>,
     pub band_frames: u64,
     pub live_ticks: u64,
@@ -54,6 +55,49 @@ pub fn wave_fade(age: f64) -> f32 {
     }
 }
 
+const STATION_LEVEL_FLOOR: f32 = 0.02;
+
+fn band_from_control(control: f32, gain: f32) -> f32 {
+    let c = control.clamp(0., 0.999);
+    let x = -(1. - c).ln() / gain;
+    x / (1. + x)
+}
+
+#[must_use]
+pub fn station_columns(controls: &[f32; CONTROLS], tick: u64) -> [f32; WAVE_BANDS] {
+    let low = band_from_control(controls[0], 4.2);
+    let body = band_from_control(controls[1], 4.2);
+    let air = band_from_control(controls[2], 5.6);
+    let level = band_from_control(controls[3], 3.1);
+    let tone = controls[4].clamp(0., 1.);
+    let flux = controls[6].clamp(0., 1.);
+    let mut columns = [0.; WAVE_BANDS];
+    if level < STATION_LEVEL_FLOOR {
+        return columns;
+    }
+    let mid = (body + air) * 0.5;
+    let anchors = [(0., low), (16., body), (30., mid), (50., air), (63., air)];
+    let phase = tick as f32 * 0.09;
+    for (i, column) in columns.iter_mut().enumerate() {
+        let x = i as f32;
+        let k = anchors
+            .windows(2)
+            .position(|w| x <= w[1].0)
+            .unwrap_or(anchors.len() - 2);
+        let ((x0, y0), (x1, y1)) = (anchors[k], anchors[k + 1]);
+        let t = ((x - x0) / (x1 - x0)).clamp(0., 1.);
+        let envelope = y0 + (y1 - y0) * t;
+        let centre = tone * 63.;
+        let lift = 1. + 0.35 * (-((x - centre) / 18.).powi(2)).exp();
+        let ripple = 0.72
+            + 0.18 * (x * 0.83 + phase).sin()
+            + 0.1 * (x * 2.27 - phase * 1.7).sin() * (0.4 + flux);
+        let b = (envelope.max(level * 0.6) * lift * ripple * (1. + flux * 0.5)).clamp(0., 0.95);
+        *column = b / (1. - b);
+    }
+    columns
+}
+
 impl Feed {
     #[must_use]
     pub fn new() -> Self {
@@ -65,6 +109,7 @@ impl Feed {
             raw: [0.; WAVE_BANDS],
             wave: [0.; WAVE_BANDS],
             bands_at: None,
+            wave_at: None,
             live_at: None,
             band_frames: 0,
             live_ticks: 0,
@@ -82,6 +127,7 @@ impl Feed {
                     self.raw[i] = ((l * l + r * r) * 0.5).sqrt();
                 }
                 self.bands_at = Some(now);
+                self.wave_at = Some(now);
                 self.band_frames += 1;
                 self.pending = self.spectrum.push(&bands[..]);
             }
@@ -100,20 +146,25 @@ impl Feed {
         }
     }
 
-    fn next_controls(&mut self) -> Option<[f32; CONTROLS]> {
+    fn next_controls(&mut self, now: f64) -> Option<[f32; CONTROLS]> {
         if let Some(v) = self.pending.take() {
             return Some(v);
         }
         self.primed = (self.primed || self.queue.len() >= PREFILL) && !self.queue.is_empty();
-        if self.primed {
+        let v = if self.primed {
             self.queue.pop_front()
         } else {
             None
+        }?;
+        if self.bands_at.is_none_or(|t| now - t > WAVE_DELAY) {
+            self.raw = station_columns(&v, self.live_ticks);
+            self.wave_at = Some(now);
         }
+        Some(v)
     }
 
     pub fn step(&mut self, scene: &mut Scene, now: f64) -> bool {
-        let live = if let Some(v) = self.next_controls() {
+        let live = if let Some(v) = self.next_controls(now) {
             scene.push_scaled(v, 1.);
             self.live_ticks += 1;
             self.live_at = Some(now);
@@ -122,7 +173,7 @@ impl Feed {
             scene.gap();
             false
         };
-        let fade = wave_fade(self.bands_at.map_or(f64::INFINITY, |t| now - t));
+        let fade = wave_fade(self.wave_at.map_or(f64::INFINITY, |t| now - t));
         for (w, raw) in self.wave.iter_mut().zip(self.raw) {
             let target = (raw / (1. + raw) * fade).clamp(0., 1.);
             *w += (target - *w) * if target > *w { 0.42 } else { 0.11 };
@@ -253,6 +304,34 @@ mod tests {
         assert_eq!(feed.band_frames, 200);
         let u = s.sample(2., 1.);
         assert!(u.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn station_frames_move_the_wave() {
+        let mut feed = Feed::new();
+        let mut s = scene();
+        let frame = [0.55, 0.6, 0.35, 0.5, 0.4, 0.3, 0.4, 0., 0., 0.];
+        for i in 0..60 {
+            feed.accept(Input::Features(frame), 0.);
+            feed.step(&mut s, f64::from(i) * STEP_SECS);
+        }
+        let wave = feed.wave();
+        let max = wave.iter().copied().fold(0f32, f32::max);
+        let min = wave.iter().copied().fold(1f32, f32::min);
+        assert!(max > 0.2, "{max}");
+        assert!(max - min > 0.05, "{min} {max}");
+        assert_eq!(feed.band_frames, 0);
+    }
+
+    #[test]
+    fn silent_station_frames_keep_the_wave_flat() {
+        let mut feed = Feed::new();
+        let mut s = scene();
+        for i in 0..60 {
+            feed.accept(Input::Features([0.; CONTROLS]), 0.);
+            feed.step(&mut s, f64::from(i) * STEP_SECS);
+        }
+        assert!(feed.wave().iter().all(|w| *w < 1e-6));
     }
 
     #[test]

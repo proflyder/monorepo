@@ -64,6 +64,7 @@ pub fn slept(wall_delta: f64, mono_delta: f64) -> bool {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monitor {
+    pub id: u64,
     pub rect: Rect,
     pub scale: f64,
 }
@@ -128,7 +129,57 @@ pub fn same_monitors(a: &[Monitor], b: &[Monitor]) -> bool {
     a.len() == b.len()
         && a.iter()
             .zip(b)
-            .all(|(x, y)| x.rect == y.rect && (x.scale - y.scale).abs() < 1e-6)
+            .all(|(x, y)| x.id == y.id && x.rect == y.rect && (x.scale - y.scale).abs() < 1e-6)
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EventWatch {
+    pending: Option<(&'static str, f64)>,
+}
+
+impl EventWatch {
+    pub fn note(&mut self, reason: &'static str, now: f64) {
+        self.pending = Some((reason, now));
+    }
+
+    pub fn due(&mut self, now: f64) -> Option<&'static str> {
+        let (reason, since) = self.pending?;
+        if now - since >= LAYOUT_SETTLE_SECS {
+            self.pending = None;
+            Some(reason)
+        } else {
+            None
+        }
+    }
+}
+
+pub const FRAME_SLACK_PX: i64 = 2;
+
+#[must_use]
+pub fn frame_matches(actual: Rect, expected: Rect) -> bool {
+    let near = |a: i64, b: i64| (a - b).abs() <= FRAME_SLACK_PX;
+    near(i64::from(actual.x), i64::from(expected.x))
+        && near(i64::from(actual.y), i64::from(expected.y))
+        && near(i64::from(actual.w), i64::from(expected.w))
+        && near(i64::from(actual.h), i64::from(expected.h))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    Fine,
+    Reposition,
+    Rebuild,
+}
+
+#[must_use]
+pub const fn placement(fits: bool, already_repositioned: bool) -> Placement {
+    if fits {
+        Placement::Fine
+    } else if already_repositioned {
+        Placement::Rebuild
+    } else {
+        Placement::Reposition
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +188,8 @@ pub enum Rebuild {
     Desktop,
     Monitors,
     Wake,
+    Event(&'static str),
+    Misplaced,
 }
 
 impl Rebuild {
@@ -147,6 +200,8 @@ impl Rebuild {
             Self::Desktop => "desktop window replaced",
             Self::Monitors => "monitor layout changed",
             Self::Wake => "resumed from sleep",
+            Self::Event(reason) => reason,
+            Self::Misplaced => "window still off its screen after repositioning",
         }
     }
 }
@@ -264,6 +319,7 @@ mod tests {
     #[test]
     fn monitor_changes() {
         let a = vec![Monitor {
+            id: 1,
             rect: LEFT,
             scale: 1.,
         }];
@@ -330,6 +386,7 @@ mod tests {
 
     fn mon(x: i32, y: i32, w: u32, h: u32, scale: f64) -> Monitor {
         Monitor {
+            id: u64::from(x.unsigned_abs()),
             rect: Rect::new(x, y, w, h),
             scale,
         }
@@ -397,5 +454,67 @@ mod tests {
         }
         assert!(!watch.changed(&one, &two, 0., true));
         assert!(watch.changed(&one, &two, 3., true));
+    }
+
+    #[test]
+    fn same_count_with_moved_frame_rebuilds() {
+        let before = vec![mon(0, 0, 3456, 2234, 2.), mon(1728, 0, 2560, 1440, 1.)];
+        let mut after = before.clone();
+        after[1].rect = Rect::new(1728, -300, 2560, 1440);
+        assert!(!same_monitors(&before, &after));
+        let mut watch = LayoutWatch::default();
+        assert!(!watch.changed(&before, &after, 0., false));
+        assert!(watch.changed(&before, &after, 3., false));
+    }
+
+    #[test]
+    fn same_frames_with_new_display_id_rebuilds() {
+        let before = vec![mon(0, 0, 3456, 2234, 2.), mon(1728, 0, 2560, 1440, 1.)];
+        let mut after = before.clone();
+        after[1].id = 77;
+        assert!(!same_monitors(&before, &after));
+        let mut watch = LayoutWatch::default();
+        assert!(!watch.changed(&before, &after, 0., false));
+        assert!(watch.changed(&before, &after, 3., false));
+    }
+
+    #[test]
+    fn changed_scale_rebuilds() {
+        let before = vec![mon(0, 0, 3456, 2234, 2.)];
+        let mut after = before.clone();
+        after[0].scale = 1.;
+        assert!(!same_monitors(&before, &after));
+    }
+
+    #[test]
+    fn identical_layout_is_steady() {
+        let before = vec![mon(0, 0, 3456, 2234, 2.), mon(1728, 0, 2560, 1440, 1.)];
+        assert!(same_monitors(&before, &before.clone()));
+    }
+
+    #[test]
+    fn events_settle_before_rebuild() {
+        let mut watch = EventWatch::default();
+        assert_eq!(watch.due(0.), None);
+        watch.note("system woke", 0.);
+        assert_eq!(watch.due(2.), None);
+        watch.note("screens woke", 2.);
+        assert_eq!(watch.due(4.), None);
+        assert_eq!(watch.due(5.), Some("screens woke"));
+        assert_eq!(watch.due(9.), None);
+    }
+
+    #[test]
+    fn window_frame_must_match_its_screen() {
+        let screen = Rect::new(1728, 0, 2560, 1440);
+        assert!(frame_matches(screen, screen));
+        assert!(frame_matches(Rect::new(1729, 1, 2559, 1440), screen));
+        assert!(!frame_matches(Rect::new(1728, -200, 2560, 1440), screen));
+        assert!(!frame_matches(Rect::new(0, 0, 2560, 1440), screen));
+        assert_eq!(placement(true, false), Placement::Fine);
+        assert_eq!(placement(true, true), Placement::Fine);
+        assert_eq!(placement(false, false), Placement::Reposition);
+        assert_eq!(placement(false, true), Placement::Rebuild);
+        assert_eq!(Rebuild::Event("system woke").label(), "system woke");
     }
 }

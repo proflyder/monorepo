@@ -4,7 +4,7 @@ use crate::feed::Input;
 use std::time::Instant;
 
 pub const THRESHOLD: f32 = 0.12;
-pub const HOLD_SECS: f64 = 3.;
+pub const HOLD_SECS: f64 = 1.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -204,5 +204,31 @@ mod tests {
         let mut out = Vec::new();
         auto.drain_at(0., &mut out);
         assert_eq!(out, vec![features()]);
+    }
+
+    #[test]
+    fn silent_local_capture_hands_over_to_the_station_within_a_second() {
+        let sys = Arc::new(Mutex::new(Vec::new()));
+        let st = Arc::new(Mutex::new(Vec::new()));
+        let mut auto = Auto::new(
+            Box::new(Shared(sys.clone(), "loopback")),
+            Box::new(Shared(st.clone(), "station")),
+        );
+        let mut out = Vec::new();
+        let mut tick = |t: f64, level: f32, out: &mut Vec<Input>| {
+            out.clear();
+            sys.lock().unwrap().push(bands(level));
+            st.lock().unwrap().push(features());
+            auto.drain_at(t, out);
+            auto.current()
+        };
+        assert_eq!(tick(0., 0.5, &mut out), Choice::System);
+        assert_eq!(tick(0.5, 0., &mut out), Choice::System);
+        assert_eq!(tick(1., 0., &mut out), Choice::System);
+        assert_eq!(tick(1.2, 0., &mut out), Choice::Station);
+        assert_eq!(out, vec![Input::Reset, features()]);
+        assert_eq!(tick(5., 0., &mut out), Choice::Station);
+        assert_eq!(tick(5.1, 0.4, &mut out), Choice::System);
+        assert_eq!(out, vec![Input::Reset, bands(0.4)]);
     }
 }
