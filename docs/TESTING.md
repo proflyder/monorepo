@@ -242,6 +242,11 @@ Push в `develop` CI не запускает: туда попадают толь
   `background: true`, затем `wait-all:`. Ограничение: `setup-bazel`
   перезаписывает `~/.bazelrc`, поэтому он идёт обычным шагом до фоновых
   `bazel-repository-cache` и `nexus-cache`, которые дописывают туда строки.
+- `mlugg/setup-zig` перебирает community-зеркала, и мёртвое зеркало
+  (`connect ETIMEDOUT`) держит шаг до таймаута. Поэтому фоновый `Set up zig`
+  идёт с `continue-on-error: true` и `timeout-minutes: 3`, а после
+  `wait-all:` при `steps.zig.outcome != 'success'` тот же action
+  повторяется с фиксированным `mirror: https://pkg.hexops.org/zig`.
 - Независимые проверки (quality, тест + сборка native) — фоновые шаги или
   шаги с `continue-on-error: true`; после `wait-all:` шаг-отчёт
   `platform/ci/step_report.mjs` (по `toJSON(steps)`) пишет таблицу в
