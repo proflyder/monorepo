@@ -32,13 +32,6 @@ CI и правила workflow — [`docs/TESTING.md`](../docs/TESTING.md), Git �
   статических attestation-шагов в `_unit.yml`.
 - `ci/fad_cleanup.mjs`: все релизы с максимальным `createTime` считаются
   новейшими — гонка загрузок не удаляет одну из двух свежих сборок.
-- `ci/publish_images.mjs`: тегирует только образ, чей `tree-<hash>` прошёл
-  `gh attestation verify`; версия `1.0.<N>` монотонна по first-parent
-  `develop`, повторная публикация того же N перезаписывает digest, Flux
-  видит это через `digestReflectionPolicy: Always`.
-- `ci/promote.mjs`: дельта для PR-head fallback — `git diff <head> <commit>`
-  по дереву, не диапазон от merge base; native-путь никогда не ищет по
-  истории — старое дерево нельзя перетегировать как текущий релиз.
 - `ci/safe-merge.mjs`: compare-ответ без массива `files` ничего не доказывает
   и не читается как «нет изменений»; после `update-branch` compare может
   несколько секунд отдавать старый `behind_by`.

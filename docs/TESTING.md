@@ -206,9 +206,9 @@ python3 -m unittest discover -s . -p 'test_*.py' -v
 | `pull_request` в `develop` | `ci.yml` (публикует `ci-ok`) | `_ci.yml` |
 | `workflow_dispatch` (все юниты) | `ci-manual.yml` | `_ci.yml` |
 | `workflow_dispatch` (Android-релиз) | `android-release.yml` | `_android.yml` + `_android-release.yml` |
-| `push` в `develop` | `deploy-home.yml` | `_deploy-home.yml` → `_publish-images.yml`, `_native.yml` |
+| `push` в `develop` | `deploy-home.yml` | `_deploy-home.yml` → `_unit.yml`, `_native.yml` (`publish: true`) |
 | `workflow_dispatch` (Flux сейчас) | `deploy-now.yml` | composite `flux-receiver` |
-| `workflow_dispatch` (пересборка) | `deploy-services.yml` | `_unit.yml`, `_publish-images.yml`, `_native.yml` |
+| `workflow_dispatch` (пересборка) | `deploy-services.yml` | `_unit.yml`, `_native.yml` (`publish: true`) |
 | `schedule` (уборка) | `cleanup.yml` | `_cleanup.yml` |
 | `workflow_dispatch` (уборка, dry run) | `cleanup-manual.yml` | `_cleanup.yml` |
 
@@ -218,7 +218,7 @@ Push в `develop` CI не запускает: туда попадают толь
 
 Ровно одно событие в `on:`; reusable — только `_*.yml` с `workflow_call`, без
 ветвления по `github.event_name` (явные inputs `mode`, `dry_run`,
-`same_repository`, `distribution`, `save_cache`). Новый триггер — новый тонкий
+`publish`, `distribution`, `save_cache`). Новый триггер — новый тонкий
 файл, вызывающий существующий `_*.yml`; общие шаги — composite action в
 `.github/actions/<name>/`. Проверка — `workflowTriggerProblems`
 (`mise run ci:units`).
@@ -279,10 +279,10 @@ Push в `develop` CI не запускает: туда попадают толь
 | Платформа | Reusable | Что делает |
 |---|---|---|
 | android | `_android.yml` | один `bazel test --keep_going`: APK, тесты, Android Lint, detekt (`android-app`); JNI `.so` и APK-фикстура Bulb (`bulb-android`); отчёт по видам проверок; APK artifact |
-| unit | `_unit.yml` | `kind=bazel` (один `bazel test --keep_going` + отчёт) / `python`, затем образы, push `tree-<hash>` и attestation в том же job |
+| unit | `_unit.yml` | `kind=bazel` (один `bazel test --keep_going` + отчёт) / `python`, затем образы; с `publish: true` push `1.0.<N>` и attestation в том же job |
 | python | `_python.yml` | все затронутые Python-юниты одним job |
 | js | `_js.yml` | `node --test`, без npm |
-| native | `_native.yml` | кросс-сборка, `SHA256SUMS`, release-shaped `tree-<hash>` |
+| native | `_native.yml` | кросс-сборка, `SHA256SUMS`; с `publish: true` — `publish-oci.sh` с тегами версии |
 | quality | `_quality.yml` | audit, lint:comments, static (включая сверку workload'ов манифестов с каталогом отчёта и namespace-гейт Flux-каталогов), ci:units, test:ci, shellcheck, actionlint, Gitleaks — параллельно, всегда; падает со списком всех упавших |
 
 Затронутость:
@@ -340,28 +340,18 @@ Maven-часть `MODULE.bazel`).
 
 `ci-ok` (`if: always()`) — единственный required check `develop`: зелёный,
 только если все зависимые job'ы `success` или законно `skipped`
-(`platform/ci/ci_gate.mjs`). `deploy-home` ничего не собирает: `publish`
-ставит проверенным `tree-<hash>` теги `1.0.<N>` и `develop`
-(`publish_images.mjs`), `notify-flux` зовёт Receiver, digest'ы в
-`deploy/home-apps` пишет Flux image automation,
-`native-release` ставит релизные теги, станцию обновляет `station-updater`
-в кластере (решения 36, 54, 55, 77). В `deploy/home-apps`
-пишет только ImageUpdateAutomation, поэтому гонки записей между юнитами нет. Релиз native-юнита запускают только его
-собственные пути (`publish_when`, иначе `paths`); общие входы пересобирают и
-тестируют юнит без публикации. Job `native / version guard` в `_ci.yml`
-проверяет до merge, что вычисленная версия ещё не занята другим содержимым
-(`promote.mjs`, `verifyReleaseVersion`).
-
-База диффа `deploy-home` (`platform/ci/deploy_base.mjs`) — `head_sha`
-последнего успешного push-запуска `deploy-home.yml` на `develop`, а не
-`github.event.before`: группа `deploy-home-plan` отменяет ожидающий запуск при
-следующем merge, и его изменения иначе терялись бы. Поэтому юнит из
-отменённого деплоя попадает в дифф следующего merge, который его не
-трогал, и `tree-<hash>` нового коммита для него нет: `publish` такого
-юнита падает (`missing`), остальные юниты публикуются (`fail-fast: false`);
-версию юнита тогда даёт `deploy-services.yml`. Нет успешного
-запуска или API недоступен — `event.before`; база не предок HEAD или
-невалидна — `--all`. Job `plan` поэтому требует `actions: read`.
+(`platform/ci/ci_gate.mjs`). PR CI ничего не публикует. `deploy-home` на push в `develop`:
+`plan` роутит `github.event.before..sha` (`affected.mjs`; неизвестная база или
+ошибка роутинга — все юниты) и описывает матрицу через `rebuild.mjs`;
+`images` (`_unit.yml`, `publish: true`) собирает затронутые образы и
+публикует `1.0.<N>` с provenance; `native` (`_native.yml`, `publish: true`)
+собирает native-юниты, чьи собственные пути (`publish_when`, иначе `paths`)
+изменились, и публикует теги версии; `notify-flux` зовёт Receiver. Образы
+в `deploy/home-apps` пишет Flux image automation, станцию обновляет
+`station-updater` (решения 54, 76, 77, 79). У `deploy-home` нет
+concurrency-группы: каждый merge собирает свой набор, версии разных merge
+не совпадают, Flux берёт наибольшую. Общие входы пересобирают и тестируют
+native-юнит в PR без публикации.
 
 ### Локальное воспроизведение
 

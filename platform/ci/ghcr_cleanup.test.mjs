@@ -145,6 +145,17 @@ test("only the five newest deploy versions are kept", () => {
   assert.match(summary(plan)[2].reason, /beyond the newest 5/);
 });
 
+test("service release tags 1.0.N rotate like deploy versions", () => {
+  const versions = [];
+  for (let day = 1; day <= 7; day += 1) {
+    versions.push(version(day, `2026-09-0${day}T00:00:00Z`, [`1.0.${day}`]));
+  }
+  versions.push(version(8, "2026-08-01T00:00:00Z", ["v1.0.1"]));
+  const plan = planPackageCleanup(versions, { now: NOW });
+  assert.deepEqual(plan.delete.map((item) => item.id), [1, 2]);
+  assert.match(summary(plan)[8].reason, /protected tag 'v1\.0\.1'/);
+});
+
 test("a single commit-sha version is kept inside the deploy window", () => {
   const plan = planPackageCleanup(
     [

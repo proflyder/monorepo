@@ -44,7 +44,7 @@ on:
         type: string
         default: ""
       replace_artifacts:
-        description: Заменить уже опубликованный tree-тег пересобранными байтами
+        description: Заменить уже опубликованную версию пересобранными байтами
         type: boolean
         default: true
 
@@ -125,30 +125,14 @@ jobs:
       builder: ${{ matrix.builder }}
       target_root: ${{ matrix.target_root }}
       bazel_images: ${{ matrix.bazel_images }}
-      push_tree_tag: true
+      publish: true
       save_cache: true
     secrets:
       NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}
 
-  publish-images:
-    needs: [select, build-images]
-    if: ${{ !cancelled() && needs.select.outputs.image_units != '[]' }}
-    permissions:
-      contents: read
-      packages: write
-      attestations: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.select.outputs.image_units) }}
-    uses: ./.github/workflows/_publish-images.yml
-    with:
-      unit: ${{ matrix.id }}
-      images: ${{ matrix.images }}
-
   notify-flux:
-    needs: [select, publish-images, promote-native]
-    if: ${{ !cancelled() && (needs.publish-images.result != 'skipped' || needs.promote-native.result != 'skipped') }}
+    needs: [select, build-images, build-native]
+    if: ${{ !cancelled() && (needs.build-images.result != 'skipped' || needs.build-native.result != 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -188,34 +172,8 @@ jobs:
       publish_tags: ${{ matrix.publish_tags }}
       publish_script: ${{ matrix.publish_script }}
       publish_attest_glob: ${{ matrix.publish_attest_glob }}
-      promote: false
-      push_tree_tag: true
+      publish: true
       replace_artifact: ${{ inputs.replace_artifacts }}
       save_cache: true
     secrets:
       NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}
-
-  promote-native:
-    needs: [select, build-native]
-    if: needs.select.outputs.native_units != '[]'
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-      attestations: write
-      pull-requests: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.select.outputs.native_units) }}
-    uses: ./.github/workflows/_native.yml
-    with:
-      unit: ${{ matrix.id }}
-      kind: ${{ matrix.kind }}
-      workdir: ${{ matrix.workdir }}
-      publish_repository: ${{ matrix.publish_repository }}
-      publish_tags: ${{ matrix.publish_tags }}
-      publish_script: ${{ matrix.publish_script }}
-      promote: true
-      push_tree_tag: false
-      replace_artifact: ${{ inputs.replace_artifacts }}

@@ -340,8 +340,8 @@ projects/station/scripts/restore-ota-fortress.sh   # осторожно, отк�
 версия — решение 60. Кратко:
 
 1. Обычный PR, squash после зелёного `ci-ok`; `VERSION` руками не правится.
-   PR публикует `ghcr.io/proflyder/pulsar-firmware:tree-<hash>` с
-   provenance; merge продвигает этот digest на `<version>` и `latest`.
+   PR только собирает; merge собирает заново и публикует
+   `ghcr.io/proflyder/pulsar-firmware:<version>` и `latest` с provenance.
 2. `station-updater` в K3s видит новую версию в `ImagePolicy/pulsar-firmware`
    (скан раз в 10 мин, после merge сразу через Receiver) и ставит её через
    HA `update_entity` + `update.install`, ждёт `installed_version == version`
@@ -368,16 +368,15 @@ WAN и Яндекс — DROP. Снятие guard не снимает Яндек�
 
 ## Артефакты GHCR и CI-релизы
 
-Сборка один раз на PR, после merge только promotion (решение 36); механика,
-PR-head fallback и карта воркфлоу — `DECISIONS.md` и `TESTING.md` (CI).
-Профилактика уехавшей базы — `mise run pr:merge <N>` (`GIT.md`).
+PR CI только собирает и тестирует; merge в `develop` собирает затронутые
+юниты и публикует версионные артефакты (решение 79). Карта воркфлоу —
+`TESTING.md` (CI). Профилактика уехавшей базы — `mise run pr:merge <N>`
+(`GIT.md`).
 
-PR CI проверяет версию до merge: `native / version guard` сравнивает содержимое
-опубликованного `tree-<hash>` с уже существующим тегом вычисленной версии
-(`platform/ci/promote.mjs`, `verifyReleaseVersion`). Если тег занят другим
-содержимым, PR красный: нужен коммит по путям юнита или подъём `VERSION`
-floor. Уже опубликованный сломанный тег чинится только явной пересборкой
-(`replace_artifacts`), не повторным promotion.
+`publish-oci.sh` отказывается перезаписать существующий тег версии другим
+содержимым: такой merge-job красный, нужен коммит по путям юнита или подъём
+`VERSION` floor. Уже опубликованный сломанный тег чинится только явной
+пересборкой (`replace_artifacts`).
 
 Релиз native-юнита запускает только изменение его собственных путей
 (`publish_when`, иначе `paths`). Общие входы (`MODULE.bazel`, `Cargo.lock`,
@@ -387,9 +386,10 @@ floor. Уже опубликованный сломанный тег чинит�
 Честная пересборка: Actions → «Пересобрать и задеплоить сервисы»
 (`deploy-services.yml`) на `develop`. Галочки групп — `platform/ci/rebuild.mjs`,
 поле `units` — точные id. `replace_artifacts` позволяет новым native-байтам
-заменить опубликованный `tree-<hash>` и version-тег.
+заменить опубликованный version-тег; образы получают тег `1.0.<N>` текущего
+`develop` заново (Flux видит новый digest через `digestReflectionPolicy: Always`).
 
-Что приехало: summary job'а `pins <unit>` в прогоне `deploy-home`, configmap
+Что приехало: summary job'а `images / <unit>` в прогоне `deploy-home`, коммит Flux в `deploy/home-apps`, configmap
 `home-app-images`, для релиза `runtime` — `mise run helm -- -n home-assistant history runtime`.
 
 Уборка — `_cleanup.yml` (джобы `ghcr` и `fad`), триггеры `cleanup.yml`

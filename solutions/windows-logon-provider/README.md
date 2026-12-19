@@ -190,12 +190,9 @@ solutions/windows-logon-provider/regen-bindings.sh
 общих `Cargo.lock`/`Cargo.toml`/`crate-universe.lock`, используемых крейтов
 `packages/rust/*` или тулчейнов Windows/zig попадает в PR CI: юнит
 `logon-provider` собирает DLL и `cp-selftest`, гоняет `run-tests.sh`,
-проверки `pe_artifacts.py` и `SHA256SUMS`, и из этого репозитория публикует их
-под `tree-<hash>` с provenance (build once). На push в `develop`
-`native-release` продвигает этот digest на теги `<version>`/`sha-<12>`, ничего не
-собирая: если `tree-<hash>` не опубликован или provenance не сходится, job
-падает с подсказкой перезапустить PR CI. Каждое смерженное изменение юнита —
-релиз. Публичный
+проверки `pe_artifacts.py` и `SHA256SUMS`. На push в `develop` job `native`
+в `deploy-home` собирает юнит заново и публикует теги `<version>`/`sha-<12>` с
+provenance. Каждое смерженное изменение юнита — релиз. Публичный
 OCI-артефакт:
 
 ```text

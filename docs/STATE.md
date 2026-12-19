@@ -100,7 +100,7 @@
 - GitHub-hosted runners; карта юнитов — `platform/ci/units.mjs`; итоговый
   required check — `ci-ok`; workflow-паттерн — `TESTING.md` (CI), поток
   веток — `GIT.md`.
-- Merge в `develop` → `deploy-home`: job `publish` ставит теги `1.0.<N>`,
+- Merge в `develop` → `deploy-home`: job `images` собирает и публикует теги `1.0.<N>`,
   Flux image automation коммитит digest'ы в `deploy/home-apps`, Flux применяет
   workload'ы из `develop`. Входящего
   доступа CI в K3s нет; откат — revert pins-коммита или `flux suspend`.

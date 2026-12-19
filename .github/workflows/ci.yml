@@ -22,7 +22,6 @@ jobs:
     uses: ./.github/workflows/_ci.yml
     with:
       mode: pull_request
-      same_repository: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
       distribution: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
       pr_number: ${{ github.event.pull_request.number }}
       pr_title: ${{ github.event.pull_request.title }}

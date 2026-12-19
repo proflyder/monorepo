@@ -52,12 +52,12 @@
     станции (`deploy-station`, TTL ≤ 15 мин) и Android; поды — Kubernetes auth
     (`secret/k8s/*`). Root-токен отозван, recovery keys — офлайн.
 19. **Git — только PR, squash и `ci-ok`.** Merge запускает `deploy-home`
-    (promotion + pins), применяет Flux. Откат — revert pins/PR, не
+    (сборка и публикация версий), применяет Flux. Откат — revert pins/PR, не
     `kubectl rollout undo`.
 20. **Pulsar — релизы из монорепо, выкатка через HA updater.** Любое
-    смерженное изменение `projects/station/pulsar/**` — релиз: `native-release`
-    продвигает проверенный PR-артефакт `tree-<hash>` на
-    `ghcr.io/proflyder/pulsar-firmware:<version>` и `:latest` (решения 36, 60);
+    смерженное изменение `projects/station/pulsar/**` — релиз: `deploy-home`
+    собирает его и публикует
+    `ghcr.io/proflyder/pulsar-firmware:<version>` и `:latest` (решения 60, 79);
     GitHub Releases и теги не используются. Ставит её `station-updater` в
     K3s (решение 77) через HA `update.install` без approve и проверяет версию. Откат — на станции (`.prev` + `ctl.sh reload`), не CI.
     Egress станции: HTTPS только к диапазонам GitHub, остальной WAN — DROP.
@@ -131,50 +131,7 @@
     Python — ML wake-word, dev-утилиты станции, проверки YAML, live-e2e.
     Существующие операторские Python-скрипты переписываются только вместе с
     существенной переделкой. Go в репозитории нет.
-36. **Артефакт собирается один раз на PR; деплой — по git tree hash и
-    provenance.**
-    * Идентичность — `tree-<tree hash>` собираемого merge-ref: совпадает с tree
-      squash-коммита, пока `develop` не ушёл вперёд. Одно правило для образов и
-      native-артефактов.
-    * PR из этого репозитория публикует образы (`_unit.yml`) и release-shaped
-      native-артефакты (`_native.yml`) под `tree-<hash>` и аттестует digest
-      (`actions/attest-build-provenance`); форки только собирают.
-    * `deploy-home` ничего не собирает: берёт существующий `tree-<hash>` с
-      проверенным provenance (signer — workflow этого репозитория), иначе job
-      падает с причиной в summary (`DEPLOY_NO_BUILD=1`).
-    * Если `develop` ушёл вперёд, promotion берёт head PR, если дельта
-      `git diff <head> <merge>` не затрагивает юнит; иначе отказ. Для образов
-      вне текущего tree (dispatch, соседи) — поиск по first-parent истории.
-      Любая ошибка поиска — fail closed.
-    * Native-юнит в deploy-home маршрутизируется от последнего успешного
-      деплоя, поэтому может попасть в релиз merge'а, который его не менял.
-      Если нет ни `tree-<merge>`, ни `tree-<PR head>`, promotion берёт новейший
-      опубликованный `tree-<hash>` по first-parent истории, если дельта от него
-      не задевает release-пути юнита (`publish` в `affected.mjs`); иначе отказ.
-      Для native важен только `publish`: то, что дельта гоняет тесты юнита
-      (`deploySelected`), artifact не меняет.
-      Тот же артефакт даёт те же теги версии — no-op.
-    * `publish` считается по сырым изменённым путям без markdown: правка
-      `MODULE.bazel` или `platform/bazel/{windows,zig}/**` публикует юнит,
-      у которого эти пути в `paths`, хотя маршрутизация видит их как
-      `MODULE.bazel#native` / `platform/bazel#native`. Исключение —
-      `MODULE.bazel` (и `.lock`), изменённый только в maven/Android, crate
-      universe (как `Cargo.lock`) или добавлением Rust target triples
-      (`moduleBazelReleasesNative`): native-юниты он не публикует.
-    * Native-теги (`<version>`, `sha-<12>`) неизменяемы по содержимому: тот же
-      набор слоёв — no-op, другой — отказ. `latest` указывает на digest тега
-      версии.
-    * Финальный job `deploy report` в `_deploy-home.yml` перечисляет, какие
-      jobs деплоя прошли, даже когда native promote упал.
-    * Любой job, пишущий в GHCR, логинится до первой записи (публичные пакеты
-      читаются анонимно, падает только PUT). Проверяет `check_units.mjs`.
-    * `cleanup.yml`: GHCR — хранить новейшую, `develop`/`latest`/semver/
-      `sha-*`, `PROTECTED_DIGESTS`, моложе 7 дней и пять последних
-      deploy-версий; Firebase App Distribution — окно 24 ч, новейший релиз не
-      удаляется. Уборка не входит в `ci-ok`.
-    * Docker-образы обязаны быть воспроизводимыми (base по digest, apt-снимок,
-      `SOURCE_DATE_EPOCH`, `rewrite-timestamp`), иначе промоутнутый образ
-      разошёлся бы с локальной проверкой.
+36. **Заменено решением 79** (сборка и публикация на merge).
 37. **Pulsar — first-party код в монорепо** (AGPL-3.0). Upstream вливается
     вручную патчем (`AGENTS.md`), автоматического fork-sync нет. Имя пакета
     `proflyder/pulsar-firmware` зашито в `pulsar_update::UPDATE_REPO`
@@ -261,15 +218,15 @@
     и notification controllers Flux ставит сам (решение 76); у CI
     нет admin-доступа к кластеру. Cloudflare DNS — ручной шаг.
 54. **Все деплой-юниты приложений катит Flux, CI только публикует версии.**
-    Job `publish` проверяет provenance `tree-<hash>` и ставит тег
-    `1.0.<число коммитов develop>`; Flux image automation (решение 76)
+    Job `images` собирает затронутые образы и публикует тег
+    `1.0.<число коммитов develop>` (решение 79); Flux image automation (решение 76)
     пишет digest в ветку `deploy/home-apps`; Flux читает её как
     `ConfigMap/home-app-images`. У CI
     нет VPN/OpenBao/kubeconfig на этом пути. Режимы исполнителей — в
     Git-патче, не side effect деплоя. Откат — `flux suspend` + revert pins;
     PVC несут `kustomize.toolkit.fluxcd.io/prune: disabled`.
 55. **Входящего доступа CI в K3s нет.** `deploy-home` не применяет объекты
-    (jobs: `plan`, `publish`, `notify-flux`, `warm-*`, `native-release`,
+    (jobs: `plan`, `images`, `native`, `notify-flux`, `warm-*`;
     `station-updater` в кластере).
     VPN-группа `ci` и `443` остаются только для Android OIDC. Аварийные
     admin-инструменты (`scheduler/deploy.sh`,
@@ -550,3 +507,10 @@
     `update.logon_provider` кладёт проверенный DLL в staging, а SYSTEM-задача
     `HomeKompLogonApplyStaged` при загрузке перепроверяет его по
     `SHA256SUMS` из GHCR и ставит. macOS-движок в GHCR не публикуется.
+79. **Merge собирает и публикует, promotion нет (2026-12).** PR CI только
+    собирает и тестирует; `deploy-home` на merge собирает затронутые юниты и
+    публикует: образы `1.0.<N>` (`_unit.yml`, `publish: true`), native —
+    теги версии (`_native.yml`, `publish: true`, `publish-oci.sh`). Тегов
+    `tree-<hash>`, `promote.mjs`, `deploy_base.mjs`, PR-head и history
+    fallback, `native / version guard` и concurrency-группы `deploy-home`
+    больше нет; база роутинга — `github.event.before`. Заменяет решение 36.

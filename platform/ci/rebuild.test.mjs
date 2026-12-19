@@ -26,27 +26,24 @@ test("rebuild: group ids are real deployable units", () => {
   }
 });
 
-test("rebuild: --all selects images, native units and the station", () => {
+test("rebuild: --all selects images and native units", () => {
   const plan = rebuild.plan(config, { all: true, groups: [], units: "" });
   assert.deepEqual(plan.ids, rebuild.deployableIds(config));
   assert.ok(plan.images.some((entry) => entry.id === "scheduler"));
   assert.deepEqual(plan.native.map((entry) => entry.id), ["bulb-engine-windows", "logon-provider", "pulsar"]);
-  assert.equal(plan.station, true);
 });
 
-test("rebuild: a group rebuilds only its units and no station", () => {
+test("rebuild: a group rebuilds only its units", () => {
   const plan = rebuild.plan(config, { all: false, groups: ["home-services"], units: "" });
   assert.deepEqual(plan.ids, rebuild.GROUPS["home-services"]);
-  assert.equal(plan.station, false);
   assert.deepEqual(plan.native, []);
 });
 
-test("rebuild: the pulsar group selects the station release", () => {
+test("rebuild: the pulsar group selects the firmware release", () => {
   const plan = rebuild.plan(config, { all: false, groups: ["pulsar"], units: "" });
   assert.deepEqual(plan.ids, ["pulsar"]);
   assert.deepEqual(plan.images, []);
   assert.deepEqual(plan.native.map((entry) => entry.id), ["pulsar"]);
-  assert.equal(plan.station, true);
 });
 
 test("rebuild: an explicit id list overrides the groups", () => {
@@ -56,7 +53,6 @@ test("rebuild: an explicit id list overrides the groups", () => {
     units: "wakegrant, scheduler",
   });
   assert.deepEqual(plan.ids, ["scheduler", "wakegrant"]);
-  assert.equal(plan.station, false);
 });
 
 test("rebuild: unknown ids and empty selections fail loudly", () => {
@@ -74,7 +70,7 @@ test("rebuild: unknown ids and empty selections fail loudly", () => {
   );
 });
 
-test("rebuild: image entries carry the fields _unit.yml and _pin.yml need", () => {
+test("rebuild: image entries carry the fields _unit.yml needs", () => {
   const plan = rebuild.plan(config, { all: false, groups: ["voice-runtime"], units: "" });
   const [entry] = plan.images;
   assert.equal(entry.id, "voice-runtime");
@@ -87,7 +83,7 @@ test("rebuild: image entries carry the fields _unit.yml and _pin.yml need", () =
     "home-deploy",
   ]);
   assert.equal(entry.builder, "bazel");
-  assert.equal(typeof entry.optional_images, "string");
+  assert.equal(entry.optional_images, undefined);
 });
 
 test("rebuild: a bazel unit passes its own targets and image set", () => {
@@ -114,7 +110,6 @@ test("rebuild: the bulb-engine group rebuilds the published Windows native unit"
   const plan = rebuild.plan(config, { all: false, groups: ["bulb-engine"], units: "" });
   assert.deepEqual(plan.ids, ["bulb-engine-windows"]);
   assert.deepEqual(plan.images, []);
-  assert.equal(plan.station, false);
   const [entry] = plan.native;
   assert.equal(entry.publish_repository, "ghcr.io/proflyder/bulb-engine-windows");
   assert.equal(entry.publish_script, "solutions/bulb/engine/publish-oci.sh");

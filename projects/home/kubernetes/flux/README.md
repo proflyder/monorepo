@@ -52,9 +52,9 @@ substitutes its `*_IMAGE` key and `BUILD_ID` through
 
 Release flow:
 
-1. Merge → `deploy-home` job `publish` (`platform/ci/publish_images.mjs`)
-   checks the attestation of `tree-<hash>` and tags it `1.0.<N>` and
-   `develop`, N = `git rev-list --count --first-parent develop`.
+1. Merge → `deploy-home` job `images` (`_unit.yml`, `publish: true`) builds
+   the affected images and pushes them as `1.0.<N>` with provenance,
+   N = `git rev-list --count --first-parent develop`.
 2. `image-reflector-controller` scans `ImageRepository/<image>` (10m) and
    `ImagePolicy/<image>` picks the highest `1.0.N` with its digest
    (`digestReflectionPolicy: Always`, so a rebuild under the same tag is seen).

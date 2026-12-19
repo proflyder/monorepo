@@ -9,15 +9,10 @@ permissions:
 
 jobs:
   release:
-    concurrency:
-      group: deploy-home-plan
-      cancel-in-progress: false
     permissions:
-      actions: read
       contents: read
       packages: write
       id-token: write
       attestations: write
-      pull-requests: read
     uses: ./.github/workflows/_deploy-home.yml
     secrets: inherit

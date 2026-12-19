@@ -76,8 +76,10 @@ on:
         required: false
         default: ""
         type: string
-      push_tree_tag:
-        description: Publish the built images under tree-<hash> and attest them
+      publish:
+        description: >-
+          Push the built images as 1.0.<first-parent commit count> and attest
+          them (merge and manual rebuild); pull requests only build.
         required: false
         default: false
         type: boolean
@@ -115,6 +117,8 @@ jobs:
       BAZEL_EXTRA_ARGS: ${{ inputs.images != '' && '--platforms=//platform/bazel:linux_amd64' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: ${{ inputs.publish && '0' || '1' }}
 
       - name: Set up mise
         id: mise
@@ -214,25 +218,25 @@ jobs:
           retention-days: 14
 
       - name: Log in to GHCR
-        if: inputs.images != '' && inputs.push_tree_tag
+        if: inputs.images != '' && inputs.publish
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Compute the tree tag
-        id: tree
-        if: inputs.images != '' && inputs.push_tree_tag
+      - name: Compute the release tag
+        id: release
+        if: inputs.images != '' && inputs.publish
         run: |
           set -euo pipefail
-          tree=$(git rev-parse 'HEAD^{tree}')
-          if [[ ! "$tree" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "could not resolve HEAD^{tree}: '$tree'" >&2
+          count=$(git rev-list --count --first-parent HEAD)
+          if [[ ! "$count" =~ ^[0-9]+$ || "$count" -lt 1 ]]; then
+            echo "could not count first-parent commits: '$count'" >&2
             exit 1
           fi
-          echo "tag=tree-${tree}" >> "$GITHUB_OUTPUT"
-          echo "- image identity: \`tree-${tree}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "tag=1.0.${count}" >> "$GITHUB_OUTPUT"
+          echo "- image release: \`1.0.${count}\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build and push images
         if: inputs.images != ''
@@ -242,8 +246,8 @@ jobs:
           INPUT_IMAGES: ${{ inputs.images }}
           INPUT_TARGET_ROOT: ${{ inputs.target_root }}
           INPUT_BAZEL_IMAGES: ${{ inputs.bazel_images || '{}' }}
-          PUSH: ${{ inputs.push_tree_tag }}
-          TREE_TAG: ${{ steps.tree.outputs.tag }}
+          PUSH: ${{ inputs.publish }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -euo pipefail
           platform/ci/build-images.sh \
@@ -253,12 +257,12 @@ jobs:
             --target-root "$INPUT_TARGET_ROOT" \
             --bazel-images "$INPUT_BAZEL_IMAGES" \
             --push "$PUSH" \
-            --tree-tag "$TREE_TAG" \
+            --tag "$RELEASE_TAG" \
             --pushed-file "$RUNNER_TEMP/pushed.txt"
 
       - name: Collect pushed image digests
         id: collect
-        if: inputs.images != '' && inputs.push_tree_tag
+        if: inputs.images != '' && inputs.publish
         env:
           IMAGE_LIST: ${{ inputs.image_list }}
         run: |
@@ -276,7 +280,7 @@ jobs:
 
       - name: Attest ${{ fromJSON(inputs.image_list)[0] }}
         if: >-
-          inputs.push_tree_tag &&
+          inputs.publish &&
           inputs.images != '' &&
           inputs.image_count > 0 &&
           steps.collect.outputs.digest_0 != ''
@@ -288,7 +292,7 @@ jobs:
 
       - name: Attest ${{ fromJSON(inputs.image_list)[1] }}
         if: >-
-          inputs.push_tree_tag &&
+          inputs.publish &&
           inputs.images != '' &&
           inputs.image_count > 1 &&
           steps.collect.outputs.digest_1 != ''
@@ -300,7 +304,7 @@ jobs:
 
       - name: Attest ${{ fromJSON(inputs.image_list)[2] }}
         if: >-
-          inputs.push_tree_tag &&
+          inputs.publish &&
           inputs.images != '' &&
           inputs.image_count > 2 &&
           steps.collect.outputs.digest_2 != ''
@@ -312,7 +316,7 @@ jobs:
 
       - name: Attest ${{ fromJSON(inputs.image_list)[3] }}
         if: >-
-          inputs.push_tree_tag &&
+          inputs.publish &&
           inputs.images != '' &&
           inputs.image_count > 3 &&
           steps.collect.outputs.digest_3 != ''

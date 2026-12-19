@@ -7,11 +7,6 @@ on:
         required: false
       FLUX_RECEIVER_URL:
         required: false
-    outputs:
-      units:
-        value: ${{ jobs.plan.outputs.units }}
-      native_units:
-        value: ${{ jobs.plan.outputs.native_units }}
 
 permissions:
   contents: read
@@ -221,13 +216,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      actions: read
       contents: read
-      pull-requests: read
     outputs:
-      units: ${{ steps.filter.outputs.units }}
-      native_units: ${{ steps.filter.outputs.native_units }}
-      pr_url: ${{ steps.pr.outputs.url }}
+      image_units: ${{ steps.select.outputs.image_units }}
+      native_units: ${{ steps.select.outputs.native_units }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -245,10 +237,7 @@ jobs:
           key: bazel-repo-rust-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml') }}
           restore-prefix: bazel-repo-rust-${{ runner.os }}-
 
-      - name: Ensure base branch history
-        run: git fetch --no-tags origin "+refs/heads/develop:refs/remotes/origin/develop"
-
-      - name: Route affected deployable units
+      - name: Route the merged change to released units
         id: route
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
@@ -257,71 +246,80 @@ jobs:
         with:
           script: |
             const affected = await import(`${process.env.GITHUB_WORKSPACE}/platform/ci/affected.mjs`);
-            const deployBase = await import(`${process.env.GITHUB_WORKSPACE}/platform/ci/deploy_base.mjs`);
-            const everyUnit = () => affected.compute(['--all', '--format', 'github']);
-            const routeFrom = async () => {
-              const picked = await deployBase.resolveDeployBase({
-                github,
-                context,
-                core,
-                root: process.env.GITHUB_WORKSPACE,
-                headSha: process.env.HEAD_SHA,
-                beforeSha: process.env.BEFORE_SHA,
-              });
-              core.notice(picked.all ? `deploy base: every unit (${picked.reason})` : `deploy base: ${picked.base} (${picked.source})`);
-              return picked.all
-                ? everyUnit()
-                : affected.compute(['--base', picked.base, '--head', process.env.HEAD_SHA, '--format', 'github']);
-            };
-            const computed = await routeFrom().catch((error) => {
-              core.warning(`routing failed; falling back to every deployable unit: ${error.message}`);
-              return everyUnit();
+            const before = process.env.BEFORE_SHA || '';
+            const usable = /^[0-9a-f]{40}$/.test(before) && !/^0+$/.test(before);
+            const computed = await (usable
+              ? affected.compute(['--base', before, '--head', process.env.HEAD_SHA, '--format', 'github'])
+              : affected.compute(['--all', '--format', 'github'])
+            ).catch((error) => {
+              core.warning(`routing failed; releasing every unit: ${error.message}`);
+              return affected.compute(['--all', '--format', 'github']);
             });
             const outputs = affected.githubOutputs(computed);
-            core.setOutput('deploy_units', outputs.deploy_units);
-            core.setOutput('native_units', outputs.native_units);
+            const images = JSON.parse(outputs.deploy_units || '[]').map((entry) => entry.id);
+            const natives = JSON.parse(outputs.native_units || '[]')
+              .filter((entry) => entry.publish !== false)
+              .map((entry) => entry.id);
+            core.setOutput('ids', [...new Set([...images, ...natives])].join(','));
 
-      - name: Keep only released native units
-        id: filter
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+      - name: Describe the release matrix
+        id: select
         env:
-          DEPLOY_UNITS: ${{ steps.route.outputs.deploy_units }}
-          NATIVE_UNITS: ${{ steps.route.outputs.native_units }}
-        with:
-          script: |
-            const affected = await import(`${process.env.GITHUB_WORKSPACE}/platform/ci/affected.mjs`);
-            const units = JSON.parse(process.env.DEPLOY_UNITS || '[]');
-            const natives = JSON.parse(process.env.NATIVE_UNITS || '[]').filter((entry) => entry.publish !== false);
-            const json = affected.jsonDumps(units);
-            const nativeJson = affected.jsonDumps(natives);
-            core.setOutput('units', json);
-            core.setOutput('native_units', nativeJson);
-            core.summary
-              .addRaw(`### deploy-home plan\n\nimages: \`${json}\`\n\nnative units: \`${nativeJson}\`\n`)
-              .write();
-
-      - name: Resolve pull request link
-        id: pr
-        env:
-          GH_TOKEN: ${{ github.token }}
+          IDS: ${{ steps.route.outputs.ids }}
         run: |
-          url=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" \
-            --jq '.[0].html_url' 2>/dev/null || true)
-          echo "url=${url}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          if [[ -z "$IDS" ]]; then
+            echo "image_units=[]" >> "$GITHUB_OUTPUT"
+            echo "native_units=[]" >> "$GITHUB_OUTPUT"
+            echo "nothing to release" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node platform/ci/rebuild.mjs --units "$IDS" --github-output | tee -a "$GITHUB_STEP_SUMMARY"
 
-  native-release:
-    name: native / ${{ matrix.id }}
+  images:
+    name: images / ${{ matrix.id }}
     needs: plan
-    if: >-
-      needs.plan.result == 'success' &&
-      needs.plan.outputs.native_units != '[]' &&
-      needs.plan.outputs.native_units != ''
+    if: needs.plan.outputs.image_units != '[]' && needs.plan.outputs.image_units != ''
     permissions:
       contents: read
       packages: write
       id-token: write
       attestations: write
-      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.image_units) }}
+    uses: ./.github/workflows/_unit.yml
+    with:
+      unit: ${{ matrix.id }}
+      kind: ${{ matrix.kind }}
+      test_targets: ${{ matrix.test_targets }}
+      build_targets: ${{ matrix.build_targets }}
+      artifact: ${{ matrix.artifact }}
+      artifact_name: ${{ matrix.artifact_name }}
+      suites: ${{ matrix.suites }}
+      compile: ${{ matrix.compile }}
+      deploy_tool: ${{ matrix.deploy_tool }}
+      images: ${{ matrix.images }}
+      image_list: ${{ matrix.image_list }}
+      image_count: ${{ matrix.image_count }}
+      builder: ${{ matrix.builder }}
+      target_root: ${{ matrix.target_root }}
+      bazel_images: ${{ matrix.bazel_images }}
+      publish: true
+      save_cache: true
+    secrets:
+      NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}
+
+  native:
+    name: native / ${{ matrix.id }}
+    needs: plan
+    if: needs.plan.outputs.native_units != '[]' && needs.plan.outputs.native_units != ''
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -339,33 +337,15 @@ jobs:
       publish_tags: ${{ matrix.publish_tags }}
       publish_script: ${{ matrix.publish_script }}
       publish_attest_glob: ${{ matrix.publish_attest_glob }}
-      promote: true
-      push_tree_tag: false
+      publish: true
       save_cache: true
-
-  publish:
-    name: publish ${{ matrix.id }}
-    needs: plan
-    if: >-
-      needs.plan.outputs.units != '[]' &&
-      needs.plan.outputs.units != ''
-    permissions:
-      contents: read
-      packages: write
-      attestations: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.units) }}
-    uses: ./.github/workflows/_publish-images.yml
-    with:
-      unit: ${{ matrix.id }}
-      images: ${{ matrix.images }}
+    secrets:
+      NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}
 
   notify-flux:
     name: notify flux
-    needs: [publish, native-release]
-    if: ${{ !cancelled() && (needs.publish.result != 'skipped' || needs.native-release.result != 'skipped') }}
+    needs: [images, native]
+    if: ${{ !cancelled() && (needs.images.result != 'skipped' || needs.native.result != 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -382,7 +362,7 @@ jobs:
 
   report:
     name: deploy report
-    needs: [plan, native-release, publish, notify-flux]
+    needs: [plan, images, native, notify-flux]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -399,6 +379,6 @@ jobs:
         run: |
           node platform/ci/step_report.mjs --title deploy-home --report-only \
             --check "plan=plan" \
-            --check "native-release=native release (promote by tree hash)" \
-            --check "publish=image release tags" \
+            --check "images=image build and release" \
+            --check "native=native build and release" \
             --check "notify-flux=flux receiver"

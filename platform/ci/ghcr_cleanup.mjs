@@ -11,6 +11,7 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 export const DEPLOY_VERSIONS_TO_KEEP = 5;
 export const TREE_TAG = /^tree-[0-9a-f]{40}$/;
 export const COMMIT_TAG = /^[0-9a-f]{40}$/;
+export const SERVICE_RELEASE_TAG = /^1\.0\.\d+$/;
 export const REFERRER_TAG = /^sha256-([0-9a-f]{64})(?:\..*)?$/;
 export const PROTECTED_TAGS = [
   /^develop$/,
@@ -73,7 +74,7 @@ function digestOf(version) {
 }
 
 function isProtectedTag(tag) {
-  return PROTECTED_TAGS.some((pattern) => pattern.test(tag));
+  return !SERVICE_RELEASE_TAG.test(tag) && PROTECTED_TAGS.some((pattern) => pattern.test(tag));
 }
 
 function isProtectedDigest(version, protectedDigests) {
@@ -82,7 +83,7 @@ function isProtectedDigest(version, protectedDigests) {
 }
 
 function isDeployVersion(tags) {
-  return tags.some((tag) => COMMIT_TAG.test(tag));
+  return tags.some((tag) => COMMIT_TAG.test(tag) || SERVICE_RELEASE_TAG.test(tag));
 }
 
 function isReferrerVersion(tags) {

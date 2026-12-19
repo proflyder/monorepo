@@ -86,7 +86,6 @@ export function imageEntry(unit) {
     compile: unit.compileDirs.join(" "),
     deploy_tool: unit.pythonDeployTool,
     ...deployImageFields(unit),
-    optional_images: unit.deployOptionalImages.join(" "),
   };
 }
 
@@ -111,7 +110,7 @@ export function plan(config, selection) {
   const units = ids.map((id) => config.units.find((unit) => unit.id === id));
   const images = units.filter((unit) => !isNative(unit)).map(imageEntry);
   const native = units.filter(isNative).map(nativeEntry);
-  return { ids, images, native, station: ids.includes("pulsar") };
+  return { ids, images, native };
 }
 
 function parseArgs(argv) {
@@ -142,7 +141,6 @@ export async function main(argv = process.argv.slice(2)) {
     `selected: ${result.ids.join(", ")}`,
     `image units: ${result.images.map((entry) => entry.id).join(", ") || "-"}`,
     `native units: ${result.native.map((entry) => entry.id).join(", ") || "-"}`,
-    `station: ${result.station}`,
   ];
   for (const line of lines) {
     console.log(line);
@@ -151,7 +149,6 @@ export async function main(argv = process.argv.slice(2)) {
     const entries = {
       image_units: JSON.stringify(result.images),
       native_units: JSON.stringify(result.native),
-      station: String(result.station),
       selected: result.ids.join(","),
     };
     const file = process.env.GITHUB_OUTPUT;

@@ -21,6 +21,5 @@ jobs:
     uses: ./.github/workflows/_ci.yml
     with:
       mode: all
-      same_repository: false
       distribution: false
     secrets: inherit
