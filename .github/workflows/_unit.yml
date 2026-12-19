@@ -76,13 +76,6 @@ on:
         required: false
         default: ""
         type: string
-      publish:
-        description: >-
-          Push the built images as 1.0.<first-parent commit count> and attest
-          them (merge and manual rebuild); pull requests only build.
-        required: false
-        default: false
-        type: boolean
       save_cache:
         description: >-
           Write the Bazel caches after the run. The caller states it (not a PR
@@ -109,16 +102,11 @@ jobs:
     timeout-minutes: 75
     permissions:
       contents: read
-      packages: write
-      id-token: write
-      attestations: write
     env:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
       BAZEL_EXTRA_ARGS: ${{ inputs.images != '' && '--platforms=//platform/bazel:linux_amd64' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: ${{ inputs.publish && '0' || '1' }}
 
       - name: Set up mise
         id: mise
@@ -217,28 +205,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Log in to GHCR
-        if: inputs.images != '' && inputs.publish
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Compute the release tag
-        id: release
-        if: inputs.images != '' && inputs.publish
-        run: |
-          set -euo pipefail
-          count=$(git rev-list --count --first-parent HEAD)
-          if [[ ! "$count" =~ ^[0-9]+$ || "$count" -lt 1 ]]; then
-            echo "could not count first-parent commits: '$count'" >&2
-            exit 1
-          fi
-          echo "tag=1.0.${count}" >> "$GITHUB_OUTPUT"
-          echo "- image release: \`1.0.${count}\`" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Build and push images
+      - name: Build images
         if: inputs.images != ''
         env:
           INPUT_UNIT: ${{ inputs.unit }}
@@ -246,8 +213,6 @@ jobs:
           INPUT_IMAGES: ${{ inputs.images }}
           INPUT_TARGET_ROOT: ${{ inputs.target_root }}
           INPUT_BAZEL_IMAGES: ${{ inputs.bazel_images || '{}' }}
-          PUSH: ${{ inputs.publish }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -euo pipefail
           platform/ci/build-images.sh \
@@ -256,75 +221,7 @@ jobs:
             --images "$INPUT_IMAGES" \
             --target-root "$INPUT_TARGET_ROOT" \
             --bazel-images "$INPUT_BAZEL_IMAGES" \
-            --push "$PUSH" \
-            --tag "$RELEASE_TAG" \
-            --pushed-file "$RUNNER_TEMP/pushed.txt"
-
-      - name: Collect pushed image digests
-        id: collect
-        if: inputs.images != '' && inputs.publish
-        env:
-          IMAGE_LIST: ${{ inputs.image_list }}
-        run: |
-          set -euo pipefail
-          file="$RUNNER_TEMP/pushed.txt"
-          if [[ ! -s "$file" ]]; then
-            exit 0
-          fi
-          for i in 0 1 2 3; do
-            image=$(jq -r --argjson i "$i" '.[$i] // empty' <<< "$IMAGE_LIST")
-            [[ -n "$image" ]] || continue
-            digest=$(awk -F= -v image="$image" '$1 == image { print substr($0, index($0, "=") + 1); exit }' "$file")
-            echo "digest_${i}=${digest}" >> "$GITHUB_OUTPUT"
-          done
-
-      - name: Attest ${{ fromJSON(inputs.image_list)[0] }}
-        if: >-
-          inputs.publish &&
-          inputs.images != '' &&
-          inputs.image_count > 0 &&
-          steps.collect.outputs.digest_0 != ''
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
-        with:
-          subject-name: ghcr.io/proflyder/${{ fromJSON(inputs.image_list)[0] }}
-          subject-digest: ${{ steps.collect.outputs.digest_0 }}
-          push-to-registry: true
-
-      - name: Attest ${{ fromJSON(inputs.image_list)[1] }}
-        if: >-
-          inputs.publish &&
-          inputs.images != '' &&
-          inputs.image_count > 1 &&
-          steps.collect.outputs.digest_1 != ''
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
-        with:
-          subject-name: ghcr.io/proflyder/${{ fromJSON(inputs.image_list)[1] }}
-          subject-digest: ${{ steps.collect.outputs.digest_1 }}
-          push-to-registry: true
-
-      - name: Attest ${{ fromJSON(inputs.image_list)[2] }}
-        if: >-
-          inputs.publish &&
-          inputs.images != '' &&
-          inputs.image_count > 2 &&
-          steps.collect.outputs.digest_2 != ''
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
-        with:
-          subject-name: ghcr.io/proflyder/${{ fromJSON(inputs.image_list)[2] }}
-          subject-digest: ${{ steps.collect.outputs.digest_2 }}
-          push-to-registry: true
-
-      - name: Attest ${{ fromJSON(inputs.image_list)[3] }}
-        if: >-
-          inputs.publish &&
-          inputs.images != '' &&
-          inputs.image_count > 3 &&
-          steps.collect.outputs.digest_3 != ''
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
-        with:
-          subject-name: ghcr.io/proflyder/${{ fromJSON(inputs.image_list)[3] }}
-          subject-digest: ${{ steps.collect.outputs.digest_3 }}
-          push-to-registry: true
+            --push false
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: >-

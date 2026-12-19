@@ -15,9 +15,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      packages: write
       id-token: write
-      attestations: write
     uses: ./.github/workflows/_ci.yml
     with:
       mode: all

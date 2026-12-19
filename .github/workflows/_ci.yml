@@ -161,9 +161,6 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.unit_units != '[]' }}
     permissions:
       contents: read
-      packages: write
-      id-token: write
-      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -239,10 +236,6 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.native_units != '[]' }}
     permissions:
       contents: read
-      packages: write
-      id-token: write
-      attestations: write
-      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -256,10 +249,6 @@ jobs:
       test: ${{ matrix.test }}
       artifacts: ${{ matrix.artifacts }}
       checksums: ${{ matrix.checksums }}
-      publish_repository: ${{ matrix.publish_repository }}
-      publish_tags: ${{ matrix.publish_tags }}
-      publish_script: ${{ matrix.publish_script }}
-      publish_attest_glob: ${{ matrix.publish_attest_glob }}
       save_cache: ${{ inputs.mode != 'pull_request' }}
     secrets:
       NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}

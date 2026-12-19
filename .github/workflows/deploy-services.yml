@@ -62,6 +62,7 @@ env:
 
 jobs:
   select:
+    if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -108,31 +109,22 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.select.outputs.image_units) }}
-    uses: ./.github/workflows/_unit.yml
+    uses: ./.github/workflows/_unit-publish.yml
     with:
       unit: ${{ matrix.id }}
-      kind: ${{ matrix.kind }}
-      test_targets: ${{ matrix.test_targets }}
-      build_targets: ${{ matrix.build_targets }}
-      artifact: ${{ matrix.artifact }}
-      artifact_name: ${{ matrix.artifact_name }}
-      suites: ${{ matrix.suites }}
-      compile: ${{ matrix.compile }}
-      deploy_tool: ${{ matrix.deploy_tool }}
       images: ${{ matrix.images }}
       image_list: ${{ matrix.image_list }}
       image_count: ${{ matrix.image_count }}
       builder: ${{ matrix.builder }}
       target_root: ${{ matrix.target_root }}
       bazel_images: ${{ matrix.bazel_images }}
-      publish: true
       save_cache: true
     secrets:
       NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}
 
   notify-flux:
-    needs: [select, build-images, build-native]
-    if: ${{ !cancelled() && (needs.build-images.result != 'skipped' || needs.build-native.result != 'skipped') }}
+    needs: [select, build-images, publish-native]
+    if: ${{ !cancelled() && (needs.build-images.result != 'skipped' || needs.publish-native.result != 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -151,10 +143,6 @@ jobs:
     if: needs.select.outputs.native_units != '[]'
     permissions:
       contents: read
-      packages: write
-      id-token: write
-      attestations: write
-      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -168,12 +156,31 @@ jobs:
       test: ${{ matrix.test }}
       artifacts: ${{ matrix.artifacts }}
       checksums: ${{ matrix.checksums }}
-      publish_repository: ${{ matrix.publish_repository }}
-      publish_tags: ${{ matrix.publish_tags }}
-      publish_script: ${{ matrix.publish_script }}
-      publish_attest_glob: ${{ matrix.publish_attest_glob }}
-      publish: true
-      replace_artifact: ${{ inputs.replace_artifacts }}
       save_cache: true
     secrets:
       NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}
+
+  publish-native:
+    name: publish native / ${{ matrix.id }}
+    needs: [select, build-native]
+    if: >-
+      github.ref == 'refs/heads/develop' &&
+      needs.build-native.result == 'success' &&
+      needs.select.outputs.native_units != '[]' &&
+      needs.select.outputs.native_units != ''
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.select.outputs.native_units) }}
+    uses: ./.github/workflows/_native-publish.yml
+    with:
+      unit: ${{ matrix.id }}
+      publish_repository: ${{ matrix.publish_repository }}
+      publish_script: ${{ matrix.publish_script }}
+      publish_attest_glob: ${{ matrix.publish_attest_glob }}
+      replace_artifact: ${{ inputs.replace_artifacts }}

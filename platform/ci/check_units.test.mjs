@@ -660,3 +660,81 @@ test("parallelStepProblems forbids background steps in composite actions", () =>
 test("the repository workflows pass the parallel step rules", () => {
   assert.deepEqual(checkUnits.workflowParallelStepProblems(), []);
 });
+
+function workflowTree(files) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "publish-perms-"));
+  fs.mkdirSync(path.join(root, ".github/workflows"), { recursive: true });
+  for (const [name, lines] of Object.entries(files)) {
+    fs.writeFileSync(path.join(root, ".github/workflows", name), lines.join("\n"));
+  }
+  return root;
+}
+
+test("check_units: pull request CI reaching packages write is rejected", () => {
+  const root = workflowTree({
+    "ci.yml": [
+      "on:",
+      "  pull_request:",
+      "permissions:",
+      "  contents: read",
+      "jobs:",
+      "  pipeline:",
+      "    permissions:",
+      "      contents: read",
+      "      packages: write",
+      "    uses: ./.github/workflows/_ci.yml",
+    ],
+    "_ci.yml": [
+      "on:",
+      "  workflow_call:",
+      "jobs:",
+      "  unit:",
+      "    permissions:",
+      "      contents: read",
+      "      packages: write",
+      "    runs-on: ubuntu-24.04",
+    ],
+  });
+  const problems = checkUnits.publishPermissionProblems(root);
+  assert.equal(problems.length, 1);
+  assert.ok(problems[0].includes("packages=write"));
+});
+
+test("check_units: a publish job without the develop guard is rejected", () => {
+  const root = workflowTree({
+    "_unit-publish.yml": [
+      "on:",
+      "  workflow_call:",
+      "jobs:",
+      "  publish:",
+      "    runs-on: ubuntu-24.04",
+      "    permissions:",
+      "      contents: read",
+      "      attestations: write",
+    ],
+  });
+  const problems = checkUnits.publishPermissionProblems(root);
+  assert.equal(problems.length, 1);
+  assert.ok(problems[0].includes("job 'publish'"));
+});
+
+test("check_units: a guarded publish job is accepted", () => {
+  const root = workflowTree({
+    "_unit-publish.yml": [
+      "on:",
+      "  workflow_call:",
+      "jobs:",
+      "  publish:",
+      "    if: github.ref == 'refs/heads/develop'",
+      "    runs-on: ubuntu-24.04",
+      "    permissions:",
+      "      contents: read",
+      "      packages: write",
+    ],
+  });
+  assert.deepEqual(checkUnits.publishPermissionProblems(root), []);
+});
+
+test("check_units: committed workflows keep publishing out of pull requests", () => {
+  assert.deepEqual(checkUnits.publishPermissionProblems(), []);
+});
