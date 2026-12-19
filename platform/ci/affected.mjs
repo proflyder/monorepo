@@ -1659,9 +1659,11 @@ class Route {
     deployControl,
     deploySelected = new Set(),
     androidDistribute = false,
+    releaseChanged = null,
     warnings = [],
   }) {
     this.base = base;
+    this.releaseChanged = releaseChanged ?? changed;
     this.head = head;
     this.changed = changed;
     this.routes = routes;
@@ -1978,6 +1980,7 @@ export function route(
     scriptGraph = null,
   } = {},
 ) {
+  const rawChanged = changed;
   const scoped = scopeChanges(changed, root, base, head);
   const allChanged = scoped.changed;
   changed = routableChanges(config, allChanged);
@@ -2064,6 +2067,7 @@ export function route(
     base,
     head,
     changed: allChanged,
+    releaseChanged: routableChanges(config, rawChanged),
     routes,
     docsOnly,
     deployControl,
@@ -2190,7 +2194,7 @@ export function matrixEntries(route_, config) {
   const native = route_.routes.native.units.map((unit) => ({
     id: unit.id,
     kind: unit.nativeKind,
-    publish: nativePublishSelected(unit, route_.changed),
+    publish: nativePublishSelected(unit, route_.releaseChanged ?? route_.changed),
     publish_script: unit.nativePublishScript,
     publish_attest_glob: unit.nativePublishAttestGlob,
     publish_repository: unit.nativePublishRepository,

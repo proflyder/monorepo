@@ -2215,3 +2215,37 @@ test("real repo: platform/bazel markdown is not a global invalidation", () => {
   assert.deepEqual(result.routes.android.units, []);
   assert.deepEqual(result.routes.bazel.units, []);
 });
+
+test("module routing: a native-scoped MODULE.bazel edit releases the units that list MODULE.bazel", () => {
+  const config = affected.loadConfig();
+  const result = routeModuleFiles([affected.MODULE_BAZEL], MODULE_BAZEL_NATIVE_OLD, MODULE_BAZEL_NATIVE_NEW);
+  assert.ok(result.changed.includes(affected.MODULE_BAZEL_NATIVE));
+  const native = affected.matrixEntries(result, config).native;
+  const publish = Object.fromEntries(native.map((entry) => [entry.id, entry.publish]));
+  assert.equal(publish["bulb-engine-windows"], true);
+  assert.equal(publish["logon-provider"], true);
+  assert.equal(publish.pulsar, false);
+});
+
+test("real repo: a native Bazel toolchain file releases bulb-engine-windows", () => {
+  const config = affected.loadConfig();
+  const result = withDeps({}, () =>
+    affected.route(config, ["platform/bazel/windows/BUILD.bazel"], { root: REPO, base: "b" }),
+  );
+  assert.ok(result.changed.includes(affected.BAZEL_CONFIG_NATIVE));
+  const entry = affected.matrixEntries(result, config).native.find((item) => item.id === "bulb-engine-windows");
+  assert.equal(entry.publish, true);
+});
+
+test("real repo: markdown inside a native unit does not release it when every unit is routed", () => {
+  const config = affected.loadConfig();
+  const result = withDeps({}, () =>
+    affected.route(config, ["platform/ci/android_version_code.mjs", "solutions/bulb/13-unified.md"], {
+      root: REPO,
+      base: "b",
+    }),
+  );
+  const native = affected.matrixEntries(result, config).native;
+  assert.deepEqual(native.map((entry) => entry.id).sort(), ["bulb-engine-windows", "logon-provider", "pulsar"]);
+  assert.ok(native.every((entry) => entry.publish === false));
+});

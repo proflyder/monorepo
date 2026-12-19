@@ -147,9 +147,21 @@
       `git diff <head> <merge>` не затрагивает юнит; иначе отказ. Для образов
       вне текущего tree (dispatch, соседи) — поиск по first-parent истории.
       Любая ошибка поиска — fail closed.
+    * Native-юнит в deploy-home маршрутизируется от последнего успешного
+      деплоя, поэтому может попасть в релиз merge'а, который его не менял.
+      Если нет ни `tree-<merge>`, ни `tree-<PR head>`, promotion берёт новейший
+      опубликованный `tree-<hash>` по first-parent истории, если дельта от него
+      не задевает release-пути юнита (`publish` в `affected.mjs`); иначе отказ.
+      Тот же артефакт даёт те же теги версии — no-op.
+    * `publish` считается по сырым изменённым путям без markdown: правка
+      `MODULE.bazel` или `platform/bazel/{windows,zig}/**` публикует юнит,
+      у которого эти пути в `paths`, хотя маршрутизация видит их как
+      `MODULE.bazel#native` / `platform/bazel#native`.
     * Native-теги (`<version>`, `sha-<12>`) неизменяемы по содержимому: тот же
       набор слоёв — no-op, другой — отказ. `latest` указывает на digest тега
-      версии. История для native не применяется.
+      версии.
+    * Финальный job `deploy report` в `_deploy-home.yml` перечисляет, какие
+      jobs деплоя прошли, даже когда native promote упал.
     * Любой job, пишущий в GHCR, логинится до первой записи (публичные пакеты
       читаются анонимно, падает только PUT). Проверяет `check_units.mjs`.
     * `cleanup.yml`: GHCR — хранить новейшую, `develop`/`latest`/semver/
