@@ -21,6 +21,8 @@ members = [
     "solutions/agent-host/crates/*",
     "solutions/bulb",
     "solutions/bulb/engine",
+    "solutions/bulb/engine/core",
+    "solutions/bulb/engine/wallpapers/bulb",
 ]
 exclude = ["solutions/bulb/native"]
 resolver = "3"

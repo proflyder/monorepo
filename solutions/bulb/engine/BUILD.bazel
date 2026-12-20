@@ -8,38 +8,11 @@ package(default_visibility = ["//visibility:public"])
 PACKAGE_VERSION = "0.1.0"
 
 DEPS = [
-    "//solutions/bulb",
+    "//solutions/bulb/engine/core:wallpaper_engine",
+    "//solutions/bulb/engine/wallpapers/bulb:bulb_wallpaper",
     "@crates//:anyhow",
-    "@crates//:bytemuck",
     "@crates//:clap",
-    "@crates//:cosmic-text",
-    "@crates//:hex",
-    "@crates//:jiff",
-    "@crates//:png",
-    "@crates//:pollster",
-    "@crates//:ring",
-    "@crates//:serde",
-    "@crates//:serde_json",
-    "@crates//:sha2",
-    "@crates//:sigstore-verify",
-    "@crates//:tiny-skia",
-    "@crates//:toml",
-    "@crates//:ureq",
-    "@crates//:wgpu",
-    "@crates//:winit",
-] + select({
-    "@platforms//os:macos": [
-        "@crates//:block2",
-        "@crates//:dispatch2",
-        "@crates//:objc2",
-        "@crates//:objc2-core-audio-types",
-        "@crates//:objc2-core-media",
-        "@crates//:objc2-foundation",
-        "@crates//:objc2-screen-capture-kit",
-    ],
-    "@platforms//os:windows": ["@crates//:windows"],
-    "//conditions:default": [],
-})
+]
 
 extract_cargo_lints(
     name = "workspace_lints",
@@ -47,16 +20,11 @@ extract_cargo_lints(
     workspace = "//:Cargo.toml",
 )
 
+exports_files(glob(["macos/*.plist"]))
+
 rust_library(
     name = "bulb_engine",
-    srcs = glob(
-        ["src/**/*.rs"],
-        exclude = ["src/main.rs"],
-    ),
-    compile_data = glob(["src/**/*.wgsl"]) + [
-        "//solutions/bulb:hud_fixtures",
-        "//solutions/bulb:shaders",
-    ],
+    srcs = ["src/lib.rs"],
     crate_name = "bulb_engine",
     edition = "2024",
     lint_config = ":workspace_lints",
@@ -130,25 +98,24 @@ rust_clippy_test(
 rust_test(
     name = "unit_tests",
     size = "small",
-    compile_data = [
-        "macos/Info.plist",
-        "macos/Saver-Info.plist",
-        "testdata/attestation-bulb-engine-0.1.63.json",
-    ],
     crate = ":bulb_engine",
     edition = "2024",
     lint_config = ":workspace_lints",
-    deps = DEPS + ["@crates//:base64"],
+    deps = DEPS,
 )
 
 rust_test(
     name = "snapshot_test",
     size = "medium",
     srcs = ["tests/snapshot.rs"],
-    compile_data = ["//solutions/bulb:hud_fixtures"],
+    compile_data = ["//solutions/bulb/engine/core:testdata/hud-alerts.json"],
     edition = "2024",
     lint_config = ":workspace_lints",
-    deps = DEPS + [":bulb_engine"],
+    deps = DEPS + [
+        ":bulb_engine",
+        "@crates//:pollster",
+        "@crates//:wgpu",
+    ],
 )
 
 rustfmt_test(

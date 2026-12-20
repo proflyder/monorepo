@@ -7,7 +7,7 @@ use bulb_engine::hud::text::Fonts;
 use bulb_engine::snapshot::{self, Options};
 use bulb_engine::stage::Viewport;
 
-const ALERTS: &str = include_str!("../../tests/fixtures/hud-alerts.json");
+const ALERTS: &str = include_str!("../core/testdata/hud-alerts.json");
 
 fn gpu_available() -> bool {
     let instance = bulb_engine::host::gpu::instance();
@@ -48,7 +48,14 @@ fn renders_offscreen_when_an_adapter_exists() {
         clock: true,
         fetch: false,
     };
-    let rgba = snapshot::render(Config::default(), shared, Fonts::system(), &opts).unwrap();
+    let rgba = snapshot::render(
+        Config::default(),
+        bulb_engine::registry(),
+        shared,
+        Fonts::system(),
+        &opts,
+    )
+    .unwrap();
     assert_eq!(rgba.len(), (width * height * 4) as usize);
     assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     let corner = mean(&rgba, width, 0, height - 20, 20, height);
@@ -61,8 +68,22 @@ fn renders_offscreen_when_an_adapter_exists() {
     let mut bare = Config::default();
     bare.hud.enabled = false;
     bare.clock.enabled = false;
-    let first = snapshot::render(bare.clone(), Shared::new(false), Fonts::system(), &opts).unwrap();
-    let second = snapshot::render(bare, Shared::new(true), Fonts::system(), &opts).unwrap();
+    let first = snapshot::render(
+        bare.clone(),
+        bulb_engine::registry(),
+        Shared::new(false),
+        Fonts::system(),
+        &opts,
+    )
+    .unwrap();
+    let second = snapshot::render(
+        bare,
+        bulb_engine::registry(),
+        Shared::new(true),
+        Fonts::system(),
+        &opts,
+    )
+    .unwrap();
     assert!(first == second, "scene snapshot must be deterministic");
     let path = std::env::temp_dir().join(format!("bulb-engine-test-{}.png", std::process::id()));
     snapshot::write_png(&path, width, height, &rgba).unwrap();
@@ -85,7 +106,13 @@ fn rebuild_keeps_every_layer() {
         Snapshot::parse(ALERTS.as_bytes()),
         bulb_engine::fetch::unix_now(),
     );
-    let mut engine = Engine::new(Config::default(), Box::new(Silent), shared, Fonts::system());
+    let mut engine = Engine::new(
+        Config::default(),
+        bulb_engine::registry(),
+        Box::new(Silent),
+        shared,
+        Fonts::system(),
+    );
     let format = wgpu::TextureFormat::Bgra8Unorm;
     let v = Viewport {
         width: 2560,
@@ -121,7 +148,13 @@ fn lock_snapshot_keeps_weather_without_the_clock() {
         Snapshot::parse(ALERTS.as_bytes()),
         bulb_engine::fetch::unix_now(),
     );
-    let mut engine = Engine::new(Config::default(), Box::new(Silent), shared, Fonts::system());
+    let mut engine = Engine::new(
+        Config::default(),
+        bulb_engine::registry(),
+        Box::new(Silent),
+        shared,
+        Fonts::system(),
+    );
     engine.show_clock = false;
     assert!(
         engine
@@ -162,7 +195,14 @@ fn shader_wallpaper_renders_and_falls_back_on_bad_wgsl() {
         fetch: false,
     };
     let render = |config: Config| {
-        snapshot::render(config, Shared::new(false), Fonts::system(), &opts).unwrap()
+        snapshot::render(
+            config,
+            bulb_engine::registry(),
+            Shared::new(false),
+            Fonts::system(),
+            &opts,
+        )
+        .unwrap()
     };
     let built_in = render(shader_config(None));
     assert!(built_in.as_chunks::<4>().0.iter().all(|p| p[3] == 255));

@@ -88,7 +88,7 @@ fn config_path(path: Option<PathBuf>) -> anyhow::Result<PathBuf> {
 }
 
 fn load(path: Option<PathBuf>) -> anyhow::Result<Config> {
-    Config::load(&config_path(path)?)
+    bulb_engine::registry().load(&config_path(path)?)
 }
 
 fn station_source(config: &Config) -> Box<dyn AudioSource> {
@@ -128,7 +128,13 @@ fn render_lock(config: &Config) -> anyhow::Result<Vec<u8>> {
         clock: false,
         fetch: true,
     };
-    let rgba = snapshot::render(config.clone(), shared, Fonts::system(), &opts)?;
+    let rgba = snapshot::render(
+        config.clone(),
+        bulb_engine::registry(),
+        shared,
+        Fonts::system(),
+        &opts,
+    )?;
     lockscreen::encode_png(width, height, &rgba)
 }
 
@@ -243,7 +249,13 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
                 clock: !no_clock,
                 fetch: !offline,
             };
-            let rgba = snapshot::render(config, shared, Fonts::system(), &opts)?;
+            let rgba = snapshot::render(
+                config,
+                bulb_engine::registry(),
+                shared,
+                Fonts::system(),
+                &opts,
+            )?;
             snapshot::write_png(&out, width, height, &rgba)?;
             logfile::say(&out.display().to_string());
             Ok(())
@@ -335,11 +347,17 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
                 .then(|| platform::now_playing(&config.server.url, config.token()))
                 .flatten();
             let chores = if wallpaper {
-                platform::wallpaper_chores(&config, poller.shared.clone())
+                platform::wallpaper_chores(&config, &bulb_engine::registry(), poller.shared.clone())
             } else {
                 Vec::new()
             };
-            let mut engine = Engine::new(config, src, poller.shared.clone(), Fonts::system());
+            let mut engine = Engine::new(
+                config,
+                bulb_engine::registry(),
+                src,
+                poller.shared.clone(),
+                Fonts::system(),
+            );
             if let Some(m) = media {
                 engine.set_media(m);
             }
