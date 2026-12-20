@@ -404,8 +404,9 @@ jobs:
       - name: Set up zig
         id: zig
         background: true
+        continue-on-error: true
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
-        timeout-minutes: 5
+        timeout-minutes: 3
         with:
           version: "0.14.1"
 
@@ -426,6 +427,14 @@ jobs:
 
       - name: Wait for the toolchains and caches
         wait-all:
+
+      - name: Set up zig from a fixed mirror after the mirror list stalled
+        if: steps.zig.outcome != 'success'
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        timeout-minutes: 3
+        with:
+          version: "0.14.1"
+          mirror: https://pkg.hexops.org/zig
 
       - name: Build radio firmware
         working-directory: ${{ inputs.workdir }}
@@ -487,8 +496,9 @@ jobs:
       - name: Set up zig
         id: zig
         background: true
+        continue-on-error: true
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
-        timeout-minutes: 5
+        timeout-minutes: 3
         with:
           version: "0.14.1"
 
@@ -502,6 +512,14 @@ jobs:
 
       - name: Wait for the toolchains and caches
         wait-all:
+
+      - name: Set up zig from a fixed mirror after the mirror list stalled
+        if: steps.zig.outcome != 'success'
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        timeout-minutes: 3
+        with:
+          version: "0.14.1"
+          mirror: https://pkg.hexops.org/zig
 
       - name: Build dropbear and sftp-server
         working-directory: ${{ inputs.workdir }}
