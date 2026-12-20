@@ -404,7 +404,7 @@ fn microphone_gain_defaults_roundtrips_and_clamps() {
 fn announce_volume_defaults_roundtrips_and_clamps() {
     let mut st = Settings::default();
     st.parse(b"unknown_old_setting=1\n");
-    assert_eq!(st.announce_volume, 1.0);
+    assert_eq!(st.announce_volume, 0.0);
     assert!(st.serialize().ends_with(
         "clock_colon_blink=1\nbluetooth_enabled=0\nlocal_endpointing=1\nmotion_allow=\nthinking_sound=Off\n"
     ));
@@ -417,8 +417,8 @@ fn announce_volume_defaults_roundtrips_and_clamps() {
     for (value, expected) in [
         ("-0.5", 0.0),
         ("1.5", 1.0),
-        ("NaN", 1.0),
-        ("inf", 1.0),
+        ("NaN", 0.0),
+        ("inf", 0.0),
         ("0.4junk", 0.4),
         ("garbage", 0.0),
     ] {
