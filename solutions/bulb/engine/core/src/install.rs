@@ -168,6 +168,41 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
         .eq_ignore_ascii_case(&b.to_string_lossy())
 }
 
+pub const SIGN_IDENTITY_ENV: &str = "BULB_SIGN_IDENTITY";
+pub const DEFAULT_SIGN_IDENTITY: &str = "Bulb Local Code Signing";
+pub const APP_IDENTIFIER: &str = "home.bulb.engine";
+pub const SAVER_IDENTIFIER: &str = "home.bulb.saver";
+
+#[must_use]
+pub fn sign_identity_name(env: Option<String>) -> String {
+    env.filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_SIGN_IDENTITY.to_owned())
+}
+
+#[must_use]
+pub fn has_signing_identity(find_identity_output: &str, name: &str) -> bool {
+    let quoted = format!("\"{name}\"");
+    find_identity_output
+        .lines()
+        .any(|line| line.contains(&quoted) && !line.contains("CSSMERR_"))
+}
+
+#[must_use]
+pub fn is_adhoc_signature(codesign_display: &str) -> bool {
+    codesign_display
+        .lines()
+        .any(|line| line.trim() == "Signature=adhoc")
+}
+
+#[must_use]
+pub fn app_bundle(exe: &Path) -> Option<PathBuf> {
+    let bundle = exe.parent()?.parent()?.parent()?;
+    let is_app = bundle
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+    is_app.then(|| bundle.to_path_buf())
+}
+
 pub const SAVER_BUNDLE: &str = "Bulb.saver";
 
 #[must_use]
@@ -544,6 +579,7 @@ pub mod platform {
             std::fs::create_dir_all(dir)?;
         }
         crate::lockscreen::atomic_write(&plist, text.as_bytes())?;
+        ensure_stable_signature(&exe);
         install_saver(&exe)?;
         let d = domain();
         run(
@@ -557,6 +593,60 @@ pub mod platform {
         )?;
         crate::logfile::say(&format!("installed {}", plist.display()));
         Ok(())
+    }
+
+    fn command_text(cmd: &str, args: &[&str]) -> Option<String> {
+        let out = std::process::Command::new(cmd).args(args).output().ok()?;
+        let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.push_str(&String::from_utf8_lossy(&out.stderr));
+        Some(text)
+    }
+
+    fn ensure_stable_signature(exe: &Path) {
+        let Some(app) = app_bundle(exe) else {
+            return;
+        };
+        let app_text = app.to_string_lossy().into_owned();
+        let adhoc =
+            command_text("codesign", &["-dv", &app_text]).is_some_and(|t| is_adhoc_signature(&t));
+        if !adhoc {
+            return;
+        }
+        let identity = sign_identity_name(std::env::var(SIGN_IDENTITY_ENV).ok());
+        let available = command_text("security", &["find-identity", "-v", "-p", "codesigning"])
+            .is_some_and(|t| has_signing_identity(&t, &identity));
+        if !available {
+            crate::logfile::say(&format!(
+                "{} is ad-hoc signed and the \"{identity}\" certificate is missing; the screen recording grant will not survive a rebuild (see the macOS signing section in the README)",
+                app.display()
+            ));
+            return;
+        }
+        let saver = app.join("Contents/Resources").join(SAVER_BUNDLE);
+        let mut targets = Vec::new();
+        if saver.is_dir() {
+            targets.push((saver, SAVER_IDENTIFIER));
+        }
+        targets.push((app.clone(), APP_IDENTIFIER));
+        for (target, identifier) in targets {
+            let result = run(
+                "codesign",
+                &[
+                    OsStr::new("--force"),
+                    OsStr::new("--sign"),
+                    OsStr::new(&identity),
+                    OsStr::new("--identifier"),
+                    OsStr::new(identifier),
+                    OsStr::new("--timestamp=none"),
+                    target.as_os_str(),
+                ],
+            );
+            if let Err(e) = result {
+                crate::logfile::error(&format!("re-signing {}: {e:#}", target.display()));
+                return;
+            }
+        }
+        crate::logfile::say(&format!("signed {} with \"{identity}\"", app.display()));
     }
 
     fn install_saver(exe: &Path) -> anyhow::Result<()> {
@@ -616,6 +706,31 @@ mod tests {
         );
         let run = ["bulb-engine", "run", "--wallpaper"].map(std::ffi::OsString::from);
         assert_eq!(launch_arguments(run.clone()), run.to_vec());
+    }
+
+    #[test]
+    fn stable_signing_helpers() {
+        assert_eq!(sign_identity_name(None), DEFAULT_SIGN_IDENTITY);
+        assert_eq!(sign_identity_name(Some(" ".into())), DEFAULT_SIGN_IDENTITY);
+        assert_eq!(sign_identity_name(Some("Mine".into())), "Mine");
+        let listing = "  1) 0123ABCD \"Bulb Local Code Signing\"\n     1 valid identities found\n";
+        assert!(has_signing_identity(listing, DEFAULT_SIGN_IDENTITY));
+        assert!(!has_signing_identity(listing, "Other"));
+        assert!(!has_signing_identity(
+            "  1) 0123ABCD \"Bulb Local Code Signing\" (CSSMERR_TP_NOT_TRUSTED)",
+            DEFAULT_SIGN_IDENTITY
+        ));
+        assert!(is_adhoc_signature(
+            "Identifier=home.bulb.engine\nSignature=adhoc\n"
+        ));
+        assert!(!is_adhoc_signature("Authority=Bulb Local Code Signing\n"));
+        assert_eq!(
+            app_bundle(Path::new(
+                "/Applications/Bulb.app/Contents/MacOS/bulb-engine"
+            )),
+            Some(PathBuf::from("/Applications/Bulb.app"))
+        );
+        assert_eq!(app_bundle(Path::new("/usr/local/bin/bulb-engine")), None);
     }
 
     #[test]
