@@ -59,7 +59,6 @@ pub struct Config {
     pub bb_known_hosts_file: String,
     pub bb_timeout: Duration,
     pub bb_targets_file: String,
-    pub bb_dispatcher_thread_id: String,
 
     pub voice_token_file: String,
     pub voice_token: String,
@@ -132,7 +131,6 @@ impl Config {
             bb_known_hosts_file: trimmed(getenv, "MCP_BB_KNOWN_HOSTS_FILE"),
             bb_timeout: DEFAULT_BB_TIMEOUT,
             bb_targets_file: trimmed(getenv, "MCP_BB_TARGETS_FILE"),
-            bb_dispatcher_thread_id: trimmed(getenv, "MCP_BB_DISPATCHER_THREAD_ID"),
             voice_token_file: trimmed(getenv, "MCP_VOICE_TOKEN_FILE"),
             voice_token: String::new(),
             voice_routes: crate::voice::ProfileRoutes::parse(&value_or(
@@ -303,18 +301,6 @@ fn load_bb_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), Strin
         "MCP_BB_KNOWN_HOSTS_FILE",
     )?;
     if !cfg.voice_token_file.is_empty() {
-        if cfg.bb_timeout < Duration::from_secs(2) {
-            return Err(
-                "MCP_BB_TIMEOUT must be at least 2s when MCP_VOICE_TOKEN_FILE is set: the updates long-poll needs room below the bridge timeout"
-                    .to_owned(),
-            );
-        }
-        if cfg.voice_routes.uses_thread() && cfg.bb_dispatcher_thread_id.is_empty() {
-            return Err(
-                "MCP_BB_DISPATCHER_THREAD_ID is required when a voice profile routes to the thread"
-                    .to_owned(),
-            );
-        }
         let token = read_secret(read_file, &cfg.voice_token_file, "MCP_VOICE_TOKEN_FILE")?;
         if token == cfg.auth_token {
             return Err("MCP_VOICE_TOKEN_FILE must differ from MCP_AUTH_TOKEN_FILE".to_owned());

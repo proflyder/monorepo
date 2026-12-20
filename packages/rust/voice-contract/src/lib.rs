@@ -158,44 +158,13 @@ pub struct StateResponse {
     pub thread_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct UpdatesRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after_seq: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wait_seconds: Option<i32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateItem {
-    pub seq: i64,
-    pub spoken: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub completed_at: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdatesResponse {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<i64>,
-    #[serde(default)]
-    pub items: Vec<UpdateItem>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub speech: Option<String>,
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::{
-        MAX_TEXT_RUNES, ResultRequest, ResultResponse, Route, StateResponse, UpdateItem,
-        UpdatesRequest, UpdatesResponse, UtteranceRequest, UtteranceResponse,
+        MAX_TEXT_RUNES, ResultRequest, ResultResponse, Route, StateResponse, UtteranceRequest,
+        UtteranceResponse,
     };
 
     fn round_trip<T>(value: &T) -> serde_json::Value
@@ -329,63 +298,6 @@ mod tests {
         assert!(state.agent_mode);
         assert_eq!(state.thread_id.as_deref(), Some("thr_agent"));
         assert_eq!(round_trip(&state), wire);
-    }
-
-    #[test]
-    fn updates_bootstrap_omits_after_seq() {
-        let request: UpdatesRequest =
-            serde_json::from_value(json!({"waitSeconds": 10})).expect("parse");
-        assert_eq!(request.after_seq, None);
-        assert_eq!(request.wait_seconds, Some(10));
-        assert_eq!(round_trip(&request), json!({"waitSeconds": 10}));
-    }
-
-    #[test]
-    fn updates_request_forwards_the_cursor() {
-        let wire = json!({"afterSeq": 4, "waitSeconds": 5});
-        let request: UpdatesRequest = serde_json::from_value(wire.clone()).expect("parse");
-        assert_eq!(request.after_seq, Some(4));
-        assert_eq!(round_trip(&request), wire);
-    }
-
-    #[test]
-    fn updates_bootstrap_response_has_an_empty_item_array() {
-        let wire = json!({"cursor": 12, "items": []});
-        let response: UpdatesResponse = serde_json::from_value(wire.clone()).expect("parse");
-        assert_eq!(response.cursor, Some(12));
-        assert!(response.items.is_empty());
-        assert_eq!(round_trip(&response), wire);
-    }
-
-    #[test]
-    fn updates_response_carries_items_and_completed_at() {
-        let wire = json!({
-            "cursor": 14,
-            "items": [{"seq": 13, "spoken": "Готово, ребёнок закончил.", "completedAt": 1730000000123i64}]
-        });
-        let response: UpdatesResponse = serde_json::from_value(wire.clone()).expect("parse");
-        assert_eq!(response.cursor, Some(14));
-        assert_eq!(
-            response.items,
-            vec![UpdateItem {
-                seq: 13,
-                spoken: "Готово, ребёнок закончил.".to_owned(),
-                completed_at: Some(1_730_000_000_123),
-            }]
-        );
-        assert_eq!(round_trip(&response), wire);
-    }
-
-    #[test]
-    fn updates_failure_keeps_status_and_speech() {
-        let wire = json!({
-            "items": [],
-            "status": "failed",
-            "speech": "Сервер агентов недоступен."
-        });
-        let response: UpdatesResponse = serde_json::from_value(wire.clone()).expect("parse");
-        assert_eq!(response.status.as_deref(), Some("failed"));
-        assert_eq!(round_trip(&response), wire);
     }
 
     #[test]

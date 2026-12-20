@@ -281,8 +281,6 @@
         "BB_PROJECT_STATION_LAB=proj_0000000000000001",
         "--set",
         "BB_PROJECT_ENGLISH_NOTES=proj_0000000000000003",
-        "--set",
-        "BB_DISPATCHER_THREAD_ID=thr_0000000000000002",
         "input/deployment.yaml",
         "input/network-policies.yaml",
         "input/servicemonitor.yaml",

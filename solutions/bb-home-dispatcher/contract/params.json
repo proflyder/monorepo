@@ -7,7 +7,11 @@
     },
     "status": {
       "required": [],
-      "optional": ["limit", "profile", "recentHours"]
+      "optional": [
+        "limit",
+        "profile",
+        "recentHours"
+      ]
     },
     "validate_spawn": {
       "required": [
@@ -17,7 +21,9 @@
         "model",
         "reasoningLevel"
       ],
-      "optional": ["machine"]
+      "optional": [
+        "machine"
+      ]
     },
     "spawn": {
       "required": [
@@ -30,26 +36,38 @@
         "prompt",
         "idempotencyKey"
       ],
-      "optional": ["machine"]
+      "optional": [
+        "machine"
+      ]
     },
     "send": {
-      "required": ["threadId", "text", "idempotencyKey"],
+      "required": [
+        "threadId",
+        "text",
+        "idempotencyKey"
+      ],
       "optional": []
     },
     "turn_result": {
-      "required": ["threadId", "afterSeq"],
+      "required": [
+        "threadId",
+        "afterSeq"
+      ],
       "optional": []
     },
-    "updates": {
-      "required": [],
-      "optional": ["afterSeq", "waitSeconds"]
-    },
     "stop": {
-      "required": ["threadId"],
-      "optional": ["children"]
+      "required": [
+        "threadId"
+      ],
+      "optional": [
+        "children"
+      ]
     },
     "compact": {
-      "required": ["threadId", "atContextPercent"],
+      "required": [
+        "threadId",
+        "atContextPercent"
+      ],
       "optional": []
     }
   }

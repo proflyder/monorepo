@@ -1,6 +1,6 @@
 {
   "name": "voice_utterance_routes",
-  "description": "Voice routing: personal goes to the personal assistant, work to the dispatcher thread, an exact exit phrase turns agent mode off, an unknown profile and empty text are 400, agent mode routes personal phrases to the active thread, the exit phrase must match the whole utterance, and a bridge error stays route \"bb\" with ok:false.",
+  "description": "Voice routing: personal goes to the personal assistant, work to the work assistant even in agent mode, an exact exit phrase turns agent mode off, an unknown profile and empty text are 400, agent mode routes personal phrases to the active thread, the exit phrase must match the whole utterance, and a bridge error stays route \"bb\" with ok:false.",
   "steps": [
     {
       "request": {
@@ -44,11 +44,7 @@
           "Content-Type": "application/json"
         },
         "body": {
-          "afterSeq": 42,
-          "ok": true,
-          "route": "bb",
-          "speech": "Передал в рабочий тред.",
-          "threadId": "thr_work"
+          "route": "assistant"
         }
       }
     },
@@ -230,7 +226,7 @@
           "Content-Type": "application/json"
         },
         "body": {
-          "profile": "work",
+          "profile": "personal",
           "text": "почини тесты"
         }
       },
@@ -243,7 +239,7 @@
           "ok": false,
           "route": "bb",
           "speech": "Сервер агентов недоступен.",
-          "threadId": "thr_work"
+          "threadId": "thr_agent"
         }
       }
     }

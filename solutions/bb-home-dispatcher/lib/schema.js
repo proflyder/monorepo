@@ -28,10 +28,6 @@ export const METHOD_PARAMS = {
     required: ["threadId", "afterSeq"],
     optional: [],
   },
-  updates: {
-    required: [],
-    optional: ["afterSeq", "waitSeconds"],
-  },
   stop: {
     required: ["threadId"],
     optional: ["children"],
@@ -139,25 +135,6 @@ function parseParams(method, params) {
           100,
         ),
       };
-    case "updates": {
-      const afterSeq =
-        params.afterSeq === undefined
-          ? undefined
-          : expectInteger(
-              params.afterSeq,
-              "afterSeq",
-              0,
-              Number.MAX_SAFE_INTEGER,
-            );
-      const waitSeconds =
-        params.waitSeconds === undefined
-          ? undefined
-          : expectInteger(params.waitSeconds, "waitSeconds", 1, 25);
-      return {
-        ...(afterSeq === undefined ? {} : { afterSeq }),
-        ...(waitSeconds === undefined ? {} : { waitSeconds }),
-      };
-    }
     default:
       throw new DispatchError("unknown_method", "Неизвестная операция.", {
         httpStatus: 400,

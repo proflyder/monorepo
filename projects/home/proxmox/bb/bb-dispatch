@@ -27,7 +27,6 @@ METHODS = frozenset(
         "spawn",
         "send",
         "turn_result",
-        "updates",
         "stop",
         "compact",
     }

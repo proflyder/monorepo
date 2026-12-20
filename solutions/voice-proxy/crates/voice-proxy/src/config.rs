@@ -21,8 +21,6 @@ pub const DEFAULT_GATEWAY_TIMEOUT: f64 = 5.0;
 pub const DEFAULT_RESULT_TIMEOUT: f64 = 900.0;
 pub const DEFAULT_RESULT_RETRY: f64 = 2.0;
 pub const DEFAULT_RESULT_WAIT: u64 = 25;
-pub const DEFAULT_UPDATES_RETRY: f64 = 2.0;
-pub const DEFAULT_UPDATES_RESCAN: i64 = 300;
 pub const DEFAULT_ANNOUNCE_MAX_CHARS: usize = 200;
 pub const DEFAULT_ANNOUNCE_SCRIPT: &str = "script.schedule_announce";
 pub const DEFAULT_SATELLITE: &str = "assist_satellite.iandeks_stantsiia_midi_assist_satellite";
@@ -112,22 +110,6 @@ pub struct Settings {
         hide = true
     )]
     pub result_wait: u64,
-    #[arg(long, env = "VOICE_UPDATES", default_value = "1", hide = true)]
-    pub updates: String,
-    #[arg(
-        long,
-        env = "VOICE_UPDATES_RETRY",
-        default_value_t = DEFAULT_UPDATES_RETRY,
-        hide = true
-    )]
-    pub updates_retry: f64,
-    #[arg(
-        long,
-        env = "VOICE_UPDATES_RESCAN",
-        default_value_t = DEFAULT_UPDATES_RESCAN,
-        hide = true
-    )]
-    pub updates_rescan: i64,
     #[arg(
         long,
         env = "VOICE_ANNOUNCE_MAX_CHARS",
@@ -242,9 +224,6 @@ pub struct Config {
     pub result_timeout: Duration,
     pub result_retry: Duration,
     pub result_wait: u64,
-    pub updates_disabled: bool,
-    pub updates_retry: Duration,
-    pub updates_rescan: i64,
     pub announce_max_chars: usize,
     pub announce_script: String,
     pub satellite: String,
@@ -301,9 +280,6 @@ impl Config {
             result_timeout: seconds(settings.result_timeout),
             result_retry: seconds(settings.result_retry),
             result_wait: settings.result_wait,
-            updates_disabled: switched_off(&settings.updates),
-            updates_retry: seconds(settings.updates_retry),
-            updates_rescan: settings.updates_rescan,
             announce_max_chars: settings.announce_max_chars,
             announce_script: settings.announce_script,
             satellite: settings.satellite,
@@ -356,11 +332,6 @@ impl Config {
     }
 
     #[must_use]
-    pub fn updates_enabled(&self) -> bool {
-        self.routing_enabled() && !self.updates_disabled
-    }
-
-    #[must_use]
     pub fn queue_enabled(&self) -> bool {
         !self.scheduler_url.is_empty()
             && self.scheduler_token.is_configured()
@@ -382,7 +353,6 @@ impl Config {
             upstream: self.upstream.clone(),
             reasoning_effort: self.reasoning_effort.clone(),
             routing_enabled: self.routing_enabled(),
-            updates_enabled: self.updates_enabled(),
             queue_enabled: self.queue_enabled(),
             queue_consumer_enabled: self.queue_enabled_and_routed(),
             profile_entity: self.profile_entity.clone(),
@@ -397,8 +367,6 @@ impl Config {
             scheduler_configured: !self.scheduler_url.is_empty()
                 && self.scheduler_token.is_configured(),
             announce_ttl: self.announce_ttl,
-            updates_rescan: self.updates_rescan,
-            updates_retry_ms: duration_millis(self.updates_retry),
             result_timeout_ms: duration_millis(self.result_timeout),
             result_retry_ms: duration_millis(self.result_retry),
             result_wait: self.result_wait,
@@ -412,7 +380,6 @@ pub struct Redacted {
     pub upstream: String,
     pub reasoning_effort: String,
     pub routing_enabled: bool,
-    pub updates_enabled: bool,
     pub queue_enabled: bool,
     pub queue_consumer_enabled: bool,
     pub profile_entity: String,
@@ -426,8 +393,6 @@ pub struct Redacted {
     pub gateway_configured: bool,
     pub scheduler_configured: bool,
     pub announce_ttl: i64,
-    pub updates_rescan: i64,
-    pub updates_retry_ms: i64,
     pub result_timeout_ms: i64,
     pub result_retry_ms: i64,
     pub result_wait: u64,
@@ -479,7 +444,6 @@ mod tests {
         let settings = settings();
         assert_eq!(settings.port, DEFAULT_PORT);
         assert_eq!(settings.satellite, DEFAULT_SATELLITE);
-        assert_eq!(settings.updates, "1");
         assert_eq!(settings.queue, "1");
     }
 
@@ -531,7 +495,6 @@ mod tests {
         let config =
             Config::from_settings(settings.clone(), home_config::LogLevel::Info).expect("config");
         assert!(!config.routing_enabled());
-        assert!(!config.updates_enabled());
         assert!(!config.queue_enabled());
 
         settings.ha_url = "http://ha.local".to_owned();
@@ -543,7 +506,6 @@ mod tests {
         let config =
             Config::from_settings(settings.clone(), home_config::LogLevel::Info).expect("config");
         assert!(config.routing_enabled());
-        assert!(config.updates_enabled());
         assert!(config.queue_enabled());
         assert!(config.queue_enabled_and_routed());
 
