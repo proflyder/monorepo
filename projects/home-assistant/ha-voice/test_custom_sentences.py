@@ -31,19 +31,22 @@ def normalize(text: str) -> str:
     return " ".join(text.split())
 
 
-def load_sentences() -> tuple[dict, dict]:
+def load_sentences() -> tuple[dict, dict, dict]:
     lists: dict[str, dict] = {}
     intents: dict[str, list[str]] = {}
+    fixed: dict[tuple[str, str], dict] = {}
     for path in sorted(SENTENCES_DIR.glob("*.yaml")):
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         lists.update(data.get("lists") or {})
         for intent, body in (data.get("intents") or {}).items():
             for item in body.get("data", []):
                 intents.setdefault(intent, []).extend(item.get("sentences", []))
-    return lists, intents
+                for sentence in item.get("sentences", []):
+                    fixed[(intent, sentence)] = {key: str(value) for key, value in (item.get("slots") or {}).items()}
+    return lists, intents, fixed
 
 
-LISTS, INTENTS = load_sentences()
+LISTS, INTENTS, FIXED_SLOTS = load_sentences()
 
 
 def _slot_regex(slot: str, alias: str | None) -> tuple[str, bool]:
@@ -51,6 +54,8 @@ def _slot_regex(slot: str, alias: str | None) -> tuple[str, bool]:
     spec = LISTS.get(slot)
     if spec is None or spec.get("wildcard"):
         return rf"(?P<{name}>.+?)", True
+    if "range" in spec:
+        return rf"(?P<{name}>\d+)", False
     values = [normalize(str(value["in"])) for value in spec.get("values", [])]
     if not values:
         raise AssertionError(f"list {slot!r} has no values and is not a wildcard")
@@ -125,10 +130,13 @@ class Match:
                 wildcard_chars += len(value)
                 slots[key] = value
                 continue
-            slots[key] = IN_TO_OUT[normalize(value)]
+            slots[key] = value if value.isdigit() else IN_TO_OUT[normalize(value)]
+        for key, value in FIXED_SLOTS.get((intent, template), {}).items():
+            slots.setdefault(key, value)
         self.intent = intent
         self.slots = slots
-        self.score = (len(self.wildcards), -literal, wildcard_chars, intent)
+        builtin = intent.startswith("Hass")
+        self.score = (builtin, len(self.wildcards), -literal, wildcard_chars, intent)
 
 
 def best_match(phrase: str) -> Match | None:
@@ -245,6 +253,107 @@ class TimeRouteTests(unittest.TestCase):
         match = best_match("поставь queen")
         assert match is not None
         self.assertEqual(match.intent, BUILTIN_PLAY["intent"])
+
+
+BUILTIN_COLLISIONS: dict[str, tuple[str, dict[str, str]]] = {
+    "поставь музыку на паузу": ("StationMusicPause", {}),
+    "поставь песню на паузу": ("StationMusicPause", {}),
+    "поставь трек на паузу": ("StationMusicPause", {}),
+    "поставить на паузу": ("StationMusicPause", {}),
+    "останови песню": ("StationMusicPause", {}),
+    "приостанови воспроизведение": ("StationMusicPause", {}),
+    "остановить трек": ("StationMusicPause", {}),
+    "сними с паузы": ("StationMusicResume", {}),
+    "сними музыку с паузы": ("StationMusicResume", {}),
+    "возобнови воспроизведение": ("StationMusicResume", {}),
+    "продолжай воспроизведение": ("StationMusicResume", {}),
+    "включи следующую песню": ("StationMusicNext", {}),
+    "переключи на следующий": ("StationMusicNext", {}),
+    "включи следующий трек": ("StationMusicNext", {}),
+    "включи предыдущую песню": ("StationMusicPrevious", {}),
+    "верни прошлую песню": ("StationMusicPrevious", {}),
+    "переключи на прошлый трек": ("StationMusicPrevious", {}),
+    "сделай погромче": ("StationVolumeUp", {}),
+    "прибавь звук": ("StationVolumeUp", {}),
+    "увеличь громкость на 20 процентов": ("StationVolumeUp", {"step": "20"}),
+    "сделай потише": ("StationVolumeDown", {}),
+    "убавь звук": ("StationVolumeDown", {}),
+    "уменьши громкость на 10%": ("StationVolumeDown", {"step": "10"}),
+    "установи громкость на 50 процентов": ("StationVolumeSet", {"percent": "50"}),
+    "громкость 30%": ("StationVolumeSet", {"percent": "30"}),
+    "сделай уровень звука 5": ("StationVolumeSet", {"level": "5"}),
+    "поменяй громкость на 7": ("StationVolumeSet", {"level": "7"}),
+    "забей": ("StationCancel", {}),
+    "проехали": ("StationCancel", {}),
+    "сыграй песню белые розы": ("StationMusicPlayQuery", {"media_type": "track", "query": "белые розы"}),
+    "воспроизведи альбом abbey road": ("StationMusicPlayQuery", {"media_type": "album", "query": "abbey road"}),
+    "проиграй исполнителя queen": ("StationMusicPlayQuery", {"media_type": "artist", "query": "queen"}),
+    "включи музыку битлз": ("StationMusicPlayQuery", {"media_type": "track", "query": "битлз"}),
+    "хочу послушать плейлист новогодний": ("StationMusicPlayQuery", {"media_type": "playlist"}),
+    "хочу послушать кино": ("StationMusicPlayQuery", {"media_type": "track", "query": "кино"}),
+    "включи какой нибудь новогодний плейлист": ("StationMusicPlayQuery", {"media_type": "playlist", "query": "новогодний"}),
+    "запусти таймер на 5 минут": ("StationTimeRouteTimer", {"command": "запусти"}),
+    "задай таймер на 10 минут": ("StationTimeRouteTimer", {"command": "задай"}),
+    "установить таймер на 1 час": ("StationTimeRouteTimer", {"command": "установи"}),
+    "останови таймер": ("StationTimeRouteTimer", {"command": "останови"}),
+    "отключи таймер на 5 минут": ("StationTimeRouteTimer", {"command": "отключи"}),
+    "отмени все таймеры": ("StationTimeRouteTimer", {"command": "отмени"}),
+    "выключи все таймеры": ("StationTimeRouteTimer", {"command": "выключи"}),
+    "приостанови мой таймер": ("StationTimeRouteTimer", {"command": "приостанови"}),
+    "останови мой 5 минутный таймер": ("StationTimeRouteTimer", {"command": "останови"}),
+    "возобнови молоко таймер": ("StationTimeRouteTimer", {"command": "возобнови"}),
+    "пауза таймера": ("StationTimeRouteTimer", {"command": "приостанови"}),
+    "сними таймер с паузы": ("StationTimeRouteTimer", {"command": "продолжи"}),
+    "сколько времени осталось на таймере": ("StationTimeRouteTimer", {"command": "статус"}),
+    "сколько осталось у таймера пицца": ("StationTimeRouteTimer", {"command": "статус"}),
+    "какое состояние таймеров": ("StationTimeRouteTimer", {"command": "статус"}),
+    "что с таймером": ("StationTimeRouteTimer", {"command": "статус"}),
+    "добавь 5 минут к таймеру": ("StationTimeRouteTimer", {"command": "добавь", "form": "adjust"}),
+    "уменьши таймер на 2 минуты": ("StationTimeRouteTimer", {"command": "уменьши", "form": "adjust"}),
+    "отними 30 секунд от таймера пицца": ("StationTimeRouteTimer", {"command": "отними", "form": "adjust"}),
+    "добавь 2 минуты к 5 минутному таймеру": ("StationTimeRouteTimer", {"command": "добавь", "form": "adjust"}),
+    "добавь 5 минутный таймер на 2 минуты": ("StationTimeRouteTimer", {"command": "добавь", "form": "adjust"}),
+    "повысь громкость": ("StationVolumeUp", {}),
+    "понизь звук": ("StationVolumeDown", {}),
+    "остановить музыку": ("StationMusicStop", {}),
+    "следующий песня": ("StationMusicNext", {}),
+}
+
+BUILTIN_BY_DESIGN = (
+    "поставь queen",
+    "включи битлз",
+)
+
+
+class BuiltinCollisionTests(unittest.TestCase):
+    def test_known_builtin_collisions_route_to_our_intents(self) -> None:
+        for phrase, (intent, slots) in BUILTIN_COLLISIONS.items():
+            with self.subTest(phrase=phrase):
+                match = best_match(phrase)
+                self.assertIsNotNone(match, phrase)
+                assert match is not None
+                self.assertEqual(match.intent, intent, f"{phrase}: {match.slots}")
+                for key, value in slots.items():
+                    self.assertEqual(match.slots.get(key), value, phrase)
+
+    def test_bare_play_stays_with_the_builtin_search(self) -> None:
+        for phrase in BUILTIN_BY_DESIGN:
+            with self.subTest(phrase=phrase):
+                match = best_match(phrase)
+                assert match is not None
+                self.assertEqual(match.intent, BUILTIN_PLAY["intent"])
+
+    def test_play_query_does_not_swallow_control_phrases(self) -> None:
+        for phrase in ("поставь музыку на паузу", "включи следующую песню", "включи предыдущий трек"):
+            with self.subTest(phrase=phrase):
+                match = best_match(phrase)
+                assert match is not None
+                self.assertNotEqual(match.intent, "StationMusicPlayQuery")
+
+    def test_alarm_stop_is_not_taken_by_the_timer_router(self) -> None:
+        match = best_match("останови будильник")
+        assert match is not None
+        self.assertEqual(match.intent, "StationAlarmStop")
 
 
 def time_intent_matches(phrase: str) -> list[str]:

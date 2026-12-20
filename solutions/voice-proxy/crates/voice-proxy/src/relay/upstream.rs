@@ -7,6 +7,9 @@ pub const MAX_BODY: usize = 10 << 20;
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(180);
 
+pub const PROBE_HEADER: &str = "x-agent-host-probe";
+const PROBE_VALUE: &str = "ha-smoke";
+
 #[derive(Debug, Clone)]
 pub struct Fetch {
     pub status: StatusCode,
@@ -29,6 +32,7 @@ pub struct Upstream {
     base: String,
     timeout: Duration,
     client: reqwest::Client,
+    probe: bool,
 }
 
 impl std::fmt::Debug for Upstream {
@@ -37,6 +41,7 @@ impl std::fmt::Debug for Upstream {
             .debug_struct("Upstream")
             .field("base", &self.base)
             .field("timeout", &self.timeout)
+            .field("probe", &self.probe)
             .finish()
     }
 }
@@ -57,7 +62,24 @@ impl Upstream {
             base: base_url.trim().trim_end_matches('/').to_owned(),
             timeout,
             client,
+            probe: false,
         })
+    }
+
+    #[must_use]
+    pub fn probing(&self) -> Self {
+        Self {
+            probe: true,
+            ..self.clone()
+        }
+    }
+
+    fn mark(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        if self.probe {
+            request.header(PROBE_HEADER, PROBE_VALUE)
+        } else {
+            request
+        }
     }
 
     #[must_use]
@@ -86,6 +108,7 @@ impl Upstream {
         if let Some(bytes) = body {
             request = request.body(bytes);
         }
+        request = self.mark(request);
         let response = tokio::time::timeout(self.timeout, request.send())
             .await
             .map_err(|_| UpstreamError::Timeout)?
@@ -124,6 +147,7 @@ impl Upstream {
         if let Some(value) = authorization {
             request = request.header(AUTHORIZATION, value);
         }
+        request = self.mark(request);
         tokio::time::timeout(self.timeout, request.send())
             .await
             .map_err(|_| UpstreamError::Timeout)?

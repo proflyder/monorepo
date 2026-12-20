@@ -245,3 +245,40 @@ async fn requests_without_a_profile_reach_the_personal_instance_with_its_key() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn only_the_deploy_smoke_phrase_is_marked_as_a_probe_upstream() {
+    let seen = Seen::default();
+    let upstream = upstream_recording(seen.clone()).await;
+    let proxy = serve(proxy(&upstream)).await;
+    let client = reqwest::Client::new();
+    for text in [crate::domain::probe::SMOKE_PHRASE, "привет"] {
+        let body = serde_json::json!({
+            "messages": [
+                { "role": "system", "content": "persona" },
+                { "role": "user", "content": text },
+            ],
+        });
+        let response = client
+            .post(format!("{proxy}/v1/chat/completions"))
+            .header("content-type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .expect("completion");
+        assert!(response.status().is_success());
+    }
+    let marks: Vec<Option<String>> = seen
+        .0
+        .lock()
+        .expect("lock")
+        .iter()
+        .map(|(_, headers, _)| {
+            headers
+                .get(crate::relay::PROBE_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(marks, vec![Some("ha-smoke".to_owned()), None]);
+}

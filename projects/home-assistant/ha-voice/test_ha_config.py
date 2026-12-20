@@ -571,12 +571,15 @@ class AlarmMusicStateMachineTests(unittest.TestCase):
     def test_next_and_previous_are_local_media_commands(self):
         self.assertIn("media_player.media_next_track", services(INTENTS["StationMusicNext"]))
         self.assertIn("media_player.media_previous_track", services(INTENTS["StationMusicPrevious"]))
-        sentences = yaml.safe_dump(
-            load_yaml(HA / "custom_sentences" / "ru" / "station_control.yaml"),
-            allow_unicode=True,
-        )
-        for phrase in ("следующая", "следующая песня", "предыдущая", "предыдущий трек"):
-            self.assertIn(phrase, sentences)
+        from test_custom_sentences import best_match
+
+        for phrase, intent in {
+            "следующая": "StationMusicNext",
+            "следующая песня": "StationMusicNext",
+            "предыдущая": "StationMusicPrevious",
+            "предыдущий трек": "StationMusicPrevious",
+        }.items():
+            self.assertEqual(best_match(phrase).intent, intent, phrase)
 
     def test_generic_play_music_is_handled_locally(self):
         self.assertIn("StationMusicPlay", INTENTS)
@@ -728,7 +731,7 @@ class MusicCascadeTests(unittest.TestCase):
         for intent in ("StationMusicPlayQuery", "StationMusicPlayCandidate", "StationMusicStatus"):
             for item in music["intents"][intent]["data"]:
                 phrases.extend(item["sentences"])
-        self.assertIn("включи {media_type} {query}", phrases)
+        self.assertIn("(включи|поставь|вруби|найди и включи|сыграй|воспроизведи|проиграй|запусти) [мне] {media_type} {query}", phrases)
         self.assertIn("{index}", phrases)
         self.assertIn("что играет", phrases)
 
@@ -970,6 +973,68 @@ class MusicQueueTests(unittest.TestCase):
         self.assertEqual(track["uri"], "spotify:track:ok")
         self.assertEqual(track["artist"], "Wham!")
         self.assertEqual(track["query"], "Wham! - Last Christmas")
+
+    def search(self, *tracks: tuple[str, str]) -> dict:
+        items = [
+            {"uri": f"spotify:track:{index}", "name": name, "artists": [{"name": artist}]}
+            for index, (artist, name) in enumerate(tracks)
+        ]
+        return {"status": 200, "content": {"tracks": {"items": items}}}
+
+    def test_confident_matches_ignore_case_punctuation_yo_and_script(self):
+        cases = [
+            ("Mariah Carey - All I Want for Christmas Is You", ("Mariah Carey", "All I Want for Christmas Is You")),
+            ("wham last christmas", ("Wham!", "Last Christmas - Remastered")),
+            ("Last Christmas – Wham!", ("Wham!", "Last Christmas")),
+            ("Кино - Группа крови", ("КИНО", "Группа крови")),
+            ("Kino - Gruppa krovi", ("Кино", "Группа крови")),
+            ("Ёлочка, гори!", ("Детский хор", "Елочка гори")),
+            ("Любэ - Конь", ("Любэ", "Конь")),
+            ("Michael Buble - It's Beginning to Look a Lot like Christmas", ("Michael Bublé", "It's Beginning to Look a Lot like Christmas")),
+            ("Валерий Меладзе - Новогодняя", ("Valeriy Meladze", "Novogodnyaya")),
+        ]
+        for query, track in cases:
+            with self.subTest(query=query):
+                found = self.track_hit(query, self.search(track))
+                self.assertEqual(found.get("uri"), "spotify:track:0", found)
+
+    def test_weak_first_result_falls_through_to_the_next_candidate(self):
+        found = self.track_hit(
+            "Mariah Carey - All I Want for Christmas Is You",
+            self.search(("Kodaline", "All I Want"), ("Mariah Carey", "All I Want for Christmas Is You")),
+        )
+        self.assertEqual(found["uri"], "spotify:track:1")
+        found = self.track_hit(
+            "Wham! - Last Christmas",
+            self.search(("Ariana Grande", "Last Christmas"), ("Taylor Swift", "Last Christmas"), ("Wham!", "Last Christmas")),
+        )
+        self.assertEqual(found["uri"], "spotify:track:2")
+
+    def test_junk_results_are_rejected_as_low_confidence(self):
+        cases = [
+            ("фывапролдж", [("Fyva", "Prold"), ("Imagine Dragons", "Believer")]),
+            ("qwzx blorptrack", [("Linkin Park", "Numb"), ("Qwzx", "Intro")]),
+            ("Кино - Звезда по имени Солнце", [("Кино", "Группа крови"), ("Солнце", "Звезда")]),
+            ("Frank Sinatra - Let It Snow", [("Dean Martin", "Let It Snow! Let It Snow! Let It Snow!")]),
+        ]
+        for query, tracks in cases:
+            with self.subTest(query=query):
+                found = self.track_hit(query, self.search(*tracks))
+                self.assertNotIn("uri", found)
+                self.assertTrue(found["rejected"])
+
+    def test_low_confidence_miss_names_the_rejected_candidate(self):
+        node = next(
+            node for node in _walk(self.script)
+            if isinstance(node, dict) and isinstance(node.get("variables"), dict)
+            and "low_confidence" in str(node["variables"].get("missed", ""))
+        )
+        import ast
+
+        missed = ast.literal_eval(render(node["variables"]["missed"], missed=[], repeat={"item": "junk"}, track={"rejected": "Fyva - Prold"}, miss_reason="no_results"))
+        self.assertEqual(missed, [{"query": "junk", "reason": "low_confidence", "candidate": "Fyva - Prold"}])
+        missed = ast.literal_eval(render(node["variables"]["missed"], missed=[], repeat={"item": "x"}, track={}, miss_reason="no_results"))
+        self.assertEqual(missed, [{"query": "x", "reason": "no_results"}])
 
     def test_partial_miss_reports_reason(self):
         reason = variable(self.script, "miss_reason")
@@ -1815,6 +1880,45 @@ class KompPowerTests(unittest.TestCase):
                         f"unexpected literal address {address}",
                     )
             self.assertFalse(mac.search(text), f"literal MAC address in {path}")
+
+
+class BuiltinCollisionScriptTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import jinja2
+        except ImportError:
+            raise unittest.SkipTest("jinja2 is not installed")
+
+    def test_volume_set_accepts_percent_and_level(self):
+        raw = variable(INTENTS["StationVolumeSet"]["action"], "volume_raw")
+        self.assertEqual(render(raw, level="пять"), "пять")
+        self.assertEqual(render(raw, percent=50.0), 5)
+        self.assertEqual(render(raw, percent=34), 3)
+        speech = INTENTS["StationVolumeSet"]["speech"]["text"]
+        self.assertEqual(render(speech, percent=70.0), "Громкость 7")
+        self.assertEqual(render(speech, level="4"), "Громкость 4")
+
+    def test_relative_volume_uses_the_spoken_step(self):
+        for name, sign in (("StationVolumeUp", 1), ("StationVolumeDown", -1)):
+            dump = [
+                node["data"]["volume_level"]
+                for node in _walk(INTENTS[name]["action"])
+                if isinstance(node, dict) and isinstance(node.get("data"), dict) and "volume_level" in node["data"]
+            ][0]
+            with self.subTest(intent=name):
+                self.assertAlmostEqual(render(dump, current_pct=50), (50 + sign * 10) / 100)
+                self.assertAlmostEqual(render(dump, current_pct=50, step=20.0), (50 + sign * 20) / 100)
+
+    def test_timer_adjust_keeps_the_amount_next_to_the_timer(self):
+        route = variable(INTENTS["StationTimeRouteTimer"]["action"], "route_text")
+        self.assertEqual(
+            render(route, command="добавь", time_phrase="5 минут", timer_target="пицца", form="adjust").strip(),
+            "добавь 5 минут к таймеру пицца",
+        )
+        self.assertEqual(render(route, command="поставь", time_phrase="на 5 минут").strip(), "поставь таймер на 5 минут")
+        self.assertEqual(render(route, command="статус").strip(), "статус таймер")
 
 
 if __name__ == "__main__":

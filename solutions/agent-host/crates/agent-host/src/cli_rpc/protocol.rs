@@ -227,9 +227,18 @@ pub fn belongs_to(params: &Value, thread: &str) -> bool {
 pub struct TurnTracker {
     text: String,
     usage: Option<Usage>,
+    model: Option<Box<str>>,
 }
 
 impl TurnTracker {
+    #[must_use]
+    pub fn for_model(model: Option<String>) -> Self {
+        Self {
+            model: model.map(String::into_boxed_str),
+            ..Self::default()
+        }
+    }
+
     pub fn feed(&mut self, incoming: &Incoming) -> Vec<Event> {
         let Incoming::Notification { method, params } = incoming else {
             return Vec::new();
@@ -287,7 +296,7 @@ impl TurnTracker {
                     context_window: params["tokenUsage"]["modelContextWindow"]
                         .as_u64()
                         .and_then(std::num::NonZeroU64::new),
-                    model: None,
+                    model: self.model.clone(),
                 });
                 Vec::new()
             }
@@ -528,5 +537,26 @@ mod tests {
         assert!(belongs_to(&json!({ "threadId": "t" }), "t"));
         assert!(belongs_to(&json!({}), "t"));
         assert!(!belongs_to(&json!({ "turn": { "threadId": "x" } }), "t"));
+    }
+
+    #[test]
+    fn usage_carries_the_turn_model_even_without_a_window() {
+        let mut tracker = TurnTracker::for_model(Some("gpt-6.3-astra".into()));
+        let events: Vec<Event> = [
+            "{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"t\",\"turnId\":\"u\",\"tokenUsage\":{\"total\":{\"inputTokens\":9,\"cachedInputTokens\":4,\"outputTokens\":1,\"reasoningOutputTokens\":0,\"totalTokens\":10},\"last\":{\"inputTokens\":9,\"cachedInputTokens\":4,\"outputTokens\":1,\"reasoningOutputTokens\":0,\"totalTokens\":10},\"modelContextWindow\":null}}}",
+            "{\"method\":\"turn/completed\",\"params\":{\"turn\":{\"id\":\"u\",\"status\":\"completed\"}}}",
+        ]
+        .iter()
+        .flat_map(|line| tracker.feed(&parse(line)))
+        .collect();
+        let Some(Event::Completed {
+            usage: Some(usage), ..
+        }) = events.last()
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!(usage.context_tokens(), 9);
+        assert_eq!(usage.context_window, None);
+        assert_eq!(usage.model.as_deref(), Some("gpt-6.3-astra"));
     }
 }

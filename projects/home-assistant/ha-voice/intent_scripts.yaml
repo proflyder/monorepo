@@ -128,7 +128,7 @@ StationVolumeUp:
           sequence:
             - service: script.spotify_connect_set_volume
               data:
-                volume_percent: "{{ [current_pct + 10, 100] | min }}"
+                volume_percent: "{{ [current_pct + (step | default(10) | int(10)), 100] | min }}"
         - conditions:
             - condition: template
               value_template: "{{ true }}"
@@ -137,7 +137,7 @@ StationVolumeUp:
               target:
                 entity_id: media_player.iandeks_stantsiia_midi
               data:
-                volume_level: "{{ [current_pct + 10, 100] | min / 100 }}"
+                volume_level: "{{ [current_pct + (step | default(10) | int(10)), 100] | min / 100 }}"
 StationVolumeDown:
   speech:
     text: "Тише"
@@ -151,7 +151,7 @@ StationVolumeDown:
           sequence:
             - service: script.spotify_connect_set_volume
               data:
-                volume_percent: "{{ [current_pct - 10, 0] | max }}"
+                volume_percent: "{{ [current_pct - (step | default(10) | int(10)), 0] | max }}"
         - conditions:
             - condition: template
               value_template: "{{ true }}"
@@ -160,13 +160,13 @@ StationVolumeDown:
               target:
                 entity_id: media_player.iandeks_stantsiia_midi
               data:
-                volume_level: "{{ [current_pct - 10, 0] | max / 100 }}"
+                volume_level: "{{ [current_pct - (step | default(10) | int(10)), 0] | max / 100 }}"
 StationVolumeSet:
   speech:
-    text: "Громкость {{ level }}"
+    text: "Громкость {{ level if level is defined else ((percent | int(10)) / 10) | round | int }}"
   action:
     - variables:
-        volume_raw: "{{ level | string | lower }}"
+        volume_raw: "{{ level | string | lower if level is defined else (((percent | int(10)) / 10) | round | int) | string }}"
         volume_number: "{{ {'один': 1, 'одна': 1, 'два': 2, 'две': 2, 'три': 3, 'четыре': 4, 'пять': 5, 'шесть': 6, 'семь': 7, 'восемь': 8, 'девять': 9, 'десять': 10}.get(volume_raw, volume_raw | int(1)) | int(1) }}"
         volume_level: "{{ ([([volume_number, 1] | max), 10] | min) / 10 }}"
         spotify_percent: "{{ ([([volume_number, 1] | max), 10] | min) * 10 }}"
@@ -319,7 +319,8 @@ StationTimeRouteTimer:
   speech: *time_route_speech
   action:
     - variables:
-        route_text: "{{ command | default('') }} таймер {{ time_phrase | default('') }}"
+        route_text: >-
+          {% if form | default('') == 'adjust' %}{{ command | default('') }} {{ time_phrase | default('') }} к таймеру {{ timer_target | default('') }}{% else %}{{ command | default('') }} таймер {{ time_phrase | default('') }}{% endif %}
     - service: conversation.process
       data:
         agent_id: conversation.assistant

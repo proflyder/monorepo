@@ -1386,7 +1386,10 @@ music_queue_build:
     Spotify, starts the first match on the Spotify Connect device right away
     and adds the rest to the Spotify queue. Waits on 429 Retry-After (up to
     10 s) and retries once; stops after about 60 s and reports the rest as
-    missed with reason time_budget. Returns found and missed queries. Use after a
+    missed with reason time_budget. Each result must resemble the query (title
+    and artist, case, punctuation, ё/е and Cyrillic/Latin spelling ignored);
+    the next of the top 3 results is tried, and a query with only weak matches
+    is missed with reason low_confidence. Returns found and missed queries. Use after a
     web search produced a song list; never ask the user for the list.
   mode: single
   fields:
@@ -1494,22 +1497,57 @@ music_queue_build:
                   hit: "{{ hit_retry if hit_retry is defined else {'status': 0} }}"
           - variables:
               hit_track: >-
-                {% set ns = namespace(track={}) %}
-                {% if hit is defined and hit.status == 200 and hit.content is mapping %}
-                  {% set tracks = hit.content.get('tracks') or {} %}
-                  {% for item in (tracks.get('items') or []) if item is mapping and item.uri is defined and item.uri
-                       and item.is_playable | default(true) and not (item.is_local | default(false)) %}
-                    {% if not ns.track %}
-                      {% set ns.track = {
-                        'query': repeat.item,
-                        'uri': item.uri,
-                        'name': item.name | default(''),
-                        'artist': (item.artists | default([]) | map(attribute='name') | join(', ')) if item.artists is defined and item.artists is not string else (item.artists | default(''))
-                      } %}
-                    {% endif %}
-                  {% endfor %}
-                {% endif %}
-                {{ ns.track | tojson }}
+                {%- macro norm(text) -%}
+                  {%- set tr = {'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ж': 'zh', 'з': 'z', 'и': 'i', 'й': 'i', 'к': 'k', 'л': 'l', 'м': 'm', 'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u', 'ф': 'f', 'х': 'h', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh', 'щ': 'sh', 'ъ': '', 'ы': 'i', 'ь': '', 'э': 'e', 'ю': 'iu', 'я': 'ia'} -%}
+                  {%- set ns = namespace(out='') -%}
+                  {%- for ch in (text | string | lower | replace('ё', 'е')) -%}
+                    {%- if ch in tr -%}{%- set ns.out = ns.out ~ tr[ch] -%}
+                    {%- elif ch.isalnum() -%}{%- set ns.out = ns.out ~ ch -%}
+                    {%- elif ch == "'" -%}
+                    {%- else -%}{%- set ns.out = ns.out ~ ' ' -%}{%- endif -%}
+                  {%- endfor -%}
+                  {{- ns.out | replace('ph', 'f') | replace('ck', 'k') | replace('c', 'k') | replace('x', 'ks') | replace('y', 'i') | replace('j', 'i') | replace('w', 'v') | replace('kh', 'h') -}}
+                {%- endmacro -%}
+                {%- macro coverage(part, cand) -%}
+                  {%- set stop = ['the', 'a', 'an', 'feat', 'ft', 'and', 'of', 'i', 'v', 'na', 's'] -%}
+                  {%- set q = norm(part).split() | reject('in', stop) | list -%}
+                  {%- set ns = namespace(hit=0) -%}
+                  {%- for qt in q -%}
+                    {%- set m = namespace(ok=false) -%}
+                    {%- for ct in cand -%}
+                      {%- if ct == qt or ([qt | length, ct | length] | min >= 4 and ((qt | length) - (ct | length)) | abs <= 3
+                            and (ct.startswith(qt[:[4, qt | length - 1] | max]) or qt.startswith(ct[:[4, ct | length - 1] | max]))) -%}
+                        {%- set m.ok = true -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {%- if m.ok -%}{%- set ns.hit = ns.hit + 1 -%}{%- endif -%}
+                  {%- endfor -%}
+                  {{- (ns.hit / (q | length)) if q else 0 -}}
+                {%- endmacro -%}
+                {%- set parts = (repeat.item | replace(' – ', ' - ') | replace(' — ', ' - ')).split(' - ') -%}
+                {%- set ns = namespace(track={}, rejected='') -%}
+                {%- if hit is defined and hit.status == 200 and hit.content is mapping -%}
+                  {%- set tracks = hit.content.get('tracks') or {} -%}
+                  {%- for item in (tracks.get('items') or []) if item is mapping and item.uri is defined and item.uri
+                       and item.is_playable | default(true) and not (item.is_local | default(false)) -%}
+                    {%- if not ns.track -%}
+                      {%- set artist = (item.artists | default([]) | map(attribute='name') | join(', ')) if item.artists is defined and item.artists is not string else (item.artists | default('')) -%}
+                      {%- set name = item.name | default('') -%}
+                      {%- set cand = norm(name ~ ' ' ~ artist).split() -%}
+                      {%- if parts | length == 2 and parts[0] | trim and parts[1] | trim -%}
+                        {%- set confident = coverage(parts[0], cand) | float(0) >= 0.5 and coverage(parts[1], cand) | float(0) >= 0.5 -%}
+                      {%- else -%}
+                        {%- set confident = coverage(repeat.item, cand) | float(0) >= 0.6 -%}
+                      {%- endif -%}
+                      {%- if confident -%}
+                        {%- set ns.track = {'query': repeat.item, 'uri': item.uri, 'name': name, 'artist': artist} -%}
+                      {%- elif not ns.rejected -%}
+                        {%- set ns.rejected = (artist ~ ' - ' ~ name) if artist else name -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                {%- endif -%}
+                {{- (ns.track if ns.track else ({'rejected': ns.rejected} if ns.rejected else {})) | tojson -}}
               miss_reason: >-
                 {% set code = hit.status if hit is defined else 0 %}
                 {% if code == 429 %}rate_limited{% elif code == 401 %}auth_error{% elif code == 200 %}no_results{% else %}search_error{% endif %}
@@ -1518,10 +1556,12 @@ music_queue_build:
           - choose:
               - conditions:
                   - condition: template
-                    value_template: "{{ not track }}"
+                    value_template: "{{ not track.get('uri') }}"
                 sequence:
                   - variables:
-                      missed: "{{ missed + [{'query': repeat.item, 'reason': miss_reason}] }}"
+                      missed: >-
+                        {{ missed + [{'query': repeat.item, 'reason': 'low_confidence', 'candidate': track.rejected}]
+                           if track.get('rejected') else missed + [{'query': repeat.item, 'reason': miss_reason}] }}
               - conditions:
                   - condition: template
                     value_template: "{{ not started }}"
