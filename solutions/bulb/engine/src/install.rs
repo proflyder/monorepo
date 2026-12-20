@@ -5,6 +5,28 @@ pub const LOCKSCREEN_TASK: &str = "Bulb\\LockScreen";
 pub const AGENT_LABEL: &str = "home.bulb.engine";
 
 #[must_use]
+pub fn launch_arguments(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Vec<std::ffi::OsString> {
+    args.into_iter()
+        .filter(|a| !a.to_string_lossy().starts_with("-psn_"))
+        .collect()
+}
+
+#[must_use]
+pub fn kickstart_target(uid: &str) -> String {
+    format!("gui/{uid}/{AGENT_LABEL}")
+}
+
+#[must_use]
+pub fn not_installed_hint(exe: &Path) -> String {
+    format!(
+        "Bulb runs as a desktop wallpaper from its launch agent; install it with: '{}' install",
+        exe.display()
+    )
+}
+
+#[must_use]
 pub fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -478,13 +500,33 @@ pub mod platform {
             .join(format!("{AGENT_LABEL}.plist")))
     }
 
-    fn domain() -> String {
-        let uid = std::process::Command::new("id")
+    fn uid() -> String {
+        std::process::Command::new("id")
             .arg("-u")
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-            .unwrap_or_default();
-        format!("gui/{uid}")
+            .unwrap_or_default()
+    }
+
+    fn domain() -> String {
+        format!("gui/{}", uid())
+    }
+
+    pub fn launched_without_arguments() -> anyhow::Result<()> {
+        let plist = plist_path()?;
+        if !plist.exists() {
+            let hint = not_installed_hint(&std::env::current_exe()?);
+            crate::logfile::say(&hint);
+            return Ok(());
+        }
+        crate::logfile::info("launched without arguments; kickstarting the launch agent");
+        run(
+            "launchctl",
+            &[
+                OsStr::new("kickstart"),
+                OsStr::new(&kickstart_target(&uid())),
+            ],
+        )
     }
 
     pub fn install(config: &Path, _lock_minutes: u32, _lock_screen: bool) -> anyhow::Result<()> {
@@ -564,6 +606,28 @@ pub mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_services_arguments_are_dropped() {
+        let args = ["bulb-engine", "-psn_0_12345"].map(std::ffi::OsString::from);
+        assert_eq!(
+            launch_arguments(args),
+            vec![std::ffi::OsString::from("bulb-engine")]
+        );
+        let run = ["bulb-engine", "run", "--wallpaper"].map(std::ffi::OsString::from);
+        assert_eq!(launch_arguments(run.clone()), run.to_vec());
+    }
+
+    #[test]
+    fn kickstart_targets_the_user_agent() {
+        assert_eq!(kickstart_target("501"), "gui/501/home.bulb.engine");
+        assert!(
+            not_installed_hint(Path::new(
+                "/Applications/Bulb.app/Contents/MacOS/bulb-engine"
+            ))
+            .contains("bulb-engine' install")
+        );
+    }
 
     #[test]
     fn saver_lives_in_app_resources_and_user_screen_savers() {

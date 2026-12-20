@@ -3,6 +3,57 @@ use crate::feed::Input;
 use std::time::{Duration, Instant};
 
 pub const RECHECK: Duration = Duration::from_secs(10);
+pub const REQUEST_MARKER: &str = "screen-capture-requested";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    Never,
+    OncePerBinary,
+    Always,
+}
+
+#[must_use]
+pub fn should_request(ask: Ask, granted: bool, marker: Option<&str>, binary: &str) -> bool {
+    if granted {
+        return false;
+    }
+    match ask {
+        Ask::Never => false,
+        Ask::Always => true,
+        Ask::OncePerBinary => marker.map(str::trim) != Some(binary),
+    }
+}
+
+#[must_use]
+pub fn binary_fingerprint() -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let exe = std::env::current_exe().ok()?;
+    let bytes = std::fs::read(exe).ok()?;
+    Some(hex::encode(Sha256::digest(bytes)))
+}
+
+#[must_use]
+pub fn marker_path() -> Option<std::path::PathBuf> {
+    crate::config::app_dir().map(|d| d.join(REQUEST_MARKER))
+}
+
+pub fn request_if_needed(ask: Ask, granted: bool, request: impl FnOnce()) {
+    let binary = binary_fingerprint().unwrap_or_default();
+    let path = marker_path();
+    let marker = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
+    if !should_request(ask, granted, marker.as_deref(), &binary) {
+        return;
+    }
+    request();
+    if let Some(p) = path {
+        if let Some(dir) = p.parent() {
+            std::fs::create_dir_all(dir).ok();
+        }
+        if let Err(e) = std::fs::write(&p, &binary) {
+            crate::logfile::error(&format!("permission marker {}: {e}", p.display()));
+        }
+    }
+}
 
 type Spawn = Box<dyn FnMut() -> Result<Box<dyn AudioSource>, String> + Send>;
 
@@ -86,6 +137,27 @@ mod tests {
     use crate::feed::CONTROLS;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    #[test]
+    fn permission_is_requested_once_per_binary() {
+        assert!(should_request(Ask::OncePerBinary, false, None, "abc"));
+        assert!(!should_request(
+            Ask::OncePerBinary,
+            false,
+            Some("abc\n"),
+            "abc"
+        ));
+        assert!(should_request(
+            Ask::OncePerBinary,
+            false,
+            Some("old"),
+            "abc"
+        ));
+        assert!(!should_request(Ask::OncePerBinary, true, None, "abc"));
+        assert!(!should_request(Ask::Never, false, None, "abc"));
+        assert!(should_request(Ask::Always, false, Some("abc"), "abc"));
+        assert!(!should_request(Ask::Always, true, None, "abc"));
+    }
 
     #[test]
     fn starts_the_source_once_permission_appears() {

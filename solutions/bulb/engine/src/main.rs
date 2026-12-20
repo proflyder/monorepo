@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use anyhow::Context;
+use bulb_engine::audio::permission::Ask;
 use bulb_engine::audio::select::Auto;
 use bulb_engine::audio::{AudioSource, Silent, station};
 use bulb_engine::config::{self, Config, SourceKind};
@@ -78,6 +79,7 @@ enum Command {
         #[arg(long)]
         name: String,
     },
+    RequestPermissions,
 }
 
 fn config_path(path: Option<PathBuf>) -> anyhow::Result<PathBuf> {
@@ -96,12 +98,12 @@ fn station_source(config: &Config) -> Box<dyn AudioSource> {
     )
 }
 
-fn source(config: &Config, silent: bool) -> Box<dyn AudioSource> {
+fn source(config: &Config, silent: bool, ask: Ask) -> Box<dyn AudioSource> {
     if silent {
         return Box::new(Silent);
     }
     let system = || {
-        platform::system_audio()
+        platform::system_audio(ask)
             .inspect_err(|e| logfile::error(e))
             .ok()
     };
@@ -163,7 +165,7 @@ fn lock_once(config: &Config, out: Option<PathBuf>) -> anyhow::Result<()> {
 
 fn main() -> std::process::ExitCode {
     platform::dpi_aware();
-    let cli = match Cli::try_parse() {
+    let cli = match Cli::try_parse_from(install::launch_arguments(std::env::args_os())) {
         Ok(cli) => cli,
         Err(e) => {
             platform::attach_console();
@@ -171,6 +173,17 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(u8::try_from(e.exit_code()).unwrap_or(2));
         }
     };
+    #[cfg(target_os = "macos")]
+    if cli.command.is_none() {
+        logfile::init(logfile::default_path());
+        return match install::platform::launched_without_arguments() {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(e) => {
+                logfile::error(&format!("{e:#}"));
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     let command = cli.command.unwrap_or(Command::Run {
         width: 1280,
         height: 720,
@@ -252,6 +265,7 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
                 std::thread::sleep(schedule.wait(now).max(Duration::from_secs(1)));
             }
         }
+        Command::RequestPermissions => platform::request_permissions(),
         Command::LockscreenSetup { remove } => platform::lock_setup(remove),
         Command::VerifyRelease { file, name } => {
             let bytes = std::fs::read(&file).with_context(|| file.display().to_string())?;
@@ -309,7 +323,12 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
                 update::spawn_auto(config.update.hours, config.update.logon_provider);
             }
             let poller = Poller::start(&config);
-            let src = source(&config, silent);
+            let ask = if wallpaper {
+                Ask::OncePerBinary
+            } else {
+                Ask::Never
+            };
+            let src = source(&config, silent, ask);
             let media = config
                 .media
                 .enabled

@@ -228,9 +228,18 @@ pub fn screen_capture_allowed() -> bool {
 }
 
 #[must_use]
-pub fn system_audio() -> Box<dyn AudioSource> {
-    if !screen_capture_allowed() {
+pub fn request_access(ask: super::permission::Ask) -> bool {
+    let granted = screen_capture_allowed();
+    super::permission::request_if_needed(ask, granted, || {
+        crate::logfile::info("requesting Screen & System Audio Recording permission");
         unsafe { CGRequestScreenCaptureAccess() };
+    });
+    granted
+}
+
+#[must_use]
+pub fn system_audio(ask: super::permission::Ask) -> Box<dyn AudioSource> {
+    if !request_access(ask) {
         crate::logfile::info(NEEDS_PERMISSION);
     }
     Box::new(super::permission::AwaitPermission::new(

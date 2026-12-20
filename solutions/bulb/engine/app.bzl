@@ -18,7 +18,7 @@ chmod 755 "$app/Contents/MacOS/bulb-engine"
 sed "s/@VERSION@/$version/g" "$plist" > "$app/Contents/Info.plist"
 printf 'APPL????' > "$app/Contents/PkgInfo"
 if command -v codesign >/dev/null 2>&1; then
-  codesign --force --sign - --identifier home.bulb.engine "$app"
+  codesign --force --sign - --identifier home.bulb.engine -r='designated => identifier "home.bulb.engine"' "$app"
 fi
 """,
         mnemonic = "MacosApp",
@@ -55,7 +55,7 @@ if command -v install_name_tool >/dev/null 2>&1; then
   install_name_tool -id "@rpath/Bulb" "$saver/Contents/MacOS/Bulb"
 fi
 if command -v codesign >/dev/null 2>&1; then
-  codesign --force --sign - --identifier home.bulb.saver "$saver"
+  codesign --force --sign - --identifier home.bulb.saver -r='designated => identifier "home.bulb.saver"' "$saver"
 fi
 """,
         mnemonic = "MacosSaver",
