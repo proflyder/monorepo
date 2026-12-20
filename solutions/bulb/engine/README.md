@@ -44,9 +44,9 @@ bazel build -c opt //solutions/bulb/engine:Bulb.saver
 
 ## Установка на macOS
 
-1. `bazel build -c opt //solutions/bulb/engine:Bulb.app`, скопировать `bazel-bin/solutions/bulb/engine/Bulb.app` в `/Applications`. Бандл подписан ad-hoc, `LSUIElement`: без Dock и меню.
+1. `bazel build -c opt //solutions/bulb/engine:Bulb.app`, скопировать `bazel-bin/solutions/bulb/engine/Bulb.app` в `/Applications`. Бандл подписан ad-hoc с явным designated requirement `identifier "home.bulb.engine"` (`app.bzl`), `LSUIElement`: без Dock и меню. Обычная ad-hoc подпись даёт требование по cdhash, и разрешение TCC слетало после каждой пересборки; требование по идентификатору переживает пересборку, но подходит любому ad-hoc бинарнику с этим идентификатором. Проверка: `codesign -d -r- /Applications/Bulb.app`. Запуск `Bulb.app` без аргументов (Finder, Spotlight, перезапуск после окна разрешений) окно не открывает: если агент установлен, делает `launchctl kickstart gui/<uid>/home.bulb.engine` и выходит, иначе пишет в лог команду `install`.
 2. `/Applications/Bulb.app/Contents/MacOS/bulb-engine install` пишет `~/Library/LaunchAgents/home.bulb.engine.plist` (запуск при входе, перезапуск при сбое, stderr в `~/Library/Logs/bulb-engine.stderr.log`) и загружает его через `launchctl bootstrap gui/<uid>`.
-3. При первом запуске Bulb запрашивает «Запись экрана и системного звука» (`CGRequestScreenCaptureAccess`), и Bulb появляется в «Конфиденциальность и безопасность». Перезапуск после разрешения не нужен: каждые 10 с Bulb проверяет доступ (`CGPreflightScreenCaptureAccess`) и сам включает захват. Пока доступа нет, звук идёт со станции (`source = "auto"`) или его нет (`source = "system"`). Доступ к локальной сети macOS спрашивает при первом подключении к серверу; без `NSLocalNetworkUsageDescription` в `Info.plist` соединения молча падали с «No route to host».
+3. Процесс агента (`run --wallpaper`) запрашивает «Запись экрана и системного звука» (`CGRequestScreenCaptureAccess`) один раз на установленный бинарник: SHA-256 исполняемого файла пишется в `~/Library/Application Support/bulb/screen-capture-requested`, и пока он совпадает, повторного окна нет. Обычный `run`, запуск без аргументов и заставка не спрашивают никогда. Спросить заново — `bulb-engine request-permissions`. Дальше Bulb появляется в «Конфиденциальность и безопасность». Перезапуск после разрешения не нужен: каждые 10 с Bulb проверяет доступ (`CGPreflightScreenCaptureAccess`) и сам включает захват. Пока доступа нет, звук идёт со станции (`source = "auto"`) или его нет (`source = "system"`). Доступ к локальной сети macOS спрашивает при первом подключении к серверу; без `NSLocalNetworkUsageDescription` в `Info.plist` соединения молча падали с «No route to host».
 4. `install` копирует `Bulb.app/Contents/Resources/Bulb.saver` в `~/Library/Screen Savers` (через `ditto`, подпись сохраняется). Заставку выбирают в «Заставка» в настройках.
 5. `bulb-engine uninstall` выгружает и удаляет агент, удаляет `~/Library/Screen Savers/Bulb.saver` и возвращает исходные картинки рабочего стола (см. ниже), затем удаляет `~/Library/Application Support/bulb/lockscreen/`.
 
@@ -100,6 +100,36 @@ blob с манифестом и exe с `SHA256SUMS`, кладёт рядом `bu
 
 Вручную: `bulb-engine update` (проверка, загрузка, замена; запущенный
 движок перезапустится сам в течение минуты).
+
+### Проверка provenance
+
+Перед заменой exe и перед staging DLL каждый файл проходит
+`attest::verify_provenance`; то же делает `bulb-engine verify-release <file>
+--name <artifact>` (код выхода 0 — файл принят). Бандлы берутся из
+`api.github.com/repos/proflyder/monorepo/attestations/sha256:<hash>`, файл
+принимается, если хотя бы один бандл проходит всё:
+
+1. Sigstore-проверка `sigstore-verify` против public-good trusted root,
+   встроенного в крейт (`=0.18.0`): цепочка Fulcio, SCT, запись Rekor
+   (inclusion proof и SET), время сертификата по integrated time/RFC 3161,
+   DSSE-подпись над payload, привязка subject digest к sha256 файла;
+2. SAN сертификата — `https://github.com/proflyder/monorepo/.github/workflows/_native-publish.yml@refs/heads/develop`,
+   issuer — `https://token.actions.githubusercontent.com`. В SAN GitHub пишет
+   `job_workflow_ref`, то есть reusable workflow, который подписывает, а не
+   вызвавший его `deploy-home.yml`/`deploy-services.yml`;
+3. расширения Fulcio: Build Config URI — `deploy-home.yml` или
+   `deploy-services.yml` `@refs/heads/develop`, Source Repository URI — этот
+   репозиторий, Source Repository Ref — `refs/heads/develop`;
+4. подписанный statement — SLSA v1, subject с именем артефакта и его sha256,
+   `workflow` `deploy-home.yml`/`deploy-services.yml` в `refs/heads/develop`.
+
+Крипто-провайдер — свой на `ring` (`RingProvider`), без aws-lc: так
+кросс-сборка под Windows через zig не тянет C/asm-зависимости. Prehashed
+подписи он не проверяет: DSSE, Rekor и цепочка X.509 подписаны над сырыми
+данными. Ротация ключей Fulcio/Rekor — обновление `sigstore-verify` с новым
+trusted root. Тест-фикстура `testdata/attestation-bulb-engine-0.1.63.json` —
+ответ API для реального релиза; тесты проверяют подмену payload, подписи,
+digest, имени, SAN и Build Config URI.
 
 ```toml
 [update]
@@ -210,7 +240,7 @@ minutes = 5
 - Смена раскладки мониторов применяется, только если новая раскладка держится 3 с (`plan::LayoutWatch`). Пока основной дисплей спит (`CGDisplayIsAsleep`), отчёты с меньшим числом экранов игнорируются.
 - Раскладка сравнивается целиком: ID дисплея (`CGDirectDisplayID`, `HMONITOR`), рамка и scale (`plan::same_monitors`). После ночного сна Mac число экранов то же, а ID и рамки другие; по одному числу пересборки не было, окно внешнего монитора пропадало, а на встроенном съезжало вверх.
 - macOS: `NSWorkspaceDidWakeNotification`, `NSWorkspaceScreensDidWakeNotification` и `NSApplicationDidChangeScreenParametersNotification` (`host/mac.rs`) пересобирают окна через 3 с после последнего события (`plan::EventWatch`), причина пишется в лог.
-- Каждый опрос сверяет рамку окна и монитор под ним с рамкой своего экрана (допуск 2 px, `plan::frame_matches`). Первое расхождение — перестановка окна (`Desktop::reposition`; на Windows `SetWindowPos` в координатах родителя), если и на следующем опросе окно не на месте или перестановка упала — пересборка (`plan::placement`). Пока дисплеи спят, проверка пропускается.
+- Каждый опрос сверяет рамку окна и монитор под ним с рамкой своего экрана (Windows: физические пиксели, допуск 2 px, `plan::frame_matches`; macOS: точки, `plan::window_on_screen`). Первое расхождение — перестановка окна (`Desktop::reposition`; на Windows `SetWindowPos` в координатах родителя), если и на следующем опросе окно не на месте или перестановка упала — пересборка (`plan::placement`). Пока дисплеи спят, проверка пропускается. На macOS рамка окна от winit — в пикселях его `scale_factor`, а рамка экрана — в пикселях масштаба своего монитора; после сна Retina-окно на внешнем мониторе 1x отдавало `5120x2880` против `2560x1440` и никогда не совпадало. Поэтому обе рамки переводятся в точки (`plan::window_points`, `plan::points_frame`). Неудачная пересборка повторяется с паузой 1, 2, 4… до 60 с (`plan::Backoff`); после 10 подряд процесс выходит с ошибкой, чтобы launchd (`KeepAlive.SuccessfulExit = false`) его перезапустил. `run --wallpaper` не выходит с кодом 0, кроме `--seconds`: если систему закрывает цикл событий (Quit, перезапуск после окна разрешений), `exiting` завершает процесс с кодом 75.
 - Кадры станции v1 без полос волну не рисуют: синтезированные из признаков столбцы выглядели как фейковый спектр и были хуже, чем ничего. Полосы станции используются только из v2.
 - `audio::select::Auto` решает по уровню сырого захвата, а не по полосам после маппинга: `Analyzer` к каждому кадру добавляет RMS хопа в dBFS (`Input::Level`). Порог по полосам (пик 0.12) считал тихую музыку тишиной, и Windows уходил на синтезированные столбцы станции. Сейчас RMS за скользящее окно 1 с с гистерезисом: системный звук включается от −55 dBFS, станция — только когда RMS за полное окно ниже −62 dBFS или захват не присылает кадров дольше 1 с. При Spotify Connect на станцию компьютер молчит, и loopback/ScreenCaptureKit дают тишину. Каждое переключение пишется в `bulb-engine.log` с причиной и уровнем.
 - `media::station` при ошибке `/v1/player` (например 503) держит последний трек и прогресс 30 с, повторяя запрос с backoff 2→4→8→15 с; после этого очищает now playing. Начало, очистка и восстановление пишутся в лог по одному разу.

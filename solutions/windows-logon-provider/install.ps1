@@ -8,7 +8,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$UserName,
     [string]$Domain = '.',
-    [string]$SourceDir = (Join-Path $PSScriptRoot 'out')
+    [string]$SourceDir = (Join-Path $PSScriptRoot 'out'),
+    [string]$EnginePath = (Join-Path $env:LOCALAPPDATA 'Programs\Bulb\bulb-engine.exe')
 )
 
 Set-StrictMode -Version Latest
@@ -51,7 +52,12 @@ if (-not (Test-Path -LiteralPath $sourceDll -PathType Leaf)) {
     throw "DLL not found: $sourceDll (build it first with build.sh)"
 }
 
+if (-not (Test-Path -LiteralPath $EnginePath -PathType Leaf)) {
+    throw "bulb-engine.exe not found: $EnginePath (install Bulb first or pass -EnginePath); apply-staged.ps1 verifies releases with it"
+}
+
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+Copy-Item -LiteralPath $EnginePath -Destination (Join-Path $InstallDir 'bulb-engine.exe') -Force
 $installedDll = Join-Path $InstallDir $DllName
 try {
     Copy-Item -LiteralPath $sourceDll -Destination $installedDll -Force -ErrorAction Stop

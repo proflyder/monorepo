@@ -17,9 +17,11 @@ DEPS = [
     "@crates//:jiff",
     "@crates//:png",
     "@crates//:pollster",
+    "@crates//:ring",
     "@crates//:serde",
     "@crates//:serde_json",
     "@crates//:sha2",
+    "@crates//:sigstore-verify",
     "@crates//:tiny-skia",
     "@crates//:toml",
     "@crates//:ureq",
@@ -131,11 +133,12 @@ rust_test(
     compile_data = [
         "macos/Info.plist",
         "macos/Saver-Info.plist",
+        "testdata/attestation-bulb-engine-0.1.63.json",
     ],
     crate = ":bulb_engine",
     edition = "2024",
     lint_config = ":workspace_lints",
-    deps = DEPS,
+    deps = DEPS + ["@crates//:base64"],
 )
 
 rust_test(

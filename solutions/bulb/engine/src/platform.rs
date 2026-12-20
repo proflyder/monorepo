@@ -28,17 +28,32 @@ pub fn attach_console() {
 pub const fn attach_console() {}
 
 #[cfg(windows)]
-pub fn system_audio() -> Result<Box<dyn AudioSource>, String> {
+pub fn system_audio(_: crate::audio::permission::Ask) -> Result<Box<dyn AudioSource>, String> {
     Ok(Box::new(crate::audio::wasapi::LoopbackSource::spawn()))
 }
 
 #[cfg(target_os = "macos")]
-pub fn system_audio() -> Result<Box<dyn AudioSource>, String> {
-    Ok(crate::audio::sck::system_audio())
+pub fn system_audio(ask: crate::audio::permission::Ask) -> Result<Box<dyn AudioSource>, String> {
+    Ok(crate::audio::sck::system_audio(ask))
+}
+
+#[cfg(target_os = "macos")]
+pub fn request_permissions() -> anyhow::Result<()> {
+    if crate::audio::sck::request_access(crate::audio::permission::Ask::Always) {
+        crate::logfile::say("Screen & System Audio Recording permission is already granted");
+    } else {
+        crate::logfile::say(crate::audio::sck::NEEDS_PERMISSION);
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn request_permissions() -> anyhow::Result<()> {
+    anyhow::bail!("request-permissions is only needed on macOS")
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn system_audio() -> Result<Box<dyn AudioSource>, String> {
+pub fn system_audio(_: crate::audio::permission::Ask) -> Result<Box<dyn AudioSource>, String> {
     Err("system audio capture is not available on this OS".into())
 }
 

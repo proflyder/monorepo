@@ -12,6 +12,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::monitor::MonitorHandle;
 use winit::window::{Window, WindowId, WindowLevel};
 
+const UNEXPECTED_EXIT: i32 = 75;
 const POLL: Duration = Duration::from_millis(1000);
 
 pub trait Desktop {
@@ -68,6 +69,8 @@ struct App {
     failures: ChangeLog,
     layout: plan::LayoutWatch,
     events: plan::EventWatch,
+    retry: plan::Backoff,
+    exit_requested: bool,
 }
 
 fn monitor_rect(m: &MonitorHandle) -> Rect {
@@ -114,8 +117,18 @@ fn window_frame(window: &Window) -> Option<Rect> {
     Some(Rect::new(p.x, p.y, s.width, s.height))
 }
 
+#[cfg(target_os = "macos")]
+fn frame_fits(frame: Rect, window: &Window, info: &Monitor) -> bool {
+    plan::window_on_screen(frame, window.scale_factor(), info)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn frame_fits(frame: Rect, _: &Window, info: &Monitor) -> bool {
+    plan::frame_matches(frame, info.rect)
+}
+
 fn on_its_screen(window: &Window, info: &Monitor) -> bool {
-    let frame_ok = window_frame(window).is_some_and(|f| plan::frame_matches(f, info.rect));
+    let frame_ok = window_frame(window).is_some_and(|f| frame_fits(f, window, info));
     let screen_ok = window
         .current_monitor()
         .is_some_and(|m| plan::frame_matches(monitor_rect(&m), info.rect));
@@ -288,6 +301,10 @@ impl App {
             ));
             self.events.note(event, now);
         }
+        if !self.retry.ready(now) {
+            self.engine.set_occluded(true);
+            return;
+        }
         let reason = plan::rebuild_reason(self.screens.is_empty(), status.rebuild, changed, woke)
             .or_else(|| self.events.due(now).map(plan::Rebuild::Event))
             .or_else(|| (!asleep && self.misplaced()).then_some(plan::Rebuild::Misplaced));
@@ -296,19 +313,9 @@ impl App {
             if self.rebuilds.fresh(&note) {
                 crate::logfile::info(&note);
             }
-            match self.build(event_loop) {
-                Ok(()) => {
-                    self.events = plan::EventWatch::default();
-                    self.rebuilds = ChangeLog::default();
-                    self.failures = ChangeLog::default();
-                }
-                Err(e) => {
-                    let line = format!("rebuild failed: {e:#}");
-                    if self.failures.fresh(&line) {
-                        crate::logfile::error(&line);
-                    }
-                    self.clear();
-                }
+            if self.try_build(event_loop) {
+                self.events = plan::EventWatch::default();
+                self.rebuilds = ChangeLog::default();
             }
             self.engine.set_paused(false);
         }
@@ -326,6 +333,28 @@ impl App {
         }
     }
 
+    fn try_build(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        let Err(e) = self.build(event_loop) else {
+            self.retry.succeeded();
+            self.failures = ChangeLog::default();
+            return true;
+        };
+        self.clear();
+        let line = format!("rebuild failed: {e:#}");
+        if self.failures.fresh(&line) {
+            crate::logfile::error(&line);
+        }
+        if self.retry.failed(self.now()) == plan::Retry::GiveUp {
+            self.error = Some(e.context(format!(
+                "wallpaper rebuild failed {} times in a row",
+                self.retry.failures()
+            )));
+            self.exit_requested = true;
+            event_loop.exit();
+        }
+        false
+    }
+
     fn misplaced(&mut self) -> bool {
         let mut rebuild = false;
         for (i, s) in self.screens.iter_mut().enumerate() {
@@ -337,9 +366,11 @@ impl App {
                 plan::Placement::Rebuild => rebuild = true,
                 plan::Placement::Reposition => {
                     crate::logfile::info(&format!(
-                        "wallpaper window {i} at {:?} is off its screen {:?}, repositioning",
+                        "wallpaper window {i} at {:?} (scale {}) is off its screen {:?}, repositioning to {:?}",
                         window_frame(&s.window),
-                        info.rect
+                        s.window.scale_factor(),
+                        info.rect,
+                        plan::points_frame(info)
                     ));
                     s.repositioned = true;
                     if let Err(e) = self.desktop.reposition(&s.window, info) {
@@ -401,11 +432,17 @@ impl App {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.screens.is_empty()
-            && let Err(e) = self.build(event_loop)
-        {
-            self.error = Some(e);
-            event_loop.exit();
+        if self.screens.is_empty() && self.retry.ready(self.now()) {
+            self.try_build(event_loop);
+        }
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if !self.exit_requested {
+            crate::logfile::error(
+                "wallpaper event loop stopped by the system; exiting non-zero for launchd",
+            );
+            std::process::exit(UNEXPECTED_EXIT);
         }
     }
 
@@ -433,6 +470,7 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.exit_after.is_some_and(|d| self.start.elapsed() >= d) {
+            self.exit_requested = true;
             event_loop.exit();
             return;
         }
@@ -485,8 +523,17 @@ impl DesktopHost for WallpaperHost {
             failures: ChangeLog::default(),
             layout: plan::LayoutWatch::default(),
             events: plan::EventWatch::default(),
+            retry: plan::Backoff::default(),
+            exit_requested: false,
         };
         event_loop.run_app(&mut app)?;
-        app.error.map_or(Ok(()), Err)
+        if let Some(e) = app.error {
+            return Err(e);
+        }
+        anyhow::ensure!(
+            app.exit_requested,
+            "wallpaper event loop ended without a requested exit"
+        );
+        Ok(())
     }
 }
