@@ -160,6 +160,7 @@ pub async fn compact_all(config: &InstanceConfig, dry_run: bool) -> anyhow::Resu
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("instance config has no api block"))?;
     let key = env_value(&api.key_env)?;
+    home_tls::install_crypto_provider();
     let response = reqwest::Client::new()
         .post(format!("{}/api/compaction/run", local_api_url(&api.listen)))
         .bearer_auth(key)

@@ -302,6 +302,19 @@ rust_test(
 )
 
 rust_test(
+    name = "compact_cli_tests",
+    size = "small",
+    srcs = ["tests/compact_cli.rs"],
+    data = [":instance_fixture"],
+    edition = "2024",
+    env = {
+        "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
+    },
+    lint_config = ":workspace_lints",
+    deps = DEPS + [":agent_host"],
+)
+
+rust_test(
     name = "connectors_tests",
     size = "small",
     srcs = ["tests/connectors.rs"],
@@ -406,6 +419,7 @@ rustfmt_test(
         ":watches_tests",
         ":watch_runs_tests",
         ":workspace_tests",
+        ":compact_cli_tests",
     ],
 )
 
@@ -423,5 +437,6 @@ rust_clippy_test(
         ":watches_tests",
         ":watch_runs_tests",
         ":workspace_tests",
+        ":compact_cli_tests",
     ],
 )
