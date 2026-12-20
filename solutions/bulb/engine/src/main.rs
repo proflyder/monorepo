@@ -73,6 +73,11 @@ enum Command {
     Uninstall,
     ConfigPath,
     Update,
+    VerifyRelease {
+        file: PathBuf,
+        #[arg(long)]
+        name: String,
+    },
 }
 
 fn config_path(path: Option<PathBuf>) -> anyhow::Result<PathBuf> {
@@ -248,6 +253,15 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
             }
         }
         Command::LockscreenSetup { remove } => platform::lock_setup(remove),
+        Command::VerifyRelease { file, name } => {
+            let bytes = std::fs::read(&file).with_context(|| file.display().to_string())?;
+            update::check_provenance(&name, &bytes)?;
+            logfile::say(&format!(
+                "{name} {} has signed provenance",
+                update::sha256_hex(&bytes)
+            ));
+            Ok(())
+        }
         Command::Update => {
             let config = load(config_arg)?;
             let mut failed = false;
