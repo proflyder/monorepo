@@ -5,21 +5,48 @@ use std::sync::Mutex;
 
 pub const ROTATE_BYTES: u64 = 1 << 20;
 pub const FILE_NAME: &str = "bulb-engine.log";
+pub const LOG_ENV: &str = "BULB_ENGINE_LOG";
+pub const TEST_DIR_ENV: &str = "TEST_TMPDIR";
 
 static SINK: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 #[must_use]
 pub fn default_path() -> Option<PathBuf> {
+    path_from(|name| std::env::var_os(name))
+}
+
+#[must_use]
+pub fn dev_path() -> Option<PathBuf> {
+    override_path(&|name| std::env::var_os(name))
+}
+
+fn override_path(env: &impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    if let Some(path) = env(LOG_ENV).filter(|p| !p.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
+    if let Some(dir) = env(TEST_DIR_ENV).filter(|p| !p.is_empty()) {
+        return Some(PathBuf::from(dir).join(FILE_NAME));
+    }
+    None
+}
+
+#[must_use]
+pub fn path_from(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    override_path(&env).or_else(|| user_path(env))
+}
+
+fn user_path(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Bulb").join(FILE_NAME))
+        env("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Bulb").join(FILE_NAME))
     }
     #[cfg(target_os = "macos")]
     {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Logs").join(FILE_NAME))
+        env("HOME").map(|h| PathBuf::from(h).join("Library/Logs").join(FILE_NAME))
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
+        let _ = env;
         None
     }
 }
@@ -109,6 +136,30 @@ mod tests {
             format_line("2026-12-19 04:44:00+05:00", 7, "ERROR", "a\nb\n"),
             "2026-12-19 04:44:00+05:00 [7] ERROR a\n    b\n"
         );
+    }
+
+    #[test]
+    fn explicit_and_test_paths_beat_the_user_log() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| std::ffi::OsString::from(v))
+            }
+        };
+        const ALL: [(&str, &str); 4] = [
+            (LOG_ENV, "/tmp/x.log"),
+            (TEST_DIR_ENV, "/tmp/t"),
+            ("HOME", "/Users/u"),
+            ("LOCALAPPDATA", "C:/u"),
+        ];
+        assert_eq!(path_from(env(&ALL[..])), Some(PathBuf::from("/tmp/x.log")));
+        assert_eq!(
+            path_from(env(&ALL[1..])),
+            Some(PathBuf::from("/tmp/t").join(FILE_NAME))
+        );
+        assert!(path_from(env(&[(LOG_ENV, ""), (TEST_DIR_ENV, "")])).is_none());
     }
 
     #[test]
