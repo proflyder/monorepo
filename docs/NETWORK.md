@@ -17,7 +17,7 @@
 Интернет
    │
    ├── Cloudflare Tunnel ──► K3s cloudflared
-   │        публично только ci-nexus.<public-zone>/repository/* (Nexus, read-only)
+   │        публично только ci-nexus.<public-zone>/repository/* (Nexus, read-only) и /hook/<sha> (Flux Receiver)
    │
    └── роутер / gateway / DNS       192.0.2.1
           │
@@ -300,6 +300,9 @@ Remotely-managed Cloudflare Tunnel `home-k3s` работает как Deployment
 
 - `ci-nexus.<public-zone>` путь `^/repository/` →
   `http://nexus.nexus.svc.cluster.local:8081`, read-only учётка `ci-reader`.
+- `ci-nexus.<public-zone>` путь `^/hook/[0-9a-f]{64}$` →
+  `http://webhook-receiver.flux-system.svc.cluster.local:80`, Flux Receiver
+  `deploy-now`; путь — sha256 от токена, только запуск reconcile.
 
 Остальные пути на этих именах отдают 404; входящих портов на роутере это не
 открывает.
