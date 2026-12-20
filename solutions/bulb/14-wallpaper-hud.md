@@ -38,7 +38,7 @@
 
 ## Скриншоты
 
-`HUD_ONLY=1 node wallpaper/preview.cjs` после `node wallpaper/build.cjs` снимает 2560×1440 с имитацией API WE и ответа шлюза (`tests/fixtures/hud-healthy.json`, `hud-alerts.json`, отказ сети): `hud-healthy`, `hud-alerts`, `hud-offline`, `hud-bottom-corners`, `hud-only`, `clock-only`, `hud-unconfigured`. Время на снимках зафиксировано.
+`HUD_ONLY=1 node wallpaper/preview.cjs` после `node wallpaper/build.cjs` снимает 2560×1440 с имитацией API WE и ответа шлюза (`engine/core/testdata/hud-healthy.json`, `hud-alerts.json`, отказ сети): `hud-healthy`, `hud-alerts`, `hud-offline`, `hud-bottom-corners`, `hud-only`, `clock-only`, `hud-unconfigured`. Время на снимках зафиксировано.
 
 ## Заметки к коду
 
