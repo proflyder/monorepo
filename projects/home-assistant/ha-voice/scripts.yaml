@@ -190,28 +190,57 @@ wake_missed:
 music_play_favorites:
   alias: "Music: play favorites by selected route"
   description: >-
-    Play the user's Liked Songs using the current music route. Use when the
-    user asks for favorites, liked songs, or "любимое"; do not use for a
-    specific track query.
+    Play the user's Liked Songs. Spotify Connect is the default; Music
+    Assistant is used when route is ma or when Spotify Connect fails, and
+    then the result has fallback true. Use when the user asks for favorites,
+    liked songs, or "любимое"; do not use for a specific track query.
   mode: single
+  fields:
+    route:
+      description: "spotify (default) or ma; aliases as in music_search."
+      example: "spotify"
+      default: ""
   sequence:
     - variables:
-        music_route: >-
-          {{ 'Spotify Connect' if states('input_select.music_route') == 'Spotify Connect'
-             or (state_attr('media_player.iandeks_stantsiia_midi', 'source') or '').startswith('Spotify Connect')
-             else 'Music Assistant' }}
-    - choose:
-        - conditions:
+        route_key: >-
+          {% set raw = (route | default('', true) | string | lower | replace('_', ' ') | replace('-', ' ')).split() | join(' ') %}
+          {% if raw in ['', 'auto', 'default', 'spotify', 'spotify connect', 'connect'] %}spotify_connect{% elif raw in ['ma', 'music assistant'] %}music_assistant{% else %}invalid{% endif %}
+        music_route: "{{ 'Music Assistant' if route_key == 'music_assistant' else 'Spotify Connect' }}"
+        fallback_reason: ""
+    - if:
+        - condition: template
+          value_template: "{{ route_key == 'invalid' }}"
+      then:
+        - variables:
+            music_result:
+              result: invalid_route
+              status: invalid_route
+              route: ""
+              allowed_routes: ["spotify", "ma"]
+        - stop: "done"
+          response_variable: music_result
+    - if:
+        - condition: template
+          value_template: "{{ music_route == 'Spotify Connect' }}"
+      then:
+        - service: script.spotify_connect_play_liked
+          response_variable: spotify_result
+          continue_on_error: true
+        - if:
             - condition: template
-              value_template: "{{ music_route == 'Spotify Connect' }}"
-          sequence:
-            - service: script.spotify_connect_play_liked
-              response_variable: spotify_result
-              continue_on_error: true
+              value_template: "{{ spotify_result is defined and spotify_result is mapping and spotify_result.result == 'connect_ok' }}"
+          then:
             - variables:
-                music_result: "{{ spotify_result if spotify_result is defined else {'result': 'connect_fail'} }}"
+                music_result:
+                  result: connect_ok
+                  route: spotify_connect
+                  fallback: false
             - stop: "done"
               response_variable: music_result
+        - variables:
+            music_route: "Music Assistant"
+            fallback_reason: "spotify_connect_fail"
+    - choose:
         - conditions:
             - condition: template
               value_template: "{{ music_route == 'Music Assistant' }}"
@@ -242,6 +271,9 @@ music_play_favorites:
             - variables:
                 music_result:
                   result: "{{ 'ma_ok' if favorites_ready else 'ma_empty' }}"
+                  route: music_assistant
+                  fallback: "{{ fallback_reason != '' }}"
+                  fallback_reason: "{{ fallback_reason }}"
             - stop: "done"
               response_variable: music_result
     - variables:
@@ -605,11 +637,15 @@ music_status:
 music_search:
   alias: "Music: search by route"
   description: >-
-    Search Spotify Connect or Music Assistant for music by free-text query.
-    Returns real candidates with URI, title, artist, album, type and provider.
+    Search music by free-text query. Spotify Connect is the default route;
+    Music Assistant is used only when route asks for it or when Spotify is
+    unavailable, and then the result has fallback true and fallback_reason.
+    Use media_type playlist for mood, genre or holiday requests. Returns real
+    candidates with URI, title, artist, album, type and provider, and the
+    route actually used. An unknown route returns status invalid_route.
     Read-only; use music_play_uri to play a candidate. Never invent a URI.
-  mode: queued
-  max: 3
+  mode: parallel
+  max: 5
   fields:
     query:
       description: "What to search for. Artist, track, album, playlist, or a spoken description."
@@ -620,8 +656,8 @@ music_search:
       example: "track"
       default: "track"
     route:
-      description: "Music Assistant or Spotify Connect. Empty means use the current route."
-      example: "Spotify Connect"
+      description: "spotify (default) or ma. Also accepts Spotify Connect, spotify_connect, connect, Music Assistant, music_assistant. Empty means spotify."
+      example: "spotify"
       default: ""
     limit:
       description: "Maximum results to return (1-10)."
@@ -629,22 +665,32 @@ music_search:
       default: 5
   sequence:
     - variables:
-        route_effective: >-
-          {% set requested = route | default('', true) %}
-          {% if requested in ['Music Assistant', 'Spotify Connect'] %}
-            {{ requested }}
-          {% elif states('input_select.music_route') == 'Spotify Connect'
-                  or (state_attr('media_player.iandeks_stantsiia_midi', 'source') or '').startswith('Spotify Connect') %}
-            Spotify Connect
-          {% else %}
-            Music Assistant
-          {% endif %}
+        route_requested: "{{ route | default('', true) | string | trim }}"
+        route_key: >-
+          {% set raw = (route | default('', true) | string | lower | replace('_', ' ') | replace('-', ' ')).split() | join(' ') %}
+          {% if raw in ['', 'auto', 'default', 'spotify', 'spotify connect', 'connect'] %}spotify_connect{% elif raw in ['ma', 'music assistant'] %}music_assistant{% else %}invalid{% endif %}
+        route_effective: "{{ 'Spotify Connect' if route_key == 'spotify_connect' else 'Music Assistant' }}"
         media_type_effective: >-
           {% set requested_type = media_type | default('track', true) | string | lower %}
           {{ requested_type if requested_type in ['track', 'album', 'playlist', 'artist'] else 'track' }}
         limit_effective: "{{ [[limit | default(5) | int(5), 1] | max, 10] | min }}"
         query_clean: >-
           {{ (query | default('', true) | string | trim).split() | join(' ') }}
+    - if:
+        - condition: template
+          value_template: "{{ route_key == 'invalid' }}"
+      then:
+        - variables:
+            result:
+              status: invalid_route
+              route: ""
+              requested_route: "{{ route_requested }}"
+              allowed_routes: ["spotify", "ma"]
+              media_type: "{{ media_type_effective }}"
+              query: "{{ query_clean }}"
+              candidates: []
+        - stop: "music_search"
+          response_variable: result
     - choose:
         - conditions:
             - condition: template
@@ -662,13 +708,17 @@ music_search:
                 - condition: template
                   value_template: "{{ not spotify_auth_ok }}"
               then:
+                - service: script.music_search
+                  data:
+                    query: "{{ query_clean }}"
+                    media_type: "{{ media_type_effective }}"
+                    route: "music_assistant"
+                    limit: "{{ limit_effective }}"
+                  response_variable: ma_fallback
                 - variables:
-                    result:
-                      status: auth_error
-                      route: "spotify_connect"
-                      media_type: "{{ media_type_effective }}"
-                      query: "{{ query_clean }}"
-                      candidates: []
+                    result: >-
+                      {{ dict(ma_fallback if ma_fallback is mapping else {'status': 'search_error', 'route': 'music_assistant', 'candidates': []},
+                              fallback=true, fallback_reason='spotify_auth_error') }}
                 - stop: "music_search"
                   response_variable: result
             - service: rest_command.spotify_search
@@ -703,13 +753,17 @@ music_search:
                     - condition: template
                       value_template: "{{ spotify_status == 401 }}"
                   sequence:
+                    - service: script.music_search
+                      data:
+                        query: "{{ query_clean }}"
+                        media_type: "{{ media_type_effective }}"
+                        route: "music_assistant"
+                        limit: "{{ limit_effective }}"
+                      response_variable: ma_fallback
                     - variables:
-                        result:
-                          status: auth_error
-                          route: "spotify_connect"
-                          media_type: "{{ media_type_effective }}"
-                          query: "{{ query_clean }}"
-                          candidates: []
+                        result: >-
+                          {{ dict(ma_fallback if ma_fallback is mapping else {'status': 'search_error', 'route': 'music_assistant', 'candidates': []},
+                                  fallback=true, fallback_reason='spotify_auth_error') }}
                     - stop: "music_search"
                       response_variable: result
                 - conditions:
@@ -739,7 +793,7 @@ music_search:
                     {% set items = content.get('artists', {}).get('items', []) %}
                   {% endif %}
                   {% set ns = namespace(items=[]) %}
-                  {% for item in items %}
+                  {% for item in items if item is mapping and item.uri is defined and item.uri %}
                     {% if not (item.is_local | default(false)) %}
                       {% set artist = '' %}
                       {% if item.artists is defined %}
@@ -748,6 +802,8 @@ music_search:
                         {% else %}
                           {% set artist = item.artists | map(attribute='name') | join(', ') %}
                         {% endif %}
+                      {% elif item.owner is defined and item.owner is mapping %}
+                        {% set artist = item.owner.display_name | default('') %}
                       {% endif %}
                       {% set album = '' %}
                       {% if item.album is defined %}
@@ -764,7 +820,8 @@ music_search:
                         'album': album,
                         'type': media_type_effective,
                         'provider': 'spotify',
-                        'playable': item.is_playable | default(true)
+                        'playable': item.is_playable | default(true),
+                        'tracks': item.tracks.total if item.tracks is defined and item.tracks is mapping else none
                       }] %}
                     {% endif %}
                   {% endfor %}
@@ -871,8 +928,10 @@ music_search:
 music_play_uri:
   alias: "Music: play exact URI"
   description: >-
-    Play an exact URI returned by music_search. For Spotify Connect use a
-    spotify: URI; for Music Assistant use a library:// or provider URI. The
+    Play an exact URI returned by music_search. A spotify: URI plays on the
+    Spotify Connect device (a playlist or album plays as a context); a
+    library:// or provider URI plays through Music Assistant. Empty route is
+    chosen from the URI; an unknown route returns status invalid_route. The
     tool never searches and never invents a URI.
   mode: queued
   max: 3
@@ -886,8 +945,8 @@ music_play_uri:
       example: "track"
       default: "track"
     route:
-      description: "Music Assistant or Spotify Connect. Empty means use the current route."
-      example: "Spotify Connect"
+      description: "spotify or ma (aliases as in music_search). Empty means spotify for spotify: URIs, otherwise ma."
+      example: "spotify"
       default: ""
     title:
       description: "Human-readable title for the response."
@@ -899,19 +958,29 @@ music_play_uri:
       default: ""
   sequence:
     - variables:
-        route_effective: >-
-          {% set requested = route | default('', true) %}
-          {% if requested in ['Music Assistant', 'Spotify Connect'] %}
-            {{ requested }}
-          {% elif states('input_select.music_route') == 'Spotify Connect'
-                  or (state_attr('media_player.iandeks_stantsiia_midi', 'source') or '').startswith('Spotify Connect') %}
-            Spotify Connect
-          {% else %}
-            Music Assistant
-          {% endif %}
+        route_requested: "{{ route | default('', true) | string | trim }}"
+        route_key: >-
+          {% set raw = (route | default('', true) | string | lower | replace('_', ' ') | replace('-', ' ')).split() | join(' ') %}
+          {% if raw in ['', 'auto', 'default'] and not (uri | default('', true) | string).startswith('spotify:') %}music_assistant{% elif raw in ['', 'auto', 'default', 'spotify', 'spotify connect', 'connect'] %}spotify_connect{% elif raw in ['ma', 'music assistant'] %}music_assistant{% else %}invalid{% endif %}
+        route_effective: "{{ 'Spotify Connect' if route_key == 'spotify_connect' else 'Music Assistant' }}"
         media_type_effective: >-
           {% set requested_type = media_type | default('track', true) | string | lower %}
           {{ requested_type if requested_type in ['track', 'album', 'playlist', 'artist'] else 'track' }}
+    - if:
+        - condition: template
+          value_template: "{{ route_key == 'invalid' }}"
+      then:
+        - variables:
+            result:
+              status: invalid_route
+              route: ""
+              requested_route: "{{ route_requested }}"
+              allowed_routes: ["spotify", "ma"]
+              uri: "{{ uri }}"
+              title: "{{ title }}"
+              artist: "{{ artist }}"
+        - stop: "music_play_uri"
+          response_variable: result
     - choose:
         - conditions:
             - condition: template
@@ -1081,10 +1150,13 @@ music_play_uri:
 music_play_query:
   alias: "Music: search and play best match"
   description: >-
-    Search by text and play the best candidate. This is the fast path used by
-    voice. It returns the selected candidate and up to three candidates so the
-    caller can offer a correction such as "second one".
-  mode: queued
+    Search by text and play the best candidate immediately. This is the fast
+    path used by voice. Spotify Connect is the default; if Spotify has no
+    auth or no device, it falls back to Music Assistant and the result has
+    fallback true. Use media_type playlist for mood, genre or holiday
+    requests. Returns the route used, the selected candidate and the other
+    candidates so the caller can offer a correction such as "second one".
+  mode: parallel
   max: 3
   fields:
     query:
@@ -1096,8 +1168,8 @@ music_play_query:
       example: "track"
       default: "track"
     route:
-      description: "Music Assistant or Spotify Connect. Empty means use the current route."
-      example: "Spotify Connect"
+      description: "spotify (default) or ma; aliases as in music_search."
+      example: "spotify"
       default: ""
   sequence:
     - service: script.music_search
@@ -1126,6 +1198,8 @@ music_play_query:
             result:
               status: "{{ search.status if search is mapping else 'search_error' }}"
               route: "{{ search.route if search is mapping else '' }}"
+              requested_route: "{{ search.requested_route | default('') if search is mapping else '' }}"
+              fallback: "{{ search.fallback | default(false) if search is mapping else false }}"
               media_type: "{{ search.media_type if search is mapping else 'track' }}"
               query: "{{ search.query if search is mapping else query }}"
               candidates: "{{ candidates_json }}"
@@ -1166,10 +1240,30 @@ music_play_query:
         title: "{{ first_name }}"
         artist: "{{ first_artist }}"
       response_variable: play
+    - if:
+        - condition: template
+          value_template: >-
+            {{ search.route == 'spotify_connect'
+               and play.status | default('play_error') in ['auth_error', 'device_unavailable'] }}
+      then:
+        - service: script.music_play_query
+          data:
+            query: "{{ query }}"
+            media_type: "{{ media_type }}"
+            route: "music_assistant"
+          response_variable: ma_fallback
+        - variables:
+            result: >-
+              {{ dict(ma_fallback if ma_fallback is mapping else {'status': 'play_error', 'route': 'music_assistant'},
+                      fallback=true, fallback_reason='spotify_' ~ play.status) }}
+        - stop: "music_play_query"
+          response_variable: result
     - variables:
         result:
           status: "{{ play.status | default('play_error') }}"
-          route: "{{ route_effective }}"
+          route: "{{ search.route }}"
+          fallback: "{{ search.fallback | default(false) }}"
+          fallback_reason: "{{ search.fallback_reason | default('') }}"
           media_type: "{{ first_type }}"
           query: "{{ search.query | default(query) }}"
           selected:
@@ -1282,6 +1376,220 @@ music_play_candidate:
           retry_after: "{{ play.retry_after | default('') }}"
           http_status: "{{ play.http_status | default('') }}"
     - stop: "music_play_candidate"
+      response_variable: result
+
+music_queue_build:
+  alias: "Music: build a Spotify queue from a song list"
+  description: >-
+    Build a Spotify Connect queue from up to 50 free-text song queries such as
+    "Mariah Carey - All I Want for Christmas Is You". Searches each query on
+    Spotify, starts the first match on the Spotify Connect device right away
+    and adds the rest to the Spotify queue. Waits on 429 Retry-After (up to
+    10 s) and retries once; stops after about 60 s and reports the rest as
+    missed with reason time_budget. Returns found and missed queries. Use after a
+    web search produced a song list; never ask the user for the list.
+  mode: single
+  fields:
+    queries:
+      description: "List of song queries, or one text with one query per line. Up to 50; extra items are ignored."
+      example: "Mariah Carey - All I Want for Christmas Is You\nWham! - Last Christmas"
+      required: true
+  sequence:
+    - variables:
+        queries_json: >-
+          {% set raw = queries if queries is defined and queries is not none else [] %}
+          {% if raw is string %}{% set raw = raw.split('\n') %}{% endif %}
+          {% set ns = namespace(items=[], seen=[]) %}
+          {% for entry in raw %}
+            {% set clean = (entry | string | trim).split() | join(' ') %}
+            {% if clean and (clean | lower) not in ns.seen and ns.items | count < 50 %}
+              {% set ns.items = ns.items + [clean] %}
+              {% set ns.seen = ns.seen + [clean | lower] %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.items | tojson }}
+        query_list: "{{ queries_json if queries_json is not string else queries_json | from_json }}"
+        found: []
+        missed: []
+        started: false
+        stop_status: ""
+        budget_exhausted: false
+        start_ts: "{{ now().timestamp() }}"
+    - if:
+        - condition: template
+          value_template: "{{ query_list | count == 0 }}"
+      then:
+        - variables:
+            result:
+              status: no_queries
+              route: spotify_connect
+              requested: 0
+              found: []
+              missed: []
+        - stop: "music_queue_build"
+          response_variable: result
+    - service: rest_command.spotify_token
+      response_variable: spotify_auth
+      continue_on_error: true
+    - if:
+        - condition: template
+          value_template: >-
+            {{ not (spotify_auth is defined and spotify_auth.status == 200
+                    and spotify_auth.content is mapping
+                    and spotify_auth.content.access_token is defined) }}
+      then:
+        - variables:
+            result:
+              status: auth_error
+              route: spotify_connect
+              requested: "{{ query_list | count }}"
+              found: []
+              missed: []
+        - stop: "music_queue_build"
+          response_variable: result
+    - variables:
+        access_token: "{{ spotify_auth.content.access_token }}"
+    - repeat:
+        for_each: "{{ query_list }}"
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ stop_status == '' and not budget_exhausted and now().timestamp() - start_ts | float(0) > 60 }}"
+            then:
+              - variables:
+                  budget_exhausted: true
+          - if:
+              - condition: template
+                value_template: "{{ stop_status != '' or budget_exhausted }}"
+            then:
+              - variables:
+                  missed: "{{ missed + [{'query': repeat.item, 'reason': 'time_budget' if budget_exhausted else 'skipped'}] }}"
+          - condition: template
+            value_template: "{{ stop_status == '' and not budget_exhausted }}"
+          - service: rest_command.spotify_search
+            data:
+              access_token: "{{ access_token }}"
+              query: "{{ repeat.item }}"
+              media_type: track
+              limit: 3
+            response_variable: hit
+            continue_on_error: true
+          - if:
+              - condition: template
+                value_template: "{{ hit is defined and hit.status == 429 }}"
+            then:
+              - delay:
+                  seconds: >-
+                    {% set header = hit.headers.get('Retry-After', '1') if hit.headers is defined else '1' %}
+                    {{ [[header | int(1), 1] | max, 10] | min }}
+              - service: rest_command.spotify_search
+                data:
+                  access_token: "{{ access_token }}"
+                  query: "{{ repeat.item }}"
+                  media_type: track
+                  limit: 3
+                response_variable: hit_retry
+                continue_on_error: true
+              - variables:
+                  hit: "{{ hit_retry if hit_retry is defined else {'status': 0} }}"
+          - variables:
+              hit_track: >-
+                {% set ns = namespace(track={}) %}
+                {% if hit is defined and hit.status == 200 and hit.content is mapping %}
+                  {% set tracks = hit.content.get('tracks') or {} %}
+                  {% for item in (tracks.get('items') or []) if item is mapping and item.uri is defined and item.uri
+                       and item.is_playable | default(true) and not (item.is_local | default(false)) %}
+                    {% if not ns.track %}
+                      {% set ns.track = {
+                        'query': repeat.item,
+                        'uri': item.uri,
+                        'name': item.name | default(''),
+                        'artist': (item.artists | default([]) | map(attribute='name') | join(', ')) if item.artists is defined and item.artists is not string else (item.artists | default(''))
+                      } %}
+                    {% endif %}
+                  {% endfor %}
+                {% endif %}
+                {{ ns.track | tojson }}
+              miss_reason: >-
+                {% set code = hit.status if hit is defined else 0 %}
+                {% if code == 429 %}rate_limited{% elif code == 401 %}auth_error{% elif code == 200 %}no_results{% else %}search_error{% endif %}
+          - variables:
+              track: "{{ hit_track if hit_track is not string else hit_track | from_json }}"
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ not track }}"
+                sequence:
+                  - variables:
+                      missed: "{{ missed + [{'query': repeat.item, 'reason': miss_reason}] }}"
+              - conditions:
+                  - condition: template
+                    value_template: "{{ not started }}"
+                sequence:
+                  - service: rest_command.spotify_play_track
+                    data:
+                      access_token: "{{ access_token }}"
+                      uri: "{{ track.uri }}"
+                    response_variable: send
+                    continue_on_error: true
+                  - variables:
+                      send_status: "{{ send.status if send is defined else 0 }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ send_status in [200, 202, 204] }}"
+                    then:
+                      - variables:
+                          started: true
+                          found: "{{ found + [track] }}"
+                    else:
+                      - variables:
+                          stop_status: >-
+                            {% if send_status == 404 %}device_unavailable{% elif send_status == 403 %}premium_required{% elif send_status == 401 %}auth_error{% elif send_status == 429 %}rate_limited{% else %}play_error{% endif %}
+                          missed: "{{ missed + [{'query': repeat.item, 'reason': 'play_error'}] }}"
+              - conditions:
+                  - condition: template
+                    value_template: "{{ started }}"
+                sequence:
+                  - service: rest_command.spotify_queue_add
+                    data:
+                      access_token: "{{ access_token }}"
+                      uri: "{{ track.uri }}"
+                    response_variable: send
+                    continue_on_error: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ send is defined and send.status == 429 }}"
+                    then:
+                      - delay:
+                          seconds: >-
+                            {% set header = send.headers.get('Retry-After', '1') if send.headers is defined else '1' %}
+                            {{ [[header | int(1), 1] | max, 10] | min }}
+                      - service: rest_command.spotify_queue_add
+                        data:
+                          access_token: "{{ access_token }}"
+                          uri: "{{ track.uri }}"
+                        response_variable: send_retry
+                        continue_on_error: true
+                      - variables:
+                          send: "{{ send_retry if send_retry is defined else {'status': 0} }}"
+                  - variables:
+                      found: >-
+                        {{ found + [track] if send is defined and send.status in [200, 202, 204] else found }}
+                      missed: >-
+                        {{ missed if send is defined and send.status in [200, 202, 204]
+                           else missed + [{'query': repeat.item, 'reason': 'rate_limited' if send is defined and send.status == 429 else 'queue_error'}] }}
+    - variables:
+        result:
+          status: >-
+            {% if stop_status %}{{ stop_status }}{% elif found | count == 0 %}no_results{% elif missed | count > 0 %}partial{% else %}ok{% endif %}
+          route: spotify_connect
+          requested: "{{ query_list | count }}"
+          found_count: "{{ found | count }}"
+          missed_count: "{{ missed | count }}"
+          started: "{{ found[0] if found else {} }}"
+          found: "{{ found }}"
+          missed: "{{ missed }}"
+    - stop: "music_queue_build"
       response_variable: result
 
 currency_rates:
