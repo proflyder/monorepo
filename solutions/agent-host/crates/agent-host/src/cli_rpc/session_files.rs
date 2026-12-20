@@ -5,6 +5,8 @@ use serde_json::Value;
 use crate::compaction::{ContextUsage, last_matching_line};
 
 const SESSIONS_DIR: &str = "sessions";
+const MODELS_CACHE: &str = "models_cache.json";
+const FULL_WINDOW_PERCENT: u64 = 100;
 const MAX_DEPTH: usize = 4;
 
 #[must_use]
@@ -70,4 +72,22 @@ fn token_count(line: &Value) -> Option<ContextUsage> {
         window: info["model_context_window"].as_u64(),
         model: None,
     })
+}
+
+#[must_use]
+pub fn catalog_window(home_dir: &Path, model: &str) -> Option<u64> {
+    let raw = std::fs::read_to_string(home_dir.join(MODELS_CACHE)).ok()?;
+    let cache: Value = serde_json::from_str(&raw).ok()?;
+    let entry = cache["models"]
+        .as_array()?
+        .iter()
+        .find(|entry| entry["slug"].as_str() == Some(model))?;
+    let window = entry["context_window"]
+        .as_u64()
+        .filter(|window| *window > 0)?;
+    let percent = entry["effective_context_window_percent"]
+        .as_u64()
+        .filter(|percent| (1..=FULL_WINDOW_PERCENT).contains(percent))
+        .unwrap_or(FULL_WINDOW_PERCENT);
+    Some(window * percent / FULL_WINDOW_PERCENT)
 }
