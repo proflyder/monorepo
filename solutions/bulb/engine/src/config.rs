@@ -287,6 +287,11 @@ pub fn default_path() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join(APP_DIR).join(FILE_NAME))
 }
 
+#[must_use]
+pub fn app_dir() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join(APP_DIR))
+}
+
 fn config_dir() -> Option<PathBuf> {
     let env = |key: &str| {
         std::env::var_os(key)
