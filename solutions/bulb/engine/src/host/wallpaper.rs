@@ -202,6 +202,7 @@ impl App {
         self.clear();
         let monitors = describe(event_loop);
         self.monitors = monitors.iter().map(|(_, m)| m.clone()).collect();
+        let mut placed = Vec::new();
         for (handle, info) in monitors {
             let attrs = Window::default_attributes()
                 .with_title("Bulb")
@@ -244,7 +245,15 @@ impl App {
                 color_space: w::SurfaceColorSpace::Auto,
             };
             surface.configure(&gpu.device, &config);
-            let view = self.engine.attach(&gpu.device, format);
+            let screen = handle.name();
+            let view = self
+                .engine
+                .attach_screen(&gpu.device, format, screen.as_deref());
+            placed.push(format!(
+                "{:?}={}",
+                screen.unwrap_or_default(),
+                self.engine.wallpaper_name(view).unwrap_or_default()
+            ));
             self.screens.push(Screen {
                 window,
                 surface,
@@ -259,8 +268,9 @@ impl App {
         if let Some(gpu) = &self.gpu {
             let info = gpu.adapter.get_info();
             let line = format!(
-                "wallpaper on {} screen(s), {} ({:?}), {}",
+                "wallpaper on {} screen(s) [{}], {} ({:?}), {}",
                 self.screens.len(),
+                placed.join(", "),
                 info.name,
                 info.backend,
                 self.engine.source_status()

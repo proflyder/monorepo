@@ -556,3 +556,15 @@
     ничего не пишет и для mise и zig (`cache_save`, `use-cache`, radio/ssh
     через restore + save), проверка — `workflowCacheWriteProblems` в
     `ci:units` (решение 49). Уточняет решение 51 для PR CI.
+82. **`bulb-engine` — движок обоев, Bulb — одни из обоев (2026-12).**
+    Ядро (хостинг на рабочем столе, экран блокировки, заставка, цикл
+    рендера, звук и `Signal`, now playing, погода, часы, HUD, конфиг,
+    установка, самообновление) не знает, что рисуют обои; картинку рисует
+    трейт `Wallpaper` в общий render pass до панелей HUD. Встроены `bulb` и
+    `shader` (WGSL с прологом и стандартным uniform), выбор — `[wallpaper]`
+    с `screens` по имени монитора. Обои — Rust в процессе, без скриптов.
+    Имена установки (`bulb-engine`, `Bulb\Wallpaper`, `Bulb.app`,
+    `home.bulb.engine`, `bulb/engine.toml`, OCI `bulb-engine-windows`, имя
+    субъекта provenance) не меняются: от них зависят самообновление,
+    TCC-разрешения и logon provider, а переименование потребовало бы
+    двухфазного релиза. Подробно — `solutions/bulb/engine/docs/WALLPAPERS.md`.

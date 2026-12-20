@@ -1,4 +1,4 @@
-use bulb::{Scene, spectrum::Spectrum};
+use bulb::spectrum::Spectrum;
 use std::collections::VecDeque;
 
 pub const BANDS: usize = 128;
@@ -167,22 +167,18 @@ impl Feed {
         Some(v)
     }
 
-    pub fn step(&mut self, scene: &mut Scene, now: f64) -> bool {
-        let live = if let Some(v) = self.next_controls(now) {
-            scene.push_scaled(v, 1.);
+    pub fn step(&mut self, now: f64) -> Option<[f32; CONTROLS]> {
+        let controls = self.next_controls(now);
+        if controls.is_some() {
             self.live_ticks += 1;
             self.live_at = Some(now);
-            true
-        } else {
-            scene.gap();
-            false
-        };
+        }
         let fade = wave_fade(self.wave_at.map_or(f64::INFINITY, |t| now - t));
         for (w, raw) in self.wave.iter_mut().zip(self.raw) {
             let target = (raw / (1. + raw) * fade).clamp(0., 1.);
             *w += (target - *w) * if target > *w { 0.42 } else { 0.11 };
         }
-        live
+        controls
     }
 
     #[must_use]
@@ -254,9 +250,14 @@ impl Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bulb::Scene;
 
     fn scene() -> Scene {
         Scene::new()
+    }
+
+    fn drive(feed: &mut Feed, scene: &mut Scene, now: f64) -> bool {
+        crate::wallpaper::bulb::push_controls(scene, feed.step(now))
     }
 
     #[test]
@@ -266,9 +267,11 @@ mod tests {
         for _ in 0..PREFILL - 1 {
             feed.accept(Input::Features([0.5; CONTROLS]), 0.);
         }
-        assert!(!feed.step(&mut s, 0.));
+        assert!(!drive(&mut feed, &mut s, 0.));
         feed.accept(Input::Features([0.5; CONTROLS]), 0.);
-        let live: usize = (0..20).map(|_| usize::from(feed.step(&mut s, 0.))).sum();
+        let live: usize = (0..20)
+            .map(|_| usize::from(drive(&mut feed, &mut s, 0.)))
+            .sum();
         assert_eq!(live, PREFILL);
         assert_eq!(s.live_ticks_ago(), (20 - PREFILL) as u32);
         assert!(s.gain() > 0.);
@@ -283,7 +286,7 @@ mod tests {
         assert_eq!(feed.buffered(), PREFILL);
         feed.accept(Input::Reset, 0.);
         assert_eq!(feed.buffered(), 0);
-        assert!(!feed.step(&mut scene(), 0.));
+        assert!(!drive(&mut feed, &mut scene(), 0.));
     }
 
     #[test]
@@ -298,7 +301,7 @@ mod tests {
             bands[64..72].fill(level);
             feed.accept(Input::Bands(bands), f64::from(i) / 30.);
             for _ in 0..3 {
-                if feed.step(&mut s, f64::from(i) / 30.) {
+                if drive(&mut feed, &mut s, f64::from(i) / 30.) {
                     live += 1;
                 }
             }
@@ -319,7 +322,7 @@ mod tests {
         for i in 0..60 {
             feed.accept(Input::Features(frame), 0.);
             feed.accept(Input::Level(-20.), 0.);
-            if feed.step(&mut s, f64::from(i) * STEP_SECS) {
+            if drive(&mut feed, &mut s, f64::from(i) * STEP_SECS) {
                 live += 1;
             }
         }
@@ -344,9 +347,9 @@ mod tests {
         for i in 0..60 {
             let now = f64::from(i) * STEP_SECS;
             local.accept(Input::Bands(stereo.clone()), now);
-            local.step(&mut s, now);
+            drive(&mut local, &mut s, now);
             station.accept(Input::Station([0.5; CONTROLS], Box::new(level)), 0.);
-            station.step(&mut s, now);
+            drive(&mut station, &mut s, now);
         }
         assert!(station.station_band_frames > 0);
         assert_eq!(station.band_frames, 0);
@@ -370,7 +373,7 @@ mod tests {
                 Input::Station([0.5; CONTROLS], Box::new([0.7; WAVE_BANDS])),
                 0.,
             );
-            feed.step(&mut s, i as f64 * STEP_SECS);
+            drive(&mut feed, &mut s, i as f64 * STEP_SECS);
         }
         assert_eq!(feed.station_band_frames, 0);
         assert!(feed.wave()[10] > feed.wave()[30] + 0.1);
@@ -382,7 +385,7 @@ mod tests {
         let mut s = scene();
         for i in 0..60 {
             feed.accept(Input::Features([0.; CONTROLS]), 0.);
-            feed.step(&mut s, f64::from(i) * STEP_SECS);
+            drive(&mut feed, &mut s, f64::from(i) * STEP_SECS);
         }
         assert!(feed.wave().iter().all(|w| *w < 1e-6));
     }
