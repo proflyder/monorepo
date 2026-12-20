@@ -1,5 +1,6 @@
 use super::AudioSource;
 use super::bands::{Analyzer, Captured, Frame};
+use super::permission::{ChangeLog, Probe};
 use crate::feed::Input;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -17,6 +18,7 @@ use objc2_screen_capture_kit::{
     SCStreamOutputType,
 };
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -222,6 +224,74 @@ fn start(content: &SCShareableContent, output: Retained<Output>, state: &Arc<Mut
 
 pub const NEEDS_PERMISSION: &str = "system audio needs Screen & System Audio Recording permission (System Settings, Privacy & Security); capture starts within seconds of granting it";
 
+fn probe_from(content: *mut SCShareableContent, error: *mut NSError) -> Probe {
+    if !content.is_null() {
+        return Probe::Granted;
+    }
+    if error.is_null() {
+        return Probe::Denied {
+            domain: "none".into(),
+            code: 0,
+            message: "no content and no error".into(),
+        };
+    }
+    let error = unsafe { &*error };
+    Probe::Denied {
+        domain: error.domain().to_string(),
+        code: error.code(),
+        message: error.localizedDescription().to_string(),
+    }
+}
+
+pub struct ShareableContentGate {
+    result: Arc<Mutex<Probe>>,
+    inflight: Arc<AtomicBool>,
+    log: ChangeLog,
+}
+
+impl ShareableContentGate {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            result: Arc::new(Mutex::new(Probe::Pending)),
+            inflight: Arc::new(AtomicBool::new(false)),
+            log: ChangeLog::default(),
+        }
+    }
+
+    fn launch(&self) {
+        if self.inflight.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let result = self.result.clone();
+        let inflight = self.inflight.clone();
+        let handler = RcBlock::new(
+            move |content: *mut SCShareableContent, error: *mut NSError| {
+                if let Ok(mut r) = result.lock() {
+                    *r = probe_from(content, error);
+                }
+                inflight.store(false, Ordering::SeqCst);
+            },
+        );
+        unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&handler) };
+    }
+
+    pub fn check(&mut self) -> bool {
+        self.launch();
+        let probe = self.result.lock().map_or(Probe::Pending, |r| r.clone());
+        if let Some(line) = self.log.note(&probe) {
+            crate::logfile::info(&line);
+        }
+        probe.granted()
+    }
+}
+
+impl Default for ShareableContentGate {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[must_use]
 pub fn screen_capture_allowed() -> bool {
     unsafe { CGPreflightScreenCaptureAccess() }
@@ -240,10 +310,11 @@ pub fn request_access(ask: super::permission::Ask) -> bool {
 #[must_use]
 pub fn system_audio(ask: super::permission::Ask) -> Box<dyn AudioSource> {
     if !request_access(ask) {
-        crate::logfile::info(NEEDS_PERMISSION);
+        crate::logfile::info("CGPreflightScreenCaptureAccess says no; probing ScreenCaptureKit");
     }
+    let mut gate = ShareableContentGate::new();
     Box::new(super::permission::AwaitPermission::new(
-        screen_capture_allowed,
+        move || gate.check(),
         || ScreenCaptureSource::spawn().map(|s| Box::new(s) as Box<dyn AudioSource>),
         super::permission::RECHECK,
         NEEDS_PERMISSION,
