@@ -101,20 +101,36 @@ pub fn render_on(
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
-    let view = texture.create_view(&w::TextureViewDescriptor::default());
+    let mut encoder = device.create_command_encoder(&w::CommandEncoderDescriptor::default());
+    engine.encode(slot, queue, &mut encoder, &texture, v, now);
+    queue.submit([encoder.finish()]);
+    engine.submitted(slot);
+    engine.settle(slot, device, queue, v, now);
+    let mut encoder = device.create_command_encoder(&w::CommandEncoderDescriptor::default());
+    engine.encode(slot, queue, &mut encoder, &texture, v, now);
+    queue.submit([encoder.finish()]);
+    read_texture(device, queue, &texture, v.width, v.height)
+}
+
+pub fn read_texture(
+    device: &w::Device,
+    queue: &w::Queue,
+    texture: &w::Texture,
+    width: u32,
+    height: u32,
+) -> anyhow::Result<Vec<u8>> {
     let row =
-        (4 * v.width).div_ceil(w::COPY_BYTES_PER_ROW_ALIGNMENT) * w::COPY_BYTES_PER_ROW_ALIGNMENT;
+        (4 * width).div_ceil(w::COPY_BYTES_PER_ROW_ALIGNMENT) * w::COPY_BYTES_PER_ROW_ALIGNMENT;
     let buffer = device.create_buffer(&w::BufferDescriptor {
         label: Some("readback"),
-        size: u64::from(row) * u64::from(v.height),
+        size: u64::from(row) * u64::from(height),
         usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
     let mut encoder = device.create_command_encoder(&w::CommandEncoderDescriptor::default());
-    engine.encode(slot, queue, &mut encoder, &view, v, now);
     encoder.copy_texture_to_buffer(
         w::TexelCopyTextureInfo {
-            texture: &texture,
+            texture,
             mip_level: 0,
             origin: w::Origin3d::ZERO,
             aspect: w::TextureAspect::All,
@@ -124,12 +140,12 @@ pub fn render_on(
             layout: w::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(row),
-                rows_per_image: Some(v.height),
+                rows_per_image: Some(height),
             },
         },
         w::Extent3d {
-            width: v.width,
-            height: v.height,
+            width,
+            height,
             depth_or_array_layers: 1,
         },
     );
@@ -142,13 +158,10 @@ pub fn render_on(
     device.poll(w::PollType::wait_indefinitely())?;
     rx.recv()??;
     let mapped = slice.get_mapped_range()?;
-    let mut rgba = Vec::with_capacity((4 * v.width * v.height) as usize);
-    for y in 0..v.height as usize {
+    let mut rgba = Vec::with_capacity((4 * width * height) as usize);
+    for y in 0..height as usize {
         let start = y * row as usize;
-        for px in mapped[start..start + 4 * v.width as usize]
-            .as_chunks::<4>()
-            .0
-        {
+        for px in mapped[start..start + 4 * width as usize].as_chunks::<4>().0 {
             rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
         }
     }

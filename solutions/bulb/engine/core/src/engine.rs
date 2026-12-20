@@ -3,15 +3,17 @@ use crate::config::Config;
 use crate::feed::{self, Feed, Input};
 use crate::fetch::{Shared, unix_now};
 use crate::hud::format::{HudView, WeatherView, hud_view, weather_view};
-use crate::hud::layout::{self, ClockInput, Metrics};
+use crate::hud::layout::{self, Block, ClockInput, Metrics};
 use crate::hud::paint::{self, Panel};
+use crate::hud::palette::{Adapt, Palette, STATIC_LEVEL};
 use crate::hud::text::Fonts;
 use crate::media::{self, TrackLine};
 use crate::pacing::Pacer;
-use crate::render::{PANELS, PanelLayer, Place, begin_pass};
+use crate::render::probe::{Probe, Region};
+use crate::render::{PANELS, PanelLayer, Place, begin_pass, resume_pass};
 use crate::stage::{self, Viewport};
 use crate::time::{Local, local_hms};
-use crate::wallpaper::{self, FrameContext, Registry, Signal, Slots, Wallpaper};
+use crate::wallpaper::{FrameContext, Registry, Signal, Slots, Wallpaper};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use wgpu as w;
@@ -19,9 +21,7 @@ use wgpu as w;
 pub const HUD_SLOT: usize = 0;
 pub const CLOCK_SLOT: usize = 1;
 pub const TRACK_SLOT: usize = 2;
-const TINT_EVERY: f64 = 2.;
 const PANEL_CHECK: f64 = 0.5;
-pub const DEFAULT_TINT: [f32; 3] = wallpaper::DEFAULT_ACCENT;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Contents {
@@ -39,14 +39,15 @@ struct View {
     slot: usize,
     viewport: Option<Viewport>,
     keys: [u64; PANELS],
+    blocks: [Option<Block>; PANELS],
     checked_at: f64,
+    probe: Probe,
+    adapt: [Adapt; 2],
 }
 
 struct Loaded {
     key: String,
     wallpaper: Box<dyn Wallpaper>,
-    tint: [f32; 3],
-    tint_at: f64,
 }
 
 pub type ViewId = usize;
@@ -107,8 +108,6 @@ impl Engine {
             .map(|name| Loaded {
                 key: name.to_owned(),
                 wallpaper: registry.build(name, &config),
-                tint: DEFAULT_TINT,
-                tint_at: f64::NEG_INFINITY,
             })
             .collect();
         Self {
@@ -150,8 +149,6 @@ impl Engine {
         self.wallpapers.push(Loaded {
             key: key.to_owned(),
             wallpaper: self.registry.fallback(&self.config),
-            tint: DEFAULT_TINT,
-            tint_at: f64::NEG_INFINITY,
         });
         self.wallpapers.len() - 1
     }
@@ -192,7 +189,10 @@ impl Engine {
             slot,
             viewport: None,
             keys: [0; PANELS],
+            blocks: [None, None, None],
             checked_at: f64::NEG_INFINITY,
+            probe: Probe::default(),
+            adapt: [Adapt::default(); 2],
         })
     }
 
@@ -328,16 +328,83 @@ impl Engine {
         }
     }
 
-    fn refresh_tint(&mut self, index: usize, now: f64) -> [f32; 3] {
-        let Some(loaded) = self.wallpapers.get_mut(index) else {
-            return DEFAULT_TINT;
-        };
-        if now - loaded.tint_at >= TINT_EVERY {
-            loaded.tint_at = now;
-            let q = |v: f32| (v.clamp(0., 1.) * 255.).round() / 255.;
-            loaded.tint = loaded.wallpaper.accent().map(q);
+    fn level(&self, view: &View, slot: usize) -> usize {
+        if self.config.hud.adaptive {
+            view.adapt[slot].level
+        } else {
+            STATIC_LEVEL
         }
-        loaded.tint
+    }
+
+    fn palette(&self, level: usize) -> Palette {
+        Palette::at_level(
+            self.config.hud.palette,
+            level,
+            self.config.hud.opacity / 100.,
+        )
+    }
+
+    fn sample(&mut self, id: ViewId, device: &w::Device, now: f64, wait: bool) -> bool {
+        let Some(view) = self.views.get_mut(id) else {
+            return false;
+        };
+        let Some(samples) = view.probe.take(device, wait) else {
+            return false;
+        };
+        let mut changed = false;
+        for (slot, y) in samples {
+            if let Some(adapt) = view.adapt.get_mut(slot) {
+                changed |= if wait {
+                    adapt.jump(y, now)
+                } else {
+                    adapt.feed(y, now)
+                };
+            }
+        }
+        changed
+    }
+
+    pub fn submitted(&mut self, id: ViewId) {
+        if let Some(view) = self.views.get_mut(id) {
+            view.probe.submitted();
+        }
+    }
+
+    pub fn settle(
+        &mut self,
+        id: ViewId,
+        device: &w::Device,
+        queue: &w::Queue,
+        v: Viewport,
+        now: f64,
+    ) {
+        if self.sample(id, device, now, true) {
+            self.panels(id, device, queue, v, now, true);
+        }
+    }
+
+    fn regions(&self, id: ViewId, v: Viewport, now: f64) -> Vec<Region> {
+        let Some(view) = self.views.get(id) else {
+            return Vec::new();
+        };
+        let gap = stage::panel_gap(v);
+        [HUD_SLOT, CLOCK_SLOT]
+            .into_iter()
+            .filter_map(|slot| {
+                let place = self.place(id, slot, v, gap, now)?;
+                let (w, h) = view.panels.panel_size(slot)?;
+                let (mx, my) = view.panels.panel_origin(slot)?;
+                let x = (place.x + mx).max(0.);
+                let y = (place.y + my).max(0.);
+                Some(Region {
+                    slot,
+                    x: x as u32,
+                    y: y as u32,
+                    w: (w as f32 - 2. * mx).max(0.) as u32,
+                    h: (h as f32 - 2. * my).max(0.) as u32,
+                })
+            })
+            .collect()
     }
 
     #[allow(clippy::too_many_lines)]
@@ -350,20 +417,24 @@ impl Engine {
         now: f64,
         force: bool,
     ) {
+        let adapted = self.config.hud.adaptive && self.sample(id, device, now, false);
         let Some(view) = self.views.get(id) else {
             return;
         };
-        if !force && now - view.checked_at < PANEL_CHECK {
+        if !force && !adapted && now - view.checked_at < PANEL_CHECK {
             return;
         }
-        let tint = self.refresh_tint(view.wallpaper, now);
+        let hud_level = self.level(view, HUD_SLOT);
+        let clock_level = self.level(view, CLOCK_SLOT);
+        let hud_palette = self.palette(hud_level);
+        let clock_palette = self.palette(clock_level);
         let contents = self.contents(unix_now());
         let (css_w, _) = v.css();
         let metrics = Metrics::for_viewport(css_w);
         let scale = v.dpr * self.config.hud.scale / 100.;
-        let tint_bits: Vec<u32> = tint.iter().map(|x| x.to_bits()).collect();
         let size = [v.width, v.height, v.dpr.to_bits(), scale.to_bits()];
-        let hud_key = key(&contents.hud, &[tint_bits.clone(), size.to_vec()].concat());
+        let scheme = self.config.hud.palette;
+        let hud_key = key(&(&contents.hud, scheme, hud_level), &size);
         let show_time = self.show_clock;
         let clock_input = (show_time || contents.weather.is_some()).then(|| {
             (
@@ -376,10 +447,10 @@ impl Engine {
         let right = self.config.clock_corner().right();
         let hud_right = self.config.hud.corner.right();
         let clock_key = key(
-            &(&clock_input, show_time, right),
-            &[tint_bits.clone(), size.to_vec()].concat(),
+            &(&clock_input, show_time, right, scheme, clock_level),
+            &size,
         );
-        let track_key = key(&contents.track, &[tint_bits, size.to_vec()].concat());
+        let track_key = key(&contents.track, &size);
         let Some(view) = self.views.get_mut(id) else {
             return;
         };
@@ -387,28 +458,32 @@ impl Engine {
         let renderer = &mut view.panels;
         if force || hud_key != view.keys[HUD_SLOT] {
             view.keys[HUD_SLOT] = hud_key;
-            let panel = contents.hud.as_ref().and_then(|view| {
-                let block = layout::hud(&mut self.fonts, view, metrics, tint, hud_right);
-                paint::paint(&block, scale, &mut self.fonts)
-            });
+            let block = contents
+                .hud
+                .as_ref()
+                .map(|hud| layout::hud(&mut self.fonts, hud, metrics, &hud_palette, hud_right));
+            let panel = block
+                .as_ref()
+                .and_then(|block| paint::paint(block, scale, &mut self.fonts));
+            view.blocks[HUD_SLOT] = block;
             renderer.set_panel(device, queue, HUD_SLOT, panel.as_ref());
         }
         if force || clock_key != view.keys[CLOCK_SLOT] {
             view.keys[CLOCK_SLOT] = clock_key;
-            let panel: Option<Panel> =
-                clock_input
-                    .as_ref()
-                    .and_then(|(time, date, weather, snap)| {
-                        let input = ClockInput {
-                            show_time,
-                            time,
-                            date,
-                            weather: weather.as_ref(),
-                            snap: snap.as_deref(),
-                        };
-                        let block = layout::clock(&mut self.fonts, &input, metrics, tint, right);
-                        paint::paint(&block, scale, &mut self.fonts)
-                    });
+            let block: Option<Block> = clock_input.as_ref().map(|(time, date, weather, snap)| {
+                let input = ClockInput {
+                    show_time,
+                    time,
+                    date,
+                    weather: weather.as_ref(),
+                    snap: snap.as_deref(),
+                };
+                layout::clock(&mut self.fonts, &input, metrics, &clock_palette, right)
+            });
+            let panel: Option<Panel> = block
+                .as_ref()
+                .and_then(|block| paint::paint(block, scale, &mut self.fonts));
+            view.blocks[CLOCK_SLOT] = block;
             renderer.set_panel(device, queue, CLOCK_SLOT, panel.as_ref());
         }
         if force || track_key != view.keys[TRACK_SLOT] {
@@ -420,6 +495,12 @@ impl Engine {
                 paint::paint(&block, v.dpr, &mut self.fonts)
             });
             renderer.set_panel(device, queue, TRACK_SLOT, panel.as_ref());
+        }
+        if self.config.hud.adaptive {
+            let regions = self.regions(id, v, now);
+            if let Some(view) = self.views.get_mut(id) {
+                view.probe.prepare(device, &regions, (v.width, v.height));
+            }
         }
     }
 
@@ -458,15 +539,37 @@ impl Engine {
         })
     }
 
+    #[must_use]
+    pub fn panel_blocks(&self, id: ViewId, now: f64) -> Vec<(usize, (f32, f32), f32, Block)> {
+        let Some(view) = self.views.get(id) else {
+            return Vec::new();
+        };
+        let Some(v) = view.viewport else {
+            return Vec::new();
+        };
+        let gap = stage::panel_gap(v);
+        let scale = v.dpr * self.config.hud.scale / 100.;
+        [HUD_SLOT, CLOCK_SLOT]
+            .into_iter()
+            .filter_map(|slot| {
+                let block = view.blocks[slot].clone()?;
+                let place = self.place(id, slot, v, gap, now)?;
+                let (mx, my) = view.panels.panel_origin(slot)?;
+                Some((slot, (place.x + mx, place.y + my), scale, block))
+            })
+            .collect()
+    }
+
     pub fn encode(
         &mut self,
         id: ViewId,
         queue: &w::Queue,
         encoder: &mut w::CommandEncoder,
-        target: &w::TextureView,
+        target: &w::Texture,
         v: Viewport,
         now: f64,
     ) {
+        let target_view = target.create_view(&w::TextureViewDescriptor::default());
         let progress = self.track_progress(now);
         let gap = stage::panel_gap(v);
         let places = [
@@ -493,8 +596,14 @@ impl Engine {
             progress,
         };
         loaded.wallpaper.encode(view.slot, queue, encoder, &frame);
-        let mut pass = begin_pass(encoder, target);
+        let probing = self.config.hud.adaptive && view.probe.due(now) && view.probe.ready(target);
+        let mut pass = begin_pass(encoder, &target_view);
         loaded.wallpaper.render(view.slot, queue, &mut pass, &frame);
+        if probing {
+            drop(pass);
+            view.probe.copy(encoder, target, now);
+            pass = resume_pass(encoder, &target_view);
+        }
         view.panels
             .draw(queue, &mut pass, (v.width, v.height), places);
         drop(pass);

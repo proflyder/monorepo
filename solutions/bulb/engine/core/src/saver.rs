@@ -4,7 +4,7 @@ use crate::engine::{Engine, ViewId};
 use crate::fetch::Poller;
 use crate::host::gpu::{self, Gpu};
 use crate::hud::text::Fonts;
-use crate::render::pick_format;
+use crate::render::{pick_format, surface_usage};
 use crate::stage::Viewport;
 use crate::wallpaper::Registry;
 use crate::{logfile, media};
@@ -256,7 +256,7 @@ fn attach(shared: &mut Shared, view: *mut AnyObject) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("no 8-bit UNORM surface format"))?;
     let (width, height, dpr) = sizes(view);
     let config = w::SurfaceConfiguration {
-        usage: w::TextureUsages::RENDER_ATTACHMENT,
+        usage: surface_usage(&caps),
         format,
         width,
         height,
@@ -313,9 +313,6 @@ fn draw(shared: &mut Shared, view: *mut AnyObject) {
         height: screen.config.height,
         dpr: screen.dpr,
     };
-    let target = frame
-        .texture
-        .create_view(&w::TextureViewDescriptor::default());
     shared
         .engine
         .panels(screen.id, &gpu.device, &gpu.queue, v, now, false);
@@ -324,8 +321,9 @@ fn draw(shared: &mut Shared, view: *mut AnyObject) {
         .create_command_encoder(&w::CommandEncoderDescriptor::default());
     shared
         .engine
-        .encode(screen.id, &gpu.queue, &mut encoder, &target, v, now);
+        .encode(screen.id, &gpu.queue, &mut encoder, &frame.texture, v, now);
     gpu.queue.submit([encoder.finish()]);
+    shared.engine.submitted(screen.id);
     gpu.queue.present(frame);
 }
 
