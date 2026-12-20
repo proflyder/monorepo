@@ -571,12 +571,15 @@ class AlarmMusicStateMachineTests(unittest.TestCase):
     def test_next_and_previous_are_local_media_commands(self):
         self.assertIn("media_player.media_next_track", services(INTENTS["StationMusicNext"]))
         self.assertIn("media_player.media_previous_track", services(INTENTS["StationMusicPrevious"]))
-        sentences = yaml.safe_dump(
-            load_yaml(HA / "custom_sentences" / "ru" / "station_control.yaml"),
-            allow_unicode=True,
-        )
-        for phrase in ("следующая", "следующая песня", "предыдущая", "предыдущий трек"):
-            self.assertIn(phrase, sentences)
+        from test_custom_sentences import best_match
+
+        for phrase, intent in {
+            "следующая": "StationMusicNext",
+            "следующая песня": "StationMusicNext",
+            "предыдущая": "StationMusicPrevious",
+            "предыдущий трек": "StationMusicPrevious",
+        }.items():
+            self.assertEqual(best_match(phrase).intent, intent, phrase)
 
     def test_generic_play_music_is_handled_locally(self):
         self.assertIn("StationMusicPlay", INTENTS)
@@ -728,7 +731,7 @@ class MusicCascadeTests(unittest.TestCase):
         for intent in ("StationMusicPlayQuery", "StationMusicPlayCandidate", "StationMusicStatus"):
             for item in music["intents"][intent]["data"]:
                 phrases.extend(item["sentences"])
-        self.assertIn("включи {media_type} {query}", phrases)
+        self.assertIn("(включи|поставь|вруби|найди и включи|сыграй|воспроизведи|проиграй|запусти) [мне] {media_type} {query}", phrases)
         self.assertIn("{index}", phrases)
         self.assertIn("что играет", phrases)
 
@@ -1815,6 +1818,45 @@ class KompPowerTests(unittest.TestCase):
                         f"unexpected literal address {address}",
                     )
             self.assertFalse(mac.search(text), f"literal MAC address in {path}")
+
+
+class BuiltinCollisionScriptTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import jinja2
+        except ImportError:
+            raise unittest.SkipTest("jinja2 is not installed")
+
+    def test_volume_set_accepts_percent_and_level(self):
+        raw = variable(INTENTS["StationVolumeSet"]["action"], "volume_raw")
+        self.assertEqual(render(raw, level="пять"), "пять")
+        self.assertEqual(render(raw, percent=50.0), 5)
+        self.assertEqual(render(raw, percent=34), 3)
+        speech = INTENTS["StationVolumeSet"]["speech"]["text"]
+        self.assertEqual(render(speech, percent=70.0), "Громкость 7")
+        self.assertEqual(render(speech, level="4"), "Громкость 4")
+
+    def test_relative_volume_uses_the_spoken_step(self):
+        for name, sign in (("StationVolumeUp", 1), ("StationVolumeDown", -1)):
+            dump = [
+                node["data"]["volume_level"]
+                for node in _walk(INTENTS[name]["action"])
+                if isinstance(node, dict) and isinstance(node.get("data"), dict) and "volume_level" in node["data"]
+            ][0]
+            with self.subTest(intent=name):
+                self.assertAlmostEqual(render(dump, current_pct=50), (50 + sign * 10) / 100)
+                self.assertAlmostEqual(render(dump, current_pct=50, step=20.0), (50 + sign * 20) / 100)
+
+    def test_timer_adjust_keeps_the_amount_next_to_the_timer(self):
+        route = variable(INTENTS["StationTimeRouteTimer"]["action"], "route_text")
+        self.assertEqual(
+            render(route, command="добавь", time_phrase="5 минут", timer_target="пицца", form="adjust").strip(),
+            "добавь 5 минут к таймеру пицца",
+        )
+        self.assertEqual(render(route, command="поставь", time_phrase="на 5 минут").strip(), "поставь таймер на 5 минут")
+        self.assertEqual(render(route, command="статус").strip(), "статус таймер")
 
 
 if __name__ == "__main__":
