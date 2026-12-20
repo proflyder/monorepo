@@ -163,6 +163,14 @@ impl SessionFiles {
             Self::Rpc(root) => crate::cli_rpc::session_files::read(root, native_id),
         }
     }
+
+    #[must_use]
+    pub fn model_window(&self, model: &str) -> Option<u64> {
+        match self {
+            Self::Stream(_) => None,
+            Self::Rpc(root) => crate::cli_rpc::session_files::catalog_window(root, model),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -263,7 +271,11 @@ impl Compactor {
         };
         let mut filled = 0;
         for row in self.sessions() {
-            if self.host.context(&row.id).is_some() {
+            let stored = self.host.context(&row.id);
+            if stored
+                .as_ref()
+                .is_some_and(|usage| self.window(usage).is_some())
+            {
                 continue;
             }
             let Ok(Some(handle)) = self.host.store.handle(&row.id) else {
@@ -272,9 +284,20 @@ impl Compactor {
             let native = handle
                 .native_id
                 .unwrap_or_else(|| handle.id.as_str().to_owned());
-            let Some(usage) = files.read(&native) else {
+            let Some(found) = files.read(&native) else {
                 continue;
             };
+            let usage = match &stored {
+                Some(stored) => ContextUsage {
+                    tokens: stored.tokens,
+                    window: stored.window.or(found.window),
+                    model: stored.model.clone().or(found.model),
+                },
+                None => found,
+            };
+            if stored.as_ref() == Some(&usage) {
+                continue;
+            }
             if record_context(&self.host.store, &row.id, &usage).is_ok() {
                 filled += 1;
             }
@@ -288,10 +311,13 @@ impl Compactor {
 
     fn window(&self, usage: &ContextUsage) -> Option<u64> {
         self.config.context_window.or(usage.window).or_else(|| {
-            usage
-                .model
-                .as_deref()
-                .and_then(|model| model_window(&self.host.store, model))
+            usage.model.as_deref().and_then(|model| {
+                model_window(&self.host.store, model).or_else(|| {
+                    self.files
+                        .as_ref()
+                        .and_then(|files| files.model_window(model))
+                })
+            })
         })
     }
 

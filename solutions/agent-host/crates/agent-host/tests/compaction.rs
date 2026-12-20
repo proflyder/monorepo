@@ -253,3 +253,79 @@ async fn detected_window_beats_missing_config() {
     assert_eq!(report[0].decision, Decision::WouldCompact);
     assert!(agent_host::compaction::render(&report).contains("would_compact"));
 }
+
+const CATALOG_THREAD: &str = "01a28a02-84cb-77c0-8604-42c0c3c91aa2";
+
+fn catalog_files() -> SessionFiles {
+    SessionFiles::Rpc(session_files_dir().join("rpc-catalog"))
+}
+
+#[test]
+fn models_cache_gives_effective_window_per_model() {
+    let files = catalog_files();
+    assert_eq!(files.model_window("gpt-6.3-astra"), Some(258_400));
+    assert_eq!(files.model_window("gpt-6.2-sol"), Some(475_000));
+    assert_eq!(files.model_window("codex-auto-review"), Some(272_000));
+    assert_eq!(files.model_window("unknown-model"), None);
+    assert_eq!(
+        SessionFiles::Stream(session_files_dir().join("stream")).model_window("gpt-6.3-astra"),
+        None
+    );
+}
+
+#[test]
+fn rollout_without_reported_window_still_yields_tokens_and_model() {
+    assert_eq!(
+        catalog_files().read(CATALOG_THREAD),
+        Some(ContextUsage {
+            tokens: 187_397,
+            window: None,
+            model: Some("gpt-6.3-astra".into()),
+        })
+    );
+}
+
+#[tokio::test]
+async fn rollout_without_window_resolves_through_models_cache() {
+    let runner = FakeRunner::new();
+    let host = host_with_override(&runner, "");
+    remembered(&host, "chat_owner", Some(CATALOG_THREAD));
+    let compactor = Compactor::with_files(Arc::clone(&host), Some(catalog_files()));
+    let report = compactor.run(idle_now(), true).await;
+    assert_eq!(report[0].window, Some(258_400));
+    assert_eq!(report[0].model.as_deref(), Some("gpt-6.3-astra"));
+    assert_eq!(report[0].decision, Decision::WouldCompact);
+    assert_eq!(compactor.status()["window_unknown"], 0);
+}
+
+#[tokio::test]
+async fn live_usage_without_window_or_model_borrows_them_from_the_rollout() {
+    let runner = FakeRunner::new();
+    let host = host_with_override(&runner, "");
+    remembered(&host, "chat_owner", Some(CATALOG_THREAD));
+    agent_host::compaction::record_context(
+        &host.store,
+        "chat_owner",
+        &ContextUsage {
+            tokens: 100_000,
+            window: None,
+            model: None,
+        },
+    )
+    .expect("record");
+    let compactor = Compactor::with_files(Arc::clone(&host), Some(catalog_files()));
+    assert_eq!(compactor.backfill(), 1);
+    assert_eq!(compactor.backfill(), 0);
+    assert_eq!(
+        host.context("chat_owner"),
+        Some(ContextUsage {
+            tokens: 100_000,
+            window: None,
+            model: Some("gpt-6.3-astra".into()),
+        })
+    );
+    let report = compactor.run(idle_now(), false).await;
+    assert_eq!(report[0].window, Some(258_400));
+    assert_eq!(report[0].decision, Decision::Compacted);
+    assert_eq!(runner.compacted().len(), 1);
+}
