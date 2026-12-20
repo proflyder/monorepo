@@ -349,7 +349,10 @@ projects/station/scripts/restore-ota-fortress.sh   # осторожно, отк�
    deploy/station-updater`.
 3. Немедленно — кнопка HA `input_button.station_firmware_update` (заодно
    снимает пометку failed) или `gh workflow run deploy-now.yml`.
-4. Сломанный релиз — «Пересобрать и задеплоить сервисы» с галочкой `pulsar`.
+4. Сломанный релиз — revert-коммит в `develop` (см. «Откат» ниже) или
+   «Пересобрать и задеплоить сервисы» с галочкой `pulsar`. Пометку failed
+   `station-updater` хранит в `ConfigMap/station-updater-state` и после
+   рестарта пода откатанный станцией релиз повторно не ставит.
 
 Sync upstream — патчем, см. `AGENTS.md` («Вложенные upstream-репозитории»).
 
@@ -389,6 +392,21 @@ PR CI только собирает и тестирует; merge в `develop` с
 заменить опубликованный version-тег; образы получают тег `1.0.<N>` текущего
 `develop` заново (Flux видит новый digest через `digestReflectionPolicy: Always`).
 
+Публикуют только develop-пути: `_unit-publish.yml` и `_native-publish.yml`
+вызываются из `_deploy-home.yml` и `deploy-services.yml`, их publish-job'ы
+стоят под `github.ref == 'refs/heads/develop'`; у PR CI нет
+`packages: write` и `attestations: write` (`publishPermissionProblems`,
+`mise run ci:units`).
+
+### Откат
+
+Откат сервиса или прошивки — revert-коммит в `develop` обычным PR: merge
+публикует новую версию с прежним кодом, Flux и `station-updater` ставят её как
+любой релиз. Версии только растут, «вернуть старый тег» нельзя. Ручная правка
+пина в `deploy/home-apps` (`pins/home-app-images.yaml`) живёт до следующего
+скана Flux: `ImageUpdateAutomation` перезаписывает пин последним тегом
+`ImagePolicy`, то есть ручной откат пином перезатирается в течение 10 минут.
+
 Что приехало: summary job'а `images / <unit>` в прогоне `deploy-home`, коммит Flux в `deploy/home-apps`, configmap
 `home-app-images`, для релиза `runtime` — `mise run helm -- -n home-assistant history runtime`.
 
@@ -402,6 +420,11 @@ node platform/ci/ghcr_cleanup.mjs \
 node platform/ci/fad_cleanup.mjs \
   --fixture platform/ci/testdata/fad-releases.json --now 2026-11-04T12:00:00Z
 ```
+
+`ghcr` не удаляет digest'ы, на которые ссылаются пины в `deploy/home-apps`
+(`pins/home-app-images.yaml`, читается через API, без него уборка падает), и
+версию с наибольшим тегом каждой `ImagePolicy`
+(`flux/image-automation/policies/images.yaml`).
 
 `ghcr` без права удаления требует секрет `GHCR_CLEANUP_TOKEN`; `fad` — роль
 Firebase App Distribution Admin у сервис-аккаунта и OIDC-роль OpenBao

@@ -206,9 +206,9 @@ python3 -m unittest discover -s . -p 'test_*.py' -v
 | `pull_request` в `develop` | `ci.yml` (публикует `ci-ok`) | `_ci.yml` |
 | `workflow_dispatch` (все юниты) | `ci-manual.yml` | `_ci.yml` |
 | `workflow_dispatch` (Android-релиз) | `android-release.yml` | `_android.yml` + `_android-release.yml` |
-| `push` в `develop` | `deploy-home.yml` | `_deploy-home.yml` → `_unit.yml`, `_native.yml` (`publish: true`) |
+| `push` в `develop` | `deploy-home.yml` | `_deploy-home.yml` → `_unit-publish.yml`, `_native.yml` + `_native-publish.yml` |
 | `workflow_dispatch` (Flux сейчас) | `deploy-now.yml` | composite `flux-receiver` |
-| `workflow_dispatch` (пересборка) | `deploy-services.yml` | `_unit.yml`, `_native.yml` (`publish: true`) |
+| `workflow_dispatch` (пересборка, только `develop`) | `deploy-services.yml` | `_unit-publish.yml`, `_native.yml` + `_native-publish.yml` |
 | `schedule` (уборка) | `cleanup.yml` | `_cleanup.yml` |
 | `workflow_dispatch` (уборка, dry run) | `cleanup-manual.yml` | `_cleanup.yml` |
 
@@ -279,10 +279,12 @@ Push в `develop` CI не запускает: туда попадают толь
 | Платформа | Reusable | Что делает |
 |---|---|---|
 | android | `_android.yml` | один `bazel test --keep_going`: APK, тесты, Android Lint, detekt (`android-app`); JNI `.so` и APK-фикстура Bulb (`bulb-android`); отчёт по видам проверок; APK artifact |
-| unit | `_unit.yml` | `kind=bazel` (один `bazel test --keep_going` + отчёт) / `python`, затем образы; с `publish: true` push `1.0.<N>` и attestation в том же job |
+| unit | `_unit.yml` | `kind=bazel` (один `bazel test --keep_going` + отчёт) / `python`, затем сборка образов без push; только `contents: read` |
+| unit publish | `_unit-publish.yml` | только develop: сборка и push образов `1.0.<N>` + attestation (`packages`/`attestations: write`) |
 | python | `_python.yml` | все затронутые Python-юниты одним job |
 | js | `_js.yml` | `node --test`, без npm |
-| native | `_native.yml` | кросс-сборка, `SHA256SUMS`; с `publish: true` — `publish-oci.sh` с тегами версии |
+| native | `_native.yml` | кросс-сборка, `SHA256SUMS`, artifact; ничего не публикует |
+| native publish | `_native-publish.yml` | только develop: `publish-oci.sh` с тегами версии из artifact того же прогона + attestation |
 | quality | `_quality.yml` | audit, lint:comments, static (включая сверку workload'ов манифестов с каталогом отчёта и namespace-гейт Flux-каталогов), ci:units, test:ci, shellcheck, actionlint, Gitleaks — параллельно, всегда; падает со списком всех упавших |
 
 Затронутость:
@@ -343,9 +345,9 @@ Maven-часть `MODULE.bazel`).
 (`platform/ci/ci_gate.mjs`). PR CI ничего не публикует. `deploy-home` на push в `develop`:
 `plan` роутит `github.event.before..sha` (`affected.mjs`; неизвестная база или
 ошибка роутинга — все юниты) и описывает матрицу через `rebuild.mjs`;
-`images` (`_unit.yml`, `publish: true`) собирает затронутые образы и
-публикует `1.0.<N>` с provenance; `native` (`_native.yml`, `publish: true`)
-собирает native-юниты, чьи собственные пути (`publish_when`, иначе `paths`)
+`images` (`_unit-publish.yml`) собирает затронутые образы и
+публикует `1.0.<N>` с provenance; `native` (`_native.yml`) и `native-publish`
+(`_native-publish.yml`) собирают native-юниты, чьи собственные пути (`publish_when`, иначе `paths`)
 изменились, и публикует теги версии; `notify-flux` зовёт Receiver. Образы
 в `deploy/home-apps` пишет Flux image automation, станцию обновляет
 `station-updater` (решения 54, 76, 77, 79). У `deploy-home` нет

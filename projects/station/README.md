@@ -23,9 +23,9 @@ e2e/             live-проверки (только чтение)
 
 ## Релиз и откат Pulsar
 
-PR CI собирает обе архитектуры и публикует
-`ghcr.io/proflyder/pulsar-firmware:tree-<hash>` с provenance; merge в `develop`
-продвигает этот digest на `<version>` и `:latest`. Версию вычисляет
+PR CI собирает обе архитектуры, ничего не публикуя; merge в `develop`
+собирает заново и публикует `ghcr.io/proflyder/pulsar-firmware:<version>` и
+`:latest` с provenance (`deploy-home.yml`). Версию вычисляет
 `platform/ci/version.mjs` (`VERSION` — только major.minor). Ставит релиз
 `station-updater` в K3s через HA updater
 (`projects/home/kubernetes/station-updater`).

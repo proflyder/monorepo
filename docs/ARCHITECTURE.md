@@ -150,12 +150,15 @@ OpenBao KV v2 secret/k8s/* ──► ESO ClusterSecretStore/openbao
 
 - Все приложения (scheduler/executors, wakegrant, intercom, currency-bot,
   mcp-gateway, runtime, agent-host) применяет Flux из кластера: CI не входит в VPN, не
-  читает OpenBao и не вызывает kubectl/helm. Откат — pins revert (или manifest
-  revert), не `kubectl rollout undo`; аварийная заморозка — `flux suspend`.
-- `deploy-home` содержит только `plan`, `images` (`_unit.yml`, `publish: true`),
-  `native` (`_native.yml`, `publish: true`), `notify-flux`, `warm-*`; те же
-  reusable с `publish: true` вызывает ручной `deploy-services.yml`. PR CI
-  только собирает и тестирует. Станцию обновляет
+  читает OpenBao и не вызывает kubectl/helm. Откат — revert-коммит кода в
+  `develop` (новая версия с прежним кодом), не `kubectl rollout undo`; ручная
+  правка пина в `deploy/home-apps` перезатирается image automation при
+  следующем скане; аварийная заморозка — `flux suspend`.
+- `deploy-home` содержит только `plan`, `images` (`_unit-publish.yml`),
+  `native` (`_native.yml`) + `native-publish` (`_native-publish.yml`),
+  `notify-flux`, `warm-*`; те же reusable вызывает ручной
+  `deploy-services.yml` (только на `develop`). PR CI только собирает и
+  тестирует, прав на запись в GHCR у него нет (решение 80). Станцию обновляет
   `station-updater` в кластере. VPN-группа `ci` (только `tcp/443` до K3s)
   нужна Android-джобам OIDC (`ci-android`).
 - Прямой push в `develop` запрещён; merge PR = деплой затронутых юнитов.
@@ -181,7 +184,7 @@ PR CI (_native.yml): сборка aarch64/armhf с вычисленной вер
    (platform/ci/version.mjs), radio, SHA256SUMS, проверка --version под qemu
 merge PR в develop, затрагивающего Pulsar
    → deploy-home plan: юнит pulsar → native
-   → native (_native.yml, publish: true): та же сборка → publish-oci.sh →
+   → native (_native.yml): та же сборка → native-publish (_native-publish.yml) → publish-oci.sh →
         ghcr.io/proflyder/pulsar-firmware:<version> и :latest (+ provenance)
    → notify-flux: Receiver deploy-now → ImageRepository pulsar-firmware
    → station-updater (Deployment в home-assistant): ImagePolicy pulsar-firmware

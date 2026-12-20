@@ -514,3 +514,13 @@
     `tree-<hash>`, `promote.mjs`, `deploy_base.mjs`, PR-head и history
     fallback, `native / version guard` и concurrency-группы `deploy-home`
     больше нет; база роутинга — `github.event.before`. Заменяет решение 36.
+80. **Публикация только с develop (2026-12).** PR CI (`ci.yml` → `_ci.yml`) не
+    получает `packages: write` и `attestations: write`: `_unit.yml` собирает
+    образы без push, `_native.yml` ничего не публикует. Push и attestation —
+    отдельные reusable `_unit-publish.yml` и `_native-publish.yml`, их зовут
+    только `_deploy-home.yml` и `deploy-services.yml`, publish-job'ы и `select`
+    пересборки стоят под `github.ref == 'refs/heads/develop'`
+    (`publishPermissionProblems` в `ci:units`). Цена — образы на merge
+    собираются вторым job'ом (часть решения 51 про один job больше не верна
+    для публикации). Апдейтеры `bulb-engine` и logon provider принимают только
+    файлы с SLSA provenance из `refs/heads/develop` этих двух workflow.
