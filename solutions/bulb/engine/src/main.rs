@@ -18,6 +18,9 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::time::Duration;
 
+#[global_allocator]
+static ALLOCATOR: bulb_engine::alloc::Allocator = bulb_engine::alloc::Allocator;
+
 #[derive(Parser)]
 #[command(name = "bulb-engine", version, about = "Native Bulb wallpaper engine")]
 struct Cli {

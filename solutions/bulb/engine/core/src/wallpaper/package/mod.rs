@@ -4,6 +4,7 @@ use super::shader::{ENTRY, ShaderUniform, shader_uniform};
 use super::{DEFAULT_ACCENT, FrameContext, Signal, Slots, Wallpaper};
 use crate::config::Config;
 use crate::feed::CONTROLS;
+use crate::render::ring::Uniform;
 use crate::render::{pipeline_with, uniform};
 use crate::stage::Viewport;
 use manifest::{FIRST_INPUT_BINDING, Format, Image, Input, Package};
@@ -74,14 +75,14 @@ struct Sized {
     size: (u32, u32),
     targets: Vec<Target>,
     canvases: Vec<w::Buffer>,
-    groups: Vec<[w::BindGroup; 2]>,
+    groups: Vec<Vec<[w::BindGroup; 2]>>,
 }
 
 struct View {
     device: w::Device,
     format: w::TextureFormat,
     generation: u64,
-    wallpaper: w::Buffer,
+    wallpaper: Uniform,
     params: w::Buffer,
     params_data: Vec<u8>,
     clamp: w::Sampler,
@@ -213,7 +214,7 @@ fn build_view(
         device: device.clone(),
         format,
         generation,
-        wallpaper: uniform(device, size_of::<ShaderUniform>() as u64, "package"),
+        wallpaper: Uniform::new(device, size_of::<ShaderUniform>() as u64, "package"),
         params: uniform(device, params_data.len() as u64, "package params"),
         params_data,
         clamp: sampler(device, w::AddressMode::ClampToEdge, "package clamp"),
@@ -286,11 +287,11 @@ fn build_sized(view: &View, package: &Package, size: (u32, u32)) -> anyhow::Resu
             contents: bytemuck::cast_slice(&canvas_data),
             usage: w::BufferUsages::UNIFORM,
         });
-        let group = |parity: usize| {
+        let group = |buffer: &w::Buffer, parity: usize| {
             let mut entries = vec![
                 w::BindGroupEntry {
                     binding: 0,
-                    resource: view.wallpaper.as_entire_binding(),
+                    resource: buffer.as_entire_binding(),
                 },
                 w::BindGroupEntry {
                     binding: 1,
@@ -326,7 +327,7 @@ fn build_sized(view: &View, package: &Package, size: (u32, u32)) -> anyhow::Resu
                 entries: &entries,
             })
         };
-        groups.push([group(0), group(1)]);
+        groups.push(view.wallpaper.bind(|b| [group(b, 0), group(b, 1)]));
         canvases.push(canvas);
     }
     if let Some(e) = pollster::block_on(scope.pop()) {
@@ -520,7 +521,7 @@ impl Wallpaper for PackageWallpaper {
             view.uploaded = true;
         }
         let u = shader_uniform(frame, accent);
-        queue.write_buffer(&view.wallpaper, 0, bytemuck::bytes_of(&u));
+        let ring = view.wallpaper.write(queue, bytemuck::bytes_of(&u));
         let Some(sized) = view.sized.as_ref() else {
             return;
         };
@@ -546,7 +547,7 @@ impl Wallpaper for PackageWallpaper {
                 multiview_mask: None,
             });
             rp.set_pipeline(&view.passes[i].pipeline);
-            rp.set_bind_group(0, &sized.groups[i][parity], &[]);
+            rp.set_bind_group(0, &sized.groups[i][ring][parity], &[]);
             rp.draw(0..3, 0..1);
         }
         debug_assert_eq!(sized.canvases.len(), package.passes.len());
@@ -568,8 +569,15 @@ impl Wallpaper for PackageWallpaper {
         let parity = (view.frame % 2) as usize;
         let last = view.passes.len() - 1;
         pass.set_pipeline(&view.passes[last].pipeline);
-        pass.set_bind_group(0, &sized.groups[last][parity], &[]);
+        let ring = view.wallpaper.current();
+        pass.set_bind_group(0, &sized.groups[last][ring][parity], &[]);
         pass.draw(0..3, 0..1);
         view.frame += 1;
+    }
+
+    fn submitted(&mut self, slot: usize) {
+        if let Some(view) = self.views.get(slot) {
+            view.wallpaper.submitted();
+        }
     }
 }
