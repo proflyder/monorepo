@@ -50,6 +50,12 @@ export const PUBLIC_TEST_KEY_FIXTURES = new Set([
   "solutions/phone-push/crates/phone-push/testdata/service-account.pem",
 ]);
 
+export const PUBLIC_MEDIA_ASSETS = new Set(
+  ["bamboo", "cue", "knock", "pixel", "radar", "rise"].map(
+    (name) => `projects/station/pulsar/satellite/crates/pulsar/assets/thinking-${name}.wav`,
+  ),
+);
+
 export const CREDENTIAL_PATTERN =
   /(?:\/Users\/stanislav[p]lotnikov|prof[l]yder|R101[C]M3008W60N)|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bsk-[A-Za-z0-9]{25,}|\beyJhbGciOi[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.|spotify_refresh_token:\s*[A-Za-z0-9_-]{20,}|station_control_bearer:\s*[0-9a-fA-F]{32,}/;
 
@@ -143,7 +149,8 @@ export function audit(root = ROOT) {
     const suffix = path.extname(name);
     if (
       [".key", ".p12", ".pfx", ".pcap", ".pcapng", ".wav", ".pcm", ".mp3"].includes(suffix) &&
-      !PUBLIC_TEST_KEY_FIXTURES.has(name)
+      !PUBLIC_TEST_KEY_FIXTURES.has(name) &&
+      !PUBLIC_MEDIA_ASSETS.has(name)
     ) {
       errors.push(`private media/key tracked: ${name}`);
     }

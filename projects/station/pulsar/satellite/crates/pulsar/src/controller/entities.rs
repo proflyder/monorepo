@@ -84,10 +84,12 @@ impl Publisher {
         ha.publish_number(NumberId::FollowupDuration, s.st.followup_duration_s as f32);
         ha.publish_number(NumberId::AnnounceVolume, s.st.announce_volume * 100.0);
         ha.publish_number(NumberId::MicGain, s.st.mic_gain_db as f32);
+        ha.publish_number(NumberId::SpeechGain, s.st.speech_gain_db as f32);
         ha.publish_select(SelectId::MusicViz, &s.st.music_viz);
         ha.publish_select(SelectId::ClockMusic, &s.st.clock_music);
         ha.publish_select(SelectId::CaseColor, s.case_color);
         ha.publish_select(SelectId::VoiceColor, &s.st.voice_color);
+        ha.publish_select(SelectId::ThinkingSound, s.st.thinking_sound_label());
         if let Some((role, status)) = s.zigbee {
             ha.publish_select(SelectId::ZigbeeMode, role);
             ha.publish_text_sensor(TextSensorId::Zigbee, status);
@@ -373,6 +375,14 @@ impl Controller {
                 self.deps.frontend.set_mic_gain(db);
                 self.deps.ha.publish_number(id, db as f32);
             }
+            NumberId::SpeechGain => {
+                let Some(db) = pulsar_esphome::speech_gain_db(value) else {
+                    return;
+                };
+                self.st.speech_gain_db = db;
+                self.deps.player.set_speech_gain_db(db);
+                self.deps.ha.publish_number(id, db as f32);
+            }
         }
         self.persist();
     }
@@ -482,6 +492,15 @@ impl Controller {
                 self.deps.ha.publish_select(id, color.as_str());
                 color.as_str().clone_into(&mut self.st.voice_color);
                 self.persist();
+            }
+            SelectId::ThinkingSound => {
+                if self.st.set_thinking_sound(&option) {
+                    self.thinking_sound_changed();
+                    self.persist();
+                }
+                self.deps
+                    .ha
+                    .publish_select(id, self.st.thinking_sound_label());
             }
         }
     }

@@ -12,3 +12,5 @@ led_case_color=sky blue
 light_on=1
 clock_music=Off
 mic_gain_db=nan
+speech_gain_db=40
+thinking_sound=Radar

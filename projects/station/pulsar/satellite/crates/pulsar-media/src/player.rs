@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use thiserror::Error;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -32,6 +33,7 @@ pub enum PlayerInitError {
 }
 
 struct Inner {
+    speech_gain: Arc<AtomicU32>,
     shared: Arc<Shared>,
     next_id: Cell<u64>,
     exec: Option<Box<dyn Exec>>,
@@ -79,6 +81,7 @@ impl PlayerHandle {
     pub(crate) fn new(shared: Arc<Shared>, exec: Option<Box<dyn Exec>>) -> Self {
         Self {
             inner: Rc::new(Inner {
+                speech_gain: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
                 shared,
                 next_id: Cell::new(1),
                 exec,
@@ -95,13 +98,60 @@ impl PlayerHandle {
     }
 
     pub fn play(&self, ch: Channel, urls: Vec<String>) -> PlayId {
+        self.play_with_gain(ch, urls, None)
+    }
+
+    pub fn play_idle_announce(&self, url: String) -> Option<PlayId> {
+        self.inner.exec.as_ref()?;
+        let ch = Channel::Announce;
+        let id = PlayId(self.inner.next_id.get());
+        if !self.inner.shared.claim_idle(ch, id) {
+            return None;
+        }
+        self.inner.next_id.set(id.0 + 1);
+        self.invoke(move |m| {
+            if m.is_pending(ch, id) {
+                m.play(ch, id, vec![url], None);
+            }
+        });
+        Some(id)
+    }
+
+    pub fn stop_announce(&self, id: PlayId) {
+        if self.inner.shared.complete(Channel::Announce, id, false) {
+            self.invoke(move |m| m.stop_item(Channel::Announce, id));
+        }
+    }
+
+    pub fn play_speech(&self, urls: Vec<String>) -> PlayId {
+        self.play_with_gain(
+            Channel::Announce,
+            urls,
+            Some(Arc::clone(&self.inner.speech_gain)),
+        )
+    }
+
+    pub fn set_speech_gain_db(&self, db: i32) {
+        #[allow(clippy::cast_precision_loss, reason = "a gain of -12..12 dB")]
+        let gain = 10.0_f32.powf(db as f32 / 20.0);
+        self.inner
+            .speech_gain
+            .store(gain.to_bits(), Ordering::Relaxed);
+    }
+
+    fn play_with_gain(
+        &self,
+        ch: Channel,
+        urls: Vec<String>,
+        speech_gain: Option<Arc<AtomicU32>>,
+    ) -> PlayId {
         let id = PlayId(self.inner.next_id.get());
         self.inner.next_id.set(id.0 + 1);
         self.inner.shared.supersede(ch, Some(id));
         if self.inner.exec.is_none() {
             self.inner.shared.complete(ch, id, false);
         }
-        self.invoke(move |m| m.play(ch, id, urls));
+        self.invoke(move |m| m.play(ch, id, urls, speech_gain));
         id
     }
 

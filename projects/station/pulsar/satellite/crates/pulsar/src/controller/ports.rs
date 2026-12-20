@@ -26,6 +26,12 @@ pub trait Player {
     fn state(&self, ch: Channel) -> PlayState;
     fn set_channel_gain(&self, ch: Channel, gain: f32);
     fn stop_music_before(&self, order: u64) -> Option<PlayId>;
+    fn play_speech(&self, urls: Vec<String>) -> PlayId {
+        self.play(Channel::Announce, urls)
+    }
+    fn set_speech_gain_db(&self, db: i32);
+    fn play_idle_announce(&self, url: String) -> Option<PlayId>;
+    fn stop_announce(&self, id: PlayId);
 }
 
 pub trait Mixer {
@@ -182,6 +188,22 @@ pub trait Mdns {
 impl Player for PlayerHandle {
     fn play(&self, ch: Channel, urls: Vec<String>) -> PlayId {
         Self::play(self, ch, urls)
+    }
+
+    fn play_speech(&self, urls: Vec<String>) -> PlayId {
+        Self::play_speech(self, urls)
+    }
+
+    fn set_speech_gain_db(&self, db: i32) {
+        Self::set_speech_gain_db(self, db);
+    }
+
+    fn play_idle_announce(&self, url: String) -> Option<PlayId> {
+        Self::play_idle_announce(self, url)
+    }
+
+    fn stop_announce(&self, id: PlayId) {
+        Self::stop_announce(self, id);
     }
 
     fn pause(&self, ch: Channel) {
