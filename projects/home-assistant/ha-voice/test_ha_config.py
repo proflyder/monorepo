@@ -971,6 +971,68 @@ class MusicQueueTests(unittest.TestCase):
         self.assertEqual(track["artist"], "Wham!")
         self.assertEqual(track["query"], "Wham! - Last Christmas")
 
+    def search(self, *tracks: tuple[str, str]) -> dict:
+        items = [
+            {"uri": f"spotify:track:{index}", "name": name, "artists": [{"name": artist}]}
+            for index, (artist, name) in enumerate(tracks)
+        ]
+        return {"status": 200, "content": {"tracks": {"items": items}}}
+
+    def test_confident_matches_ignore_case_punctuation_yo_and_script(self):
+        cases = [
+            ("Mariah Carey - All I Want for Christmas Is You", ("Mariah Carey", "All I Want for Christmas Is You")),
+            ("wham last christmas", ("Wham!", "Last Christmas - Remastered")),
+            ("Last Christmas – Wham!", ("Wham!", "Last Christmas")),
+            ("Кино - Группа крови", ("КИНО", "Группа крови")),
+            ("Kino - Gruppa krovi", ("Кино", "Группа крови")),
+            ("Ёлочка, гори!", ("Детский хор", "Елочка гори")),
+            ("Любэ - Конь", ("Любэ", "Конь")),
+            ("Michael Buble - It's Beginning to Look a Lot like Christmas", ("Michael Bublé", "It's Beginning to Look a Lot like Christmas")),
+            ("Валерий Меладзе - Новогодняя", ("Valeriy Meladze", "Novogodnyaya")),
+        ]
+        for query, track in cases:
+            with self.subTest(query=query):
+                found = self.track_hit(query, self.search(track))
+                self.assertEqual(found.get("uri"), "spotify:track:0", found)
+
+    def test_weak_first_result_falls_through_to_the_next_candidate(self):
+        found = self.track_hit(
+            "Mariah Carey - All I Want for Christmas Is You",
+            self.search(("Kodaline", "All I Want"), ("Mariah Carey", "All I Want for Christmas Is You")),
+        )
+        self.assertEqual(found["uri"], "spotify:track:1")
+        found = self.track_hit(
+            "Wham! - Last Christmas",
+            self.search(("Ariana Grande", "Last Christmas"), ("Taylor Swift", "Last Christmas"), ("Wham!", "Last Christmas")),
+        )
+        self.assertEqual(found["uri"], "spotify:track:2")
+
+    def test_junk_results_are_rejected_as_low_confidence(self):
+        cases = [
+            ("фывапролдж", [("Fyva", "Prold"), ("Imagine Dragons", "Believer")]),
+            ("qwzx blorptrack", [("Linkin Park", "Numb"), ("Qwzx", "Intro")]),
+            ("Кино - Звезда по имени Солнце", [("Кино", "Группа крови"), ("Солнце", "Звезда")]),
+            ("Frank Sinatra - Let It Snow", [("Dean Martin", "Let It Snow! Let It Snow! Let It Snow!")]),
+        ]
+        for query, tracks in cases:
+            with self.subTest(query=query):
+                found = self.track_hit(query, self.search(*tracks))
+                self.assertNotIn("uri", found)
+                self.assertTrue(found["rejected"])
+
+    def test_low_confidence_miss_names_the_rejected_candidate(self):
+        node = next(
+            node for node in _walk(self.script)
+            if isinstance(node, dict) and isinstance(node.get("variables"), dict)
+            and "low_confidence" in str(node["variables"].get("missed", ""))
+        )
+        import ast
+
+        missed = ast.literal_eval(render(node["variables"]["missed"], missed=[], repeat={"item": "junk"}, track={"rejected": "Fyva - Prold"}, miss_reason="no_results"))
+        self.assertEqual(missed, [{"query": "junk", "reason": "low_confidence", "candidate": "Fyva - Prold"}])
+        missed = ast.literal_eval(render(node["variables"]["missed"], missed=[], repeat={"item": "x"}, track={}, miss_reason="no_results"))
+        self.assertEqual(missed, [{"query": "x", "reason": "no_results"}])
+
     def test_partial_miss_reports_reason(self):
         reason = variable(self.script, "miss_reason")
         self.assertEqual(self.track_hit("nothing", {"status": 200, "content": {"tracks": {"items": []}}}), {})
