@@ -261,16 +261,31 @@ powershell -NoProfile -ExecutionPolicy Bypass -File uninstall.ps1
 кладёт проверенный `HomeKompLogon.dll` и `staged.json` (`version`, `sha256`)
 в `C:\ProgramData\Home\KompLogon\staged` (у `Users` право Modify только на
 этот каталог). `install.ps1` регистрирует задачу `HomeKompLogonApplyStaged`
-(SYSTEM, `AtStartup`), которая запускает `apply-staged.ps1`:
+(SYSTEM, `AtStartup` с задержкой 2 минуты, до 6 повторов через 10 минут),
+которая запускает `apply-staged.ps1`:
 
 1. тег из `staged.json` должен быть `X.Y.Z`;
-2. `SHA256SUMS` этого тега заново читается из GHCR по HTTPS, digest blob
+2. если в `installed.json` рядом с DLL записана версия выше staged, это
+   даунгрейд: staged-файлы удаляются, DLL не трогается;
+3. скрипт ждёт GHCR до 15 минут (сеть после загрузки поднимается не сразу);
+4. `SHA256SUMS` этого тега заново читается из GHCR по HTTPS, digest blob
    сверяется с манифестом; staged DLL должна совпасть и с ним, и с
    `staged.json` — подложенный пользователем файл не пройдёт;
-3. текущий DLL переименовывается в `.old` (Windows разрешает переименовать
+5. provenance: GitHub attestation API
+   (`/repos/proflyder/monorepo/attestations/sha256:<hash>`) должен вернуть
+   SLSA v1 statement с этим файлом и хешем, собранный в
+   `refs/heads/develop` workflow `deploy-home.yml` или `deploy-services.yml`.
+   Подпись бандла не проверяется (в PowerShell нет sigstore): доверие
+   держится на том, что писать attestation в репозиторий может только
+   develop-путь с `attestations: write`. Релизы, аттестованные раньше из PR
+   CI, проверку не проходят — ставится следующий релиз с develop;
+6. текущий DLL переименовывается в `.old` (Windows разрешает переименовать
    загруженный модуль), копируется новый, проверяется его хеш; при ошибке
-   возвращается прежний;
-4. staged-файлы удаляются, журнал — `C:\ProgramData\Home\KompLogon\update.log`.
+   возвращается прежний; версия пишется в `installed.json`;
+7. staged-файлы удаляются, журнал — `C:\ProgramData\Home\KompLogon\update.log`.
+
+`bulb-engine` выполняет ту же проверку provenance перед заменой своего exe и
+перед staging DLL.
 
 Вручную: `bulb-engine update`, затем перезагрузка или от администратора
 `Start-ScheduledTask HomeKompLogonApplyStaged` и выход из сеанса.

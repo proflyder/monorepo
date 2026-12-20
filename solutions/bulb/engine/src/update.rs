@@ -16,6 +16,14 @@ pub const REJECTED_SUFFIX: &str = "rejected.json";
 pub const MAX_PROBATION_STARTS: u32 = 3;
 pub const HEALTHY_AFTER: Duration = Duration::from_secs(10 * 60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
+pub const ATTESTATIONS_API: &str = "https://api.github.com/repos/proflyder/monorepo/attestations";
+pub const PROVENANCE_PREDICATE: &str = "https://slsa.dev/provenance/v1";
+pub const SOURCE_REPOSITORY: &str = "https://github.com/proflyder/monorepo";
+pub const RELEASE_REF: &str = "refs/heads/develop";
+pub const RELEASE_WORKFLOWS: &[&str] = &[
+    ".github/workflows/deploy-home.yml",
+    ".github/workflows/deploy-services.yml",
+];
 
 pub type Version = (u64, u64, u64);
 
@@ -289,6 +297,113 @@ pub fn swap(target: &Path, bytes: &[u8], installed: &Installed) -> anyhow::Resul
     Ok(())
 }
 
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for byte in text.bytes().filter(|b| !b.is_ascii_whitespace()) {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        buffer = (buffer << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(u8::try_from((buffer >> bits) & 0xff).ok()?);
+        }
+    }
+    Some(out)
+}
+
+#[derive(Deserialize)]
+struct AttestationList {
+    #[serde(default)]
+    attestations: Vec<AttestationEntry>,
+}
+
+#[derive(Deserialize)]
+struct AttestationEntry {
+    bundle: Option<Bundle>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Bundle {
+    dsse_envelope: Envelope,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Envelope {
+    payload: String,
+    payload_type: String,
+}
+
+fn statement_matches(statement: &serde_json::Value, name: &str, sha256: &str) -> bool {
+    if statement["predicateType"] != PROVENANCE_PREDICATE {
+        return false;
+    }
+    let subject = statement["subject"].as_array().is_some_and(|subjects| {
+        subjects
+            .iter()
+            .any(|s| s["name"] == name && s["digest"]["sha256"] == sha256)
+    });
+    let workflow = &statement["predicate"]["buildDefinition"]["externalParameters"]["workflow"];
+    subject
+        && workflow["repository"] == SOURCE_REPOSITORY
+        && workflow["ref"] == RELEASE_REF
+        && workflow["path"]
+            .as_str()
+            .is_some_and(|path| RELEASE_WORKFLOWS.contains(&path))
+}
+
+pub fn verify_provenance(api_body: &[u8], name: &str, sha256: &str) -> anyhow::Result<()> {
+    let list: AttestationList =
+        serde_json::from_slice(api_body).context("attestation list is not JSON")?;
+    let found = list
+        .attestations
+        .iter()
+        .filter_map(|a| a.bundle.as_ref())
+        .any(|bundle| {
+            let envelope = &bundle.dsse_envelope;
+            envelope.payload_type == "application/vnd.in-toto+json"
+                && base64_decode(&envelope.payload)
+                    .and_then(|payload| serde_json::from_slice::<serde_json::Value>(&payload).ok())
+                    .is_some_and(|statement| statement_matches(&statement, name, sha256))
+        });
+    if !found {
+        bail!("{name} {sha256} has no provenance from {RELEASE_REF} of {SOURCE_REPOSITORY}");
+    }
+    Ok(())
+}
+
+pub fn check_provenance(name: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    let sha = sha256_hex(bytes);
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
+        .http_status_as_error(true)
+        .build()
+        .into();
+    let url = format!("{ATTESTATIONS_API}/sha256:{sha}");
+    let body = agent
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "bulb-engine-update")
+        .call()
+        .with_context(|| url.clone())?
+        .into_body()
+        .with_config()
+        .limit(MAX_ARTIFACT_BYTES)
+        .read_to_vec()?;
+    verify_provenance(&body, name, &sha)
+}
+
 pub struct Registry {
     agent: ureq::Agent,
     repository: String,
@@ -388,6 +503,7 @@ pub fn fetch_release(registry: &Registry, tag: &str, files: &[&str]) -> anyhow::
             .with_context(|| format!("{tag} has no {name}"))?;
         let bytes = registry.blob(layer)?;
         verify_artifact(&bytes, &sums, name)?;
+        check_provenance(name, &bytes)?;
         out.push(((*name).to_owned(), bytes));
     }
     Ok(Release {
@@ -741,6 +857,85 @@ mod tests {
         assert!(!old_path(&target).exists());
         assert!(read_probation(&target).is_none());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn statement(name: &str, sha: &str, git_ref: &str, path: &str) -> String {
+        serde_json::json!({
+            "predicateType": PROVENANCE_PREDICATE,
+            "subject": [{"name": name, "digest": {"sha256": sha}}],
+            "predicate": {"buildDefinition": {"externalParameters": {"workflow": {
+                "repository": SOURCE_REPOSITORY, "ref": git_ref, "path": path
+            }}}}
+        })
+        .to_string()
+    }
+
+    fn base64_encode(bytes: &[u8]) -> String {
+        const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let n = chunk
+                .iter()
+                .enumerate()
+                .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i)));
+            for i in 0..=chunk.len() {
+                out.push(TABLE[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            }
+            for _ in chunk.len()..3 {
+                out.push('=');
+            }
+        }
+        out
+    }
+
+    fn api(statements: &[String]) -> Vec<u8> {
+        let attestations: Vec<_> = statements
+            .iter()
+            .map(|s| {
+                serde_json::json!({"bundle": {"dsseEnvelope": {
+                    "payload": base64_encode(s.as_bytes()),
+                    "payloadType": "application/vnd.in-toto+json"
+                }}})
+            })
+            .collect();
+        serde_json::to_vec(&serde_json::json!({ "attestations": attestations })).unwrap()
+    }
+
+    #[test]
+    fn base64_round_trip() {
+        for text in ["", "a", "ab", "abc", "abcd", "provenance"] {
+            assert_eq!(
+                base64_decode(&base64_encode(text.as_bytes())).unwrap(),
+                text.as_bytes()
+            );
+        }
+        assert!(base64_decode("ab$c").is_none());
+    }
+
+    #[test]
+    fn provenance_must_come_from_a_develop_release_workflow() {
+        let sha = sha256_hex(b"exe");
+        let good = statement(ENGINE_FILE, &sha, RELEASE_REF, RELEASE_WORKFLOWS[0]);
+        assert!(verify_provenance(&api(std::slice::from_ref(&good)), ENGINE_FILE, &sha).is_ok());
+        let pull = statement(
+            ENGINE_FILE,
+            &sha,
+            "refs/pull/1/merge",
+            ".github/workflows/ci.yml",
+        );
+        assert!(verify_provenance(&api(std::slice::from_ref(&pull)), ENGINE_FILE, &sha).is_err());
+        assert!(verify_provenance(&api(&[pull, good]), ENGINE_FILE, &sha).is_ok());
+        let other = statement(
+            ENGINE_FILE,
+            &"0".repeat(64),
+            RELEASE_REF,
+            RELEASE_WORKFLOWS[1],
+        );
+        assert!(verify_provenance(&api(&[other]), ENGINE_FILE, &sha).is_err());
+        let renamed = statement("other.exe", &sha, RELEASE_REF, RELEASE_WORKFLOWS[1]);
+        assert!(verify_provenance(&api(&[renamed]), ENGINE_FILE, &sha).is_err());
+        assert!(verify_provenance(b"{\"attestations\": []}", ENGINE_FILE, &sha).is_err());
+        assert!(verify_provenance(b"not json", ENGINE_FILE, &sha).is_err());
     }
 
     fn scratch(name: &str) -> (PathBuf, PathBuf) {

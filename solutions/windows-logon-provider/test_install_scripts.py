@@ -318,6 +318,34 @@ class StagedUpdateTests(unittest.TestCase):
         self.assertIn("'*S-1-5-32-545:(OI)(CI)M'", text)
         self.assertIn("HomeKompLogonApplyStaged", read_ps1("uninstall.ps1")[1])
 
+    def test_applier_waits_for_the_network_and_the_task_retries(self):
+        _, text = read_ps1("apply-staged.ps1")
+        self.assertIn("Wait-Registry", text)
+        self.assertLess(text.index("    Wait-Registry"), text.index("Get-ReleaseChecksums -Tag $tag"))
+        _, install = read_ps1("install.ps1")
+        self.assertIn("$trigger.Delay = 'PT2M'", install)
+        self.assertIn("-RestartCount 6", install)
+        self.assertIn("-Settings $settings", install)
+
+    def test_applier_refuses_downgrades_before_touching_the_dll(self):
+        _, text = read_ps1("apply-staged.ps1")
+        self.assertIn("Test-Downgrade -Staged $tag -Installed $current", text)
+        self.assertIn("$next -lt $current", text)
+        self.assertLess(text.index("Test-Downgrade -Staged"), text.index("Move-Item -LiteralPath $installed"))
+        self.assertIn("$installedState", text)
+        self.assertIn("'installed.json'", text)
+
+    def test_applier_requires_develop_provenance(self):
+        _, text = read_ps1("apply-staged.ps1")
+        engine = (HERE.parent / "bulb" / "engine" / "src" / "update.rs").read_text(encoding="utf-8")
+        self.assertIn("Assert-Provenance -Name $DllName -Sha256 $expected", text)
+        self.assertLess(text.index("Assert-Provenance -Name"), text.index("Move-Item -LiteralPath $installed"))
+        for value in ("https://api.github.com/repos/proflyder/monorepo/attestations",
+                      "https://slsa.dev/provenance/v1", "refs/heads/develop",
+                      ".github/workflows/deploy-home.yml", ".github/workflows/deploy-services.yml"):
+            self.assertIn(f"'{value}'", text)
+            self.assertIn(f'"{value}"', engine)
+
     def test_engine_stages_where_the_applier_reads(self):
         engine = (HERE.parent / "bulb" / "engine" / "src" / "update.rs").read_text(encoding="utf-8")
         _, applier = read_ps1("apply-staged.ps1")

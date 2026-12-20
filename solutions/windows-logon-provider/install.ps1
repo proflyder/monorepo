@@ -87,8 +87,10 @@ $applier = Join-Path $InstallDir 'apply-staged.ps1'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'apply-staged.ps1') -Destination $applier -Force
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$applier`""
 $trigger = New-ScheduledTaskTrigger -AtStartup
+$trigger.Delay = 'PT2M'
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -RunLevel Highest
-Register-ScheduledTask -TaskName 'HomeKompLogonApplyStaged' -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 6 -RestartInterval (New-TimeSpan -Minutes 10) -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
+Register-ScheduledTask -TaskName 'HomeKompLogonApplyStaged' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 
 New-Item -Path $ConfigKey -Force | Out-Null
 Set-ItemProperty -Path $ConfigKey -Name 'ServiceUrl' -Value $ServiceUrl -Type String
