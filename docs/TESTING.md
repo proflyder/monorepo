@@ -355,7 +355,10 @@ Maven-часть `MODULE.bazel`).
 (`workflowCacheWriteProblems`, ниже). Новый юнит — запись в `units.mjs`.
 
 Кэши Actions пишет только `develop` (решения 49, 81), иначе PR-записи
-вытесняют `warm`-кэши из лимита 10 ГБ. В workflow, которые зовёт PR CI:
+вытесняют `warm`-кэши из лимита 10 ГБ. После записи `deploy-home` удаляет старые
+записи того же семейства ключей (`bazel-android-<os>-shared-`,
+`bazel-rust-<os>-warm-`, `bazel-repo-rust-<os>-`) через
+`.github/actions/cache-prune`; в логе шага — список удалённых. В workflow, которые зовёт PR CI:
 `actions/cache` запрещён (только `actions/cache/restore` и
 `actions/cache/save` с `if:` по `save_cache` или `develop`); у
 `jdx/mise-action` задан `cache_save`, у `mlugg/setup-zig` — `use-cache`, у

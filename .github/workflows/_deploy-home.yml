@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -147,11 +148,18 @@ jobs:
           path: ~/.cache/bazel-disk
           key: bazel-android-${{ runner.os }}-shared-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'projects/mobile/android/maven_install.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
+      - uses: ./.github/actions/cache-prune
+        with:
+          family: bazel-android-${{ runner.os }}-shared-
+          key: bazel-android-${{ runner.os }}-shared-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'projects/mobile/android/maven_install.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          token: ${{ github.token }}
+
   warm-rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -212,6 +220,19 @@ jobs:
         with:
           path: ~/.cache/bazel-repo/content_addressable
           key: bazel-repo-rust-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml') }}
+
+      - uses: ./.github/actions/cache-prune
+        with:
+          family: bazel-rust-${{ runner.os }}-warm-
+          key: bazel-rust-${{ runner.os }}-warm-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          token: ${{ github.token }}
+
+      - uses: ./.github/actions/cache-prune
+        if: steps.bazel-repo.outputs.cache-hit != 'true'
+        with:
+          family: bazel-repo-rust-${{ runner.os }}-
+          key: bazel-repo-rust-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml') }}
+          token: ${{ github.token }}
 
   plan:
     runs-on: ubuntu-24.04

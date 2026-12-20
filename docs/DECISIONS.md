@@ -200,7 +200,12 @@
     занимает общий лимит 10 ГБ. Rust disk cache один (`warm`): публикация
     образов (`_unit-publish.yml`) его только читает, своих кэшей по юниту
     не пишет — 7 таких кэшей по ~1.8 ГБ вытесняли Android-кэш, и Android PR
-    собирался с нуля. Семейства разделены, `bazel fetch` не
+    собирался с нуля.
+    После сохранения `warm-android` и `warm-rust` удаляют старые записи своего
+    семейства на `develop` (`platform/ci/cache_prune.mjs`, action
+    `cache-prune`, `actions: write`): остаётся только самая новая.
+    Сохранённая сейчас и более новые записи (параллельный деплой) не
+    удаляются. Семейства разделены, `bazel fetch` не
     используется (тянет все toolchain), disk cache ограничен GC. APK
     собирается один раз без секретов (`google-services.json` не секрет);
     подпись и Firebase — только в `_android-release.yml` с Environment
