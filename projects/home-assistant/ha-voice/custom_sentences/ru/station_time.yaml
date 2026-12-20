@@ -47,7 +47,107 @@ lists:
       out: статус
     - in: список
       out: список
+  timer_command:
+    values:
+    - in: поставь
+      out: поставь
+    - in: поставить
+      out: поставь
+    - in: установи
+      out: установи
+    - in: установить
+      out: установи
+    - in: заведи
+      out: заведи
+    - in: сделай
+      out: сделай
+    - in: включи
+      out: включи
+    - in: включить
+      out: включи
+    - in: выключи
+      out: выключи
+    - in: выключить
+      out: выключи
+    - in: запусти
+      out: запусти
+    - in: запустить
+      out: запусти
+    - in: задай
+      out: задай
+    - in: задать
+      out: задай
+    - in: убери
+      out: убери
+    - in: отмени
+      out: отмени
+    - in: отменить
+      out: отмени
+    - in: удали
+      out: удали
+    - in: удалить
+      out: удали
+    - in: останови
+      out: останови
+    - in: остановить
+      out: останови
+    - in: отключи
+      out: отключи
+    - in: отключить
+      out: отключи
+    - in: приостанови
+      out: приостанови
+    - in: приостановить
+      out: приостанови
+    - in: продолжи
+      out: продолжи
+    - in: продолжить
+      out: продолжи
+    - in: возобнови
+      out: возобнови
+    - in: возобновить
+      out: возобнови
+    - in: перенеси
+      out: перенеси
+    - in: измени
+      out: измени
+    - in: покажи
+      out: покажи
+    - in: скажи
+      out: скажи
+    - in: какие
+      out: какие
+    - in: какой
+      out: какой
+    - in: когда
+      out: когда
+    - in: сколько
+      out: сколько
+    - in: статус
+      out: статус
+    - in: список
+      out: список
+  timer_adjust:
+    values:
+    - in: добавь
+      out: добавь
+    - in: прибавь
+      out: прибавь
+    - in: накинь
+      out: накинь
+    - in: увеличь
+      out: увеличь
+    - in: убавь
+      out: убавь
+    - in: уменьши
+      out: уменьши
+    - in: отними
+      out: отними
+    - in: убери
+      out: убери
   time_phrase:
+    wildcard: true
+  timer_target:
     wildcard: true
 language: ru
 intents:
@@ -61,10 +161,31 @@ intents:
   StationTimeRouteTimer:
     data:
     - sentences:
-      - '{time_command:command} [мне|у меня] (таймер|таймеры|таймера|таймеров) [{time_phrase:time_phrase}]'
+      - '{timer_command:command} [мне|у меня] [мой|мои|все|всё] (таймер|таймеры|таймера|таймеров) [{time_phrase:time_phrase}]'
+      - '{timer_command:command} [мой|мои] {time_phrase:time_phrase}[-| ]таймер'
       - '(таймер|таймеры|таймера|таймеров) [{time_phrase:time_phrase}]'
-      - 'сколько осталось [на] (таймере|таймера)'
-      - '[что|статус] [с] (таймером|таймера)'
+    - sentences:
+      - 'сколько [времени] осталось [на|у|до] (таймере|таймерах|таймера|таймеров) [{time_phrase:time_phrase}]'
+      - '[какое] состояние [у] (таймера|таймеров) [{time_phrase:time_phrase}]'
+      - '[что|статус] [с] (таймером|таймерами|таймера|таймеров) [{time_phrase:time_phrase}]'
+      slots:
+        command: статус
+    - sentences:
+      - 'пауза таймера [{time_phrase:time_phrase}]'
+      slots:
+        command: приостанови
+    - sentences:
+      - 'сн(ими|ять) [мой] (таймер|таймеры) с паузы [{time_phrase:time_phrase}]'
+      slots:
+        command: продолжи
+    - sentences:
+      - '{timer_adjust:command} [таймер|таймеру] [на] {time_phrase:time_phrase} (к|от|у|с|на) (таймеру|таймера|таймере) [{timer_target:timer_target}]'
+      - '{timer_adjust:command} [на] {time_phrase:time_phrase} [к|от|у|с|на] {timer_target:timer_target}[-| ](таймеру|таймера|таймере)'
+      - '{timer_adjust:command} [на] {time_phrase:time_phrase} (таймеру|таймера)'
+      - '{timer_adjust:command} (таймер|таймеру) [{timer_target:timer_target}] на {time_phrase:time_phrase}'
+      - '{timer_adjust:command} [мой] {timer_target:timer_target}[-| ]таймер на {time_phrase:time_phrase}'
+      slots:
+        form: adjust
   StationTimeRouteReminder:
     data:
     - sentences:

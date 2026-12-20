@@ -449,7 +449,7 @@ impl Shared {
                 return event;
             }
         };
-        let mut tracker = TurnTracker::default();
+        let mut tracker = TurnTracker::for_model(self.known_model(&id));
         let mut interrupt_deadline: Option<tokio::time::Instant> = None;
         loop {
             let line = tokio::select! {
@@ -513,6 +513,11 @@ impl Shared {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(id)
             .cloned()
+    }
+
+    fn known_model(&self, id: &SessionId) -> Option<String> {
+        self.model_override(id)
+            .or_else(|| self.process.model.clone().filter(|model| !model.is_empty()))
     }
 
     fn current_model(&self, id: &SessionId) -> String {

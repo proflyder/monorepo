@@ -6,6 +6,7 @@
 files:
   - glob: "scripts.yaml"
     reload: ["script.reload"]
+    verify: { entities: "script" }
   - glob: "automations.yaml"
     reload: ["automation.reload"]
   - glob: "custom_sentences/ru/*.yaml"

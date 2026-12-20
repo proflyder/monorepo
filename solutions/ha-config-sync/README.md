@@ -20,7 +20,16 @@ supplies the environment below.
    previous files (recording which paths did not exist) and moves the staged
    files into place.
 5. `POST /api/config/core/check_config` must answer `"result": "valid"`.
-6. Every distinct reload service of the drifted files is called once.
+6. Every distinct reload service of the drifted files is called once and logged
+   (`reload called`/`reload rejected`/`reload request failed` with `service`,
+   HTTP `status` and `elapsed_ms`). Home Assistant answers 200 even when a
+   reload loads nothing (it logs the reason only on its side), so an entry with
+   `verify` is checked afterwards: every top-level key of its files must appear
+   as an entity `<domain>.<key>` (`verify: { entities: <domain> }`) or as a
+   service of `<domain>` in `GET /api/services`
+   (`verify: { services: <domain> }`). Missing names repeat that entry's
+   reloads after `RELOAD_RETRY_DELAY` (5 s), up to three attempts in total;
+   then the cycle fails and rolls back.
 7. If a drifted file is marked `restart: true`, the optional guard entity must
    be `off`; otherwise the restart is deferred **without a rollback** and kept
    in memory (`ha_config_sync_restart_pending 1`): because the files are
@@ -68,6 +77,10 @@ a symlink) is a start-up error.
 files:
   - glob: "scripts.yaml"
     reload: ["script.reload"]
+    verify: { entities: "script" }
+  - glob: "rest_commands.yaml"
+    reload: ["rest_command.reload"]
+    verify: { services: "rest_command" }
   - glob: "custom_sentences/ru/*.yaml"
     reload: ["conversation.reload"]
   - glob: "shell_commands.yaml"
@@ -82,6 +95,9 @@ Validation rules:
   least one desired file;
 * every desired file is covered by exactly one entry (overlaps are rejected);
 * a reload service must be `<domain>.<service>`;
+* `verify` sets exactly one of `entities` or `services` (a `[a-z0-9_]+`
+  domain) and needs at least one reload service; names are the unindented
+  `key:` lines of the entry's files;
 * the path pattern is
   `^(custom_sentences/[a-z]{2}/)?[a-z0-9_]+\.yaml$`;
 * `configuration.yaml`, `secrets.yaml` and `scenes.yaml` are always denied.

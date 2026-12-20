@@ -47,6 +47,7 @@ chat:
 
 struct Server {
     base: String,
+    host: Arc<Host>,
     _media: tempfile::TempDir,
     _task: tokio::task::JoinHandle<()>,
 }
@@ -64,6 +65,7 @@ async fn start_with(context_turns: usize, alerts: bool) -> Server {
         runner,
         Arc::new(Store::in_memory().expect("store")),
     ));
+    let probed_host = Arc::clone(&host);
     let media_dir = tempfile::tempdir().expect("media dir");
     let media = home_chat::media::MediaStore::open(media_dir.path()).expect("media");
     let chat = agent_host::conversations::start(
@@ -82,6 +84,7 @@ async fn start_with(context_turns: usize, alerts: bool) -> Server {
     });
     Server {
         base,
+        host: probed_host,
         _media: media_dir,
         _task: task,
     }
@@ -181,7 +184,19 @@ async fn voice_turns_land_in_the_pinned_speaker_session() {
     );
     let probe = speak(&server, "ping", true).await;
     assert!(probe.ends_with("ping"), "{probe}");
+    let again = speak(&server, "ping", true).await;
+    assert!(again.starts_with("new: "), "{again}");
     assert_eq!(speaker_texts(&server).await.len(), 4);
+    let leftovers: Vec<String> = server
+        .host
+        .store
+        .list(None, 100, 0)
+        .expect("sessions")
+        .into_iter()
+        .map(|row| row.id)
+        .filter(|id| id.starts_with("chat_"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
     let (status, _) = call(
         &server,
         reqwest::Method::DELETE,
