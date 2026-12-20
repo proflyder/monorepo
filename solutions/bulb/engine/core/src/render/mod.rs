@@ -2,6 +2,8 @@ use crate::hud::paint::Panel;
 use crate::stage::PanelUniform;
 use wgpu as w;
 
+pub mod probe;
+
 pub const PANEL: &str = include_str!("panel.wgsl");
 pub const PANELS: usize = 3;
 
@@ -93,6 +95,12 @@ pub fn bind(device: &w::Device, p: &w::RenderPipeline, buf: &w::Buffer) -> w::Bi
 }
 
 #[must_use]
+pub fn surface_usage(caps: &w::SurfaceCapabilities) -> w::TextureUsages {
+    let copy = caps.usages & w::TextureUsages::COPY_SRC;
+    w::TextureUsages::RENDER_ATTACHMENT | copy
+}
+
+#[must_use]
 pub fn pick_format(formats: &[w::TextureFormat]) -> Option<w::TextureFormat> {
     formats.iter().copied().find(|f| {
         matches!(
@@ -106,6 +114,21 @@ pub fn begin_pass<'e>(
     encoder: &'e mut w::CommandEncoder,
     view: &w::TextureView,
 ) -> w::RenderPass<'e> {
+    pass(encoder, view, w::LoadOp::Clear(w::Color::BLACK))
+}
+
+pub fn resume_pass<'e>(
+    encoder: &'e mut w::CommandEncoder,
+    view: &w::TextureView,
+) -> w::RenderPass<'e> {
+    pass(encoder, view, w::LoadOp::Load)
+}
+
+fn pass<'e>(
+    encoder: &'e mut w::CommandEncoder,
+    view: &w::TextureView,
+    load: w::LoadOp<w::Color>,
+) -> w::RenderPass<'e> {
     encoder.begin_render_pass(&w::RenderPassDescriptor {
         label: Some("wallpaper"),
         color_attachments: &[Some(w::RenderPassColorAttachment {
@@ -113,7 +136,7 @@ pub fn begin_pass<'e>(
             depth_slice: None,
             resolve_target: None,
             ops: w::Operations {
-                load: w::LoadOp::Clear(w::Color::BLACK),
+                load,
                 store: w::StoreOp::Store,
             },
         })],

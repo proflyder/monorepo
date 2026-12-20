@@ -3,6 +3,8 @@ use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::hud::palette::Scheme;
+
 pub const FILE_NAME: &str = "engine.toml";
 pub const APP_DIR: &str = "bulb";
 
@@ -90,6 +92,8 @@ pub struct Hud {
     pub corner: Corner,
     pub scale: f32,
     pub opacity: f32,
+    pub palette: Scheme,
+    pub adaptive: bool,
 }
 
 impl Default for Hud {
@@ -99,6 +103,8 @@ impl Default for Hud {
             corner: Corner::Tr,
             scale: 100.,
             opacity: 85.,
+            palette: Scheme::default(),
+            adaptive: true,
         }
     }
 }

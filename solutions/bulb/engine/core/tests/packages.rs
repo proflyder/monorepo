@@ -192,15 +192,15 @@ fn frames(engine: &mut Engine, gpu: &wallpaper_engine::host::gpu::Gpu, count: u3
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
-    let target = texture.create_view(&w::TextureViewDescriptor::default());
     for i in 0..count {
         let now = 1. + f64::from(i) / 30.;
         engine.advance(now);
         let mut encoder = gpu
             .device
             .create_command_encoder(&w::CommandEncoderDescriptor::default());
-        engine.encode(id, &gpu.queue, &mut encoder, &target, v, now);
+        engine.encode(id, &gpu.queue, &mut encoder, &texture, v, now);
         gpu.queue.submit([encoder.finish()]);
+        engine.submitted(id);
     }
     let row =
         (4 * v.width).div_ceil(w::COPY_BYTES_PER_ROW_ALIGNMENT) * w::COPY_BYTES_PER_ROW_ALIGNMENT;

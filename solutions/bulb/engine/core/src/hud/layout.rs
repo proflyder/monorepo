@@ -1,7 +1,9 @@
 use super::format::{Body, HudView, Level, WeatherView};
 use super::icons::{self, Seg};
+use super::palette::Palette;
 
 pub const ELLIPSIS: &str = "\u{2026}";
+const SCRIM_FEATHER: f32 = 2.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgba {
@@ -18,16 +20,6 @@ impl Rgba {
             r: r as f32 / 255.,
             g: g as f32 / 255.,
             b: b as f32 / 255.,
-            a,
-        }
-    }
-
-    #[must_use]
-    pub const fn tint(t: [f32; 3], a: f32) -> Self {
-        Self {
-            r: t[0],
-            g: t[1],
-            b: t[2],
             a,
         }
     }
@@ -219,17 +211,6 @@ impl Metrics {
     }
 }
 
-const INK: Rgba = Rgba::rgb(226, 216, 255, 0.82);
-const BRIGHT: Rgba = Rgba::rgb(244, 238, 255, 0.92);
-const VALUE: Rgba = Rgba::rgb(244, 238, 255, 0.88);
-const LABEL: Rgba = Rgba::rgb(214, 202, 250, 0.5);
-const DIM: Rgba = Rgba::rgb(214, 202, 250, 0.48);
-const STAMP: Rgba = Rgba::rgb(214, 202, 250, 0.32);
-const OK: Rgba = Rgba::rgb(93, 255, 190, 1.);
-const WARN: Rgba = Rgba::rgb(255, 184, 77, 1.);
-const CRIT: Rgba = Rgba::rgb(255, 61, 110, 1.);
-const WHITE: Rgba = Rgba::rgb(246, 242, 255, 0.96);
-
 fn mono(size: f32, line: f32, spacing: f32) -> TextStyle {
     TextStyle {
         face: Face::Mono,
@@ -251,7 +232,7 @@ fn upper(text: &str) -> String {
 struct Hud<'a> {
     m: &'a mut dyn Measure,
     f: f32,
-    t: [f32; 3],
+    p: &'a Palette,
     right: bool,
 }
 
@@ -326,7 +307,7 @@ impl Hud<'_> {
 
     fn layout(&mut self, view: &HudView) -> Block {
         let f = self.f;
-        let t = self.t;
+        let p = self.p;
         let width = (self.natural(view) + 2.2 * f + 2.).clamp(26. * f, 30. * f);
         let left = 1. + 1.1 * f;
         let right = width - 1. - 1.1 * f;
@@ -340,11 +321,11 @@ impl Hud<'_> {
         let mut y = 1. + 0.9 * f;
         let status = view.status;
         let (led, word_color, word_glow) = match status {
-            Level::Ok => (Some(OK), OK.alpha(0.8), None),
-            Level::Warning => (Some(WARN), WARN, Some(glow(WARN.alpha(0.55), 10.))),
-            Level::Critical => (Some(CRIT), CRIT, Some(glow(CRIT.alpha(0.6), 12.))),
-            Level::Unknown => (None, INK, None),
-            Level::Lost => (None, Rgba::rgb(230, 220, 255, 0.7), None),
+            Level::Ok => (Some(p.ok), p.ok, None),
+            Level::Warning => (Some(p.warn), p.warn, Some(glow(p.warn.alpha(0.55), 10.))),
+            Level::Critical => (Some(p.crit), p.crit, Some(glow(p.crit.alpha(0.6), 12.))),
+            Level::Unknown => (None, p.ink, None),
+            Level::Lost => (None, p.dim, None),
         };
         let mark = 0.52 * f;
         let my = y + lh / 2. + 0.36 * f;
@@ -357,10 +338,10 @@ impl Hud<'_> {
                     Seg::Close,
                 ],
                 width: 0.,
-                color: Rgba::tint(t, 1.),
+                color: p.accent,
                 fill: true,
             },
-            &[glow(Rgba::tint(t, 0.9), 8.)],
+            &[glow(p.accent.alpha(0.6), 8.)],
         );
         let mut x = left + self.m.width("\u{25e2}", &base) + 0.7 * f;
         let title = TextStyle {
@@ -368,7 +349,7 @@ impl Hud<'_> {
             spacing: 0.28,
             ..base
         };
-        b.text(x, y, "HOME//GRID", title, BRIGHT, &[]);
+        b.text(x, y, "HOME//GRID", title, p.bright, &[]);
         x += self.m.width("HOME//GRID", &title) + 0.7 * f;
         let r = 0.31 * f;
         let center = (x + r, y + lh / 2.);
@@ -386,7 +367,7 @@ impl Hud<'_> {
             None => b.push(Op::Disc {
                 c: center,
                 r,
-                color: Rgba::rgb(200, 190, 230, 0.35),
+                color: p.stamp,
             }),
         }
         if status.pulses().is_some()
@@ -416,15 +397,23 @@ impl Hud<'_> {
                 w: inner,
                 h: 1.,
             },
-            top: Rgba::tint(t, 0.22),
-            bottom: Rgba::tint(t, 0.22),
+            top: p.rule,
+            bottom: p.rule,
         });
         y += 1.;
         let mut margin = 0.6 * f;
         match &view.body {
             Body::Message(text) => {
                 y += margin;
-                self.line(&mut b, (left, right), y, text, mono(f, 1.55, 0.1), DIM, &[]);
+                self.line(
+                    &mut b,
+                    (left, right),
+                    y,
+                    text,
+                    mono(f, 1.55, 0.1),
+                    p.dim,
+                    &[],
+                );
                 y += lh;
                 margin = 0.;
             }
@@ -454,28 +443,22 @@ impl Hud<'_> {
                         h: th,
                     };
                     let (border, color, fill, glows, pulse) = match level {
-                        Level::Ok => (OK.alpha(0.28), OK.alpha(0.7), None, vec![], false),
+                        Level::Ok => (p.ok_line, p.ok, None, vec![], false),
                         Level::Warning => (
-                            WARN.alpha(0.7),
-                            WARN,
+                            p.warn_line,
+                            p.warn,
                             None,
-                            vec![glow(WARN.alpha(0.25), 8.)],
+                            vec![glow(p.warn.alpha(0.25), 8.)],
                             false,
                         ),
                         Level::Critical => (
-                            CRIT.alpha(0.85),
-                            CRIT,
-                            Some(CRIT.alpha(0.1)),
-                            vec![glow(CRIT.alpha(0.35), 10.)],
+                            p.crit_line,
+                            p.crit,
+                            Some(p.crit.alpha(0.1)),
+                            vec![glow(p.crit.alpha(0.35), 10.)],
                             true,
                         ),
-                        _ => (
-                            Rgba::tint(t, 0.3),
-                            Rgba::rgb(214, 202, 250, 0.62),
-                            None,
-                            vec![],
-                            false,
-                        ),
+                        _ => (p.rule, p.label, None, vec![], false),
                     };
                     let start = b.items.len();
                     if let Some(fill) = fill {
@@ -525,13 +508,13 @@ impl Hud<'_> {
                             y,
                             &name,
                             rs,
-                            Rgba::tint(t, 0.95),
-                            &[glow(Rgba::tint(t, 0.5), 6.)],
+                            p.accent_text,
+                            &[glow(p.accent_text.alpha(0.3), 6.)],
                         );
-                        b.text(right - tw, y, &temp, temp_style, VALUE, &[]);
+                        b.text(right - tw, y, &temp, temp_style, p.value, &[]);
                         y += rs.line;
                         for meter in &res.meters {
-                            b.text(left, y, meter.label, base, LABEL, &[]);
+                            b.text(left, y, meter.label, base, p.label, &[]);
                             let bx = left + labels + 0.8 * f;
                             let bw = 4.5 * f;
                             let by = (y + lh / 2. - 1.).round();
@@ -542,11 +525,11 @@ impl Hud<'_> {
                                     w: bw,
                                     h: 2.,
                                 },
-                                top: Rgba::tint(t, 0.18),
-                                bottom: Rgba::tint(t, 0.18),
+                                top: p.track,
+                                bottom: p.track,
                             });
                             if meter.fill > 0. {
-                                let color = if meter.hot { WARN } else { Rgba::tint(t, 1.) };
+                                let color = if meter.hot { p.warn } else { p.accent };
                                 b.glow(
                                     Op::Fill {
                                         rect: Rect {
@@ -558,7 +541,7 @@ impl Hud<'_> {
                                         top: color,
                                         bottom: color,
                                     },
-                                    &[glow(Rgba::tint(t, 0.9), 6.)],
+                                    &[glow(color.alpha(0.6), 6.)],
                                 );
                             }
                             let vs = TextStyle {
@@ -568,7 +551,7 @@ impl Hud<'_> {
                             let vx = bx + bw + 0.8 * f;
                             let value = fit(self.m, &meter.text, &vs, right - vx);
                             let vw = self.m.width(&value, &vs);
-                            b.text(right - vw, y, &value, vs, VALUE, &[]);
+                            b.text(right - vw, y, &value, vs, p.value, &[]);
                             y += lh;
                         }
                     }
@@ -583,17 +566,17 @@ impl Hud<'_> {
                             w: inner,
                             h: 1.,
                         },
-                        top: Rgba::tint(t, 0.14),
-                        bottom: Rgba::tint(t, 0.14),
+                        top: p.rule,
+                        bottom: p.rule,
                     });
                     y += 1. + 0.35 * f;
                     for issue in issues {
-                        b.text(left, y, issue.tag, base, LABEL, &[]);
+                        b.text(left, y, issue.tag, base, p.label, &[]);
                         let tx = left + 3.6 * f + 0.8 * f;
                         let (color, glows) = match issue.level {
-                            Level::Warning => (WARN, vec![]),
-                            Level::Critical => (CRIT, vec![glow(CRIT.alpha(0.45), 10.)]),
-                            _ => (INK, vec![]),
+                            Level::Warning => (p.warn, vec![]),
+                            Level::Critical => (p.crit, vec![glow(p.crit.alpha(0.45), 10.)]),
+                            _ => (p.ink, vec![]),
                         };
                         self.line(
                             &mut b,
@@ -614,8 +597,8 @@ impl Hud<'_> {
                             w: inner,
                             h: 1.,
                         },
-                        top: Rgba::tint(t, 0.14),
-                        bottom: Rgba::tint(t, 0.14),
+                        top: p.rule,
+                        bottom: p.rule,
                     });
                     y += 1.;
                     margin = 0.5 * f;
@@ -629,19 +612,19 @@ impl Hud<'_> {
                         y,
                         &upper(info),
                         mono(f, 1.55, 0.1),
-                        DIM,
+                        p.dim,
                         &[],
                     );
                     y += lh;
                 }
                 let style = mono(f * 0.82, 1.55, 0.2);
-                self.line(&mut b, (left, right), y, stamp, style, STAMP, &[]);
+                self.line(&mut b, (left, right), y, stamp, style, p.stamp, &[]);
                 y += style.line;
             }
         }
         if let Some(snap) = &view.snap {
             let style = mono(f * 0.82, 1.55, 0.2);
-            self.line(&mut b, (left, right), y, snap, style, STAMP, &[]);
+            self.line(&mut b, (left, right), y, snap, style, p.stamp, &[]);
             y += style.line;
         }
         y += margin + 0.8 * f + 1.;
@@ -653,28 +636,36 @@ impl Hud<'_> {
             h: b.h,
         };
         let mut chrome = Block::default();
-        chrome.push(Op::Fill {
-            rect: frame,
-            top: Rgba::rgb(14, 7, 34, 0.42),
-            bottom: Rgba::rgb(6, 3, 16, 0.18),
-        });
+        let feather = if p.scrim.a > 0. {
+            vec![glow(p.scrim, SCRIM_FEATHER * f)]
+        } else {
+            Vec::new()
+        };
+        chrome.glow(
+            Op::Fill {
+                rect: frame,
+                top: p.backdrop.0,
+                bottom: p.backdrop.1,
+            },
+            &feather,
+        );
         chrome.push(Op::InsetGlow {
             rect: frame,
-            color: Rgba::tint(t, 0.07),
+            color: p.accent.alpha(0.07),
             radius: 28.,
         });
         let border = if status == Level::Critical {
-            CRIT.alpha(0.3)
+            p.crit_line
         } else {
-            Rgba::tint(t, 0.16)
+            p.rule
         };
         chrome.push(Op::Border {
             rect: frame,
             color: border,
             dashed: status == Level::Lost,
         });
-        let bracket = Rgba::tint(t, 0.8);
-        let corner = [glow(Rgba::tint(t, 0.8), 4.)];
+        let bracket = p.accent;
+        let corner = [glow(p.accent.alpha(0.5), 4.)];
         let tl = vec![
             Seg::Move(-0.5, 11.5),
             Seg::Line(-0.5, -0.5),
@@ -716,13 +707,13 @@ pub fn hud(
     m: &mut dyn Measure,
     view: &HudView,
     metrics: Metrics,
-    tint: [f32; 3],
+    palette: &Palette,
     right: bool,
 ) -> Block {
     Hud {
         m,
         f: metrics.font,
-        t: tint,
+        p: palette,
         right,
     }
     .layout(view)
@@ -809,7 +800,7 @@ fn icon_ops(
     y: f32,
     size: f32,
     width: f32,
-    tint: [f32; 3],
+    color: Rgba,
     condition: &str,
     day: bool,
 ) {
@@ -823,10 +814,10 @@ fn icon_ops(
             Op::Path {
                 segs,
                 width: width * k,
-                color: Rgba::tint(tint, 1.),
+                color,
                 fill: false,
             },
-            &[glow(Rgba::tint(tint, 0.85), 4.)],
+            &[glow(color.alpha(0.5), 4.)],
         );
     }
 }
@@ -835,7 +826,7 @@ pub fn clock(
     m: &mut dyn Measure,
     input: &ClockInput,
     metrics: Metrics,
-    tint: [f32; 3],
+    p: &Palette,
     right: bool,
 ) -> Block {
     let f = metrics.font;
@@ -859,10 +850,10 @@ pub fn clock(
             0.,
             input.time,
             time_style,
-            WHITE,
+            p.bright,
             &[
-                glow(Rgba::tint(tint, 0.45), 18.),
-                glow(Rgba::tint(tint, 0.18), 48.),
+                glow(p.accent.alpha(0.3), 18.),
+                glow(p.accent.alpha(0.12), 48.),
             ],
         );
         rows.push((y, row));
@@ -891,18 +882,18 @@ pub fn clock(
                     w: dash,
                     h: 1.,
                 },
-                top: Rgba::tint(tint, 0.8),
-                bottom: Rgba::tint(tint, 0.8),
+                top: p.accent,
+                bottom: p.accent,
             },
-            &[glow(Rgba::tint(tint, 0.9), 6.)],
+            &[glow(p.accent.alpha(0.6), 6.)],
         );
         row.text(
             text_x,
             0.,
             &date,
             date_style,
-            Rgba::tint(tint, 0.95),
-            &[glow(Rgba::tint(tint, 0.5), 8.)],
+            p.accent_text,
+            &[glow(p.accent_text.alpha(0.3), 8.)],
         );
         rows.push((y, row));
         y += date_style.line;
@@ -914,7 +905,7 @@ pub fn clock(
             h: style.line,
             ..Block::default()
         };
-        row.text(0., 0., snap, style, STAMP, &[]);
+        row.text(0., 0., snap, style, p.stamp, &[]);
         y += 0.4 * f;
         rows.push((y, row));
         y += style.line;
@@ -949,7 +940,7 @@ pub fn clock(
         };
         let (ix, nx) = if right { (nw + f, 0.) } else { (0., icon + f) };
         let iy = (row.h - icon) / 2.;
-        icon_ops(&mut row, ix, iy, icon, 1.5, tint, &w.condition, w.day);
+        icon_ops(&mut row, ix, iy, icon, 1.5, p.accent, &w.condition, w.day);
         let align = |width: f32| if right { nx + nw - width } else { nx };
         let mut ny = (row.h - nh) / 2.;
         row.text(
@@ -957,28 +948,14 @@ pub fn clock(
             ny,
             &w.temp,
             temp_style,
-            WHITE,
-            &[glow(Rgba::tint(tint, 0.4), 14.)],
+            p.bright,
+            &[glow(p.accent.alpha(0.3), 14.)],
         );
         ny += temp_style.line + 0.25 * f;
-        row.text(
-            align(fw),
-            ny,
-            &w.feels,
-            base,
-            Rgba::rgb(214, 202, 250, 0.62),
-            &[],
-        );
+        row.text(align(fw), ny, &w.feels, base, p.ink, &[]);
         ny += base.line + 0.25 * f;
-        if let Some(p) = &place {
-            row.text(
-                align(pw),
-                ny,
-                p,
-                place_style,
-                Rgba::rgb(214, 202, 250, 0.4),
-                &[],
-            );
+        if let Some(name) = &place {
+            row.text(align(pw), ny, name, place_style, p.dim, &[]);
         }
         rows.push((y, row));
         y += rows.last().map_or(0., |r| r.1.h);
@@ -1025,12 +1002,12 @@ pub fn clock(
                     }
                 })
                 .collect();
-            let spark = [glow(Rgba::tint(tint, 0.8), 3.)];
+            let spark = [glow(p.accent.alpha(0.5), 3.)];
             row.glow(
                 Op::Path {
                     segs,
                     width: 1.2 * s,
-                    color: Rgba::tint(tint, 0.9),
+                    color: p.accent,
                     fill: false,
                 },
                 &spark,
@@ -1040,7 +1017,7 @@ pub fn clock(
                     Op::Disc {
                         c: (px, py),
                         r: 1.6 * s,
-                        color: Rgba::tint(tint, 1.),
+                        color: p.accent,
                     },
                     &spark,
                 );
@@ -1060,20 +1037,13 @@ pub fn clock(
             for (h, cw) in w.hours.iter().zip(&widths) {
                 let lw = m.width(&h.label, &ls);
                 let tw = m.width(&h.temp, &bs);
-                row.text(
-                    cx + (cw - lw) / 2.,
-                    ly,
-                    &h.label,
-                    ls,
-                    Rgba::rgb(214, 202, 250, 0.45),
-                    &[],
-                );
+                row.text(cx + (cw - lw) / 2., ly, &h.label, ls, p.label, &[]);
                 row.text(
                     cx + (cw - tw) / 2.,
                     ly + ls.line + 0.15 * ls.size,
                     &h.temp,
                     bs,
-                    Rgba::rgb(240, 234, 255, 0.78),
+                    p.ink,
                     &[],
                 );
                 cx += cw + free;
@@ -1095,8 +1065,8 @@ pub fn clock(
                     w: panel,
                     h: 1.,
                 },
-                top: Rgba::tint(tint, 0.2),
-                bottom: Rgba::tint(tint, 0.2),
+                top: p.rule,
+                bottom: p.rule,
             });
             let top = 1. + 0.7 * f;
             let gap = 1.4 * f;
@@ -1115,7 +1085,7 @@ pub fn clock(
                 let cx = start + i as f32 * (cell + gap) + cell / 2.;
                 let mut cy = top;
                 let dw = m.width(&d.dow, &dow);
-                row.text(cx - dw / 2., cy, &d.dow, dow, Rgba::tint(tint, 0.95), &[]);
+                row.text(cx - dw / 2., cy, &d.dow, dow, p.accent_text, &[]);
                 cy += dow.line + 0.2 * f;
                 icon_ops(
                     &mut row,
@@ -1123,7 +1093,7 @@ pub fn clock(
                     cy,
                     small,
                     1.8,
-                    tint,
+                    p.accent,
                     &d.condition,
                     true,
                 );
@@ -1132,15 +1102,8 @@ pub fn clock(
                 let minw = m.width(&d.min, &rs);
                 let total = maxw + 0.5 * f + minw;
                 let x0 = cx - total / 2.;
-                row.text(x0, cy, &d.max, rs, Rgba::rgb(240, 234, 255, 0.85), &[]);
-                row.text(
-                    x0 + maxw + 0.5 * f,
-                    cy,
-                    &d.min,
-                    rs,
-                    Rgba::rgb(214, 202, 250, 0.45),
-                    &[],
-                );
+                row.text(x0, cy, &d.max, rs, p.value, &[]);
+                row.text(x0 + maxw + 0.5 * f, cy, &d.min, rs, p.label, &[]);
                 bottom = bottom.max(cy + rs.line);
             }
             row.h = bottom;
@@ -1154,6 +1117,22 @@ pub fn clock(
         h: y,
         ..Block::default()
     };
+    if p.scrim.a > 0. {
+        let clear = p.scrim.alpha(0.);
+        out.glow(
+            Op::Fill {
+                rect: Rect {
+                    x: 0.,
+                    y: 0.,
+                    w: width,
+                    h: y,
+                },
+                top: clear,
+                bottom: clear,
+            },
+            &[glow(p.scrim, SCRIM_FEATHER * f)],
+        );
+    }
     for (top, row) in rows {
         let dx = if right { width - row.w } else { 0. };
         for mut item in row.items {
@@ -1244,6 +1223,7 @@ pub mod tests {
     use super::*;
     use crate::hud::data::Snapshot;
     use crate::hud::format::{Link, hud_view, weather_view};
+    use crate::hud::palette::{STATIC_LEVEL, Scheme};
 
     pub struct Fixed;
 
@@ -1255,7 +1235,9 @@ pub mod tests {
     }
 
     const ALERTS: &str = include_str!("../../testdata/hud-alerts.json");
-    const TINT: [f32; 3] = [0.65, 0.47, 1.];
+    fn palette() -> Palette {
+        Palette::at_level(Scheme::Orb, STATIC_LEVEL, 0.85)
+    }
 
     fn view(text: &str) -> HudView {
         let link = Link {
@@ -1293,7 +1275,7 @@ pub mod tests {
     fn hud_box_stays_within_30em_and_text_fits() {
         let metrics = Metrics::for_viewport(2560.);
         let mut m = Fixed;
-        let block = hud(&mut m, &view(ALERTS), metrics, TINT, true);
+        let block = hud(&mut m, &view(ALERTS), metrics, &palette(), true);
         let f = metrics.font;
         assert!(
             block.w >= 26. * f - 0.01 && block.w <= 30. * f + 0.01,
@@ -1337,10 +1319,10 @@ pub mod tests {
                 _ => None,
             })
         };
-        let r = hud(&mut Fixed, &view(ALERTS), metrics, TINT, true);
+        let r = hud(&mut Fixed, &view(ALERTS), metrics, &palette(), true);
         let (x, w) = x_of(&r, "SYNC").unwrap();
         assert!((x + w - (r.w - 1. - 1.1 * f)).abs() < 0.01);
-        let l = hud(&mut Fixed, &view(ALERTS), metrics, TINT, false);
+        let l = hud(&mut Fixed, &view(ALERTS), metrics, &palette(), false);
         let (x, _) = x_of(&l, "SYNC").unwrap();
         assert!((x - (1. + 1.1 * f)).abs() < 0.01);
         let (x, _) = x_of(&l, "PVE DSK").unwrap();
@@ -1351,7 +1333,7 @@ pub mod tests {
     fn message_state_has_no_pulse() {
         let mut m = Fixed;
         let v = hud_view(&Link::default(), 0., &|_| String::new());
-        let block = hud(&mut m, &v, Metrics::for_viewport(1920.), TINT, false);
+        let block = hud(&mut m, &v, Metrics::for_viewport(1920.), &palette(), false);
         assert_eq!(block.pulse, None);
         assert!(block.texts().contains(&"SET SERVER URL AND TOKEN"));
         assert!(block.texts().contains(&"NO DATA"));
@@ -1370,8 +1352,8 @@ pub mod tests {
         };
         let metrics = Metrics::for_viewport(2560.);
         let mut m = Fixed;
-        let left = clock(&mut m, &input, metrics, TINT, false);
-        let right = clock(&mut m, &input, metrics, TINT, true);
+        let left = clock(&mut m, &input, metrics, &palette(), false);
+        let right = clock(&mut m, &input, metrics, &palette(), true);
         assert!((left.w - right.w).abs() < 0.01);
         assert!(left.texts().contains(&"ПЯТНИЦА, 18 ДЕКАБРЯ"));
         assert!(left.texts().contains(&"14:00"));

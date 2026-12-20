@@ -1,6 +1,6 @@
 use super::{DesktopHost, Signal, apply, gpu};
 use crate::engine::Engine;
-use crate::render::pick_format;
+use crate::render::{pick_format, surface_usage};
 use crate::stage::Viewport;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -65,7 +65,7 @@ impl App {
             .ok_or_else(|| anyhow::anyhow!("no 8-bit UNORM surface format"))?;
         let size = window.inner_size();
         let config = w::SurfaceConfiguration {
-            usage: w::TextureUsages::RENDER_ATTACHMENT,
+            usage: surface_usage(&caps),
             format,
             width: size.width.max(1),
             height: size.height.max(1),
@@ -129,9 +129,6 @@ impl App {
             height: s.config.height,
             dpr: s.window.scale_factor() as f32,
         };
-        let view = frame
-            .texture
-            .create_view(&w::TextureViewDescriptor::default());
         self.engine
             .panels(s.view, &s.gpu.device, &s.gpu.queue, v, now, false);
         let mut encoder = s
@@ -139,8 +136,9 @@ impl App {
             .device
             .create_command_encoder(&w::CommandEncoderDescriptor::default());
         self.engine
-            .encode(s.view, &s.gpu.queue, &mut encoder, &view, v, now);
+            .encode(s.view, &s.gpu.queue, &mut encoder, &frame.texture, v, now);
         s.gpu.queue.submit([encoder.finish()]);
+        self.engine.submitted(s.view);
         s.window.pre_present_notify();
         s.gpu.queue.present(frame);
     }
