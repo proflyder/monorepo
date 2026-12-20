@@ -10,6 +10,10 @@ the in-cluster Jobs all use `//platform/deploy-rs:home-deploy`. Subcommands —
 `runtime` release: one HA `/api/conversation/process` turn to
 `conversation.assistant` (`--agent`), retried within `--retry-window`. It prints
 one JSON line (`ok`, `speech` or the error) and exits non-zero on failure.
+voice-proxy recognises the default `SMOKE_TEXT` and sends that turn to
+agent-host as a probe, so it runs in a throwaway session and not in the
+owner's speaker history; keep it equal to `SMOKE_PHRASE` in
+`solutions/voice-proxy`.
 
 ## Frozen contract fixtures
 

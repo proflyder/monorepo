@@ -134,9 +134,10 @@ pub async fn chat_completions(
         };
         return super::speaker::speak(chat, completion, last_text, request.stream).await;
     }
+    let probing = headers.contains_key(super::speaker::PROBE_HEADER);
     let prior = &messages[..messages.len() - 1];
     let store = &state.host.store;
-    let continued = if prior.is_empty() {
+    let continued = if prior.is_empty() || probing {
         None
     } else {
         store.find_by_prefix(&prefix_key(prior)).ok().flatten()
@@ -154,6 +155,10 @@ pub async fn chat_completions(
         }
         (session, transcript(prior, &last_text))
     };
+    let probe = probing.then(|| ProbeSession {
+        store: std::sync::Arc::clone(store),
+        session: session.clone(),
+    });
     let user_content = request
         .messages
         .last()
@@ -189,6 +194,9 @@ pub async fn chat_completions(
         let session = session.clone();
         let mut history = messages.clone();
         move |reply: &str| {
+            if probing {
+                return;
+            }
             history.push(("assistant".to_owned(), reply.to_owned()));
             let _ = state.host.store.set_prefix(&session, &prefix_key(&history));
         }
@@ -227,10 +235,12 @@ pub async fn chat_completions(
         if let Some(kind) = failure {
             body["agent_failure"] = json!({ "kind": kind });
         }
+        drop(probe);
         return Json(body).into_response();
     }
     let (frames, receiver) = sse::channel();
     tokio::spawn(async move {
+        let _probe = probe;
         let send = |value: Value| sse::frame(None, &value);
         if frames
             .send(send(chunk(
@@ -276,6 +286,17 @@ pub async fn chat_completions(
         let _ = frames.send(sse::done()).await;
     });
     sse::response(receiver)
+}
+
+struct ProbeSession {
+    store: std::sync::Arc<crate::store::Store>,
+    session: String,
+}
+
+impl Drop for ProbeSession {
+    fn drop(&mut self) {
+        let _ = self.store.delete(&self.session);
+    }
 }
 
 fn speaker_chat(state: &Shared, headers: &HeaderMap) -> Option<std::sync::Arc<home_chat::Chat>> {
