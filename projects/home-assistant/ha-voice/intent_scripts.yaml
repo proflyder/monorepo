@@ -378,7 +378,7 @@ StationMusicPlayQuery:
       {% set status = response.get('status', 'unknown') %}
       {% set selected = response.get('selected') if response.get('selected') is mapping else {} %}
       {% if status == 'ok' %}
-        Включаю {{ selected.get('name', '') }}{% if selected.get('artist') %}, {{ selected.get('artist') }}{% endif %}.
+        Включаю {{ selected.get('name', '') }}{% if selected.get('artist') and selected.get('type') != 'playlist' %}, {{ selected.get('artist') }}{% endif %}.
       {% elif status == 'no_results' %}
         Не нашла «{{ response.get('query', query | default('')) }}». Попробуй сказать иначе.
       {% elif status == 'rate_limited' %}
