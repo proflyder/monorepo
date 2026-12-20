@@ -121,6 +121,13 @@ spotify_play_context:
   payload: '{"context_uri":"{{ uri }}"}'
   content_type: "application/json"
   timeout: 15
+spotify_queue_add:
+  url: >-
+    https://api.spotify.com/v1/me/player/queue?uri={{ uri | urlencode }}&device_id=a1243d89-b6c1-4c94-a43a-fce355b13572
+  method: POST
+  headers:
+    Authorization: "Bearer {{ access_token }}"
+  timeout: 15
 spotify_previous:
   url: "https://api.spotify.com/v1/me/player/previous"
   method: POST

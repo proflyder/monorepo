@@ -122,6 +122,32 @@ Spotify (429/токен) не мешает локальной громкости
   → ответ: «Включаю …» / 429 / auth / device / no_results
 ```
 
+Маршрут по умолчанию — Spotify Connect. Аргумент `route` принимает без
+учёта регистра `spotify`, `spotify connect`, `spotify_connect`, `connect`
+и `ma`, `music assistant`, `music_assistant`; пустое значение — Spotify.
+Неизвестное значение возвращает `status: invalid_route` до любых вызовов.
+Music Assistant используется только по явному `route: ma` или когда
+Spotify недоступен: `music_search` при ошибке токена/401, `music_play_query`
+при `auth_error`/`device_unavailable`; тогда в ответе `fallback: true` и
+`fallback_reason`. Поле `route` ответа — фактический маршрут
+(`spotify_connect`/`music_assistant`). `music_play_uri` с пустым `route`
+выбирает маршрут по URI (`spotify:` → Connect, иначе MA). Плейлисты Spotify
+ищутся с `media_type: playlist` (пустые элементы ответа Spotify
+пропускаются, автором считается владелец плейлиста) и играют как
+`context_uri` на Connect-устройстве. `music_play_favorites` тоже по
+умолчанию идёт в Spotify и падает в MA-плейлист при `connect_fail`.
+
+`music_queue_build` собирает очередь из списка запросов (список или текст
+по строке на запрос, до 50, дубликаты отбрасываются): для каждого — Spotify
+Search, первый найденный трек сразу запускается (`spotify_play_track`),
+остальные добавляются `POST /v1/me/player/queue` (`spotify_queue_add`).
+429 — пауза `Retry-After` (не больше 10 с) и один повтор. Через 60 с
+оставшиеся запросы уходят в `missed` с причиной `time_budget`, чтобы
+уложиться в `tool_timeout_sec=90` agent-host. Ответ: `status`
+(`ok`/`partial`/`no_results`/`device_unavailable`/...), `found`, `missed`
+с причинами. Это путь ассистента для «собери очередь из N новогодних
+песен»: список он находит через web_search, у владельца не спрашивает.
+
 Spotify 429 обрабатывается голосовым ответом; поиск не выдумывает URI.
 В Spotify-ветке `music_search` поля читаются через
 `content.get(...).get('items')`: атрибут `.items` у dict — метод. MA-ветка использует
