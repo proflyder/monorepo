@@ -340,7 +340,7 @@ class StagedUpdateTests(unittest.TestCase):
         _, installer = read_ps1("install.ps1")
         _, uninstaller = read_ps1("uninstall.ps1")
         main = (HERE.parent / "bulb" / "engine" / "src" / "main.rs").read_text(encoding="utf-8")
-        attest = (HERE.parent / "bulb" / "engine" / "src" / "attest.rs").read_text(encoding="utf-8")
+        attest = (HERE.parent / "bulb" / "engine" / "core" / "src" / "attest.rs").read_text(encoding="utf-8")
         self.assertIn("Assert-Provenance -Path $staged -Name $DllName", text)
         self.assertLess(text.index("Assert-Provenance -Path"), text.index("Move-Item -LiteralPath $installed"))
         self.assertIn("$VerifierName = 'bulb-engine.exe'", text)
@@ -359,7 +359,7 @@ class StagedUpdateTests(unittest.TestCase):
             self.assertIn(f'"{value}"', attest)
 
     def test_engine_stages_where_the_applier_reads(self):
-        engine = (HERE.parent / "bulb" / "engine" / "src" / "update.rs").read_text(encoding="utf-8")
+        engine = (HERE.parent / "bulb" / "engine" / "core" / "src" / "update.rs").read_text(encoding="utf-8")
         _, applier = read_ps1("apply-staged.ps1")
         self.assertIn(r'r"C:\ProgramData\Home\KompLogon\staged"', engine)
         self.assertIn(r"'C:\ProgramData\Home\KompLogon\staged'", applier)
