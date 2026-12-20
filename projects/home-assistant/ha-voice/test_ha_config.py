@@ -616,7 +616,6 @@ class MusicCascadeTests(unittest.TestCase):
         for marker in (
             "rest_command.spotify_search",
             "music_assistant.search",
-            "input_select.music_route",
             "spotify_connect",
             "music_assistant",
             "is_playable",
@@ -740,6 +739,291 @@ class MusicCascadeTests(unittest.TestCase):
         candidate_dump = yaml.safe_dump(INTENTS["StationMusicPlayCandidate"], allow_unicode=True)
         for marker in ("no_candidates", "no_candidate", "candidate_corrupt"):
             self.assertIn(marker, candidate_dump)
+
+
+def _ha_env():
+    from jinja2 import Environment
+
+    env = Environment()
+    env.filters["from_json"] = json.loads
+    env.filters["tojson"] = lambda value: json.dumps(value, ensure_ascii=False)
+    return env
+
+
+def _native(text: str) -> Any:
+    text = text.strip()
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    if text in ("True", "False"):
+        return text == "True"
+    return text
+
+
+def render(template: str, **context: Any) -> Any:
+    return _native(_ha_env().from_string(template).render(**context))
+
+
+def variable(script: Any, name: str) -> str:
+    for node in _walk(script):
+        if isinstance(node, dict) and isinstance(node.get("variables"), dict) and name in node["variables"]:
+            return node["variables"][name]
+    raise KeyError(name)
+
+
+class MusicRouteTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import jinja2
+        except ImportError:
+            raise unittest.SkipTest("jinja2 is not installed")
+
+    def route_key(self, script: str, route: Any, uri: str = "spotify:track:x") -> str:
+        return render(variable(SCRIPTS[script], "route_key"), route=route, uri=uri)
+
+    def test_route_aliases_are_case_insensitive(self):
+        spotify = ["spotify", "Spotify", "SPOTIFY CONNECT", "spotify_connect", "Spotify Connect", "connect", " spotify-connect "]
+        ma = ["ma", "MA", "music assistant", "Music_Assistant", "Music Assistant", "music-assistant"]
+        for script in ("music_search", "music_play_uri", "music_play_favorites"):
+            for value in spotify:
+                with self.subTest(script=script, route=value):
+                    self.assertEqual(self.route_key(script, value), "spotify_connect")
+            for value in ma:
+                with self.subTest(script=script, route=value):
+                    self.assertEqual(self.route_key(script, value), "music_assistant")
+
+    def test_unknown_route_is_invalid_not_silently_switched(self):
+        for script in ("music_search", "music_play_uri", "music_play_favorites"):
+            for value in ("youtube", "yandex", "spotfy", "assistant"):
+                with self.subTest(script=script, route=value):
+                    self.assertEqual(self.route_key(script, value), "invalid")
+            dump = yaml.safe_dump(SCRIPTS[script], allow_unicode=True)
+            self.assertIn("invalid_route", dump)
+
+    def test_invalid_route_stops_before_any_service_call(self):
+        for script in ("music_search", "music_play_uri", "music_play_favorites"):
+            with self.subTest(script=script):
+                guard = next(
+                    step for step in SCRIPTS[script]["sequence"]
+                    if isinstance(step, dict) and "route_key == 'invalid'" in str(step.get("if", ""))
+                )
+                index = SCRIPTS[script]["sequence"].index(guard)
+                self.assertEqual(services(SCRIPTS[script]["sequence"][:index]), [])
+                self.assertEqual(services(guard), [])
+
+    def test_spotify_is_the_default_route(self):
+        for script in ("music_search", "music_play_favorites"):
+            for value in ("", None, "auto", "default"):
+                with self.subTest(script=script, route=value):
+                    self.assertEqual(self.route_key(script, value), "spotify_connect")
+        for script in ("music_search", "music_play_uri", "music_play_query", "music_play_favorites"):
+            dump = yaml.safe_dump(SCRIPTS[script], allow_unicode=True)
+            with self.subTest(script=script):
+                self.assertNotIn("input_select.music_route", dump)
+
+    def test_play_uri_default_route_follows_the_uri(self):
+        self.assertEqual(self.route_key("music_play_uri", "", "spotify:playlist:abc"), "spotify_connect")
+        self.assertEqual(self.route_key("music_play_uri", "", "library://playlist/9"), "music_assistant")
+        self.assertEqual(self.route_key("music_play_uri", "spotify", "library://playlist/9"), "spotify_connect")
+
+    def test_search_falls_back_to_music_assistant_only_on_spotify_auth_failure(self):
+        search = SCRIPTS["music_search"]
+        calls = [node for node in _walk(search) if isinstance(node, dict) and node.get("service") == "script.music_search"]
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            self.assertEqual(call["data"]["route"], "music_assistant")
+        self.assertEqual(search["mode"], "parallel")
+        merge = next(
+            node["variables"]["result"] for node in _walk(search)
+            if isinstance(node, dict) and isinstance(node.get("variables"), dict)
+            and "ma_fallback" in str(node["variables"].get("result", ""))
+        )
+        merged = render(merge.replace("}}", "| tojson }}"), ma_fallback={"status": "ok", "route": "music_assistant"})
+        self.assertEqual(merged["route"], "music_assistant")
+        self.assertTrue(merged["fallback"])
+        self.assertEqual(merged["fallback_reason"], "spotify_auth_error")
+        dump = yaml.safe_dump(search, allow_unicode=True)
+        self.assertIn("fallback=true", dump)
+        self.assertIn("fallback_reason='spotify_auth_error'", dump)
+        self.assertTrue(any(
+            isinstance(node, dict) and node.get("value_template") == "{{ spotify_status == 429 }}"
+            for node in _walk(search)
+        ))
+
+    def test_play_query_falls_back_when_spotify_has_no_device_or_auth(self):
+        play_query = SCRIPTS["music_play_query"]
+        guard = next(
+            step for step in play_query["sequence"]
+            if isinstance(step, dict) and "device_unavailable" in str(step.get("if", ""))
+        )
+        condition = guard["if"][0]["value_template"]
+        for status, expected in (("device_unavailable", True), ("auth_error", True), ("ok", False), ("rate_limited", False)):
+            with self.subTest(status=status):
+                self.assertEqual(render(condition, search={"route": "spotify_connect"}, play={"status": status}), expected)
+        self.assertFalse(render(condition, search={"route": "music_assistant"}, play={"status": "device_unavailable"}))
+        call = guard["then"][0]
+        self.assertEqual(call["service"], "script.music_play_query")
+        self.assertEqual(call["data"]["route"], "music_assistant")
+        self.assertEqual(play_query["mode"], "parallel")
+
+    def test_favorites_fall_back_to_music_assistant_when_connect_fails(self):
+        dump = yaml.safe_dump(SCRIPTS["music_play_favorites"], allow_unicode=True)
+        for marker in ("script.spotify_connect_play_liked", "connect_ok", "spotify_connect_fail", "library://playlist/9", "fallback"):
+            self.assertIn(marker, dump)
+
+
+class MusicPlaylistTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import jinja2
+        except ImportError:
+            raise unittest.SkipTest("jinja2 is not installed")
+        cls.template = next(
+            node["variables"]["candidates_json"]
+            for node in _walk(SCRIPTS["music_search"])
+            if isinstance(node, dict) and isinstance(node.get("variables"), dict)
+            and "spotify_search" in str(node["variables"].get("candidates_json", ""))
+        )
+
+    def test_playlist_search_skips_null_items_and_reports_owner(self):
+        content = {
+            "playlists": {
+                "items": [
+                    None,
+                    {"uri": "spotify:playlist:xmas", "name": "Christmas Hits", "owner": {"display_name": "Spotify"}, "tracks": {"total": 100}},
+                    {"name": "broken"},
+                ]
+            }
+        }
+        candidates = render(self.template, spotify_search={"content": content}, media_type_effective="playlist")
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["uri"], "spotify:playlist:xmas")
+        self.assertEqual(candidates[0]["artist"], "Spotify")
+        self.assertEqual(candidates[0]["type"], "playlist")
+        self.assertEqual(candidates[0]["tracks"], 100)
+
+    def test_track_search_still_reads_artists(self):
+        content = {"tracks": {"items": [{"uri": "spotify:track:1", "name": "Last Christmas", "artists": [{"name": "Wham!"}], "album": {"name": "Single"}}]}}
+        candidates = render(self.template, spotify_search={"content": content}, media_type_effective="track")
+        self.assertEqual(candidates[0]["artist"], "Wham!")
+
+    def test_playlist_plays_as_a_context_on_the_connect_device(self):
+        play_uri = SCRIPTS["music_play_uri"]
+        branch = next(
+            node for node in _walk(play_uri)
+            if isinstance(node, dict) and node.get("service") == "rest_command.spotify_play_context"
+        )
+        self.assertEqual(branch["data"]["uri"], "{{ uri }}")
+        track_condition = next(
+            node["value_template"] for node in _walk(play_uri)
+            if isinstance(node, dict) and "media_type_effective == 'track'" in str(node.get("value_template", ""))
+        )
+        self.assertFalse(render(track_condition, media_type_effective="playlist"))
+        self.assertIn("playlist", render(variable(play_uri, "media_type_effective"), media_type="Playlist"))
+
+
+class MusicQueueTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import jinja2
+        except ImportError:
+            raise unittest.SkipTest("jinja2 is not installed")
+        cls.script = SCRIPTS["music_queue_build"]
+        cls.dump = yaml.safe_dump(cls.script, allow_unicode=True)
+
+    def track_hit(self, item: str, hit: Any) -> Any:
+        return render(variable(self.script, "hit_track"), hit=hit, repeat={"item": item})
+
+    def test_queue_script_is_documented_and_bounded(self):
+        self.assertTrue(self.script.get("description"))
+        self.assertIn("queries", self.script["fields"])
+        self.assertEqual(self.script["mode"], "single")
+
+    def test_queries_are_trimmed_deduplicated_and_capped_at_fifty(self):
+        template = variable(self.script, "queries_json")
+        listed = render(template, queries=[" Last  Christmas ", "last christmas", "", "Jingle Bells"])
+        self.assertEqual(listed, ["Last Christmas", "Jingle Bells"])
+        text = render(template, queries="Wham! - Last Christmas\n\nMariah Carey - All I Want")
+        self.assertEqual(text, ["Wham! - Last Christmas", "Mariah Carey - All I Want"])
+        many = render(template, queries=[f"song {index}" for index in range(80)])
+        self.assertEqual(len(many), 50)
+        self.assertEqual(render(template, queries=None), [])
+
+    def test_search_hit_takes_first_playable_track(self):
+        hit = {
+            "status": 200,
+            "content": {"tracks": {"items": [
+                None,
+                {"uri": "spotify:track:local", "is_local": True, "name": "x"},
+                {"uri": "spotify:track:blocked", "is_playable": False, "name": "y"},
+                {"uri": "spotify:track:ok", "name": "Last Christmas", "artists": [{"name": "Wham!"}]},
+            ]}},
+        }
+        track = self.track_hit("Wham! - Last Christmas", hit)
+        self.assertEqual(track["uri"], "spotify:track:ok")
+        self.assertEqual(track["artist"], "Wham!")
+        self.assertEqual(track["query"], "Wham! - Last Christmas")
+
+    def test_partial_miss_reports_reason(self):
+        reason = variable(self.script, "miss_reason")
+        self.assertEqual(self.track_hit("nothing", {"status": 200, "content": {"tracks": {"items": []}}}), {})
+        self.assertEqual(render(reason, hit={"status": 200}), "no_results")
+        self.assertEqual(render(reason, hit={"status": 429}), "rate_limited")
+        self.assertEqual(render(reason, hit={"status": 500}), "search_error")
+        self.assertEqual(self.track_hit("x", {"status": 429, "content": ""}), {})
+
+    def test_rate_limit_waits_for_retry_after_then_retries_once(self):
+        retry_blocks = [
+            node for node in _walk(self.script)
+            if isinstance(node, dict) and "status == 429" in str(node.get("if", ""))
+        ]
+        self.assertEqual(len(retry_blocks), 2)
+        for block in retry_blocks:
+            steps = block["then"]
+            self.assertIn("delay", steps[0])
+            self.assertIn("service", steps[1])
+            wait = steps[0]["delay"]["seconds"]
+            name = "hit" if "hit.headers" in wait else "send"
+            self.assertEqual(render(wait, **{name: {"headers": {"Retry-After": "3"}}}), 3)
+            self.assertEqual(render(wait, **{name: {"headers": {"Retry-After": "120"}}}), 10)
+            self.assertEqual(render(wait, **{name: {"headers": {}}}), 1)
+
+    def test_first_match_starts_playback_and_the_rest_go_to_the_queue(self):
+        svcs = services(self.script)
+        self.assertLess(svcs.index("rest_command.spotify_search"), svcs.index("rest_command.spotify_play_track"))
+        self.assertLess(svcs.index("rest_command.spotify_play_track"), svcs.index("rest_command.spotify_queue_add"))
+        for status in ("no_queries", "auth_error", "device_unavailable", "premium_required", "partial", "no_results"):
+            self.assertIn(status, self.dump)
+
+    def test_final_status_reports_partial_and_full_results(self):
+        status = self.script["sequence"][-2]["variables"]["result"]["status"]
+        track = {"query": "a", "uri": "spotify:track:a"}
+        self.assertEqual(render(status, stop_status="", found=[track], missed=[{"query": "b", "reason": "no_results"}]), "partial")
+        self.assertEqual(render(status, stop_status="", found=[track], missed=[]), "ok")
+        self.assertEqual(render(status, stop_status="", found=[], missed=[{"query": "b"}]), "no_results")
+        self.assertEqual(render(status, stop_status="device_unavailable", found=[], missed=[]), "device_unavailable")
+
+    def test_queue_stops_on_a_time_budget_below_the_tool_timeout(self):
+        self.assertIn("time_budget", self.dump)
+        self.assertIn("> 60", self.dump)
+        agent = (ROOT / "projects/home/kubernetes/agent-host/personal/instance/agent.yaml").read_text()
+        timeout = int(re.search(r"tool_timeout_sec=(\d+)", agent).group(1))
+        self.assertGreater(timeout, 60 + 10 + 10)
+
+    def test_queue_add_command_posts_an_encoded_uri_to_the_station(self):
+        command = REST["spotify_queue_add"]
+        self.assertEqual(command["method"], "POST")
+        self.assertIn("/v1/me/player/queue", command["url"])
+        self.assertIn("uri | urlencode", command["url"])
+        self.assertIn("device_id=", command["url"])
+        self.assertIn("Authorization", command["headers"])
 
 
 class AssistSatelliteRecoveryTests(unittest.TestCase):
