@@ -2369,3 +2369,81 @@ test("module release: a Rust toolchain or zig change still releases logon-provid
     assert.equal(nativePublish(result, config)["logon-provider"], true);
   }
 });
+
+function bulbGraph() {
+  const rules = {
+    "//solutions/bulb:bulb": "rust_library",
+    "//solutions/bulb:bulb_static": "rust_static_library",
+    "//solutions/bulb:c_api": "cc_library",
+    "//solutions/bulb:unit_tests": "rust_test",
+    "//solutions/bulb/engine:engine": "rust_library",
+    "//solutions/bulb/engine:bulb-engine": "rust_binary",
+    "//solutions/bulb/android:bulb": "android_library",
+  };
+  const inputs = {
+    "//solutions/bulb:bulb": new Set(["//solutions/bulb:src/audio.rs"]),
+    "//solutions/bulb:bulb_static": new Set(["//solutions/bulb:src/audio.rs"]),
+    "//solutions/bulb:c_api": new Set(["//solutions/bulb:bulb_static", "//solutions/bulb:include/bulb.h"]),
+    "//solutions/bulb:unit_tests": new Set(["//solutions/bulb:bulb"]),
+    "//solutions/bulb/engine:engine": new Set([
+      "//solutions/bulb:bulb",
+      "//solutions/bulb/engine:src/feed.rs",
+      "//solutions/bulb/engine:src/audio/mod.rs",
+      "//solutions/bulb/engine:src/audio/parity.rs",
+    ]),
+    "//solutions/bulb/engine:bulb-engine": new Set(["//solutions/bulb/engine:engine"]),
+    "//solutions/bulb/android:bulb": new Set([
+      "//solutions/bulb:c_api",
+      "//solutions/bulb/android:BulbView.kt",
+    ]),
+  };
+  const packageRules = {};
+  for (const label of Object.keys(rules)) {
+    const pkg = label.slice(0, label.lastIndexOf(":"));
+    (packageRules[pkg] ??= new Set()).add(label);
+  }
+  return new affected.BazelGraph({ rules, inputs, packageRules });
+}
+
+function bulbRoute(changed) {
+  const result = routeReal(changed, null, bulbGraph());
+  const ids = (platform) => result.routes[platform].units.map((unit) => unit.id);
+  return {
+    bazel: ids("bazel").filter((id) => id.startsWith("bulb")),
+    android: ids("android"),
+    native: ids("native"),
+    androidDistribute: result.androidDistribute,
+  };
+}
+
+test("real repo: PR #570 engine-only change selects only the engine units", () => {
+  assert.deepEqual(
+    bulbRoute([
+      "solutions/bulb/engine/README.md",
+      "solutions/bulb/engine/src/audio/mod.rs",
+      "solutions/bulb/engine/src/audio/parity.rs",
+      "solutions/bulb/engine/src/feed.rs",
+    ]),
+    { bazel: ["bulb-engine"], android: [], native: ["bulb-engine-windows"], androidDistribute: false },
+  );
+});
+
+test("real repo: a bulb core change selects core, engine and Android bulb units", () => {
+  const route = bulbRoute(["solutions/bulb/src/audio.rs"]);
+  assert.deepEqual(route.bazel, ["bulb", "bulb-engine"]);
+  assert.ok(route.android.includes("bulb-android"));
+  assert.deepEqual(route.native, ["bulb-engine-windows"]);
+});
+
+test("real repo: a bulb C header change reaches the Android library without the graph", () => {
+  const result = routeReal(["solutions/bulb/include/bulb.h"], null, { affectedRules: () => new Set() });
+  assert.ok(result.routes.android.units.some((unit) => unit.id === "bulb-android"));
+});
+
+test("real repo: a bulb Android-only change selects only Android units", () => {
+  const route = bulbRoute(["solutions/bulb/android/BulbView.kt"]);
+  assert.deepEqual(route.bazel, []);
+  assert.deepEqual(route.native, []);
+  assert.ok(route.android.includes("bulb-android"));
+});
+

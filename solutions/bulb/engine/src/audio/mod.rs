@@ -1,4 +1,6 @@
 pub mod bands;
+#[cfg(test)]
+mod parity;
 pub mod permission;
 #[cfg(target_os = "macos")]
 pub mod sck;

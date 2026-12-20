@@ -1874,10 +1874,13 @@ function routePlatforms(
     }
   };
 
+  const allRoutingRoots = [...new Set(config.units.flatMap((unit) => unit.routingRoots))];
+  const owningRoot = (label) =>
+    allRoutingRoots
+      .filter((rootLabel) => labelUnderRoot(label, rootLabel))
+      .reduce((best, rootLabel) => (best && best.length >= rootLabel.length ? best : rootLabel), null);
   const matchesRoutingRoots = (unit, labels) =>
-    [...labels].some((label) =>
-      unit.routingRoots.some((rootLabel) => labelUnderRoot(label, rootLabel)),
-    );
+    [...labels].some((label) => unit.routingRoots.includes(owningRoot(label)));
 
   for (const platform of ["android", "bazel"]) {
     const bazelRoute = new PlatformRoute(platform, "bazel-graph");

@@ -310,6 +310,10 @@ Push в `develop` CI не запускает: туда попадают толь
   затронуты.
 - python — `paths` (+ `depends_on`), `voice-runtime` — ещё rdeps его образов;
   native — `paths` + rdeps своих корней.
+- Затронутая метка принадлежит самому глубокому routing root: цели
+  `//solutions/bulb/engine` и `//solutions/bulb/android` не выбирают юнит
+  `bulb` с корнем `//solutions/bulb`. `paths` юнита не накрывают вложенные
+  пакеты других юнитов: только свои файлы и входы, от которых юнит зависит.
 - `*.md`/`*.mdx` не выбирают юниты сборки, тестов и деплоя
   (`routableChanges` в `affected.mjs`), кроме путей, которые юнит или
   инвалидация перечисляет паттерном на `.md`/`.mdx` (`docs/SECRETS.md` у
