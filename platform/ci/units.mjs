@@ -617,7 +617,18 @@ export const config = {
       id: "bulb",
       platform: "bazel",
       title: "solutions/bulb (Rust music-visualization core, C ABI, tests, fmt, clippy)",
-      paths: ["solutions/bulb/**"],
+      paths: [
+        "solutions/bulb/*",
+        "solutions/bulb/src/**",
+        "solutions/bulb/include/**",
+        "solutions/bulb/shaders/**",
+        "solutions/bulb/tests/**",
+        "solutions/bulb/native/**",
+        "solutions/bulb/web/**",
+        "solutions/bulb/wallpaper/**",
+        "solutions/bulb/presentation/**",
+        "solutions/bulb/generated/**",
+      ],
       bazel: {
         roots: ["//solutions/bulb"],
         test_targets: [
@@ -636,7 +647,15 @@ export const config = {
       id: "bulb-engine",
       platform: "bazel",
       title: "solutions/bulb/engine (native wgpu wallpaper engine, HUD, snapshot, desktop hosts)",
-      paths: ["solutions/bulb/**"],
+      paths: [
+        "solutions/bulb/engine/**",
+        "solutions/bulb/Cargo.toml",
+        "solutions/bulb/BUILD.bazel",
+        "solutions/bulb/src/**",
+        "solutions/bulb/include/**",
+        "solutions/bulb/shaders/**",
+        "solutions/bulb/tests/fixtures/**",
+      ],
       bazel: {
         roots: ["//solutions/bulb/engine"],
         test_targets: [
@@ -654,7 +673,13 @@ export const config = {
       platform: "native",
       title: "solutions/bulb/engine (Windows bulb-engine.exe, Windows and macOS compile checks)",
       paths: [
-        "solutions/bulb/**",
+        "solutions/bulb/engine/**",
+        "solutions/bulb/Cargo.toml",
+        "solutions/bulb/BUILD.bazel",
+        "solutions/bulb/src/**",
+        "solutions/bulb/include/**",
+        "solutions/bulb/shaders/**",
+        "solutions/bulb/tests/fixtures/**",
         "platform/bazel/windows/**",
         "platform/bazel/zig/**",
         "MODULE.bazel",
@@ -680,7 +705,13 @@ export const config = {
       id: "bulb-android",
       platform: "android",
       title: "solutions/bulb/android (Bulb Android library, JNI bridge built from source)",
-      paths: ["solutions/bulb/**"],
+      paths: [
+        "solutions/bulb/android/**",
+        "solutions/bulb/Cargo.toml",
+        "solutions/bulb/BUILD.bazel",
+        "solutions/bulb/src/**",
+        "solutions/bulb/include/**",
+      ],
       bazel: {
         roots: ["//solutions/bulb/android"],
         test_targets: [
