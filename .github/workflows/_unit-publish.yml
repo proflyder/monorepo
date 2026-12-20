@@ -92,11 +92,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/bazel-disk
-          key: bazel-rust-${{ runner.os }}-${{ inputs.unit }}-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml') }}
+          key: bazel-rust-${{ runner.os }}-warm-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            bazel-rust-${{ runner.os }}-${{ inputs.unit }}-
             bazel-rust-${{ runner.os }}-warm-
-            bazel-rust-${{ runner.os }}-
 
       - uses: bazel-contrib/setup-bazel@104e3eea9447cdaa4b00d0fb46191a3985d26ab3
         if: inputs.images != ''
@@ -230,12 +228,4 @@ jobs:
           subject-digest: ${{ steps.collect.outputs.digest_3 }}
           push-to-registry: true
 
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        if: >-
-          inputs.images != '' &&
-          inputs.save_cache &&
-          github.ref == 'refs/heads/develop'
-        with:
-          path: ~/.cache/bazel-disk
-          key: bazel-rust-${{ runner.os }}-${{ inputs.unit }}-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 

@@ -153,10 +153,11 @@ bazel test --config=android //platform/android/...
   порты — эфемерные.
 - Каждая JVM Robolectric ограничена `-Xmx1g` и резервирует у Bazel
   `resources:memory:1536`, так что параллельные тесты не выходят за память
-  раннера. В CI (4 vCPU, 16 ГБ) тест-шаг `android-app` идёт с
+  раннера. В CI (4 vCPU, 16 ГБ) тест-шаг `android-app-tests` идёт с
   `--local_test_jobs=4`; persistent workers для тестов не используются.
 - Каждый `*_test` под `projects/mobile/android/**` входит в `android_tests`
-  или `test_targets` юнита, иначе `mise run ci:units`
+  или `test_targets` юнита (`apk_*`-тесты — в `android-app`: им нужен APK
+  под arm64, в job тестов он не собирается), иначе `mise run ci:units`
   (`androidSuiteCoverageProblems`) красный.
 - `android_lint` (нужен `cmdline-tools;23.0`) и `detekt` — отдельные CI-юниты,
   не в `android_tests`. Lint — partial analysis: кэшируемое действие
@@ -289,7 +290,7 @@ Push в `develop` CI не запускает: туда попадают толь
 
 | Платформа | Reusable | Что делает |
 |---|---|---|
-| android | `_android.yml` | один `bazel test --keep_going`: APK, тесты, Android Lint, detekt (`android-app`); JNI `.so` и APK-фикстура Bulb (`bulb-android`); отчёт по видам проверок; APK artifact |
+| android | `_android.yml` | один `bazel test --keep_going` на job: APK, `apk_*`-тесты и версия для дистрибуции (`android-app`), тесты (`android-app-tests`), Android Lint и detekt (`android-app-lint`) — параллельно (решение 66); JNI `.so` и APK-фикстура Bulb (`bulb-android`); отчёт по видам проверок; APK artifact |
 | bazel-linux | job в `_ci.yml` | все затронутые Linux Bazel-юниты: один `bazel test --keep_going` (`ci:union`), образы без push тем же сервером, отчёт `bazel_report.mjs` по каждой цели; только `contents: read` |
 | unit | `_unit.yml` | Python-юниты с образами: тесты и сборка образов без push; только `contents: read` |
 | unit publish | `_unit-publish.yml` | только develop: сборка и push образов `1.0.<N>` + attestation (`packages`/`attestations: write`) |
@@ -354,7 +355,10 @@ Maven-часть `MODULE.bazel`).
 (`workflowCacheWriteProblems`, ниже). Новый юнит — запись в `units.mjs`.
 
 Кэши Actions пишет только `develop` (решения 49, 81), иначе PR-записи
-вытесняют `warm`-кэши из лимита 10 ГБ. В workflow, которые зовёт PR CI:
+вытесняют `warm`-кэши из лимита 10 ГБ. После записи `deploy-home` удаляет старые
+записи того же семейства ключей (`bazel-android-<os>-shared-`,
+`bazel-rust-<os>-warm-`, `bazel-repo-rust-<os>-`) через
+`.github/actions/cache-prune`; в логе шага — список удалённых. В workflow, которые зовёт PR CI:
 `actions/cache` запрещён (только `actions/cache/restore` и
 `actions/cache/save` с `if:` по `save_cache` или `develop`); у
 `jdx/mise-action` задан `cache_save`, у `mlugg/setup-zig` — `use-cache`, у

@@ -1,0 +1,24 @@
+name: cache-prune
+description: Delete develop cache entries of a key family that are older than the entry just saved.
+
+inputs:
+  family:
+    description: Key prefix shared by every entry of the family
+    required: true
+  key:
+    description: Key saved by this run; it and newer entries are kept
+    required: true
+  token:
+    description: Token with actions write permission
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Delete superseded cache entries
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        FAMILY: ${{ inputs.family }}
+        KEY: ${{ inputs.key }}
+      run: node "$GITHUB_WORKSPACE/platform/ci/cache_prune.mjs" --family "$FAMILY" --keep "$KEY"
