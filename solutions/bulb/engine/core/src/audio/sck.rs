@@ -1,5 +1,6 @@
 use super::AudioSource;
 use super::bands::{Analyzer, Captured, Frame};
+use super::permission::{ChangeLog, Probe};
 use crate::feed::Input;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -17,9 +18,8 @@ use objc2_screen_capture_kit::{
     SCStreamOutputType,
 };
 use std::ffi::c_void;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use super::permission::{ChangeLog, Probe};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 pub const RATE: u32 = 48_000;
@@ -278,10 +278,7 @@ impl ShareableContentGate {
 
     pub fn check(&mut self) -> bool {
         self.launch();
-        let probe = self
-            .result
-            .lock()
-            .map_or(Probe::Pending, |r| r.clone());
+        let probe = self.result.lock().map_or(Probe::Pending, |r| r.clone());
         if let Some(line) = self.log.note(&probe) {
             crate::logfile::info(&line);
         }
