@@ -360,6 +360,9 @@ Maven-часть `MODULE.bazel`).
 `jdx/mise-action` задан `cache_save`, у `mlugg/setup-zig` — `use-cache`, у
 `setup-bazel` — `cache-save`. `_deploy-home.yml`, `_unit-publish.yml` и
 `_native-publish.yml` идут только с `develop` и проверку не проходят.
+Исключение, которое не отключить: `setup-zig` при промахе всегда сохраняет
+tarball компилятора (`setup-zig-tarball-*`, ~50 МБ, один ключ на версию);
+после сохранения с `develop` PR его только читают.
 
 ### Required check и релиз
 
