@@ -104,8 +104,12 @@ impl ThinkingSound {
         }
     }
 
-    pub(super) fn complete(&mut self, id: PlayId) -> bool {
-        self.playback.take_if(|active| *active == id).is_some()
+    pub(super) fn complete(&mut self, id: PlayId, ok: bool, timers: &mut Timers<Tk>) -> bool {
+        let matched = self.playback.take_if(|active| *active == id).is_some();
+        if matched && !ok {
+            timers.cancel(Tk::ThinkingCue);
+        }
+        matched
     }
 }
 
@@ -272,14 +276,27 @@ mod tests {
             cue.change(&mut timers, Phase::Processing, Some(1)),
             (None, false)
         );
-        assert!(cue.complete(PlayId(1)));
+        assert!(cue.complete(PlayId(1), true, &mut timers));
         assert_eq!(timers.next().await, Tk::ThinkingCue);
         assert_eq!(start.elapsed(), Duration::from_secs(9));
         cue.playback = Some(PlayId(2));
         cue.disarm(&mut timers);
         assert!(!cue.is_playing());
         assert!(!timers.is_set(Tk::ThinkingCue));
-        assert!(!cue.complete(PlayId(2)));
+        assert!(!cue.complete(PlayId(2), true, &mut timers));
+    }
+
+    #[test]
+    fn failed_cue_stops_the_ticks() {
+        let mut timers = Timers::new();
+        let mut cue = ThinkingSound::default();
+        cue.begin_request(Some(0));
+        cue.arm(&mut timers, Phase::Processing);
+        cue.playback = Some(PlayId(3));
+        assert!(!cue.complete(PlayId(4), false, &mut timers));
+        assert!(timers.is_set(Tk::ThinkingCue));
+        assert!(cue.complete(PlayId(3), false, &mut timers));
+        assert!(!timers.is_set(Tk::ThinkingCue));
     }
 
     #[test]
@@ -293,9 +310,9 @@ mod tests {
             (Some(PlayId(7)), true)
         );
         cue.playback = Some(PlayId(8));
-        assert!(!cue.complete(PlayId(7)));
+        assert!(!cue.complete(PlayId(7), true, &mut timers));
         assert!(cue.is_playing());
-        assert!(cue.complete(PlayId(8)));
+        assert!(cue.complete(PlayId(8), true, &mut timers));
         assert!(!cue.is_playing());
         cue.playback = Some(PlayId(10));
         assert_eq!(

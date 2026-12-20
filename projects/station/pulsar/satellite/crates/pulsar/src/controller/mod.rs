@@ -568,7 +568,7 @@ impl Controller {
                 self.publish_media();
             }
             PlayerEvent::Done { id, ok } => {
-                if self.thinking.complete(id) {
+                if self.thinking.complete(id, ok, &mut self.timers) {
                     self.update_duck();
                     return;
                 }
