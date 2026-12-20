@@ -36,7 +36,7 @@ pulsar_version_env(name = "version_env")
 rust_binary(
     name = "pulsar",
     srcs = glob(["src/**/*.rs"]),
-    compile_data = glob(["tests/golden/**"], allow_empty = True),
+    compile_data = glob(["tests/golden/**", "assets/**"], allow_empty = True),
     crate_root = "src/main.rs",
     edition = "2024",
     lint_config = ":workspace_lints",

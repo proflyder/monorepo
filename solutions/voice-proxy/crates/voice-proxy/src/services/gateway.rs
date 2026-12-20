@@ -1,17 +1,13 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use voice_contract::{
-    ResultRequest, ResultResponse, UpdatesRequest, UpdatesResponse, UtteranceRequest,
-    UtteranceResponse,
-};
+use voice_contract::{ResultRequest, ResultResponse, UtteranceRequest, UtteranceResponse};
 
 use super::TokenProvider;
 use crate::domain::profile::Profile;
 
 pub const UTTERANCE_PATH: &str = "/v1/voice/utterance";
 pub const RESULT_PATH: &str = "/v1/voice/result";
-pub const UPDATES_PATH: &str = "/v1/voice/updates";
 
 #[derive(Debug, thiserror::Error)]
 pub enum GatewayError {
@@ -112,33 +108,6 @@ impl Gateway {
             }))
     }
 
-    pub async fn updates(
-        &self,
-        after_seq: Option<i64>,
-        wait_seconds: u64,
-    ) -> Result<UpdatesResponse, GatewayError> {
-        let wait = wait_seconds.max(1);
-        let body = UpdatesRequest {
-            after_seq,
-            wait_seconds: Some(i32::try_from(wait).unwrap_or(i32::MAX)),
-        };
-        let value = self
-            .post(
-                UPDATES_PATH,
-                &body,
-                self.timeout + Duration::from_secs(wait),
-            )
-            .await?;
-        Ok(value
-            .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or(UpdatesResponse {
-                cursor: None,
-                items: Vec::new(),
-                status: None,
-                speech: None,
-            }))
-    }
-
     async fn post<B>(
         &self,
         path: &str,
@@ -212,7 +181,6 @@ mod tests {
         Router::new()
             .route("/v1/voice/utterance", post(utterance))
             .route("/v1/voice/result", post(result))
-            .route("/v1/voice/updates", post(updates))
             .with_state(calls)
     }
 
@@ -241,11 +209,6 @@ mod tests {
         Json(json!({"status": "done", "speech": "Готово.", "completedSeq": 9}))
     }
 
-    async fn updates(Json(body): Json<Value>) -> Json<Value> {
-        assert_eq!(body["waitSeconds"], 3);
-        Json(json!({"cursor": 12, "items": [{"seq": 11, "spoken": "Готово."}]}))
-    }
-
     #[tokio::test]
     async fn utterance_posts_text_profile_and_bearer() {
         let calls: Calls = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -262,15 +225,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn result_and_updates_decode_the_typed_contract() {
+    async fn result_decodes_the_typed_contract() {
         let calls: Calls = Arc::new(std::sync::Mutex::new(Vec::new()));
         let base = serve(voice_app(calls)).await;
         let gateway = client(&base);
         let result = gateway.result("thr_1", 7, 1).await.expect("result");
         assert_eq!(result.completed_seq, Some(9));
-        let updates = gateway.updates(None, 3).await.expect("updates");
-        assert_eq!(updates.cursor, Some(12));
-        assert_eq!(updates.items[0].spoken, "Готово.");
     }
 
     #[tokio::test]

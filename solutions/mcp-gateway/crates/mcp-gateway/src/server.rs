@@ -405,7 +405,6 @@ fn route_of(path: &str) -> &str {
         "/mcp" => "/mcp",
         "/v1/voice/utterance" => "/v1/voice/utterance",
         "/v1/voice/result" => "/v1/voice/result",
-        "/v1/voice/updates" => "/v1/voice/updates",
         "/v1/voice/state" => "/v1/voice/state",
         "/v1/system/summary" => "/v1/system/summary",
         "/v1/system/hosts" => "/v1/system/hosts",

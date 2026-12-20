@@ -90,6 +90,7 @@ impl Controller {
             self.session.announcing(),
             self.timers_ha.ringing(),
             self.session.closing_earcon(),
+            self.thinking.is_playing(),
         );
         if self.media.set_ducked(want) {
             self.apply_gains();
@@ -119,6 +120,9 @@ impl Controller {
 
     pub(super) fn set_muted(&mut self, m: bool) {
         self.st.muted = m;
+        if m {
+            self.interrupt_thinking_cue();
+        }
         self.deps.mixer.set_muted(m);
         self.apply_gains();
         if let Some(ss) = &self.deps.sendspin {

@@ -78,7 +78,7 @@ mcp-gateway --ssh bb@CT103--> /usr/local/bin/bb-dispatch
 живут только на CT. Контракт плагина — `solutions/bb-home-dispatcher/README.md`.
 
 Мост: stdin — один JSON ≤ 16 KiB с `method` из `targets`, `status`,
-`validate_spawn`, `spawn`, `send`, `turn_result`, `updates`, `stop`; stdout — ответ
+`validate_spawn`, `spawn`, `send`, `turn_result`, `stop`, `compact`; stdout — ответ
 плагина или `{"ok":false,"code":…,"speech":…}`. Exit: `0` плагин ответил
 (даже 4xx/5xx), `1` транспорт (`bridge_error`), `2` отказ без обращения к bb
 (`body_too_large`, `unknown_method`, `invalid_request`), `3` мост не настроен.
@@ -110,7 +110,7 @@ mcp-gateway --ssh bb@CT103--> /usr/local/bin/bb-dispatch
    `bb plugin config home-dispatcher set hmacSecret '<random>'` и то же
    значение в `…/hmac`. Значения не выводить.
 5. `bb plugin config home-dispatcher set permissionMode auto` (`auto` или
-   `accept-edits`, `full` отклоняется), `workerLimit`, `dispatcherThreadId`.
+   `accept-edits`, `full` отклоняется) и `workerLimit`.
    Провайдеры и машины задаёт плагин `profiles`
    (`bb profiles providers …`, `bb profiles machines …`).
 6. Проверка с K3s-узла:

@@ -8,8 +8,7 @@ use jiff::Timestamp;
 use mcp_gateway::bb::SpawnAction;
 use mcp_gateway::bb::{
     BbApi, BbFuture, Error as BbError, SendRequest, SendResult, SpawnRequest, SpawnResult,
-    StatusQuery, StatusResult, Targets, TurnResultRequest, TurnResultResult, UpdatesRequest,
-    UpdatesResult,
+    StatusQuery, StatusResult, Targets, TurnResultRequest, TurnResultResult,
 };
 use mcp_gateway::domain::clock::{Clock, FixedClock};
 use mcp_gateway::domain::state::{AgentMode, KeyedStore, PendingStore};
@@ -65,8 +64,6 @@ struct FakeVoice {
     send_error: Mutex<Option<BbError>>,
     turns: Mutex<VecDeque<TurnResultResult>>,
     turn_error: Mutex<Option<BbError>>,
-    updates: Mutex<VecDeque<UpdatesResult>>,
-    updates_error: Mutex<Option<BbError>>,
 }
 
 impl BbApi for FakeVoice {
@@ -121,23 +118,6 @@ impl BbApi for FakeVoice {
             }))
         })
     }
-
-    fn updates(&self, _request: UpdatesRequest) -> BbFuture<'_, Result<UpdatesResult, BbError>> {
-        Box::pin(async move {
-            if let Some(error) = self.updates_error.lock().expect("updates").clone() {
-                return Err(error);
-            }
-            Ok(self
-                .updates
-                .lock()
-                .expect("updates")
-                .pop_front()
-                .unwrap_or(UpdatesResult {
-                    cursor: 0,
-                    items: Vec::new(),
-                }))
-        })
-    }
 }
 
 struct VoiceWorld {
@@ -184,14 +164,12 @@ fn base_deps(clock: Arc<dyn Clock>) -> Arc<Deps> {
 fn voice_options(
     fake: Arc<FakeVoice>,
     mode: Arc<AgentMode>,
-    work_thread: &str,
     limiter: Arc<dyn voice::Limiter>,
     clock: Arc<dyn Clock>,
 ) -> voice::Options {
     let dispatcher: Arc<dyn voice::Dispatcher> = fake;
     voice::Options {
         dispatcher,
-        work_thread_id: work_thread.to_owned(),
         routes: voice::ProfileRoutes::parse(voice::DEFAULT_PROFILE_ROUTES).expect("routes"),
         mode,
         metrics: Arc::new(Metrics::new()),
@@ -199,18 +177,12 @@ fn voice_options(
         limiter,
         poll_interval: Duration::from_millis(1),
         max_wait: Duration::from_secs(1),
-        updates_wait: Duration::from_secs(1),
     }
 }
 
 fn scenario_router(scenario: &str, worlds: &Worlds) -> Router {
     let fake = Arc::new(FakeVoice::default());
     let mode = Arc::new(AgentMode::new());
-    let work_thread = if scenario == "voice_work_missing" {
-        ""
-    } else {
-        "thr_work"
-    };
     let limiter: Arc<dyn voice::Limiter> = if scenario == "voice_rate_limit" {
         Arc::new(OnceLimiter {
             remaining: AtomicUsize::new(1),
@@ -241,21 +213,6 @@ fn scenario_router(scenario: &str, worlds: &Worlds) -> Router {
             *fake.turn_error.lock().expect("turns") =
                 Some(BbError::new("bridge_error", "Сервер агентов недоступен."));
         }
-        "voice_updates" => {
-            let mut updates = fake.updates.lock().expect("updates");
-            updates.push_back(UpdatesResult {
-                cursor: 12,
-                items: Vec::new(),
-            });
-            updates.push_back(UpdatesResult {
-                cursor: 12,
-                items: Vec::new(),
-            });
-        }
-        "voice_updates_errors" => {
-            *fake.updates_error.lock().expect("updates") =
-                Some(BbError::new("bridge_error", "Сервер агентов недоступен."));
-        }
         _ => {}
     }
     worlds.lock().expect("worlds").insert(
@@ -270,7 +227,7 @@ fn scenario_router(scenario: &str, worlds: &Worlds) -> Router {
     let deps = base_deps(Arc::new(FixedClock::new(
         "2026-11-01T12:00:00Z".parse().expect("clock"),
     )));
-    let options = voice_options(fake, mode, work_thread, limiter, clock);
+    let options = voice_options(fake, mode, limiter, clock);
     let voice = voice::router(options);
     server::router(server::Options {
         system: None,
@@ -298,30 +255,9 @@ fn before_step(scenario: &str, step: usize, worlds: &Worlds) {
             world.mode.enter("thr_agent");
         }
         ("voice_utterance_routes", 10) => {
+            world.mode.enter("thr_agent");
             *world.fake.send_error.lock().expect("send") =
                 Some(BbError::new("bridge_error", "Сервер агентов недоступен."));
-        }
-        ("voice_updates", 3) => {
-            world
-                .fake
-                .updates
-                .lock()
-                .expect("updates")
-                .push_back(UpdatesResult {
-                    cursor: 42,
-                    items: vec![
-                        mcp_gateway::bb::UpdateItem {
-                            seq: 40,
-                            spoken: "Первый ответ.".to_owned(),
-                            completed_at: Some(1_700_000_000_000),
-                        },
-                        mcp_gateway::bb::UpdateItem {
-                            seq: 41,
-                            spoken: "Второй ответ.".to_owned(),
-                            completed_at: None,
-                        },
-                    ],
-                });
         }
         ("voice_state", 5) => world.mode.exit(),
         _ => {}
@@ -352,7 +288,7 @@ async fn voice_contract_fixtures() {
     )
     .await
     .expect("voice contract fixtures");
-    assert_eq!(scenarios, 8, "replayed {scenarios} scenarios");
+    assert_eq!(scenarios, 5, "replayed {scenarios} scenarios");
 }
 
 #[tokio::test]
@@ -369,6 +305,7 @@ async fn the_real_voice_proxy_client_sees_completed_seq() {
             ..TurnResultResult::default()
         });
     let mode = Arc::new(AgentMode::new());
+    mode.enter("thr_agent");
     let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(
         "2026-11-01T12:00:00Z".parse().expect("clock"),
     ));
@@ -376,7 +313,6 @@ async fn the_real_voice_proxy_client_sees_completed_seq() {
     let voice = voice::router(voice_options(
         Arc::clone(&fake),
         Arc::clone(&mode),
-        "thr_work",
         Arc::new(voice::AllowAll),
         clock,
     ));
@@ -410,15 +346,15 @@ async fn the_real_voice_proxy_client_sees_completed_seq() {
     )
     .expect("client");
     let utterance = gateway
-        .utterance("почини тесты", Profile::Work)
+        .utterance("почини тесты", Profile::Personal)
         .await
         .expect("utterance");
     assert_eq!(utterance.route, Route::Bb);
-    assert_eq!(utterance.thread_id.as_deref(), Some("thr_work"));
+    assert_eq!(utterance.thread_id.as_deref(), Some("thr_agent"));
     assert_eq!(utterance.after_seq, Some(42));
     assert_eq!(utterance.ok, Some(true));
 
-    let result = gateway.result("thr_work", 42, 1).await.expect("result");
+    let result = gateway.result("thr_agent", 42, 1).await.expect("result");
     assert_eq!(result.status, "idle");
     assert_eq!(result.completed_seq, Some(77));
     assert_eq!(result.speech.as_deref(), Some("Готово, тесты починены."));

@@ -74,7 +74,7 @@ OpenBao paths (procedure and map — `docs/SECRETS.md`), all under
 Generate new tokens with `openssl rand -hex 32` straight into OpenBao; never
 print values. `flux-app-settings` keys used here: `LAN_CIDR`, `NODE_LAN_IP`,
 `HAOS_IP`, `STATION_IP`, `BB_CT_IP`, `BB_PROJECT_STATION_LAB`,
-`BB_PROJECT_ENGLISH_NOTES`, `BB_DISPATCHER_THREAD_ID`.
+`BB_PROJECT_ENGLISH_NOTES`.
 
 bb group: only `profile == personal` threads are ever exposed. Voice routes come
 from `MCP_VOICE_PROFILE_ROUTES` (`personal=assistant_agent_mode,work=assistant`):

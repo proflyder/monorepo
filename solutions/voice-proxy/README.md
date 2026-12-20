@@ -141,20 +141,6 @@ Announcement channel:
   `{start_message, preannounce:false}`, which speaks and then keeps listening;
 * if that call fails, the script is tried, so the answer is never lost.
 
-## Dispatcher updates
-
-Turns the owner did not start by voice arrive on `/v1/voice/updates`. The poller
-bootstraps without history (cursor only), then long-polls with the cursor and a
-25 s wait. Errors back off 2 s → 60 s and never speak or reach the assistant.
-
-* **Queue on:** every non-owner item with non-empty `spoken` is enqueued to
-  `voice-work` regardless of the current speaker profile. An item older than
-  `VOICE_ANNOUNCE_TTL` is skipped. On bootstrap the cursor is rewound by
-  `VOICE_UPDATES_RESCAN` (300), so a restart re-enqueues recent
-  completions; the idempotency key drops duplicates.
-* **Queue off:** the profile is re-read (no cache) and the whole batch is joined
-  into one utterance, spoken only in the work profile.
-
 ## Durable announcement queue
 
 The queue needs `VOICE_SCHEDULER_URL`+token and `VOICE_QUEUE` ≠ 0; the
@@ -213,9 +199,6 @@ is **unset**, not when it is set to an empty string.
 | `VOICE_RESULT_TIMEOUT` | `900` | Result long-poll budget, seconds |
 | `VOICE_RESULT_RETRY` | `2` | Result retry pause, seconds |
 | `VOICE_RESULT_WAIT` | `25` | Result long-poll wait, seconds |
-| `VOICE_UPDATES` | `1` | Dispatcher updates poller; `0/false/no/off` disables |
-| `VOICE_UPDATES_RETRY` | `2` | Updates retry minimum, seconds |
-| `VOICE_UPDATES_RESCAN` | `300` | Bootstrap rescan window with the queue on |
 | `VOICE_ANNOUNCE_MAX_CHARS` | `200` | Announcement truncation limit |
 | `VOICE_ANNOUNCE_SCRIPT` | `script.schedule_announce` | Statement announcement script |
 | `VOICE_SATELLITE` | `assist_satellite.iandeks_stantsiia_midi_assist_satellite` | Satellite entity |
@@ -243,8 +226,8 @@ voice-proxy -healthcheck   # load config, then GET <personal upstream>/v1/models
 voice-proxy -status        # redacted JSON summary; never a token value
 ```
 
-`-status` reports `routing_enabled`, `updates_enabled`, `queue_enabled`,
-`queue_consumer_enabled`, the profile/announce entity ids, the rescan and TTL
+`-status` reports `routing_enabled`, `queue_enabled`,
+`queue_consumer_enabled`, the profile/announce entity ids, the TTL
 settings, the result budget and whether each token is configured. It never
 prints a token value.
 
@@ -256,7 +239,7 @@ profile, counts and timings only — never recognised speech.
 
 `crates/voice-proxy/src`: `domain/` is pure logic without I/O (sanitize,
 cancel, profile, routing table, announce shaping, queue payload, clock);
-`services/` holds HA, gateway, router, late answers, updates poller and the
+`services/` holds HA, gateway, router, late answers and the
 durable queue; `api` is the axum surface; `config` the env contract. Clock and
 token sources are injected, so the domain is deterministic in tests.
 `home-worker` owns the lease → handle → ack loop; the consumer supplies a

@@ -4,6 +4,28 @@ use crate::pb::msg;
 use crate::pb::*;
 
 pub const FOLLOWUP_DURATION_MAX_S: u32 = 10;
+pub const SPEECH_GAIN_MIN_DB: i32 = -12;
+pub const SPEECH_GAIN_MAX_DB: i32 = 12;
+pub const THINKING_SOUND_OFF: &str = "Off";
+pub const THINKING_SOUND_LABELS: [&str; 7] = [
+    THINKING_SOUND_OFF,
+    "Triplet",
+    "Knock",
+    "Bamboo",
+    "Radar",
+    "Pixel",
+    "Rise",
+];
+
+pub fn thinking_sound_options() -> &'static [String] {
+    static OPTIONS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        THINKING_SOUND_LABELS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect()
+    });
+    &OPTIONS
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EntityKey(pub u32);
@@ -64,6 +86,8 @@ pub mod key {
     pub const TEXT_BLUETOOTH: EntityKey = EntityKey(45);
     pub const ACTION_BT: EntityKey = EntityKey(46);
     pub const TEXT_MOTION_ALLOW: EntityKey = EntityKey(47);
+    pub const NUMBER_SPEECH_GAIN: EntityKey = EntityKey(48);
+    pub const SELECT_THINKING_SOUND: EntityKey = EntityKey(49);
 }
 
 pub const VOICE_FEATURES: u32 = 1 | 4 | 8 | 16 | 32;
@@ -106,6 +130,7 @@ pub enum OptionSet {
     ClockMusic,
     VoiceColors,
     ZigbeeModes,
+    ThinkingSounds,
 }
 
 impl OptionSet {
@@ -117,6 +142,7 @@ impl OptionSet {
             Self::ClockMusic => opts.clock_music_styles,
             Self::VoiceColors => opts.voice_colors,
             Self::ZigbeeModes => opts.zigbee_modes,
+            Self::ThinkingSounds => thinking_sound_options(),
         }
     }
 }
@@ -324,6 +350,7 @@ id_enum!(NumberId {
     FollowupDuration = 4 => NUMBER_FOLLOWUP_DURATION,
     AnnounceVolume = 5 => NUMBER_ANNOUNCE_VOLUME,
     MicGain = 6 => NUMBER_MIC_GAIN,
+    SpeechGain = 7 => NUMBER_SPEECH_GAIN,
 });
 
 id_enum!(TextId {
@@ -338,6 +365,7 @@ id_enum!(SelectId {
     CaseColor = 4 => SELECT_CASE_COLOR,
     ClockMusic = 5 => SELECT_CLOCK_MUSIC,
     VoiceColor = 6 => SELECT_VOICE_COLOR,
+    ThinkingSound = 7 => SELECT_THINKING_SOUND,
 });
 
 id_enum!(ButtonId {
@@ -575,6 +603,19 @@ pub const ENTITIES: &[EntityDef] = &[
         Capability::Always,
     ),
     ent(
+        key::NUMBER_SPEECH_GAIN,
+        EntityKind::Number {
+            min: SPEECH_GAIN_MIN_DB as f32,
+            max: SPEECH_GAIN_MAX_DB as f32,
+            step: 1.0,
+            unit: "dB",
+        },
+        "assist_response_gain",
+        "Assist response gain",
+        Some("mdi:account-voice"),
+        Capability::Always,
+    ),
+    ent(
         key::SELECT_MUSIC_VIZ,
         EntityKind::Select {
             options: OptionSet::MusicStyles,
@@ -606,6 +647,17 @@ pub const ENTITIES: &[EntityDef] = &[
         "Voice color",
         Some("mdi:circle"),
         Capability::VoiceColors,
+    ),
+    ent(
+        key::SELECT_THINKING_SOUND,
+        EntityKind::Select {
+            options: OptionSet::ThinkingSounds,
+            category: Category::Config,
+        },
+        "thinking_sound",
+        "Thinking sound",
+        Some("mdi:timer-sand"),
+        Capability::Always,
     ),
     ent(
         key::SELECT_CLOCK_MUSIC,
@@ -931,11 +983,13 @@ pub const REPLAY_ORDER: &[EntityKey] = &[
     key::SELECT_MUSIC_VIZ,
     key::SELECT_CASE_COLOR,
     key::SELECT_VOICE_COLOR,
+    key::SELECT_THINKING_SOUND,
     key::SELECT_CLOCK_MUSIC,
     key::SELECT_ZIGBEE_MODE,
     key::TEXT_ZIGBEE,
     key::NUMBER_ANNOUNCE_VOLUME,
     key::NUMBER_MIC_GAIN,
+    key::NUMBER_SPEECH_GAIN,
     key::TEXT_BLUETOOTH,
 ];
 

@@ -14,7 +14,7 @@ MCP client (agent-host, IDE, agent)          voice proxy
         │      ── infra.report → Telegram Bot API (фиксированный получатель)
         │      ── bb.read      → bb home-dispatcher: status тредов (личный профиль)
         │      ── bb.act       → bb home-dispatcher: prepare/confirm/cancel spawn
-        │      ── /v1/voice/*  → маршрутизация речи: ассистент, рабочий тред, агент
+        │      ── /v1/voice/*  → маршрутизация речи: ассистент, агент
         ▼
   /healthz  /readyz  /metrics
 
@@ -182,7 +182,6 @@ Markdown-подмножество для Telegram и приложения (ег�
 |---|---|
 | `POST /v1/voice/utterance {text, profile}` | Маршрутизация одной фразы. |
 | `POST /v1/voice/result {threadId, afterSeq, waitSeconds}` | Long-poll `turn_result` (≤25 с), ответ `{status, speech}` или `{status:"running"}`. |
-| `POST /v1/voice/updates {afterSeq?, waitSeconds?}` | Обновления тредa-диспетчера: завершённые ходы с `initiator` `system`/`agent`, ответ `{cursor, items:[{seq, spoken}]}`. Без `afterSeq` — только `cursor` для bootstrap. Один вызов bb ограничен 10 с (ниже SSH-таймаута); прокси продолжает с полученным `cursor`. |
 | `GET /v1/voice/state` | `{agentMode, threadId?}` для отладки. |
 
 Маршруты utterance, по порядку:
@@ -190,17 +189,14 @@ Markdown-подмножество для Telegram и приложения (ег�
 1. фраза выхода («выйди из режима агента», «выключи режим агента», «закончи
    разговор с агентом») — целиком, не подстрокой — выключает режим и отвечает
    `{route:"local", speech:"Выключил режим агента."}`; прокси не форвардит её;
-2. `profile == work` → `send` в постоянный рабочий тред
-   (`MCP_BB_DISPATCHER_THREAD_ID`), `speech:"Передал в рабочий тред."` — даже
-   если режим агента включён; режим при этом не сбрасывается и продолжит
-   действовать при возврате в личный профиль;
-3. `profile == personal` и включён режим агента → `send` в активный тред,
-   `{route:"bb", threadId, afterSeq, speech:"Передал агенту."}`;
-4. иначе → `{route:"assistant"}` (proxy сам зовёт экземпляр профиля).
+2. `profile == personal` и включён режим агента → `send` в активный тред,
+   `{route:"bb", threadId, afterSeq, speech:"Передал агенту."}`; поздний ответ
+   прокси забирает через `/v1/voice/result` по этим `threadId`/`afterSeq`;
+3. иначе → `{route:"assistant"}` (proxy сам зовёт экземпляр профиля).
 
 Ошибка bb всегда остаётся на `route:"bb"` с `ok:false` и короткой фразой.
-Для `profile == work` возврат `assistant` при ошибке запрещён (fail-closed), как и
-работа без настроенного рабочего треда. Режим агента — только возможность
+`profile == work` всегда получает `{route:"assistant"}` (рабочий экземпляр
+agent-host), даже если режим агента включён; режим при этом не сбрасывается. Режим агента — только возможность
 личного профиля; фраза выхода из него работает в любом профиле. Состояние
 режима — in-memory, один активный тред, исчезает при рестарте (это routing
 hint, не конфигурация).
@@ -457,9 +453,10 @@ Read-only экран «Ассистент» Android-приложения (вхо
 
 Голос: `MCP_VOICE_PROFILE_ROUTES` (`profile=route,...`): `assistant` —
 ответ `route=assistant` (voice-proxy выбирает экземпляр сам), `assistant_agent_mode`
-— то же, но действует режим агента bb, `thread` — фраза в
-`MCP_BB_DISPATCHER_THREAD_ID`. По умолчанию
-`personal=assistant_agent_mode,work=thread`; деплой ставит `work=assistant`.
+— то же, но действует режим агента bb. По умолчанию и в деплое
+`personal=assistant_agent_mode,work=assistant`. Старое значение `thread`
+больше не принимается; лишняя переменная `MCP_BB_DISPATCHER_THREAD_ID`
+игнорируется.
 
 ## Контракт ответа
 
@@ -505,7 +502,6 @@ Read-only экран «Ассистент» Android-приложения (вхо
 | `MCP_BB_KNOWN_HOSTS_FILE` | для bb/voice | — | Pinned host key bb-хоста. |
 | `MCP_BB_TIMEOUT` | нет | `15s` | Таймаут одного SSH-вызова (1s–60s). |
 | `MCP_BB_TARGETS_FILE` | для `bb.act` | — | Allowlist личных проектов и spoken-алиасов. |
-| `MCP_BB_DISPATCHER_THREAD_ID` | для voice | — | Постоянный рабочий тред для `profile=work`. |
 | `MCP_VOICE_TOKEN_FILE` | нет | — | Включает `/v1/voice/*`; токен обязан отличаться от MCP-токена. |
 | `MCP_SCHEDULER_URL` | для `time` | — | База `home.v1.SchedulerService`, например `http://scheduler.home-assistant.svc.cluster.local:8098`. |
 | `MCP_SCHEDULER_SERVICE_TOKEN_FILE` | для `time`/app | — | обязательный service-token планировщика (`scheduler-auth#service_token`). |

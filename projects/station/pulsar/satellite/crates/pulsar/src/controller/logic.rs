@@ -343,8 +343,9 @@ pub fn want_duck(
     announcing: bool,
     timer_ringing: bool,
     closing_earcon: bool,
+    thinking_sound: bool,
 ) -> bool {
-    phase != Phase::Idle || announcing || timer_ringing || closing_earcon
+    phase != Phase::Idle || announcing || timer_ringing || closing_earcon || thinking_sound
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

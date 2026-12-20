@@ -40,7 +40,7 @@ spec:
         app.kubernetes.io/name: mcp-gateway
       annotations:
         # Content-addressed: identical rendered content keeps the pod template.
-        proflyder.dev/rollout: bd1a9510222d
+        proflyder.dev/rollout: 764bf6a21df0
     spec:
       enableServiceLinks: false
       serviceAccountName: mcp-gateway
@@ -103,8 +103,6 @@ spec:
               value: /run/secrets/mcp-gateway-bb-ssh/known_hosts
             - name: MCP_BB_TARGETS_FILE
               value: /etc/mcp-gateway/bb-targets.yaml
-            - name: MCP_BB_DISPATCHER_THREAD_ID
-              value: "thr_0000000000000002"
             # Voice entry point: a separate bearer token, never the MCP token.
             - name: MCP_VOICE_TOKEN_FILE
               value: /run/secrets/mcp-gateway-voice/token
