@@ -7,30 +7,6 @@ on:
         description: Unit id from platform/ci/units.mjs
         required: true
         type: string
-      kind:
-        description: Check kind (bazel or python)
-        required: false
-        default: bazel
-        type: string
-      test_targets:
-        description: Space separated Bazel test targets owned by the unit
-        required: false
-        default: ""
-        type: string
-      build_targets:
-        description: Space separated Bazel build targets owned by the unit
-        required: false
-        default: ""
-        type: string
-      artifact:
-        description: Path of the build artifact to upload (empty to skip)
-        required: false
-        default: ""
-        type: string
-      artifact_name:
-        required: false
-        default: ""
-        type: string
       suites:
         description: Space separated Python suite directories (kind python)
         required: false
@@ -97,7 +73,7 @@ env:
 
 jobs:
   unit:
-    name: ${{ inputs.kind }} / ${{ inputs.unit }}
+    name: python / ${{ inputs.unit }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     permissions:
@@ -114,12 +90,13 @@ jobs:
         uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b
         with:
           version: 2026.11.3
-          install_args: ${{ inputs.kind == 'python' && 'python node' || 'node' }}
+          install_args: python node
           cache: true
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
 
       - name: Restore the Bazel disk cache
         id: disk-cache
-        if: inputs.kind == 'bazel' || inputs.images != ''
+        if: inputs.images != ''
         background: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -131,7 +108,7 @@ jobs:
             bazel-rust-${{ runner.os }}-
 
       - uses: bazel-contrib/setup-bazel@104e3eea9447cdaa4b00d0fb46191a3985d26ab3
-        if: inputs.kind == 'bazel' || inputs.images != ''
+        if: inputs.images != ''
         with:
           bazelisk-version: "1.30.0"
           bazelisk-cache: true
@@ -140,7 +117,7 @@ jobs:
 
       - name: Restore the Bazel repository cache
         id: bazel-repo
-        if: inputs.kind == 'bazel' || inputs.images != ''
+        if: inputs.images != ''
         background: true
         uses: ./.github/actions/bazel-repository-cache
         with:
@@ -159,51 +136,12 @@ jobs:
         wait-all:
 
       - name: Install Python test dependencies
-        if: inputs.kind == 'python'
         run: |
           python3 -m pip install --upgrade pip
           python3 -m pip install -r requirements-test.txt
 
-      - name: bazel ${{ inputs.test_targets != '' && 'test' || 'build' }} ${{ inputs.unit }} (keep going, every target)
-        id: bazel
-        if: inputs.kind == 'bazel' && (inputs.build_targets != '' || inputs.test_targets != '')
-        continue-on-error: true
-        env:
-          BAZEL_BUILD_TARGETS: ${{ inputs.build_targets }}
-          BAZEL_TEST_TARGETS: ${{ inputs.test_targets }}
-          BAZEL_EXTRA_ARGS: >-
-            ${{ inputs.images != '' && '--platforms=//platform/bazel:linux_amd64' || '' }}
-            --build_event_json_file=${{ runner.temp }}/bazel-events.json
-          UNIT: ${{ inputs.unit }}
-        run: mise run ci:unit "$UNIT"
-
-      - name: Report every failing build, test, clippy and rustfmt target
-        if: steps.bazel.outcome != 'skipped'
-        env:
-          UNIT: ${{ inputs.unit }}
-          BAZEL_OUTCOME: ${{ steps.bazel.outcome }}
-          BAZEL_EVENTS: ${{ runner.temp }}/bazel-events.json
-        run: |
-          set -uo pipefail
-          status=0
-          node platform/ci/bazel_report.mjs --events "$BAZEL_EVENTS" --title "bazel / $UNIT" || status=1
-          if [[ "$BAZEL_OUTCOME" != "success" ]]; then
-            echo "::error title=bazel / $UNIT::bazel finished with $BAZEL_OUTCOME"
-            status=1
-          fi
-          exit "$status"
-
       - name: test ${{ inputs.unit }}
-        if: inputs.kind == 'python'
         run: mise run test ${{ inputs.unit }}
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: inputs.kind == 'bazel' && inputs.artifact != '' && inputs.build_targets != ''
-        with:
-          name: ${{ inputs.artifact_name }}
-          path: ${{ inputs.artifact }}
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Build images
         if: inputs.images != ''
@@ -225,7 +163,7 @@ jobs:
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: >-
-          (inputs.kind == 'bazel' || inputs.images != '') &&
+          inputs.images != '' &&
           inputs.save_cache &&
           github.ref == 'refs/heads/develop'
         with:

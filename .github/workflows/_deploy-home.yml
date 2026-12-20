@@ -195,6 +195,7 @@ jobs:
           ')
           echo "warming ${#rust_targets[@]} Rust targets"
           bazel build --keep_going \
+            --platforms=//platform/bazel:linux_amd64 \
             "${rust_targets[@]}" \
             --experimental_disk_cache_gc_max_size=3G
 

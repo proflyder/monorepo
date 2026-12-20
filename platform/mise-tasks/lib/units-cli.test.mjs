@@ -16,6 +16,8 @@ import {
   runCommands,
   foreignTestsQuery,
   ciPlan,
+  ciUnionPlan,
+  runCiUnion,
   isTargetPattern,
   runCi,
   suggestIds,
@@ -427,4 +429,39 @@ test("runCi honours the CI target lists and fails when the query fails", () => {
       }
     }
   }
+});
+
+test("ciUnionPlan merges the targets of several units into one call", () => {
+  const plan = ciUnionPlan([byId("proto"), byId("roots-only"), byId("proto")]);
+  assert.equal(plan.command, "test");
+  assert.deepEqual(plan.config, []);
+  assert.deepEqual(plan.tests, [
+    "//packages/rust/home-proto:unit_tests",
+    "//solutions/voice-proxy/crates/voice-proxy:unit_tests",
+  ]);
+  assert.deepEqual(plan.patternBuilds, ["//packages/proto/..."]);
+  assert.throws(() => ciUnionPlan([]), /at least one unit/);
+  assert.throws(() => ciUnionPlan([byId("proto"), byId("app-one")]), /different Bazel configs/);
+});
+
+test("runCiUnion runs one keep-going bazel test over every test under the patterns", () => {
+  const calls = [];
+  let targets = "";
+  const spawn = (command, args) => {
+    calls.push([command, ...args]);
+    const file = args.find((arg) => arg.startsWith("--target_pattern_file=")).split("=")[1];
+    targets = fs.readFileSync(file, "utf8");
+    return { status: 3 };
+  };
+  const status = runCiUnion([byId("proto"), byId("roots-only")], { spawn, log: { write: () => {} } });
+  assert.equal(status, 3);
+  assert.equal(calls.length, 1, "no foreign-test query: tests under the patterns run");
+  assert.equal(calls[0][1], "test");
+  assert.ok(calls[0].includes("--keep_going"));
+  assert.ok(calls[0].includes("--build_tests_only=false"));
+  assert.equal(
+    targets,
+    "//packages/rust/home-proto:unit_tests\n//solutions/voice-proxy/crates/voice-proxy:unit_tests\n" +
+      "//packages/proto/...\n",
+  );
 });

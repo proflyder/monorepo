@@ -27,6 +27,7 @@ jobs:
           version: 2026.11.4
           install_args: "python node shellcheck gitleaks actionlint kubectl"
           cache: true
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
 
       - name: Install test dependencies
         run: |

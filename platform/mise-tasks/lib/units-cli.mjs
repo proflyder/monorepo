@@ -379,8 +379,34 @@ export function ciPlan(unit) {
   };
 }
 
+export function ciUnionPlan(selected) {
+  if (!selected.length) {
+    throw new Error("ci-union needs at least one unit id");
+  }
+  const plans = selected.map((unit) => ({ unit, plan: ciPlan(unit) }));
+  const configs = new Set(plans.map(({ plan }) => plan.config.join(" ")));
+  if (configs.size > 1) {
+    throw new Error(
+      `units ${selected.map((unit) => unit.id).join(" ")} need different Bazel configs; ` +
+        "one Bazel call cannot serve them",
+    );
+  }
+  const union = (key) => [...new Set(plans.flatMap(({ plan }) => plan[key]))];
+  const tests = union("tests");
+  return {
+    command: tests.length ? "test" : "build",
+    config: plans[0].plan.config,
+    tests,
+    explicitBuilds: union("explicitBuilds"),
+    patternBuilds: union("patternBuilds"),
+  };
+}
+
 export function ciCommand(plan, foreignTests, patternFile) {
   const args = [plan.command, ...plan.config, ...bazelExtraArgs(), "--keep_going"];
+  if (plan.command === "test") {
+    args.push("--build_tests_only=false");
+  }
   if (plan.command === "test") {
     args.push("--test_output=errors");
   }
@@ -393,10 +419,25 @@ export function ciCommand(plan, foreignTests, patternFile) {
   return { command: "bazel", args, cwd: ROOT, patterns };
 }
 
-export function runCi(unit, { spawn = spawnSync, log = process.stderr } = {}) {
-  const plan = ciPlan(unit);
+export function runCi(unit, options = {}) {
+  return runCiPlan(ciPlan(unit), unit.id, options);
+}
+
+export function runCiUnion(selected, options = {}) {
+  const plan = ciUnionPlan(selected);
+  return runCiPlan(plan, selected.map((unit) => unit.id).join(" "), {
+    ...options,
+    runPatternTests: plan.command === "test",
+  });
+}
+
+export function runCiPlan(
+  plan,
+  label,
+  { spawn = spawnSync, log = process.stderr, runPatternTests = false } = {},
+) {
   let foreignTests = [];
-  if (plan.patternBuilds.length) {
+  if (plan.patternBuilds.length && !runPatternTests) {
     const query = spawn(
       "bazel",
       ["query", "--output=label", foreignTestsQuery(plan.patternBuilds, plan.tests)],
@@ -408,7 +449,7 @@ export function runCi(unit, { spawn = spawnSync, log = process.stderr } = {}) {
       },
     );
     if (query.error || query.status !== 0) {
-      log.write(`bazel query for the tests under the build targets of '${unit.id}' failed\n`);
+      log.write(`bazel query for the tests under the build targets of '${label}' failed\n`);
       return query.status || 1;
     }
     foreignTests = String(query.stdout).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -417,9 +458,11 @@ export function runCi(unit, { spawn = spawnSync, log = process.stderr } = {}) {
   try {
     const command = ciCommand(plan, foreignTests, path.join(directory, "targets.txt"));
     log.write(
-      `bazel ${plan.command} ${unit.id}: tests ${plan.tests.join(" ") || "(none)"}; ` +
+      `bazel ${plan.command} ${label}: tests ${plan.tests.join(" ") || "(none)"}; ` +
         `build ${[...plan.explicitBuilds, ...plan.patternBuilds].join(" ") || "(none)"}; ` +
-        `${foreignTests.length} test(s) under the build patterns are built, not run\n`,
+        (runPatternTests
+          ? "every test under the build patterns runs too\n"
+          : `${foreignTests.length} test(s) under the build patterns are built, not run\n`),
     );
     return runCommands([command], { spawn, log });
   } finally {
@@ -473,6 +516,9 @@ const USAGE = `Usage: units-cli.mjs <command>
   test [unit]    hermetic suite or one unit's CI test commands
   ci <unit>      one keep-going Bazel call: the unit's tests plus its build
                  targets (tests under build patterns are built, not run)
+  ci-union <unit...>
+                 one keep-going bazel test over the union of the units'
+                 targets; every test under their build patterns runs too
 
 Android units (and the whole-workspace build) pass --config=android, which
 activates platform/android/android.bazelrc.
@@ -506,6 +552,11 @@ export function main(argv = process.argv.slice(2)) {
           throw new Error("ci needs a unit id");
         }
         return runCi(findUnit(units(), rest[0]));
+      }
+      case "ci-union": {
+        const all = units();
+        const ids = rest.flatMap((value) => value.split(/[\s,]+/)).filter(Boolean);
+        return runCiUnion([...new Set(ids)].map((id) => findUnit(all, id)));
       }
       default:
         process.stderr.write(USAGE);

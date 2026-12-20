@@ -115,6 +115,8 @@ function runOutput(needs) {
   fs.writeFileSync(outputFile, "");
   process.env.NEEDS = JSON.stringify(needs);
   process.env.GITHUB_OUTPUT = outputFile;
+  const savedSummary = process.env.GITHUB_STEP_SUMMARY;
+  process.env.GITHUB_STEP_SUMMARY = "";
   const savedOutput = arguments[1];
   const log = console.log;
   console.log = () => {};
@@ -126,6 +128,8 @@ function runOutput(needs) {
     fs.rmSync(outputFile, { force: true });
     if (saved === undefined) delete process.env.NEEDS;
     else process.env.NEEDS = saved;
+    if (savedSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+    else process.env.GITHUB_STEP_SUMMARY = savedSummary;
     if (savedOutput === undefined) delete process.env.GITHUB_OUTPUT;
     else process.env.GITHUB_OUTPUT = savedOutput;
   }
@@ -156,4 +160,33 @@ test("gate: pipeline output names the failing jobs", () => {
 test("gate: a cancelled pipeline with no results reports red", () => {
   const result = runOutput({});
   assert.match(result.body, /^ok=false$/m);
+});
+
+test("gate: the summary lists every job and marks the failing ones", () => {
+  const outcome = ciGate.gate({
+    changes: { result: "success" },
+    "bazel-linux": { result: "failure" },
+    android: { result: "skipped" },
+  });
+  const summary = ciGate.summaryMarkdown(outcome);
+  assert.match(summary, /ci-ok: failing bazel-linux/);
+  assert.match(summary, /\| bazel-linux \| \*\*failure\*\* \|/);
+  assert.match(summary, /\| android \| skipped \|/);
+});
+
+test("gate: the github output also writes the step summary", () => {
+  const directory = fs.mkdtempSync(`${os.tmpdir()}/ci-gate-summary-`);
+  try {
+    const output = `${directory}/output`;
+    const summary = `${directory}/summary`;
+    ciGate.writeGithubOutput({
+      needs: { changes: { result: "success" }, "bazel-linux": { result: "success" } },
+      file: output,
+      log: () => {},
+      summaryFile: summary,
+    });
+    assert.match(fs.readFileSync(summary, "utf8"), /every job succeeded or was skipped/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });

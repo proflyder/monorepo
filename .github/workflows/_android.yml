@@ -91,6 +91,7 @@ jobs:
           version: 2026.11.4
           install_args: "node"
           cache: true
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
 
       - name: Restore the Bazel disk cache
         id: disk-cache

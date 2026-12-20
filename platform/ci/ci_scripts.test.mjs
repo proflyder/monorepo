@@ -25,7 +25,7 @@ function plan(changed) {
   const entries = affected.matrixEntries(result, config);
   return {
     result,
-    jobs: ["android", "unit", "js", "native"].reduce(
+    jobs: ["android", "bazel", "unit", "js", "native"].reduce(
       (total, key) => total + (entries[key]?.length ?? 0),
       0,
     ),

@@ -409,6 +409,7 @@ jobs:
         timeout-minutes: 3
         with:
           version: "0.14.1"
+          use-cache: ${{ inputs.save_cache }}
 
       - name: i386 C library (the Telink toolchain is 32-bit x86)
         id: i386
@@ -418,7 +419,7 @@ jobs:
       - name: Restore the radio toolchain and SDK
         id: radio-cache
         background: true
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ${{ inputs.workdir }}/radio/src
@@ -434,11 +435,20 @@ jobs:
         timeout-minutes: 3
         with:
           version: "0.14.1"
+          use-cache: ${{ inputs.save_cache }}
           mirror: https://pkg.hexops.org/zig
 
       - name: Build radio firmware
         working-directory: ${{ inputs.workdir }}
         run: radio/build.sh
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: inputs.save_cache && steps.radio-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ inputs.workdir }}/radio/src
+            ${{ inputs.workdir }}/radio/toolchain
+          key: pulsar-radio-${{ hashFiles(format('{0}/radio/build.sh', inputs.workdir), format('{0}/radio/sdk.patch', inputs.workdir)) }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -501,11 +511,12 @@ jobs:
         timeout-minutes: 3
         with:
           version: "0.14.1"
+          use-cache: ${{ inputs.save_cache }}
 
       - name: Restore the dropbear sources
         id: ssh-cache
         background: true
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ inputs.workdir }}/ssh/out/src
           key: pulsar-ssh-${{ hashFiles(format('{0}/ssh/build.sh', inputs.workdir)) }}
@@ -519,11 +530,18 @@ jobs:
         timeout-minutes: 3
         with:
           version: "0.14.1"
+          use-cache: ${{ inputs.save_cache }}
           mirror: https://pkg.hexops.org/zig
 
       - name: Build dropbear and sftp-server
         working-directory: ${{ inputs.workdir }}
         run: ssh/build.sh
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: inputs.save_cache && steps.ssh-cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ inputs.workdir }}/ssh/out/src
+          key: pulsar-ssh-${{ hashFiles(format('{0}/ssh/build.sh', inputs.workdir)) }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
