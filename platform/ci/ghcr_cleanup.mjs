@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import fs from "node:fs";
+import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
@@ -21,6 +22,10 @@ export const PROTECTED_TAGS = [
   /^v?\d+\.\d+\.\d+(?:[-+].*)?$/,
 ];
 export const PROTECTED_DIGESTS = [];
+export const PINS_BRANCH = "deploy/home-apps";
+export const PINS_PATH = "pins/home-app-images.yaml";
+export const IMAGE_POLICIES_PATH = "projects/home/kubernetes/flux/image-automation/policies/images.yaml";
+const PINNED_IMAGE = /ghcr\.io\/[A-Za-z0-9_.-]+\/([A-Za-z0-9_.-]+)@(sha256:[0-9a-f]{64})/g;
 export const EXCLUDED_PACKAGES = new Set();
 
 function packageName(repository) {
@@ -41,6 +46,101 @@ export function deployImagePackages(unitsConfig = config) {
     }
   }
   return names.sort();
+}
+
+export function pinnedDigests(text, source = PINS_BRANCH) {
+  const pins = new Map();
+  for (const match of String(text || "").matchAll(PINNED_IMAGE)) {
+    const [, name, digest] = match;
+    if (!pins.has(name)) {
+      pins.set(name, []);
+    }
+    if (!pins.get(name).some((entry) => entry.digest === digest)) {
+      pins.get(name).push({ digest, reason: `pinned in ${source}` });
+    }
+  }
+  return pins;
+}
+
+function scalar(raw) {
+  const value = String(raw || "").trim();
+  if (value.startsWith("'") && value.endsWith("'")) {
+    return value.slice(1, -1).replace(/''/g, "'");
+  }
+  if (value.startsWith('"') && value.endsWith('"')) {
+    return JSON.parse(value);
+  }
+  return value;
+}
+
+function field(doc, pattern) {
+  const match = pattern.exec(doc);
+  return match ? scalar(match[1]) : "";
+}
+
+export function imagePolicyPatterns(text) {
+  const repositories = new Map();
+  const policies = [];
+  for (const doc of String(text || "").split(/^---\s*$/m)) {
+    const kind = field(doc, /^kind:\s*(.+)$/m);
+    const name = field(doc, /^ {2}name:\s*(.+)$/m);
+    if (kind === "ImageRepository") {
+      repositories.set(name, packageName(field(doc, /^ {2}image:\s*(.+)$/m)));
+    } else if (kind === "ImagePolicy") {
+      policies.push({
+        repository: field(doc, /^ {4}name:\s*(.+)$/m),
+        pattern: field(doc, /^ {4}pattern:\s*(.+)$/m),
+      });
+    }
+  }
+  const patterns = new Map();
+  for (const policy of policies) {
+    const image = repositories.get(policy.repository);
+    if (!image || !policy.pattern) {
+      continue;
+    }
+    if (!patterns.has(image)) {
+      patterns.set(image, []);
+    }
+    patterns.get(image).push(new RegExp(policy.pattern));
+  }
+  return patterns;
+}
+
+function semverKey(tag) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(tag);
+  return match ? match.slice(1, 4).map(Number) : null;
+}
+
+function compareKeys(left, right) {
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] !== right[index]) {
+      return left[index] - right[index];
+    }
+  }
+  return 0;
+}
+
+export function policyLatestIds(versions, patterns = []) {
+  const ids = new Map();
+  for (const pattern of patterns) {
+    let best = null;
+    for (const version of versions) {
+      for (const tag of tagList(version)) {
+        const key = semverKey(tag);
+        if (!key || !pattern.test(tag)) {
+          continue;
+        }
+        if (!best || compareKeys(key, best.key) > 0) {
+          best = { key, tag, id: idKey(version) };
+        }
+      }
+    }
+    if (best) {
+      ids.set(best.id, best.tag);
+    }
+  }
+  return ids;
 }
 
 function tagList(version) {
@@ -102,7 +202,12 @@ function referrerSubject(tags) {
 
 export function planPackageCleanup(
   versions,
-  { now = Date.now(), keepDays = KEEP_DAYS, protectedDigests = PROTECTED_DIGESTS } = {},
+  {
+    now = Date.now(),
+    keepDays = KEEP_DAYS,
+    protectedDigests = PROTECTED_DIGESTS,
+    policyPatterns = [],
+  } = {},
 ) {
   const list = Array.isArray(versions) ? versions.filter(Boolean) : [];
   if (!list.length) {
@@ -138,6 +243,7 @@ export function planPackageCleanup(
 
   const decisions = new Array(list.length);
   const deletedDigests = new Set();
+  const policyLatest = policyLatestIds(list, policyPatterns);
 
   list.forEach((version, index) => {
     const tags = tagList(version);
@@ -164,6 +270,13 @@ export function planPackageCleanup(
     const protectedDigest = isProtectedDigest(version, protectedDigests);
     if (protectedDigest) {
       decisions[index] = decision("keep", `protected digest (${protectedDigest.reason})`);
+      return;
+    }
+    if (policyLatest.has(idKey(version))) {
+      decisions[index] = decision(
+        "keep",
+        `latest ImagePolicy tag '${policyLatest.get(idKey(version))}'`,
+      );
       return;
     }
     const protectedTag = tags.find(isProtectedTag);
@@ -328,9 +441,34 @@ function isNotFound(error) {
   return Number(error?.status) === 404;
 }
 
-export async function runGithubScript({ core, github, context, env = process.env }) {
+export async function readPins(github, { owner, repo }) {
+  const response = await github.rest.repos.getContent({
+    owner,
+    repo,
+    path: PINS_PATH,
+    ref: PINS_BRANCH,
+  });
+  const content = response?.data?.content;
+  if (typeof content !== "string") {
+    throw new Error(`${PINS_BRANCH}:${PINS_PATH} has no content`);
+  }
+  return Buffer.from(content, "base64").toString("utf8");
+}
+
+export async function runGithubScript({
+  core,
+  github,
+  context,
+  env = process.env,
+  policiesText = fs.readFileSync(path.join(env.GITHUB_WORKSPACE || ".", IMAGE_POLICIES_PATH), "utf8"),
+}) {
   const dryRun = String(env.DRY_RUN || "false") === "true";
   const owner = context.repo.owner;
+  const pins = pinnedDigests(await readPins(github, context.repo));
+  const policies = imagePolicyPatterns(policiesText);
+  if (!policies.size) {
+    throw new Error(`${IMAGE_POLICIES_PATH} declares no ImagePolicy; refusing to clean up`);
+  }
   const ownerType = context.payload?.repository?.owner?.type || "User";
   const packages = deployImagePackages();
   const summary = [];
@@ -362,7 +500,10 @@ export async function runGithubScript({ core, github, context, env = process.env
       }
       throw error;
     }
-    const plan = planPackageCleanup(versions);
+    const plan = planPackageCleanup(versions, {
+      protectedDigests: [...PROTECTED_DIGESTS, ...(pins.get(packageName) || [])],
+      policyPatterns: policies.get(packageName) || [],
+    });
     core.info(
       `${packageName}: ${versions.length} version(s), ${plan.delete.length} to delete, ` +
         `${plan.keep.length} to keep`,

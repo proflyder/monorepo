@@ -7,9 +7,16 @@ import { fileURLToPath } from "node:url";
 import {
   DAY_MS,
   deployImagePackages,
+  IMAGE_POLICIES_PATH,
+  PINS_BRANCH,
+  PINS_PATH,
   formatPackageSummary,
+  imagePolicyPatterns,
   main,
+  pinnedDigests,
   planPackageCleanup,
+  policyLatestIds,
+  runGithubScript,
 } from "./ghcr_cleanup.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -334,4 +341,117 @@ test("the local CLI refuses to delete", () => {
 test("no digest is protected by default once the exporter left the Python image", async () => {
   const { PROTECTED_DIGESTS } = await import("./ghcr_cleanup.mjs");
   assert.deepEqual(PROTECTED_DIGESTS, []);
+});
+
+test("digests pinned in deploy/home-apps are parsed per package", () => {
+  const pins = pinnedDigests(
+    [
+      `  AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host@${DIGEST("a")}"`,
+      `  HOME_DEPLOY_IMAGE: "ghcr.io/proflyder/home-deploy@${DIGEST("b")}"`,
+      `  AGAIN: "ghcr.io/proflyder/agent-host@${DIGEST("a")}"`,
+      `  BUILD_ID: "f4a0e685ffec"`,
+    ].join("\n"),
+  );
+  assert.deepEqual([...pins.keys()].sort(), ["agent-host", "home-deploy"]);
+  assert.deepEqual(pins.get("agent-host"), [{ digest: DIGEST("a"), reason: `pinned in ${PINS_BRANCH}` }]);
+});
+
+test("a pinned digest is kept even beyond the deploy window", () => {
+  const versions = [1, 2, 3, 4, 5, 6, 7].map((id) =>
+    version(id, `2026-10-0${id}T00:00:00Z`, [`1.0.${id}`], DIGEST(String(id))),
+  );
+  const plan = planPackageCleanup(versions, {
+    now: NOW,
+    protectedDigests: [{ digest: DIGEST("1"), reason: "pinned in deploy/home-apps" }],
+  });
+  const first = plan.decisions.find((item) => item.id === 1);
+  assert.equal(first.action, "keep");
+  assert.match(first.reason, /pinned in deploy\/home-apps/);
+  assert.equal(plan.decisions.find((item) => item.id === 2).action, "delete");
+});
+
+test("the latest tag of each ImagePolicy is kept", () => {
+  const versions = [
+    version(1, "2026-10-01T00:00:00Z", ["1.0.9"], DIGEST("1")),
+    version(2, "2026-10-02T00:00:00Z", ["1.0.10"], DIGEST("2")),
+    version(3, "2026-10-03T00:00:00Z", ["1.0.3"], DIGEST("3")),
+    version(4, "2026-10-04T00:00:00Z", ["1.0.4"], DIGEST("4")),
+    version(5, "2026-10-05T00:00:00Z", ["1.0.5"], DIGEST("5")),
+    version(6, "2026-10-06T00:00:00Z", ["1.0.6"], DIGEST("6")),
+    version(7, "2026-10-07T00:00:00Z", ["1.0.7"], DIGEST("7")),
+    version(8, "2026-10-08T00:00:00Z", ["1.0.8"], DIGEST("8")),
+  ];
+  const patterns = [/^1\.0\.[0-9]+$/];
+  assert.deepEqual([...policyLatestIds(versions, patterns)], [["2", "1.0.10"]]);
+  const plan = planPackageCleanup(versions, { now: NOW, policyPatterns: patterns });
+  const latest = plan.decisions.find((item) => item.id === 2);
+  assert.equal(latest.action, "keep");
+  assert.match(latest.reason, /latest ImagePolicy tag '1\.0\.10'/);
+  assert.equal(plan.decisions.find((item) => item.id === 1).action, "delete");
+});
+
+test("the committed ImagePolicies map every home-apps package and the firmware", () => {
+  const text = fs.readFileSync(path.join(HERE, "..", "..", IMAGE_POLICIES_PATH), "utf8");
+  const patterns = imagePolicyPatterns(text);
+  assert.ok(patterns.get("agent-host")[0].test("1.0.42"));
+  assert.ok(!patterns.get("agent-host")[0].test("tree-x"));
+  assert.ok(patterns.get("pulsar-firmware")[0].test("v0.5.12"));
+});
+
+test("the workflow script protects pins and refuses to run without them", async () => {
+  const policiesText = [
+    "kind: ImageRepository",
+    "metadata:",
+    "  name: agent-host",
+    "spec:",
+    "  image: ghcr.io/proflyder/agent-host",
+    "---",
+    "kind: ImagePolicy",
+    "metadata:",
+    "  name: agent-host",
+    "spec:",
+    "  imageRepositoryRef:",
+    "    name: agent-host",
+    "  filterTags:",
+    "    pattern: '^1\\.0\\.[0-9]+$'",
+  ].join("\n");
+  const versions = [1, 2, 3, 4, 5, 6, 7].map((id) => ({
+    id,
+    name: DIGEST(String(id)),
+    created_at: `2026-10-0${id}T00:00:00Z`,
+    metadata: { container: { tags: [`1.0.${id}`] } },
+  }));
+  const requested = [];
+  const github = {
+    paginate: async (_, { package_name: name }) => (name === "agent-host" ? versions : []),
+    rest: {
+      packages: {
+        getAllPackageVersionsForPackageOwnedByUser: () => {},
+        deletePackageVersionForUser: async () => {},
+      },
+      repos: {
+        getContent: async (args) => {
+          requested.push(args);
+          const text = `  AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host@${DIGEST("1")}"`;
+          return { data: { content: Buffer.from(text).toString("base64") } };
+        },
+      },
+    },
+  };
+  const lines = [];
+  const core = {
+    info: (line) => lines.push(line),
+    warning: () => {},
+    summary: { addRaw() { return this; }, write: async () => {} },
+  };
+  const context = { repo: { owner: "o", repo: "r" }, payload: {} };
+  await runGithubScript({ core, github, context, env: { DRY_RUN: "true" }, policiesText });
+  assert.deepEqual(requested, [{ owner: "o", repo: "r", path: PINS_PATH, ref: PINS_BRANCH }]);
+  assert.ok(lines.some((line) => /agent-host 1 \[1\.0\.1\] keep: protected digest \(pinned in deploy\/home-apps\)/.test(line)));
+  assert.ok(lines.some((line) => /agent-host 2 \[1\.0\.2\] delete/.test(line)));
+  const missing = { ...github, rest: { ...github.rest, repos: { getContent: async () => ({ data: {} }) } } };
+  await assert.rejects(
+    runGithubScript({ core, github: missing, context, env: { DRY_RUN: "true" }, policiesText }),
+    /has no content/,
+  );
 });
