@@ -16,6 +16,21 @@ const CLOCK_MUSIC_STYLES: [&str; 2] = ["Off", "Levels"];
 const VOICE_COLORS: [&str; 2] = ["Violet", "Blue"];
 const ZIGBEE_ROLES: [&str; 3] = ["off", "pulsar-coordinator", "router"];
 
+pub const THINKING_SOUNDS: [&[u8]; 6] = [
+    include_bytes!("../assets/thinking-cue.wav"),
+    include_bytes!("../assets/thinking-knock.wav"),
+    include_bytes!("../assets/thinking-bamboo.wav"),
+    include_bytes!("../assets/thinking-radar.wav"),
+    include_bytes!("../assets/thinking-pixel.wav"),
+    include_bytes!("../assets/thinking-rise.wav"),
+];
+
+fn thinking_sound_index(label: &str) -> Option<usize> {
+    pulsar_esphome::THINKING_SOUND_LABELS[1..]
+        .iter()
+        .position(|&name| name == label)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Light {
     pub on: bool,
@@ -69,6 +84,8 @@ pub struct Settings {
     pub wake_dry_run: bool,
     pub announce_volume: f32,
     pub mic_gain_db: u32,
+    pub speech_gain_db: i32,
+    pub thinking_sound: Option<usize>,
     pub led_case_color: String,
     pub voice_color: String,
     pub update_attempt: String,
@@ -109,6 +126,8 @@ impl Default for Settings {
             wake_dry_run: false,
             announce_volume: 1.0,
             mic_gain_db: 34,
+            speech_gain_db: 0,
+            thinking_sound: None,
             led_case_color: String::new(),
             voice_color: "Violet".into(),
             update_attempt: String::new(),
@@ -129,6 +148,28 @@ fn canonical(options: &[&str], value: &str, default: &str) -> String {
 }
 
 impl Settings {
+    pub fn thinking_sound_label(&self) -> &'static str {
+        self.thinking_sound
+            .map_or(pulsar_esphome::THINKING_SOUND_OFF, |index| {
+                pulsar_esphome::THINKING_SOUND_LABELS[index + 1]
+            })
+    }
+
+    pub fn set_thinking_sound(&mut self, label: &str) -> bool {
+        let next = if label == pulsar_esphome::THINKING_SOUND_OFF {
+            None
+        } else if let Some(index) = thinking_sound_index(label) {
+            Some(index)
+        } else {
+            return false;
+        };
+        if self.thinking_sound == next {
+            return false;
+        }
+        self.thinking_sound = next;
+        true
+    }
+
     pub fn load(&mut self, path: &Path) -> bool {
         std::fs::read(path).is_ok_and(|text| {
             self.parse(&text);
@@ -206,6 +247,12 @@ impl Settings {
                         self.mic_gain_db = db;
                     }
                 }
+                b"thinking_sound" => self.thinking_sound = thinking_sound_index(&v),
+                b"speech_gain_db" => {
+                    if let Some(db) = pulsar_esphome::speech_gain_db(fv) {
+                        self.speech_gain_db = db;
+                    }
+                }
                 b"led_case_color" => self.led_case_color = v,
                 b"local_endpointing" => self.local_endpointing = on,
                 b"motion_allow" => {
@@ -229,7 +276,7 @@ impl Settings {
              wake_preroll={}\nclock_auto_brightness={}\nfollowup_duration_s={}\n\
              wake_event_recording={}\nwake_dry_run={}\nannounce_volume={}\nmic_gain_db={}\n\
              wake_sound={}\nclock_colon_blink={}\nbluetooth_enabled={}\n\
-             local_endpointing={}\nmotion_allow={}\n",
+             local_endpointing={}\nmotion_allow={}\nspeech_gain_db={}\nthinking_sound={}\n",
             f(self.volume),
             f(self.volume_legacy),
             b(self.muted),
@@ -268,6 +315,8 @@ impl Settings {
             b(self.bluetooth_enabled),
             b(self.local_endpointing),
             self.motion_allow,
+            self.speech_gain_db,
+            self.thinking_sound_label(),
         )
     }
 

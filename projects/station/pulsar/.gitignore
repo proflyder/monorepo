@@ -13,6 +13,7 @@
 /satellite/-
 
 *.wav
+!/satellite/crates/pulsar/assets/thinking-*.wav
 
 __pycache__/
 *.pyc

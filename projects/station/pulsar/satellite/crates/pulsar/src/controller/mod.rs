@@ -6,6 +6,7 @@ mod logic;
 mod media;
 mod ports;
 mod session;
+mod thinking;
 mod timers;
 mod voice;
 mod wake;
@@ -62,6 +63,7 @@ enum Tk {
     UiAfterError,
     Watchdog,
     FollowupWait,
+    ThinkingCue,
     TimerTick,
     RingTick,
     UpdateCheck,
@@ -240,6 +242,7 @@ pub struct Controller {
     audio_start: u64,
     bt_starts: u64,
     bt_connection: Option<u64>,
+    thinking: thinking::ThinkingSound,
 }
 
 fn motion_access_choice(env: Option<&str>, configured: &str) -> pulsar_motion::Access {
@@ -358,6 +361,7 @@ impl Controller {
             audio_start: 0,
             bt_starts: 0,
             bt_connection: None,
+            thinking: thinking::ThinkingSound::default(),
         };
         c.on_start(persist_on_start);
         c
@@ -540,6 +544,7 @@ impl Controller {
                 info!("follow-up: no speech started, conversation ends");
                 self.finish_interaction();
             }
+            Tk::ThinkingCue => self.play_thinking_cue(),
             Tk::TimerTick => self.show_timers(),
             Tk::RingTick => self.ring_timer(),
             Tk::UpdateCheck => self.check_update(),
@@ -563,6 +568,10 @@ impl Controller {
                 self.publish_media();
             }
             PlayerEvent::Done { id, ok } => {
+                if self.thinking.complete(id, ok, &mut self.timers) {
+                    self.update_duck();
+                    return;
+                }
                 if let Some(p) = self.pending.remove(&id) {
                     self.play_done(p, ok);
                 }

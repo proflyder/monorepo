@@ -495,7 +495,7 @@ fn publish_selftest_states(h: &ApiHandle) {
 }
 
 fn fork_only(t: u32, m: &[u8]) -> bool {
-    const KEYS: [u32; 10] = [36, 37, 34, 35, 38, 40, 41, 42, 43, 47];
+    const KEYS: [u32; 12] = [36, 37, 34, 35, 38, 40, 41, 42, 43, 47, 48, 49];
     let key = match t {
         msg::LIST_SWITCH
         | msg::LIST_BUTTON
