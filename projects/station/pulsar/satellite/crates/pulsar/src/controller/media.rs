@@ -11,6 +11,7 @@ use super::logic::{self, cxx_max, cxx_min};
 use super::{Controller, Pending};
 
 const DUCK_GAIN: f32 = 0.15;
+const MAX_MUSIC_UNDER_SPEECH: f32 = 0.251_188_64;
 
 pub struct Policy {
     curve: &'static VolumeCurve,
@@ -43,9 +44,17 @@ impl Policy {
 
     pub fn music_gain(&self, volume: f32, muted: bool) -> f32 {
         if muted {
-            0.0
+            return 0.0;
+        }
+        let master = self.master_gain(volume);
+        if !self.ducked {
+            return master;
+        }
+        let ducked = master * DUCK_GAIN;
+        if self.announce_speech {
+            ducked.min(self.speech_gain(volume) * MAX_MUSIC_UNDER_SPEECH)
         } else {
-            self.master_gain(volume) * if self.ducked { DUCK_GAIN } else { 1.0 }
+            ducked
         }
     }
 
@@ -53,16 +62,21 @@ impl Policy {
         if muted {
             return 0.0;
         }
+        if self.announce_speech {
+            self.speech_gain(volume)
+        } else {
+            self.master_gain(volume)
+        }
+    }
+
+    fn speech_gain(&self, volume: f32) -> f32 {
         let master = self.master_gain(volume);
-        if !self.announce_speech {
+        if !self.curve.software_volume {
             return master;
         }
-        let current = curve_gain(self.curve, volume);
-        if current <= 0.0 {
-            return master;
-        }
-        let target = curve_gain(self.curve, self.announce_volume);
-        master * (target / current).min(1.0)
+        master
+            .max(curve_gain(self.curve, self.announce_volume))
+            .min(1.0)
     }
 
     pub fn set_announce_volume(&mut self, volume: f32) -> bool {
@@ -338,83 +352,101 @@ mod tests {
         Policy::new(&model.volume, announce_volume)
     }
 
-    #[test]
-    fn equal_sliders_keep_the_ordinary_master_gain_on_the_midi() {
-        let mut p = policy_for(midi(), 0.05);
-        p.set_announce_speech(true);
-        assert_eq!(p.announce_gain(0.05, false), 1.0);
-        assert_eq!(p.announce_gain(0.05, false), p.master_gain(0.05));
-        let mut p = policy_for(midi(), 1.0);
-        p.set_announce_speech(true);
-        assert_eq!(p.announce_gain(0.05, false), p.master_gain(0.05));
+    fn db(ratio: f32) -> f32 {
+        20.0 * ratio.log10()
     }
 
     #[test]
-    fn quieter_announce_volume_follows_the_curve() {
-        let model = midi();
-        let mut p = policy_for(model, 0.05);
-        p.set_announce_speech(true);
-        let gain = p.announce_gain(0.5, false);
-        let expected = curve_gain(&model.volume, 0.05) / curve_gain(&model.volume, 0.5);
-        assert!((gain - expected).abs() < 1e-7, "{gain} vs {expected}");
-        assert!(gain < p.master_gain(0.5));
+    fn hardware_volume_speech_plays_at_the_master_whatever_the_floor() {
+        for floor in [0.0, 0.05, 0.5, 1.0] {
+            let mut p = policy_for(midi(), floor);
+            p.set_announce_speech(true);
+            for volume in [0.05, 0.4, 1.0] {
+                assert_eq!(p.announce_gain(volume, false), p.master_gain(volume));
+            }
+        }
     }
 
     #[test]
-    fn louder_announce_volume_is_capped_at_the_master() {
-        let mut p = policy_for(midi(), 0.5);
-        p.set_announce_speech(true);
-        assert_eq!(p.announce_gain(0.05, false), p.master_gain(0.05));
-        let mut p = policy_for(midi(), 1.0);
-        p.set_announce_speech(true);
-        assert_eq!(p.announce_gain(0.05, false), p.master_gain(0.05));
-    }
-
-    #[test]
-    fn mute_zeroes_the_announce_gain() {
-        let mut p = policy_for(midi(), 0.05);
-        p.set_announce_speech(true);
-        assert_eq!(p.announce_gain(0.5, true), 0.0);
-    }
-
-    #[test]
-    fn software_volume_multiplies_the_ratio_with_the_master() {
+    fn software_volume_floor_raises_quiet_speech_above_the_master() {
         let model = mini();
-        let mut p = policy_for(model, 0.05);
+        let mut p = policy_for(model, 0.8);
         p.set_announce_speech(true);
-        assert_eq!(p.announce_gain(0.05, false), p.master_gain(0.05));
-        assert!((p.announce_gain(0.05, false) - curve_gain(&model.volume, 0.05)).abs() < 1e-7);
-        let mut p = policy_for(model, 0.05);
+        let gain = p.announce_gain(0.4, false);
+        assert!((gain - curve_gain(&model.volume, 0.8)).abs() < 1e-7);
+        assert!(gain > p.master_gain(0.4));
+        assert!(gain <= 1.0);
+    }
+
+    #[test]
+    fn software_volume_low_floor_never_drops_speech_below_the_master() {
+        let mut p = policy_for(mini(), 0.05);
         p.set_announce_speech(true);
-        assert!((p.announce_gain(0.5, false) - curve_gain(&model.volume, 0.05)).abs() < 1e-7);
-        let mut p = policy_for(model, 1.0);
+        assert_eq!(p.announce_gain(0.4, false), p.master_gain(0.4));
+        let mut p = policy_for(mini(), 0.0);
         p.set_announce_speech(true);
-        assert_eq!(p.announce_gain(0.05, false), p.master_gain(0.05));
+        assert_eq!(p.announce_gain(0.4, false), p.master_gain(0.4));
+    }
+
+    #[test]
+    fn speech_gain_never_exceeds_unity() {
+        for model in [midi(), mini()] {
+            let mut p = policy_for(model, 1.0);
+            p.set_announce_speech(true);
+            for volume in [0.0, 0.05, 0.4, 1.0] {
+                assert!(p.announce_gain(volume, false) <= 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn ducked_music_stays_at_least_12_db_under_speech() {
+        for model in [midi(), mini()] {
+            for floor in [0.0, 0.05, 0.4, 1.0] {
+                for volume in [0.05, 0.4, 1.0] {
+                    let mut p = policy_for(model, floor);
+                    p.set_announce_speech(true);
+                    p.set_ducked(true);
+                    let speech = p.announce_gain(volume, false);
+                    let music = p.music_gain(volume, false);
+                    assert!(
+                        db(speech) - db(music) >= 12.0 - 1e-3,
+                        "{} floor {floor} volume {volume}: {speech} vs {music}",
+                        model.volume.software_volume
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ducking_without_speech_keeps_the_plain_duck_gain() {
+        let mut p = policy_for(mini(), 1.0);
+        p.set_ducked(true);
+        assert!((p.music_gain(0.4, false) - p.master_gain(0.4) * DUCK_GAIN).abs() < 1e-7);
+        assert!(p.set_ducked(false));
+        assert_eq!(p.music_gain(0.4, false), p.master_gain(0.4));
+    }
+
+    #[test]
+    fn mute_zeroes_speech_and_music() {
+        let mut p = policy_for(mini(), 1.0);
+        p.set_announce_speech(true);
+        p.set_ducked(true);
+        assert_eq!(p.announce_gain(0.5, true), 0.0);
+        assert_eq!(p.music_gain(0.5, true), 0.0);
     }
 
     #[test]
     fn announce_volume_change_reapplies_only_while_speech_plays() {
-        let mut p = policy_for(midi(), 1.0);
-        assert!(
-            !p.set_announce_volume(0.4),
-            "idle: the value is stored, nothing audible changes"
-        );
-        assert!(p.set_announce_speech(true), "speech is now scaled to 0.4");
-        assert!(!p.set_announce_volume(0.4), "same value");
-        assert!(
-            p.set_announce_volume(0.6),
-            "a new value changes speech gain"
-        );
-        assert_eq!(
-            p.announce_gain(0.5, false),
-            p.master_gain(0.5),
-            "0.6 is above the 0.5 master"
-        );
-        assert!(p.set_announce_volume(0.4));
-        assert!(p.announce_gain(0.5, false) < p.master_gain(0.5));
+        let mut p = policy_for(mini(), 1.0);
+        assert!(!p.set_announce_volume(0.4));
+        assert!(p.set_announce_speech(true));
+        assert!(!p.set_announce_volume(0.4));
+        assert!(p.set_announce_volume(0.8));
+        assert!(p.announce_gain(0.5, false) > p.master_gain(0.5));
         assert!(p.set_announce_volume(0.0));
-        assert_eq!(p.announce_gain(0.5, false), 0.0);
-        assert_eq!(p.music_gain(0.5, false), p.master_gain(0.5));
+        assert_eq!(p.announce_gain(0.5, false), p.master_gain(0.5));
         assert!(p.set_announce_speech(false));
         assert_eq!(p.announce_gain(0.5, false), p.master_gain(0.5));
     }
