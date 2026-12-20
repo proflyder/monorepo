@@ -10,21 +10,21 @@ metadata:
     proflyder.dev/verified-at: "2026-12-19T23:18:58Z"
     proflyder.dev/run: "https://github.com/proflyder/monorepo/actions/runs/50552087327"
 data:
-  AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host@sha256:4837ef41804065d5ab8d21153a99422d13663a71b8a438927354d3d9727c8de6"
+  AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host@sha256:4837ef41804065d5ab8d21153a99422d13663a71b8a438927354d3d9727c8de6" # {"$imagepolicy": "flux-system:agent-host"}
   BUILD_ID: "f4a0e685ffec"
-  CURRENCY_BOT_IMAGE: "ghcr.io/proflyder/currency-bot@sha256:52ac06e2f16f101c2f53067e7d2185d0d06c2b37455d7b9e087f3e574437d91d"
-  HA_BRIDGE_IMAGE: "ghcr.io/proflyder/ha-bridge@sha256:e8179e0e29b9e591e3584abafe828d9f770f89aa060eaa3fdca197fe18356933"
-  HA_CONFIG_SYNC_IMAGE: "ghcr.io/proflyder/ha-config-sync@sha256:cb49523a1c6ba0cbd387f193a5a7ad3cc86126984687e15cb41153319ca349d3"
-  HA_CONTROL_IMAGE: "ghcr.io/proflyder/ha-control@sha256:f2d574f02c4a41419114a828cbad0f6fd016b99f7993c4f8d847efd1f7c3262f"
-  HA_SCENARIO_IMAGE: "ghcr.io/proflyder/ha-scenario@sha256:dac9518d4013cb268fdc8c3cc6320cc56411186b0136ba2ccc7ae1238b68e0dc"
-  HEALTH_EXPORTER_IMAGE: "ghcr.io/proflyder/health-exporter@sha256:39532eda1bb2371cb1a4b1eb2ccb7850927f9d04eefca10ff453e8a194d3e31d"
+  CURRENCY_BOT_IMAGE: "ghcr.io/proflyder/currency-bot@sha256:52ac06e2f16f101c2f53067e7d2185d0d06c2b37455d7b9e087f3e574437d91d" # {"$imagepolicy": "flux-system:currency-bot"}
+  HA_BRIDGE_IMAGE: "ghcr.io/proflyder/ha-bridge@sha256:e8179e0e29b9e591e3584abafe828d9f770f89aa060eaa3fdca197fe18356933" # {"$imagepolicy": "flux-system:ha-bridge"}
+  HA_CONFIG_SYNC_IMAGE: "ghcr.io/proflyder/ha-config-sync@sha256:cb49523a1c6ba0cbd387f193a5a7ad3cc86126984687e15cb41153319ca349d3" # {"$imagepolicy": "flux-system:ha-config-sync"}
+  HA_CONTROL_IMAGE: "ghcr.io/proflyder/ha-control@sha256:f2d574f02c4a41419114a828cbad0f6fd016b99f7993c4f8d847efd1f7c3262f" # {"$imagepolicy": "flux-system:ha-control"}
+  HA_SCENARIO_IMAGE: "ghcr.io/proflyder/ha-scenario@sha256:dac9518d4013cb268fdc8c3cc6320cc56411186b0136ba2ccc7ae1238b68e0dc" # {"$imagepolicy": "flux-system:ha-scenario"}
+  HEALTH_EXPORTER_IMAGE: "ghcr.io/proflyder/health-exporter@sha256:39532eda1bb2371cb1a4b1eb2ccb7850927f9d04eefca10ff453e8a194d3e31d" # {"$imagepolicy": "flux-system:health-exporter"}
   HERMES_CONFIG_IMAGE: "ghcr.io/proflyder/hermes-config@sha256:6ff574dd1e763ffded528632f349a2d7af1029014360e7fdcd969e1ce80a5eac"
   HERMES_IMAGE: "ghcr.io/proflyder/hermes@sha256:279eb49ba33287da637e8febc209ccf88aa95d5c3072814bb499b9c50c87d7b3"
-  HOME_DEPLOY_IMAGE: "ghcr.io/proflyder/home-deploy@sha256:a8e58fda51c00b4f988d461f879ed2e8bd4b55047fc710aa375222560c3d4c4b"
-  INTERCOM_IMAGE: "ghcr.io/proflyder/intercom@sha256:59e0f7718ca366d03bb8a04dc189fcbfab1e847c441bdbb81bd2cf25ae13726a"
-  MCP_GATEWAY_IMAGE: "ghcr.io/proflyder/mcp-gateway@sha256:bf6c96e2ff0389b2dc4229ec1ef0726bd0b2c147102e9754e3c34a366d5c7b3a"
-  PHONE_PUSH_IMAGE: "ghcr.io/proflyder/phone-push@sha256:07287f273380577b81f9f1c61953981f8bcf96f7aaf2aa99d06c49d0fec1a6a2"
-  SCHEDULER_IMAGE: "ghcr.io/proflyder/scheduler@sha256:ca3a0e6e3656f30f5a42297369899d14ebaf085a536d3128ccff4531604c23da"
-  SECRETS_GATEWAY_IMAGE: "ghcr.io/proflyder/secrets-gateway@sha256:f58aea148fe9599e996e121372c60d041e127020844927c107f3985280f883f4"
-  VOICE_PROXY_IMAGE: "ghcr.io/proflyder/voice-proxy@sha256:e317d5d099d42c7bb09b133e6e786b589eddfc00cf29f0e75fa307e80be2d271"
-  WAKEGRANT_IMAGE: "ghcr.io/proflyder/wakegrant@sha256:281b29e86b051d0a02612294440379e4c457f50ff9f1046f0003c4cf68d61f09"
+  HOME_DEPLOY_IMAGE: "ghcr.io/proflyder/home-deploy@sha256:a8e58fda51c00b4f988d461f879ed2e8bd4b55047fc710aa375222560c3d4c4b" # {"$imagepolicy": "flux-system:home-deploy"}
+  INTERCOM_IMAGE: "ghcr.io/proflyder/intercom@sha256:59e0f7718ca366d03bb8a04dc189fcbfab1e847c441bdbb81bd2cf25ae13726a" # {"$imagepolicy": "flux-system:intercom"}
+  MCP_GATEWAY_IMAGE: "ghcr.io/proflyder/mcp-gateway@sha256:bf6c96e2ff0389b2dc4229ec1ef0726bd0b2c147102e9754e3c34a366d5c7b3a" # {"$imagepolicy": "flux-system:mcp-gateway"}
+  PHONE_PUSH_IMAGE: "ghcr.io/proflyder/phone-push@sha256:07287f273380577b81f9f1c61953981f8bcf96f7aaf2aa99d06c49d0fec1a6a2" # {"$imagepolicy": "flux-system:phone-push"}
+  SCHEDULER_IMAGE: "ghcr.io/proflyder/scheduler@sha256:ca3a0e6e3656f30f5a42297369899d14ebaf085a536d3128ccff4531604c23da" # {"$imagepolicy": "flux-system:scheduler"}
+  SECRETS_GATEWAY_IMAGE: "ghcr.io/proflyder/secrets-gateway@sha256:f58aea148fe9599e996e121372c60d041e127020844927c107f3985280f883f4" # {"$imagepolicy": "flux-system:secrets-gateway"}
+  VOICE_PROXY_IMAGE: "ghcr.io/proflyder/voice-proxy@sha256:e317d5d099d42c7bb09b133e6e786b589eddfc00cf29f0e75fa307e80be2d271" # {"$imagepolicy": "flux-system:voice-proxy"}
+  WAKEGRANT_IMAGE: "ghcr.io/proflyder/wakegrant@sha256:281b29e86b051d0a02612294440379e4c457f50ff9f1046f0003c4cf68d61f09" # {"$imagepolicy": "flux-system:wakegrant"}
