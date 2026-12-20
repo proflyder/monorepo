@@ -27,4 +27,4 @@ data:
   SCHEDULER_IMAGE: "ghcr.io/proflyder/scheduler:1.0.682@sha256:d759091b7c6672ab9d2343156573ac53489746b91090a13041106cd0c073e6c9" # {"$imagepolicy": "flux-system:scheduler"}
   SECRETS_GATEWAY_IMAGE: "ghcr.io/proflyder/secrets-gateway:1.0.682@sha256:2676ae997a04f2223260f36bd4abb7b88b2b755134d81de99aa37e17bba20000" # {"$imagepolicy": "flux-system:secrets-gateway"}
   VOICE_PROXY_IMAGE: "ghcr.io/proflyder/voice-proxy:1.0.682@sha256:6a5c9b01a73319ed2fb3b20ab4ebedb0d400a90b2b9521ae9e1a6033b59d053a" # {"$imagepolicy": "flux-system:voice-proxy"}
-  WAKEGRANT_IMAGE: "ghcr.io/proflyder/wakegrant:1.0.682@sha256:8ed8329521fc58e477c5b2e1dd31f89824b11f004ce4a3c4c617c87c777cb44b" # {"$imagepolicy": "flux-system:wakegrant"}
+  WAKEGRANT_IMAGE: "ghcr.io/proflyder/wakegrant:1.0.686@sha256:8ed8329521fc58e477c5b2e1dd31f89824b11f004ce4a3c4c617c87c777cb44b" # {"$imagepolicy": "flux-system:wakegrant"}
