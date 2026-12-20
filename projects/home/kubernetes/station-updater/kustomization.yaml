@@ -5,6 +5,8 @@ resources:
   - manifests/external-secret.yaml
   - manifests/network-policy.yaml
   - manifests/deployment.yaml
+  - manifests/state.yaml
+  - manifests/monitoring.yaml
 configMapGenerator:
   - name: station-updater-code
     namespace: home-assistant

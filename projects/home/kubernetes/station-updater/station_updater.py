@@ -8,10 +8,12 @@ import os
 import re
 import ssl
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -19,6 +21,9 @@ HTTP_TIMEOUT = 15.0
 SERVICE_ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
 POLICY_PATH = "/apis/image.toolkit.fluxcd.io/v1/namespaces/flux-system/imagepolicies/{name}"
 REPOSITORY_PATH = "/apis/image.toolkit.fluxcd.io/v1/namespaces/flux-system/imagerepositories/{name}"
+STATE_PATH = "/api/v1/namespaces/{namespace}/configmaps/{name}"
+STATE_KEY = "failed"
+OFFLINE_STATES = ("unavailable", "unknown")
 VERSION = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 ENTITY_ID = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 MOTION_SUFFIXES = ("_motion_allow_list", "_motion_allow")
@@ -142,6 +147,21 @@ class Kube:
         tag = latest.get("tag")
         return tag if isinstance(tag, str) else None
 
+    def read_failed(self, namespace: str, name: str) -> set[str]:
+        try:
+            doc = self.http.request("GET", STATE_PATH.format(namespace=namespace, name=name)) or {}
+        except (urllib.error.HTTPError, *TRANSPORT_ERRORS) as error:
+            raise UpdateError(f"cannot read ConfigMap {namespace}/{name}: {error}") from None
+        return decode_failed((doc.get("data") or {}).get(STATE_KEY))
+
+    def write_failed(self, namespace: str, name: str, failed: set[str]) -> None:
+        patch = {"data": {STATE_KEY: encode_failed(failed)}}
+        try:
+            self.http.request("PATCH", STATE_PATH.format(namespace=namespace, name=name), patch,
+                              content_type="application/merge-patch+json")
+        except (urllib.error.HTTPError, *TRANSPORT_ERRORS) as error:
+            raise UpdateError(f"cannot write ConfigMap {namespace}/{name}: {error}") from None
+
     def request_scan(self, repository: str, now: str) -> None:
         patch = {"metadata": {"annotations": {"reconcile.fluxcd.io/requestedAt": now}}}
         try:
@@ -149,6 +169,83 @@ class Kube:
                               content_type="application/merge-patch+json")
         except (urllib.error.HTTPError, *TRANSPORT_ERRORS) as error:
             raise UpdateError(f"cannot request a scan of {repository}: {error}") from None
+
+
+def decode_failed(raw) -> set[str]:
+    try:
+        value = json.loads(raw) if raw else []
+    except (TypeError, json.JSONDecodeError):
+        return set()
+    if not isinstance(value, list):
+        return set()
+    return {item for item in value if isinstance(item, str) and parse_version(item) is not None}
+
+
+def encode_failed(failed: set[str]) -> str:
+    return json.dumps(sorted(failed, key=lambda tag: parse_version(tag) or (0, 0, 0)))
+
+
+class Metrics:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.install_failed_total = 0
+        self.installed_total = 0
+        self.failed_versions: set[str] = set()
+        self.outcome = ""
+        self.station_unavailable = 0
+
+    def update(self, **values) -> None:
+        with self._lock:
+            for key, value in values.items():
+                setattr(self, key, value)
+
+    def count(self, name: str) -> None:
+        with self._lock:
+            setattr(self, name, getattr(self, name) + 1)
+
+    def render(self) -> str:
+        with self._lock:
+            lines = [
+                "# TYPE station_updater_install_failed_total counter",
+                f"station_updater_install_failed_total {self.install_failed_total}",
+                "# TYPE station_updater_installed_total counter",
+                f"station_updater_installed_total {self.installed_total}",
+                "# TYPE station_updater_failed_versions gauge",
+                f"station_updater_failed_versions {len(self.failed_versions)}",
+                "# TYPE station_updater_failed_version gauge",
+            ]
+            lines += [f'station_updater_failed_version{{tag="{tag}"}} 1' for tag in sorted(self.failed_versions)]
+            lines += [
+                "# TYPE station_updater_station_unavailable gauge",
+                f"station_updater_station_unavailable {self.station_unavailable}",
+            ]
+            if self.outcome:
+                lines += [
+                    "# TYPE station_updater_last_outcome gauge",
+                    f'station_updater_last_outcome{{outcome="{self.outcome}"}} 1',
+                ]
+        return "\n".join(lines) + "\n"
+
+
+def serve_metrics(metrics: Metrics, port: int) -> ThreadingHTTPServer:
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != "/metrics":
+                self.send_error(404)
+                return
+            body = metrics.render().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
 
 
 def attributes(state: dict) -> dict:
@@ -184,6 +281,9 @@ class Settings:
     stability: float = 90.0
     unavailable_tolerance: float = 30.0
     motion_timeout: float = 120.0
+    state_namespace: str = ""
+    state_name: str = ""
+    metrics_port: int = 0
 
     @classmethod
     def from_env(cls, env=os.environ) -> "Settings":
@@ -198,7 +298,10 @@ class Settings:
             raise UpdateError("BUTTON_ENTITY must be an entity id")
         return cls(entity=entity, motion_allow=motion, button=button,
                    policy=env.get("IMAGE_POLICY", "pulsar-firmware"),
-                   poll=float(env.get("POLL_SECONDS", "30")))
+                   poll=float(env.get("POLL_SECONDS", "30")),
+                   state_namespace=env.get("STATE_NAMESPACE", ""),
+                   state_name=env.get("STATE_CONFIGMAP", ""),
+                   metrics_port=int(env.get("METRICS_PORT", "0")))
 
 
 @dataclass
@@ -210,6 +313,25 @@ class Updater:
     sleep: object = time.sleep
     failed: set[str] = field(default_factory=set)
     button_seen: str | None = None
+    metrics: Metrics = field(default_factory=Metrics)
+
+    def persists(self) -> bool:
+        return bool(self.settings.state_namespace and self.settings.state_name)
+
+    def load_failed(self) -> None:
+        if self.persists():
+            self.failed = self.kube.read_failed(self.settings.state_namespace, self.settings.state_name)
+            log("failed-loaded", failed=sorted(self.failed))
+        self.metrics.update(failed_versions=set(self.failed))
+
+    def save_failed(self) -> None:
+        self.metrics.update(failed_versions=set(self.failed))
+        if not self.persists():
+            return
+        try:
+            self.kube.write_failed(self.settings.state_namespace, self.settings.state_name, self.failed)
+        except UpdateError as error:
+            log("failed-save-error", error=str(error))
 
     def _wait(self, timeout: float, check, what: str):
         deadline = self.clock() + timeout
@@ -308,6 +430,8 @@ class Updater:
             self.apply_motion_allow()
         except UpdateError as error:
             self.failed.add(tag)
+            self.metrics.count("install_failed_total")
+            self.save_failed()
             try:
                 after = installed_version(self.ha.state(self.settings.entity))
             except UpdateError:
@@ -315,6 +439,7 @@ class Updater:
             log("install-failed", tag=tag, error=str(error), installed=after,
                 rolled_back=after is not None and after != tag)
             return False
+        self.metrics.count("installed_total")
         log("install-done", tag=tag, previous=before)
         return True
 
@@ -333,6 +458,7 @@ class Updater:
             return False
         self.button_seen = pressed
         self.failed.clear()
+        self.save_failed()
         try:
             self.kube.request_scan(self.settings.policy, now_iso)
         except UpdateError as error:
@@ -343,7 +469,12 @@ class Updater:
     def tick(self, now_iso: str) -> str:
         self.check_button(now_iso)
         desired = self.kube.latest_tag(self.settings.policy)
-        installed = installed_version(self.ha.state(self.settings.entity))
+        state = self.ha.state(self.settings.entity)
+        offline = entity_state(state) in OFFLINE_STATES
+        self.metrics.update(station_unavailable=int(offline))
+        if offline:
+            return "station-unavailable"
+        installed = installed_version(state)
         action = decide(desired, installed, self.failed)
         if action == "install":
             return "installed" if self.install(desired, installed) else "failed"
@@ -353,10 +484,18 @@ class Updater:
         last = None
         while True:
             try:
+                self.load_failed()
+                break
+            except UpdateError as error:
+                log("failed-load-error", error=str(error))
+                self.sleep(self.settings.poll)
+        while True:
+            try:
                 outcome = self.tick(datetime.now(timezone.utc).isoformat(timespec="seconds"))
             except UpdateError as error:
                 outcome = "error"
                 log("tick-error", error=str(error))
+            self.metrics.update(outcome=outcome)
             if outcome != last:
                 log("tick", outcome=outcome)
                 last = outcome
@@ -375,6 +514,8 @@ def main(env=os.environ) -> int:
     except (UpdateError, OSError, KeyError, ValueError) as error:
         log("startup-failed", error=str(error))
         return 1
+    if settings.metrics_port:
+        serve_metrics(updater.metrics, settings.metrics_port)
     log("started", entity=settings.entity, policy=settings.policy, button=settings.button or None)
     updater.run()
     return 0

@@ -27,10 +27,11 @@ class FakeHa:
         self.calls = []
         self.on_install = None
         self.unavailable = False
+        self.entity_state = "off"
 
     def state(self, entity):
         if entity == "update.station":
-            return {"state": "unavailable" if self.unavailable else "off",
+            return {"state": "unavailable" if self.unavailable else self.entity_state,
                     "attributes": {"installed_version": self.installed, "latest_version": self.offered}}
         if entity == "input_button.station_update":
             return {"state": self.button}
@@ -50,9 +51,18 @@ class FakeHa:
 
 
 class FakeKube:
-    def __init__(self, tag):
+    def __init__(self, tag, stored=None):
         self.tag = tag
         self.scans = []
+        self.stored = su.encode_failed(set(stored or ()))
+        self.writes = 0
+
+    def read_failed(self, namespace, name):
+        return su.decode_failed(self.stored)
+
+    def write_failed(self, namespace, name, failed):
+        self.writes += 1
+        self.stored = su.encode_failed(failed)
 
     def latest_tag(self, policy):
         return self.tag
@@ -63,6 +73,8 @@ class FakeKube:
 
 def updater(ha, kube, **overrides):
     clock = FakeClock()
+    overrides.setdefault("state_namespace", "home-assistant")
+    overrides.setdefault("state_name", "station-updater-state")
     settings = su.Settings(entity="update.station", motion_allow="192.0.2.5, 192.0.2.6",
                            button="input_button.station_update", poll=6.0, offer_timeout=30,
                            install_timeout=30, stability=10, unavailable_tolerance=5, motion_timeout=10,
@@ -164,6 +176,61 @@ class Flow(unittest.TestCase):
         self.assertEqual(kube.scans, [("pulsar-firmware", "t1")])
         self.assertEqual(u.failed, set())
         self.assertFalse(u.check_button("t2"))
+
+
+class Offline(unittest.TestCase):
+    def test_unavailable_or_unknown_station_skips_the_tick_without_failing(self):
+        for state in ("unavailable", "unknown"):
+            ha = FakeHa(offered="v0.5.11")
+            ha.entity_state = state
+            kube = FakeKube("v0.5.11")
+            u = updater(ha, kube)
+            self.assertEqual(u.tick("t"), "station-unavailable")
+            self.assertEqual(u.failed, set())
+            self.assertFalse(ha.calls)
+            self.assertEqual(kube.writes, 0)
+            self.assertIn("station_updater_station_unavailable 1", u.metrics.render())
+
+
+class Persistence(unittest.TestCase):
+    def test_failed_tags_survive_a_restart(self):
+        ha = FakeHa(offered="v0.5.10")
+        kube = FakeKube("v0.5.11")
+        first = updater(ha, kube)
+        first.load_failed()
+        self.assertEqual(first.tick("t"), "failed")
+        self.assertEqual(su.decode_failed(kube.stored), {"v0.5.11"})
+        second = updater(FakeHa(offered="v0.5.11"), kube)
+        second.load_failed()
+        self.assertEqual(second.tick("t"), "failed-before")
+
+    def test_button_clears_the_stored_set(self):
+        ha = FakeHa()
+        kube = FakeKube("v0.5.10", stored={"v0.5.9"})
+        u = updater(ha, kube)
+        u.load_failed()
+        self.assertEqual(u.failed, {"v0.5.9"})
+        u.check_button("t0")
+        ha.button = "2026-12-02T00:00:00+00:00"
+        self.assertTrue(u.check_button("t1"))
+        self.assertEqual(su.decode_failed(kube.stored), set())
+
+    def test_decode_ignores_garbage(self):
+        self.assertEqual(su.decode_failed("not json"), set())
+        self.assertEqual(su.decode_failed('{"a": 1}'), set())
+        self.assertEqual(su.decode_failed('["v0.5.1", "latest", 3]'), {"v0.5.1"})
+        self.assertEqual(su.encode_failed({"v0.5.10", "v0.5.9"}), '["v0.5.9", "v0.5.10"]')
+
+
+class MetricsExport(unittest.TestCase):
+    def test_install_failure_is_counted_and_listed(self):
+        ha = FakeHa(offered="v0.5.10")
+        u = updater(ha, FakeKube("v0.5.11"))
+        u.tick("t")
+        text = u.metrics.render()
+        self.assertIn("station_updater_install_failed_total 1", text)
+        self.assertIn('station_updater_failed_version{tag="v0.5.11"} 1', text)
+        self.assertIn("station_updater_failed_versions 1", text)
 
 
 if __name__ == "__main__":

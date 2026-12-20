@@ -51,9 +51,24 @@ class Manifests(unittest.TestCase):
         catalog = (HERE.parents[3] / "platform/workstation/catalog.json").read_text()
         self.assertIn("k8s/home-assistant/station-updater", catalog)
 
-    def test_no_inbound_traffic(self):
+    def test_only_monitoring_reaches_the_metrics_port(self):
         policy = self.by_kind["NetworkPolicy"]["station-updater"]["spec"]
-        self.assertEqual(policy["ingress"], [])
+        self.assertEqual(policy["ingress"], [{
+            "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "monitoring"}}}],
+            "ports": [{"protocol": "TCP", "port": 9120}],
+        }])
+
+    def test_failed_set_lives_in_a_config_map_flux_creates_once(self):
+        state = self.by_kind["ConfigMap"]["station-updater-state"]
+        self.assertEqual(state["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/ssa"], "IfNotPresent")
+        role = self.by_kind["Role"]["station-updater-state"]
+        self.assertEqual(role["metadata"]["namespace"], "home-assistant")
+        self.assertEqual(role["rules"], [{"apiGroups": [""], "resources": ["configmaps"],
+                                          "resourceNames": ["station-updater-state"], "verbs": ["get", "patch"]}])
+        env = {e["name"]: e.get("value") for e in
+               self.by_kind["Deployment"]["station-updater"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+        self.assertEqual(env["STATE_CONFIGMAP"], "station-updater-state")
+        self.assertEqual(env["METRICS_PORT"], "9120")
 
 
 if __name__ == "__main__":

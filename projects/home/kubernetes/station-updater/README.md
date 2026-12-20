@@ -15,8 +15,14 @@ OpenBao OIDC, Environment `Station` approval); DECISIONS 77.
   waits for `installed_version == tag`, watches 90 s of stability and writes
   the motion allow list. It never downgrades.
 - Rollback is the station's own `supervise.sh` (`pulsar.prev`). When the
-  station rolls back or stays unavailable, the version is marked failed and not
-  retried until the HA button is pressed or the pod restarts.
+  station rolls back or stays unavailable after an install, the version is
+  marked failed and not retried until the HA button is pressed.
+- While the update entity is `unavailable` or `unknown` the tick is skipped
+  (`station-unavailable`); nothing is installed or marked failed.
+- The failed set lives in `ConfigMap/station-updater-state` (key `failed`,
+  JSON list), so a pod restart does not re-flash a rolled-back release. Flux
+  creates it once (`kustomize.toolkit.fluxcd.io/ssa: IfNotPresent`) and never
+  resets it. The updater does not install anything until it has read it.
 
 ## Triggers
 
@@ -37,7 +43,17 @@ OpenBao OIDC, Environment `Station` approval); DECISIONS 77.
 
 RBAC: `Role/station-updater` in `flux-system` allows only `get` on
 `imagepolicies/pulsar-firmware` and `get`/`patch` on
-`imagerepositories/pulsar-firmware`. No inbound traffic.
+`imagerepositories/pulsar-firmware`; `Role/station-updater-state` in
+`home-assistant` allows `get`/`patch` on `configmaps/station-updater-state`.
+Inbound traffic: only `monitoring` to the metrics port 9120.
+
+## Metrics
+
+`:9120/metrics` (ServiceMonitor `station-updater`):
+`station_updater_install_failed_total`, `station_updater_installed_total`,
+`station_updater_failed_versions`, `station_updater_failed_version{tag}`,
+`station_updater_station_unavailable`, `station_updater_last_outcome{outcome}`.
+Alert `StationFirmwareInstallFailed` fires while the failed set is not empty.
 
 ## Notes to the code
 

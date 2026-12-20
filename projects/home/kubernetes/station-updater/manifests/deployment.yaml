@@ -52,6 +52,16 @@ spec:
               value: pulsar-firmware
             - name: POLL_SECONDS
               value: "30"
+            - name: STATE_NAMESPACE
+              value: home-assistant
+            - name: STATE_CONFIGMAP
+              value: station-updater-state
+            - name: METRICS_PORT
+              value: "9120"
+          ports:
+            - name: metrics
+              containerPort: 9120
+              protocol: TCP
           resources:
             requests:
               cpu: 5m
