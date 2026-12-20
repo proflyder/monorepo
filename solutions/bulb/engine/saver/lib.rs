@@ -5,5 +5,5 @@ static REGISTER: extern "C" fn() = register;
 
 #[cfg(target_os = "macos")]
 extern "C" fn register() {
-    bulb_engine::saver::register();
+    bulb_engine::saver::register(bulb_engine::registry);
 }

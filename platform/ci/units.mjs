@@ -646,7 +646,7 @@ export const config = {
     {
       id: "bulb-engine",
       platform: "bazel",
-      title: "solutions/bulb/engine (native wgpu wallpaper engine, HUD, snapshot, desktop hosts)",
+      title: "solutions/bulb/engine (wallpaper engine core, Bulb wallpaper, packages, HUD, snapshot, desktop hosts)",
       paths: [
         "solutions/bulb/engine/**",
         "solutions/bulb/Cargo.toml",
@@ -663,6 +663,13 @@ export const config = {
           "//solutions/bulb/engine:snapshot_test",
           "//solutions/bulb/engine:clippy",
           "//solutions/bulb/engine:rustfmt",
+          "//solutions/bulb/engine/core:unit_tests",
+          "//solutions/bulb/engine/core:package_test",
+          "//solutions/bulb/engine/core:clippy",
+          "//solutions/bulb/engine/core:rustfmt",
+          "//solutions/bulb/engine/wallpapers/bulb:unit_tests",
+          "//solutions/bulb/engine/wallpapers/bulb:clippy",
+          "//solutions/bulb/engine/wallpapers/bulb:rustfmt",
         ],
         build_targets: ["//solutions/bulb/engine:bulb-engine"],
       },

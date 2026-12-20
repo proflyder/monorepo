@@ -13,11 +13,6 @@ filegroup(
     srcs = glob(["shaders/*.wgsl"]),
 )
 
-filegroup(
-    name = "hud_fixtures",
-    srcs = glob(["tests/fixtures/hud-*.json"]),
-)
-
 extract_cargo_lints(
     name = "workspace_lints",
     manifest = "Cargo.toml",

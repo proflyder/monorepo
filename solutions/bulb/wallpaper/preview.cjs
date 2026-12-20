@@ -10,7 +10,7 @@ const fixture = fs.readFileSync(path.join(root, "tests", "fixtures", "spectrum.t
   .split("\n").filter(line => line.startsWith("s ")).map(line => line.slice(2).split(" ").map(Number));
 const artwork = process.env.ARTWORK && fs.readFileSync(process.env.ARTWORK).toString("base64");
 const page = fs.readFileSync(path.join(built, "index.html"), "utf8");
-const hudFixture = name => JSON.parse(fs.readFileSync(path.join(root, "tests", "fixtures", "hud-" + name + ".json"), "utf8"));
+const hudFixture = name => JSON.parse(fs.readFileSync(path.join(root, "engine", "core", "testdata", "hud-" + name + ".json"), "utf8"));
 const server = {serverurl: {value: "https://control.home.example"}, token: {value: "preview-token"}};
 const hudStates = {healthy: hudFixture("healthy"), alerts: hudFixture("alerts"), offline: null};
 

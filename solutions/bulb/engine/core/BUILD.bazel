@@ -1,0 +1,116 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+PACKAGE_VERSION = "0.1.0"
+
+exports_files(glob(["testdata/*"]))
+
+DEPS = [
+    "@crates//:anyhow",
+    "@crates//:bytemuck",
+    "@crates//:clap",
+    "@crates//:cosmic-text",
+    "@crates//:hex",
+    "@crates//:jiff",
+    "@crates//:png",
+    "@crates//:pollster",
+    "@crates//:ring",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:sha2",
+    "@crates//:sigstore-verify",
+    "@crates//:tiny-skia",
+    "@crates//:toml",
+    "@crates//:ureq",
+    "@crates//:wgpu",
+    "@crates//:winit",
+] + select({
+    "@platforms//os:macos": [
+        "@crates//:block2",
+        "@crates//:dispatch2",
+        "@crates//:objc2",
+        "@crates//:objc2-core-audio-types",
+        "@crates//:objc2-core-media",
+        "@crates//:objc2-foundation",
+        "@crates//:objc2-screen-capture-kit",
+    ],
+    "@platforms//os:windows": ["@crates//:windows"],
+    "//conditions:default": [],
+})
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rust_library(
+    name = "wallpaper_engine",
+    srcs = glob(["src/**/*.rs"]),
+    compile_data = glob([
+        "src/**/*.wgsl",
+        "testdata/*",
+    ]),
+    crate_name = "wallpaper_engine",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = PACKAGE_VERSION,
+    deps = DEPS,
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    compile_data = [
+        "//solutions/bulb/engine:macos/Info.plist",
+        "//solutions/bulb/engine:macos/Saver-Info.plist",
+    ],
+    crate = ":wallpaper_engine",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + ["@crates//:base64"],
+)
+
+rust_test(
+    name = "package_test",
+    size = "medium",
+    srcs = ["tests/packages.rs"],
+    compile_data = ["//solutions/bulb/engine/wallpapers/packages"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + [":wallpaper_engine"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = [
+        ":package_test",
+        ":wallpaper_engine",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = [
+        ":package_test",
+        ":wallpaper_engine",
+    ],
+)
+
+rustfmt_test(
+    name = "rustfmt_windows",
+    size = "small",
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = [":wallpaper_engine"],
+)
+
+rust_clippy_test(
+    name = "clippy_windows",
+    size = "small",
+    platform = "//platform/bazel/windows:x86_64_windows",
+    targets = [":wallpaper_engine"],
+)

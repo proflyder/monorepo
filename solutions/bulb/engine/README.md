@@ -10,7 +10,7 @@
 cargo run --release -p bulb-engine -- run
 cargo run --release -p bulb-engine -- run --silent --width 1920 --height 1080
 cargo run --release -p bulb-engine -- snapshot --out shot.png --width 1920 --height 1080
-cargo run --release -p bulb-engine -- snapshot --out shot.png --hud-json ../tests/fixtures/hud-alerts.json --offline --no-clock
+cargo run --release -p bulb-engine -- snapshot --out shot.png --hud-json core/testdata/hud-alerts.json --offline --no-clock
 cargo run --release -p bulb-engine -- config-path
 cargo run --release -p bulb-engine -- run --wallpaper
 cargo run --release -p bulb-engine -- lockscreen --once --out lock.png
@@ -200,7 +200,7 @@ enabled = true
 minutes = 5
 ```
 
-`wallpaper.name` — обои по умолчанию (`bulb` или `shader`), `wallpaper.screens` — обои для монитора по имени (имена пишутся в лог строкой `wallpaper on N screen(s) [...]`). `[scene]` — настройки Bulb, `[shader]` — файл фрагментного шейдера для `shader` (без него встроенный; формат — [docs/WALLPAPERS.md](docs/WALLPAPERS.md)).
+`wallpaper.name` — обои по умолчанию (`bulb`, `shader`, имя пакета из `wallpaper.dir` или путь к пакету), `wallpaper.screens` — обои для монитора по имени (имена пишутся в лог строкой `wallpaper on N screen(s) [...]`). `[scene]` — настройки Bulb, `[shader]` — файл фрагментного шейдера для `shader` (без него встроенный). Пакеты обоев, крейты ядра и Bulb — [docs/WALLPAPERS.md](docs/WALLPAPERS.md).
 
 `audio.source`: `auto` (по умолчанию) берёт звук системы, пока он не замолчал по-настоящему (RMS сырого захвата за 1 с ниже −62 dBFS), и станцию в остальное время; `system`, `station`, `silent` — один источник. `lockscreen.path` задаёт свой файл вместо выбранного автоматически (только Windows; на macOS картинки всегда в `bulb/lockscreen/`).
 

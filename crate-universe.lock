@@ -1,5 +1,5 @@
 {
-  "checksum": "dfd03cb1d22548f6595c3b3c19b86148e88f1682740547e89947a4e0938e8b06",
+  "checksum": "890dd57acd0afdd299a2addac1db20d8f4fa39c34cc1bb612375560f06410fa4",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -2659,124 +2659,24 @@
     },
     "bulb-engine 0.1.0": {
       "common_attrs": {
-        "deps": {
-          "common": [
-            {
-              "id": "anyhow 1.0.104",
-              "target": "anyhow"
-            },
-            {
-              "id": "bytemuck 1.25.2",
-              "target": "bytemuck"
-            },
-            {
-              "id": "clap 4.6.7",
-              "target": "clap"
-            },
-            {
-              "id": "cosmic-text 0.19.0",
-              "target": "cosmic_text"
-            },
-            {
-              "id": "hex 0.4.3",
-              "target": "hex"
-            },
-            {
-              "id": "jiff 0.2.41",
-              "target": "jiff"
-            },
-            {
-              "id": "png 0.18.1",
-              "target": "png"
-            },
-            {
-              "id": "pollster 1.0.3",
-              "target": "pollster"
-            },
-            {
-              "id": "ring 0.17.14",
-              "target": "ring"
-            },
-            {
-              "id": "serde 1.0.229",
-              "target": "serde"
-            },
-            {
-              "id": "serde_json 1.0.154",
-              "target": "serde_json"
-            },
-            {
-              "id": "sha2 0.11.1",
-              "target": "sha2"
-            },
-            {
-              "id": "sigstore-verify 0.18.0",
-              "target": "sigstore_verify"
-            },
-            {
-              "id": "tiny-skia 0.12.0",
-              "target": "tiny_skia"
-            },
-            {
-              "id": "toml 1.2.3+spec-1.1.0",
-              "target": "toml"
-            },
-            {
-              "id": "ureq 3.5.1",
-              "target": "ureq"
-            },
-            {
-              "id": "wgpu 31.0.1",
-              "target": "wgpu"
-            },
-            {
-              "id": "winit 0.30.12",
-              "target": "winit"
-            }
-          ],
-          "selects": {
-            "cfg(target_os = \"macos\")": [
-              {
-                "id": "block2 0.6.2",
-                "target": "block2"
-              },
-              {
-                "id": "dispatch2 0.3.1",
-                "target": "dispatch2"
-              },
-              {
-                "id": "objc2 0.6.5",
-                "target": "objc2"
-              },
-              {
-                "id": "objc2-core-audio-types 0.3.2",
-                "target": "objc2_core_audio_types"
-              },
-              {
-                "id": "objc2-core-media 0.3.2",
-                "target": "objc2_core_media"
-              },
-              {
-                "id": "objc2-foundation 0.3.2",
-                "target": "objc2_foundation"
-              },
-              {
-                "id": "objc2-screen-capture-kit 0.3.2",
-                "target": "objc2_screen_capture_kit"
-              }
-            ],
-            "cfg(windows)": [
-              {
-                "id": "windows 0.62.2",
-                "target": "windows"
-              }
-            ]
+        "deps": [
+          {
+            "id": "anyhow 1.0.104",
+            "target": "anyhow"
+          },
+          {
+            "id": "clap 4.6.7",
+            "target": "clap"
           }
-        },
+        ],
         "deps_dev": [
           {
-            "id": "base64 0.23.1",
-            "target": "base64"
+            "id": "pollster 1.0.3",
+            "target": "pollster"
+          },
+          {
+            "id": "wgpu 31.0.1",
+            "target": "wgpu"
           }
         ],
         "edition": "2024"
@@ -2792,6 +2692,45 @@
         {
           "Library": {
             "crate_name": "bulb_engine",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
+    "bulb-wallpaper 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "anyhow 1.0.104",
+            "target": "anyhow"
+          },
+          {
+            "id": "bytemuck 1.25.2",
+            "target": "bytemuck"
+          },
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "wgpu 31.0.1",
+            "target": "wgpu"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "bulb_wallpaper",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "bulb-wallpaper",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "bulb_wallpaper",
             "crate_root": "src/lib.rs"
           }
         }
@@ -30795,6 +30734,147 @@
       ],
       "version": "2.5.0"
     },
+    "wallpaper-engine 0.1.0": {
+      "common_attrs": {
+        "deps": {
+          "common": [
+            {
+              "id": "anyhow 1.0.104",
+              "target": "anyhow"
+            },
+            {
+              "id": "bytemuck 1.25.2",
+              "target": "bytemuck"
+            },
+            {
+              "id": "clap 4.6.7",
+              "target": "clap"
+            },
+            {
+              "id": "cosmic-text 0.19.0",
+              "target": "cosmic_text"
+            },
+            {
+              "id": "hex 0.4.3",
+              "target": "hex"
+            },
+            {
+              "id": "jiff 0.2.41",
+              "target": "jiff"
+            },
+            {
+              "id": "png 0.18.1",
+              "target": "png"
+            },
+            {
+              "id": "pollster 1.0.3",
+              "target": "pollster"
+            },
+            {
+              "id": "ring 0.17.14",
+              "target": "ring"
+            },
+            {
+              "id": "serde 1.0.229",
+              "target": "serde"
+            },
+            {
+              "id": "serde_json 1.0.154",
+              "target": "serde_json"
+            },
+            {
+              "id": "sha2 0.11.1",
+              "target": "sha2"
+            },
+            {
+              "id": "sigstore-verify 0.18.0",
+              "target": "sigstore_verify"
+            },
+            {
+              "id": "tiny-skia 0.12.0",
+              "target": "tiny_skia"
+            },
+            {
+              "id": "toml 1.2.3+spec-1.1.0",
+              "target": "toml"
+            },
+            {
+              "id": "ureq 3.5.1",
+              "target": "ureq"
+            },
+            {
+              "id": "wgpu 31.0.1",
+              "target": "wgpu"
+            },
+            {
+              "id": "winit 0.30.12",
+              "target": "winit"
+            }
+          ],
+          "selects": {
+            "cfg(target_os = \"macos\")": [
+              {
+                "id": "block2 0.6.2",
+                "target": "block2"
+              },
+              {
+                "id": "dispatch2 0.3.1",
+                "target": "dispatch2"
+              },
+              {
+                "id": "objc2 0.6.5",
+                "target": "objc2"
+              },
+              {
+                "id": "objc2-core-audio-types 0.3.2",
+                "target": "objc2_core_audio_types"
+              },
+              {
+                "id": "objc2-core-media 0.3.2",
+                "target": "objc2_core_media"
+              },
+              {
+                "id": "objc2-foundation 0.3.2",
+                "target": "objc2_foundation"
+              },
+              {
+                "id": "objc2-screen-capture-kit 0.3.2",
+                "target": "objc2_screen_capture_kit"
+              }
+            ],
+            "cfg(windows)": [
+              {
+                "id": "windows 0.62.2",
+                "target": "windows"
+              }
+            ]
+          }
+        },
+        "deps_dev": [
+          {
+            "id": "base64 0.23.1",
+            "target": "base64"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "wallpaper_engine",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "wallpaper-engine",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "wallpaper_engine",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
     "want 0.3.2": {
       "common_attrs": {
         "deps": [
@@ -36260,6 +36340,7 @@
     "ble-gateway 0.2.0": "projects/station/ble-gateway/crates/ble-gateway",
     "bulb 0.3.2": "solutions/bulb",
     "bulb-engine 0.1.0": "solutions/bulb/engine",
+    "bulb-wallpaper 0.1.0": "solutions/bulb/engine/wallpapers/bulb",
     "cp_selftest 0.1.0": "solutions/windows-logon-provider/crates/cp-selftest",
     "currency-bot 0.1.0": "solutions/currency-bot/crates/currency-bot",
     "esphome-proto 0.0.0": "projects/station/pulsar/satellite/crates/esphome-proto",
@@ -36321,6 +36402,7 @@
     "voice-proxy 0.1.0": "solutions/voice-proxy/crates/voice-proxy",
     "voicestream 0.1.0": "projects/station/tools/voice-recorder/helper",
     "wakegrant 0.1.0": "solutions/wakegrant/crates/wakegrant",
-    "wakegrant-protocol 0.1.0": "packages/rust/wakegrant-protocol"
+    "wakegrant-protocol 0.1.0": "packages/rust/wakegrant-protocol",
+    "wallpaper-engine 0.1.0": "solutions/bulb/engine/core"
   }
 }
