@@ -123,7 +123,7 @@ impl Default for Settings {
             followup_duration_s: 10,
             wake_recording: true,
             wake_dry_run: false,
-            announce_volume: 1.0,
+            announce_volume: 0.0,
             mic_gain_db: 34,
             thinking_sound: None,
             led_case_color: String::new(),
@@ -237,7 +237,7 @@ impl Settings {
                     self.announce_volume = if fv.is_finite() {
                         fv.clamp(0.0, 1.0)
                     } else {
-                        1.0
+                        0.0
                     };
                 }
                 b"mic_gain_db" => {
