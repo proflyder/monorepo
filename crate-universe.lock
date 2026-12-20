@@ -1,5 +1,5 @@
 {
-  "checksum": "997227d8ce1e33b74af7e0f91656e2a368c4944db7aef65a9e2ce0f2ff4f82ed",
+  "checksum": "dfd03cb1d22548f6595c3b3c19b86148e88f1682740547e89947a4e0938e8b06",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -2694,6 +2694,10 @@
               "target": "pollster"
             },
             {
+              "id": "ring 0.17.14",
+              "target": "ring"
+            },
+            {
               "id": "serde 1.0.229",
               "target": "serde"
             },
@@ -2704,6 +2708,10 @@
             {
               "id": "sha2 0.11.1",
               "target": "sha2"
+            },
+            {
+              "id": "sigstore-verify 0.18.0",
+              "target": "sigstore_verify"
             },
             {
               "id": "tiny-skia 0.12.0",
@@ -2765,6 +2773,12 @@
             ]
           }
         },
+        "deps_dev": [
+          {
+            "id": "base64 0.23.1",
+            "target": "base64"
+          }
+        ],
         "edition": "2024"
       },
       "library_target_name": "bulb_engine",
@@ -3937,6 +3951,52 @@
       ],
       "version": "0.5.4"
     },
+    "cms 0.2.3": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "const-oid 0.9.6",
+            "target": "const_oid"
+          },
+          {
+            "id": "der 0.7.10",
+            "target": "der"
+          },
+          {
+            "id": "spki 0.7.3",
+            "target": "spki"
+          },
+          {
+            "id": "x509-cert 0.2.5",
+            "target": "x509_cert"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "cms",
+      "license": "Apache-2.0 OR MIT",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "cms",
+      "package_url": "https://github.com/RustCrypto/formats/tree/master/cms",
+      "repository": {
+        "Http": {
+          "sha256": "7b77c319abfd5219629c45c34c89ba945ed3c5e49fcde9d16b6c3885f118a730",
+          "url": "https://static.crates.io/crates/cms/0.2.3/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "cms",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.2.3"
+    },
     "codespan-reporting 0.13.1": {
       "common_attrs": {
         "deps": [
@@ -4201,6 +4261,39 @@
         }
       ],
       "version": "0.10.2"
+    },
+    "const-oid 0.9.6": {
+      "common_attrs": {
+        "crate_features": [
+          "db",
+          "std"
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "const_oid",
+      "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "const-oid",
+      "package_url": "https://github.com/RustCrypto/formats/tree/master/const-oid",
+      "repository": {
+        "Http": {
+          "sha256": "c2459377285ad874054d797f3ccebf984978aa39129f6eafde5cdc8315b612f8",
+          "url": "https://static.crates.io/crates/const-oid/0.9.6/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "const_oid",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.9.6"
     },
     "constant_time_eq 0.6.1": {
       "build_script_attrs": {
@@ -5707,6 +5800,68 @@
       ],
       "version": "0.13.5"
     },
+    "der 0.7.10": {
+      "common_attrs": {
+        "crate_features": [
+          "alloc",
+          "derive",
+          "flagset",
+          "oid",
+          "pem",
+          "std",
+          "zeroize"
+        ],
+        "deps": [
+          {
+            "id": "const-oid 0.9.6",
+            "target": "const_oid"
+          },
+          {
+            "id": "flagset 0.4.7",
+            "target": "flagset"
+          },
+          {
+            "id": "pem-rfc7468 0.7.0",
+            "target": "pem_rfc7468"
+          },
+          {
+            "id": "zeroize 1.9.1",
+            "target": "zeroize"
+          }
+        ],
+        "edition": "2021",
+        "proc_macro_deps": [
+          {
+            "id": "der_derive 0.7.3",
+            "target": "der_derive"
+          }
+        ]
+      },
+      "library_target_name": "der",
+      "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "der",
+      "package_url": "https://github.com/RustCrypto/formats/tree/master/der",
+      "repository": {
+        "Http": {
+          "sha256": "e7c1832837b905bbfb5101e07cc24c8deddf52f93225eee6ead5f4d63d53ddcb",
+          "url": "https://static.crates.io/crates/der/0.7.10/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "der",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.7.10"
+    },
     "der 0.8.3": {
       "common_attrs": {
         "crate_features": [
@@ -5831,6 +5986,49 @@
         }
       ],
       "version": "10.0.0"
+    },
+    "der_derive 0.7.3": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "proc-macro2 1.0.107",
+            "target": "proc_macro2"
+          },
+          {
+            "id": "quote 1.0.47",
+            "target": "quote"
+          },
+          {
+            "id": "syn 2.0.119",
+            "target": "syn"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "der_derive",
+      "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "der_derive",
+      "package_url": "https://github.com/RustCrypto/formats/tree/master/der/derive",
+      "repository": {
+        "Http": {
+          "sha256": "8034092389675178f570469e6c3b0465d3d30b4505c294a6550db47f3c17ad18",
+          "url": "https://static.crates.io/crates/der_derive/0.7.3/download"
+        }
+      },
+      "targets": [
+        {
+          "ProcMacro": {
+            "crate_name": "der_derive",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.7.3"
     },
     "der_derive 0.8.0": {
       "common_attrs": {
@@ -12235,6 +12433,93 @@
       ],
       "version": "0.2.41"
     },
+    "jiff 1.1.1": {
+      "common_attrs": {
+        "crate_features": [
+          "alloc",
+          "default",
+          "perf-inline",
+          "serde",
+          "std",
+          "tz-fat",
+          "tz-system",
+          "tzdb-bundle-platform",
+          "tzdb-concatenated",
+          "tzdb-zoneinfo"
+        ],
+        "deps": {
+          "common": [
+            {
+              "alias": "jcore",
+              "id": "jiff-core 1.1.1",
+              "target": "jiff_core"
+            },
+            {
+              "id": "serde_core 1.0.229",
+              "target": "serde_core"
+            }
+          ],
+          "selects": {
+            "cfg(not(target_has_atomic = \"ptr\"))": [
+              {
+                "id": "portable-atomic 1.15.0",
+                "target": "portable_atomic"
+              },
+              {
+                "id": "portable-atomic-util 0.2.8",
+                "target": "portable_atomic_util"
+              }
+            ],
+            "x86_64-pc-windows-gnu": [
+              {
+                "id": "jiff-tzdb-platform 1.0.0",
+                "target": "jiff_tzdb_platform"
+              },
+              {
+                "id": "windows-link 0.2.1",
+                "target": "windows_link"
+              }
+            ]
+          }
+        },
+        "edition": "2024",
+        "proc_macro_deps": {
+          "common": [],
+          "selects": {
+            "cfg(any())": [
+              {
+                "id": "jiff-static 1.1.1",
+                "target": "jiff_static"
+              }
+            ]
+          }
+        }
+      },
+      "library_target_name": "jiff",
+      "license": "Unlicense OR MIT",
+      "license_file": "LICENSE-MIT",
+      "license_ids": [
+        "MIT",
+        "Unlicense"
+      ],
+      "name": "jiff",
+      "package_url": "https://github.com/BurntSushi/jiff",
+      "repository": {
+        "Http": {
+          "sha256": "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec",
+          "url": "https://static.crates.io/crates/jiff/1.1.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "jiff",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.1.1"
+    },
     "jiff-core 0.1.4": {
       "common_attrs": {
         "crate_features": [
@@ -12269,6 +12554,41 @@
         }
       ],
       "version": "0.1.4"
+    },
+    "jiff-core 1.1.1": {
+      "common_attrs": {
+        "crate_features": [
+          "alloc",
+          "default",
+          "std",
+          "tz-fat"
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "jiff_core",
+      "license": "Unlicense OR MIT",
+      "license_file": "LICENSE-MIT",
+      "license_ids": [
+        "MIT",
+        "Unlicense"
+      ],
+      "name": "jiff-core",
+      "package_url": "https://github.com/BurntSushi/jiff",
+      "repository": {
+        "Http": {
+          "sha256": "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c",
+          "url": "https://static.crates.io/crates/jiff-core/1.1.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "jiff_core",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.1.1"
     },
     "jiff-static 0.2.41": {
       "common_attrs": {
@@ -12318,6 +12638,54 @@
       ],
       "version": "0.2.41"
     },
+    "jiff-static 1.1.1": {
+      "common_attrs": {
+        "deps": [
+          {
+            "alias": "jcore",
+            "id": "jiff-core 1.1.1",
+            "target": "jiff_core"
+          },
+          {
+            "id": "proc-macro2 1.0.107",
+            "target": "proc_macro2"
+          },
+          {
+            "id": "quote 1.0.47",
+            "target": "quote"
+          },
+          {
+            "id": "syn 3.0.9",
+            "target": "syn"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "jiff_static",
+      "license": "Unlicense OR MIT",
+      "license_file": "LICENSE-MIT",
+      "license_ids": [
+        "MIT",
+        "Unlicense"
+      ],
+      "name": "jiff-static",
+      "package_url": "https://github.com/BurntSushi/jiff",
+      "repository": {
+        "Http": {
+          "sha256": "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b",
+          "url": "https://static.crates.io/crates/jiff-static/1.1.1/download"
+        }
+      },
+      "targets": [
+        {
+          "ProcMacro": {
+            "crate_name": "jiff_static",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.1.1"
+    },
     "jiff-tzdb 0.1.9": {
       "common_attrs": {
         "edition": "2021"
@@ -12346,6 +12714,70 @@
         }
       ],
       "version": "0.1.9"
+    },
+    "jiff-tzdb 1.0.0": {
+      "common_attrs": {
+        "edition": "2024"
+      },
+      "library_target_name": "jiff_tzdb",
+      "license": "Unlicense OR MIT",
+      "license_file": "LICENSE-MIT",
+      "license_ids": [
+        "MIT",
+        "Unlicense"
+      ],
+      "name": "jiff-tzdb",
+      "package_url": "https://github.com/BurntSushi/jiff",
+      "repository": {
+        "Http": {
+          "sha256": "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc",
+          "url": "https://static.crates.io/crates/jiff-tzdb/1.0.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "jiff_tzdb",
+            "crate_root": "lib.rs"
+          }
+        }
+      ],
+      "version": "1.0.0"
+    },
+    "jiff-tzdb-platform 1.0.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "jiff-tzdb 1.0.0",
+            "target": "jiff_tzdb"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "jiff_tzdb_platform",
+      "license": "Unlicense OR MIT",
+      "license_file": "LICENSE-MIT",
+      "license_ids": [
+        "MIT",
+        "Unlicense"
+      ],
+      "name": "jiff-tzdb-platform",
+      "package_url": "https://github.com/BurntSushi/jiff",
+      "repository": {
+        "Http": {
+          "sha256": "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e",
+          "url": "https://static.crates.io/crates/jiff-tzdb-platform/1.0.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "jiff_tzdb_platform",
+            "crate_root": "lib.rs"
+          }
+        }
+      ],
+      "version": "1.0.0"
     },
     "jni 0.22.4": {
       "build_script_attrs": {
@@ -17152,6 +17584,82 @@
         }
       ],
       "version": "0.13.0"
+    },
+    "pem 4.0.1": {
+      "common_attrs": {
+        "crate_features": [
+          "default",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "base64 0.23.1",
+            "target": "base64"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "pem",
+      "license": "MIT",
+      "license_file": "LICENSE.md",
+      "license_ids": [
+        "MIT"
+      ],
+      "name": "pem",
+      "package_url": "https://github.com/jcreekmore/pem-rs.git",
+      "repository": {
+        "Http": {
+          "sha256": "2562f7914a879222f3cd7641f89ed8f7f0d9784cd17252fb6ca092e7eab03560",
+          "url": "https://static.crates.io/crates/pem/4.0.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "pem",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "4.0.1"
+    },
+    "pem-rfc7468 0.7.0": {
+      "common_attrs": {
+        "crate_features": [
+          "alloc"
+        ],
+        "deps": [
+          {
+            "id": "base64ct 1.8.3",
+            "target": "base64ct"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "pem_rfc7468",
+      "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "pem-rfc7468",
+      "package_url": "https://github.com/RustCrypto/formats/tree/master/pem-rfc7468",
+      "repository": {
+        "Http": {
+          "sha256": "88b39c9bfcfc231068454382784bb460aae594343fb030d46e9f50a645418412",
+          "url": "https://static.crates.io/crates/pem-rfc7468/0.7.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "pem_rfc7468",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.7.0"
     },
     "pem-rfc7468 1.0.0": {
       "common_attrs": {
@@ -22677,6 +23185,35 @@
       ],
       "version": "1.0.23"
     },
+    "ryu-js 1.0.4": {
+      "common_attrs": {
+        "edition": "2021"
+      },
+      "library_target_name": "ryu_js",
+      "license": "Apache-2.0 OR BSL-1.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "BSL-1.0"
+      ],
+      "name": "ryu-js",
+      "package_url": "https://github.com/boa-dev/ryu-js",
+      "repository": {
+        "Http": {
+          "sha256": "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9",
+          "url": "https://static.crates.io/crates/ryu-js/1.0.4/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "ryu_js",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.0.4"
+    },
     "salsa20 0.11.0": {
       "common_attrs": {
         "deps": [
@@ -23767,6 +24304,7 @@
         "crate_features": [
           "alloc",
           "default",
+          "float_roundtrip",
           "raw_value",
           "std"
         ],
@@ -23833,6 +24371,48 @@
         }
       ],
       "version": "1.0.154"
+    },
+    "serde_json_canonicalizer 0.4.1": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "ryu-js 1.0.4",
+            "target": "ryu_js"
+          },
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "serde_json_canonicalizer",
+      "license": "MIT",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "MIT"
+      ],
+      "name": "serde_json_canonicalizer",
+      "package_url": "https://github.com/evik42/serde-json-canonicalizer",
+      "repository": {
+        "Http": {
+          "sha256": "87f7bb64f8c7e9f783fdfe883b5fe93a90bee1597c63705baa91842c5f698620",
+          "url": "https://static.crates.io/crates/serde_json_canonicalizer/0.4.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "serde_json_canonicalizer",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.4.1"
     },
     "serde_path_to_error 0.1.20": {
       "common_attrs": {
@@ -24477,6 +25057,522 @@
         }
       ],
       "version": "3.0.0"
+    },
+    "sigstore-bundle 0.18.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "jiff 1.1.1",
+            "target": "jiff"
+          },
+          {
+            "id": "sigstore-types 0.18.0",
+            "target": "sigstore_types"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "sigstore_bundle",
+      "license": "Apache-2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "name": "sigstore-bundle",
+      "package_url": "https://github.com/sigstore/sigstore-rust",
+      "repository": {
+        "Http": {
+          "sha256": "8f566bcfd6630cfa42b19ad511d8cfe81ce91eed1811c38606219c8c9456ed80",
+          "url": "https://static.crates.io/crates/sigstore-bundle/0.18.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "sigstore_bundle",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.18.0"
+    },
+    "sigstore-crypto 0.18.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "const-oid 0.9.6",
+            "target": "const_oid"
+          },
+          {
+            "id": "curve25519-dalek 5.0.0",
+            "target": "curve25519_dalek"
+          },
+          {
+            "id": "der 0.7.10",
+            "target": "der"
+          },
+          {
+            "id": "futures-io 0.3.34",
+            "target": "futures_io"
+          },
+          {
+            "id": "jiff 1.1.1",
+            "target": "jiff"
+          },
+          {
+            "id": "rustls-pki-types 1.15.1",
+            "target": "rustls_pki_types"
+          },
+          {
+            "id": "sigstore-types 0.18.0",
+            "target": "sigstore_types"
+          },
+          {
+            "id": "spki 0.7.3",
+            "target": "spki"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          },
+          {
+            "id": "x509-cert 0.2.5",
+            "target": "x509_cert"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "sigstore_crypto",
+      "license": "Apache-2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "name": "sigstore-crypto",
+      "package_url": "https://github.com/sigstore/sigstore-rust",
+      "repository": {
+        "Http": {
+          "sha256": "3695e014665c4951dc11a505c069df18962fd0c8cc23684990382390afae92c9",
+          "url": "https://static.crates.io/crates/sigstore-crypto/0.18.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "sigstore_crypto",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.18.0"
+    },
+    "sigstore-merkle 0.18.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "sigstore-crypto 0.18.0",
+            "target": "sigstore_crypto"
+          },
+          {
+            "id": "sigstore-types 0.18.0",
+            "target": "sigstore_types"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "sigstore_merkle",
+      "license": "Apache-2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "name": "sigstore-merkle",
+      "package_url": "https://github.com/sigstore/sigstore-rust",
+      "repository": {
+        "Http": {
+          "sha256": "013cc52e6b748768944282e8a20c557beffc403511bb76a9ed62d62e0f79e07d",
+          "url": "https://static.crates.io/crates/sigstore-merkle/0.18.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "sigstore_merkle",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.18.0"
+    },
+    "sigstore-rekor 0.18.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "base64 0.23.1",
+            "target": "base64"
+          },
+          {
+            "id": "hex 0.4.3",
+            "target": "hex"
+          },
+          {
+            "id": "jiff 1.1.1",
+            "target": "jiff"
+          },
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          },
+          {
+            "id": "sigstore-types 0.18.0",
+            "target": "sigstore_types"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "sigstore_rekor",
+      "license": "Apache-2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "name": "sigstore-rekor",
+      "package_url": "https://github.com/sigstore/sigstore-rust",
+      "repository": {
+        "Http": {
+          "sha256": "0dfe4061268da46a96463bd43082ec2bc42c90b0ab9b9fac1fff6486b866ce4d",
+          "url": "https://static.crates.io/crates/sigstore-rekor/0.18.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "sigstore_rekor",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.18.0"
+    },
+    "sigstore-trust-root 0.18.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "jiff 1.1.1",
+            "target": "jiff"
+          },
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          },
+          {
+            "id": "sigstore-crypto 0.18.0",
+            "target": "sigstore_crypto"
+          },
+          {
+            "id": "sigstore-types 0.18.0",
+            "target": "sigstore_types"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "sigstore_trust_root",
+      "license": "Apache-2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "name": "sigstore-trust-root",
+      "package_url": "https://github.com/sigstore/sigstore-rust",
+      "repository": {
+        "Http": {
+          "sha256": "c32b0a309a9ed243ca413958d4086fcbec948a99f66b1b8be7192fae67cb7102",
+          "url": "https://static.crates.io/crates/sigstore-trust-root/0.18.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "sigstore_trust_root",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.18.0"
+    },
+    "sigstore-tsa 0.18.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "cms 0.2.3",
+            "target": "cms"
+          },
+          {
+            "id": "const-oid 0.9.6",
+            "target": "const_oid"
+          },
+          {
+            "id": "der 0.7.10",
+            "target": "der"
+          },
+          {
+            "id": "hex 0.4.3",
+            "target": "hex"
+          },
+          {
+            "id": "jiff 1.1.1",
+            "target": "jiff"
+          },
+          {
+            "id": "rustls-pki-types 1.15.1",
+            "target": "rustls_pki_types"
+          },
+          {
+            "id": "rustls-webpki 0.103.16",
+            "target": "webpki"
+          },
+          {
+            "id": "sigstore-crypto 0.18.0",
+            "target": "sigstore_crypto"
+          },
+          {
+            "id": "sigstore-types 0.18.0",
+            "target": "sigstore_types"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          },
+          {
+            "id": "tracing 0.1.44",
+            "target": "tracing"
+          },
+          {
+            "id": "x509-cert 0.2.5",
+            "target": "x509_cert"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "sigstore_tsa",
+      "license": "Apache-2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "name": "sigstore-tsa",
+      "package_url": "https://github.com/sigstore/sigstore-rust",
+      "repository": {
+        "Http": {
+          "sha256": "c98cf5c29ddb37a85e62e9a357c19fe4b04e2b16149e3f2a65480bd02004bfe0",
+          "url": "https://static.crates.io/crates/sigstore-tsa/0.18.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "sigstore_tsa",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.18.0"
+    },
+    "sigstore-types 0.18.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "base64 0.23.1",
+            "target": "base64"
+          },
+          {
+            "id": "hex 0.4.3",
+            "target": "hex"
+          },
+          {
+            "id": "jiff 1.1.1",
+            "target": "jiff"
+          },
+          {
+            "id": "pem 4.0.1",
+            "target": "pem"
+          },
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          },
+          {
+            "id": "serde_json_canonicalizer 0.4.1",
+            "target": "serde_json_canonicalizer"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "sigstore_types",
+      "license": "Apache-2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "name": "sigstore-types",
+      "package_url": "https://github.com/sigstore/sigstore-rust",
+      "repository": {
+        "Http": {
+          "sha256": "caca510dea05b62c4f5a974cde221ed724e72ec8831a47111dba2fe79263153d",
+          "url": "https://static.crates.io/crates/sigstore-types/0.18.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "sigstore_types",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.18.0"
+    },
+    "sigstore-verify 0.18.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "base64 0.23.1",
+            "target": "base64"
+          },
+          {
+            "id": "const-oid 0.9.6",
+            "target": "const_oid"
+          },
+          {
+            "id": "futures-io 0.3.34",
+            "target": "futures_io"
+          },
+          {
+            "id": "hex 0.4.3",
+            "target": "hex"
+          },
+          {
+            "id": "jiff 1.1.1",
+            "target": "jiff"
+          },
+          {
+            "id": "rustls-pki-types 1.15.1",
+            "target": "rustls_pki_types"
+          },
+          {
+            "id": "rustls-webpki 0.103.16",
+            "target": "webpki"
+          },
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          },
+          {
+            "id": "serde_json_canonicalizer 0.4.1",
+            "target": "serde_json_canonicalizer"
+          },
+          {
+            "id": "sigstore-bundle 0.18.0",
+            "target": "sigstore_bundle"
+          },
+          {
+            "id": "sigstore-crypto 0.18.0",
+            "target": "sigstore_crypto"
+          },
+          {
+            "id": "sigstore-merkle 0.18.0",
+            "target": "sigstore_merkle"
+          },
+          {
+            "id": "sigstore-rekor 0.18.0",
+            "target": "sigstore_rekor"
+          },
+          {
+            "id": "sigstore-trust-root 0.18.0",
+            "target": "sigstore_trust_root"
+          },
+          {
+            "id": "sigstore-tsa 0.18.0",
+            "target": "sigstore_tsa"
+          },
+          {
+            "id": "sigstore-types 0.18.0",
+            "target": "sigstore_types"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          },
+          {
+            "id": "tls_codec 0.4.2",
+            "target": "tls_codec"
+          },
+          {
+            "id": "tracing 0.1.44",
+            "target": "tracing"
+          },
+          {
+            "id": "url 2.5.8",
+            "target": "url"
+          },
+          {
+            "id": "x509-cert 0.2.5",
+            "target": "x509_cert"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "sigstore_verify",
+      "license": "Apache-2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "name": "sigstore-verify",
+      "package_url": "https://github.com/sigstore/sigstore-rust",
+      "repository": {
+        "Http": {
+          "sha256": "bec26e8b9116962a6ed8424a5c24b28c00cf1691364ad5f38f6e00a946d2cfe0",
+          "url": "https://static.crates.io/crates/sigstore-verify/0.18.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "sigstore_verify",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.18.0"
     },
     "simd-adler32 0.3.10": {
       "common_attrs": {
@@ -25190,6 +26286,46 @@
         }
       ],
       "version": "0.4.0+sdk-1.4.341.0"
+    },
+    "spki 0.7.3": {
+      "common_attrs": {
+        "crate_features": [
+          "alloc",
+          "pem",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "der 0.7.10",
+            "target": "der"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "spki",
+      "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "spki",
+      "package_url": "https://github.com/RustCrypto/formats/tree/master/spki",
+      "repository": {
+        "Http": {
+          "sha256": "d91ed6c858b01f942cd56b37a94b3e0a1798290327d1236e4d9cf4eaca44d29d",
+          "url": "https://static.crates.io/crates/spki/0.7.3/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "spki",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.7.3"
     },
     "spki 0.8.1": {
       "common_attrs": {
@@ -26951,6 +28087,99 @@
         }
       ],
       "version": "1.13.3"
+    },
+    "tls_codec 0.4.2": {
+      "common_attrs": {
+        "crate_features": [
+          "derive",
+          "std",
+          "tls_codec_derive"
+        ],
+        "deps": [
+          {
+            "id": "zeroize 1.9.1",
+            "target": "zeroize"
+          }
+        ],
+        "edition": "2021",
+        "proc_macro_deps": [
+          {
+            "id": "tls_codec_derive 0.4.2",
+            "target": "tls_codec_derive"
+          }
+        ]
+      },
+      "library_target_name": "tls_codec",
+      "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "tls_codec",
+      "package_url": "https://github.com/RustCrypto/formats",
+      "repository": {
+        "Http": {
+          "sha256": "0de2e01245e2bb89d6f05801c564fa27624dbd7b1846859876c7dad82e90bf6b",
+          "url": "https://static.crates.io/crates/tls_codec/0.4.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "tls_codec",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.4.2"
+    },
+    "tls_codec_derive 0.4.2": {
+      "common_attrs": {
+        "crate_features": [
+          "default",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "proc-macro2 1.0.107",
+            "target": "proc_macro2"
+          },
+          {
+            "id": "quote 1.0.47",
+            "target": "quote"
+          },
+          {
+            "id": "syn 2.0.119",
+            "target": "syn"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "tls_codec_derive",
+      "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "tls_codec_derive",
+      "package_url": "https://github.com/RustCrypto/formats",
+      "repository": {
+        "Http": {
+          "sha256": "2d2e76690929402faae40aebdda620a2c0e25dd6d3b9afe48867dfd95991f4bd",
+          "url": "https://static.crates.io/crates/tls_codec_derive/0.4.2/download"
+        }
+      },
+      "targets": [
+        {
+          "ProcMacro": {
+            "crate_name": "tls_codec_derive",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.4.2"
     },
     "tokio 1.54.1": {
       "common_attrs": {
@@ -33521,6 +34750,59 @@
       ],
       "version": "3.0.0"
     },
+    "x509-cert 0.2.5": {
+      "common_attrs": {
+        "crate_features": [
+          "default",
+          "pem",
+          "sct",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "const-oid 0.9.6",
+            "target": "const_oid"
+          },
+          {
+            "id": "der 0.7.10",
+            "target": "der"
+          },
+          {
+            "id": "spki 0.7.3",
+            "target": "spki"
+          },
+          {
+            "id": "tls_codec 0.4.2",
+            "target": "tls_codec"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "x509_cert",
+      "license": "Apache-2.0 OR MIT",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "x509-cert",
+      "package_url": "https://github.com/RustCrypto/formats/tree/master/x509-cert",
+      "repository": {
+        "Http": {
+          "sha256": "1301e935010a701ae5f8655edc0ad17c44bad3ac5ce8c39185f75453b720ae94",
+          "url": "https://static.crates.io/crates/x509-cert/0.2.5/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "x509_cert",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.2.5"
+    },
     "x509-cert 0.3.0": {
       "common_attrs": {
         "deps": [
@@ -34938,6 +36220,7 @@
     "sha1 0.11.0",
     "sha1_smol 1.0.1",
     "sha2 0.11.1",
+    "sigstore-verify 0.18.0",
     "snow 0.10.0",
     "socket2 0.6.5",
     "str0m 0.25.0",

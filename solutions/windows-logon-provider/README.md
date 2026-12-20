@@ -271,14 +271,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File uninstall.ps1
 4. `SHA256SUMS` этого тега заново читается из GHCR по HTTPS, digest blob
    сверяется с манифестом; staged DLL должна совпасть и с ним, и с
    `staged.json` — подложенный пользователем файл не пройдёт;
-5. provenance: GitHub attestation API
-   (`/repos/proflyder/monorepo/attestations/sha256:<hash>`) должен вернуть
-   SLSA v1 statement с этим файлом и хешем, собранный в
-   `refs/heads/develop` workflow `deploy-home.yml` или `deploy-services.yml`.
-   Подпись бандла не проверяется (в PowerShell нет sigstore): доверие
-   держится на том, что писать attestation в репозиторий может только
-   develop-путь с `attestations: write`. Релизы, аттестованные раньше из PR
-   CI, проверку не проходят — ставится следующий релиз с develop;
+5. provenance: `bulb-engine.exe verify-release <dll> --name HomeKompLogon.dll`
+   из каталога установки (`install.ps1` копирует туда exe из
+   `-EnginePath`, по умолчанию `%LOCALAPPDATA%\Programs\Bulb`; каталог
+   пишут только SYSTEM и администраторы). Exe проверяет Sigstore-подпись,
+   сертификат и statement (см. README `bulb-engine`, «Проверка
+   provenance»). Нет exe или он вернул не 0 — установка отменяется. Копия
+   exe в каталоге установки обновляется только повторным `install.ps1`;
 6. текущий DLL переименовывается в `.old` (Windows разрешает переименовать
    загруженный модуль), копируется новый, проверяется его хеш; при ошибке
    возвращается прежний; версия пишется в `installed.json`;
@@ -286,6 +285,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File uninstall.ps1
 
 `bulb-engine` выполняет ту же проверку provenance перед заменой своего exe и
 перед staging DLL.
+
+Машины, поставленные до этой проверки, без `bulb-engine.exe` в
+`C:\Program Files\Home\KompLogon`: `apply-staged.ps1` отказывает до
+повторного запуска `install.ps1`.
 
 Вручную: `bulb-engine update`, затем перезагрузка или от администратора
 `Start-ScheduledTask HomeKompLogonApplyStaged` и выход из сеанса.

@@ -101,6 +101,36 @@ blob с манифестом и exe с `SHA256SUMS`, кладёт рядом `bu
 Вручную: `bulb-engine update` (проверка, загрузка, замена; запущенный
 движок перезапустится сам в течение минуты).
 
+### Проверка provenance
+
+Перед заменой exe и перед staging DLL каждый файл проходит
+`attest::verify_provenance`; то же делает `bulb-engine verify-release <file>
+--name <artifact>` (код выхода 0 — файл принят). Бандлы берутся из
+`api.github.com/repos/proflyder/monorepo/attestations/sha256:<hash>`, файл
+принимается, если хотя бы один бандл проходит всё:
+
+1. Sigstore-проверка `sigstore-verify` против public-good trusted root,
+   встроенного в крейт (`=0.18.0`): цепочка Fulcio, SCT, запись Rekor
+   (inclusion proof и SET), время сертификата по integrated time/RFC 3161,
+   DSSE-подпись над payload, привязка subject digest к sha256 файла;
+2. SAN сертификата — `https://github.com/proflyder/monorepo/.github/workflows/_native-publish.yml@refs/heads/develop`,
+   issuer — `https://token.actions.githubusercontent.com`. В SAN GitHub пишет
+   `job_workflow_ref`, то есть reusable workflow, который подписывает, а не
+   вызвавший его `deploy-home.yml`/`deploy-services.yml`;
+3. расширения Fulcio: Build Config URI — `deploy-home.yml` или
+   `deploy-services.yml` `@refs/heads/develop`, Source Repository URI — этот
+   репозиторий, Source Repository Ref — `refs/heads/develop`;
+4. подписанный statement — SLSA v1, subject с именем артефакта и его sha256,
+   `workflow` `deploy-home.yml`/`deploy-services.yml` в `refs/heads/develop`.
+
+Крипто-провайдер — свой на `ring` (`RingProvider`), без aws-lc: так
+кросс-сборка под Windows через zig не тянет C/asm-зависимости. Prehashed
+подписи он не проверяет: DSSE, Rekor и цепочка X.509 подписаны над сырыми
+данными. Ротация ключей Fulcio/Rekor — обновление `sigstore-verify` с новым
+trusted root. Тест-фикстура `testdata/attestation-bulb-engine-0.1.63.json` —
+ответ API для реального релиза; тесты проверяют подмену payload, подписи,
+digest, имени, SAN и Build Config URI.
+
 ```toml
 [update]
 enabled = true
