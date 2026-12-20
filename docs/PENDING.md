@@ -13,6 +13,11 @@
 - [ ] **Автосжатие сессий agent-host не работает.** На обоих экземплярах
       каждая сессия пропускается с `context window unknown`; контекст растёт
       без сжатия.
+- [ ] **`agent-host compact` падал с паникой rustls.** CLI-подкоманды не
+      ставили crypto provider (`rustls-no-provider` в reqwest). После
+      выкатки фикса прогнать в поде
+      `agent-host compact --config /etc/agent-host/agent.yaml --all --dry-run`
+      и проверить колонку `window`: для `gpt-6.3-astra` ждём 258400.
 - [ ] **ha-config-sync не делает новые скрипты доступными.** После #575
       файлы применены (`drift 2`), но `script.music_queue_build` появился
       только после ручного `script.reload` и `rest_command.reload`, хотя

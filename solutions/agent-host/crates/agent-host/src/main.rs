@@ -78,6 +78,7 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    home_tls::install_crypto_provider();
     if agent_host::workspace::askpass_requested() {
         println!("{}", agent_host::workspace::askpass_reply());
         return ExitCode::SUCCESS;
