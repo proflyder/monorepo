@@ -372,7 +372,7 @@ fn wake_event_switches_round_trip() {
     assert!(parsed.wake_dry_run);
     assert!(parsed.serialize().contains("wake_dry_run=1\n"));
     assert!(parsed.serialize().ends_with(
-        "clock_colon_blink=1\nbluetooth_enabled=0\nlocal_endpointing=1\nmotion_allow=\nspeech_gain_db=0\nthinking_sound=Off\n"
+        "clock_colon_blink=1\nbluetooth_enabled=0\nlocal_endpointing=1\nmotion_allow=\nthinking_sound=Off\n"
     ));
 }
 
@@ -406,7 +406,7 @@ fn announce_volume_defaults_roundtrips_and_clamps() {
     st.parse(b"unknown_old_setting=1\n");
     assert_eq!(st.announce_volume, 1.0);
     assert!(st.serialize().ends_with(
-        "clock_colon_blink=1\nbluetooth_enabled=0\nlocal_endpointing=1\nmotion_allow=\nspeech_gain_db=0\nthinking_sound=Off\n"
+        "clock_colon_blink=1\nbluetooth_enabled=0\nlocal_endpointing=1\nmotion_allow=\nthinking_sound=Off\n"
     ));
     for volume in [0.0, 0.25, 0.55, 1.0] {
         st.announce_volume = volume;
@@ -511,9 +511,9 @@ fn local_endpointing_defaults_on_and_persists_disabled() {
     restored.parse(s.serialize().as_bytes());
     assert!(!restored.local_endpointing);
     assert!(
-        restored.serialize().ends_with(
-            "local_endpointing=0\nmotion_allow=\nspeech_gain_db=0\nthinking_sound=Off\n"
-        )
+        restored
+            .serialize()
+            .ends_with("local_endpointing=0\nmotion_allow=\nthinking_sound=Off\n")
     );
 }
 
@@ -528,4 +528,14 @@ fn motion_allow_defaults_to_loopback_only_and_persists_canonical_peers() {
     assert_eq!(restored.motion_allow, "192.0.2.27,::1");
     restored.parse(b"motion_allow=\n");
     assert_eq!(restored.motion_allow, "");
+}
+
+#[test]
+fn retired_response_gain_key_is_ignored_and_not_written_back() {
+    let mut parsed = Settings::default();
+    parsed.parse(b"announce_volume=0.4\nspeech_gain_db=12\nthinking_sound=Knock\n");
+    let mut expected = Settings::default();
+    expected.parse(b"announce_volume=0.4\nthinking_sound=Knock\n");
+    assert_eq!(parsed.serialize(), expected.serialize());
+    assert!(!parsed.serialize().contains("speech_gain_db"));
 }
