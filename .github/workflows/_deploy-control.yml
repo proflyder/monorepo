@@ -63,6 +63,7 @@ jobs:
         with:
           version: 2026.11.4
           install: false
+          cache_save: ${{ inputs.save_cache }}
 
       - name: Wait for the toolchains and caches
         wait-all:

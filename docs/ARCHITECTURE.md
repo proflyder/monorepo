@@ -197,7 +197,7 @@ merge PR в develop, затрагивающего Pulsar
   (решение 60); updater ставит только строго большую `vMAJOR.MINOR.PATCH`.
 - Откат через CI невозможен (updater только повышает версию): на станции
   `.prev` + `ctl.sh reload`.
-- CI-юнит `pulsar-bazel` (`.github/workflows/_unit.yml`) выполняет fmt, clippy и
+- CI-юнит `pulsar-bazel` (job `bazel-linux` в `.github/workflows/_ci.yml`) выполняет fmt, clippy и
   тесты; юнит `pulsar` (`.github/workflows/_native.yml`) — Bazel-кросс-сборку
   обеих архитектур, installer, radio и ssh.
 

@@ -806,6 +806,152 @@ export function workflowMatrixOutputProblems(root = DEFAULT_ROOT) {
   return problems;
 }
 
+export const GATE_WORKFLOW = ".github/workflows/_ci.yml";
+export const GATE_JOB = "gate";
+export const GATE_EXEMPT_JOBS = new Set(["android-distribute"]);
+
+export function gateNeeds(body) {
+  const inline = /^ {4}needs:\s*\[([^\]]*)\]/m.exec(body);
+  if (inline) {
+    return inline[1].split(",").map((item) => unquote(item.trim())).filter(Boolean);
+  }
+  const block = /^ {4}needs:\s*\n((?: {6}-[^\n]*\n?)+)/m.exec(body);
+  if (block) {
+    return block[1]
+      .split("\n")
+      .map((line) => unquote(line.replace(/^\s*-\s*/, "").trim()))
+      .filter(Boolean);
+  }
+  const single = /^ {4}needs:\s*(\S+)\s*$/m.exec(body);
+  return single ? [unquote(single[1])] : [];
+}
+
+export function gateCoverageProblemsIn(relative, text) {
+  const jobs = jobBlocks(text);
+  if (!jobs.has(GATE_JOB)) {
+    return [`${relative}: no '${GATE_JOB}' job; ci-ok reads its ok/failing outputs`];
+  }
+  const needs = new Set(gateNeeds(jobs.get(GATE_JOB)));
+  return [...jobs.keys()]
+    .filter((job) => job !== GATE_JOB && !GATE_EXEMPT_JOBS.has(job) && !needs.has(job))
+    .map(
+      (job) =>
+        `${relative}: job '${job}' is missing from '${GATE_JOB}' needs; ` +
+        "its failure would not turn ci-ok red",
+    );
+}
+
+export function gateCoverageProblems(root = DEFAULT_ROOT) {
+  const file = path.resolve(root, GATE_WORKFLOW);
+  if (!fs.existsSync(file)) {
+    return [];
+  }
+  return gateCoverageProblemsIn(GATE_WORKFLOW, fs.readFileSync(file, "utf8"));
+}
+
+export const CACHE_SAVE_GUARD = /develop|save_cache/;
+export const DEVELOP_ONLY_WORKFLOWS = new Set([
+  ".github/workflows/_deploy-home.yml",
+  ".github/workflows/_unit-publish.yml",
+  ".github/workflows/_native-publish.yml",
+]);
+
+function stepBody(lines, usesIndex) {
+  const usesLine = lines[usesIndex];
+  const dash = /^(\s*)-\s/.exec(usesLine);
+  let itemIndent;
+  let start = usesIndex;
+  if (dash) {
+    itemIndent = dash[1].length;
+  } else {
+    const keyIndent = usesLine.length - usesLine.trimStart().length;
+    itemIndent = keyIndent - 2;
+    for (let index = usesIndex - 1; index >= 0; index -= 1) {
+      const item = /^(\s*)-\s/.exec(lines[index]);
+      if (item && item[1].length === itemIndent) {
+        start = index;
+        break;
+      }
+    }
+  }
+  const body = [lines[start]];
+  for (let index = start + 1; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (!line.trim()) {
+      continue;
+    }
+    const indent = line.length - line.trimStart().length;
+    if (indent <= itemIndent) {
+      break;
+    }
+    body.push(line);
+  }
+  return { start, text: body.join("\n") };
+}
+
+export function cacheWriteProblemsIn(relative, text) {
+  const problems = [];
+  const lines = String(text).split(/\r?\n/);
+  lines.forEach((line, index) => {
+    const uses = /^\s*(?:-\s+)?uses:\s*["']?([^@\s"']+)@/.exec(line);
+    if (!uses) {
+      return;
+    }
+    const action = uses[1];
+    const { start, text: body } = stepBody(lines, index);
+    const where = `${relative}:${start + 1}`;
+    const has = (key) => new RegExp(`^\\s*${key}:`, "m").test(body);
+    const condition = /^\s*(?:-\s+)?if:\s*(.*)$/m.exec(body);
+    if (action === "actions/cache") {
+      problems.push(
+        `${where} uses actions/cache, which saves from pull requests too; ` +
+          "restore with actions/cache/restore and save with actions/cache/save under a develop/save_cache guard",
+      );
+    } else if (action === "actions/cache/save") {
+      const guard = condition ? body.slice(body.indexOf(condition[0])) : "";
+      if (!CACHE_SAVE_GUARD.test(guard)) {
+        problems.push(`${where} saves an Actions cache without a develop or save_cache guard`);
+      }
+    } else if (action === "jdx/mise-action") {
+      if (!/^\s*cache:\s*false\s*$/m.test(body) && !has("cache_save")) {
+        problems.push(`${where} mise-action saves its cache from pull requests; set cache_save`);
+      }
+    } else if (action === "mlugg/setup-zig") {
+      if (!has("use-cache")) {
+        problems.push(`${where} setup-zig saves the Zig cache from pull requests; set use-cache`);
+      }
+    } else if (action === "bazel-contrib/setup-bazel") {
+      if (!has("cache-save")) {
+        problems.push(`${where} setup-bazel saves its caches from pull requests; set cache-save`);
+      }
+    }
+  });
+  return problems;
+}
+
+export function workflowCacheWriteProblems(root = DEFAULT_ROOT) {
+  const problems = [];
+  for (const directory of [".github/workflows", ".github/actions"]) {
+    const absolute = path.resolve(root, directory);
+    if (!isDirectory(absolute)) {
+      continue;
+    }
+    const files = fs
+      .readdirSync(absolute, { recursive: true })
+      .map(String)
+      .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
+      .sort();
+    for (const name of files) {
+      const relative = `${directory}/${name}`;
+      if (DEVELOP_ONLY_WORKFLOWS.has(relative)) {
+        continue;
+      }
+      problems.push(...cacheWriteProblemsIn(relative, fs.readFileSync(path.join(absolute, name), "utf8")));
+    }
+  }
+  return problems;
+}
+
 export const MAX_BACKGROUND_STEPS = 10;
 
 export function stepBlocks(text) {
@@ -1098,6 +1244,8 @@ export async function check(argv) {
       ...workflowMatrixOutputProblems(root),
       ...publishPermissionProblems(root),
       ...workflowParallelStepProblems(root),
+      ...gateCoverageProblems(root),
+      ...workflowCacheWriteProblems(root),
     ],
   };
 }

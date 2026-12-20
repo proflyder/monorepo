@@ -216,7 +216,10 @@ mod tests {
     async fn a_client_without_roots_rejects_the_server() {
         let port = serve_https().await;
         install_crypto_provider();
-        let client = reqwest::Client::builder().build().expect("client");
+        let client = {
+            let _guard = env_lock();
+            reqwest::Client::builder().build().expect("client")
+        };
         let error = client
             .get(format!("https://localhost:{port}/"))
             .send()

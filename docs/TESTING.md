@@ -253,14 +253,20 @@ Push в `develop` CI не запускает: туда попадают толь
   `$GITHUB_STEP_SUMMARY` и падает со списком **всех** упавших проверок.
   Fail-fast нет: упавшая проверка не останавливает соседние.
 - Bazel не запускается параллельными шагами на один output base (сервер
-  держит блокировку): параллелизм — внутри одного вызова. Android и
-  Bazel-юниты собирают и тестируют всё одним `mise run ci:unit <unit>`:
-  `bazel test --keep_going --target_pattern_file=…` над тестами юнита и его
-  сборочными целями. Сборочный паттерн (`//packages/rust/...`) остаётся
-  паттерном, а чужие тесты под ним (`bazel query 'tests(set(P)) except
-  set(T)'`) идут отрицательными паттернами `-//label`: они только собираются,
-  как в отдельном `bazel build`. Явно названную несовместимую цель Bazel
-  считает ошибкой, через паттерн — пропускает (BEP `aborted: SKIPPED`), и
+  держит блокировку): параллелизм — внутри одного вызова. Android-юниты
+  собирают и тестируют всё одним `mise run ci:unit <unit>`, все затронутые
+  Linux Bazel-юниты (`platform: "bazel"`) — один job `bazel-linux` в
+  `_ci.yml` и один `mise run ci:union <unit...>`: `bazel test --keep_going
+  --build_tests_only=false --target_pattern_file=…` над объединением тестов
+  и сборочных целей юнитов, с `--platforms=//platform/bazel:linux_amd64`.
+  Кэш Rust/Bazel восстанавливается один раз (`bazel-rust-Linux-warm-*`), тем
+  же сервером после тестов `build-images.sh --push false` собирает образы
+  затронутых юнитов. В `ci:union` тесты под сборочным паттерном
+  (`//packages/rust/...`) запускаются, а не только собираются. Одиночный
+  `ci:unit` по-прежнему передаёт чужие тесты под паттерном (`bazel query
+  'tests(set(P)) except set(T)'`) отрицательными `-//label`. Явно названную
+  несовместимую цель Bazel считает ошибкой, через паттерн — пропускает (BEP
+  `aborted: SKIPPED`), и
   отчёт это ошибкой не считает. `platform/ci/bazel_report.mjs` читает BEP и группирует упавшие
   цели по виду проверки (`build`, `test`, `lint`, `detekt`, `clippy`,
   `format` — по имени цели) с хвостом `test.log`/stderr каждой.
@@ -284,7 +290,8 @@ Push в `develop` CI не запускает: туда попадают толь
 | Платформа | Reusable | Что делает |
 |---|---|---|
 | android | `_android.yml` | один `bazel test --keep_going`: APK, тесты, Android Lint, detekt (`android-app`); JNI `.so` и APK-фикстура Bulb (`bulb-android`); отчёт по видам проверок; APK artifact |
-| unit | `_unit.yml` | `kind=bazel` (один `bazel test --keep_going` + отчёт) / `python`, затем сборка образов без push; только `contents: read` |
+| bazel-linux | job в `_ci.yml` | все затронутые Linux Bazel-юниты: один `bazel test --keep_going` (`ci:union`), образы без push тем же сервером, отчёт `bazel_report.mjs` по каждой цели; только `contents: read` |
+| unit | `_unit.yml` | Python-юниты с образами: тесты и сборка образов без push; только `contents: read` |
 | unit publish | `_unit-publish.yml` | только develop: сборка и push образов `1.0.<N>` + attestation (`packages`/`attestations: write`) |
 | python | `_python.yml` | все затронутые Python-юниты одним job |
 | js | `_js.yml` | `node --test`, без npm |
@@ -341,13 +348,24 @@ Maven-часть `MODULE.bazel`).
 `depends_on`; python-suite без `test_*.py`; **tracked
 `*.rs`/`*.py`/`*.kt`/`*.js`/`*.mjs`/`*.sh`/`*.bzl`/`BUILD.bazel` не
 принадлежит ни одному юниту**; запись в GHCR без логина; caller выдаёт
-меньше прав, чем reusable. Новый юнит — запись в `units.mjs`.
+меньше прав, чем reusable; job `_ci.yml` не входит в `needs` job'а `gate`
+(кроме `android-distribute`), то есть его падение не красит `ci-ok`
+(`gateCoverageProblems`); PR может записать Actions-кэш
+(`workflowCacheWriteProblems`, ниже). Новый юнит — запись в `units.mjs`.
+
+Кэши Actions пишет только `develop` (решения 49, 81), иначе PR-записи
+вытесняют `warm`-кэши из лимита 10 ГБ. В workflow, которые зовёт PR CI:
+`actions/cache` запрещён (только `actions/cache/restore` и
+`actions/cache/save` с `if:` по `save_cache` или `develop`); у
+`jdx/mise-action` задан `cache_save`, у `mlugg/setup-zig` — `use-cache`, у
+`setup-bazel` — `cache-save`. `_deploy-home.yml`, `_unit-publish.yml` и
+`_native-publish.yml` идут только с `develop` и проверку не проходят.
 
 ### Required check и релиз
 
 `ci-ok` (`if: always()`) — единственный required check `develop`: зелёный,
 только если все зависимые job'ы `success` или законно `skipped`
-(`platform/ci/ci_gate.mjs`). PR CI ничего не публикует. `deploy-home` на push в `develop`:
+(`platform/ci/ci_gate.mjs`; таблица всех job'ов — в summary шага `gate`). PR CI ничего не публикует. `deploy-home` на push в `develop`:
 `plan` роутит `github.event.before..sha` (`affected.mjs`; неизвестная база или
 ошибка роутинга — все юниты) и описывает матрицу через `rebuild.mjs`;
 `images` (`_unit-publish.yml`) собирает затронутые образы и

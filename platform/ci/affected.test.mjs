@@ -831,11 +831,12 @@ test("deploy: a runtime chart change deploys the voice runtime with per-image pa
   });
 });
 
-test("unit matrix: a Bazel service carries its image fields in the same entry", () => {
+test("bazel matrix: a Bazel service carries its image fields in the same entry", () => {
   const config = affected.loadConfig();
   const result = routeReal(["solutions/scheduler/crates/scheduler/src/lib.rs"]);
   const entries = affected.matrixEntries(result, config);
-  const unit = entries.unit.find((entry) => entry.id === "scheduler");
+  assert.equal(entries.unit.some((entry) => entry.id === "scheduler"), false);
+  const unit = entries.bazel.find((entry) => entry.id === "scheduler");
   assert.equal(unit.kind, "bazel");
   assert.equal(unit.images, "scheduler home-deploy");
   assert.equal(unit.image_list, '["scheduler","home-deploy"]');
@@ -845,13 +846,27 @@ test("unit matrix: a Bazel service carries its image fields in the same entry", 
   assert.deepEqual(JSON.parse(unit.bazel_images), {});
 });
 
-test("unit matrix: a CI-harness change runs checks but carries no images", () => {
+test("bazel matrix: a CI-harness change runs checks but carries no images", () => {
   const config = affected.loadConfig();
-  const result = routeReal([".github/workflows/_unit.yml"]);
+  const result = routeReal(["platform/mise-tasks/ci/union.sh"]);
   const entries = affected.matrixEntries(result, config);
-  const scheduler = entries.unit.find((entry) => entry.id === "scheduler");
+  const scheduler = entries.bazel.find((entry) => entry.id === "scheduler");
   assert.equal(scheduler.images, "");
   assert.equal(scheduler.image_list, "[]");
+});
+
+test("bazel outputs: every affected Bazel unit lands in one bazel-linux job", () => {
+  const computed = {
+    config: affected.loadConfig(),
+    result: routeReal(["platform/mise-tasks/ci/union.sh"]),
+  };
+  computed.entries = affected.matrixEntries(computed.result, computed.config);
+  const outputs = affected.githubOutputs(computed);
+  const ids = JSON.parse(outputs.bazel_units).map((entry) => entry.id);
+  assert.ok(ids.includes("scheduler"));
+  assert.ok(ids.includes("pulsar-bazel"));
+  assert.equal(outputs.bazel_unit_ids, ids.join(" "));
+  assert.equal(JSON.parse(outputs.unit_units).some((entry) => entry.kind === "bazel"), false);
 });
 
 test("python matrix: a workflow change keeps all Python units in one job", () => {

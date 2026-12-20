@@ -62,6 +62,8 @@ jobs:
     outputs:
       android_units: ${{ steps.route.outputs.android_units }}
       unit_units: ${{ steps.route.outputs.unit_units }}
+      bazel_units: ${{ steps.route.outputs.bazel_units }}
+      bazel_unit_ids: ${{ steps.route.outputs.bazel_unit_ids }}
       python_units: ${{ steps.route.outputs.python_units }}
       js_units: ${{ steps.route.outputs.js_units }}
       native_units: ${{ steps.route.outputs.native_units }}
@@ -168,11 +170,6 @@ jobs:
     uses: ./.github/workflows/_unit.yml
     with:
       unit: ${{ matrix.id }}
-      kind: ${{ matrix.kind }}
-      test_targets: ${{ matrix.test_targets }}
-      build_targets: ${{ matrix.build_targets }}
-      artifact: ${{ matrix.artifact }}
-      artifact_name: ${{ matrix.artifact_name }}
       suites: ${{ matrix.suites }}
       compile: ${{ matrix.compile }}
       deploy_tool: ${{ matrix.deploy_tool }}
@@ -185,6 +182,118 @@ jobs:
       save_cache: ${{ inputs.mode != 'pull_request' }}
     secrets:
       NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}
+
+  bazel-linux:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.bazel_units != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up mise
+        id: mise
+        background: true
+        uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b
+        with:
+          version: 2026.11.3
+          install_args: node
+          cache: true
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+
+      - name: Restore the Bazel disk cache
+        id: disk-cache
+        background: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-rust-${{ runner.os }}-warm-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            bazel-rust-${{ runner.os }}-warm-
+
+      - uses: bazel-contrib/setup-bazel@104e3eea9447cdaa4b00d0fb46191a3985d26ab3
+        with:
+          bazelisk-version: "1.30.0"
+          bazelisk-cache: true
+          repository-cache: false
+          cache-save: false
+
+      - name: Restore the Bazel repository cache
+        id: bazel-repo
+        background: true
+        uses: ./.github/actions/bazel-repository-cache
+        with:
+          key: bazel-repo-rust-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml') }}
+          restore-prefix: bazel-repo-rust-${{ runner.os }}-
+
+      - name: Configure the Nexus cache
+        id: nexus
+        background: true
+        uses: ./.github/actions/nexus-cache
+        with:
+          host: ${{ vars.NEXUS_HOST }}
+          password: ${{ secrets.NEXUS_CI_PASSWORD }}
+
+      - name: Wait for the toolchains and caches
+        wait-all:
+
+      - name: bazel test every affected Linux unit (one call, keep going)
+        id: bazel
+        continue-on-error: true
+        env:
+          UNITS: ${{ needs.changes.outputs.bazel_unit_ids }}
+          BAZEL_EXTRA_ARGS: >-
+            --platforms=//platform/bazel:linux_amd64
+            --build_event_json_file=${{ runner.temp }}/bazel-events.json
+        run: mise run ci:union "$UNITS"
+
+      - name: Build the affected images in the same Bazel server
+        id: images
+        if: steps.bazel.outcome != 'skipped'
+        continue-on-error: true
+        env:
+          BAZEL_UNITS: ${{ needs.changes.outputs.bazel_units }}
+        run: |
+          set -uo pipefail
+          status=0
+          while IFS= read -r entry; do
+            unit=$(jq -r .id <<< "$entry")
+            echo "::group::images / $unit"
+            platform/ci/build-images.sh \
+              --unit "$unit" \
+              --builder "$(jq -r .builder <<< "$entry")" \
+              --images "$(jq -r .images <<< "$entry")" \
+              --target-root "$(jq -r .target_root <<< "$entry")" \
+              --bazel-images "$(jq -r '.bazel_images // "{}"' <<< "$entry")" \
+              --push false || { echo "::error title=images / $unit::image build failed"; status=1; }
+            echo "::endgroup::"
+          done < <(jq -c '.[] | select(.images != "")' <<< "$BAZEL_UNITS")
+          exit "$status"
+
+      - name: Report every failing build, test, clippy and rustfmt target
+        if: steps.bazel.outcome != 'skipped'
+        env:
+          UNITS: ${{ needs.changes.outputs.bazel_unit_ids }}
+          BAZEL_OUTCOME: ${{ steps.bazel.outcome }}
+          IMAGES_OUTCOME: ${{ steps.images.outcome }}
+          BAZEL_EVENTS: ${{ runner.temp }}/bazel-events.json
+        run: |
+          set -uo pipefail
+          status=0
+          node platform/ci/bazel_report.mjs --events "$BAZEL_EVENTS" --title "bazel-linux: $UNITS" || status=1
+          if [[ "$BAZEL_OUTCOME" != "success" ]]; then
+            echo "::error title=bazel-linux::bazel finished with $BAZEL_OUTCOME"
+            status=1
+          fi
+          if [[ "$IMAGES_OUTCOME" != "success" && "$IMAGES_OUTCOME" != "skipped" ]]; then
+            echo "::error title=bazel-linux::image builds finished with $IMAGES_OUTCOME"
+            status=1
+          fi
+          exit "$status"
 
   android-distribute:
     needs: [changes, android]
@@ -262,7 +371,7 @@ jobs:
 
 
   gate:
-    needs: [changes, quality, android, unit, python, js, native, deploy-control]
+    needs: [changes, quality, bazel-linux, android, unit, python, js, native, deploy-control]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

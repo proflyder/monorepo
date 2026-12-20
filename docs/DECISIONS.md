@@ -524,3 +524,19 @@
     собираются вторым job'ом (часть решения 51 про один job больше не верна
     для публикации). Апдейтеры `bulb-engine` и logon provider принимают только
     файлы с SLSA provenance из `refs/heads/develop` этих двух workflow.
+81. **Linux Bazel-юниты в PR — один job `bazel-linux` (2026-12).** Вместо
+    матрицы по юниту `_ci.yml` запускает один job: объединение целей всех
+    затронутых `bazel`-юнитов, один `bazel test --keep_going
+    --build_tests_only=false` (`mise run ci:union`), один restore кэшей
+    Rust/Bazel, образы без push тем же сервером, отчёт по каждой цели
+    (`bazel_report.mjs`), `gate` читает результат как раньше. Причина:
+    матрица платила за checkout, mise, restore кэша и холодный анализ в
+    каждом job'е. Тесты под сборочными паттернами теперь запускаются.
+    Отдельными остаются native (Windows, станция), pulsar-build
+    armhf/aarch64, Android, Python, JS, quality и deploy-control. Публикация
+    на `develop` не меняется: `_deploy-home.yml` тестов не гоняет, а сборку
+    с push держит в `_unit-publish.yml` с `packages`/`attestations: write`
+    и статическими attestation-шагами на юнит (решения 51, 80). Кэши: PR
+    ничего не пишет и для mise и zig (`cache_save`, `use-cache`, radio/ssh
+    через restore + save), проверка — `workflowCacheWriteProblems` в
+    `ci:units` (решение 49). Уточняет решение 51 для PR CI.

@@ -81,7 +81,17 @@ export function runGithubScript({ core, needs }) {
   }
 }
 
-export function writeGithubOutput({ needs, file, log = console.log }) {
+export function summaryMarkdown(outcome) {
+  const rows = Object.entries(outcome.results)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([name, result]) => `| ${name} | ${OK_RESULTS.has(result) ? result : `**${result}**`} |`);
+  const verdict = outcome.ok
+    ? "ci-ok: every job succeeded or was skipped"
+    : `ci-ok: failing ${Object.keys(outcome.failing).join(", ") || "(no job results)"}`;
+  return [`### ${verdict}`, "", "| job | result |", "| --- | --- |", ...rows, ""].join("\n");
+}
+
+export function writeGithubOutput({ needs, file, log = console.log, summaryFile = process.env.GITHUB_STEP_SUMMARY }) {
   const outcome = gate(needs);
   for (const line of outcome.lines) {
     log(line);
@@ -94,6 +104,9 @@ export function writeGithubOutput({ needs, file, log = console.log }) {
     .join(" ");
   append(file, `ok=${outcome.ok ? "true" : "false"}\n`);
   append(file, `failing=${failing}\n`);
+  if (summaryFile) {
+    append(summaryFile, summaryMarkdown(outcome));
+  }
   return outcome;
 }
 
