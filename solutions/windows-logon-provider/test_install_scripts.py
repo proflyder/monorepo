@@ -337,14 +337,26 @@ class StagedUpdateTests(unittest.TestCase):
 
     def test_applier_requires_develop_provenance(self):
         _, text = read_ps1("apply-staged.ps1")
-        engine = (HERE.parent / "bulb" / "engine" / "src" / "update.rs").read_text(encoding="utf-8")
-        self.assertIn("Assert-Provenance -Name $DllName -Sha256 $expected", text)
-        self.assertLess(text.index("Assert-Provenance -Name"), text.index("Move-Item -LiteralPath $installed"))
-        for value in ("https://api.github.com/repos/proflyder/monorepo/attestations",
-                      "https://slsa.dev/provenance/v1", "refs/heads/develop",
+        _, installer = read_ps1("install.ps1")
+        _, uninstaller = read_ps1("uninstall.ps1")
+        main = (HERE.parent / "bulb" / "engine" / "src" / "main.rs").read_text(encoding="utf-8")
+        attest = (HERE.parent / "bulb" / "engine" / "src" / "attest.rs").read_text(encoding="utf-8")
+        self.assertIn("Assert-Provenance -Path $staged -Name $DllName", text)
+        self.assertLess(text.index("Assert-Provenance -Path"), text.index("Move-Item -LiteralPath $installed"))
+        self.assertIn("$VerifierName = 'bulb-engine.exe'", text)
+        self.assertIn("'verify-release'", text)
+        self.assertIn("-Wait -PassThru", text)
+        self.assertIn("$process.ExitCode -ne 0", text)
+        self.assertIn("is missing; rerun install.ps1", text)
+        self.assertNotIn("FromBase64String", text)
+        self.assertIn("VerifyRelease", main)
+        self.assertIn("(Join-Path $InstallDir 'bulb-engine.exe')", installer)
+        self.assertIn("(Join-Path $InstallDir 'bulb-engine.exe')", uninstaller)
+        for value in ("https://slsa.dev/provenance/v1", "refs/heads/develop",
+                      "https://token.actions.githubusercontent.com",
+                      ".github/workflows/_native-publish.yml",
                       ".github/workflows/deploy-home.yml", ".github/workflows/deploy-services.yml"):
-            self.assertIn(f"'{value}'", text)
-            self.assertIn(f'"{value}"', engine)
+            self.assertIn(f'"{value}"', attest)
 
     def test_engine_stages_where_the_applier_reads(self):
         engine = (HERE.parent / "bulb" / "engine" / "src" / "update.rs").read_text(encoding="utf-8")
