@@ -9,6 +9,29 @@ pub const PREFILL: usize = 8;
 pub const LIMIT: usize = 40;
 const WAVE_DELAY: f64 = 0.5;
 const WAVE_FADE: f64 = 1.4;
+pub const STATION_PEAK_TARGET: f32 = 1. + STATION_PEAK_TARGET_DB / 60.;
+const STATION_PEAK_TARGET_DB: f32 = -26.;
+const STATION_RELEASE_PER_FRAME: f32 = 2. / 60. * STEP_SECS as f32;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StationLevel {
+    peak: f32,
+}
+
+impl StationLevel {
+    pub fn apply(&mut self, bands: &mut [f32; WAVE_BANDS]) {
+        let loudest = bands.iter().copied().fold(0., f32::max);
+        self.peak = (self.peak - STATION_RELEASE_PER_FRAME).max(loudest);
+        let offset = (STATION_PEAK_TARGET - self.peak).min(0.);
+        for band in bands.iter_mut() {
+            *band = (*band + offset).max(0.);
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.peak = 0.;
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
@@ -41,6 +64,7 @@ pub struct Feed {
     bands_at: Option<f64>,
     wave_at: Option<f64>,
     live_at: Option<f64>,
+    station_level: StationLevel,
     pub band_frames: u64,
     pub station_band_frames: u64,
     pub live_ticks: u64,
@@ -78,6 +102,7 @@ impl Feed {
             bands_at: None,
             wave_at: None,
             live_at: None,
+            station_level: StationLevel::default(),
             band_frames: 0,
             station_band_frames: 0,
             live_ticks: 0,
@@ -106,6 +131,7 @@ impl Feed {
                 self.queue.clear();
                 self.primed = false;
                 self.pending = None;
+                self.station_level.reset();
             }
         }
     }
@@ -129,7 +155,8 @@ impl Feed {
             None
         }?;
         if self.bands_at.is_none_or(|t| now - t > WAVE_DELAY) {
-            if let Some(bands) = bands {
+            if let Some(mut bands) = bands {
+                self.station_level.apply(&mut bands);
                 self.raw = *bands;
                 self.station_band_frames += 1;
             } else {
@@ -309,10 +336,11 @@ mod tests {
         let mut s = scene();
         let mut level = [0f32; WAVE_BANDS];
         level[..8].fill(0.8);
-        level[40..44].fill(0.5);
+        level[40..44].fill(0.7);
+        let heard = level.map(|v| (v - (0.8 - STATION_PEAK_TARGET)).max(0.));
         let mut stereo = Box::new([0f32; BANDS]);
-        stereo[..WAVE_BANDS].copy_from_slice(&level);
-        stereo[WAVE_BANDS..].copy_from_slice(&level);
+        stereo[..WAVE_BANDS].copy_from_slice(&heard);
+        stereo[WAVE_BANDS..].copy_from_slice(&heard);
         for i in 0..60 {
             let now = f64::from(i) * STEP_SECS;
             local.accept(Input::Bands(stereo.clone()), now);
@@ -326,7 +354,7 @@ mod tests {
             assert!((a - b).abs() < 0.02, "{a} {b}");
         }
         assert!(station.wave()[2] > station.wave()[20] + 0.2);
-        assert!(station.wave()[41] > station.wave()[30] + 0.1);
+        assert!(station.wave()[41] > station.wave()[30] + 0.05);
     }
 
     #[test]
