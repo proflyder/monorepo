@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const FILE_NAME: &str = "engine.toml";
@@ -135,6 +136,37 @@ impl Default for Scene {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct Wallpaper {
+    pub name: String,
+    pub screens: BTreeMap<String, String>,
+}
+
+impl Default for Wallpaper {
+    fn default() -> Self {
+        Self {
+            name: crate::wallpaper::BULB.into(),
+            screens: BTreeMap::new(),
+        }
+    }
+}
+
+impl Wallpaper {
+    #[must_use]
+    pub fn for_screen(&self, screen: Option<&str>) -> &str {
+        screen
+            .and_then(|s| self.screens.get(s))
+            .unwrap_or(&self.name)
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Shader {
+    pub file: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Render {
     pub fps: u32,
     pub idle_fps: u32,
@@ -215,7 +247,9 @@ pub struct Config {
     pub weather: Weather,
     pub hud: Hud,
     pub clock: Clock,
+    pub wallpaper: Wallpaper,
     pub scene: Scene,
+    pub shader: Shader,
     pub render: Render,
     pub audio: Audio,
     pub lockscreen: LockScreen,
@@ -227,6 +261,7 @@ impl Config {
     pub fn parse(text: &str) -> anyhow::Result<Self> {
         let mut config: Self = toml::from_str(text)?;
         config.normalize();
+        config.check_wallpapers()?;
         Ok(config)
     }
 
@@ -247,6 +282,18 @@ impl Config {
                 .clone_into(&mut config.server.token);
         }
         Ok(config)
+    }
+
+    fn check_wallpapers(&self) -> anyhow::Result<()> {
+        let names = std::iter::once(&self.wallpaper.name).chain(self.wallpaper.screens.values());
+        for name in names {
+            anyhow::ensure!(
+                crate::wallpaper::known(name),
+                "unknown wallpaper {name:?}, expected one of {:?}",
+                crate::wallpaper::NAMES
+            );
+        }
+        Ok(())
     }
 
     fn normalize(&mut self) {
@@ -359,6 +406,22 @@ mod tests {
         assert_eq!(c.lockscreen.path.unwrap(), PathBuf::from("/tmp/l.png"));
         assert!(!c.media.enabled);
         assert!(Config::parse("[audio]\nsource = \"mic\"\n").is_err());
+    }
+
+    #[test]
+    fn wallpaper_section_picks_per_screen() {
+        let c = Config::parse("").unwrap();
+        assert_eq!(c.wallpaper.for_screen(Some("DELL U2720Q")), "bulb");
+        let c = Config::parse(
+            "[wallpaper]\nname = \"shader\"\n[wallpaper.screens]\n\"DELL U2720Q\" = \"bulb\"\n[shader]\nfile = \"/tmp/w.wgsl\"\n",
+        )
+        .unwrap();
+        assert_eq!(c.wallpaper.for_screen(Some("DELL U2720Q")), "bulb");
+        assert_eq!(c.wallpaper.for_screen(Some("Built-in")), "shader");
+        assert_eq!(c.wallpaper.for_screen(None), "shader");
+        assert_eq!(c.shader.file.unwrap(), PathBuf::from("/tmp/w.wgsl"));
+        assert!(Config::parse("[wallpaper]\nname = \"aquarium\"\n").is_err());
+        assert!(Config::parse("[wallpaper.screens]\nx = \"aquarium\"\n").is_err());
     }
 
     #[test]

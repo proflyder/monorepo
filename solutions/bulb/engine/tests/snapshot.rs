@@ -138,3 +138,58 @@ fn lock_snapshot_keeps_weather_without_the_clock() {
     engine.panels(view, &gpu.device, &gpu.queue, v, 1., true);
     assert!(engine.has_panel(view, CLOCK_SLOT));
 }
+
+fn shader_config(file: Option<std::path::PathBuf>) -> Config {
+    let mut config = Config::default();
+    config.hud.enabled = false;
+    config.clock.enabled = false;
+    config.wallpaper.name = "shader".into();
+    config.shader.file = file;
+    config
+}
+
+#[test]
+fn shader_wallpaper_renders_and_falls_back_on_bad_wgsl() {
+    if !gpu_available() {
+        eprintln!("skipped: no GPU adapter");
+        return;
+    }
+    let opts = Options {
+        width: 320,
+        height: 180,
+        scale: 1.,
+        clock: false,
+        fetch: false,
+    };
+    let render = |config: Config| {
+        snapshot::render(config, Shared::new(false), Fonts::system(), &opts).unwrap()
+    };
+    let built_in = render(shader_config(None));
+    assert!(built_in.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    let centre = mean(&built_in, 320, 150, 70, 170, 90);
+    assert!(centre.iter().sum::<f64>() > 30., "{centre:?}");
+    let mut bulb = shader_config(None);
+    bulb.wallpaper.name = "bulb".into();
+    let bulb = render(bulb);
+    assert!(built_in != bulb);
+    let dir = std::env::temp_dir().join(format!("bulb-engine-shader-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let red = dir.join("red.wgsl");
+    std::fs::write(
+        &red,
+        "@fragment fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(1., 0., 0., 1.); }",
+    )
+    .unwrap();
+    let solid = render(shader_config(Some(red)));
+    assert!(
+        solid
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [255, 0, 0, 255])
+    );
+    let broken = dir.join("broken.wgsl");
+    std::fs::write(&broken, "@fragment fn fs_main() -> nonsense {").unwrap();
+    assert!(render(shader_config(Some(broken))) == built_in);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

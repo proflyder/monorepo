@@ -119,7 +119,7 @@ fn local(signal: &[f32]) -> Shape {
             let bands: Box<[f32; BANDS]> = frame;
             feed.accept(Input::Bands(bands), now);
         }
-        feed.step(&mut scene, now);
+        crate::wallpaper::bulb::push_controls(&mut scene, feed.step(now));
         waves.push(*feed.wave());
     }
     shape(measured(&waves))
@@ -139,7 +139,7 @@ fn station(signal: &[f32]) -> Shape {
             let controls: [f32; CONTROLS] = controls.map(|c| c.clamp(0., 1.));
             feed.accept(Input::Station(controls, Box::new(bands)), 0.);
             let now = i as f64 * STEP_SECS;
-            feed.step(&mut scene, now);
+            crate::wallpaper::bulb::push_controls(&mut scene, feed.step(now));
             waves.push(*feed.wave());
             i += 1;
         }

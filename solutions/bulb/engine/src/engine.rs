@@ -8,10 +8,10 @@ use crate::hud::paint::{self, Panel};
 use crate::hud::text::Fonts;
 use crate::media::{self, TrackLine};
 use crate::pacing::Pacer;
-use crate::render::{Frame, PANELS, Place, Renderer};
+use crate::render::{PANELS, PanelLayer, Place, begin_pass};
 use crate::stage::{self, Viewport};
 use crate::time::{Local, local_hms};
-use bulb::{Look, Scene};
+use crate::wallpaper::{self, FrameContext, Signal, Slots, Wallpaper};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use wgpu as w;
@@ -21,17 +21,7 @@ pub const CLOCK_SLOT: usize = 1;
 pub const TRACK_SLOT: usize = 2;
 const TINT_EVERY: f64 = 2.;
 const PANEL_CHECK: f64 = 0.5;
-pub const DEFAULT_TINT: [f32; 3] = [167. / 255., 120. / 255., 1.];
-
-#[must_use]
-pub fn wallpaper_look() -> Look {
-    Look {
-        glow: 1.08,
-        clarity: 0.43,
-        reflections: 1.,
-        ..Look::default()
-    }
-}
+pub const DEFAULT_TINT: [f32; 3] = wallpaper::DEFAULT_ACCENT;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Contents {
@@ -44,16 +34,26 @@ pub struct Contents {
 }
 
 struct View {
-    renderer: Renderer,
+    panels: PanelLayer,
+    wallpaper: usize,
+    slot: usize,
+    viewport: Option<Viewport>,
     keys: [u64; PANELS],
     checked_at: f64,
+}
+
+struct Loaded {
+    wallpaper: Box<dyn Wallpaper>,
+    tint: [f32; 3],
+    tint_at: f64,
 }
 
 pub type ViewId = usize;
 
 pub struct Engine {
     pub config: Config,
-    scene: Scene,
+    wallpapers: Vec<Loaded>,
+    signal: Signal,
     feed: Feed,
     clock: feed::Clock,
     ticks: u64,
@@ -61,9 +61,7 @@ pub struct Engine {
     link: Shared,
     fonts: Fonts,
     pub pacer: Pacer,
-    views: Vec<Option<View>>,
-    tint: [f32; 3],
-    tint_at: f64,
+    views: Slots<View>,
     media: Option<media::Sources>,
     track_key: Option<(String, bool)>,
     timeline: media::Timeline,
@@ -83,20 +81,30 @@ fn key<T: std::fmt::Debug>(value: &T, extra: &[u32]) -> u64 {
 impl Engine {
     #[must_use]
     pub fn new(config: Config, source: Box<dyn AudioSource>, link: Shared, fonts: Fonts) -> Self {
-        let mut scene = Scene::new();
-        scene.look = wallpaper_look();
-        if !config.scene.reflections {
-            scene.look.reflections = 0.;
-        }
         let pacer = Pacer::new(
             config.render.fps,
             config.render.idle_fps,
             f64::from(config.render.idle_after_secs),
         );
         let show_clock = config.clock.enabled;
+        let mut names: Vec<&str> = vec![config.wallpaper.name.as_str()];
+        for name in config.wallpaper.screens.values() {
+            if !names.contains(&name.as_str()) {
+                names.push(name);
+            }
+        }
+        let wallpapers = names
+            .into_iter()
+            .map(|name| Loaded {
+                wallpaper: wallpaper::build(name, &config),
+                tint: DEFAULT_TINT,
+                tint_at: f64::NEG_INFINITY,
+            })
+            .collect();
         Self {
             config,
-            scene,
+            wallpapers,
+            signal: Signal::default(),
             feed: Feed::new(),
             clock: feed::Clock::default(),
             ticks: 0,
@@ -104,9 +112,7 @@ impl Engine {
             link,
             fonts,
             pacer,
-            views: Vec::new(),
-            tint: DEFAULT_TINT,
-            tint_at: f64::NEG_INFINITY,
+            views: Slots::default(),
             media: None,
             track_key: None,
             timeline: media::Timeline::default(),
@@ -117,33 +123,57 @@ impl Engine {
         }
     }
 
+    fn wallpaper_index(&self, name: &str) -> usize {
+        self.wallpapers
+            .iter()
+            .position(|l| l.wallpaper.name() == name)
+            .unwrap_or_default()
+    }
+
     pub fn attach(&mut self, device: &w::Device, format: w::TextureFormat) -> ViewId {
-        let view = View {
-            renderer: Renderer::new(device, format),
+        self.attach_screen(device, format, None)
+    }
+
+    pub fn attach_screen(
+        &mut self,
+        device: &w::Device,
+        format: w::TextureFormat,
+        screen: Option<&str>,
+    ) -> ViewId {
+        let name = self.config.wallpaper.for_screen(screen).to_owned();
+        let index = self.wallpaper_index(&name);
+        let slot = self.wallpapers[index].wallpaper.attach(device, format);
+        self.views.insert(View {
+            panels: PanelLayer::new(device, format),
+            wallpaper: index,
+            slot,
+            viewport: None,
             keys: [0; PANELS],
             checked_at: f64::NEG_INFINITY,
-        };
-        if let Some(i) = self.views.iter().position(Option::is_none) {
-            self.views[i] = Some(view);
-            i
-        } else {
-            self.views.push(Some(view));
-            self.views.len() - 1
-        }
+        })
     }
 
     pub fn detach(&mut self, id: ViewId) {
-        if let Some(slot) = self.views.get_mut(id) {
-            *slot = None;
+        if let Some(view) = self.views.get(id) {
+            let (index, slot) = (view.wallpaper, view.slot);
+            if let Some(loaded) = self.wallpapers.get_mut(index) {
+                loaded.wallpaper.detach(slot);
+            }
         }
+        self.views.remove(id);
+    }
+
+    #[must_use]
+    pub fn wallpaper_name(&self, id: ViewId) -> Option<&'static str> {
+        let view = self.views.get(id)?;
+        Some(self.wallpapers.get(view.wallpaper)?.wallpaper.name())
     }
 
     #[must_use]
     pub fn has_panel(&self, id: ViewId, slot: usize) -> bool {
         self.views
             .get(id)
-            .and_then(Option::as_ref)
-            .is_some_and(|v| v.renderer.panel_size(slot).is_some())
+            .is_some_and(|v| v.panels.panel_size(slot).is_some())
     }
 
     pub fn set_media(&mut self, media: media::Sources) {
@@ -155,10 +185,9 @@ impl Engine {
         let key = now.as_ref().map(|n| (n.key(), n.energetic()));
         if key != self.track_key {
             if let Some((k, energetic)) = &key {
-                self.scene.set_track(
-                    bulb::pipeline::track_seed(k.as_bytes()),
-                    bulb::pipeline::track_energy(*energetic, 0.5),
-                );
+                for loaded in &mut self.wallpapers {
+                    loaded.wallpaper.set_track(k, *energetic);
+                }
             }
             self.track_key = key;
         }
@@ -186,18 +215,23 @@ impl Engine {
         if self.pacer.interval(0.).is_none() {
             return;
         }
-        let (scene, feed, ticks) = (&mut self.scene, &mut self.feed, &mut self.ticks);
-        self.clock.advance(now, |at| {
-            feed.step(scene, at);
-            *ticks += 1;
-        });
+        let mut clock = std::mem::take(&mut self.clock);
+        clock.advance(now, |at| self.step(at));
+        self.clock = clock;
+    }
+
+    fn step(&mut self, at: f64) {
+        let controls = self.feed.step(at);
+        self.signal.update(self.feed.wave(), controls.is_some());
+        for loaded in &mut self.wallpapers {
+            loaded.wallpaper.step(controls, &self.signal);
+        }
+        self.ticks += 1;
     }
 
     pub fn warm_up(&mut self, steps: u32) {
         for i in 0..steps {
-            self.feed
-                .step(&mut self.scene, f64::from(i) * feed::STEP_SECS);
-            self.ticks += 1;
+            self.step(f64::from(i) * feed::STEP_SECS);
         }
     }
 
@@ -209,11 +243,6 @@ impl Engine {
     #[must_use]
     pub fn live_ticks(&self) -> u64 {
         self.feed.live_ticks
-    }
-
-    #[must_use]
-    pub fn palette(&self) -> [f32; 9] {
-        self.scene.palette()
     }
 
     fn scene_time(&self, now: f64) -> f32 {
@@ -256,14 +285,16 @@ impl Engine {
         }
     }
 
-    fn refresh_tint(&mut self, now: f64) {
-        if now - self.tint_at < TINT_EVERY {
-            return;
+    fn refresh_tint(&mut self, index: usize, now: f64) -> [f32; 3] {
+        let Some(loaded) = self.wallpapers.get_mut(index) else {
+            return DEFAULT_TINT;
+        };
+        if now - loaded.tint_at >= TINT_EVERY {
+            loaded.tint_at = now;
+            let q = |v: f32| (v.clamp(0., 1.) * 255.).round() / 255.;
+            loaded.tint = loaded.wallpaper.accent().map(q);
         }
-        self.tint_at = now;
-        let p = self.scene.palette();
-        let q = |v: f32| (v.clamp(0., 1.) * 255.).round() / 255.;
-        self.tint = [q(p[6]), q(p[7]), q(p[8])];
+        loaded.tint
     }
 
     #[allow(clippy::too_many_lines)]
@@ -276,18 +307,18 @@ impl Engine {
         now: f64,
         force: bool,
     ) {
-        let Some(Some(view)) = self.views.get(id) else {
+        let Some(view) = self.views.get(id) else {
             return;
         };
         if !force && now - view.checked_at < PANEL_CHECK {
             return;
         }
-        self.refresh_tint(now);
+        let tint = self.refresh_tint(view.wallpaper, now);
         let contents = self.contents(unix_now());
         let (css_w, _) = v.css();
         let metrics = Metrics::for_viewport(css_w);
         let scale = v.dpr * self.config.hud.scale / 100.;
-        let tint_bits: Vec<u32> = self.tint.iter().map(|x| x.to_bits()).collect();
+        let tint_bits: Vec<u32> = tint.iter().map(|x| x.to_bits()).collect();
         let size = [v.width, v.height, v.dpr.to_bits(), scale.to_bits()];
         let hud_key = key(&contents.hud, &[tint_bits.clone(), size.to_vec()].concat());
         let show_time = self.show_clock;
@@ -306,15 +337,15 @@ impl Engine {
             &[tint_bits.clone(), size.to_vec()].concat(),
         );
         let track_key = key(&contents.track, &[tint_bits, size.to_vec()].concat());
-        let Some(Some(view)) = self.views.get_mut(id) else {
+        let Some(view) = self.views.get_mut(id) else {
             return;
         };
         view.checked_at = now;
-        let renderer = &mut view.renderer;
+        let renderer = &mut view.panels;
         if force || hud_key != view.keys[HUD_SLOT] {
             view.keys[HUD_SLOT] = hud_key;
             let panel = contents.hud.as_ref().and_then(|view| {
-                let block = layout::hud(&mut self.fonts, view, metrics, self.tint, hud_right);
+                let block = layout::hud(&mut self.fonts, view, metrics, tint, hud_right);
                 paint::paint(&block, scale, &mut self.fonts)
             });
             renderer.set_panel(device, queue, HUD_SLOT, panel.as_ref());
@@ -332,8 +363,7 @@ impl Engine {
                             weather: weather.as_ref(),
                             snap: snap.as_deref(),
                         };
-                        let block =
-                            layout::clock(&mut self.fonts, &input, metrics, self.tint, right);
+                        let block = layout::clock(&mut self.fonts, &input, metrics, tint, right);
                         paint::paint(&block, scale, &mut self.fonts)
                     });
             renderer.set_panel(device, queue, CLOCK_SLOT, panel.as_ref());
@@ -351,7 +381,7 @@ impl Engine {
     }
 
     fn place(&self, id: ViewId, slot: usize, v: Viewport, gap: f32, now: f64) -> Option<Place> {
-        let r = &self.views.get(id)?.as_ref()?.renderer;
+        let r = &self.views.get(id)?.panels;
         let (w, h) = r.panel_size(slot)?;
         let (mx, my) = r.panel_origin(slot)?;
         if slot == TRACK_SLOT {
@@ -390,40 +420,40 @@ impl Engine {
         id: ViewId,
         queue: &w::Queue,
         encoder: &mut w::CommandEncoder,
-        view: &w::TextureView,
+        target: &w::TextureView,
         v: Viewport,
         now: f64,
     ) {
         let progress = self.track_progress(now);
-        let Some(Some(slot)) = self.views.get(id) else {
+        let gap = stage::panel_gap(v);
+        let places = [
+            self.place(id, HUD_SLOT, v, gap, now),
+            self.place(id, CLOCK_SLOT, v, gap, now),
+            self.place(id, TRACK_SLOT, v, gap, now),
+        ];
+        let scene_time = self.scene_time(now);
+        let Some(view) = self.views.get_mut(id) else {
             return;
         };
-        let renderer = &slot.renderer;
-        let geo = stage::layout(v);
-        let t = self.scene_time(now);
-        let tide = self.scene.sample(t, 1.);
-        let spill = (self.config.scene.reflections).then(|| bulb::spill(&tide, geo.spill));
-        let wave = stage::wave_uniform(
-            geo.wave,
-            v.dpr,
-            self.feed.wave(),
-            self.scene.palette(),
-            progress,
-        );
-        let frame = Frame {
-            size: (v.width, v.height),
-            stage: stage::stage_uniform(v, now, self.config.scene.black_background),
-            tide: &tide,
-            spill: spill.as_ref(),
-            orb: geo.orb,
-            wave: &wave,
-            panels: [
-                self.place(id, HUD_SLOT, v, geo.gap, now),
-                self.place(id, CLOCK_SLOT, v, geo.gap, now),
-                self.place(id, TRACK_SLOT, v, geo.gap, now),
-            ],
+        let Some(loaded) = self.wallpapers.get_mut(view.wallpaper) else {
+            return;
         };
-        renderer.draw(queue, encoder, view, &frame);
+        if view.viewport != Some(v) {
+            view.viewport = Some(v);
+            loaded.wallpaper.resize(view.slot, v);
+        }
+        let frame = FrameContext {
+            viewport: v,
+            now,
+            scene_time,
+            signal: &self.signal,
+            progress,
+        };
+        let mut pass = begin_pass(encoder, target);
+        loaded.wallpaper.render(view.slot, queue, &mut pass, &frame);
+        view.panels
+            .draw(queue, &mut pass, (v.width, v.height), places);
+        drop(pass);
         self.frames += 1;
     }
 
