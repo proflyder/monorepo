@@ -146,28 +146,6 @@ test("version: --github-output appends the step outputs to the file", () => {
   }
 });
 
-test("version: the published annotation is the authority", () => {
-  const exec = () =>
-    JSON.stringify({
-      schemaVersion: 2,
-      artifactType: "application/vnd.proflyder.pulsar.release.v1",
-      annotations: { "org.opencontainers.image.version": "v0.6.51" },
-      layers: [],
-    });
-  assert.equal(
-    version.publishedVersion(exec, "ghcr.io/proflyder/pulsar-firmware:latest"),
-    "v0.6.51",
-  );
-});
-
-test("version: a published artifact without the annotation is an error", () => {
-  const exec = () => JSON.stringify({ layers: [], annotations: {} });
-  assert.throws(
-    () => version.publishedVersion(exec, "ghcr.io/proflyder/unknown:latest"),
-    /annotation/,
-  );
-});
-
 test("version: every native unit computes a monotone version from its own paths", () => {
   for (const [id, previous] of [
     ["pulsar", "v0.5.1020"],

@@ -1,5 +1,5 @@
 {
-  "checksum": "380db83e50bea65212f67d3ab52be20cab28e731c8d42b6eab7b14ea25bd71a8",
+  "checksum": "997227d8ce1e33b74af7e0f91656e2a368c4944db7aef65a9e2ce0f2ff4f82ed",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -2678,6 +2678,10 @@
               "target": "cosmic_text"
             },
             {
+              "id": "hex 0.4.3",
+              "target": "hex"
+            },
+            {
               "id": "jiff 0.2.41",
               "target": "jiff"
             },
@@ -2696,6 +2700,10 @@
             {
               "id": "serde_json 1.0.154",
               "target": "serde_json"
+            },
+            {
+              "id": "sha2 0.11.1",
+              "target": "sha2"
             },
             {
               "id": "tiny-skia 0.12.0",

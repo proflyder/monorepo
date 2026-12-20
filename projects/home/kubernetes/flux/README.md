@@ -1,7 +1,9 @@
 # Flux — pull-based GitOps for home infrastructure
 
-Flux (`v2.10.0`, only `source-controller`, `kustomize-controller`,
-`helm-controller`) runs in `flux-system` and reconciles the home K3s cluster
+Flux (`v2.10.0`: `source-controller`, `kustomize-controller`,
+`helm-controller` from the bootstrap bundle, plus `image-reflector-controller`,
+`image-automation-controller` and `notification-controller` applied by Flux
+itself from `image-automation/`) runs in `flux-system` and reconciles the home K3s cluster
 from `github.com/proflyder/monorepo` (`develop`) with a read-only deploy key.
 CI never gets cluster credentials. `gotk-components.yaml` is the pinned
 `flux install --export` output; local changes are only the resource-limit
@@ -21,6 +23,7 @@ patches in `patches/`.
 | `nexus` / `nexus-provision` | `nexus/manifests`, `nexus/provision` |
 | `pve-exporter` | `pve-exporter/manifests` |
 | `home-app-pins` | `./pins` of branch `deploy/home-apps` |
+| `flux-image-automation` / `flux-image-policies` | `flux/image-automation`, `flux/image-automation/policies` |
 | `app-wakegrant`, `app-intercom`, `app-phone-push`, `app-secrets-gateway`, `app-currency-bot`, `app-mcp-gateway` | `<unit>/manifests` |
 | `app-ha-executors` | `scheduler/manifests` (scheduler + ha-bridge + ha-control + ha-scenario) |
 | `app-ha-config-sync` | `ha-config-sync/manifests` |
@@ -40,21 +43,69 @@ Cloudflare DNS records (`cloudflare_dns.py`).
 
 ## Application images (pins branch)
 
-Manifests live in `develop`; verified image digests live in the orphan machine
-branch `deploy/home-apps` (DECISIONS 54–55). The `pins` job of `deploy-home`
-(`platform/ci/pins.mjs`, no VPN/OpenBao/kubeconfig) verifies provenance and
-commits keys to `pins/home-app-images.yaml` (`ConfigMap/home-app-images` in
-`flux-system`, plus `proflyder.dev/*` source annotations). Pushes race between
-units, so the writer refetches, reapplies its keys and retries. Flux reads the
-branch via `GitRepository/flux-pins` and every app Kustomization substitutes
-its `*_IMAGE` key and `BUILD_ID` through `postBuild.substituteFrom`. `develop`
-is never written by CI or Flux. `cloudflared` is not CI-built and stays a
-`versions.sh` literal.
+Manifests live in `develop`; image digests live in the orphan machine branch
+`deploy/home-apps` (DECISIONS 54, 55, 76), file `pins/home-app-images.yaml`
+(`ConfigMap/home-app-images` in `flux-system`). Every app Kustomization
+substitutes its `*_IMAGE` key and `BUILD_ID` through
+`postBuild.substituteFrom`; Flux reads the branch via `GitRepository/flux-pins`
+(read-only key). `develop` is never written by CI or Flux.
+
+Release flow:
+
+1. Merge → `deploy-home` job `images` (`_unit.yml`, `publish: true`) builds
+   the affected images and pushes them as `1.0.<N>` with provenance,
+   N = `git rev-list --count --first-parent develop`.
+2. `image-reflector-controller` scans `ImageRepository/<image>` (10m) and
+   `ImagePolicy/<image>` picks the highest `1.0.N` with its digest
+   (`digestReflectionPolicy: Always`, so a rebuild under the same tag is seen).
+3. `ImageUpdateAutomation/home-app-pins` checks out `deploy/home-apps` through
+   `GitRepository/flux-pins-write` (key `flux-pins-write`), rewrites the values
+   that carry a setter marker and pushes a commit to the same branch.
+4. `home-app-pins` and the app Kustomizations apply it.
+
+All of it lives in `image-automation/` (controllers from the v2.10.0
+`install.yaml`, RBAC, NetworkPolicy, ExternalSecrets; Kustomization
+`flux-image-automation`) and `image-automation/policies/` (repositories,
+policies, automation, Receiver, route; Kustomization `flux-image-policies`).
+`cloudflared` is not CI-built and stays a `versions.sh` literal; `BUILD_ID`
+has no setter and stays as last written.
+
+### Setter markers
+
+The pins file is not in `develop`, so the markers are written once into
+`deploy/home-apps` by hand. Each image line gets the policy marker:
+
+```yaml
+data:
+  SCHEDULER_IMAGE: "ghcr.io/proflyder/scheduler@sha256:..." # {"$imagepolicy": "flux-system:scheduler"}
+```
+
+The ImagePolicy name equals the image name; the key is
+`<IMAGE>_IMAGE` upper-cased with `-` → `_`. Lines without a CI-built image
+(`BUILD_ID`) get no marker. The first automation run replaces each value with
+`ghcr.io/proflyder/<image>:1.0.N@sha256:...`.
+
+### Deploy now
+
+`Receiver/deploy-now` (type `generic`) reconciles every `ImageRepository`
+labelled `proflyder.dev/image-set: home-apps`, the automation and both pins
+`GitRepository` objects. Its path is
+`/hook/<sha256(token + "deploy-now" + "flux-system")>`, published by
+`IngressRoute/flux-receiver` on the Nexus hosts (`POST` only, rate limited).
+The full URL is the repository secret `FLUX_RECEIVER_URL` (read it from
+`status.webhookPath` of the Receiver). Ways to trigger:
+
+- after every publish: job `notify-flux` of `deploy-home` and
+  `deploy-services` (a missing secret or failed call is a warning only);
+- `gh workflow run deploy-now.yml [-f unit=<id>]` (fails if the call fails;
+  `unit` is only checked, every repository is rescanned);
+- `curl -fsS -X POST "$FLUX_RECEIVER_URL"`.
 
 ## Rollback
 
-`flux suspend` of the Kustomization plus a revert of the pins commit, never
-`kubectl rollout undo`. `suspend: true` is a rollback/drill lever, not a steady
+Suspend `imageupdateautomation/home-app-pins` first (otherwise it writes the
+newest tag back), then `flux suspend` of the Kustomization plus a revert of
+the pins commit, never `kubectl rollout undo`. `suspend: true` is a rollback/drill lever, not a steady
 state. Do not delete a Kustomization: `prune: true` would remove the workload;
 app PVCs carry `kustomize.toolkit.fluxcd.io/prune: disabled` for that reason.
 For the voice runtime, `HelmRelease/runtime` remediation rolls back a failed
@@ -86,7 +137,9 @@ platform Kustomizations:
 | `PVE_NODE_TARGET` | `pve-node` scrape target (`host:9100`) |
 
 Other paths: `secret/k8s/flux-system/git-deploy-key` (`identity`,
-`known_hosts`), `secret/k8s/flux-system/app-settings` → `flux-app-settings`
+`known_hosts`), `secret/k8s/flux-system/git-deploy-key-write` (same fields,
+write deploy key for the image automation only),
+`secret/k8s/flux-system/receiver-token` (field `token`), `secret/k8s/flux-system/app-settings` → `flux-app-settings`
 (NodePorts, `HA_URL`, LAN addresses, station scrape target for app
 Kustomizations), `secret/k8s/flux-system/runtime-values` (field `values`) →
 `runtime-values` for `HelmRelease/runtime`.

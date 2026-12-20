@@ -133,7 +133,5 @@ Connect JSON/binary и gRPC-Web, отдельного REST API нет. Подр�
 - `.github/actions/nexus-cache`: проверка здоровья идёт по пути, который
   отдаёт публичный ingress (`/repository/npmjs/-/ping`), а не по
   `/service/rest`; при недоступности rewrite не включается.
-- `_pin.yml` вызывается с `max-parallel: 1`, а не job-level `concurrency`:
-  GitHub держит один pending job на группу и отменяет остальную матрицу.
 - `_android-release.yml`: release notes передаются через env, а не
   интерполяцией в скрипт, — заголовок PR не может внедрить shell.

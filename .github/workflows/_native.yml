@@ -40,57 +40,6 @@ on:
         required: false
         default: 30
         type: number
-      release_version:
-        description: >-
-          Deprecated no-op. Kept for callers from before the computed version;
-          the version now comes from `platform/ci/version.mjs` and the artifact
-          annotation.
-        required: false
-        default: ""
-        type: string
-      publish_repository:
-        description: Full GHCR reference of the unit's OCI artifact (empty = no publication)
-        required: false
-        default: ""
-        type: string
-      publish_tags:
-        description: >-
-          Space separated release tag templates deploy-home attaches when it
-          promotes `tree-<hash>`; `{version}` and `{commit12}` expand.
-        required: false
-        default: ""
-        type: string
-      publish_script:
-        description: Unit publish entrypoint (relative to the repository root)
-        required: false
-        default: ""
-        type: string
-      publish_attest_glob:
-        description: Artifact file or glob whose provenance is attested next to the manifest
-        required: false
-        default: ""
-        type: string
-      promote:
-        description: >-
-          Deploy-home path: promote the verified `tree-<hash>` digest to the
-          release tags. The artifact must already exist; the run fails instead
-          of building.
-        required: false
-        default: false
-        type: boolean
-      push_tree_tag:
-        description: Publish the built artifact under tree-<hash> (same-repo PR)
-        required: false
-        default: false
-        type: boolean
-      replace_artifact:
-        description: >-
-          Explicit rebuild: publish rebuilt bytes under an already existing
-          tree tag instead of keeping the first published artifact
-          (deploy-services.yml only).
-        required: false
-        default: false
-        type: boolean
       save_cache:
         description: >-
           Write the Bazel caches after the run. The caller states it (not a PR
@@ -105,36 +54,26 @@ on:
     outputs:
       version:
         description: >-
-          The release version: computed from VERSION + the unit's commits on the
-          build path, read from the artifact annotation when promoting.
-        value: ${{ jobs.promote.outputs.version }}
-      digest:
-        description: The promoted (or built) artifact digest
-        value: ${{ jobs.promote.outputs.digest }}
+          The release version computed from VERSION + the unit's commits on the
+          build path.
+        value: ${{ jobs.version.outputs.version }}
 permissions:
   contents: read
 
 env:
-  CRANE_VERSION: "v0.22.1"
-  CRANE_SHA256: "0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0"
   GIT_CONFIG_COUNT: "1"
   GIT_CONFIG_KEY_0: init.defaultBranch
   GIT_CONFIG_VALUE_0: main
 
 jobs:
-  promote:
-    name: promote / ${{ inputs.unit }}
+  version:
+    name: version / ${{ inputs.unit }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
-      packages: write
-      attestations: read
-      pull-requests: read
     outputs:
-      mode: ${{ steps.select.outputs.mode }}
-      digest: ${{ steps.promote.outputs.digest }}
-      version: ${{ steps.promote.outputs.version || steps.version.outputs.version }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -144,71 +83,10 @@ jobs:
         id: version
         run: node platform/ci/version.mjs --unit "${{ inputs.unit }}" --github-output
 
-      - name: Install pinned crane
-        if: inputs.promote && inputs.publish_repository != ''
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/crane_${CRANE_VERSION}_linux_amd64.tar.gz"
-          curl -fsSL --retry 3 --retry-delay 5 -o "$archive" \
-            "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz"
-          echo "${CRANE_SHA256}  ${archive}" | sha256sum -c -
-          tar -xzf "$archive" -C "$RUNNER_TEMP" crane
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-
-      - name: Log in to GHCR
-        if: inputs.promote && inputs.publish_repository != ''
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-
-      - name: Promote the PR-built artifact by tree hash
-        id: promote
-        if: inputs.promote && inputs.publish_repository != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          WORKDIR: ${{ inputs.workdir }}
-          TAGS: ${{ inputs.publish_tags }}
-        run: |
-          set -euo pipefail
-          tree=$(git rev-parse 'HEAD^{tree}')
-          if [[ ! "$tree" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "could not resolve HEAD^{tree}: '$tree'" >&2
-            exit 1
-          fi
-          retag_args=()
-          if [[ "${{ inputs.replace_artifact }}" == "true" ]]; then
-            retag_args=(--retag)
-          fi
-          node platform/ci/promote.mjs --native \
-            --repository "${{ inputs.publish_repository }}" \
-            --github-repository "${{ github.repository }}" \
-            --tree "$tree" \
-            --commit "$GITHUB_SHA" \
-            --tags "$TAGS" \
-            --allow-pr-head \
-            "${retag_args[@]}" \
-            --unit "${{ inputs.unit }}"
-
-      - name: Select build or promoted path
-        id: select
-        run: |
-          set -euo pipefail
-          mode="build"
-          if [[ "${{ steps.promote.outputs.mode }}" == "promoted" ]]; then
-            mode="promoted"
-          fi
-          if [[ "${{ inputs.promote }}" == "true" && "$mode" != "promoted" ]]; then
-            echo "::error::tree-<hash> was not published and verified; deploy-home does not build (DECISIONS 36)" >&2
-            exit 1
-          fi
-          echo "mode=${mode}" >> "$GITHUB_OUTPUT"
-
   native:
     name: native / ${{ inputs.unit }}
-    needs: promote
-    if: inputs.kind == 'script' && needs.promote.outputs.mode != 'promoted'
+    needs: version
+    if: inputs.kind == 'script'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -321,8 +199,8 @@ jobs:
 
   pulsar-build:
     name: native / pulsar-build (${{ matrix.arch }})
-    needs: promote
-    if: inputs.kind == 'pulsar' && needs.promote.outputs.mode != 'promoted'
+    needs: version
+    if: inputs.kind == 'pulsar'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -377,12 +255,12 @@ jobs:
 
       - name: Release identity
         env:
-          RELEASE_VERSION: ${{ needs.promote.outputs.version }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           version="$RELEASE_VERSION"
           if [[ -z "$version" ]]; then
-            echo "::error::no release version from the promote job" >&2
+            echo "::error::no release version from the version job" >&2
             exit 1
           fi
           build_time=$(TZ=UTC0 LC_ALL=C git log -1 --format=%cd --date=format-local:'%b %e %Y, %H:%M:%S')
@@ -435,8 +313,8 @@ jobs:
 
   pulsar-installer:
     name: native / pulsar-installer
-    needs: promote
-    if: inputs.kind == 'pulsar' && needs.promote.outputs.mode != 'promoted'
+    needs: version
+    if: inputs.kind == 'pulsar'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -516,8 +394,8 @@ jobs:
 
   pulsar-radio:
     name: native / pulsar-radio
-    needs: promote
-    if: inputs.kind == 'pulsar' && needs.promote.outputs.mode != 'promoted'
+    needs: version
+    if: inputs.kind == 'pulsar'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -572,9 +450,9 @@ jobs:
           retention-days: ${{ inputs.retention_days }}
 
   pulsar-release:
-    name: native / pulsar-release (${{ needs.promote.outputs.version }})
-    if: inputs.kind == 'pulsar' && needs.promote.outputs.mode != 'promoted'
-    needs: [promote, pulsar-build, pulsar-radio]
+    name: native / pulsar-release (${{ needs.version.outputs.version }})
+    if: inputs.kind == 'pulsar'
+    needs: [version, pulsar-build, pulsar-radio]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -608,8 +486,8 @@ jobs:
 
   pulsar-ssh:
     name: native / pulsar-ssh
-    needs: promote
-    if: inputs.kind == 'pulsar' && needs.promote.outputs.mode != 'promoted'
+    needs: version
+    if: inputs.kind == 'pulsar'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -655,104 +533,3 @@ jobs:
             ${{ inputs.workdir }}/ssh/out/armhf/
           if-no-files-found: error
           retention-days: ${{ inputs.retention_days }}
-
-  publish:
-    name: publish / ${{ inputs.unit }}
-    needs: [promote, native, pulsar-release]
-    if: >-
-      !cancelled() &&
-      needs.promote.result == 'success' &&
-      needs.promote.outputs.mode != 'promoted' &&
-      (needs.native.result == 'success' || needs.pulsar-release.result == 'success') &&
-      inputs.push_tree_tag &&
-      inputs.publish_repository != '' &&
-      inputs.publish_script != ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-      attestations: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ${{ inputs.unit }}
-          path: ${{ runner.temp }}/artifact
-
-      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b
-        with:
-          version: 2026.11.4
-          install_args: "oras"
-          cache: true
-
-      - name: Compute the tree tag
-        id: tree
-        if: inputs.push_tree_tag
-        run: |
-          set -euo pipefail
-          tree=$(git rev-parse 'HEAD^{tree}')
-          if [[ ! "$tree" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "could not resolve HEAD^{tree}: '$tree'" >&2
-            exit 1
-          fi
-          echo "tag=tree-${tree}" >> "$GITHUB_OUTPUT"
-          echo "- artifact identity: \`tree-${tree}\`" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Log in to GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-
-      - name: Publish OCI artifact
-        id: publish
-        env:
-          PUBLISH_SCRIPT: ${{ inputs.publish_script }}
-          TREE_TAG: ${{ steps.tree.outputs.tag }}
-          PUSH_TREE_TAG: ${{ inputs.push_tree_tag }}
-          VERSION: ${{ needs.promote.outputs.version }}
-          REPLACE: ${{ inputs.replace_artifact }}
-        run: |
-          set -euo pipefail
-          [[ -n "$PUBLISH_SCRIPT" ]] || {
-            echo "unit ${{ inputs.unit }} has no publish_script" >&2
-            exit 1
-          }
-          args=(--source-dir "$RUNNER_TEMP/artifact" --version "$VERSION")
-          if [[ "$PUSH_TREE_TAG" == "true" ]]; then
-            args+=(--tag "$TREE_TAG")
-          fi
-          if [[ "$REPLACE" == "true" ]]; then
-            args+=(--replace)
-          fi
-          "$PUBLISH_SCRIPT" "${args[@]}"
-
-      - name: Attest pushed artifact
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
-        with:
-          subject-name: ${{ steps.publish.outputs.repository }}
-          subject-digest: ${{ steps.publish.outputs.digest }}
-          push-to-registry: true
-          registry-username: ${{ github.actor }}
-          registry-password: ${{ github.token }}
-
-      - name: Attest unit files
-        if: inputs.publish_attest_glob != ''
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
-        with:
-          subject-path: ${{ runner.temp }}/artifact/${{ inputs.publish_attest_glob }}
-
-      - name: Summary
-        if: always()
-        run: |
-          {
-            echo "### _native publish / ${{ inputs.unit }}"
-            echo
-            echo "- repository: \`${{ inputs.publish_repository }}\`"
-            echo "- tag: \`${{ steps.tree.outputs.tag }}\` (PR build once)"
-            echo "- digest: \`${{ steps.publish.outputs.digest }}\`"
-          } >> "$GITHUB_STEP_SUMMARY"

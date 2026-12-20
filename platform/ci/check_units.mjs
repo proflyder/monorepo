@@ -146,7 +146,7 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
     if (attestImages.length > MAX_UNIT_IMAGES) {
       problems.push(
         `${prefix}: ${attestImages.length} attested images (including ` +
-          `home-deploy) exceed the ${MAX_UNIT_IMAGES} attestation steps in _unit.yml`,
+          `home-deploy) exceed the ${MAX_UNIT_IMAGES} attestation steps in _unit-publish.yml`,
       );
     }
     if (unit.rollbackKind) {
@@ -688,6 +688,76 @@ export function workflowCallerPermissionProblems(root = DEFAULT_ROOT) {
   return problems;
 }
 
+export const PUBLISH_SCOPES = ["packages", "attestations"];
+export const PUBLISH_REF_GUARD = "github.ref == 'refs/heads/develop'";
+
+function jobBlocks(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  const jobsLine = lines.findIndex((line) => /^jobs:\s*$/.test(line));
+  const blocks = new Map();
+  if (jobsLine === -1) {
+    return blocks;
+  }
+  let current = null;
+  for (let index = jobsLine + 1; index < lines.length; index += 1) {
+    const match = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(lines[index]);
+    if (match) {
+      current = match[1];
+      blocks.set(current, []);
+    } else if (current) {
+      blocks.get(current).push(lines[index]);
+    }
+  }
+  return new Map([...blocks].map(([job, body]) => [job, body.join("\n")]));
+}
+
+export function publishPermissionProblems(root = DEFAULT_ROOT) {
+  const problems = [];
+  const directory = path.resolve(root, ".github/workflows");
+  if (!isDirectory(directory)) {
+    return problems;
+  }
+  const files = fs
+    .readdirSync(directory)
+    .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
+    .sort();
+  for (const name of files) {
+    const relative = `.github/workflows/${name}`;
+    const text = fs.readFileSync(path.join(directory, name), "utf8");
+    const triggers = workflowTriggers(text) || [];
+    if (triggers.includes("pull_request") || triggers.includes("pull_request_target")) {
+      const required = new Map();
+      collectRequiredPermissions(path.join(directory, name), root, new Set(), required);
+      for (const scope of PUBLISH_SCOPES) {
+        const requirement = required.get(scope);
+        if (requirement && requirement.level >= PERMISSION_LEVELS.write) {
+          problems.push(
+            `${relative}: pull request CI reaches ${scope}=write via ${requirement.via}; ` +
+              "publishing belongs to the develop-only reusables",
+          );
+        }
+      }
+    }
+    const { jobs } = workflowPermissionModel(text);
+    const bodies = jobBlocks(text);
+    for (const [job, spec] of jobs) {
+      if (spec.uses) {
+        continue;
+      }
+      const writes = PUBLISH_SCOPES.some(
+        (scope) => (spec.permissions?.get(scope) ?? 0) >= PERMISSION_LEVELS.write,
+      );
+      if (!writes || !/publish/.test(job)) {
+        continue;
+      }
+      if (!(bodies.get(job) || "").includes(PUBLISH_REF_GUARD)) {
+        problems.push(`${relative} job '${job}' publishes without the ${PUBLISH_REF_GUARD} guard`);
+      }
+    }
+  }
+  return problems;
+}
+
 export function workflowMatrixOutputProblems(root = DEFAULT_ROOT) {
   const problems = [];
   const directory = path.resolve(root, ".github/workflows");
@@ -1026,6 +1096,7 @@ export async function check(argv) {
       ...androidSuiteCoverageProblems(config, root),
       ...workflowCallerPermissionProblems(root),
       ...workflowMatrixOutputProblems(root),
+      ...publishPermissionProblems(root),
       ...workflowParallelStepProblems(root),
     ],
   };

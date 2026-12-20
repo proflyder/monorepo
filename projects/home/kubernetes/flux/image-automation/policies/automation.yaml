@@ -1,0 +1,38 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: flux-pins-write
+  namespace: flux-system
+spec:
+  interval: 10m
+  url: ssh://git@github.com/proflyder/monorepo
+  ref:
+    branch: deploy/home-apps
+  secretRef:
+    name: flux-pins-write
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageUpdateAutomation
+metadata:
+  name: home-app-pins
+  namespace: flux-system
+spec:
+  interval: 10m
+  sourceRef:
+    kind: GitRepository
+    name: flux-pins-write
+  git:
+    checkout:
+      ref:
+        branch: deploy/home-apps
+    commit:
+      author:
+        name: flux-image-automation
+        email: flux-image-automation@users.noreply.github.com
+      messageTemplate: |-
+        pins: {{ range .Changed.Changes }}{{ .OldValue }} -> {{ .NewValue }} {{ end }}
+    push:
+      branch: deploy/home-apps
+  update:
+    path: ./pins
+    strategy: Setters

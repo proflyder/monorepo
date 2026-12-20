@@ -159,7 +159,6 @@ export const config = {
         builder: "bazel",
         target_root: "//projects/home/kubernetes/scheduler",
         images: ["scheduler", "home-deploy"],
-        optional_images: ["ha-bridge", "ha-control", "ha-scenario"],
         workloads: ["scheduler"],
         namespace: "home-assistant",
       },
@@ -474,7 +473,6 @@ export const config = {
         builder: "bazel",
         target_root: "//projects/home/kubernetes/scheduler",
         images: ["ha-bridge", "ha-control", "ha-scenario"],
-        optional_images: ["scheduler"],
         workloads: ["ha-bridge", "ha-control", "ha-scenario"],
         namespace: "home-assistant",
       },
@@ -1003,6 +1001,16 @@ export const config = {
       paths: ["projects/home/kubernetes/nexus/**"],
       python: {
         suites: ["projects/home/kubernetes/nexus"],
+      },
+    },
+
+    {
+      id: "station-updater",
+      platform: "python",
+      title: "projects/home/kubernetes/station-updater (in-cluster Pulsar installer through HA)",
+      paths: ["projects/home/kubernetes/station-updater/**"],
+      python: {
+        suites: ["projects/home/kubernetes/station-updater"],
       },
     },
 

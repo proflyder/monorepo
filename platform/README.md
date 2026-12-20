@@ -29,14 +29,12 @@ CI и правила workflow — [`docs/TESTING.md`](../docs/TESTING.md), Git �
 - `ci/affected.mjs`: инвалидации с `deploy: false` перезапускают проверки, но
   не деплой; Markdown внутри дерева приложения не публикует APK.
 - `ci/check_units.mjs`: не больше четырёх образов на юнит — по числу
-  статических attestation-шагов в `_unit.yml`.
+  статических attestation-шагов в `_unit-publish.yml`.
+- `ci/check_units.mjs` (`publishPermissionProblems`): PR-воркфлоу не достаёт
+  до `packages`/`attestations: write`, publish-job'ы стоят под
+  `github.ref == 'refs/heads/develop'`.
 - `ci/fad_cleanup.mjs`: все релизы с максимальным `createTime` считаются
   новейшими — гонка загрузок не удаляет одну из двух свежих сборок.
-- `ci/pins.mjs`: пишет только в ветку `deploy/home-apps`, никогда в `develop`;
-  гонку с pins другого юнита ретраит.
-- `ci/promote.mjs`: дельта для PR-head fallback — `git diff <head> <commit>`
-  по дереву, не диапазон от merge base; native-путь никогда не ищет по
-  истории — старое дерево нельзя перетегировать как текущий релиз.
 - `ci/safe-merge.mjs`: compare-ответ без массива `files` ничего не доказывает
   и не читается как «нет изменений»; после `update-branch` compare может
   несколько секунд отдавать старый `behind_by`.

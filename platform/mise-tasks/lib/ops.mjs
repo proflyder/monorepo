@@ -12,7 +12,7 @@ import { loadConfig } from "../../ci/affected.mjs";
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, "../../..");
 
-export const WORKFLOW = "deploy-home-manual.yml";
+export const WORKFLOW = "deploy-now.yml";
 export const PUSH_WORKFLOW = "deploy-home.yml";
 export const REF = "develop";
 export const KUBECONFIG_PATH = "secrets/kubernetes-research/kubeconfig";
@@ -101,17 +101,10 @@ export function parseDeploy(argv) {
 }
 
 export function deployCommand(plan) {
+  const single = plan.units.length === 1 && plan.units[0].deployImages.length ? plan.units[0].id : "";
   return {
     command: "gh",
-    args: [
-      "workflow",
-      "run",
-      WORKFLOW,
-      "--ref",
-      REF,
-      "-f",
-      `units=${plan.units.map((unit) => unit.id).join(",")}`,
-    ],
+    args: ["workflow", "run", WORKFLOW, "--ref", REF, ...(single ? ["-f", `unit=${single}`] : [])],
   };
 }
 
@@ -128,16 +121,16 @@ export function formatCommand({ command, args }) {
 
 export function deployPlanLines(plan) {
   const lines = [
-    `deploy-home: ${plan.units.length} unit(s) → ref ${REF}`,
+    `deploy-now: ${plan.units.length} unit(s); the Flux receiver rescans every home image`,
   ];
   for (const unit of plan.units) {
     const where = unit.deployImages.length
       ? `namespace ${unit.deployNamespace}; Flux workloads ${unit.deployWorkloads.join(", ")}`
-      : "Pulsar station release (deploy-station)";
+      : "Pulsar station release (station-updater installs the newest published version)";
     lines.push(`  - ${unit.id}: ${unit.title}`);
     lines.push(`      ${where}`);
   }
-  lines.push("  apply path: pins → Flux (`deploy/home-apps`)");
+  lines.push("  apply path: receiver → image automation → `deploy/home-apps` → Flux");
   lines.push("");
   lines.push(`  ${formatCommand(deployCommand(plan))}`);
   return lines;
@@ -460,7 +453,7 @@ export function statusPlanLines(list, parsed, env = process.env) {
         lines.push(`         runs: ${formatCommand(statusKubectlCommand(unit, "$KUBECONFIG"))}`);
       }
     } else if (unit.platform === "native" && unit.nativeKind === "pulsar") {
-      lines.push("  station release: deploy-station (Environment Station) after an approved deploy-home run");
+      lines.push("  station release: station-updater in K3s installs the newest pulsar-firmware version");
     } else {
       lines.push("  not deployed by deploy-home");
     }

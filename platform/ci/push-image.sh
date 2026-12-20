@@ -4,8 +4,8 @@ set -euo pipefail
 usage() {
   cat >&2 <<'EOF'
 usage:
-  push-image.sh bazel  --repository <repo> --target <//pkg:image_push> --digest <sha256:…> --tag tree-<hash>
-  push-image.sh docker --repository <repo> --source <local-ref> --tag tree-<hash>
+  push-image.sh bazel  --repository <repo> --target <//pkg:image_push> --digest <sha256:…> --tag <X.Y.Z>
+  push-image.sh docker --repository <repo> --source <local-ref> --tag <X.Y.Z>
 EOF
   exit 2
 }
@@ -30,8 +30,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ "$tag" =~ ^tree-[0-9a-f]{40}$ ]] || {
-  echo "refusing to push without a full tree tag: '$tag'" >&2
+[[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+  echo "refusing to push without a release tag X.Y.Z: '$tag'" >&2
   exit 2
 }
 

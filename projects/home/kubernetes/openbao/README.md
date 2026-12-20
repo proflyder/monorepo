@@ -130,11 +130,12 @@ enforcement: `DELETE identity/mfa/login-enforcement/userpass-totp`). Потер�
 - `secret/ci/test` и `secret/k8s/test` — несекретные пробы для smoke
   (`secret/ci/*` не должен читаться политикой workload'а).
 
-Поток `deploy-station` (reusable `.github/workflows/_station-deploy.yml`,
-`environment: Station`): VPN-сертификат `ci-pulsar` → VPN-группа `ci` (до узла
-K3s только `tcp/443`) → ожидание `$OPENBAO_ADDR/v1/sys/health` →
-`hashicorp/vault-action` (OIDC, роль `deploy-station`) читает
-`ha_url`/`ha_token`/`entity_id` → `ha_firmware_deploy.py` → cleanup VPN.
+Job `deploy-station` и `_station-deploy.yml` удалены: прошивку ставит
+`station-updater` в K3s (`projects/home/kubernetes/station-updater`, решение
+77), его токен HA — `secret/k8s/home-assistant/station-updater` через ESO. Роль
+`deploy-station`, политика `ci-station` и `secret/ci/deploy-station` больше
+никем не используются; удалять их — отдельной задачей владельца (admin
+OpenBao).
 
 ## Kubernetes auth
 

@@ -141,71 +141,37 @@ chmod +x "$TMP/bin/bazel"
 export BAZEL_LOG="$TMP/bazel.log"
 : > "$BAZEL_LOG"
 unset SCHEDULER_IMAGE HA_BRIDGE_IMAGE HA_CONTROL_IMAGE HA_SCENARIO_IMAGE PREFLIGHT_IMAGE MOCK_CONTROL_EXISTS CONTROL_QUEUE_STATUS || true
-export PREBUILT_DIGESTS="scheduler=sha256:$(printf 'd%.0s' {1..64}),ha-bridge=sha256:$(printf 'e%.0s' {1..64}),ha-control=sha256:$(printf 'f%.0s' {1..64}),ha-scenario=sha256:$(printf '2%.0s' {1..64}),home-deploy=sha256:$(printf '1%.0s' {1..64})"
-: > "$CALL_LOG"
-PATH="$TMP/bin:$PATH" "$DIR/deploy.sh" >"$TMP/out" 2>&1 || {
-  cat "$TMP/out"
-  fail "deploy.sh failed with prebuilt digests"
-}
-[[ ! -s "$BAZEL_LOG" ]] || fail "prebuilt digests did not skip the Bazel build"
-grep -q "image scheduler: prebuilt ghcr.io/proflyder/scheduler@sha256:dddd" "$TMP/out" \
-  || fail "scheduler did not use the prebuilt digest"
-grep -q "image ha-bridge: prebuilt ghcr.io/proflyder/ha-bridge@sha256:eeee" "$TMP/out" \
-  || fail "ha-bridge did not use the prebuilt digest"
-grep -q "image ha-control: prebuilt ghcr.io/proflyder/ha-control@sha256:ffff" "$TMP/out" \
-  || fail "ha-control did not use the prebuilt digest"
-grep -q "image ha-scenario: prebuilt ghcr.io/proflyder/ha-scenario@sha256:2222" "$TMP/out" \
-  || fail "ha-scenario did not use the prebuilt digest"
-grep -q "image home-deploy: prebuilt ghcr.io/proflyder/home-deploy@sha256:1111" "$TMP/out" \
-  || fail "home-deploy did not use the prebuilt digest"
-grep -q "push" "$BAZEL_LOG" && fail "prebuilt images were pushed again"
-unset PREBUILT_DIGESTS
-
 export DEPLOY_NO_BUILD=1
-export PREBUILT_DIGESTS="scheduler=sha256:$(printf 'd%.0s' {1..64}),ha-bridge=sha256:$(printf 'e%.0s' {1..64}),ha-control=sha256:$(printf 'f%.0s' {1..64}),ha-scenario=sha256:$(printf '2%.0s' {1..64}),home-deploy=sha256:$(printf '1%.0s' {1..64})"
-: > "$BAZEL_LOG"
+export SCHEDULER_IMAGE="ghcr.io/proflyder/scheduler@sha256:$(printf 'd%.0s' {1..64})"
+export HA_CONTROL_IMAGE="ghcr.io/proflyder/ha-control@sha256:$(printf 'f%.0s' {1..64})"
+export PREFLIGHT_IMAGE="ghcr.io/proflyder/home-deploy@sha256:$(printf '1%.0s' {1..64})"
+: > "$CALL_LOG"
+set +e
+PATH="$TMP/bin:$PATH" "$DIR/deploy.sh" >"$TMP/out" 2>&1
+rc=$?
+set -e
+[[ $rc -ne 0 ]] || fail "DEPLOY_NO_BUILD=1 with a missing image was accepted"
+grep -q "no image for 'ha-bridge'" "$TMP/out" \
+  || fail "missing image did not produce an actionable error"
+[[ ! -s "$BAZEL_LOG" ]] || fail "DEPLOY_NO_BUILD=1 still built or ran Bazel"
+grep -q "replace -f" "$CALL_LOG" && fail "a failed resolution still touched the cluster"
+
+export HA_BRIDGE_IMAGE="ghcr.io/proflyder/ha-bridge@sha256:$(printf 'e%.0s' {1..64})"
+export HA_SCENARIO_IMAGE="ghcr.io/proflyder/ha-scenario@sha256:$(printf '2%.0s' {1..64})"
 : > "$CALL_LOG"
 PATH="$TMP/bin:$PATH" "$DIR/deploy.sh" >"$TMP/out" 2>&1 || {
   cat "$TMP/out"
   fail "deploy.sh failed in DEPLOY_NO_BUILD mode"
 }
-[[ ! -s "$BAZEL_LOG" ]] || fail "DEPLOY_NO_BUILD=1 still built or ran Bazel"
-grep -q "image ha-bridge: prebuilt ghcr.io/proflyder/ha-bridge@sha256:eeee" "$TMP/out" \
-  || fail "ha-bridge did not use its promoted digest"
+[[ ! -s "$BAZEL_LOG" ]] || fail "pre-resolved images still ran Bazel"
+grep -q "image ha-bridge: ghcr.io/proflyder/ha-bridge@sha256:eeee" "$TMP/out" \
+  || fail "ha-bridge did not use its pre-resolved image"
 
 : > "$CALL_LOG"
 ONLY="ha-bridge,ha-control,ha-scenario" PATH="$TMP/bin:$PATH" "$DIR/deploy.sh" >"$TMP/out" 2>&1 || {
   cat "$TMP/out"
   fail "deploy.sh rejected the ha-bridge unit workloads as ONLY"
 }
-
-: > "$CALL_LOG"
-set +e
-PREBUILT_DIGESTS="scheduler=sha256:$(printf 'd%.0s' {1..64}),ha-control=sha256:$(printf 'f%.0s' {1..64}),home-deploy=sha256:$(printf '1%.0s' {1..64})" \
-  PATH="$TMP/bin:$PATH" "$DIR/deploy.sh" >"$TMP/out" 2>&1
-rc=$?
-set -e
-[[ $rc -ne 0 ]] || fail "DEPLOY_NO_BUILD=1 with a missing image was accepted"
-grep -q "no promoted digest for 'ha-bridge'" "$TMP/out" \
-  || fail "missing promoted digest did not produce an actionable error"
-grep -q "replace -f" "$CALL_LOG" && fail "a failed resolution still touched the cluster"
-unset DEPLOY_NO_BUILD PREBUILT_DIGESTS
-
-for bad in \
-  "scheduler=sha256:short" \
-  "scheduler=$(printf 'a%.0s' {1..64})" \
-  "scheduler=sha256:$(printf 'a%.0s' {1..64}),scheduler=sha256:$(printf 'b%.0s' {1..64})"
-do
-  : > "$CALL_LOG"
-  set +e
-  PREBUILT_DIGESTS="$bad" PATH="$TMP/bin:$PATH" \
-    "$DIR/deploy.sh" --skip-build >"$TMP/out" 2>&1
-  rc=$?
-  set -e
-  [[ $rc -ne 0 ]] || fail "malformed prebuilt digest was accepted: $bad"
-  grep -Eq "malformed prebuilt digest|duplicate prebuilt digest" "$TMP/out" \
-    || fail "no clear error for: $bad"
-  grep -q "prebuilt" "$CALL_LOG" && fail "malformed prebuilt digest reached the cluster: $bad"
-done
+unset DEPLOY_NO_BUILD SCHEDULER_IMAGE HA_BRIDGE_IMAGE HA_CONTROL_IMAGE HA_SCENARIO_IMAGE PREFLIGHT_IMAGE
 
 echo "deploy control regression: ok"
