@@ -2249,7 +2249,6 @@ export function matrixEntries(route_, config) {
       deploy_tool: unit.pythonDeployTool,
     }));
   const unit_ = [
-    ...bazel,
     ...pythonWithImages.map((unit) => ({
       id: unit.id,
       kind: "python",
@@ -2505,6 +2504,8 @@ export function githubOutputs(computed) {
     base_sha: result.base || "",
     android_units: jsonDumps(entries.android),
     unit_units: jsonDumps(entries.unit),
+    bazel_units: jsonDumps(entries.bazel),
+    bazel_unit_ids: entries.bazel.map((entry) => entry.id).join(" "),
     python_units: jsonDumps(entries.python),
     js_units: jsonDumps(entries.js),
     native_units: jsonDumps(entries.native),

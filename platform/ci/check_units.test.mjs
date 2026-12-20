@@ -738,3 +738,69 @@ test("check_units: a guarded publish job is accepted", () => {
 test("check_units: committed workflows keep publishing out of pull requests", () => {
   assert.deepEqual(checkUnits.publishPermissionProblems(), []);
 });
+
+test("check_units: every _ci.yml job must feed the gate", () => {
+  const text = [
+    "jobs:",
+    "  changes:",
+    "    runs-on: x",
+    "  bazel-linux:",
+    "    needs: changes",
+    "  android-distribute:",
+    "    needs: changes",
+    "  gate:",
+    "    needs: [changes]",
+    "",
+  ].join("\n");
+  const problems = checkUnits.gateCoverageProblemsIn("_ci.yml", text);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /'bazel-linux' is missing from 'gate' needs/);
+  assert.deepEqual(
+    checkUnits.gateCoverageProblemsIn("_ci.yml", text.replace("[changes]", "[changes, bazel-linux]")),
+    [],
+  );
+  assert.match(checkUnits.gateCoverageProblemsIn("_ci.yml", "jobs:\n  a:\n    x: 1\n")[0], /no 'gate' job/);
+});
+
+test("check_units: pull request runs must not write Actions caches", () => {
+  const text = [
+    "jobs:",
+    "  a:",
+    "    steps:",
+    "      - uses: actions/cache@abc",
+    "        with:",
+    "          key: k",
+    "      - uses: actions/cache/save@abc",
+    "        with:",
+    "          key: k",
+    "      - uses: actions/cache/save@abc",
+    "        if: inputs.save_cache",
+    "        with:",
+    "          key: k",
+    "      - name: mise",
+    "        uses: jdx/mise-action@abc",
+    "        with:",
+    "          cache: true",
+    "      - uses: jdx/mise-action@abc",
+    "        with:",
+    "          cache_save: ${{ github.ref == 'refs/heads/develop' }}",
+    "      - uses: mlugg/setup-zig@abc",
+    "        with:",
+    "          version: 1",
+    "      - uses: bazel-contrib/setup-bazel@abc",
+    "        with:",
+    "          cache-save: false",
+    "",
+  ].join("\n");
+  const problems = checkUnits.cacheWriteProblemsIn("w.yml", text);
+  assert.equal(problems.length, 4, problems.join("\n"));
+  assert.match(problems[0], /w.yml:4 uses actions\/cache,/);
+  assert.match(problems[1], /w.yml:7 saves an Actions cache without/);
+  assert.match(problems[2], /w.yml:14 mise-action/);
+  assert.match(problems[3], /w.yml:21 setup-zig/);
+});
+
+test("check_units: the real workflows keep PR cache writes off and the gate complete", () => {
+  assert.deepEqual(checkUnits.workflowCacheWriteProblems(), []);
+  assert.deepEqual(checkUnits.gateCoverageProblems(), []);
+});

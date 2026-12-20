@@ -49,7 +49,12 @@ export const config = {
     },
     {
       paths: [".github/workflows/_unit.yml"],
-      platforms: ["bazel", "python"],
+      platforms: ["python"],
+      deploy: false,
+    },
+    {
+      paths: ["platform/mise-tasks/ci/union.sh", "platform/ci/bazel_report.mjs"],
+      platforms: ["bazel"],
       deploy: false,
     },
     {
