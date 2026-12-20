@@ -249,9 +249,7 @@ impl Boot {
     }
 
     fn spawn_player(&self) -> (PlayerHandle, UnboundedReceiver<PlayerEvent>) {
-        let (player, rx) = pulsar_media::spawn(&self.model.audio.playback);
-        player.set_speech_gain_db(self.store.speech_gain_db);
-        (player, rx)
+        pulsar_media::spawn(&self.model.audio.playback)
     }
 
     fn spawn_arbiter(&self) -> (ArbiterHandle, UnboundedReceiver<ArbiterEvent>) {
