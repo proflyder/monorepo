@@ -23,3 +23,4 @@ pub mod snapshot;
 pub mod stage;
 pub mod time;
 pub mod update;
+pub mod wallpaper;
