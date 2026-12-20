@@ -36,5 +36,4 @@ clock_colon_blink=1
 bluetooth_enabled=0
 local_endpointing=1
 motion_allow=
-speech_gain_db=12
 thinking_sound=Radar

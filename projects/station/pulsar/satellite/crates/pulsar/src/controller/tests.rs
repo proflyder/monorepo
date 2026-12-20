@@ -115,10 +115,6 @@ impl Player for FakePlayer {
         None
     }
 
-    fn set_speech_gain_db(&self, db: i32) {
-        self.rec.push(format!("player.speech_gain {db}"));
-    }
-
     fn play_idle_announce(&self, url: String) -> Option<PlayId> {
         let id = PlayId(self.next.get() + 1);
         self.next.set(id.0);
@@ -904,7 +900,6 @@ async fn client_connected_publishes_entities_in_the_cpp_order() {
             "publish_number FollowupDuration 10",
             "publish_number AnnounceVolume 100",
             "publish_number MicGain 34",
-            "publish_number SpeechGain 0",
             "publish_select MusicViz 'All styles'",
             "publish_select ClockMusic 'Off'",
             "publish_select CaseColor 'None'",
@@ -2026,7 +2021,7 @@ async fn the_motion_allow_entity_updates_the_live_list_and_the_state_file() {
     f.c.flush_settings();
     let text = std::fs::read_to_string(f.path()).unwrap();
     assert!(
-        text.ends_with("\nmotion_allow=192.0.2.27\nspeech_gain_db=0\nthinking_sound=Off\n"),
+        text.ends_with("\nmotion_allow=192.0.2.27\nthinking_sound=Off\n"),
         "{text}"
     );
     f.c.on_api(ApiEvent::Text(TextId::MotionAllow, String::new()));

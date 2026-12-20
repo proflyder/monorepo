@@ -262,16 +262,7 @@ pub fn mic_gain_db(v: f32) -> Option<u32> {
         .then(|| v.round().clamp(0.0, MIC_GAIN_MAX_DB as f32) as u32)
 }
 
-pub use esphome_proto::entity::{
-    SPEECH_GAIN_MAX_DB, SPEECH_GAIN_MIN_DB, THINKING_SOUND_LABELS, THINKING_SOUND_OFF,
-};
-
-pub fn speech_gain_db(v: f32) -> Option<i32> {
-    v.is_finite().then(|| {
-        v.round()
-            .clamp(SPEECH_GAIN_MIN_DB as f32, SPEECH_GAIN_MAX_DB as f32) as i32
-    })
-}
+pub use esphome_proto::entity::{THINKING_SOUND_LABELS, THINKING_SOUND_OFF};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ApiEvent {
