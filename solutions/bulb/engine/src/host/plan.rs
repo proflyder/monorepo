@@ -164,6 +164,73 @@ pub fn frame_matches(actual: Rect, expected: Rect) -> bool {
         && near(i64::from(actual.h), i64::from(expected.h))
 }
 
+pub const FRAME_SLACK_POINTS: f64 = 2.;
+
+#[must_use]
+pub fn window_points(physical: Rect, window_scale: f64) -> Frame {
+    points_frame(&Monitor {
+        id: 0,
+        rect: physical,
+        scale: window_scale,
+    })
+}
+
+#[must_use]
+pub fn points_match(actual: Frame, expected: Frame) -> bool {
+    let near = |a: f64, b: f64| (a - b).abs() <= FRAME_SLACK_POINTS;
+    near(actual.x, expected.x)
+        && near(actual.y, expected.y)
+        && near(actual.w, expected.w)
+        && near(actual.h, expected.h)
+}
+
+#[must_use]
+pub fn window_on_screen(physical: Rect, window_scale: f64, screen: &Monitor) -> bool {
+    points_match(window_points(physical, window_scale), points_frame(screen))
+}
+
+pub const RETRY_FIRST_SECS: f64 = 1.;
+pub const RETRY_MAX_SECS: f64 = 60.;
+pub const RETRY_GIVE_UP: u32 = 10;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Backoff {
+    failures: u32,
+    next_at: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Retry {
+    Later,
+    GiveUp,
+}
+
+impl Backoff {
+    #[must_use]
+    pub fn ready(&self, now: f64) -> bool {
+        now >= self.next_at
+    }
+
+    pub fn failed(&mut self, now: f64) -> Retry {
+        self.failures += 1;
+        if self.failures >= RETRY_GIVE_UP {
+            return Retry::GiveUp;
+        }
+        let exp = i32::try_from(self.failures - 1).unwrap_or(i32::MAX);
+        self.next_at = now + (RETRY_FIRST_SECS * 2_f64.powi(exp)).min(RETRY_MAX_SECS);
+        Retry::Later
+    }
+
+    pub fn succeeded(&mut self) {
+        *self = Self::default();
+    }
+
+    #[must_use]
+    pub const fn failures(&self) -> u32 {
+        self.failures
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Placement {
     Fine,
@@ -516,5 +583,64 @@ mod tests {
         assert_eq!(placement(false, false), Placement::Reposition);
         assert_eq!(placement(false, true), Placement::Rebuild);
         assert_eq!(Rebuild::Event("system woke").label(), "system woke");
+    }
+
+    #[test]
+    fn retina_window_after_wake_is_compared_in_points() {
+        let external = Monitor {
+            id: 2,
+            rect: Rect::new(1728, -323, 2560, 1440),
+            scale: 1.,
+        };
+        let woke = Rect::new(0, -646, 5120, 2880);
+        let frame = |x: f64, y: f64, w: f64, h: f64| Frame { x, y, w, h };
+        assert_eq!(window_points(woke, 2.), frame(0., -323., 2560., 1440.));
+        assert!(!window_on_screen(woke, 2., &external));
+        assert_eq!(points_frame(&external), frame(1728., -323., 2560., 1440.));
+        assert!(window_on_screen(
+            Rect::new(3456, -646, 5120, 2880),
+            2.,
+            &external
+        ));
+        assert!(window_on_screen(
+            Rect::new(1728, -323, 2560, 1440),
+            1.,
+            &external
+        ));
+        assert!(!frame_matches(
+            Rect::new(3456, -646, 5120, 2880),
+            external.rect
+        ));
+    }
+
+    #[test]
+    fn retina_main_screen_matches_its_own_window() {
+        let main = Monitor {
+            id: 1,
+            rect: Rect::new(0, 0, 3456, 2234),
+            scale: 2.,
+        };
+        assert!(window_on_screen(Rect::new(0, 0, 3456, 2234), 2., &main));
+        assert!(!window_on_screen(Rect::new(0, 0, 1728, 1117), 2., &main));
+    }
+
+    #[test]
+    fn failed_rebuilds_back_off_then_give_up() {
+        let mut b = Backoff::default();
+        assert!(b.ready(0.));
+        assert_eq!(b.failed(0.), Retry::Later);
+        assert!(!b.ready(0.5));
+        assert!(b.ready(1.));
+        assert_eq!(b.failed(1.), Retry::Later);
+        assert!(!b.ready(2.9));
+        assert!(b.ready(3.));
+        for _ in 2..RETRY_GIVE_UP - 1 {
+            assert_eq!(b.failed(100.), Retry::Later);
+        }
+        assert!(b.ready(100. + RETRY_MAX_SECS));
+        assert_eq!(b.failed(200.), Retry::GiveUp);
+        b.succeeded();
+        assert_eq!(b.failures(), 0);
+        assert!(b.ready(0.));
     }
 }
