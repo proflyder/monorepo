@@ -15,7 +15,7 @@ VERSIONS = (K8S / "versions.sh").read_text()
 CONTROLLERS = {"source-controller", "kustomize-controller", "helm-controller"}
 FLUX_SETTINGS = {"NEXUS_HOST", "NEXUS_PUBLIC_HOST", "NODE_LAN_IP", "HOME_DOMAIN",
                  "LAN_CIDR", "HAOS_ADDRESS", "PVE_NODE_TARGET"}
-APP_SETTINGS = {"BB_CT_IP", "BB_DISPATCHER_THREAD_ID", "BB_PROJECT_ENGLISH_NOTES",
+APP_SETTINGS = {"BB_CT_IP", "BB_PROJECT_ENGLISH_NOTES",
                 "BB_PROJECT_STATION_LAB", "CONTROL_NODE_PORT", "CURRENCY_BOT_NODE_PORT",
                 "CURRENCY_WEBHOOK_URL", "HAOS_IP", "HA_URL", "INTERCOM_NODE_PORT", "LAN_CIDR",
                 "NODE_LAN_IP", "PVE_IP", "ROLLOUT_ID", "SCHEDULER_NODE_PORT", "STATION_IP",
@@ -900,8 +900,7 @@ class MigratedApps(unittest.TestCase):
                          "ClusterRole", "ClusterRoleBinding", "ExternalSecret"},
                         {"MCP_GATEWAY_IMAGE", "BUILD_ID", "LAN_CIDR", "NODE_LAN_IP",
                          "HAOS_IP", "STATION_IP", "BB_CT_IP", "PVE_IP", "VPN_CT_IP",
-                         "BB_PROJECT_STATION_LAB", "BB_PROJECT_ENGLISH_NOTES",
-                         "BB_DISPATCHER_THREAD_ID"}),
+                         "BB_PROJECT_STATION_LAB", "BB_PROJECT_ENGLISH_NOTES"}),
         "scheduler": ({"PersistentVolumeClaim", "Deployment", "Service",
                        "ExternalSecret"},
                       {"SCHEDULER_IMAGE", "HA_BRIDGE_IMAGE", "HA_CONTROL_IMAGE",

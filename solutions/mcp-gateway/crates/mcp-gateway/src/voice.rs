@@ -10,14 +10,12 @@ use axum::routing::{any, get, post};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use voice_contract::{
-    ResultRequest, ResultResponse, Route, StateResponse, UpdateItem, UpdatesRequest,
-    UpdatesResponse, UtteranceRequest, UtteranceResponse,
+    ResultRequest, ResultResponse, Route, StateResponse, UtteranceRequest, UtteranceResponse,
 };
 
 use crate::bb::{
     self, BbApi, BbFuture, Error as BbError, SendRequest, SendResult, TurnResultRequest,
-    TurnResultResult, UpdateItem as BbUpdateItem, UpdatesRequest as BbUpdatesRequest,
-    UpdatesResult, speech_for_error,
+    TurnResultResult, speech_for_error,
 };
 use crate::domain::clock::Clock;
 use crate::domain::state::AgentMode;
@@ -25,13 +23,12 @@ use crate::metrics::SharedMetrics;
 
 pub const PROFILE_PERSONAL: &str = "personal";
 pub const PROFILE_WORK: &str = "work";
-pub const DEFAULT_PROFILE_ROUTES: &str = "personal=assistant_agent_mode,work=thread";
+pub const DEFAULT_PROFILE_ROUTES: &str = "personal=assistant_agent_mode,work=assistant";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileRoute {
     Assistant,
     AssistantAgentMode,
-    Thread,
 }
 
 impl ProfileRoute {
@@ -39,7 +36,6 @@ impl ProfileRoute {
         [
             ("assistant", Self::Assistant),
             ("assistant_agent_mode", Self::AssistantAgentMode),
-            ("thread", Self::Thread),
         ]
         .into_iter()
         .find_map(|(name, route)| (name == value).then_some(route))
@@ -74,13 +70,6 @@ impl ProfileRoutes {
             .find_map(|(known, route)| (*known == profile).then_some(*route))
             .unwrap_or(ProfileRoute::Assistant)
     }
-
-    #[must_use]
-    pub fn uses_thread(&self) -> bool {
-        self.routes
-            .iter()
-            .any(|(_, route)| *route == ProfileRoute::Thread)
-    }
 }
 
 fn parse_route(entry: &str) -> Result<(&'static str, ProfileRoute), String> {
@@ -99,15 +88,11 @@ pub const MAX_TEXT_RUNES: usize = 2000;
 
 pub const DEFAULT_MAX_WAIT: Duration = Duration::from_secs(25);
 
-pub const DEFAULT_UPDATES_WAIT: Duration = Duration::from_secs(10);
-
 pub const MAX_BODY_BYTES: usize = 16 << 10;
 
 pub mod speech {
     pub const AGENT_SENT: &str = "Передал агенту.";
-    pub const WORK_SENT: &str = "Передал в рабочий тред.";
     pub const MODE_OFF: &str = "Выключил режим агента.";
-    pub const WORK_MISSING: &str = "Рабочий тред не настроен.";
     pub const RATE_LIMITED: &str = "Слишком часто, подожди немного.";
     pub const BAD_REQUEST: &str = "Не понял запрос.";
     pub const TURN_FAILED: &str = "Агент завершил работу с ошибкой.";
@@ -122,19 +107,12 @@ const EXIT_PHRASES: [&str; 3] = [
     "закончи разговор с агентом",
 ];
 
-#[must_use]
-pub fn updates_wait_for(bridge_timeout: Duration) -> Duration {
-    let wait = bridge_timeout.saturating_sub(Duration::from_secs(1));
-    wait.clamp(Duration::from_secs(1), DEFAULT_UPDATES_WAIT)
-}
-
 pub trait Dispatcher: Send + Sync {
     fn send(&self, request: SendRequest) -> BbFuture<'_, Result<SendResult, BbError>>;
     fn turn_result(
         &self,
         request: TurnResultRequest,
     ) -> BbFuture<'_, Result<TurnResultResult, BbError>>;
-    fn updates(&self, request: BbUpdatesRequest) -> BbFuture<'_, Result<UpdatesResult, BbError>>;
 }
 
 impl<T: BbApi + ?Sized> Dispatcher for T {
@@ -147,10 +125,6 @@ impl<T: BbApi + ?Sized> Dispatcher for T {
         request: TurnResultRequest,
     ) -> BbFuture<'_, Result<TurnResultResult, BbError>> {
         BbApi::turn_result(self, request)
-    }
-
-    fn updates(&self, request: BbUpdatesRequest) -> BbFuture<'_, Result<UpdatesResult, BbError>> {
-        BbApi::updates(self, request)
     }
 }
 
@@ -176,10 +150,6 @@ impl Dispatcher for BbDispatcher {
         request: TurnResultRequest,
     ) -> BbFuture<'_, Result<TurnResultResult, BbError>> {
         self.inner.turn_result(request)
-    }
-
-    fn updates(&self, request: BbUpdatesRequest) -> BbFuture<'_, Result<UpdatesResult, BbError>> {
-        self.inner.updates(request)
     }
 }
 
@@ -250,7 +220,6 @@ impl Limiter for TokenBucket {
 
 pub struct Options {
     pub dispatcher: Arc<dyn Dispatcher>,
-    pub work_thread_id: String,
     pub routes: ProfileRoutes,
     pub mode: Arc<AgentMode>,
     pub metrics: SharedMetrics,
@@ -258,12 +227,10 @@ pub struct Options {
     pub limiter: Arc<dyn Limiter>,
     pub poll_interval: Duration,
     pub max_wait: Duration,
-    pub updates_wait: Duration,
 }
 
 struct Handler {
     dispatcher: Arc<dyn Dispatcher>,
-    work_thread_id: String,
     routes: ProfileRoutes,
     mode: Arc<AgentMode>,
     metrics: SharedMetrics,
@@ -271,14 +238,12 @@ struct Handler {
     limiter: Arc<dyn Limiter>,
     poll_interval: Duration,
     max_wait: Duration,
-    updates_wait: Duration,
 }
 
 impl Handler {
     fn new(options: Options) -> Self {
         Self {
             dispatcher: options.dispatcher,
-            work_thread_id: options.work_thread_id.trim().to_owned(),
             routes: options.routes,
             mode: options.mode,
             metrics: options.metrics,
@@ -293,11 +258,6 @@ impl Handler {
                 DEFAULT_MAX_WAIT
             } else {
                 options.max_wait
-            },
-            updates_wait: if options.updates_wait.is_zero() {
-                DEFAULT_UPDATES_WAIT
-            } else {
-                options.updates_wait
             },
         }
     }
@@ -324,7 +284,6 @@ where
     Router::<S>::new()
         .route("/v1/voice/utterance", post(utterance))
         .route("/v1/voice/result", post(result))
-        .route("/v1/voice/updates", post(updates))
         .route("/v1/voice/state", get(state))
         .route("/v1/voice/{*rest}", any(not_found))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -374,33 +333,6 @@ async fn utterance(Extension(handler): Extension<Arc<Handler>>, body: Bytes) -> 
     }
 
     let route = handler.routes.route(profile);
-    if route == ProfileRoute::Thread {
-        if handler.work_thread_id.is_empty() {
-            handler.observe("work", profile, "failure", "", chars);
-            return write(
-                StatusCode::OK,
-                UtteranceResponse {
-                    route: Route::Bb,
-                    ok: None,
-                    thread_id: None,
-                    after_seq: None,
-                    speech: Some(speech::WORK_MISSING.to_owned()),
-                },
-            );
-        }
-        let thread_id = handler.work_thread_id.clone();
-        return send(
-            &handler,
-            &thread_id,
-            &text,
-            profile,
-            "work",
-            speech::WORK_SENT,
-            chars,
-        )
-        .await;
-    }
-
     if let Some(thread_id) = handler
         .mode
         .active()
@@ -551,65 +483,6 @@ async fn result(Extension(handler): Extension<Arc<Handler>>, body: Bytes) -> Res
     }
 }
 
-async fn updates(Extension(handler): Extension<Arc<Handler>>, body: Bytes) -> Response {
-    let Ok(request) = decode::<UpdatesRequest>(&body) else {
-        return bad_request();
-    };
-    if request.after_seq.is_some_and(|after| after < 0) {
-        return write(
-            StatusCode::BAD_REQUEST,
-            UpdatesResponse {
-                cursor: None,
-                items: Vec::new(),
-                status: Some("failed".to_owned()),
-                speech: Some(speech::BAD_REQUEST.to_owned()),
-            },
-        );
-    }
-
-    let mut wait = wait_seconds(handler.max_wait);
-    if let Some(requested) = request.wait_seconds
-        && requested > 0
-    {
-        wait = i64::from(requested).min(wait);
-    }
-    wait = wait.min(wait_seconds(handler.updates_wait));
-
-    let outcome = handler
-        .dispatcher
-        .updates(BbUpdatesRequest {
-            after_seq: request.after_seq,
-            wait_seconds: Some(i32::try_from(wait).unwrap_or(i32::MAX)),
-        })
-        .await;
-    match outcome {
-        Err(error) => {
-            handler.observe("updates", "", "failure", "", 0);
-            write(
-                StatusCode::OK,
-                UpdatesResponse {
-                    cursor: None,
-                    items: Vec::new(),
-                    status: Some("failed".to_owned()),
-                    speech: Some(speech_for_error(&error).to_owned()),
-                },
-            )
-        }
-        Ok(result) => {
-            handler.observe("updates", "", "ok", "", 0);
-            write(
-                StatusCode::OK,
-                UpdatesResponse {
-                    cursor: Some(result.cursor),
-                    items: result.items.into_iter().map(update_item).collect(),
-                    status: None,
-                    speech: None,
-                },
-            )
-        }
-    }
-}
-
 async fn state(Extension(handler): Extension<Arc<Handler>>) -> Response {
     let thread_id = handler.mode.active();
     write(
@@ -619,14 +492,6 @@ async fn state(Extension(handler): Extension<Arc<Handler>>) -> Response {
             thread_id,
         },
     )
-}
-
-fn update_item(item: BbUpdateItem) -> UpdateItem {
-    UpdateItem {
-        seq: item.seq,
-        spoken: item.spoken,
-        completed_at: item.completed_at,
-    }
 }
 
 fn turn_speech(turn: &TurnResultResult) -> String {
@@ -701,10 +566,9 @@ mod tests {
             routes.route(PROFILE_PERSONAL),
             ProfileRoute::AssistantAgentMode
         );
-        assert!(!routes.uses_thread());
         let default = ProfileRoutes::parse(DEFAULT_PROFILE_ROUTES).expect("default");
-        assert_eq!(default.route(PROFILE_WORK), ProfileRoute::Thread);
-        assert!(default.uses_thread());
+        assert_eq!(default, routes);
+        assert!(ProfileRoutes::parse("personal=assistant_agent_mode,work=thread").is_err());
         assert!(ProfileRoutes::parse("personal=assistant").is_err());
         assert!(ProfileRoutes::parse("personal=assistant,work=somewhere").is_err());
         assert!(ProfileRoutes::parse("personal=assistant,office=assistant,work=thread").is_err());
@@ -723,10 +587,6 @@ mod tests {
         ) -> BbFuture<'_, Result<TurnResultResult, BbError>> {
             Box::pin(async { Err(BbError::new("unused", "unused")) })
         }
-
-        fn updates(&self, _: BbUpdatesRequest) -> BbFuture<'_, Result<UpdatesResult, BbError>> {
-            Box::pin(async { Err(BbError::new("unused", "unused")) })
-        }
     }
 
     #[tokio::test]
@@ -736,7 +596,6 @@ mod tests {
         mode.enter("thr_personal_agent");
         let app: Router = router(Options {
             dispatcher: Arc::new(NoDispatcher),
-            work_thread_id: String::new(),
             routes: ProfileRoutes::parse("personal=assistant_agent_mode,work=assistant")
                 .expect("routes"),
             mode,
@@ -745,7 +604,6 @@ mod tests {
             limiter: Arc::new(AllowAll),
             poll_interval: Duration::from_millis(1),
             max_wait: Duration::from_secs(1),
-            updates_wait: Duration::from_secs(1),
         });
         let request = axum::extract::Request::post("/v1/voice/utterance")
             .header("content-type", "application/json")
@@ -759,26 +617,6 @@ mod tests {
             .expect("body");
         let answer: UtteranceResponse = serde_json::from_slice(&body).expect("json");
         assert_eq!(answer.route, Route::Assistant);
-    }
-
-    #[test]
-    fn updates_wait_leaves_headroom_and_caps_at_ten_seconds() {
-        assert_eq!(
-            updates_wait_for(Duration::from_secs(15)),
-            Duration::from_secs(10)
-        );
-        assert_eq!(
-            updates_wait_for(Duration::from_secs(5)),
-            Duration::from_secs(4)
-        );
-        assert_eq!(
-            updates_wait_for(Duration::from_secs(1)),
-            Duration::from_secs(1)
-        );
-        assert_eq!(
-            updates_wait_for(Duration::from_secs(20)),
-            Duration::from_secs(10)
-        );
     }
 
     #[test]

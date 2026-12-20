@@ -103,8 +103,6 @@ spec:
               value: /run/secrets/mcp-gateway-bb-ssh/known_hosts
             - name: MCP_BB_TARGETS_FILE
               value: /etc/mcp-gateway/bb-targets.yaml
-            - name: MCP_BB_DISPATCHER_THREAD_ID
-              value: "${BB_DISPATCHER_THREAD_ID}"
             # Voice entry point: a separate bearer token, never the MCP token.
             - name: MCP_VOICE_TOKEN_FILE
               value: /run/secrets/mcp-gateway-voice/token

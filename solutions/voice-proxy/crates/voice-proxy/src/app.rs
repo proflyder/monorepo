@@ -14,8 +14,7 @@ use crate::domain::profile::Profile;
 use crate::relay::{DEFAULT_TIMEOUT, Upstream};
 use crate::services::{
     AnnouncementHandler, Gateway, HaAccess, HaAnnouncer, Producer, ProfileReader, Results,
-    ResultsOptions, SchedulerAccess, SchedulerQueue, StationGate, Updates, UpdatesOptions,
-    VoiceRouter, lease_request,
+    ResultsOptions, SchedulerAccess, SchedulerQueue, StationGate, VoiceRouter, lease_request,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -69,7 +68,6 @@ pub async fn run() -> anyhow::Result<()> {
     });
 
     let mut voice_router = None;
-    let mut updates = None;
     let mut consumer_jobs = Vec::new();
     if config.routing_enabled() {
         let gateway = Arc::new(
@@ -98,23 +96,6 @@ pub async fn run() -> anyhow::Result<()> {
             Arc::clone(&gateway),
             Some(results),
         )));
-        if config.updates_enabled() {
-            updates = Some(Updates::new(
-                Arc::clone(&gateway),
-                Arc::clone(&profile_reader),
-                Arc::clone(&announcer),
-                producer.clone(),
-                Arc::clone(&clock),
-                UpdatesOptions {
-                    rescan: config.updates_rescan,
-                    wait: config.result_wait,
-                    max_chars: config.announce_max_chars,
-                    ttl: config.announce_ttl,
-                    retry_min: config.updates_retry,
-                    ..UpdatesOptions::default()
-                },
-            ));
-        }
         if config.queue_enabled_and_routed()
             && let Some(access) = &scheduler
         {
@@ -175,25 +156,17 @@ pub async fn run() -> anyhow::Result<()> {
         listen = %address,
         upstream = %config.default_upstream(),
         routing = config.routing_enabled(),
-        updates = config.updates_enabled(),
         queue = config.queue_enabled(),
         "voice-proxy listening"
     );
     if config.routing_enabled() {
         tracing::info!(profile_entity = %config.profile_entity, "voice routing enabled");
     }
-    if updates.is_some() {
-        tracing::info!(rescan = config.updates_rescan, "updates poller enabled");
-    }
     if !consumer_jobs.is_empty() {
         tracing::info!(consumer = %config.queue_consumer, "queue consumer enabled");
     }
 
     let cancel = supervisor.token();
-    if let Some(updates) = updates {
-        let cancel = cancel.clone();
-        supervisor.spawn("updates", async move { updates.run(cancel).await });
-    }
     for (profile, worker) in consumer_jobs {
         let cancel = cancel.clone();
         let name = match profile {
