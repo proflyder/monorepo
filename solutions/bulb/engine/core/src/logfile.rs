@@ -140,6 +140,12 @@ mod tests {
 
     #[test]
     fn explicit_and_test_paths_beat_the_user_log() {
+        const ALL: [(&str, &str); 4] = [
+            (LOG_ENV, "/tmp/x.log"),
+            (TEST_DIR_ENV, "/tmp/t"),
+            ("HOME", "/Users/u"),
+            ("LOCALAPPDATA", "C:/u"),
+        ];
         let env = |pairs: &'static [(&'static str, &'static str)]| {
             move |name: &str| {
                 pairs
@@ -148,12 +154,6 @@ mod tests {
                     .map(|(_, v)| std::ffi::OsString::from(v))
             }
         };
-        const ALL: [(&str, &str); 4] = [
-            (LOG_ENV, "/tmp/x.log"),
-            (TEST_DIR_ENV, "/tmp/t"),
-            ("HOME", "/Users/u"),
-            ("LOCALAPPDATA", "C:/u"),
-        ];
         assert_eq!(path_from(env(&ALL[..])), Some(PathBuf::from("/tmp/x.log")));
         assert_eq!(
             path_from(env(&ALL[1..])),
