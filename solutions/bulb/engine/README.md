@@ -46,11 +46,24 @@ bazel build -c opt //solutions/bulb/engine:Bulb.saver
 
 ## Установка на macOS
 
-1. `bazel build -c opt //solutions/bulb/engine:Bulb.app`, скопировать `bazel-bin/solutions/bulb/engine/Bulb.app` в `/Applications`. Бандл подписан ad-hoc с явным designated requirement `identifier "home.bulb.engine"` (`app.bzl`), `LSUIElement`: без Dock и меню. Обычная ad-hoc подпись даёт требование по cdhash, и разрешение TCC слетало после каждой пересборки; требование по идентификатору переживает пересборку, но подходит любому ad-hoc бинарнику с этим идентификатором. Проверка: `codesign -d -r- /Applications/Bulb.app`. Запуск `Bulb.app` без аргументов (Finder, Spotlight, перезапуск после окна разрешений) окно не открывает: если агент установлен, делает `launchctl kickstart gui/<uid>/home.bulb.engine` и выходит, иначе пишет в лог команду `install`.
+1. `bazel build -c opt //solutions/bulb/engine:Bulb.app`, скопировать `bazel-bin/solutions/bulb/engine/Bulb.app` в `/Applications`. Бандл подписывает `macos/sign.sh` (см. «Подпись на macOS» ниже), `LSUIElement`: без Dock и меню. Проверка: `codesign -dv /Applications/Bulb.app` и `codesign -d -r- /Applications/Bulb.app`. Запуск `Bulb.app` без аргументов (Finder, Spotlight, перезапуск после окна разрешений) окно не открывает: если агент установлен, делает `launchctl kickstart gui/<uid>/home.bulb.engine` и выходит, иначе пишет в лог команду `install`.
 2. `/Applications/Bulb.app/Contents/MacOS/bulb-engine install` пишет `~/Library/LaunchAgents/home.bulb.engine.plist` (запуск при входе, перезапуск при сбое, stderr в `~/Library/Logs/bulb-engine.stderr.log`) и загружает его через `launchctl bootstrap gui/<uid>`.
 3. Процесс агента (`run --wallpaper`) запрашивает «Запись экрана и системного звука» (`CGRequestScreenCaptureAccess`) один раз на установленный бинарник: SHA-256 исполняемого файла пишется в `~/Library/Application Support/bulb/screen-capture-requested`, и пока он совпадает, повторного окна нет. Обычный `run`, запуск без аргументов и заставка не спрашивают никогда. Спросить заново — `bulb-engine request-permissions`. Дальше Bulb появляется в «Конфиденциальность и безопасность». Перезапуск после разрешения не нужен: каждые 10 с Bulb проверяет доступ (`CGPreflightScreenCaptureAccess`) и сам включает захват. Пока доступа нет, звук идёт со станции (`source = "auto"`) или его нет (`source = "system"`). Доступ к локальной сети macOS спрашивает при первом подключении к серверу; без `NSLocalNetworkUsageDescription` в `Info.plist` соединения молча падали с «No route to host».
 4. `install` копирует `Bulb.app/Contents/Resources/Bulb.saver` в `~/Library/Screen Savers` (через `ditto`, подпись сохраняется). Заставку выбирают в «Заставка» в настройках.
 5. `bulb-engine uninstall` выгружает и удаляет агент, удаляет `~/Library/Screen Savers/Bulb.saver` и возвращает исходные картинки рабочего стола (см. ниже), затем удаляет `~/Library/Application Support/bulb/lockscreen/`.
+
+### Подпись на macOS
+
+Без сертификата `Bulb.app` и `Bulb.saver` подписаны ad-hoc с designated requirement `identifier "home.bulb.engine"`. На практике TCC после переустановки такой сборки разрешение «Запись экрана и системного звука» не сохраняет: у ad-hoc подписи нет стабильного сертификата, и системный звук после переустановки не включается, пока разрешение не выдать заново. Стабильная подпись — локальный самоподписанный сертификат для подписи кода в связке ключей login.
+
+Один раз на Mac:
+
+1. «Связка ключей» → «Ассистент сертификации» → «Создать сертификат»: имя `Bulb Local Code Signing`, тип удостоверения «Самоподписанный корневой», тип сертификата «Подпись кода». Ключ остаётся в связке login.
+2. В свойствах сертификата → «Доверие» → «Подпись кода»: «Всегда доверять». Проверка: `security find-identity -v -p codesigning` показывает `"Bulb Local Code Signing"` без `CSSMERR_`.
+3. Пересобрать: `bazel build -c opt //solutions/bulb/engine:Bulb.app`. Если бандл уже был в кэше Bazel с ad-hoc подписью, добавить `--action_env=BULB_SIGN_IDENTITY="Bulb Local Code Signing"` (другое имя сертификата задаётся той же переменной), это меняет ключ кэша.
+4. Скопировать бандл и запустить `install`, выдать разрешение последний раз. При первом использовании ключа `codesign` спросит доступ к связке: «Разрешать всегда».
+
+Как работает: `macos/sign.sh` ищет удостоверение `$BULB_SIGN_IDENTITY` (по умолчанию `Bulb Local Code Signing`) в `security find-identity -v -p codesigning`. Если оно есть, подписывает им с `--identifier home.bulb.engine` (`home.bulb.saver` для заставки), и designated requirement по умолчанию — `identifier "home.bulb.engine" and certificate leaf = H"<sha1 сертификата>"`. Он не меняется между сборками, пока тот же сертификат, поэтому TCC сохраняет разрешение. Если удостоверения нет, остаётся ad-hoc. `bulb-engine install` проверяет подпись бандла, из которого запущен: если она ad-hoc, а удостоверение есть, переподписывает `Bulb.saver` и `Bulb.app` на месте; если удостоверения нет, пишет предупреждение в лог. Удалить или пересоздать сертификат — значит снова выдать разрешение один раз.
 
 ### Экран блокировки на macOS
 
