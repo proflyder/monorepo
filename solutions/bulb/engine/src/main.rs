@@ -206,7 +206,19 @@ fn main() -> std::process::ExitCode {
     ) {
         platform::attach_console();
     }
-    logfile::init(logfile::default_path());
+    let developer_run = matches!(
+        command,
+        Command::Snapshot { .. }
+            | Command::Run {
+                wallpaper: false,
+                ..
+            }
+    );
+    logfile::init(if developer_run {
+        logfile::dev_path()
+    } else {
+        logfile::default_path()
+    });
     logfile::info(&format!(
         "start {} {}",
         env!("CARGO_PKG_VERSION"),
