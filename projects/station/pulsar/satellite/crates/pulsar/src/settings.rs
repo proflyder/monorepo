@@ -84,7 +84,6 @@ pub struct Settings {
     pub wake_dry_run: bool,
     pub announce_volume: f32,
     pub mic_gain_db: u32,
-    pub speech_gain_db: i32,
     pub thinking_sound: Option<usize>,
     pub led_case_color: String,
     pub voice_color: String,
@@ -126,7 +125,6 @@ impl Default for Settings {
             wake_dry_run: false,
             announce_volume: 1.0,
             mic_gain_db: 34,
-            speech_gain_db: 0,
             thinking_sound: None,
             led_case_color: String::new(),
             voice_color: "Violet".into(),
@@ -248,11 +246,6 @@ impl Settings {
                     }
                 }
                 b"thinking_sound" => self.thinking_sound = thinking_sound_index(&v),
-                b"speech_gain_db" => {
-                    if let Some(db) = pulsar_esphome::speech_gain_db(fv) {
-                        self.speech_gain_db = db;
-                    }
-                }
                 b"led_case_color" => self.led_case_color = v,
                 b"local_endpointing" => self.local_endpointing = on,
                 b"motion_allow" => {
@@ -276,7 +269,7 @@ impl Settings {
              wake_preroll={}\nclock_auto_brightness={}\nfollowup_duration_s={}\n\
              wake_event_recording={}\nwake_dry_run={}\nannounce_volume={}\nmic_gain_db={}\n\
              wake_sound={}\nclock_colon_blink={}\nbluetooth_enabled={}\n\
-             local_endpointing={}\nmotion_allow={}\nspeech_gain_db={}\nthinking_sound={}\n",
+             local_endpointing={}\nmotion_allow={}\nthinking_sound={}\n",
             f(self.volume),
             f(self.volume_legacy),
             b(self.muted),
@@ -315,7 +308,6 @@ impl Settings {
             b(self.bluetooth_enabled),
             b(self.local_endpointing),
             self.motion_allow,
-            self.speech_gain_db,
             self.thinking_sound_label(),
         )
     }

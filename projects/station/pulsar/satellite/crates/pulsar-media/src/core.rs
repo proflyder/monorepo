@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::mpsc::UnboundedSender;
@@ -206,7 +206,7 @@ pub trait Backend: Send {
     fn source_remove(&mut self, id: u32);
     fn now_ms(&self) -> i64;
     fn element(&self, ch: Channel) -> *const c_void;
-    fn out_begin(&mut self, item: u64, speech_gain: Option<Arc<AtomicU32>>) -> bool;
+    fn out_begin(&mut self, item: u64) -> bool;
     fn out_end(&mut self);
     fn out_flush(&mut self);
     fn music_playing(&mut self);
@@ -341,7 +341,6 @@ struct Chan {
     gain_cur: f64,
     gain_target: f64,
     ramp_src: u32,
-    speech_gain: Option<Arc<AtomicU32>>,
 }
 
 impl Chan {
@@ -364,7 +363,6 @@ impl Chan {
             gain_cur: 1.0,
             gain_target: 1.0,
             ramp_src: 0,
-            speech_gain: None,
         }
     }
 }
@@ -458,8 +456,7 @@ impl Machine {
             self.out_gen += 1;
             let item = self.out_gen;
             self.chans[ch.index()].out_gen = item;
-            let speech_gain = self.chans[ch.index()].speech_gain.clone();
-            if !self.backend.out_begin(item, speech_gain) {
+            if !self.backend.out_begin(item) {
                 error!("player: ch{} no output for {uri}", ch.index());
                 self.advance(ch, false);
                 return;
@@ -680,14 +677,7 @@ impl Machine {
         }
     }
 
-    pub fn play(
-        &mut self,
-        ch: Channel,
-        id: PlayId,
-        urls: Vec<String>,
-        speech_gain: Option<Arc<AtomicU32>>,
-    ) {
-        self.chans[ch.index()].speech_gain = speech_gain;
+    pub fn play(&mut self, ch: Channel, id: PlayId, urls: Vec<String>) {
         if urls.is_empty() {
             self.halt(ch, true);
             self.shared.complete(ch, id, false);
@@ -954,7 +944,6 @@ mod tests {
 
     #[derive(Default)]
     struct Fake {
-        speech_gain: Option<Arc<AtomicU32>>,
         calls: Vec<String>,
         timers: Vec<(u32, u32, Timer)>,
         next_src: u32,
@@ -1018,8 +1007,7 @@ mod tests {
         fn element(&self, _: Channel) -> *const c_void {
             std::ptr::null()
         }
-        fn out_begin(&mut self, item: u64, speech_gain: Option<Arc<AtomicU32>>) -> bool {
-            self.0.lock().unwrap().speech_gain = speech_gain;
+        fn out_begin(&mut self, item: u64) -> bool {
             self.log(format!("out begin {item}"));
             true
         }
@@ -1728,23 +1716,6 @@ mod tests {
         assert!(vols.windows(2).all(|w| w[1] < w[0]));
         assert_eq!(*vols.last().unwrap(), f64::from(0.08f32));
         assert!(r.timers().is_empty());
-    }
-
-    #[test]
-    fn speech_gain_reaches_only_its_own_announce_item() {
-        let r = Rig::new();
-        r.h.play_speech(urls(&["/answer.wav"]));
-        r.pump();
-        let gain = r.fake.lock().unwrap().speech_gain.clone().unwrap();
-        let current = || f32::from_bits(gain.load(Ordering::Relaxed));
-        assert!((current() - 1.0).abs() < f32::EPSILON);
-        r.h.set_speech_gain_db(6);
-        assert!((current() - 1.995_262).abs() < 0.000_01);
-        r.h.set_speech_gain_db(-6);
-        assert!((current() - 0.501_187).abs() < 0.000_01);
-        r.h.play(Announce, urls(&["/wake.wav"]));
-        r.pump();
-        assert!(r.fake.lock().unwrap().speech_gain.is_none());
     }
 
     #[test]

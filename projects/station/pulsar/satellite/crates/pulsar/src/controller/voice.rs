@@ -22,11 +22,7 @@ impl Controller {
         let speech = matches!(done, Pending::Tts { .. } | Pending::Announce { .. });
         self.set_announce_speech(speech);
         pulsar_metrics::playback_started(done.playback_kind());
-        let id = if matches!(done, Pending::Tts { .. }) {
-            self.deps.player.play_speech(urls)
-        } else {
-            self.deps.player.play(Channel::Announce, urls)
-        };
+        let id = self.deps.player.play(Channel::Announce, urls);
         self.pending.insert(id, done);
     }
 

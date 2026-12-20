@@ -4,8 +4,6 @@ use crate::pb::msg;
 use crate::pb::*;
 
 pub const FOLLOWUP_DURATION_MAX_S: u32 = 10;
-pub const SPEECH_GAIN_MIN_DB: i32 = -12;
-pub const SPEECH_GAIN_MAX_DB: i32 = 12;
 pub const THINKING_SOUND_OFF: &str = "Off";
 pub const THINKING_SOUND_LABELS: [&str; 7] = [
     THINKING_SOUND_OFF,
@@ -86,7 +84,6 @@ pub mod key {
     pub const TEXT_BLUETOOTH: EntityKey = EntityKey(45);
     pub const ACTION_BT: EntityKey = EntityKey(46);
     pub const TEXT_MOTION_ALLOW: EntityKey = EntityKey(47);
-    pub const NUMBER_SPEECH_GAIN: EntityKey = EntityKey(48);
     pub const SELECT_THINKING_SOUND: EntityKey = EntityKey(49);
 }
 
@@ -350,7 +347,6 @@ id_enum!(NumberId {
     FollowupDuration = 4 => NUMBER_FOLLOWUP_DURATION,
     AnnounceVolume = 5 => NUMBER_ANNOUNCE_VOLUME,
     MicGain = 6 => NUMBER_MIC_GAIN,
-    SpeechGain = 7 => NUMBER_SPEECH_GAIN,
 });
 
 id_enum!(TextId {
@@ -600,19 +596,6 @@ pub const ENTITIES: &[EntityDef] = &[
         "microphone_gain",
         "Microphone gain",
         Some("mdi:microphone-plus"),
-        Capability::Always,
-    ),
-    ent(
-        key::NUMBER_SPEECH_GAIN,
-        EntityKind::Number {
-            min: SPEECH_GAIN_MIN_DB as f32,
-            max: SPEECH_GAIN_MAX_DB as f32,
-            step: 1.0,
-            unit: "dB",
-        },
-        "assist_response_gain",
-        "Assist response gain",
-        Some("mdi:account-voice"),
         Capability::Always,
     ),
     ent(
@@ -989,7 +972,6 @@ pub const REPLAY_ORDER: &[EntityKey] = &[
     key::TEXT_ZIGBEE,
     key::NUMBER_ANNOUNCE_VOLUME,
     key::NUMBER_MIC_GAIN,
-    key::NUMBER_SPEECH_GAIN,
     key::TEXT_BLUETOOTH,
 ];
 

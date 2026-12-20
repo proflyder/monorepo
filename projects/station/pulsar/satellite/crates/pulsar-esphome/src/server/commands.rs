@@ -259,12 +259,6 @@ impl super::Server {
                 };
                 (NumberId::MicGain, db as f32)
             }
-            k if k == key::NUMBER_SPEECH_GAIN.get() => {
-                let Some(db) = crate::speech_gain_db(v) else {
-                    return;
-                };
-                (NumberId::SpeechGain, db as f32)
-            }
             _ => return,
         };
         self.emit(ApiEvent::Number(id, v));

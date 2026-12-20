@@ -682,9 +682,9 @@ async fn mini_has_no_clock_lux_mute_case_or_button_entities() {
             p.hello("HA").await;
             event(&mut rx).await;
             let keys = list_keys(&mut p).await;
-            assert_eq!(keys.len(), 27, "keys: {keys:?}");
+            assert_eq!(keys.len(), 26, "keys: {keys:?}");
             assert!(keys.contains(&key::SELECT_THINKING_SOUND.get()));
-            assert!(keys.contains(&key::NUMBER_SPEECH_GAIN.get()));
+            assert!(!keys.contains(&48));
             assert!(keys.contains(&key::NUMBER_FOLLOWUP_DURATION.get()));
             assert!(keys.contains(&key::NUMBER_MIC_GAIN.get()));
             assert!(keys.contains(&key::ACTION_LED_SHOW.get()));
