@@ -41,6 +41,10 @@ intents:
           - "вруби {media_type} {query}"
           - "найди и включи {media_type} {query}"
           - "включи {media_type} под названием {query}"
+      - sentences:
+          - "(включи|поставь|вруби|найди и включи) [мне] [какой нибудь|какой-нибудь|какой то|какой-то] {query} плейлист"
+        slots:
+          media_type: "playlist"
   StationMusicPlayCandidate:
     data:
       - sentences:
