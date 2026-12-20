@@ -523,4 +523,8 @@
     (`publishPermissionProblems` в `ci:units`). Цена — образы на merge
     собираются вторым job'ом (часть решения 51 про один job больше не верна
     для публикации). Апдейтеры `bulb-engine` и logon provider принимают только
-    файлы с SLSA provenance из `refs/heads/develop` этих двух workflow.
+    файлы с SLSA provenance из `refs/heads/develop` этих двух workflow;
+    Sigstore-подпись бандла проверяется криптографически (`sigstore-verify`
+    с провайдером на `ring`, SAN `_native-publish.yml@refs/heads/develop`,
+    Build Config URI — один из двух workflow), `apply-staged.ps1` вызывает
+    для этого `bulb-engine verify-release`.

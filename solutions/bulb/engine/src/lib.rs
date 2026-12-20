@@ -1,4 +1,5 @@
 pub mod acl;
+pub mod attest;
 pub mod audio;
 pub mod config;
 pub mod engine;
