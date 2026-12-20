@@ -29,6 +29,13 @@ boundary. The default bind is loopback.
   the cancel phrases answers `" "` locally (HTTP 200, `id=chatcmpl-ricardo-cancel`)
   and never opens an assistant turn. A whitespace-only body keeps HA's assistant
   message valid while `tts_input.strip()` still skips TTS.
+* **Deploy smoke.** The exact normalised phrase of the post-deploy Assist smoke
+  (`domain::probe::SMOKE_PHRASE`, the same text as `assist::SMOKE_TEXT` in
+  `platform/deploy-rs` and the live HA e2e) is forwarded with
+  `x-agent-host-probe: ha-smoke`. agent-host then runs a real turn in a
+  throwaway session instead of the pinned speaker session, so the smoke does
+  not land in the owner's voice history. Changing the smoke text means
+  changing all three.
 * **Streaming.** Only `content` deltas and the `assistant` role are forwarded;
   the chunk fields `id`, `object`, `created`, `model` are whitelisted;
   `reasoning_content`, tool calls, tool progress and status events never reach
