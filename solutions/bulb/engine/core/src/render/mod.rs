@@ -3,6 +3,7 @@ use crate::stage::PanelUniform;
 use wgpu as w;
 
 pub mod probe;
+pub mod ring;
 
 pub const PANEL: &str = include_str!("panel.wgsl");
 pub const PANELS: usize = 3;
@@ -148,8 +149,8 @@ fn pass<'e>(
 }
 
 struct PanelGpu {
-    uniform: w::Buffer,
-    bindings: w::BindGroup,
+    uniform: ring::Uniform,
+    bindings: Vec<w::BindGroup>,
     size: (u32, u32),
     _base: w::Texture,
     _pulse: w::Texture,
@@ -248,31 +249,33 @@ impl PanelLayer {
         let size = panel.size();
         let base = Self::texture(device, queue, Some(&panel.base), size);
         let pulse = Self::texture(device, queue, panel.pulse.as_ref(), size);
-        let uniform = uniform(device, size_of::<PanelUniform>() as u64, "panel");
+        let uniform = ring::Uniform::new(device, size_of::<PanelUniform>() as u64, "panel");
         let layout = self.panel.get_bind_group_layout(0);
         let base_view = base.create_view(&w::TextureViewDescriptor::default());
         let pulse_view = pulse.create_view(&w::TextureViewDescriptor::default());
-        let bindings = device.create_bind_group(&w::BindGroupDescriptor {
-            label: Some("panel"),
-            layout: &layout,
-            entries: &[
-                w::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                w::BindGroupEntry {
-                    binding: 1,
-                    resource: w::BindingResource::TextureView(&base_view),
-                },
-                w::BindGroupEntry {
-                    binding: 2,
-                    resource: w::BindingResource::TextureView(&pulse_view),
-                },
-                w::BindGroupEntry {
-                    binding: 3,
-                    resource: w::BindingResource::Sampler(&self.sampler),
-                },
-            ],
+        let bindings = uniform.bind(|buffer| {
+            device.create_bind_group(&w::BindGroupDescriptor {
+                label: Some("panel"),
+                layout: &layout,
+                entries: &[
+                    w::BindGroupEntry {
+                        binding: 0,
+                        resource: buffer.as_entire_binding(),
+                    },
+                    w::BindGroupEntry {
+                        binding: 1,
+                        resource: w::BindingResource::TextureView(&base_view),
+                    },
+                    w::BindGroupEntry {
+                        binding: 2,
+                        resource: w::BindingResource::TextureView(&pulse_view),
+                    },
+                    w::BindGroupEntry {
+                        binding: 3,
+                        resource: w::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            })
         });
         self.panels[slot] = Some(PanelGpu {
             uniform,
@@ -283,6 +286,12 @@ impl PanelLayer {
             origin: panel.origin,
             period: panel.period,
         });
+    }
+
+    pub fn submitted(&self) {
+        for p in self.panels.iter().flatten() {
+            p.uniform.submitted();
+        }
     }
 
     #[must_use]
@@ -301,13 +310,13 @@ impl PanelLayer {
     }
 
     pub fn draw(
-        &self,
+        &mut self,
         queue: &w::Queue,
         pass: &mut w::RenderPass<'_>,
         size: (u32, u32),
         places: [Option<Place>; PANELS],
     ) {
-        for (slot, place) in self.panels.iter().zip(places) {
+        for (slot, place) in self.panels.iter_mut().zip(places) {
             if let (Some(p), Some(place)) = (slot, place) {
                 let u = PanelUniform {
                     rect: [place.x, place.y, p.size.0 as f32, p.size.1 as f32],
@@ -315,13 +324,13 @@ impl PanelLayer {
                     opacity: place.opacity,
                     pulse: if p.period.is_some() { place.pulse } else { 0. },
                 };
-                queue.write_buffer(&p.uniform, 0, bytemuck::bytes_of(&u));
+                p.uniform.write(queue, bytemuck::bytes_of(&u));
             }
         }
         pass.set_pipeline(&self.panel);
         for (slot, place) in self.panels.iter().zip(places) {
             if let (Some(p), Some(_)) = (slot, place) {
-                pass.set_bind_group(0, &p.bindings, &[]);
+                pass.set_bind_group(0, &p.bindings[p.uniform.current()], &[]);
                 pass.draw(0..4, 0..1);
             }
         }

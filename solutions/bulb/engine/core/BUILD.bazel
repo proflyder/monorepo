@@ -83,11 +83,21 @@ rust_test(
     deps = DEPS + [":wallpaper_engine"],
 )
 
+rust_test(
+    name = "ring_test",
+    size = "small",
+    srcs = ["tests/ring.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + [":wallpaper_engine"],
+)
+
 rustfmt_test(
     name = "rustfmt",
     size = "small",
     targets = [
         ":package_test",
+        ":ring_test",
         ":wallpaper_engine",
     ],
 )
@@ -97,6 +107,7 @@ rust_clippy_test(
     size = "small",
     targets = [
         ":package_test",
+        ":ring_test",
         ":wallpaper_engine",
     ],
 )

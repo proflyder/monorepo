@@ -33,7 +33,7 @@ pub async fn open(instance: w::Instance, surface: Option<&w::Surface<'_>>) -> an
     let (device, queue) = adapter
         .request_device(&w::DeviceDescriptor {
             label: Some("bulb-engine"),
-            required_features: w::Features::empty(),
+            required_features: features(&adapter),
             required_limits: w::Limits::downlevel_defaults().using_resolution(adapter.limits()),
             memory_hints: w::MemoryHints::MemoryUsage,
             ..w::DeviceDescriptor::default()
@@ -45,4 +45,13 @@ pub async fn open(instance: w::Instance, surface: Option<&w::Surface<'_>>) -> an
         device,
         queue,
     })
+}
+
+fn features(adapter: &w::Adapter) -> w::Features {
+    let unified = adapter.get_info().backend == w::Backend::Metal;
+    if unified {
+        adapter.features() & w::Features::MAPPABLE_PRIMARY_BUFFERS
+    } else {
+        w::Features::empty()
+    }
 }

@@ -1,7 +1,8 @@
 use super::{FrameContext, Signal, Slots, Wallpaper};
 use crate::config::Shader as ShaderConfig;
 use crate::feed::{CONTROLS, WAVE_BANDS};
-use crate::render::{pipeline_with, uniform};
+use crate::render::pipeline_with;
+use crate::render::ring::Uniform;
 use std::path::Path;
 use wgpu as w;
 
@@ -52,8 +53,8 @@ pub fn source(fragment: &str) -> String {
 
 struct View {
     pipeline: w::RenderPipeline,
-    buffer: w::Buffer,
-    bindings: w::BindGroup,
+    buffer: Uniform,
+    bindings: Vec<w::BindGroup>,
 }
 
 pub struct ShaderWallpaper {
@@ -112,14 +113,16 @@ fn build(device: &w::Device, format: w::TextureFormat, fragment: &str) -> Option
         crate::logfile::error(&format!("shader wallpaper: {e}"));
         return None;
     }
-    let buffer = uniform(device, size_of::<ShaderUniform>() as u64, "shader");
-    let bindings = device.create_bind_group(&w::BindGroupDescriptor {
-        label: Some("shader wallpaper"),
-        layout: &group,
-        entries: &[w::BindGroupEntry {
-            binding: 0,
-            resource: buffer.as_entire_binding(),
-        }],
+    let buffer = Uniform::new(device, size_of::<ShaderUniform>() as u64, "shader");
+    let bindings = buffer.bind(|b| {
+        device.create_bind_group(&w::BindGroupDescriptor {
+            label: Some("shader wallpaper"),
+            layout: &group,
+            entries: &[w::BindGroupEntry {
+                binding: 0,
+                resource: b.as_entire_binding(),
+            }],
+        })
     });
     Some(View {
         pipeline: p,
@@ -180,14 +183,21 @@ impl Wallpaper for ShaderWallpaper {
         pass: &mut w::RenderPass<'_>,
         frame: &FrameContext,
     ) {
-        let Some(view) = self.views.get(slot) else {
+        let accent = self.accent();
+        let Some(view) = self.views.get_mut(slot) else {
             return;
         };
-        let u = shader_uniform(frame, self.accent());
-        queue.write_buffer(&view.buffer, 0, bytemuck::bytes_of(&u));
+        let u = shader_uniform(frame, accent);
+        let i = view.buffer.write(queue, bytemuck::bytes_of(&u));
         pass.set_pipeline(&view.pipeline);
-        pass.set_bind_group(0, &view.bindings, &[]);
+        pass.set_bind_group(0, &view.bindings[i], &[]);
         pass.draw(0..3, 0..1);
+    }
+
+    fn submitted(&mut self, slot: usize) {
+        if let Some(view) = self.views.get(slot) {
+            view.buffer.submitted();
+        }
     }
 }
 

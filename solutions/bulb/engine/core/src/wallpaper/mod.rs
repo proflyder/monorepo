@@ -97,6 +97,8 @@ pub trait Wallpaper {
         pass: &mut w::RenderPass<'_>,
         frame: &FrameContext,
     );
+
+    fn submitted(&mut self, _slot: usize) {}
 }
 
 pub type Build = fn(&Config) -> Box<dyn Wallpaper>;
