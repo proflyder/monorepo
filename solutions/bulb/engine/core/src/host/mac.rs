@@ -19,7 +19,15 @@ const FULL_SCREEN_NONE: usize = 1 << 9;
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGWindowLevelForKey(key: i32) -> i32;
+    fn CGSessionCopyCurrentDictionary() -> *mut AnyObject;
 }
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(cf: *const std::ffi::c_void);
+}
+
+const SCREEN_LOCKED_KEY: &str = "CGSSessionScreenIsLocked";
 
 const NO_EVENT: usize = usize::MAX;
 static LAST_EVENT: AtomicUsize = AtomicUsize::new(NO_EVENT);
@@ -78,6 +86,24 @@ fn observe() {
     }
 }
 
+#[must_use]
+pub fn session_locked() -> bool {
+    unsafe {
+        let session = CGSessionCopyCurrentDictionary();
+        if session.is_null() {
+            return false;
+        }
+        let key = NSString::from_str(SCREEN_LOCKED_KEY);
+        let value: *mut AnyObject = msg_send![session, objectForKey: &*key];
+        let locked = !value.is_null() && {
+            let on: bool = msg_send![value, boolValue];
+            on
+        };
+        CFRelease(session.cast());
+        locked
+    }
+}
+
 #[derive(Default)]
 pub struct MacDesktop;
 
@@ -103,7 +129,10 @@ impl Desktop for MacDesktop {
 
     fn poll(&mut self) -> Status {
         OBSERVE.call_once(observe);
-        Status::default()
+        Status {
+            paused: session_locked() || crate::platform::displays_asleep(),
+            ..Status::default()
+        }
     }
 
     fn layout_event(&mut self) -> Option<&'static str> {
