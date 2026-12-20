@@ -1,0 +1,25 @@
+name = "Echo"
+
+[params]
+decay = 0.94
+drift = [0.0, -0.0015]
+color = [1.0, 0.45, 0.2]
+
+[[texture]]
+name = "grain"
+noise = 64
+seed = 3
+
+[[target]]
+name = "trail"
+scale = 0.5
+feedback = true
+
+[[pass]]
+shader = "trail.wgsl"
+target = "trail"
+inputs = ["trail", "grain"]
+
+[[pass]]
+shader = "screen.wgsl"
+inputs = ["trail"]

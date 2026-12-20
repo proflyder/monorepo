@@ -27,7 +27,11 @@ BAZEL="$(bazel_bin)"
 echo "== windows-target rustfmt and clippy =="
 "$BAZEL" test \
   //solutions/bulb/engine:rustfmt_windows \
-  //solutions/bulb/engine:clippy_windows
+  //solutions/bulb/engine:clippy_windows \
+  //solutions/bulb/engine/core:rustfmt_windows \
+  //solutions/bulb/engine/core:clippy_windows \
+  //solutions/bulb/engine/wallpapers/bulb:rustfmt_windows \
+  //solutions/bulb/engine/wallpapers/bulb:clippy_windows
 
 echo "== macos-target clippy =="
 "$BAZEL" fetch --repo=@zig_0_14_1 >/dev/null
@@ -54,4 +58,4 @@ rustup target add aarch64-apple-darwin >/dev/null
 cd "$ROOT"
 CC_aarch64_apple_darwin="$work/zigcc" \
   CARGO_TARGET_DIR="$work/target" \
-  cargo clippy --locked -p bulb-engine --all-targets --target aarch64-apple-darwin -- -D warnings
+  cargo clippy --locked -p wallpaper-engine -p bulb-wallpaper -p bulb-engine --all-targets --target aarch64-apple-darwin -- -D warnings

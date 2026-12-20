@@ -131,6 +131,8 @@ runner:
     developerInstructions: "{system_prompt}"
     approvalPolicy: never
     sandbox: danger-full-access
+  turn_params:
+    model: "{model}"
   login:
     args: [["login", "--device-auth"]]
     credentials_file: /data/cli-config/auth.json

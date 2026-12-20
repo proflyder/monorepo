@@ -1,6 +1,6 @@
 [package]
 name = "bulb-engine"
-description = "Native Bulb wallpaper engine: wgpu scene, native HUD, snapshot mode"
+description = "Bulb wallpaper app: the wallpaper engine core with the Bulb, shader and package wallpapers"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -16,65 +16,13 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = { workspace = true }
-bulb = { path = ".." }
-bytemuck = { version = "=1.25.2", features = ["derive"] }
+bulb-wallpaper = { path = "wallpapers/bulb" }
 clap = { workspace = true }
-hex = { workspace = true }
-cosmic-text = { version = "=0.19.0", default-features = false, features = ["std", "fontconfig", "swash"] }
-jiff = { workspace = true, features = ["tz-system"] }
-png = "=0.18.1"
-pollster = "=1.0.3"
-ring = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-sha2 = { workspace = true }
-sigstore-verify = { workspace = true }
-tiny-skia = { version = "=0.12.0", default-features = false, features = ["std", "simd"] }
-toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde", "std"] }
-ureq = { workspace = true }
-wgpu = { version = "=31.0.1", default-features = false, features = ["metal", "vulkan", "dx12", "wgsl", "std"] }
-winit = { version = "=0.30.12", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+wallpaper-engine = { path = "core" }
 
 [dev-dependencies]
-base64 = { workspace = true }
-
-[target.'cfg(windows)'.dependencies]
-windows = { version = "=0.62.2", features = [
-    "Devices_Geolocation",
-    "Foundation",
-    "Media_Control",
-    "Storage",
-    "Storage_Streams",
-    "System_UserProfile",
-    "Win32_Foundation",
-    "Win32_Graphics_Gdi",
-    "Win32_Media_Audio",
-    "Win32_System_Com",
-    "Win32_System_Com_StructuredStorage",
-    "Win32_System_Console",
-    "Win32_System_Power",
-    "Win32_System_ProcessStatus",
-    "Win32_Security",
-    "Win32_Security_Authorization",
-    "Win32_System_Registry",
-    "Win32_System_StationsAndDesktops",
-    "Win32_System_SystemServices",
-    "Win32_System_Variant",
-    "Win32_System_Threading",
-    "Win32_System_Time",
-    "Win32_UI_HiDpi",
-    "Win32_UI_Shell",
-    "Win32_UI_WindowsAndMessaging",
-] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-block2 = "=0.6.2"
-dispatch2 = { version = "=0.3.1", default-features = false, features = ["std", "objc2"] }
-objc2 = "=0.6.5"
-objc2-core-audio-types = { version = "=0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
-objc2-core-media = { version = "=0.3.2", default-features = false, features = ["std", "CMBase", "CMBlockBuffer", "CMSampleBuffer", "CMFormatDescription", "CMTime", "objc2-core-audio-types"] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSError", "NSObject", "NSString"] }
-objc2-screen-capture-kit = { version = "=0.3.2", default-features = false, features = ["std", "SCShareableContent", "SCStream", "block2", "dispatch2", "objc2-core-media"] }
+pollster = "=1.0.3"
+wgpu = { version = "=31.0.1", default-features = false, features = ["metal", "vulkan", "dx12", "wgsl", "std"] }
 
 [lints]
 workspace = true

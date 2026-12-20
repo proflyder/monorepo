@@ -540,33 +540,23 @@ name = "bulb-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.23.1",
- "block2 0.6.2",
+ "bulb-wallpaper",
+ "clap",
+ "pollster",
+ "wallpaper-engine",
+ "wgpu",
+]
+
+[[package]]
+name = "bulb-wallpaper"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "bulb",
  "bytemuck",
- "clap",
- "cosmic-text",
- "dispatch2",
- "hex",
- "jiff 0.2.41",
- "objc2 0.6.5",
- "objc2-core-audio-types",
- "objc2-core-media",
- "objc2-foundation 0.3.2",
- "objc2-screen-capture-kit",
- "png",
- "pollster",
- "ring",
  "serde",
- "serde_json",
- "sha2 0.11.1",
- "sigstore-verify",
- "tiny-skia",
- "toml",
- "ureq",
+ "wallpaper-engine",
  "wgpu",
- "windows",
- "winit",
 ]
 
 [[package]]
@@ -6983,6 +6973,39 @@ checksum = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "wallpaper-engine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "block2 0.6.2",
+ "bytemuck",
+ "clap",
+ "cosmic-text",
+ "dispatch2",
+ "hex",
+ "jiff 0.2.41",
+ "objc2 0.6.5",
+ "objc2-core-audio-types",
+ "objc2-core-media",
+ "objc2-foundation 0.3.2",
+ "objc2-screen-capture-kit",
+ "png",
+ "pollster",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sigstore-verify",
+ "tiny-skia",
+ "toml",
+ "ureq",
+ "wgpu",
+ "windows",
+ "winit",
 ]
 
 [[package]]
