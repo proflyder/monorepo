@@ -11,6 +11,10 @@ pub const SUMS_FILE: &str = "SHA256SUMS";
 pub const STATE_SUFFIX: &str = "release.json";
 pub const TITLE_ANNOTATION: &str = "org.opencontainers.image.title";
 pub const MAX_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
+pub const PROBATION_SUFFIX: &str = "probation.json";
+pub const REJECTED_SUFFIX: &str = "rejected.json";
+pub const MAX_PROBATION_STARTS: u32 = 3;
+pub const HEALTHY_AFTER: Duration = Duration::from_secs(10 * 60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub type Version = (u64, u64, u64);
@@ -104,12 +108,113 @@ pub struct Installed {
     pub sha256: String,
 }
 
-#[must_use]
-pub fn state_path(target: &Path) -> PathBuf {
+fn sibling(target: &Path, suffix: &str) -> PathBuf {
     let mut name = target.file_name().unwrap_or_default().to_os_string();
     name.push(".");
-    name.push(STATE_SUFFIX);
+    name.push(suffix);
     target.with_file_name(name)
+}
+
+#[must_use]
+pub fn state_path(target: &Path) -> PathBuf {
+    sibling(target, STATE_SUFFIX)
+}
+
+#[must_use]
+pub fn probation_path(target: &Path) -> PathBuf {
+    sibling(target, PROBATION_SUFFIX)
+}
+
+#[must_use]
+pub fn rejected_path(target: &Path) -> PathBuf {
+    sibling(target, REJECTED_SUFFIX)
+}
+
+#[must_use]
+pub fn bad_path(target: &Path) -> PathBuf {
+    sibling(target, "bad")
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Probation {
+    pub version: String,
+    pub previous: Option<Installed>,
+    pub starts: u32,
+}
+
+#[must_use]
+pub fn read_probation(target: &Path) -> Option<Probation> {
+    serde_json::from_slice(&std::fs::read(probation_path(target)).ok()?).ok()
+}
+
+#[must_use]
+pub fn read_rejected(target: &Path) -> Option<String> {
+    let rejected: Installed =
+        serde_json::from_slice(&std::fs::read(rejected_path(target)).ok()?).ok()?;
+    Some(rejected.version)
+}
+
+#[must_use]
+pub fn auto_update_allowed(target: &Path) -> bool {
+    let Some(installed) = read_installed(target) else {
+        return false;
+    };
+    std::fs::read(target).is_ok_and(|bytes| sha256_hex(&bytes) == installed.sha256)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RunStart {
+    Stable,
+    Probation(u32),
+    RolledBack(String),
+}
+
+pub fn begin_run(target: &Path) -> anyhow::Result<RunStart> {
+    std::fs::remove_file(bad_path(target)).ok();
+    let Some(mut probation) = read_probation(target) else {
+        std::fs::remove_file(old_path(target)).ok();
+        return Ok(RunStart::Stable);
+    };
+    probation.starts += 1;
+    if probation.starts <= MAX_PROBATION_STARTS || !old_path(target).exists() {
+        std::fs::write(
+            probation_path(target),
+            serde_json::to_vec_pretty(&probation)?,
+        )?;
+        return Ok(RunStart::Probation(probation.starts));
+    }
+    roll_back(target, &probation)?;
+    Ok(RunStart::RolledBack(probation.version))
+}
+
+pub fn roll_back(target: &Path, probation: &Probation) -> anyhow::Result<()> {
+    let old = old_path(target);
+    let bad = bad_path(target);
+    std::fs::remove_file(&bad).ok();
+    std::fs::rename(target, &bad).with_context(|| format!("move {} aside", target.display()))?;
+    if let Err(e) = std::fs::rename(&old, target) {
+        std::fs::rename(&bad, target).ok();
+        return Err(e).with_context(|| format!("restore {}", old.display()));
+    }
+    match &probation.previous {
+        Some(previous) => std::fs::write(state_path(target), serde_json::to_vec_pretty(previous)?)?,
+        None => std::fs::remove_file(state_path(target)).unwrap_or(()),
+    }
+    let rejected = Installed {
+        version: probation.version.clone(),
+        sha256: std::fs::read(&bad)
+            .map(|b| sha256_hex(&b))
+            .unwrap_or_default(),
+    };
+    std::fs::write(rejected_path(target), serde_json::to_vec_pretty(&rejected)?)?;
+    std::fs::remove_file(probation_path(target)).ok();
+    Ok(())
+}
+
+pub fn confirm_healthy(target: &Path) {
+    if std::fs::remove_file(probation_path(target)).is_ok() {
+        std::fs::remove_file(old_path(target)).ok();
+    }
 }
 
 #[must_use]
@@ -158,6 +263,7 @@ pub fn swap(target: &Path, bytes: &[u8], installed: &Installed) -> anyhow::Resul
         std::fs::remove_file(&staged).ok();
         bail!("staged file does not match the verified checksum");
     }
+    let previous = read_installed(target);
     let old = old_path(target);
     std::fs::remove_file(&old).ok();
     if target.exists() {
@@ -169,11 +275,18 @@ pub fn swap(target: &Path, bytes: &[u8], installed: &Installed) -> anyhow::Resul
         return Err(e).with_context(|| format!("put the new {}", target.display()));
     }
     std::fs::write(state_path(target), serde_json::to_vec_pretty(installed)?)?;
+    if old.exists() {
+        let probation = Probation {
+            version: installed.version.clone(),
+            previous,
+            starts: 0,
+        };
+        std::fs::write(
+            probation_path(target),
+            serde_json::to_vec_pretty(&probation)?,
+        )?;
+    }
     Ok(())
-}
-
-pub fn remove_leftovers(target: &Path) {
-    std::fs::remove_file(old_path(target)).ok();
 }
 
 pub struct Registry {
@@ -289,6 +402,7 @@ pub enum Outcome {
     Updated(String),
     Current(String),
     Ahead(String),
+    Rejected(String),
     NoRelease,
 }
 
@@ -297,6 +411,9 @@ pub fn update_engine(target: &Path) -> anyhow::Result<Outcome> {
     let Some((tag, version)) = newest(&registry.tags()?) else {
         return Ok(Outcome::NoRelease);
     };
+    if read_rejected(target).as_deref() == Some(tag.as_str()) {
+        return Ok(Outcome::Rejected(tag));
+    }
     let on_disk = sha256_hex(&std::fs::read(target).with_context(|| target.display().to_string())?);
     match decide(version, read_installed(target).as_ref(), &on_disk) {
         Decision::Current => return Ok(Outcome::Current(tag)),
@@ -436,20 +553,42 @@ pub fn spawn_auto(hours: u32, logon_provider: bool) {
     let Ok(target) = std::env::current_exe() else {
         return;
     };
-    remove_leftovers(&target);
+    match begin_run(&target) {
+        Ok(RunStart::RolledBack(version)) => {
+            crate::logfile::error(&format!(
+                "engine {version} did not stay up; rolled back to the previous binary"
+            ));
+            if let Err(e) = restart() {
+                crate::logfile::error(&format!("restart: {e:#}"));
+            }
+        }
+        Ok(RunStart::Probation(starts)) => {
+            crate::logfile::info(&format!("new engine on probation, start {starts}"));
+        }
+        Ok(RunStart::Stable) => {}
+        Err(e) => crate::logfile::error(&format!("probation: {e:#}")),
+    }
+    let updates = auto_update_allowed(&target);
+    if !updates {
+        crate::logfile::info("running binary does not match its release record; auto-update off");
+    }
     let started = stamp(&target);
+    let launched = std::time::Instant::now();
     let every = Duration::from_secs(u64::from(hours.max(1)) * 3600);
     std::thread::spawn(move || {
         let mut next_check = std::time::Instant::now() + Duration::from_secs(120);
         loop {
             std::thread::sleep(Duration::from_secs(60));
+            if launched.elapsed() >= HEALTHY_AFTER {
+                confirm_healthy(&target);
+            }
             if stamp(&target) != started {
                 crate::logfile::info("engine binary changed on disk; restarting");
                 if let Err(e) = restart() {
                     crate::logfile::error(&format!("restart: {e:#}"));
                 }
             }
-            if std::time::Instant::now() < next_check {
+            if !updates || std::time::Instant::now() < next_check {
                 continue;
             }
             next_check = std::time::Instant::now() + every;
@@ -598,8 +737,86 @@ mod tests {
         };
         assert!(swap(&target, b"newer", &bad).is_err());
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
-        remove_leftovers(&target);
+        confirm_healthy(&target);
         assert!(!old_path(&target).exists());
+        assert!(read_probation(&target).is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn scratch(name: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("bulb-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("bulb-engine.exe");
+        (dir, target)
+    }
+
+    fn record(target: &Path, version: &str, bytes: &[u8]) -> Installed {
+        let installed = Installed {
+            version: version.to_owned(),
+            sha256: sha256_hex(bytes),
+        };
+        std::fs::write(target, bytes).unwrap();
+        std::fs::write(state_path(target), serde_json::to_vec(&installed).unwrap()).unwrap();
+        installed
+    }
+
+    #[test]
+    fn crash_on_start_rolls_back_to_the_old_binary_and_rejects_the_release() {
+        let (dir, target) = scratch("rollback");
+        let previous = record(&target, "0.1.6", b"good");
+        let next = Installed {
+            version: "0.1.7".to_owned(),
+            sha256: sha256_hex(b"broken"),
+        };
+        swap(&target, b"broken", &next).unwrap();
+        assert_eq!(
+            read_probation(&target).unwrap().previous,
+            Some(previous.clone())
+        );
+        for start in 1..=MAX_PROBATION_STARTS {
+            assert_eq!(begin_run(&target).unwrap(), RunStart::Probation(start));
+        }
+        assert_eq!(
+            begin_run(&target).unwrap(),
+            RunStart::RolledBack("0.1.7".to_owned())
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"good");
+        assert_eq!(read_installed(&target), Some(previous));
+        assert_eq!(read_rejected(&target).as_deref(), Some("0.1.7"));
+        assert!(read_probation(&target).is_none());
+        assert_eq!(begin_run(&target).unwrap(), RunStart::Stable);
+        assert!(!bad_path(&target).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn healthy_run_keeps_the_new_binary() {
+        let (dir, target) = scratch("healthy");
+        record(&target, "0.1.6", b"good");
+        let next = Installed {
+            version: "0.1.7".to_owned(),
+            sha256: sha256_hex(b"fine"),
+        };
+        swap(&target, b"fine", &next).unwrap();
+        assert_eq!(begin_run(&target).unwrap(), RunStart::Probation(1));
+        assert!(old_path(&target).exists());
+        confirm_healthy(&target);
+        assert!(!old_path(&target).exists());
+        assert_eq!(begin_run(&target).unwrap(), RunStart::Stable);
+        assert_eq!(std::fs::read(&target).unwrap(), b"fine");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn auto_update_needs_a_matching_release_record() {
+        let (dir, target) = scratch("devbuild");
+        std::fs::write(&target, b"local build").unwrap();
+        assert!(!auto_update_allowed(&target));
+        record(&target, "0.1.6", b"released");
+        assert!(auto_update_allowed(&target));
+        std::fs::write(&target, b"local build").unwrap();
+        assert!(!auto_update_allowed(&target));
         std::fs::remove_dir_all(&dir).ok();
     }
 }
