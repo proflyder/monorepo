@@ -55,6 +55,52 @@ pub fn request_if_needed(ask: Ask, granted: bool, request: impl FnOnce()) {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Probe {
+    Pending,
+    Granted,
+    Denied {
+        domain: String,
+        code: isize,
+        message: String,
+    },
+}
+
+impl Probe {
+    #[must_use]
+    pub const fn granted(&self) -> bool {
+        matches!(self, Self::Granted)
+    }
+
+    #[must_use]
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Pending => "screen capture probe pending".into(),
+            Self::Granted => "ScreenCaptureKit shareable content available".into(),
+            Self::Denied {
+                domain,
+                code,
+                message,
+            } => format!("ScreenCaptureKit refused shareable content: {domain} {code}: {message}"),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct ChangeLog {
+    last: Option<Probe>,
+}
+
+impl ChangeLog {
+    pub fn note(&mut self, probe: &Probe) -> Option<String> {
+        if matches!(probe, Probe::Pending) || self.last.as_ref() == Some(probe) {
+            return None;
+        }
+        self.last = Some(probe.clone());
+        Some(probe.describe())
+    }
+}
+
 type Spawn = Box<dyn FnMut() -> Result<Box<dyn AudioSource>, String> + Send>;
 
 pub struct AwaitPermission {
@@ -137,6 +183,38 @@ mod tests {
     use crate::feed::CONTROLS;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    fn denied(code: isize) -> Probe {
+        Probe::Denied {
+            domain: "com.apple.ScreenCaptureKit.SCStreamErrorDomain".into(),
+            code,
+            message: "declined".into(),
+        }
+    }
+
+    #[test]
+    fn probe_is_granted_only_on_shareable_content() {
+        assert!(Probe::Granted.granted());
+        assert!(!Probe::Pending.granted());
+        assert!(!denied(-3801).granted());
+        assert_eq!(
+            denied(-3801).describe(),
+            "ScreenCaptureKit refused shareable content: com.apple.ScreenCaptureKit.SCStreamErrorDomain -3801: declined"
+        );
+    }
+
+    #[test]
+    fn change_log_reports_each_distinct_result_once() {
+        let mut log = ChangeLog::default();
+        assert_eq!(log.note(&Probe::Pending), None);
+        assert!(log.note(&denied(-3801)).is_some());
+        assert_eq!(log.note(&denied(-3801)), None);
+        assert_eq!(log.note(&Probe::Pending), None);
+        assert!(log.note(&denied(-3802)).is_some());
+        assert!(log.note(&Probe::Granted).is_some());
+        assert_eq!(log.note(&Probe::Granted), None);
+        assert!(log.note(&denied(-3801)).is_some());
+    }
 
     #[test]
     fn permission_is_requested_once_per_binary() {
