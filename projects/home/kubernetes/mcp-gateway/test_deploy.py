@@ -429,7 +429,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(env["MCP_BB_SSH_KEY_FILE"], "/run/secrets/mcp-gateway-bb-ssh/id_ed25519")
         self.assertEqual(env["MCP_BB_KNOWN_HOSTS_FILE"], "/run/secrets/mcp-gateway-bb-ssh/known_hosts")
         self.assertEqual(env["MCP_BB_TARGETS_FILE"], "/etc/mcp-gateway/bb-targets.yaml")
-        self.assertEqual(env["MCP_BB_DISPATCHER_THREAD_ID"], "${BB_DISPATCHER_THREAD_ID}")
+        self.assertNotIn("MCP_BB_DISPATCHER_THREAD_ID", env)
         self.assertEqual(env["MCP_VOICE_TOKEN_FILE"], "/run/secrets/mcp-gateway-voice/token")
         self.assertEqual(
             env["MCP_SCHEDULER_URL"], "http://scheduler.home-assistant.svc.cluster.local:8098"

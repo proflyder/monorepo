@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use mcp_gateway::bb::{
     BbApi, BbFuture, BbResolver, Error as BbError, SendRequest, SendResult, SpawnAction,
     SpawnRequest, SpawnResult, StatusQuery, StatusResult, Targets, Thread, TurnResultRequest,
-    TurnResultResult, UpdatesRequest, UpdatesResult,
+    TurnResultResult,
 };
 use mcp_gateway::domain::alert::Alert;
 use mcp_gateway::domain::catalog::{Catalog, Service};
@@ -593,10 +593,6 @@ impl BbApi for ContractBb {
                 ..TurnResultResult::default()
             })
         })
-    }
-
-    fn updates(&self, _request: UpdatesRequest) -> BbFuture<'_, Result<UpdatesResult, BbError>> {
-        Box::pin(async move { Ok(UpdatesResult::default()) })
     }
 }
 

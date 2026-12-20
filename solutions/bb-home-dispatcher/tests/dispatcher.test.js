@@ -405,7 +405,6 @@ async function makePlugin({ settings = {}, world = makeWorld() } = {}) {
     hmacSecret: SECRET,
     workerLimit: 2,
     permissionMode: "auto",
-    dispatcherThreadId: "thr_dispatcher",
     ...settings,
   };
   const bb = {
@@ -881,7 +880,7 @@ test("spawn enforces the concurrent thread limit", async () => {
   assert.equal(third.body.code, "thread_limit");
 });
 
-test("send writes only to plugin threads or the configured dispatcher", async () => {
+test("send writes only to threads the plugin created", async () => {
   const { route, world } = await makePlugin();
   world.threads.set("thr_foreign", {
     id: "thr_foreign",
@@ -911,7 +910,7 @@ test("send writes only to plugin threads or the configured dispatcher", async ()
     title: "Dispatcher",
     projectId: "proj_alpha",
     status: "idle",
-    originPluginId: null,
+    originPluginId: PLUGIN_ID,
     environmentHostId: "host_mac",
     createdAt: Date.now(),
     updatedAt: Date.now(),
@@ -1064,7 +1063,6 @@ test("send returns requestSeq null when the turn has not started yet", async () 
   const settings = {
     hmacSecret: SECRET,
     workerLimit: 2,
-    dispatcherThreadId: "thr_dispatcher",
   };
   const dispatcher = createDispatcher({
     getSdk: () => world.sdk,
@@ -1078,7 +1076,7 @@ test("send returns requestSeq null when the turn has not started yet", async () 
     title: "Dispatcher",
     projectId: "proj_alpha",
     status: "idle",
-    originPluginId: null,
+    originPluginId: PLUGIN_ID,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   });
@@ -1165,7 +1163,7 @@ function addDispatcherThread(world, status = "idle") {
     title: "Dispatcher",
     projectId: "proj_alpha",
     status,
-    originPluginId: null,
+    originPluginId: PLUGIN_ID,
     environmentHostId: "host_mac",
     createdAt: Date.now(),
     updatedAt: Date.now(),
@@ -1182,7 +1180,6 @@ function makeCompactionDispatcher({ world, settings = {}, nowRef, delay }) {
       hmacSecret: SECRET,
       workerLimit: 2,
       permissionMode: "auto",
-      dispatcherThreadId: "thr_dispatcher",
       ...settings,
     }),
     now: () => nowRef.value,
@@ -1201,152 +1198,6 @@ async function idleSend(dispatcher, world, text, key) {
   });
 }
 
-test("plugin registers the nightly compaction schedule", async () => {
-  const { schedules } = await makePlugin();
-  assert.equal(schedules.length, 1);
-  assert.equal(schedules[0].name, "dispatcher-compaction");
-  assert.equal(schedules[0].cron, "* * * * *");
-  assert.equal(typeof schedules[0].fn, "function");
-});
-
-test("nightly compaction waits for compactAt, is daily and catches up", async () => {
-  const world = makeWorld();
-  addDispatcherThread(world, "idle");
-  const nowRef = { value: new Date(2026, 10, 3, 4, 29, 0).getTime() };
-  const { dispatcher, kv } = makeCompactionDispatcher({
-    world,
-    settings: { compactAt: "04:30" },
-    nowRef,
-  });
-
-  const early = await dispatcher.backgroundTick();
-  assert.equal(early.ran, false);
-  assert.equal(early.reason, "not_due");
-  assert.equal(world.countCalls("threads.compact"), 0);
-
-  nowRef.value = new Date(2026, 10, 3, 4, 30, 0).getTime();
-  const due = await dispatcher.backgroundTick();
-  assert.equal(due.ran, true);
-  assert.equal(due.threadId, "thr_dispatcher");
-  assert.equal(world.countCalls("threads.compact"), 1);
-  const state = await kv.get("compact:thr_dispatcher");
-  assert.equal(state.lastCompactionStatus, "requested");
-  assert.equal(state.lastCompactionReason, "nightly");
-  assert.equal(state.pending.reason, "nightly");
-
-  const repeat = await dispatcher.backgroundTick();
-  assert.equal(repeat.ran, false);
-  assert.equal(repeat.reason, "already_requested");
-  assert.equal(world.countCalls("threads.compact"), 1);
-});
-
-test("nightly compaction skips a busy thread and retries on the next tick", async () => {
-  const world = makeWorld();
-  addDispatcherThread(world, "active");
-  const nowRef = { value: new Date(2026, 10, 3, 4, 30, 0).getTime() };
-  const { dispatcher } = makeCompactionDispatcher({
-    world,
-    settings: { compactAt: "04:30" },
-    nowRef,
-  });
-
-  const busy = await dispatcher.backgroundTick();
-  assert.equal(busy.ran, false);
-  assert.equal(busy.reason, "busy");
-  assert.equal(world.countCalls("threads.compact"), 0);
-
-  world.setThreadStatus("thr_dispatcher", "idle");
-  const throttled = await dispatcher.backgroundTick();
-  assert.equal(throttled.reason, "throttled");
-
-  nowRef.value += 60_000;
-  const retry = await dispatcher.backgroundTick();
-  assert.equal(retry.ran, true);
-  assert.equal(world.countCalls("threads.compact"), 1);
-});
-
-test("nightly compaction catches up after a late server start", async () => {
-  const world = makeWorld();
-  addDispatcherThread(world, "idle");
-  const nowRef = { value: new Date(2026, 10, 3, 9, 15, 0).getTime() };
-  const { dispatcher } = makeCompactionDispatcher({
-    world,
-    settings: { compactAt: "04:30" },
-    nowRef,
-  });
-
-  const outcome = await dispatcher.backgroundTick();
-  assert.equal(outcome.ran, true);
-  assert.equal(world.countCalls("threads.compact"), 1);
-});
-
-test("nightly compaction is disabled by an empty compactAt", async () => {
-  const world = makeWorld();
-  addDispatcherThread(world, "idle");
-  const nowRef = { value: new Date(2026, 10, 3, 12, 0, 0).getTime() };
-  const { dispatcher } = makeCompactionDispatcher({
-    world,
-    settings: { compactAt: "" },
-    nowRef,
-  });
-
-  const outcome = await dispatcher.backgroundTick();
-  assert.equal(outcome.ran, false);
-  assert.equal(outcome.reason, "not_configured");
-  assert.equal(world.countCalls("threads.compact"), 0);
-});
-
-test("after a completed nightly compaction the reminder rides the next send once", async () => {
-  const world = makeWorld();
-  addDispatcherThread(world, "idle");
-  const nowRef = { value: new Date(2026, 10, 3, 4, 30, 0).getTime() };
-  const { dispatcher, kv } = makeCompactionDispatcher({
-    world,
-    settings: { compactAt: "04:30", dispatcherReminder: "ROLE REMINDER" },
-    nowRef,
-  });
-
-  await dispatcher.backgroundTick();
-
-  const during = await dispatcher.call("send", {
-    threadId: "thr_dispatcher",
-    text: "during compaction",
-    idempotencyKey: "during-1",
-  });
-  const duringCall = world.callsTo("threads.send")[0].args;
-  assert.equal(duringCall.mode, "queue");
-  assert.equal(duringCall.input[0].text, "during compaction");
-  assert.equal(duringCall.compactFirst, undefined);
-
-  world.pushEvent("thr_dispatcher", "thread/compacted", {});
-  world.setThreadStatus("thr_dispatcher", "idle");
-
-  const first = await idleSend(
-    dispatcher,
-    world,
-    "after compaction",
-    "after-1",
-  );
-  assert.equal(first.compactFirst, false);
-  assert.equal(first.reminder, true);
-  assert.match(
-    world.callsTo("threads.send")[1].args.input[0].text,
-    /after compaction\n\nROLE REMINDER$/u,
-  );
-  const state = await kv.get("compact:thr_dispatcher");
-  assert.equal(state.turns, 1);
-  assert.equal(state.pendingReminder, false);
-  assert.equal(state.lastCompactionStatus, "completed");
-  assert.equal(state.turns, 1);
-
-  const second = await idleSend(dispatcher, world, "next message", "after-2");
-  assert.equal(second.reminder, undefined);
-  assert.equal(
-    world.callsTo("threads.send")[2].args.input[0].text,
-    "next message",
-  );
-});
-
 test("send compacts after compactAfterTurns idle sends, never with steer", async () => {
   const world = makeWorld();
   addDispatcherThread(world, "idle");
@@ -1354,7 +1205,6 @@ test("send compacts after compactAfterTurns idle sends, never with steer", async
   const { dispatcher, kv } = makeCompactionDispatcher({
     world,
     settings: {
-      compactAt: "",
       compactAfterTurns: 2,
       dispatcherReminder: "ROLE REMINDER",
     },
@@ -1393,7 +1243,7 @@ test("a busy thread is sent without compaction and keeps the turn count", async 
   const nowRef = { value: new Date(2026, 10, 3, 12, 0, 0).getTime() };
   const { dispatcher, kv } = makeCompactionDispatcher({
     world,
-    settings: { compactAt: "", compactAfterTurns: 1 },
+    settings: { compactAfterTurns: 1 },
     nowRef,
   });
 
@@ -1424,7 +1274,6 @@ test("context usage takes priority over the turn counter", async () => {
   const { dispatcher } = makeCompactionDispatcher({
     world,
     settings: {
-      compactAt: "",
       compactAfterTurns: 30,
       compactAtContextPercent: 70,
       dispatcherReminder: "",
@@ -1450,7 +1299,6 @@ test("usage below the context threshold falls back to the turn counter", async (
   const { dispatcher } = makeCompactionDispatcher({
     world,
     settings: {
-      compactAt: "",
       compactAfterTurns: 1,
       compactAtContextPercent: 70,
       dispatcherReminder: "",
@@ -1470,7 +1318,6 @@ test("usage below the context threshold falls back to the turn counter", async (
 test("status reports compaction state and settings", async () => {
   const { route, world } = await makePlugin({
     settings: {
-      compactAt: "05:15",
       compactAfterTurns: 12,
       compactAtContextPercent: 65,
     },
@@ -1488,10 +1335,8 @@ test("status reports compaction state and settings", async () => {
   });
   assert.equal(response.status, 200);
   assert.deepEqual(response.body.result.compaction, {
-    at: "05:15",
     afterTurns: 12,
     atContextPercent: 65,
-    dispatcherThreadId: "thr_dispatcher",
   });
   const row = response.body.result.threads.find(
     (item) => item.threadId === "thr_dispatcher",
@@ -1530,94 +1375,6 @@ function pushTurn(world, threadId, initiator, spoken, text) {
   });
   return { request, completion };
 }
-
-test("updates returns system and agent turns, never owner turns", async () => {
-  const { route, world } = await makePlugin();
-  const owner = pushTurn(world, "thr_dispatcher", "user", "Владелец.");
-  const system = pushTurn(world, "thr_dispatcher", "system", "Система.");
-  const agent = pushTurn(world, "thr_dispatcher", "agent", "Агент.");
-  const ownerSilent = pushTurn(world, "thr_dispatcher", "user", null);
-  const systemSilent = pushTurn(world, "thr_dispatcher", "system", null);
-
-  const response = await callRoute(route, {
-    method: "updates",
-    params: { afterSeq: 0, waitSeconds: 5 },
-  });
-  assert.equal(response.status, 200);
-  assert.equal(response.body.ok, true);
-  const items = response.body.result.items;
-  assert.deepEqual(
-    items.map((item) => item.seq),
-    [system.completion.seq, agent.completion.seq],
-  );
-  assert.deepEqual(
-    items.map((item) => item.spoken),
-    ["Система.", "Агент."],
-  );
-  assert.ok(items.every((item) => item.seq !== owner.completion.seq));
-  assert.ok(items.every((item) => item.seq !== ownerSilent.completion.seq));
-  assert.ok(
-    items.every(
-      (item) =>
-        typeof item.completedAt === "number" && item.completedAt > 0,
-    ),
-    "every updates item must carry its completion time for the voice TTL",
-  );
-  assert.equal(response.body.result.cursor, systemSilent.completion.seq);
-});
-
-test("updates bootstrap returns the cursor and no history", async () => {
-  const { route, world } = await makePlugin();
-  pushTurn(world, "thr_dispatcher", "system", "Старое обновление.");
-  const last = world.pushEvent("thr_dispatcher", "turn/started", {});
-
-  const response = await callRoute(route, { method: "updates", params: {} });
-  assert.equal(response.status, 200);
-  assert.deepEqual(response.body.result.items, []);
-  assert.equal(response.body.result.cursor, last.seq);
-});
-
-test("updates long-polls, advances the cursor and skips a silent turn", async () => {
-  const world = makeWorld();
-  addDispatcherThread(world, "idle");
-  pushTurn(world, "thr_dispatcher", "user", null);
-  const clock = { value: 1000 };
-  const delays = [];
-  const { dispatcher } = makeCompactionDispatcher({
-    world,
-    nowRef: clock,
-    delay: async (ms) => {
-      delays.push(ms);
-      clock.value += ms;
-    },
-  });
-
-  const result = await dispatcher.call("updates", {
-    afterSeq: 0,
-    waitSeconds: 4,
-  });
-  assert.deepEqual(result.items, []);
-  assert.deepEqual(delays, [1000, 1000, 1000, 1000]);
-  const cursor = result.cursor;
-  assert.ok(cursor > 0);
-
-  delays.length = 0;
-  const repeat = await dispatcher.call("updates", {
-    afterSeq: cursor,
-    waitSeconds: 4,
-  });
-  assert.deepEqual(repeat.items, []);
-  assert.equal(repeat.cursor, cursor);
-  assert.deepEqual(delays, [1000, 1000, 1000, 1000]);
-});
-
-test("updates refuses a plugin without a configured dispatcher", async () => {
-  const { route } = await makePlugin({ settings: { dispatcherThreadId: "" } });
-  const response = await callRoute(route, { method: "updates", params: {} });
-  assert.equal(response.status, 200);
-  assert.equal(response.body.ok, false);
-  assert.equal(response.body.code, "dispatcher_not_configured");
-});
 
 const WORK_CLIENT_SECRET = "w".repeat(40);
 const PERSONAL_CLIENT_SECRET = "p".repeat(40);
@@ -1782,15 +1539,6 @@ test("clients: send, turn_result and stop check the thread profile", async () =>
   assert.equal(send.body.ok, true);
 });
 
-test("clients: the voice updates feed is owner-only", async () => {
-  const { route } = await makePlugin({ settings: { clients: CLIENTS } });
-  const refused = await asClient(route, "agent-work", WORK_CLIENT_SECRET, {
-    method: "updates",
-    params: {},
-  });
-  assert.equal(refused.body.code, "method_not_allowed");
-});
-
 test("stop refuses when the bb SDK cannot stop threads", async () => {
   const { route } = await makePlugin();
   const spawned = await callRoute(route, { method: "spawn", params: spawnParams() });
@@ -1910,4 +1658,32 @@ test("turn_result returns the answer tail for marker parsing", async () => {
   });
   assert.equal(result.body.result.tail.length, 2000);
   assert.match(result.body.result.tail, /TRACK-ASK: Which branch\?$/u);
+});
+
+test("plugin registers no background schedule", async () => {
+  const { schedules } = await makePlugin();
+  assert.deepEqual(schedules, []);
+});
+
+test("send refuses a thread that the plugin did not create even with a legacy dispatcherThreadId setting", async () => {
+  const { route, world } = await makePlugin({
+    settings: { dispatcherThreadId: "thr_legacy", compactAt: "04:30" },
+  });
+  world.threads.set("thr_legacy", {
+    id: "thr_legacy",
+    title: "Legacy",
+    projectId: "proj_alpha",
+    status: "idle",
+    originPluginId: null,
+    environmentHostId: "host_mac",
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  });
+  const response = await callRoute(route, {
+    method: "send",
+    params: { threadId: "thr_legacy", text: "hi", idempotencyKey: "legacy" },
+  });
+  assert.equal(response.body.code, "thread_not_allowed");
+  const updates = await callRoute(route, { method: "updates", params: {} });
+  assert.equal(updates.body.code, "unknown_method");
 });

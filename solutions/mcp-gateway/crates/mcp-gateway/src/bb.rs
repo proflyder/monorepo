@@ -27,7 +27,6 @@ pub mod method {
     pub const SPAWN: &str = "spawn";
     pub const SEND: &str = "send";
     pub const TURN_RESULT: &str = "turn_result";
-    pub const UPDATES: &str = "updates";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,7 +141,6 @@ pub trait BbApi: Send + Sync {
         &self,
         request: TurnResultRequest,
     ) -> BbFuture<'_, Result<TurnResultResult, Error>>;
-    fn updates(&self, request: UpdatesRequest) -> BbFuture<'_, Result<UpdatesResult, Error>>;
 }
 
 impl BbApi for Dispatcher {
@@ -191,14 +189,6 @@ impl BbApi for Dispatcher {
             let params = serde_json::to_value(request)
                 .map_err(|_| Error::new("invalid_request", "Некорректный запрос."))?;
             self.decode(method::TURN_RESULT, params).await
-        })
-    }
-
-    fn updates(&self, request: UpdatesRequest) -> BbFuture<'_, Result<UpdatesResult, Error>> {
-        Box::pin(async move {
-            let params = serde_json::to_value(request)
-                .map_err(|_| Error::new("invalid_request", "Некорректный запрос."))?;
-            self.decode(method::UPDATES, params).await
         })
     }
 }
@@ -349,33 +339,6 @@ pub struct SendResult {
 pub struct TurnResultRequest {
     pub thread_id: String,
     pub after_seq: i64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdatesRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after_seq: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wait_seconds: Option<i32>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateItem {
-    pub seq: i64,
-    pub spoken: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub completed_at: Option<i64>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdatesResult {
-    #[serde(default)]
-    pub cursor: i64,
-    #[serde(default)]
-    pub items: Vec<UpdateItem>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -207,7 +207,6 @@ pub async fn run() -> anyhow::Result<()> {
             .expect("the voice route configuration requires the bb bridge");
         Some(voice::router(voice::Options {
             dispatcher: Arc::new(voice::BbDispatcher::new(bridge)),
-            work_thread_id: config.bb_dispatcher_thread_id.clone(),
             routes: config.voice_routes.clone(),
             mode: Arc::clone(&deps.bb_mode),
             metrics: Arc::clone(&metrics),
@@ -215,7 +214,6 @@ pub async fn run() -> anyhow::Result<()> {
             limiter: Arc::new(voice::TokenBucket::production()),
             poll_interval: Duration::from_secs(1),
             max_wait: voice::DEFAULT_MAX_WAIT,
-            updates_wait: voice::updates_wait_for(config.bb_timeout),
         }))
     };
 

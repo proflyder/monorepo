@@ -48,24 +48,9 @@ export default async function plugin(bb) {
           : { issues: [{ message: "Use auto or accept-edits; full is refused" }] },
       ),
     },
-    dispatcherThreadId: {
-      type: "string",
-      label: "Working dispatcher thread id (optional)",
-      default: "",
-    },
-    compactAt: {
-      type: "string",
-      label: "Nightly dispatcher compaction time, HH:MM local (empty disables)",
-      default: "04:30",
-      experimental_schema: standardSchema((value) =>
-        value === "" || /^([01]\d|2[0-3]):[0-5]\d$/u.test(value)
-          ? { value }
-          : { issues: [{ message: "Expected HH:MM in 24-hour local time" }] },
-      ),
-    },
     compactAfterTurns: {
       type: "number",
-      label: "Compact after this many idle dispatcher sends",
+      label: "Compact after this many idle sends",
       default: 30,
       experimental_schema: standardSchema((value) =>
         Number.isInteger(value) && value >= 1 && value <= 500
@@ -114,25 +99,6 @@ export default async function plugin(bb) {
     bb.status.needsConfiguration(
       `Set a secret with \`bb plugin config ${bb.pluginId} set hmacSecret <value>\`.`,
     );
-  }
-
-  if (typeof bb.background?.schedule === "function") {
-    bb.background.schedule("dispatcher-compaction", "* * * * *", async () => {
-      try {
-        const outcome = await dispatcher.backgroundTick();
-        if (outcome?.ran) {
-          bb.log.info(
-            `nightly compaction requested for ${outcome.threadId} at ${outcome.compactAt}`,
-          );
-        } else {
-          bb.log.debug(
-            `nightly compaction skipped: ${outcome?.reason ?? "unknown"}`,
-          );
-        }
-      } catch (cause) {
-        bb.log.error(`nightly compaction tick failed: ${String(cause)}`);
-      }
-    });
   }
 
   bb.http.route(

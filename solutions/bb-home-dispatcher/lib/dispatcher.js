@@ -36,19 +36,14 @@ const SPAWN_INSTRUCTION =
   VOICE_ANSWER_RULE;
 
 const TAIL_CHARS = 2000;
-const DEFAULT_COMPACT_AT = "04:30";
 const DEFAULT_COMPACT_AFTER_TURNS = 30;
 const DEFAULT_COMPACT_AT_CONTEXT_PERCENT = 70;
 const DEFAULT_DISPATCHER_REMINDER =
-  "Напоминание: ты рабочий голосовой диспетчер; отвечай коротко по-русски " +
+  "Напоминание: ты голосовой агент; отвечай коротко по-русски " +
   "и заканчивай строкой 🔊 с 1–2 фразами для озвучивания. " +
   VOICE_ANSWER_RULE;
 const COMPACTION_PENDING_TIMEOUT_MS = 15 * 60 * 1000;
 const COMPACTION_COOLDOWN_MS = 10 * 60 * 1000;
-const NIGHTLY_BUSY_RETRY_MS = 60 * 1000;
-const NIGHTLY_REFRESH_MS = 30 * 1000;
-const UPDATES_POLL_INTERVAL_MS = 1000;
-const UPDATES_MAX_CYCLES = 5000;
 
 export function createDispatcher({
   getSdk,
@@ -72,8 +67,6 @@ export function createDispatcher({
   };
 
   const locks = new Map();
-  let nextNightlyAttemptAt = 0;
-  let nextNightlyRefreshAt = 0;
   async function withLock(key, run) {
     const previous = locks.get(key) ?? Promise.resolve();
     let release;
@@ -138,7 +131,7 @@ export function createDispatcher({
               reason:
                 typeof state.pending.reason === "string"
                   ? state.pending.reason
-                  : "nightly",
+                  : "unknown",
             }
           : null,
     };
@@ -221,83 +214,6 @@ export function createDispatcher({
     return reminder === "" ? text : `${text}\n\n${reminder}`;
   }
 
-  async function backgroundTick() {
-    const settings = await readCompactionSettings();
-    if (settings.compactAt === "" || settings.dispatcherThreadId === "") {
-      return { ran: false, reason: "not_configured" };
-    }
-    const current = new Date(now());
-    if (!nightlyDue(current, settings.compactAt)) {
-      return { ran: false, reason: "not_due" };
-    }
-    if (now() < nextNightlyAttemptAt) {
-      return { ran: false, reason: "throttled" };
-    }
-    const threadId = settings.dispatcherThreadId;
-    const markerKey = `nightly:${localDateKey(current)}`;
-    const marker = await kv.get(markerKey);
-    if (isPlainObject(marker) && marker.status === "requested") {
-      if (now() >= nextNightlyRefreshAt) {
-        nextNightlyRefreshAt = now() + NIGHTLY_REFRESH_MS;
-        const state = await readCompactState(threadId);
-        await refreshCompactionState(threadId, state, settings);
-      }
-      return { ran: false, reason: "already_requested", threadId };
-    }
-    if (isPlainObject(marker) && marker.status === "failed") {
-      return { ran: false, reason: "failed_today", threadId };
-    }
-
-    const state = await readCompactState(threadId);
-    await refreshCompactionState(threadId, state, settings);
-    const dueSince = startOfClock(current, settings.compactAt);
-    if (
-      state.lastCompactionAt !== null &&
-      state.lastCompactionAt >= dueSince.getTime()
-    ) {
-      await kv.set(markerKey, { status: "ok", at: now(), reason: "recent" });
-      return { ran: false, reason: "recent_compaction", threadId };
-    }
-
-    let thread;
-    try {
-      thread = await getThread(threadId);
-    } catch {
-      nextNightlyAttemptAt = now() + NIGHTLY_BUSY_RETRY_MS;
-      return { ran: false, reason: "thread_not_found", threadId };
-    }
-    if (!(await idleForCompaction(thread))) {
-      nextNightlyAttemptAt = now() + NIGHTLY_BUSY_RETRY_MS;
-      return { ran: false, reason: "busy", threadId };
-    }
-
-    let afterSeq;
-    try {
-      afterSeq = await lastEventSeq(threadId);
-      await sdk().threads.compact({ threadId });
-    } catch (cause) {
-      log.warn(`nightly compaction refused for ${threadId}: ${messageOf(cause)}`);
-      await kv.set(markerKey, {
-        status: "failed",
-        at: now(),
-        error: messageOf(cause),
-      });
-      nextNightlyAttemptAt = now() + NIGHTLY_BUSY_RETRY_MS;
-      return { ran: false, reason: "compaction_failed", threadId };
-    }
-    state.pending = { afterSeq, requestedAt: now(), reason: "nightly" };
-    state.lastCompactionReason = "nightly";
-    state.lastCompactionStatus = "requested";
-    await writeCompactState(threadId, state);
-    await kv.set(markerKey, { status: "requested", at: now() });
-    return {
-      ran: true,
-      threadId,
-      compactAt: settings.compactAt,
-      afterSeq,
-    };
-  }
-
   async function call(method, params, scope = null) {
     switch (method) {
       case "targets":
@@ -320,14 +236,6 @@ export function createDispatcher({
       case "compact":
         await requireThreadScope(params.threadId, scope);
         return compactThread(params);
-      case "updates":
-        if (scope !== null) {
-          throw new DispatchError(
-            "method_not_allowed",
-            "Эта операция недоступна клиенту.",
-          );
-        }
-        return updates(params);
       default:
         throw new DispatchError("unknown_method", "Неизвестная операция.", {
           httpStatus: 400,
@@ -594,7 +502,6 @@ export function createDispatcher({
     const settings = await readSettings();
     const thread = await getThread(params.threadId);
     const owned =
-      params.threadId === settings.dispatcherThreadId ||
       (await kv.get(`thread:${params.threadId}`)) !== undefined ||
       thread.originPluginId === pluginId;
     if (!owned) {
@@ -795,10 +702,8 @@ export function createDispatcher({
       threads: result,
       limit: params.limit,
       compaction: {
-        at: compactionSettings.compactAt,
         afterTurns: compactionSettings.compactAfterTurns,
         atContextPercent: compactionSettings.compactAtContextPercent,
-        dispatcherThreadId: compactionSettings.dispatcherThreadId,
       },
       speech:
         running === 0
@@ -1024,8 +929,7 @@ export function createDispatcher({
       }
       const thread = await getThread(params.threadId);
       const owned =
-        params.threadId === settings.dispatcherThreadId ||
-        (await kv.get(`thread:${params.threadId}`)) !== undefined ||
+          (await kv.get(`thread:${params.threadId}`)) !== undefined ||
         thread.originPluginId === pluginId;
       if (!owned) {
         throw new DispatchError(
@@ -1213,68 +1117,6 @@ export function createDispatcher({
     };
   }
 
-  async function updates(params) {
-    const settings = await readCompactionSettings();
-    const threadId = settings.dispatcherThreadId;
-    if (threadId === "") {
-      throw new DispatchError(
-        "dispatcher_not_configured",
-        "Рабочий диспетчер не настроен.",
-      );
-    }
-    if (params.afterSeq === undefined) {
-      return {
-        cursor: await lastEventSeq(threadId),
-        items: [],
-        speech: "Готово.",
-      };
-    }
-    const deadline = now() + (params.waitSeconds ?? 0) * 1000;
-    let cursor = 0;
-    for (let cycle = 0; cycle < UPDATES_MAX_CYCLES; cycle += 1) {
-      cursor = await lastEventSeq(threadId);
-      const items = await collectUpdates(threadId, params.afterSeq);
-      if (items.length > 0) {
-        for (const item of items) {
-          if (item.seq > cursor) cursor = item.seq;
-        }
-        return { cursor, items, speech: "Готово." };
-      }
-      const remaining = deadline - now();
-      if (remaining <= 0) break;
-      await delay(Math.min(UPDATES_POLL_INTERVAL_MS, remaining));
-    }
-    return { cursor, items: [], speech: "Готово." };
-  }
-
-  async function collectUpdates(threadId, afterSeq) {
-    const rows = await sdk().threads.events.list({
-      threadId,
-      afterSeq: String(afterSeq),
-      order: "asc",
-      limit: "50",
-      types: ["turn/completed"],
-    });
-    const items = [];
-    for (const completion of Array.isArray(rows) ? rows : []) {
-      const request = await lastEvent(threadId, 0, completion.seq, [
-        "client/turn/requested",
-      ]);
-      if (request === undefined) continue;
-      const initiator = request.data?.initiator;
-      if (initiator !== "system" && initiator !== "agent") continue;
-      const text = await lastAgentMessage(threadId, request.seq, completion.seq);
-      const spoken = extractSpoken(text);
-      if (spoken === null) continue;
-      items.push({
-        seq: completion.seq,
-        spoken,
-        completedAt: completion.createdAt,
-      });
-    }
-    return items;
-  }
-
   async function firstEvent(threadId, afterSeq, types) {
     const rows = await sdk().threads.events.list({
       threadId,
@@ -1425,7 +1267,7 @@ export function createDispatcher({
     };
   }
 
-  return { call, backgroundTick };
+  return { call };
 }
 
 function compactSummary(state) {
@@ -1441,7 +1283,6 @@ function compactSummary(state) {
 
 function compactionSettingsFrom(raw) {
   return {
-    compactAt: normalizeClock(raw.compactAt),
     compactAfterTurns: clampInteger(
       raw.compactAfterTurns,
       1,
@@ -1458,51 +1299,13 @@ function compactionSettingsFrom(raw) {
       typeof raw.dispatcherReminder === "string"
         ? raw.dispatcherReminder.trim()
         : DEFAULT_DISPATCHER_REMINDER,
-    dispatcherThreadId:
-      typeof raw.dispatcherThreadId === "string"
-        ? raw.dispatcherThreadId.trim()
-        : "",
   };
-}
-
-function normalizeClock(value) {
-  if (value === undefined || value === null) return DEFAULT_COMPACT_AT;
-  if (typeof value !== "string") return DEFAULT_COMPACT_AT;
-  const text = value.trim();
-  if (text === "") return "";
-  return /^([01]\d|2[0-3]):[0-5]\d$/u.test(text) ? text : DEFAULT_COMPACT_AT;
 }
 
 function clampInteger(value, min, max, fallback) {
   const number = Number(value);
   if (!Number.isSafeInteger(number)) return fallback;
   return Math.min(max, Math.max(min, number));
-}
-
-function clockMinutes(value) {
-  const [hours, minutes] = value.split(":").map((part) => Number(part));
-  return hours * 60 + minutes;
-}
-
-function minutesOfDay(date) {
-  return date.getHours() * 60 + date.getMinutes();
-}
-
-function nightlyDue(date, compactAt) {
-  return minutesOfDay(date) >= clockMinutes(compactAt);
-}
-
-function startOfClock(date, compactAt) {
-  const [hours, minutes] = compactAt.split(":").map((part) => Number(part));
-  const start = new Date(date);
-  start.setHours(hours, minutes, 0, 0);
-  return start;
-}
-
-function localDateKey(date) {
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
 }
 
 function reasoningSupported(model, level) {
