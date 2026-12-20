@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::agent::{self, Agent, AgentError};
 use crate::config::Mode;
 use crate::ha::{HaApi, HaError};
-use crate::manifest::Plan;
+use crate::manifest::{Plan, ReloadCheck, VerifyKind};
 use crate::metrics::{ApplyResult, Metrics};
 use crate::protocol::{AgentHash, DesiredFile, PROTOCOL_VERSION};
 
@@ -14,6 +14,8 @@ pub const BACKOFF_CAP: Duration = Duration::from_secs(6 * 60 * 60);
 pub const RESTART_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 pub const RESTART_DOWN_TIMEOUT: Duration = Duration::from_secs(90);
 pub const RESTART_POLL: Duration = Duration::from_secs(5);
+pub const RELOAD_ATTEMPTS: u32 = 3;
+pub const RELOAD_RETRY_DELAY: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub struct Backoff {
@@ -118,6 +120,7 @@ pub struct Syncer<A: Agent, H: HaApi> {
     restart_timeout: Duration,
     restart_down_timeout: Duration,
     restart_poll: Duration,
+    reload_retry_delay: Duration,
     restart_pending: bool,
     prune_keep: u32,
     backoff: Backoff,
@@ -149,6 +152,7 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
             restart_timeout: RESTART_TIMEOUT,
             restart_down_timeout: RESTART_DOWN_TIMEOUT,
             restart_poll: RESTART_POLL,
+            reload_retry_delay: RELOAD_RETRY_DELAY,
             restart_pending: false,
             prune_keep: crate::config::DEFAULT_PRUNE_KEEP,
             backoff: Backoff::new(),
@@ -170,6 +174,12 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
     #[must_use]
     pub fn with_restart_poll(mut self, poll: Duration) -> Self {
         self.restart_poll = poll;
+        self
+    }
+
+    #[must_use]
+    pub fn with_reload_retry_delay(mut self, delay: Duration) -> Self {
+        self.reload_retry_delay = delay;
         self
     }
 
@@ -353,16 +363,111 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
                 truncate(&detail, 256)
             )));
         }
-        for service in self.plan.reload_services(drifted) {
-            self.ha
-                .call_service(&service)
-                .await
-                .map_err(|error| Stop::Failed(format!("reload {service}: {error}")))?;
-        }
+        self.reload_and_verify(drifted).await?;
         if self.plan.needs_restart(drifted) || self.restart_pending {
             self.restart_flow(restarted).await?;
         }
         self.verify_hashes().await
+    }
+
+    async fn reload(&self, service: &str) -> Result<(), Stop> {
+        let started = Instant::now();
+        let result = self.ha.reload(service).await;
+        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        match result {
+            Ok(status) if (200..300).contains(&status) => {
+                tracing::info!(service, status, elapsed_ms, "reload called");
+                Ok(())
+            }
+            Ok(status) => {
+                tracing::error!(service, status, elapsed_ms, "reload rejected");
+                Err(Stop::Failed(format!("reload {service}: HTTP {status}")))
+            }
+            Err(error) => {
+                tracing::error!(service, error = %error, elapsed_ms, "reload request failed");
+                Err(Stop::Failed(format!("reload {service}: {error}")))
+            }
+        }
+    }
+
+    async fn reload_and_verify(&self, drifted: &BTreeSet<String>) -> Result<(), Stop> {
+        for service in self.plan.reload_services(drifted) {
+            self.reload(&service).await?;
+        }
+        let checks = self.plan.reload_checks(drifted);
+        let mut attempt = 1;
+        loop {
+            let mut missing = Vec::new();
+            let mut again: Vec<String> = Vec::new();
+            for check in &checks {
+                let absent = self.missing_after_reload(check).await?;
+                if absent.is_empty() {
+                    continue;
+                }
+                missing.extend(absent);
+                for service in &check.reload {
+                    if !again.contains(service) {
+                        again.push(service.clone());
+                    }
+                }
+            }
+            if missing.is_empty() {
+                if !checks.is_empty() {
+                    tracing::info!(attempt, checks = checks.len(), "reload result verified");
+                }
+                return Ok(());
+            }
+            let missing = missing.join(",");
+            tracing::warn!(
+                attempt,
+                missing = %truncate(&missing, 512),
+                "reloaded configuration is not visible in Home Assistant"
+            );
+            if attempt >= RELOAD_ATTEMPTS {
+                return Err(Stop::Failed(format!(
+                    "reload had no effect after {attempt} attempts: {}",
+                    truncate(&missing, 256)
+                )));
+            }
+            tokio::time::sleep(self.reload_retry_delay).await;
+            for service in &again {
+                self.reload(service).await?;
+            }
+            attempt += 1;
+        }
+    }
+
+    async fn missing_after_reload(&self, check: &ReloadCheck) -> Result<Vec<String>, Stop> {
+        match check.kind {
+            VerifyKind::Entities => {
+                let mut missing = Vec::new();
+                for name in &check.names {
+                    let entity = check.qualified(name);
+                    let exists = self
+                        .ha
+                        .entity_exists(&entity)
+                        .await
+                        .map_err(|error| Stop::Failed(format!("verify {entity}: {error}")))?;
+                    if !exists {
+                        missing.push(entity);
+                    }
+                }
+                Ok(missing)
+            }
+            VerifyKind::Services => {
+                let services = self
+                    .ha
+                    .domain_services(&check.domain)
+                    .await
+                    .map_err(|error| Stop::Failed(format!("verify {}: {error}", check.domain)))?;
+                Ok(check
+                    .names
+                    .iter()
+                    .filter(|name| !services.contains(name.as_str()))
+                    .map(|name| check.qualified(name))
+                    .collect())
+            }
+        }
     }
 
     async fn restart_flow(&self, restarted: &mut bool) -> Result<(), Stop> {
@@ -443,8 +548,8 @@ impl<A: Agent, H: HaApi> Syncer<A, H> {
             }
         };
         for service in self.plan.reload_services(drifted) {
-            if let Err(error) = self.ha.call_service(&service).await {
-                tracing::error!(service, error = %error, "rollback reload failed");
+            if self.reload(&service).await.is_err() {
+                tracing::error!(service, "rollback reload failed");
             }
         }
         if restarted && let Err(error) = self.ha.call_service("homeassistant.restart").await {
@@ -680,6 +785,9 @@ mod tests {
         down_pings: Arc<Mutex<usize>>,
         guard_state: Arc<Mutex<String>>,
         calls: Arc<Mutex<Vec<String>>>,
+        ignored_reloads: Arc<Mutex<usize>>,
+        reload_effects: BTreeMap<String, Vec<String>>,
+        loaded: Arc<Mutex<BTreeSet<String>>>,
     }
 
     impl FakeHaState {
@@ -692,6 +800,36 @@ mod tests {
                 down_pings: Arc::new(Mutex::new(0)),
                 guard_state: Arc::new(Mutex::new("off".to_owned())),
                 calls: Arc::new(Mutex::new(Vec::new())),
+                ignored_reloads: Arc::new(Mutex::new(0)),
+                reload_effects: BTreeMap::new(),
+                loaded: Arc::new(Mutex::new(BTreeSet::new())),
+            }
+        }
+
+        fn with_effect(mut self, service: &str, names: &[&str]) -> Self {
+            self.reload_effects.insert(
+                service.to_owned(),
+                names.iter().map(|name| (*name).to_owned()).collect(),
+            );
+            self
+        }
+
+        fn ignore_reloads(&self, count: usize) {
+            *self.ignored_reloads.lock().expect("ignored") = count;
+        }
+
+        fn reload(&self, service: &str) {
+            let mut ignored = self.ignored_reloads.lock().expect("ignored");
+            if *ignored > 0 {
+                *ignored -= 1;
+                return;
+            }
+            drop(ignored);
+            if let Some(names) = self.reload_effects.get(service) {
+                self.loaded
+                    .lock()
+                    .expect("loaded")
+                    .extend(names.iter().cloned());
             }
         }
 
@@ -736,6 +874,7 @@ mod tests {
                             return (axum::http::StatusCode::OK, Json(json!({})));
                         }
                         let status = if state.reload_status == 200 {
+                            state.reload(&format!("{domain}.{service}"));
                             axum::http::StatusCode::OK
                         } else {
                             axum::http::StatusCode::INTERNAL_SERVER_ERROR
@@ -748,10 +887,38 @@ mod tests {
                 "/api/states/{entity}",
                 get(
                     |State(state): State<FakeHaState>, Path(entity): Path<String>| async move {
+                        if entity.starts_with("script.")
+                            && !state.loaded.lock().expect("loaded").contains(&entity)
+                        {
+                            return (
+                                axum::http::StatusCode::NOT_FOUND,
+                                Json(json!({"message": "Entity not found."})),
+                            );
+                        }
                         let guard = state.guard_state.lock().expect("guard").clone();
-                        Json(json!({"entity_id": entity, "state": guard}))
+                        (
+                            axum::http::StatusCode::OK,
+                            Json(json!({"entity_id": entity, "state": guard})),
+                        )
                     },
                 ),
+            )
+            .route(
+                "/api/services",
+                get(|State(state): State<FakeHaState>| async move {
+                    let services: serde_json::Map<String, serde_json::Value> = state
+                        .loaded
+                        .lock()
+                        .expect("loaded")
+                        .iter()
+                        .filter_map(|name| name.strip_prefix("rest_command."))
+                        .map(|name| (name.to_owned(), json!({})))
+                        .collect();
+                    Json(json!([
+                        {"domain": "script", "services": {"reload": {}}},
+                        {"domain": "rest_command", "services": services},
+                    ]))
+                }),
             )
             .route(
                 "/api/",
@@ -806,6 +973,102 @@ mod tests {
         .with_restart_timeout(Duration::from_secs(2))
         .with_restart_down_timeout(Duration::from_secs(2))
         .with_restart_poll(Duration::from_millis(10))
+    }
+
+    const VERIFIED_MANIFEST: &str = r#"
+files:
+  - glob: "scripts.yaml"
+    reload: ["script.reload"]
+    verify: { entities: "script" }
+  - glob: "rest_commands.yaml"
+    reload: ["rest_command.reload"]
+    verify: { services: "rest_command" }
+"#;
+
+    const SCRIPTS: &[u8] = b"music_queue_build:\n  sequence: []\n";
+    const REST_COMMANDS: &[u8] = b"spotify_token:\n  url: http://192.0.2.1\n";
+
+    fn verified_syncer(ha_url: &str) -> Syncer<FakeAgent, Ha> {
+        let agent = FakeAgent::new(&[
+            ("scripts.yaml", b"old: 1\n"),
+            ("rest_commands.yaml", b"old: 1\n"),
+        ]);
+        let desired = desired(&[
+            ("scripts.yaml", SCRIPTS),
+            ("rest_commands.yaml", REST_COMMANDS),
+        ]);
+        let plan = Plan::parse(VERIFIED_MANIFEST, &desired).expect("plan");
+        Syncer::new(
+            agent,
+            Ha::new(ha_url, Token::new("test-token")).expect("ha"),
+            desired,
+            plan,
+            Arc::new(Metrics::new(Mode::Apply)),
+            Mode::Apply,
+            None,
+        )
+        .with_reload_retry_delay(Duration::from_millis(10))
+    }
+
+    fn verified_ha() -> FakeHaState {
+        FakeHaState::new()
+            .with_effect("script.reload", &["script.music_queue_build"])
+            .with_effect("rest_command.reload", &["rest_command.spotify_token"])
+    }
+
+    #[tokio::test]
+    async fn both_reloads_run_and_their_result_is_verified() {
+        let ha = verified_ha();
+        let calls = ha.calls.clone();
+        let url = start_ha(ha).await;
+        let mut syncer = verified_syncer(&url);
+        let report = syncer.cycle().await;
+        assert_eq!(report.outcome, Outcome::Applied);
+        assert_eq!(report.drift, 2);
+        assert_eq!(
+            calls.lock().expect("calls").clone(),
+            ["check_config", "script.reload", "rest_command.reload"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_without_effect_is_repeated() {
+        let ha = verified_ha();
+        ha.ignore_reloads(2);
+        let calls = ha.calls.clone();
+        let url = start_ha(ha).await;
+        let mut syncer = verified_syncer(&url);
+        let report = syncer.cycle().await;
+        assert_eq!(report.outcome, Outcome::Applied);
+        assert_eq!(
+            calls.lock().expect("calls").clone(),
+            [
+                "check_config",
+                "script.reload",
+                "rest_command.reload",
+                "script.reload",
+                "rest_command.reload",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_never_takes_effect_is_rolled_back() {
+        let ha = verified_ha();
+        ha.ignore_reloads(usize::MAX);
+        let calls = ha.calls.clone();
+        let url = start_ha(ha).await;
+        let mut syncer = verified_syncer(&url);
+        let report = syncer.cycle().await;
+        assert_eq!(report.outcome, Outcome::RolledBack);
+        let script_reloads = calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .filter(|call| *call == "script.reload")
+            .count();
+        assert_eq!(script_reloads, RELOAD_ATTEMPTS as usize + 1);
+        assert_eq!(syncer.agent.restore_calls.load(Ordering::Relaxed), 1);
     }
 
     #[tokio::test]

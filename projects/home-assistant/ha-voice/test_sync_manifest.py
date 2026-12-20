@@ -56,7 +56,7 @@ class ManifestTests(unittest.TestCase):
     def test_schema_is_exact(self):
         self.assertTrue(self.entries, "the manifest must not be empty")
         for entry in self.entries:
-            self.assertLessEqual(set(entry), {"glob", "reload", "restart"}, entry)
+            self.assertLessEqual(set(entry), {"glob", "reload", "restart", "verify"}, entry)
             self.assertIsInstance(entry["glob"], str)
             self.assertTrue(entry["glob"].strip())
             for service in entry.get("reload", []):
@@ -98,6 +98,11 @@ class ManifestTests(unittest.TestCase):
         self.assertFalse(by_glob["schedules_dashboard.yaml"].get("restart", False))
         self.assertEqual(by_glob["automations.yaml"]["reload"], ["automation.reload"])
         self.assertEqual(by_glob["custom_sentences/ru/*.yaml"]["reload"], ["conversation.reload"])
+
+    def test_scripts_and_rest_commands_verify_their_reload(self):
+        by_glob = {entry["glob"]: entry for entry in manifest_entries()}
+        self.assertEqual(by_glob["scripts.yaml"]["verify"], {"entities": "script"})
+        self.assertEqual(by_glob["rest_commands.yaml"]["verify"], {"services": "rest_command"})
 
 
 if __name__ == "__main__":

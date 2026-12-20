@@ -11,6 +11,28 @@ pub struct Entry {
     pub paths: Vec<String>,
     pub reload: Vec<String>,
     pub restart: bool,
+    pub verify: Option<ReloadCheck>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerifyKind {
+    Entities,
+    Services,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReloadCheck {
+    pub kind: VerifyKind,
+    pub domain: String,
+    pub names: Vec<String>,
+    pub reload: Vec<String>,
+}
+
+impl ReloadCheck {
+    #[must_use]
+    pub fn qualified(&self, name: &str) -> String {
+        format!("{}.{name}", self.domain)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +63,8 @@ pub enum ManifestError {
     Overlapping(String),
     #[error("invalid reload service {0}")]
     InvalidReload(String),
+    #[error("invalid verify for glob {glob}: {reason}")]
+    InvalidVerify { glob: String, reason: String },
 }
 
 #[derive(Debug, Deserialize)]
@@ -57,6 +81,17 @@ struct RawEntry {
     reload: Vec<String>,
     #[serde(default)]
     restart: bool,
+    #[serde(default)]
+    verify: Option<RawVerify>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawVerify {
+    #[serde(default)]
+    entities: Option<String>,
+    #[serde(default)]
+    services: Option<String>,
 }
 
 impl Plan {
@@ -100,11 +135,22 @@ impl Plan {
                     return Err(ManifestError::Overlapping(path.clone()));
                 }
             }
+            let verify = match raw_entry.verify {
+                Some(raw_verify) => Some(reload_check(
+                    &raw_entry.glob,
+                    raw_verify,
+                    &raw_entry.reload,
+                    &paths,
+                    desired,
+                )?),
+                None => None,
+            };
             entries.push(Entry {
                 glob: raw_entry.glob,
                 paths,
                 reload: raw_entry.reload,
                 restart: raw_entry.restart,
+                verify,
             });
         }
         for path in desired.keys() {
@@ -142,6 +188,15 @@ impl Plan {
     }
 
     #[must_use]
+    pub fn reload_checks(&self, changed: &BTreeSet<String>) -> Vec<ReloadCheck> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.paths.iter().any(|path| changed.contains(path)))
+            .filter_map(|entry| entry.verify.clone())
+            .collect()
+    }
+
+    #[must_use]
     pub fn needs_restart(&self, changed: &BTreeSet<String>) -> bool {
         self.entries
             .iter()
@@ -168,6 +223,62 @@ fn validate_glob(glob: &str) -> Result<(), ManifestError> {
         return Err(invalid("unexpected character"));
     }
     Ok(())
+}
+
+fn reload_check(
+    glob: &str,
+    raw: RawVerify,
+    reload: &[String],
+    paths: &[String],
+    desired: &BTreeMap<String, DesiredFile>,
+) -> Result<ReloadCheck, ManifestError> {
+    let invalid = |reason: &str| ManifestError::InvalidVerify {
+        glob: glob.to_owned(),
+        reason: reason.to_owned(),
+    };
+    let (kind, domain) = match (raw.entities, raw.services) {
+        (Some(domain), None) => (VerifyKind::Entities, domain),
+        (None, Some(domain)) => (VerifyKind::Services, domain),
+        _ => return Err(invalid("set exactly one of entities or services")),
+    };
+    if !is_identifier(&domain) {
+        return Err(invalid("domain must be [a-z0-9_]+"));
+    }
+    if reload.is_empty() {
+        return Err(invalid("verify needs at least one reload service"));
+    }
+    let mut names = BTreeSet::new();
+    for path in paths {
+        if let Some(file) = desired.get(path) {
+            names.extend(top_level_keys(&file.content));
+        }
+    }
+    Ok(ReloadCheck {
+        kind,
+        domain,
+        names: names.into_iter().collect(),
+        reload: reload.to_vec(),
+    })
+}
+
+#[must_use]
+pub fn top_level_keys(content: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(content)
+        .lines()
+        .filter_map(|line| {
+            let (key, rest) = line.split_once(':')?;
+            let key = key.trim_end();
+            (is_identifier(key) && (rest.is_empty() || rest.starts_with([' ', '\t'])))
+                .then(|| key.to_owned())
+        })
+        .collect()
+}
+
+fn is_identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().all(|character| {
+            character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_'
+        })
 }
 
 fn validate_reload(service: &str) -> Result<(), ManifestError> {
@@ -292,6 +403,96 @@ files:
             plan.reload_services(&changed),
             vec!["script.reload".to_owned(), "automation.reload".to_owned()]
         );
+    }
+
+    fn desired_with(files: &[(&str, &str)]) -> BTreeMap<String, DesiredFile> {
+        files
+            .iter()
+            .map(|(path, content)| {
+                (
+                    (*path).to_owned(),
+                    DesiredFile {
+                        sha256: sha256_hex(content.as_bytes()),
+                        content: content.as_bytes().to_vec(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn verify_names_come_from_top_level_keys() {
+        let desired = desired_with(&[
+            (
+                "scripts.yaml",
+                "music_queue_build:\n  alias: Queue\n  sequence: []\nother_script:\n  sequence:\n    - stop: \"x\"\n",
+            ),
+            (
+                "rest_commands.yaml",
+                "spotify_token:\n  url: http://192.0.2.1\n  payload: !secret spotify_token_payload\n",
+            ),
+            ("automations.yaml", "[]\n"),
+        ]);
+        let plan = Plan::parse(
+            r#"
+files:
+  - glob: "scripts.yaml"
+    reload: ["script.reload"]
+    verify: { entities: "script" }
+  - glob: "rest_commands.yaml"
+    reload: ["rest_command.reload"]
+    verify: { services: "rest_command" }
+  - glob: "automations.yaml"
+    reload: ["automation.reload"]
+"#,
+            &desired,
+        )
+        .expect("plan");
+        let checks = plan.reload_checks(&BTreeSet::from([
+            "scripts.yaml".to_owned(),
+            "rest_commands.yaml".to_owned(),
+            "automations.yaml".to_owned(),
+        ]));
+        assert_eq!(
+            checks,
+            vec![
+                ReloadCheck {
+                    kind: VerifyKind::Entities,
+                    domain: "script".to_owned(),
+                    names: vec!["music_queue_build".to_owned(), "other_script".to_owned()],
+                    reload: vec!["script.reload".to_owned()],
+                },
+                ReloadCheck {
+                    kind: VerifyKind::Services,
+                    domain: "rest_command".to_owned(),
+                    names: vec!["spotify_token".to_owned()],
+                    reload: vec!["rest_command.reload".to_owned()],
+                },
+            ]
+        );
+        assert!(
+            plan.reload_checks(&BTreeSet::from(["automations.yaml".to_owned()]))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn an_invalid_verify_is_rejected() {
+        let desired = desired_with(&[("scripts.yaml", "a:\n  sequence: []\n")]);
+        for manifest in [
+            "files:\n  - glob: \"scripts.yaml\"\n    reload: [\"script.reload\"]\n    verify: {}\n",
+            "files:\n  - glob: \"scripts.yaml\"\n    reload: [\"script.reload\"]\n    verify: { entities: \"script\", services: \"script\" }\n",
+            "files:\n  - glob: \"scripts.yaml\"\n    reload: [\"script.reload\"]\n    verify: { entities: \"Script\" }\n",
+            "files:\n  - glob: \"scripts.yaml\"\n    verify: { entities: \"script\" }\n",
+        ] {
+            assert!(
+                matches!(
+                    Plan::parse(manifest, &desired),
+                    Err(ManifestError::InvalidVerify { .. })
+                ),
+                "{manifest}"
+            );
+        }
     }
 
     #[test]

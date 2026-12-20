@@ -3,10 +3,12 @@ files:
     reload: ["automation.reload"]
   - glob: "scripts.yaml"
     reload: ["script.reload"]
+    verify: { entities: "script" }
   - glob: "intent_scripts.yaml"
     reload: ["intent_script.reload"]
   - glob: "rest_commands.yaml"
     reload: ["rest_command.reload"]
+    verify: { services: "rest_command" }
   - glob: "input_boolean.yaml"
     reload: ["input_boolean.reload"]
   - glob: "input_datetime.yaml"
