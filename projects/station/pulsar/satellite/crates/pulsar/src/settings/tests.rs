@@ -511,9 +511,9 @@ fn local_endpointing_defaults_on_and_persists_disabled() {
     restored.parse(s.serialize().as_bytes());
     assert!(!restored.local_endpointing);
     assert!(
-        restored.serialize().ends_with(
-            "local_endpointing=0\nmotion_allow=\nthinking_sound=Off\n"
-        )
+        restored
+            .serialize()
+            .ends_with("local_endpointing=0\nmotion_allow=\nthinking_sound=Off\n")
     );
 }
 
