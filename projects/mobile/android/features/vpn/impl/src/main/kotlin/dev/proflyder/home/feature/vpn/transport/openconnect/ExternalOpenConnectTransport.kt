@@ -43,7 +43,7 @@ internal class ExternalOpenConnectTransport(
 
     override val status: Flow<TransportStatus> = launched.flatMapLatest { started -> statusWhile(started) }
 
-    override fun installed(): Boolean = resolvable(view("${OpenConnectLink.SCHEME}://")) || openConnectApp() != null
+    override fun installed(): Boolean = openConnectApp() != null || resolvable(view("${OpenConnectLink.SCHEME}://"))
 
     override suspend fun up(request: TunnelRequest): Boolean {
         val settings = OpenConnectSettings.of(request.settings) ?: return false
