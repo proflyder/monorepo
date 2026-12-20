@@ -6,6 +6,7 @@ use wgpu as w;
 
 pub const ROWS: u32 = 6;
 pub const EVERY: f64 = 0.25;
+pub const STEADY_EVERY: f64 = 8.;
 pub const PERCENTILE: f32 = 0.98;
 const STRIDE: usize = 2;
 const PENDING: u8 = 0;
@@ -43,6 +44,7 @@ pub struct Probe {
     bgra: bool,
     state: State,
     pub at: f64,
+    every: f64,
     lut: [f32; 256],
 }
 
@@ -57,6 +59,7 @@ impl Default for Probe {
             bgra: false,
             state: State::Idle,
             at: f64::NEG_INFINITY,
+            every: EVERY,
             lut: std::array::from_fn(|i| srgb_to_linear(i as f32 / 255.)),
         }
     }
@@ -83,7 +86,11 @@ pub fn percentile(values: &mut [f32], p: f32) -> f32 {
 impl Probe {
     #[must_use]
     pub fn due(&self, now: f64) -> bool {
-        now - self.at >= EVERY
+        now - self.at >= self.every
+    }
+
+    pub fn pace(&mut self, steady: bool) {
+        self.every = if steady { STEADY_EVERY } else { EVERY };
     }
 
     pub fn prepare(&mut self, device: &w::Device, regions: &[Region], size: (u32, u32)) {
@@ -247,5 +254,19 @@ mod tests {
         let mut glow: Vec<f32> = (0..100).map(|i| if i < 40 { 0.3 } else { 0.02 }).collect();
         assert!((percentile(&mut glow, PERCENTILE) - 0.3).abs() < 1e-6);
         assert!(percentile(&mut [], PERCENTILE).abs() < 1e-6);
+    }
+
+    #[test]
+    fn steady_background_slows_the_probe() {
+        let mut p = Probe::default();
+        assert!(p.due(0.));
+        p.at = 0.;
+        assert!(p.due(EVERY));
+        p.pace(true);
+        assert!(!p.due(EVERY));
+        assert!(!p.due(STEADY_EVERY - 0.01));
+        assert!(p.due(STEADY_EVERY));
+        p.pace(false);
+        assert!(p.due(EVERY));
     }
 }

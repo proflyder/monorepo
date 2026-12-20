@@ -1,5 +1,6 @@
 use crate::layout::{StageUniform, WaveUniform};
-use wallpaper_engine::render::{bind, pipeline, uniform};
+use wallpaper_engine::render::ring::Uniform;
+use wallpaper_engine::render::{bind, pipeline};
 use wallpaper_engine::stage::Px;
 use wgpu as w;
 
@@ -24,15 +25,15 @@ pub struct Renderer {
     spill: w::RenderPipeline,
     tide: w::RenderPipeline,
     wave: w::RenderPipeline,
-    stage_buf: w::Buffer,
-    tide_buf: w::Buffer,
-    spill_buf: w::Buffer,
-    wave_buf: w::Buffer,
-    stage_bg: w::BindGroup,
-    vignette_bg: w::BindGroup,
-    tide_bg: w::BindGroup,
-    spill_bg: w::BindGroup,
-    wave_bg: w::BindGroup,
+    stage_buf: Uniform,
+    tide_buf: Uniform,
+    spill_buf: Uniform,
+    wave_buf: Uniform,
+    stage_bg: Vec<w::BindGroup>,
+    vignette_bg: Vec<w::BindGroup>,
+    tide_bg: Vec<w::BindGroup>,
+    spill_bg: Vec<w::BindGroup>,
+    wave_bg: Vec<w::BindGroup>,
 }
 
 impl Renderer {
@@ -61,16 +62,16 @@ impl Renderer {
         let spill = pipeline(device, format, SPILL, "vs_main", "fs_main", premul, list);
         let tide = pipeline(device, format, TIDE, "vs_disc", "fs_main", premul, list);
         let wave = pipeline(device, format, WAVE, "vs_main", "fs_main", premul, list);
-        let stage_buf = uniform(device, size_of::<StageUniform>() as u64, "stage");
-        let tide_buf = uniform(device, 256, "tide");
-        let spill_buf = uniform(device, 256, "spill");
-        let wave_buf = uniform(device, size_of::<WaveUniform>() as u64, "wave");
+        let stage_buf = Uniform::new(device, size_of::<StageUniform>() as u64, "stage");
+        let tide_buf = Uniform::new(device, 256, "tide");
+        let spill_buf = Uniform::new(device, 256, "spill");
+        let wave_buf = Uniform::new(device, size_of::<WaveUniform>() as u64, "wave");
         Self {
-            stage_bg: bind(device, &background, &stage_buf),
-            vignette_bg: bind(device, &vignette, &stage_buf),
-            tide_bg: bind(device, &tide, &tide_buf),
-            spill_bg: bind(device, &spill, &spill_buf),
-            wave_bg: bind(device, &wave, &wave_buf),
+            stage_bg: stage_buf.bind(|b| bind(device, &background, b)),
+            vignette_bg: stage_buf.bind(|b| bind(device, &vignette, b)),
+            tide_bg: tide_buf.bind(|b| bind(device, &tide, b)),
+            spill_bg: spill_buf.bind(|b| bind(device, &spill, b)),
+            wave_bg: wave_buf.bind(|b| bind(device, &wave, b)),
             background,
             vignette,
             spill,
@@ -83,20 +84,29 @@ impl Renderer {
         }
     }
 
-    pub fn draw(&self, queue: &w::Queue, pass: &mut w::RenderPass<'_>, frame: &Frame) {
-        queue.write_buffer(&self.stage_buf, 0, bytemuck::bytes_of(&frame.stage));
-        queue.write_buffer(&self.tide_buf, 0, bytemuck::cast_slice(frame.tide));
-        if let Some(spill) = frame.spill {
-            queue.write_buffer(&self.spill_buf, 0, bytemuck::cast_slice(spill));
-        }
-        queue.write_buffer(&self.wave_buf, 0, bytemuck::bytes_of(frame.wave));
+    pub fn submitted(&self) {
+        self.stage_buf.submitted();
+        self.tide_buf.submitted();
+        self.spill_buf.submitted();
+        self.wave_buf.submitted();
+    }
+
+    pub fn draw(&mut self, queue: &w::Queue, pass: &mut w::RenderPass<'_>, frame: &Frame) {
+        let stage = self
+            .stage_buf
+            .write(queue, bytemuck::bytes_of(&frame.stage));
+        let tide = self.tide_buf.write(queue, bytemuck::cast_slice(frame.tide));
+        let spill = frame
+            .spill
+            .map(|spill| self.spill_buf.write(queue, bytemuck::cast_slice(spill)));
+        let wave = self.wave_buf.write(queue, bytemuck::bytes_of(frame.wave));
         let (fw, fh) = (frame.size.0 as f32, frame.size.1 as f32);
         pass.set_pipeline(&self.background);
-        pass.set_bind_group(0, &self.stage_bg, &[]);
+        pass.set_bind_group(0, &self.stage_bg[stage], &[]);
         pass.draw(0..3, 0..1);
-        if frame.spill.is_some() {
+        if let Some(spill) = spill {
             pass.set_pipeline(&self.spill);
-            pass.set_bind_group(0, &self.spill_bg, &[]);
+            pass.set_bind_group(0, &self.spill_bg[spill], &[]);
             pass.draw(0..3, 0..1);
         }
         let o = frame.orb;
@@ -111,13 +121,13 @@ impl Renderer {
                 (o.h.min(fh - y0)) as u32,
             );
             pass.set_pipeline(&self.tide);
-            pass.set_bind_group(0, &self.tide_bg, &[]);
+            pass.set_bind_group(0, &self.tide_bg[tide], &[]);
             pass.draw(0..DISC_VERTICES, 0..1);
             pass.set_viewport(0., 0., fw, fh, 0., 1.);
             pass.set_scissor_rect(0, 0, frame.size.0, frame.size.1);
         }
         pass.set_pipeline(&self.vignette);
-        pass.set_bind_group(0, &self.vignette_bg, &[]);
+        pass.set_bind_group(0, &self.vignette_bg[stage], &[]);
         pass.draw(0..3, 0..1);
         let r = frame.wave.rect;
         let reach = 20. * frame.wave.params[0];
@@ -128,7 +138,7 @@ impl Renderer {
         if ex - sx >= 1. && ey - sy >= 1. {
             pass.set_scissor_rect(sx as u32, sy as u32, (ex - sx) as u32, (ey - sy) as u32);
             pass.set_pipeline(&self.wave);
-            pass.set_bind_group(0, &self.wave_bg, &[]);
+            pass.set_bind_group(0, &self.wave_bg[wave], &[]);
             pass.draw(0..3, 0..1);
             pass.set_scissor_rect(0, 0, frame.size.0, frame.size.1);
         }

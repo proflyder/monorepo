@@ -122,9 +122,9 @@ impl Wallpaper for BulbWallpaper {
         pass: &mut w::RenderPass<'_>,
         frame: &FrameContext,
     ) {
-        let Some(renderer) = self.views.get(slot) else {
+        if self.views.get(slot).is_none() {
             return;
-        };
+        }
         let v = frame.viewport;
         let geo = layout::layout(v);
         let tide = self.scene.sample(frame.scene_time, 1.);
@@ -147,7 +147,15 @@ impl Wallpaper for BulbWallpaper {
             orb: geo.orb,
             wave: &wave,
         };
-        renderer.draw(queue, pass, &draw);
+        if let Some(renderer) = self.views.get_mut(slot) {
+            renderer.draw(queue, pass, &draw);
+        }
+    }
+
+    fn submitted(&mut self, slot: usize) {
+        if let Some(renderer) = self.views.get(slot) {
+            renderer.submitted();
+        }
     }
 }
 

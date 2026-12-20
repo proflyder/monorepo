@@ -423,6 +423,12 @@ impl Adapt {
         before != self.level
     }
 
+    #[must_use]
+    pub fn holds(&self, sample: f32) -> bool {
+        sample <= LEVELS[self.level]
+            && (self.level == 0 || sample >= LEVELS[self.level - 1] * FALL_MARGIN)
+    }
+
     pub fn feed(&mut self, sample: f32, now: f64) -> bool {
         let Some(at) = self.at else {
             return self.jump(sample, now);
@@ -632,5 +638,22 @@ mod tests {
         now += 0.25;
         a.feed(LEVELS[high - 1] * 0.95, now);
         assert_eq!(a.level, high);
+    }
+
+    #[test]
+    fn holds_matches_the_hysteresis_band() {
+        let mut a = Adapt::default();
+        a.jump(0.03, 0.);
+        assert_eq!(a.level, 2);
+        assert!(a.holds(0.03));
+        assert!(a.holds(LEVELS[2]));
+        assert!(a.holds(LEVELS[1] * FALL_MARGIN));
+        assert!(!a.holds(LEVELS[2] * 1.01));
+        assert!(!a.holds(LEVELS[1] * FALL_MARGIN * 0.99));
+        let mut now = 0.;
+        for _ in 0..40 {
+            now += 8.;
+            assert!(!a.feed(0.03, now));
+        }
     }
 }

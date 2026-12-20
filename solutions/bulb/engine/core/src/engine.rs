@@ -352,6 +352,7 @@ impl Engine {
             return false;
         };
         let mut changed = false;
+        let mut holds = true;
         for (slot, y) in samples {
             if let Some(adapt) = view.adapt.get_mut(slot) {
                 changed |= if wait {
@@ -359,14 +360,20 @@ impl Engine {
                 } else {
                     adapt.feed(y, now)
                 };
+                holds &= adapt.holds(y);
             }
         }
+        view.probe.pace(holds);
         changed
     }
 
     pub fn submitted(&mut self, id: ViewId) {
         if let Some(view) = self.views.get_mut(id) {
             view.probe.submitted();
+            view.panels.submitted();
+            if let Some(loaded) = self.wallpapers.get_mut(view.wallpaper) {
+                loaded.wallpaper.submitted(view.slot);
+            }
         }
     }
 
