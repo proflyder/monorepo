@@ -532,18 +532,36 @@ test("real repo: graph fixture exists and android roots cover the app", () => {
   assert.ok(app.bazelRoots.some((root) => root.startsWith("//projects/mobile/android")));
 });
 
-test("real repo: android-app runs the APK build, tests, Android Lint and detekt in one job", () => {
+test("real repo: the Home app is three parallel units: APK, tests, lint", () => {
   const config = affected.loadConfig();
   const app = config.get("android-app");
   assert.deepEqual(app.testTargets, [
-    "//projects/mobile/android:android_tests",
+    "//projects/mobile/android/app:apk_abi_test",
+    "//projects/mobile/android/app:apk_app_distribution_test",
+    "//projects/mobile/android/app:apk_manifest_test",
+    "//projects/mobile/android/app:apk_network_inspection_test",
+    "//projects/mobile/android/app:apk_runtime_closure_test",
+  ]);
+  assert.deepEqual(app.buildTargets, ["//projects/mobile/android:app"]);
+  assert.equal(app.androidRelease, true);
+  const tests = config.get("android-app-tests");
+  assert.deepEqual(tests.testTargets, ["//projects/mobile/android:android_tests"]);
+  assert.deepEqual(tests.buildTargets, []);
+  assert.equal(tests.androidRelease, false);
+  const lint = config.get("android-app-lint");
+  assert.deepEqual(lint.testTargets, [
     "//projects/mobile/android:android_lint",
     "//projects/mobile/android:detekt",
   ]);
-  assert.deepEqual(app.buildTargets, ["//projects/mobile/android:app"]);
-  assert.deepEqual(app.bazelSdkPackages, ["cmdline-tools;23.0", "ndk;28.2.13676358"]);
-  assert.equal(config.units.some((unit) => unit.id === "android-lint"), false);
-  assert.equal(config.units.some((unit) => unit.id === "android-detekt"), false);
+  assert.deepEqual(lint.buildTargets, []);
+  assert.equal(lint.androidRelease, false);
+  for (const unit of [app, tests, lint]) {
+    assert.deepEqual(unit.bazelSdkPackages, ["cmdline-tools;23.0", "ndk;28.2.13676358"]);
+  }
+  assert.equal(
+    config.units.filter((unit) => unit.platform === "android" && unit.androidRelease).length,
+    1,
+  );
 });
 
 test("real repo: android module change selects the app unit", () => {
@@ -557,7 +575,7 @@ test("real repo: android module change selects the app unit", () => {
   );
   assert.deepEqual(
     result.routes.android.units.map((unit) => unit.id),
-    ["android-app"],
+    ["android-app", "android-app-tests", "android-app-lint"],
   );
 });
 
@@ -574,7 +592,7 @@ test("real repo: shared kotlin change selects the app unit through the graph", (
   );
   assert.deepEqual(
     result.routes.android.units.map((unit) => unit.id),
-    ["android-app", "kotlin-shared"],
+    ["android-app", "android-app-tests", "android-app-lint", "kotlin-shared"],
   );
 });
 
@@ -583,29 +601,28 @@ test("real repo: the Android-only bazelrc selects only android units", () => {
   assert.equal(result.routes.android.mode, "all");
   assert.deepEqual(
     result.routes.android.units.map((unit) => unit.id),
-    ["android-app", "kotlin-shared", "bulb-android"],
+    ["android-app", "android-app-tests", "android-app-lint", "kotlin-shared", "bulb-android"],
   );
   for (const platform of ["bazel", "python", "js", "native"]) {
     assert.deepEqual(result.routes[platform].units, [], platform);
   }
 });
 
-test("real repo: lint rule change runs every android unit including lint in android-app", () => {
+test("real repo: lint rule change runs every android unit including android-app-lint", () => {
   const config = affected.loadConfig();
   const result = routeReal(["platform/android/lint.bzl"]);
   assert.equal(result.routes.android.mode, "all");
   assert.deepEqual(
     result.routes.android.units.map((unit) => unit.id),
-    ["android-app", "kotlin-shared", "bulb-android"],
+    ["android-app", "android-app-tests", "android-app-lint", "kotlin-shared", "bulb-android"],
   );
   const entry = affected
     .matrixEntries(result, config)
-    .android.find((item) => item.id === "android-app");
+    .android.find((item) => item.id === "android-app-lint");
   assert.deepEqual(entry, {
-    id: "android-app",
-    test_targets:
-      "//projects/mobile/android:android_tests //projects/mobile/android:android_lint //projects/mobile/android:detekt",
-    build_targets: "//projects/mobile/android:app",
+    id: "android-app-lint",
+    test_targets: "//projects/mobile/android:android_lint //projects/mobile/android:detekt",
+    build_targets: "",
     artifact: "",
     artifact_name: "",
     sdk_packages: "cmdline-tools;23.0 ndk;28.2.13676358",
