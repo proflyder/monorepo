@@ -555,17 +555,46 @@ export const config = {
     {
       id: "android-app",
       platform: "android",
-      title: "projects/mobile/android (Home client: APK, tests, Android Lint, detekt)",
+      title: "projects/mobile/android (Home client: APK, APK checks, distribution build)",
       paths: ["projects/mobile/android/**"],
       bazel: {
         roots: ["//projects/mobile/android"],
         test_targets: [
-          "//projects/mobile/android:android_tests",
-          "//projects/mobile/android:android_lint",
-          "//projects/mobile/android:detekt",
+          "//projects/mobile/android/app:apk_abi_test",
+          "//projects/mobile/android/app:apk_app_distribution_test",
+          "//projects/mobile/android/app:apk_manifest_test",
+          "//projects/mobile/android/app:apk_network_inspection_test",
+          "//projects/mobile/android/app:apk_runtime_closure_test",
         ],
         build_targets: ["//projects/mobile/android:app"],
         release: true,
+        sdk_packages: ["cmdline-tools;23.0", "ndk;28.2.13676358"],
+      },
+    },
+
+    {
+      id: "android-app-tests",
+      platform: "android",
+      title: "projects/mobile/android (Home client: unit and Robolectric tests)",
+      paths: ["projects/mobile/android/**"],
+      bazel: {
+        roots: ["//projects/mobile/android"],
+        test_targets: ["//projects/mobile/android:android_tests"],
+        sdk_packages: ["cmdline-tools;23.0", "ndk;28.2.13676358"],
+      },
+    },
+
+    {
+      id: "android-app-lint",
+      platform: "android",
+      title: "projects/mobile/android (Home client: Android Lint and detekt)",
+      paths: ["projects/mobile/android/**"],
+      bazel: {
+        roots: ["//projects/mobile/android"],
+        test_targets: [
+          "//projects/mobile/android:android_lint",
+          "//projects/mobile/android:detekt",
+        ],
         sdk_packages: ["cmdline-tools;23.0", "ndk;28.2.13676358"],
       },
     },

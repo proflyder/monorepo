@@ -197,7 +197,10 @@
     симметричный; TURN добавляется конфигом `GetIceConfig` без смены клиентов.
 49. **Кэши Actions пишет только `develop`** (`warm-android`, `warm-rust` в
     `deploy-home`); PR только восстанавливают: PR-кэш не виден другим PR, но
-    занимает общий лимит 10 ГБ. Семейства разделены, `bazel fetch` не
+    занимает общий лимит 10 ГБ. Rust disk cache один (`warm`): публикация
+    образов (`_unit-publish.yml`) его только читает, своих кэшей по юниту
+    не пишет — 7 таких кэшей по ~1.8 ГБ вытесняли Android-кэш, и Android PR
+    собирался с нуля. Семейства разделены, `bazel fetch` не
     используется (тянет все toolchain), disk cache ограничен GC. APK
     собирается один раз без секретов (`google-services.json` не секрет);
     подпись и Firebase — только в `_android-release.yml` с Environment
@@ -296,8 +299,12 @@
     Подготовка и независимые проверки идут фоновыми шагами GitHub Actions
     (`background`/`wait-all`); Bazel — один вызов `bazel test --keep_going`
     на job (параллельные вызовы на один output base блокируют друг друга).
-    Android-сборка, тесты, Android Lint и detekt — один юнит `android-app`
-    и один job: компиляция и подготовка один раз. Каждая проверка доходит до
+    Home-приложение — три юнита и три параллельных job'а: `android-app`
+    (APK, `apk_*`-тесты, версия для дистрибуции), `android-app-tests`
+    (`android_tests`) и `android-app-lint` (Android Lint и detekt). APK
+    собирается под arm64, тесты и lint — под x86_64, общих действий почти
+    нет; на 4 vCPU один job без кэша шёл ~28 мин, три job'а — ~16 мин
+    (замер 2026-12, PR #568). Каждая проверка доходит до
     конца, job падает в конце со списком всех упавших (`step_report.mjs`,
     `bazel_report.mjs`). Причина: одна ошибка не прячет остальные, меньше
     runner-минут на повторную подготовку. Правила — `TESTING.md` (CI).
