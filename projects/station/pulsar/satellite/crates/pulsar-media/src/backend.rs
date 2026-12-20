@@ -1,5 +1,5 @@
 use std::ffi::{CStr, CString, c_void};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
@@ -76,8 +76,8 @@ impl Backend for GstBackend {
         self.pipes[ch.index()].addr()
     }
 
-    fn out_begin(&mut self, item: u64) -> bool {
-        let Some(fd) = self.out.begin(item) else {
+    fn out_begin(&mut self, item: u64, speech_gain: Option<Arc<AtomicU32>>) -> bool {
+        let Some(fd) = self.out.begin(item, speech_gain) else {
             return false;
         };
         self.pipes[Channel::Announce.index()].set_out_fd(fd);

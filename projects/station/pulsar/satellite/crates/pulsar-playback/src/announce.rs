@@ -59,9 +59,96 @@ pub enum OutEvent {
 
 #[derive(Default)]
 struct FeedState {
+    speech_gain: Option<Arc<AtomicU32>>,
+    limiter: Limiter,
     data: VecDeque<u8>,
     eof: bool,
     cancelled: bool,
+}
+
+impl FeedState {
+    fn pcm_gain(&self, channel_gain: f32) -> f32 {
+        let speech = self
+            .speech_gain
+            .as_ref()
+            .map_or(1.0, |g| f32::from_bits(g.load(Ordering::Relaxed)));
+        channel_gain * speech
+    }
+
+    fn writable(&self, gain: f32) -> usize {
+        let frames = self.data.len() / FRAME_BYTES;
+        if gain <= 1.0 {
+            return frames;
+        }
+        let remaining = LIMITER_BLOCK - self.limiter.offset;
+        if !self.eof && frames < remaining + LIMITER_BLOCK {
+            return 0;
+        }
+        frames.min(remaining)
+    }
+}
+
+const LIMITER_BLOCK: usize = RATE as usize / 200;
+const LIMITER_CEILING: f32 = 29204.0;
+const LIMITER_RELEASE: f32 = 0.05;
+
+#[derive(Default)]
+struct Limiter {
+    start: f32,
+    end: f32,
+    offset: usize,
+    planned: bool,
+}
+
+impl Limiter {
+    #[allow(clippy::cast_precision_loss, reason = "frame index within one block")]
+    fn level(&self, frame: usize) -> f32 {
+        self.start + (self.end - self.start) * (frame as f32 / LIMITER_BLOCK as f32)
+    }
+
+    fn plan(&mut self, data: &VecDeque<u8>, gain: f32) {
+        if self.planned {
+            return;
+        }
+        let mut bytes = data
+            .iter()
+            .copied()
+            .take(data.len() / FRAME_BYTES * FRAME_BYTES);
+        let mut peak_limit = || {
+            let mut peak = 0;
+            for _ in 0..LIMITER_BLOCK * CHANNELS as usize {
+                let (Some(lo), Some(hi)) = (bytes.next(), bytes.next()) else {
+                    break;
+                };
+                peak = peak.max(i16::from_le_bytes([lo, hi]).unsigned_abs());
+            }
+            gain.min(LIMITER_CEILING / f32::from(peak.max(1)))
+        };
+        let current = peak_limit();
+        let next = peak_limit();
+        self.start = if self.end == 0.0 {
+            current
+        } else {
+            self.end.min(current)
+        };
+        self.end = (self.start + (gain - self.start) * LIMITER_RELEASE)
+            .min(current)
+            .min(next);
+        self.planned = true;
+    }
+
+    const fn advance(&mut self, written: usize) {
+        self.offset = (self.offset + written) % LIMITER_BLOCK;
+        self.planned = self.offset != 0;
+    }
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "saturating to the i16 PCM scale"
+)]
+fn scale(sample: i16, gain: f32) -> i16 {
+    (f32::from(sample) * gain) as i16
 }
 
 #[derive(Default)]
@@ -208,10 +295,9 @@ impl<D: PcmDevice> Announce<D> {
                 self.finish(OutEvent::Failed(item), notify);
                 return;
             };
-            let (done, empty) = (
-                st.eof && st.data.len() < FRAME_BYTES,
-                st.data.len() < FRAME_BYTES,
-            );
+            let done = st.eof && st.data.len() < FRAME_BYTES;
+            let empty =
+                st.writable(st.pcm_gain(f32::from_bits(self.gain.load(Ordering::Relaxed)))) == 0;
             drop(st);
             if wrote {
                 feed.space.notify_all();
@@ -288,7 +374,8 @@ impl<D: PcmDevice> Announce<D> {
     fn write(&mut self, st: &mut FeedState) -> Result<bool, ()> {
         let mut wrote = false;
         loop {
-            let frames = st.data.len() / FRAME_BYTES;
+            let gain = st.pcm_gain(f32::from_bits(self.gain.load(Ordering::Relaxed)));
+            let frames = st.writable(gain);
             if frames == 0 {
                 return Ok(wrote);
             }
@@ -313,7 +400,9 @@ impl<D: PcmDevice> Announce<D> {
                 return Ok(wrote);
             }
             let n = frames.min(avail);
-            let gain = f32::from_bits(self.gain.load(Ordering::Relaxed));
+            if gain > 1.0 {
+                st.limiter.plan(&st.data, gain);
+            }
             let (head, tail) = st.data.as_slices();
             let head_frames = head.len() / FRAME_BYTES;
             let res = if gain == 1.0 && head_frames > 0 {
@@ -322,15 +411,30 @@ impl<D: PcmDevice> Announce<D> {
             } else {
                 self.scratch.clear();
                 let mut bytes = head.iter().chain(tail).copied().take(n * FRAME_BYTES);
-                while let (Some(lo), Some(hi)) = (bytes.next(), bytes.next()) {
-                    #[allow(clippy::cast_possible_truncation, reason = "saturating, gain 0..1")]
-                    let v = (f32::from(i16::from_le_bytes([lo, hi])) * gain) as i16;
-                    self.scratch.extend_from_slice(&v.to_le_bytes());
+                for frame in 0..n {
+                    let level = if gain > 1.0 {
+                        st.limiter.level(st.limiter.offset + frame)
+                    } else {
+                        gain
+                    };
+                    for _ in 0..CHANNELS {
+                        let (Some(lo), Some(hi)) = (bytes.next(), bytes.next()) else {
+                            break;
+                        };
+                        let v = scale(i16::from_le_bytes([lo, hi]), level);
+                        self.scratch.extend_from_slice(&v.to_le_bytes());
+                    }
                 }
                 self.device.write(&self.scratch, n)
             };
             match res {
+                Ok(0) => return Ok(wrote),
                 Ok(w) => {
+                    if gain > 1.0 {
+                        st.limiter.advance(w);
+                    } else {
+                        st.limiter = Limiter::default();
+                    }
                     st.data.drain(..w * FRAME_BYTES);
                     wrote = true;
                 }
@@ -467,7 +571,7 @@ impl Output {
         })
     }
 
-    pub fn begin(&mut self, item: u64) -> Option<RawFd> {
+    pub fn begin(&mut self, item: u64, speech_gain: Option<Arc<AtomicU32>>) -> Option<RawFd> {
         self.flush();
         let (src, sink_end) = UnixStream::pair()
             .inspect_err(|e| error!("player: announce socketpair: {e}"))
@@ -476,7 +580,13 @@ impl Output {
             .set_nonblocking(true)
             .inspect_err(|e| error!("player: announce socket: {e}"))
             .ok()?;
-        let feed = Arc::new(Feed::default());
+        let feed = Arc::new(Feed {
+            state: Mutex::new(FeedState {
+                speech_gain,
+                ..FeedState::default()
+            }),
+            space: Condvar::new(),
+        });
         let reader_feed = Arc::clone(&feed);
         let queue = self.queue_bytes;
         std::thread::Builder::new()
@@ -699,5 +809,150 @@ mod tests {
         r.push(9600);
         r.service();
         assert_eq!(r.events, [OutEvent::Failed(3)]);
+    }
+
+    #[test]
+    fn speech_gain_multiplies_the_channel_gain_live() {
+        let gain = Arc::new(AtomicU32::new(10.0_f32.powf(0.3).to_bits()));
+        let st = FeedState {
+            speech_gain: Some(Arc::clone(&gain)),
+            ..FeedState::default()
+        };
+        assert!(
+            (f32::from(scale(10000, st.pcm_gain(0.5))) - 10000.0 * 0.5 * 1.995_262).abs() <= 1.0
+        );
+        gain.store(10.0_f32.powf(-0.3).to_bits(), Ordering::Relaxed);
+        assert_eq!(scale(10000, st.pcm_gain(1.0)), 5011);
+        assert_eq!(scale(i16::MIN, st.pcm_gain(0.0)), 0);
+        assert_eq!(scale(30000, FeedState::default().pcm_gain(0.5)), 15000);
+    }
+
+    #[test]
+    #[allow(clippy::cast_possible_truncation)]
+    fn neutral_speech_gain_preserves_every_sample() {
+        let st = FeedState {
+            speech_gain: Some(Arc::new(AtomicU32::new(1.0_f32.to_bits()))),
+            ..FeedState::default()
+        };
+        for master in [1.0, 0.5] {
+            let gain = st.pcm_gain(master);
+            for s in i16::MIN..=i16::MAX {
+                assert_eq!(scale(s, gain), (f32::from(s) * master) as i16);
+            }
+        }
+    }
+
+    #[test]
+    fn limiter_anticipates_stereo_peak_and_recovers_slowly() {
+        let mut st = FeedState::default();
+        let gain = 10.0_f32.powf(0.6);
+        for right in [1000_i16, i16::MIN, 1000, 1000] {
+            for _ in 0..LIMITER_BLOCK {
+                st.data.extend(1000_i16.to_le_bytes());
+                st.data.extend(right.to_le_bytes());
+            }
+        }
+        st.limiter.plan(&st.data, gain);
+        assert_eq!(scale(1000, st.limiter.level(0)), 3981);
+        let middle = st.limiter.level(LIMITER_BLOCK / 2);
+        st.limiter.plan(&st.data, gain);
+        assert!((st.limiter.level(LIMITER_BLOCK / 2) - middle).abs() < f32::EPSILON);
+        assert!(middle < gain && middle > 1.0);
+        let boundary = st.limiter.level(LIMITER_BLOCK);
+        assert_eq!(scale(i16::MIN, boundary), -29204);
+        for n in [37, LIMITER_BLOCK - 37, LIMITER_BLOCK] {
+            st.data.drain(..n * FRAME_BYTES);
+            st.limiter.advance(n);
+            st.limiter.plan(&st.data, gain);
+            if n == 37 {
+                assert!((st.limiter.level(LIMITER_BLOCK / 2) - middle).abs() < f32::EPSILON);
+                assert_eq!(st.writable(gain), LIMITER_BLOCK - 37);
+            } else {
+                assert!((st.limiter.level(0) - boundary).abs() < f32::EPSILON);
+            }
+        }
+        assert!(st.limiter.end > boundary && st.limiter.end < 1.1);
+    }
+
+    #[test]
+    fn lowering_gain_after_peak_preserves_release_even_mid_block() {
+        let mut limiter = Limiter::default();
+        let mut data = VecDeque::new();
+        data.extend(i16::MIN.to_le_bytes());
+        data.extend(0_i16.to_le_bytes());
+        for _ in 1..3 * LIMITER_BLOCK {
+            data.extend(7000_i16.to_le_bytes());
+            data.extend(7000_i16.to_le_bytes());
+        }
+        limiter.plan(&data, 10.0_f32.powf(0.6));
+        limiter.advance(LIMITER_BLOCK);
+        data.drain(..LIMITER_BLOCK * FRAME_BYTES);
+        limiter.plan(&data, 10.0_f32.powf(0.55));
+        assert_eq!(scale(7000, limiter.level(0)), 6238);
+        let halfway = limiter.level(LIMITER_BLOCK / 2);
+        assert!(halfway > limiter.start && halfway < limiter.end);
+        limiter.advance(LIMITER_BLOCK / 2);
+        data.drain(..LIMITER_BLOCK / 2 * FRAME_BYTES);
+        limiter.plan(&data, 10.0_f32.powf(0.5));
+        assert!((limiter.level(limiter.offset) - halfway).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn changing_gain_before_peak_keeps_the_attack_boundary() {
+        let mut st = FeedState::default();
+        for right in [1000_i16, i16::MIN, 1000] {
+            for _ in 0..LIMITER_BLOCK {
+                st.data.extend(1000_i16.to_le_bytes());
+                st.data.extend(right.to_le_bytes());
+            }
+        }
+        st.limiter.plan(&st.data, 10.0_f32.powf(0.55));
+        let level = st.limiter.level(64);
+        st.data.drain(..64 * FRAME_BYTES);
+        st.limiter.advance(64);
+        let gain = 10.0_f32.powf(0.6);
+        st.limiter.plan(&st.data, gain);
+        assert_eq!(st.writable(gain), LIMITER_BLOCK - 64);
+        assert!((st.limiter.level(st.limiter.offset) - level).abs() < f32::EPSILON);
+        assert!(level > 2.8);
+        st.data.drain(..(LIMITER_BLOCK - 64) * FRAME_BYTES);
+        st.limiter.advance(LIMITER_BLOCK - 64);
+        st.limiter.plan(&st.data, gain);
+        assert_eq!(scale(i16::MIN, st.limiter.level(0)), -29204);
+    }
+
+    #[test]
+    fn short_stream_waits_for_lookahead_but_drains_final_peak() {
+        let mut st = FeedState::default();
+        st.data.extend(i16::MAX.to_le_bytes());
+        st.data.extend(0_i16.to_le_bytes());
+        st.data.push_back(1);
+        assert_eq!(st.writable(4.0), 0);
+        assert_eq!(st.writable(1.0), 1);
+        st.eof = true;
+        assert_eq!(st.writable(4.0), 1);
+        st.limiter.plan(&st.data, 4.0);
+        assert!(scale(i16::MAX, st.limiter.level(0)).abs_diff(29204) <= 1);
+    }
+
+    #[test]
+    fn boosted_speech_is_written_through_the_limiter() {
+        let mut r = Rig::new(Rig::tuning());
+        let gain = Arc::new(AtomicU32::new(2.0_f32.to_bits()));
+        r.feed.lock().speech_gain = Some(gain);
+        r.core.begin(1, Arc::clone(&r.feed));
+        {
+            let mut st = r.feed.lock();
+            for _ in 0..4 * LIMITER_BLOCK {
+                st.data.extend(20000_i16.to_le_bytes());
+                st.data.extend(20000_i16.to_le_bytes());
+            }
+            st.eof = true;
+        }
+        for _ in 0..20 {
+            r.core.service(&mut |_| {});
+        }
+        assert!(r.feed.lock().data.is_empty());
+        assert!(r.core.device.written_frames >= 4 * LIMITER_BLOCK);
     }
 }

@@ -22,7 +22,11 @@ impl Controller {
         let speech = matches!(done, Pending::Tts { .. } | Pending::Announce { .. });
         self.set_announce_speech(speech);
         pulsar_metrics::playback_started(done.playback_kind());
-        let id = self.deps.player.play(Channel::Announce, urls);
+        let id = if matches!(done, Pending::Tts { .. }) {
+            self.deps.player.play_speech(urls)
+        } else {
+            self.deps.player.play(Channel::Announce, urls)
+        };
         self.pending.insert(id, done);
     }
 
@@ -245,6 +249,7 @@ impl Controller {
             return;
         }
         info!("starting voice pipeline (wake='{phrase}')");
+        self.begin_thinking_request();
         let wake_sound = self.st.wake_sound
             && (explicit || !self.session.announcing() && !self.session.closing_earcon());
         self.wake.clear();
@@ -386,6 +391,7 @@ impl Controller {
             }
             VaEvent::Error => self.on_voice_error(data),
             VaEvent::RunEnd => {
+                self.stop_thinking_sound();
                 self.stop_streaming();
                 if !self.session.tts_played() {
                     self.finish_interaction();
@@ -445,10 +451,12 @@ impl Controller {
         if self.session.is_listening() {
             self.stop_streaming();
         }
+        self.start_thinking_sound();
         self.update_ui();
     }
 
     fn on_voice_error(&mut self, data: &HashMap<String, String>) {
+        self.stop_thinking_sound();
         let code = get(data, "code");
         if code == "duplicate_wake_up_detected" {
             info!("pipeline: another satellite answers this wake word (HA duplicate wake-up)");
@@ -477,6 +485,7 @@ impl Controller {
         let Some((dialog, url)) = self.session.take_tts() else {
             return;
         };
+        self.thinking_yields_to_answer();
         self.observe_answer_start();
         self.update_ui();
         self.play_announce(vec![url], Pending::Tts { dialog });
@@ -514,6 +523,7 @@ impl Controller {
     }
 
     pub(super) fn finish_interaction(&mut self) {
+        self.stop_thinking_sound();
         self.count_current_run();
         self.timers.cancel(Tk::FollowupWait);
         if self.session.stop_due() {

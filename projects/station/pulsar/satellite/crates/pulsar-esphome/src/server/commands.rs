@@ -259,6 +259,12 @@ impl super::Server {
                 };
                 (NumberId::MicGain, db as f32)
             }
+            k if k == key::NUMBER_SPEECH_GAIN.get() => {
+                let Some(db) = crate::speech_gain_db(v) else {
+                    return;
+                };
+                (NumberId::SpeechGain, db as f32)
+            }
             _ => return,
         };
         self.emit(ApiEvent::Number(id, v));
@@ -288,7 +294,7 @@ impl super::Server {
     fn on_select_cmd(&mut self, payload: &[u8]) {
         let m: SelectCommandRequest = decode(payload);
         let s = m.state.unwrap_or_default();
-        let (id, options, what) = match m.key.unwrap_or(0) {
+        let (id, options, what): (SelectId, &[String], &str) = match m.key.unwrap_or(0) {
             k if k == key::SELECT_ZIGBEE_MODE.get() => {
                 (SelectId::ZigbeeMode, &self.cfg.zigbee_modes, "Zigbee role")
             }
@@ -311,6 +317,11 @@ impl super::Server {
             k if k == key::SELECT_CLOCK_FACE.get() => {
                 (SelectId::ClockFace, &self.cfg.clock_faces, "clock face")
             }
+            k if k == key::SELECT_THINKING_SOUND.get() => (
+                SelectId::ThinkingSound,
+                esphome_proto::entity::thinking_sound_options(),
+                "thinking sound",
+            ),
             _ => return,
         };
         if !options.contains(&s) {
