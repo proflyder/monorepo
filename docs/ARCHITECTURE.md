@@ -115,10 +115,9 @@
 ### Секреты
 
 ```text
-GitHub Actions ──OIDC──► OpenBao jwt роли deploy-station (Environment
-                              │  Station), android-distribute / android-release /
+GitHub Actions ──OIDC──► OpenBao jwt роли android-distribute / android-release /
                               │  android-cleanup (Environment Android)
-                              │  secret/ci/deploy-station, secret/ci/android-distribute
+                              │  secret/ci/android-distribute
                               ▼
                          VPN группа ci → Traefik 443 → HA/OpenBao
 
@@ -143,20 +142,25 @@ OpenBao KV v2 secret/k8s/* ──► ESO ClusterSecretStore/openbao
 ветка <type>/<name> → PR → ci.yml (обёртка) → _ci.yml (units.mjs, reusable) → ci-ok
    → squash merge в develop
    → deploy-home.yml (push, обёртка) → _deploy-home.yml plan (units.mjs)
-        → pins job: verified digest → машинная ветка deploy/home-apps
+        → images: сборка, push 1.0.<N> + provenance в GHCR → notify-flux (Receiver)
+             → Flux image automation: setter → машинная ветка deploy/home-apps
              → Flux: ConfigMap/home-app-images → применяет workload из develop
-        → deploy-station: Pulsar через HA (Environment Station)
+        → station-updater в K3s: новая версия pulsar-firmware → HA update.install
 ```
 
 - Все приложения (scheduler/executors, wakegrant, intercom, currency-bot,
   mcp-gateway, runtime, agent-host) применяет Flux из кластера: CI не входит в VPN, не
-  читает OpenBao и не вызывает kubectl/helm. Откат — pins revert (или manifest
-  revert), не `kubectl rollout undo`; аварийная заморозка — `flux suspend`.
-- `deploy-home` содержит только `plan`, `pins`, `warm-*`, `native-release` и
-  `deploy-station` (pins и станция — общие reusable `_pin.yml` /
-  `_station-deploy.yml`, их же использует ручной `deploy-services.yml`).
-  VPN-группа `ci` (только `tcp/443` до K3s) нужна `deploy-station`
-  (`ci-pulsar`) и Android-джобам OIDC (`ci-android`).
+  читает OpenBao и не вызывает kubectl/helm. Откат — revert-коммит кода в
+  `develop` (новая версия с прежним кодом), не `kubectl rollout undo`; ручная
+  правка пина в `deploy/home-apps` перезатирается image automation при
+  следующем скане; аварийная заморозка — `flux suspend`.
+- `deploy-home` содержит только `plan`, `images` (`_unit-publish.yml`),
+  `native` (`_native.yml`) + `native-publish` (`_native-publish.yml`),
+  `notify-flux`, `warm-*`; те же reusable вызывает ручной
+  `deploy-services.yml` (только на `develop`). PR CI только собирает и
+  тестирует, прав на запись в GHCR у него нет (решение 80). Станцию обновляет
+  `station-updater` в кластере. VPN-группа `ci` (только `tcp/443` до K3s)
+  нужна Android-джобам OIDC (`ci-android`).
 - Прямой push в `develop` запрещён; merge PR = деплой затронутых юнитов.
 - CI-скачивания Maven/Google Maven/PyPI/npm у Bazel идут напрямую с раннеров,
   а Nexus — запасной путь (второе rewrite-правило) при 429/5xx/обрыве; pip/npm
@@ -176,19 +180,17 @@ Pulsar живёт в монорепозитории (`projects/station/pulsar/`)
 монорепо, без GitHub Releases и тегов. Поток:
 
 ```text
-PR CI (_native.yml, promote: false): сборка aarch64/armhf с вычисленной
-   версией (platform/ci/version.mjs), radio,
-   SHA256SUMS, проверка --version под qemu → publish-oci.sh → oras push
-   ghcr.io/proflyder/pulsar-firmware:tree-<hash> (+ provenance)
+PR CI (_native.yml): сборка aarch64/armhf с вычисленной версией
+   (platform/ci/version.mjs), radio, SHA256SUMS, проверка --version под qemu
 merge PR в develop, затрагивающего Pulsar
-   → deploy-home plan: юнит pulsar → native_units
-   → native-release: проверка tree-<hash>/provenance, теги <version> и :latest
-        на тот же digest (повторной сборки нет)
-   → deploy-station: ручной approve в Environment `Station`
-        → VPN группа ci
-        → OIDC в OpenBao: роль deploy-station → secret/ci/deploy-station
-        → HA update_entity + update.install (Firmware станции)
-        → проверка installed_version == version и 90 с стабильности
+   → deploy-home plan: юнит pulsar → native
+   → native (_native.yml): та же сборка → native-publish (_native-publish.yml) → publish-oci.sh →
+        ghcr.io/proflyder/pulsar-firmware:<version> и :latest (+ provenance)
+   → notify-flux: Receiver deploy-now → ImageRepository pulsar-firmware
+   → station-updater (Deployment в home-assistant): ImagePolicy pulsar-firmware
+        новее installed_version → HA update_entity + update.install
+        → проверка installed_version == version и 90 с стабильности;
+          откат делает supervise.sh станции (.prev), версия помечается failed
 ```
 
 - Версия вычисляется CI: база `VERSION` (`v0.6`) + число коммитов Pulsar

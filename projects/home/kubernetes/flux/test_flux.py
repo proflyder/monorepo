@@ -291,6 +291,7 @@ class Cluster(unittest.TestCase):
             "app-ha-executors", "app-ha-config-sync", "app-voice-runtime", "app-agent-host-work",
             "app-agent-host-personal",
             "app-phone-push", "app-secrets-gateway", "pve-exporter",
+            "flux-image-automation", "flux-image-policies", "app-station-updater",
         })
         sources = {
             "home-app-pins": ("GitRepository", "flux-pins"),
@@ -689,9 +690,85 @@ class Secrets(unittest.TestCase):
         for path in (
             "k8s/flux-system/git-deploy-key",
             "k8s/flux-system/settings",
+            "k8s/flux-system/git-deploy-key-write",
+            "k8s/flux-system/receiver-token",
         ):
             self.assertIn(path, catalog)
             self.assertIn(path, secrets_doc)
+
+
+class ImageAutomation(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.controllers = kustomize(HERE / "image-automation")
+        cls.policies = kustomize(HERE / "image-automation/policies")
+        cls.cluster = by_name(kustomize(HERE / "cluster"), "Kustomization")
+
+    def test_controllers_are_pinned_and_small(self):
+        deployments = by_name(self.controllers, "Deployment")
+        self.assertEqual(set(deployments), {
+            "image-reflector-controller", "image-automation-controller", "notification-controller",
+        })
+        for name, deployment in deployments.items():
+            container = deployment["spec"]["template"]["spec"]["containers"][0]
+            self.assertRegex(container["image"], rf"^ghcr\.io/fluxcd/{re.escape(name)}:v\d+\.\d+\.\d+$")
+            self.assertEqual(container["resources"]["limits"]["memory"], "256Mi", name)
+
+    def test_image_controllers_get_the_crd_role(self):
+        binding = by_name(self.controllers, "ClusterRoleBinding")["crd-controller-flux-system-image"]
+        self.assertEqual(binding["roleRef"]["name"], "crd-controller-flux-system")
+        self.assertEqual({s["name"] for s in binding["subjects"]},
+                         {"image-reflector-controller", "image-automation-controller"})
+
+    def test_every_deployed_image_has_a_policy_on_the_release_tags(self):
+        units = subprocess.run(
+            ["node", "--input-type=module", "-e",
+             "const {config}=await import(process.argv[1]);"
+             "console.log(JSON.stringify(config.units.flatMap(u=>u.deploy?.images??[])))",
+             str(ROOT / "platform/ci/units.mjs")],
+            check=True, capture_output=True, text=True,
+        )
+        expected = set(json.loads(units.stdout))
+        repos = by_name(self.policies, "ImageRepository")
+        policies = by_name(self.policies, "ImagePolicy")
+        self.assertEqual(set(repos), expected | {"pulsar-firmware"})
+        self.assertEqual(set(policies), expected | {"pulsar-firmware"})
+        firmware = policies.pop("pulsar-firmware")["spec"]
+        self.assertEqual(firmware["filterTags"]["pattern"], r"^v[0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertNotIn("digestReflectionPolicy", firmware)
+        for name, policy in policies.items():
+            self.assertEqual(repos[name]["spec"]["image"], f"ghcr.io/proflyder/{name}")
+            self.assertEqual(policy["spec"]["filterTags"]["pattern"], r"^1\.0\.[0-9]+$")
+            self.assertIn("semver", policy["spec"]["policy"])
+            self.assertEqual(policy["spec"]["digestReflectionPolicy"], "Always")
+
+    def test_automation_writes_only_the_pins_branch_with_its_own_key(self):
+        automation = by_name(self.policies, "ImageUpdateAutomation")["home-app-pins"]["spec"]
+        self.assertEqual(automation["git"]["checkout"]["ref"], {"branch": "deploy/home-apps"})
+        self.assertEqual(automation["git"]["push"], {"branch": "deploy/home-apps"})
+        self.assertEqual(automation["update"], {"path": "./pins", "strategy": "Setters"})
+        source = by_name(self.policies, "GitRepository")[automation["sourceRef"]["name"]]["spec"]
+        self.assertEqual(source["secretRef"]["name"], "flux-pins-write")
+        secrets = by_name(self.controllers, "ExternalSecret")
+        self.assertEqual(secrets["flux-pins-write-key"]["spec"]["dataFrom"][0]["extract"]["key"],
+                         "k8s/flux-system/git-deploy-key-write")
+
+    def test_receiver_reconciles_images_automation_and_pins(self):
+        receiver = by_name(self.policies, "Receiver")["deploy-now"]["spec"]
+        self.assertEqual(receiver["secretRef"]["name"], "flux-receiver-token")
+        kinds = {(r["kind"], r["name"]) for r in receiver["resources"]}
+        self.assertEqual(kinds, {
+            ("ImageRepository", "*"), ("ImageUpdateAutomation", "home-app-pins"),
+            ("GitRepository", "flux-pins-write"), ("GitRepository", "flux-pins"),
+        })
+        route = by_name(self.policies, "IngressRoute")["flux-receiver"]["spec"]["routes"][0]
+        self.assertIn("PathPrefix(`/hook/`)", route["match"])
+        self.assertEqual(route["services"][0]["name"], "webhook-receiver")
+
+    def test_policies_wait_for_the_controllers(self):
+        self.assertEqual(self.cluster["flux-image-policies"]["spec"]["dependsOn"],
+                         [{"name": "flux-image-automation"}])
+        self.assertTrue(self.cluster["flux-image-automation"]["spec"]["wait"])
 
 
 class Sync(unittest.TestCase):

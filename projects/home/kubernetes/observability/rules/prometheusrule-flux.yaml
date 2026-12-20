@@ -78,5 +78,5 @@ spec:
               customResourceState в values/prometheus.yaml) дольше 15 минут.
               Проверить ветку `deploy/home-apps` (файл pins/home-app-images.yaml),
               `mise run kubectl -- -n flux-system describe gitrepository
-              flux-pins` и последний запуск job `pins`. Приложения продолжают
+              flux-pins` и `imageupdateautomation home-app-pins`. Приложения продолжают
               работать на прежнем digest.

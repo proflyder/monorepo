@@ -72,6 +72,51 @@ bazel build -c opt //solutions/bulb/engine:Bulb.saver
 - `stopAnimation` после выхода из заставки не приходит, процесс продолжает жить и звать `animateOneFrame`. Bulb слушает `com.apple.screensaver.willstop`: если живых preview-view нет, процесс завершается (`exit(0)`, `legacyScreenSaver` перезапустит его при следующем запуске заставки), иначе освобождаются только полноэкранные view.
 - `animationTimeInterval` = `1 / render.fps`. `hasConfigureSheet` — нет, настройки только в `engine.toml`.
 
+## Самообновление
+
+Запущенный на Windows `bulb-engine run --wallpaper` раз в `update.hours`
+часов (по умолчанию 6, первая проверка через 2 минуты после старта)
+спрашивает GHCR `ghcr.io/proflyder/bulb-engine-windows`: берёт наибольший тег
+`X.Y.Z`, скачивает `SHA256SUMS` и `bulb-engine.exe`, сверяет sha256 каждого
+blob с манифестом и exe с `SHA256SUMS`, кладёт рядом `bulb-engine.exe.new`,
+переименовывает текущий в `.old`, новый на его место и пишет
+`bulb-engine.exe.release.json` (`version`, `sha256`). Раз в минуту процесс
+сравнивает размер и время изменения своего exe с теми, что были при старте, и
+при отличии запускает себя заново с теми же аргументами и выходит. Версию
+ниже записанной в `release.json` он не ставит.
+
+Испытательный срок: после замены рядом лежит `bulb-engine.exe.probation.json`
+(новая версия, прежняя запись `release.json`, счётчик стартов), `.old` не
+удаляется. Каждый старт увеличивает счётчик; если новый exe проработал 10 минут,
+файл испытания и `.old` удаляются. Если счётчик превысил 3 (exe падает на старте
+и его перезапускают), движок возвращает `.old` на место, восстанавливает прежний
+`release.json`, записывает версию в `bulb-engine.exe.rejected.json` и
+перезапускается; отклонённую версию он больше не ставит, следующую — ставит.
+
+Автообновление работает, только если запущенный exe совпадает по sha256 с
+`release.json`. Без записи или при несовпадении (ручная или dev-сборка) цикл
+обновления выключен и пишет это в лог; `bulb-engine update` выполняет его
+вручную и создаёт запись.
+
+Вручную: `bulb-engine update` (проверка, загрузка, замена; запущенный
+движок перезапустится сам в течение минуты).
+
+```toml
+[update]
+enabled = true
+hours = 6
+logon_provider = false
+```
+
+`logon_provider = true` (только на машине с logon provider): тот же цикл
+скачивает и проверяет `HomeKompLogon.dll` из
+`ghcr.io/proflyder/windows-logon-provider` и, если он отличается от
+`C:\Program Files\Home\KompLogon\HomeKompLogon.dll`, кладёт его в
+`C:\ProgramData\Home\KompLogon\staged` со `staged.json`. Горячей замены
+DLL нет: её держит LogonUI. Ставит её задача `HomeKompLogonApplyStaged`
+(SYSTEM, при загрузке) — см. README logon provider. macOS-сборка движка в
+GHCR не публикуется и не обновляется сама.
+
 ## Конфигурация
 
 Файл `bulb/engine.toml` в каталоге настроек ОС: `%APPDATA%` на Windows, `~/Library/Application Support` на macOS, `$XDG_CONFIG_HOME` или `~/.config` на Linux. Путь печатает `config-path`, другой файл задаёт `--config`. Неизвестные ключи — ошибка. Все секции необязательны.

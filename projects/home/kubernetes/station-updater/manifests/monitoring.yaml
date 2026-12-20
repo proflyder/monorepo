@@ -1,0 +1,62 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: station-updater
+  namespace: home-assistant
+  labels:
+    app.kubernetes.io/name: station-updater
+    app.kubernetes.io/part-of: home
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: station-updater
+  ports:
+    - name: metrics
+      port: 9120
+      targetPort: metrics
+      protocol: TCP
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: station-updater
+  namespace: home-assistant
+  labels:
+    app.kubernetes.io/name: station-updater
+    app.kubernetes.io/part-of: home
+spec:
+  namespaceSelector:
+    matchNames:
+      - home-assistant
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: station-updater
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: home-station-updater-alerts
+  namespace: home-assistant
+  labels:
+    app.kubernetes.io/part-of: home-observability
+spec:
+  groups:
+    - name: home-station-updater
+      rules:
+        - alert: StationFirmwareInstallFailed
+          expr: max(station_updater_failed_versions) > 0
+          for: 5m
+          labels:
+            severity: warning
+            component: station
+          annotations:
+            summary: "station-updater пометил релиз Pulsar неудачным"
+            description: >-
+              Версии из `station_updater_failed_version` не ставятся повторно,
+              пока не нажата кнопка `input_button.station_firmware_update`.
+              Смотреть логи пода `station-updater` (`install-failed`).

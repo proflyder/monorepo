@@ -12,7 +12,7 @@ use bulb_engine::host::windowed::WindowedHost;
 use bulb_engine::hud::data::Snapshot;
 use bulb_engine::hud::text::Fonts;
 use bulb_engine::lockscreen::{self, Schedule};
-use bulb_engine::{install, logfile, platform, snapshot};
+use bulb_engine::{install, logfile, platform, snapshot, update};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -72,6 +72,7 @@ enum Command {
     },
     Uninstall,
     ConfigPath,
+    Update,
 }
 
 fn config_path(path: Option<PathBuf>) -> anyhow::Result<PathBuf> {
@@ -247,6 +248,23 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
             }
         }
         Command::LockscreenSetup { remove } => platform::lock_setup(remove),
+        Command::Update => {
+            let config = load(config_arg)?;
+            let mut failed = false;
+            for (what, result) in update::run_all(config.update.logon_provider) {
+                match result {
+                    Ok(outcome) => logfile::say(&format!("{what}: {outcome:?}")),
+                    Err(e) => {
+                        failed = true;
+                        logfile::error(&format!("{what}: {e:#}"));
+                    }
+                }
+            }
+            if failed {
+                anyhow::bail!("update failed");
+            }
+            Ok(())
+        }
         #[cfg(any(windows, target_os = "macos"))]
         Command::Install { no_lockscreen } => {
             let path = config_path(config_arg)?;
@@ -273,6 +291,9 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
         } => {
             let config = load(config_arg)?;
             platform::report_memory();
+            if wallpaper && cfg!(windows) && config.update.enabled {
+                update::spawn_auto(config.update.hours, config.update.logon_provider);
+            }
             let poller = Poller::start(&config);
             let src = source(&config, silent);
             let media = config

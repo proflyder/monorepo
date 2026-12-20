@@ -1,0 +1,241 @@
+name: _unit-publish
+
+on:
+  workflow_call:
+    inputs:
+      unit:
+        description: Unit id from platform/ci/units.mjs
+        required: true
+        type: string
+      images:
+        description: Space separated image names owned by the unit (empty = no images)
+        required: false
+        default: ""
+        type: string
+      image_list:
+        description: JSON array of image names (for the per-image attestation steps)
+        required: false
+        default: "[]"
+        type: string
+      image_count:
+        description: Number of images in image_list (guards the static attestation steps)
+        required: false
+        default: 0
+        type: number
+      builder:
+        description: Image builder (bazel)
+        required: false
+        default: bazel
+        type: string
+      target_root:
+        description: Bazel package owning the <image>_image targets (bazel)
+        required: false
+        default: ""
+        type: string
+      bazel_images:
+        description: JSON map image -> Bazel package when the images live in different packages
+        required: false
+        default: ""
+        type: string
+      save_cache:
+        description: >-
+          Write the Bazel caches after the run. The caller states it (not a PR
+          and allowed to warm the shared entries); a pull request never writes.
+        required: false
+        default: false
+        type: boolean
+
+    secrets:
+      NEXUS_CI_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
+jobs:
+  publish:
+    name: publish / ${{ inputs.unit }}
+    if: github.ref == 'refs/heads/develop' && inputs.images != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+      BAZEL_EXTRA_ARGS: --platforms=//platform/bazel:linux_amd64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
+      - name: Set up mise
+        id: mise
+        background: true
+        uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b
+        with:
+          version: 2026.11.3
+          install_args: node
+          cache: true
+
+      - name: Restore the Bazel disk cache
+        id: disk-cache
+        if: inputs.images != ''
+        background: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-rust-${{ runner.os }}-${{ inputs.unit }}-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            bazel-rust-${{ runner.os }}-${{ inputs.unit }}-
+            bazel-rust-${{ runner.os }}-warm-
+            bazel-rust-${{ runner.os }}-
+
+      - uses: bazel-contrib/setup-bazel@104e3eea9447cdaa4b00d0fb46191a3985d26ab3
+        if: inputs.images != ''
+        with:
+          bazelisk-version: "1.30.0"
+          bazelisk-cache: true
+          repository-cache: false
+          cache-save: ${{ inputs.save_cache }}
+
+      - name: Restore the Bazel repository cache
+        id: bazel-repo
+        if: inputs.images != ''
+        background: true
+        uses: ./.github/actions/bazel-repository-cache
+        with:
+          key: bazel-repo-rust-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml') }}
+          restore-prefix: bazel-repo-rust-${{ runner.os }}-
+
+      - name: Configure the Nexus cache
+        id: nexus
+        background: true
+        uses: ./.github/actions/nexus-cache
+        with:
+          host: ${{ vars.NEXUS_HOST }}
+          password: ${{ secrets.NEXUS_CI_PASSWORD }}
+
+      - name: Wait for the toolchains and caches
+        wait-all:
+
+      - name: Log in to GHCR
+        if: inputs.images != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute the release tag
+        id: release
+        if: inputs.images != ''
+        run: |
+          set -euo pipefail
+          count=$(git rev-list --count --first-parent HEAD)
+          if [[ ! "$count" =~ ^[0-9]+$ || "$count" -lt 1 ]]; then
+            echo "could not count first-parent commits: '$count'" >&2
+            exit 1
+          fi
+          echo "tag=1.0.${count}" >> "$GITHUB_OUTPUT"
+          echo "- image release: \`1.0.${count}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build and push images
+        if: inputs.images != ''
+        env:
+          INPUT_UNIT: ${{ inputs.unit }}
+          INPUT_BUILDER: ${{ inputs.builder }}
+          INPUT_IMAGES: ${{ inputs.images }}
+          INPUT_TARGET_ROOT: ${{ inputs.target_root }}
+          INPUT_BAZEL_IMAGES: ${{ inputs.bazel_images || '{}' }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          platform/ci/build-images.sh \
+            --unit "$INPUT_UNIT" \
+            --builder "$INPUT_BUILDER" \
+            --images "$INPUT_IMAGES" \
+            --target-root "$INPUT_TARGET_ROOT" \
+            --bazel-images "$INPUT_BAZEL_IMAGES" \
+            --push true \
+            --tag "$RELEASE_TAG" \
+            --pushed-file "$RUNNER_TEMP/pushed.txt"
+
+      - name: Collect pushed image digests
+        id: collect
+        if: inputs.images != ''
+        env:
+          IMAGE_LIST: ${{ inputs.image_list }}
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/pushed.txt"
+          if [[ ! -s "$file" ]]; then
+            exit 0
+          fi
+          for i in 0 1 2 3; do
+            image=$(jq -r --argjson i "$i" '.[$i] // empty' <<< "$IMAGE_LIST")
+            [[ -n "$image" ]] || continue
+            digest=$(awk -F= -v image="$image" '$1 == image { print substr($0, index($0, "=") + 1); exit }' "$file")
+            echo "digest_${i}=${digest}" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Attest ${{ fromJSON(inputs.image_list)[0] }}
+        if: >-
+          inputs.images != '' &&
+          inputs.image_count > 0 &&
+          steps.collect.outputs.digest_0 != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-name: ghcr.io/proflyder/${{ fromJSON(inputs.image_list)[0] }}
+          subject-digest: ${{ steps.collect.outputs.digest_0 }}
+          push-to-registry: true
+
+      - name: Attest ${{ fromJSON(inputs.image_list)[1] }}
+        if: >-
+          inputs.images != '' &&
+          inputs.image_count > 1 &&
+          steps.collect.outputs.digest_1 != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-name: ghcr.io/proflyder/${{ fromJSON(inputs.image_list)[1] }}
+          subject-digest: ${{ steps.collect.outputs.digest_1 }}
+          push-to-registry: true
+
+      - name: Attest ${{ fromJSON(inputs.image_list)[2] }}
+        if: >-
+          inputs.images != '' &&
+          inputs.image_count > 2 &&
+          steps.collect.outputs.digest_2 != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-name: ghcr.io/proflyder/${{ fromJSON(inputs.image_list)[2] }}
+          subject-digest: ${{ steps.collect.outputs.digest_2 }}
+          push-to-registry: true
+
+      - name: Attest ${{ fromJSON(inputs.image_list)[3] }}
+        if: >-
+          inputs.images != '' &&
+          inputs.image_count > 3 &&
+          steps.collect.outputs.digest_3 != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-name: ghcr.io/proflyder/${{ fromJSON(inputs.image_list)[3] }}
+          subject-digest: ${{ steps.collect.outputs.digest_3 }}
+          push-to-registry: true
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: >-
+          inputs.images != '' &&
+          inputs.save_cache &&
+          github.ref == 'refs/heads/develop'
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-rust-${{ runner.os }}-${{ inputs.unit }}-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+

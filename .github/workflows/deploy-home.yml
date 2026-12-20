@@ -9,37 +9,10 @@ permissions:
 
 jobs:
   release:
-    concurrency:
-      group: deploy-home-plan
-      cancel-in-progress: false
     permissions:
-      actions: read
-      contents: write
+      contents: read
       packages: write
       id-token: write
       attestations: write
-      pull-requests: read
     uses: ./.github/workflows/_deploy-home.yml
-    with:
-      mode: push
     secrets: inherit
-
-  deploy-station:
-    needs: release
-    if: >-
-      !cancelled() &&
-      needs.release.outputs.station == 'true' &&
-      needs.release.outputs.pulsar_version != ''
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/_station-deploy.yml
-    with:
-      version: ${{ needs.release.outputs.pulsar_version }}
-      label: push
-    secrets:
-      VPN_SERVER: ${{ secrets.VPN_SERVER }}
-      VPN_CERT_P12_B64: ${{ secrets.VPN_CERT_P12_B64 }}
-      VPN_CERT_PASSWORD: ${{ secrets.VPN_CERT_PASSWORD }}
-      OPENBAO_ADDR: ${{ secrets.OPENBAO_ADDR }}
-      OPENBAO_ROLE: ${{ secrets.OPENBAO_ROLE }}

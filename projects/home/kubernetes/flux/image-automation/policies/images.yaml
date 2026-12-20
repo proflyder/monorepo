@@ -1,0 +1,446 @@
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: agent-host
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/agent-host
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: agent-host
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: agent-host
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: currency-bot
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/currency-bot
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: currency-bot
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: currency-bot
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: ha-bridge
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/ha-bridge
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: ha-bridge
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: ha-bridge
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: ha-config-sync
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/ha-config-sync
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: ha-config-sync
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: ha-config-sync
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: ha-control
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/ha-control
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: ha-control
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: ha-control
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: ha-scenario
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/ha-scenario
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: ha-scenario
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: ha-scenario
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: health-exporter
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/health-exporter
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: health-exporter
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: health-exporter
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: home-deploy
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/home-deploy
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: home-deploy
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: home-deploy
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: intercom
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/intercom
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: intercom
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: intercom
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: mcp-gateway
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/mcp-gateway
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: mcp-gateway
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: mcp-gateway
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: phone-push
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/phone-push
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: phone-push
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: phone-push
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: scheduler
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/scheduler
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: scheduler
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: scheduler
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: secrets-gateway
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/secrets-gateway
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: secrets-gateway
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: secrets-gateway
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: voice-proxy
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/voice-proxy
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: voice-proxy
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: voice-proxy
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: wakegrant
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/wakegrant
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: wakegrant
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: wakegrant
+  filterTags:
+    pattern: '^1\.0\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=1.0.0 <1.1.0'
+  digestReflectionPolicy: Always
+  interval: 10m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: pulsar-firmware
+  namespace: flux-system
+  labels:
+    proflyder.dev/image-set: home-apps
+spec:
+  image: ghcr.io/proflyder/pulsar-firmware
+  interval: 10m
+  timeout: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: pulsar-firmware
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: pulsar-firmware
+  filterTags:
+    pattern: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+  policy:
+    semver:
+      range: '>=0.0.0'

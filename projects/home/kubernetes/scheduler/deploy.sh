@@ -2,8 +2,6 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
-# shellcheck source=platform/ci/prebuilt-digests.sh
-source "$ROOT/platform/ci/prebuilt-digests.sh"
 # shellcheck source=platform/deploy/resolve.sh
 source "$ROOT/platform/deploy/resolve.sh"
 NS=home-assistant
@@ -153,15 +151,11 @@ image_var() {
   esac
 }
 
-# Build only the images that are not already resolved. CI promotes the digests a
-# green pull request already built (PREBUILT_DIGESTS) and the regression test
-# pins them via the *_IMAGE variables, so neither path runs Bazel here. With
-# DEPLOY_NO_BUILD=1 the build is disabled entirely.
 if $BUILD; then
   build_needed=false
   for image in scheduler ha-bridge ha-control ha-scenario home-deploy; do
     var=$(image_var "$image")
-    if [[ -n "${!var:-}" || -n "$(prebuilt_digest "$image")" ]]; then
+    if [[ -n "${!var:-}" ]]; then
       continue
     fi
     build_needed=true
@@ -173,7 +167,7 @@ if $BUILD; then
         //projects/home/kubernetes/scheduler:images \
         --platforms=//platform/bazel:linux_amd64 )
   else
-    echo "== all scheduler images are pre-resolved/prebuilt; skipping Bazel build"
+    echo "== all scheduler images are pre-resolved; skipping Bazel build"
   fi
 fi
 
@@ -203,7 +197,7 @@ push_tag() {
 }
 
 resolve_image() {
-  local name=$1 var override prebuilt layout digest tag repo
+  local name=$1 var override layout digest tag repo
   var=$(image_var "$name")
   override=${!var:-}
   layout="$ROOT/bazel-bin/projects/home/kubernetes/scheduler/${name}_image"
@@ -213,22 +207,8 @@ resolve_image() {
     echo "== image ${name}: ${override} (pre-resolved)"
     return
   fi
-  prebuilt=$(prebuilt_digest "$name")
-  if [[ -n "$prebuilt" ]]; then
-    # Promoted from the PR build: never build, push or re-tag here. deploy-home
-    # already attached the commit/develop tags to this exact digest.
-    set_image_ref "$name" "${IMAGE_REGISTRY}/${name}@${prebuilt}"
-    echo "== image ${name}: prebuilt ${IMAGE_REGISTRY}/${name}@${prebuilt}"
-    return
-  fi
   if [[ "$DEPLOY_NO_BUILD" == "1" ]]; then
-    # Every image this script needs is resolved by deploy-home's promotion:
-    # its own images from the current tree and the sibling workloads from the
-    # newest verified build in history. A gap is a CI/promotion problem, never
-    # a reason to compile here.
-    echo "no promoted digest for '$name': PR CI did not publish it and the history" >&2
-    echo "search did not find a verified build. DEPLOY_NO_BUILD=1 forbids building it" >&2
-    echo "on the deployment runner (DECISIONS 36)." >&2
+    echo "no image for '$name': DEPLOY_NO_BUILD=1 requires $var" >&2
     exit 1
   fi
   [[ -d "$layout" ]] || {

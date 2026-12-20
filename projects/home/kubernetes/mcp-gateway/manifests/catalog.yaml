@@ -988,6 +988,95 @@ services:
       allowed: false
     description: Устанавливает и обновляет HelmRelease.
 
+  - id: flux-image-reflector-controller
+    title: Flux Image Reflector Controller
+    group: Платформа
+    aliases:
+      ru: [сканер образов, flux образы]
+      en: [image-reflector-controller, flux image reflector]
+    kind: k8s
+    namespace: flux-system
+    workload:
+      kind: Deployment
+      name: image-reflector-controller
+    containers: [manager]
+    signals:
+      - promql: kube_deployment_status_replicas_available{namespace="flux-system",deployment="image-reflector-controller"} < 1
+        meaning: Flux не видит новые теги образов
+        status: true
+    logs:
+      source: pods
+    restart:
+      allowed: false
+    description: Сканирует реестры и вычисляет ImagePolicy.
+
+  - id: flux-image-automation-controller
+    title: Flux Image Automation Controller
+    group: Платформа
+    aliases:
+      ru: [автообновление образов, flux автоматизация]
+      en: [image-automation-controller, flux image automation]
+    kind: k8s
+    namespace: flux-system
+    workload:
+      kind: Deployment
+      name: image-automation-controller
+    containers: [manager]
+    signals:
+      - promql: kube_deployment_status_replicas_available{namespace="flux-system",deployment="image-automation-controller"} < 1
+        meaning: Flux не обновляет теги образов в Git
+        status: true
+    logs:
+      source: pods
+    restart:
+      allowed: false
+    description: Записывает новые теги образов в Git по ImageUpdateAutomation.
+
+  - id: flux-notification-controller
+    title: Flux Notification Controller
+    group: Платформа
+    aliases:
+      ru: [уведомления flux, flux вебхуки]
+      en: [notification-controller, flux notifications]
+    kind: k8s
+    namespace: flux-system
+    workload:
+      kind: Deployment
+      name: notification-controller
+    containers: [manager]
+    signals:
+      - promql: kube_deployment_status_replicas_available{namespace="flux-system",deployment="notification-controller"} < 1
+        meaning: Flux не принимает вебхуки и не шлёт события
+        status: true
+    logs:
+      source: pods
+    restart:
+      allowed: false
+    description: Принимает вебхуки реестра и рассылает события Flux.
+
+  - id: station-updater
+    title: Station Updater
+    group: Голос
+    aliases:
+      ru: [обновление колонки, апдейтер станции]
+      en: [station-updater, station updater]
+    kind: k8s
+    namespace: home-assistant
+    workload:
+      kind: Deployment
+      name: station-updater
+    containers: [updater]
+    signals:
+      - promql: kube_deployment_status_replicas_available{namespace="home-assistant",deployment="station-updater"} < 1
+        meaning: колонка не получает новые релизы Pulsar
+        status: true
+    logs:
+      source: pods
+    restart:
+      allowed: true
+      warning: "Версия Pulsar, помеченная неудачной, будет установлена повторно."
+    description: Ставит новый релиз Pulsar на колонку через Home Assistant.
+
   - id: coredns
     title: CoreDNS
     group: Платформа

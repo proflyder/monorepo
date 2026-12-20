@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 
 export const BASE_PATTERN = /^(v)?(\d+)\.(\d+)(?:\.(\d+))?$/;
 export const VERSION_PATTERN = /^v?\d+\.\d+\.\d+$/;
-export const VERSION_ANNOTATION = "org.opencontainers.image.version";
 
 export function parseBase(text) {
   const raw = String(text ?? "").trim();
@@ -99,23 +98,6 @@ export function resolveVersion({ unit, exec, cwd = process.cwd(), released = fal
   return { ...computeVersion(baseText, count), baseText: baseText.trim(), baseFile };
 }
 
-export function publishedVersion(exec, reference) {
-  const text = exec("crane", ["manifest", String(reference || "")]);
-  let manifest;
-  try {
-    manifest = JSON.parse(text);
-  } catch (error) {
-    throw new Error(`cannot parse the manifest of ${reference}: ${error.message}`);
-  }
-  const value = String(manifest?.annotations?.[VERSION_ANNOTATION] || "").trim();
-  if (!VERSION_PATTERN.test(value)) {
-    throw new Error(
-      `${reference} has no usable ${VERSION_ANNOTATION} annotation (got '${value}')`,
-    );
-  }
-  return value;
-}
-
 function realExec(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: options.cwd,
@@ -142,15 +124,11 @@ async function nativeUnit(id) {
 }
 
 function parseArgs(argv) {
-  const args = { unit: "", published: "", json: false, githubOutput: false, released: false };
+  const args = { unit: "", json: false, githubOutput: false, released: false };
   for (let index = 0; index < argv.length; index += 1) {
     switch (argv[index]) {
       case "--unit":
         args.unit = argv[index + 1];
-        index += 1;
-        break;
-      case "--published":
-        args.published = argv[index + 1];
         index += 1;
         break;
       case "--released":
@@ -166,8 +144,8 @@ function parseArgs(argv) {
         throw new Error(`unknown argument '${argv[index]}'`);
     }
   }
-  if (!args.unit && !args.published) {
-    throw new Error("--unit <id> or --published <oci reference> is required");
+  if (!args.unit) {
+    throw new Error("--unit <id> is required");
   }
   return args;
 }
@@ -175,11 +153,6 @@ function parseArgs(argv) {
 export async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   const exec = realExec;
-  if (args.published) {
-    const version = publishedVersion(exec, args.published);
-    emit(`version=${version}`, args);
-    return 0;
-  }
   const unit = await nativeUnit(args.unit);
   const result = resolveVersion({ unit, exec, released: args.released });
   if (args.json) {

@@ -206,9 +206,9 @@ python3 -m unittest discover -s . -p 'test_*.py' -v
 | `pull_request` в `develop` | `ci.yml` (публикует `ci-ok`) | `_ci.yml` |
 | `workflow_dispatch` (все юниты) | `ci-manual.yml` | `_ci.yml` |
 | `workflow_dispatch` (Android-релиз) | `android-release.yml` | `_android.yml` + `_android-release.yml` |
-| `push` в `develop` | `deploy-home.yml` | `_deploy-home.yml` → `_pin.yml`, `_native.yml`, `_station-deploy.yml` |
-| `workflow_dispatch` (допин develop) | `deploy-home-manual.yml` | `_deploy-home.yml` |
-| `workflow_dispatch` (пересборка) | `deploy-services.yml` | `_unit.yml`, `_pin.yml`, `_native.yml`, `_station-deploy.yml` |
+| `push` в `develop` | `deploy-home.yml` | `_deploy-home.yml` → `_unit-publish.yml`, `_native.yml` + `_native-publish.yml` |
+| `workflow_dispatch` (Flux сейчас) | `deploy-now.yml` | composite `flux-receiver` |
+| `workflow_dispatch` (пересборка, только `develop`) | `deploy-services.yml` | `_unit-publish.yml`, `_native.yml` + `_native-publish.yml` |
 | `schedule` (уборка) | `cleanup.yml` | `_cleanup.yml` |
 | `workflow_dispatch` (уборка, dry run) | `cleanup-manual.yml` | `_cleanup.yml` |
 
@@ -218,7 +218,7 @@ Push в `develop` CI не запускает: туда попадают толь
 
 Ровно одно событие в `on:`; reusable — только `_*.yml` с `workflow_call`, без
 ветвления по `github.event_name` (явные inputs `mode`, `dry_run`,
-`same_repository`, `distribution`, `save_cache`). Новый триггер — новый тонкий
+`publish`, `distribution`, `save_cache`). Новый триггер — новый тонкий
 файл, вызывающий существующий `_*.yml`; общие шаги — composite action в
 `.github/actions/<name>/`. Проверка — `workflowTriggerProblems`
 (`mise run ci:units`).
@@ -284,10 +284,12 @@ Push в `develop` CI не запускает: туда попадают толь
 | Платформа | Reusable | Что делает |
 |---|---|---|
 | android | `_android.yml` | один `bazel test --keep_going`: APK, тесты, Android Lint, detekt (`android-app`); JNI `.so` и APK-фикстура Bulb (`bulb-android`); отчёт по видам проверок; APK artifact |
-| unit | `_unit.yml` | `kind=bazel` (один `bazel test --keep_going` + отчёт) / `python`, затем образы, push `tree-<hash>` и attestation в том же job |
+| unit | `_unit.yml` | `kind=bazel` (один `bazel test --keep_going` + отчёт) / `python`, затем сборка образов без push; только `contents: read` |
+| unit publish | `_unit-publish.yml` | только develop: сборка и push образов `1.0.<N>` + attestation (`packages`/`attestations: write`) |
 | python | `_python.yml` | все затронутые Python-юниты одним job |
 | js | `_js.yml` | `node --test`, без npm |
-| native | `_native.yml` | кросс-сборка, `SHA256SUMS`, release-shaped `tree-<hash>` |
+| native | `_native.yml` | кросс-сборка, `SHA256SUMS`, artifact; ничего не публикует |
+| native publish | `_native-publish.yml` | только develop: `publish-oci.sh` с тегами версии из artifact того же прогона + attestation |
 | quality | `_quality.yml` | audit, lint:comments, static (включая сверку workload'ов манифестов с каталогом отчёта и namespace-гейт Flux-каталогов), ci:units, test:ci, shellcheck, actionlint, Gitleaks — параллельно, всегда; падает со списком всех упавших |
 
 Затронутость:
@@ -345,36 +347,18 @@ Maven-часть `MODULE.bazel`).
 
 `ci-ok` (`if: always()`) — единственный required check `develop`: зелёный,
 только если все зависимые job'ы `success` или законно `skipped`
-(`platform/ci/ci_gate.mjs`). `deploy-home` ничего не собирает: `pins`
-продвигает проверенные `tree-<hash>` и коммитит digest'ы в `deploy/home-apps`,
-`native-release` ставит релизные теги, `deploy-station` ставит версию после
-approve (решения 36, 54, 55). `deploy-station` — job вызывающих файлов
-(`deploy-home.yml`, `deploy-home-manual.yml`), а не `_deploy-home.yml`:
-группа `deploy-home-plan` стоит на job `release` (plan, pins,
-native-release, warm-*), поэтому ожидание approve держит только
-`deploy-home-station` и не блокирует следующие merge. Порядок записей в
-`deploy/home-apps` держит `deploy-home-plan`: в нём одновременно идёт один
-`release`, ожидающий не больше одного (более новый заменяет старый), а
-внутри запуска `pins` идёт с `max-parallel: 1`; сама запись — fetch, правка,
-push без force с повтором (`pins.mjs`). Релиз native-юнита запускают только его
-собственные пути (`publish_when`, иначе `paths`); общие входы пересобирают и
-тестируют юнит без публикации. Job `native / version guard` в `_ci.yml`
-проверяет до merge, что вычисленная версия ещё не занята другим содержимым
-(`promote.mjs`, `verifyReleaseVersion`).
-
-База диффа `deploy-home` (`platform/ci/deploy_base.mjs`) — `head_sha`
-последнего успешного push-запуска `deploy-home.yml` на `develop`, а не
-`github.event.before`: группа `deploy-home-plan` отменяет ожидающий запуск при
-следующем merge, и его изменения иначе терялись бы. Поэтому юнит из
-отменённого деплоя попадает в дифф следующего merge, который его не
-трогал, и `tree-<hash>` нового коммита для него нет. Push-режим `pins`
-(`promote.mjs`, `resolveUnitHistory`) тогда берёт ближайший в
-first-parent истории `develop` коммит с собранным `tree-<hash>` всех
-образов юнита, если дифф от него до деплоя не роутится в юнит; иначе
-отказ, как раньше. Ручной
-`deploy-home-manual.yml` базой не служит — он частичный. Нет успешного
-запуска или API недоступен — `event.before`; база не предок HEAD или
-невалидна — `--all`. Job `plan` поэтому требует `actions: read`.
+(`platform/ci/ci_gate.mjs`). PR CI ничего не публикует. `deploy-home` на push в `develop`:
+`plan` роутит `github.event.before..sha` (`affected.mjs`; неизвестная база или
+ошибка роутинга — все юниты) и описывает матрицу через `rebuild.mjs`;
+`images` (`_unit-publish.yml`) собирает затронутые образы и
+публикует `1.0.<N>` с provenance; `native` (`_native.yml`) и `native-publish`
+(`_native-publish.yml`) собирают native-юниты, чьи собственные пути (`publish_when`, иначе `paths`)
+изменились, и публикует теги версии; `notify-flux` зовёт Receiver. Образы
+в `deploy/home-apps` пишет Flux image automation, станцию обновляет
+`station-updater` (решения 54, 76, 77, 79). У `deploy-home` нет
+concurrency-группы: каждый merge собирает свой набор, версии разных merge
+не совпадают, Flux берёт наибольшую. Общие входы пересобирают и тестируют
+native-юнит в PR без публикации.
 
 ### Локальное воспроизведение
 

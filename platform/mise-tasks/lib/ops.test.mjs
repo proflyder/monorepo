@@ -109,11 +109,11 @@ test("ops: deployCommand sends only the unit list", () => {
   assert.deepEqual(command.args, [
     "workflow",
     "run",
-    "deploy-home-manual.yml",
+    "deploy-now.yml",
     "--ref",
     "develop",
     "-f",
-    "units=scheduler",
+    "unit=scheduler",
   ]);
 });
 
@@ -121,8 +121,8 @@ test("ops: deploy plan names the namespace and the exact gh command", () => {
   const text = deployPlanLines({ units: [scheduler] }).join("\n");
   assert.ok(text.includes("namespace home-assistant"));
   assert.ok(text.includes("Flux workloads scheduler"));
-  assert.ok(text.includes("pins → Flux"));
-  assert.ok(text.includes("gh workflow run deploy-home-manual.yml --ref develop -f units=scheduler"));
+  assert.ok(text.includes("image automation"));
+  assert.ok(text.includes("gh workflow run deploy-now.yml --ref develop -f unit=scheduler"));
 });
 
 test("ops: deploy --dry-run prints the command and never dispatches", async () => {
@@ -131,7 +131,7 @@ test("ops: deploy --dry-run prints the command and never dispatches", async () =
   const code = await runDeploy(["scheduler", "--dry-run"], { spawn, stdout, stderr: buffer() });
   assert.equal(code, 0);
   assert.equal(spawn.calls.length, 0);
-  assert.ok(stdout.text().includes("gh workflow run deploy-home-manual.yml"));
+  assert.ok(stdout.text().includes("gh workflow run deploy-now.yml"));
   assert.ok(stdout.text().includes("dry-run: not dispatching"));
 });
 
@@ -151,7 +151,7 @@ test("ops: deploy --yes dispatches and resolves the run id", async () => {
   assert.deepEqual(spawn.calls[0].args.slice(0, 3), [
     "workflow",
     "run",
-    "deploy-home-manual.yml",
+    "deploy-now.yml",
   ]);
   assert.ok(stdout.text().includes("run 42: queued"));
 });

@@ -2,14 +2,14 @@
 set -euo pipefail
 
 REGISTRY="ghcr.io/proflyder"
-TREE_TAG_RE='^tree-[0-9a-f]{40}$'
+RELEASE_TAG_RE='^[0-9]+\.[0-9]+\.[0-9]+$'
 DIGEST_RE='^sha256:[0-9a-f]{64}$'
 
 usage() {
   cat >&2 <<'EOF'
 usage: build-images.sh --unit <id> --builder bazel --images "<a b>" \
   [--target-root <//pkg>] [--bazel-images <json>] \
-  --push <true|false> [--tree-tag <tree-hash>] [--pushed-file <path>]
+  --push <true|false> [--tag <X.Y.Z>] [--pushed-file <path>]
 EOF
   exit 2
 }
@@ -20,7 +20,7 @@ images=""
 target_root=""
 bazel_images="{}"
 push="false"
-tree_tag=""
+release_tag=""
 pushed_file="${RUNNER_TEMP:-/tmp}/pushed.txt"
 
 while [[ $# -gt 0 ]]; do
@@ -31,7 +31,7 @@ while [[ $# -gt 0 ]]; do
     --target-root) target_root=${2:-}; shift 2 ;;
     --bazel-images) bazel_images=${2:-}; shift 2 ;;
     --push) push=${2:-}; shift 2 ;;
-    --tree-tag) tree_tag=${2:-}; shift 2 ;;
+    --tag) release_tag=${2:-}; shift 2 ;;
     --pushed-file) pushed_file=${2:-}; shift 2 ;;
     *) echo "unknown argument: $1" >&2; usage ;;
   esac
@@ -47,8 +47,8 @@ case "$push" in
   *) echo "--push must be true or false, got '$push'" >&2; exit 2 ;;
 esac
 if [[ "$push" == "true" ]]; then
-  [[ "$tree_tag" =~ $TREE_TAG_RE ]] || {
-    echo "refusing to push without a full tree tag: '$tree_tag'" >&2
+  [[ "$release_tag" =~ $RELEASE_TAG_RE ]] || {
+    echo "refusing to push without a release tag X.Y.Z: '$release_tag'" >&2
     exit 2
   }
 fi
@@ -76,9 +76,9 @@ push_bazel_image() {
     --repository "$repo" \
     --target "$target" \
     --digest "$digest" \
-    --tag "$tree_tag"
+    --tag "$release_tag"
   record "$image" "$digest"
-  summary "- \`${image}\`: \`${repo}@${digest}\` (\`${tree_tag}\`)"
+  summary "- \`${image}\`: \`${repo}@${digest}\` (\`${release_tag}\`)"
 }
 
 build_bazel_image() {
