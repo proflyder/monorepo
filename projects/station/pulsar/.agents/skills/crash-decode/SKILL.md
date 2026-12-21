@@ -1,40 +1,41 @@
 ---
 name: crash-decode
 description: >-
-  Расшифровка краш-отчёта pulsar (=== CRASH) в строки исходников через addr2line и pulsar.debug. Ключевые слова: crash, SIGSEGV, backtrace, addr2line, pulsar.debug, symbolize, crash report, fp chain.
+  Decoding a pulsar crash report (=== CRASH) into source lines through addr2line and pulsar.debug. Keywords: crash, SIGSEGV, backtrace, addr2line, pulsar.debug, symbolize, crash report, fp chain.
 ---
 
-# Расшифровка краша
+# Decoding a crash
 
-Контракт (non-PIE, абсолютные адреса, `.debug` той же сборки) — `docs/development.md`,
-«Диагностика». Формат отчёта — `satellite/crates/pulsar/src/crash.rs` (заголовок и запись полей в
-обработчике). Станцию не трогаем: отчёт читаем из лога.
+The contract (non-PIE, absolute addresses, the `.debug` of the same build) is `docs/development.md`,
+"Diagnostics". The report format is `satellite/crates/pulsar/src/crash.rs` (the header and the field
+writes in the handler). Do not touch the station: read the report from the log.
 
-## 1. Найти отчёт
+## 1. Find the report
 
-`=== CRASH` в `tools/station.sh <станция> log N` (лог демона) или `test-log N` (лог тестового
-экземпляра), под `station-test`, только чтение; либо в `/tmp/pulsar.log`. Лог ротируется: старый
-отчёт может лежать в `/tmp/pulsar.log.1`.
+`=== CRASH` in `tools/station.sh <station> log N` (the daemon log) or `test-log N` (the test
+instance's log), under `station-test`, read-only; or in `/tmp/pulsar.log`. The log rotates: an old
+report may be in `/tmp/pulsar.log.1`.
 
-## 2. Взять debug-файл той же сборки
+## 2. Take the debug file of the same build
 
-- Релиз: ассет `pulsar-<arch>.debug` того тега, который показывает `pulsar --version`.
-- Локально: `satellite/build/<arch>/pulsar.debug` **того же коммита**.
+- Release: the asset `pulsar-<arch>.debug` of the tag that `pulsar --version` shows.
+- Locally: `satellite/build/<arch>/pulsar.debug` **of the same commit**.
 
-## 3. Сверка
+## 3. Check
 
-`nm pulsar.debug | grep ' T pulsar_crash_handler$'` должен дать адрес = `handler=` из отчёта. Не
-совпал — другая сборка, расшифровка бессмысленна: найти правильный `.debug`.
+`nm pulsar.debug | grep ' T pulsar_crash_handler$'` must give an address = `handler=` from the
+report. No match means a different build and decoding is pointless: find the right `.debug`.
 
-## 4. Расшифровка
+## 4. Decode
 
-`addr2line -f -C -e pulsar.debug <адреса>`, адреса — из строк отчёта (какие поля есть на какой
-архитектуре — в заголовке `crash.rs`): `pc`, `lr` и, где есть, цепочка `fp:`.
+`addr2line -f -C -e pulsar.debug <addresses>`, the addresses from the report lines (which fields
+exist on which architecture is in the `crash.rs` header): `pc`, `lr` and, where present, the `fp:`
+chain.
 
-Если host-`addr2line` не распознаёт архитектуру — `llvm-addr2line` или `<triple>-addr2line` с теми же
-флагами.
+If the host `addr2line` does not recognize the architecture, use `llvm-addr2line` or
+`<triple>-addr2line` with the same flags.
 
-## 5. Результат
+## 5. Result
 
-Сводка: сигнал, `addr` (адрес обращения), стек функций с `файл:строка`, версия сборки. Правка кода —
-только если пользователь просит.
+A summary: the signal, `addr` (the faulting address), the function stack with `file:line`, the build
+version. Edit code only if the user asks.
