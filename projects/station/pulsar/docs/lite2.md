@@ -1,49 +1,49 @@
-# Лайт 2 (`plum`)
+# Lite 2 (`plum`)
 
-Станция мейнтейнера, данные авторитетны. Железо —
-[вики](https://hackalice.me/devices/station-lite2/); здесь только то, чего там нет
-([AGENTS.md, «Документация»](../AGENTS.md#документация)).
+The maintainer's station, authoritative data. Hardware is on the
+[wiki](https://hackalice.me/devices/station-lite2/); only what it lacks is here
+([AGENTS.md, "Documentation"](../AGENTS.md#documentation)).
 
-## Userland и хранилище
+## Userland and storage
 
-- `/data` → `/bkupgrade/data` (ubifs, свободно ~81 МБ; на ubifs rename доходит до флеша раньше
-  несинхронизированных данных).
-- rootfs ubifs ro, заполнен на 87 %.
+- `/data` → `/bkupgrade/data` (ubifs, ~81 MB free; on ubifs a rename reaches the flash before
+  unsynced data).
+- rootfs ubifs ro, 87% full.
 
-## Звук
+## Audio
 
-- Захват: `hw:0,1`, 8 каналов @ 48 кГц (раскладка `multi_capture_raw` из `/etc/asound.conf`):
-  микрофон 0 — канал 0 (= 1), микрофон 1 — канал 2 (= 3), обратная связь динамика — канал 6 (как
-  референс VQE оставляет на ~25–30 дБ меньше эха, чем канал 4); на каналах 4/5 только переходный
-  процесс при старте.
-- Буфер PDM-захвата — не больше 2048 кадров (~42 мс при 48 кГц): чтение захвата вместе с VQE в
-  одном потоке его переполняет. Несколько переполнений в час (`capture: Broken pipe, recovering`)
-  остаются и при отдельном потоке чтения, это ожидаемо.
-- Воспроизведение: `speakers`; громкость — softvol «Master Playback Volume» на `speakers`.
-  `speakers` создаёт `/etc/init.d/S45amplifier-settings` (`/tmp/asound-vol.conf`).
-- VQE: пресет `plum`: 2 микрофона, 1 референс, 48 кГц, чанк 1536 → 512 @ 16 кГц; выходы 1, 2, 4,
-  6, 8, 9. Выход 9 (`VQE_OMNI_WITH_GAIN`) — выход 6 × 50 (+34 дБ, `omniChannelGainCoefficient`
-  пресета). В HA идёт выход 6 с «Microphone gain»; по умолчанию 34 дБ — тот же уровень, что давал выход 9.
-- Спотеры: `alisa` / `yandex` — типы 0 и 4 (по 1 каналу); `command` — тип 0. Модели в
-  `spotter_models/` настроены под plum.
-- alsa-lib 1.2.1.2, неверсионированная —
-  [hardware.md, «alsa-lib: версионированная и неверсионированная»](hardware.md#alsa-lib-версионированная-и-неверсионированная).
+- Capture: `hw:0,1`, 8 channels @ 48 kHz (the `multi_capture_raw` layout from `/etc/asound.conf`):
+  microphone 0 is channel 0 (= 1), microphone 1 is channel 2 (= 3), the speaker feedback is channel
+  6 (as a VQE reference it leaves ~25-30 dB less echo than channel 4); channels 4/5 carry only the
+  start transient.
+- The PDM capture buffer is at most 2048 frames (~42 ms at 48 kHz): reading capture together with
+  VQE on one thread overflows it. A few overflows an hour (`capture: Broken pipe, recovering`)
+  remain even with a separate read thread, as expected.
+- Playback: `speakers`; volume is the softvol "Master Playback Volume" on `speakers`. `speakers`
+  creates `/etc/init.d/S45amplifier-settings` (`/tmp/asound-vol.conf`).
+- VQE: the `plum` preset: 2 microphones, 1 reference, 48 kHz, chunk 1536 → 512 @ 16 kHz; outputs 1,
+  2, 4, 6, 8, 9. Output 9 (`VQE_OMNI_WITH_GAIN`) is output 6 x 50 (+34 dB, the preset's
+  `omniChannelGainCoefficient`). HA receives output 6 with "Microphone gain"; the default 34 dB is
+  the same level output 9 gave.
+- Spotters: `alisa` / `yandex` are types 0 and 4 (1 channel each); `command` is type 0. The models
+  in `spotter_models/` are tuned for plum.
+- alsa-lib 1.2.1.2, unversioned —
+  [hardware.md, "alsa-lib: versioned and unversioned"](hardware.md#alsa-lib-versioned-and-unversioned).
 
-## Светодиоды и часы
+## LEDs and clock
 
-- Кольцо: `/dev/fb0` «YNDX LED ring» 3×1, 24 bpp, байты B, G, R; sysfs `plum:<color>:ring1..3`;
-  логотипа нет.
-- Trigger `led_ring_fb` масштабирует каждый канал по дороге к светодиодам. sysfs `brightness`
-  показывает значение из framebuffer, умноженное примерно на 0,36 (красный), 0,23 (зелёный) и 0,2
-  (синий), с потолком 63. Поэтому цвета кольца, проверенные через sysfs, совпадают с цветами Миди
-  только после этой поправки.
-- Часы: `plum:white:clock<SEG><pos>`: A–G × 0–3, двоеточие `DH`+`DL`; `H0..3` и `DEGREE` погашены
-  (`quasar.cfg` `/leds/clock`); `DM` — центральная точка на высоте сегмента g, дополнительный LED
-  35 штатных паттернов [inference: положение на глаз не подтверждено]; яркость — `brightness`
-  сегмента, 0–255.
+- Ring: `/dev/fb0` "YNDX LED ring" 3x1, 24 bpp, bytes B, G, R; sysfs `plum:<color>:ring1..3`; no
+  logo.
+- The `led_ring_fb` trigger scales each channel on the way to the LEDs. The sysfs `brightness` shows
+  the framebuffer value multiplied by about 0.36 (red), 0.23 (green) and 0.2 (blue), capped at 63.
+  So ring colors checked through sysfs match the Midi's only after this correction.
+- Clock: `plum:white:clock<SEG><pos>`: A-G x 0-3, colon `DH`+`DL`; `H0..3` and `DEGREE` are off
+  (`quasar.cfg` `/leds/clock`); `DM` is the center dot at segment g height, an extra LED of the 35
+  stock patterns [inference: the position is estimated by eye, unconfirmed]; brightness is the
+  segment's `brightness`, 0-255.
 
-## Кнопки и микрофоны
+## Buttons and microphones
 
-- Кнопки: `aw9610x`: 582 — действие, 115/114 — громкость.
-- Отключение микрофонов: input `gpio-keys`: `SW_MUTE_DEVICE` (+ `KEY_MUTE`).
-- Датчик освещённости: `ltr308als01` (iio).
+- Buttons: `aw9610x`: 582 action, 115/114 volume.
+- Microphone off: input `gpio-keys`: `SW_MUTE_DEVICE` (+ `KEY_MUTE`).
+- Light sensor: `ltr308als01` (iio).

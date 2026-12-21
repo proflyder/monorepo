@@ -1,521 +1,517 @@
-# Архитектура демона
+# Daemon architecture
 
-Здесь — устройство кода в `satellite/`, которое из одного файла не видно: workspace, нормативная
-модель исполнения для всех крейтов, плавающая точка, линковка sendspin-cpp, формат `state.conf`
-для отката на `.prev`, порты. Здесь нет поведения отдельных сервисов и железа: поведение кода — в
-коде, обоснования — в комментариях у кода; модели и библиотеки прошивки — [hardware.md](hardware.md),
-голос и арбитраж — [voice.md](voice.md), Zigbee — [zigbee.md](zigbee.md), Bluetooth-колонка —
-[bluetooth.md](bluetooth.md), сборка, установка и
-релизы — [development.md](development.md).
+Here: the structure of the code in `satellite/` that one file does not show: the workspace, the
+normative execution model for all crates, floating point, sendspin-cpp linking, the `state.conf`
+format for rolling back to `.prev`, ports. Not here: individual service and hardware behaviour (code
+behaviour is in the code, reasons in the docs); the models and firmware libraries are in
+[hardware.md](hardware.md), voice and arbitration in [voice.md](voice.md), Zigbee in
+[zigbee.md](zigbee.md), the Bluetooth speaker in [bluetooth.md](bluetooth.md), and build, install and
+releases in [development.md](development.md).
 
 ## Workspace
 
-`satellite/` — крейты Pulsar; манифесты, `Cargo.lock` (коммитится; сборка, clippy и тесты
-идут с `--locked`) и `rust-toolchain.toml` — общие, в корне монорепозитория (`/Cargo.toml`,
-`/rust-toolchain.toml`). Сборка, fmt/clippy/тесты и кросс-сборки — Bazel (`BUILD.bazel` в
-`satellite/` и `crates/*`, toolchain, `@crates//` и C/C++ — в корневом `MODULE.bazel`).
+`satellite/` holds Pulsar's crates; the manifests, `Cargo.lock` (committed; build, clippy and tests
+run with `--locked`) and `rust-toolchain.toml` are shared, at the monorepo root (`/Cargo.toml`,
+`/rust-toolchain.toml`). Build, fmt/clippy/tests and cross-builds are Bazel (`BUILD.bazel` in
+`satellite/` and `crates/*`; the toolchain, `@crates//` and C/C++ in the root `MODULE.bazel`).
 
-| Крейт | Ответственность |
+| Crate | Responsibility |
 |---|---|
-| `pulsar` | демон: рантайм и завершение (`main.rs`), контроллер — вся логика сателлита, `state.conf`, отчёт о падении |
-| `pulsar-core` | общие части: слои `tracing` (stderr-контракт и ESPHome-sink), супервизор акторов, таймеры, громкость, мелкие общие типы |
-| `pulsar-model` | описание железа модели: `DeviceProfile` из capability-структур (`Identity`, `Audio`, `VolumeCurve`, `Leds`, `Option<ClockPanel>`, `Input`, `Option<LightSensor>`, `Option<ZigbeeRadio>`, `Earcons`, `Option<Preroll>`) и детект по devicetree / `quasar.cfg` |
-| `pulsar-alsa` | libasound прошивки, загружаемая через dlopen; обёртки PCM / ctl и узкие типы вывода (без модели) |
-| `pulsar-esphome` | сервер ESPHome Native API (plaintext / Noise) |
-| `pulsar-mdns` | mDNS-респондер: чистое DNS-ядро и UDP/rtnetlink-адаптер |
-| `pulsar-arbiter` | арбитр wake word между станциями: протокол, стратегия и UDP-актор |
-| `pulsar-audio` | микрофонный фронтенд (захват → VQE Яндекса → спотеры → поток 16 кГц) и музыкальные признаки опорного сигнала динамика |
-| `pulsar-dsp` | чистый DSP без FFI и модели: типизированное кольцо, уровни dBFS, FFT-спектр, endpoint-детектор, WAV |
-| `pulsar-wake-events` | контракт v1 записи wake-событий: сайдкар/`stats.json` на serde, writer-поток и ретеншн |
-| `pulsar-media` | воспроизведение через GStreamer прошивки (каналы Music / Announce) и `Mixer`; чистое ядро, backend GStreamer и ANNOUNCE-вывод разделены |
-| `pulsar-playback` | общий вывод PCM: порт `PcmDevice` (ALSA и fake), открытие/переоткрытие с затворами и backoff, recover после xrun, статистика и политика ANNOUNCE-фида (`OutputTuning`) |
-| `pulsar-sendspin` | Sendspin-плеер на sendspin-cpp через C-шим `shim/` (см. [«Линковка C++ (sendspin-cpp)»](#линковка-c-sendspin-cpp)) |
-| `pulsar-ui` | чистый домен интерфейса: рендер эффектов LED, анимации и шрифт часов, композиция слоёв обоих устройств, доменные типы (`Effect`, `MusicStyle`, `ClockFace`), общий `MusicSource` |
-| `pulsar-hw` | актор кольца LED / логотипа, sysfs/fb/i2c и кнопки; рендер — в `pulsar-ui` |
-| `pulsar-clock` | актор часов, sysfs-вывод и датчик освещённости; слои и анимации — в `pulsar-ui` |
-| `pulsar-zbhci` | транспорт радио Zigbee Миди: кадрирование zbhci, линк и reset/boot (tty — `home-linux`) |
-| `pulsar-deconz` | протокол deCONZ: SLIP, параметры и сервер для ZHA / Zigbee2MQTT |
-| `pulsar-zigbee` | радио Zigbee Миди: роли, координатор, роутер, прошивка и сервис; внутренний API — в `//!` `src/lib.rs` |
-| `pulsar-bt` | входящий A2DP поверх BlueZ и BlueALSA прошивки, управляемый PCM-выход, AVRCP и захват штатного проигрывателя; [контракт Bluetooth](bluetooth.md) |
-| `pulsar-update` | бэкенд сущности обновления «Firmware» в HA |
-| `pulsar-call` | звонок на колонку как endpoint intercom: клиент сигналинга (Connect JSON), WebRTC на `str0m` (ICE/DTLS-SRTP), Opus, джиттер-буфер; без модели, HA и UI |
+| `pulsar` | the daemon: runtime and teardown (`main.rs`), the controller — all satellite logic, `state.conf`, the crash report |
+| `pulsar-core` | shared parts: the `tracing` layers (the stderr contract and ESPHome sink), the actor supervisor, timers, volume, small shared types |
+| `pulsar-model` | the model hardware description: `DeviceProfile` from capability structs (`Identity`, `Audio`, `VolumeCurve`, `Leds`, `Option<ClockPanel>`, `Input`, `Option<LightSensor>`, `Option<ZigbeeRadio>`, `Earcons`, `Option<Preroll>`) and detection from devicetree / `quasar.cfg` |
+| `pulsar-alsa` | the firmware's libasound, loaded with dlopen; the PCM / ctl wrappers and narrow output types (no model) |
+| `pulsar-esphome` | the ESPHome Native API server (plaintext / Noise) |
+| `pulsar-mdns` | the mDNS responder: a pure DNS core and a UDP/rtnetlink adapter |
+| `pulsar-arbiter` | wake-word arbitration between stations: the protocol, strategy and UDP actor |
+| `pulsar-audio` | the microphone front-end (capture → Yandex VQE → spotters → 16 kHz stream) and the music features of the speaker reference signal |
+| `pulsar-dsp` | pure DSP, no FFI or model: a typed ring, dBFS levels, the FFT spectrum, the endpoint detector, WAV |
+| `pulsar-wake-events` | the wake-event recording contract v1: the sidecar/`stats.json` on serde, the writer thread and retention |
+| `pulsar-media` | playback through the firmware's GStreamer (the Music / Announce channels) and the `Mixer`; a pure core, the GStreamer backend and the ANNOUNCE output are separated |
+| `pulsar-playback` | the shared PCM output: the `PcmDevice` port (ALSA and fake), open/reopen with gates and backoff, xrun recovery, statistics and the ANNOUNCE-feed policy (`OutputTuning`) |
+| `pulsar-sendspin` | the Sendspin player on sendspin-cpp through the C shim `shim/` (see ["C++ linking (sendspin-cpp)"](#c-linking-sendspin-cpp)) |
+| `pulsar-ui` | the pure UI domain: LED effect rendering, clock animations and font, layer composition of both devices, domain types (`Effect`, `MusicStyle`, `ClockFace`), the shared `MusicSource` |
+| `pulsar-hw` | the LED-ring / logo actor, sysfs/fb/i2c and the buttons; rendering is in `pulsar-ui` |
+| `pulsar-clock` | the clock actor, sysfs output and the light sensor; layers and animations are in `pulsar-ui` |
+| `pulsar-zbhci` | the Midi Zigbee radio transport: zbhci framing, the link and reset/boot (the tty is `home-linux`) |
+| `pulsar-deconz` | the deCONZ protocol: SLIP, parameters and the server for ZHA / Zigbee2MQTT |
+| `pulsar-zigbee` | the Midi Zigbee radio: roles, coordinator, router, flashing and service; the internal API is in the `src/lib.rs` module doc |
+| `pulsar-bt` | incoming A2DP over the firmware's BlueZ and BlueALSA, a managed PCM output, AVRCP and taking over the stock player; [the Bluetooth contract](bluetooth.md) |
+| `pulsar-update` | the backend of the "Firmware" update entity in HA |
+| `pulsar-call` | calling the speaker as an intercom endpoint: the signaling client (Connect JSON), WebRTC on `str0m` (ICE/DTLS-SRTP), Opus, the jitter buffer; no model, HA or UI |
 
-Общие примитивы с другими программами монорепозитория живут в `packages/rust/`:
-`home-runtime` (Supervisor), `home-actor` (Handle/channel), `home-telemetry`
-(bootstrap `tracing`), `home-linux` (errno, запись sysfs, tty и Linux ABI: framebuffer, i2c-dev, evdev, локальное время). Крейт Pulsar их только использует.
+Primitives shared with other monorepo programs live in `packages/rust/`: `home-runtime`
+(Supervisor), `home-actor` (Handle/channel), `home-telemetry` (`tracing` bootstrap), `home-linux`
+(errno, sysfs writes, the tty and the Linux ABI: framebuffer, i2c-dev, evdev, local time). Pulsar's
+crates only use them.
 
-`third_party/` — только сборка sendspin-cpp.
+`third_party/` is only the sendspin-cpp build.
 
-Диагностические утилиты — отдельный крейт `crates/pulsar-probes/src/bin/<имя>.rs`; аргументы
-разбирает `clap`, справка — `--help`. Библиотечные крейты бинарей не содержат.
+The diagnostic tools are a separate crate `crates/pulsar-probes/src/bin/<name>.rs`; `clap` parses
+the arguments, `--help` is the help. The library crates contain no binaries.
 
-| Утилита | Назначение |
+| Tool | Purpose |
 |---|---|
-| `alsa_abi_probe` | ABI hw-params alsa-lib на PCM `null`, без звука |
-| `api_selftest` | API-сервер с печатающими обработчиками для внешнего клиента |
-| `lan_probe` | проверки mDNS и арбитража на альтернативных портах рядом с демоном |
-| `ww_offline` | офлайн-прогон стокового спотера по записи захвата |
-| `frontend_probe` | микрофонный фронтенд без демона: события, частоты, запись сырого захвата |
-| `player_probe` | сценарии плеера и `Mixer` на ограниченной громкости |
-| `sendspin_probe` | Sendspin-плеер без демона, для `tools/sendspin_server.py` |
-| `hw_probe` | LED, часы, кнопки, датчик освещённости |
-| `update_probe` | HTTPS-клиент и апдейтер без демона |
-| `zigbee_probe` | радио Миди без демона: координатор с сервером deCONZ, идентификация и запись прошивки |
+| `alsa_abi_probe` | the alsa-lib hw-params ABI on the `null` PCM, no audio |
+| `api_selftest` | the API server with printing handlers for an external client |
+| `lan_probe` | mDNS and arbitration checks on alternative ports next to the daemon |
+| `ww_offline` | an offline run of the stock spotter over a capture recording |
+| `frontend_probe` | the microphone front-end without the daemon: events, rates, raw capture recording |
+| `player_probe` | player and `Mixer` scenarios at a capped volume |
+| `sendspin_probe` | a Sendspin player without the daemon, for `tools/sendspin_server.py` |
+| `hw_probe` | LED, clock, buttons, light sensor |
+| `update_probe` | the HTTPS client and updater without the daemon |
+| `zigbee_probe` | the Midi radio without the daemon: a coordinator with the deCONZ server, identification and firmware writing |
 
-### Потоки данных
+### Data flows
 
-Схема демона; число микрофонов, PCM захвата и его частота зависят от модели (раздел «Звук» docs
-моделей, указатель — [hardware.md, «Модели»](hardware.md#модели)).
+The daemon diagram; the number of microphones, the capture PCM and its rate depend on the model (the
+"Audio" section of the model docs, index at [hardware.md, "Models"](hardware.md#models)).
 
 ```mermaid
 flowchart LR
-  mics[микрофоны + опорный сигнал динамиков<br/>ALSA-захват по модели] --> vqe[VQE Яндекса<br/>libyandex_evil.so]
-  vqe --> wake[спотер «Алиса»]
-  vqe --> cmd[спотер команд]
-  vqe -->|16 кГц| api[ESPHome API :6053]
+  mics[microphones + speaker reference<br/>ALSA capture per model] --> vqe[Yandex VQE<br/>libyandex_evil.so]
+  vqe --> wake["Alisa" spotter]
+  vqe --> cmd[command spotter]
+  vqe -->|16 kHz| api[ESPHome API :6053]
   wake --> ctl[Controller]
   cmd --> ctl
   api <--> ha[Home Assistant]
-  ctl --> player[GStreamer прошивки]
+  ctl --> player[firmware GStreamer]
   ss[Sendspin :8928] <--> ma[Music Assistant]
   ss --> alsa[ALSA dmix]
   player --> alsa
-  ctl --> hw[кольцо, часы/датчик — если есть, кнопки]
-  zb[Zigbee-модуль Telink<br/>/dev/ttyS2] <--> dz[deCONZ :6638]
+  ctl --> hw[ring, clock/sensor if present, buttons]
+  zb[Telink Zigbee module<br/>/dev/ttyS2] <--> dz[deCONZ :6638]
   dz <--> zha[ZHA / Zigbee2MQTT]
-  zb -.->|роль Router| z2m[чужая сеть Zigbee<br/>Zigbee2MQTT / ZHA]
+  zb -.->|Router role| z2m[another Zigbee network<br/>Zigbee2MQTT / ZHA]
 ```
 
-## Модель исполнения
+## Execution model
 
-Нормативно для всех крейтов; код ссылается на номера пунктов.
+Normative for all crates; the code references the item numbers.
 
-1. В процессе один рантайм tokio `current_thread` и `LocalSet`. Все асинхронные задачи
-   порождаются через `pulsar_core::supervisor().spawn_local(...)` — общий
-   `home_runtime::Supervisor` (по одному на поток) над `TaskTracker` +
-   `CancellationToken`, который в конце
-   останавливает акторов и возвращает имена не завершившихся. `tokio::spawn` не используется
-   (`tokio::task::spawn_blocking` этим правилом не запрещён; блокирующие циклы — п. 4).
-   Серверы вне станции берут тот же `Supervisor::spawn` для `Send`-задач.
-2. Каждый сервис устроен одинаково:
-   - `pub fn spawn(cfg…) -> (XHandle, UnboundedReceiver<XEvent>)`; сервис без событий возвращает
-     только handle.
-   - Синхронное открытие ресурсов (bind, open, dlopen) — внутри `spawn`. При ошибке: если
-     контроллер продолжает пользоваться объектом, `spawn` логирует ошибку и возвращает
-     деградированный handle (команды принимаются, вывода нет); если контроллер без него
-     обходится — `spawn` возвращает `Result<_, String>`.
-   - `XHandle`: `Clone`, все методы принимают `&self`, не `async` и никогда не блокируют. Команды
-     уходят в `tokio::sync::mpsc::UnboundedSender<Cmd>` и обрабатываются актором в порядке FIFO.
-     Геттеры читают разделяемое состояние, которое актор (или рабочий поток) обновляет до отправки
-     соответствующего события.
-   - Все handle живут в `LocalSet` контроллера и могут быть `!Send`. Поля, которые пишут только на
-     потоке рантайма (handle и актор), — `Rc<Cell>` / `Rc<RefCell>`; borrow не держится через
-     `.await` и не уходит в FFI-колбэки. Поля, которые пишет `std::thread`, — `Arc` + атомики;
-     `Relaxed` достаточно, порядок относительно события задаёт канал.
-   - Поле, которое пишет handle, существует в одном экземпляре, в общей ячейке: актор читает и
-     меняет его на месте, не держит копию и не публикует как снимок.
-   - Сразу после команды геттер, как правило, отдаёт прежнее значение: состояние меняет актор или
-     рабочий поток. Если геттер синхронный (значение задаёт сам handle-метод или `spawn`), это
-     сказано в его `///`.
-   - События идут через `tokio::sync::mpsc::UnboundedReceiver<XEvent>`. Контроллер сам владеет
-     своим состоянием и выбирает события через `tokio::select!`; реентрантных вызовов нет.
-   - Ответ на запрос, который можно отменить или вытеснить (воспроизведение, арбитраж, голосовой
-     run), несёт id, возвращённый методом handle (например, `PlayId`); устаревшие id контроллер
-     игнорирует. У проверки и установки обновлений id только связывает ответ с запросом.
-3. Таймеры внутри актора — `pulsar_core::Timers<K>` (ключ — enum актора); порядок срабатывания
-   описан в `//!` `pulsar-core/src/timers.rs`. Ключи одного снимка срабатывают подряд, без других
-   событий между ними, только если `timers.next()` — первая ветка `tokio::select!` с `biased;`.
-4. Блокирующие и реалтайм-циклы — отдельные именованные `std::thread` (захват и VQE, главный цикл
-   GLib, писатель ANNOUNCE и его чтение url, запись прошивки радио; по тем же правилам — колбэк
-   sink на потоке sendspin-cpp). Наружу они отправляют данные через `UnboundedSender`, команды
-   получают через атомики, `Mutex` или `std::sync::mpsc`.
-5. Актор завершается, когда закрыт его канал команд (все handle уничтожены), и при выходе
-   убирает за собой. Общий примитив — `home_actor::Handle<C>`: `send(&self, C)` не
-   блокирует, канал закрывается после последнего handle. Потоки
-   останавливаются в `Drop` своего владельца (флаг + join); исключения описаны у кода.
-6. Не держать `RefCell`-borrow через `.await`. Состояние актора хранится по значению в его задаче.
-7. Логи пишутся через `tracing::{debug,info,warn,error}!`. Бэкенд — слой `pulsar-core` поверх
-   `home-telemetry`: сохраняет C++-формат stderr `HH:MM:SS.mmm L file:line msg` (обрезка
-   1023 байта, склейка повторов раз в 30 с) и ESPHome-sink `[W][file.rs:12]: msg`; записи
-   сторонних крейтов через `log` приходят мостом `tracing-log`. Утилита, чей крейт-бинарь назван
-   не `pulsar*`, вызывает `pulsar_core::add_own_target(module_path!())` (рядом с
-   `init_logger()`, порядок не важен), иначе её записи считаются чужими.
-8. `unsafe` и все вызовы `libc` (включая `std::env::set_var`) живут только в модулях
-   `sys.rs` / `ffi.rs` (в `pulsar-media` таким же FFI-модулем служит `gst.rs`),
-   `pulsar-core/src/compat.rs`, `packages/rust/home-linux` (sysfs `pwrite`) и в обработчике
-   крашей.
-   - В каждом крейте `#![deny(unsafe_op_in_unsafe_fn)]`, у каждого блока `unsafe` — комментарий
-     `// SAFETY:`.
-   - Символы dlopen резолвятся один раз в структуру указателей на функции.
-   - Раскладки C-структур — `#[repr(C)]` с compile-time `assert!(core::mem::offset_of!(…) == …)`
-     под `#[cfg(target_arch)]`.
-9. Комментарии в коде — [AGENTS.md, «Правила кода»](../AGENTS.md#правила-кода).
-10. Должен проходить `bazel test //projects/station/pulsar/satellite/...` (fmt, clippy, тесты).
+1. The process has one `current_thread` tokio runtime and a `LocalSet`. Every async task is spawned
+   through `pulsar_core::supervisor().spawn_local(...)`, the shared `home_runtime::Supervisor` (one
+   per thread) over a `TaskTracker` + `CancellationToken` that at the end stops the actors and
+   returns the names of those that did not finish. `tokio::spawn` is not used
+   (`tokio::task::spawn_blocking` is not forbidden by this rule; blocking loops are item 4). Servers
+   off the station use the same `Supervisor::spawn` for `Send` tasks.
+2. Every service is built the same way:
+   - `pub fn spawn(cfg…) -> (XHandle, UnboundedReceiver<XEvent>)`; a service with no events returns
+     only a handle.
+   - Synchronous resource opening (bind, open, dlopen) is inside `spawn`. On error: if the controller
+     keeps using the object, `spawn` logs the error and returns a degraded handle (commands are
+     accepted, no output); if the controller can do without it, `spawn` returns `Result<_, String>`.
+   - `XHandle`: `Clone`, every method takes `&self`, is not `async` and never blocks. Commands go to
+     a `tokio::sync::mpsc::UnboundedSender<Cmd>` and are handled by the actor in FIFO order. Getters
+     read shared state the actor (or worker thread) updates before sending the matching event.
+   - Every handle lives in the controller's `LocalSet` and may be `!Send`. Fields written only on the
+     runtime thread (handle and actor) are `Rc<Cell>` / `Rc<RefCell>`; a borrow is not held across
+     `.await` and does not enter FFI callbacks. Fields written by a `std::thread` are `Arc` + atomics;
+     `Relaxed` is enough, the channel sets the order relative to the event.
+   - A field written by the handle exists in one instance, in a shared cell: the actor reads and
+     changes it in place, keeps no copy and does not publish it as a snapshot.
+   - Right after a command a getter usually returns the former value: the actor or worker thread
+     changes the state. If the getter is synchronous (the value is set by the handle method or
+     `spawn`), its doc says so.
+   - Events go through a `tokio::sync::mpsc::UnboundedReceiver<XEvent>`. The controller owns its state
+     and selects events with `tokio::select!`; there are no re-entrant calls.
+   - The answer to a request that can be cancelled or preempted (playback, arbitration, a voice run)
+     carries the id returned by the handle method (for example `PlayId`); the controller ignores
+     stale ids. For an update check and install the id only ties the answer to the request.
+3. Timers inside an actor are `pulsar_core::Timers<K>` (the key is the actor's enum); the firing
+   order is in the `pulsar-core/src/timers.rs` module doc. Keys of one snapshot fire in a row, with
+   no other events between them, only if `timers.next()` is the first branch of a `tokio::select!`
+   with `biased;`.
+4. Blocking and realtime loops are separate named `std::thread`s (capture and VQE, the GLib main
+   loop, the ANNOUNCE writer and its url reader, radio firmware writing; by the same rules, the sink
+   callback on the sendspin-cpp thread). They send data out through an `UnboundedSender` and receive
+   commands through atomics, a `Mutex` or `std::sync::mpsc`.
+5. An actor ends when its command channel is closed (every handle dropped) and cleans up on exit. The
+   shared primitive is `home_actor::Handle<C>`: `send(&self, C)` does not block, and the channel
+   closes after the last handle. Threads stop in their owner's `Drop` (flag + join); the exceptions
+   are in the docs by the code.
+6. Do not hold a `RefCell` borrow across `.await`. Actor state is kept by value in its task.
+7. Logs are written through `tracing::{debug,info,warn,error}!`. The backend is a `pulsar-core` layer
+   over `home-telemetry`: it keeps the C++ stderr format `HH:MM:SS.mmm L file:line msg` (truncation
+   at 1023 bytes, collapsing repeats every 30 s) and the ESPHome sink `[W][file.rs:12]: msg`;
+   third-party crate records via `log` arrive over the `tracing-log` bridge. A tool whose crate
+   binary is not named `pulsar*` calls `pulsar_core::add_own_target(module_path!())` (near
+   `init_logger()`, order does not matter), or its records count as foreign.
+8. `unsafe` and every `libc` call (including `std::env::set_var`) live only in the `sys.rs` / `ffi.rs`
+   modules (in `pulsar-media` `gst.rs` is the FFI module), `pulsar-core/src/compat.rs`,
+   `packages/rust/home-linux` (sysfs `pwrite`) and the crash handler.
+   - Every crate has `#![deny(unsafe_op_in_unsafe_fn)]`, and every `unsafe` block a `// SAFETY:`
+     comment.
+   - dlopen symbols are resolved once into a struct of function pointers.
+   - C struct layouts are `#[repr(C)]` with a compile-time `assert!(core::mem::offset_of!(…) == …)`
+     under `#[cfg(target_arch)]`.
+9. Code comments are [AGENTS.md, "Code rules"](../AGENTS.md#code-rules).
+10. `bazel test //projects/station/pulsar/satellite/...` must pass (fmt, clippy, tests).
 
-## Плавающая точка (FMA)
+## Floating point (FMA)
 
-- Rust сам никогда не сливает умножение со сложением. Там, где важно побитовое совпадение со
-  станционной сборкой (пороги, округление до целого, гистерезис, решение о бите), `a + b*c`
-  записано как `mul_add` — одно округление вместо двух; результат может отличаться от раздельных
-  операций на 1–2 ulp. У такого места — комментарий с причиной. Сливания не добавлять и не
-  убирать.
-- Расстановку `mul_add` фиксируют golden-тесты: `pulsar-dsp` `tests/spectrum_golden.rs`,
-  `pulsar-ui` `led_fx/tests.rs` и `clock_fx.rs`, `pulsar-media` `tests/mixer_golden.rs`,
-  `pulsar-core` `ambient.rs`. Без теста, но по тому же правилу: уровень wake
-  (`pulsar-dsp/src/level.rs`, `mean_square`), энергии `ww_offline`, матрица цвета корпуса
-  (`pulsar-ui/src/leds.rs`),
-  диапазоны музыки часов (`pulsar-ui/src/clock.rs`), число громкости на часах
-  (`controller/media.rs`).
-- armhf-сборка даёт аппаратный `vfma` для `mul_add` только с `-C target-cpu=cortex-a53` (его
-  ставит toolchain в `MODULE.bazel`, см. [«Линковка C++ (sendspin-cpp)»](#линковка-c-sendspin-cpp)). Без флага
-  (например, ручной `cargo build --target armv7-unknown-linux-gnueabihf`) `mul_add` становится
-  вызовом libm `fmaf` / `fma`: результат тот же, но в горячих циклах на каждый сэмпл заметно
-  медленнее. На x86_64-хосте `mul_add` — тоже вызов libm.
-- `sinf` / `cosf` / `log10f` armhf-сборка берёт из compiler_rt zig, aarch64 — из glibc; они иногда
-  расходятся на 1 ulp, поэтому спектр сравнивается с допуском.
+- Rust never fuses a multiply with an add on its own. Where a bit-for-bit match with the station
+  build matters (thresholds, rounding to an integer, hysteresis, a bit decision), `a + b*c` is
+  written as `mul_add` — one rounding instead of two; the result may differ from the separate
+  operations by 1-2 ulp. Such a site has a reason in the docs. Do not add or remove the fusing.
+- The `mul_add` placement is pinned by golden tests: `pulsar-dsp` `tests/spectrum_golden.rs`,
+  `pulsar-ui` `led_fx/tests.rs` and `clock_fx.rs`, `pulsar-media` `tests/mixer_golden.rs`,
+  `pulsar-core` `ambient.rs`. Without a test but by the same rule: the wake level
+  (`pulsar-dsp/src/level.rs`, `mean_square`), the `ww_offline` energies, the case-color matrix
+  (`pulsar-ui/src/leds.rs`), the clock music ranges (`pulsar-ui/src/clock.rs`), the clock volume
+  number (`controller/media.rs`).
+- The armhf build gives a hardware `vfma` for `mul_add` only with `-C target-cpu=cortex-a53` (set by
+  the toolchain in `MODULE.bazel`, see ["C++ linking (sendspin-cpp)"](#c-linking-sendspin-cpp)).
+  Without the flag (for example a manual `cargo build --target armv7-unknown-linux-gnueabihf`)
+  `mul_add` becomes a libm `fmaf` / `fma` call: the same result, but noticeably slower per sample in
+  hot loops. On the x86_64 host `mul_add` is also a libm call.
+- `sinf` / `cosf` / `log10f` come from zig's compiler_rt in the armhf build and from glibc on
+  aarch64; they sometimes differ by 1 ulp, so the spectrum is compared with a tolerance.
 
-## Линковка C++ (sendspin-cpp)
+## C++ linking (sendspin-cpp)
 
-Шим `pulsar-sendspin/shim/` и статические библиотеки sendspin-cpp — единственный C++ в сборке.
-Их собирает Bazel: `cc_library` из `http_archive`-репозиториев (`satellite/third_party/bazel/`)
-через герметичный zig 0.14.1 cc-toolchain (`platform/bazel/zig/`; `-C target-cpu=cortex-a53`
-для armhf задают флаги toolchain в `MODULE.bazel`). Шим — `cc_library` в
-[`pulsar-sendspin/BUILD.bazel`](../satellite/crates/pulsar-sendspin/BUILD.bazel), он попадает в
-`link_deps` только для платформы `:station`; host-сборка (`bazel test`) остаётся без C++ и без cfg
-`sendspin_ffi`.
+The `pulsar-sendspin/shim/` shim and the static sendspin-cpp libraries are the only C++ in the build.
+Bazel builds them: a `cc_library` from `http_archive` repositories
+(`satellite/third_party/bazel/`) through the hermetic zig 0.14.1 cc-toolchain (`platform/bazel/zig/`;
+`-C target-cpu=cortex-a53` for armhf is set by the toolchain flags in `MODULE.bazel`). The shim is a
+`cc_library` in [`pulsar-sendspin/BUILD.bazel`](../satellite/crates/pulsar-sendspin/BUILD.bazel); it
+enters `link_deps` only for the `:station` platform; the host build (`bazel test`) stays without C++
+and without the `sendspin_ffi` cfg.
 
-- `c++abi` и `-Wl,--start-group` / `--end-group` не нужны: zig сам линкует свои libc++,
-  libc++abi и libunwind статически. Порядок статических архивов держит Bazel.
-- `NEEDED`: aarch64 — только `libm.so.6` и `libc.so.6` (максимум версий символов `GLIBC_2.34`);
-  armhf — `libm.so.6`, `libpthread.so.0`, `libc.so.6`, `libdl.so.2`, `ld-linux-armhf.so.3`
-  (фактический максимум `GLIBC_2.18`), `hard-float ABI`.
-- `build.rs` в `pulsar-sendspin` остаётся только для host-сборки: он не компилирует C++ и не
-  выставляет `sendspin_ffi`. Для станций cfg и линковку задаёт Bazel.
+- `c++abi` and `-Wl,--start-group` / `--end-group` are not needed: zig links its libc++, libc++abi
+  and libunwind statically. Bazel keeps the static-archive order.
+- `NEEDED`: aarch64 — only `libm.so.6` and `libc.so.6` (the maximum symbol version is `GLIBC_2.34`);
+  armhf — `libm.so.6`, `libpthread.so.0`, `libc.so.6`, `libdl.so.2`, `ld-linux-armhf.so.3` (the
+  actual maximum is `GLIBC_2.18`), `hard-float ABI`.
+- `build.rs` in `pulsar-sendspin` stays only for the host build: it does not compile C++ or set
+  `sendspin_ffi`. For the stations Bazel sets the cfg and linking.
 
-## state.conf и откат на .prev
+## state.conf and rolling back to .prev
 
-`state.conf` — `key=value` по строке. `supervise.sh` может откатить станцию на `.prev` (более
-старую сборку, в том числе C++-демон), и оба бинаря читают один файл, поэтому формат побайтно
-совместим с C++-демоном:
+`state.conf` is `key=value` per line. `supervise.sh` can roll the station back to `.prev` (an older
+build, including the C++ daemon), and both binaries read one file, so the format is byte-compatible
+with the C++ daemon:
 
-- Существующие ключи формат не меняют: числа пишутся как `%g` (6 значащих цифр) и читаются как
-  `strtof`, в C-локали независимо от `setlocale` где-либо в процессе; булевы — `0` / `1`;
-  `zigbee_flash_failed` — hex в нижнем регистре без `0x`.
-- Новые ключи добавляются с безопасными значениями по умолчанию.
-- Громкость: `volume2=` — громкость на стоковой кривой, основное значение; `volume=` — тот же
-  raw-уровень на кривой прежних сборок, для бинаря `.prev`. На моделях с программной громкостью
-  (Мини) `volume=` хранит саму нормализованную громкость 0..1, а не raw-уровень.
-- Обычная запись отложена (`persist()`, см. `//!` `pulsar/src/settings.rs`). Новый ключ, который
-  должен пережить рестарт, падение или замену бинаря сразу после изменения, пишется через
+- Existing keys do not change the format: numbers are written as `%g` (6 significant digits) and read
+  as `strtof`, in the C locale regardless of any `setlocale` in the process; booleans are `0` / `1`;
+  `zigbee_flash_failed` is lowercase hex without `0x`.
+- New keys are added with safe defaults.
+- Volume: `volume2=` is the volume on the stock curve, the main value; `volume=` is the same raw
+  level on the former builds' curve, for the `.prev` binary. On software-volume models (Mini) `volume=`
+  holds the normalized 0..1 volume itself, not a raw level.
+- A normal write is deferred (`persist()`, see the `pulsar/src/settings.rs` module doc). A new key
+  that must survive a restart, crash or binary swap right after a change is written through
   `persist_now()`.
 
-Запись (`Settings::save`, `Store`): весь файл пишется в `<path>.tmp`, затем fsync, rename
-поверх `state.conf` и fsync каталога. На Лайт 2 `/data` — ubifs, где rename доходит до флеша
-раньше несинхронизированных данных, и без fsync отключение питания могло оставить пустой файл.
-Неудачная запись логируется, временный файл удаляется, прежний `state.conf` остаётся, а изменение
-считается несохранённым до следующего изменения или flush.
+Writing (`Settings::save`, `Store`): the whole file is written to `<path>.tmp`, then fsync, a rename
+over `state.conf` and a directory fsync. On the Lite 2 `/data` is ubifs, where a rename reaches the
+flash before unsynced data, and without fsync a power loss could leave an empty file. A failed write
+is logged, the temporary file is removed, the old `state.conf` stays, and the change counts as
+unsaved until the next change or flush.
 
-- `Controller::persist()` откладывает запись: файл пишется через 1 с (`SAVE_DELAY_MS`) после
-  последнего изменения, так что ползунок или зажатая клавиша громкости дают одну запись. Ветка
-  `Store::due()` стоит в `select!` контроллера сразу после таймеров.
-- `Controller::persist_now()` пишет сразу, отменяет отложенную запись и возвращает, лёг ли файл
-  на диск. Так пишутся `update_attempt` (установка начинается; сброс после несмертельной ошибки
-  установки), `zigbee_role` вместе со сбросом `zigbee_flash_failed` (перед рестартом),
-  `zigbee_flash_failed` после отвергнутого радио образа и выключатель `mic_muted`. Если метку
-  `update_attempt` записать не удалось, установка не начинается: прежнее значение возвращается в
-  памяти, HA видит её как неудачную, в лог идёт предупреждение.
-- Исправления при старте (миграция громкости, неизвестный цвет корпуса, сброс `update_attempt`
-  новой версией) и сброс `update_attempt` при выходе посреди установки идут через `persist()`.
-- `main` после `run()` один раз вызывает `flush_settings()`, уже под watchdog teardown: зависший
-  fsync не мешает выходу, а оборванная запись оставляет прежний файл. Падение или SIGKILL теряют
-  изменения последней секунды.
-- Новый ключ, который должен пережить рестарт, падение или замену бинаря сразу после изменения,
-  пишется через `persist_now()`.
+- `Controller::persist()` defers the write: the file is written 1 s (`SAVE_DELAY_MS`) after the last
+  change, so a slider or a held volume key gives one write. The `Store::due()` branch is in the
+  controller's `select!` right after the timers.
+- `Controller::persist_now()` writes at once, cancels the deferred write and returns whether the file
+  reached disk. This is how `update_attempt` (an install begins; reset after a non-fatal install
+  error), `zigbee_role` together with resetting `zigbee_flash_failed` (before a restart),
+  `zigbee_flash_failed` after a rejected radio image, and the `mic_muted` switch are written. If the
+  `update_attempt` marker could not be written, the install does not begin: the former value is
+  returned in memory, HA sees it as failed, and a warning goes to the log.
+- Start-up fixes (volume migration, an unknown case color, a new version resetting `update_attempt`)
+  and resetting `update_attempt` on an exit mid-install go through `persist()`.
+- After `run()`, `main` calls `flush_settings()` once, already under watchdog teardown: a hung fsync
+  does not block the exit, and an aborted write leaves the old file. A crash or SIGKILL loses the last
+  second's changes.
+- A new key that must survive a restart, crash or binary swap right after a change is written through
+  `persist_now()`.
 
 ### `pulsar-alsa`
 
-- `init(lib_path)` зовётся в `main` до старта рантайма, потоков и библиотек (`pulsar-alsa` нельзя
-  грузить до этого): вызывающий сначала делает `Playback::apply_env` (задаёт `ALSA_CONFIG_PATH`;
-  только Мини — `/data/pulsar/asound.conf`, и только если файл есть; иначе ошибка в логе), затем
-  передаёт `Playback::alsa_lib`; у Мини это абсолютный
-  `/system/vendor/quasar/libs/libasound.so.2`, потому что каталог прошивки вне путей поиска
-  загрузчика. Крейт не знает `pulsar_model`: затворы усилителя и `SPK mute` приходят как
-  `OutputGates`, PCM — как `PlaybackSpec`. С таким путём `init` сразу загружает
-  библиотеку (RTLD_GLOBAL), до GStreamer: `NEEDED libasound.so.2` у `libquasar_gstreamer.so`
-  тогда разрешается в эту копию по SONAME, есть у неё RUNPATH или нет (на Мини не проверено).
-  Остальные модели грузят libasound лениво по SONAME. `supervise.sh` и станционные скрипты
-  окружение для Мини не задают.
-- Для `hw_params` `set_rate_near` / `set_period_size_near` / `set_buffer_size_near` /
-  `get_period_size` / `get_buffer_size` сначала ищется `__snd_pcm_hw_params_*`, затем обычное имя:
-  в версионированной alsa-lib (образы Миди с armhf userland) обычное имя может привязаться к
-  compat-записи ALSA_0.9, которая принимает значения вместо указателей (period/buffer читаются
-  как 0, активационная фраза не работает).
-- `load()` идемпотентна; первая неудача один раз пишет error с текстом dlerror, дальше `open`
-  отдаёт `AlsaError { op: HwStep::Load, code: -ENOENT }`. Ошибки всех вызовов — `AlsaError` с
-  шагом и errno; `Display` печатает шаг и `strerror`.
-- `quiet_error_handler()` пишет шум alsa-lib в `log::debug` только при уровне stderr Debug.
+- `init(lib_path)` is called in `main` before the runtime, threads and libraries start (`pulsar-alsa`
+  must not load before that): the caller first does `Playback::apply_env` (sets `ALSA_CONFIG_PATH`;
+  Mini only — `/data/pulsar/asound.conf`, and only if the file exists; otherwise an error in the log),
+  then passes `Playback::alsa_lib`; on the Mini this is the absolute
+  `/system/vendor/quasar/libs/libasound.so.2`, because the firmware directory is outside the loader's
+  search path. The crate does not know `pulsar_model`: the amplifier gates and `SPK mute` arrive as
+  `OutputGates`, the PCM as `PlaybackSpec`. With such a path `init` loads the library at once
+  (RTLD_GLOBAL), before GStreamer: the `NEEDED libasound.so.2` of `libquasar_gstreamer.so` then
+  resolves to this copy by SONAME, whether it has a RUNPATH or not (not verified on the Mini). The
+  other models load libasound lazily by SONAME. `supervise.sh` and the station scripts do not set the
+  environment for the Mini.
+- For `hw_params`, `set_rate_near` / `set_period_size_near` / `set_buffer_size_near` /
+  `get_period_size` / `get_buffer_size` first look for `__snd_pcm_hw_params_*`, then the plain name:
+  in the versioned alsa-lib (Midi images with armhf userland) the plain name may bind to the ALSA_0.9
+  compat entry, which takes values instead of pointers (period/buffer read as 0, the activation
+  phrase fails).
+- `load()` is idempotent; the first failure logs an error once with the dlerror text, then `open`
+  returns `AlsaError { op: HwStep::Load, code: -ENOENT }`. Every call's errors are `AlsaError` with a
+  step and errno; `Display` prints the step and `strerror`.
+- `quiet_error_handler()` writes alsa-lib noise to `log::debug` only at the Debug stderr level.
 
 ### `pulsar-esphome`
 
-- mDNS вынесен из ApiServer: респондер создаёт контроллер, ApiServer только отдаёт `mdns_txt()` и
-  событие `MdnsTxtChanged`. IP для сенсора «IP address» берётся из
+- mDNS is split out of ApiServer: the controller creates the responder, and ApiServer only gives
+  `mdns_txt()` and the `MdnsTxtChanged` event. The "IP address" sensor's IP comes from
   `pulsar_core::net::best_interface()`.
 
 ### `pulsar-mdns`
 
-- Чистое ядро `dns` строит пакеты из типизированных записей и отвечает на вопросы; `actor` — UDP,
-  rtnetlink и серия анонсов. Своего потока нет: актор живёт в общем `LocalSet`.
-- Если 5353 занят без `SO_REUSEADDR`/`SO_REUSEPORT`, респондер берёт эфемерный порт и только
-  анонсирует. `add_service`/`set_txt` сразу после `spawn` (до первого запуска актора) уходят в
-  стартовый анонс.
-- Диагностика `lan_probe mdns` — события `tracing` с target `pulsar_mdns::answered`; отдельного
-  канала в публичном API нет.
+- The pure `dns` core builds packets from typed records and answers questions; `actor` is UDP,
+  rtnetlink and the announcement series. There is no own thread: the actor lives in the shared
+  `LocalSet`.
+- If 5353 is taken without `SO_REUSEADDR`/`SO_REUSEPORT`, the responder takes an ephemeral port and
+  only announces. `add_service`/`set_txt` right after `spawn` (before the actor's first run) go into
+  the start announcement.
+- The `lan_probe mdns` diagnostics are `tracing` events with the target `pulsar_mdns::answered`;
+  there is no separate channel in the public API.
 
 ### `pulsar-arbiter`
 
-- Проводной формат (`wire`) и решение (`strategy`) — чистые функции; `actor` владеет broadcast-
-  сокетом и таймерами. Формат общий с C++-бинарями `.prev` и не меняется.
-- Сокет не открылся → warn, `ok() = false`, `claim(decide = true)` сразу даёт
-  `Decided { won: true, peers: 0 }` (стратегия `Solo`). `decide = false` — только рассылка
-  (busy-claim при звонке таймера). Уже отправленный `Decided` может прийти и после `cancel()`:
-  контроллер забывает свой `ClaimId` при cancel и сопоставляет события по id.
-- Диагностика `lan_probe` — событие `tracing` с target `pulsar_arbiter::claim`.
+- The wire format (`wire`) and the decision (`strategy`) are pure functions; `actor` owns the
+  broadcast socket and timers. The format is shared with the `.prev` C++ binaries and does not change.
+- Socket did not open → warn, `ok() = false`, `claim(decide = true)` gives
+  `Decided { won: true, peers: 0 }` at once (the `Solo` strategy). `decide = false` is broadcast only
+  (a busy-claim on a timer ring). An already-sent `Decided` may arrive after `cancel()`: the
+  controller forgets its `ClaimId` on cancel and matches events by id.
+- The `lan_probe` diagnostics are a `tracing` event with the target `pulsar_arbiter::claim`.
 
 ### `pulsar-audio`
 
-- Ошибка dlopen / VQE / спотера логируется, handle деградированный (событий нет). PCM, который не
-  открылся, не считается ошибкой старта: поток захвата пишет ошибку и повторяет открытие каждые
-  2 с. Потоки останавливаются в `Drop` последнего клона handle.
-- `ricardo/` — C++ bridge к тому же microWakeWord, что и в C++-сборке: вендоренный
-  microfrontend, `libtflite.so` с Yandex FULL resolver, модель
-  `/data/pulsar/wakewords/ru_ricardo_mww.tflite`. Rust-сторона (`src/ricardo.rs`)
-  владеет только opaque handle; `frontend` подаёт детектору тот же очищенный чанк, что и
-  нативному спотеру, и берёт пре-ролл из общего кольца (для id `ricardo` — `Fixed(8)`,
-  256 мс: минимальный front cut, на котором три реальные команды распознались точно в
-  sweep 2026-10-30 на v27/Midi, n=3; эмпирика, не гарантия для других команд). Без
-  модели или `libtflite.so` детектор логирует ошибку и не даёт wake-событий; остальной
-  фронтенд не падает.
-- `stats()` / `frame()` / `set_raw_tap()` — только для `frontend_probe`: счётчики потоков, размер
-  аудиочанка и сырой захват для `--record`. Формат захвата задаёт
-  `pulsar_model::CaptureFormat` (`S16`, либо `S32 { shift }` — S32_LE с right-justified 24
-  битами, Мини: `shift=8`); перед VQE сэмпл приводится к i16 со сдвигом и насыщением.
-  Кольца FIFO и пре-ролла — один `pulsar_dsp::Ring`; уровень и FFT-спектр, endpoint-детектор и
-  WAV-заголовок живут в `pulsar-dsp`, запись событий и контракт v1 — в `pulsar-wake-events`.
-- Уровень wake word для арбитража и FFT светомузыки считаются блоками по 512 сэмплов (32 мс при
-  16 кГц) независимо от чанка VQE: `LevelHistory` и `SpectrumAnalyzer` копят 16-мс чанки Мини 3 и
-  Мини до полного блока, так что окно уровня (47 × 32 мс) и темп кадров музыки у всех моделей одни.
-- Пре-ролл wake word (switch «Command right after wake word», `wake_preroll=` в `state.conf`, по
-  умолчанию включён; `FrontendHandle::set_preroll`, выключенный даёт пустой `preroll`, удержание
-  стрима остаётся): спотер подтверждает слово на несколько чанков позже, чем оно кончилось.
-  Библиотека описывает и двухстадийный путь (событие 3 `1ST_STAGE_HIT`, верификатор ждёт данных,
-  5 — подтверждение, 6 — отказ), на нём держится правило `FirstStage`. Сейчас его не использует
-  ни одна модель: обе модели Лайт 2 и «Яндекс» Миди события 3 не выдают (только 2), а у «Алисы»
-  Миди событие 3 приходит в одном чанке с подтверждением 5 и ничего не отсчитывает; у всех
-  `Fixed`. Поток обработки держит кольцо последних 1,024 с `VQE_OMNI_WITH_GAIN` (32 чанка по
-  32 мс, на Мини 3 и Мини — 64 по 16 мс) и кладёт в `FrontendEvent::Wake { preroll }` звук от конца
-  слова до подтверждающего чанка включительно. Длина — правило из `Preroll` для id
-  модели (имя каталога, `alisa` / `yandex`) или для `ricardo`, когда активен кастомный детектор (его
-  нативный каталог остаётся `alisa` как путь отката): чанки после 1-й стадии плюс смещение или
-  фиксированное число; id без правила — пустой пре-ролл (у Мини правил нет). Значения берутся с
-  недолётом, чтобы само слово не попало в STT (HA его из текста не убирает): на Лайт 2 — самый
-  короткий замер по громким словам, на Миди все слова у шумового пола и замер не отличает артефакт
-  от короткой задержки, поэтому взято типичное значение; окончательно все значения выставлены
-  приёмкой через HA. Мини 3 не замерялась: её значения — длины Лайт 2 во времени.
-  Каждое срабатывание пишет
-  `wake timing: first_stage=<чанки> speech_end=<чанки> preroll=<чанки>` (`speech_end` — сколько
-  чанков назад уровень `VQE_OMNI` был не ниже −20 дБ от пика окна). Если имена событий 3 / 6 в
-  библиотеке не те (`spotter event table differs` в логе), якорь отключён и действует запасное
-  значение правила.
-- После `Wake` поток обработки шлёт `Audio`, пока владелец не вызовет `wake_handled()` (счётчик,
-  `set_streaming` его не трогает): чанки между подтверждением и `set_streaming(true)` контроллера
-  продолжают пре-ролл без дыры. Контроллер вызывает `wake_handled()` ровно раз на `Wake`, после
-  `on_wake`; пре-ролл уходит в `start_pipeline` или в `arb_audio` арбитража.
-- Запись wake-событий (`pulsar-wake-events`, контракт v1, раздел RICARDO.md «Запись wake-событий»):
-  поток обработки дополнительно держит 31-секундное кольцо того же `VQE_OMNI_WITH_GAIN` (~1 МБ) и копит
-  окна подтверждённых срабатываний (`hit`, 3 с до + 1 с после), локальных максимумов
-  windowed mean в полосе 0.5..cutoff (`near`) и нажатия «Wake: не услышала» (`miss`, последние
-  30 с). Готовые буферы уходят в поток `wake-events` через ограниченный канал (`try_send`;
-  переполнение считается в `dropped`), файловый ввод-вывод и ретеншн — только на нём. Порог и
-  окно детектора читаются из манифеста модели `<stem>.json` (`micro.probability_cutoff`,
-  `micro.sliding_window_size`), иначе 0.9 / 10, и передаются в C++ через `mww_configure`;
-  `mww_feed` возвращает windowed mean каждого чанка, а не только при срабатывании. Режим
-  `wake_dry_run` записывает hit с `outcome=dry_run` и не начинает диалог, не участвует в
-  арбитраже и не приглушает музыку. Контроллер дописывает `outcome`/`stt_text` сайдкара, когда
-  диалог, начатый этим hit, заканчивается (id приходит в `FrontendEvent::Wake { event_id }`;
-  `arbiter_lost` — проигранный арбитраж, `cancelled` — повторный wake/локальная отмена/мьют,
-  `error` — ошибка пайплайна, `empty_stt` — пустой STT), и ставит метку `false` по кнопке
-  ложного срабатывания. `stats.json` пишется не чаще раза в 60 с и при остановке потока.
+- A dlopen / VQE / spotter error is logged, the handle is degraded (no events). A PCM that did not
+  open is not a start error: the capture thread logs the error and retries the open every 2 s. The
+  threads stop in the `Drop` of the last handle clone.
+- `ricardo/` is the C++ bridge to the same microWakeWord as the C++ build: the vendored microfrontend,
+  `libtflite.so` with the Yandex FULL resolver, the model
+  `/data/pulsar/wakewords/ru_ricardo_mww.tflite`. The Rust side (`src/ricardo.rs`) owns only an opaque
+  handle; `frontend` feeds the detector the same cleaned chunk as the native spotter and takes the
+  pre-roll from the shared ring (for the id `ricardo`, `Fixed(8)`, 256 ms: the minimal front cut on
+  which three real commands recognized exactly in the 2026-10-30 sweep on v27/Midi, n=3; empirical,
+  not a guarantee for other commands). Without the model or `libtflite.so` the detector logs an error
+  and gives no wake events; the rest of the front-end does not crash.
+- `stats()` / `frame()` / `set_raw_tap()` are only for `frontend_probe`: thread counters, the audio
+  chunk size and raw capture for `--record`. The capture format is set by
+  `pulsar_model::CaptureFormat` (`S16`, or `S32 { shift }` — S32_LE with right-justified 24 bits, Mini:
+  `shift=8`); before VQE a sample is converted to i16 with the shift and saturation. The FIFO and
+  pre-roll rings are one `pulsar_dsp::Ring`; the level and FFT spectrum, the endpoint detector and the
+  WAV header live in `pulsar-dsp`, event recording and contract v1 in `pulsar-wake-events`.
+- The wake-word level for arbitration and the music-visualization FFT are computed in blocks of 512
+  samples (32 ms at 16 kHz) regardless of the VQE chunk: `LevelHistory` and `SpectrumAnalyzer`
+  accumulate the Mini 3 and Mini 16 ms chunks into a full block, so the level window (47 x 32 ms) and
+  the music frame rate are the same on all models.
+- The wake-word pre-roll (the "Command right after wake word" switch, `wake_preroll=` in `state.conf`,
+  on by default; `FrontendHandle::set_preroll`, which off gives an empty `preroll`, the stream hold
+  stays): the spotter confirms the word a few chunks after it ended. The library also describes a
+  two-stage path (event 3 `1ST_STAGE_HIT`, the verifier waits for data, 5 is the confirmation, 6 the
+  rejection), which the `FirstStage` rule rests on. No model uses it now: both Lite 2 models and
+  "Yandex" on the Midi do not emit event 3 (only 2), while "Alisa" on the Midi has event 3 in the same
+  chunk as the confirmation 5 and counts nothing; all use `Fixed`. The processing thread holds a ring
+  of the last 1.024 s of `VQE_OMNI_WITH_GAIN` (32 chunks of 32 ms, 64 of 16 ms on the Mini 3 and Mini)
+  and puts into `FrontendEvent::Wake { preroll }` the audio from the word's end to the confirming
+  chunk inclusive. The length is the rule from `Preroll` for the model id (the directory name, `alisa`
+  / `yandex`) or for `ricardo` when the custom detector is active (its native directory stays `alisa`
+  as a fallback path): the chunks after the 1st stage plus an offset or a fixed number; an id without a
+  rule gets an empty pre-roll (the Mini has no rules). The values are taken with an undershoot so the
+  word itself does not reach STT (HA does not remove it from the text): on Lite 2 the shortest
+  measurement over loud words, on the Midi all words are at the noise floor and the measurement does
+  not separate an artifact from a short delay, so a typical value is taken; finally all values were set
+  by acceptance through HA. The Mini 3 was not measured: its values are the Lite 2 lengths in time.
+  Every trigger writes `wake timing: first_stage=<chunks> speech_end=<chunks> preroll=<chunks>`
+  (`speech_end` is how many chunks ago the `VQE_OMNI` level was no lower than −20 dB from the window
+  peak). If the names of events 3 / 6 in the library are wrong (`spotter event table differs` in the
+  log), the anchor is off and the rule's fallback value applies.
+- After `Wake` the processing thread sends `Audio` until the owner calls `wake_handled()` (a counter,
+  `set_streaming` does not touch it): the chunks between the confirmation and the controller's
+  `set_streaming(true)` continue the pre-roll without a gap. The controller calls `wake_handled()`
+  exactly once per `Wake`, after `on_wake`; the pre-roll goes into `start_pipeline` or the
+  arbitration's `arb_audio`.
+- Wake-event recording (`pulsar-wake-events`, contract v1, RICARDO.md "Wake-event recording"): the
+  processing thread additionally holds a 31-second ring of the same `VQE_OMNI_WITH_GAIN` (~1 MB) and
+  accumulates windows of confirmed triggers (`hit`, 3 s before + 1 s after), local maxima of the
+  windowed mean in the 0.5..cutoff band (`near`) and presses of "Wake: not heard" (`miss`, the last
+  30 s). Finished buffers go to the `wake-events` thread through a bounded channel (`try_send`;
+  overflow is counted in `dropped`), and file I/O and retention are only on it. The detector's
+  threshold and window are read from the model manifest `<stem>.json`
+  (`micro.probability_cutoff`, `micro.sliding_window_size`), otherwise 0.9 / 10, and passed to C++ via
+  `mww_configure`; `mww_feed` returns the windowed mean of every chunk, not only on a trigger. The
+  `wake_dry_run` mode records a hit with `outcome=dry_run` and starts no dialog, takes no part in
+  arbitration and does not duck music. The controller fills the sidecar's `outcome`/`stt_text` when the
+  dialog this hit started ends (the id arrives in `FrontendEvent::Wake { event_id }`; `arbiter_lost` is
+  a lost arbitration, `cancelled` a repeat wake/local cancel/mute, `error` a pipeline error,
+  `empty_stt` an empty STT), and marks `false` on the false-trigger button. `stats.json` is written no
+  more than once every 60 s and on thread stop.
 
 ### `pulsar-media`
 
-- `PlayerEvent::Done` приходит ровно один раз на каждый `play()`. Список, закончившийся на потоке
-  GLib до `stop()`/`play()`, получает фактический `ok`; вытесненный `stop()`/`play()` список
-  получает `false` синхронно из этого вызова.
-- Ошибка dlopen / `gst_init` логируется («player init failed»); handle деградированный: каждый
-  `play()` → `Done { ok: false }`, `state()` = Idle. Плеер один на процесс: повторный `spawn()`
-  логирует ошибку и отдаёт деградированный handle. При старте плеер ставит
-  `pulsar_alsa::quiet_error_handler()`.
-- ANNOUNCE не играет через alsasink: playbin декодирует в `fdsink` на socketpair (S16LE 48 кГц
-  стерео), поток-читатель на каждый url складывает PCM в очередь (до 1 с, дальше декодер ждёт),
-  один поток-писатель (`pcm_out.rs`) пишет его в `Playback::pcm`. Писатель начинает, когда
-  набралось 200 мс (или пришёл конец url); сообщения буферизации ANNOUNCE не ставят на паузу.
-  Если очередь пуста, а в устройстве меньше двух периодов, писатель подкладывает тишину и снова
-  ждёт 200 мс: устройство не опустевает (dmix, перезапущенный после опустения, терял ~60 мс
-  следующих семплов на Midi). Поток, который встал, даёт тишину на время остановки, ничего не
-  выбрасывается. EOS пайплайна не заканчивает url: после последнего семпла пишется 100 мс тишины,
-  следующий url и `Done` идут, когда `snd_pcm_delay` дошёл до 0 (на Midi задержка занижена на
-  ~70 мс, ожидание до задержки последнего семпла обрезало конец), потом PCM закрывается. PLAYING
-  ANNOUNCE означает «первые семплы ушли в устройство». Усиление канала ANNOUNCE (приглушение,
-  mute) применяет писатель к тому, что пишет в устройство: громкость playbin действовала бы на
-  PCM, который уже в очереди (до ~2 с). `pause`/`resume` на ANNOUNCE ничего не делают. Почему
-  так: alsasink в GStreamer 1.14 на паузе делает `snd_pcm_drop` (~200 мс речи пропадало на каждой
-  паузе по буферизации, пауза длилась ~1,8 с), а с `sync=true` опоздавшие семплы выбрасываются;
-  appsink API в библиотеке Midi не экспортирован. fd у `fdsink` меняется только в NULL.
-- Крейт разделён на чистое ядро (`core.rs`: плейлист, ретраи, `PlayState`, `Ramp`,
-  `PlayId`/`Done`), backend GStreamer (`backend.rs` + `gst.rs`) и вывод ANNOUNCE
-  (`pulsar-playback`). GStreamer инициализируется один раз на процесс (`OnceLock`), ошибка —
-  `PlayerInitError`; второй плеер в процессе получает `AlreadyStarted`. `Mixer::open` отдаёт
-  `Result<Mixer, MixerError>`, при ошибке контроллер берёт `Mixer::fallback`.
-- `Mixer::open` берёт raw, только если чтение удалось и raw > 0, иначе громкость 0.5 (0.1 у модели
-  с `software_volume`); без контрола
-  у модели с `software_volume` (Мини) громкость хранится в памяти, `available() = true`, а
-  контроллер применяет её к каналам игрока и Sendspin. На остальных моделях без контрола
-  `available() = false`. `set_volume`/`set_muted` сразу пишут контрол и поля, геттеры читают поля.
-  Программная громкость идёт по той же 60-дБ кривой, что softvol остальных моделей
-  (`pulsar_core::volume::master_gain`: ступень 5 % = 2,55 дБ). Кривая Мини — та же штатная карта
-  `STOCK_VOLUME` с `volume_min_step=true`; `mixer.rs` берёт кривую из `pulsar_core::volume`.
-- На Мини затворы усилителя включаются вокруг каждого открытия PCM:
-  Sendspin-sink и писатель ANNOUNCE открывают устройство через общий
-  `pulsar_alsa::open_playback(model)` — `amp_table`/`aux_amp` = 1 и снятие ALSA `SPK mute` до и
-  после открытия (dmix выключает `amp_table`, когда закрывается последний клиент, само открытие
-  может их сбросить, а драйвер обнуляет `amp_table` при закрытии PCM); MUSIC-конвейер, чей
-  alsasink открывает устройство внутри GStreamer, вместо этого вызывает
-  `pulsar_alsa::enable_output(model)` перед запуском конвейера и ещё раз, когда он сообщает
-  PLAYING (к этому моменту alsasink уже открыл устройство). Idle остаётся запертым
-  (`aux_amp` остаётся 1), поэтому включение стоит перед каждым стартом. Sink — `mini` из
-  `/data/pulsar/asound.conf` (dmix).
+- `PlayerEvent::Done` arrives exactly once per `play()`. A list that finished on the GLib thread before
+  `stop()`/`play()` gets the actual `ok`; a list displaced by `stop()`/`play()` gets `false`
+  synchronously from that call.
+- A dlopen / `gst_init` error is logged ("player init failed"); the handle is degraded: every `play()`
+  → `Done { ok: false }`, `state()` = Idle. There is one player per process: a repeat `spawn()` logs an
+  error and returns a degraded handle. At start the player sets `pulsar_alsa::quiet_error_handler()`.
+- ANNOUNCE does not play through alsasink: playbin decodes to `fdsink` on a socketpair (S16LE 48 kHz
+  stereo), a reader thread per url queues the PCM (up to 1 s, then the decoder waits), and one writer
+  thread (`pcm_out.rs`) writes it to `Playback::pcm`. The writer starts when 200 ms have accumulated
+  (or a url end arrived); ANNOUNCE buffering messages do not pause it. If the queue is empty and the
+  device has less than two periods, the writer tops up with silence and waits 200 ms again: the device
+  does not run dry (a dmix restarted after running dry lost ~60 ms of the next samples on the Midi). A
+  stalled thread gives silence for the stall, nothing is dropped. A pipeline EOS does not end the url:
+  after the last sample 100 ms of silence is written, and the next url and `Done` go when `snd_pcm_delay`
+  reached 0 (on the Midi the delay is under-reported by ~70 ms, and waiting to the last sample's delay
+  cut the end), then the PCM closes. PLAYING ANNOUNCE means "the first samples went to the device". The
+  ANNOUNCE channel gain (ducking, mute) is applied by the writer to what it writes to the device:
+  playbin volume would act on PCM already in the queue (up to ~2 s). `pause`/`resume` on ANNOUNCE do
+  nothing. Why: alsasink in GStreamer 1.14 does `snd_pcm_drop` on pause (~200 ms of speech was lost on
+  every buffering pause, which lasted ~1.8 s), and with `sync=true` late samples are dropped; the
+  appsink API is not exported in the Midi library. The `fdsink` fd changes only in NULL.
+- The crate is split into the pure core (`core.rs`: the playlist, retries, `PlayState`, `Ramp`,
+  `PlayId`/`Done`), the GStreamer backend (`backend.rs` + `gst.rs`) and the ANNOUNCE output
+  (`pulsar-playback`). GStreamer is initialized once per process (`OnceLock`), an error is
+  `PlayerInitError`; a second player in the process gets `AlreadyStarted`. `Mixer::open` returns
+  `Result<Mixer, MixerError>`, and on error the controller takes `Mixer::fallback`.
+- `Mixer::open` takes raw only if the read succeeded and raw > 0, otherwise volume 0.5 (0.1 on a model
+  with `software_volume`); without a control, on a model with `software_volume` (Mini) the volume is
+  held in memory, `available() = true`, and the controller applies it to the player and Sendspin
+  channels. On other models without a control `available() = false`. `set_volume`/`set_muted` write the
+  control and fields at once, and getters read the fields. Software volume uses the same 60-dB curve as
+  the other models' softvol (`pulsar_core::volume::master_gain`: a 5% step = 2.55 dB). The Mini curve
+  is the same stock `STOCK_VOLUME` map with `volume_min_step=true`; `mixer.rs` takes the curve from
+  `pulsar_core::volume`.
+- On the Mini the amplifier gates are enabled around each PCM open: the Sendspin sink and ANNOUNCE
+  writer open the device through the shared `pulsar_alsa::open_playback(model)` — `amp_table`/`aux_amp`
+  = 1 and clearing the ALSA `SPK mute` before and after the open (dmix turns `amp_table` off when the
+  last client closes, the open itself may reset them, and the driver zeros `amp_table` on PCM close);
+  the MUSIC pipeline, whose alsasink opens the device inside GStreamer, instead calls
+  `pulsar_alsa::enable_output(model)` before the pipeline starts and again when it reports PLAYING (by
+  then alsasink has opened the device). Idle stays gated (`aux_amp` stays 1), so enabling is before
+  every start. The sink is `mini` from `/data/pulsar/asound.conf` (dmix).
 
 ### `pulsar-motion`
 
-- Признаки музыки для визуализации Bulb в приложении. Sendspin-sink отдаёт копию PCM до программной
-  громкости (`MotionTap::feed`), поток `pulsar-motion` гонит её через `bulb::audio::Analyzer`
-  (шаг 10 мс, 10 признаков: low, body, air, energy, tone, brightness, flux, impact, accent, section).
-- Анализ идёт только пока подключён хотя бы один слушатель (флаг `listening`): без приложения
-  копия PCM не делается и CPU не тратится. Под мьютексом sink нет аллокаций: PCM копируется в
-  один из 16 заранее выделенных буферов по 12 КБ (пул создаётся при первом слушателе и
-  возвращается потоком анализа), пустой пул или полная очередь — кусок выбрасывается и
-  считается (sink никогда не ждёт). Пакеты — `wire::Datagram` фиксированного размера (5 шагов
-  признаков и полос, ~400 байт) в ограниченных каналах, без кучи; байты нужной версии клиентский
-  поток собирает в свой переиспользуемый буфер.
-- Синхронизация со звуком: sink передаёт `feed` задержку до воспроизведения первого кадра куска
-  (`snd_pcm_delay` минус длина куска), каждый 10-мс кадр получает свой срок, и поток анализа
-  отправляет пакет не раньше срока (до 128 пакетов ожидания). Картинка в приложении отстаёт
-  только на сеть и jitter-буфер.
-- Поток `pulsar-motion` понижает себе приоритет до nice 10 (`setpriority` для своего tid) и не
-  конкурирует с wake word и звуком.
-- `GET /v1/motion` на порту 8929: HTTP-заголовок, затем бинарные пакеты до разрыва. Пакет:
-  `BM`, версия 1, вид (0 кадры, 1 стоп, 2 простой), epoch u16 LE, seq первого кадра u32 LE,
-  число кадров u8, затем по 10 байт на кадр (0..255). События impact/accent/section не
-  обнуляются квантованием. Кадры идут по 5 (20 пакетов/с, 61 байт, ~1,2 КБ/с), при тишине раз в
-  секунду пакет простоя. Новый поток, разрыв или новый слушатель меняют epoch.
-- Спектр: `GET /v1/motion?bands=N` (любое N > 0) включает версию 2 только для этого клиента.
-  Заголовок версии 2 — те же 11 байт с версией 2 плюс байт ширины спектра (сейчас 64), затем на
-  кадр 10 байт признаков и 64 байта полос. Полосы — `Analyzer::spectrum`: пик мощности бинов
-  длинного FFT (2048, уже посчитанного для признаков) в 64 логарифмических полосах 30 Гц–16 кГц
-  (`bulb::audio::band_edges`, те же границы, что у локального захвата Bulb), амплитуда в дБ от
-  −60 до 0 → 0..255 (`band_level`). Пока анализ закрыт тишиной, полосы нулевые. Клиент без
-  `bands` получает прежнюю версию 1 байт в байт, поэтому старые приложения и релей работают
-  как раньше; старая прошивка игнорирует query и отдаёт версию 1, новые клиенты принимают обе.
-  Поток версии 2: 20 пакетов/с по 382 байта, ~7,6 КБ/с.
-- Доступ: список адресов из `motion_allow=` в `state.conf` (сущность HA `motion_allow`,
-  значение ставит деплой из OpenBao — адрес узла K3s, где работает `ha-control`);
-  `PULSAR_MOTION_ALLOW` перекрывает файл. Пустой список — только loopback. Изменение из HA
-  применяется к новым соединениям без перезапуска (`SharedAccess`). Остальные соединения закрываются сразу после `accept`, до
-  чтения заголовка. Не больше 8 одновременных соединений (до чтения заголовка), на весь
-  заголовок 3 с, TCP keepalive 10 с + 3×3 с, таймаут записи 3 с.
-- До 4 слушателей; реальный потребитель один — `ha-control` (`/v1/player/motion`). Релей
-  рвёт поток после 4 с без байтов (станция шлёт простой раз в секунду), приложение делает то же
-  и переподключается.
-- Стоимость: `motion_bench` — 27 мкс на шаг на Apple M (0,27 % ядра); оценка для Cortex-A53
-  станции ×10–15: 0,3–0,4 мс на шаг, 3–4 % одного ядра, только пока открыт экран Музыки.
-  Полосы спектра добавляют 0,45 мкс на шаг на Apple M (+1,8 % к анализу, в пределах шума
-  `motion_bench`), на A53 ≈5–7 мкс, то есть ≈0,05–0,07 % ядра: FFT не повторяется, только
-  проход по ~680 бинам и 64 логарифма.
-  Замер на станции без отдельного бинарника: `/data/pulsar/pulsar --motion-bench [секунды]`
-  печатает время на шаг и долю ядра с тем же nice.
+- Music features for the app's Bulb visualization. The Sendspin sink gives a copy of the PCM before
+  software volume (`MotionTap::feed`), and the `pulsar-motion` thread runs it through
+  `bulb::audio::Analyzer` (10 ms step, 10 features: low, body, air, energy, tone, brightness, flux,
+  impact, accent, section).
+- The analysis runs only while at least one listener is connected (the `listening` flag): without the
+  app the PCM is not copied and no CPU is spent. Under the sink mutex there are no allocations: the PCM
+  is copied into one of 16 pre-allocated 12 KB buffers (the pool is created at the first listener and
+  returned by the analysis thread); an empty pool or a full queue drops and counts the chunk (the sink
+  never waits). The packets are fixed-size `wire::Datagram`s (5 feature and band steps, ~400 bytes) in
+  bounded channels, no heap; the client thread assembles the needed version's bytes into its reusable
+  buffer.
+- Audio sync: the sink passes `feed` the delay before the chunk's first frame plays (`snd_pcm_delay`
+  minus the chunk length), each 10 ms frame gets its own deadline, and the analysis thread sends a
+  packet no earlier than the deadline (up to 128 waiting packets). The app's picture lags only by the
+  network and the jitter buffer.
+- The `pulsar-motion` thread lowers itself to nice 10 (`setpriority` for its tid) and does not compete
+  with the wake word and audio.
+- `GET /v1/motion` on port 8929: an HTTP header, then binary packets until the connection breaks. A
+  packet: `BM`, version 1, a kind (0 frames, 1 stop, 2 idle), epoch u16 LE, the first frame's seq u32
+  LE, the frame count u8, then 10 bytes per frame (0..255). The impact/accent/section events are not
+  zeroed by quantization. Frames go in fives (20 packets/s, 61 bytes, ~1.2 KB/s), and in silence an
+  idle packet once a second. A new stream, a break or a new listener changes the epoch.
+- Spectrum: `GET /v1/motion?bands=N` (any N > 0) enables version 2 for that client only. The version 2
+  header is the same 11 bytes with version 2 plus a spectrum-width byte (currently 64), then per frame
+  10 feature bytes and 64 band bytes. The bands are `Analyzer::spectrum`: the power peak of the long
+  FFT's bins (2048, already computed for the features) in 64 logarithmic bands 30 Hz-16 kHz
+  (`bulb::audio::band_edges`, the same edges as Bulb's local capture), amplitude in dB from −60 to 0 →
+  0..255 (`band_level`). While the analysis is closed by silence, the bands are zero. A client without
+  `bands` gets the former version 1 byte for byte, so old apps and the relay work as before; old
+  firmware ignores the query and gives version 1, and new clients accept both. The version 2 stream: 20
+  packets/s of 382 bytes, ~7.6 KB/s.
+- Access: the address list from `motion_allow=` in `state.conf` (the HA entity `motion_allow`, set by
+  the deploy from OpenBao — the K3s node address where `ha-control` runs); `PULSAR_MOTION_ALLOW`
+  overrides the file. An empty list means loopback only. A change from HA applies to new connections
+  without a restart (`SharedAccess`). Other connections are closed right after `accept`, before reading
+  the header. At most 8 concurrent connections (before reading the header), 3 s for the whole header,
+  TCP keepalive 10 s + 3x3 s, a 3 s write timeout.
+- Up to 4 listeners; the real consumer is one — `ha-control` (`/v1/player/motion`). The relay breaks
+  the stream after 4 s with no bytes (the station sends idle once a second), and the app does the same
+  and reconnects.
+- Cost: `motion_bench` is 27 µs per step on an Apple M (0.27% of a core); the estimate for the
+  station's Cortex-A53 is x10-15: 0.3-0.4 ms per step, 3-4% of one core, only while the Music screen is
+  open. The spectrum bands add 0.45 µs per step on an Apple M (+1.8% to the analysis, within
+  `motion_bench` noise), and on the A53 ≈5-7 µs, that is ≈0.05-0.07% of a core: the FFT is not
+  repeated, only a pass over ~680 bins and 64 logarithms. To measure on the station without a separate
+  binary: `/data/pulsar/pulsar --motion-bench [seconds]` prints the time per step and the core share at
+  the same nice.
 
 ### `pulsar-sendspin`
 
-- Без sendspin-cpp (host-сборка, cfg `sendspin_ffi` не задан) `spawn` отдаёт
+- Without sendspin-cpp (host build, the `sendspin_ffi` cfg unset) `spawn` returns
   `Err(SendspinInitError::Unsupported)`.
-- Одно состояние: актор, `StreamHold` и визуализатор читают `Status` (одна атомарная пара);
-  `streaming` пишет только `StreamHold`. Все колбэки главного цикла проходят через
-  `EventHandler`: конфигурация sink, лог, событие и край потока — в одном месте.
-- Identity/pairing — за трейтом `IdentityStore`: `FileStore` повторяет формат C++-демона
-  (имена blob-файлов и `unpaired_access` побайтово), `MemoryStore` — для тестов.
-- Конец потока без `stopped` в состоянии группы удерживается 1 с (sink освобождается сразу):
-  перезапуск потока сервером (seek / skip) не дёргает состояние медиаплеера в HA и музыкальные
-  дисплеи. `stopped` завершает удерживаемый конец сразу.
-- `yield_to_local()` только шлёт `client/leave`, `streaming` синхронно не меняет.
-- Секреты не попадают в лог: `fprintf` библиотеки на станции собран как
-  `-Dfprintf=pulsar_filtered_fprintf` и проходит через Rust-редактор `secrets::redact`
-  (PSK-значение и `SP:`-токены маскируются).
-  Токен никогда не логируется; сопряжение идёт по шестизначному коду на часах/в журнале.
-- Выход по рестарту (`enabled` существует: `ctl.sh restart|reload`, HA Restart, обновление)
-  отправляет `client/goodbye` с причиной `restart` до остановки клиента: по протоколу только
-  `restart` разрешает серверу (Music Assistant) переподключиться. Библиотечный `stop()` иначе
-  шлёт `shutdown`, после которого MA сознательно не набирает этот URL до перезапуска своего
-  провайдера. `ctl.sh disable` сначала удаляет `enabled`, поэтому там остаётся `shutdown`.
+- One state: the actor, `StreamHold` and the visualizer read `Status` (one atomic pair); only
+  `StreamHold` writes `streaming`. Every main-loop callback goes through `EventHandler`: the sink
+  configuration, the log, the event and the stream edge are in one place.
+- Identity/pairing is behind the `IdentityStore` trait: `FileStore` repeats the C++ daemon's format
+  (the blob file names and `unpaired_access` byte for byte), `MemoryStore` is for tests.
+- A stream end without `stopped` in the group state is held for 1 s (the sink is released at once): a
+  stream restart by the server (seek / skip) does not jolt the HA media-player state and the music
+  displays. `stopped` ends a held end at once.
+- `yield_to_local()` only sends `client/leave`, and does not change `streaming` synchronously.
+- Secrets do not reach the log: the library's `fprintf` on the station is built as
+  `-Dfprintf=pulsar_filtered_fprintf` and passes through the Rust redactor `secrets::redact` (the PSK
+  value and `SP:` tokens are masked). The token is never logged; pairing is by a six-digit code on the
+  clock / in the log.
+- A restart exit (`enabled` exists: `ctl.sh restart|reload`, HA Restart, an update) sends
+  `client/goodbye` with reason `restart` before stopping the client: by protocol only `restart` lets
+  the server (Music Assistant) reconnect. The library's `stop()` otherwise sends `shutdown`, after
+  which MA deliberately does not dial this URL until its provider restarts. `ctl.sh disable` removes
+  `enabled` first, so `shutdown` stays there.
 
-### `pulsar-hw` и `pulsar-clock`
+### `pulsar-hw` and `pulsar-clock`
 
-- Ошибка открытия framebuffer / sysfs логируется («LEDs unavailable», «clock unavailable»), вывод
-  становится no-op, состояние работает. `set_case_color` только шлёт команду, матрицу из
-  `/system/vendor/quasar/ledconfigs/<stem>.json` читает актор; без открытых LED коррекция тоже
-  работает.
-- `spawn_input` отдаёт `Err`, если не открылось ни одно устройство.
-- `spawn_light_sensor` отдаёт первое значение сразу.
+- A framebuffer / sysfs open error is logged ("LEDs unavailable", "clock unavailable"), the output
+  becomes a no-op, and the state works. `set_case_color` only sends a command, and the actor reads the
+  matrix from `/system/vendor/quasar/ledconfigs/<stem>.json`; the correction works without open LEDs
+  too.
+- `spawn_input` returns `Err` if no device opened.
+- `spawn_light_sensor` returns the first value at once.
 
 ### `pulsar-zigbee`
 
-- `join()`: актор проверяет фазу Running и роль роутера, затем `ready && !joined && !joining`,
-  ставит `joining`, очищает error, шлёт steering, взводит таймер 90 с и отправляет `Changed`.
-  `leave()`: при тех же условиях (Running, роутер, ready) сбрасывает `joining` и очищает error,
-  без `Changed`.
-- Внутренний API (link, coordinator, router, flasher) описан в rustdoc крейта.
+- `join()`: the actor checks the Running phase and the router role, then `ready && !joined && !joining`,
+  sets `joining`, clears the error, sends steering, arms a 90 s timer and sends `Changed`. `leave()`:
+  under the same conditions (Running, router, ready) it clears `joining` and the error, without
+  `Changed`.
+- The internal API (link, coordinator, router, flasher) is in the crate's rustdoc.
 
 ### `pulsar-update`
 
-Домен (`version`, `release`, `error`) не делает I/O: `Version` — тег `vX.Y.Z` с
-`describe`-суффиксом и сравнение текущей семантики; `Release`/`Layer` типизированы, digest слоя —
-тип `Digest`, а не строка; `UpdateError` несёт признак `fatal` (фатальный релиз или ошибка,
-заслуживающая повтора). Порты: `ReleaseSource` (OCI/GHCR на reqwest, анонимный pull-token и
-манифест `latest`) и `Installer` (файловая система, проба `<staged> --version`). `pulsar-update`
-собирает их в актор на `home_actor::Handle`; задание — отдельная задача супервизора с
-`CancellationToken`, поэтому выход демона отменяет загрузку и пробу.
+The domain (`version`, `release`, `error`) does no I/O: `Version` is the `vX.Y.Z` tag with a
+`describe` suffix and the current-semantics comparison; `Release`/`Layer` are typed, and the layer
+digest is a `Digest` type, not a string; `UpdateError` carries a `fatal` flag (a fatal release or an
+error worth a retry). Ports: `ReleaseSource` (OCI/GHCR on reqwest, an anonymous pull token and the
+`latest` manifest) and `Installer` (the filesystem, the `<staged> --version` probe). `pulsar-update`
+assembles them into an actor on a `home_actor::Handle`; the job is a separate supervisor task with a
+`CancellationToken`, so the daemon's exit cancels the download and probe.
 
-- `check()`/`install()`: `None` = занят, запрос не принят, события не будет; `Some(id)` — `RequestId`
-  из общего счётчика с 1. `busy` ставится синхронно в handle до отправки команды; задание сбрасывает
-  его непосредственно перед отправкой `Checked`/`Installed`. Окно, когда `busy()` уже false, а событие
-  ещё в очереди: для `Installed` его закрывает флаг установки контроллера; для `Checked` —
-  контроллер, который не начинает установку, пока id проверки не обработан.
-- Когда закрыты все handle (выход демона), установка в процессе отменяется: до `--version` и
-  замены бинаря она прерывается (`pulsar.new` удаляется), уже идущая замена завершается; итоговое
-  событие не отправляется.
-- GitHub Releases не используется: единственный источник — OCI-пакет в GHCR
-  ([development.md, «Обновления из HA»](development.md#обновления-из-ha)).
-Смысл отдельных ключей: `zigbee_role` / `zigbee_flash_failed` —
-[zigbee.md, «Роли и state.conf»](zigbee.md#роли-и-stateconf); `update_attempt` —
-[development.md, «Обновления из HA»](development.md#обновления-из-ha).
+- `check()`/`install()`: `None` = busy, the request is not accepted, no event; `Some(id)` is a
+  `RequestId` from a shared counter from 1. `busy` is set synchronously in the handle before sending
+  the command; the job clears it right before sending `Checked`/`Installed`. The window when `busy()`
+  is already false but the event is still queued: for `Installed` the controller's install flag closes
+  it; for `Checked` the controller, which does not start an install until the check id is handled.
+- When every handle is closed (the daemon exits), an install in progress is cancelled: before
+  `--version` and the binary swap it aborts (`pulsar.new` is removed), an already-running swap
+  finishes; no final event is sent.
+- GitHub Releases are not used: the only source is the OCI package in GHCR
+  ([development.md, "Updates from HA"](development.md#updates-from-ha)).
 
-## Порты и тестовый режим
+The meaning of individual keys: `zigbee_role` / `zigbee_flash_failed` —
+[zigbee.md, "Roles and state.conf"](zigbee.md#roles-and-stateconf); `update_attempt` —
+[development.md, "Updates from HA"](development.md#updates-from-ha).
 
-- Базовые порты: ESPHome API 6053, Sendspin 8928, поток признаков музыки 8929 (`pulsar-motion`), deCONZ 6638, арбитраж wake word 6054 (UDP
-  broadcast; протокол — [voice.md, «Арбитраж между станциями»](voice.md#арбитраж-между-станциями)).
-- `PULSAR_PORT_OFFSET=<u16>` (по умолчанию 0) прибавляется ко всем четырём портам. Тестовый
-  экземпляр (`tools/station.sh test-start`; только при остановленном супервизоре, см.
-  [stations.md](stations.md)) работает на смещённых портах: HA, Music Assistant и Z2M/ZHA к нему
-  не подключаются, а в арбитраже живых станций на 6054 он не участвует.
-- При ненулевом offset mDNS не запускается: HA и Music Assistant тестовый экземпляр не видят.
-- Порты задаёт контроллер и передаёт сервисам в конфиге; умолчания конфигов
-  (`ApiConfig::default`) демон не использует.
+## Ports and test mode
+
+- Base ports: ESPHome API 6053, Sendspin 8928, the music feature stream 8929 (`pulsar-motion`), deCONZ
+  6638, wake-word arbitration 6054 (UDP broadcast; the protocol is
+  [voice.md, "Arbitration between stations"](voice.md#arbitration-between-stations)).
+- `PULSAR_PORT_OFFSET=<u16>` (default 0) is added to all four ports. A test instance
+  (`tools/station.sh test-start`; only with the supervisor stopped, see [stations.md](stations.md))
+  runs on offset ports: HA, Music Assistant and Z2M/ZHA do not connect to it, and it takes no part in
+  live stations' arbitration on 6054.
+- With a non-zero offset mDNS does not start: HA and Music Assistant do not see the test instance.
+- The controller sets the ports and passes them to the services in the config; the daemon does not use
+  the config defaults (`ApiConfig::default`).

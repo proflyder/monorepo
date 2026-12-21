@@ -1,46 +1,43 @@
-# Наблюдаемость колонки
+# Speaker observability
 
-Дашборды и алерты для Yandex Station Midi с Pulsar. Метрики отдаёт сам демон:
-`http://<колонка>:9101/metrics` (Prometheus text), см.
-[`projects/station/pulsar/README.md`](../pulsar/README.md#мониторинг-prometheus).
+Dashboards and alerts for the Midi running Pulsar. The daemon exports metrics at
+`http://<speaker>:9101/metrics`; see the Prometheus section of
+[`pulsar/README.md`](../pulsar/README.md).
 
-## Дашборды
+## Dashboards
 
-JSON лежит в `chart/dashboards/`; `chart/templates/dashboards.yaml` пакует
-каждый файл в ConfigMap с `grafana_dashboard: "1"` и аннотацией
-`grafana_folder: "Колонка"`. Grafana-sidecar (release `monitoring`) читает
-ConfigMaps из namespace `monitoring` и создаёт отдельную папку, не смешивая её
-с «Home Assistant».
+JSON lives in `chart/dashboards/`. `chart/templates/dashboards.yaml` wraps each
+file in a ConfigMap labelled `grafana_dashboard: "1"` with the `grafana_folder`
+annotation set from `values.yaml` (`Колонка`, the Russian folder name shown in
+Grafana). The Grafana sidecar of release `monitoring` reads ConfigMaps in
+namespace `monitoring` and creates a separate folder, apart from Home Assistant.
 
-| Файл | UID | Содержимое |
+| File | UID | Content |
 |---|---|---|
-| `station-hardware.json` | `station-hardware` | CPU, load, температура SoC, RAM, диск, uptime |
-| `station-pulsar.json` | `station-pulsar` | Ассистент, звук и звонки, связь с HA, wake-word |
+| `station-hardware.json` | `station-hardware` | CPU, load, SoC temperature, RAM, disk, uptime |
+| `station-pulsar.json` | `station-pulsar` | assistant, audio and calls, HA link, wake word |
 
-Datasource UID — `prometheus`; dashboard'ы провиженятся, правки в UI не
-сохраняются — менять JSON в Git.
-
-Release `station-observability` (namespace `monitoring`, chart из этого
-каталога) ставит Flux из `develop`:
+Datasource UID is `prometheus`. Dashboards are provisioned, so UI edits are not
+saved: change the JSON in Git. Flux installs release `station-observability`
+from `develop` via
 `projects/home/kubernetes/observability/manifests/helmrelease-station-dashboards.yaml`.
 
-## Scrape и алерты
+## Scrape and alerts
 
-- Job `station` — `projects/home/kubernetes/observability/values/prometheus.yaml`,
-  target `${STATION_IP}:9101` из `Secret/flux-app-settings`.
-- PrometheusRule `home-station-alerts` —
+- Job `station` in `projects/home/kubernetes/observability/values/prometheus.yaml`,
+  target `${STATION_IP}:9101` from `Secret/flux-app-settings`.
+- PrometheusRule `home-station-alerts` in
   `projects/home/kubernetes/observability/rules/prometheusrule-station.yaml`,
   Telegram, severity `warning`:
-  - `StationDown` — нет `up{job="station"}` 5 минут;
-  - `StationCpuHot` — SoC > 85 °C 10 минут (запас до штатного троттлинга
-    Amlogic около 90 °C);
-  - `StationMemoryHigh` — available < 10% RAM 10 минут;
-  - `StationDiskFilling` — свободно < 15% `/data` или прогноз заполнения за
-    24 ч, 30 минут.
-- Prometheus в `monitoring` не ограничен egress-NetworkPolicy, отдельных
-  правил для внешнего таргета не нужно.
+  - `StationDown`: no `up{job="station"}` for 5 minutes;
+  - `StationCpuHot`: SoC above 85 °C for 10 minutes;
+  - `StationMemoryHigh`: available below 10% of RAM for 10 minutes;
+  - `StationDiskFilling`: less than 15% of `/data` free, or projected to fill
+    within 24 h, for 30 minutes.
+- Prometheus in `monitoring` has no egress NetworkPolicy, so the external
+  target needs no extra rule.
 
-Контракт имён проверяется `projects/home/kubernetes/observability/test_prometheusrule.py`:
-каждая метрика из правил и этих дашбордов должна быть в
-`projects/station/pulsar/satellite/crates/pulsar-metrics/src/catalog.rs`
+`projects/home/kubernetes/observability/test_prometheusrule.py` checks that
+every metric used by the rules and these dashboards exists in
+`pulsar/satellite/crates/pulsar-metrics/src/catalog.rs`
 (`python3 -m unittest projects.home.kubernetes.observability.test_prometheusrule`).

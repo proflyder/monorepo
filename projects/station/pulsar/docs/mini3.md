@@ -1,63 +1,63 @@
-# Мини 3 (`bergamot`)
+# Mini 3 (`bergamot`)
 
-Данные контрибьютора, не перепроверены: PR [#30](https://github.com/Morvex885/pulsar/pull/30)
-(andytrofimov). Статус: экспериментальный. Железо —
-[вики](https://hackalice.me/devices/station-mini3/); здесь только то, чего там нет
-([AGENTS.md, «Документация»](../AGENTS.md#документация)).
+Contributor data, not re-verified: PR [#30](https://github.com/Morvex885/pulsar/pull/30)
+(andytrofimov). Status: experimental. Hardware is on the
+[wiki](https://hackalice.me/devices/station-mini3/); only what it lacks is here
+([AGENTS.md, "Documentation"](../AGENTS.md#documentation)).
 
-Обследованы две станции с прошивкой `0.369.1.50.4794652521.20261021.117`; у обеих совпали SHA256
-`libyandex_evil.so`, `libtflite.so`, `quasar.cfg` и `asound.conf`.
+Two speakers with firmware `0.369.1.50.4794652521.20261021.117` were examined; both matched on the
+SHA256 of `libyandex_evil.so`, `libtflite.so`, `quasar.cfg` and `asound.conf`.
 
-## Userland и хранилище
+## Userland and storage
 
-Загрузчик — `/lib/ld-linux-armhf.so.3`. Сборка armhf (цель — glibc 2.23, как у Мини) запускалась:
-`frontend_probe` из `504830d` ([#30](https://github.com/Morvex885/pulsar/pull/30)).
+The loader is `/lib/ld-linux-armhf.so.3`. The armhf build (target glibc 2.23, like the Mini) ran:
+`frontend_probe` from `504830d` ([#30](https://github.com/Morvex885/pulsar/pull/30)).
 
-## Звук
+## Audio
 
-- Сырой захват `hw:0,1` (#30, тестовые тоны 731/1237/2017 Гц): каналы 0/1/2 — три разных
-  микрофонных сигнала (RMS на 10,3/11,6/12,5 дБ выше пауз), 6 — референс динамика (нули в паузах),
-  7 почти дублирует 6, на 4/5 после стартового переходного процесса тонов нет. Привязки
-  (`bindings`) `multi_capture` в `/etc/asound.conf`: 0→0, 1→1, 2→2, 3→6.
-- VQE: пресет `bergamot`: 768 кадров захвата @ 48 кГц → 256 сэмплов @ 16 кГц, 16 мс.
-- Громкость: `Master` моно; карта штатного конфига 0→0, 1→33, 20→255.
-- Пре-ролл (замер #30): «Алиса» — 6 срабатываний, все событием 2; `speech_end` 3, 5, 3, 1, 4, 4
-  чанка по 16 мс при пре-ролле 6; уровень −62,0…−66,2 дБ.
+- Raw capture `hw:0,1` (#30, test tones 731/1237/2017 Hz): channels 0/1/2 are three different
+  microphone signals (RMS 10.3/11.6/12.5 dB above the pauses), 6 is the speaker reference (zeros in
+  the pauses), 7 nearly duplicates 6, and 4/5 have no tones after the start transient. The
+  `multi_capture` `bindings` in `/etc/asound.conf`: 0→0, 1→1, 2→2, 3→6.
+- VQE: the `bergamot` preset: 768 capture frames @ 48 kHz → 256 samples @ 16 kHz, 16 ms.
+- Volume: `Master` mono; the stock config map is 0→0, 1→33, 20→255.
+- Pre-roll (measurement #30): "Alisa" — 6 triggers, all on event 2; `speech_end` 3, 5, 3, 1, 4, 4
+  chunks of 16 ms at pre-roll 6; level −62.0…−66.2 dB.
 
-## Кнопки и микрофоны
+## Buttons and microphones
 
-Начальное состояние переключателя отключения микрофонов читается.
+The microphone-off switch's initial state is read.
 
-## Проверено
+## Verified
 
-На одной из двух станций (#30):
+On one of the two speakers (#30):
 
-- Проба ABI ALSA (`alsa_abi_probe`) прошла (`alias=yes`).
-- Фронтенд: за 20 с — 1248 аудиоблоков по 256 сэмплов, 624 музыкальных кадра, 0 потерь;
-  музыкальные кадры — 31,23 в секунду. По #30: за 18 с — 1123 чанка VQE, 1122 аудиоблока,
-  561 музыкальный кадр, 0 потерь; за 65 с — 4061 чанк, 0 потерь.
-- HA подключился по ESPHome API с автоматической выдачей ключа Noise. TTS через HA доходит до EOS.
-- Очередь Music Assistant играет через Sendspin FLAC 48 кГц стерео → ALSA `speakers`: 60,5 с
-  записи в устройство, 0 xrun, в том числе с TTS HA поверх музыки. Пауза и продолжение, громкость
-  и стоп проверены через Music Assistant; после рестарта сервера Music Assistant переподключение
-  произошло автоматически.
-- Earcons `common/spotter_start.mp3`, `common/volume_sound.mp3`, `common/timer.wav` проходят
-  `PLAYING → EOS → Done(ok=true)` без ошибок GStreamer.
+- The ALSA ABI probe (`alsa_abi_probe`) passed (`alias=yes`).
+- Front-end: over 20 s, 1248 audio blocks of 256 samples, 624 music frames, 0 losses; music frames
+  at 31.23 per second. Per #30: over 18 s, 1123 VQE chunks, 1122 audio blocks, 561 music frames, 0
+  losses; over 65 s, 4061 chunks, 0 losses.
+- HA connected over the ESPHome API with automatic Noise key provisioning. TTS through HA reaches
+  EOS.
+- A Music Assistant queue plays through Sendspin FLAC 48 kHz stereo → ALSA `speakers`: 60.5 s
+  written to the device, 0 xruns, including with HA TTS over the music. Pause and resume, volume and
+  stop checked through Music Assistant; after a Music Assistant server restart the reconnection
+  happened automatically.
+- Earcons `common/spotter_start.mp3`, `common/volume_sound.mp3`, `common/timer.wav` pass
+  `PLAYING → EOS → Done(ok=true)` with no GStreamer errors.
 
-Это не акустическое измерение AEC или распознавания речи.
+This is not an acoustic measurement of AEC or speech recognition.
 
-## Не проверено
+## Not verified
 
-- AEC при музыке и ответе (сравнение сырых сигналов микрофонов и выхода VQE).
-- Длительная работа захвата и VQE (прогоны до 65 с без потерь не доказывают суточную
-  устойчивость).
-- Цвета и порядок зон кольца.
-- Физические кнопки действия и громкости и переключатель отключения микрофонов, включая запуск с
-  выключенными микрофонами.
-- Стоковый init-скрипт прошивки (в цепочке загрузки не записан).
-- Часы, их яркость и датчик освещённости; вариант без часов.
-- Пре-ролл: «Яндекс» не замерялся; значение «Алисы» не принято через HA (нет wake word в тексте
-  STT, начало команды не обрезано).
-- Earcons `common/spotter_cancel.mp3` и `ru-RU/playback_error.mp3` в логе pulsar (декодер MP3
-  подтверждён, наличие `playback_error.mp3` на станции — нет).
-- Установка через `pulsar-install` от начала до конца и автозапуск после перезагрузки.
+- AEC during music and an answer (comparing the raw microphone signals with the VQE output).
+- Long capture and VQE operation (runs up to 65 s without loss do not prove day-long stability).
+- Ring colors and zone order.
+- The physical action and volume buttons and the microphone-off switch, including starting with the
+  microphones off.
+- The stock firmware init script (not written into the boot chain).
+- The clock, its brightness and the light sensor; the clockless variant.
+- Pre-roll: "Yandex" not measured; the "Alisa" value is not accepted through HA (no wake word in the
+  STT text, the command start not trimmed).
+- Earcons `common/spotter_cancel.mp3` and `ru-RU/playback_error.mp3` in the pulsar log (the MP3
+  decoder is confirmed, the presence of `playback_error.mp3` on the station is not).
+- Install via `pulsar-install` end to end and autostart after a reboot.

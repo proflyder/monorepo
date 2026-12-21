@@ -1,19 +1,19 @@
 # Station BLE gateway
 
-Локальный канал настройки Wi-Fi для Yandex Station Midi. Без приложения и
-облака Яндекса. Работает по Bluetooth Low Energy; Wi-Fi не выключает.
+A local Wi-Fi setup channel for the Yandex Station Midi, without the Yandex app
+or cloud. It runs over Bluetooth Low Energy and does not switch Wi-Fi off.
 
-## Что делает
+## What it does
 
-- Станция рекламируется как `Station-Gateway`.
-- Телефон подключается и пишет SSID/PSK/token в GATT-характеристики.
-- Станция добавляет новую сеть через control-интерфейс `wpa_supplicant`
-  (`/var/run/wpa_supplicant/wlan0`), сохраняет старую и откатывается, если
-  новая не поднялась за 20 с.
-- Автоматически включает BLE, если Wi-Fi нет больше 20 секунд.
-- Три коротких нажатия кнопки mute открывают/закрывают ручное окно на 15 минут.
+- The speaker advertises as `Station-Gateway`.
+- A phone connects and writes SSID/PSK/token to GATT characteristics.
+- The speaker adds the new network through the `wpa_supplicant` control
+  interface (`/var/run/wpa_supplicant/wlan0`), keeps the old one and rolls back
+  if the new one does not come up within 20 s.
+- It turns BLE on by itself if Wi-Fi is down for more than 20 seconds.
+- Three short mute-button presses open or close a manual 15-minute window.
 
-## UUID
+## UUIDs
 
 Service:
 
@@ -21,7 +21,7 @@ Service:
 a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
 ```
 
-| Характеристика | UUID | Доступ |
+| Characteristic | UUID | Access |
 |---|---|---|
 | SSID | `a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c01` | read/write |
 | PSK | `a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c02` | write |
@@ -29,128 +29,129 @@ a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
 | Commit | `a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c04` | write |
 | Status | `a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c05` | read/notify |
 
-## Клиент: nRF Connect (Android)
+## Client: nRF Connect (Android)
 
-1. Открыть nRF Connect → Scan.
-2. Найти `Station-Gateway` → Connect.
-3. Открыть service `a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d`.
-4. В `SSID` записать имя Wi-Fi (UTF-8).
-5. В `PSK` записать пароль (UTF-8).
-6. В `Token` записать токен из `/data/quasar/ble-gateway/token`
-   (6 цифр; файл `0600`, не публиковать).
-7. В `Commit` записать `1`.
-8. Читать `Status`:
-   - `CONNECTING` — пробует;
-   - `CONNECTED` — подключилась;
-   - `ERROR:...` — ошибка, можно повторить.
+1. Open nRF Connect → Scan.
+2. Find `Station-Gateway` → Connect.
+3. Open service `a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d`.
+4. Write the Wi-Fi name (UTF-8) to `SSID`.
+5. Write the password (UTF-8) to `PSK`.
+6. Write the token from `/data/quasar/ble-gateway/token` to `Token` (6 digits;
+   file `0600`, do not publish).
+7. Write `1` to `Commit`.
+8. Read `Status`:
+   - `CONNECTING`: trying;
+   - `CONNECTED`: connected;
+   - `ERROR:...`: failed, retry is possible.
 
-Токен:
+Token:
 
 ```bash
 adb -s 192.0.2.13:5555 shell cat /data/quasar/ble-gateway/token
 ```
 
-Если nRF Connect не делает длинную запись пароля, включите в настройках
-характеристики `Write` с response / long write. Сервер поддерживает offset
-(BlueZ присылает `uint16`).
+If nRF Connect does not do a long write of the password, enable `Write` with
+response / long write in the characteristic settings. The server supports an
+offset (BlueZ sends a `uint16`).
 
-## Кнопка
+## Button
 
-- **1 нажатие** — штатный hardware mute: `SW_MUTE_DEVICE` читает Pulsar,
-  gateway только логирует нажатие.
-- **3 коротких нажатия** — открыть/закрыть окно gateway на 15 минут.
-- **4 нажатия** — включить/выключить Bluetooth A2DP-приёмник: adapter
-  становится discoverable/pairable на **90 секунд**, телефон играет на
-  станцию через `bluealsad`/`bluealsa-aplay`. После окна discoverable/
-  pairable выключаются, `btMode` сбрасывается (следующие 4 нажатия снова
-  включают), уже спаренный телефон сохраняет A2DP-связь, а Wi-Fi просит
+- **1 press**: the stock hardware mute; `SW_MUTE_DEVICE` is read by Pulsar, the
+  gateway only logs the press.
+- **3 short presses**: open or close the gateway window for 15 minutes.
+- **4 presses**: toggle the Bluetooth A2DP receiver; the adapter becomes
+  discoverable/pairable for **90 seconds** and a phone plays to the speaker
+  through `bluealsad`/`bluealsa-aplay`. After the window discoverable/pairable
+  turn off, `btMode` resets (the next 4 presses enable it again), an
+  already-paired phone keeps its A2DP link, and Wi-Fi is asked to
   `wpa_supplicant reconnect`.
-- **Удержание 5 секунд** — открыть окно gateway на 15 минут (замена
-  штатного Yandex setup, который без `maind` недоступен). Аудио/LED
-  подтверждения нет: смотреть `Station-Gateway` в nRF Connect или
-  `/data/quasar/ble-gateway/status`; BlueZ может показывать alias
-  `My Favourite Yandex Station No. 18921`, ориентироваться на service
-  UUID `a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d`.
-- **Удержание при питании** — factory reset, не делать.
+- **5-second hold**: open the gateway window for 15 minutes (a replacement for
+  the stock Yandex setup, which is unavailable without `maind`). There is no
+  audio or LED confirmation: watch `Station-Gateway` in nRF Connect or
+  `/data/quasar/ble-gateway/status`. BlueZ may show the alias "My Favourite
+  Yandex Station No. 18921" (a stock BlueZ alias); go by the service UUID
+  `a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d`.
+- **Hold during power-on**: factory reset, do not do it.
 
-Короткие нажатия группируются 1,5 секунды, поэтому 3-е нажатие из
-четырёх не открывает gateway раньше времени. События читаются из
-`/dev/input/event2` пассивно, без `EVIOCGRAB`: Pulsar и gateway могут
-читать их одновременно. Gateway реагирует только на `EV_KEY`/`KEY_MUTE`
-(значения 1/0); прочие события input-устройства игнорируются.
+Short presses are grouped over 1.5 seconds, so the 3rd press of four does not
+open the gateway early. Events are read from `/dev/input/event2` passively,
+without `EVIOCGRAB`: Pulsar and the gateway can read them at once. The gateway
+reacts only to `EV_KEY`/`KEY_MUTE` (values 1/0); other input-device events are
+ignored.
 
-**Важно:** на этом combo-чипе discoverable Bluetooth может уронить Wi-Fi/HA.
-Поэтому окно 4 нажатия ограничено 90 с, после него gateway просит Wi-Fi
-reconnect. Если Wi-Fi всё равно пропал, `Station-Gateway` остаётся аварийным
-каналом.
+**Important:** on this combo chip discoverable Bluetooth can drop Wi-Fi/HA, so
+the 4-press window is capped at 90 s, after which the gateway asks Wi-Fi to
+reconnect. If Wi-Fi is gone anyway, `Station-Gateway` remains an emergency
+channel.
 
-## Авто-режим
+## Auto mode
 
-- Если `wlan0` не в `COMPLETED` больше 20 секунд — BLE включается сам.
-- После успешного подключения и без ручного окна — выключается.
-- После ошибки остаётся включённым для повтора.
-- Пока идёт Wi-Fi apply, auto-тик не запускает второй apply.
+- If `wlan0` is not `COMPLETED` for more than 20 seconds, BLE turns on by
+  itself.
+- After a successful connection and with no manual window, it turns off.
+- After an error it stays on for a retry.
+- While a Wi-Fi apply is in flight, an auto tick does not start a second apply.
 
-## Запуск на станции
+## Running on the speaker
 
 ```bash
-# один раз
+# once
 adb -s 192.0.2.13:5555 push bazel-bin/projects/station/ble-gateway/crates/ble-gateway/ble-gateway /data/quasar/ble-gateway/ble-gateway
 adb -s 192.0.2.13:5555 push station/start.sh /data/quasar/ble-gateway/start.sh
 adb -s 192.0.2.13:5555 push station/stop.sh /data/quasar/ble-gateway/stop.sh
 adb -s 192.0.2.13:5555 push station/status.sh /data/quasar/ble-gateway/status.sh
 adb -s 192.0.2.13:5555 shell 'chmod 755 /data/quasar/ble-gateway/*.sh /data/quasar/ble-gateway/ble-gateway; /data/quasar/ble-gateway/start.sh'
 
-# проверка
+# check
 adb -s 192.0.2.13:5555 shell /data/quasar/ble-gateway/status.sh
 ```
 
-`station/start.sh` запускает `ble-gateway --auto=true --log …`.
+`station/start.sh` runs `ble-gateway --auto=true --log …`.
 
 ## CLI
 
 ```
 ble-gateway [OPTIONS]
 
-  --auto[=<BOOL>]              авто-режим (по умолчанию true; --auto, --auto=false, --auto=1)
-  --log <PATH>                 append-лог вместо stderr (каталог создаётся)
-  --log-level <FILTER>         уровень по умолчанию (RUST_LOG важнее), default info
+  --auto[=<BOOL>]              auto mode (default true; --auto, --auto=false, --auto=1)
+  --log <PATH>                 append log instead of stderr (directory is created)
+  --log-level <FILTER>         default level (RUST_LOG wins), default info
   --token-file <PATH>          default /data/quasar/ble-gateway/token
   --button <PATH>              default /dev/input/event2
-  --dry-run                    не менять Wi-Fi, Commit отвечает DRY_RUN_OK
-  --no-button                  не открывать кнопку
-  --force                      включить BLE сразу при старте
-  --test-wpa                   добавить/заполнить/удалить временную сеть и выйти
-  --control-addr <ADDR>        default 0.0.0.0:8099; пустая строка выключает HTTP
+  --dry-run                    do not touch Wi-Fi, Commit replies DRY_RUN_OK
+  --no-button                  do not open on the button
+  --force                      turn BLE on at start
+  --test-wpa                   add/fill/remove a temporary network and exit
+  --control-addr <ADDR>        default 0.0.0.0:8099; an empty string disables HTTP
   --control-token-file <PATH>  default /data/quasar/ble-gateway/control-token
   --wpa-ctrl <PATH>            default /var/run/wpa_supplicant/wlan0
-  -h, --help                   справка
-  -V, --version                версия
+  -h, --help                   help
+  -V, --version                version
 ```
 
-`--test-wpa` возвращает 0, если временная сеть добавлена, заполнена и
-удалена, иначе ненулевой код.
+`--test-wpa` returns 0 if the temporary network is added, filled and removed,
+otherwise a non-zero code.
 
-## Архитектура
+## Architecture
 
-- `gateway` — общее состояние; статус — `tokio::sync::watch` (файл `status`,
-  GATT notify, HTTP). Commit'ы идут через `mpsc` одному worker'у, apply
-  дополнительно сериализован — два параллельных Commit не дают два
+- `gateway`: shared state; status is a `tokio::sync::watch` (the `status` file,
+  GATT notify, HTTP). Commits go through an `mpsc` to one worker, and apply is
+  serialized further, so two parallel Commits do not produce two
   `SELECT_NETWORK`.
-- `wifi` — клиент control-интерфейса `wpa_supplicant` и apply/rollback;
-  значение `SET_NETWORK` (может быть паролем) в ошибки не попадает.
-- `gatt`/`bluetooth` — BlueZ через `zbus`: pure-Rust, без libdbus (`bluer`
-  требует libdbus, поэтому не используется). `bluealsad`, `bluealsa-aplay`,
-  `bt-agent` — внешние процессы.
-- `button` — разбор `input_event` и автомат жестов; `control` — axum +
-  `home-http` bearer, маршруты — те, что читает `projects/home-assistant/ha-voice`.
-- `bin/bletest` — D-Bus клиент для проверки на станции.
+- `wifi`: the `wpa_supplicant` control-interface client and apply/rollback; the
+  `SET_NETWORK` value (possibly a password) never reaches errors.
+- `gatt`/`bluetooth`: BlueZ over `zbus`, pure Rust, no libdbus (`bluer` needs
+  libdbus and is not used). `bluealsad`, `bluealsa-aplay`, `bt-agent` are
+  external processes.
+- `button`: parses `input_event` and runs the gesture state machine; `control`
+  is axum + `home-http` bearer, with the routes that
+  `projects/home-assistant/ha-voice` reads.
+- `bin/bletest`: a D-Bus client for checks on the speaker.
 
-## HTTP control (для HA)
+## HTTP control (for HA)
 
-Gateway поднимает LAN-only HTTP на `0.0.0.0:8099`; авторизация — bearer
-токен из `/data/quasar/ble-gateway/control-token` (0600, создаётся при
-первом старте):
+The gateway serves LAN-only HTTP on `0.0.0.0:8099`; auth is a bearer token from
+`/data/quasar/ble-gateway/control-token` (0600, created on first start):
 
 ```bash
 TOKEN=$(cat /data/quasar/ble-gateway/control-token)
@@ -161,50 +162,51 @@ curl -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8099/bluetooth/o
 curl -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8099/bluetooth/off
 ```
 
-HA использует `rest_command` + `intent_script`; файлы —
-`../../home-assistant/ha-voice/`. Токен не публиковать; порт 8099 не выставлять
-в интернет.
+HA uses `rest_command` + `intent_script`; the files are in
+`../../home-assistant/ha-voice/`. Do not publish the token; do not expose port
+8099 to the internet.
 
 ## Dry-run
 
-Для проверки GATT без изменения Wi-Fi:
+To check GATT without changing Wi-Fi:
 
 ```bash
 /data/quasar/ble-gateway/ble-gateway --dry-run --auto=false --no-button --force \
   --log /data/quasar/ble-gateway/test.log
 ```
 
-Commit в этом режиме вернёт `DRY_RUN_OK`.
+Commit returns `DRY_RUN_OK` in this mode.
 
-## Пересборка
+## Rebuild
 
 ```bash
 bazel build -c opt --platforms=//platform/bazel/zig:armhf_linux \
   //projects/station/ble-gateway:ble-gateway
-# бинарник: bazel-bin/projects/station/ble-gateway/crates/ble-gateway/ble-gateway
+# binary: bazel-bin/projects/station/ble-gateway/crates/ble-gateway/ble-gateway
 
 bazel test //packages/rust/... //projects/station/ble-gateway/...
 ```
 
-`bazel test` запускает unit-тесты, `clippy` (warnings = errors) и `rustfmt`;
-toolchain — hermetic zig + `rules_rust` из корневого `MODULE.bazel`.
+`bazel test` runs the unit tests, `clippy` (warnings = errors) and `rustfmt`;
+the toolchain is hermetic zig + `rules_rust` from the root `MODULE.bazel`.
 
-Замена на станции и запись `deployed_sha256` —
-[`docs/STATION-SOFTWARE.md`](../../../docs/STATION-SOFTWARE.md), «Обновление BLE gateway».
+Replacing it on the speaker and recording `deployed_sha256`:
+[`docs/STATION-SOFTWARE.md`](../../../docs/STATION-SOFTWARE.md), "BLE gateway
+update".
 
 ## `bletest`
 
 ```bash
-./bletest --destination :1.4 3 1          # записать Commit
-./bletest --destination :1.4 --status 4   # прочитать Status
+./bletest --destination :1.4 3 1          # write Commit
+./bletest --destination :1.4 --status 4   # read Status
 ```
 
-## Откат
+## Rollback
 
 ```bash
 /data/quasar/ble-gateway/stop.sh
-# убрать хуки из /data/quasar/onboot.sh и /data/quasar/rootkeeper.sh
+# remove the hooks from /data/quasar/onboot.sh and /data/quasar/rootkeeper.sh
 rm -rf /data/quasar/ble-gateway
 ```
 
-Wi-Fi-профили не удаляются. Rootfs/OTA не меняются.
+Wi-Fi profiles are not removed. The rootfs/OTA are not changed.

@@ -1,58 +1,57 @@
 ---
 name: release
 description: >-
-  Выпуск релиза pulsar (изменение VERSION, OCI-артефакт в GHCR). Только по явной просьбе
-  пользователя. Ключевые слова: release, tag, version bump, VERSION, GHCR, publish, deploy,
-  SHA256SUMS, release assets.
+  A pulsar release (a VERSION change, an OCI artifact in GHCR). Only on an explicit user request.
+  Keywords: release, tag, version bump, VERSION, GHCR, publish, deploy, SHA256SUMS, release assets.
 ---
 
-# Релиз
+# Release
 
-Только по явной просьбе пользователя. Контракты (имена OCI-слоёв, версия, обновления из HA) —
-`docs/development.md`, «CI и релизы» и «Обновления из HA»; правила git — корневой
+Only on an explicit user request. The contracts (OCI layer names, the version, updates from HA) are
+`docs/development.md`, "CI and releases" and "Updates from HA"; the git rules are the root
 `../../../docs/GIT.md`.
 
-Релизы Pulsar публикует монорепозиторий: GitHub Releases и теги запрещены. Источник обновлений
-станции — `ghcr.io/proflyder/pulsar-firmware`.
+The monorepo publishes Pulsar releases: GitHub Releases and tags are forbidden. The station's update
+source is `ghcr.io/proflyder/pulsar-firmware`.
 
-## 1. Предусловия
+## 1. Preconditions
 
-- Ветка `<type>/<name>` от свежего `origin/develop`, чистое дерево.
-- CI-юнит `pulsar` (`_native.yml`) зелёный в PR.
+- A branch `<type>/<name>` from a fresh `origin/develop`, a clean tree.
+- The CI unit `pulsar` (`_native.yml`) green in the PR.
 
-## 2. Проверки
+## 2. Checks
 
-Skill `pre-publish-review` по диапазону PR.
+The `pre-publish-review` skill over the PR range.
 
-## 3. Версия
+## 3. Version
 
-Версию вычисляет CI, руками её не менять: `projects/station/pulsar/VERSION` хранит только базу
-`vMAJOR.MINOR`, а patch = число коммитов, затрагивающих `projects/station/pulsar/**` в истории
-`HEAD^1` (`node platform/ci/version.mjs --unit pulsar`). Отдельного коммита «поднять версию» нет:
-смерженное изменение Pulsar само является релизом. `VERSION` правится только при смене
-major.minor.
+CI computes the version, do not edit it by hand: `projects/station/pulsar/VERSION` holds only the base
+`vMAJOR.MINOR`, and the patch = the number of commits touching `projects/station/pulsar/**` in the
+history of `HEAD^1` (`node platform/ci/version.mjs --unit pulsar`). There is no separate "bump the
+version" commit: a merged Pulsar change is itself the release. `VERSION` is edited only on a
+major.minor change.
 
-## 4. PR и публикация
+## 4. PR and publish
 
-1. Обычный PR в `develop`; merge — squash после зелёного `ci-ok`.
-2. PR CI (`_native.yml`, `promote: false`) собирает `aarch64` и `armhf` с вычисленной версией,
-   radio и `SHA256SUMS`, проверяет `--version` под qemu и делает `oras push` в
-   `ghcr.io/proflyder/pulsar-firmware:tree-<hash>` с provenance и аннотацией
-   `org.opencontainers.image.version`. Push в `develop` запускает `native-release`: он проверяет
-   `tree-<hash>` и provenance, берёт версию из аннотации и ставит на тот же digest теги
-   `<version>` и `:latest`; повторной сборки нет. Сломанный релиз пересобирается вручную
-   (`deploy-services.yml`, галочка `pulsar`).
-3. Тег версии неизменяем по содержимому: повторная публикация того же артефакта — no-op, другого
-   содержимого под тем же тегом — ошибка. Уже опубликованную версию не перезаписывать, а
-   выпускать следующую.
+1. An ordinary PR to `develop`; merge is a squash after a green `ci-ok`.
+2. PR CI (`_native.yml`, `promote: false`) builds `aarch64` and `armhf` with the computed version,
+   radio and `SHA256SUMS`, checks `--version` under qemu and does an `oras push` to
+   `ghcr.io/proflyder/pulsar-firmware:tree-<hash>` with provenance and the
+   `org.opencontainers.image.version` annotation. A push to `develop` runs `native-release`: it checks
+   `tree-<hash>` and provenance, takes the version from the annotation and sets the tags `<version>`
+   and `:latest` on the same digest; there is no rebuild. A broken release is rebuilt by hand
+   (`deploy-services.yml`, the `pulsar` checkbox).
+3. The version tag is immutable by content: re-publishing the same artifact is a no-op, different
+   content under the same tag is an error. Do not overwrite an already published version, release the
+   next one.
 
-## 5. Контроль
+## 5. Monitoring
 
-1. `gh run list --workflow deploy-home --branch develop --limit 1` и `gh run watch <id>`.
-2. Упал — `gh run view <id> --log-failed`, сообщить пользователю; релиз не править молча.
-3. Проверить артефакт: `oras manifest fetch ghcr.io/proflyder/pulsar-firmware:<version>` —
-   слои `pulsar-aarch64.bin`, `pulsar-armhf.bin`, `SHA256SUMS`, `zigbee-*.ybl`; аннотация
-   `org.opencontainers.image.version`.
-4. Деплой на станцию — job `deploy-station` того же workflow после approve в Environment
-   `Station` (только для прошивки, которая уже читает `pulsar-firmware`). Повторный деплой
-   уже опубликованной версии — `workflow_dispatch` deploy-home с `units=pulsar`.
+1. `gh run list --workflow deploy-home --branch develop --limit 1` and `gh run watch <id>`.
+2. On a failure, `gh run view <id> --log-failed`, tell the user; do not edit the release silently.
+3. Check the artifact: `oras manifest fetch ghcr.io/proflyder/pulsar-firmware:<version>` — layers
+   `pulsar-aarch64.bin`, `pulsar-armhf.bin`, `SHA256SUMS`, `zigbee-*.ybl`; the
+   `org.opencontainers.image.version` annotation.
+4. Deploy to the station is the `deploy-station` job of the same workflow after approval in the
+   `Station` Environment (only for firmware that already reads `pulsar-firmware`). Re-deploying an
+   already published version is a `workflow_dispatch` deploy-home with `units=pulsar`.

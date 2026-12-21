@@ -1,71 +1,104 @@
 # quasar-root-kit
 
-Автоматический набор для получения **root-доступа на своих Яндекс Станциях** (прошивка quasar: Лайт 2, Миди, Лайт 1; по механике должен подходить и остальным quasar-семейством 2023–2026) — в своей домашней сети, на своих устройствах.
+An automated kit for getting **root on your own Yandex Stations** (quasar firmware: Lite 2, Midi,
+Lite 1; by the mechanics it should also fit the rest of the quasar family, 2023-2026) — on your home
+network, on your own devices.
 
-> Используй только на **своих** устройствах и в **своей** сети. Получение root — твой осознанный выбор; автор не отвечает за кирпичи, потерю гарантии и недовольную Алису.
+> Use it only on **your own** devices and **your own** network. Getting root is your deliberate
+> choice; the author is not responsible for bricks, a lost warranty or an unhappy Alisa.
 >
-> Идея вектора (локальный прокси + статическая DNS-запись + серты из eMudhra-набора) — не наша: см. [eQuasar](https://git.gay/iwakura/eQuasar) (nginx-вариант). Этот набор — самодостаточная альтернатива со своим прокси-сервером на python, правилами на лету, мастером, защитой рута и блокировкой OTA.
+> The idea of the vector (a local proxy + a static DNS record + certs from the eMudhra kit) is not
+> ours: see [eQuasar](https://git.gay/iwakura/eQuasar) (the nginx variant). This kit is a
+> self-contained alternative with its own Python proxy server, on-the-fly rules, a wizard, root
+> protection and OTA blocking.
 
-## Что это
+## What it is
 
-- `station-root.sh` — интерактивное меню (мастер ведёт до конца: серты → DNS-запись на твоём роутере → локальный прокси → root → защита от снятия → блокировка OTA → статус).
-- `server.py` — локальный прозрачный HTTPS-прокси для `quasar.yandex.net` (порт 443): проброс в настоящий бэкенд + точечные правки ответов по правилам из `rules.json` (меняются на ходу, без рестарта).
-- `rules.json` — правила: включение сетевого ADB (`adbd.remoteActivation=true`) и щит от обновлений (`check_updates_mode=block`).
-- После root — по желанию — **fortress** (обёртка: `deactivate` → no-op + сторож rootkeeper) и **запрет OTA** (no-op в `device_ota_update.sh` + подмена ключа подписи `ota_script.pub` + `updatesd` вырезается из `launch.json`): рут и защита переживают ребут и живут на самой колонке, стенд больше не нужен.
+- `station-root.sh` — an interactive menu (the wizard goes to the end: certs → a DNS record on your
+  router → the local proxy → root → protection from removal → OTA blocking → status).
+- `server.py` — a local transparent HTTPS proxy for `quasar.yandex.net` (port 443): a pass-through to
+  the real backend plus targeted response edits by the rules in `rules.json` (changed on the fly, no
+  restart).
+- `rules.json` — the rules: enabling network ADB (`adbd.remoteActivation=true`) and the update shield
+  (`check_updates_mode=block`).
+- After root — optionally — **fortress** (a wrapper: `deactivate` → no-op plus a rootkeeper watchdog)
+  and **OTA ban** (a no-op in `device_ota_update.sh` plus swapping the signing key `ota_script.pub`
+  plus cutting `updatesd` out of `launch.json`): root and the protection survive a reboot and live on
+  the speaker itself, the host is no longer needed.
 
-## Требования
+## Requirements
 
-Linux + `python3 openssl dig curl avahi-utils sudo` (Debian/Ubuntu: `sudo apt install python3 openssl dnsutils curl avahi-utils`). adb скачивается автоматически (platform-tools), если его нет рядом.
+Linux + `python3 openssl dig curl avahi-utils sudo` (Debian/Ubuntu: `sudo apt install python3 openssl
+dnsutils curl avahi-utils`). adb is downloaded automatically (platform-tools) if not present nearby.
 
-## Серты
+## Certs
 
-В Git есть `chain.pem` (лист `quasar.yandex.net` + промежуточный);
-`leaf.key` нужен отдельно. В локальном стенде он хранится под
-`secrets/local/projects/station/tools/quasar-root-kit/leaf.key` от корня
-репозитория, рядом со скриптом — игнорируемая ссылка. Чистый checkout
-не включает приватный ключ. Источник сертов — публичный набор из [eQuasar](https://git.gay/iwakura/eQuasar) (thanks [bitracker](https://blahaj.digital) & co): eMudhra → кросс от публичного корня AAA Certificate Services, который уже есть в траст-сторе колонок. Лист действует до **2029-01-22**; SAN покрывает `quasar.yandex.net/.ru`, `scbh`, и другие.
+Git has `chain.pem` (the `quasar.yandex.net` leaf + the intermediate); `leaf.key` is needed
+separately. On the local host it is kept under
+`secrets/local/projects/station/tools/quasar-root-kit/leaf.key` from the repository root, with an
+ignored symlink next to the script. A clean checkout does not include the private key. The certs come
+from the public [eQuasar](https://git.gay/iwakura/eQuasar) kit (thanks
+[bitracker](https://blahaj.digital) & co): eMudhra → a cross-sign from the public root AAA Certificate
+Services, already in the speakers' trust store. The leaf is valid until **2029-01-22**; the SAN covers
+`quasar.yandex.net/.ru`, `scbh` and others.
 
-`leaf.key` — **секрет**: не коммить, не пересылай открыто. Если Яндекс отзовёт набор — колонки начнут отклонять TLS (в `mitm.log` будут отказы рукопожатия), набор продолжит работать только как DNS+прокси без включения ADB.
+`leaf.key` is a **secret**: do not commit it, do not forward it in the open. If Yandex revokes the
+kit, the speakers start rejecting TLS (handshake failures in `mitm.log`), and the kit keeps working
+only as DNS + proxy, without enabling ADB.
 
-Проверка locally:
+Check locally:
 
 ```bash
 openssl x509 -in chain.pem -noout -subject -enddate
 openssl x509 -in chain.pem -noout -pubkey | openssl sha256
-openssl pkey -in leaf.key -pubout | openssl sha256          # хэши должны совпасть
+openssl pkey -in leaf.key -pubout | openssl sha256          # the hashes must match
 openssl verify -CAfile roots/aaa_root.pem -untrusted chain.pem <(sed -n '1,/END CERT/p' chain.pem)
 ```
 
-## Быстрый старт
+## Quick start
 
 ```bash
-./station-root.sh            # меню (Enter = Мастер)
-# дальше мастер сам: покажет команду DNS-записи под ТВОЙ роутер
-# (Keenetic/MikroTik/OpenWrt/pi-hole/dnsmasq — ставить будешь руками),
-# поднимет прокси (sudo), попросит перегрузить колонку питанием,
-# дождётся :5555 и выведет root-шелл; затем предложит защиту и статус.
+./station-root.sh            # the menu (Enter = Wizard)
+# then the wizard itself: it shows the DNS-record command for YOUR router
+# (Keenetic/MikroTik/OpenWrt/pi-hole/dnsmasq — you set it by hand),
+# raises the proxy (sudo), asks you to power-cycle the speaker,
+# waits for :5555 and gives a root shell; then offers protection and status.
 ```
 
-Аргументы (для скриптов): `--run --status --fortress --fortress-off --ota-off --ota-on --backup --export --shell --router-off --ota-shield --help`. Колонку можно задать явно: `COLUMN_IP=<ip> ./station-root.sh --status`.
+Arguments (for scripts): `--run --status --fortress --fortress-off --ota-off --ota-on --backup
+--export --shell --router-off --ota-shield --help`. The speaker can be set explicitly:
+`COLUMN_IP=<ip> ./station-root.sh --status`.
 
-## Как это работает (коротко)
+## How it works (in brief)
 
-1. На роутере — статическая DNS-запись `quasar.yandex.net → этот ПК` (голос/uniproxy не трогаем). Роутеры у всех разные — скрипт печатает команды, ставить не лезет.
-2. syncd колонки ходит в наш локальный прокси; в ответ `/get_sync_info` дописывается `adbd.remoteActivation=true (+network)`; maind (AdbSwitcher) запускает штатный `activate_adb.sh --quasmodrom activate --network`, маркеры в `/data/quasar/` переживают ребут.
-3. `adb connect <колонка>:5555` — root-шелл (adbd в этом семействе стартует от root и без авторизации — **не открывай порт наружу**).
-4. Защита: обёртки на ro-rootfs + сторож в rw-разделе `/data` → Яндекс не может ни снять adbd конфигом, ни обновить прошивку по OTA.
-5. Снять DNS-запись и погасить прокси: рут и защита живут на колонке.
+1. On the router — a static DNS record `quasar.yandex.net → this PC` (voice/uniproxy untouched).
+   Routers differ — the script prints the commands, it does not set them.
+2. The speaker's syncd goes to our local proxy; in the reply `/get_sync_info` gets
+   `adbd.remoteActivation=true (+network)` appended; maind (AdbSwitcher) runs the stock
+   `activate_adb.sh --quasmodrom activate --network`, and the markers in `/data/quasar/` survive a
+   reboot.
+3. `adb connect <speaker>:5555` — a root shell (adbd in this family starts as root and without auth —
+   **do not open the port outward**).
+4. Protection: wrappers on the ro-rootfs plus a watchdog in the rw partition `/data` → Yandex can
+   neither remove adbd by config nor update the firmware over OTA.
+5. Remove the DNS record and shut down the proxy: root and the protection live on the speaker.
 
-## Безопасность
+## Security
 
-- Прокси видит трафик syncd (в т.ч. OAuth-токен колонки) в `mitm.log` — **не публикуй логи**.
-- `leaf.key` — секретный ключ: не выкладывай, не коммить.
-- adbd (`:5555`) отдаёт root без пароля всем в LAN — домашняя сеть или VLAN, не общественный Wi-Fi.
-- Полный сброс кнопкой сносит `/data` (маркеры, сторож) — рут снимается; повторяется с начала.
-- OTA-обновления Яндекс не сможет доставить, пока стоит запрет: снимается `--ota-on` (сначала `--fortress-off`).
+- The proxy sees syncd traffic (including the speaker's OAuth token) in `mitm.log` — **do not publish
+  the logs**.
+- `leaf.key` is a secret key: do not post it, do not commit it.
+- adbd (`:5555`) gives root with no password to everyone on the LAN — a home network or a VLAN, not a
+  public Wi-Fi.
+- A full button reset wipes `/data` (the markers, the watchdog) — root is removed; repeat from the
+  start.
+- Yandex cannot deliver OTA updates while the ban is on: it is removed with `--ota-on` (first
+  `--fortress-off`).
 
-## Границы
+## Limits
 
-Проверено на живых колонках: **Лайт 2** (plum), **Миди** (cucumber/yandexmidi). Для остальных quasar-семейством (Мини 1/2/3/Про, Макс, Станция 2/3…) механика та же, но раскладка не сверялась: скрипт предупредит и соберёт `--backup` (recon-архив) — присылай в issues для сверки.
+Verified on live speakers: **Lite 2** (plum), **Midi** (cucumber/yandexmidi). For the rest of the
+quasar family (Mini 1/2/3/Pro, Max, Station 2/3…) the mechanics are the same, but the layout was not
+checked: the script warns and collects `--backup` (a recon archive) — send it to issues for a check.
 
-AS IS. Без гарантий.
+AS IS. No warranty.

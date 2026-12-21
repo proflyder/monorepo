@@ -1,33 +1,30 @@
-# Этап 0: замер задержки звука и UDP-достижимости
+# Stage 0: measuring audio delay and UDP reachability
 
-Процедура для владельца/primary перед реализацией `pulsar-call`. Ничего не
-меняет в прошивке: только существующие probe-утилиты Pulsar, временные файлы
-в `/tmp/pulsar-test` и `nc`. Живые действия — с согласия владельца; колонка
-должна быть в LAN, громкость — умеренная.
+A procedure for the owner / primary before building `pulsar-call`. It changes nothing in the
+firmware: only Pulsar's existing probe tools, temporary files in `/tmp/pulsar-test` and `nc`. Live
+steps are with the owner's consent; the speaker must be on the LAN, the volume moderate.
 
-Цель — получить три числа:
+The goal is three numbers:
 
-1. **output delay** (dmix → динамик) из `pulsar-playback::Stats` через
-   `sendspin_probe`;
-2. **capture latency / FIFO** из `frontend_probe`;
-3. **UDP reachability** из VPN-клиента (Mac; телефон — тем же способом).
+1. **output delay** (dmix → speaker) from `pulsar-playback::Stats` through `sendspin_probe`;
+2. **capture latency / FIFO** from `frontend_probe`;
+3. **UDP reachability** from the VPN client (Mac; the phone the same way).
 
-Без этих чисел нельзя выбирать между «звонок» и «рация».
+Without these numbers the choice between a "call" and a "walkie-talkie" cannot be made.
 
-## 0. Предусловия
+## 0. Preconditions
 
-- Мак в домашней LAN или в VPN-группе `lan`; колонка `192.0.2.13`.
-- ADB: `adb -s 192.0.2.13:5555 shell true` отвечает.
-- Нет активного звонка/будильника; музыка и Sendspin остановлены.
-- `maind`/Яндекс-стек уже остановлены (Pulsar в режиме `pulsar`:
+- The Mac is on the home LAN or in the VPN `lan` group; the speaker is `192.0.2.13`.
+- ADB: `adb -s 192.0.2.13:5555 shell true` answers.
+- No active call or alarm; music and Sendspin stopped.
+- `maind` / the Yandex stack is already stopped (Pulsar in `pulsar` mode:
   `adb shell '/data/pulsar/ctl.sh status'` → `mode: pulsar`).
 
-Все временные файлы — только в `/tmp/pulsar-test`; аудио никуда не
-коммитить и не выкладывать.
+All temporary files are only in `/tmp/pulsar-test`; audio is neither committed nor published.
 
-## 1. Собрать probe-утилиты
+## 1. Build the probe tools
 
-Активная Midi — armhf. Из корня репозитория:
+The active Midi is armhf. From the repository root:
 
 ```bash
 bazelisk build -c opt \
@@ -46,17 +43,17 @@ for b in player_probe frontend_probe sendspin_probe; do
 done
 ```
 
-## 2. Остановить демон (probe владеет устройством)
+## 2. Stop the daemon (the probe owns the device)
 
-`ctl.sh disable` запустит стек Яндекса — это не нужно. Останавливаем только
-supervisor и daemon, режим `enabled` сохраняется:
+`ctl.sh disable` would start the Yandex stack, which is not wanted. Stop only the supervisor and
+daemon; the `enabled` mode stays:
 
 ```bash
 adb -s 192.0.2.13:5555 shell \
   'killall supervise.sh 2>/dev/null; killall pulsar 2>/dev/null; sleep 2; pidof pulsar || echo "pulsar stopped"'
 ```
 
-После замеров вернуть:
+After the measurements, bring it back:
 
 ```bash
 adb -s 192.0.2.13:5555 shell '/data/pulsar/ctl.sh restart'
@@ -65,66 +62,64 @@ adb -s 192.0.2.13:5555 shell '/data/pulsar/ctl.sh status'
 
 ## 3. Output delay (dmix): `sendspin_probe` + `Stats`
 
-`sendspin_probe` открывает тот же модельный output, что и звонок
-(`pulsar-playback` → dmix `speakers`/`mini`), и раз в 10 с печатает строку
-`pulsar-playback::stats`:
+`sendspin_probe` opens the same model output as a call (`pulsar-playback` → dmix `speakers`/`mini`)
+and every 10 s prints a `pulsar-playback::stats` line:
 
 ```
 48000 Hz/2 ch: ... output delay 42.3 ms (min 38.1, max 51.0), xruns 0, duck gain 1.00
 ```
 
-Это `snd_pcm_delay` устройства: буфер dmix + hardware. Именно эта величина
-ограничивает downlink звонка.
+This is the device's `snd_pcm_delay`: the dmix buffer plus hardware. This is the value that bounds a
+call's downlink.
 
-На Mac (из `projects/station/pulsar`, зависимости — `tools/requirements.txt`):
+On the Mac (from `projects/station/pulsar`, dependencies in `tools/requirements.txt`):
 
 ```bash
 python3 -m venv /tmp/pulsar-test/venv
 /tmp/pulsar-test/venv/bin/pip install -r tools/requirements.txt
 ```
 
-Терминал A — probe (слушает `18928`):
+Terminal A, the probe (listens on `18928`):
 
 ```bash
 adb -s 192.0.2.13:5555 shell \
   '/data/pulsar/probe/sendspin_probe 18928 pulsar-test 40 /tmp/pulsar-test/sendspin'
 ```
 
-Терминал B — сервер, который шлёт синус/FLAC (не громче 15 %):
+Terminal B, a server that sends a sine / FLAC (no louder than 15%):
 
 ```bash
 /tmp/pulsar-test/venv/bin/python tools/sendspin_server.py 192.0.2.13 \
   --port 18928 --seconds 20 --volume 15
 ```
 
-Записать 3–4 строки `output delay` и `xruns`. `xruns > 0` — отдельный риск.
+Write down 3-4 `output delay` and `xruns` lines. `xruns > 0` is a separate risk.
 
-Повторить 3 раза (холодный/прогретый буфер). Значение — медиана `last`, а
-`max` показывает джиттер буфера.
+Repeat 3 times (cold / warm buffer). The value is the median of `last`, and `max` shows the buffer
+jitter.
 
 ## 4. Capture latency: `frontend_probe`
 
-`frontend_probe` захватывает `hw:0,2` (8 каналов Midi) и раз в секунду
-печатает:
+`frontend_probe` captures `hw:0,2` (the Midi's 8 channels) and once a second prints:
 
 ```
 t=  5s chunks  31 audio  31 music   0 (...) captured 1536 frames fifo 12 frames (8.0 ms) dropped 0
 ```
 
-- `fifo N frames (X ms)` — сколько захвата ждёт обработки; это нижняя граница
-  задержки capture → VQE.
-- `chunks`/`audio` — по 512 сэмплов (32 мс) на VQE-чанк.
-- `dropped` — потери при отставании обработки; должно быть `0`.
+- `fifo N frames (X ms)` is how much capture is waiting to be processed; this is the lower bound of
+  the capture → VQE delay.
+- `chunks` / `audio` are 512 samples (32 ms) per VQE chunk.
+- `dropped` is losses when processing falls behind; it must be `0`.
 
-Запуск на 30 с (без воспроизведения):
+A 30 s run (with no playback):
 
 ```bash
 adb -s 192.0.2.13:5555 shell \
   '/data/pulsar/probe/frontend_probe 30 --stream'
 ```
 
-Записать максимальный FIFO и число dropped. `--record` для сырого WAV
-(все каналы, S16) — по желанию, если нужен офлайн-разбор:
+Write down the peak FIFO and the dropped count. `--record` for a raw WAV (all channels, S16) is
+optional, for an offline analysis:
 
 ```bash
 adb -s 192.0.2.13:5555 shell \
@@ -132,15 +127,15 @@ adb -s 192.0.2.13:5555 shell \
 adb -s 192.0.2.13:5555 pull /tmp/pulsar-test/capture.wav /tmp/pulsar-test/
 ```
 
-## 5. Акустическая проверка (опционально, но полезно для AEC)
+## 5. Acoustic check (optional, but useful for AEC)
 
-Один процесс владеет capture, второй может играть. `frontend_probe --record`
-пишет все 8 каналов: 0–3 — микрофоны, 4–7 — аппаратный reference динамика.
-Если сыграть клик через `player_probe`, в одном WAV видно и reference
-(канал 4–7), и акустику (канал 0–3). Разница onset'ов = акустика + capture,
-а положение reference относительно начала записи — грубая проверка output.
+One process owns capture, another may play. `frontend_probe --record` writes all 8 channels: 0-3 are
+microphones, 4-7 the speaker's hardware reference. Play a click through `player_probe` and one WAV
+holds both the reference (channels 4-7) and the acoustics (channels 0-3). The onset difference =
+acoustics + capture, and the reference's position relative to the recording start is a rough output
+check.
 
-Клик (48 кГц, 16 бит, моно) сгенерировать на Mac:
+Generate the click (48 kHz, 16-bit, mono) on the Mac:
 
 ```bash
 python3 - <<'PY'
@@ -153,112 +148,111 @@ PY
 adb -s 192.0.2.13:5555 push /tmp/pulsar-test/click.wav /tmp/pulsar-test/click.wav
 ```
 
-`player_probe` требует music, announce и HTTP-base. Достаточно локального
-клика для обоих и любого HTTP-сервера для `announce.flac`; фазы HTTP/HTTPS
-после основного сценария можно проигнорировать.
+`player_probe` needs a music url, an announce url and an HTTP base. The local click is enough for
+both, and any HTTP server for `announce.flac`; the HTTP/HTTPS phases after the main scenario can be
+ignored.
 
 ```bash
-# Mac: раздать click.wav как announce.flac на 8000
+# Mac: serve click.wav as announce.flac on 8000
 cd /tmp/pulsar-test && cp click.wav announce.flac && python3 -m http.server 8000
-# Колонка, терминал A: запись 15 с
+# Speaker, terminal A: a 15 s recording
 adb shell '/data/pulsar/probe/frontend_probe 15 --record /tmp/pulsar-test/ref.wav 15'
-# Колонка, терминал B (через 1–2 с): клик в Music
+# Speaker, terminal B (after 1-2 s): a click into Music
 adb shell '/data/pulsar/probe/player_probe /tmp/pulsar-test/click.wav /tmp/pulsar-test/click.wav http://192.0.2.26:8000'
 ```
 
-`192.0.2.26` заменить на LAN-адрес Mac; `player_probe` сам ограничивает
-громкость 0.2 и восстанавливает её. Разбор WAV — любым редактором; достаточно
-найти первый пик на каналах 4–7 и 0–3.
+Replace `192.0.2.26` with the Mac's LAN address; `player_probe` caps its own volume at 0.2 and
+restores it. Analyze the WAV in any editor; finding the first peak on channels 4-7 and 0-3 is enough.
 
-## 6. UDP-достижимость колонки из VPN
+## 6. UDP reachability of the speaker from the VPN
 
-Проверяем, что VPN-клиент может слать UDP **на колонку** и получать ответ.
-WebRTC использует эфемерные порты; для теста берём 50000/50001.
+Check that the VPN client can send UDP **to the speaker** and get an answer. WebRTC uses ephemeral
+ports; for the test take 50000/50001.
 
-### 6.1 Mac в VPN (`lan`), колонка слушает
+### 6.1 Mac on the VPN (`lan`), the speaker listens
 
-На колонке:
+On the speaker:
 
 ```bash
 adb -s 192.0.2.13:5555 shell \
   'nc -u -l -p 50000 > /tmp/pulsar-test/udp-in.txt & echo listener-started'
 ```
 
-На Mac:
+On the Mac:
 
 ```bash
 printf 'intercom-udp-hello' | nc -u -w 2 192.0.2.13 50000
 adb -s 192.0.2.13:5555 shell 'cat /tmp/pulsar-test/udp-in.txt'
 ```
 
-Ожидаем `intercom-udp-hello`. Если пусто — UDP до колонки не доходит
-(проверить `occtl show users`, таблицу NAT на CT 102, INPUT-цепочку станции).
+Expect `intercom-udp-hello`. If empty, UDP does not reach the speaker (check `occtl show users`, the
+NAT table on CT 102, the station's INPUT chain).
 
-### 6.2 Обратное направление (колонка → VPN-клиент)
+### 6.2 The reverse direction (speaker → VPN client)
 
-На Mac узнать адрес в VPN:
+On the Mac find the VPN address:
 
 ```bash
 ifconfig | awk '/^utun/{iface=$1} /inet /{if ($2 ~ /^10\.77\./) print iface, $2}'
 ```
 
-На Mac — слушатель:
+On the Mac, a listener:
 
 ```bash
 nc -u -l 50001
 ```
 
-На колонке — отправить на адрес Mac (подставить `10.77.0.x`):
+On the speaker, send to the Mac's address (substitute `10.77.0.x`):
 
 ```bash
 adb -s 192.0.2.13:5555 shell \
   "printf 'intercom-udp-pong' | nc -u -w 2 10.77.0.x 50001"
 ```
 
-Ожидаем `intercom-udp-pong` в терминале Mac. Проверить оба направления
-важно: WebRTC ICE проверяет пары в обе стороны.
+Expect `intercom-udp-pong` in the Mac terminal. Checking both directions matters: WebRTC ICE checks
+pairs both ways.
 
-### 6.3 Телефон
+### 6.3 The phone
 
-На телефоне в VPN — тот же тест из Termux (`pkg install netcat-openbsd`):
+On the phone on the VPN, the same test from Termux (`pkg install netcat-openbsd`):
 
 ```bash
 printf 'phone-udp' | nc -u -w 2 192.0.2.13 50000
-nc -u -l 50001   # затем отправить с колонки на VPN-адрес телефона
+nc -u -l 50001   # then send from the speaker to the phone's VPN address
 ```
 
-Если Termux нет — достаточно Mac-теста: путь VPN-клиент → CT 102 → LAN у
-телефона тот же (группа `lan`). Отдельно проверить, что телефон получает
-адрес `10.77.0.x` и видит `192.0.2.13` (`ping`).
+Without Termux the Mac test is enough: the path VPN client → CT 102 → LAN is the same for the phone
+(the `lan` group). Separately check that the phone gets a `10.77.0.x` address and sees `192.0.2.13`
+(`ping`).
 
-### 6.4 Если UDP закрыт
+### 6.4 If UDP is closed
 
-Временное правило только для проверки (снять после):
+A temporary rule for the check only (remove it afterwards):
 
 ```bash
 adb -s 192.0.2.13:5555 shell \
   'iptables -I INPUT -p udp --dport 50000:50010 -j ACCEPT; iptables -L INPUT -n | head'
 ```
 
-Не оставлять это правило в прошивке: `pulsar-call` должен открывать ровно
-свой UDP-порт (или использовать ICE/STUN), а не диапазон.
+Do not leave this rule in the firmware: `pulsar-call` must open exactly its own UDP port (or use
+ICE/STUN), not a range.
 
-## 7. Критерии и решение
+## 7. Criteria and the decision
 
-| Измерение | «Звонок» | «Рация/PTT» | Стоп |
+| Measurement | "Call" | "Walkie-talkie / PTT" | Stop |
 |---|---|---|---|
-| output delay (`Stats`, медиана) | < 80 мс | 80–150 мс | > 150 мс |
-| capture FIFO (`frontend_probe`, max) | < 64 мс, dropped 0 | 64–120 мс | > 120 мс или dropped > 0 |
-| UDP Mac ↔ колонка | оба направления | — | любое направление не проходит |
+| output delay (`Stats`, median) | < 80 ms | 80-150 ms | > 150 ms |
+| capture FIFO (`frontend_probe`, max) | < 64 ms, dropped 0 | 64-120 ms | > 120 ms or dropped > 0 |
+| UDP Mac ↔ speaker | both directions | — | any direction fails |
 
-Дополнительно: `xruns == 0`, отсутствие `output delay` > 200 мс на пиках.
-Если UDP не проходит, coturn **не уменьшит задержку** — он нужен только для
-reachability; сначала исправить NAT/allow-list, потом решать про TURN.
+Also: `xruns == 0`, no `output delay` over 200 ms at the peaks. If UDP does not pass, coturn **will
+not reduce the delay** — it is only for reachability; first fix NAT / the allow-list, then decide on
+TURN.
 
-Результаты (числа, без секретов и без аудио) записать в PR/`docs/STATE.md`
-при выкатке; эта процедура ничего не коммитит сама.
+Record the results (numbers, no secrets and no audio) in the PR / `docs/STATE.md` at rollout; this
+procedure commits nothing itself.
 
-## 8. Убрать за собой
+## 8. Clean up
 
 ```bash
 adb -s 192.0.2.13:5555 shell 'rm -rf /tmp/pulsar-test /data/pulsar/probe'
@@ -266,29 +260,28 @@ adb -s 192.0.2.13:5555 shell '/data/pulsar/ctl.sh restart'
 adb -s 192.0.2.13:5555 shell '/data/pulsar/ctl.sh status'
 ```
 
-Проверить, что HA видит колонку и голосовой pipeline отвечает (короткий
-`conversation.process` — по skill `station-test`, только с согласия).
+Check that HA sees the speaker and the voice pipeline answers (a short `conversation.process`, by the
+`station-test` skill, only with consent).
 
-## 9. Результаты (замерено вживую)
+## 9. Results (measured live)
 
-Этап 0 выполнен на станции мейнтейнера (Миди, armhf, релиз форка):
+Stage 0 was done on the maintainer's station (Midi, armhf, a fork release):
 
-| Измерение | Значение | Вывод |
+| Measurement | Value | Conclusion |
 |---|---|---|
-| output delay dmix (`sendspin_probe`, sink Sendspin) | **124–160 мс** | выше 80 мс: чистый «звонок» с бюджетом < 80 мс на этом dmix недостижим |
-| xruns за прогон | **0** | устройство стабильно, дополнительная подстройка буферов не нужна |
-| чанк очищенного VQE-потока | **32 мс** (512 сэмплов 16 кГц) | репакетизация в Opus 20 мс — на стороне `pulsar-call` |
-| UDP из VPN (10.77.0.0/24, masquerade) до колонки | **проходит** | TURN не нужен |
+| output delay dmix (`sendspin_probe`, Sendspin sink) | **124-160 ms** | above 80 ms: a clean "call" with a budget under 80 ms is unreachable on this dmix |
+| xruns over a run | **0** | the device is stable, no extra buffer tuning needed |
+| cleaned VQE stream chunk | **32 ms** (512 samples at 16 kHz) | repacketizing into 20 ms Opus is on the `pulsar-call` side |
+| UDP from the VPN (10.77.0.0/24, masquerade) to the speaker | **passes** | TURN not needed |
 
-Следствия для реализации:
+Implications for the build:
 
-- TURN/STUN не включаем: телефон инициирует ICE, колонка отвечает как
-  `controlled`-агент, кандидат телефона приходит peer-reflexive.
-- Ограничение задержки downlink — dmix, а не сеть. Поэтому `pulsar-call`
-  выводит голос собеседника отдельным каналом `Call` (`pulsar-playback`,
-  период 5 мс, буфер 30 мс) и не использует ANNOUNCE-политику с prime 200 мс.
-  Итоговая задержка «сеть + буфер» на станции — порядка 124–160 мс dmix плюс
-  джиттер-буфер 40–100 мс; параметры `CallTuning`/`JitterBuffer` остаются
-  настраиваемыми, живая приёмка — отдельным шагом с согласия владельца.
-- Uplink: 32 мс чанк VQE + ресемплинг 16→48 кГц + Opus 20 мс ≈ 52–72 мс до
-  отправки, сеть 1–5 мс внутри LAN/VPN.
+- No TURN/STUN: the phone initiates ICE, the speaker answers as the `controlled` agent, the phone's
+  candidate arrives peer-reflexive.
+- The downlink delay limit is dmix, not the network. So `pulsar-call` outputs the far side's voice on
+  a separate `Call` channel (`pulsar-playback`, 5 ms period, 30 ms buffer) and does not use the
+  ANNOUNCE policy with its 200 ms prime. The resulting "network + buffer" delay on the station is on
+  the order of 124-160 ms dmix plus a 40-100 ms jitter buffer; the `CallTuning` / `JitterBuffer`
+  parameters stay configurable, and a live acceptance is a separate step with the owner's consent.
+- Uplink: a 32 ms VQE chunk + 16→48 kHz resampling + 20 ms Opus ≈ 52-72 ms before sending, with 1-5 ms
+  of network inside the LAN/VPN.

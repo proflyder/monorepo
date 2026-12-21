@@ -1,176 +1,173 @@
-# Радио Zigbee (Миди)
+# Zigbee radio (Midi)
 
-Справочник по радио Zigbee Станции Миди: железо, внешние прошивки и бутлоадер Яндекса, форматы
-образов, карта flash, ключи `state.conf`, особенности стека и клиентов deCONZ. Здесь нет пересказа
-кода: поведение кода — в коде, обоснования — в комментариях у кода. Пошаговая работа с радио —
-skill `zigbee-radio`, правила для живых станций — [stations.md](stations.md), пункт «Радио Zigbee».
+A reference for the Station Midi's Zigbee radio: the hardware, the external firmware and Yandex
+bootloader, image formats, the flash map, the `state.conf` keys, and the specifics of the stack and
+the deCONZ clients. It does not restate code: code behaviour is in the code, reasons in the docs.
+Step-by-step work with the radio is the skill `zigbee-radio`; the rules for live stations are in
+[stations.md](stations.md), "Zigbee radio".
 
-На Миди радио работает на собственной прошивке pulsar: это либо координатор сети с протоколом
-deCONZ для Zigbee2MQTT / ZHA, либо роутер в чужой сети (например, Zigbee2MQTT). Где что лежит:
+On the Midi the radio runs pulsar's own firmware: either a network coordinator with the deCONZ
+protocol for Zigbee2MQTT / ZHA, or a router in another network (for example Zigbee2MQTT). Where
+things are:
 
-- `../satellite/crates/pulsar-zbhci/` — транспорт: кадрирование zbhci, линк с ACK и ретраями,
-  линии reset/boot. Открытие tty и termios — в `../../packages/rust/home-linux/`.
-- `../satellite/crates/pulsar-deconz/` — протокол deCONZ: SLIP, checksum, параметры, сервер на TCP.
-- `../satellite/crates/pulsar-zigbee/` — оркестрация: роли, координатор, роутер, флешер, сервис.
-  Карта крейтов и внутренний API описаны в `//!` в
+- `../satellite/crates/pulsar-zbhci/` — transport: zbhci framing, the link with ACKs and retries,
+  the reset/boot lines. Opening the tty and termios are in `../../packages/rust/home-linux/`.
+- `../satellite/crates/pulsar-deconz/` — the deCONZ protocol: SLIP, checksum, parameters, the TCP
+  server.
+- `../satellite/crates/pulsar-zigbee/` — orchestration: roles, coordinator, router, flasher, service.
+  The crate map and internal API are in the module doc of
   [`lib.rs`](../satellite/crates/pulsar-zigbee/src/lib.rs).
-- `../radio/` — прошивки pulsar на Telink Zigbee SDK (коммит закреплён в
-  [`build.sh`](../radio/build.sh)), лицензия Apache-2.0 (см.
-  [`common/board_cfg.h`](../radio/common/board_cfg.h)). Сборка — заголовок
-  [`../radio/build.sh`](../radio/build.sh) (требования к системе) и
-  [«Сборка»](development.md#сборка) (инструменты хоста).
-  RISC-V тулчейн Telink качается со снимка Wayback Machine от 2025-05-02:
-  wiki.telink-semi.cn теперь отдаёт редирект на главную страницу вместо
-  архива. Содержимое сверяется по `TC_SHA256` — это тот же архив, что
-  раньше лежал на wiki.
+- `../radio/` — pulsar's firmware on the Telink Zigbee SDK (the commit is pinned in
+  [`build.sh`](../radio/build.sh)), Apache-2.0 (see
+  [`common/board_cfg.h`](../radio/common/board_cfg.h)). Building: the header of
+  [`../radio/build.sh`](../radio/build.sh) (system requirements) and ["Build"](development.md#build)
+  (host tools). The Telink RISC-V toolchain is downloaded from a Wayback Machine snapshot of
+  2025-05-02: wiki.telink-semi.cn now redirects to its home page instead of the archive. The content
+  is verified against `TC_SHA256`, the same archive that used to be on the wiki.
 
-## Радио Миди
+## Midi radio
 
-- Чип Telink B91 (RISC-V) на `/dev/ttyS2`: 115200 8N1, без управления потоком.
-- Линии reset и boot экспортирует драйвер ядра `zb_control`:
-  `/sys/devices/platform/zigbee/zb-reset/value` (GPIOZ_11) и
-  `/sys/devices/platform/zigbee/zb-boot/value` (GPIOZ_9). Обе линии active low: запись `1`
-  активирует линию.
-- Линии управляются только через эти файлы, никогда по номеру GPIO. `/etc/init.d/S30zigbee` из
-  других сборок прошивки использует сырые номера, которые на этом ядре принадлежат другим пинам
-  (475 = GPIOX_0, SDIO Wi-Fi).
-- Измерено: после reset приложение присылает 0x8907 примерно через 0,3 с.
+- A Telink B91 (RISC-V) chip on `/dev/ttyS2`: 115200 8N1, no flow control.
+- The reset and boot lines are exported by the `zb_control` kernel driver:
+  `/sys/devices/platform/zigbee/zb-reset/value` (GPIOZ_11) and
+  `/sys/devices/platform/zigbee/zb-boot/value` (GPIOZ_9). Both lines are active low: writing `1`
+  asserts the line.
+- The lines are driven only through these files, never by GPIO number. `/etc/init.d/S30zigbee` from
+  other firmware builds uses raw numbers that on this kernel belong to other pins (475 = GPIOX_0,
+  Wi-Fi SDIO).
+- Measured: after a reset the application sends 0x8907 in about 0.3 s.
 
-## Фрейминг zbhci
+## zbhci framing
 
-Фрейминг стоковый, Telink zbhci. Он одинаков у всех трёх прошивок: шлюзовой Яндекса, роутера и
-координатора pulsar.
+The framing is stock Telink zbhci. It is identical across all three firmwares: Yandex's gateway, and
+pulsar's router and coordinator.
 
 ```
 0x55 | type BE16 | len BE16 | xor(type, len, payload) | payload | 0xAA
 ```
 
-- Прошивка принимает один фрейм на один DMA-буфер. Каждый фрейм подтверждается ACK 0x8000
-  `[type BE16][status][0]`, статус 2 означает неизвестный тип. Следующий фрейм можно отправлять
-  только после ACK.
-- На ошибку разбора (start/end-байт, длина, xor) отвечает сам SDK (`stack/hci/uart/hci_uart.c`):
-  он шлёт тот же 0x8000 со статусом ошибки. Если тип разобрать не удалось, в ACK стоит тип 0xFFFF.
-- Все три прошивки отвечают на 0x0900 сообщением 0x8900
-  `[version BE32][manufacturer BE16][image type BE16][size BE32]`. По этому ответу хост узнаёт,
-  какая прошивка работает. Общие сообщения прошивок pulsar (0x8907, 0x0900, ACK) описаны в шапке
-  [`radio/common/pulsar_hci.h`](../radio/common/pulsar_hci.h).
+- The firmware takes one frame per DMA buffer. Each frame is acknowledged with an ACK 0x8000
+  `[type BE16][status][0]`; status 2 means an unknown type. The next frame can be sent only after the
+  ACK.
+- A parse error (start/end byte, length, xor) is answered by the SDK itself
+  (`stack/hci/uart/hci_uart.c`): it sends the same 0x8000 with the error status. If the type could
+  not be parsed, the ACK carries type 0xFFFF.
+- All three firmwares answer 0x0900 with 0x8900
+  `[version BE32][manufacturer BE16][image type BE16][size BE32]`. From this reply the host learns
+  which firmware is running. The shared messages of pulsar's firmwares (0x8907, 0x0900, ACK) are in
+  the header of [`radio/common/pulsar_hci.h`](../radio/common/pulsar_hci.h).
 
-## Шлюзовая прошивка Яндекса
+## Yandex gateway firmware
 
-- С завода радио стоит на `gateway.ybl` из `/system/vendor/quasar/zigbee/`. Файл имеет формат
-  `.ybl` (см. [«Образы .ybl и бутлоадер»](#образы-ybl-и-бутлоадер)): manufacturer 0x140A, image
-  type 0x0580. На нём работает сеть, которую сформировал Яндекс, на канале 12.
-- Ограничения этой прошивки: она не умеет читать и задавать сетевой ключ, PAN ID и extended PAN
-  ID; APS-фреймы пропускает только для endpoint 1; ответы ZDO забирает себе. Поэтому pulsar её не
-  использует.
-- `ctl.sh disable` возвращает радио maind. maind заново записывает `gateway.ybl`, если версия из
-  ответа на 0x0900 отличается от его файла. Версии образов pulsar не совпадают ни с одним
-  `gateway.ybl`, так что после образа pulsar maind всегда возвращает свою прошивку.
+- From the factory the radio runs `gateway.ybl` from `/system/vendor/quasar/zigbee/`. The file is
+  `.ybl` format (see [".ybl images and the bootloader"](#ybl-images-and-the-bootloader)): manufacturer
+  0x140A, image type 0x0580. It runs the network Yandex formed, on channel 12.
+- This firmware's limits: it cannot read or set the network key, PAN ID and extended PAN ID; it
+  passes APS frames only for endpoint 1; it keeps ZDO replies to itself. So pulsar does not use it.
+- `ctl.sh disable` returns the radio to maind. maind rewrites `gateway.ybl` if the version from the
+  0x0900 reply differs from its file. pulsar's image versions match no `gateway.ybl`, so after a
+  pulsar image maind always restores its own firmware.
 
-## Образы .ybl и бутлоадер
+## .ybl images and the bootloader
 
-- Формат `.ybl`: образ Telink в том виде, в каком его собрал линкер. Поле размера по смещению 0x18
-  содержит длину без трейлера. За образом идёт трейлер — zlib CRC-32, LE. Упаковщик —
+- The `.ybl` format: a Telink image as the linker produced it. The size field at offset 0x18 holds
+  the length without the trailer. After the image comes the trailer, a zlib CRC-32, LE. The packer is
   [`radio/ybl.c`](../radio/ybl.c).
-- Версия образа лежит в заголовке по смещению 0x02. Семейство прошивки определяется по
-  `version >> 24`: 0x15 — шлюз Яндекса, 0x50 — роутер pulsar, 0x51 — координатор pulsar.
-- Бутлоадер — «Yandex Bootloader v1.0.02». Он резидентный, занимает flash 0–0x7FFF и никогда не
-  перезаписывается. Приложение слинковано на 0x20008000. Вход в бутлоадер:
-  1. boot=1, reset=1, пауза 100 мс, reset=0, пауза 100 мс, boot=0.
-  2. Отправить `\n`. В ответ приходит меню, которое заканчивается приглашением `BL > `.
-  3. `1` — загрузка по XMODEM, `2` — запуск приложения.
-- XMODEM: блоки по 128 байт. Если приёмник просит `C`, используется CRC-16, если NAK — контрольная
-  сумма. Последний блок дополняется байтом 0x1A, затем нулями. В конце передачи — EOT.
-- Это собственный путь обновления maind (`ncpmgr`). Флешер pulsar повторяет его.
+- The image version is in the header at offset 0x02. The firmware family is identified by
+  `version >> 24`: 0x15 is the Yandex gateway, 0x50 the pulsar router, 0x51 the pulsar coordinator.
+- The bootloader is "Yandex Bootloader v1.0.02". It is resident, occupies flash 0–0x7FFF and is never
+  overwritten. The application is linked at 0x20008000. Entering the bootloader:
+  1. boot=1, reset=1, pause 100 ms, reset=0, pause 100 ms, boot=0.
+  2. Send `\n`. A menu comes back, ending with the prompt `BL > `.
+  3. `1` is an XMODEM upload, `2` runs the application.
+- XMODEM: 128-byte blocks. If the receiver asks for `C`, CRC-16 is used, if NAK, a checksum. The last
+  block is padded with byte 0x1A, then zeros. An EOT ends the transfer.
+- This is maind's own update path (`ncpmgr`). pulsar's flasher repeats it.
 
-## Карта NV
+## NV map
 
-Flash радио — 1 МБ. Карта общая для трёх образов. Каждая прошивка хранит NV своей сети в своём
-месте, поэтому при переключении образов сохраняются все сети. NV прошивок pulsar лежит внутри
-области OTA-стейджинга шлюза: шлюз пишет туда, только когда его просит хост.
+The radio flash is 1 MB. The map is shared across the three images. Each firmware keeps its own
+network NV in its own place, so switching images keeps every network. pulsar's firmware NV sits
+inside the gateway's OTA-staging area: the gateway writes there only when the host asks it to.
 
-| область | адреса |
+| area | addresses |
 |---|---|
-| бутлоадер Яндекса | 0x0–0x7FFF |
-| приложение (последний записанный образ) | с 0x8000 |
-| OTA-стейджинг шлюза | 0x77000–0xE5FFF |
-| NV роутера | 0xC0000–0xD7FFF (счётчик factory reset 0xD6000, install code 0xD7000) |
-| NV координатора | 0xA8000–0xBFFFF (0xBE000, 0xBF000) |
-| NV шлюза | 0xE6000–0xFBFFF |
-| калибровка | 0xFE000 |
-| MAC/IEEE (общий для всех) | 0xFF000 |
+| Yandex bootloader | 0x0–0x7FFF |
+| application (the last written image) | from 0x8000 |
+| gateway OTA staging | 0x77000–0xE5FFF |
+| router NV | 0xC0000–0xD7FFF (factory-reset counter 0xD6000, install code 0xD7000) |
+| coordinator NV | 0xA8000–0xBFFFF (0xBE000, 0xBF000) |
+| gateway NV | 0xE6000–0xFBFFF |
+| calibration | 0xFE000 |
+| MAC/IEEE (shared) | 0xFF000 |
 
-Адреса заданы в [`radio/common/board_cfg.h`](../radio/common/board_cfg.h) и в
+The addresses are in [`radio/common/board_cfg.h`](../radio/common/board_cfg.h) and
 `radio/*/version_cfg.h`.
 
-## Роли и state.conf
+## Roles and state.conf
 
-Ключи `state.conf` — контракт между версиями. Общий формат файла описан в
-[«state.conf и откат на .prev»](architecture.md#stateconf-и-откат-на-prev).
+The `state.conf` keys are a contract between versions. The file's general format is in
+["state.conf and rolling back to .prev"](architecture.md#stateconf-and-rolling-back-to-prev).
 
-- `zigbee_role=off|pulsar-coordinator|router`. Значение по умолчанию — `off`. Любое другое
-  значение тоже читается как `off`, в том числе `coordinator` — роль шлюза Яндекса в старых
-  сборках.
+- `zigbee_role=off|pulsar-coordinator|router`. The default is `off`. Any other value also reads as
+  `off`, including `coordinator`, the Yandex gateway role in old builds.
 
-  | `zigbee_role` | прошивка | образ |
+  | `zigbee_role` | firmware | image |
   |---|---|---|
-  | `off` | радио не трогается | — |
-  | `pulsar-coordinator` | координатор pulsar (0x51) | `/data/pulsar/zigbee-coordinator.ybl` |
-  | `router` | роутер pulsar (0x50) | `/data/pulsar/zigbee-router.ybl` |
+  | `off` | the radio is left alone | — |
+  | `pulsar-coordinator` | pulsar coordinator (0x51) | `/data/pulsar/zigbee-coordinator.ybl` |
+  | `router` | pulsar router (0x50) | `/data/pulsar/zigbee-router.ybl` |
 
-  Образы на станцию кладут установка и обновления. Имена ассетов описаны в
-  [«CI и релизы»](development.md#ci-и-релизы), раскладка `/data/pulsar` — в
-  [«Установка и станция»](development.md#установка-и-станция).
-- `zigbee_flash_failed=<version hex>` — версия образа, который радио не приняло. Как pulsar
-  учитывает этот ключ, описано в коде:
-  [`service.rs`](../satellite/crates/pulsar-zigbee/src/service.rs), `decide`.
+  The images are placed on the station by install and updates. The asset names are in
+  ["CI and releases"](development.md#ci-and-releases), the `/data/pulsar` layout in
+  ["Install and station"](development.md#install-and-station).
+- `zigbee_flash_failed=<version hex>` is the version of an image the radio did not accept. How pulsar
+  uses this key is in the code: [`service.rs`](../satellite/crates/pulsar-zigbee/src/service.rs),
+  `decide`.
 
-## Роутер
+## Router
 
-Роутер (семейство 0x50) — ретранслятор в чужой сети, например Zigbee2MQTT или ZHA. Команды zbhci
-и события прошивки описаны в шапке [`radio/router/router.c`](../radio/router/router.c), сторона
-хоста — в [`router.rs`](../satellite/crates/pulsar-zigbee/src/router.rs).
+The router (family 0x50) is a repeater in another network, for example Zigbee2MQTT or ZHA. The zbhci
+commands and firmware events are in the header of [`radio/router/router.c`](../radio/router/router.c),
+the host side in [`router.rs`](../satellite/crates/pulsar-zigbee/src/router.rs).
 
-## Координатор
+## Coordinator
 
-Координатор (семейство 0x51) работает как NCP: стек и trust center крутятся на чипе, а хост
-выбирает сеть и получает каждый APS-фрейм. Команды — 0x0Axx / 0x8Axx, многобайтовые поля в них
-little endian. Раскладки фреймов описаны только в шапке-комментарии
-[`radio/coordinator/coordinator.c`](../radio/coordinator/coordinator.c), сторона хоста — в
-[`coordinator.rs`](../satellite/crates/pulsar-zigbee/src/coordinator.rs). Порт сервера deCONZ
-указан в [«Порты и тестовый режим»](architecture.md#порты-и-тестовый-режим).
+The coordinator (family 0x51) runs as an NCP: the stack and trust center run on the chip, and the
+host chooses the network and gets every APS frame. The commands are 0x0Axx / 0x8Axx, with multi-byte
+fields little endian. The frame layouts are only in the header comment of
+[`radio/coordinator/coordinator.c`](../radio/coordinator/coordinator.c), the host side in
+[`coordinator.rs`](../satellite/crates/pulsar-zigbee/src/coordinator.rs). The deCONZ server port is
+in ["Ports and test mode"](architecture.md#ports-and-test-mode).
 
-## Стек libzb_coordinator.a
+## The libzb_coordinator.a stack
 
-Стек поставляется готовой библиотекой `libzb_coordinator.a`, без исходников. Факты ниже проверены
-по дизассемблеру — objdump из тулчейна Telink.
+The stack ships as a prebuilt library `libzb_coordinator.a`, without sources. The facts below are
+verified from the disassembler — objdump from the Telink toolchain.
 
-- Формирование сети берёт PAN ID из NIB (`NWK_NIB().panId`); 0xFFFF означает случайный. Если на
-  канале слышен такой же PAN ID, стек уходит с него. `TL_ZB_ASSOCJOIN_PERMIT_PANID` стек
-  игнорирует.
-- `bdb_networkFormationStart` возвращает состояние BDB. Если формирование началось, это FORMATION.
-- `zb_preConfigNwkKey` дополнительно помечает ключ как pre-configured
-  (`ss_ib.preConfiguredKeyType` NWKKEY). После этого trust center никогда не передаёт ключ, и
-  подключающиеся устройства бесконечно повторяют ассоциацию. Поэтому ключ задаётся через
-  `ss_zdoNwkKeyConfigure` + `ss_zdoUseKey`.
-- По умолчанию в BDB включён `tcRequireKeyExchange`. С ним сеть выбрасывает устройства Zigbee 1.2,
-  которые никогда не обновляют link key. BDB восстанавливает это значение при каждой своей
-  инициализации.
-- Стирание (`zb_resetDevice2FN`) перезапускает счётчик APS и заново генерирует заводской IEEE. При
-  загрузке стек восстанавливает из NV счётчик кадров, увеличенный на 1024.
-- `af_dataCnfHandler` присылает подтверждения только для endpoint 0 и зарегистрированных endpoint.
-- `rf_setChannel` также пишет `g_mac_pib->phyChannelCur`, а это значение стек сохраняет в NV.
+- Network formation takes the PAN ID from the NIB (`NWK_NIB().panId`); 0xFFFF means random. If the
+  same PAN ID is heard on the channel, the stack leaves it. The stack ignores
+  `TL_ZB_ASSOCJOIN_PERMIT_PANID`.
+- `bdb_networkFormationStart` returns the BDB state. If formation began, it is FORMATION.
+- `zb_preConfigNwkKey` also flags the key as pre-configured (`ss_ib.preConfiguredKeyType` NWKKEY).
+  After that the trust center never hands out the key, and joining devices retry association forever.
+  So the key is set through `ss_zdoNwkKeyConfigure` + `ss_zdoUseKey`.
+- By default BDB has `tcRequireKeyExchange` on. With it the network drops Zigbee 1.2 devices that
+  never update the link key. BDB restores this value on every one of its inits.
+- Erasing (`zb_resetDevice2FN`) restarts the APS counter and regenerates the factory IEEE. On boot
+  the stack restores the frame counter from NV, incremented by 1024.
+- `af_dataCnfHandler` sends confirmations only for endpoint 0 and registered endpoints.
+- `rf_setChannel` also writes `g_mac_pib->phyChannelCur`, which the stack saves to NV.
 
-## Клиенты deCONZ
+## deCONZ clients
 
-Поведение внешних клиентов, под которое подстроен сервер deCONZ
+External-client behaviour the deCONZ server is tuned to
 ([`server.rs`](../satellite/crates/pulsar-deconz/src/server.rs)):
 
-- zigpy-deconz (ZHA) при прошивке ConBee III 0x26780900 и протоколе 0x0106 сканирует энергию
-  через ZDO к координатору. Команды update_neighbor, watchdog TTL и source routes он при этом не
-  использует.
-- Если хосту (zigpy, zigbee-herdsman) ответить «нет сети», он формирует новую сеть, а это стирает
-  радио.
-- zigbee-herdsman записывает endpoint 0xF2 в слот 1.
-- zigbee-herdsman отправляет NWK_addr_req в режиме адресации NWK, но с IEEE-адресом. Поэтому
-  payload на 6 байт длиннее заявленного.
+- zigpy-deconz (ZHA) with ConBee III firmware 0x26780900 and protocol 0x0106 scans energy via ZDO to
+  the coordinator. It does not use update_neighbor, the watchdog TTL or source routes there.
+- If the host (zigpy, zigbee-herdsman) is told "no network", it forms a new one, which erases the
+  radio.
+- zigbee-herdsman writes endpoint 0xF2 into slot 1.
+- zigbee-herdsman sends NWK_addr_req in NWK addressing mode but with an IEEE address. So the payload is
+  6 bytes longer than declared.

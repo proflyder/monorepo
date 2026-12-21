@@ -16,7 +16,7 @@ ru_ricardo_mww.tflite   # v1 baseline: 86,240 bytes, SHA-256 f1ba6dca7c380b584d5
 `pulsar-install` copies every `*.tflite` from this directory to
 `/data/pulsar/wakewords/` and verifies the SHA-256 during the upload. A release
 archive without this directory keeps the model already installed on the
-station; a fresh install without it starts with no «Рикардо» detector and logs
+station; a fresh install without it starts with no Ricardo detector and logs
 that fact.
 
 The daemon path is fixed:

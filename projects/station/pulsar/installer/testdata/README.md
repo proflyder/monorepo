@@ -12,7 +12,7 @@ Frozen behaviour of the Go installer, captured before it was removed (P3.9). The
 | `probe.json` | `probe.go` (`modelName`, `abis`, `archOf`, `quasarDeviceType`, `stationCode`) | `probe::tests` |
 | `platformtools.json` | `platformtools.go` pins | `platformtools::tests::pins_match_go_golden` |
 | `sh_raw.json` | `adb.go` `shRaw` with a fake adb | `adb::tests::shell_output_matches_go_golden` |
-| `discover.json`, hex-поля `query_*` в `discover.json` | `discover.go` / `discover_test.go` | `discover::tests` |
+| `discover.json`, the hex `query_*` fields in `discover.json` | `discover.go` / `discover_test.go` | `discover::tests` |
 | `deploy_nossh.json`, `deploy_ssh.json` | `deploy.go` `deployFiles` + `bootAutostart` with a recording fake adb (`--ssh` off/on) | `deploy::tests` |
 | `health_ok.json`, `health_no_marker.json` | `deploy.go` `healthCheck` with fake logs | `deploy::tests` |
 

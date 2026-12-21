@@ -1,153 +1,155 @@
 ---
 name: add-station-model
 description: >-
-  Добавление новой модели станции Яндекса в pulsar: read-only сбор данных с неизвестной станции, предварительный `DeviceProfile` в `pulsar-model`, измерения, установщик, boot.sh, docs/hardware.md и docs/<модель>.md. Ключевые слова: new model, add station model, devicetree codename, hackalice wiki, alsa_abi_probe, frontend_probe, ww_offline, hw_probe, experimental profile.
+  Adding a new Yandex station model to pulsar: read-only data collection from an unknown station, a preliminary `DeviceProfile` in `pulsar-model`, measurements, the installer, boot.sh, docs/hardware.md and docs/<model>.md. Keywords: new model, add station model, devicetree codename, hackalice wiki, alsa_abi_probe, frontend_probe, ww_offline, hw_probe, experimental profile.
 ---
 
-# Новая модель станции
+# A new station model
 
-Контекст: `docs/hardware.md` («Модели»: вики и docs моделей), docs моделей `docs/<модель>.md`,
-`docs/architecture.md`, `docs/development.md`, «Установка и станция». Безопасность — `AGENTS.md`,
-«Безопасность станций».
+Context: `docs/hardware.md` ("Models": the wiki and the model docs), the model docs `docs/<model>.md`,
+`docs/architecture.md`, `docs/development.md`, "Install and station". Safety — `AGENTS.md`, "Station
+safety".
 
-## 0. Новая модель неизвестна инструментам
+## 0. The new model is unknown to the tools
 
-`tools/station.sh` принимает только `midi|lite2|mini`, а установщик на неизвестной модели ничего не
-ставит (`abis()` в `installer/src/probe.rs` возвращает пустой список). Поэтому:
+`tools/station.sh` accepts only `midi|lite2|mini`, and the installer installs nothing on an unknown
+model (`abis()` in `installer/src/probe.rs` returns an empty list). So:
 
-- Сбор и замеры — вручную: `adb -s <serial>` (всегда с серийником) или ssh на станцию.
-- Только чтение; файлы — только в `/tmp/pulsar-test/`, после работы удалить.
-- Стек Яндекса останавливается `/system/vendor/quasar/q stop` (возврат — `q start`): только с
-  согласия владельца и с обязательным возвратом. `ctl.sh disable` не подходит: он, наоборот, запускает
-  стек Яндекса, а на неизвестной модели pulsar не установлен.
-- После добавления модели — добавить её цель по skill `station-test`, «Допуск», и дальше работать по
-  нему.
+- Collection and measurements are by hand: `adb -s <serial>` (always with the serial) or ssh to the
+  station.
+- Read-only; files only in `/tmp/pulsar-test/`, removed after the work.
+- The Yandex stack is stopped with `/system/vendor/quasar/q stop` (restore with `q start`): only with
+  the owner's consent and with a mandatory restore. `ctl.sh disable` is wrong here: it starts the
+  Yandex stack instead, and on an unknown model pulsar is not installed.
+- After adding the model, add its target by the `station-test` skill, "Admission", and work by it from
+  there.
 
-## 1. Сбор данных (read-only)
+## 1. Data collection (read-only)
 
-1. Страница модели в вики: https://hackalice.me/devices .
-2. На станции: `uname -a`, `cat /proc/device-tree/model`, `cat /proc/device-tree/compatible`,
+1. The model page on the wiki: https://hackalice.me/devices .
+2. On the station: `uname -a`, `cat /proc/device-tree/model`, `cat /proc/device-tree/compatible`,
    `cat /proc/device-tree/amlogic-dt-id`, `cat /proc/mtd`, `cat /proc/cpuinfo`,
    `cat /proc/meminfo`, `df /tmp`, `ls /sys/bus/i2c/devices`,
-   `cat /system/vendor/quasar/VERSION`, `deviceType` из `/system/vendor/quasar/quasar.cfg`.
-3. Userland: загрузчики `ls /lib/ld-linux-*`, версия glibc, `ls /etc/init.d`, `aplay -l`,
-   `arecord -l`, `/etc/asound.conf` (в том числе `ipc_key` dmix), пресет VQE, каталог
-   `spotter_models/`.
-4. Периферия: `/sys/class/leds`, `/dev/fb*`, `/proc/bus/input/devices`, датчик освещённости,
+   `cat /system/vendor/quasar/VERSION`, `deviceType` from `/system/vendor/quasar/quasar.cfg`.
+3. Userland: the loaders `ls /lib/ld-linux-*`, the glibc version, `ls /etc/init.d`, `aplay -l`,
+   `arecord -l`, `/etc/asound.conf` (including the dmix `ipc_key`), the VQE preset, the
+   `spotter_models/` directory.
+4. Peripherals: `/sys/class/leds`, `/dev/fb*`, `/proc/bus/input/devices`, the light sensor, the
    earcons.
-5. Без `DeviceProfile` из утилит с железом работает только `alsa_abi_probe` (ABI alsa-lib, без звука):
-   `frontend_probe`, `ww_offline`, `hw_probe`, `player_probe`, `sendspin_probe` и `zigbee_probe` на
-   неизвестной модели сразу выходят. Сетевые `lan_probe`, `update_probe`, `api_selftest` модель не
-   определяют и работают. Сырая запись захвата:
+5. Without a `DeviceProfile` only `alsa_abi_probe` works from the hardware tools (the alsa-lib ABI, no
+   sound): `frontend_probe`, `ww_offline`, `hw_probe`, `player_probe`, `sendspin_probe` and
+   `zigbee_probe` exit at once on an unknown model. The network `lan_probe`, `update_probe`,
+   `api_selftest` do not detect the model and work. A raw capture recording:
 
    ```sh
-   mkdir -p /tmp/pulsar-test && arecord -D <pcm> -f <формат> -c <каналы> -r <частота> \
-     -d <секунды> /tmp/pulsar-test/capture.wav
+   mkdir -p /tmp/pulsar-test && arecord -D <pcm> -f <format> -c <channels> -r <rate> \
+     -d <seconds> /tmp/pulsar-test/capture.wav
    ```
 
-   `<формат>` — S16_LE или S32_LE; `<pcm>`, формат, каналы и частота — из
-   `arecord -D <pcm> --dump-hw-params -d 1 /dev/null`, `/etc/asound.conf` и раздела «Звук» doc
-   соседней модели (`docs/<модель>.md`). `ww_offline` читает только S16_LE; запись S32_LE (как у
-   Мини) до `DeviceProfile` можно только сохранить.
+   `<format>` is S16_LE or S32_LE; `<pcm>`, the format, channels and rate from
+   `arecord -D <pcm> --dump-hw-params -d 1 /dev/null`, `/etc/asound.conf` and the "Audio" section of a
+   neighbouring model's doc (`docs/<model>.md`). `ww_offline` reads only S16_LE; an S32_LE recording
+   (as on the Mini) can only be saved before a `DeviceProfile`.
 
-## 2. Код (места должны совпадать)
+## 2. Code (the sites must match)
 
-Сначала предварительный `DeviceProfile` по данным п. 1, затем уточнение замерами (п. 3).
+First a preliminary `DeviceProfile` from the step 1 data, then refine it with measurements (step 3).
 
-- `satellite/crates/pulsar-model/src/profile.rs`: `static <NAME>: DeviceProfile`, ветка в
-  `profile_from_compatible`; `detect_profile` (`detect.rs`) читает devicetree.
-- Тест профиля в `detect.rs` по образцу `bergamot_is_mini3`; ориентиры кривой громкости — в
-  `satellite/crates/pulsar-media/tests/mixer_golden.rs` (по образцу `mini3_curve_landmarks`).
-- `installer/src/probe.rs`: `model_name()`, `abis()`, `arch_of()`, `station_code()`; тесты — в
-  `src/probe.rs` и фикстуры `installer/testdata/probe.json`. Когда допустима вторая ABI в `abis()` — `docs/development.md`,
-  «Установка и станция».
-- Особые файлы установщика (как `asound.conf` для `yandexmini` в `installer/src/deploy.rs`) — если
-  модели нужен свой.
-- `satellite/deploy/boot.sh`: список `yandex,(...)` в проверке `compatible`.
-- Без `yandex,*` в `compatible` нужен маркер по образцу `mini_from_board_and_cfg` (`detect.rs`) и
-  проверки в `probe()` (`installer/src/deploy.rs`) и `boot.sh`.
-- Правило «три места» (`detect.rs` (`pulsar-model`), `installer/src/probe.rs`, `boot.sh`) — `docs/development.md`,
-  «Установка и станция».
-- Стоковый init-скрипт (`ls /etc/init.d`): `/etc/init.d/S99zpulsar` должен сортироваться после него
-  (`installer/src/scripts.rs`); запись о нём — в цепочке загрузки, `docs/development.md`, «Установка и
-  станция».
-- Ключ dmix: если `ipc_key` dmix воспроизведения модели (в `/etc/asound.conf` станции или в своём
-  asound.conf установщика) не 1024 и не 2277 — добавить его в `clear_dmix`
-  (`satellite/deploy/supervise.sh`) и `cleanup` (`tools/station.sh`); иначе зависший lock не
-  снимется (`docs/hardware.md`, «Зависший dmix lock»).
+- `satellite/crates/pulsar-model/src/profile.rs`: `static <NAME>: DeviceProfile`, a branch in
+  `profile_from_compatible`; `detect_profile` (`detect.rs`) reads the devicetree.
+- The profile test in `detect.rs` after `bergamot_is_mini3`; the volume-curve landmarks in
+  `satellite/crates/pulsar-media/tests/mixer_golden.rs` (after `mini3_curve_landmarks`).
+- `installer/src/probe.rs`: `model_name()`, `abis()`, `arch_of()`, `station_code()`; the tests in
+  `src/probe.rs` and the fixtures `installer/testdata/probe.json`. When a second ABI in `abis()` is
+  allowed — `docs/development.md`, "Install and station".
+- The installer's special files (like `asound.conf` for `yandexmini` in `installer/src/deploy.rs`) —
+  if the model needs its own.
+- `satellite/deploy/boot.sh`: the `yandex,(...)` list in the `compatible` check.
+- Without `yandex,*` in `compatible` a marker is needed after `mini_from_board_and_cfg` (`detect.rs`)
+  and checks in `probe()` (`installer/src/deploy.rs`) and `boot.sh`.
+- The "three sites" rule (`detect.rs` (`pulsar-model`), `installer/src/probe.rs`, `boot.sh`) is
+  `docs/development.md`, "Install and station".
+- The stock init script (`ls /etc/init.d`): `/etc/init.d/S99zpulsar` must sort after it
+  (`installer/src/scripts.rs`); its record is in the boot chain, `docs/development.md`, "Install and
+  station".
+- The dmix key: if the model's playback dmix `ipc_key` (in the station's `/etc/asound.conf` or in the
+  installer's own asound.conf) is not 1024 and not 2277, add it to `clear_dmix`
+  (`satellite/deploy/supervise.sh`) and `cleanup` (`tools/station.sh`); otherwise a stuck lock will
+  not clear (`docs/hardware.md`, "Stuck dmix lock").
 
-## 3. Измерения
+## 3. Measurements
 
-После п. 2 собрать утилиты:
+After step 2 build the tools:
 `bazel build -c opt --platforms=//platform/bazel/zig:<arch>_linux
 //projects/station/pulsar/satellite/crates/...` → `bazel-bin/.../crates/<crate>/<name>`
-(`AGENTS.md`, «Сборка и проверки»). Запуск — вручную (п. 0),
-при остановленном стеке; звук и яркость — только с согласия владельца:
+(`AGENTS.md`, "Build and checks"). Run by hand (step 0), with the stack stopped; sound and brightness
+only with the owner's consent:
 
-- `frontend_probe --record` — микрофонный тракт, сырая запись;
-- `ww_offline` — спотер на записи;
-- `hw_probe` — светодиоды, часы, ввод, датчик.
+- `frontend_probe --record` — the microphone path, a raw recording;
+- `ww_offline` — the spotter on a recording;
+- `hw_probe` — the LEDs, clock, input, sensor.
 
-Результаты вносят в `DeviceProfile` и в документацию (п. 4).
+The results go into the `DeviceProfile` and the documentation (step 4).
 
-## 4. Документация
+## 4. Documentation
 
-- `docs/<модель>.md` — новый doc модели по шаблону ниже; имя файла — короткий идентификатор модели,
-  как у соседей (`midi`, `lite2`, `mini2`, `mini3`, `mini`).
-- `docs/hardware.md`, «Модели»: строка указателя — модель, кодовое имя, данные (станция
-  мейнтейнера или контрибьютор и PR), ссылка на страницу вики, ссылка на doc модели.
-- `docs/hardware.md`, «RAM и tmpfs»: строка модели (МиБ, MemTotal / 1024; источник — вики или
-  замер).
+- `docs/<model>.md` — a new model doc from the template below; the file name is a short model id, like
+  its neighbours (`midi`, `lite2`, `mini2`, `mini3`, `mini`).
+- `docs/hardware.md`, "Models": a pointer row — model, codename, data (the maintainer's station or a
+  contributor and PR), a link to the wiki page, a link to the model doc.
+- `docs/hardware.md`, "RAM and tmpfs": a model row (MiB, MemTotal / 1024; source — the wiki or a
+  measurement).
 
-Шаблон doc модели (образцы — `docs/mini3.md`, `docs/mini2.md`):
+The model-doc template (examples — `docs/mini3.md`, `docs/mini2.md`):
 
 ```markdown
-# <Модель> (`<codename>`)
+# <Model> (`<codename>`)
 
-<Источник данных: «Станция мейнтейнера, данные авторитетны» или «Данные контрибьютора, не
-перепроверены: PR [#N](https://github.com/Morvex885/pulsar/pull/N) (<ник>)»>. Железо —
-[вики](https://hackalice.me/devices/<страница>/); здесь только то, чего там нет
-([AGENTS.md, «Документация»](../../../AGENTS.md#документация)).
+<Data source: "The maintainer's station, data authoritative" or "Contributor data, not re-checked:
+PR [#N](https://github.com/Morvex885/pulsar/pull/N) (<handle>)">. Hardware —
+[wiki](https://hackalice.me/devices/<page>/); here only what it lacks
+([AGENTS.md, "Documentation"](../../../AGENTS.md#documentation)).
 
-<Если обследовано несколько станций: прошивки, совпадение SHA256 библиотек и конфигов.>
+<If several stations were surveyed: firmwares, matching SHA256 of libraries and configs.>
 
-## Userland и хранилище
-## Звук
-## Светодиоды и часы
-## Кнопки и микрофоны
-## Проверено
-## Не проверено
+## Userland and storage
+## Audio
+## LEDs and clock
+## Buttons and microphones
+## Verified
+## Not verified
 ```
 
-- Разделы — в этом порядке и с этими именами (на них ссылаются код и docs); раздел без фактов не
-  создавать, кроме «Не проверено» у модели контрибьютора.
-- Только то, чего нет на странице вики: замеры (раскладка каналов захвата, чанк VQE, пре-ролл,
-  кривая громкости), особенности, на которых стоит код, расхождения с вики с источником, статус
-  проверок. Факты, которые на вики есть, не переписывать (`AGENTS.md`, «Документация»).
-- «Звук»: захват (PCM, каналы, частота, формат, какой канал — микрофон и референс), воспроизведение,
-  громкость, VQE (пресет, микрофоны/референсы, чанк), спотеры, alsa-lib (версия, версионированная
-  или нет).
-- «Проверено» — что именно, на какой прошивке и кем; «Не проверено» — всё из `DeviceProfile`, что не
-  прошло через железо (кольцо, часы, кнопки, mute, пре-ролл, установка, автозапуск).
-- Комментарий над `static <NAME>: DeviceProfile` в `profile.rs` — одна строка-ссылка на doc модели, без
-  пересказа фактов.
+- The sections are in this order and with these names (code and docs reference them); do not create a
+  section with no facts, except "Not verified" on a contributor model.
+- Only what the wiki page lacks: measurements (the capture channel layout, the VQE chunk, the
+  pre-roll, the volume curve), specifics the code rests on, divergences from the wiki with a source,
+  the verification status. Facts the wiki has are not restated (`AGENTS.md`, "Documentation").
+- "Audio": capture (PCM, channels, rate, format, which channel is a microphone and which the
+  reference), playback, volume, VQE (the preset, mics/references, the chunk), spotters, alsa-lib (the
+  version, versioned or not).
+- "Verified" — what exactly, on which firmware and by whom; "Not verified" — everything in the
+  `DeviceProfile` that has not been through the hardware (the ring, clock, buttons, mute, pre-roll,
+  install, autostart).
+- The line above `static <NAME>: DeviceProfile` in `profile.rs` — not a comment: the model facts live
+  only in the model doc, which the code references by name.
 
-Остальное:
+The rest:
 
-- `README.md`: таблица моделей в шапке, «Требования» (модель и прошивка), раздел «Модели:
-  особенности», список имён устройств `yandex-<префикс>-xxxxxx` в «Установке» и остальные
-  перечисления моделей (`grep -n '<соседняя модель>' README.md`) — добавить новую модель.
-- `docs/development.md`, «Установка и станция» (цепочка загрузки): стоковый init-скрипт модели;
-  `docs/hardware.md`, «Зависший dmix lock»: ключи IPC модели.
-- Правила текста — `AGENTS.md`, «Документация».
+- `README.md`: the model table in the header, "Requirements" (model and firmware), the "Models:
+  specifics" section, the device-name list `yandex-<prefix>-xxxxxx` in "Install" and the other model
+  enumerations (`grep -n '<neighbour model>' README.md`) — add the new model.
+- `docs/development.md`, "Install and station" (the boot chain): the model's stock init script;
+  `docs/hardware.md`, "Stuck dmix lock": the model's IPC keys.
+- Text rules — `AGENTS.md`, "Documentation".
 
-## 5. Проверка
+## 5. Verification
 
-`bazel test //projects/station/pulsar/satellite/... //projects/station/pulsar/installer/...`. Затем найти остальные места по всему
-репозиторию и проверить каждое (перечни моделей, цели, ключи):
+`bazel test //projects/station/pulsar/satellite/... //projects/station/pulsar/installer/...`. Then
+find the other sites across the whole repository and check each (model lists, targets, keys):
 
 ```sh
-git grep -n -i -e '<соседняя модель>' -e '<она же по-английски>' -e '<идентификатор, напр. lite2>' -e '<codename>'
+git grep -n -i -e '<neighbour model>' -e '<its English form>' -e '<id, e.g. lite2>' -e '<codename>'
 ```
 
-Затем skill `pre-publish-review`.
+Then the `pre-publish-review` skill.
