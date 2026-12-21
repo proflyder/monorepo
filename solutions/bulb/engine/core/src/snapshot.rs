@@ -97,7 +97,9 @@ pub fn render_on(
         sample_count: 1,
         dimension: w::TextureDimension::D2,
         format: FORMAT,
-        usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+        usage: w::TextureUsages::RENDER_ATTACHMENT
+            | w::TextureUsages::COPY_SRC
+            | w::TextureUsages::STORAGE_BINDING,
         view_formats: &[],
         texture_binding_view_dimension: None,
     });

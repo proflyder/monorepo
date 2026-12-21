@@ -92,11 +92,21 @@ rust_test(
     deps = DEPS + [":wallpaper_engine"],
 )
 
+rust_test(
+    name = "probe_test",
+    size = "small",
+    srcs = ["tests/probe.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + [":wallpaper_engine"],
+)
+
 rustfmt_test(
     name = "rustfmt",
     size = "small",
     targets = [
         ":package_test",
+        ":probe_test",
         ":ring_test",
         ":wallpaper_engine",
     ],
@@ -107,6 +117,7 @@ rust_clippy_test(
     size = "small",
     targets = [
         ":package_test",
+        ":probe_test",
         ":ring_test",
         ":wallpaper_engine",
     ],

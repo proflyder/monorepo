@@ -4,6 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use wgpu as w;
 
+const SHADER: &str = include_str!("probe.wgsl");
+
 pub const ROWS: u32 = 6;
 pub const EVERY: f64 = 0.25;
 pub const STEADY_EVERY: f64 = 8.;
@@ -35,7 +37,16 @@ enum State {
     Mapping(Arc<AtomicU8>),
 }
 
+struct Draw {
+    device: w::Device,
+    pipelines: Vec<(w::TextureFormat, w::RenderPipeline)>,
+    table: Vec<u8>,
+    rows: Option<w::Buffer>,
+    target: Option<(w::TextureView, (u32, u32))>,
+}
+
 pub struct Probe {
+    draw: Option<Draw>,
     buffer: Option<w::Buffer>,
     rows: Vec<Row>,
     reading: Vec<Row>,
@@ -51,6 +62,7 @@ pub struct Probe {
 impl Default for Probe {
     fn default() -> Self {
         Self {
+            draw: None,
             buffer: None,
             rows: Vec::new(),
             reading: Vec::new(),
@@ -66,12 +78,42 @@ impl Default for Probe {
 }
 
 #[must_use]
-pub fn readable(texture: &w::Texture) -> bool {
-    texture.usage().contains(w::TextureUsages::COPY_SRC)
+pub fn readable(texture: &w::Texture, drawn: bool) -> bool {
+    let usage = if drawn {
+        w::TextureUsages::STORAGE_BINDING
+    } else {
+        w::TextureUsages::COPY_SRC
+    };
+    texture.usage().contains(usage)
         && matches!(
             texture.format(),
             w::TextureFormat::Bgra8Unorm | w::TextureFormat::Rgba8Unorm
         )
+}
+
+#[must_use]
+pub fn drawn(device: &w::Device) -> bool {
+    super::ring::mappable(device) && device.features().contains(STORAGE_READ)
+}
+
+pub const STORAGE_READ: w::Features =
+    w::Features::BGRA8UNORM_STORAGE.union(w::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
+
+fn pipeline(device: &w::Device, format: w::TextureFormat) -> w::RenderPipeline {
+    let name = if format == w::TextureFormat::Bgra8Unorm {
+        "bgra8unorm"
+    } else {
+        "rgba8unorm"
+    };
+    super::pipeline(
+        device,
+        w::TextureFormat::R8Unorm,
+        &SHADER.replace("FORMAT", name),
+        "vs_main",
+        "fs_main",
+        None,
+        w::PrimitiveTopology::TriangleStrip,
+    )
 }
 
 #[must_use]
@@ -94,12 +136,26 @@ impl Probe {
     }
 
     pub fn prepare(&mut self, device: &w::Device, regions: &[Region], size: (u32, u32)) {
+        let drawn = drawn(device);
+        if drawn && self.draw.is_none() {
+            self.draw = Some(Draw {
+                device: device.clone(),
+                pipelines: Vec::new(),
+                table: Vec::new(),
+                rows: None,
+                target: None,
+            });
+        }
+        let limit = device.limits().max_texture_dimension_2d;
         self.rows.clear();
         self.copies.clear();
         let mut offset = 0u64;
         for r in regions {
             let x = r.x.min(size.0);
-            let width = r.w.min(size.0 - x);
+            let mut width = r.w.min(size.0 - x);
+            if drawn {
+                width = width.min(limit);
+            }
             if width == 0 || r.h == 0 {
                 continue;
             }
@@ -114,7 +170,11 @@ impl Probe {
                     width,
                 });
                 self.copies.push((offset, x, y, width));
-                offset += u64::from(4 * width).next_multiple_of(256);
+                offset += if drawn {
+                    u64::from(4 * width)
+                } else {
+                    u64::from(4 * width).next_multiple_of(256)
+                };
             }
         }
         self.size = size;
@@ -123,12 +183,20 @@ impl Probe {
                 self.copies.clear();
                 return;
             }
+            let usage = if drawn {
+                w::BufferUsages::STORAGE | w::BufferUsages::MAP_READ
+            } else {
+                w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ
+            };
             self.buffer = Some(device.create_buffer(&w::BufferDescriptor {
                 label: Some("hud probe"),
                 size: offset.next_power_of_two(),
-                usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
+                usage,
                 mapped_at_creation: false,
             }));
+        }
+        if let Some(draw) = self.draw.as_mut() {
+            draw.layout(device, &self.copies);
         }
     }
 
@@ -137,7 +205,7 @@ impl Probe {
         let size = texture.size();
         matches!(self.state, State::Idle)
             && !self.copies.is_empty()
-            && readable(texture)
+            && readable(texture, self.draw.is_some())
             && (size.width, size.height) == self.size
     }
 
@@ -148,6 +216,16 @@ impl Probe {
         let Some(buffer) = self.buffer.as_ref() else {
             return;
         };
+        if let Some(draw) = self.draw.as_mut() {
+            if !draw.sample(encoder, texture, buffer) {
+                return;
+            }
+            self.bgra = false;
+            self.reading = self.rows.clone();
+            self.state = State::Copied;
+            self.at = now;
+            return;
+        }
         for &(offset, x, y, width) in &self.copies {
             encoder.copy_texture_to_buffer(
                 w::TexelCopyTextureInfo {
@@ -240,6 +318,119 @@ impl Probe {
             .into_iter()
             .map(|(slot, mut v)| (slot, percentile(&mut v, PERCENTILE)))
             .collect()
+    }
+}
+
+impl Draw {
+    fn layout(&mut self, device: &w::Device, copies: &[(u64, u32, u32, u32)]) {
+        let table: Vec<u8> = copies
+            .iter()
+            .flat_map(|&(offset, x, y, width)| {
+                [x, y, width, (offset / 4) as u32]
+                    .into_iter()
+                    .flat_map(u32::to_le_bytes)
+            })
+            .collect();
+        if table.is_empty() || (table == self.table && self.rows.is_some()) {
+            return;
+        }
+        let rows = device.create_buffer(&w::BufferDescriptor {
+            label: Some("hud probe rows"),
+            size: table.len() as u64,
+            usage: w::BufferUsages::STORAGE,
+            mapped_at_creation: true,
+        });
+        if let Ok(mut range) = rows.slice(..).get_mapped_range_mut() {
+            range.copy_from_slice(&table);
+        }
+        rows.unmap();
+        self.rows = Some(rows);
+        self.table = table;
+        let extent = (
+            copies.iter().map(|c| c.3).max().unwrap_or(1),
+            copies.len() as u32,
+        );
+        if self.target.as_ref().is_none_or(|t| t.1 != extent) {
+            let texture = device.create_texture(&w::TextureDescriptor {
+                label: Some("hud probe"),
+                size: w::Extent3d {
+                    width: extent.0,
+                    height: extent.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: w::TextureDimension::D2,
+                format: w::TextureFormat::R8Unorm,
+                usage: w::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            });
+            let view = texture.create_view(&w::TextureViewDescriptor::default());
+            self.target = Some((view, extent));
+        }
+    }
+
+    fn pipeline(&mut self, format: w::TextureFormat) -> &w::RenderPipeline {
+        let i = if let Some(i) = self.pipelines.iter().position(|(f, _)| *f == format) {
+            i
+        } else {
+            self.pipelines
+                .push((format, pipeline(&self.device, format)));
+            self.pipelines.len() - 1
+        };
+        &self.pipelines[i].1
+    }
+
+    fn sample(
+        &mut self,
+        encoder: &mut w::CommandEncoder,
+        texture: &w::Texture,
+        buffer: &w::Buffer,
+    ) -> bool {
+        let pipeline = self.pipeline(texture.format()).clone();
+        let (Some(rows), Some((target, _))) = (self.rows.as_ref(), self.target.as_ref()) else {
+            return false;
+        };
+        let source = texture.create_view(&w::TextureViewDescriptor::default());
+        let bind = self.device.create_bind_group(&w::BindGroupDescriptor {
+            label: Some("hud probe"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                w::BindGroupEntry {
+                    binding: 0,
+                    resource: w::BindingResource::TextureView(&source),
+                },
+                w::BindGroupEntry {
+                    binding: 1,
+                    resource: rows.as_entire_binding(),
+                },
+                w::BindGroupEntry {
+                    binding: 2,
+                    resource: buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
+            label: Some("hud probe"),
+            color_attachments: &[Some(w::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: w::Operations {
+                    load: w::LoadOp::Clear(w::Color::BLACK),
+                    store: w::StoreOp::Discard,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        pass.draw(0..4, 0..1);
+        true
     }
 }
 
