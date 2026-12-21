@@ -97,7 +97,7 @@ Refuse, or argue in writing before doing, when asked for:
 ## Commit identity
 
 Every commit is authored and committed as
-`Stanislav <owner-id+owner@users.noreply.github.com>`, with no
+`proflyder <owner-id+owner@users.noreply.github.com>`, with no
 `Co-authored-by` trailers and no AI attribution ("Generated with", "Claude",
 `noreply@anthropic.com`). The history is public, a local or work address
 would leak, and tool trailers credit the wrong author. Set it per checkout

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
-export const ALLOWED_NAME = "Stanislav";
+export const ALLOWED_NAME = "proflyder";
 export const OWNER_ID = "78737342";
 
 export function allowedEmail(owner) {
