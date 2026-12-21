@@ -1,4 +1,4 @@
-import { ALLOWED_EMAIL } from "../quality/commit_identity.mjs";
+import { allowedEmail } from "../quality/commit_identity.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -352,7 +352,7 @@ test("runs the happy path: up to date, ci green, squash merge by head", async ()
     "--body",
     "https://github.com/acme/home-lab/pull/7",
     "--author-email",
-    ALLOWED_EMAIL,
+    allowedEmail("acme"),
   ]);
   const compare = calls.find((call) => String(call[2]).includes("/compare/"));
   assert.match(compare[2], new RegExp(`/compare/develop\\.\\.\\.${HEAD}$`));

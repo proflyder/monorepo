@@ -11,7 +11,7 @@ Rules for this task:
   /Applications.
 - Do not push, open PRs or merge unless the assignment says so.
 - No code comments in any language (`mise run lint:comments`); explanations go to Markdown.
-- Commit only as `Stanislav <78737342+proflyder@users.noreply.github.com>` (check `git config user.email`);
+- Commit only as `Stanislav <owner-id+owner@users.noreply.github.com>` (check `git config user.email`);
   never add Co-authored-by trailers or AI attribution to commits, PRs or files.
 - Before you finish: delete `target/` and run `bazel clean --expunge` if you built.
 - Report: findings, changed files, commands run with results, blockers.

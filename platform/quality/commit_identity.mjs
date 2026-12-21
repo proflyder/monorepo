@@ -5,8 +5,26 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 
 export const ALLOWED_NAME = "Stanislav";
-export const ALLOWED_EMAIL = "78737342+proflyder@users.noreply.github.com";
-export const ALLOWED_IDENTITY = `${ALLOWED_NAME} <${ALLOWED_EMAIL}>`;
+export const OWNER_ID = "78737342";
+
+export function allowedEmail(owner) {
+  return `${OWNER_ID}+${owner}@users.noreply.github.com`;
+}
+
+export function ownerFromRemote(url) {
+  return /github\.com[:/]([^/]+)\//.exec(url ?? "")?.[1] ?? "";
+}
+
+export function resolveOwner(env = process.env) {
+  if (env.GITHUB_REPOSITORY_OWNER) {
+    return env.GITHUB_REPOSITORY_OWNER;
+  }
+  try {
+    return ownerFromRemote(execFileSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" }));
+  } catch {
+    return "";
+  }
+}
 
 const FORBIDDEN_LINES = [
   [/^[ \t]*co-authored-by[ \t]*:/im, "Co-authored-by trailer"],
@@ -27,8 +45,8 @@ export function messageProblems(text, where = "message") {
   return problems;
 }
 
-export function identityProblems(role, email, where) {
-  return email === ALLOWED_EMAIL ? [] : [`${where}: ${role} email ${email || "(empty)"} is not ${ALLOWED_EMAIL}`];
+export function identityProblems(role, email, where, allowed) {
+  return email === allowed ? [] : [`${where}: ${role} email ${email || "(empty)"} is not ${allowed}`];
 }
 
 export function stripComments(text) {
@@ -46,7 +64,7 @@ function git(args) {
   return execFileSync("git", args, { encoding: "utf8" });
 }
 
-export function commitProblems(range) {
+export function commitProblems(range, allowed) {
   const out = git(["log", "--no-merges", "--format=%H%x00%ae%x00%ce%x00%B%x1e", ...range]);
   const problems = [];
   for (const record of out.split("\x1e")) {
@@ -56,8 +74,8 @@ export function commitProblems(range) {
     }
     const where = `commit ${sha.slice(0, 12)}`;
     problems.push(
-      ...identityProblems("author", author, where),
-      ...identityProblems("committer", committer, where),
+      ...identityProblems("author", author, where, allowed),
+      ...identityProblems("committer", committer, where, allowed),
       ...messageProblems(body ?? "", where),
     );
   }
@@ -86,15 +104,20 @@ export function parseArgs(argv) {
 
 export function run(argv, env = process.env) {
   const args = parseArgs(argv);
+  const owner = resolveOwner(env);
+  if (!owner) {
+    throw new Error("cannot tell the repository owner (no GITHUB_REPOSITORY_OWNER, no github.com origin)");
+  }
+  const allowed = allowedEmail(owner);
   const problems = [];
   if (args.mode === "commit-msg") {
     problems.push(...messageProblems(stripComments(fs.readFileSync(args.file, "utf8")), "commit message"));
-    problems.push(...identityProblems("author", emailOf(git(["var", "GIT_AUTHOR_IDENT"])), "commit"));
-    problems.push(...identityProblems("committer", emailOf(git(["var", "GIT_COMMITTER_IDENT"])), "commit"));
+    problems.push(...identityProblems("author", emailOf(git(["var", "GIT_AUTHOR_IDENT"])), "commit", allowed));
+    problems.push(...identityProblems("committer", emailOf(git(["var", "GIT_COMMITTER_IDENT"])), "commit", allowed));
   } else if (args.mode === "range") {
-    problems.push(...commitProblems(args.range));
+    problems.push(...commitProblems(args.range, allowed));
   } else if (args.mode === "pr") {
-    problems.push(...commitProblems([`${env.PR_BASE || "origin/develop"}..HEAD`]));
+    problems.push(...commitProblems([`${env.PR_BASE || "origin/develop"}..HEAD`], allowed));
     problems.push(...messageProblems(env.PR_TITLE ?? "", "PR title"));
     problems.push(...messageProblems(env.PR_BODY ?? "", "PR body"));
   } else {
@@ -105,6 +128,7 @@ export function run(argv, env = process.env) {
 
 export function main(argv = process.argv.slice(2)) {
   let problems;
+  const allowed = allowedEmail(resolveOwner() || "<owner>");
   try {
     problems = run(argv);
   } catch (error) {
@@ -116,9 +140,9 @@ export function main(argv = process.argv.slice(2)) {
   }
   if (problems.length) {
     process.stderr.write(
-      `Commits must be authored and committed as ${ALLOWED_IDENTITY}, with no Co-authored-by ` +
+      `Commits must be authored and committed as ${ALLOWED_NAME} <${allowed}>, with no Co-authored-by ` +
         "trailers or AI attribution (docs/AGENT-SETUP.md, Commit identity). Fix: " +
-        `git config user.name "${ALLOWED_NAME}" && git config user.email ${ALLOWED_EMAIL}, ` +
+        `git config user.name "${ALLOWED_NAME}" && git config user.email ${allowed}, ` +
         "then amend or rebuild your own unpublished commits.\n",
     );
     return 1;

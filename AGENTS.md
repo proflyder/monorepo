@@ -57,7 +57,7 @@ Boundaries and language choice: `docs/MONOREPO.md`.
 | Push and open PRs only when asked or in an agreed flow; never push `develop`, archive refs or tags; no new remotes | pre-push hook (`core.hooksPath=.githooks`), protection |
 | Merge only with `mise run pr:merge <N>` (merges fresh `develop`, waits for `ci-ok` on the final head) | advisory; see `merge` skill, `docs/GIT.md` |
 | Never rewrite history, revert others' work or drop their uncommitted changes; several chats share the repo | advisory |
-| Commits only as `Stanislav <78737342+proflyder@users.noreply.github.com>`; no `Co-authored-by` or AI attribution in commits, PR title or body | `commit-msg`, pre-push, quality job, `safe-merge.mjs` |
+| Commits only as `Stanislav <owner-id+owner@users.noreply.github.com>`; no `Co-authored-by` or AI attribution in commits, PR title or body | `commit-msg`, pre-push, quality job, `safe-merge.mjs` |
 | Never bypass hooks (`--no-verify`, other hooksPath, mirror push) | advisory |
 | Every workflow has exactly one `on:` event; logic in `_*.yml` reusables with `workflow_call` that never branch on `github.event_name`; shared steps in `.github/actions/<name>/` | `workflowTriggerProblems` (`mise run ci:units`) |
 | A caller job grants at least the permissions its reusable needs (else `startup_failure`) | `workflowCallerPermissionProblems` |

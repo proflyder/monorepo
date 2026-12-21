@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
-import { ALLOWED_EMAIL, messageProblems } from "../quality/commit_identity.mjs";
+import { allowedEmail, messageProblems } from "../quality/commit_identity.mjs";
 
 export const BASE_BRANCH = "develop";
 export const REQUIRED_CHECK = "ci-ok";
@@ -265,7 +265,7 @@ export function squashMessage(pull) {
   return { subject, body };
 }
 
-export function mergeArgs(pr, pull) {
+export function mergeArgs(pr, pull, repository) {
   const { subject, body } = squashMessage(pull);
   return [
     "pr",
@@ -281,7 +281,7 @@ export function mergeArgs(pr, pull) {
     "--body",
     body,
     "--author-email",
-    ALLOWED_EMAIL,
+    allowedEmail(String(repository).split("/")[0]),
   ];
 }
 
@@ -786,7 +786,7 @@ export async function runSafeMerge(options) {
     }
     if (dryRun) {
       log(
-        `[dry-run] would run: gh ${mergeArgs(pr, pull).join(" ")}`,
+        `[dry-run] would run: gh ${mergeArgs(pr, pull, repository).join(" ")}`,
       );
       return { status: "dry-run", wouldMerge: true, head: pull.head };
     }
@@ -857,7 +857,7 @@ export async function runSafeMerge(options) {
 
     log(`merging PR #${pr} (squash) at ${pull.head.slice(0, 12)}`);
     try {
-      exec("gh", mergeArgs(pr, pull));
+      exec("gh", mergeArgs(pr, pull, repository));
     } catch (error) {
       throw new Error(
         `gh pr merge failed (the head may have moved; re-run): ${error.message}`,

@@ -97,7 +97,7 @@ Refuse, or argue in writing before doing, when asked for:
 ## Commit identity
 
 Every commit is authored and committed as
-`Stanislav <78737342+proflyder@users.noreply.github.com>`, with no
+`Stanislav <owner-id+owner@users.noreply.github.com>`, with no
 `Co-authored-by` trailers and no AI attribution ("Generated with", "Claude",
 `noreply@anthropic.com`). The history is public, a local or work address
 would leak, and tool trailers credit the wrong author. Set it per checkout
@@ -110,7 +110,10 @@ would leak, and tool trailers credit the wrong author. Set it per checkout
 | PR | quality job: all PR commits, title and body |
 | merge | `safe-merge.mjs` writes the squash subject and body itself and sets the author email, so GitHub adds no trailers |
 
-Existing history is not rewritten. One list of rules:
+The address is the repository owner's GitHub noreply email; the script derives
+it from `GITHUB_REPOSITORY_OWNER` or the `origin` URL, so the login is not
+stored in the tree. The check prints the exact value. Existing history is not
+rewritten. One list of rules:
 `platform/quality/commit_identity.mjs`.
 
 ## Workers

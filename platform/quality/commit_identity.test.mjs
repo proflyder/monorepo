@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { ALLOWED_EMAIL, emailOf, identityProblems, messageProblems, parseArgs, stripComments } from "./commit_identity.mjs";
+import { allowedEmail, emailOf, ownerFromRemote, identityProblems, messageProblems, parseArgs, stripComments } from "./commit_identity.mjs";
 
+const ALLOWED_EMAIL = allowedEmail("acme");
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "commit_identity.mjs");
 
 test("trailers and AI attribution are rejected with a line number", () => {
@@ -20,9 +21,11 @@ test("trailers and AI attribution are rejected with a line number", () => {
 });
 
 test("only the allowed email passes", () => {
-  assert.deepEqual(identityProblems("author", ALLOWED_EMAIL, "c"), []);
-  assert.match(identityProblems("author", "x@localhost", "c")[0], /author email x@localhost/);
-  assert.match(identityProblems("committer", "", "c")[0], /\(empty\)/);
+  assert.deepEqual(identityProblems("author", ALLOWED_EMAIL, "c", ALLOWED_EMAIL), []);
+  assert.match(identityProblems("author", "x@localhost", "c", ALLOWED_EMAIL)[0], /author email x@localhost/);
+  assert.match(identityProblems("committer", "", "c", ALLOWED_EMAIL)[0], /\(empty\)/);
+  assert.equal(ownerFromRemote("https://github.com/acme/repo.git"), "acme");
+  assert.equal(ownerFromRemote("git@github.com:acme/repo.git"), "acme");
   assert.equal(emailOf("Name <a@b> 1700000000 +0000"), "a@b");
 });
 
@@ -34,7 +37,7 @@ test("git comment lines are ignored and arguments parse", () => {
 
 function repoWith(email, message) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "identity-"));
-  const env = { ...process.env, GIT_AUTHOR_NAME: "N", GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: "N", GIT_COMMITTER_EMAIL: email };
+  const env = { ...process.env, GITHUB_REPOSITORY_OWNER: "acme", GIT_AUTHOR_NAME: "N", GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: "N", GIT_COMMITTER_EMAIL: email };
   execFileSync("git", ["init", "-q", dir]);
   execFileSync("git", ["-C", dir, "commit", "-q", "--allow-empty", "--no-verify", "-m", message], { env });
   return { dir, env };
@@ -42,9 +45,9 @@ function repoWith(email, message) {
 
 test("range mode checks real commits", () => {
   const good = repoWith(ALLOWED_EMAIL, "ok");
-  assert.equal(spawnSync(process.execPath, [SCRIPT, "--range", "HEAD"], { cwd: good.dir }).status, 0);
+  assert.equal(spawnSync(process.execPath, [SCRIPT, "--range", "HEAD"], { cwd: good.dir, env: good.env }).status, 0);
   const bad = repoWith("x@localhost", "ok\n\nCo-authored-by: A <a@b>");
-  const result = spawnSync(process.execPath, [SCRIPT, "--range", "HEAD"], { cwd: bad.dir, encoding: "utf8" });
+  const result = spawnSync(process.execPath, [SCRIPT, "--range", "HEAD"], { cwd: bad.dir, env: bad.env, encoding: "utf8" });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /author email x@localhost/);
   assert.match(result.stderr, /Co-authored-by/);
