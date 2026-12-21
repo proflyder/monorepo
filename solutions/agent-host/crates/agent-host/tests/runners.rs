@@ -666,11 +666,26 @@ fn example_configs_are_valid() {
         if variable == "PERSONAL_INSTANCE_CONFIG" {
             assert_eq!(config.bb_profile.as_deref(), Some("personal"));
             let voice = &config.channels["voice"];
-            for toolset in ["bb", "bb-threads"] {
-                assert!(
-                    voice.toolsets.iter().any(|name| name == toolset),
-                    "{toolset}"
-                );
+            assert!(voice.toolsets.iter().any(|name| name == "bb-threads"));
+            let deny = config
+                .process()
+                .map(|process| process.default_deny_tools.clone())
+                .unwrap_or_default();
+            let policies = agent_host::policy::resolve(&config, &deny).expect("policies");
+            let voice_policy = &policies["voice"];
+            assert!(voice_policy.allows("mcp__bb__bb_thread_start"));
+            for card_tool in [
+                "mcp__infra__bb_prepare_spawn",
+                "mcp__infra__bb_confirm",
+                "mcp__infra__bb_cancel",
+            ] {
+                assert!(!voice_policy.allows(card_tool), "voice: {card_tool}");
+                for channel in ["app", "telegram"] {
+                    assert!(
+                        policies[channel].allows(card_tool),
+                        "{channel}: {card_tool}"
+                    );
+                }
             }
             assert_eq!(voice.skills.as_deref(), Some(&["bb".to_owned()][..]));
             assert!(config.skills.enabled.iter().any(|name| name == "bb"));

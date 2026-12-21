@@ -507,14 +507,14 @@ fn start_tool(locked: bool) -> Value {
         "title": { "type": "string" },
     });
     let description = if locked {
-        "Start a visible bb thread. Project, provider, model, reasoning level and machine are locked by the instance config: omit them; a different value is rejected."
+        "Start a visible bb thread. Call only after the owner explicitly confirmed this exact start in a previous turn. Project, provider, model, reasoning level and machine are locked by the instance config: omit them; a different value is rejected."
     } else {
         properties["project"] = json!({ "type": "string", "description": "project name or id" });
         properties["machine"] = json!({ "type": "string", "description": "bb machine id or name" });
         for key in ["provider", "model", "reasoning_level"] {
             properties[key] = json!({ "type": "string" });
         }
-        "Start a visible bb thread in a project; the default project comes from the workspace."
+        "Start a visible bb thread in a project; the default project comes from the workspace. Call only after the owner explicitly confirmed this exact start in a previous turn."
     };
     json!({
         "name": "bb_thread_start",

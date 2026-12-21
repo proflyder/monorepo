@@ -87,8 +87,9 @@ router/DNS 192.0.2.1
 5. Infrastructure questions ("check the services", "why is X down") go from the
    personal assistant to `mcp-gateway` (MCP Streamable HTTP, Bearer): reads
    only; a restart needs a voice or Telegram confirmation and is one two-step
-   action. Spawning an agent is `bb_prepare_spawn`, confirmation, `bb_confirm`,
-   personal profile only.
+   action. Spawning an agent from app or Telegram is `bb_prepare_spawn`,
+   confirmation, `bb_confirm`; by voice it is a spoken question and
+   agent-host's `bb_thread_start` after «да». Personal profile only.
 6. TTS, announcements and alarms play on Pulsar; Pulsar owns no alarm or timer
    state.
 
