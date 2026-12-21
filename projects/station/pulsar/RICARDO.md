@@ -2,29 +2,27 @@
 
 This fork is the Ricardo Rust profile of Pulsar for the Station Midi
 installation. The code lives in the monorepo at `projects/station/pulsar/`; releases are
-CI-computed versions `v0.6.NNN` (manual `v0.5.10NN` before) published to GHCR (see «Релизы и деплой»), and the station runs the
-latest such release, the current one is recorded in the monorepo `docs/STATE.md`.
+CI-computed versions `v0.6.NNN` (manual `v0.5.10NN` before) published to GHCR (see "Releases and
+deploy"), and the station runs the latest such release, the current one is recorded in the monorepo
+`docs/STATE.md`.
 
 Base: `Morvex885/pulsar` `v0.9.0` (history keeps the earlier merges since `v0.5.4`).
 Deliberate deviations from upstream are listed below.
 
-## Upstream merge и Cargo.toml
+## Upstream merge and Cargo.toml
 
-Pulsar — член единого корневого Cargo workspace: у `projects/station/pulsar/satellite`
-нет своего workspace `Cargo.toml`, `Cargo.lock`, `crate-universe.lock` и
-`rust-toolchain.toml`. Upstream-патч (`git diff vA..vB` →
-`git apply -3`) применяется как обычно, но его правки манифестов переносятся
-вручную:
+Pulsar is a member of the single root Cargo workspace: `projects/station/pulsar/satellite` has no
+workspace `Cargo.toml`, `Cargo.lock`, `crate-universe.lock` or `rust-toolchain.toml` of its own. The
+upstream patch (`git diff vA..vB` → `git apply -3`) is applied as usual, but its manifest edits are
+carried over by hand:
 
-- версии и фичи из upstream `[workspace.dependencies]` добавляются или
-  обновляются в корневом `/Cargo.toml`; манифесты крейтов остаются с
-  `{ workspace = true }`;
-- общий `[workspace.package]` (edition 2024, лицензия) и `[workspace.lints]`
-  — тоже в корне; upstream-правки `[profile.*]` мапятся на `release`/`station`
-  в корневом файле, а реальные флаги артефактов задаёт Bazel;
-- после переноса — `cargo metadata` (пересобрать `/Cargo.lock`),
-  `CARGO_BAZEL_REPIN=1 bazel build ...` (пересобрать `/crate-universe.lock`) и
-  обычный PR.
+- versions and features from the upstream `[workspace.dependencies]` are added or updated in the root
+  `/Cargo.toml`; the crate manifests stay with `{ workspace = true }`;
+- the shared `[workspace.package]` (edition 2024, license) and `[workspace.lints]` are in the root
+  too; upstream `[profile.*]` edits map onto `release`/`station` in the root file, while the real
+  artifact flags come from Bazel;
+- after the port: `cargo metadata` (rebuild `/Cargo.lock`), `CARGO_BAZEL_REPIN=1 bazel build ...`
+  (rebuild `/crate-universe.lock`) and an ordinary PR.
 
 ## What this profile keeps
 
@@ -59,7 +57,7 @@ Pulsar — член единого корневого Cargo workspace: у `proje
 | Bluetooth speaker mode | Upstream #96 (continuing #89), ported by hand: new crate `pulsar-bt` (incoming A2DP over stock BlueZ/BlueALSA, one phone, 2-minute pairing window, AVRCP), the upstream `supervise.sh` / `ctl.sh` ownership protocol (`pulsar-bt-managed/1`, `pulsar-bt-owner-lock/2`, snapshot `.pulsar-bt-owner.<boot_id>`, `ctl.sh rollback` / `bt-restore`) and its shell test `satellite/deploy/test-bt-ownership.sh`, unchanged. Deviations: entity keys are 44 (switch «Bluetooth speaker»), 45 (text sensor «Bluetooth»), 46 (action `bt`) because upstream's 41–43 are the fork's «Microphone gain», «Wake sound» and «Clock colon blink». The voice trigger is the HA STT text «включи / выключи блютуз» in a dialog opened by the wake word (`ricardo` by default, fixed list), handled locally and silently cancelled (`logic::stt_bluetooth`), because the fork's command spotter is off during a dialog; upstream's command-model phrase, its post-wake window and the `pulsar-bt/1` arbitration claim for stations without Assist are not taken, so the voice path needs Assist. The Sendspin hand-off keeps the fork's Sendspin: the start order is taken when the controller sees the stream start (not in the sink callback), and Bluetooth taking over releases the sink, sends Pause to the group and leaves the group if Pause is refused. The fork's `bluetooth_enabled` key is appended to `state.conf`; older binaries ignore it. Bluetooth needs the installer's new scripts; an update from HA replaces only the binary and keeps Bluetooth stock until then. Device acceptance with a phone is pending. |
 | Local endpointing | `local_endpointing=` in `state.conf`, default `1`, appended after `bluetooth_enabled=`; older binaries ignore it. The process variable `PULSAR_LOCAL_ENDPOINTING` (`1`/`0`) overrides the file for one run. Before this key the setting lived only in the process environment and every update, rollback or reboot turned it off. |
 | Announce volume | `announce_volume` number «Громкость объявлений» (0–100 %, step 5, default 0 %): a floor on the model curve for `assist_satellite.announce` and TTS answers only, not the timer ring, earcons or music. Speech plays at `max(curve_gain(announce), curve_gain(master))`, never above unity channel gain (`clamp_gain`), so it is never quieter than the master. On hardware-volume models (Midi) the PCM path cannot exceed the master, so speech plays at the master and the floor has no audible effect; on software-volume models it can lift speech up to full scale. While speech plays the ducked music is held at least 12 dB under it (`MAX_MUSIC_UNDER_SPEECH`; the 0.15 duck already gives 16.5 dB), using the existing ramps. No gain above unity, so no limiter. Persisted in `state.conf`; older files keep their saved value. |
-| Звонок | Новый крейт `pulsar-call` (WebRTC на `str0m`) и отдельный канал вывода `Call`: звонок на колонку — интерком, станция отвечает сама. Спотеры и музыка на время звонка выключены, мут глушит только uplink, кнопка действия сбрасывает. Без провижининга (`/data/pulsar/intercom_*`) модуль выключен, поведение станции не меняется. |
+| Call | New crate `pulsar-call` (WebRTC on `str0m`) and a separate `Call` output channel: a call to the speaker is an intercom, the station answers itself. Spotters and music are off for the call, mute silences only the uplink, the action button hangs up. Without provisioning (`/data/pulsar/intercom_*`) the module is off and the station's behaviour does not change. |
 | HA media state | `MediaState::Announcing` is published to Home Assistant as `PLAYING`: HA 2026.10's ESPHome media player knows only NONE/IDLE/PLAYING/PAUSED/OFF/ON and raises `KeyError: MediaPlayerState.ANNOUNCING` in its state subscription, losing the update. Pulsar's internal ANNOUNCING (ducking, announcement callbacks, `media_player` entity state) is unchanged; only the wire value differs. |
 | Assist response gain (not taken) | Upstream #106 and #119 (number «Assist response gain», a dB boost for TTS answers with a look-ahead peak limiter) were ported in v0.9.0 and removed again. The fork already sets speech with «Громкость объявлений» on the volume curve, as a floor capped at unity channel gain; a second dB control multiplied on top of that duplicated the control. Key 48 stays retired and is not reused. Older `state.conf` files with `speech_gain_db=` load fine: the key is ignored and dropped on the next save; the previous binary reads a file without it as 0 dB. The announce writer is the pre-v0.9.0 one (gain ≤ 1 scaling) plus the `Ok(0)` stop when the device accepts no frames. |
 | Thinking sound (v0.8.0/v0.9.0) | Upstream #108 with the louder cues of #118: select «Thinking sound» (Off, Triplet, Knock, Bamboo, Radar, Pixel, Rise; default Off), key 49 (upstream 46 is the fork's `ACTION_BT`), `thinking_sound=` appended to `state.conf`. The first cue plays 3 s after HA's `intent-start`, then every 3 s until the answer, an error, run end or the end of the dialog; it never replaces anything already queued on the announce channel (`play_idle_announce`) and the answer replaces it. Changing the selection outside a dialog plays it once as a preview with music ducked. The fork also skips the cue during a call. The six WAVs (`satellite/crates/pulsar/assets/thinking-*.wav`, synthesized upstream, no voice) are embedded in the binary and served through a `memfd`; they are the only tracked `.wav` files (`PUBLIC_MEDIA_ASSETS` in `platform/quality/audit_repository.mjs`). |
@@ -67,101 +65,100 @@ Pulsar — член единого корневого Cargo workspace: у `proje
 | Updates | `UPDATE_REPO=ghcr.io/proflyder/pulsar-firmware` (public OCI package in GHCR, published by the monorepo), `auto_update=false` by default. The upstream repository is never an update source. |
 | Hardware | Midi remains the tested target. Lite 2 / Mini 2 code is still compiled by upstream but is not part of this profile's acceptance. |
 
-### Отличие от upstream #44 (стоп-слово в тексте STT)
+### Difference from upstream #44 (a stop word in the STT text)
 
-Upstream разбирает готовый текст STT: если в нём только стоп-слова, диалог, открытый
-wake word, завершается, а музыка ставится на паузу. В форке для такого диалога
-локального действия нет: «Рикардо, стоп» уходит в Home Assistant, который
-останавливает будильник и возвращает музыку (см. строку «`стоп`» выше). Для диалогов,
-открытых кнопкой, продолжением разговора или `start_conversation`, поведение upstream
-сохранено: выключить звонок таймера, иначе отменить диалог. Решение — `logic::stt_stop_action`.
+Upstream parses the finished STT text: if it holds only stop words, the dialog opened by the wake
+word ends and music pauses. The fork has no local action for such a dialog: «Рикардо, стоп» goes to
+Home Assistant, which stops the alarm and restores the music (see the «`стоп`» row above). For
+dialogs opened by the button, a continuation of the conversation or `start_conversation`, the
+upstream behaviour is kept: turn off the timer ring, else cancel the dialog. The decision is
+`logic::stt_stop_action`.
 
 The custom detector lives in `satellite/crates/pulsar-audio/ricardo/` and is
 linked through a small C ABI. It uses the firmware's `libtflite.so` and the
 vendored TensorFlow Lite microfrontend; the model is not committed (see
 `satellite/wakewords/README.md`).
 
-### Отличие от upstream: звонок
+### Difference from upstream: the call
 
-В upstream звонка нет: `Phase` знает только Idle/Listening/Processing/Speaking, каналов
-вывода два (Music/Announce), медиатранспорта нет. В форке добавлено:
+Upstream has no call: `Phase` knows only Idle/Listening/Processing/Speaking, there are two output
+channels (Music/Announce) and no media transport. The fork adds:
 
-- **`satellite/crates/pulsar-call`** — исходящий клиент сигналинга intercom (Connect JSON,
-  `home-proto`), WebRTC на `str0m` (sans-IO: ICE `controlled`, DTLS-SRTP), Opus 48 кГц из
-  сборки прошивки (`@opus`), джиттер-буфер 40–100 мс с PLC. Крейт не знает про HA, кольцо и
-  микрофон: контроллер передаёт очищенный VQE-поток, а получает события звонка.
-- **`Channel::Call`** в pulsar-playback: потоковый писатель с маленьким буфером, отдельно от
-  ANNOUNCE-политики (без prime 200 мс). Music/Announce не тронуты.
-- **Контроллер**: `logic::Phase::Call` и `UiState::Call`, отдельное кольцо звонка (циан,
-  обегающие точки), при входящем — пауза музыки/Sendspin и выключение спотеров, при
-  завершении — восстановление. Мут (`mic_muted()`) во время звонка управляет только uplink.
-- **Автоответ**: входящий звонок принимается после `RING_MS` (1.2 с) сигнала, без действия
-  человека. Это осознанное отличие от research-рекомендации «ответ только человеком»:
-  звонок на колонку — интерком.
-- **Приватность**: аудио не пишется, SDP и ICE-кандидаты не логируются; в логах только
-  переходы состояний. Токен читается из файла `0600` и никуда не печатается.
-- **Выключено по умолчанию**: без `/data/pulsar/intercom_url` и `intercom_token` сервис не
-  создаётся, станция ведёт себя как раньше.
+- **`satellite/crates/pulsar-call`** — the outgoing intercom signaling client (Connect JSON,
+  `home-proto`), WebRTC on `str0m` (sans-IO: ICE `controlled`, DTLS-SRTP), Opus 48 kHz from the
+  firmware build (`@opus`), a 40-100 ms jitter buffer with PLC. The crate knows nothing of HA, the
+  ring or the microphone: the controller passes the cleaned VQE stream and gets call events back.
+- **`Channel::Call`** in pulsar-playback: a streaming writer with a small buffer, separate from the
+  ANNOUNCE policy (no 200 ms prime). Music/Announce are untouched.
+- **The controller**: `logic::Phase::Call` and `UiState::Call`, a separate call ring (cyan, running
+  dots); on an incoming call it pauses music/Sendspin and turns off the spotters, and restores them at
+  the end. Mute (`mic_muted()`) during a call controls the uplink only.
+- **Auto-answer**: an incoming call is accepted after `RING_MS` (1.2 s) of ring, with no human action.
+  This is a deliberate deviation from the research recommendation "answer only by a human": a call to
+  the speaker is an intercom.
+- **Privacy**: audio is not recorded, SDP and ICE candidates are not logged; the log holds only state
+  transitions. The token is read from a `0600` file and never printed.
+- **Off by default**: without `/data/pulsar/intercom_url` and `intercom_token` the service is not
+  created and the station behaves as before.
 
-Документация для пользователя — `README.md`, «Звонок на колонку»; замеры — в
-`docs/call-latency-probe.md`, «Результаты».
+User documentation — `README.md`, «Calling the speaker»; measurements — in
+`docs/call-latency-probe.md`, «Results».
 
-## Запись wake-событий
+## Wake-event recording
 
-Детектор «Рикардо» пишет реальные срабатывания, near-miss и сообщённые промахи, чтобы считать
-FP на час прослушивания и добавлять hard negatives в обучение (контракт v1, общий с
-инструментами обучения).
+The «Рикардо» detector records real triggers, near-misses and reported misses, to count FP per hour
+of listening and add hard negatives to training (contract v1, shared with the training tools).
 
-- Каталог: `/data/pulsar/wake-events/`. Файлы `<id>.wav` (PCM16 mono 16 кГц, ровно тот
-  `VQE_OMNI_WITH_GAIN`, который слышит детектор, без усиления) и `<id>.json` (сайдкар);
-  `stats.json` — счётчики (переписывается не чаще раза в 60 с и при остановке демона).
-  `id` = `<UTC yyyymmddTHHMMSSZ>-<kind>-<seq>`, `seq` — счётчик запуска.
-- Виды: `hit` — подтверждение детектора (3 с до + 1 с после), `near` — локальный максимум
-  среднего вероятности в полосе 0.5..cutoff (3 с до пика + 1 с после, не чаще раза в 3 с и не
-  раньше 2 с после hit), `miss` — кнопка «Wake: не услышала» (последние 30 с кольца; кольцо 31 с, ~1 МБ).
-- Сайдкар: `schema`, `id`, `kind`, `utc`, `sample_rate`, `pre_ms`, `post_ms`, `score_peak`,
-  `cutoff`, `window`, `model_sha256`, `pulsar_version`, `dry_run`, `outcome`, `stt_text`,
-  `label`, `label_source`, `labeled_utc`. `outcome` заполняется, когда диалог, начатый hit,
-  заканчивается: `answered`, `empty_stt`, `cancelled`, `error`, `arbiter_lost`; `dry_run` —
-  сразу при записи. `stt_text` — текст STT_END этого диалога. Метки ставит только pulsar:
-  `hit` → `label=true`, `label_source=default`, `labeled_utc` = время записи (метка по
-  умолчанию, не подтверждение); `miss` → `label=missed`, `label_source=user`; кнопка
-  «Wake: ложное срабатывание» ставит `label=false`, `label_source=user` у самого нового
-  `hit` за последние 10 минут (если такого нет — предупреждение в логе, файлы не меняются).
-- Порог и окно берутся из манифеста модели `<stem>.json` рядом с `.tflite`
-  (`micro.probability_cutoff` в (0,1), `micro.sliding_window_size` 1..50), иначе 0.9 / 10;
-  источник пишется в лог при старте (`wake events: … cutoff … window …`).
-- Ретеншн: не больше 300 МБ или 3000 событий. Сначала удаляются самые старые непомеченные
-  `near`, затем непомеченные `hit`, затем самые старые вообще; помеченные — последними.
-- `stats.json`: `since_utc`, `listening_seconds` (время, реально поданное детектору, без
-  мьюта), `hits`, `near`, `miss`, `dry_run_listening_seconds`, `dropped`,
-  `model_sha256`. Счётчики продолжаются между перезапусками.
+- Directory: `/data/pulsar/wake-events/`. Files `<id>.wav` (PCM16 mono 16 kHz, exactly the
+  `VQE_OMNI_WITH_GAIN` the detector hears, without gain) and `<id>.json` (the sidecar); `stats.json`
+  holds the counters (rewritten no more than once every 60 s and on daemon stop). `id` =
+  `<UTC yyyymmddTHHMMSSZ>-<kind>-<seq>`, `seq` is the run counter.
+- Kinds: `hit` is a detector confirmation (3 s before + 1 s after), `near` is a local maximum of the
+  mean probability in the 0.5..cutoff band (3 s before the peak + 1 s after, no more than once every
+  3 s and not earlier than 2 s after a hit), `miss` is the «Wake: не услышала» button (the last 30 s
+  of the ring; the ring is 31 s, ~1 MB).
+- The sidecar: `schema`, `id`, `kind`, `utc`, `sample_rate`, `pre_ms`, `post_ms`, `score_peak`,
+  `cutoff`, `window`, `model_sha256`, `pulsar_version`, `dry_run`, `outcome`, `stt_text`, `label`,
+  `label_source`, `labeled_utc`. `outcome` is filled when the dialog a hit started ends: `answered`,
+  `empty_stt`, `cancelled`, `error`, `arbiter_lost`; `dry_run` right at recording time. `stt_text` is
+  this dialog's STT_END text. Labels are set only by pulsar: `hit` → `label=true`,
+  `label_source=default`, `labeled_utc` = the recording time (a default label, not a confirmation);
+  `miss` → `label=missed`, `label_source=user`; the «Wake: ложное срабатывание» button sets
+  `label=false`, `label_source=user` on the newest `hit` of the last 10 minutes (if there is none, a
+  warning in the log, no files changed).
+- The threshold and window come from the model manifest `<stem>.json` next to the `.tflite`
+  (`micro.probability_cutoff` in (0,1), `micro.sliding_window_size` 1..50), otherwise 0.9 / 10; the
+  source is logged at start (`wake events: … cutoff … window …`).
+- Retention: no more than 300 MB or 3000 events. The oldest unlabeled `near` are removed first, then
+  unlabeled `hit`, then the oldest of all; labeled ones last.
+- `stats.json`: `since_utc`, `listening_seconds` (the time actually fed to the detector, mute
+  excluded), `hits`, `near`, `miss`, `dry_run_listening_seconds`, `dropped`, `model_sha256`. The
+  counters continue across restarts.
 
-Сущности Home Assistant (ESPHome):
+Home Assistant entities (ESPHome):
 
-- кнопка `wake_false_alarm` «Wake: ложное срабатывание»;
-- кнопка `wake_missed` «Wake: не услышала»;
-- переключатель `wake_event_recording` «Wake: запись событий» (по умолчанию включён,
-  `state.conf` `wake_event_recording=`);
-- переключатель `wake_dry_run` «Wake: тестовый режим (без ответа)» (по умолчанию выключен,
-  `wake_dry_run=`): подтверждённый hit записывается с `outcome=dry_run`, но не начинает
-  диалог, не участвует в арбитраже и не приглушает музыку. При выключенной записи hit всё
-  равно не отвечает, но ничего не сохраняется.
+- button `wake_false_alarm` «Wake: ложное срабатывание»;
+- button `wake_missed` «Wake: не услышала»;
+- switch `wake_event_recording` «Wake: запись событий» (on by default, `state.conf`
+  `wake_event_recording=`);
+- switch `wake_dry_run` «Wake: тестовый режим (без ответа)» (off by default, `wake_dry_run=`): a
+  confirmed hit is recorded with `outcome=dry_run` but starts no dialog, takes no part in arbitration
+  and does not duck music. With recording off a hit still does not answer, but nothing is saved.
 
-Запись работает только для кастомного детектора «Рикардо» (`wake_word=ricardo`); нативный
-спотер не пишет. При мьюте микрофона кольцо не ведётся и время прослушивания не считается.
-Поток обработки только копирует аудио в ограниченный канал: при отставании диска окно
-теряется и увеличивает `dropped`, микрофон не блокируется.
+Recording works only for the custom «Рикардо» detector (`wake_word=ricardo`); the native spotter does
+not record. With the microphone muted the ring is not kept and listening time is not counted. The
+processing thread only copies audio into a bounded channel: if the disk falls behind, the window is
+lost and raises `dropped`, the microphone is not blocked.
 
-Как забрать файлы:
+How to pull the files:
 
 ```bash
 adb -s <serial> pull /data/pulsar/wake-events/ ./wake-events/
-# или по ssh:
+# or over ssh:
 scp -r root@<ip>:/data/pulsar/wake-events/ ./wake-events/
 ```
 
-Сбор и разметка этих событий — `projects/station/tools/wakeword-personalize/README.md`.
+Collecting and labeling these events — `projects/station/tools/wakeword-personalize/README.md`.
 
 ## Build
 
@@ -190,7 +187,7 @@ Put the model here before an install:
 
 ```bash
 cp /path/to/ru_ricardo_mww.tflite satellite/wakewords/
-# необязательно: манифест с micro.probability_cutoff / micro.sliding_window_size
+# optional: the manifest with micro.probability_cutoff / micro.sliding_window_size
 cp /path/to/ru_ricardo_mww.json satellite/wakewords/
 ```
 
@@ -201,74 +198,75 @@ hand. Run it from the pulsar directory:
 Without the model the daemon starts but logs that the Ricardo detector is
 missing; it does not silently fall back to «Алиса».
 
-## Релизы и деплой
+## Releases and deploy
 
-Код и релиз Pulsar живут в монорепозитории `proflyder/monorepo`
-(`projects/station/pulsar/`). GitHub Releases и теги в монорепозитории запрещены; источник
-обновлений станции — OCI-пакет `ghcr.io/proflyder/pulsar-firmware`.
+Pulsar's code and release live in the monorepo `proflyder/monorepo`
+(`projects/station/pulsar/`). GitHub Releases and tags in the monorepo are forbidden; the station's
+update source is the OCI package `ghcr.io/proflyder/pulsar-firmware`.
 
-Версию вычисляет CI, руками её править не нужно: `projects/station/pulsar/VERSION` хранит только
-базу `v0.6`, а patch = число коммитов, затрагивающих `projects/station/pulsar/**` в истории
-`HEAD^1` (`platform/ci/version.mjs`). Вычисляемые `v0.6.NNN` новее ручных `v0.5.10NN`.
-Смену major.minor достаточно записать в `VERSION` одной строкой.
+CI computes the version, no manual edit needed: `projects/station/pulsar/VERSION` holds only the base
+`v0.6`, and the patch = the number of commits touching `projects/station/pulsar/**` in the history of
+`HEAD^1` (`platform/ci/version.mjs`). The computed `v0.6.NNN` are newer than the manual `v0.5.10NN`.
+A major.minor change is enough to write into `VERSION` as one line.
 
-1. Обычный PR в `develop`. Отдельный PR «поднять версию» не нужен: смерженное изменение Pulsar
-   само является релизом.
-2. Каждый PR, затрагивающий Pulsar, собирает release-shaped артефакт: обе архитектуры с
-   вычисленной версией (`--define`), radio `.ybl`, `SHA256SUMS`, проверка `--version` под qemu.
-   Из этого репозитория PR публикует его как `tree-<git tree hash>` с build provenance и
-   аннотацией `org.opencontainers.image.version`.
-3. Merge PR (squash) проводит юнит `pulsar` через `deploy-home` (reusable `_deploy-home.yml` →
-   `_native.yml`). `native-release` считает tree деплоимого коммита, проверяет `tree-<hash>` и
-   provenance, берёт версию из аннотации артефакта и ставит на тот же digest
-   `ghcr.io/proflyder/pulsar-firmware:<version>` и `:latest` — байты, прошедшие PR, не
-   пересобираются. Если tree-тега нет или provenance не сходится, job падает: `deploy-home`
-   ничего не собирает и не публикует; нужно перезапустить PR CI и заново смержить. История для
-   native не используется. Тег версии неизменяем по содержимому: другой digest — отказ, тот же —
-   no-op; двигается только `latest`.
-4. Сломанный или недоснятый релиз пересобирается вручную: Actions → «Пересобрать и задеплоить
-   сервисы» (`deploy-services.yml`) с галочкой `pulsar`. Это единственный путь, который
-   собирает Pulsar с нуля и может заменить опубликованные байты (`replace_artifacts`).
-5. Job `deploy-station` ждёт одобрения в Environment `Station` (required reviewer).
-6. После одобрения job поднимает VPN (группа `ci`), затем `hashicorp/vault-action` по
-   GitHub OIDC (роль `deploy-station`) читает `secret/data/ci/deploy-station` и вызывает
-   `tools/ha_firmware_deploy.py --tag <version>`: HA `homeassistant.update_entity` → сущность
-   «Firmware» видит версию → `update.install` → колонка скачивает слои, проверяет `SHA256SUMS`
-   и `--version`, меняет бинарник (старый остаётся `.prev`) и перезапускается. Скрипт ждёт
-   `installed_version == version` и ещё 90 с следит за стабильностью; откат `supervise.sh` на
-   `.prev` или недоступность сущности дольше 30 с валят job.
-7. Проверить в HA: «Firmware» показывает установленную версию, колонка онлайн; при сомнениях —
-   `ctl.sh log` на станции.
+1. An ordinary PR to `develop`. A separate "bump the version" PR is not needed: a merged Pulsar change
+   is itself the release.
+2. Every PR touching Pulsar builds a release-shaped artifact: both architectures with the computed
+   version (`--define`), the radio `.ybl`, `SHA256SUMS`, a `--version` check under qemu. From this
+   repository the PR publishes it as `tree-<git tree hash>` with build provenance and the
+   `org.opencontainers.image.version` annotation.
+3. A merge PR (squash) runs the `pulsar` unit through `deploy-home` (reusable `_deploy-home.yml` →
+   `_native.yml`). `native-release` computes the tree of the deployed commit, checks `tree-<hash>` and
+   provenance, takes the version from the artifact annotation and sets it on the same digest
+   `ghcr.io/proflyder/pulsar-firmware:<version>` and `:latest` — the bytes that passed PR are not
+   rebuilt. If the tree tag is missing or provenance does not match, the job fails: `deploy-home`
+   builds and publishes nothing; PR CI must be re-run and the PR re-merged. History is not used for
+   native. The version tag is immutable by content: a different digest is refused, the same one is a
+   no-op; only `latest` moves.
+4. A broken or incomplete release is rebuilt by hand: Actions → «Rebuild and deploy services»
+   (`deploy-services.yml`) with the `pulsar` checkbox. This is the only path that builds Pulsar from
+   scratch and can replace the published bytes (`replace_artifacts`).
+5. The `deploy-station` job waits for approval in the `Station` Environment (required reviewer).
+6. After approval the job raises the VPN (the `ci` group), then `hashicorp/vault-action` over GitHub
+   OIDC (role `deploy-station`) reads `secret/data/ci/deploy-station` and calls
+   `tools/ha_firmware_deploy.py --tag <version>`: HA `homeassistant.update_entity` → the «Firmware»
+   entity sees the version → `update.install` → the speaker downloads the layers, checks `SHA256SUMS`
+   and `--version`, swaps the binary (the old one stays `.prev`) and restarts. The script waits for
+   `installed_version == version` and watches stability for another 90 s; a `supervise.sh` rollback to
+   `.prev` or the entity being unavailable for over 30 s fails the job.
+7. Check in HA: «Firmware» shows the installed version, the speaker is online; if in doubt, `ctl.sh
+   log` on the station.
 
-### Источник обновлений — GHCR
+### The update source — GHCR
 
-Апдейтер станции читает публичный OCI-артефакт `ghcr.io/proflyder/pulsar-firmware` (тег `latest`;
-аннотация `org.opencontainers.image.version`, слои `pulsar-<arch>.bin`, `SHA256SUMS`,
-`zigbee-*.ybl`) и проверяет digest слоя, `SHA256SUMS` и `--version`. Этот пакет публикует
-монорепозиторий; константа — `pulsar_update::UPDATE_REPO`.
+The station's updater reads the public OCI artifact `ghcr.io/proflyder/pulsar-firmware` (tag `latest`;
+the `org.opencontainers.image.version` annotation, layers `pulsar-<arch>.bin`, `SHA256SUMS`,
+`zigbee-*.ybl`) and checks the layer digest, `SHA256SUMS` and `--version`. The monorepo publishes this
+package; the constant is `pulsar_update::UPDATE_REPO`.
 
-Прошивка старше `v0.5.1007` читает прежние GitHub Releases и через HA не обновится:
-на такую станцию бинарник ставится вручную (`pulsar-install` или замена `pulsar` + `.prev` и
+Firmware older than `v0.5.1007` reads the former GitHub Releases and will not update over HA: on such
+a station the binary is installed by hand (`pulsar-install` or replacing `pulsar` + `.prev` and
 `ctl.sh restart`).
 
-Повторный деплой уже опубликованной версии — `workflow_dispatch` для
-`deploy-home (вручную)` с `units=pulsar`: job `deploy-station` ставит версию из аннотации
-опубликованного `latest`, ничего не собирая и не перезаписывая OCI-тег, либо повторный approve
-существующего run. Если версия уже стоит, скрипт печатает `already installed` и выходит успешно.
+Re-deploying an already published version — a `workflow_dispatch` for `deploy-home (manual)` with
+`units=pulsar`: the `deploy-station` job sets the version from the published `latest` annotation,
+building nothing and not overwriting the OCI tag, or a repeat approve of an existing run. If the
+version is already installed, the script prints `already installed` and exits successfully.
 
-Откат через dispatch **невозможен**: обновлятор предлагает только более новые версии, поэтому
-старая версия не появится в `latest_version`. Откат делается на станции: `.prev` (или резервная
-копия бинарника) и `ctl.sh restart`, подробности и команды — в корневом `docs/OPERATIONS.md`
-(раздел про станцию). После отката автообновление не поставит сломанную версию повторно
-(маркер `update_attempt`).
+Rollback through dispatch is **impossible**: the updater offers only newer versions, so an older
+version never appears in `latest_version`. Rollback is done on the station: `.prev` (or a backup of
+the binary) and `ctl.sh restart`; details and commands are in the monorepo `docs/OPERATIONS.md` (the
+station section). After a rollback auto-update will not install the broken version again (the
+`update_attempt` marker).
 
-Что должно быть настроено в GitHub (значения не хранятся в репозитории):
+What must be configured in GitHub (values are not stored in the repository):
 
-- Environment `Station`: required reviewer;
-- его secrets: `VPN_SERVER`, `VPN_CERT_P12_B64`, `VPN_CERT_PASSWORD`, `OPENBAO_ADDR`,
-  при необходимости `OPENBAO_ROLE` (по умолчанию `deploy-station`);
-- в OpenBao роль `deploy-station` для `auth/github` и секрет `secret/data/ci/deploy-station`
-  с ключами `ha_url`, `ha_token`, `entity_id` (сущность `update.<station>_firmware`).
+- Environment `Station`: a required reviewer;
+- its secrets: `VPN_SERVER`, `VPN_CERT_P12_B64`, `VPN_CERT_PASSWORD`, `OPENBAO_ADDR`, and if needed
+  `OPENBAO_ROLE` (default `deploy-station`);
+- in OpenBao the `deploy-station` role for `auth/github` and the secret
+  `secret/data/ci/deploy-station` with keys `ha_url`, `ha_token`, `entity_id` (the entity
+  `update.<station>_firmware`).
 
 ## Rollback
 
@@ -276,4 +274,4 @@ Keep `/data/pulsar/pulsar.prev`, `state.conf` (compatible with `.prev`) and
 `wakewords/ru_ricardo_mww.tflite`; roll back with `ctl.sh rollback`, which returns
 Bluetooth to the stock player before `.prev` starts (`docs/bluetooth.md`). The manual
 `mv pulsar.prev pulsar && ctl.sh restart` is safe only without a Bluetooth ownership
-snapshot (README, «Автоматический и ручной откат»). Commands — monorepo `docs/OPERATIONS.md`.
+snapshot (README, «Automatic and manual rollback»). Commands — monorepo `docs/OPERATIONS.md`.
