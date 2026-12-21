@@ -1,50 +1,26 @@
-# intercom — сигналинг звонка телефон ↔ колонка
+# intercom: phone to speaker call signalling
 
-`home.v1.IntercomService` — сервис управления WebRTC-звонком. Медиа идёт
-**напрямую** между телефоном и колонкой по UDP (DTLS/SRTP, Opus); этот сервис
-не пересылает и не хранит звук, а только регистрирует endpoint'ы, ведёт
-состояние звонка, релеит SDP/ICE и раздаёт события в `Watch`-стримы.
+`home.v1.IntercomService` controls a WebRTC call. Media flows **directly**
+between the phone and the speaker over UDP (DTLS/SRTP, Opus); this service
+never relays or stores audio. It registers endpoints, keeps call state, relays
+SDP/ICE and fans events out to `Watch` streams.
 
 ```
 phone ──Connect/HTTP1.1──▶ intercom (K3s) ◀──Connect/HTTP1.1── station
    └────────────── WebRTC media: UDP, P2P ───────────────────┘
 ```
 
-Решение и границы — `docs/DECISIONS.md` (48), контракт —
-`packages/proto/home/v1/intercom.proto`, транспорт — `docs/GRPC.md`.
+Decision and boundaries: `docs/DECISIONS.md` (48). Contract (RPCs and
+`WatchEvent`): `packages/proto/home/v1/intercom.proto`. Transport:
+`docs/GRPC.md`.
 
-## Почему `Watch` + `SendSignal`, а не bidi
+## Why `Watch` + `SendSignal`, not bidi
 
-Android уже говорит Connect по HTTP/1.1 (JSON). Connect **server streaming**
-работает по HTTP/1.1, а **bidi** требует HTTP/2. Поэтому события звонка идут
-одним долгоживущим `Watch` server stream на endpoint, а исходящие SDP/ICE —
-обычным unary `SendSignal`. Клиент не зависит от h2 и от WebSocket.
-
-## API
-
-| RPC | Тип | Назначение |
-|---|---|---|
-| `RegisterEndpoint` | unary | обновить `display_name`/`capabilities`; id/kind берутся из токена |
-| `ListEndpoints` | unary | кто зарегистрирован и кто online |
-| `StartCall` | unary | `callee_endpoint_id` + optional `idempotency_key` → `Call` в `RINGING` |
-| `Answer` | unary | только callee, `RINGING` → `CONNECTING` |
-| `Hangup` | unary | любой участник; причина выводится из состояния/роли |
-| `GetCall` | unary | снимок для участника |
-| `SendSignal` | unary | `oneof { sdp_offer, sdp_answer, ice_candidate, ice_end }` |
-| `Watch` | **server stream** | события: incoming call, state, remote SDP, remote ICE, ICE end |
-| `GetIceConfig` | unary | STUN/TURN из конфигурации; пусто = host candidates |
-| `GetStatus` | unary | версия, online endpoint'ы, активные звонки, ready |
-
-`WatchEvent`:
-
-```text
-oneof event {
-  CallEvent          call          // снимок Call + previous_state
-  SdpEvent           sdp           // call_id, from_endpoint_id, SdpSignal
-  IceCandidateEvent  ice_candidate // call_id, from_endpoint_id, candidate
-  IceEndEvent        ice_end
-}
-```
+Android already speaks Connect over HTTP/1.1 (JSON). Connect **server
+streaming** works over HTTP/1.1; **bidi** needs HTTP/2. So call events come
+through one long-lived `Watch` server stream per endpoint, and outgoing SDP/ICE
+goes through a plain unary `SendSignal`. Clients need neither h2 nor
+WebSocket.
 
 ## Sequence
 
@@ -54,7 +30,7 @@ sequenceDiagram
     participant S as intercom
     participant K as Station (pulsar-call)
 
-    K->>S: Watch(station)  (постоянный стрим)
+    K->>S: Watch(station)  (always open)
     P->>S: Watch(phone)
     P->>S: StartCall(callee=station, key)
     S-->>K: CallEvent RINGING
@@ -80,92 +56,79 @@ sequenceDiagram
     S-->>P: CallEvent ENDED (HANGUP)
 ```
 
-## Состояния и таймауты
+## States and timeouts
 
 ```
 RINGING --Answer(callee)--> CONNECTING --offer+answer--> ACTIVE
    |                            |                          |
    +-- 30 s --------------------+-- 20 s ------------------+-- max call -->
-                                  любое живое состояние --Hangup/loss--> ENDED
+                                  any live state --Hangup/loss--> ENDED
 ```
 
-- один живой звонок на endpoint; второй `StartCall` → `FAILED_PRECONDITION
-  (busy)`;
-- `caller == callee` → `INVALID_ARGUMENT`; неизвестный callee → `NOT_FOUND`;
-  offline callee → `UNAVAILABLE`;
-- ответить может только callee; offer — только caller, answer — только callee;
-- `Hangup` во время `RINGING`: caller → `CANCELED`, callee → `DECLINED`;
-  в `CONNECTING`/`ACTIVE` → `HANGUP`;
-- истечение любого таймаута → `ENDED/TIMEOUT`;
-- потеря последнего `Watch` endpoint'а завершает его живой звонок как
-  `UNREACHABLE`;
-- `ENDED` хранится 60 с (для `GetCall`/позднего `Hangup`) и затем удаляется;
-  idempotency key освобождается вместе с записью. После рестарта состояние
-  теряется — это осознанно: звонок эфемерный;
-- `StartCall` идемпотентен по ключу: тот же callee возвращает исходный
-  звонок, другой — `ALREADY_EXISTS`.
+- One live call per endpoint; a second `StartCall` gets `FAILED_PRECONDITION
+  (busy)`.
+- `caller == callee` is `INVALID_ARGUMENT`; unknown callee `NOT_FOUND`;
+  offline callee `UNAVAILABLE`.
+- Only the callee answers; only the caller sends the offer, only the callee
+  the answer.
+- `Hangup` while `RINGING`: from the caller `CANCELED`, from the callee
+  `DECLINED`; in `CONNECTING`/`ACTIVE` it is `HANGUP`.
+- Any timeout ends the call as `ENDED/TIMEOUT`.
+- Losing an endpoint's last `Watch` ends its live call as `UNREACHABLE`.
+- `ENDED` is kept 60 s (for `GetCall` or a late `Hangup`) and then dropped,
+  releasing the idempotency key. A restart loses all state, on purpose: calls
+  are ephemeral, so rollback is forward-only.
+- `StartCall` is idempotent by key: the same callee returns the original call,
+  a different one gets `ALREADY_EXISTS`.
 
-## Авторизация
+## Auth
 
-- телефон — `Authorization: Bearer <app_token>`: любой действующий app-токен
-  с модулем `intercom_call` (общий AccessClient, refresh 30 с, по требованию при неизвестном токене не чаще раза в секунду);
-- колонка — отдельный `station_token` (device secret);
-- identity endpoint'а **выводится из токена**, поля `id`/`kind` в запросе
-  игнорируются; `WatchRequest.endpoint_id` допустим только равный identity;
-- неучастник звонка → `PERMISSION_DENIED`;
-- токены читаются из `*_TOKEN` или `*_TOKEN_FILE`, не печатаются в логах и
-  ошибках; SDP-тело не логируется (только направление и размер).
+- Phone: `Authorization: Bearer <app_token>`, any valid app token with module
+  `intercom_call` (shared AccessClient, refresh every 30 s, on demand for an
+  unknown token at most once a second).
+- Speaker: a separate `station_token` (device secret).
+- The endpoint identity **comes from the token**; `id`/`kind` in requests are
+  ignored, and `WatchRequest.endpoint_id` must equal the identity.
+- A non-participant gets `PERMISSION_DENIED`.
+- Tokens come from `*_TOKEN` or `*_TOKEN_FILE` and never appear in logs or
+  errors; SDP bodies are not logged (only direction and size).
 
-## Конфигурация
+## Configuration
 
-| Переменная | По умолчанию | |
-|---|---|---|
-| `INTERCOM_LISTEN` | `127.0.0.1:8099` | listener |
-| `INTERCOM_ACCESS_URL` | — | snapshot scheduler `/v1/access/snapshot` (обязателен) |
-| `INTERCOM_SERVICE_TOKEN_FILE` | — | service-token для snapshot (обязателен) |
-| `INTERCOM_STATION_TOKEN` / `_FILE` | — | station device token (обязателен) |
-| `INTERCOM_PHONE_ENDPOINT_ID` | `phone` | identity телефона |
-| `INTERCOM_STATION_ENDPOINT_ID` | `station` | identity колонки |
-| `INTERCOM_PHONE_DISPLAY_NAME`, `INTERCOM_STATION_DISPLAY_NAME` | `Phone`, `Station` | имена endpoint'ов по умолчанию |
-| `INTERCOM_PHONE_CAPABILITIES`, `INTERCOM_STATION_CAPABILITIES` | `audio` | comma-separated capabilities по умолчанию |
-| `INTERCOM_RING_TIMEOUT_SECONDS` | `30` | RINGING |
-| `INTERCOM_CONNECT_TIMEOUT_SECONDS` | `20` | CONNECTING |
-| `INTERCOM_MAX_CALL_SECONDS` | `3600` | ACTIVE |
-| `INTERCOM_ENDED_RETENTION_SECONDS` | `60` | хранение ENDED |
-| `INTERCOM_STUN_URLS` | — | comma-separated STUN URLs |
-| `INTERCOM_TURN_URLS`, `INTERCOM_TURN_USERNAME`, `INTERCOM_TURN_CREDENTIAL` | — | TURN (все три вместе) |
+Required: `INTERCOM_ACCESS_URL` (scheduler `/v1/access/snapshot`),
+`INTERCOM_SERVICE_TOKEN_FILE` (for the snapshot), `INTERCOM_STATION_TOKEN` or
+`_FILE`. Timeouts: `INTERCOM_RING_TIMEOUT_SECONDS` (30),
+`INTERCOM_CONNECT_TIMEOUT_SECONDS` (20), `INTERCOM_MAX_CALL_SECONDS` (3600),
+`INTERCOM_ENDED_RETENTION_SECONDS` (60). ICE: `INTERCOM_STUN_URLS`, and
+`INTERCOM_TURN_URLS` + `INTERCOM_TURN_USERNAME` + `INTERCOM_TURN_CREDENTIAL`
+together. Endpoint ids, names and capabilities have defaults (`phone`,
+`station`, `audio`); `--help` lists the rest.
 
-Пустой ICE-конфиг — это host candidates для LAN/VPN. Добавление TURN позже
-не меняет контракт и клиентов.
+An empty ICE config means host candidates for LAN/VPN. Adding TURN later
+changes neither the contract nor the clients.
 
-## Health и метрики
+## Health and metrics
 
-- `GET /healthz` (liveness) и `/readyz` — plain `200 ok`;
-- `GET /metrics` — Prometheus: `intercom_calls_started_total`,
-  `intercom_calls_ended_total`, `intercom_signals_total`,
-  `intercom_watch_opens_total`, `intercom_active_calls`,
-  `intercom_endpoints_online`;
-- `intercom -healthcheck` — loopback `/healthz` для distroless-образа;
-- `intercom -status` — `GetStatus` station-токеном (`INTERCOM_STATION_TOKEN[_FILE]`):
-  статус глобальный, а service-токен intercom не принимает.
+- `GET /healthz` and `/readyz` return plain `200 ok`.
+- `GET /metrics`: `intercom_calls_started_total`, `intercom_calls_ended_total`,
+  `intercom_signals_total`, `intercom_watch_opens_total`,
+  `intercom_active_calls`, `intercom_endpoints_online`.
+- `intercom -healthcheck` hits loopback `/healthz` for the distroless image.
+- `intercom -status` calls `GetStatus` with the station token: the status is
+  global and intercom does not accept the service token.
 
-## Тесты
+## Tests
 
 ```bash
 cargo test -p intercom
 bazelisk test //solutions/intercom/...
 ```
 
-- state machine: ring → answer → active → hangup, оба таймаута, busy,
-  hangup во время ringing, caller == callee, idempotency;
-- `Watch` доставляет события обеим сторонам и маршрутизирует SDP/ICE только
-  peer'у; drop последнего `Watch` завершает звонок;
-- интеграционный тест поднимает настоящий Connect listener и проверяет
-  unary + server-streaming по HTTP/1.1, неавторизованный запрос, чужой
-  `endpoint_id`, `GetIceConfig`.
+The state machine tests cover ring, answer, active, hangup, both timeouts,
+busy, hangup while ringing, caller == callee and idempotency. `Watch` tests
+check that events reach both sides and SDP/ICE only the peer, and that losing
+the last `Watch` ends the call. An integration test runs a real Connect
+listener: unary and server streaming over HTTP/1.1, unauthorised request,
+foreign `endpoint_id`, `GetIceConfig`.
 
-## Деплой
-
-Манифесты, секреты, маршрут и откат —
-[`projects/home/kubernetes/intercom/README.md`](../../projects/home/kubernetes/intercom/README.md).
-Состояние звонков живёт только в памяти, поэтому откат forward-only.
+Deployment: [`projects/home/kubernetes/intercom/README.md`](../../projects/home/kubernetes/intercom/README.md).

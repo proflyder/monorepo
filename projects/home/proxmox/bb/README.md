@@ -1,22 +1,22 @@
 # bb server on Proxmox (CT 103)
 
-Unprivileged Debian 13 LXC `bb` для сервера bb: статический адрес и
-фиксированный MAC (DHCP-привязка на роутере), старт после HAOS и K3s
-(`order=3`), данные на локальном диске Proxmox. Mac — машина bb, треды
-выполняются там. Примеры используют `192.0.2.0/24`; реальные адреса, MAC и
-data directory — `secrets/NETWORK.md`.
+An unprivileged Debian 13 LXC `bb` for the bb server: static address and a
+fixed MAC (DHCP reservation on the router), starts after HAOS and K3s
+(`order=3`), data on the Proxmox local disk. The Mac is a bb machine and runs
+the threads. Examples use `192.0.2.0/24`; real addresses, MAC and data
+directory are in `secrets/NETWORK.md`.
 
-| Файл | Назначение |
+| File | Purpose |
 |---|---|
-| `create-lxc.sh` | создаёт CT 103 (2 vCPU / 2048 MiB / swap 1024 / 16 GiB, `nesting=1`, `Asia/Almaty`, `onboot=1`); `--dry-run` печатает `pct create`; существующий CT не трогает |
-| `install-bb.sh` | внутри CT: пакеты, Node.js по SHA-256, пользователь `bb`, linger, проверка user bus, backup timer, опциональные offsite- и dispatch-ключи; enrollment не делает |
-| `bb-dispatch` | forced command SSH-моста к плагину `home-dispatcher` |
-| `authorized-key.sh` | одна ограниченная строка `authorized_keys` на ключ, идемпотентно по телу ключа |
-| `bb-db-backup.sh` | `sqlite3 .backup` + `integrity_check` и `bb server export` |
+| `create-lxc.sh` | creates CT 103 (2 vCPU / 2048 MiB / 1024 swap / 16 GiB, `nesting=1`, host timezone, `onboot=1`); `--dry-run` prints `pct create`; leaves an existing CT alone |
+| `install-bb.sh` | inside the CT: packages, Node.js checked by SHA-256, user `bb`, linger, user bus check, backup timer, optional offsite and dispatch keys; does not enroll |
+| `bb-dispatch` | forced command of the SSH bridge to the `home-dispatcher` plugin |
+| `authorized-key.sh` | one restricted `authorized_keys` line per key, idempotent on the key body |
+| `bb-db-backup.sh` | `sqlite3 .backup` + `integrity_check` and `bb server export` |
 
-Версии Node и шаблона — `projects/home/proxmox/versions.sh`.
+Node and template versions: `projects/home/proxmox/versions.sh`.
 
-## 1. Создание CT и установка
+## 1. Create the CT and install
 
 ```bash
 scp -r projects/home/proxmox/bb projects/home/proxmox/versions.sh \
@@ -25,138 +25,145 @@ ssh root@192.0.2.26 '/root/bb-setup/bb/create-lxc.sh \
   --ip 192.0.2.30 --gateway 192.0.2.1 --dns 192.0.2.1 --mac 02:00:00:00:00:30'
 ```
 
-`install-bb.sh` ищет `../versions.sh`, поэтому внутри CT раскладка та же:
-`/root/bb-setup/versions.sh` и `/root/bb-setup/bb/*`. Файлы заносятся
-`pct push 103 <src> <dst> --perms 755`, запуск —
-`pct exec 103 -- bash /root/bb-setup/bb/install-bb.sh [опции]`:
+`install-bb.sh` looks for `../versions.sh`, so keep the same layout inside the
+CT: `/root/bb-setup/versions.sh` and `/root/bb-setup/bb/*`. Copy files with
+`pct push 103 <src> <dst> --perms 755` and run
+`pct exec 103 -- bash /root/bb-setup/bb/install-bb.sh [options]`:
 
 - `--data-dir PATH`;
-- `--offsite-pubkey FILE --offsite-from <k3s-node>` — строка в
-  `/root/.ssh/authorized_keys` с forced command
+- `--offsite-pubkey FILE --offsite-from <k3s-node>` adds a line to
+  `/root/.ssh/authorized_keys` with the forced command
   `tar -C /var/backups/bb -cf - bb-server-export.tgz`;
-- `--dispatch-pubkey FILE --dispatch-from <k3s-node>` — строка в
-  `/home/bb/.ssh/authorized_keys` (`from=…,command="/usr/local/bin/bb-dispatch",restrict`),
-  ставит `bb-dispatch` (должен лежать рядом) и каталог
-  `/home/bb/.config/home-dispatcher` `0700`.
+- `--dispatch-pubkey FILE --dispatch-from <k3s-node>` adds a line to
+  `/home/bb/.ssh/authorized_keys`
+  (`from=…,command="/usr/local/bin/bb-dispatch",restrict`), installs
+  `bb-dispatch` (must sit next to the script) and the `0700` directory
+  `/home/bb/.config/home-dispatcher`.
 
-Скрипт идемпотентен (данные bb, `/etc/bb-backup/env` и существующие ключи не
-меняются), конфиг sshd не трогает. Сам выставляет `PATH` и `LC_ALL`, потому что
-`pct exec` урезает `PATH`; `libatomic1` нужен Node.js из tarball.
+The script is idempotent (bb data, `/etc/bb-backup/env` and existing keys stay)
+and does not touch the sshd config. It sets `PATH` and `LC_ALL` itself because
+`pct exec` trims `PATH`; the Node.js tarball needs `libatomic1`.
 
-Проверка user bus обязательна (скрипт делает её с retry): если
-`runuser -u bb -- systemctl --user show-environment` с
-`XDG_RUNTIME_DIR=/run/user/<uid>` падает, не enroll-ить — bb поставит только
-detached daemon, который не переживёт reboot. Тогда — раздел «Откат на VM».
+The user bus check is mandatory (the script retries it). If
+`runuser -u bb -- systemctl --user show-environment` with
+`XDG_RUNTIME_DIR=/run/user/<uid>` fails, do not enroll: bb would install only
+a detached daemon that does not survive a reboot. Use "Fallback to a VM"
+below instead.
 
 ## 2. Enrollment
 
-Команда из bb UI (Settings → Machines → Add machine) одноразовая и является
-credential: не передавать аргументом, не коммитить, не логировать.
+The command from the bb UI (Settings, Machines, Add machine) is single-use and
+is a credential: do not pass it as an argument, commit or log it.
 
-1. Войти в shell `bb` с `HOME=/home/bb`,
+1. Open a `bb` shell with `HOME=/home/bb`,
    `PATH=/home/bb/.local/bin:/usr/local/bin:/usr/bin:/bin`,
    `XDG_RUNTIME_DIR=/run/user/<uid>`,
    `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus`
    (`pct exec 103 -- bash -lc 'runuser -u bb -- env … bash'`).
-2. Вставить команду; появится user-unit `bb-host-daemon-*`
+2. Paste the command; a user unit `bb-host-daemon-*` appears
    (`systemctl --user list-units "bb-host-daemon-*"`).
-3. Записать data directory из `bb machine show`:
+3. Record the data directory from `bb machine show`:
    `umask 077; echo BB_DATA_DIR=<path> > /etc/bb-backup/env`.
-4. `systemctl start bb-db-backup.service` и проверить `/var/backups/bb`.
+4. `systemctl start bb-db-backup.service` and check `/var/backups/bb`.
 
-## 3. SSH-мост `bb-dispatch`
+## 3. The `bb-dispatch` SSH bridge
 
-mcp-gateway на K3s вызывает агентов без открытого наружу порта CT 103:
+mcp-gateway on K3s calls agents without any CT 103 port open to the outside:
 
 ```text
 mcp-gateway --ssh bb@CT103--> /usr/local/bin/bb-dispatch
   -> POST http://127.0.0.1:38886/api/v1/plugins/home-dispatcher/http/rpc
-     (x-bb-plugin-token + HMAC-SHA256 над "<timestamp>\n<body>", окно ±30 с)
+     (x-bb-plugin-token + HMAC-SHA256 over "<timestamp>\n<body>", ±30 s window)
 ```
 
-Шлюз знает только SSH-ключ (Secret `mcp-gateway-bb-ssh`); токен плагина и HMAC
-живут только на CT. Контракт плагина — `solutions/bb-home-dispatcher/README.md`.
+The gateway holds only the SSH key (Secret `mcp-gateway-bb-ssh`); the plugin
+token and HMAC exist only on the CT. Plugin contract:
+`solutions/bb-home-dispatcher/README.md`.
 
-Мост: stdin — один JSON ≤ 16 KiB с `method` из `targets`, `status`,
-`validate_spawn`, `spawn`, `send`, `turn_result`, `stop`, `compact`; stdout — ответ
-плагина или `{"ok":false,"code":…,"speech":…}`. Exit: `0` плагин ответил
-(даже 4xx/5xx), `1` транспорт (`bridge_error`), `2` отказ без обращения к bb
-(`body_too_large`, `unknown_method`, `invalid_request`), `3` мост не настроен.
-`SSH_ORIGINAL_COMMAND` игнорируется, тела и секреты не логируются.
+The bridge reads one JSON of at most 16 KiB on stdin with `method` one of
+`targets`, `status`, `validate_spawn`, `spawn`, `send`, `turn_result`, `stop`,
+`compact`, and writes the plugin response or
+`{"ok":false,"code":…,"speech":…}` to stdout. Exit codes: `0` the plugin
+answered (even 4xx/5xx), `1` transport (`bridge_error`), `2` refused without
+calling bb (`body_too_large`, `unknown_method`, `invalid_request`), `3` the
+bridge is not configured. `SSH_ORIGINAL_COMMAND` is ignored; bodies and
+secrets are never logged.
 
-Конфигурация (`0600 bb:bb` в `/home/bb/.config/home-dispatcher/`): `token`
-(`bb plugin token home-dispatcher`), `hmac` (= настройка `hmacSecret`
-плагина), необязательный `env` с `BB_DISPATCH_URL` (по умолчанию
-`http://127.0.0.1:38886`, только loopback без учётных данных) и
-`BB_DISPATCH_TIMEOUT` (1–120 с, по умолчанию 15).
+Config (`0600 bb:bb` in `/home/bb/.config/home-dispatcher/`): `token`
+(`bb plugin token home-dispatcher`), `hmac` (equals the plugin's `hmacSecret`
+setting), optional `env` with `BB_DISPATCH_URL` (default
+`http://127.0.0.1:38886`, loopback only, no credentials) and
+`BB_DISPATCH_TIMEOUT` (1 to 120 s, default 15).
 
-Клиенты экземпляров ассистента (`agent-host-work`, `agent-host-personal`): forced command
-`/usr/local/bin/bb-dispatch --client <id>` (`install-bb.sh --dispatch-client
-<id>` вместе с `--dispatch-pubkey`/`--dispatch-from`). Тогда мост подписывает
-запрос секретом `clients/<id>.hmac` из того же каталога (`0600`), добавляет
-заголовок `x-bb-dispatch-client` и никогда не берёт общий `hmac`; другие
-аргументы или отсутствующий файл — exit `3`. Тот же секрет и профили клиента —
-в настройке `clients` плагина.
+Assistant instance clients (`agent-host-work`, `agent-host-personal`) use the
+forced command `/usr/local/bin/bb-dispatch --client <id>` (`install-bb.sh
+--dispatch-client <id>` together with `--dispatch-pubkey`/`--dispatch-from`).
+The bridge then signs with `clients/<id>.hmac` from the same directory
+(`0600`), adds the `x-bb-dispatch-client` header and never uses the shared
+`hmac`. Other arguments or a missing file give exit `3`. The same secret and
+the client's profiles go into the plugin's `clients` setting.
 
-Раскатка:
+Rollout:
 
-1. На K3s-узле: `ssh-keygen -t ed25519 -N '' -C bb-dispatch@gw -f
+1. On the K3s node: `ssh-keygen -t ed25519 -N '' -C bb-dispatch@gw -f
    /etc/mcp-gateway/bb_dispatch_key`.
 2. `install-bb.sh --dispatch-pubkey … --dispatch-from <k3s-node>`.
-3. Плагин — path-источником от `bb`: архив `solutions/bb-home-dispatcher` →
-   `/home/bb/plugins/bb-home-dispatcher` (`chown bb:bb`), затем
+3. Install the plugin from a path as `bb`: archive `solutions/bb-home-dispatcher`
+   to `/home/bb/plugins/bb-home-dispatcher` (`chown bb:bb`), then
    `bb plugin install path:/home/bb/plugins/bb-home-dispatcher`.
-4. В shell `bb` с `umask 077`: `bb plugin token home-dispatcher > …/token`;
-   `bb plugin config home-dispatcher set hmacSecret '<random>'` и то же
-   значение в `…/hmac`. Значения не выводить.
-5. `bb plugin config home-dispatcher set permissionMode auto` (`auto` или
-   `accept-edits`, `full` отклоняется) и `workerLimit`.
-   Провайдеры и машины задаёт плагин `profiles`
-   (`bb profiles providers …`, `bb profiles machines …`).
-6. Проверка с K3s-узла:
-   `printf '%s' '{"method":"targets","params":{}}' | ssh -i /etc/mcp-gateway/bb_dispatch_key -o BatchMode=yes bb@192.0.2.30`;
-   любая другая команда по ключу тоже запускает мост (пустой stdin → exit 2).
+4. In the `bb` shell with `umask 077`: `bb plugin token home-dispatcher > …/token`;
+   `bb plugin config home-dispatcher set hmacSecret '<random>'` and the same
+   value into `…/hmac`. Do not print the values.
+5. `bb plugin config home-dispatcher set permissionMode auto` (`auto` or
+   `accept-edits`; `full` is rejected) and `workerLimit`. Providers and
+   machines come from the `profiles` plugin (`bb profiles providers …`,
+   `bb profiles machines …`).
+6. Check from the K3s node:
+   `printf '%s' '{"method":"targets","params":{}}' | ssh -i /etc/mcp-gateway/bb_dispatch_key -o BatchMode=yes bb@192.0.2.30`.
+   Any other command with this key also runs the bridge (empty stdin gives
+   exit 2).
 
-Ротация: `bb plugin token home-dispatcher --rotate` + перезапись `token`;
-новый `hmacSecret` одновременно с `hmac` (иначе 401). Удаление: строка ключа,
-`/usr/local/bin/bb-dispatch`, каталог конфигурации,
+Rotation: `bb plugin token home-dispatcher --rotate` and rewrite `token`; set a
+new `hmacSecret` together with `hmac` (otherwise 401). Removal: the key line,
+`/usr/local/bin/bb-dispatch`, the config directory,
 `bb plugin remove home-dispatcher`.
 
-## 4. Бэкап и restore
+## 4. Backup and restore
 
-Таймер внутри CT (ежедневно 03:30): `/var/backups/bb/bb.db` (`.backup` +
-`integrity_check`) и `/var/backups/bb/bb-server-export.tgz` (`bb server export`,
-проверка `gzip -t` и `files/bb.db`). Восстанавливаемый артефакт — именно export
-(`bb server import`: база, auth secret, данные плагинов, вложения); одной
-sqlite-копии недостаточно. Если export упал, sqlite-копия остаётся, а сервис
-завершается с ошибкой. Без `BB_DATA_DIR` или базы — успех с предупреждением.
+A timer inside the CT (daily 03:30) writes `/var/backups/bb/bb.db` (`.backup` +
+`integrity_check`) and `/var/backups/bb/bb-server-export.tgz`
+(`bb server export`, checked with `gzip -t` and for `files/bb.db`). The export
+is the restorable artifact (`bb server import`: database, auth secret, plugin
+data, attachments); the sqlite copy alone is not enough. If the export fails,
+the sqlite copy stays and the service exits with an error. Without
+`BB_DATA_DIR` or a database it succeeds with a warning.
 
-CT 103 входит в vzdump job `nightly` (`pvesh set /cluster/backup/nightly
---vmid 100,101,102,103`). Offsite забирает только export-архив —
-`projects/home/backup/offsite/README.md`. Restore (vzdump и offsite) —
-`docs/REBUILD.md` («4a. BB server (CT 103)»).
+CT 103 is in the vzdump job `nightly` (`pvesh set /cluster/backup/nightly
+--vmid 100,101,102,103`). Offsite pulls only the export archive:
+`projects/home/backup/offsite/README.md`. Restore (vzdump and offsite):
+`docs/REBUILD.md`, section "4a. BB server (CT 103)".
 
-## 5. Перенос сервера и откат на VM
+## 5. Moving the server, fallback to a VM
 
-Плагины с `path:`-источником (`profiles`, `home-dispatcher`) не переносятся:
-исходники заранее положить на цель по тому же пути. Включить `serverMove` в
-Settings → Experiments, `bb server move --to <host> --check`, разобрать
-предупреждения, сверить data directory с `/etc/bb-backup/env` и только после
-подтверждения владельца `bb server move --to <host>` (без `--yes`). Timezone
-цели должна совпадать с хостом (`Asia/Almaty`).
+Plugins installed from `path:` (`profiles`, `home-dispatcher`) do not move:
+put their sources on the target at the same path first. Enable `serverMove` in
+Settings, Experiments, run `bb server move --to <host> --check`, resolve the
+warnings, compare the data directory with `/etc/bb-backup/env`, and only after
+the owner confirms run `bb server move --to <host>` (no `--yes`). The target
+timezone must match the host.
 
-Если LXC не годится (user bus, reboot, обновления bb): Debian 13 VM с теми же
-ресурсами, `install-bb.sh` внутри, enrollment и `server move` по той же
-процедуре. CT 103 удалять только после успешного переключения и отдельного
-подтверждения.
+If LXC does not work (user bus, reboot, bb updates), use a Debian 13 VM with
+the same resources, `install-bb.sh` inside, and the same enrollment and
+`server move`. Delete CT 103 only after a successful switch and a separate
+confirmation.
 
-## Проверки
+## Checks
 
 ```bash
 shellcheck projects/home/proxmox/bb/*.sh
 python3 -m unittest projects/home/proxmox/test_bb.py projects/home/proxmox/test_bb_dispatch.py
 ```
 
-Тесты герметичны: dry-run, backup, подпись моста (включая вектор из
-`solutions/bb-home-dispatcher/lib/hmac.js`), лимиты, отсутствие секретов в
-выводе, идемпотентность `authorized_keys` на локальном HTTP-double.
+The tests are hermetic: dry-run, backup, bridge signing (including the vector
+from `solutions/bb-home-dispatcher/lib/hmac.js`), limits, no secrets in
+output, `authorized_keys` idempotency against a local HTTP double.

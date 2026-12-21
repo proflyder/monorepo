@@ -1,488 +1,332 @@
 # agent-host
 
-Тонкая оболочка ассистента поверх неизменённого CLI-агента. Своего модельного
-цикла нет: оболочка запускает официальный бинарник CLI как дочерний процесс,
-передаёт ему ход и превращает его поток событий в нейтральные `Event`. Прямых
-запросов к API моделей, SDK, подмены заголовков и идентификаторов нет. Токен
-входа CLI попадает только в окружение дочернего процесса через
-`env_passthrough`; оболочка его не читает, не разбирает и не логирует.
+A thin assistant shell around an unmodified CLI agent. It has no model loop
+of its own: it runs the official CLI binary as a child process, hands it a
+turn and turns its event stream into neutral `Event`s. No direct model API
+calls, no SDK, no spoofed headers or identifiers. The CLI login token reaches
+only the child's environment through `env_passthrough`; the shell never reads,
+parses or logs it.
 
-Состав: ядро, исполнители `cli-stream`, `cli-rpc` и `fake`, контрактные
-тесты, гарантии изоляции прав, хранилище сессий и общие чаты, HTTP API (chat
-completions и sessions), Telegram-канал, egress-прокси, смоук и образ. Деплой
-экземпляров —
+Parts: core, runners `cli-stream`, `cli-rpc` and `fake`, contract tests,
+permission isolation, session store and shared chats, HTTP API, Telegram,
+egress proxy, smoke and image. Instance deployment:
 [`projects/home/kubernetes/agent-host`](../../projects/home/kubernetes/agent-host/README.md).
-Наблюдения по расписанию с карточками в Telegram, предложенные ответы с
-отправкой по кнопке и политика записывающих инструментов —
-[WATCHES.md](WATCHES.md); ручной запуск, перечитывание конфига и доставка в
-приложение — [WATCH-RUNS.md](WATCH-RUNS.md); треки — раздел «Треки» ниже.
+Scheduled watches with Telegram cards, proposed replies and the write tool
+policy: [WATCHES.md](WATCHES.md). Manual runs, config reload and app
+delivery: [WATCH-RUNS.md](WATCH-RUNS.md). Tracks: below.
 
-## Состав
+Example configs: `config.example.yaml` (work instance, cli-stream) and
+`config.home.example.yaml` (personal instance, cli-rpc). Subcommands:
+`agent-host serve | check | login | cli | smoke | turn | compact`.
 
-```text
-solutions/agent-host/
-  config.example.yaml          рабочий экземпляр, cli-stream
-  config.home.example.yaml     личный экземпляр, cli-rpc: HA, музыка, infra, голос, алерты
-  crates/agent-host/
-    src/runner.rs              трейт Runner, SessionId, Event, Usage, TurnStream
-    src/sessions.rs            таблица сессий: один активный ход на сессию, отмена
-    src/config.rs              нейтральный конфиг экземпляра и его проверка
-    src/policy.rs              политика инструментов канала, шаблоны с *
-    src/process.rs             запуск процесса, шаблоны аргументов, сигналы, тёплый пул
-    src/cli_stream/            исполнитель для CLI с stream-json
-    src/cli_rpc/               исполнитель для CLI с JSON-RPC app-server по stdio
-    src/fake.rs                сценарный исполнитель для тестов
-    src/contract.rs            контрактные проверки, общие для всех исполнителей
-    src/isolation.rs           гарантии изоляции: проверка конфига и подготовка каталогов
-    src/store.rs               SQLite: сессии, сообщения, SessionHandle, ключ продолжения
-    src/host.rs                ход поверх исполнителя с записью истории
-    src/api/                   HTTP API: health, models, capabilities, skills, toolsets,
-                               chat completions (SSE), сессии и chat/stream
-    src/telegram/              Telegram-канал: long-poll, только владелец, стрим правкой
-    src/egress.rs              CONNECT-прокси с allowlist доменов для CLI и Telegram
-    src/smoke.rs               смоук после деплоя: health и короткий chat completion
-    src/watch/                 наблюдения по расписанию: запуск, состояние, карточки, эскалации
-    src/cli.rs                 интерактивный CLI экземпляра с окружением ходов
-    src/login.rs               состояние входа CLI и MCP, уведомления, поток /login
-    src/compaction.rs          автокомпакция: окно контекста, бэкфилл, обход
-    src/main.rs                agent-host serve | check | login | cli | smoke | turn | compact
-    tests/runners.rs           контракт и тесты cli-stream/cli-rpc на фейковых CLI
-    tests/api.rs               контракт API с клиентами mcp-gateway и voice-proxy
-    tests/telegram.rs          Telegram-канал против фейкового Bot API
-    tests/watches.rs           наблюдения на сценарном FakeRunner и фейковом Bot API
-    testdata/                  фейковые CLI (sh) и фикстура экземпляра
-```
+## Runner contract
 
-## Интерфейс исполнителя
+The `Runner` trait (`src/runner.rs`) has `capabilities`, `start`, `resume`,
+`session`, `turn`, `cancel`, `commands`, `command`, `shutdown`. Invariants:
 
-| Метод | Смысл |
-|---|---|
-| `capabilities()` | resume, streaming, warm_process, mcp, tool_allowlist, cancel, caller_session_id, commands |
-| `start(SessionSpec)` | новая сессия с id из `SessionSpec` (по умолчанию случайный UUIDv4) |
-| `resume(SessionHandle)` | продолжить сессию, сохранённую снаружи (после рестарта) |
-| `session(id)` | текущий `SessionHandle` для сохранения: `established`, `native_id` |
-| `turn(id, TurnInput)` | поток `Event`; второй ход в ту же сессию ждёт конца первого и выхода его CLI-процесса (до `turn_timeout_ms` + `cancel_grace_ms`), потом — `Busy` |
-| `cancel(id)` | прервать активный ход; поток заканчивается `Failed{Cancelled}` |
-| `commands(channel)` | нативные команды исполнителя, доступные каналу (имя как у исполнителя + описание) |
-| `command(id, name, args)` | выполнить команду в сессии, итог — текст; занимает сессию как ход (`Busy`) |
-| `shutdown()` | отменить ходы и остановить тёплые процессы |
+- Exactly one terminal event per turn (`Completed` or `Failed{kind}`); the
+  sum of `TextDelta`s equals the final text. Failure kinds: `rate_limited`,
+  `auth`, `agent`, `crash`, `timeout`, `cancelled`, `protocol`. No automatic
+  retries.
+- A second turn on the same session waits for the first one and for its CLI
+  process to exit (up to `turn_timeout_ms` + `cancel_grace_ms`), then `Busy`.
+- `command` occupies the session like a turn.
+- `generation` supports rotation: a new session of the same conversation is
+  `generation + 1`.
+- `TurnInput.quoted` (e.g. a Telegram alert) is rendered at the start of the
+  turn as a quote when the channel sets `quote_context`.
+- When the CLI assigns its own session id (`cli-rpc`), the shell keeps its own
+  id as the key and stores the agent's in `native_id`.
 
-`Event`: `TextDelta`, `ToolStarted`, `ToolCompleted`, `ToolDenied`,
-`Completed{text, usage}`, `Failed{kind}`. Виды ошибок: `rate_limited`, `auth`,
-`agent`, `crash`, `timeout`, `cancelled`, `protocol`. Ровно одно терминальное
-событие на ход. Сумма дельт равна итоговому тексту.
+Runner commands exposed to channels are only those that work without the
+interactive TUI; a channel narrows them with `allow_commands` and
+`deny_commands`.
 
-### Нативные команды исполнителя
-
-В списке только команды, которые работают без интерактивного TUI; вход,
-настройки и диагностика терминала не включаются. Канал ограничивает список
-полями `allow_commands` (если задан — только эти) и `deny_commands`.
-
-| Исполнитель | Команда | Как выполняется |
+| Runner | Command | How |
 |---|---|---|
-| cli-stream | `compact`, `context`, `usage` | обычный ход с текстом `/<имя> <аргументы>`; headless CLI отвечает текстом в `result`, пустой итог — «выполнено» |
-| cli-rpc | `compact` | `thread/compact/start`, ждём `thread/compacted` или `item/completed` с `contextCompaction` |
-| cli-rpc | `model` | `model/list`; с аргументом — проверка id и override `model` в `turn/start` этой сессии |
-| cli-rpc | `status` | текущая модель и окна `account/rateLimits/read` (`primary`/`secondary`) |
+| cli-stream | `compact`, `context`, `usage` | a normal turn with `/<name> <args>`; an empty result is reported as done |
+| cli-rpc | `compact` | `thread/compact/start`, wait for `thread/compacted` or a `contextCompaction` item |
+| cli-rpc | `model` | `model/list`; with an argument, a per-session `model` override in `turn/start` |
+| cli-rpc | `status` | current model and `account/rateLimits/read` windows |
 
-Смена модели в cli-stream не поддерживается: в headless-режиме `/model`
-не меняет модель уже запущенного процесса. Команды и навыки из рабочей папки
-cli-stream проходят обычным текстом хода.
+cli-stream cannot switch models: in headless mode `/model` does not change a
+running process.
 
-`generation` нужен для ротации: новая сессия того же разговора — тот же
-conversation с `generation + 1`.
+## Instance config
 
-`TurnInput.quoted` — цитируемое сообщение (например алерт из Telegram); оно
-рендерится в начало хода как цитата. Канал включает это флагом `quote_context`.
+Any number of instances; `instance` is part of the session id and
+`state_dir` holds its state. Notes beyond `config.example.yaml`:
 
-Если CLI сам выдаёт id сессии (`cli-rpc`), оболочка держит свой id как ключ, а
-id агента хранит в `native_id`; `caller_session_id` в capabilities показывает,
-принимает ли CLI наш id напрямую.
+- Persona, context files and the channel prompt are joined into
+  `state_dir/prompts/<channel>.md`.
+- `mcp_servers.<name>.token_env` names a variable; the shell never touches the
+  value. Headers are a literal, `${NAME}` or `Bearer ${NAME}`.
+- A channel's allowlist is built from `toolsets` and `allow_tools`;
+  `deny_tools` and `process.default_deny_tools` always win.
+- `builtin_tools` per channel defaults to none, and each one must pass the
+  channel policy.
+- `watches`, `account_connectors`, `cli_config_files`, `write_tools`,
+  `tracks`, `commands`, `cli` are top-level blocks, not inside `runner`, so an
+  old image skips them instead of failing (see below).
+- Binary, model, flags and environment live only in config (values and
+  deployment secrets), never in code.
 
-## Нейтральный конфиг экземпляра
+CLI arguments are groups of templates with placeholders (`{session_id}`,
+`{mcp_config}`, `{allowed_tools}`, `{server_tools}`, ...). A group is dropped
+whole when its placeholder is empty, so an empty allowlist never becomes
+`--allow ""`. The exception is `{builtin_tools}`: an empty set is passed as an
+explicit empty string, meaning "no built-in tools".
 
-Экземпляров может быть сколько угодно: имя — поле `instance`, оно входит в
-session id, каталог состояния задаётся `state_dir`. Ключевые поля:
+Validation rejects args and params matching `forbidden_arg_patterns`
+(default `dangerously`, `skip-permissions`, `bypass`; an empty list is not
+allowed), so permission bypass cannot be turned on, unless
+`guarantees.full_access: true`.
 
-- `persona_file` — личность (SOUL), `context_files` — добавочный контекст
-  после неё; `channels.<name>.prompt_file` — промпт канала;
-  `channels.<name>.turn_params` — параметры `turn/start` канала (cli-rpc). Исполнитель склеивает их в `state_dir/prompts/<channel>.md`.
-- `mcp_servers.<name>` — `url`, `token_env` (имя переменной с токеном, значение
-  оболочка не трогает) и `headers` (литерал, `${NAME}` или `Bearer ${NAME}`).
-- `toolsets.<name>` — наборы шаблонов инструментов (`mcp__home__*`);
-  канал собирает allowlist из `toolsets` и `allow_tools`, `deny_tools` и
-  `process.default_deny_tools` всегда сильнее. `mcp_servers` канала сужает
-  список серверов.
-- `skills.dir`, `skills.enabled`, `channels.<name>.skills`; `skills_link`
-  исполнителя — куда CLI ждёт каталог навыков (символическая ссылка).
-- `channels.<name>.process: cold | warm`, `reply_budget_ms` (только с `warm`,
-  для голоса), `quote_context`.
-- `channels.<name>.builtin_tools` — встроенные инструменты CLI, доступные
-  каналу (по умолчанию ни одного); каждый обязан проходить политику канала.
-- `bb_profile` — профиль bb экземпляра; пока только читается, понадобится
-  инструментам диспетчера.
-- `workspace`, `mcp_env_dir`, `bb` — внешний репозиторий с оверлеем, секреты
-  заголовков MCP и встроенные инструменты тредов bb (разделы ниже).
-- `api` — адрес, имя переменной с bearer-ключом, id модели, каналы для chat
-  completions и для сессий приложения, путь к SQLite.
-- `watches`, `account_connectors`, `cli_config_files` — наблюдения, каналы с
-  аккаунтными коннекторами CLI и дополнение файлов настроек CLI
-  ([WATCHES.md](WATCHES.md)). Блоки верхнего уровня, а не в `runner`:
-  старый образ пропускает их, а не падает.
-- `write_tools`, `tracks` — где разрешены записывающие инструменты
-  ([WATCHES.md](WATCHES.md), «Политика записи») и хранилище треков (раздел
-  «Треки»). Оба блока нестрогие и дополняются оверлеем.
-- `runner.kind: cli-stream | cli-rpc | fake`. Бинарник, модель, флаги и
-  окружение — только здесь (values и секреты деплоя), в коде их нет.
+### Forward compatibility
 
-Аргументы CLI — группы шаблонов. Плейсхолдеры: `{session_id}`, `{mcp_config}`,
-`{system_prompt_file}`, `{system_prompt}`, `{persona_file}`, `{allowed_tools}`,
-`{denied_tools}`, `{model}`, `{state_dir}`, `{instance}`, `{channel}`; для
-`mcp_server_args` ещё `{name}`, `{url}`, `{token_env}`, `{server_tools}`,
-`{env_http_headers}`, `{http_headers}`.
-Группа целиком выпадает, если её плейсхолдер пуст: пустой allowlist не
-превращается в `--allow ""`. Исключение — `{builtin_tools}`: пустой набор
-передаётся явно пустой строкой, то есть «ни одного встроенного инструмента».
+The instance config arrives from `develop` before the image. An unknown field
+does not crash the process: it is dropped, `config_field_ignored` goes to
+stderr and `/health` lists it in `config.ignored_fields`. The exception is
+sections that control permissions and isolation (`runner`, `channels`,
+`mcp_servers`, `toolsets`, `egress`, `bb`): an unknown field there is still an
+error, so a new security setting never silently disappears on an old image.
 
-Проверка конфига отклоняет аргументы и параметры, совпадающие с
-`forbidden_arg_patterns` (по умолчанию `dangerously`, `skip-permissions`,
-`bypass`): режим пропуска прав включить нельзя, а пустой список запрещён.
-Исключение — явный `guarantees.full_access: true` (ниже): тогда
-`forbidden_arg_patterns` не проверяется.
+The workspace overlay is strict, except `watches[]` entries (including
+`followup` and `actions[]`): unknown fields there are dropped with
+`overlay_field_ignored` and listed with an `overlay.` prefix.
 
-## Гарантии изоляции прав
+## Permission isolation
 
-Блок `runner.guarantees` обязателен для `cli-stream` и `cli-rpc`, без него
-конфиг не загружается. Проверка (`src/isolation.rs`) не пропускает экземпляр,
-где изоляция не обеспечена:
+`runner.guarantees` is required for `cli-stream` and `cli-rpc`; the config
+does not load without it. `src/isolation.rs` refuses an instance where
+isolation is not ensured:
 
-- `arg_groups` — группы аргументов, которые обязаны стоять в базовых
-  аргументах как есть: режим «отклонять неразрешённое без вопроса», отключение
-  пользовательских и проектных источников настроек, строгий MCP-конфиг. Для
-  `cli-stream` одна из групп обязана содержать `{builtin_tools}`: набор
-  встроенных инструментов задаётся на каждый канал, по умолчанию пустой.
-- `params` (`cli-rpc`) — пары ключ/значение, которые обязаны совпадать в
-  `thread_params` (политика согласований, песочница только для чтения).
-- `config_dir_env` — переменная, через которую CLI берёт каталог настроек.
-  Она и `HOME` обязаны быть заданы в `process.env` абсолютными путями внутри
-  `state_dir` и не могут приходить из окружения хоста. Каталоги создаются с
-  правами 0700 при старте.
-- `cli-rpc`: если у канала есть MCP-серверы, `mcp_server_args` обязан
-  содержать `{server_tools}`, точный список разрешённых инструментов сервера.
-  У этого CLI MCP-вызовы не проходят через согласование. Точные имена и
-  `mcp__<server>__*` без deny идут в CLI как есть. Частичный шаблон или deny по
-  серверу оболочка разворачивает сама: перед запуском процесса спрашивает
-  `tools/list` у сервера (streamable HTTP, кэш 5 минут) и передаёт точный
-  список разрешённых. Сервер недоступен — список пустой, сервер закрыт.
-- Встроенный инструмент из `builtin_tools` обязан проходить политику канала.
+- `arg_groups` must appear verbatim in the base args: "deny anything not
+  allowed without asking", user and project settings sources off, strict MCP
+  config. For `cli-stream` one group must contain `{builtin_tools}`.
+- `params` (`cli-rpc`) must match `thread_params` (approval policy,
+  read-only sandbox).
+- `config_dir_env` and `HOME` must be absolute paths inside `state_dir` set in
+  `process.env`, never inherited from the host. Directories are created 0700.
+- `cli-rpc` with MCP servers: `mcp_server_args` must contain
+  `{server_tools}`, the exact allowed tool list. This CLI does not route MCP
+  calls through approval. Exact names and `mcp__<server>__*` without deny pass
+  as is; for a partial pattern or a per-server deny the shell asks the server
+  `tools/list` (cached 5 min) and passes the exact list. An unreachable server
+  gets an empty list and is closed.
 
-### Полный доступ (`guarantees.full_access`)
+Verified live on 2026-11-28: with the guarantee flags and an empty built-in
+set the stream-json CLI had no file search or web, and an MCP tool outside the
+allowlist was denied before reaching the server; the app-server CLI denied
+shell through approval and, with `{server_tools}`, did not see tools outside
+the allowlist at all. An isolated settings directory cannot log in locally
+(subscription login is tied to the default directory); in deployment login
+uses a token from the child's environment.
 
-`full_access: true` — явное решение владельца дать CLI все встроенные
-инструменты без согласований внутри пода. Тогда проверка не требует групп
-«отклонять неразрешённое», закрепления `{builtin_tools}` и пропускает
-`forbidden_arg_patterns`. Остаются обязательными: `config_dir_env` и `HOME`
-внутри `state_dir`, запрет секретов, перекрывающих окружение CLI,
-`{server_tools}` у MCP-серверов `cli-rpc`, совпадение `params` с
-`thread_params`, политика `builtin_tools` каналов.
+### Full access (`guarantees.full_access`)
 
-Компромисс: CLI получает shell, файлы и веб, поэтому граница безопасности —
-под, а не CLI: egress allowlist и NetworkPolicy, отдельные namespace и PVC
-экземпляров, нет токена serviceaccount и RBAC (нет доступа к API Kubernetes),
-Telegram только владельца. Всё, что смонтировано в под (секреты MCP, учётка
-CLI, ключ bb), модель может прочитать и отправить на разрешённые хосты
-egress. Без `full_access` прежние гарантии действуют как раньше.
+`full_access: true` is the owner's explicit decision to give the CLI all
+built-in tools without approvals inside the pod. The deny-unlisted groups,
+`{builtin_tools}` pinning and `forbidden_arg_patterns` are then not required.
+Still required: `config_dir_env` and `HOME` inside `state_dir`, no secrets
+overriding the CLI env, `{server_tools}` for `cli-rpc` MCP servers, `params`
+matching `thread_params`, channel policy for `builtin_tools`.
 
-### Helper-бинарники CLI
+The trade-off: the CLI gets shell, files and web, so the security boundary is
+the pod, not the CLI: egress allowlist and NetworkPolicy, separate namespace
+and PVC per instance, no service account token or RBAC, Telegram for the owner
+only. Anything mounted in the pod (MCP secrets, CLI account, bb key) can be
+read by the model and sent to allowed egress hosts.
 
-`process.feature_helpers` — проверка при старте: agent-host запускает CLI с
-`list_args`, читает строки `<feature> <stage> <true|false>` и для каждой
-включённой функции из `helpers` требует исполняемый файл с указанным именем
-рядом с `process.program`. Нет файла — экземпляр не стартует, вместо ошибки
-в каждом MCP-вызове. Имена функций и файлов — только в конфиге экземпляра.
+### CLI helper binaries
 
-Проверено вживую 2026-11-28:
-
-- CLI со stream-json, флаги гарантий и пустой набор встроенных: в сессии нет
-  ни поиска файлов, ни веба. MCP-инструмент вне allowlist отклонён
-  (`permission_denials`), до MCP-сервера вызов не дошёл.
-- CLI с app-server: shell отклонён через согласование (`tool_denied`).
-  MCP-инструмент вне allowlist без `{server_tools}` выполнялся, с ним CLI его
-  не видит, вызова на сервере нет.
-- Изолированный каталог настроек локально не может войти: подписочный вход
-  привязан к стандартному каталогу. Ошибка распознаётся как `auth`. На деплое
-  вход идёт токеном из окружения дочернего процесса.
+`process.feature_helpers` is a start check: agent-host runs the CLI with
+`list_args`, reads `<feature> <stage> <true|false>` lines and, for each
+enabled feature in `helpers`, requires the named executable next to
+`process.program`. A missing file stops the instance at start instead of
+failing every MCP call. Feature and file names live only in config.
 
 ## cli-stream
 
-- Холодный путь (`process: cold`): процесс на ход. Первый ход — группы
-  `new_session` с нашим `{session_id}`, дальше `resume_session`. Промпт идёт
-  через stdin, а не аргументом. Итог отдаётся сразу по событию `result`, выход
-  процесса добирается в фоне.
-- Тёплый путь (`process: warm`): долгоживущий процесс на сессию с группами
-  `warm` (stream-json на входе), сообщения пишутся строками, конец хода — по
-  `result`. Простой дольше `idle_timeout_ms` — процесс останавливается; после
-  отмены, таймаута или падения следующий ход поднимает новый процесс с resume.
-- MCP: `state_dir/mcp/<channel>.json` только с серверами канала; токен
-  записан ссылкой `${TOKEN_ENV}`, не значением. CLI подставляет переменную
-  сам: проверено на локальном MCP-сервере, заголовок пришёл со значением.
-- Права: режим «отклонять неразрешённое без вопроса» и allow/deny задаются
-  группами `base`; `permission_denials` из `result` превращаются в `ToolDenied`.
-- Отмена и таймаут: SIGINT группе процессов, через `cancel_grace_ms` — SIGKILL.
-- Ошибки: `result.is_error`/`subtype` и stderr при падении классифицируются в
-  `rate_limited`/`auth`/`agent`/`crash`. Автоповторов нет.
+- Cold (`process: cold`): one process per turn; `new_session` groups with our
+  `{session_id}` first, `resume_session` after. The prompt goes through stdin.
+  The result is returned on the `result` event and the process exit is
+  collected in the background: the CLI exits about 2.5 s after `result`, and
+  waiting for it made a cold turn take 5.5 s instead of about 2.3 s.
+- Warm (`process: warm`): one long-lived process per session (stream-json
+  input), stopped after `idle_timeout_ms`; after cancel, timeout or crash the
+  next turn starts a new process with resume.
+- MCP: `state_dir/mcp/<channel>.json` with the channel's servers only; the
+  token is written as `${TOKEN_ENV}` and the CLI substitutes it.
+- `permission_denials` in `result` become `ToolDenied`.
+- Cancel and timeout: SIGINT to the process group, SIGKILL after
+  `cancel_grace_ms`.
 
 ## cli-rpc
 
-Для CLI, у которого вместо stream-json долгоживущий JSON-RPC app-server по
-stdio (строка JSON на сообщение). Протокол сверен со схемой, которую выдаёт сам CLI
+For a CLI with a long-lived JSON-RPC app-server over stdio. The protocol was
+checked against the schema the CLI itself emits
 (`app-server generate-json-schema`).
 
-- `initialize` с `clientInfo` и `capabilities` → `initialized` →
-  `thread/start` или `thread/resume` с `threadId` из `native_id` и теми же
-  параметрами треда. id треда берётся из `thread.id`, `thread.sessionId`,
-  `sessionId` или `threadId`.
-- `turn/start` с `threadId` и `input: [{type: text}]`; уведомления
-  `item/agentMessage/delta`, `item/started`, `item/completed`,
-  `thread/tokenUsage/updated` (`inputTokens` включает `cachedInputTokens`),
-  `error`, `turn/completed` → `Event`. Уведомления чужого треда пропускаются.
-  Инструменты нормализуются в имена политики: `mcp__<server>__<tool>`, `shell`,
-  `edit`, `web_search`, `dynamicToolCall` — по имени инструмента.
-- Запросы сервера:
-  - `item/commandExecution/requestApproval`, `item/fileChange/requestApproval` —
-    `decision: accept | decline` по политике канала;
-  - устаревшие `execCommandApproval`, `applyPatchApproval` — `approved` или
-    `{denied: {rejection}}`;
-  - `item/permissions/requestApproval` — пустой набор прав (`permissions: {}`);
-  - `mcpServer/elicitation/request` — `accept` только для серверов канала;
-  - `item/tool/requestUserInput` — пустые ответы;
-  - прочее — ошибка `-32601`.
-- Отмена — `turn/interrupt`, через `cancel_grace_ms` — остановка процесса.
-- `process: warm` держит процесс на сессию в пуле, `cold` поднимает его на ход.
+- `initialize` → `initialized` → `thread/start` or `thread/resume` with the
+  `native_id`; `turn/start`; notifications of other threads are skipped.
+  `inputTokens` in `thread/tokenUsage/updated` already includes
+  `cachedInputTokens`.
+- Tools are normalised to policy names: `mcp__<server>__<tool>`, `shell`,
+  `edit`, `web_search`, `dynamicToolCall`.
+- Server requests: command and file-change approvals are decided by the
+  channel policy; `item/permissions/requestApproval` gets an empty permission
+  set; MCP elicitation is accepted only for the channel's servers;
+  `item/tool/requestUserInput` gets empty answers; anything else `-32601`.
+- Cancel is `turn/interrupt`, then the process stops after `cancel_grace_ms`.
 
-## Локальный ход и замер задержки
+## Latency
 
 ```bash
 cargo build -p agent-host
-target/debug/agent-host check --config <instance.yaml>
 target/debug/agent-host turn --config <instance.yaml> --channel <name> \
   --conversation bench-$(date +%s) --repeat 5 "Say hi."
 ```
 
-На каждый ход в stderr печатается JSON `first_event_ms`, `first_text_ms`,
-`total_ms`. Холодный канал — процесс на ход, тёплый — первый ход поднимает
-процесс, следующие идут в него. `--json` выводит сами события.
-
-Замер 2026-11-28, macOS, установленный CLI со stream-json, без MCP,
-короткий ответ, по 5 ходов:
-
-| Путь | Первый текст | Весь ход |
-|---|---|---|
-| холодный, каждый ход | 2.1–2.5 с | 2.2–2.5 с |
-| тёплый, первый ход | 2.2 с | 2.2 с |
-| тёплый, следующие | 0.66–1.0 с | 0.68–1.03 с |
-
-Без фонового ожидания выхода процесса холодный ход занимал 5.5 с: CLI
-выходит примерно через 2.5 с после события `result`. Поэтому итог отдаётся по
-`result`, а не по выходу процесса.
-
-Около 1.5 с холодного хода — старт процесса и загрузка сессии; остальное —
-модель. Для голоса с бюджетом в несколько секунд нужен тёплый процесс.
-
-Замер 2026-11-28 с локальным MCP-сервером (HTTP, bearer через `${VAR}`), флаги
-гарантий включены, короткий ответ, по 4 хода:
-
-| Исполнитель и путь | Первый текст | Весь ход |
-|---|---|---|
-| cli-stream, холодный | 2.1–2.3 с | 2.1–2.4 с |
-| cli-stream, тёплый, первый ход | 2.0 с | 2.0 с |
-| cli-stream, тёплый, следующие | 0.81–0.97 с | 0.83–0.99 с |
-| cli-rpc, холодный | 4.6–5.4 с | 4.8–5.5 с |
-| cli-rpc, тёплый, первый ход | 4.4 с | 4.5 с |
-| cli-rpc, тёплый, следующие | 1.4–2.0 с | 1.6–2.0 с |
-| API: chat/stream, cli-rpc, тёплый, второй ход | — | 1.8 с |
-
-cli-stream в этом замере запускался напрямую с флагами и файлами, которые
-отрисовал сервис, но со стандартным каталогом настроек: изолированный локально
-не может войти. Локальный MCP-сервер отвечает мгновенно, поэтому его вклад в
-старт здесь мал; удалённые серверы добавят своё время подключения.
-
-Проверка прав с тем же CLI: в режиме «отклонять неразрешённое» инструмент вне
-allowlist отклоняется (`tool_denied`, итог хода при этом `completed`), ошибка
-входа классифицируется как `auth`.
+Prints `first_event_ms`, `first_text_ms`, `total_ms` per turn. Measured on
+2026-11-28 with a short answer: cli-stream cold about 2.1 to 2.5 s, warm
+follow-up turns 0.7 to 1.0 s; cli-rpc cold about 5 s, warm follow-ups 1.4 to
+2 s. About 1.5 s of a cold turn is process start and session load. Voice with
+a budget of a few seconds needs a warm process.
 
 ## HTTP API
 
-`agent-host serve --config <instance.yaml>`. Bearer-ключ — из переменной
-`api.key_env`, без него сервис не стартует. Без ключа открыты только `/health`
-и `/v1/health`. Тело запроса — до 12 MiB. Формы ответов — контракт с
-клиентами, `tests/api.rs` гоняет против сервиса настоящие клиенты: `RelayClient`
-панели mcp-gateway и `Proxy` из voice-proxy; чаты приложения — `home-chat`
-(`/v1/chat/*`, `/v1/chat/alerts`, `/v1/import/chat/*`).
+`agent-host serve --config <instance.yaml>`. The bearer key comes from
+`api.key_env`; without it the service does not start. Only `/health` and
+`/v1/health` are open. Request body up to 12 MiB. Response shapes are a
+contract: `tests/api.rs` runs the real clients against the service (the
+mcp-gateway panel `RelayClient` and voice-proxy's `Proxy`); app chats are
+`home-chat`.
 
-| Эндпоинт | Ответ |
-|---|---|
-| `GET /health`, `GET /v1/health` | `{status: ok, platform, version, config: {revision, loaded_at, checked_at, error, restart_pending, ignored_fields}, watches, ...}` |
-| `GET /v1/models` | `{object: list, data: [{id: api.model_id, object: model, ...}]}` |
-| `GET /v1/capabilities` | `features`: `chat_completions`, `sessions`, `session_chat_stream`, `chat_commands`, `chat_headers`, `chat_suggestions`, ...; `run_submission: false` |
-| `GET /v1/skills` | `{object: list, data: [{name, description, category?}]}` из `SKILL.md` (front matter или первая строка текста) |
-| `GET /v1/toolsets` | наборы конфига и `mcp-<server>` с `enabled` для канала сессий |
-| `POST /v1/chat/completions` | формат chat completions, SSE-чанки и `[DONE]` при `stream: true` |
-| `GET /api/sessions?source=&limit=&offset=` | `{object: list, data: [session]}` |
-| `POST /api/sessions` | `201 {object: assistant.session, session}`; занятый id — `409`, неверный — `400` |
-| `GET/PATCH/DELETE /api/sessions/{id}` | `assistant.session` / `assistant.session.deleted`; нет — `404`, идёт ход — `409` на DELETE |
-| `GET /api/sessions/{id}/messages` | `{object: list, session_id, data: [message]}` |
-| `POST /api/sessions/{id}/chat/stream` | SSE: `run.started`, `message.started`, `assistant.delta`, `tool.started/completed/failed`, `assistant.completed`, `run.completed/failed/cancelled`, `done`; ход в сессию, которая есть в истории приложения, пишется туда с начала хода и независимо от клиента (SSE и push); в сессии наблюдения — её канал и карточки, `/run` без модели ([WATCH-RUNS.md](WATCH-RUNS.md)) |
-| `GET /api/watches` | `{object: list, data: [watch status]}` |
-| `POST /api/watches/{id}/run` | `202 {id, status: started}`; `?wait=true` — `200 {status: completed, outcome}`; идёт запуск — `409`, нет — `404` |
-| `GET /api/chat/sessions/{id}/commands` | палитра: `{commands: [{name, description, args?, options?}]}` по экземпляру; нет сессии — `404` ([WATCH-RUNS.md](WATCH-RUNS.md), «Интерактивность приложения») |
-| `GET /api/chat/sessions/{id}/header` | `{header}` наблюдения или треков, иначе `{}`; живые обновления — событие SSE `header` |
-| `GET /v1/chat/sessions/{id}/commands`, `GET /v1/chat/sessions/{id}/header`, `POST /v1/chat/messages/{id}/actions/{action}` | те же ответы, что у `/api/chat/...`; эти пути приложение использует через mcp-gateway, который проксирует только `/v1/chat/*`; `/api/chat/...` оставлены для старых сборок. С `x-home-chat-alerts-hidden` действие над алертом — `404 chat_not_found` |
-| `POST /v1/chat/sessions/{id}/run` | запуск наблюдения, которому принадлежит сессия: `202 {id, status: started}`, `409` — идёт запуск, сессия без своего наблюдения — `404`; другие наблюдения так не запустить |
-| `POST /mcp/watches` | встроенный MCP `watch_list`/`watch_run`, свой токен на запуск (не ключ API) |
+Main routes: `/v1/models`, `/v1/capabilities`, `/v1/skills`, `/v1/toolsets`,
+`POST /v1/chat/completions` (SSE with `stream: true`), `/api/sessions` CRUD
+and `POST /api/sessions/{id}/chat/stream`, `/api/watches` and
+`POST /api/watches/{id}/run`, the session command palette and header
+(`/v1/chat/sessions/{id}/commands|header`), `POST /v1/chat/sessions/{id}/run`
+and `POST /mcp/watches` (built-in `watch_list`/`watch_run` with its own
+token). The `/api/chat/...` palette and header paths remain for old app
+builds; the app uses `/v1/chat/...` because mcp-gateway proxies only that
+prefix.
 
-Chat completions без состояния на стороне клиента: каждый запрос приносит всю
-историю. Оболочка хранит ключ продолжения — UUIDv5 от истории вместе с
-последним ответом. Следующий запрос с той же историей продолжает ту же сессию
-(и тот же тёплый процесс), в CLI уходит только новое сообщение. Иначе
-создаётся новая сессия, а прежние сообщения и `system` идут в первый ход
-текстом. Сессии completions видны с `source=api_server`.
-Ошибка хода (лимит, вход, таймаут) возвращается текстом ответа, без
-автоповторов.
+Chat completions are stateless on the client side: each request carries the
+whole history. The shell keeps a continuation key (UUIDv5 of the history plus
+the last answer); a request with the same history continues the same session
+and warm process, and only the new message goes to the CLI. Otherwise a new
+session starts and prior messages go into the first turn as text. Completion
+sessions are listed with `source=api_server`. A turn error is returned as the
+answer text; the non-stream response also carries `agent_failure.kind`.
 
-`system_message` в `chat/stream` игнорируется: промпт канала — из конфига.
-Картинки в сообщениях пока не передаются, учитывается только текст.
+`system_message` in `chat/stream` is ignored: the channel prompt comes from
+config. Images in messages are not passed yet.
 
-## Общие чаты
+## Shared chats
 
-Единственный источник чатов экземпляра — его SQLite (`chat.database`, по
-умолчанию `state_dir/chat.sqlite`) и вложения (`chat.media_dir`). Логика
-чата — общий крейт [`packages/rust/home-chat`](../../packages/rust/home-chat):
-сессии, сообщения, вложения, голосовые с расшифровкой (`chat.stt_addrs`,
-Wyoming), статусы, retry/stop, идемпотентность по `clientId`, SSE с версиями.
-agent-host отдаёт его API `/v1/chat/*` под тем же bearer-ключом; приложение
-ходит сюда через прокси mcp-gateway, Telegram и голос — внутри процесса.
-Ходы идут через `Host`: обычный чат — в канал `chat.channel` (по умолчанию
-`api.sessions_channel`).
+The instance's SQLite (`chat.database`, default `state_dir/chat.sqlite`) and
+media (`chat.media_dir`) are the only source of its chats. The logic is the
+shared crate [`packages/rust/home-chat`](../../packages/rust/home-chat).
+agent-host serves its `/v1/chat/*` under the same bearer key; the app reaches
+it through the mcp-gateway proxy, Telegram and voice in process.
 
-- Очередь: ходы одной сессии из любых каналов выполняются по одному в
-  порядке поступления, разные сессии — параллельно. `Busy` наружу не
-  выходит. Остановка ждёт, пока раннер действительно отменит ход, и только
-  потом отпускает очередь.
-- `Host::turn` тоже ждёт свободную сессию (до 10 мин, у прогона наблюдения —
-  его `timeout`), а не отвечает `Busy` сразу. Сессия раннера занята, пока
-  холодный CLI-процесс прошлого хода не вышел, а простаивающий тёплый процесс
-  того же id гасится перед холодным запуском: иначе CLI падает с
-  «Session ID … is already in use» (общая сессия `session: tracks`, где
-  плановый прогон пересекается с `/run`, кнопкой или ходом чата).
-- `POST /v1/import/chat/conversations` и `PUT
-  /v1/import/chat/attachments/{id}` — перенос истории из mcp-gateway.
-  Повторный импорт идемпотентен; незавершённый ответ переносится как
-  прерванный. Префикс не под `/v1/chat/`, поэтому прокси шлюза его не
-  пропускает.
+- Turns of one session from any channel run one at a time in arrival order;
+  different sessions run in parallel. `Busy` never leaks out. Stop waits until
+  the runner has really cancelled the turn.
+- `Host::turn` waits for a free session (up to 10 min, or the watch run's
+  `timeout`). A runner session stays busy until the previous cold CLI process
+  exits, and an idle warm process with the same id is stopped before a cold
+  start; otherwise the CLI fails with "Session ID … is already in use" (seen
+  on the shared `session: tracks` where a scheduled run meets `/run`, a button
+  or a chat turn).
+- `POST /v1/import/chat/conversations` and
+  `PUT /v1/import/chat/attachments/{id}` import history from mcp-gateway.
+  Re-import is idempotent; an unfinished answer is imported as interrupted.
+  The prefix is outside `/v1/chat/` on purpose, so the gateway proxy does not
+  pass it.
 
-### «Алерты»
+### Alerts session
 
-`chat.alerts: {title}` создаёт системную сессию `home-app` (тот же id, что у
-прежнего «Главного чата», поэтому история и карточки сохраняются): закреплена
-второй, под «Колонкой», не удаляется и не архивируется. Только с этим блоком
-подключается `POST /v1/chat/alerts`; без него вебхук отвечает 404 и сессия не
-создаётся. Алерты шлюз пересылает только в экземпляр по умолчанию, поэтому
-блок есть только у `personal`.
+`chat.alerts: {title}` creates the system session `home-app` (the id of the
+old main chat, so history and cards survive), pinned second, never deleted or
+archived. Only with this block is `POST /v1/chat/alerts` served; otherwise
+404. The gateway forwards alerts only to the default instance, so only
+`personal` has it.
 
-#### Алерты в канал Telegram
+`chat.alerts.telegram_chat` (`-100…` id or `@username`) also posts alerts to
+a Telegram channel; without it agent-host sends no alerts to Telegram.
 
-`chat.alerts.telegram_chat` (числовой id `-100…` или `@username`, по
-умолчанию нет) включает доставку алертов в Telegram из agent-host; без него
-agent-host алерты в Telegram не шлёт. Сессия «Алерты» в приложении не меняется.
+- One head post per alert fingerprint. Every later change (resolved, firing
+  again, severity, update) is a comment in the post's thread, and the head is
+  edited in place.
+- The thread is the channel's linked discussion group
+  (`getChat.linked_chat_id`). The bot finds the automatic forward of the head
+  (`is_automatic_forward` + `forward_origin.message_id`) and replies to it; it
+  never leaves that group and ignores messages there. No group, bot not in it,
+  or no copy within 10 s: the reply goes to the head in the channel itself;
+  the reason is in `/health.alerts.threads`.
+- Formatting, splitting and plain-text fallback as for watch cards. No
+  buttons; the runbook is a link.
+- Channel unavailable: the head goes to the owner plus one error message,
+  repeated only after the error clears and comes back (flag in SQLite).
+- Fingerprint → head and post → copy mappings live in SQLite on the PVC.
+  Changing `telegram_chat` applies on config reload without restart.
+- Code: `src/alert_relay.rs`, `src/threads.rs`; tests: `tests/alert_chat.rs`.
 
-- Один head-пост на fingerprint алерта. Любое следующее изменение (решено,
-  снова горит, смена важности, обновление) — комментарий в треде поста, а
-  head правится на месте: текущий статус, «с», «решено», «обновлено».
-- Тред — связанная группа обсуждения канала (`getChat.linked_chat_id`, без
-  отдельной настройки). Бот находит в ней автофорвард head-поста
-  (`is_automatic_forward` + `forward_origin.message_id`) и отвечает на него;
-  из этой группы бот не выходит, сообщения в ней игнорируются. Нет группы,
-  бот не в ней или копия не пришла за 10 с — ответ на head в самом канале,
-  причина — `/health.alerts.threads` (`mode`: `discussion|channel`, `error`).
-- Разметка, разбиение, откат в plain, без превью ссылок — как у карточек
-  наблюдений (WATCHES.md, «Другой чат Telegram»). Кнопок нет; runbook —
-  ссылка в тексте.
-- Канал недоступен (`getChat` при старте/перечитывании или `sendMessage`
-  отклонён) — head идёт владельцу, плюс одно сообщение об ошибке; повтор
-  только после того, как ошибка пропала и вернулась (флаг в SQLite).
-- Связи «fingerprint → head», «пост → копия в группе» и версии — в настройках
-  SQLite на PVC, переживают рестарт. Смена `telegram_chat` применяется
-  перечитыванием конфига без рестарта; статус — `/health.alerts.telegram_chat`.
-- Код — `src/alert_relay.rs`, `src/threads.rs`; тесты — `tests/alert_chat.rs`.
+### Speaker session
 
-### «Колонка»
+`chat.speaker: {title, channel, context_turns}` creates the system session
+`speaker`, pinned first, never deleted or archived
+(`409 chat_session_protected`). Without the block the session is archived at
+start and deleted like any other. All voice of the instance
+(`POST /v1/chat/completions` from voice-proxy and HA) is written into it: only
+the last user message goes into the turn, the caller's `system` and history
+are ignored (prompt and tools come from `chat.speaker.channel`, default
+`api.completions_channel`, with its warm process and `reply_budget_ms`).
+Writing to this session from the app or Telegram uses the same voice channel.
 
-`chat.speaker: {title, channel, context_turns}` создаёт системную сессию
-`speaker`: закреплена первой, не удаляется и не архивируется (`409
-chat_session_protected`). Без блока сессия при старте уходит в архив с
-историей и удаляется как обычная (см. WATCHES.md, «Доставка»). Весь голос экземпляра — `POST
-/v1/chat/completions` от voice-proxy/HA — записывается в неё: в ход идёт
-только последнее сообщение пользователя, `system` и история вызывающего
-игнорируются (промпт и инструменты — из канала `chat.speaker.channel`, по
-умолчанию `api.completions_channel`, с его тёплым процессом и
-`reply_budget_ms`). Писать в «Колонку» можно и из приложения или Telegram —
-ход идёт в тот же голосовой канал.
+Long history stays out of the voice turn: after `context_turns` turns the
+next one opens a new CLI session (generation + 1, key `speaker-g<N>`) and its
+first message is a short recap of the last `context_turns` exchanges, each
+line cut to 300 chars. The recap is built without a model call to save the
+answer budget. The CLI session therefore always holds between `context_turns`
+and `2 × context_turns` exchanges; the full history stays in the chat.
 
-Длинная история не попадает в голосовой ход: после `context_turns` ходов
-следующий ход открывает новую сессию CLI (generation + 1, ключ
-`speaker-g<N>`), а первым сообщением в неё уходит короткий пересказ — последние
-`context_turns` обменов, каждая реплика до 300 символов. Пересказ собирается
-без вызова модели, чтобы не тратить бюджет ответа. Так в сессии CLI всегда
-от `context_turns` до `2 × context_turns` обменов; полная история остаётся в
-чате. Счётчик и поколение — в настройках SQLite agent-host.
-
-Запрос с заголовком `x-agent-host-probe` (смоук) идёт мимо «Колонки»: ход
-настоящий, в канале `api.completions_channel`, но в отдельной сессии
-`chat_*`, которая не продолжает другие и удаляется из store вместе с
-сообщениями сразу после ответа. Его ставят `agent-host smoke` и voice-proxy
-для фразы смоука после деплоя HA.
+A request with the `x-agent-host-probe` header (smoke) bypasses the speaker
+session: a real turn on `api.completions_channel` in a separate `chat_*`
+session that is deleted right after the answer.
 
 ## Telegram
 
-Блок `telegram` конфига: `token_env`, `owner_id_env` (ровно один числовой id),
-`channel` (`quote_context`, команды исполнителя и навыков в меню). Long-poll `getUpdates`
-с `allowed_updates: [message, callback_query]`, offset хранится в SQLite и
-переживает рестарт.
+Block `telegram`: `token_env`, `owner_id_env` (exactly one numeric id),
+`channel`. Long-poll `getUpdates` with
+`allowed_updates: [message, callback_query]`; the offset is in SQLite.
 
-- Обслуживается только личный чат владельца: `from.id` и `chat.id` равны id
-  из секрета, отправитель не бот; кнопки — тоже только от владельца. Всё
-  остальное молча игнорируется; из групп, супергрупп и каналов бот выходит.
-- Telegram — окно в общие чаты. Активный чат хранится на сервере
-  (`telegram.active.<chat>`); без него первое сообщение создаёт новый чат.
-  `/chats` — список чатов кнопками (активный отмечен, «Колонка» первая),
-  нажатие делает чат активным. `/new` — новый чат, сразу виден в
-  приложении. `/cancel` — остановить текущий ответ активного чата. Пока идёт
-  ход, новые сообщения встают в очередь.
-- Ответ: `…` ответом на сообщение, правки по мере дельт не чаще
-  `edit_interval_ms`, финальная правка — итог; длинный ответ режется на
-  сообщения до 4000 символов. Ошибка хода — текстом в том же сообщении.
-- Цитата при `quote_context: true` дописывается в начало текста хода.
-- Голосовые, аудио и кружки — вежливый отказ, прочие медиа без текста — тоже.
-- Меню команд бот регистрирует сам при старте: `deleteMyCommands` по scope
-  `default`, `all_private_chats`, `all_group_chats` (убирает меню, оставшееся
-  от прошлых владельцев токена), затем `setMyCommands` для `default` и
-  `all_private_chats`. Состав: `/new`, `/chats`, `/cancel` (и `/run`, `/watch`, `/sync`, если
-  есть наблюдения и треки), затем команды
-  исполнителя для канала (`commands(channel)`), затем навыки канала из
-  `skills.commands` (имя навыка → описание; навык должен быть в
-  `skills.enabled` и разрешён каналу). Повторы и совпадения со встроенными
-  командами отбрасываются. Ошибки Bot API пишутся в лог, бот продолжает
-  работу.
-- Команда исполнителя из меню выполняется через `command` в активном чате;
-  ответ — текст исполнителя (итог компактизации, модель, лимиты). Во время
-  хода — просьба дождаться или `/cancel`. Команды навыков и прочие
-  `/...` уходят в ход обычным текстом.
+- Only the owner's private chat is served: `from.id` and `chat.id` equal the
+  secret id and the sender is not a bot; buttons too. Everything else is
+  ignored silently; the bot leaves groups, supergroups and channels.
+- Telegram is a window into the shared chats. The active chat is stored on
+  the server; `/chats` lists chats as buttons, `/new` creates one (visible in
+  the app at once), `/cancel` stops the current answer. Messages sent during a
+  turn queue up.
+- The answer starts as `…` and is edited as deltas arrive (at most every
+  `edit_interval_ms`); long answers split at 4000 chars.
+- Voice, audio and video notes get a polite refusal.
+- The bot registers its menu at start: `deleteMyCommands` for `default`,
+  `all_private_chats`, `all_group_chats` (removes menus left by earlier token
+  owners), then `setMyCommands`. Order: `/new`, `/chats`, `/cancel` (plus
+  `/run`, `/watch`, `/sync` when watches and tracks exist), runner commands,
+  then channel skills from `skills.commands`. Bot API errors are logged and
+  the bot keeps running.
+- A runner command runs through `command` in the active chat; skill commands
+  and other `/...` go into the turn as text.
 
-### Локальные команды
+### Local commands
 
-Блок `commands` верхнего уровня: команда вызывает инструмент MCP-сервера
-экземпляра напрямую, без хода модели, и отвечает его текстом.
+Top-level `commands` call a tool of an instance MCP server directly, without
+a model turn:
 
 ```yaml
 commands:
@@ -494,127 +338,74 @@ commands:
     arg: period
 ```
 
-- `name` — `[a-z0-9_]`, не встроенная команда; `server` — ключ
-  `mcp_servers`. Без аргумента вызывается `tool` с `{}`, с аргументом —
-  `arg_tool` (или `tool`) с `{<arg>: "<текст после команды>"}`.
-- Ответ — `structuredContent.details.display`, иначе `speech`, иначе текст
-  результата; в Telegram уходит как Markdown-подмножество (HTML), в
-  приложении — ответ хода в том же чате. Если в результате есть
-  `details.html` (готовый Telegram HTML, например сводка канала курсов), он
-  уходит в Telegram без преобразований, а в приложение — тем же текстом без
-  тегов. Ошибка — «Команда не выполнена:
-  сервис недоступен», подробности только в логе (`local_command_failed`).
-- Команды попадают в меню бота после встроенных. Палитры команд приложения
-  пока нет; набранная в чате приложения команда работает так же.
-- Тесты — `tests/telegram.rs` (`local_commands_*`) с фейковым MCP-сервером.
-
-## Прямая совместимость конфига
-
-Конфиг экземпляра приезжает из `develop` раньше образа. Неизвестное поле не
-роняет процесс: оно удаляется, в stderr пишется `config_field_ignored`, а
-список виден в `/health` (`config.ignored_fields`). Исключение — разделы,
-от которых зависят права и изоляция: `runner`, `channels`, `mcp_servers`,
-`toolsets`, `egress`, `bb`. Неизвестное поле там по-прежнему ошибка: новая
-настройка безопасности не должна молча пропадать на старом образе.
-
-Оверлей workspace строгий, кроме записей `watches[]` (включая `followup` и
-`actions[]`): там неизвестное поле тоже отбрасывается, в stderr пишется
-`overlay_field_ignored`, а в `config.ignored_fields` оно попадает с префиксом
-`overlay.` (например, `overlay.watches.0.model` на старом образе).
+The description is the Russian menu text ("exchange rates; /rates
+day|week|month for a summary"). Without an argument `tool` is called with
+`{}`, with one `arg_tool` (or `tool`) gets `{<arg>: "<text after the
+command>"}`. The answer is `structuredContent.details.display`, else
+`speech`, else the result text. If the result has `details.html` (ready
+Telegram HTML), it goes to Telegram unchanged and to the app without tags.
+Errors give one short message; details only in the log
+(`local_command_failed`).
 
 ## Egress
 
-Блок `egress`: `listen` (только loopback), `allow_hosts` (точные имена или
-`*.suffix`), `allow_ports` (по умолчанию 443). agent-host поднимает
-CONNECT-прокси; Telegram-клиент ходит через него, CLI — через
-`HTTPS_PROXY`/`HTTP_PROXY`. Валидатор требует, чтобы `process.env` указывал
-на этот прокси. Отказ пишется в stderr событием `egress_denied` (хост и порт).
-NetworkPolicy в кластере по-прежнему пускает только DNS и публичный 443:
-прокси — доменный слой поверх неё.
+Block `egress`: `listen` (loopback only), `allow_hosts` (exact names or
+`*.suffix`), `allow_ports` (default 443). agent-host runs a CONNECT proxy; the
+Telegram client uses it, the CLI uses it through `HTTPS_PROXY`/`HTTP_PROXY`,
+and validation requires `process.env` to point there. Denials go to stderr as
+`egress_denied`. The cluster NetworkPolicy still allows only DNS and public
+443; the proxy is a domain layer on top.
 
-## Вход CLI
+A CLI that needs a host outside `allow_hosts` does not fail at once: it
+retries until `turn_timeout_ms`. Look for `egress_denied`.
 
-Блок `runner.login`: `args` — штатная подкоманда интерактивного входа CLI,
-`credentials_file` — файл, где CLI хранит учётку (обязан лежать в каталоге
-настроек из `guarantees.config_dir_env`). Долгоживущих токенов и секретов CLI
-в оболочке нет: CLI сам хранит и обновляет учётку, оболочка её не читает и не
-передаёт.
+## CLI login
 
-- `agent-host login --config <instance.yaml>` запускает вход CLI с тем же
-  окружением, каталогом настроек и рабочим каталогом, что и ходы, с
-  терминалом пользователя (без отдельной группы процессов, чтобы работал
-  ввод). Egress-прокси поднимается, если не запущен; если порт занят
-  работающим `serve`, используется он. Поток входа без браузера проверен
-  2026-11-28 на CLI 2.1.326: печатается ссылка, код вставляется обратно; до
-  вставки кода CLI в сеть не ходит.
-- `serve` и `login` ставят `umask 077`: учётка и SQLite создаются только для
-  владельца процесса.
-- Состояние входа (`LoginState`): `required`, если файла учётки нет или ход
-  завершился ошибкой `auth` после последнего изменения файла; `ok` — иначе;
-  `unknown` — у исполнителя нет блока `login`. Его отдаёт `/health`
-  (`login`), по нему смоук пропускает ход, а Telegram отвечает владельцу, что
-  нужен вход.
-- Одновременные процессы: обновление токена CLI делает под своей
-  блокировкой (lock-файл в каталоге настроек, повтор при `ELOCKED`, обработка
-  гонки) — это видно в коде CLI 2.1.326. Оболочка дополнительно ничего не
-  сериализует; при смене версии CLI это стоит перепроверить.
+`runner.login`: `args` is the CLI's own interactive login subcommand,
+`credentials_file` the file where the CLI keeps its account (inside the
+`config_dir_env` directory). The shell holds no long-lived CLI tokens: the
+CLI stores and refreshes its account and the shell never reads it.
 
-### Интерактивный CLI экземпляра
+- `agent-host login --config <instance.yaml>` runs the CLI login with the
+  same env, settings dir and working dir as turns, attached to the user's
+  terminal. The browserless flow prints a link and takes a code back.
+- `serve` and `login` set `umask 077`.
+- `LoginState` is `required` when the credentials file is missing or a turn
+  failed with `auth` after its last change, `ok` otherwise, `unknown` without
+  a `login` block. `/health` shows it, smoke skips the turn on `required`, and
+  Telegram tells the owner.
+- Concurrent token refresh is serialised by the CLI itself (a lock file in
+  the settings dir, seen in CLI 2.1.326); the shell adds nothing. Recheck when
+  the CLI version changes.
 
-Блок верхнего уровня `cli.args` — группы аргументов интерактивного запуска
-CLI (плейсхолдеры `{instance}`, `{channel}`, `{state_dir}`, `{model}`,
-`{mcp_config}`; пустой плейсхолдер выбрасывает группу). Аргументы проходят
-ту же проверку `forbidden_arg_patterns`, что и аргументы ходов: режим
-пропуска прав включить нельзя. Блок не в `runner`, потому что `runner` —
-строгий раздел: конфиг приезжает раньше образа, и старый образ упал бы на
-незнакомом поле, а неизвестный `cli` верхнего уровня он просто пропускает.
+`agent-host cli --config <instance.yaml> [--channel <name>]` starts the
+interactive CLI with the turn environment, the channel's MCP servers and
+policy, and the workspace as working dir. Its `cli.args` pass the same
+`forbidden_arg_patterns` check.
 
-`agent-host cli --config <instance.yaml> [--channel <name>] [--term <TERM>]`:
+### Login from Telegram and notifications
 
-- конфиг собирается как в `serve`: секреты `mcp_env_dir` и оверлей
-  workspace из уже существующей рабочей копии (без fetch);
-- окружение то же, что у ходов: `env_clear`, `env_passthrough`, `env`
-  (`HOME`, каталог настроек на PVC, egress-прокси), плюс `TERM`, `COLORTERM`,
-  `LANG` терминала; рабочая папка — workspace, если есть рабочая копия, иначе
-  `process.working_dir` или `state_dir`;
-- MCP — серверы и политика канала (по умолчанию `api.sessions_channel`):
-  cli-stream получает `state_dir/mcp/cli-<channel>.json` через `{mcp_config}`,
-  cli-rpc — `mcp_server_args` с точным списком разрешённых инструментов, как
-  у хода;
-- egress-прокси поднимается, если порт свободен; в поде используется прокси
-  работающего `serve`.
-
-### Вход из Telegram и уведомления
-
-- Исполнители сообщают статус MCP-серверов событием `McpStatus`
-  (`connected`, `needs_auth`, `failed`): cli-stream — из `mcp_servers`
-  события `system/init`, cli-rpc — из `mcpServer/startupStatus/updated`
-  (`failed` с `failureReason: reauthenticationRequired` — `needs_auth`).
-  Каналы событие пропускают, `Host` пишет его в `LoginState`.
-- `LoginState` шлёт владельцу уведомление один раз на причину: первая ошибка
-  `auth` в ходе, первый `needs_auth` сервера. Повтор — только после
-  восстановления (`login: ok` или `connected`). Канал уведомлений —
-  `broadcast`, подписчик — Telegram-бот.
-- `/login` в боте запускает `runner.login.args` без терминала (stdin, stdout
-  и stderr — каналы). Вывод CLI без управляющих последовательностей уходит
-  владельцу пачками (пауза 700 мс): ссылка и код устройства. Пока вход идёт,
-  любое текстовое сообщение владельца пишется в stdin CLI строкой — так
-  передаётся код подтверждения. Через 15 минут процесс останавливается.
-  Итог: `ok` — процесс завершился успешно и `LoginState` видит свежую учётку.
-- `/login <server>` — то же для MCP-сервера с блоком
-  `mcp_servers.<name>.login.args` (неинтерактивный вход этим же бинарником).
-  Без блока, а также для CLI без `runner.login`, бот отвечает подсказкой
-  войти через `mise run assistant:cli <instance>`: вход только через
-  редирект на localhost в Telegram невозможен.
-- `/health` отдаёт `auth: {cli, mcp: {<server>: <status>}}` рядом с прежним
-  `login`; mcp-gateway пробрасывает его в `/v1/assistant/voice` (`auth`),
-  панель приложения показывает раздел «Вход».
+- Runners report MCP server status (`connected`, `needs_auth`, `failed`):
+  cli-stream from `system/init`, cli-rpc from
+  `mcpServer/startupStatus/updated` (`reauthenticationRequired` means
+  `needs_auth`). The owner is notified once per cause, again only after
+  recovery.
+- `/login` runs `runner.login.args` without a terminal; output without escape
+  sequences is sent to the owner in batches (700 ms pause), and while login
+  runs any owner text goes to the CLI's stdin as the confirmation code. The
+  process stops after 15 minutes.
+- `/login <server>` does the same for an MCP server with
+  `mcp_servers.<name>.login.args`. Without it the bot suggests
+  `mise run assistant:cli <instance>`: a localhost-redirect login cannot be
+  completed from Telegram.
+- `/health` returns `auth: {cli, mcp: {<server>: <status>}}`; mcp-gateway
+  passes it to the app panel.
 
 ## Workspace
 
-Блок `workspace` подключает к экземпляру внешний git-репозиторий: в нём живёт
-всё, что относится к назначению экземпляра. В монорепо остаётся только
-механика; рабочее содержимое приходит в рантайме из клона и секретов.
+Block `workspace` attaches an external git repository with everything about
+the instance's purpose. The monorepo keeps only the mechanics; working
+content arrives at runtime from the clone and secrets.
 
 ```yaml
 workspace:
@@ -626,38 +417,31 @@ workspace:
   overlay: .agent-host/instance.yaml
 ```
 
-| Поле | По умолчанию | Смысл |
-|---|---|---|
-| `url_env` | — | переменная с URL (`https://`, `http://`, `file://`); учётные данные в URL запрещены |
-| `token_env` | нет | переменная с read-only токеном |
-| `branch` | `main` | ветка, которая клонируется |
-| `branch_env` | нет | переменная с веткой; если задана и не пуста, заменяет `branch` и проверяется теми же правилами. Ветка — свойство развёртывания, а не монорепо |
-| `refresh_interval_s` | `600` | период фонового обновления, не меньше 30 |
-| `max_age_s` | `900` | ход начинается с обновления, если последняя проверка старше |
-| `overlay` | `.agent-host/instance.yaml` | путь оверлея внутри workspace |
-| `git`, `username`, `git_timeout_s` | `git`, `git`, `120` | программа git, имя пользователя для askpass, таймаут команды |
+- Credentials in the URL are rejected. `branch_env`, if set and non-empty,
+  replaces `branch`: the branch belongs to the deployment, not the monorepo.
+  `refresh_interval_s` is at least 30; a turn refreshes first if the last
+  check is older than `max_age_s`.
+- The clone is `<state_dir>/workspace` on the PVC. Refresh is `git fetch
+  --depth 1` into `refs/remotes/workspace/head`, `reset --hard`,
+  `clean -ffdx`: local edits and untracked files are removed. Git calls are
+  serialised.
+- The CLI working dir is the workspace root (unless `process.working_dir`),
+  so the CLI finds the repo's `CLAUDE.md`/`AGENTS.md` itself.
+- The token never reaches a URL, argv or log: git runs with an empty env,
+  `credential.helper=`, `GIT_TERMINAL_PROMPT=0`, and `GIT_ASKPASS` points at
+  the agent-host binary itself, which sees `AGENT_HOST_ASKPASS` and prints the
+  user name or the token from `AGENT_HOST_ASKPASS_TOKEN` (env of the git
+  process only). Git errors are cut to the stderr tail with the token
+  replaced by `[redacted]`.
+- `/health` shows branch, commit, time, `stale` and error. Without network at
+  start the previous clone is used; with no clone the instance runs on the
+  base config.
 
-- Клон лежит в `<state_dir>/workspace` на PVC. Обновление — `git fetch
-  --depth 1` ветки в `refs/remotes/workspace/head`, `reset --hard`, `clean
-  -ffdx`: локальные правки и неотслеживаемые файлы удаляются. Запросы к git
-  сериализуются.
-- Рабочий каталог CLI — корень workspace (если `process.working_dir` не
-  задан), поэтому CLI сам находит `CLAUDE.md`/`AGENTS.md` репозитория.
-- Токен не попадает ни в URL, ни в argv, ни в лог: git запускается с пустым
-  окружением, `credential.helper=`, `GIT_TERMINAL_PROMPT=0`, а `GIT_ASKPASS`
-  указывает на сам бинарь agent-host. Бинарь видит `AGENT_HOST_ASKPASS` и
-  печатает имя пользователя или токен из `AGENT_HOST_ASKPASS_TOKEN` —
-  переменной окружения только процесса git. Ошибки git обрезаются до хвоста
-  stderr, вхождения токена заменяются на `[redacted]`.
-- Статус — в `/health` (`instance.workspace`: ветка, коммит, время, `stale`,
-  ошибка). Без сети на старте используется прошлый клон с PVC; если клона нет,
-  экземпляр работает на базовом конфиге.
+### Workspace overlay
 
-## Оверлей workspace
-
-Файл `overlay` (YAML) только дополняет базовый конфиг экземпляра. Пути
-относительны корню workspace и не выходят за него (`..`, абсолютные пути и
-симлинки наружу отклоняются). Неизвестные ключи — ошибка.
+The overlay YAML only adds to the base config. Paths are relative to the
+workspace root and cannot leave it (`..`, absolute paths and outward
+symlinks are rejected). Unknown keys are errors.
 
 ```yaml
 persona_file: assistant/persona.md
@@ -688,69 +472,58 @@ bb:
   machine: work-mac
 ```
 
-Правила слияния:
-
-| Ключ | Действие |
+| Key | Merge |
 |---|---|
-| `persona_file`, `context_files` | дописываются к системному промпту после базовой личности |
-| `mcp_servers` | только новые имена; `bb` и имена базы заняты |
-| `toolsets` | только новые имена; канал может ссылаться и на наборы базы |
-| `channels.<имя>` | только существующие каналы: `prompt_file` дописывается к промпту канала, `toolsets`/`allow_tools`/`deny_tools`/`mcp_servers`/`skills` дополняют списки |
-| `skills` | `dir` — если у базы его нет; `enabled` дополняется |
-| `egress_hosts` | дополняют `egress.allow_hosts` (нужен блок `egress` в базе); имя или `*.suffix` |
-| `bb` | заменяет заданные поля `bb.defaults` (`project`, `provider`, `model`, `reasoning_level`, `machine`) |
-| `tracks` | `tools`/`connectors` дополняют списки, `worker_prompt`, `refresh_watch` и `github` заменяют базовые (`refresh_watch` может ссылаться на watch оверлея; нужен блок `tracks` в базе) |
+| `persona_file`, `context_files` | appended to the system prompt after the base persona |
+| `mcp_servers`, `toolsets` | new names only; `bb` and base names are taken |
+| `channels.<name>` | existing channels only; `prompt_file` is appended, lists are extended |
+| `skills` | `dir` only if the base has none; `enabled` extended |
+| `egress_hosts` | extend `egress.allow_hosts` (needs a base `egress`) |
+| `bb` | replaces the given `bb.defaults` fields |
+| `tracks` | `tools`/`connectors` extended; `worker_prompt`, `refresh_watch`, `github` replaced (needs a base `tracks`) |
 
-Заголовок MCP — литерал, `${NAME}` или `Bearer ${NAME}`; любой другой `$`
-отклоняется. `NAME` обязан быть ключом секрета экземпляра (`mcp_env_dir`).
-`runner`, `process`, аргументы, `builtin_tools`, `turn_params`, `guarantees`
-оверлей задать не может: схема их не знает. После слияния весь конфиг
-проходит ту же проверку `validate`, что и база (гарантии изоляции, запрещённые
-аргументы, известные наборы и серверы).
+A header value `NAME` must be a key of the instance secrets
+(`mcp_env_dir`); any other `$` is rejected. The overlay cannot set `runner`,
+`process`, args, `builtin_tools`, `turn_params` or `guarantees`: the schema
+does not know them. After merging the whole config passes the same
+`validate` as the base.
 
-Невалидный оверлей не применяется: экземпляр работает на базе с рабочим
-каталогом workspace, `/health` показывает `instance.overlay.state: invalid`
-и ошибку, владелец получает одно сообщение в Telegram на каждую новую ошибку.
-После фонового обновления изменённый оверлей проверяется заново: невалидный
-оставляет работающую конфигурацию (`pending_error`), валидный ставит
-`restart_pending`, и процесс завершается, как только нет активных ходов, но
-не позже чем через 120 с ожидания (фоновые планировщики watch/tracks ходами
-не считаются, причина рестарта пишется в лог). Пока идёт ожидание, API и
-`/health` отвечают как обычно. После сигнала открытые соединения API
-дренируются не дольше 10 с, затем процесс выходит; Kubernetes поднимает его с
-новым оверлеем. Отпечаток считается по самому
-оверлею и файлам, на которые он ссылается; правки остальных файлов workspace
-(инструкции, навыки) CLI видит сразу, без рестарта.
+An invalid overlay is not applied: the instance runs on the base with the
+workspace as working dir, `/health` shows `instance.overlay.state: invalid`,
+and the owner gets one Telegram message per new error. After a background
+refresh a changed overlay is validated again: invalid keeps the running config
+(`pending_error`); valid sets `restart_pending` and the process exits once no
+turns are active, but after at most 120 s of waiting (watch and tracks
+schedulers do not count as turns). Open API connections drain for at most
+10 s; Kubernetes restarts the pod with the new overlay. The fingerprint covers
+the overlay and the files it references; other workspace files (instructions,
+skills) are seen by the CLI at once, without restart.
 
-## Самовосстановление коннекторов аккаунта
+## Account connector self-healing
 
-Через несколько часов работы CLI иногда перестаёт отдавать коннекторы
-аккаунта (`connectors:` наблюдений и треков), хотя локальные MCP-серверы на
-месте. Перезапуск процессов CLI это лечит, поэтому `Host` проверяет каждый ход
-каналов с непустыми `connectors`:
+After several hours the CLI sometimes stops exposing account connectors
+(`connectors:` of watches and tracks) while local MCP servers are fine.
+Restarting the CLI processes fixes it, so `Host` checks every turn of a
+channel with non-empty `connectors`:
 
-- список инструментов из `init` (событие `tools_reported`) сравнивается с
-  шаблонами канала; шаблоны группируются по серверу (`mcp__<сервер>__*`,
-  префикс `claude_ai_` в подписи опускается);
-- если группы нет, ход отменяется до работы модели, раннер выключает тёплые
-  процессы (`Runner::recycle`) и ход повторяется один раз на свежем процессе;
-- если и после повтора группы нет — ход завершается одной ошибкой
-  «коннекторы claude.ai недоступны: <группы>», без вслепую выполненного хода;
-- повторное лечение — не чаще раза в 10 минут; в окне ожидания ход с
-  пропавшим коннектором сразу получает ту же ошибку;
-- ответ наблюдения с `tool_missing` или «нет инструмента» (в проблемах или
-  вердикте карточки) помечает группу пропавшей и тоже запускает лечение с тем
-  же ограничением.
+- the tool list from `init` (`tools_reported`) is compared with the channel
+  patterns grouped by server (`mcp__<server>__*`, a `claude_ai_` prefix is
+  dropped in the label);
+- if a group is missing, the turn is cancelled before the model works, the
+  runner stops warm processes (`Runner::recycle`) and the turn is retried once
+  on a fresh process;
+- still missing: one error naming the missing groups, no blind turn;
+- healing at most once per 10 minutes; inside that window a turn with a
+  missing connector gets the same error at once;
+- a watch answer with `tool_missing` or "no tool" also marks the group
+  missing and triggers healing under the same limit.
 
-`/health` отдаёт `connectors.groups.<группа>` (`status`: `ok`, `missing`,
-`unchecked`; `seen_at`) и `connectors.healed_at`. В лог пишутся
-`connector_missing` и `connector_healed`. Каналы без `connectors` не
-проверяются. Ход без `tools` в `init` (другой раннер, ранний сбой)
-пропускается без проверки.
+`/health` shows `connectors.groups.<group>` and `connectors.healed_at`; logs
+`connector_missing` and `connector_healed`. Events are buffered until
+`tools_reported`, so a cancelled turn reaches neither the client nor the
+history, and only one `user` record remains.
 
-## Автокомпакция простаивающих сессий
-
-Блок `compaction` экземпляра (все поля необязательны):
+## Idle session compaction
 
 ```yaml
 compaction:
@@ -762,111 +535,54 @@ compaction:
   session_files: /data/cli-config
 ```
 
-Раз в `interval` agent-host обходит все сессии store (чаты app и Telegram,
-закреплённые сессии, сессии watch) и сжимает те, где нет хода, последняя
-активность была не позже чем `idle` назад, а контекст последнего хода
-(`input + cache_read + cache_write` из `usage`) больше `threshold` от окна
-контекста. Сжатие идёт штатным механизмом раннера (`Runner::compact`:
-команда compact у cli-stream, `thread/compact/start` у cli-rpc) только для
-подтверждённой сессии, в store сообщение не пишется, в каналы ничего не
-уходит; итог — строка в логе и блок `compaction` в `/health` (`sweeps`,
-`compacted`, `failed`, `backfilled`, `window_unknown`, `last_compaction`).
-После сжатия счётчик контекста сессии обнуляется, поэтому повторно сессия
-сжимается только после новых ходов. Счётчики хранятся в settings store и
-переживают рестарт.
+Every `interval` agent-host walks all store sessions and compacts those with
+no turn running, idle for at least `idle`, whose last turn context
+(`input + cache_read + cache_write`) exceeds `threshold` of the context
+window. Compaction uses the runner's own mechanism (`Runner::compact`) and
+only for established sessions; nothing is written to the store or channels.
+The context counter is reset after compaction, so a session compacts again
+only after new turns. `/health` has a `compaction` block.
 
-### Окно контекста
+The window is never guessed. Sources in order:
 
-Окно не угадывается. Источник по порядку:
+1. `compaction.context_window`, an explicit override (unset by default);
+2. the window the runner reported for this session: cli-stream
+   `modelUsage.<model>.contextWindow` in `result` (the model with the largest
+   input), cli-rpc `tokenUsage.modelContextWindow`;
+3. the window another session reported for the same model;
+4. cli-rpc only: the CLI model catalog `<root>/models_cache.json`,
+   `context_window * effective_context_window_percent / 100`. The CLI computes
+   `model_context_window` the same way and writes `null` when it does not
+   know the model; without the catalog such a session stayed
+   `window_unknown` forever.
 
-1. `compaction.context_window` — только явное переопределение, по умолчанию
-   не задано.
-2. Окно, которое исполнитель сообщил для этой сессии: cli-stream —
-   `modelUsage.<model>.contextWindow` в событии `result` (берётся модель с
-   наибольшим входом), cli-rpc — `tokenUsage.modelContextWindow` в
-   `thread/tokenUsage/updated`. Хранится в settings рядом с контекстом
-   (`compaction.window.<session>`, `compaction.model.<session>`).
-3. Окно той же модели, которое сообщила любая другая сессия
-   (`compaction.model_window.<model>`).
-4. Только cli-rpc: каталог моделей CLI `<root>/models_cache.json`, запись
-   со `slug` модели: `context_window * effective_context_window_percent / 100`
-   (без процента — 100). Так CLI сам считает `model_context_window`; он пишет
-   `null` в `token_count` и `thread/tokenUsage/updated`, когда не знает окно
-   модели, и тогда без каталога сессия навсегда оставалась `window_unknown`.
+Sessions with no turn since deploy, or with no window or model, are
+backfilled at start and on each sweep from the CLI's own session files on the
+PVC (`cli_stream/session_files.rs`, `cli_rpc/session_files.rs`); the root is
+`compaction.session_files`, default the `config_dir_env` value.
 
-Модель сессии cli-rpc — модель хода (override `/model` или `process.model`),
-она пишется в `usage` живого хода. Если у сохранённого контекста нет окна,
-бэкфилл добирает модель и окно из файла сессии, не трогая счётчик токенов.
+`agent-host compact --config <instance.yaml> --all [--dry-run]` runs in the
+pod and calls `POST /api/compaction/run` of the running server, so busy
+sessions are respected. It prints a table with a decision per session.
 
-Если окно неизвестно, сессия пропускается со строкой в логе и решением
-`window_unknown`.
+## Instance MCP secrets
 
-### Бэкфилл из файлов сессий CLI
+`mcp_env_dir` is a directory where each file is a variable; in the cluster it
+is a mounted Secret from an OpenBao path. Values reach only the child CLI's
+env, never agent-host's env or `Debug`. Names outside `[A-Z_][A-Z0-9_]*`,
+files over 64 KiB and keys that would override the CLI env (`HOME`, `PATH`,
+`*_PROXY`, `LD_*`, `SSL_CERT_FILE`, the settings dir, `process.env` and
+`env_passthrough` keys) are skipped and listed by name in `/health`.
 
-Сессии без хода после деплоя не имеют сохранённого контекста, у других
-нет окна или модели. При старте и на каждом обходе для них читаются собственные файлы сессий CLI на PVC; id
-берётся из сохранённого `SessionHandle` (`native_id`, иначе `id`). Корень —
-`compaction.session_files`, по умолчанию значение переменной
-`guarantees.config_dir_env` из `process.env`. Знание формата — в
-`cli_stream/session_files.rs` и `cli_rpc/session_files.rs`:
+cli-stream writes headers into the CLI's MCP config as is and the CLI
+substitutes `${NAME}`. cli-rpc passes `Authorization: Bearer ${NAME}` as
+`{token_env}`, other `${NAME}` headers as `{env_http_headers}`, literals as
+`{http_headers}`; validation requires `mcp_server_args` to use them when such
+headers exist.
 
-| Исполнитель | Файл | Что берётся |
-|---|---|---|
-| cli-stream | `<root>/projects/*/<id>.jsonl` | последнее `assistant` не из sidechain с ненулевым `usage`: `input + cache_read + cache_creation`, модель |
-| cli-rpc | `<root>/sessions/**/*<thread_id>.jsonl` | последнее `event_msg` `token_count`: `last_token_usage.input_tokens` (иначе `total_token_usage`), `model_context_window`; модель из последнего `turn_context` |
+## bb threads
 
-У cli-stream в файле нет окна: оно берётся из переопределения или из окна
-модели, сообщённого живыми ходами.
-
-### Ручная проверка: `agent-host compact --all`
-
-```bash
-agent-host compact --config <instance.yaml> --all --dry-run
-agent-host compact --config <instance.yaml> --all
-```
-
-Команда запускается в поде и вызывает `POST /api/compaction/run` работающего
-сервера на `127.0.0.1:<порт api.listen>` с ключом из `api.key_env`: обход
-выполняет тот же процесс, что держит сессии, поэтому занятость ходов
-учитывается. Правило то же, что у обхода, включая `idle`. Вывод — таблица
-`session tokens window used model decision`; решения: `busy`, `recent`,
-`no_usage`, `window_unknown`, `below_threshold`, `would_compact` (dry-run),
-`compacted`, `not_established`, `failed`.
-
-## Заметки к коду: id сессий раннера
-
-Каждая новая сессия раннера получает случайный UUIDv4 (`SessionSpec::new`),
-id никогда не выводится из имени разговора: CLI хранит сессии на диске, и
-повтор id после рестарта пода или неудачного запуска давал `Session ID ... is
-already in use`. `Host` пишет handle в строку сессии store сразу после
-`start`. Продолжение возможно только для `established` handle и идёт через
-`resume`; неподтверждённый handle (запуск упал до init) отбрасывается, и
-следующий ход стартует с новым id. Удалённая строка (прогоны watch удаляют
-свою) означает новый id. Детерминированный `SessionId::derive` остался только
-для отладочной команды `agent-host turn`.
-
-## Секреты MCP экземпляра
-
-`mcp_env_dir` — каталог, где каждый файл — переменная (`KEY` → значение), в
-кластере это смонтированный Secret из `dataFrom.extract` пути OpenBao. Значения
-попадают только в окружение дочернего CLI (`process.secret_env`), не в
-окружение agent-host и не в `Debug`. Имена вне `[A-Z_][A-Z0-9_]*`, файлы
-больше 64 KiB и ключи, которые перекрыли бы окружение CLI (`HOME`, `PATH`,
-`*_PROXY`, `LD_*`, `SSL_CERT_FILE`, каталог настроек, ключи `process.env` и
-`env_passthrough`), пропускаются и перечисляются в `/health`
-(`instance.skipped_secrets`) только по имени.
-
-cli-stream пишет заголовки в MCP-конфиг CLI как есть, CLI подставляет
-`${NAME}` из своего окружения. cli-rpc передаёт `Authorization: Bearer
-${NAME}` как `{token_env}`, `${NAME}` в других заголовках — как
-`{env_http_headers}`, литералы — как `{http_headers}` (TOML-таблицы);
-валидатор требует, чтобы `mcp_server_args` их подставлял, если такие
-заголовки есть. Обнаружение инструментов (`tools/list`) agent-host делает сам
-с теми же значениями.
-
-## Треды bb
-
-Блок `bb` включает встроенный MCP-сервер `bb` на loopback:
+Block `bb` enables the built-in MCP server `bb` on loopback:
 
 ```yaml
 bb:
@@ -879,57 +595,42 @@ bb:
   thread_url: null
 ```
 
-- `defaults`: `project`, `provider`, `model`, `reasoning_level`, `machine`
-  (id или имя машины bb).
-- `locked: true` (по умолчанию `false`; требует `defaults.project` после слияния с оверлеем workspace, при `workspace` его может задать оверлей; без project запуск треда отклоняется):
-  `bb_thread_start` не принимает проект, провайдер, модель, reasoning и
-  машину из аргументов. Совпадающее с конфигом значение (без учёта регистра)
-  пропускается, любое другое — ошибка `<key> is locked by the instance
-  config`, тред не создаётся. Из схемы инструмента эти поля убраны, описание
-  говорит о блокировке. Без `locked` аргументы, как раньше, переопределяют
-  `defaults`.
-- `defaults.machine` уходит в `spawn` плагина полем `machine` при каждом
-  запуске (под `locked` — всегда из конфига). Плагин не выбирает машину
-  (`threads.spawn` берёт машину источника проекта), а проверяет: машина
-  проекта не та — `machine_mismatch`, не в сети — `machine_offline`; тред на
-  другом хосте не создаётся. Обе ошибки agent-host показывает как
-  «машина недоступна: ...».
-- `child_reasoning_level` (`low`), `monitor_interval_s` (60) и
-  `worker_compaction {enabled: true, context_percent: 70}` — для воркеров
-  треков (раздел «Треки»).
-- `thread_url` — шаблон ссылки на тред с `{id}` (`https://...{id}`); без него
-  карточка показывает голый id.
+- `locked: true` needs `defaults.project` after the overlay merge.
+  `bb_thread_start` then refuses project, provider, model, reasoning and
+  machine from arguments: a value equal to config (case-insensitive) passes,
+  anything else fails with `<key> is locked by the instance config`. These
+  fields are removed from the tool schema.
+- `defaults.machine` is sent to the plugin's `spawn` as `machine`. The plugin
+  does not choose the machine (spawn uses the project source's machine); it
+  checks it and returns `machine_mismatch` or `machine_offline`, and no thread
+  is created on another host.
+- `child_reasoning_level` (`low`), `monitor_interval_s` (60) and
+  `worker_compaction {enabled: true, context_percent: 70}` are for track
+  workers.
+- `thread_url` is a link template with `{id}`; without it cards show the bare
+  id.
 
-agent-host регистрирует сервер `bb` (`http://<listen>/mcp`, заголовок
-`Authorization: Bearer ${AGENT_HOST_BB_MCP_TOKEN}`; токен случайный на запуск
-и есть только у CLI) и ходит в плагин `home-dispatcher` через SSH-мост
-`bb-dispatch` ключом экземпляра. Инструменты:
+The server is registered as `http://<listen>/mcp` with
+`Authorization: Bearer ${AGENT_HOST_BB_MCP_TOKEN}` (random per start, known
+only to the CLI). It reaches the `home-dispatcher` plugin through the
+`bb-dispatch` SSH bridge with the instance key. Tools: `bb_threads`
+(`status`), `bb_thread_start` (`targets` + `spawn`), `bb_thread_status`,
+`bb_thread_send`, `bb_thread_result` (`turn_result`), `bb_thread_stop`.
+Available to channels whose policy allows `mcp__bb__*`.
 
-| Инструмент | Метод плагина |
-|---|---|
-| `bb_threads` | `status` (`limit`, `recent_hours`) |
-| `bb_thread_start` | `targets` + `spawn`; проект — аргумент или `defaults.project`, провайдер/модель/reasoning — аргумент, `defaults` или первый разрешённый профилем |
-| `bb_thread_status` | `status`, строка треда |
-| `bb_thread_send` | `send` |
-| `bb_thread_result` | `turn_result` (`after_seq`, по умолчанию 0) |
-| `bb_thread_stop` | `stop` |
+The limits are enforced by bb, not agent-host: the instance key on the CT is
+bound to `bb-dispatch --client agent-host-<instance>`, the plugin checks the
+client's signature, sees and spawns only its profiles, and checks the
+project's profile and thread metadata; the profile policy picks the machine.
+Contract: [bb-home-dispatcher](../bb-home-dispatcher/README.md).
 
-Доступны каналу, если его политика разрешает `mcp__bb__*` (базовый набор
-`bb-threads` или оверлей). Границы держит bb, а не agent-host: ключ
-экземпляра на CT привязан к `bb-dispatch --client agent-host-<instance>`,
-плагин проверяет подпись секретом клиента, видит и запускает только его
-профили, сверяет профиль проекта и метаданные треда; машину треда выбирает
-политика профиля в `profiles`. Контракт —
-[`solutions/bb-home-dispatcher/README.md`](../bb-home-dispatcher/README.md).
+## Tracks
 
-## Треки
-
-Трек — долгая тема, пока в ней нужно участие владельца: `id` (`t1`, `t2`,
-...), `title`, `status` (`waiting_me | waiting_others | in_progress | done`),
-`next_step`, `links [{label,url}]`, `sources` (ключи внешних элементов, по
-ним треки сводятся с элементами наблюдений), `history` (заметки со временем,
-последние 50), `reply` (предложенный ответ), `created`, `updated`. Хранилище —
-SQLite `state_dir/tracks.sqlite` на PVC, по экземпляру.
+A track is a long-running topic while it needs the owner: `id` (`t1`, ...),
+`title`, `status` (`waiting_me | waiting_others | in_progress | done`),
+`next_step`, `links`, `sources` (external item keys that tie tracks to watch
+items), `history` (last 50 notes), `reply` (a proposed reply). Stored in
+`state_dir/tracks.sqlite`.
 
 ```yaml
 tracks:
@@ -946,255 +647,168 @@ tracks:
     api_url: https://api.github.com
 ```
 
-`refresh_watch` (необязательно) — id наблюдения, обновляющего треки (обычно
-с `session: tracks`). `/sync` (Telegram, палитра приложения, кнопка
-«Синхронизировать») сначала запускает его вручную, как
-`POST /api/watches/{id}/run`, без учёта сна по рабочим часам, и ждёт конца
-прогона (не дольше `timeout` наблюдения плюс 30 с); если прогон уже идёт,
-ждёт его, а не запускает второй. Пока идёт синхронизация, заголовок сессии
-показывает `running`. Ошибка или таймаут прогона не отменяют сводку: к ней
-добавляется одна строка «Источники не проверены: <причина>». Без поля `/sync`
-только показывает треки из хранилища. Неизвестный id — ошибка конфигурации.
+`session_title` is the app-visible session name ("Tracks").
 
-`github` (необязательно) — детерминированное закрытие треков по состоянию PR,
-без модели. Перед каждым `/sync` и перед каждым плановым прогоном
-`refresh_watch` agent-host берёт открытые треки с источником
-`github:owner/repo#N` и читает REST API (`GET /repos/{owner}/{repo}/pulls/{n}`,
-для `waiting_me` ещё `/reviews`): не больше 4 запросов параллельно, таймаут
-15 с, без повторов. Правила: PR смержен — трек закрывается с заметкой
-«PR смержен <дата>»; закрыт без мержа — «PR закрыт без мержа»; у трека в
-статусе `waiting_me` есть ревью `owner_login` со статусом `APPROVED` или
-`CHANGES_REQUESTED` (когда угодно) или `COMMENTED` на текущий head
-(`commit_id` ревью = `head.sha`, то есть после последнего коммита) —
-«ревью оставлено <дата>». Иначе трек не трогается; резолвер никогда не
-переоткрывает треки. Каждое закрытие обновляет карточку как обычно. 404
-(номер — issue, а не PR) пропускается, другие ошибки ничего не меняют.
-Токен ищется в секретах экземпляра (`mcp_env_dir`, ту же переменную можно
-взять у GitHub MCP-сервера), затем в окружении agent-host. Последний прогон —
-в `/health` (`tracks.github.last_run`: `checked`, `closed`, `errors`,
-`error_lines`), события в логе — `track_github_closed`, `track_github_error`,
-`track_github_resolved`. Оверлей workspace может задать блок целиком,
-значение заменяет базовое.
+- **Built-in MCP server `tracks`** (loopback, random bearer per start):
+  `track_list`, `track_upsert`, `track_note`, `track_close`, allowed in every
+  channel. `track_upsert` without `id` finds an open track by `sources` or its
+  link keys and updates it (`existing: true`), else creates one; at most 200
+  open tracks.
+- **Source keys are derived by the server**, not the model: Slack link →
+  `slack:<CHANNEL>:<thread root ts>`, Jira `/browse/KEY-1` → `jira:KEY-1`,
+  GitHub PR/issue → `github:owner/repo#N`; query, fragment and case are
+  dropped. Stored tracks are re-keyed at start.
+- **`refresh_watch`**: `/sync` (Telegram, app palette, sync button) first
+  runs this watch like `POST /api/watches/{id}/run`, ignoring work-hours
+  sleep, and waits for it (at most the watch `timeout` plus 30 s); if a run is
+  already going it waits for that one. A failed or timed out run does not
+  cancel the summary; it adds one "sources not checked" line.
+- **`github`** closes tracks by PR state without a model. Before each `/sync`
+  and each scheduled `refresh_watch` run, open tracks with a
+  `github:owner/repo#N` source are checked over REST (at most 4 in parallel,
+  15 s timeout, no retries): merged → closed with a note; closed unmerged →
+  closed; a `waiting_me` track with an `owner_login` review that is
+  `APPROVED` or `CHANGES_REQUESTED` (any time) or `COMMENTED` on the current
+  head → closed as "review left". It never reopens tracks. A 404 (an issue,
+  not a PR) is skipped. The token is looked up in instance secrets first,
+  then in agent-host's env. `/health` shows `tracks.github.last_run`.
+- **Sessions and channels**: the pinned session `tracks` is visible in the
+  app and `/chats`; `/sync` writes the summary and cards there. Channels
+  `tracks` (button turns and replies to cards) and `tracks.action.reply`
+  (only sending a proposed reply) are cold copies of `channel` with `tools`
+  and `connectors`.
+- **Card buttons** (`Tracks::actions`, shared by Telegram and the app):
+  refresh and close; with an open proposed reply also send, edit, don't
+  reply. "Propose a reply" (`Track::can_propose`) appears only on a
+  `waiting_me` track without an open draft that has a reply target
+  (`reply.target`). Links carry no type, so a track with only a Jira link gets
+  no such button. Close changes status without a model; the rest are turns in
+  the `tracks` session with the track as JSON. A button that no longer exists
+  runs no turn: its card turns stale. Quoting a card continues that track.
+- **Watch cards** get an "add to track" button when tracks are on: the track
+  is created without a model. A new watch item whose `key` is in an open
+  track's `sources` is appended to the track history instead of sending a
+  card.
 
-`worker_prompt` (необязательно, до 2000 символов, непустой) дописывается
-последним абзацем к промпту воркера после данных трека, комментария и правил.
-Оверлей workspace может задать его в `tracks.worker_prompt`, значение заменяет
-базовое. Без поля промпт воркера не меняется.
+### Track workers
 
-- agent-host поднимает встроенный MCP-сервер `tracks` на `listen` (loopback,
-  `Authorization: Bearer ${AGENT_HOST_TRACKS_MCP_TOKEN}`, токен случайный на
-  запуск) с инструментами `track_list`, `track_upsert`, `track_note`,
-  `track_close`. `mcp__tracks__*` разрешён всем каналам экземпляра, поэтому
-  «добавь трек: ...» или «закрой трек t3» работают из любого чата.
-  `track_upsert` без `id` находит открытый трек по `sources` или ключам его
-  ссылок, обновляет его и отвечает `existing: true`, иначе создаёт новый
-  (`title` обязателен); не больше 200 открытых. Закрытые треки создание не
-  блокируют.
-- Ключи источников сервер выводит сам, не полагаясь на модель: ссылка Slack →
-  `slack:<CHANNEL>:<ts корня треда>` (`thread_ts` из запроса, иначе ts из
-  `pNNNN`), Jira `/browse/KEY-1` → `jira:KEY-1`, GitHub PR/issue →
-  `github:owner/repo#N`; query, фрагмент и регистр отбрасываются. URL в
-  `sources` приводятся так же, ключи ссылок трека дописываются в `sources`.
-  При старте хранилище пересчитывает ключи уже сохранённых треков.
-- Закреплённая сессия `tracks` (заголовок `session_title`, вид `watch`)
-  видна в приложении и в `/chats`; `/sync` пишет в неё сводку и карточки,
-  так приложение показывает то же, что Telegram (текстом).
-- Каналы `tracks` (ходы кнопок и ответов на карточки) и `tracks.action.reply`
-  (только отправка предложенного ответа) — холодные копии `channel`
-  (по умолчанию `telegram.channel`) с `tools` и `connectors`; `connectors`
-  требуют `account_connectors`, как у наблюдений.
-- Карточка трека (подмножество Markdown из WATCHES.md): жирный заголовок,
-  ссылкой на первую ссылку трека, если она есть; курсивная строка
-  «статус · обновлён вчера» (полные сутки с `updated`);
-  `**Дальше:**` следующий шаг; строка ссылок; блок предложенного ответа.
-  Сводка `/sync`: `**Треки** · N открытых`, жирные группы по статусам со
-  счётчиком, строка `- [t13](https://…) заголовок — _следующий шаг_`, пустая
-  строка между группами; в Telegram уходит карточкой без кнопок (HTML,
-  при длинном списке делится по группам и строкам).
-- Telegram `/sync`: сводка по статусам (ждут меня, ждут других, в работе) и
-  по карточке на открытый трек (первые 20). Кнопки карточки (`Tracks::actions`,
-  общие для Telegram и приложения): «Обновить» и «Закрыть»; при открытом
-  предложенном ответе перед ними «Отправить», «Изменить», «Не отвечать».
-  «Предложить ответ» (`Track::can_propose`) — только у трека `waiting_me` без
-  открытого черновика, у которого есть адресат ответа: `reply.target` не
-  пустой (остаётся после «Отправить»/«Не отвечать»; трек из наблюдения
-  получает его через «В трек»). Ссылки трека типа не несут, поэтому трек
-  только со ссылкой на задачу (Jira) кнопки не получает. «Закрыть» меняет
-  статус без модели, остальные — ход в сессии `tracks` с треком в JSON.
-  Кнопка, которой больше нет (`track-next` на старых карточках), хода не
-  запускает: карточка, где она была, переходит в «устарела»
-  (`ACTION_GONE_TEXT`), на новой карточке — ответ «неизвестное действие». Ответ цитатой на
-  карточку продолжает этот трек.
-- «Воркер» (`track-worker`) — у карточки трека, если у экземпляра есть блок
-  `bb`; трек становится пультом воркера (`src/tracks/worker.rs`).
-  - Запуск. Нажатие ничего не запускает, а заменяет кнопку на «Запустить»
-    (`track-worker-start`), «С комментарием» (`track-worker-comment`) и
-    «Отмена» (`track-worker-cancel`). «С комментарием» работает как
-    «Изменить»: Telegram просит текст ответом на своё сообщение или на
-    карточку, приложение открывает composer с цитатой карточки. Затем
-    agent-host без хода модели запускает корневой тред с целью из
-    `bb.defaults` (`BbTools::pinned_target`, как под `locked`, с `machine`):
-    title — `tracks::title::worker_title`: `<ref> · <тема>[ · <суть комментария>]`
-    до 60 символов, обрезка по границе слова с «…». `<ref>` — первичный ключ
-    источника: Jira-ключ (`ABC-42`), `PR <repo>#<n>` для GitHub, `Slack` для
-    треда без других источников, иначе опускается; `<тема>` — заголовок трека
-    без ключа (если остался только ключ — следующий шаг); суть комментария —
-    первые пять слов комментария «С комментарием». Дочерние треды получают
-    шаблон `--title "<parent ref> · <subtask in a few words>"`. prompt — `worker_prompt` (трек: заголовок,
-    статус, следующий шаг, адресат ответа, ссылки, последние 10 заметок;
-    комментарий владельца; правила AGENTS.md и запрет публиковать в
-    Slack/Jira/PR без одобрения; маркеры отчёта; правила дочерних тредов;
-    в конце — `tracks.worker_prompt`, если задан).
-    Ошибка — пометка «Воркер не запущен: <причина>» и снова «Воркер».
-  - Один корневой воркер на трек: каждое нажатие «Воркер» создаёт строку
-    `track_workers` (`offered`), запуск атомарно забирает её (`starting`) и
-    отказывает, пока у трека есть активный воркер (`starting`, `running`,
-    `asking`, `blocked`); двойное нажатие запускает один тред, ключ
-    идемпотентности плагина — `track-worker-<press>`.
-  - Пока воркер активен, вместо «Воркер» — «Остановить»
-    (`track-worker-stop`, `stop` плагина с `children: true`: корень и его
-    дочерние треды), а пометка карточки — «Воркер работает: <ссылка>».
-  - Дочерние воркеры. Шаблон разрешает корню для очень больших задач
-    запускать детей той же настройки командой, собранной из конфига:
-    `bb thread spawn --parent-self --lifecycle-owner-thread "$BB_THREAD_ID"
-    --project <id> --machine <machine> --provider <provider> --model <model>
-    --reasoning-level <bb.child_reasoning_level, по умолчанию low>`. Дети не
-    запускают тредов; корень удаляет каждого после сбора результата
-    (`bb thread delete <id> --yes`) и перед отчётом о завершении проверяет
-    `bb thread list --json`, что детей не осталось. Без провайдера/модели в
-    цели — «Do not start other bb threads».
-  - Канал обратной связи: agent-host сам опрашивает тред (каждые
-    `bb.monitor_interval_s`, по умолчанию 60 с) методом `turn_result` с
-    курсором воркера, а не ждёт сообщений от воркера: это переживает
-    перезапуски обеих сторон и не зависит от того, вспомнит ли агент
-    написать. Каждый ответ воркера кончается маркером (последний в хвосте
-    `tail` ответа, строка 🔊 пропускается): `TRACK-ASK:` — вопрос;
-    `TRACK-REVIEW:` — готово, нужна проверка/merge; `TRACK-DONE:` — готово;
-    `TRACK-FAILED:` — не может продолжать. Ответ без маркера считается
-    вопросом (последняя строка). Каждый завершённый ход обрабатывается один
-    раз (`handled` = `completedSeq`).
-  - Вопрос: трек `waiting_me`, `next_step` — вопрос, заметка, карточка
-    присылается заново с «Ответить» (`track-worker-answer`, тот же поток
-    ввода текста) и «Остановить». Ответ уходит в тред методом `send`, курсор
-    — его `afterSeq`, трек снова `in_progress`.
-  - `waiting_input` (воркер ждёт подтверждения в bb) — `waiting_me` с
-    «Подтвердить действие воркера в bb»; ход сам по себе продолжается.
-  - Готово: заметка с итогом и ссылкой, `waiting_me`; `TRACK-REVIEW` ставит
-    `next_step` — что проверить, `TRACK-DONE` — предложение закрыть трек.
-    Ошибка хода (`failed`) или `TRACK-FAILED` — заметка и `waiting_me` со
-    строкой ошибки. Удалённый тред (`thread_not_found`) — заметка. Во всех
-    этих случаях воркер больше не отслеживается и снова доступна «Воркер».
-  - Автосжатие: на каждом опросе простаивающего отслеживаемого корня
-    agent-host вызывает метод `compact` плагина с порогом
-    `bb.worker_compaction.context_percent` (по умолчанию 70); плагин сам
-    проверяет простой, отсутствие interaction и замер контекста. Включено по
-    умолчанию (`bb.worker_compaction.enabled`), касается только корней,
-    запущенных agent-host для треков; дети и чужие треды не трогаются.
-- `track_upsert` с новым `reply {target, label, draft}` сразу присылает карточку с
-  кнопками «Отправить», «Изменить», «Не отвечать» (механика — WATCHES.md,
-  «Предложенный ответ»).
-- Карточка наблюдения при включённых треках несёт кнопку «В трек»: трек
-  создаётся без модели (заголовок, вердикт как следующий шаг, ссылки,
-  `sources: [key]`, предложенный ответ). Новый элемент наблюдения, чей `key`
-  есть в `sources` открытого трека, карточкой не приходит, а дописывается в
-  историю трека.
-- Обновление треков по расписанию — обычное наблюдение из оверлея с
-  промптом «сверь открытые треки с источниками»: `track_list` и
-  `track_upsert` ему доступны, курсор, кэш и `sleep_until` экономят запуски.
+With a `bb` block a track card has a worker button and the track becomes the
+worker's console (`src/tracks/worker.rs`).
 
-## Образ и смоук
+- Pressing it starts nothing: it is replaced by start, start with comment and
+  cancel. Then agent-host, without a model turn, spawns a root thread with the
+  target from `bb.defaults` (`BbTools::pinned_target`, as under `locked`).
+  Title (`tracks::title::worker_title`): `<ref> · <topic>[ · <comment gist>]`,
+  at most 60 chars cut at a word. The prompt holds the track, the owner's
+  comment, AGENTS.md rules, a ban on posting to Slack/Jira/PR without
+  approval, report markers, child thread rules and `tracks.worker_prompt`.
+- One root worker per track: each press creates a `track_workers` row
+  (`offered`); start claims it atomically (`starting`) and refuses while the
+  track has an active worker. The plugin idempotency key is
+  `track-worker-<press>`, so a double press spawns one thread.
+- While active, the button becomes stop (`stop` with `children: true`).
+- Children: the prompt lets the root spawn children for very large tasks with
+  a command built from config
+  (`bb thread spawn --parent-self --lifecycle-owner-thread "$BB_THREAD_ID" ...
+  --reasoning-level <bb.child_reasoning_level>`). Children spawn nothing; the
+  root deletes each after collecting it and checks none are left before
+  reporting done. Without provider/model in the target the prompt says not to
+  start other threads.
+- Feedback: agent-host polls the thread itself every
+  `bb.monitor_interval_s` with `turn_result` from the worker's cursor instead
+  of waiting for the worker to write. This survives restarts on both sides and
+  does not depend on the agent remembering to report. Each answer ends with a
+  marker (the last one in the tail; a 🔊 line is skipped): `TRACK-ASK:`,
+  `TRACK-REVIEW:`, `TRACK-DONE:`, `TRACK-FAILED:`. No marker means a question
+  (the last line). Each finished turn is handled once
+  (`handled` = `completedSeq`).
+- A question makes the track `waiting_me` with the question as `next_step`
+  and an answer button; the answer goes to the thread with `send` and the
+  track is `in_progress` again. `waiting_input` (the worker waits for a bb
+  confirmation) asks the owner to confirm in bb.
+- Done, review, failed or a deleted thread add a note, set `waiting_me` and
+  stop tracking; the worker button returns.
+- On each poll of an idle tracked root agent-host calls the plugin's
+  `compact` with `bb.worker_compaction.context_percent`; the plugin checks
+  idleness, pending interactions and the context measurement. Only roots
+  spawned for tracks are touched.
 
-`//solutions/agent-host:agent-host_image`: база `cgr.dev/chainguard/git`
-(Wolfi, glibc и git с HTTPS; нативная сборка CLI линкуется с glibc, git нужен
-workspace), статический бинарь agent-host и CLI-агент в
-`/opt/agent-cli/bin/agent-cli`. Какой CLI и какая версия — только в
-`MODULE.bazel` (`http_file agent_cli_linux_amd64` с `sha256`, Bazel проверяет
-контрольную сумму при загрузке). Пользователь 65532.
+## Image and smoke
 
-`agent-host smoke --url <api> --key-env <VAR>` — `GET /health` и короткий
-chat completion с bearer-ключом, повтор до `--retry-window-s`. Текст-ошибка
-агента (`The agent ...`) считается провалом. При `login: required` ход не
-делается, смоук успешен с предупреждением. Если провайдер упёрся в лимит
-(в ответе `agent_failure.kind: rate_limited`), смоук сразу успешен без
-повторов: событие `smoke_degraded` с `reason: provider_quota` в stderr и
-`degraded` в итоговом JSON. Auth, падение CLI, пустой ответ и недоступный
-`/health` по-прежнему провал.
+`//solutions/agent-host:agent-host_image`: base `cgr.dev/chainguard/git`
+(Wolfi, glibc and git with HTTPS; the native CLI build links glibc and the
+workspace needs git), the static agent-host binary, and the CLI agent at
+`/opt/agent-cli/bin/agent-cli`. Which CLI and version is set only in
+`MODULE.bazel` (`http_file agent_cli_linux_amd64` with `sha256`). User 65532.
 
-Не-stream ответ `/v1/chat/completions` при провале хода содержит
-`agent_failure.kind` (`rate_limited`, `auth`, `agent`, `crash`, `timeout`,
-`cancelled`, `protocol`) рядом с текстом ошибки в `content`.
+`agent-host smoke --url <api> --key-env <VAR>`: `GET /health` and a short
+chat completion, retried within `--retry-window-s`. An agent error text
+counts as failure. With `login: required` the turn is skipped and smoke
+passes with a warning. A provider rate limit (`agent_failure.kind:
+rate_limited`) passes at once as `smoke_degraded` (`reason: provider_quota`).
+Auth errors, a CLI crash, an empty answer and an unreachable `/health` fail.
 
-Проверено 2026-11-28 локально: образ стартует с корнем только для чтения и
-конфигом `work`, `/health` отвечает, Telegram-клиент доходит до Bot API через
-прокси. CLI в amd64-образе под эмуляцией на Mac (arm64) зависает на первом
-запросе. Та же версия CLI нативно на arm64 сразу отвечает `401` на неверный
-токен, а с недоступным `HTTPS_PROXY` к API напрямую не идёт. В кластере amd64
-нативный.
+The amd64 image under emulation on an arm64 Mac hangs on the first CLI
+request; the same CLI natively answers at once. In the cluster amd64 is
+native.
 
-## Заметки к коду
+## Code notes
 
-- Окружение дочернего процесса очищается (`env_clear`); проходят только
-  переменные из `env_passthrough`, константы `env` и секреты `mcp_env_dir`. Так токены других каналов
-  оболочки не попадают в CLI.
-- Процесс запускается в своей группе (`process_group(0)`), сигналы отмены идут
-  всей группе: CLI поднимает MCP-подпроцессы.
-- `TurnGuard` снимает флаг активного хода при `Drop`, до отправки терминального
-  события: клиент может сразу начать следующий ход.
-- Сессия считается созданной (`established`), когда CLI прислал `init` или
-  `result` (cli-stream) или вернул id треда (cli-rpc). От этого зависит выбор
-  new/resume, поэтому неудачный первый ход без `init` повторяется как новый.
-- Отключение клиента от SSE отменяет ход (`Host` вызывает `cancel`), история
-  при этом дописывается до конца хода.
-- `main` проверяет `AGENT_HOST_ASKPASS` до разбора аргументов: в роли
-  askpass бинарь вызывается git с текстом запроса вместо подкоманды.
-- Встроенный сервер `bb` помечен `builtin` (поле не читается из YAML): так
-  валидатор отличает его от попытки базы или оверлея занять имя `bb`. Так же
-  помечен `tracks`.
-- Треки: `src/tracks/store.rs` (SQLite, таблицы `tracks`, `track_cards`,
-  `track_edits`), `src/tracks/mcp.rs` (MCP-сервер), `src/tracks/mod.rs`
-  (конфиг, каналы, карточки, кнопки). Кнопки треков и наблюдений делят
-  префикс `watch:`; чья карточка, решает id сообщения (`Tracks::owns`).
-  Встроенные действия содержат `-` (`reply-send`, `track-close`), поэтому
-  не пересекаются с id действий наблюдений (`[a-z0-9_]`).
-- Политика записи — `src/writes.rs`; `policy::resolve_channel` добавляет
-  `write_tools.deny` в `{denied_tools}` каждого канала, кроме шаблонов,
-  которые перекрывает разрешение фазы этого канала (`Channel.write_scopes`).
-- `has_checkout` смотрит на ref `refs/remotes/workspace/head`, а не на
-  `.git`: после `git init` с неудачным первым fetch пустой репозиторий не
-  считается рабочей копией.
-- `LoginFlow` читает вывод CLI кусками, а не строками: приглашение ввести
-  код печатается без перевода строки.
-- Проверка коннекторов (`src/connectors.rs`, `Gate` в `src/host.rs`)
-  буферизует события до `tools_reported`: отменённый ход с пропавшим
-  коннектором не попадает ни клиенту, ни в историю; запись `user` остаётся
-  одна. Каналы наблюдений и треков холодные, поэтому повтор и так идёт на
-  новом процессе; `recycle` дополнительно гасит тёплые процессы.
-- Фейковые CLI в `testdata/` распознают нейтральные флаги `--new-session`,
-  `--resume-session`, `--stream-input` и слова-триггеры в промпте (`hold`,
-  `tool`, `forbidden`, `ratelimit`, `crash`, `expired`, `approval`, `failing`).
+- The child env is cleared (`env_clear`); only `env_passthrough`, `env`
+  constants and `mcp_env_dir` secrets pass, so tokens of other channels never
+  reach the CLI.
+- The process runs in its own group (`process_group(0)`) and cancel signals
+  go to the whole group: the CLI starts MCP subprocesses.
+- `TurnGuard` clears the active-turn flag on `Drop`, before the terminal
+  event is sent, so the client can start the next turn at once.
+- A session is `established` once the CLI sent `init` or `result`
+  (cli-stream) or returned a thread id (cli-rpc). New vs resume depends on it,
+  so a failed first turn without `init` is retried as new.
+- Every new runner session gets a random UUIDv4 (`SessionSpec::new`), never
+  derived from the conversation name: the CLI keeps sessions on disk, and a
+  repeated id after a pod restart or failed start gave "Session ID ... is
+  already in use". Only an `established` handle is resumed; a deleted store
+  row (watch runs delete theirs) means a new id. The deterministic
+  `SessionId::derive` is only for `agent-host turn`.
+- A client disconnecting from SSE cancels the turn; the history is still
+  written to the end of the turn.
+- `main` checks `AGENT_HOST_ASKPASS` before parsing args: as askpass the
+  binary is called by git with the prompt text instead of a subcommand.
+- The built-in `bb` and `tracks` servers are marked `builtin` (not readable
+  from YAML), so validation can tell them from a base or overlay trying to
+  take the name.
+- Track and watch buttons share the `watch:` prefix; the message id decides
+  whose card it is (`Tracks::owns`). Built-in actions contain `-`
+  (`reply-send`, `track-close`), so they never clash with watch action ids
+  (`[a-z0-9_]`).
+- Write policy: `src/writes.rs`; `policy::resolve_channel` adds
+  `write_tools.deny` to each channel's `{denied_tools}` except patterns the
+  channel's phase permits (`Channel.write_scopes`).
+- `has_checkout` looks at `refs/remotes/workspace/head`, not `.git`: after
+  `git init` with a failed first fetch an empty repo is not a checkout.
+- `LoginFlow` reads CLI output in chunks, not lines: the code prompt has no
+  trailing newline.
+- Fake CLIs in `testdata/` understand neutral flags (`--new-session`,
+  `--resume-session`, `--stream-input`) and trigger words in the prompt
+  (`hold`, `tool`, `forbidden`, `ratelimit`, `crash`, `expired`, `approval`,
+  `failing`).
 
-## Открытые вопросы
+## Open questions
 
-- Если CLI нужен хост вне `egress.allow_hosts`, он не падает сразу, а
-  повторяет запросы до `turn_timeout_ms`. Отказы видны в логе как
-  `egress_denied`.
-- Голосовые в Telegram пока отклоняются; транскрипция — отдельное решение.
-- Вход CLI с изолированным каталогом настроек проверяется только на деплое с
-  токеном из окружения: локальный подписочный вход привязан к стандартному
-  каталогу.
-- MCP-инструменты вне allowlist у CLI со stream-json видны модели (вызов
-  отклоняется). Скрыть их можно, передав такие инструменты в deny.
-- Навыки на канал: CLI видит весь каталог `skills_link`.
-- Семафор между сессиями (общий лимит подписки) и заранее прогретый процесс
-  для новых голосовых разговоров не сделаны.
-- `/v1/capabilities` честно отдаёт `run_submission: false`.
+- Telegram voice messages are refused; transcription is a separate decision.
+- CLI login with an isolated settings dir is verified only in deployment.
+- With the stream-json CLI, MCP tools outside the allowlist are visible to the
+  model (the call is denied). Put them in deny to hide them.
+- Skills per channel: the CLI sees the whole `skills_link` directory.
+- No cross-session semaphore (shared subscription limit) and no pre-warmed
+  process for new voice conversations.
+- `/v1/capabilities` reports `run_submission: false`.
 
-## Личный экземпляр
+## Personal instance
 
-Личный ассистент — экземпляр `personal` (`runner.kind: cli-rpc`), решение 75
-в `docs/DECISIONS.md`. Голос колонки личного
-профиля, вкладка «Личный» приложения, личный Telegram-бот, ответы на алерты
-(цитата → `quote_context`, навык `alert`), отчёты (`report`) и HA
-conversation-агент идут в него. Конфиг и деплой —
+The personal assistant is the `personal` instance (`runner.kind: cli-rpc`),
+decision 75 in `docs/DECISIONS.md`. The personal profile's speaker voice, the
+app's personal tab, the personal Telegram bot, alert replies (quote →
+`quote_context`, skill `alert`), reports (`report`) and the HA conversation
+agent all go to it. Config and deployment:
 [`projects/home/kubernetes/agent-host`](../../projects/home/kubernetes/agent-host/README.md).
-

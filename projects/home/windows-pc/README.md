@@ -1,26 +1,24 @@
-# Комп — питание рабочего Windows-ПК
+# Komp: power control for the Windows PC
 
-Голосовое и приложенческое управление проводным Windows-десктопом «комп»
-(алиас «мой комп»):
+Voice and app control for the wired Windows desktop "komp" (alias "my komp"):
 
-- включение — Wake-on-LAN (magic packet);
-- выключение — `shutdown /s /t 60` через ограниченный SSH, с отменой;
-- блокировка — запуск задачи планировщика `\Home\KompLock` через тот же SSH;
-- разблокировка — одноразовый грант `wakegrant` (модуль входа, см. ниже);
-- состояние — ICMP ping из Home Assistant и, для запущенного ПК, признак
-  блокировки экрана по SSH-слову `status`.
+- power on: Wake-on-LAN magic packet;
+- power off: `shutdown /s /t 60` over restricted SSH, cancellable;
+- lock: runs the scheduled task `\Home\KompLock` over the same SSH;
+- unlock: a one-time `wakegrant` grant (logon provider, below);
+- state: ICMP ping from Home Assistant and, for a running PC, the screen lock
+  state from the SSH word `status`.
 
-HA-часть — `projects/home-assistant/ha-voice/` (см. её README). Реальные
-IP/MAC/имя пользователя живут только в HA `secrets.yaml`; в Git их нет, здесь
-используется TEST-NET `192.0.2.0/24` и плейсхолдеры.
+The HA side is `projects/home-assistant/ha-voice/` (see its README). Real
+IP/MAC/user name live only in HA `secrets.yaml`; this file uses TEST-NET
+`192.0.2.0/24` and placeholders.
 
-## Модуль входа (logon provider)
+## Logon provider
 
-Провайдер входа — переиспользуемое решение
-`solutions/windows-logon-provider` (сборка, публикация в GHCR, self-test и
-инструкции по установке — в его README). В нём нет домашних значений: при
-установке на этот ПК передаются параметры проекта (адрес — TEST-NET
-плейсхолдер, заменить на реальный):
+The logon provider is the reusable `solutions/windows-logon-provider` (build,
+GHCR publishing, self-test and install steps are in its README). It holds no
+home values; the install on this PC passes the project parameters (replace the
+TEST-NET placeholder with the real address):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 `
@@ -28,26 +26,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 `
     -Machine 'komp' -UserName '<user>'
 ```
 
-`switch.komp.turn_on` выдаёт грант `wakegrant` до Wake-on-LAN; без гранта
-плитки нет и работает обычный вход по PIN. Порядок получения артефакта,
-проверки digest и замены DLL — `docs/OPERATIONS.md`, раздел «Модуль входа
-(logon provider)».
+`switch.komp.turn_on` issues a `wakegrant` grant before Wake-on-LAN. Without a
+grant there is no tile and the normal PIN logon works. Fetching the artifact,
+checking the digest and swapping the DLL: `docs/OPERATIONS.md`, section on the
+logon provider.
 
-## Чеклист Windows
+## Windows checklist
 
-1. **BIOS/UEFI.** Включить Wake-on-LAN / «Power On by PCI-E» (название зависит
-   от платы), выключить «ErP/EuP» если он глушит дежурное питание NIC.
-2. **Сетевой адаптер.** Свойства → Управление электропитанием: разрешить
-   устройству будить компьютер, разрешить «только magic packet». В
-   Дополнительно: `Wake on Magic Packet` = Enabled.
-3. **Fast Startup / быстрый запуск.** Выключить: Панель управления →
-   Электропитание → «Действия кнопок питания» → снять «Включить быстрый
-   запуск». Иначе S5 может быть гибридным и WoL ведёт себя непредсказуемо.
-4. **ICMP.** Брандмауэр Windows → правило «File and Printer Sharing (Echo
-   Request – ICMPv4-In)» включить для частного профиля. HA должен получать
-   ответ на `ping` без авторизации.
-5. **Адрес.** DHCP-резервация или статический IP по проводу; MAC — тот, что
-   виден в `ipconfig /all` у Ethernet-адаптера.
+1. **BIOS/UEFI.** Enable Wake-on-LAN / "Power On by PCI-E" (the name depends on
+   the board); disable "ErP/EuP" if it cuts NIC standby power.
+2. **Network adapter.** Properties, Power Management: allow the device to wake
+   the computer, only with a magic packet. Advanced: `Wake on Magic Packet` =
+   Enabled.
+3. **Fast Startup.** Turn it off (Control Panel, Power Options, "Choose what the
+   power buttons do"). Otherwise S5 can be hybrid and WoL is unreliable.
+4. **ICMP.** Enable the Windows Firewall rule "File and Printer Sharing (Echo
+   Request - ICMPv4-In)" for the private profile. HA must get a `ping` reply
+   without auth.
+5. **Address.** DHCP reservation or static IP on the wire; the MAC is the
+   Ethernet adapter's from `ipconfig /all`.
 
 ## OpenSSH Server
 
@@ -57,83 +54,79 @@ Set-Service -Name sshd -StartupType Automatic
 Start-Service sshd
 ```
 
-Порт 22 по умолчанию, входящее правило Windows создаёт само. Для admin-пользователя
-ключ кладётся не в `%USERPROFILE%\.ssh`, а в общий файл:
+Port 22; Windows creates the inbound rule itself. For an admin user the key
+goes into the shared file, not `%USERPROFILE%\.ssh`. Copy `komp-power.ps1`
+to `C:\ProgramData\Home\komp-power.ps1`, then:
 
 ```powershell
 New-Item -ItemType Directory -Force C:\ProgramData\Home
-# скопировать komp-power.ps1 в C:\ProgramData\Home\komp-power.ps1
 New-Item -ItemType File -Force C:\ProgramData\ssh\administrators_authorized_keys
 icacls.exe "C:\ProgramData\ssh\administrators_authorized_keys" /inheritance:r `
   /grant "Administrators:F" /grant "SYSTEM:F"
 ```
 
-Строка в `administrators_authorized_keys` (одна строка, без переводов внутри):
+The line in `administrators_authorized_keys` (one line, no breaks):
 
 ```text
 from="192.0.2.28",restrict,command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\Home\komp-power.ps1" ssh-ed25519 AAAA... ha-komp
 ```
 
-- `from="192.0.2.28"` — адрес HA (TEST-NET-плейсхолдер, заменить на реальный);
-  ключ не сработает с другого адреса.
-- `command=` — forced command: клиент не может запустить ничего, кроме
-  `komp-power.ps1`, а тот принимает только `shutdown`, `cancel`, `lock` и
-  `status`.
-- `restrict` отключает port/agent/X11 forwarding и pty.
-- `AAAA...` — публичный ключ (`/config/.ssh/komp_ed25519.pub` в HA).
+- `from="192.0.2.28"` is the HA address (placeholder); the key fails from any
+  other address.
+- `command=` is a forced command: the client can run only `komp-power.ps1`,
+  which accepts only `shutdown`, `cancel`, `lock` and `status`.
+- `restrict` disables port/agent/X11 forwarding and the pty.
+- `AAAA...` is the public key (`/config/.ssh/komp_ed25519.pub` in HA).
 
-Не-admin пользователь использует обычный `%USERPROFILE%\.ssh\authorized_keys`
-(файл и каталог должны принадлежать только ему); для admin-пользователя
-Win32-OpenSSH читает `administrators_authorized_keys` — поэтому `icacls`
-выше обязателен, иначе `sshd` игнорирует файл.
+A non-admin user uses the normal `%USERPROFILE%\.ssh\authorized_keys` (file and
+directory owned only by that user). For an admin user Win32-OpenSSH reads
+`administrators_authorized_keys`, and the `icacls` step above is required:
+otherwise `sshd` ignores the file.
 
-`komp-power.ps1` хранить в UTF-8 **с BOM**: Windows PowerShell 5.1 иначе
-читает файл в ANSI и портит русский текст в диалоге выключения.
+Save `komp-power.ps1` as UTF-8 **with BOM**. Without it Windows PowerShell 5.1
+reads the file as ANSI and garbles the Russian text of the shutdown dialog.
 
-## Блокировка экрана
+## Screen lock
 
-SSH-сессия HA идёт в служебной сессии OpenSSH, поэтому прямой
-`LockWorkStation` оттуда не блокирует экран пользователя. Вместо этого
-`komp-power.ps1 lock` запускает задачу планировщика `\Home\KompLock`, а задача
-выполняет `rundll32.exe user32.dll,LockWorkStation` в интерактивной сессии.
+The HA SSH session runs in the OpenSSH service session, so calling
+`LockWorkStation` from there does not lock the user's screen. Instead
+`komp-power.ps1 lock` starts the scheduled task `\Home\KompLock`, which runs
+`rundll32.exe user32.dll,LockWorkStation` in the interactive session.
 
-Задачу создают **один раз** из PowerShell от администратора в сессии того же
-пользователя, который работает за ПК:
+Create the task **once** from an elevated PowerShell in the session of the user
+who works at the PC (copy `install-lock-task.ps1` to the PC first):
 
 ```powershell
-# скопировать install-lock-task.ps1 на ПК, затем:
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\Home\install-lock-task.ps1
 ```
 
-Скрипт регистрирует `\Home\KompLock` с principal `Interactive`
-(«только когда пользователь вошёл», без пароля) и без триггера: задача
-запускается только по `schtasks /run`. Повторный запуск безопасно заменяет
-задачу. Проверка:
+The script registers `\Home\KompLock` with the `Interactive` principal (only
+when the user is logged on, no password) and no trigger, so it runs only via
+`schtasks /run`. Rerunning it replaces the task safely. Check that
+`schtasks /run` locks the screen:
 
 ```powershell
 schtasks /query /tn '\Home\KompLock' /v /fo LIST
-schtasks /run /tn '\Home\KompLock'   # экран должен заблокироваться
+schtasks /run /tn '\Home\KompLock'
 ```
 
-## Состояние блокировки
+## Lock state
 
-`komp-power.ps1 status` — только чтение процессов, без запуска чего-либо:
+`komp-power.ps1 status` only reads the process list:
 
-- `locked`, если `LogonUI.exe` работает в интерактивной сессии пользователя;
-- `unlocked`, если его там нет;
-- если интерактивной оболочки (`explorer.exe`) нет вообще — это экран входа,
-  он тоже считается `locked`.
+- `locked` if `LogonUI.exe` runs in the user's interactive session;
+- `unlocked` if it does not;
+- no interactive shell (`explorer.exe`) at all means the logon screen, which
+  also counts as `locked`.
 
-Сессию пользователя определяет `explorer.exe` (интерактивная оболочка), поэтому
-служебная SSH-сессия OpenSSH (session 0) не может дать ложный `locked`.
-`LogonUI.exe` появляется на экране блокировки, экране входа и на короткое
-время на UAC-запросе; опрос раз в 30 с такой короткий всплеск обычно не
-замечает. Команда печатает ровно `locked` или `unlocked` и всегда завершается
-кодом 0.
+The user session is found through `explorer.exe`, so the OpenSSH service
+session (session 0) cannot produce a false `locked`. `LogonUI.exe` also shows
+up briefly on a UAC prompt; a 30 s poll usually misses that blip. The command
+prints exactly `locked` or `unlocked` and always exits 0.
 
-## Ключ и known_hosts в HA
+## Key and known_hosts in HA
 
-В HA: Terminal & SSH add-on.
+In HA, Terminal & SSH add-on:
 
 ```bash
 mkdir -p /config/.ssh && chmod 700 /config/.ssh
@@ -141,12 +134,13 @@ ssh-keygen -t ed25519 -f /config/.ssh/komp_ed25519 -N '' -C ha-komp
 ssh-keyscan -H '<host>' >> /config/.ssh/komp_known_hosts
 ```
 
-`komp_ed25519` (0600) и `komp_known_hosts` остаются в `/config/.ssh` — это
-персистентный каталог контейнера HA. Публичный ключ добавить на Windows (выше).
+`komp_ed25519` (0600) and `komp_known_hosts` stay in `/config/.ssh`, the
+persistent directory of the HA container. Add the public key on Windows
+(above).
 
 ## HA secrets
 
-Только в `secrets.yaml` (не в Git):
+Only in `secrets.yaml`, never in Git:
 
 ```yaml
 komp_mac: "AA:BB:CC:DD:EE:FF"
@@ -154,14 +148,14 @@ komp_ssh_target: "<user>@<host>"
 komp_ping_command: "ping -c 1 -W 1 <host> >/dev/null 2>&1 && echo 1 || echo 0"
 ```
 
-`komp_ping_command` — целиком, потому что HA не умеет склеивать `!secret` с
-текстом; `komp_ssh_target` подставляется в `shell_command` через
+`komp_ping_command` is stored whole because HA cannot join `!secret` with
+text. `komp_ssh_target` reaches `shell_command` through
 `input_text.komp_ssh_target`.
 
-## Проверка
+## Checks
 
-Из Terminal & SSH add-on (HA): `ping -c 1 -W 1 <host>`, затем по очереди
-`shutdown` (выключение через 60 с), `cancel`, `lock`, `status`:
+From the Terminal & SSH add-on: `ping -c 1 -W 1 <host>`, then `shutdown`
+(power off in 60 s), `cancel`, `lock`, `status` one by one:
 
 ```bash
 ssh -i /config/.ssh/komp_ed25519 \
@@ -170,16 +164,18 @@ ssh -i /config/.ssh/komp_ed25519 \
   -o StrictHostKeyChecking=accept-new <user>@<host> <shutdown|cancel|lock|status>
 ```
 
-Из HA: Developer Tools → Actions:
+From HA, Developer Tools, Actions:
 
-- `shell_command.komp_shutdown` — выключение через минуту;
-- `shell_command.komp_cancel_shutdown` — отмена;
-- `shell_command.komp_lock` — блокировка экрана;
-- `script.komp_lock` / `script.komp_unlock` — блокировка и разблокировка с
-  проверкой, что ПК в сети (кнопки `button.komp_lock`/`button.komp_unlock`);
-- `wake_on_lan.send_magic_packet` с `mac` — включение;
-- `switch.komp` — on/off как обычный переключатель;
-- голос: «включи комп», «выключи комп», «отмени выключение компа»,
-  «заблокируй комп», «разблокируй комп», «комп включён».
+- `shell_command.komp_shutdown`: power off in a minute;
+- `shell_command.komp_cancel_shutdown`: cancel;
+- `shell_command.komp_lock`: lock the screen;
+- `script.komp_lock` / `script.komp_unlock`: lock and unlock after checking the
+  PC is online (buttons `button.komp_lock`/`button.komp_unlock`);
+- `wake_on_lan.send_magic_packet` with `mac`: power on;
+- `switch.komp`: on/off like any switch;
+- voice (Russian phrases from `custom_sentences/ru/station_komp.yaml`):
+  «включи комп» (turn on), «выключи комп» (turn off), «отмени выключение
+  компа» (cancel shutdown), «заблокируй комп» (lock), «разблокируй комп»
+  (unlock), «комп включён» (is it on).
 
-Любая другая команда по SSH должна вернуть ошибку и код 1 — это ожидаемо.
+Any other SSH command must fail with exit code 1.

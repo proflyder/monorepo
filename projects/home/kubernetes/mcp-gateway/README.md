@@ -50,8 +50,8 @@ manifest under `projects/home/kubernetes`.
   CIDR, pod CIDR `10.42.0.0/16` (Traefik, voice proxy), `monitoring` (scrape).
   `/mcp` and `/v1/voice/*` need their bearer tokens and are not routed by
   Traefik; only `Host(control.${HOME_DOMAIN})` with `PathPrefix` `/v1/system/`,
-  `/v1/chat/` or `/v1/assistant/` is (`ingress/routes`, app-токены проверяются
-  модулями `system`/`chat`; `/v1/assistant/*` — модуль `chat`).
+  `/v1/chat/` or `/v1/assistant/` is (`ingress/routes`; app tokens are checked against
+  modules `system`/`chat`; `/v1/assistant/*` needs module `chat`).
 - Egress: kube-API 6443, monitoring 9090/9093/3100, catalog checks on
   `${LAN_CIDR}`, bb host exactly `${BB_CT_IP}:22`, agent-host instances `:8642`, DNS, and 443 to any
   destination for Telegram (no stable ranges).
@@ -68,7 +68,7 @@ OpenBao paths (procedure and map — `docs/SECRETS.md`), all under
 | `assistant-telegram` (`token`, `owner_id`) | personal assistant bot used as sender; `owner_id` is the fixed report recipient. Missing keys keep `mcp-gateway-telegram` not Ready (fail closed) |
 | `ha-bridge-ha` (`token`) | HA REST checks, shared with ha-bridge |
 | `mcp-gateway-bb-ssh` (`id_ed25519`, `known_hosts`) | dedicated key accepted by the bb host only for the forced command (`projects/home/proxmox/bb/README.md`); host key verified once, then pinned |
-| `scheduler-auth`, `chat-alerts` (`token`) | time tools / service-token, chat alerts webhook (forwarded to the default instance); app-токены приходят из snapshot scheduler |
+| `scheduler-auth`, `chat-alerts` (`token`) | time tools / service-token, chat alerts webhook (forwarded to the default instance); app tokens come from the scheduler snapshot |
 | `assistant-keys` (`work`, `personal`) | API keys of the assistant instances for the chat proxy, panel and history migration |
 
 Generate new tokens with `openssl rand -hex 32` straight into OpenBao; never

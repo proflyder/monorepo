@@ -1,348 +1,285 @@
-# Провайдер входа Windows (Home Komp Logon)
+# Windows logon provider (Home Komp Logon)
 
-Переиспользуемый Credential Provider для Windows 11: показывает одну плитку
-«Home — Автовход» и выполняет действие с настроенной учётной записью
-**только** тогда, когда сервис `wakegrant` выдал одноразовый грант нужного
-назначения (контракт `packages/contracts/wakegrant/PROTOCOL.md`):
+A reusable Credential Provider for Windows 11. It shows one tile, «Home —
+Автовход» ("Home — auto logon", a UI string), and acts with the configured
+account **only** when `wakegrant` has issued a one-time grant of the matching
+purpose (contract `packages/contracts/wakegrant/PROTOCOL.md`):
 
-- `logon` — вход после холодной загрузки (Wake-on-LAN);
-- `unlock` — разблокировка уже работающего, заблокированного ПК.
+- `logon`: logon after a cold boot (Wake-on-LAN);
+- `unlock`: unlocking a running, locked PC.
 
-Гранты двух назначений хранятся, запрашиваются и проверяются по MAC
-раздельно: грант `logon` никогда не разблокирует сессию, грант `unlock`
-никогда не используется для входа.
+Grants of the two purposes are stored, requested and MAC-checked separately: a
+`logon` grant never unlocks a session, an `unlock` grant is never used to log
+on.
 
-- выключенный по кнопке ПК → гранта нет → плитки нет, обычный вход по PIN
-  работает как раньше;
-- любая ошибка (нет конфигурации, секрета, сети, неверный MAC, включённый
-  `Disabled`) → плитки нет, диалогов нет, зависаний нет;
-- грант расходуется на одну попытку: после сериализации плитка снимается,
-  фоновый поток останавливается (в режиме `unlock` — до остановки
-  провайдера или следующей блокировки).
+- A PC powered off by its button has no grant, so no tile; the normal PIN
+  logon works as before.
+- Any error (no config, no secret, no network, bad MAC, `Disabled` set) means
+  no tile, no dialogs, no hangs.
+- A grant is spent on one attempt: after serialization the tile disappears and
+  the background thread stops (in `unlock` mode, until the provider stops or
+  the next lock).
 
-Service URL, имя машины и учётная запись задаёт проект при установке; в самом
-решении этих значений нет. Домашняя установка для ПК «комп» описана в
+The project supplies the service URL, machine name and account at install;
+the solution holds none of them. The home install for the PC "komp":
 `projects/home/windows-pc/README.md`.
 
-## Как это работает
+## How it works
 
-1. LogonUI создаёт провайдера и вызывает `SetUsageScenario`.
-   Поддерживаются `CPUS_LOGON` и `CPUS_UNLOCK_WORKSTATION`; остальные —
-   `E_NOTIMPL`. Windows 11 вызывает `CPUS_LOGON` и после `LockWorkStation`,
-   поэтому сценария недостаточно: до запуска потока чистая функция
-   `gate::decide_mode(сценарий, есть_сессия, аптайм, запрос_WTS_успешен)`
-   выбирает режим.
-   - **Сессия пользователя.** `WTSEnumerateSessionsW` +
-     `WTSQuerySessionInformationW` ищут любую сессию настроенной учётной
-     записи в любом состоянии (Active, Disconnected и т.д.); сессия 0 и
-     пустое имя игнорируются. Сравнивается только имя пользователя без учёта
-     регистра: домен из WTS (NetBIOS, полное имя, учётка Microsoft) может не
-     совпасть с настроенным, и лишний отказ здесь безопаснее лишнего входа.
-     Нашлась — режим `unlock` независимо от аптайма. Нет сессии и аптайм
-     меньше 10 минут — режим `logon`.
-   - **Отказ.** `CPUS_UNLOCK_WORKSTATION` без сессии настроенного
-     пользователя, ошибка WTS-вызова, нечитаемая конфигурация или
-     `Disabled` → `off`: ни плитки, ни потока, ни сети,
-     `GetCredentialCount` = 0. В журнале
+1. LogonUI creates the provider and calls `SetUsageScenario`. `CPUS_LOGON` and
+   `CPUS_UNLOCK_WORKSTATION` are supported, the rest get `E_NOTIMPL`. Windows
+   11 also calls `CPUS_LOGON` after `LockWorkStation`, so the scenario is not
+   enough: before the thread starts, the pure function
+   `gate::decide_mode(scenario, has_session, uptime, wts_query_ok)` picks the
+   mode.
+   - **User session.** `WTSEnumerateSessionsW` +
+     `WTSQuerySessionInformationW` look for any session of the configured
+     account in any state (Active, Disconnected, ...); session 0 and empty
+     names are ignored. Only the user name is compared, case-insensitively:
+     the WTS domain (NetBIOS, full name, Microsoft account) may differ from the
+     configured one, and a needless refusal is safer than a needless logon. A
+     session means `unlock` mode regardless of uptime. No session and uptime
+     under 10 minutes means `logon`.
+   - **Refusal.** `CPUS_UNLOCK_WORKSTATION` without the configured user's
+     session, a failed WTS call, unreadable config or `Disabled` gives `off`:
+     no tile, no thread, no network, `GetCredentialCount` = 0. The log says
      `scenario cpus=logon mode=off reason=...`.
-2. Провайдер запускает **один** фоновый поток (`CreateThread`, не UI-поток).
-   Он читает конфигурацию и секрет, затем циклически выполняет
+2. The provider starts **one** background thread (`CreateThread`, not the UI
+   thread). It reads config and secret, then loops
    `POST /v1/challenge` → `POST /v1/claim`.
-   - **logon:** `"purpose":"logon"`, опрос каждые 2 секунды без
-     `waitSeconds`, бюджет 90 секунд от загрузки провайдера.
-   - **unlock:** `"purpose":"unlock"` и `"waitSeconds":25` (long-poll), без
-     бюджета — цикл живёт, пока провайдер не остановлен. Отказ сервера
-     (`denied`) сразу начинает следующий раунд: паузу даёт сам long-poll.
-     Раунд короче 2 секунд (сервер не держит long-poll) добирается до этого
-     минимума, чтобы не крутить поток на каждый мгновенный `denied`.
-     Ошибка сети, `429` или `5xx` — пауза 5/10/20/30 секунд (backoff,
-     насыщается на 30). Остальные HTTP-статусы — остановка (fail closed).
-   WinHTTP-таймауты 2/2/4/4 с; у unlock-claim receive timeout 35 секунд
-   (больше `waitSeconds`). `WINHTTP_ACCESS_TYPE_NO_PROXY`, без редиректов и
-   cookie. Для `https://` минимальная версия TLS — 1.2 (WinHTTP
-   `WINHTTP_OPTION_SECURE_PROTOCOLS`, TLS 1.2 | 1.3), сертификат проверяется
-   системно; pinning не делается, plain `http://` в LAN разрешён.
-3. Ответ `/v1/claim` проверяется по HMAC со своим nonce, `granted` и
-   **purpose**; только `granted:true` с валидным MAC нужного назначения
-   «взводит» плитку и один раз вызывает `CredentialsChanged`. MAC для
-   другого purpose отвергается.
-4. Остановка. `UnAdvise`, смена сценария и сериализация увеличивают
-   `cancel_generation`; поток проверяет его до и после каждого запроса.
-   Unlock-claim выполняется на отдельном короткоживущем потоке с
-   закреплённым модулем: воркер перестаёт ждать long-poll в течение ~100 мс,
-   а сам запрос ограничен receive timeout. Закрывать WinHTTP-хендл
-   синхронного запроса из другого потока нельзя (документированная гонка),
-   поэтому запрос просто доигрывается и ничего не может взвести.
-5. `GetCredentialCount` → `1`, default `0`, `autoLogonWithDefault = TRUE`;
-   LogonUI сразу вызывает `GetSerialization`.
-6. `GetSerialization` расшифровывает DPAPI-блоб в этот момент, собирает
-   `KERB_INTERACTIVE_UNLOCK_LOGON` (`.\<user>`; для
-   `CPUS_UNLOCK_WORKSTATION` — `KERB_WORKSTATION_UNLOCK_LOGON`), при
-   необходимости `CredProtect`, затирает пароль `SecureZeroMemory` и
-   возвращает `CPGSR_RETURN_CREDENTIAL_FINISHED`.
-7. `ReportResult` с ошибкой увеличивает `FailCount`; на третьем —
-   `Disabled=1`, после чего провайдер не делает ничего (ни сети, ни плитки)
-   до переустановки. В обоих режимах.
+   - **logon:** `"purpose":"logon"`, polls every 2 s without `waitSeconds`,
+     budget 90 s from provider load.
+   - **unlock:** `"purpose":"unlock"` and `"waitSeconds":25` (long-poll), no
+     budget: the loop lives until the provider stops. A server `denied` starts
+     the next round at once; the long-poll is the pause. A round shorter than
+     2 s (the server did not hold the long-poll) is padded to 2 s so the thread
+     does not spin on instant `denied`. Network errors, `429` or `5xx` back
+     off 5/10/20/30 s (saturating at 30). Any other status stops the loop
+     (fail closed).
+   WinHTTP timeouts are 2/2/4/4 s; the unlock claim has a 35 s receive timeout
+   (above `waitSeconds`). `WINHTTP_ACCESS_TYPE_NO_PROXY`, no redirects, no
+   cookies. For `https://` the minimum is TLS 1.2
+   (`WINHTTP_OPTION_SECURE_PROTOCOLS`, TLS 1.2 | 1.3) with system certificate
+   checks and no pinning; plain `http://` on the LAN is allowed.
+3. The `/v1/claim` answer is checked by HMAC with its own nonce, `granted` and
+   **purpose**. Only `granted:true` with a valid MAC of the right purpose arms
+   the tile and calls `CredentialsChanged` once. A MAC for another purpose is
+   rejected.
+4. Stopping: `UnAdvise`, a scenario change and serialization bump
+   `cancel_generation`; the thread checks it before and after each request.
+   The unlock claim runs on a separate short-lived thread with the module
+   pinned: the worker stops waiting for the long-poll within about 100 ms, and
+   the request itself is bounded by the receive timeout. Closing a WinHTTP
+   handle of a synchronous request from another thread is a documented race,
+   so the request just runs out and cannot arm anything.
+5. `GetCredentialCount` returns `1`, default `0`, `autoLogonWithDefault =
+   TRUE`; LogonUI calls `GetSerialization` at once.
+6. `GetSerialization` decrypts the DPAPI blob at that moment, builds
+   `KERB_INTERACTIVE_UNLOCK_LOGON` (`.\<user>`; `KERB_WORKSTATION_UNLOCK_LOGON`
+   for `CPUS_UNLOCK_WORKSTATION`), calls `CredProtect` if needed, wipes the
+   password with `SecureZeroMemory` and returns
+   `CPGSR_RETURN_CREDENTIAL_FINISHED`.
+7. A failed `ReportResult` increments `FailCount`; the third sets
+   `Disabled=1`, and the provider does nothing (no network, no tile) until
+   reinstalled. Same in both modes.
 
-## Файлы
+The provider CLSID is fixed: `{9459CCEA-4CCC-4435-89BF-E0E132E0C27F}`.
+Changing it means editing every script and the test.
 
-| файл | назначение |
-|---|---|
-| `packages/rust/wakegrant-protocol/` | переносимый слой (общий с сервисом): `serde`/`serde_json`, `base64`, HMAC-сообщения, проверка MAC; конфиг провайдера — `crates/provider/src/config.rs` |
-| `crates/provider/src/provider.rs` | `ICredentialProvider`, общее состояние `Session`, бюджет |
-| `crates/provider/src/gate.rs` | режим `logon`/`unlock`/`off` по WTS-сессии, аптайму и сценарию |
-| `crates/provider/src/credential.rs` | плитка, `GetSerialization`, `ReportResult`, `GetUserSid` |
-| `crates/provider/src/worker.rs` | единственный фоновый поток challenge/claim, long-poll и прерывание |
-| `crates/provider/src/config.rs` | реестр, DPAPI, `FailCount`/`Disabled` |
-| `crates/provider/src/http.rs`, `log.rs` | WinHTTP, журнал; HMAC — из crates.io |
-| `crates/provider/src/kerb.rs` | упаковка `KERB_INTERACTIVE_UNLOCK_LOGON` (MIT, см. `THIRD-PARTY-NOTICES.md`) |
-| `crates/provider/src/dll.rs` | `DllGetClassObject`, `DllCanUnloadNow` |
-| `crates/provider/src/bindings.rs`, `crates/*/bindings.txt` | сгенерированные Win32-привязки и их фильтры |
-| `regen-bindings.sh` | перегенерация `bindings.rs` (вручную, не в сборке) |
-| `crates/cp-selftest/` | `cp-selftest.exe`: загрузка провайдера вне LogonUI |
-| `install.ps1`, `set-secret.ps1`, `uninstall.ps1`, `status.ps1` | установка и обслуживание |
-| `build.sh`, `run-tests.sh`, `pe_artifacts.py` | сборка Bazel, host-тесты и проверка PE |
-| `VERSION`, `publish-oci.sh`, `fetch.sh` | версия и публикация/получение OCI-артефакта |
+## Configuration
 
-CLSID провайдера (зафиксирован, менять нельзя без правки всех скриптов и
-теста): `{9459CCEA-4CCC-4435-89BF-E0E132E0C27F}`.
+Registry `HKLM\SOFTWARE\Home\KompLogon` (x64): `ServiceUrl`
+(`http://host:port[/path]` of wakegrant), `Machine` (`^[a-z0-9-]{1,32}$`),
+`UserName`, `Domain` (`.` for a local account), `Disabled` (DWORD, `1`
+disables), `FailCount` (DWORD, set by the provider). `Disabled` is read before
+everything else, so `1` switches the provider off even if the other values
+are broken; a missing `Disabled`/`FailCount` does not.
 
-## Конфигурация
+The secret `C:\ProgramData\Home\KompLogon\secret.bin` is machine-scope DPAPI
+(`CRYPTPROTECT_LOCAL_MACHINE`) with the fixed entropy `home-komp-logon-v1`.
+Decrypted it is `{"version":1,"password":"…","key":"<base64 32 bytes>"}`.
+Directory and file: full access for System and Administrators, nobody else.
 
-Реестр `HKLM\SOFTWARE\Home\KompLogon` (x64):
+## Build (macOS/Linux, no Visual Studio)
 
-| значение | тип | смысл |
-|---|---|---|
-| `ServiceUrl` | REG_SZ | `http://host:port[/path]` сервиса wakegrant |
-| `Machine` | REG_SZ | `<machine>` (`^[a-z0-9-]{1,32}$`) |
-| `UserName` | REG_SZ | локальная учётная запись, например `<user>` |
-| `Domain` | REG_SZ | `.` для локальной учётной записи |
-| `Disabled` | DWORD | `1` — провайдер неактивен; отсутствует = `0` |
-| `FailCount` | DWORD | счётчик неудачных входов, ставит сам провайдер; отсутствует = `0` |
-
-`Disabled` проверяется раньше остальных значений: при `1` провайдер
-выключается, даже если `ServiceUrl` или имена в реестре испорчены. Отсутствие
-`Disabled`/`FailCount` провайдер не выключает.
-
-Секрет `C:\ProgramData\Home\KompLogon\secret.bin` — DPAPI в машинной
-области (`CRYPTPROTECT_LOCAL_MACHINE`) с фиксированной энтропией
-`home-komp-logon-v1`. После расшифровки это JSON
-`{"version":1,"password":"…","key":"<base64 32 байта>"}`. Каталог и файл:
-System + Administrators полный доступ, больше никого.
-
-## Сборка (macOS/Linux, без Visual Studio)
-
-Провайдер — Rust: `rules_rust` собирает `x86_64-pc-windows-gnu`, линкует
-герметичный zig 0.14.1 `cc_toolchain` из `MODULE.bazel` (mingw-w64/UCRT,
-статический CRT). Windows SDK, Visual Studio и отдельный mingw-тулчейн не
-нужны; Bazel и Bazelisk — корневой build contract репозитория. Bazelisk ставит
-`mise install` (скрипты находят его в `PATH`), либо задаётся `BAZELISK`.
+`rules_rust` builds `x86_64-pc-windows-gnu` and links with the hermetic zig
+0.14.1 `cc_toolchain` from `MODULE.bazel` (mingw-w64/UCRT, static CRT). No
+Windows SDK, Visual Studio or separate mingw is needed; Bazelisk comes from
+`mise install` (or set `BAZELISK`).
 
 ```bash
-solutions/windows-logon-provider/build.sh         # out/HomeKompLogon.dll, out/cp-selftest.exe
-solutions/windows-logon-provider/run-tests.sh     # host-тесты, rustfmt/clippy (host и Windows)
+solutions/windows-logon-provider/build.sh
+solutions/windows-logon-provider/run-tests.sh
 ```
 
-`build.sh` собирает цель
-`//solutions/windows-logon-provider/crates/provider:provider` под платформой
-`//platform/bazel/windows:x86_64_windows`, копирует артефакты и делает PE
-воспроизводимым (обнуляет TimeDateStamp). Затем `pe_artifacts.py` проверяет,
-что DLL экспортирует ровно `DllGetClassObject` и `DllCanUnloadNow` и
-импортирует только системные библиотеки (KERNEL32, ntdll, advapi32,
-combase, oleaut32, rpcrt4, crypt32, secur32, shlwapi, userenv,
-winhttp, ws2_32, wtsapi32, bcryptprimitives и api-ms-win-*); всё остальное —
-ошибка.
-Проверка не требует Windows-тулчейна на хосте.
+`build.sh` builds `//solutions/windows-logon-provider/crates/provider:provider`
+for `//platform/bazel/windows:x86_64_windows`, writes `out/HomeKompLogon.dll`
+and `out/cp-selftest.exe`, and makes the PE reproducible (zero TimeDateStamp).
+`pe_artifacts.py` then checks that the DLL exports exactly `DllGetClassObject`
+and `DllCanUnloadNow` and imports only system libraries (KERNEL32, ntdll,
+advapi32, combase, oleaut32, rpcrt4, crypt32, secur32, shlwapi, userenv,
+winhttp, ws2_32, wtsapi32, bcryptprimitives and api-ms-win-*). This needs no
+Windows toolchain on the host.
 
-`run-tests.sh` запускает `bazel test //solutions/windows-logon-provider/...`:
-переносимые protocol-векторы и безопасное ядро провайдера на host, плюс
-rustfmt/clippy для host- и Windows-целей (aspect переключается на Windows
-платформу, поэтому проверяется настоящий `#[cfg(windows)]`-код).
+`run-tests.sh` runs `bazel test //solutions/windows-logon-provider/...`: the
+portable protocol vectors and the safe provider core on the host, plus
+rustfmt/clippy for host and Windows targets (the aspect switches to the
+Windows platform, so real `#[cfg(windows)]` code is checked).
 
-`out/cp-selftest.exe` загружает провайдера по CLSID (или из DLL рядом с exe,
-если он ещё не зарегистрирован) и печатает число полей и плиток. Он запускает
-и сразу останавливает фоновый поток, поэтому проверять им стоит только когда
-грант не ожидается.
+`out/cp-selftest.exe` loads the provider by CLSID (or from the DLL next to
+it if not registered yet) and prints the number of fields and tiles. It starts
+and immediately stops the background thread, so use it only when no grant is
+expected.
 
-### Win32-привязки
+### Win32 bindings
 
-Переносимый слой использует стандартный стек (решение 40): `serde` и
-`serde_json` с `deny_unknown_fields`, `base64`, `thiserror`, `http::Uri`
-и `home-secret` (zeroizing-пароль и redacted `Debug`). Собственных
-JSON/base64/ошибочных типов в решении нет.
+The portable layer uses the standard stack (decision 40): `serde`/`serde_json`
+with `deny_unknown_fields`, `base64`, `thiserror`, `http::Uri` and
+`home-secret` (zeroizing password, redacted `Debug`).
 
-`crates/*/src/bindings.rs` сгенерированы `windows-bindgen 0.63.0` из фильтров
-`crates/*/bindings.txt` (`--no-comment --implement`); поэтому для Win32
-достаточно `windows-core` и `windows-link`, без крейта `windows`. Генерация не
-входит в сборку. После изменения фильтров:
+`crates/*/src/bindings.rs` are generated by `windows-bindgen 0.63.0` from the
+`crates/*/bindings.txt` filters (`--no-comment --implement`), so Win32 needs
+only `windows-core` and `windows-link`, not the `windows` crate. Generation is
+not part of the build. After changing a filter run
+`solutions/windows-logon-provider/regen-bindings.sh`: it builds the pinned
+bindgen in a temporary cargo project, rewrites both `bindings.rs` and runs
+`rustfmt`. Commit them with the filters.
 
-```bash
-solutions/windows-logon-provider/regen-bindings.sh
-```
+## Publishing and installing from GHCR
 
-Скрипт собирает pinned bindgen во временном cargo-проекте, перезаписывает оба
-`bindings.rs` и прогоняет `rustfmt`; файлы коммитятся вместе с фильтрами.
-
-## Публикация и установка из GHCR
-
-Версию вычисляет CI: `VERSION` хранит базу major.minor, patch — число
-коммитов юнита (`platform/ci/version.mjs`, решение 60). Любое изменение путей провайдера,
-общих `Cargo.lock`/`Cargo.toml`/`crate-universe.lock`, используемых крейтов
-`packages/rust/*` или тулчейнов Windows/zig попадает в PR CI: юнит
-`logon-provider` собирает DLL и `cp-selftest`, гоняет `run-tests.sh`,
-проверки `pe_artifacts.py` и `SHA256SUMS`. На push в `develop` job `native`
-в `deploy-home` собирает юнит заново и публикует теги `<version>`/`sha-<12>` с
-provenance. Каждое смерженное изменение юнита — релиз. Публичный
-OCI-артефакт:
+CI computes the version: `VERSION` holds major.minor, the patch is the unit's
+commit count (`platform/ci/version.mjs`, decision 60). Any change to the
+provider paths, the shared `Cargo.lock`/`Cargo.toml`/`crate-universe.lock`,
+used `packages/rust/*` crates or the Windows/zig toolchains runs PR unit
+`logon-provider`: DLL and `cp-selftest` build, `run-tests.sh`,
+`pe_artifacts.py` and `SHA256SUMS`. On push to `develop` job `native` of
+`deploy-home` rebuilds and publishes tags `<version>` and `sha-<12>` with
+provenance. Every merged change of the unit is a release:
 
 ```text
 ghcr.io/proflyder/windows-logon-provider:<version>
-ghcr.io/proflyder/windows-logon-provider:sha-<12 hex коммита>
+ghcr.io/proflyder/windows-logon-provider:sha-<12 hex of the commit>
 ```
 
-Тип артефакта — `application/vnd.<owner>.windows-logon-provider.v1`; файлы:
-`HomeKompLogon.dll`, `cp-selftest.exe` и `SHA256SUMS`. Тег `<version>` неизменяем по содержимому: повторная публикация
-с тем же `SHA256SUMS` — успешный no-op, с другим — ошибка. Provenance attestation создаётся для digest
-опубликованного артефакта (`push-to-registry`) и для файла DLL.
+Artifact type `application/vnd.<owner>.windows-logon-provider.v1`; files
+`HomeKompLogon.dll`, `cp-selftest.exe`, `SHA256SUMS`. A `<version>` tag is
+content-immutable: republishing with the same `SHA256SUMS` is a no-op, with a
+different one an error. Provenance attestations cover the artifact digest
+(`push-to-registry`) and the DLL file.
 
-Оператор на Mac/Linux получает артефакт по версии или digest:
+The operator fetches by version or (preferred) digest; `oras` and an
+authenticated `gh` come from `mise install`:
 
 ```bash
-# нужны oras и авторизованный gh (оба — из `mise install`)
 solutions/windows-logon-provider/fetch.sh <version>
-solutions/windows-logon-provider/fetch.sh sha256:<digest>   # рекомендуемый pin
+solutions/windows-logon-provider/fetch.sh sha256:<digest>
 ```
 
-`fetch.sh` делает `oras pull` во временный каталог, проверяет `SHA256SUMS`
-(`sha256sum -c` / `shasum -a 256 -c`) и provenance через
-`gh attestation verify ... --owner <owner>` (owner берётся из имени пакета).
-Любое расхождение, отсутствие инструмента или неудачная аттестация — ненулевой
-код. В конце печатается разрешённый digest; каталог с файлами сохраняется.
+`fetch.sh` runs `oras pull` into a temp directory, checks `SHA256SUMS` and
+provenance with `gh attestation verify ... --owner <owner>` (owner from the
+package name). Any mismatch, missing tool or failed attestation exits
+non-zero. It prints the resolved digest and keeps the directory.
 
-Пакет GHCR создаётся первым publish. Если он оказался приватным (типично для
-нового пакета), один раз в GitHub UI: **профиль владельца → Packages →
-`windows-logon-provider` → Package settings → Danger Zone → Change
-visibility → Public**. После этого анонимный `oras pull` работает без
-токена.
+The first publish creates the GHCR package. If it is private (usual for a new
+package), make it public once in the GitHub UI (owner profile, Packages,
+`windows-logon-provider`, Package settings, Change visibility); anonymous
+`oras pull` then works.
 
-Установка (PowerShell от администратора; `out` — распакованный артефакт):
+Install from an elevated PowerShell (`out` is the unpacked artifact). The
+password is asked interactively; the key goes in as one line on stdin:
 
 ```powershell
 cd solutions\windows-logon-provider
 powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 `
     -ServiceUrl 'http://192.0.2.10:8080' `
     -Machine '<machine>' -UserName '<user>'
-
-# пароль спрашивается интерактивно, ключ — одной строкой в stdin
 'BASE64KEY' | powershell -NoProfile -ExecutionPolicy Bypass -File set-secret.ps1
-
 powershell -NoProfile -ExecutionPolicy Bypass -File status.ps1
 ```
 
-`install.ps1` требует `-ServiceUrl`, `-Machine` и `-UserName`: значения
-приходят от проекта при установке, а не из решения. Скрипт копирует DLL в
-`C:\Program Files\Home\KompLogon\`, ставит ACL (System/Administrators —
-запись, Users — чтение/запуск), пишет конфигурацию, регистрирует
-`HKLM\SOFTWARE\Classes\CLSID\{…}\InprocServer32`
-(`ThreadingModel = Apartment`, это и есть машинная часть `HKCR`) и ключ в
+`install.ps1` requires `-ServiceUrl`, `-Machine` and `-UserName`. It copies the
+DLL to `C:\Program Files\Home\KompLogon\`, sets ACLs (write for
+System/Administrators, read/execute for Users), writes the config, registers
+`HKLM\SOFTWARE\Classes\CLSID\{…}\InprocServer32` (`ThreadingModel =
+Apartment`, the machine part of `HKCR`) and the key under
 `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{…}`.
-Других провайдеров и фильтры скрипт не трогает и не регистрирует.
+It does not touch other providers or filters.
 
-Удаление (регистрации снимаются сразу, без перезагрузки; логи остаются):
+`uninstall.ps1` removes the registrations at once, without a reboot; logs
+stay.
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File uninstall.ps1
-```
+## Updates
 
-## Обновление
+New releases apply at the next boot; LogonUI holds the DLL, so there is no hot
+swap. `bulb-engine` with `[update] logon_provider = true` (user) drops a
+verified `HomeKompLogon.dll` and `staged.json` (`version`, `sha256`) into
+`C:\ProgramData\Home\KompLogon\staged` (Users have Modify only there).
+`install.ps1` registers the task `HomeKompLogonApplyStaged` (SYSTEM,
+`AtStartup` with a 2-minute delay, up to 6 retries 10 minutes apart) that runs
+`apply-staged.ps1`:
 
-Новые релизы ставятся при следующей загрузке, горячей замены нет: DLL
-держит LogonUI. `bulb-engine` с `[update] logon_provider = true` (пользователь)
-кладёт проверенный `HomeKompLogon.dll` и `staged.json` (`version`, `sha256`)
-в `C:\ProgramData\Home\KompLogon\staged` (у `Users` право Modify только на
-этот каталог). `install.ps1` регистрирует задачу `HomeKompLogonApplyStaged`
-(SYSTEM, `AtStartup` с задержкой 2 минуты, до 6 повторов через 10 минут),
-которая запускает `apply-staged.ps1`:
+1. The tag in `staged.json` must be `X.Y.Z`.
+2. If `installed.json` next to the DLL has a higher version, it is a
+   downgrade: the staged files are deleted and the DLL stays.
+3. It waits up to 15 minutes for GHCR (the network comes up late after boot).
+4. It rereads `SHA256SUMS` of that tag from GHCR over HTTPS and checks the
+   blob digest against the manifest; the staged DLL must match both it and
+   `staged.json`, so a file planted by the user fails.
+5. Provenance: `bulb-engine.exe verify-release <dll> --name HomeKompLogon.dll`
+   from the install directory (`install.ps1` copies the exe there from
+   `-EnginePath`, default `%LOCALAPPDATA%\Programs\Bulb`; only SYSTEM and
+   administrators can write there). It checks the Sigstore signature,
+   certificate and statement (see the `bulb-engine` README). No exe or a
+   non-zero exit cancels the install. The exe copy is refreshed only by
+   rerunning `install.ps1`, so machines installed before this check refuse
+   until then.
+6. The current DLL is renamed to `.old` (Windows allows renaming a loaded
+   module), the new one copied and its hash checked; on error the old one comes
+   back. The version goes to `installed.json`.
+7. The staged files are deleted; log in `C:\ProgramData\Home\KompLogon\update.log`.
 
-1. тег из `staged.json` должен быть `X.Y.Z`;
-2. если в `installed.json` рядом с DLL записана версия выше staged, это
-   даунгрейд: staged-файлы удаляются, DLL не трогается;
-3. скрипт ждёт GHCR до 15 минут (сеть после загрузки поднимается не сразу);
-4. `SHA256SUMS` этого тега заново читается из GHCR по HTTPS, digest blob
-   сверяется с манифестом; staged DLL должна совпасть и с ним, и с
-   `staged.json` — подложенный пользователем файл не пройдёт;
-5. provenance: `bulb-engine.exe verify-release <dll> --name HomeKompLogon.dll`
-   из каталога установки (`install.ps1` копирует туда exe из
-   `-EnginePath`, по умолчанию `%LOCALAPPDATA%\Programs\Bulb`; каталог
-   пишут только SYSTEM и администраторы). Exe проверяет Sigstore-подпись,
-   сертификат и statement (см. README `bulb-engine`, «Проверка
-   provenance»). Нет exe или он вернул не 0 — установка отменяется. Копия
-   exe в каталоге установки обновляется только повторным `install.ps1`;
-6. текущий DLL переименовывается в `.old` (Windows разрешает переименовать
-   загруженный модуль), копируется новый, проверяется его хеш; при ошибке
-   возвращается прежний; версия пишется в `installed.json`;
-7. staged-файлы удаляются, журнал — `C:\ProgramData\Home\KompLogon\update.log`.
+Manually: `bulb-engine update`, then reboot, or as administrator
+`Start-ScheduledTask HomeKompLogonApplyStaged` and sign out.
 
-`bulb-engine` выполняет ту же проверку provenance перед заменой своего exe и
-перед staging DLL.
+## Log
 
-Машины, поставленные до этой проверки, без `bulb-engine.exe` в
-`C:\Program Files\Home\KompLogon`: `apply-staged.ps1` отказывает до
-повторного запуска `install.ps1`.
-
-Вручную: `bulb-engine update`, затем перезагрузка или от администратора
-`Start-ScheduledTask HomeKompLogonApplyStaged` и выход из сеанса.
-
-## Журнал
-
-`C:\ProgramData\Home\KompLogon\logon.log`, добавление строк, ротация при
-256 КиБ в `logon.log.1` (одно поколение). Формат:
+`C:\ProgramData\Home\KompLogon\logon.log`, append-only, rotated at 256 KiB to
+`logon.log.1` (one generation):
 
 ```
-2026-11-03T21:44:12.123Z pid=912 tid=913 provider_load
 2026-11-03T21:44:12.128Z pid=912 tid=913 scenario cpus=logon mode=logon
 2026-11-03T21:44:12.130Z pid=912 tid=1204 worker phase=start mode=logon budget_ms=90000
 2026-11-03T21:44:12.400Z pid=912 tid=1204 grant result=granted purpose=logon grant_id=… ms=41 elapsed_ms=270
 2026-11-03T21:44:12.401Z pid=912 tid=1204 armed ok=1
 2026-11-03T21:44:12.520Z pid=912 tid=913 serialization elapsed_ms=3
 2026-11-03T21:44:13.900Z pid=912 tid=913 report_result status=success
-2026-11-03T22:10:00.100Z pid=912 tid=913 scenario cpus=logon mode=unlock
-2026-11-03T22:10:00.102Z pid=912 tid=1209 worker phase=start mode=unlock wait_s=25
-2026-11-03T22:10:31.500Z pid=912 tid=1209 grant result=granted purpose=unlock grant_id=… ms=25031 elapsed_ms=31320
-2026-11-03T22:10:31.501Z pid=912 tid=1209 armed ok=1
-2026-11-03T22:10:31.600Z pid=912 tid=913 worker phase=armed
-2026-11-03T22:12:05.000Z pid=912 tid=913 cancel reason=unadvise
-2026-11-03T22:12:05.050Z pid=912 tid=1211 worker phase=cancelled
 ```
 
-События: `provider_load/unload`, `scenario`, `worker`, `config`, `secret`,
-`http`, `challenge`, `claim`, `grant`, `armed`, `cancel`, `serialization`,
-`serialization_config`, `serialization_secret`, `report_result`. События
-идут через `tracing`, но строку рендерит провайдерский слой в Win32-писатель:
-формат, ротация и отсутствие stderr — часть контракта LogonUI. В режиме
-`unlock` отказы (`denied`) не пишутся — за ночь их были бы тысячи; ошибки
-пишутся с подавлением повторов, остановка и `grant result=granted
-purpose=unlock` — всегда. Пароль, ключ и MAC в журнал не попадают; все
-значения очищаются от управляющих символов.
+Events go through `tracing`, but the provider layer renders the line into a
+Win32 writer: the format, rotation and no stderr are part of the LogonUI
+contract. In `unlock` mode `denied` is not logged (thousands per night); errors
+are logged with repeat suppression; stop and `grant result=granted
+purpose=unlock` always are. Password, key and MAC never reach the log, and
+every value is stripped of control characters.
 
-## Ограничения
+## Limits
 
-- Режим `logon` опрашивает каждые 2 с: до ~45 пар challenge/claim за 90 с,
-  в пределах лимита сервиса 60/мин на машину и на IP. На `429` или `5xx`
-  провайдер отступает на 4 с и продолжает.
-- Режим `unlock` держит long-poll по 25 с (около 2–3 challenge в минуту), пока
-  провайдер жив. Если провайдера остановили, пока запрос в полёте, поток
-  запроса доигрывает не дольше receive timeout (35 с), ничего не взводит и не
-  держит DLL: модуль закреплён до его завершения.
-- `SetUsageScenario` не блокирует вход: `CPUS_LOGON` без сессии настроенного
-  пользователя требует аптайма меньше 10 минут; `CPUS_UNLOCK_WORKSTATION` без
-  такой сессии ничего не делает (без сети и плитки).
-- `Disabled` снимается только переустановкой (`install.ps1` сбрасывает
-  `FailCount` и `Disabled`) или правкой реестра.
-- Выключение провайдера не влияет на обычный вход по PIN.
+- `logon` polls every 2 s: up to about 45 challenge/claim pairs in 90 s, within
+  the service limit of 60/min per machine and per IP. On `429` or `5xx` it
+  backs off 4 s and continues.
+- `unlock` holds 25 s long-polls (2 or 3 challenges a minute) while the
+  provider lives. If the provider stops mid-request, the request thread runs at
+  most the 35 s receive timeout, arms nothing and keeps the DLL pinned until
+  it ends.
+- `SetUsageScenario` never blocks logon: `CPUS_LOGON` without the user's
+  session needs uptime under 10 minutes; `CPUS_UNLOCK_WORKSTATION` without one
+  does nothing.
+- Only a reinstall (`install.ps1` resets `FailCount` and `Disabled`) or a
+  registry edit clears `Disabled`.
+- Disabling the provider does not affect the normal PIN logon.
 
-## Лицензия
+## License
 
-Собственный код — под лицензией репозитория. Файлы, производные от
-Microsoft Windows-classic-samples (MIT), сохраняют уведомление об авторских
-правах; полный текст — `THIRD-PARTY-NOTICES.md`.
+Own code is under the repository license. Files derived from Microsoft
+Windows-classic-samples (MIT) keep their copyright notice; full text in
+`THIRD-PARTY-NOTICES.md`.

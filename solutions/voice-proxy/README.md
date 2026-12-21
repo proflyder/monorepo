@@ -76,23 +76,24 @@ set (NBSP, U+202F, NEL, ideographic space).
 When `VOICE_HA_URL`+token **and** `VOICE_GATEWAY_URL`+token are all
 present, each chat turn is routed before the assistant:
 
-1. the cancel guard answers `" "` locally and returns — no HA read, no gateway
+1. the cancel guard answers `" "` locally and returns: no HA read, no gateway
    call, no upstream turn;
 2. only a plain final user message is routed (a tool result, an assistant
    message or a multi-part content array is forwarded unchanged);
 3. the profile is read from `VOICE_PROFILE_ENTITY` and mapped after
    NFKC + Unicode case folding (`work|рабочий|рабочий профиль` → `work`,
-   `personal|личный|личный профиль` → `personal`);
+   `personal|личный|личный профиль` → `personal`; the Russian values are the HA
+   `input_select` options);
 4. `POST /v1/voice/utterance` asks the gateway where the phrase belongs.
 
 | Profile read | Gateway | Result |
 |---|---|---|
-| failed / unmapped | not called | `Не могу подтвердить профиль.` — fail-closed for every profile |
-| any | error | `work`: `Сервер агентов недоступен.`; `personal`: forwarded to the personal instance |
+| failed / unmapped | not called | «Не могу подтвердить профиль.» (cannot confirm the profile), fail closed for every profile |
+| any | error | `work`: «Сервер агентов недоступен.» (agent server unavailable); `personal`: forwarded to the personal instance |
 | any | `route=assistant` | forwarded to the profile's instance unchanged |
 | any | `route=bb` with `ok:true`, `threadId`, `afterSeq` | ack spoken locally, the assistant is never called, final answer announced later |
 | any | `route=local` | the gateway phrase is spoken locally |
-| any | unknown route or `ok:false` | `Сервер агентов недоступен.` — never forwarded |
+| any | unknown route or `ok:false` | «Сервер агентов недоступен.», never forwarded |
 
 An acknowledgement is always shaped with `EnsureNotQuestion`, because HA
 starts continued conversation when a reply ends with `?`.
@@ -134,8 +135,8 @@ A routed `bb` turn is polled in the background for up to
 (25 s) long-poll and a `VOICE_RESULT_RETRY` (2 s) pause after a gateway
 error. A timeout, a gateway error or a still-running turn speaks nothing.
 
-An empty successful answer becomes `Готово.`; an explicitly `failed` turn
-becomes `Агент завершил работу с ошибкой.` The text is sanitised and shortened
+An empty successful answer becomes «Готово.» (done); an explicitly `failed`
+turn becomes «Агент завершил работу с ошибкой.» (the agent failed). The text is sanitised and shortened
 (`VOICE_ANNOUNCE_MAX_CHARS`, 200 runes). A question keeps its trailing
 `?` and prefers the last question sentence when the answer is too long.
 
@@ -175,7 +176,7 @@ back to the consumer. When enqueueing fails the answer is announced directly.
 * an event older than the TTL (3 h) is acked `ACK_OUTCOME_SKIPPED/stale`
   without speaking;
 * an answer that waited more than 2 minutes is prefixed
-  `Пока вас не было: `;
+  «Пока вас не было: » (while you were away);
 * after a successful announcement the consumer waits up to 10 s for the station
   to report busy, then up to 180 s for it to become idle, and only then acks
   `ACK_OUTCOME_DELIVERED` (detail `idle_timeout` if it never settled);
