@@ -38,13 +38,13 @@ bt_test_clear() {
   [ -e "$bt_test_dir/bt-reserved" ] || [ -L "$bt_test_dir/bt-reserved" ] ||
     [ -e "$bt_test_owner" ] || [ -L "$bt_test_owner" ] ||
     [ -e "$bt_test_owner.pending" ] || [ -L "$bt_test_owner.pending" ] || return 0
-  echo 'Bluetooth тестового экземпляра не восстановлен: выполните test-stop' >&2
+  echo 'Bluetooth of the test instance is not restored: run test-stop' >&2
   return 1
 }
 
 bt_test_ctl() {
   if [ "$0" != "$bt_test_dir/ctl.sh" ] || ! bt_test_dir_trusted; then
-    echo 'bt-restore: требуется отдельный ctl.sh в закрытом тестовом каталоге' >&2
+    echo 'bt-restore: needs a separate ctl.sh in a private test directory' >&2
     return 1
   fi
   bt_owner=$bt_test_owner
@@ -108,7 +108,7 @@ bt_no_lock() {
   bt_lock_uid=$(id -u) || return 1
   if [ "$(file_owner "$bt_owner" 2>/dev/null)" = "$bt_lock_uid" ] ||
     [ "$(file_owner "$bt_owner.pending" 2>/dev/null)" = "$bt_lock_uid" ]; then
-    bt_error 'для возврата владения нужен flock'
+    bt_error 'returning ownership needs flock'
   fi
 }
 
@@ -224,7 +224,7 @@ stop_service_locked() {
   rm -f "$D/.pulsar-daemon"
 }
 
-bt_error() { echo "bt-restore: $* (снимок сохранён в $bt_owner)" >&2; return 1; }
+bt_error() { echo "bt-restore: $* (snapshot kept in $bt_owner)" >&2; return 1; }
 
 bt_effective_uid() { awk '$1 == "Uid:" { print $3; exit }' "$1/status" 2>/dev/null; }
 
@@ -251,11 +251,11 @@ bt_bluez_owner() {
 }
 
 bt_pin_bluez() {
-  bt_bluez=$(bt_bluez_owner) || bt_error 'не удалось определить владельца org.bluez'
+  bt_bluez=$(bt_bluez_owner) || bt_error 'cannot determine the org.bluez owner'
 }
 
 bt_same_bluez() {
-  [ "$(bt_bluez_owner)" = "$bt_bluez" ] || bt_error 'владелец org.bluez сменился или недоступен'
+  [ "$(bt_bluez_owner)" = "$bt_bluez" ] || bt_error 'the org.bluez owner changed or is unavailable'
 }
 
 bt_restore_flag() {
@@ -263,7 +263,7 @@ bt_restore_flag() {
   [ "$2" = 0 ] || bt_value=true
   dbus-send --system --print-reply --reply-timeout=2000 "--dest=$bt_bluez" /org/bluez/hci0 \
     org.freedesktop.DBus.Properties.Set string:org.bluez.Adapter1 "string:$1" \
-    "variant:boolean:$bt_value" >/dev/null || bt_error "не удалось вернуть $1"
+    "variant:boolean:$bt_value" >/dev/null || bt_error "cannot restore $1"
 }
 
 bt_read_owner() {
@@ -272,23 +272,23 @@ bt_read_owner() {
   bt_uid=$(id -u) || return 1
   if ! bt_meta=$(file_meta "$bt_owner" 2>/dev/null); then
     [ ! -L "$bt_owner" ] && [ ! -e "$bt_owner" ] && return 0
-    bt_error 'не удалось проверить файл снимка'
+    bt_error 'cannot check the snapshot file'
     return 1
   fi
   if [ "${bt_meta%%:*}" != "$bt_uid" ]; then
-    [ "$bt_owner" != "$bt_test_owner" ] || { bt_error 'чужой файл тестового снимка'; return 1; }
+    [ "$bt_owner" != "$bt_test_owner" ] || { bt_error 'the test snapshot file belongs to someone else'; return 1; }
     return 0
   fi
   [ ! -L "$bt_owner" ] && [ -f "$bt_owner" ] &&
     { [ "$bt_meta" = "$bt_uid:600:6" ] || [ "$bt_meta" = "$bt_uid:600:9" ]; } ||
-    { bt_error 'некорректный файл снимка'; return 1; }
+    { bt_error 'invalid snapshot file'; return 1; }
   bt_flags=$(head -c 9 "$bt_owner" && printf .) || return 1
   case "$bt_meta:$bt_flags" in
     "$bt_uid:600:9:v2 "[01]' '[01]' '[01]'
 .') bt_flags=${bt_flags#v2 }; bt_flags=${bt_flags%??} ;;
     "$bt_uid:600:6:"[01]' '[01]' '[01]'
 .') bt_flags=${bt_flags%??} ;;
-    *) bt_error 'некорректный формат снимка'; return 1 ;;
+    *) bt_error 'invalid snapshot format'; return 1 ;;
   esac
 }
 
@@ -299,7 +299,7 @@ bt_stopped() {
   bt_candidates=$(pidof pulsar)
   if [ "$bt_owner" != "$bt_test_owner" ] && registered_daemon; then
     if [ "${1-}" != --self ] || [ "$daemon_pid" != "$PPID" ]; then
-      bt_error 'pulsar ещё работает'
+      bt_error 'pulsar is still running'
       return 1
     fi
   fi
@@ -314,9 +314,9 @@ bt_stopped() {
     bt_pids=${bt_pids:+$bt_pids }$bt_pid
   done
   if [ "${1-}" = --self ]; then
-    [ "$bt_pids" = "$PPID" ] || { bt_error 'запрос не от единственного процесса pulsar'; return 1; }
+    [ "$bt_pids" = "$PPID" ] || { bt_error 'the request is not from the only pulsar process'; return 1; }
   elif [ -n "$bt_pids" ]; then
-    bt_error 'pulsar ещё работает'
+    bt_error 'pulsar is still running'
     return 1
   fi
 }
@@ -335,7 +335,7 @@ bt_hide() {
 bt_restore_pending() {
   [ ! -L "$bt_pending" ] && [ -f "$bt_pending" ] &&
     [ "$(file_meta "$bt_pending" 2>/dev/null)" = "$bt_uid:600:0" ] ||
-    bt_error 'некорректный файл незавершённой передачи'
+    bt_error 'invalid file of an unfinished handover'
 }
 
 clear_dmix() {
@@ -373,7 +373,7 @@ bt_restore() {
   if [ -n "$bt_pending" ]; then
     if [ "$bt_owner" != "$bt_legacy" ] && [ ! -e "$bt_pending" ] && [ ! -L "$bt_pending" ]; then
       (umask 077; set -C; : > "$bt_pending") ||
-        { bt_error 'не удалось отметить незавершённый возврат'; return 1; }
+        { bt_error 'cannot mark the unfinished return'; return 1; }
     fi
     bt_restore_pending || return 1
   fi
@@ -382,7 +382,7 @@ bt_restore() {
   if [ "${bt_flags##* }" = 1 ]; then
     bt_player=$(resolve_symlinks /usr/bin/bluealsa-aplay) &&
       [ -x "$bt_player" ] && [ -x "$bt_init" ] && [ -d "$bt_proc" ] ||
-      { bt_error 'штатный bluealsa-aplay недоступен'; return 1; }
+      { bt_error 'the stock bluealsa-aplay is unavailable'; return 1; }
   fi
   bt_discover=${bt_flags#* }
   bt_pin_bluez &&
@@ -390,20 +390,20 @@ bt_restore() {
     bt_restore_flag Discoverable "${bt_discover%% *}" || return 1
   if [ "${bt_flags##* }" = 1 ] && ! bt_player_running; then
     if [ "${1-}" != --self ] && [ "$bt_owner" != "$bt_test_owner" ]; then
-      clear_dmix || { bt_error 'не удалось очистить зависший dmix'; return 1; }
+      clear_dmix || { bt_error 'cannot clear the stuck dmix'; return 1; }
     fi
     bt_same_bluez || return 1
-    "$bt_init" start 7>&- 8>&- 9>&- || { bt_error 'init-скрипт не запустил bluealsa-aplay'; return 1; }
+    "$bt_init" start 7>&- 8>&- 9>&- || { bt_error 'the init script did not start bluealsa-aplay'; return 1; }
     bt_wait=0
     while ! bt_player_running; do
-      [ "$bt_wait" -lt 3 ] || { bt_error 'процесс bluealsa-aplay не появился'; return 1; }
+      [ "$bt_wait" -lt 3 ] || { bt_error 'the bluealsa-aplay process did not appear'; return 1; }
       sleep 1
       bt_wait=$((bt_wait + 1))
     done
   fi
   bt_same_bluez || return 1
   rm -f "$bt_owner" && { [ -z "$bt_pending" ] || rm -f "$bt_pending"; } ||
-    bt_error 'не удалось завершить возврат владения'
+    bt_error 'cannot finish returning ownership'
 }
 
 rollback_resume() {
@@ -435,7 +435,7 @@ rollback_locked() (
     else echo "supervisor stopped (not enabled)"; fi
   else
     rm -f pulsar.bt-blocked.next
-    echo 'rollback: бинарь не заменён; перезапускаем текущий' >&2
+    echo 'rollback: binary not replaced; restarting the current one' >&2
     rollback_resume
     exit 1
   fi
@@ -443,7 +443,7 @@ rollback_locked() (
 
 rollback() {
   command -v flock >/dev/null 2>&1 ||
-    { echo 'rollback: требуется flock для безопасной замены бинаря' >&2; return 1; }
+    { echo 'rollback: a safe binary swap needs flock' >&2; return 1; }
   service_try_locked rollback_locked
 }
 

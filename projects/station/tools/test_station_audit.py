@@ -459,19 +459,19 @@ class ProbeTests(unittest.TestCase):
 class ReportTests(unittest.TestCase):
     def test_format_report_has_header_and_summary(self):
         rows = [
-            audit.Row("OK", "pulsar", "/data/pulsar/pulsar", "версия v1"),
-            audit.Row("DRIFT", "ble-gateway", "/data/quasar/x", "sha256 отличается"),
-            audit.Row("EXTRA", "rootkeeper", "/data/quasar/a.bak", "лишний файл"),
+            audit.Row("OK", "pulsar", "/data/pulsar/pulsar", "version v1"),
+            audit.Row("DRIFT", "ble-gateway", "/data/quasar/x", "sha256 differs"),
+            audit.Row("EXTRA", "rootkeeper", "/data/quasar/a.bak", "extra file"),
         ]
         text = audit.format_report(rows, audit.summarize(rows), components=2)
         self.assertIn("STATUS", text)
         self.assertIn("OK", text)
         self.assertIn("DRIFT", text)
         self.assertIn("EXTRA", text)
-        self.assertIn("Итого: 1 OK, 1 DRIFT, 0 MISSING, 1 EXTRA", text)
+        self.assertIn("Total: 1 OK, 1 DRIFT, 0 MISSING, 1 EXTRA", text)
 
     def test_json_report(self):
-        rows = [audit.Row("OK", "pulsar", "/data/pulsar/pulsar", "версия v1")]
+        rows = [audit.Row("OK", "pulsar", "/data/pulsar/pulsar", "version v1")]
         payload = json.loads(audit.to_json(rows, audit.summarize(rows), components=1))
         self.assertEqual(payload["summary"]["OK"], 1)
         self.assertEqual(payload["rows"][0]["component"], "pulsar")

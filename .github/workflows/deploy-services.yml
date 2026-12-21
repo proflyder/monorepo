@@ -1,14 +1,14 @@
-name: Пересобрать и задеплоить сервисы
+name: Rebuild and deploy services
 
 on:
   workflow_dispatch:
     inputs:
       all:
-        description: "Всё: каждый деплойный юнит, нативные релизы и станция"
+        description: "Everything: every deploy unit, native releases and the station"
         type: boolean
         default: false
       scheduler:
-        description: scheduler (образы scheduler/dev + родственные ha-bridge/ha-control)
+        description: scheduler (scheduler/dev images plus the related ha-bridge/ha-control)
         type: boolean
         default: false
       ha_bridge:
@@ -28,23 +28,23 @@ on:
         type: boolean
         default: false
       pulsar:
-        description: "pulsar — честная пересборка и публикация прошивки; ставит её station-updater в кластере"
+        description: "pulsar: clean firmware rebuild and publish; station-updater in the cluster installs it"
         type: boolean
         default: false
       logon_provider:
-        description: "logon-provider — пересборка Windows credential provider"
+        description: "logon-provider: rebuild the Windows credential provider"
         type: boolean
         default: false
       bulb_engine:
-        description: "bulb-engine — пересборка Windows bulb-engine.exe"
+        description: "bulb-engine: rebuild the Windows bulb-engine.exe"
         type: boolean
         default: false
       units:
-        description: Точный список id через запятую (перекрывает галочки)
+        description: Exact comma-separated list of ids (overrides the checkboxes)
         type: string
         default: ""
       replace_artifacts:
-        description: Заменить уже опубликованную версию пересобранными байтами
+        description: Replace an already published version with the rebuilt bytes
         type: boolean
         default: true
 

@@ -162,7 +162,7 @@ class BootstrapTests(unittest.TestCase):
     def run_bootstrap(self, bao, cluster, **flags):
         output = []
         app_tokens.bootstrap(
-            bao, kube_for(cluster), app_tokens.PATH, "Стас", self.token_file,
+            bao, kube_for(cluster), app_tokens.PATH, "Owner", self.token_file,
             out=output.append, **flags,
         )
         return output
@@ -175,7 +175,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.token_file.stat().st_mode), 0o600)
         seed = json.loads(bao.values["app_tokens"])
         self.assertEqual(seed["tokens"][0]["id"], "owner")
-        self.assertEqual(seed["tokens"][0]["name"], "Стас")
+        self.assertEqual(seed["tokens"][0]["name"], "Owner")
         self.assertEqual(seed["tokens"][0]["sha256"], app_tokens.digest(token))
         self.assertEqual(bao.values["service_token"], "service-1")
         self.assertEqual(cluster.restarts, ["scheduler"])

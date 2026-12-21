@@ -1,0 +1,444 @@
+.claude/skills/human-writing/SKILL.md  humanising skill: Russian examples of machine-text tells
+.claude/skills/human-writing/markers.md  humanising skill: Russian examples of machine-text tells
+README.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
+artifacts/wakeword/ricardo-v1/ricardo.yaml  wake-word name and grammar for the on-device model
+artifacts/wakeword/ricardo-v1/ru_ricardo_mww.json  wake-word name and grammar for the on-device model
+docs/ARCHITECTURE.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
+docs/DECISIONS.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
+docs/OPERATIONS.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
+docs/PENDING.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
+docs/STATE.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
+docs/WAKE-WORD.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
+packages/kotlin/core/src/test/kotlin/dev/proflyder/home/core/text/PlainTextFixtures.kt  tests over Russian plain-text rendering
+packages/rust/home-app-auth/README.md  doc quoting the legacy token name, glossed in English
+packages/rust/home-app-auth/src/lib.rs  access module names shown to the Russian user
+packages/rust/home-chat/src/alerts.rs  Telegram alert text in Russian
+packages/rust/home-chat/src/lib.rs  default assistant title and reply templates in Russian
+packages/rust/home-chat/src/preview.rs  tests over Russian chat/markdown rendering
+packages/rust/home-chat/src/testdata/contract/alert.json  chat contract fixtures with Russian content
+packages/rust/home-chat/src/testdata/contract/events.json  chat contract fixtures with Russian content
+packages/rust/home-chat/src/testdata/contract/page.json  chat contract fixtures with Russian content
+packages/rust/home-chat/src/testdata/contract/send.json  chat contract fixtures with Russian content
+packages/rust/home-chat/src/testdata/contract/voice.json  chat contract fixtures with Russian content
+packages/rust/home-chat/src/tests.rs  tests over Russian chat/markdown rendering
+packages/rust/home-clients/src/alertmanager.rs  tests with Russian alert summaries
+packages/rust/home-ha/src/lib.rs  HA entity names and spoken confirmation in Russian
+packages/rust/home-proto/src/scheduler.rs  test with a multibyte Cyrillic string
+packages/rust/home-telegram/src/lib.rs  tests over Russian Telegram HTML escaping
+packages/rust/voice-contract/src/lib.rs  tests over the Russian voice request contract
+platform/deploy-rs/src/assist.rs  smoke-check phrase spoken to the Russian assistant
+platform/deploy-rs/testdata/frozen/cases/render-mcp-gateway/expected/out/bb-targets.yaml  frozen render fixtures containing Russian catalog text
+platform/deploy-rs/testdata/frozen/cases/render-mcp-gateway/expected/out/catalog.yaml  frozen render fixtures containing Russian catalog text
+platform/deploy-rs/testdata/frozen/cases/render-mcp-gateway/input/bb-targets.yaml  frozen render fixtures containing Russian catalog text
+platform/deploy-rs/testdata/frozen/cases/render-mcp-gateway/input/catalog.yaml  frozen render fixtures containing Russian catalog text
+platform/mise-tasks/lib/backup.mjs  accepts a Russian yes/da confirmation at the CLI prompt
+platform/mise-tasks/lib/backup.test.mjs  test over the Russian confirmation prompt
+platform/mise-tasks/lib/ops.mjs  accepts a Russian yes/da confirmation at the CLI prompt
+projects/home-assistant/README.md  doc quoting functional Russian voice commands and UI labels, glossed in English
+projects/home-assistant/deploy/README.md  doc quoting functional Russian voice commands and UI labels, glossed in English
+projects/home-assistant/e2e/live_ha.py  live E2E checks driving the Russian voice pipeline
+projects/home-assistant/e2e/live_scheduler_voice.py  live E2E checks driving the Russian voice pipeline
+projects/home-assistant/e2e/wyoming_smoke.py  live E2E checks driving the Russian voice pipeline
+projects/home-assistant/ha-voice/README.md  doc quoting functional Russian voice commands and UI labels, glossed in English
+projects/home-assistant/ha-voice/automations.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
+projects/home-assistant/ha-voice/command_line.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
+projects/home-assistant/ha-voice/custom_sentences/ru/station_alarm.yaml  HA voice grammar: Russian sentences the assistant must recognise
+projects/home-assistant/ha-voice/custom_sentences/ru/station_control.yaml  HA voice grammar: Russian sentences the assistant must recognise
+projects/home-assistant/ha-voice/custom_sentences/ru/station_currency.yaml  HA voice grammar: Russian sentences the assistant must recognise
+projects/home-assistant/ha-voice/custom_sentences/ru/station_komp.yaml  HA voice grammar: Russian sentences the assistant must recognise
+projects/home-assistant/ha-voice/custom_sentences/ru/station_music.yaml  HA voice grammar: Russian sentences the assistant must recognise
+projects/home-assistant/ha-voice/custom_sentences/ru/station_schedules.yaml  HA voice grammar: Russian sentences the assistant must recognise
+projects/home-assistant/ha-voice/custom_sentences/ru/station_time.yaml  HA voice grammar: Russian sentences the assistant must recognise
+projects/home-assistant/ha-voice/input_boolean.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
+projects/home-assistant/ha-voice/input_datetime.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
+projects/home-assistant/ha-voice/input_number.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
+projects/home-assistant/ha-voice/input_select.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
+projects/home-assistant/ha-voice/input_text.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
+projects/home-assistant/ha-voice/intent_scripts.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
+projects/home-assistant/ha-voice/schedules_dashboard.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
+projects/home-assistant/ha-voice/scripts.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
+projects/home-assistant/ha-voice/templates.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
+projects/home-assistant/ha-voice/test_custom_sentences.py  test fixtures asserting Russian HA voice behaviour
+projects/home-assistant/ha-voice/test_ha_config.py  test fixtures asserting Russian HA voice behaviour
+projects/home-assistant/ha-voice/test_scheduler_contract.py  test fixtures asserting Russian HA voice behaviour
+projects/home-assistant/tools/tts-lab/README.md  doc quoting functional Russian voice commands and UI labels, glossed in English
+projects/home-assistant/tools/tts-lab/generate_samples.py  TTS model card and sample text the Russian voice produces
+projects/home-assistant/tts/puriso/MODEL_CARD.md  TTS model card and sample text the Russian voice produces
+projects/home-assistant/tts/puriso/README.md  doc quoting functional Russian voice commands and UI labels, glossed in English
+projects/home/cloudflare/heartbeat/deploy.sh  default site name used in the Russian Telegram heartbeat text
+projects/home/cloudflare/heartbeat/wrangler.toml.example  default site name used in the Russian Telegram heartbeat text
+projects/home/kubernetes/agent-host/README.md  doc quoting functional Russian session names, glossed in English
+projects/home/kubernetes/agent-host/personal/instance/agent.yaml  assistant persona, prompts and skills that must produce Russian speech
+projects/home/kubernetes/agent-host/personal/instance/context.md  assistant persona, prompts and skills that must produce Russian speech
+projects/home/kubernetes/agent-host/personal/instance/digest-sources.md  assistant persona, prompts and skills that must produce Russian speech
+projects/home/kubernetes/agent-host/personal/instance/persona.md  assistant persona, prompts and skills that must produce Russian speech
+projects/home/kubernetes/agent-host/personal/instance/prompts/app.md  assistant persona, prompts and skills that must produce Russian speech
+projects/home/kubernetes/agent-host/personal/instance/prompts/telegram.md  assistant persona, prompts and skills that must produce Russian speech
+projects/home/kubernetes/agent-host/personal/instance/prompts/voice.md  assistant persona, prompts and skills that must produce Russian speech
+projects/home/kubernetes/agent-host/personal/instance/skills/alert/SKILL.md  assistant persona, prompts and skills that must produce Russian speech
+projects/home/kubernetes/agent-host/personal/instance/skills/report/SKILL.md  assistant persona, prompts and skills that must produce Russian speech
+projects/home/kubernetes/agent-host/work/instance/agent.yaml  assistant persona, prompts and skills that must produce Russian speech
+projects/home/kubernetes/ha-config-sync/manifests/prometheusrule.yaml  alert summary and description text sent to the owner in Russian
+projects/home/kubernetes/ha-config-sync/test_manifests.py  test asserting Russian alert text
+projects/home/kubernetes/mcp-gateway/manifests/assistants.yaml  assistant context and voice-matched aliases in Russian
+projects/home/kubernetes/mcp-gateway/manifests/bb-targets.yaml  assistant context and voice-matched aliases in Russian
+projects/home/kubernetes/mcp-gateway/manifests/catalog.yaml  assistant context and voice-matched aliases in Russian
+projects/home/kubernetes/mcp-gateway/test_deploy.py  test asserting Russian assistant manifest content
+projects/home/kubernetes/observability/rules/prometheusrule-alertmanager.yaml  alert summary and description text sent to the owner in Russian
+projects/home/kubernetes/observability/rules/prometheusrule-backups.yaml  alert summary and description text sent to the owner in Russian
+projects/home/kubernetes/observability/rules/prometheusrule-flux.yaml  alert summary and description text sent to the owner in Russian
+projects/home/kubernetes/observability/rules/prometheusrule-pods.yaml  alert summary and description text sent to the owner in Russian
+projects/home/kubernetes/observability/rules/prometheusrule-station.yaml  alert summary and description text sent to the owner in Russian
+projects/home/kubernetes/observability/test_prometheusrule.py  test asserting Russian alert text
+projects/home/kubernetes/phone-push/README.md  doc quoting functional Russian voice phrases, glossed in English
+projects/home/kubernetes/scheduler/manifests/control.yaml  scenario labels and descriptions shown in the Russian app and voice
+projects/home/kubernetes/scheduler/scenarios/blackout.json  scenario labels and descriptions shown in the Russian app and voice
+projects/home/kubernetes/scheduler/scenarios/seed.test.mjs  scenario labels and descriptions shown in the Russian app and voice
+projects/home/kubernetes/scheduler/scenarios/work_mode.json  scenario labels and descriptions shown in the Russian app and voice
+projects/home/kubernetes/station-updater/manifests/monitoring.yaml  alert summary and description text sent to the owner in Russian
+projects/home/proxmox/bb/bb-dispatch  Russian speech responses of the voice dispatcher
+projects/home/proxmox/test_bb_dispatch.py  test over the Russian dispatcher speech
+projects/home/windows-pc/README.md  doc quoting functional Russian voice commands, glossed in English
+projects/home/windows-pc/komp-power.ps1  Windows shutdown message shown to the Russian user
+projects/home/windows-pc/test_komp_power_script.py  test over the Russian Windows shutdown message
+projects/mobile/android/app/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/app/src/test/kotlin/dev/proflyder/home/NoticeSwipeActivityTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/access/src/test/kotlin/dev/proflyder/home/core/access/AppAccessSessionTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/designsystem/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/core/designsystem/src/test/kotlin/dev/proflyder/home/core/designsystem/PopupScreenshotTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/kotlin/dev/proflyder/home/core/network/AccessClientTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/kotlin/dev/proflyder/home/core/network/AssistantInstancesTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/kotlin/dev/proflyder/home/core/network/AssistantPanelClientTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/kotlin/dev/proflyder/home/core/network/ChatClientTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/kotlin/dev/proflyder/home/core/network/ControlCatalogClientTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/access/created.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/access/me.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/access/tokens.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/access/updated.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/assistant/reports.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/assistant/voice.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/assistants/instances.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/catalog_button.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/catalog_volume.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/chat/alert.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/chat/commands.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/chat/events.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/chat/header.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/chat/header_events.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/chat/page.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/chat/send.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/chat/session.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/chat/sessions.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/chat/suggested.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/chat/voice.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/network/impl/src/test/resources/fixtures/history/page.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/presentation/src/test/kotlin/dev/proflyder/home/core/presentation/SheetsScreenshotTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/runtime/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/core/theme/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/core/theme/src/test/kotlin/dev/proflyder/home/core/theme/ThemeNamesTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/core/ui/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/core/ui/src/test/kotlin/dev/proflyder/home/core/ui/ScreenFabsTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/access/impl/src/main/res/layout/dialog_access_editor.xml  Android layout tools:text preview of the Russian UI (design-time only)
+projects/mobile/android/features/access/impl/src/main/res/layout/item_access_token.xml  Android layout tools:text preview of the Russian UI (design-time only)
+projects/mobile/android/features/access/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/access/impl/src/test/kotlin/dev/proflyder/home/feature/access/AccessFragmentTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/access/impl/src/test/kotlin/dev/proflyder/home/feature/access/AccessViewModelTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/access/impl/src/test/kotlin/dev/proflyder/home/feature/access/RemoteAccessRepositoryTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/access/impl/src/test/kotlin/dev/proflyder/home/feature/access/presentation/AccessScreenshotTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/alarms/api/src/test/kotlin/dev/proflyder/home/feature/alarms/AlarmLabelTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/alarms/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/alarms/impl/src/test/kotlin/dev/proflyder/home/feature/alarms/domain/SaveAlarmLabelTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/alarms/impl/src/test/kotlin/dev/proflyder/home/feature/alarms/presentation/AlarmCountdownTextTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/alarms/impl/src/test/kotlin/dev/proflyder/home/feature/alarms/presentation/AlarmItemLayoutTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/alarms/impl/src/test/kotlin/dev/proflyder/home/feature/alarms/presentation/AlarmSelectionBarTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/alarms/impl/src/test/kotlin/dev/proflyder/home/feature/alarms/presentation/UpcomingAlarmsScreenshotTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/assistant/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/assistant/impl/src/test/kotlin/dev/proflyder/home/feature/assistant/AssistantPanelFixtures.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/assistant/impl/src/test/kotlin/dev/proflyder/home/feature/assistant/AssistantPanelRowsTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/assistant/impl/src/test/kotlin/dev/proflyder/home/feature/assistant/AssistantPanelViewModelTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/call/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/chat/impl/src/main/res/layout/item_chat_session.xml  Android layout tools:text preview of the Russian UI (design-time only)
+projects/mobile/android/features/chat/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/chat/impl/src/test/kotlin/dev/proflyder/home/feature/chat/ChatFixtures.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/chat/impl/src/test/kotlin/dev/proflyder/home/feature/chat/PreviewFixtures.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/chat/impl/src/test/kotlin/dev/proflyder/home/feature/chat/data/ChatRepositoryTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/chat/impl/src/test/kotlin/dev/proflyder/home/feature/chat/data/ChatTimelineTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/chat/impl/src/test/kotlin/dev/proflyder/home/feature/chat/data/FakeChatClient.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/chat/impl/src/test/kotlin/dev/proflyder/home/feature/chat/data/OutboxCodecTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/chat/impl/src/test/kotlin/dev/proflyder/home/feature/chat/presentation/ChatCardsTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/chat/impl/src/test/kotlin/dev/proflyder/home/feature/chat/presentation/ChatItemsTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/chat/impl/src/test/kotlin/dev/proflyder/home/feature/chat/presentation/ChatMarkdownTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/chat/impl/src/test/kotlin/dev/proflyder/home/feature/chat/presentation/ChatScreenshotTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/chat/impl/src/test/kotlin/dev/proflyder/home/feature/chat/presentation/ChatSearchBackTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/chat/impl/src/test/kotlin/dev/proflyder/home/feature/chat/presentation/ChatSessionsScreenshotTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/chat/impl/src/test/kotlin/dev/proflyder/home/feature/chat/presentation/ChatViewModelsTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/connection/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/control/api/src/test/kotlin/dev/proflyder/home/feature/control/CatalogGroupingTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/control/api/src/test/kotlin/dev/proflyder/home/feature/control/ControlFilterTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/control/api/src/test/kotlin/dev/proflyder/home/feature/control/SpeakTextTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/control/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/control/impl/src/main/res/values/control_favorites.xml  spoken favourite triggers matched against Russian voice input
+projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/ControlItemsTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/HomeHubTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/data/ControlTaskPayloadsTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/domain/SpeakOnStationTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/presentation/ControlPullToRefreshTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/presentation/ControlRowsTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/presentation/DeviceStateScreenshotTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/presentation/HomeAlarmGapsTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/presentation/HomeScrolledGlassTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/presentation/HubRowsScreenshotTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/presentation/LightSheetScreenshotTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/control/impl/src/test/resources/fixtures/control_speak_payload.json  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/music/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/push/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/push/impl/src/test/kotlin/dev/proflyder/home/feature/push/AllPushImplTests.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/push/impl/src/test/kotlin/dev/proflyder/home/feature/push/PushChannelsTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/push/impl/src/test/kotlin/dev/proflyder/home/feature/push/PushFixtures.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/push/impl/src/test/kotlin/dev/proflyder/home/feature/push/PushRegistrationTests.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/reminders/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/scenarios/api/src/test/kotlin/dev/proflyder/home/feature/scenarios/ScenarioTriggerDescriptionTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/scenarios/api/src/test/kotlin/dev/proflyder/home/feature/scenarios/ScenarioValidationTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/scenarios/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/secrets/impl/src/main/res/layout/dialog_secret_stepup.xml  Android layout tools:text preview of the Russian UI (design-time only)
+projects/mobile/android/features/secrets/impl/src/main/res/layout/fragment_secrets_device.xml  Android layout tools:text preview of the Russian UI (design-time only)
+projects/mobile/android/features/secrets/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/settings/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/settings/impl/src/test/kotlin/dev/proflyder/home/feature/settings/presentation/HistorySwipeTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/settings/impl/src/test/kotlin/dev/proflyder/home/feature/settings/presentation/NotificationHistoryRowTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/settings/impl/src/test/kotlin/dev/proflyder/home/feature/settings/presentation/NotificationHistoryStickyTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/system/impl/src/main/res/layout/item_system_link.xml  Android layout tools:text preview of the Russian UI (design-time only)
+projects/mobile/android/features/system/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/time/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/timers/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/update/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/update/impl/src/test/kotlin/dev/proflyder/home/feature/update/presentation/UpdatePromptScreenshotTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/vpn/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
+projects/mobile/android/features/vpn/impl/src/test/kotlin/dev/proflyder/home/feature/vpn/presentation/VpnToolbarScreenshotTest.kt  tests asserting Russian Android UI behaviour
+projects/station/ble-gateway/crates/ble-gateway/src/wifi.rs  test with a Russian Wi-Fi SSID
+projects/station/manifest.yaml  line_hint lookup key matched against the device line name
+projects/station/observability/README.md  Grafana folder and dashboard titles shown in the station UI
+projects/station/observability/chart/Chart.yaml  Grafana folder and dashboard titles shown in the station UI
+projects/station/observability/chart/dashboards/station-hardware.json  Grafana folder and dashboard titles shown in the station UI
+projects/station/observability/chart/dashboards/station-pulsar.json  Grafana folder and dashboard titles shown in the station UI
+projects/station/observability/chart/values.yaml  Grafana folder and dashboard titles shown in the station UI
+projects/station/pulsar/README.md  doc quoting functional Russian wake word and voice commands, glossed in English
+projects/station/pulsar/RICARDO.md  doc quoting functional Russian wake word and voice commands, glossed in English
+projects/station/pulsar/docs/voice.md  doc quoting functional Russian wake word and voice commands, glossed in English
+projects/station/pulsar/satellite/crates/esphome-proto/src/entity.rs  ESPHome entity names shown in Home Assistant
+projects/station/pulsar/satellite/crates/esphome-proto/src/tests.rs  ESPHome entity names shown in Home Assistant
+projects/station/pulsar/satellite/crates/pulsar-audio/src/frontend/processing.rs  wake-word phrases matched on the device
+projects/station/pulsar/satellite/crates/pulsar-call/src/service.rs  call display names shown to the user
+projects/station/pulsar/satellite/crates/pulsar-call/src/signaling.rs  call display names shown to the user
+projects/station/pulsar/satellite/crates/pulsar-core/src/logger.rs  test with a multibyte Cyrillic string
+projects/station/pulsar/satellite/crates/pulsar-esphome/src/server/tests.rs  ESPHome server tests and golden selftest dumps with Russian entity names
+projects/station/pulsar/satellite/crates/pulsar-esphome/src/server/tests/entities.rs  ESPHome server tests and golden selftest dumps with Russian entity names
+projects/station/pulsar/satellite/crates/pulsar-esphome/tests/golden/selftest_commands.txt  ESPHome server tests and golden selftest dumps with Russian entity names
+projects/station/pulsar/satellite/crates/pulsar-esphome/tests/golden/selftest_dump_noise.txt  ESPHome server tests and golden selftest dumps with Russian entity names
+projects/station/pulsar/satellite/crates/pulsar-esphome/tests/golden/selftest_dump_plain.txt  ESPHome server tests and golden selftest dumps with Russian entity names
+projects/station/pulsar/satellite/crates/pulsar-model/src/profile.rs  device friendly names shown in Home Assistant
+projects/station/pulsar/satellite/crates/pulsar-probes/src/bin/api_selftest.rs  self-test device friendly names and wake words
+projects/station/pulsar/satellite/crates/pulsar-ui/src/font.rs  tests for Cyrillic glyph folding
+projects/station/pulsar/satellite/crates/pulsar-wake-events/src/writer.rs  test fixtures with Russian STT text
+projects/station/pulsar/satellite/crates/pulsar-wake-events/tests/contract_golden.rs  test fixtures with Russian STT text
+projects/station/pulsar/satellite/crates/pulsar-wake-events/tests/golden/contract_v1.txt  test fixtures with Russian STT text
+projects/station/pulsar/satellite/crates/pulsar/src/controller/logic.rs  local voice-command matching (Russian words)
+projects/station/pulsar/satellite/crates/pulsar/src/controller/logic/tests.rs  tests over Russian local voice commands
+projects/station/pulsar/satellite/crates/pulsar/src/controller/tests.rs  tests over Russian local voice commands
+projects/station/pulsar/tools/esphome_check.py  station check sends Russian text to the clock display
+projects/station/tools/test_station_audit.py  test with Russian device line name and network fixture
+projects/station/tools/voice-recorder/server.py  local web UI in Russian for recording wake-word samples
+projects/station/tools/voice-recorder/web/app.js  local web UI in Russian for recording wake-word samples
+projects/station/tools/voice-recorder/web/index.html  local web UI in Russian for recording wake-word samples
+projects/station/tools/wakeword-personalize/README.md  doc quoting the Russian wake name, glossed in English
+projects/station/tools/wakeword-personalize/align.py  wake-word lookup forms and Russian TTS training text
+projects/station/tools/wakeword-personalize/asr_screen.py  wake-word lookup forms and Russian TTS training text
+projects/station/tools/wakeword-personalize/prepare.py  wake-word lookup forms and Russian TTS training text
+projects/station/tools/wakeword-personalize/qwen_positives.py  wake-word lookup forms and Russian TTS training text
+projects/station/tools/wakeword-personalize/stress_check.py  wake-word lookup forms and Russian TTS training text
+projects/station/tools/wakeword-personalize/test_v30_tools.py  wake-word lookup forms and Russian TTS training text
+projects/station/tools/wakeword-personalize/test_v32_tools.py  wake-word lookup forms and Russian TTS training text
+projects/station/tools/wakeword-personalize/tts_neighbors.py  wake-word lookup forms and Russian TTS training text
+solutions/agent-host/README.md  doc quoting functional Russian markers and session names, glossed in English
+solutions/agent-host/WATCHES.md  doc quoting functional Russian markers and session names, glossed in English
+solutions/agent-host/config.home.example.yaml  command description shown to the Russian user
+solutions/agent-host/crates/agent-host/src/alert_relay.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/bb_tools.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/cards.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/cli_rpc/mod.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/cli_rpc/protocol.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/cli_stream/mod.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/connectors.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/local_commands.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/markup.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/palette.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/runner.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/telegram/mod.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/telegram/text.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/threads.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/tracks/github.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/tracks/text.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/tracks/title.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/tracks/worker.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/watch/mod.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/src/watch/text.rs  Telegram and CLI bot text shown to the Russian owner
+solutions/agent-host/crates/agent-host/tests/alert_chat.rs  tests over Russian bot text and titles
+solutions/agent-host/crates/agent-host/tests/builtin_tools.rs  tests over Russian bot text and titles
+solutions/agent-host/crates/agent-host/tests/cards.rs  tests over Russian bot text and titles
+solutions/agent-host/crates/agent-host/tests/connectors.rs  tests over Russian bot text and titles
+solutions/agent-host/crates/agent-host/tests/palette.rs  tests over Russian bot text and titles
+solutions/agent-host/crates/agent-host/tests/runners.rs  tests over Russian bot text and titles
+solutions/agent-host/crates/agent-host/tests/shared_chats.rs  tests over Russian bot text and titles
+solutions/agent-host/crates/agent-host/tests/telegram.rs  tests over Russian bot text and titles
+solutions/agent-host/crates/agent-host/tests/tracks.rs  tests over Russian bot text and titles
+solutions/agent-host/crates/agent-host/tests/watch_chat.rs  tests over Russian bot text and titles
+solutions/agent-host/crates/agent-host/tests/watch_runs.rs  tests over Russian bot text and titles
+solutions/agent-host/crates/agent-host/tests/watches.rs  tests over Russian bot text and titles
+solutions/bb-home-dispatcher/README.md  doc quoting functional Russian speech, glossed in English
+solutions/bb-home-dispatcher/lib/clients.js  voice dispatcher prompt and speech in Russian
+solutions/bb-home-dispatcher/lib/dispatcher.js  voice dispatcher prompt and speech in Russian
+solutions/bb-home-dispatcher/lib/errors.js  voice dispatcher prompt and speech in Russian
+solutions/bb-home-dispatcher/lib/schema.js  voice dispatcher prompt and speech in Russian
+solutions/bb-home-dispatcher/server.js  voice dispatcher prompt and speech in Russian
+solutions/bb-home-dispatcher/tests/contract.test.js  tests over Russian dispatcher text
+solutions/bb-home-dispatcher/tests/dispatcher.test.js  tests over Russian dispatcher text
+solutions/bulb/README.md  doc quoting a Russian UI label, glossed in English
+solutions/bulb/engine/core/src/fetch.rs  test with a Russian city name
+solutions/bulb/engine/core/src/hud/format.rs  HUD date/weather text shown to the Russian user
+solutions/bulb/engine/core/src/hud/layout.rs  HUD date/weather text shown to the Russian user
+solutions/bulb/engine/core/src/time.rs  HUD date/weather text shown to the Russian user
+solutions/bulb/wallpaper/hud.js  Bulb player and wallpaper UI shown to Russian users
+solutions/bulb/wallpaper/index.html  Bulb player and wallpaper UI shown to Russian users
+solutions/bulb/wallpaper/project.json  Bulb player and wallpaper UI shown to Russian users
+solutions/bulb/wallpaper/wallpaper.js  Bulb player and wallpaper UI shown to Russian users
+solutions/bulb/web/engine.js  Bulb player and wallpaper UI shown to Russian users
+solutions/bulb/web/player.html  Bulb player and wallpaper UI shown to Russian users
+solutions/bulb/web/player.js  Bulb player and wallpaper UI shown to Russian users
+solutions/bulb/web/worker.js  Bulb player and wallpaper UI shown to Russian users
+solutions/currency-bot/README.md  doc quoting functional Russian labels, glossed in English
+solutions/currency-bot/crates/currency-bot/src/domain/message.rs  Telegram currency message in Russian
+solutions/currency-bot/crates/currency-bot/src/domain/model.rs  Telegram currency message in Russian
+solutions/currency-bot/crates/currency-bot/src/pipeline.rs  Telegram currency message in Russian
+solutions/currency-bot/testdata/contract/api_render.json  fixtures of the Russian Telegram currency message
+solutions/currency-bot/testdata/contract/api_trigger_success.json  fixtures of the Russian Telegram currency message
+solutions/currency-bot/testdata/vectors/format.json  fixtures of the Russian Telegram currency message
+solutions/ha-bridge/crates/ha-bridge/src/bridge.rs  HA entity/area names and spoken text in Russian
+solutions/ha-bridge/crates/ha-bridge/src/catalog/light.rs  HA entity/area names and spoken text in Russian
+solutions/ha-bridge/crates/ha-bridge/src/catalog/mod.rs  HA entity/area names and spoken text in Russian
+solutions/ha-bridge/crates/ha-bridge/src/catalog_api.rs  HA entity/area names and spoken text in Russian
+solutions/ha-bridge/crates/ha-bridge/src/control.rs  HA entity/area names and spoken text in Russian
+solutions/ha-bridge/crates/ha-bridge/src/control_config.rs  HA entity/area names and spoken text in Russian
+solutions/ha-bridge/crates/ha-bridge/src/discovery.rs  HA entity/area names and spoken text in Russian
+solutions/ha-bridge/crates/ha-bridge/src/scenario/executor.rs  HA entity/area names and spoken text in Russian
+solutions/ha-bridge/testdata/catalog/catalog.json  fixtures with Russian HA entity/area names
+solutions/ha-bridge/testdata/catalog/states.json  fixtures with Russian HA entity/area names
+solutions/ha-bridge/testdata/catalog/templates/areas.txt  fixtures with Russian HA entity/area names
+solutions/ha-bridge/testdata/events/fire.json  fixtures with Russian HA entity/area names
+solutions/ha-bridge/testdata/events/stop.json  fixtures with Russian HA entity/area names
+solutions/ha-bridge/testdata/volume/cases.json  fixtures with Russian HA entity/area names
+solutions/heartbeat/README.md  doc quoting the default Russian site name, glossed in English
+solutions/heartbeat/src/decide.js  default site name and Russian plural forms for the Telegram text
+solutions/heartbeat/src/decide.test.js  default site name and Russian plural forms for the Telegram text
+solutions/heartbeat/src/worker.test.js  default site name and Russian plural forms for the Telegram text
+solutions/mcp-gateway/README.md  doc quoting functional Russian aliases and titles, glossed in English
+solutions/mcp-gateway/crates/mcp-gateway/src/assistants.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/bb.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/checks.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/domain/catalog.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/domain/report.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/domain/speech.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/domain/state.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/domain/status.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/domain/time.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/domain/vectors.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/kubernetes.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/mcp.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/panel/tests.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/push.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/scheduler.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/shared_chat/tests.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/system/tests.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/tools/bb.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/tools/currency.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/tools/infra_fix.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/tools/infra_read.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/tools/infra_report.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/tools/phone.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/tools/time.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/src/voice.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/tests/contract.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/crates/mcp-gateway/tests/voice.rs  infra assistant speech, tool descriptions and labels in Russian
+solutions/mcp-gateway/testdata/catalog.example.yaml  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/server/mcp_tools_call.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/server/mcp_tools_list.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/mcp_resource_read_catalog.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/mcp_tools_list_all.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/mcp_tools_list_read.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_bb_confirm_cancel.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_bb_prepare_spawn.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_bb_status.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_infra_alert.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_infra_cancel.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_infra_confirm.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_infra_logs.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_infra_overview.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_infra_prepare_restart.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_infra_query.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_infra_report.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_infra_send_report.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_infra_service.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/tools/tools_call_infra_status.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/voice/voice_rate_limit.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/voice/voice_result.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/voice/voice_result_errors.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/contract/voice/voice_utterance_routes.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/reference/mcp_tools_list_go_snapshot.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/report_ok.txt  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/report_problems.txt  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/vectors/README.md  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/vectors/catalog_errors.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/vectors/redact.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/vectors/report_inputs.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/vectors/resolve.json  contract fixtures with Russian assistant/voice text
+solutions/mcp-gateway/testdata/vectors/speech.json  contract fixtures with Russian assistant/voice text
+solutions/phone-push/crates/phone-push/src/api.rs  notification titles/bodies and device names in Russian
+solutions/phone-push/crates/phone-push/src/devices.rs  notification titles/bodies and device names in Russian
+solutions/phone-push/crates/phone-push/src/fcm.rs  notification titles/bodies and device names in Russian
+solutions/phone-push/crates/phone-push/src/history.rs  notification titles/bodies and device names in Russian
+solutions/phone-push/crates/phone-push/tests/sender.rs  notification titles/bodies and device names in Russian
+solutions/scheduler/README.md  doc quoting the legacy token name, glossed in English
+solutions/scheduler/crates/scheduler/src/api/access.rs  token/device names and scenario speech in Russian
+solutions/scheduler/crates/scheduler/src/api/notifications.rs  token/device names and scenario speech in Russian
+solutions/scheduler/crates/scheduler/src/api/push.rs  token/device names and scenario speech in Russian
+solutions/scheduler/crates/scheduler/src/store/access.rs  token/device names and scenario speech in Russian
+solutions/scheduler/crates/scheduler/src/store/push.rs  token/device names and scenario speech in Russian
+solutions/scheduler/crates/scheduler/src/store/scenario.rs  token/device names and scenario speech in Russian
+solutions/secrets-gateway/crates/secrets-gateway/src/audit.rs  audit action labels shown to the owner and Cyrillic path tests
+solutions/secrets-gateway/crates/secrets-gateway/src/deny.rs  audit action labels shown to the owner and Cyrillic path tests
+solutions/secrets-gateway/crates/secrets-gateway/src/path.rs  audit action labels shown to the owner and Cyrillic path tests
+solutions/secrets-gateway/crates/secrets-gateway/tests/gateway.rs  audit action labels shown to the owner and Cyrillic path tests
+solutions/voice-proxy/README.md  doc quoting functional Russian profiles and speech, glossed in English
+solutions/voice-proxy/crates/voice-proxy/src/contract_tests.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/domain/announce.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/domain/cancel.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/domain/probe.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/domain/profile.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/domain/queue_payload.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/domain/routing.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/domain/sanitize.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/openai.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/services/gateway.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/services/ha.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/services/queue.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/services/results.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/services/router.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/crates/voice-proxy/src/voice_session_tests.rs  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/testdata/contract/cancel_short_circuit.json  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/testdata/contract/non_stream_chat.json  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/testdata/contract/stream_chat.json  spoken responses, voice-command matching and fixtures in Russian
+solutions/voice-proxy/testdata/contract/upstream_error.json  spoken responses, voice-command matching and fixtures in Russian
+solutions/wakegrant/README.md  doc quoting a functional Russian voice command, glossed in English
+solutions/windows-logon-provider/README.md  doc quoting a Russian Windows UI string, glossed in English
+solutions/windows-logon-provider/crates/provider/src/credential.rs  Windows logon tile strings shown to the user
+solutions/windows-logon-provider/crates/provider/src/kerb.rs  Windows logon tile strings shown to the user
+solutions/windows-logon-provider/crates/provider/src/wide.rs  Windows logon tile strings shown to the user

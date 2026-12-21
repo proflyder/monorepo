@@ -89,7 +89,7 @@ class ShellSyntaxTests(unittest.TestCase):
         for path in sorted(KNOWN_BROKEN_LEGACY):
             if not path.exists():
                 continue
-            self.assertIn("битый", (ROOT / "resources" / "README.md").read_text(), "legacy exception must stay documented")
+            self.assertIn("broken, do not run", (ROOT / "resources" / "README.md").read_text(), "legacy exception must stay documented")
 
     def test_active_shell_syntax(self):
         files = first_party_shell()

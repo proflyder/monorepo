@@ -18,7 +18,7 @@ export const REQUIRED_FIELDS = [
 export const TARGETS = [
   {
     id: "pve-vzdump",
-    title: "Proxmox nightly vzdump гостей 100/101/102/103",
+    title: "Proxmox nightly vzdump of guests 100/101/102/103",
     schedule: "daily 04:00 (PVE job `nightly`)",
     where: "PVE (ssh alias pve)",
     status: {
@@ -30,12 +30,12 @@ export const TARGETS = [
       shell: "vzdump 101 --storage backup --mode snapshot --compress zstd",
     },
     run_note:
-      "Команда из docs для одного гостя; замените 101 на нужный VMID " +
-      "(100 HAOS, 101 K3s, 102 VPN, 103 bb). Ночной job делает все сам.",
+      "The documented command for one guest; replace 101 with the VMID you need " +
+      "(100 HAOS, 101 K3s, 102 VPN, 103 bb). The nightly job does all of them.",
     verify: null,
     verify_note:
-      "Проверка — restore в новый VMID без сети (`--unique`, отключить net0), " +
-      "не поверх живой VM. Автоматически не запускается.",
+      "Verify by restoring into a new VMID without network (`--unique`, net0 off), " +
+      "never over the live VM. Not run automatically.",
     restore_doc: "docs/OPERATIONS.md#backup",
   },
   {
@@ -45,8 +45,8 @@ export const TARGETS = [
     where: "HAOS VM 100 — HA UI / Supervisor",
     status: null,
     manual_note:
-      "Проверка — HA UI → Settings → System → Backups (документированной " +
-      "CLI-команды нет; список бэкапов читает только offsite-скрипт).",
+      "Check in HA UI → Settings → System → Backups (there is no documented " +
+      "CLI command; only the offsite script reads the backup list).",
     run: null,
     verify: null,
     restore_doc: "docs/OPERATIONS.md#backup",
@@ -64,7 +64,7 @@ export const TARGETS = [
     },
     run: { ssh: "k3s", shell: "systemctl start offsite-backup.service" },
     run_note:
-      "Логи: journalctl -u offsite-backup.service -n 100 --no-pager.",
+      "Logs: journalctl -u offsite-backup.service -n 100 --no-pager.",
     verify: {
       ssh: "k3s",
       shell:
@@ -72,9 +72,9 @@ export const TARGETS = [
         "restic check --read-data-subset=5%",
     },
     verify_note:
-      "`restic check --read-data-subset=5%` — документированная воскресная " +
-      "проверка; читает данные из Drive и нагружает канал. " +
-      "`restic snapshots` — более легкая альтернатива.",
+      "`restic check --read-data-subset=5%` is the documented Sunday " +
+      "check; it reads data from Drive and loads the uplink. " +
+      "`restic snapshots` is a lighter alternative.",
     restore_doc: "docs/OPERATIONS.md#offsite-backup-google-drive-and-restic",
   },
   {
@@ -103,14 +103,14 @@ export const TARGETS = [
     where: "workstation, kubectl + admin kubeconfig",
     status: null,
     manual_note:
-      "Документированной команды свежести нет: `backup.sh` — ручной, " +
-      "ежедневная копия уходит в offsite-restic. Каталог смотреть через " +
-      "`ls -lt local-data/local/backups/scheduler` (вне Git).",
+      "There is no documented freshness command: `backup.sh` is manual, " +
+      "the daily copy goes to offsite-restic. List the directory with " +
+      "`ls -lt local-data/local/backups/scheduler` (outside Git).",
     run: { shell: "projects/home/kubernetes/scheduler/backup.sh" },
     run_note:
-      "Запуск — `mise run admin:scheduler-backup`: admin kubeconfig " +
-      "приходит из OpenBao через fnox (профиль kube). " +
-      "Скрипт сам останавливает writers и возвращает replicas.",
+      "Run `mise run admin:scheduler-backup`: the admin kubeconfig " +
+      "comes from OpenBao through fnox (profile kube). " +
+      "The script stops the writers and restores the replicas itself.",
     verify: {
       shell:
         'B=$(ls -dt local-data/local/backups/scheduler/* | head -1); ' +
@@ -119,13 +119,13 @@ export const TARGETS = [
         "'pragma integrity_check'",
     },
     verify_note:
-      "Проверяются контрольные суммы и целостность SQLite последнего " +
-      "каталога backup.sh (процедура из docs/REBUILD.md).",
+      "Checks the checksums and SQLite integrity of the latest " +
+      "backup.sh directory (procedure in docs/REBUILD.md).",
     restore_doc: "docs/REBUILD.md#scheduler-from-sqlite",
   },
   {
     id: "openbao-raft",
-    title: "OpenBao raft snapshot (CronJob, 7 последних файлов)",
+    title: "OpenBao raft snapshot (CronJob, last 7 files)",
     schedule: "daily 03:17 UTC (openbao-raft-snapshot CronJob)",
     where: "K3s namespace openbao, PVC openbao-backups",
     status: {
@@ -134,9 +134,9 @@ export const TARGETS = [
         "kubectl -n openbao get jobs",
     },
     run_note:
-      "Нужен admin kubeconfig: команду запускать через " +
-      "`mise run secrets:exec -- -P kube exec -- …`. Job `snapshot-manual` сначала " +
-      "удалить, если он уже есть: имя в examples из docs фиксированное.",
+      "Needs the admin kubeconfig: run the command through " +
+      "`mise run secrets:exec -- -P kube exec -- …`. Delete the `snapshot-manual` job " +
+      "first if it exists: the docs example uses a fixed name.",
     run: {
       shell:
         "kubectl -n openbao create job --from=cronjob/openbao-raft-snapshot " +
@@ -144,8 +144,8 @@ export const TARGETS = [
     },
     verify: null,
     verify_note:
-      "Restore-drill — `projects/home/kubernetes/openbao/restore_drill.py` " +
-      "(docs/REBUILD.md §6); нагружает стенд, запускать вручную.",
+      "Restore drill: `projects/home/kubernetes/openbao/restore_drill.py` " +
+      "(docs/REBUILD.md §6); it loads the lab, run it by hand.",
     restore_doc: "docs/KUBERNETES-OPERATIONS.md#backup-and-restore",
   },
 ];

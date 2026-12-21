@@ -7,13 +7,13 @@ S="$IP:5555"
 Q=/system/vendor/quasar
 
 if [[ "${1:-}" != "--yes" ]]; then
-  read -r -p "Вернуть штатные OTA/ADB-файлы и перезагрузить $IP? [y/N] " answer
-  [[ "$answer" == "y" || "$answer" == "Y" ]] || { echo "отменено"; exit 0; }
+  read -r -p "Restore the stock OTA/ADB files and reboot $IP? [y/N] " answer
+  [[ "$answer" == "y" || "$answer" == "Y" ]] || { echo "cancelled"; exit 0; }
 fi
 
 "$ADB" connect "$S" >/dev/null 2>&1 || true
 "$ADB" -s "$S" shell id 2>/dev/null | grep -q uid=0 || {
-  echo "нет ADB-рута на $S" >&2
+  echo "no ADB root on $S" >&2
   exit 1
 }
 

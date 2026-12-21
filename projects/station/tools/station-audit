@@ -429,33 +429,33 @@ def evaluate(manifest: dict, remote: Remote, repo_root: pathlib.Path = ROOT) -> 
             device = spec["device"]
             state = remote.files.get(device, ("missing", None))
             if state[0] == "missing":
-                rows.append(Row("MISSING", cid, device, "файла нет на устройстве"))
+                rows.append(Row("MISSING", cid, device, "file missing on the device"))
                 continue
             if state[0] == "dir":
-                rows.append(Row("DRIFT", cid, device, "ожидался файл, на устройстве каталог"))
+                rows.append(Row("DRIFT", cid, device, "expected a file, the device has a directory"))
                 continue
             compare = spec["compare"]
             if compare == "presence":
-                rows.append(Row("OK", cid, device, "присутствует"))
+                rows.append(Row("OK", cid, device, "present"))
                 continue
             if compare == "sha256":
                 expected = repo_hash(repo_root, spec["repo"], spec.get("normalize"))
                 actual = state[1] or ""
                 if expected == actual:
-                    rows.append(Row("OK", cid, device, "sha256 совпадает"))
+                    rows.append(Row("OK", cid, device, "sha256 matches"))
                 else:
                     rows.append(
                         Row(
                             "DRIFT",
                             cid,
                             device,
-                            f"sha256 отличается: repo {expected[:12]}…, device {actual[:12]}…",
+                            f"sha256 differs: repo {expected[:12]}…, device {actual[:12]}…",
                         )
                     )
                 continue
             want = expected_version(spec, repo_root) if spec.get("expected") else None
             actual_version = remote.versions.get(version_index[spec["version_command"]], "")
-            version_text = actual_version or "<нет вывода>"
+            version_text = actual_version or "<no output>"
             pinned = spec.get("deployed_sha256")
             if pinned:
                 actual = state[1] or ""
@@ -465,7 +465,7 @@ def evaluate(manifest: dict, remote: Remote, repo_root: pathlib.Path = ROOT) -> 
                             "OK",
                             cid,
                             device,
-                            f"зафиксированный sha256 совпадает; версия {version_text}",
+                            f"pinned sha256 matches; version {version_text}",
                         )
                     )
                 else:
@@ -474,21 +474,21 @@ def evaluate(manifest: dict, remote: Remote, repo_root: pathlib.Path = ROOT) -> 
                             "DRIFT",
                             cid,
                             device,
-                            f"sha256 не совпадает с deployed_sha256: ожидается "
-                            f"{pinned[:12]}…, на устройстве {actual[:12]}…; "
-                            f"версия {version_text}",
+                            f"sha256 does not match deployed_sha256: expected "
+                            f"{pinned[:12]}…, device {actual[:12]}…; "
+                            f"version {version_text}",
                         )
                     )
                 continue
             if want == actual_version:
-                rows.append(Row("OK", cid, device, f"build artifact, версия {actual_version}"))
+                rows.append(Row("OK", cid, device, f"build artifact, version {actual_version}"))
             else:
                 rows.append(
                     Row(
                         "DRIFT",
                         cid,
                         device,
-                        f"версия: ожидается {want}, на устройстве {version_text}",
+                        f"version: expected {want}, device {version_text}",
                     )
                 )
     rows.extend(_extras(manifest, remote))
@@ -526,7 +526,7 @@ def _extras(manifest: dict, remote: Remote) -> list[Row]:
                     "EXTRA",
                     owner or "-",
                     path,
-                    "лишний backup/кандидат рядом с управляемыми файлами",
+                    "extra backup or candidate next to managed files",
                 )
             )
     return rows
@@ -555,8 +555,8 @@ def format_report(rows: list[Row], counts: dict[str, int], components: int) -> s
             lines.append("  ".join("-" * width for width in widths) + "  " + "-" * 4)
     lines.append("")
     lines.append(
-        "Итого: {OK} OK, {DRIFT} DRIFT, {MISSING} MISSING, {EXTRA} EXTRA "
-        "({components} компонентов, {files} файлов)".format(
+        "Total: {OK} OK, {DRIFT} DRIFT, {MISSING} MISSING, {EXTRA} EXTRA "
+        "({components} components, {files} files)".format(
             components=components,
             files=len(rows) - counts["EXTRA"],
             **counts,
@@ -589,19 +589,19 @@ def failing_statuses(mode: str) -> set[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Сверка состава ПО колонки с projects/station/manifest.yaml (только чтение)"
+        description="Compare the speaker software with projects/station/manifest.yaml (read-only)"
     )
-    parser.add_argument("--ip", help="адрес станции; иначе STATION_IP или secrets/NETWORK.md")
+    parser.add_argument("--ip", help="station address; otherwise STATION_IP or secrets/NETWORK.md")
     parser.add_argument("--manifest", type=pathlib.Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--repo-root", type=pathlib.Path, default=ROOT)
-    parser.add_argument("--ssh-key", help="путь к ключу (по умолчанию из манифеста)")
-    parser.add_argument("--timeout", type=int, default=120, help="таймаут SSH, секунды")
-    parser.add_argument("--json", action="store_true", help="машинный вывод")
+    parser.add_argument("--ssh-key", help="key path (default from the manifest)")
+    parser.add_argument("--timeout", type=int, default=120, help="SSH timeout, seconds")
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
     parser.add_argument(
         "--fail-on",
         choices=("none", "missing", "drift", "any"),
         default="missing",
-        help="код возврата 1 при найденном статусе (по умолчанию: только MISSING)",
+        help="exit 1 when this status is found (default: only MISSING)",
     )
     args = parser.parse_args(argv)
     try:

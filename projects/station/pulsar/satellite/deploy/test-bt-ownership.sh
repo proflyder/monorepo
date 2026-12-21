@@ -214,7 +214,7 @@ printf 'quasar:%s\n' "$1" >> "$BT_FIXTURE/events"
 EOF
 cat > "$BT_FIXTURE/bin/sleep" <<'EOF'
 #!/bin/sh
-# Готовность тестового процесса подтверждает сигнал ниже, а не эта задержка.
+# The signal below, not this delay, confirms the test process is ready.
 if [ "$1" = 2 ] && [ "${HOLD_TEST_EXEC:-0}" = 1 ]; then
   touch "$BT_FIXTURE/launcher-held"
   i=0
@@ -404,7 +404,7 @@ printf '%s\n' station.invalid > "$station_file"
 PULSAR_LITE2= sh "$station" lite2 status >/dev/null
 printf '%s\n' station.invalid extra > "$station_file"
 invalid=$(PULSAR_LITE2= sh "$station" lite2 status 2>&1) && fail 'accepted a multi-line destination'
-case "$invalid" in *'ожидается одна строка с SSH-назначением'*) ;; *) fail "$invalid" ;; esac
+case "$invalid" in *'expected one line with an SSH destination'*) ;; *) fail "$invalid" ;; esac
 
 ctl bt-restore --supported
 ctl bt-restore --check
@@ -1315,7 +1315,7 @@ EOF
 trace
 sh "$station" lite2 swap "$BT_FIXTURE/swap"
 cp "$BT_FIXTURE/swap" "$BT_FIXTURE/swap-next"
-printf '# Другой бинарь для повторной подмены\n' >> "$BT_FIXTURE/swap-next"
+printf '# Another binary for a second swap\n' >> "$BT_FIXTURE/swap-next"
 boot=$(cat /proc/sys/kernel/random/boot_id)
 for owner in "$PULSAR_DIR/.pulsar-bt-owner.$boot" "$PULSAR_BT_OWNER" "$BT_FIXTURE/legacy-owner"; do
   for marker_path in "$owner" "$owner.pending"; do
@@ -1461,7 +1461,7 @@ case "$exe" in "$PULSAR_DIR"/.pulsar-bt-executable.*/pulsar) ;; *) exit 2 ;; esa
 [ "$PULSAR_INSTALLED_BINARY" = "$PULSAR_DIR/pulsar" ] || exit 2
 case " $("$REAL_PIDOF" pulsar) " in *" $FIXTURE_PINNED_PID "*) ;; *) exit 2 ;; esac
 if [ ! -e "$PULSAR_BT_OWNER" ]; then
-  # Без подмены оставляем снимок для следующего запуска.
+  # Without a swap, keep the snapshot for the next run.
   (umask 077; printf 'v2 1 0 1\n' > "$PULSAR_BT_OWNER")
   "$PULSAR_BT_INIT" stop
   echo pinned:first >> "$BT_FIXTURE/events"

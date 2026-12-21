@@ -60,7 +60,7 @@ bt_test_clear() {
       bt_exists "$bt_test_dir/bt-owner.pending"; } &&
     bt_test_uid=$(id -u) &&
     [ "$(file_owner_mode "$bt_test_dir" 2>/dev/null)" = "$bt_test_uid:700" ] || return 0
-  say 'Bluetooth тестового экземпляра не восстановлен: выполните test-stop'
+  say 'Bluetooth of the test instance is not restored: run test-stop'
   return 1
 }
 
