@@ -664,6 +664,16 @@ fn example_configs_are_valid() {
             }
         }
         if variable == "PERSONAL_INSTANCE_CONFIG" {
+            assert_eq!(config.bb_profile.as_deref(), Some("personal"));
+            let voice = &config.channels["voice"];
+            for toolset in ["bb", "bb-threads"] {
+                assert!(
+                    voice.toolsets.iter().any(|name| name == toolset),
+                    "{toolset}"
+                );
+            }
+            assert_eq!(voice.skills.as_deref(), Some(&["bb".to_owned()][..]));
+            assert!(config.skills.enabled.iter().any(|name| name == "bb"));
             let digest = config
                 .watches
                 .iter()
