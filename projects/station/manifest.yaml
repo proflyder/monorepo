@@ -30,20 +30,20 @@ components:
   - id: pulsar
     title: Pulsar
     purpose: >
-      Голосовой ассистент станции: ESPHome satellite, локальная wake-word,
-      Sendspin-плеер, канал команд в Home Assistant. Управляется Home Assistant
-      как устройство и обновляется только через updater.
+      The station's voice assistant: an ESPHome satellite, a local wake word,
+      a Sendspin player, a command channel into Home Assistant. Managed by Home
+      Assistant as a device and updated only through the updater.
     source:
       path: projects/station/pulsar
       bazel: //projects/station/pulsar/satellite:station_binary
     device_root: /data/pulsar
     startup: >
       /etc/init.d/S99zpulsar → /data/pulsar/boot.sh →
-      /data/pulsar/supervise.sh; сам бинарник поднимает supervise.sh.
+      /data/pulsar/supervise.sh; the binary itself is raised by supervise.sh.
     update: ota
     owner: >
-      Бинарник — HA updater; процессы и перезапуск — supervise.sh/ctl.sh;
-      /data/pulsar/state.conf и wakewords/ — состояние Pulsar.
+      The binary — the HA updater; processes and restart — supervise.sh/ctl.sh;
+      /data/pulsar/state.conf and wakewords/ — Pulsar's state.
     recovery: true
     criticality: critical
     files:
@@ -71,20 +71,20 @@ components:
   - id: ble-gateway
     title: BLE gateway
     purpose: >
-      Аварийный локальный provisioning Wi-Fi по BLE (GATT SSID/PSK/token),
-      работающий без облака и без Wi-Fi. Запускается при потере Wi-Fi и по
-      кнопкам станции.
+      Emergency local Wi-Fi provisioning over BLE (GATT SSID/PSK/token),
+      working without the cloud and without Wi-Fi. Started on Wi-Fi loss and by
+      the station's buttons.
     source:
       path: projects/station/ble-gateway
       bazel: //projects/station/ble-gateway:ble-gateway
     device_root: /data/quasar/ble-gateway
     startup: >
-      /data/quasar/rootkeeper.sh каждые 60 с проверяет процесс и запускает
-      start.sh; вручную — start.sh/stop.sh/status.sh.
+      /data/quasar/rootkeeper.sh checks the process every 60 s and runs
+      start.sh; by hand — start.sh/stop.sh/status.sh.
     update: manual-rootfs
     owner: >
-      /data/quasar/ble-gateway (бинарник и скрипты), token/control-token/status —
-      состояние gateway.
+      /data/quasar/ble-gateway (the binary and scripts), token/control-token/status —
+      the gateway's state.
     recovery: true
     criticality: critical
     files:
@@ -112,22 +112,22 @@ components:
   - id: dropbear
     title: Dropbear SSH
     purpose: >
-      SSH-доступ к станции для обслуживания (ключ Mac в authorized_keys,
-      пароль — осознанный аварийный fallback). ADB/SSH только в LAN.
+      SSH access to the station for maintenance (the Mac key in authorized_keys,
+      a password as a deliberate emergency fallback). ADB/SSH on the LAN only.
     source:
       path: projects/station/configs/station-applied
       note: >
-        S99dropbear — точная копия init-скрипта с устройства. Сам бинарник
-        origin: prebuilt dropbear 2026.94, rootfs (/usr/sbin/dropbear): его
-        собрала прошивка, в репозитории исходников нет. Репозиторный
-        projects/station/pulsar/ssh/ — legacy-путь установщика Pulsar
-        (2025.88 → /data/dropbear), на этой станции не используется.
+        S99dropbear is an exact copy of the device's init script. The binary
+        origin: prebuilt dropbear 2026.94, rootfs (/usr/sbin/dropbear): the
+        firmware built it, there are no sources in the repository. The repo's
+        projects/station/pulsar/ssh/ is the legacy Pulsar installer path
+        (2025.88 → /data/dropbear), not used on this station.
     device_root: /
     startup: /etc/init.d/S99dropbear start (firmware rcS)
     update: manual-rootfs
     owner: >
-      /etc/dropbear/* host keys и /root/.ssh/authorized_keys — состояние;
-      /etc/init.d/S99dropbear — init-скрипт (копия в
+      /etc/dropbear/* host keys and /root/.ssh/authorized_keys — state;
+      /etc/init.d/S99dropbear — the init script (a copy in
       projects/station/configs/station-applied/).
     recovery: true
     criticality: critical
@@ -146,13 +146,13 @@ components:
   - id: rootkeeper
     title: Rootkeeper (ADB/BLE supervisor)
     purpose: >
-      Второй супервизор: каждые 60 с поднимает adbd, ble-gateway, egress guard и
-      yandex-block, а также маркеры ADB. Без него после перезагрузки ADB и
-      gateway могут не подняться.
+      A second supervisor: every 60 s it raises adbd, ble-gateway, the egress
+      guard and yandex-block, and the ADB markers. Without it, after a reboot ADB
+      and the gateway may not come up.
     source:
       path: projects/station/configs/station-applied/rootkeeper.sh
     device_root: /data/quasar
-    startup: /system/vendor/quasar/onboot.sh запускает в фоне
+    startup: /system/vendor/quasar/onboot.sh runs it in the background
     update: manual-rootfs
     owner: /data/quasar/rootkeeper.sh
     recovery: true
@@ -165,19 +165,19 @@ components:
   - id: adbd
     title: adbd + ADB markers
     purpose: >
-      Отладочный мост ADB (root) как второй путь восстановления. Бинарник —
-      прошивки; rootkeeper и wrapper activate_adb.sh держат его включённым.
+      The ADB debug bridge (root) as a second recovery path. The binary is from
+      the firmware; rootkeeper and the activate_adb.sh wrapper keep it enabled.
     source:
       path: projects/station/configs/station-applied/activate_adb.sh
       note: /usr/bin/adbd is firmware; only the activation wrapper is first-party
     device_root: /
     startup: >
-      rootkeeper.sh каждые 60 с проверяет :5555 и запускает adbd;
-      /system/vendor/quasar/activate_adb.sh (wrapper) включает network ADB.
+      rootkeeper.sh checks :5555 every 60 s and runs adbd;
+      /system/vendor/quasar/activate_adb.sh (the wrapper) enables network ADB.
     update: firmware
     owner: >
-      /data/quasar/activate_adb_quasmodrom и activate_network_adb — маркеры
-      состояния; wrapper — projects/station/configs/station-applied/.
+      /data/quasar/activate_adb_quasmodrom and activate_network_adb — state
+      markers; the wrapper — projects/station/configs/station-applied/.
     recovery: true
     criticality: critical
     files:
@@ -194,18 +194,18 @@ components:
   - id: egress-guard
     title: Egress guard
     purpose: >
-      nftables/iptables-карантин: разрешает LAN, loopback, DHCP, multicast и NTP
-      (плюс HTTPS к GitHub для updater), всё остальное блокирует. Часть
-      голосового контура: без него станция получает публичный WAN.
+      An nftables/iptables quarantine: allows LAN, loopback, DHCP, multicast and
+      NTP (plus HTTPS to GitHub for the updater), blocks everything else. Part of
+      the voice circuit: without it the station gets a public WAN.
     source:
       path: projects/station/scripts
       note: station-egress-guard*.sh → /data/quasar/egress-guard*.sh
     device_root: /data/quasar
-    startup: onboot.sh при загрузке и rootkeeper.sh каждые 60 с
+    startup: onboot.sh at boot and rootkeeper.sh every 60 s
     update: manual-rootfs
     owner: >
-      iptables-цепочки EGRESS_GUARD/EGRESS_GUARD6 и маркер
-      /data/quasar/egress-guard.confirmed — состояние.
+      The iptables chains EGRESS_GUARD/EGRESS_GUARD6 and the marker
+      /data/quasar/egress-guard.confirmed — state.
     recovery: false
     criticality: high
     files:
@@ -222,17 +222,17 @@ components:
   - id: yandex-block
     title: Yandex block + /etc/hosts
     purpose: >
-      Блокировка Яндекс-сетей и подмена DNS/hosts на локальный резолвер, чтобы
-      прошивка не тянулась в облако. Применяется при загрузке и каждые 60 с.
+      Blocking Yandex networks and swapping DNS/hosts to the local resolver so
+      the firmware does not reach the cloud. Applied at boot and every 60 s.
     source:
       path: projects/station/configs/station-applied
       note: yandex-block.sh + hosts
     device_root: /data/quasar
-    startup: onboot.sh при загрузке и rootkeeper.sh каждые 60 с
+    startup: onboot.sh at boot and rootkeeper.sh every 60 s
     update: manual-rootfs
     owner: >
-      /etc/hosts (блок YANDEX-BLOCK), /etc/unbound/unbound.conf,
-      /data/quasar/yandex-block.log — состояние; маркеров нет.
+      /etc/hosts (the YANDEX-BLOCK block), /etc/unbound/unbound.conf,
+      /data/quasar/yandex-block.log — state; no markers.
     recovery: false
     criticality: medium
     files:
@@ -250,8 +250,8 @@ components:
   - id: unbound
     title: unbound (DNS)
     purpose: >
-      Локальный резолвер станции, форвардит только на домашний DNS; часть
-      yandex-block. Init-скрипт S70unbound — прошивки.
+      The station's local resolver, forwards only to the home DNS; part of
+      yandex-block. The S70unbound init script is from the firmware.
     source:
       path: projects/station/configs/station-applied/unbound.conf
     device_root: /etc/unbound
@@ -270,8 +270,8 @@ components:
   - id: chrony
     title: chrony (NTP)
     purpose: >
-      Синхронизация времени по публичным NTP вместо Яндекс-серверов; init-скрипт
-      S49chrony — прошивки и запускается только при /data/chrony_is_enabled.
+      Time sync over public NTP instead of Yandex servers; the S49chrony init
+      script is from the firmware and runs only with /data/chrony_is_enabled.
     source:
       path: projects/station/configs/station-applied/chrony.conf
     device_root: /etc
@@ -288,20 +288,20 @@ components:
   - id: ota-fortress
     title: OTA/rootfs fortress
     purpose: >
-      Блокировка OTA и отключения ADB: no-op applier, dummy OTA key, wrapper
-      activate_adb.sh, launch.json без updatesd и onboot.sh с autostart
-      rootkeeper. Правки лежат в /system/vendor/quasar (ro-rootfs).
+      Blocking OTA and ADB disabling: a no-op applier, a dummy OTA key, the
+      activate_adb.sh wrapper, launch.json without updatesd and onboot.sh with
+      rootkeeper autostart. The edits live in /system/vendor/quasar (ro-rootfs).
     source:
       path: projects/station/configs/station-applied
       note: onboot.sh, launch.json, device_ota_update.sh, ota_script.pub, activate_adb.sh
     device_root: /system/vendor/quasar
     startup: >
-      onboot.sh вызывается прошивкой; applier/wrapper подменяют штатные пути.
-      Оригиналы — *.orig и /data/opt/backup/.
+      onboot.sh is called by the firmware; the applier/wrapper replace the stock
+      paths. The originals — *.orig and /data/opt/backup/.
     update: manual-rootfs
     owner: >
-      /system/vendor/quasar/*.orig и /data/opt/backup/* — оригиналы для отката;
-      /data/quasar — marshrut/состояние autostart.
+      /system/vendor/quasar/*.orig and /data/opt/backup/* — the originals for
+      rollback; /data/quasar — the autostart route/state.
     recovery: true
     criticality: high
     files:

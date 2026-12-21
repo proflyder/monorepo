@@ -1,90 +1,89 @@
-# Bluetooth-режим колонки
+# Bluetooth speaker mode
 
-Поведение для пользователя — [README, «Bluetooth-режим колонки»](../README.md#bluetooth-режим-колонки).
-Режим экспериментальный: доступность программных интерфейсов не означает, что звук и независимые
-регуляторы проверены на данной модели и версии прошивки. В профиле Ricardo режим принимается
-только на Миди.
+User-facing behaviour is in [README, "Bluetooth speaker mode"](../README.md#bluetooth-speaker-mode).
+The mode is experimental: the availability of the software interfaces does not mean the audio and
+independent controls are verified on this model and firmware version. In the Ricardo profile the
+mode is accepted only on the Midi.
 
-Управление из HA использует тот же канал, что и остальные сущности. API без ключа доступен
-узлам сети; вне изолированного стенда используйте [Noise PSK](../README.md#шифрование-api).
+Control from HA uses the same channel as the other entities. Without a key the API is reachable by
+LAN hosts; outside an isolated setup use a [Noise PSK](../README.md#api-encryption).
 
-## Владение аудиовыходом
+## Audio-output ownership
 
-- BlueZ и BlueALSA остаются службами прошивки. Для входящего A2DP нужны Adapter1 для `hci0`,
-  профиль `A2DP-sink` у BlueALSA и её ALSA-плагин. Для проверки до подключения телефона служат
-  `Adapters` и `Profiles` интерфейса
-  [`org.bluealsa.Manager1` в BlueALSA 4.1.0](https://github.com/arkq/bluez-alsa/blob/v4.1.0/doc/bluealsa-api.txt#L1-L19).
-  pulsar останавливает только штатный `/usr/bin/bluealsa-aplay`, которым управляет
-  `/etc/init.d/S53bluealsa-aplay`. Без проверяемого способа вернуть его после остановки и отката
-  аудиовыход не забирается: для возврата нужны `dbus-send` и `flock`.
-- `PULSAR_BT_MANAGED=1` и переданный `PULSAR_BT_OWNER` — контракт супервизора и демона. Демон
-  получает их, только если `pulsar --version --supervisor-protocol` печатает
-  `pulsar-bt-managed/1`, а `ctl.sh bt-restore --owner-lock` — `pulsar-bt-owner-lock/2`; иначе
-  демон стартует без захвата, Bluetooth остаётся штатным. Снимок
-  `/data/pulsar/.pulsar-bt-owner.<boot_id>` хранит исходные `Pairable`, `Discoverable` и наличие
-  штатного проигрывателя (`v2` и три `0`/`1`). Снимок от другой загрузки не применяется, старый
-  снимок `/tmp/pulsar-bt-owner` восстанавливается до первого нового захвата.
-- Супервизор привязывает снимок к бинарнику текущей загрузки (жёсткая ссылка
-  `.pulsar-bt-executable.<boot_id>/pulsar`; путь установленного бинарника передаётся в
-  `PULSAR_INSTALLED_BINARY`, чтобы обновление меняло его, а не ссылку). Перезапуск того же
-  бинарника сохраняет подтверждённый снимок, окно сопряжения при остановке закрывается
-  (`ctl.sh bt-restore --hide`). Файл `<снимок>.pending` означает незавершённый захват или возврат:
-  наличие снимка в этом случае не разрешает повторно забрать вывод. Перед запуском другого
-  бинарника (в том числе `.prev` после пяти падений), `ctl.sh disable`, `rollback` или
-  продолжением прерванной операции супервизор восстанавливает штатный тракт через
-  `ctl.sh bt-restore`. При ошибке снимок остаётся, супервизор повторяет попытку с отступом и не
-  запускает ни другой бинарник, ни стек Яндекса.
-- Демон и `ctl.sh` сериализуют захват и возврат через `.pulsar-bt-lock` рядом со снимком.
-  Тестовый экземпляр использует отдельный снимок и `test-start --bt` с отдельно загруженным
-  `ctl.sh`, см. [протокол станций](stations.md). Сценарии владения, отката и возврата проверяет
-  `satellite/deploy/test-bt-ownership.sh` (Bazel `//projects/station/pulsar/satellite:bt_ownership_test`).
-- `state.conf` хранит только `bluetooth_enabled=0|1`. Пары остаются у BlueZ, окно не
-  переносится через рестарт. `Pairable` и `Discoverable` — флаги адаптера, не доказательство
-  допуска к аудио. Запрещённому источнику закрывается только удалённый профиль A2DP Audio Source,
-  не всё соединение устройства.
-- Вход привязывается к PCM1 `A2DP-sink` / `source` и его Device1, выход использует обычный
-  playback PCM модели. `SoftVolume=true` означает, что BlueALSA уже применила громкость к
-  сэмплам. В native-режиме используется уровень выбранного `MediaTransport1`, если доступен,
-  иначе `PCM1.Volume`; mute-биты по каналам берутся из PCM1. Эти значения не пишутся в ALSA Master.
-- При неудачной первой пробе до захвата Bluetooth-сущности отсутствуют до следующего запуска
-  Pulsar. Причина указана в журнале (`bluetooth: unavailable until Pulsar restarts`). Наличие
-  подтверждённого снимка позволяет восстановить Bluetooth при возвращении служб прошивки без
-  перезапуска Pulsar.
+- BlueZ and BlueALSA stay firmware services. Incoming A2DP needs Adapter1 for `hci0`, BlueALSA's
+  `A2DP-sink` profile and its ALSA plugin. To check before a phone connects, use the `Adapters` and
+  `Profiles` of the
+  [`org.bluealsa.Manager1` interface in BlueALSA 4.1.0](https://github.com/arkq/bluez-alsa/blob/v4.1.0/doc/bluealsa-api.txt#L1-L19).
+  pulsar stops only the stock `/usr/bin/bluealsa-aplay`, managed by `/etc/init.d/S53bluealsa-aplay`.
+  Without a verifiable way to restore it after a stop and rollback, the audio output is not taken:
+  restoring it needs `dbus-send` and `flock`.
+- `PULSAR_BT_MANAGED=1` and the passed `PULSAR_BT_OWNER` are the supervisor-daemon contract. The
+  daemon receives them only if `pulsar --version --supervisor-protocol` prints `pulsar-bt-managed/1`
+  and `ctl.sh bt-restore --owner-lock` prints `pulsar-bt-owner-lock/2`; otherwise the daemon starts
+  without a takeover and Bluetooth stays stock. The snapshot
+  `/data/pulsar/.pulsar-bt-owner.<boot_id>` holds the original `Pairable`, `Discoverable` and the
+  presence of the stock player (`v2` and three `0`/`1`). A snapshot from another boot is not applied,
+  and the old `/tmp/pulsar-bt-owner` snapshot is restored before the first new takeover.
+- The supervisor binds the snapshot to the current boot's binary (the hard link
+  `.pulsar-bt-executable.<boot_id>/pulsar`; the installed binary path is passed in
+  `PULSAR_INSTALLED_BINARY` so an update changes it, not the link). Restarting the same binary keeps
+  the confirmed snapshot, and the pairing window closes on stop (`ctl.sh bt-restore --hide`). A
+  `<snapshot>.pending` file means an unfinished takeover or restore: a snapshot in that case does not
+  permit taking the output again. Before starting another binary (including `.prev` after five
+  crashes), `ctl.sh disable`, `rollback` or continuing an interrupted operation, the supervisor
+  restores the stock path through `ctl.sh bt-restore`. On an error the snapshot stays, the supervisor
+  retries with a backoff and starts neither another binary nor the Yandex stack.
+- The daemon and `ctl.sh` serialize the takeover and restore through `.pulsar-bt-lock` next to the
+  snapshot. A test instance uses a separate snapshot and `test-start --bt` with a separately loaded
+  `ctl.sh`, see the [station protocol](stations.md). The ownership, rollback and restore scenarios
+  are checked by `satellite/deploy/test-bt-ownership.sh` (Bazel
+  `//projects/station/pulsar/satellite:bt_ownership_test`).
+- `state.conf` holds only `bluetooth_enabled=0|1`. Pairs stay with BlueZ, and the window does not
+  carry across a restart. `Pairable` and `Discoverable` are adapter flags, not proof of audio
+  admission. A forbidden source has only the remote A2DP Audio Source profile closed, not the whole
+  device connection.
+- Input binds to the `A2DP-sink` / `source` PCM1 and its Device1, output uses the model's usual
+  playback PCM. `SoftVolume=true` means BlueALSA already applied the volume to the samples. In native
+  mode the level of the chosen `MediaTransport1` is used if available, otherwise `PCM1.Volume`;
+  per-channel mute bits come from PCM1. These values are not written to the ALSA Master.
+- If the first probe before a takeover fails, the Bluetooth entities are absent until the next Pulsar
+  start. The reason is in the log (`bluetooth: unavailable until Pulsar restarts`). A confirmed
+  snapshot lets Bluetooth be restored when the firmware services return, without a Pulsar restart.
 
-## Приоритет источников
+## Source priority
 
-Каждый запуск звука получает порядковый номер (`pulsar_core::audio_start_order`): первые кадры
-или AVRCP `Playing` телефона, переход локальной музыки в PLAYING, начало потока Sendspin.
-Контроллер отдаёт выход самому позднему старту. Телефон, запустившийся позже, останавливает
-локальную музыку, освобождает приёмник Sendspin и отправляет в группу паузу (при отказе — выход
-из группы). Более поздний локальный старт вытесняет телефон, которому сервис отправляет AVRCP
-`Pause`. Автоматического возобновления нет.
+Every audio start gets a sequence number (`pulsar_core::audio_start_order`): the phone's first
+frames or AVRCP `Playing`, local music entering PLAYING, the start of a Sendspin stream. The
+controller gives the output to the latest start. A phone that started later stops local music,
+releases the Sendspin receiver and sends the group a pause (on failure, leaves the group). A later
+local start displaces the phone, which the service sends an AVRCP `Pause`. There is no automatic
+resume.
 
-Отличие от upstream: в upstream порядок старта Sendspin присваивается в обратном вызове
-настройки приёмника и подтверждается записанными кадрами. В форке Sendspin не переписан под
-это, порядок присваивается при событии начала потока в контроллере.
+Difference from upstream: upstream assigns the Sendspin start order in the sink-setup callback and
+confirms it with written frames. The fork does not rewrite Sendspin for this; the order is assigned
+on the stream-start event in the controller.
 
-## Ключи сущностей
+## Entity keys
 
-| Сущность | upstream | форк |
+| Entity | upstream | fork |
 |---|---|---|
-| Switch «Bluetooth speaker» | 41 | 44 |
-| Text sensor «Bluetooth» | 42 | 45 |
+| Switch "Bluetooth speaker" | 41 | 44 |
+| Text sensor "Bluetooth" | 42 | 45 |
 | Action `bt` | 43 | 46 |
 
-Ключи 41–43 в форке заняты «Microphone gain», «Wake sound» и «Clock colon blink».
+Keys 41-43 in the fork are taken by "Microphone gain", "Wake sound" and "Clock colon blink".
 
-## Строка статуса
+## Status line
 
-Text sensor «Bluetooth» использует следующие значения; switch отдельно сообщает разрешение:
+The "Bluetooth" text sensor uses these values; the switch reports the permission separately:
 
-| Строка | Значение |
+| String | Meaning |
 |---|---|
-| `off` | входящий Bluetooth-звук выключен |
-| `ready` | разрешён, нет источника и окно закрыто |
-| `discoverable` | открыто окно для новых сопряжений |
-| `connected: <имя>` | принят один телефон; возможен суффикс ` (playing)` или ` (paused)` |
-| `error: <причина>` | нет рабочего тракта или не удалось выставить флаги адаптера |
+| `off` | incoming Bluetooth audio is off |
+| `ready` | allowed, no source and the window closed |
+| `discoverable` | the new-pairing window is open |
+| `connected: <name>` | one phone accepted; a ` (playing)` or ` (paused)` suffix is possible |
+| `error: <reason>` | no working path, or the adapter flags could not be set |
 
-Наличие AVRCP MediaPlayer1 не обязательно для воспроизведения. Без игрока действие `bt` не
-отправляет команды на угаданный путь.
+An AVRCP MediaPlayer1 is not required for playback. Without a player the `bt` action does not send
+commands to a guessed path.
