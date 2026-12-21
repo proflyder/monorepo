@@ -1,258 +1,211 @@
-# Запуски наблюдений: сквозной поток
+# Watch runs: end-to-end flow
 
-Дизайн-заметка к ручному запуску наблюдений, контексту закреплённой сессии
-наблюдения, перечитыванию конфига и доставке в приложение. Механика самих
-наблюдений — [WATCHES.md](WATCHES.md).
+Design notes for manual watch runs, the context of a watch's pinned session,
+config reload and delivery to the app. Watch mechanics:
+[WATCHES.md](WATCHES.md).
 
-## Один конвейер
+## One pipeline
 
-Любой запуск наблюдения проходит один и тот же путь `Watches::run_reserved`:
+Every run goes through `Watches::run_reserved`:
 
-1. резерв `running[id]` (второй запуск того же наблюдения получает `Busy`);
-2. загрузка состояния `state_dir/watches/<id>.json`, удаление истёкшего
-   `cache`, просрочка `pending` старше `stale_after`;
-3. выбор фазы: плановый запуск во время `sleep_until` — только follow-up,
-   всё остальное — опрос;
-4. промпт: `prompt` наблюдения, `followup.prompt` при подошедших ключах,
-   `State: {...}` (`now`, `cursor`, `cache`, `pending`, `due`), контракт ответа;
-5. ход исполнителя в одноразовой сессии `watch-<id>-run-<n>` в канале фазы
-   (`watch-<id>.poll` или `watch-<id>`, `watch-<id>.followup`) — тот же канал и
-   та же политика `write_tools`, что у планового запуска;
-6. разбор ответа (`Report::parse`), `cache`/`cursor`/`sleep_until` (не дальше
-   `now + max_sleep`), дедупликация по `key`, карточки в сессию доставки
-   (`session` или `watch-<id>`), `notes` — в состояние и лог;
-7. ошибки: подпись ошибки, сообщение владельцу один раз на подпись;
-8. запись состояния: `runs`, `last_run`, `last_success`, `last_error`.
+1. reserve `running[id]` (a second run of the same watch gets `Busy`);
+2. load `state_dir/watches/<id>.json`, drop expired `cache`, expire `pending`
+   older than `stale_after`;
+3. phase: a scheduled run during `sleep_until` is follow-up only, everything
+   else polls;
+4. prompt: watch `prompt`, `followup.prompt` for due keys, `State: {...}`,
+   answer contract;
+5. runner turn in a one-off session `watch-<id>-run-<n>` in the phase channel,
+   with the same channel and `write_tools` policy as a scheduled run;
+6. parse (`Report::parse`), `cache`/`cursor`/`sleep_until` (at most
+   `now + max_sleep`), dedup by `key`, cards into the delivery session,
+   `notes` into state and log;
+7. errors: one owner message per error signature;
+8. write state: `runs`, `last_run`, `last_success`, `last_error`.
 
-Отличие ручного запуска от планового — две вещи: ручной всегда делает опрос
-(даже во время `sleep_until`) и не двигает якорь расписания
-`last_scheduled`.
+A manual run differs in two ways only: it always polls (even during
+`sleep_until`) and it does not move the schedule anchor `last_scheduled`.
 
-## Точки входа
+## Entry points
 
-| Вход | Кто вызывает | Ответ | Ожидание |
+| Entry | Caller | Answer | Waits |
 |---|---|---|---|
-| тик расписания | `Watches::schedule` | — | ждёт конца запуска |
-| Telegram `/run <id>`, `/watch <id> run` | бот | «Запускаю», затем итог | итог по окончании |
-| Telegram `/run` | бот | список с `next_run` | — |
-| приложение `/run <id>` / `/run` | `HostTurns` без исполнителя | ответ ассистента в сессии | итог отдельным сообщением в сессии наблюдения |
-| текст в сессии наблюдения | `HostTurns` | ход модели с заметкой о наблюдении | обычный ход |
-| инструмент `watch_run` | модель в любом чате | `started` / `busy` / `unknown` | не ждёт: карточки придут в сессию наблюдения |
-| `POST /api/watches/{id}/run` | клиент API | `202 {status: started}`, `409 busy`, `404 unknown` | не ждёт; `?wait=true` — ждёт и отдаёт итог |
-| `POST /api/sessions/{id}/chat/stream` | клиент API | SSE хода; `/run` — без модели | в сессии наблюдения — канал, заметка и карточки как у приложения |
-| изменение конфига | `ConfigReload` | `/health.config` | — |
+| schedule tick | `Watches::schedule` | | until the run ends |
+| Telegram `/run <id>`, `/watch <id> run` | bot | "starting", then a summary | summary at the end |
+| Telegram `/run` | bot | list with `next_run` | |
+| app `/run <id>` / `/run` | `HostTurns`, no runner | assistant answer in the session | summary as a separate message in the watch session |
+| text in a watch session | `HostTurns` | model turn with a watch note | normal turn |
+| `watch_run` tool | the model in any chat | `started` / `busy` / `unknown` | no; cards arrive in the watch session |
+| `POST /api/watches/{id}/run` | API client | `202`, `409 busy`, `404 unknown` | no; `?wait=true` waits and returns the outcome |
+| `POST /api/sessions/{id}/chat/stream` | API client | SSE turn; `/run` without a model | in a watch session: channel, note and cards as in the app |
+| config change | `ConfigReload` | `/health.config` | |
 
-### Тик расписания
+### Schedule tick
 
-- Сессия исполнителя `watch-<id>-run-<n>`, удаляется после хода.
-- Фаза: опрос, во время `sleep_until` — follow-up или пропуск без исполнителя.
-- Якорь: `last_scheduled = now` (и `last_tick`).
-- Занято (идёт ручной запуск): пауза 5 с и повтор; плановый запуск не
-  теряется.
+The anchor is `last_scheduled = now` (and `last_tick`). If a manual run is in
+progress the tick pauses 5 s and retries, so a scheduled run is never lost.
 
 ### Telegram `/run`
 
-- `/run` без аргумента — список «id — заголовок: следующий запуск …».
-- `/run <id>`: неизвестный id — короткая ошибка; идёт запуск — «уже
-  выполняется»; иначе «Запускаю» и итог (`новых N, ожидают M`) или «ошибка,
-  подробности отдельно». `/watch <id> run` — тот же путь.
-- Тихий запуск (нет новых, обновлённых и просроченных элементов, ничего не
-  ожидает, нет ошибок) итога не шлёт ни в приложение, ни в Telegram; `?wait`
-  API и `/health` показывают его как обычно.
-- Карточки идут как у планового запуска: в сессию `watch-<id>` (приложение) и
-  владельцу в Telegram с кнопками `actions`.
+- Unknown id: a short error; running: "already running"; otherwise
+  "starting" and a summary (new N, pending M) or "error, details separately".
+- A quiet run (nothing new, updated or stale, nothing pending, no errors)
+  sends no summary to the app or Telegram; `?wait` and `/health` still show
+  it.
 
-### Приложение: `/run` и текст в сессии наблюдения
+### App: `/run` and text in a watch session
 
-- `/run` и `/run <id>` в любой сессии приложения обрабатываются без модели:
-  ответ ассистента — список или «Запускаю»; итог запуска — отдельное
-  сообщение в сессии наблюдения (с push).
-- Обычный текст в сессии `watch-<id>` уходит в канал `watch-<id>` (политика
-  чата наблюдения, без разрешений фаз). Перед текстом исполнитель получает
-  короткую заметку: имя и заголовок наблюдения, что `/run <id>` и
-  `watch_run` запускают его, последние элементы — как краткий список
-  заголовков, и запрет печатать JSON. Заметка не сохраняется в истории
-  приложения.
-- Страховка: если итоговый ответ хода в сессии наблюдения разбирается как
-  ответ наблюдения (объект с непустым `items`), он заменяется отрисованными
-  карточками; сырой JSON в истории не остаётся. Поэтому дельты в сессии
-  наблюдения не стримятся: приложение получает только итоговый текст.
+- `/run` and `/run <id>` in any app session are handled without a model; the
+  run summary is a separate message in the watch session (with push).
+- Plain text in `watch-<id>` goes to channel `watch-<id>` (chat policy,
+  without phase permissions). Before it the runner gets a short note: watch
+  id and title, that `/run <id>` and `watch_run` start it, the latest items as
+  a list of titles, and a ban on printing JSON. The note is not stored in app
+  history.
+- Safety net: if the final answer in a watch session parses as a watch answer
+  (an object with non-empty `items`), it is replaced with rendered cards and
+  raw JSON never stays in history. That is why deltas are not streamed in a
+  watch session: the app gets only the final text.
 
-### Инструмент `watch_run`
+### The `watch_run` tool
 
-- Встроенный MCP-сервер `watches` на listen API, путь `/mcp/watches`,
-  `Authorization: Bearer ${AGENT_HOST_WATCHES_MCP_TOKEN}` (случайный на запуск).
-  Регистрируется, если есть `watches` и `api`.
-- `watch_list` — `id`, заголовок, `next_run`, `running`, `last_run`,
-  `last_error`; `watch_run(id)` — старт в фоне.
-- `mcp__watches__*` разрешён всем каналам экземпляра. Канал без фазовых
-  настроек у опроса и у чата наблюдения общий (`watch-<id>`), поэтому
-  запрет в фазах закрыл бы и чат; опрос, вызвавший `watch_run` на себя,
-  получает `busy`.
-- Встроенные серверы (`watches`, `tracks`, `bb`) попадают в список серверов
-  каждого канала, где политика разрешает хотя бы один их инструмент, даже
-  если канал задаёт свой `mcp_servers` (в том числе `[]`): список канала
-  ограничивает только серверы из конфига. Убрать встроенный сервер из канала —
+- Built-in MCP server `watches` on the API listener at `/mcp/watches`,
+  `Authorization: Bearer ${AGENT_HOST_WATCHES_MCP_TOKEN}` (random per start).
+  Registered when `watches` and `api` exist. Tools: `watch_list`,
+  `watch_run(id)` (starts in the background).
+- `mcp__watches__*` is allowed in every channel. Without phase settings the
+  poll and the watch chat share channel `watch-<id>`, so banning it in phases
+  would also ban it in the chat; a poll that calls `watch_run` on itself gets
+  `busy`.
+- Built-in servers (`watches`, `tracks`, `bb`) join the server list of every
+  channel whose policy allows at least one of their tools, even when the
+  channel sets its own `mcp_servers` (including `[]`): the channel list only
+  limits configured servers. To remove a built-in server from a channel use
   `deny_tools: ["mcp__<server>__*"]`.
-- Так сервер доходит до любого исполнителя: cli-stream получает его в
-  файле `state_dir/mcp/<channel>.json`, cli-rpc — аргументами
-  `mcp_server_args` (`{url}`, `{token_env}`, `{server_tools}`); токен
-  передаётся процессу через `secret_env`. Отдельной настройки экземпляру не
-  нужно: достаточно `api` и `watches`.
+- This reaches any runner: cli-stream through `state_dir/mcp/<channel>.json`,
+  cli-rpc through `mcp_server_args`; the token reaches the process through
+  `secret_env`.
 
-### API
+### Config reload
 
-- `POST /api/watches/{id}/run` за тем же ключом, что `/api/*`.
-- `GET /api/watches` — то же, что `watch_list`.
+- `ConfigReload` compares the config file hash every 10 s.
+- The new file is parsed and validated as at start (plus overlay). On error
+  the old config stays, with `/health.config.error` and one
+  `config_reload_rejected` log line per file version; restoring the loaded
+  version clears the error.
+- A changed `session` on any watch: restart (session cleanup happens at
+  start).
+- Only channel-neutral watch fields changed (`schedule`, `timezone`,
+  `prompt`, `session_title`, `followup.after/prompt`, `stale_after`,
+  `timeout`, `max_sleep`, action labels and prompts) with the same set of
+  ids: hot swap; schedulers recompute `next_run` at once.
+- Anything else (added or removed watch, model, tools, other sections):
+  restart when idle (waiting at most 10 minutes), like the overlay;
+  `/health.config.restart_pending`.
+- A run in flight finishes with its own copy of the watch config.
+- The ConfigMap directory is mounted without `subPath`, so kubelet updates
+  the file in the pod; otherwise there is nothing to reload.
 
-### Изменение конфига
+## Delivery to the app
 
-- `ConfigReload` раз в 10 с сравнивает хэш файла конфига (`serve --config`).
-- Новый файл разбирается и проверяется как при старте (плюс оверлей).
-  Ошибка — старый конфиг остаётся, `/health.config.error` и строка
-  `config_reload_rejected` в логе один раз на версию файла; возврат файла
-  к загруженной версии снимает ошибку.
-- Изменился `session` любого наблюдения — перезапуск (уборка сессий идёт
-  при старте).
-- Изменились только поля наблюдений, не влияющие на каналы (`schedule`,
-  `timezone`, `prompt`, `session_title`, `followup.after/prompt`,
-  `stale_after`, `timeout`, `max_sleep`, подписи и промпты `actions`) и набор
-  id тот же — горячая замена: планировщики пересчитывают `next_run` сразу,
-  заголовки сессий обновляются.
-- Иначе (добавлено/удалено наблюдение, модель, инструменты, любые другие
-  разделы) — перезапуск процесса, когда нет ходов (не дольше 10 минут
-  ожидания), как у оверлея; `/health.config.restart_pending`.
-- Идущий запуск доигрывает со старой копией конфига наблюдения.
-- `/health.config`: `revision` (16 hex, хэш текста файла), `loaded_at`,
-  `checked_at`, `error`, `restart_pending` (причина), `ignored_fields`.
-- Каталог ConfigMap смонтирован без `subPath`, поэтому kubelet обновляет
-  файл в поде; без этого перечитывать нечего.
+- Cards and summaries are written to chat history (`Chat::post`) and a
+  `message` event goes to all SSE subscribers. `Chat::post_notified` also
+  sends a push (chat module, session title, link
+  `home://chat/session/<id>/message/<id>`).
+- API turns via `POST /api/sessions/{id}/chat/stream` into a session that
+  exists in app history are written there at once: the user message and a
+  `pending` answer at turn start (`Chat::begin_external`), the result at the
+  end (`Chat::finish_external`: `done` with push, `failed` with an error key,
+  or `chat_interrupted` if the stream broke). Recording does not depend on the
+  SSE client, so a disconnected client loses nothing.
+- Card button turns show the action label in history, while the item JSON
+  goes to the runner as hidden context (`Host::stash_context`).
 
-## Доставка в приложение (часть D)
+## App interactivity
 
-- Карточки и итоги наблюдений пишутся в историю чата
-  (`Chat::post`), событие `message` уходит всем подписчикам SSE, открытая
-  сессия обновляется без переоткрытия. Новое: `Chat::post_notified`
-  дополнительно шлёт push (модуль чата, заголовок — заголовок сессии,
-  ссылка `home://chat/session/<id>/message/<id>`).
-- Ходы API `POST /api/sessions/{id}/chat/stream` в сессию, которая есть в
-  истории приложения, пишутся туда сразу: сообщение пользователя и ответ в
-  статусе `pending` при старте хода (`Chat::begin_external`), итог — по
-  окончании (`Chat::finish_external`: `done` с текстом и push или `failed` с
-  ключом ошибки, `chat_interrupted`, если поток событий оборвался). Запись не
-  зависит от SSE-клиента: отключившийся клиент не теряет ход. Формат событий
-  прежний, поэтому старые версии приложения показывают их как обычные
-  сообщения.
-- В сессии наблюдения такой ход идёт как текст из приложения: канал
-  `watch-<id>`, заметка о наблюдении, дельты не стримятся, итоговый JSON
-  отрисовывается карточками и в SSE, и в истории. `/run` и `/run <id>`
-  обрабатываются без модели.
-- Ходы кнопок карточек (Telegram) показывают в истории подпись действия
-  («Объяснить»), а элемент в JSON уходит исполнителю скрытым контекстом
-  (`Host::stash_context`).
+### Command palette
 
-## Интерактивность приложения (этап 2)
+`GET /v1/chat/sessions/{id}/commands` returns the commands the session's chat
+understands: `{commands: [{name, description, args?, options?}]}`.
 
-### Палитра команд
-
-`GET /v1/chat/sessions/{id}/commands` (и прежний `/api/chat/...`, ключ
-`/api/*`) отдаёт команды, которые
-понимает чат этой сессии: `{commands: [{name, description, args?, options?}]}`.
-
-| Команда | Когда есть | Исполнение |
+| Command | When | Execution |
 |---|---|---|
-| `run` | есть `watches` | без модели (`HostTurns`), `args` — `[наблюдение]`, `options` — id, заголовок, `nextRun` (мс); наблюдение текущей сессии первым |
-| `sync` | есть `tracks` | без модели: ответ «Синхронизирую треки.», `Tracks::sync` в фоне |
-| `new`, `chats` | всегда | локально в приложении: новый чат и список чатов |
+| `run` | `watches` exist | no model; `options` are id, title, `nextRun`; the current session's watch first |
+| `sync` | `tracks` exist | no model; `Tracks::sync` in the background |
+| `new`, `chats` | always | local in the app |
 
-Неизвестная сессия — `404 chat_session_not_found`. Приложение без
-эндпоинта (старый сервер, `404` без тела) палитру не показывает и ошибок не
-пишет. Новые поля и команды старые клиенты пропускают.
+An unknown session is `404 chat_session_not_found`. An app talking to an old
+server (`404` without body) hides the palette silently.
 
-### Заголовок сессии
+### Session header
 
-`GET /api/chat/sessions/{id}/header` — `{header: {...}}` или `{}`, если у
-сессии нет заголовка. Поля: `sessionId`, `kind` (`watch | tracks`, прочее
-читается как `other`), `title`, `nextRun` (мс), `running`, `lastRun`,
-`lastError` (до 120 символов), `counts[] {status, label, count}`,
-`actions[] {kind: run | sync, label, watchId?, command?}`.
+`GET /v1/chat/sessions/{id}/header` returns `{header: {...}}` or `{}`. Fields:
+`sessionId`, `kind` (`watch | tracks`, anything else reads as `other`),
+`title`, `nextRun`, `running`, `lastRun`, `lastError` (up to 120 chars),
+`counts[]`, `actions[] {kind: run | sync, ...}`.
 
-- Своя сессия наблюдения — `watch`: следующий запуск, идёт ли запуск,
-  последняя ошибка, кнопка «Запустить сейчас» (приложение —
-  `POST /v1/chat/sessions/{id}/run`, только наблюдение этой сессии; старые
-  сборки — `POST /api/watches/{id}/run`; `409` — «уже выполняется»).
-- Сессия треков — `tracks`: открытые треки по статусам и «Синхронизировать»
-  (`/sync`).
-- Живые обновления: событие SSE `header` с тем же объектом. Наблюдение шлёт
-  его при резерве запуска (`running: true`) и после записи состояния;
-  треки — после записывающего инструмента `track_*` и в начале и конце
-  `/sync`. Наблюдение, пишущее в чужую сессию, заголовок не шлёт.
-- Старые приложения неизвестное событие SSE пропускают.
+- A watch's own session (`watch`): next run, running, last error, a run-now
+  button (`POST /v1/chat/sessions/{id}/run`, only that session's watch;
+  `409` means already running).
+- The tracks session (`tracks`): open tracks by status and a sync button.
+- Live updates come as SSE `header` events: a watch sends one when a run is
+  reserved and after state is written; tracks after a writing `track_*` tool
+  and at the start and end of `/sync`. A watch delivering into another session
+  sends no header. Old apps skip unknown SSE events.
 
-### Подсказки
+### Suggestions
 
-`Message.suggestions[] {label, text, kind: text | command}` — короткие ответы
-под сообщением ассистента; нажатие отправляет `text` как сообщение
-владельца.
+`Message.suggestions[] {label, text, kind: text | command}` are short replies
+under an assistant message; tapping one sends `text` as the owner's message.
 
-- Подпись всегда человеческая фраза, команда — только в `text`. Итог
-  запуска наблюдения (приложение и Telegram `/run`) несёт «Показать ещё» и
-  «Запустить снова» (`/run <id>`).
-- Модель может закончить ответ строкой
-  `[[suggest: Фраза | Запустить снова => /run inbox]]`: слева от `=>` —
-  подпись, справа — что отправить; подпись, начинающаяся с `/`, отбрасывается
-  (правило дописывается в промпт каналов приложения и Telegram —
-  `serves_chat`). `home-chat` срезает строку при завершении хода и пишет до 3
-  подсказок по 40 символов; строка не в конце ответа остаётся текстом.
-- Во время стриминга хвост с последнего `[[` (и одиночная `[` в конце)
-  придерживается и в дельты, живой текст и контрольные точки не попадает —
-  ни в приложении, ни в Telegram; итог хода приходит уже без строки.
-- Telegram: инлайн-кнопки `say:<text>` на последней части ответа; кнопка,
-  чей `callback_data` длиннее 64 байт, не показывается. Нажатие убирает
-  клавиатуру и отправляет текст как сообщение владельца (команда —
-  как команда бота).
-- Приложение рисует подсказки pill-чипами только под последним завершённым
-  сообщением ассистента, пока нет нового сообщения владельца.
+- The label is always a human phrase; a command goes only in `text`. A watch
+  run summary carries "show more" and "run again" (`/run <id>`).
+- The model may end an answer with
+  `[[suggest: Phrase | Run again => /run inbox]]`: left of `=>` the label,
+  right of it what to send; a label starting with `/` is dropped. The rule is
+  appended to app and Telegram channel prompts (`serves_chat`). `home-chat`
+  strips the line when the turn ends and keeps up to 3 suggestions of 40
+  chars; the same text not at the end stays text.
+- While streaming, the tail from the last `[[` (and a lone trailing `[`) is
+  held back from deltas and checkpoints in both the app and Telegram.
+- Telegram: inline buttons `say:<text>` on the last part; a button whose
+  `callback_data` exceeds 64 bytes is not shown.
+- The app shows suggestions only under the last finished assistant message,
+  until the owner sends a new one.
 
-## Решения по краевым случаям
+## Edge cases
 
-Тесты: `tests/watch_runs.rs` (если не указано иное), `tests/watches.rs`,
-`src/watch/schedule.rs`, `home-chat` `src/tests.rs`.
+Tests are in `tests/watch_runs.rs` unless named otherwise.
 
-| Случай | Решение | Тест |
+| Case | Decision | Test |
 |---|---|---|
-| ручной запуск во время планового и наоборот | резерв до старта задачи; ручной — `busy`, плановый — пауза 5 с и повтор | `a_started_run_is_reserved_before_it_spawns`, `unknown_and_concurrent_runs_are_refused` (watches.rs) |
-| ход сессии прогона не дождался освобождения сессии за `timeout` | прогон пропускается тихо: `last_notes` = «Skipped: …», событие `watch_run_skipped_busy`, ошибки исполнителя нет | `a_turn_that_cannot_wait_reports_busy_instead_of_starting` (session_ids.rs) |
-| два `/run` подряд, неизвестный id, список | второй — «уже выполняется», неизвестный — «Нет наблюдения», `/run` — список с `next_run` или «выполняется сейчас» | `the_run_command_lists_starts_and_reports_busy` |
-| запуск при остановке пода | ход прерывается, состояние не пишется, якорь прежний, резерв снимается | `an_interrupted_run_keeps_the_schedule_anchor` |
-| ручной запуск спящего наблюдения | всегда полный опрос; `sleep_until` пересчитывается по ответу | `sleep_until_holds_scheduled_runs_but_not_manual_or_due_followups` (watches.rs) |
-| ожидающие follow-up при ручном запуске | `due` и `followup.prompt` идут в промпт опроса, сроки двигаются как в плановом | `a_manual_run_polls_with_due_followups_in_the_poll_channel` |
-| кнопки карточек ручного запуска | те же `actions`; в историю — подпись кнопки, элемент — скрытым контекстом | `cards_from_a_manual_run_carry_actions_and_reach_the_app`, `telegram_cards_carry_buttons_that_only_the_owner_can_press` (watches.rs) |
-| расписание и ручной запуск | ручной не двигает `last_scheduled`; `last_run` — любой вызов исполнителя, `last_tick` — плановый тик | `a_manual_run_keeps_the_schedule` |
-| старое состояние без `last_scheduled` | якорь — прежний `max(last_run, last_tick)`, фиксируется первым ручным запуском | `a_manual_run_on_old_state_keeps_the_previous_anchor` |
-| пропуск за время простоя | один догоняющий запуск после старта (не раньше 30 с), сколько бы слотов ни прошло | `missed_cron_runs_once_after_restart` (schedule.rs) |
-| DST | несуществующая минута пропускается, повторяющаяся — один раз (найден и исправлен двойной запуск) | `cron_skips_the_missing_dst_hour`, `cron_runs_once_in_the_repeated_dst_hour` (schedule.rs) |
-| cron и интервал | интервал — от якоря, cron — следующая минута после якоря в зоне | `a_manual_run_keeps_the_schedule`, `a_config_reload_swaps_schedule_prompt_and_timezone` |
-| изменены расписание, промпт, зона | горячая замена, новый `next_run`, планировщики будятся | `a_config_reload_swaps_schedule_prompt_and_timezone`, `a_config_reload_recomputes_next_run_with_schedulers_running` |
-| добавлено/удалено наблюдение, модель, другие разделы | перезапуск в простое | `a_config_reload_restarts_for_added_removed_or_retuned_watches` |
-| ошибочный конфиг | старый остаётся, `/health.config.error`, ошибка снимается при возврате | `a_broken_config_keeps_the_old_one_and_reports_it` |
-| перечитывание во время запуска | запуск доигрывает со своей копией, следующий — с новой | `a_run_in_flight_finishes_with_its_own_config` |
-| ответ не JSON, пустые `items`, огромный ответ | `unparsable` владельцу (деталь до 600 символов), без карточек и без JSON в чате | `bad_or_empty_output_never_reaches_the_chat_as_json` |
-| JSON в ответе чата наблюдения, заметка | заметка с id, заголовком, `watch_run`, последними элементами; JSON → карточки; обычный текст с `{}` не трогается | `chat_in_the_watch_session_gets_the_note_and_renders_json_as_cards` |
-| другие сессии | без заметки, текст как есть | `other_sessions_get_no_watch_note` |
-| `/run` в приложении | без модели; итог — в сессию наблюдения с push | `the_app_run_command_runs_the_watch_without_the_model` |
-| инструмент `watch_run` | `started`/`busy`/ошибка; токен отдельный от ключа API | `watch_tools_list_and_start_runs`, `the_builtin_watch_server_is_registered_on_the_api_port` |
+| manual run during a scheduled one and vice versa | reserved before the task spawns; manual gets `busy`, scheduled pauses 5 s and retries | `a_started_run_is_reserved_before_it_spawns`, `unknown_and_concurrent_runs_are_refused` (watches.rs) |
+| the run's turn cannot get the session within `timeout` | the run is skipped quietly (`last_notes` "Skipped: …", event `watch_run_skipped_busy`), no runner error | `a_turn_that_cannot_wait_reports_busy_instead_of_starting` (session_ids.rs) |
+| two `/run`s, unknown id, list | second is "already running", unknown is "no such watch", `/run` lists | `the_run_command_lists_starts_and_reports_busy` |
+| run during pod stop | the turn is interrupted, no state written, anchor kept, reservation released | `an_interrupted_run_keeps_the_schedule_anchor` |
+| manual run of a sleeping watch | always a full poll; `sleep_until` recomputed from the answer | `sleep_until_holds_scheduled_runs_but_not_manual_or_due_followups` (watches.rs) |
+| due follow-ups on a manual run | `due` and `followup.prompt` go into the poll prompt; deadlines move as in a scheduled run | `a_manual_run_polls_with_due_followups_in_the_poll_channel` |
+| buttons on manual-run cards | same `actions`; history shows the label, the item is hidden context | `cards_from_a_manual_run_carry_actions_and_reach_the_app`, `telegram_cards_carry_buttons_that_only_the_owner_can_press` (watches.rs) |
+| schedule and manual runs | manual does not move `last_scheduled`; `last_run` is any runner call, `last_tick` a scheduled tick | `a_manual_run_keeps_the_schedule` |
+| old state without `last_scheduled` | anchor is `max(last_run, last_tick)`, fixed by the first manual run | `a_manual_run_on_old_state_keeps_the_previous_anchor` |
+| slots missed during downtime | one catch-up run after start (not before 30 s) | `missed_cron_runs_once_after_restart` (schedule.rs) |
+| DST | missing minute skipped, repeated hour once (a double run was found and fixed) | `cron_skips_the_missing_dst_hour`, `cron_runs_once_in_the_repeated_dst_hour` (schedule.rs) |
+| schedule, prompt or zone changed | hot swap, new `next_run`, schedulers woken | `a_config_reload_swaps_schedule_prompt_and_timezone`, `a_config_reload_recomputes_next_run_with_schedulers_running` |
+| watch added or removed, model, other sections | restart when idle | `a_config_reload_restarts_for_added_removed_or_retuned_watches` |
+| broken config | old one stays, `/health.config.error`, cleared on revert | `a_broken_config_keeps_the_old_one_and_reports_it` |
+| reload during a run | the run finishes with its own copy | `a_run_in_flight_finishes_with_its_own_config` |
+| non-JSON, empty `items`, huge answer | `unparsable` to the owner (detail up to 600 chars), no cards, no JSON in chat | `bad_or_empty_output_never_reaches_the_chat_as_json` |
+| JSON in a watch-session chat answer | note added, JSON rendered as cards; plain text with `{}` untouched | `chat_in_the_watch_session_gets_the_note_and_renders_json_as_cards` |
+| other sessions | no note, text as is | `other_sessions_get_no_watch_note` |
+| app `/run` | no model; summary into the watch session with push | `the_app_run_command_runs_the_watch_without_the_model` |
+| `watch_run` tool | `started`/`busy`/error; token separate from the API key | `watch_tools_list_and_start_runs`, `the_builtin_watch_server_is_registered_on_the_api_port` |
 | API | `202`/`200 ?wait`/`409`/`404`/`401` | `the_api_starts_runs_and_mirrors_external_turns_into_the_app` |
-| приложение: открытая сессия, переподключение, повтор | событие SSE `message` с `version`; переподключение догоняет по `after`; повтор `client_id` не дублирует | `posted_watch_cards_reach_live_subscribers_and_push`, `an_external_turn_is_recorded_once_with_live_events_and_push` (home-chat) |
-| push в фоне | карточки, нетихие итоги и зеркалированные ответы шлют push со ссылкой на сообщение | те же |
-| тихий запуск, `notes` | итог не пишется никуда; `notes` — только `/health.last_notes` и лог; ожидающие, ошибки и новые элементы итог шлют | `quiet_runs_and_model_notes_stay_out_of_the_chat`, `cli_*_offers_and_runs_watches_from_every_entry_point` (builtin_tools.rs) |
-| доставка в чужую сессию | карточки, итоги, ошибки — в `session`; своя сессия не создаётся; канал, фазы, состояние свои; чат в общей сессии — канал владельца и заметки всех пишущих наблюдений | `a_watch_can_deliver_into_another_watch_session`, `a_watch_delivers_into_the_tracks_session_and_chat_there_keeps_the_tracks_channel` (tracks.rs), `cli_*_runs_a_watch_that_delivers_into_the_tracks_session` (builtin_tools.rs) |
-| `session` добавлен/убран при перечитывании | перезапуск; прочие горячие поля — без перезапуска | `adding_or_removing_a_session_redirect_restarts_on_reload` |
-| осиротевшие закреплённые сессии | архив без вида и закрепления при старте, история сохраняется, удаление разрешено | `orphaned_watch_sessions_are_retired_on_start`, `unconfigured_system_sessions_are_retired_with_their_history` (home-chat) |
-| старое приложение | события и поля прежние | те же |
-| встроенный сервер в канале со своим `mcp_servers` (`[]` у `news` → `watch-digest`) | сервер добавляется, если политика разрешает его инструменты; `deny_tools` на весь сервер убирает | `builtin_servers_join_channels_with_explicit_server_lists` (policy.rs), `example_configs_are_valid` (runners.rs) |
-| `watch_run` из чата на обоих исполнителях | фейковый cli-stream и cli-rpc получают сервер, токен и инструмент, вызов по их URL запускает наблюдение: приложение (сессия наблюдения и обычная), `/run` в приложении, Telegram текст и `/run`, API run, плановый запуск, `/run` через API | `cli_stream_offers_and_runs_watches_from_every_entry_point`, `cli_rpc_offers_and_runs_watches_from_every_entry_point` (builtin_tools.rs) |
-| ход API, клиент отключился посреди потока | ход доходит до приложения, JSON — карточками | те же |
-| `write_tools` ручного запуска | тот же канал фазы и та же политика, что у планового | `a_manual_run_polls_with_due_followups_in_the_poll_channel` |
-| палитра, заголовок, подсказки | ключ API, `404` неизвестной сессии, состав по экземпляру, `409` при идущем запуске, события `header` | `tests/palette.rs`, `home-chat` `src/tests.rs` |
-| чат в сессии наблюдения | канал `watch-<id>` без разрешений фаз | `chat_in_the_watch_session_gets_the_note_and_renders_json_as_cards`, там же проверка `deny` |
+| app open session, reconnect, retry | SSE `message` with `version`; reconnect catches up by `after`; repeated `client_id` does not duplicate | `posted_watch_cards_reach_live_subscribers_and_push`, `an_external_turn_is_recorded_once_with_live_events_and_push` (home-chat) |
+| quiet run, `notes` | no summary anywhere; `notes` only in `/health.last_notes` and the log | `quiet_runs_and_model_notes_stay_out_of_the_chat` |
+| delivery into another session | cards, summaries, errors go to `session`; channel, phases and state stay the watch's own | `a_watch_can_deliver_into_another_watch_session`, `a_watch_delivers_into_the_tracks_session_and_chat_there_keeps_the_tracks_channel` (tracks.rs) |
+| `session` added or removed on reload | restart | `adding_or_removing_a_session_redirect_restarts_on_reload` |
+| orphaned pinned sessions | archived without kind or pin at start, history kept | `orphaned_watch_sessions_are_retired_on_start`, `unconfigured_system_sessions_are_retired_with_their_history` (home-chat) |
+| built-in server in a channel with its own `mcp_servers` | added if the policy allows its tools; a server-wide `deny_tools` removes it | `builtin_servers_join_channels_with_explicit_server_lists` (policy.rs) |
+| `watch_run` from chat on both runners | fake cli-stream and cli-rpc get server, token and tool from every entry point | `cli_stream_offers_and_runs_watches_from_every_entry_point`, `cli_rpc_offers_and_runs_watches_from_every_entry_point` (builtin_tools.rs) |
+| `write_tools` on a manual run | same phase channel and policy as scheduled | `a_manual_run_polls_with_due_followups_in_the_poll_channel` |
+| palette, header, suggestions | API key, `404` for unknown session, `409` while running, `header` events | `tests/palette.rs`, `home-chat` `src/tests.rs` |
