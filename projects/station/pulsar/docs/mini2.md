@@ -1,68 +1,68 @@
-# Мини 2 (`station-mini2`)
+# Mini 2 (`station-mini2`)
 
-Данные контрибьюторов, не перепроверены: PR [#9](https://github.com/Morvex885/pulsar/pull/9)
-(ste4ik, прошивка 0.369) и станция из issue [#38](https://github.com/Morvex885/pulsar/issues/38)
-(прошивка 0.372; данные — в PR [#43](https://github.com/Morvex885/pulsar/pull/43)). Железо —
-[вики](https://hackalice.me/devices/station-mini2/); здесь только то, чего там нет
-([AGENTS.md, «Документация»](../AGENTS.md#документация)).
+Contributor data, not re-verified: PR [#9](https://github.com/Morvex885/pulsar/pull/9) (ste4ik,
+firmware 0.369) and the speaker from issue [#38](https://github.com/Morvex885/pulsar/issues/38)
+(firmware 0.372; data in PR [#43](https://github.com/Morvex885/pulsar/pull/43)). Hardware is on the
+[wiki](https://hackalice.me/devices/station-mini2/); only what it lacks is here
+([AGENTS.md, "Documentation"](../AGENTS.md#documentation)).
 
-## Userland и хранилище
+## Userland and storage
 
 - Userland armhf, glibc 2.30.
-- `/data` → `/bkupgrade/data` (ubifs, свободно ~20 МБ); rootfs заполнен на 83 %.
+- `/data` → `/bkupgrade/data` (ubifs, ~20 MB free); rootfs 83% full.
 
-## Звук
+## Audio
 
-- Захват: `default` (multi из `/etc/asound.conf`), 6 каналов @ 48 кГц: PDM-микрофоны 0–3 из
-  `hw:0,1` (каналы 0/2/4/6), петля TDM усилителя 4–5 из `hw:0,0`.
-- Воспроизведение: `default` (softvol `Master` над `dmix_spk_plug` → `hw:0,0`); PCM `speakers` нет.
-- Громкость: контрол `Master` на `default`; `set_volume.sh` — это `amixer set 'Master' <percent>%`,
-  т. е. кривая линейна в процентах.
-- VQE: пресет `yandexmini_2`: 4 микрофона, 2 референса, 48 кГц; чанк не записан.
-- Спотеры: тот же архив `spotter_models/`, что у Лайт 2; не замерялись.
-- alsa-lib 1.2.1.2, неверсионированная —
-  [hardware.md, «alsa-lib: версионированная и неверсионированная»](hardware.md#alsa-lib-версионированная-и-неверсионированная).
-- В GStreamer прошивки 0.369 нет декодера MP3; стоковые earcons — в `.opus`
-  (`common/volume_sound.opus` [inference: наличие файла на станции не подтверждено]).
+- Capture: `default` (multi from `/etc/asound.conf`), 6 channels @ 48 kHz: PDM microphones 0-3 from
+  `hw:0,1` (channels 0/2/4/6), the amplifier TDM loop 4-5 from `hw:0,0`.
+- Playback: `default` (softvol `Master` over `dmix_spk_plug` → `hw:0,0`); there is no `speakers` PCM.
+- Volume: the `Master` control on `default`; `set_volume.sh` is `amixer set 'Master' <percent>%`,
+  so the curve is linear in percent.
+- VQE: the `yandexmini_2` preset: 4 microphones, 2 references, 48 kHz; chunk not recorded.
+- Spotters: the same `spotter_models/` archive as the Lite 2; not measured.
+- alsa-lib 1.2.1.2, unversioned —
+  [hardware.md, "alsa-lib: versioned and unversioned"](hardware.md#alsa-lib-versioned-and-unversioned).
+- The 0.369 firmware GStreamer has no MP3 decoder; the stock earcons are `.opus`
+  (`common/volume_sound.opus` [inference: the file's presence on the station is unconfirmed]).
 
-## Светодиоды и часы
+## LEDs and clock
 
-- Часы: по `quasar.cfg` (`/leds/clock`) двоеточие — `PLUS1`+`PLUS2`, `DEGREE` и `MINUS` погашены.
-- Часы и датчик освещённости есть не на всех станциях:
-  - станция из #9 (0.369): чип часов не проходит probe (`register write to 0x4F failed (error
-    -6)`; −6 — ENXIO, чип не ответил на шине), датчика освещённости нет (расходится с вики);
-  - станция из #38 (0.372): есть панель (28 сегментов) и датчик `ltr308als01`
-    (`in_intensity_input` = raw / 120, без `/etc/light-sensor.conf`).
+- Clock: per `quasar.cfg` (`/leds/clock`) the colon is `PLUS1`+`PLUS2`, with `DEGREE` and `MINUS`
+  off.
+- The clock and light sensor are not on every speaker:
+  - the #9 speaker (0.369): the clock chip fails the probe (`register write to 0x4F failed (error
+    -6)`; −6 is ENXIO, the chip did not answer on the bus), no light sensor (conflicts with the
+    wiki);
+  - the #38 speaker (0.372): a panel (28 segments) and an `ltr308als01` sensor
+    (`in_intensity_input` = raw / 120, no `/etc/light-sensor.conf`).
 
-  [inference: станция из #9 — вариант без часов: по вики, Мини 2 продаётся с часами и без, а часы
-  работают и на прошивках 0.369.]
+  [inference: the #9 speaker is a clockless variant: per the wiki the Mini 2 ships with and without a
+  clock, and the clock works on 0.369 firmware.]
 
-## Кнопки и микрофоны
+## Buttons and microphones
 
-Данные станции из #9 (0.369).
+Data from the #9 speaker (0.369).
 
-- Переключателя evdev у отключения микрофонов нет: кнопка не шлёт событий (`sar0_pad0` отдаёт
-  только 582/115/114). Состояние — GPIOZ_3 (глобальный 414, подтяжка вверх, активный уровень
-  низкий); maind опрашивает этот GPIO.
-- Кнопка без фиксации, но схема микрофонов запоминает состояние: пока микрофоны отключены, GPIOZ_3
-  читается как 0 и держит этот уровень между нажатиями, так что уровень и есть состояние. GPIOZ_8
-  (419) только даёт импульс высокого уровня во время нажатия. Нажатие не обновляет
-  `data/is_speaker_muted`, поэтому этот файл как состояние не годится.
+- Microphone off has no evdev switch: the button sends no events (`sar0_pad0` gives only 582/115/114).
+  The state is GPIOZ_3 (global 414, pull-up, active low); maind polls this GPIO.
+- The button does not latch, but the microphone circuit remembers the state: while the microphones
+  are off, GPIOZ_3 reads 0 and holds that level between presses, so the level is the state. GPIOZ_8
+  (419) only pulses high during a press. A press does not update `data/is_speaker_muted`, so that
+  file is not usable as the state.
 
-## Проверено
+## Verified
 
-- До порта на Rust с C++-демоном из #9: загрузка пресета VQE и захват, wake word → конвейер HA →
-  TTS, воспроизведение через 32-битный GStreamer прошивки на `default`, Sendspin с Music
-  Assistant, кольцо, сенсорные кнопки, громкость, отключение микрофонов через GPIO и
-  `pulsar-install` от начала до конца.
-- Rust-демон работал на станции из #38 (0.372, сборка до v0.5.2): часы горят
-  (`clock: 28 segments, 2 colon LEDs`), время приходит из HA.
+- Before the Rust port, with the #9 C++ daemon: loading the VQE preset and capture, wake word → HA
+  pipeline → TTS, playback through the firmware's 32-bit GStreamer on `default`, Sendspin with Music
+  Assistant, the ring, touch buttons, volume, microphone off via GPIO, and `pulsar-install` end to
+  end.
+- The Rust daemon ran on the #38 speaker (0.372, a build before v0.5.2): the clock lights
+  (`clock: 28 segments, 2 colon LEDs`), the time comes from HA.
 
-## Не проверено
+## Not verified
 
-- Качество спотера.
-- Пре-ролл: не замерялся.
-- На Rust-демоне: звук, кольцо, кнопки, отключение микрофонов, установка и автозапуск после
-  перезагрузки.
-- Подстройка яркости часов по датчику: v0.5.2 на Мини 2 не запускалась
+- Spotter quality.
+- Pre-roll: not measured.
+- On the Rust daemon: audio, the ring, buttons, microphone off, install and autostart after a reboot.
+- Clock brightness adjustment by the sensor: v0.5.2 did not run on the Mini 2
   ([#43](https://github.com/Morvex885/pulsar/pull/43)).
