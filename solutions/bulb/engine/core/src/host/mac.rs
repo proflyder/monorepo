@@ -32,6 +32,25 @@ const SCREEN_LOCKED_KEY: &str = "CGSSessionScreenIsLocked";
 const NO_EVENT: usize = usize::MAX;
 static LAST_EVENT: AtomicUsize = AtomicUsize::new(NO_EVENT);
 static OBSERVE: Once = Once::new();
+static NO_APP_NAP: Once = Once::new();
+const ACTIVITY_USER_INITIATED_ALLOWING_IDLE_SYSTEM_SLEEP: u64 = 0x00FF_FFFF & !(1 << 20);
+
+fn opt_out_of_app_nap() {
+    let reason = NSString::from_str("wallpaper frames on every screen");
+    unsafe {
+        let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+        let activity: *mut AnyObject = msg_send![
+            info,
+            beginActivityWithOptions: ACTIVITY_USER_INITIATED_ALLOWING_IDLE_SYSTEM_SLEEP,
+            reason: &*reason
+        ];
+        if activity.is_null() {
+            crate::logfile::error("App Nap opt-out failed; wallpaper frames may slow down");
+        } else {
+            let _: *mut AnyObject = msg_send![activity, retain];
+        }
+    }
+}
 
 struct Watched {
     name: &'static str,
@@ -129,6 +148,7 @@ impl Desktop for MacDesktop {
 
     fn poll(&mut self) -> Status {
         OBSERVE.call_once(observe);
+        NO_APP_NAP.call_once(opt_out_of_app_nap);
         Status {
             paused: session_locked() || crate::platform::displays_asleep(),
             ..Status::default()

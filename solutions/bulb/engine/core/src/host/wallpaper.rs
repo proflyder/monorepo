@@ -1,6 +1,7 @@
 use super::plan::{self, ChangeLog, Monitor, Rect, Status};
 use super::{DesktopHost, gpu};
 use crate::engine::{Engine, ViewId};
+use crate::pacing::{Cadence, FrameMeter};
 use crate::render::{pick_format, surface_usage};
 use crate::stage::Viewport;
 use std::sync::Arc;
@@ -14,6 +15,7 @@ use winit::window::{Window, WindowId, WindowLevel};
 
 const UNEXPECTED_EXIT: i32 = 75;
 const POLL: Duration = Duration::from_millis(1000);
+const FRAME_LOG_SECS: f64 = 60.;
 
 pub trait Desktop {
     fn adopt(&mut self, window: &Window, monitor: Rect) -> anyhow::Result<()>;
@@ -50,6 +52,7 @@ struct Screen {
     occluded: bool,
     active: bool,
     repositioned: bool,
+    cadence: Cadence,
 }
 
 struct App {
@@ -71,6 +74,7 @@ struct App {
     events: plan::EventWatch,
     retry: plan::Backoff,
     exit_requested: bool,
+    meter: FrameMeter,
 }
 
 fn monitor_rect(m: &MonitorHandle) -> Rect {
@@ -263,8 +267,11 @@ impl App {
                 occluded: false,
                 active: true,
                 repositioned: false,
+                cadence: Cadence::default(),
             });
         }
+        let now = self.now();
+        self.meter.reset(self.screens.len(), now);
         if let Some(gpu) = &self.gpu {
             let info = gpu.adapter.get_info();
             let line = format!(
@@ -396,17 +403,29 @@ impl App {
     fn draw_all(&mut self) {
         let now = self.now();
         let quiet = self.engine.quiet_for(now);
-        if self.engine.pacer.begin(now, quiet).is_none() {
+        let Some(interval) = self.engine.pacer.interval(quiet) else {
+            for s in &mut self.screens {
+                s.cadence.reset();
+            }
             return;
-        }
+        };
         let Some(gpu) = self.gpu.as_ref() else {
             return;
         };
-        for s in &self.screens {
+        for (i, s) in self.screens.iter_mut().enumerate() {
             if !s.active {
+                s.cadence.reset();
                 continue;
             }
-            let frame = match s.surface.get_current_texture() {
+            let now = self.start.elapsed().as_secs_f64();
+            if !s.cadence.due(now, interval) {
+                continue;
+            }
+            s.cadence.mark(now, interval);
+            let asked = Instant::now();
+            let acquired = s.surface.get_current_texture();
+            let acquire = asked.elapsed().as_secs_f64();
+            let frame = match acquired {
                 w::CurrentSurfaceTexture::Success(f) | w::CurrentSurfaceTexture::Suboptimal(f) => f,
                 w::CurrentSurfaceTexture::Outdated | w::CurrentSurfaceTexture::Lost => {
                     s.surface.configure(&gpu.device, &s.config);
@@ -430,7 +449,17 @@ impl App {
             self.engine.submitted(s.view);
             s.window.pre_present_notify();
             gpu.queue.present(frame);
+            self.meter.drawn(i, acquire);
         }
+    }
+
+    fn next_frame(&self, now: f64, quiet: f64) -> Option<f64> {
+        let interval = self.engine.pacer.interval(quiet)?;
+        self.screens
+            .iter()
+            .filter(|s| s.active)
+            .map(|s| s.cadence.next(now, interval))
+            .reduce(f64::min)
     }
 
     fn screen_mut(&mut self, id: WindowId) -> Option<&mut Screen> {
@@ -486,8 +515,13 @@ impl ApplicationHandler for App {
         let now = self.now();
         self.engine.advance(now);
         self.draw_all();
+        if let Some(line) = self.meter.report(self.now()) {
+            crate::logfile::info(&line);
+        }
+        let now = self.now();
         let quiet = self.engine.quiet_for(now);
-        let wake = self.engine.pacer.next_wake(now, quiet).map_or_else(
+        let next = self.next_frame(now, quiet);
+        let wake = next.map_or_else(
             || Instant::now() + Duration::from_millis(250),
             |at| self.start + Duration::from_secs_f64(at.max(now + 0.001)),
         );
@@ -533,6 +567,7 @@ impl DesktopHost for WallpaperHost {
             events: plan::EventWatch::default(),
             retry: plan::Backoff::default(),
             exit_requested: false,
+            meter: FrameMeter::new(FRAME_LOG_SECS),
         };
         event_loop.run_app(&mut app)?;
         if let Some(e) = app.error {
