@@ -4,7 +4,6 @@ import fs from "node:fs";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
-export const ALLOWED_NAME = "proflyder";
 export const OWNER_ID = "78737342";
 
 export function allowedEmail(owner) {
@@ -140,9 +139,9 @@ export function main(argv = process.argv.slice(2)) {
   }
   if (problems.length) {
     process.stderr.write(
-      `Commits must be authored and committed as ${ALLOWED_NAME} <${allowed}>, with no Co-authored-by ` +
+      `Commits must be authored and committed as ${resolveOwner() || "<owner>"} <${allowed}>, with no Co-authored-by ` +
         "trailers or AI attribution (docs/AGENT-SETUP.md, Commit identity). Fix: " +
-        `git config user.name "${ALLOWED_NAME}" && git config user.email ${allowed}, ` +
+        `git config user.name "${resolveOwner() || "<owner>"}" && git config user.email ${allowed}, ` +
         "then amend or rebuild your own unpublished commits.\n",
     );
     return 1;
