@@ -1,90 +1,60 @@
-# Bulb для Wallpaper Engine
+# Bulb for Wallpaper Engine
 
-Web-обои: блямба Bulb по центру, название и исполнитель текущего трека, волна из спектра системного вывода Windows с полосой прогресса, мягкие отражения света на фоне. По краям — часы с датой и погодой и HUD домашней инфраструктуры ([14-wallpaper-hud](../14-wallpaper-hud.md)). Движение, палитра, AGC, удары, обрывы данных — общее ядро Bulb, то же, что в Android-приложении ([13-unified](../13-unified.md)).
+Web wallpaper: the Bulb drop in the centre, the current track and artist, a wave from the Windows output spectrum with a progress bar, background reflections, and on the edges a clock with weather and the home infrastructure HUD. Motion, palette, AGC, beats and gaps run in the shared core, the same code as the Android app ([DESIGN](../DESIGN.md#one-behaviour-on-every-surface)). The native [`bulb-engine`](../engine/README.md) replaces this wallpaper; this build stays for machines that still run Wallpaper Engine.
 
-## Сборка
+## Build and install
 
 ```bash
 cd solutions/bulb
 node wallpaper/build.cjs
 ```
 
-Нужны Node из `mise.toml` и цель `wasm32-unknown-unknown` из `rust-toolchain.toml`. Скрипт собирает wasm без отладочной информации, берёт GLSL из `android/src/main/assets/bulb/` (единственная сгенерированная копия шейдеров), встраивает `web/engine.js`, `wallpaper/hud.js` и `wallpaper/wallpaper.js` в `wallpaper/index.html` и пишет в `dist/wallpaper/`:
+Needs Node from `mise.toml` and the `wasm32-unknown-unknown` target. The script builds the Wasm without debug info, takes GLSL from `android/src/main/assets/bulb/`, inlines `web/engine.js`, `wallpaper/hud.js` and `wallpaper/wallpaper.js` into `index.html`, and writes `dist/wallpaper/`: `index.html` (no external dependencies; CSP allows only `connect-src https:`), `project.json`, `preview.jpg` and `Bulb-Wallpaper.zip`. Zip entries have fixed dates and order, so the same toolchain gives the same SHA-256. `--wasm <path>` uses a ready Wasm, `--out <dir>` changes the output.
 
-- `index.html` (~234 КБ, без внешних зависимостей; CSP разрешает только `connect-src https:` для HUD);
-- `project.json`;
-- `preview.jpg` — картинка плитки в браузере обоев WE (`"preview"` в `project.json`), копия `wallpaper/preview.jpg`.
-- `Bulb-Wallpaper.zip` с папкой `Bulb/`. У записей фиксированные даты и порядок, повторная сборка с тем же тулчейном даёт тот же SHA-256 (скрипт печатает хэши).
+Install: unpack the zip on Windows, then Wallpaper Engine → Open wallpaper → Open from file → `Bulb/index.html`. For track title and artwork turn on Media integration in Wallpaper Engine's general settings. Audio comes from the default output device whatever the player.
 
-`--wasm <path>` берёт готовый wasm, `--out <dir>` меняет каталог.
+HUD and weather need a server address and an app token with only the `system` module (Home app, Access screen, or `POST /v1/access/tokens {"name":"wallpaper","modules":["system"]}`; the token is shown once). Set the wallpaper properties: server address `https://control.<home domain>` without a path, the token, and a city or `lat, lon` (empty uses the server's external IP). The PC must be on the LAN or VPN. Without address and token the HUD shows a hint; the clock always works.
 
-## Установка
+Property labels in `project.json` are Russian on purpose: they are the UI the owner sees in Wallpaper Engine. Keys: `blackbackground`, `reflections` (on), `diagnostics`, `progressleadms` (0–3000 ms), `clock`, `clockcorner`, `weather`, `weatherplace`, `hud`, `hudcorner` (top right), `hudscale` (50–200%), `hudopacity` (20–100%, default 85), `serverurl` (`https://` only), `token`.
 
-1. Распаковать `Bulb-Wallpaper.zip` в любую папку на Windows.
-2. Wallpaper Engine → «Открыть обои» → «Открыть из файла» → выбрать `Bulb/index.html` (или `project.json`).
-3. Для названия трека и обложки в настройках Wallpaper Engine включить «Media integration» (общие настройки, вкладка «Общие»). Звук берётся с устройства вывода по умолчанию, плеер не важен.
+Without WebGL 2 the wallpaper shows only text and the wave; the reason is visible in diagnostics. The old 2D fallback was removed because it drew a different drop with its own formulas.
 
-## HUD, часы и погода
+## HUD, clock and weather
 
-1. В приложении «Дом» на экране «Доступы» выпустить токен с именем, например, `wallpaper` и одним модулем «Система» (`system`). То же через API: `POST /v1/access/tokens {"name":"wallpaper","modules":["system"]}`. Токен показывается один раз.
-2. В свойствах обоев Wallpaper Engine:
-   - «Адрес сервера» — `https://control.<домашний домен>` без пути;
-   - «Токен приложения» — токен из шага 1;
-   - «Город или широта, долгота» — например `Testgrad` или `51.1, 71.4`; пусто — место по внешнему IP домашнего сервера.
-3. ПК должен быть в LAN или VPN: `control.*` доступен только из домашней сети.
+One request every 20 s: `GET /v1/system/hud` on mcp-gateway, which already reads Prometheus, Alertmanager and Flux metrics for the app's System tab and already has ingress and token checks on `/v1/system/`. ha-control was not used: it is about HA control and does not talk to Prometheus. Response format: [mcp-gateway README](../../mcp-gateway/README.md). Weather is in the same response. `navigator.geolocation` is unreliable in Wallpaper Engine and is not used.
 
-Без адреса и токена HUD показывает подсказку, часы работают всегда. Отозвать доступ — удалить токен в приложении.
-
-## Свойства
-
-| Свойство | Где | По умолчанию |
-|---|---|---|
-| FPS | общие свойства Wallpaper Engine | 30 в обоях |
-| Пауза | Wallpaper Engine (`setPaused`), обои перестают считать и рисовать | — |
-| Чёрный фон | `blackbackground` | выкл. (тёмно-фиолетовый) |
-| Отражения света на фоне | `reflections` | вкл. |
-| Диагностика | `diagnostics`: режим, FPS, кадры полос, живые тики, усиление AGC, drive, импульс размера, источник палитры | выкл. |
-| Опережение прогресса | `progressleadms`, 0–3000 мс | 0 |
-| Часы и дата | `clock` | вкл. |
-| Угол часов | `clockcorner`: напротив HUD или любой угол | напротив HUD |
-| Погода | `weather` | вкл. (нужны адрес и токен) |
-| Место для погоды | `weatherplace`: город или «широта, долгота» | пусто, по IP сервера |
-| HUD инфраструктуры | `hud` | вкл. |
-| Угол HUD | `hudcorner` | справа сверху |
-| Масштаб HUD и часов | `hudscale`, 50–200 % | 100 |
-| Непрозрачность HUD и часов | `hudopacity`, 20–100 % | 85 |
-| Адрес сервера | `serverurl`, только `https://` | пусто |
-| Токен приложения | `token` | пусто |
-
-Совместимый 2D-рендер v2 убран: он рисовал другую блямбу по своим формулам. Без WebGL 2 обои показывают только текст и волну, причина видна в диагностике.
-
-## Проверки
-
-- `node tests/conformance.cjs` — wasm обоев на общих фикстурах против golden.
-- `ARTWORK=<png> node wallpaper/preview.cjs` — скриншоты в headless Chrome с имитацией API WE (полосы из `tests/fixtures/spectrum.txt`, метаданные, таймлайн, обложка): `dist/wallpaper/preview/*.png`.
-- `SIZE=1440,1440 TILE=1 node wallpaper/preview.cjs` после сборки — перерисовать `wallpaper/preview.jpg` (512×512, JPEG): реальная сцена без HUD и часов, уменьшенная `sips`. Файл в Git, чтобы сборка не требовала Chrome; перерисовать при заметной смене вида.
-- `HUD_ONLY=1 node wallpaper/preview.cjs` — только снимки HUD, часов и погоды, 2560×1440 (`SIZE=w,h` меняет размер).
-- `node wallpaper/bench.cjs` — время блямбы и отражений на 1440p и 4K, цифры в [13-unified](../13-unified.md).
-
-## История
-
-v1 (18.12.2026) превращала 64 полосы WE в признаки с фиксированными порогами. Волна двигалась активно, блямба почти только «дышала»: при уровне 0,01 в пяти нижних полосах сила баса была около 0,026 при пороге удара 0,16, удары не срабатывали. Шкала полос WE не похожа на шкалу анализатора станции, на телефоне той же проблемы не было.
-
-v2 добавила в адаптер AGC до ×64, удар относительно плавающего «пола» баса и дополнительный импульс размера через viewport. Владелец поставил v2 и подтвердил, что реакция стала как надо. Но логика жила только в JS обоев, палитра не вращалась, а у телефона был свой ambient-режим и своя запись палитры.
-
-v3 (эта версия, в репозитории) переносит AGC, удары, акценты, импульс размера, палитры и обрывы данных в Rust-ядро. Адаптер обоев передаёт полосы как есть. Числа v2 сохранены и пересчитаны на тики 100 Гц.
-
-## Что сделано и что осталось
-
-| Пункт | Статус |
+| State | Look |
 |---|---|
-| Палитра от обложки (WE thumbnail → ядро) | сделано, та же функция, что на телефоне |
-| Плавная смена палитры при смене трека | сделано, 1,5 с; запасная палитра по треку |
-| Пространственный свет фона | сделано: отражения, переключатель |
-| Панель свойств в Wallpaper Engine | сделано для фона, отражений, диагностики, опережения |
-| Перетекающая волна | осталось: сейчас столбики по полосам с цветами палитры |
-| Переходы между композициями (текст, волна) | частично: палитра и ambient плавные, текст меняется сразу |
-| Размер, положение, типографика в свойствах | частично: угол, масштаб и прозрачность HUD и часов |
-| Часы, погода, HUD инфраструктуры | сделано, [14-wallpaper-hud](../14-wallpaper-hud.md) |
-| Замеры GPU/CPU/памяти на ПК с RTX 5070 | осталось, нужен запуск на Windows |
-| Настоящая осциллограмма | невозможно через WE: он отдаёт только спектр |
+| all fine | green dot, `NOMINAL`, muted section tags, PVE and K3s VM resources, versions line |
+| warning | amber dot pulses, only problem lines under the tags |
+| critical | red dot and tags pulse, problem lines red |
+| no link | panel dims and desaturates, `LINK LOST`, last sync time, no error UI |
+| not configured | `NO DATA` and a hint to set address and token |
+
+A change of overall status plays one scan-line glitch (0.7 s); otherwise the panel is static. Accent colour follows the Bulb palette at most once per 2 s. Resources: one block per host (PVE and running VMs with `k3s` in the name, at most three) with CPU %, MEM and DSK as `used/totalG` in GiB. An old gateway without bytes shows percent. No line may overflow the panel: text ends in an ellipsis (`text-overflow: ellipsis`, `min-width: 0` on flex and grid cells). Lines without data are not drawn.
+
+The clock is 24-hour with the `ru-RU` locale, updated on the minute; weekday and date strings are Russian on purpose. Weather: drawn SVG icon, temperature, feels-like, place, a 6-hour trend labelled with hours, and three days starting today.
+
+Cost: DOM and CSS only; data changes every 20 s, the clock every minute, the only constant animation is the problem pulse. On `setPaused` polling and the clock stop and CSS animations freeze; data refreshes at once after resume.
+
+## Checks
+
+- `node tests/conformance.cjs`: the wallpaper Wasm on the shared fixtures against golden.
+- `ARTWORK=<png> node wallpaper/preview.cjs`: headless Chrome screenshots with a mocked WE API into `dist/wallpaper/preview/`.
+- `HUD_ONLY=1 node wallpaper/preview.cjs`: HUD, clock and weather only, 2560×1440, from `engine/core/testdata/hud-healthy.json`, `hud-alerts.json` and a network failure; time is fixed.
+- `SIZE=1440,1440 TILE=1 node wallpaper/preview.cjs`: redraw `wallpaper/preview.jpg`. The file is in Git so the build does not need Chrome.
+- `node wallpaper/bench.cjs`: drop and reflection timing at 1440p and 4K ([RESULTS](../RESULTS.md#background-reflections)).
+
+## Code notes
+
+- `hud.js` is bundled before `wallpaper.js` and exposes `window.bulbHud` (`apply`, `setPaused`, `palette`).
+- Clock and HUD cannot share a corner: on a clash the clock moves to the mirrored corner.
+- The glitch moves the block with `translate`, not `transform`, so it keeps the `hudscale` scale.
+- A request older than the last change of address, token or place is dropped by a generation counter.
+- Wallpaper Engine gives only a spectrum (64 bands per channel at about 30 fps), so a true waveform is impossible here. v1 mapped those bands to features with fixed thresholds and the drop barely moved: the WE band scale is far below the station analyzer's. That is why AGC and the floating-floor beat exist (decision 38).
+
+## Open
+
+- A flowing wave instead of per-band bars.
+- Track text changes instantly on a new song; palette and ambient already fade.
+- GPU, CPU and memory measurements on the RTX 5070 PC.

@@ -72,7 +72,7 @@ the colour roles.
 - A permission or system-setting row: `ListRow` with the icon, the title and
   the state as subtitle (`Tone.ERROR` while not allowed, neutral when
   allowed) and a trailing Tonal Icon button **M** with `ds_ic_open_in_new`
-  («Открыть настройки: …» as content description). The whole row and the
+  (`push_permission_open_settings`, "Open settings: …", as content description). The whole row and the
   button open the same settings screen in both states, so the row never
   changes shape.
 - Buttons built in code: `Components.tonalButtonL(parent)`; no
@@ -123,25 +123,25 @@ the theme's outline colour.
 
 ## Adding a theme
 
-Themes live in `core/theme` (see the Android README, «Themes»). A theme must
+Themes live in `core/theme` (see the Android README, "Themes"). A theme must
 define every attribute the components read: Material colour roles,
 `colorStateOn`/`colorOnStateOn`/`colorStateOnText`, `colorWarning`,
 `colorSuccess` (with on-colours) and `homeFab*`. The catalog test then renders
 the new theme automatically.
 
-## Заметки к коду
+## Code notes
 
-- `GradientSlider` рисует полосу до `super.onDraw` по `trackSidePadding`,
-  `trackWidth` и `trackHeight` самого `Slider`, поэтому градиент совпадает с
-  треком и thumb едет по нему; отдельных `View` под полосой нет. В RTL
-  градиент разворачивается вместе с треком. В `Widget.Home.Slider.Gradient`
-  трек прозрачный, а тики выключены: на оранжево-белом и радужном градиенте
-  любой из ролейных цветов тиков теряет контраст. Полоса центрируется по
-  высоте `Slider`, поэтому стиль рассчитан на `labelBehavior=floating`
-  (по умолчанию).
-- У `Widget.Home.Slider` неактивный трек — `colorSurfaceContainerHighest`, а
-  не M3-ный `colorSecondaryContainer`: в Emerald и Neon secondary-контейнер
-  почти совпадает с фоном шторки, и граница «активно/неактивно» пропадает.
+- `GradientSlider` paints the bar before `super.onDraw` from the `Slider`'s own
+  `trackSidePadding`, `trackWidth` and `trackHeight`, so the gradient matches
+  the track and the thumb rides on it; there are no extra views under the bar.
+  In RTL the gradient flips with the track. `Widget.Home.Slider.Gradient` has a
+  transparent track and no ticks: on the orange-white and rainbow gradients
+  every role colour for ticks loses contrast. The bar is centred on the
+  `Slider` height, so the style assumes `labelBehavior=floating` (the default).
+- `Widget.Home.Slider` uses `colorSurfaceContainerHighest` for the inactive
+  track instead of M3's `colorSecondaryContainer`: in Emerald and Neon the
+  secondary container almost matches the sheet background and the
+  active/inactive boundary disappears.
 - `ButtonLoading.kt` fixes `minWidth` to the current width and centres the
   indicator with `ICON_GRAVITY_START` plus a start padding of
   (width − icon size) / 2: `textStart` gravity with no text drifts left.

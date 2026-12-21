@@ -1,42 +1,16 @@
-# Движок обоев и API обоев
+# Wallpaper engine and wallpaper API
 
-`bulb-engine` — общий движок нативных обоев. Код разделён на три крейта:
-
-| Крейт | Каталог | Что внутри |
+| Crate | Directory | Contents |
 |---|---|---|
-| `wallpaper-engine` | `core/` | ядро, трейт `Wallpaper`, реестр, обои `shader` и пакеты обоев |
-| `bulb-wallpaper` | `wallpapers/bulb/` | Bulb как обои; единственный, кто зависит от крейта `bulb` |
-| `bulb-engine` | `.` | приложение: `main.rs`, заставка, `registry()` = ядро + Bulb, по умолчанию `bulb` |
+| `wallpaper-engine` | `core/` | engine core, `Wallpaper` trait, registry, `shader` wallpaper and wallpaper packages |
+| `bulb-wallpaper` | `wallpapers/bulb/` | Bulb as a wallpaper; the only crate that depends on `bulb` |
+| `bulb-engine` | `.` | the app: `main.rs`, screen saver, `registry()` = core + Bulb, default `bulb` |
 
-Ядро собирается и тестируется без `bulb` (`bazel test //solutions/bulb/engine/core/...`).
-Аудиопризнаки (`core/src/audio/features.rs`) — копия `bulb::spectrum` и
-`bulb::audio::{band_edges, band_level}`; тест `engine_features_match_bulb_spectrum`
-в `bulb-wallpaper` следит, чтобы они совпадали побитно.
+The core builds and tests without `bulb` (`bazel test //solutions/bulb/engine/core/...`). `core/src/audio/features.rs` is a copy of `bulb::spectrum` and `bulb::audio::{band_edges, band_level}`; `engine_features_match_bulb_spectrum` in `bulb-wallpaper` checks they stay bit-identical.
 
-## Ядро
+The core does not know what a wallpaper draws. It owns desktop hosting (`host/`), lock screen and screen saver (`lockscreen.rs`, `pictures.rs`, `host/mac_pictures.rs`, `saver.rs`), the render loop and pacing (`engine.rs`, `pacing.rs`, 100 Hz `feed::Clock`), audio and the shared `Signal` (`audio/`, `feed.rs`), now playing (`media.rs`, `media/`), weather, place and time (`geo.rs`, `fetch.rs`, `time.rs`), the HUD (`hud/`, `render::PanelLayer`), and config, log, install and signed self-update (`config.rs`, `logfile.rs`, `install.rs`, `update.rs`, `attest.rs`).
 
-Ядро не знает, что рисуют обои. Оно отвечает за:
-
-- хостинг на рабочем столе: окно под иконками на Windows (WorkerW/Progman),
-  уровень рабочего стола на macOS, по окну и `View` на монитор, смешанный
-  DPI, пересборка после сна, смены мониторов и перезапуска Explorer
-  (`host/`);
-- экран блокировки: политика PersonalizationCSP или `SetImageFileAsync` на
-  Windows, картинка рабочего стола на macOS (`lockscreen.rs`, `pictures.rs`,
-  `host/mac_pictures.rs`); заставку macOS `Bulb.saver` (`saver.rs`);
-- цикл рендера и темп кадров на wgpu (`engine.rs`, `pacing.rs`): шаг
-  симуляции 100 Гц (`feed::Clock`), fps и `idle_fps`, пауза и окклюзия;
-- звук: WASAPI loopback, ScreenCaptureKit, поток станции и `Auto`
-  (`audio/`), джиттер-буфер и сглаженная волна (`feed.rs`), общий сигнал
-  `Signal`;
-- now playing: GSMTC, Spotify/Music, станция (`media.rs`, `media/`);
-- погода и место (`geo.rs`, `fetch.rs`), часы и время (`time.rs`);
-- HUD: разметка и растр текста (`hud/`), слой панелей поверх обоев
-  (`render::PanelLayer`);
-- конфиг, лог, установка и удаление, самообновление с проверкой Sigstore
-  (`config.rs`, `logfile.rs`, `install.rs`, `update.rs`, `attest.rs`).
-
-## Трейт `Wallpaper`
+## `Wallpaper` trait
 
 ```rust
 pub trait Wallpaper {
@@ -55,41 +29,18 @@ pub trait Wallpaper {
 }
 ```
 
-Жизненный цикл:
+1. `Registry::build(name, &config)` creates each wallpaper named in `[wallpaper]` at `Engine` start; each reads its own config section.
+2. `attach` runs per screen (window, saver view, offscreen snapshot frame) and returns a slot; GPU resources are kept per slot and freed by `detach`. An `attach` error is logged and that screen gets the registry default.
+3. `step` is a fixed 10 ms step. `controls` are the ten audio features (`None` when the buffer is empty), `signal` is the shared signal after the step. Snapshots warm up 600 steps through the same `step`.
+4. `resize` runs before a slot's first frame and on size or DPI change.
+5. `encode` runs every frame before the shared pass, for offscreen targets. `render` draws into a pass the core opened with a black clear; the core then draws HUD, clock and track panels into the same pass (every 0.25 s the pass splits in two to read background luminance under the panels). Lock screen snapshots and saver frames use the same path.
+6. `accent` is visible to package shaders; the HUD has its own palette.
 
-1. `Registry::build(name, &config)` создаёт обои при старте `Engine` для
-   каждого имени из `[wallpaper]`. Каждые обои читают свою секцию конфига.
-2. `attach` вызывается на каждый экран (окно, view заставки, offscreen-кадр
-   снимка) с девайсом и форматом цели и возвращает номер слота; GPU-ресурсы
-   обои держат по слотам. `detach` их освобождает. Ошибка `attach` пишется в
-   лог, и экран получает обои по умолчанию из реестра.
-3. `step` — фиксированный шаг 10 мс. `controls` — 10 признаков кадра звука
-   (`None` — пропуск, буфер пуст), `signal` — общий сигнал после шага.
-   Снимки прогревают обои 600 шагами через тот же `step`.
-4. `resize` — перед первым кадром слота и при смене размера или DPI.
-5. `encode` — каждый кадр до общего render pass: здесь обои рисуют в свои
-   offscreen-цели (так работают проходы пакетов). По умолчанию пусто.
-   `render` — каждый кадр. Ядро открывает render pass с очисткой в чёрный,
-   обои рисуют в него, затем ядро рисует панели HUD, часов и трека в тот же
-   pass (раз в 0.25 с pass делится на два, чтобы прочитать яркость фона под
-   панелями). Тот же путь даёт снимки для экрана блокировки и кадры заставки.
-6. `accent` — цвет акцента обоев: его видят шейдеры пакетов (`accent` в
-   uniform). HUD его не использует, у HUD своя палитра (`hud.palette`).
-7. `set_track` — смена трека (ключ трека и признак «энергичный»).
+`FrameContext`: `viewport` (pixels and DPR), `now` (monotonic seconds), `scene_time` (simulation time including the fraction of the current step), `signal`, `progress` (share of the track played, or `None`). `Signal`: `bands` (64 smoothed bands 0..1, the same wave Bulb draws), `level`, `low` (bands 0–7), `mid` (8–31), `high` (32–63), `beat` (1 on a bass burst above the moving average, then ×0.9 per step), `live` (features arrived this step).
 
-`FrameContext`: `viewport` (пиксели и DPR), `now` (монотонное время в
-секундах), `scene_time` (время симуляции с дробью текущего шага),
-`signal`, `progress` (доля проигранного трека или `None`).
+Built-in wallpapers are Rust in the process; packages are only WGSL and data, with no scripts. Everything a wallpaper needs comes through `FrameContext`, and platform code stays in the core.
 
-`Signal`: `bands` — 64 сглаженные полосы 0…1 (та же волна, что рисует
-Bulb), `level`, `low` (полосы 0–7), `mid` (8–31), `high` (32–63), `beat`
-(1 на всплеске низов выше скользящего среднего, дальше затухает ×0,9 за
-шаг), `live` — пришли ли признаки на этом шаге.
-
-Встроенные обои живут в процессе и пишутся на Rust, пакеты — только WGSL и данные. Скриптов нет: всё, что нужно
-обоям, приходит через `FrameContext`, а платформенный код остаётся в ядре.
-
-## Реестр и конфиг
+## Registry and config
 
 ```toml
 [wallpaper]
@@ -100,33 +51,13 @@ dir = "/path/to/wallpapers"
 "DELL U2720Q" = "shader"
 "LG HDR 4K" = "aurora"
 "Built-in Retina Display" = "/path/to/echo"
-
-[shader]
-file = "/path/to/wallpaper.wgsl"
 ```
 
-`name` — обои по умолчанию (пусто — по умолчанию реестра, в приложении
-`bulb`), `screens` — обои для монитора по имени winit (`MonitorHandle::name`,
-в логе при пересборке). Значение — имя из реестра (`bulb`, `shader`), имя
-пакета в каталоге `dir` или путь к каталогу пакета (абсолютный или со `/`).
-`dir` по умолчанию — `wallpapers/` рядом с `engine.toml`
-(`%APPDATA%\bulb\wallpapers`, `~/Library/Application Support/bulb/wallpapers`).
-Обои, выбранные хотя бы для одного экрана, создаются один раз и делят
-симуляцию между экранами.
+`name` is the default; `screens` maps a winit monitor name to a registry name, a package name in `dir`, or a package path (absolute or containing `/`). `dir` defaults to `wallpapers/` next to `engine.toml`. A wallpaper used on several screens is created once and shares its simulation. A registry entry declares its own config section (`Entry::with_section::<T>("scene")`); `Registry::load` rejects unknown sections and fields. New built-in wallpaper: a crate with `Entry::new(name, build)`, registered in `registry()` in `src/lib.rs`. An old `engine.toml` without `[wallpaper]` gets Bulb.
 
-Секции конфига, которых нет в ядре, принадлежат обоям: запись реестра
-объявляет свою секцию и её тип (`Entry::with_section::<T>("scene")`), а
-`Registry::load` отклоняет неизвестную секцию или неверное поле в ней, как
-раньше. Секция Bulb — `[scene]`, шейдерных обоев — `[shader]`.
+## Shader wallpaper
 
-Новые встроенные обои: крейт с `Entry::new(name, build)`, регистрация в
-`registry()` приложения (`src/lib.rs`).
-
-## Шейдерные обои
-
-Фрагментный шейдер WGSL с точкой входа `fs_main`. Ядро добавляет перед ним
-пролог (`src/wallpaper/shader/prelude.wgsl`) с полноэкранным треугольником,
-uniform `wallpaper` и функцией `band(i)`:
+A WGSL fragment shader with entry `fs_main`. The core prepends `src/wallpaper/shader/prelude.wgsl`: a full-screen triangle, the `wallpaper` uniform and `band(i)`.
 
 ```wgsl
 struct Wallpaper {
@@ -140,28 +71,11 @@ struct Wallpaper {
 }
 ```
 
-`levels` = `level, low, mid, high`; `pulse` = `beat, live, progress
-(-1 без трека), scene_time`; `accent` — цвет акцента обоев. Пример:
+`levels` = level, low, mid, high; `pulse` = beat, live, progress (−1 without a track), scene_time. Without `[shader] file` the built-in `default.wgsl` is used. A file that does not load or fails wgpu validation is logged and the built-in shader is drawn. The file is read at start.
 
-```wgsl
-@fragment
-fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-    let uv = pos.xy / wallpaper.resolution;
-    return vec4f(uv * (0.5 + wallpaper.levels.y), wallpaper.pulse.x, 1.);
-}
-```
+## Wallpaper packages
 
-Без `file` используются встроенные обои `default.wgsl`. Если файл не
-читается или шейдер не проходит валидацию wgpu, в лог пишется ошибка и
-рисуются встроенные обои. Файл читается при старте; после правки
-перезапустите движок.
-
-## Пакеты обоев
-
-Пакет — каталог с `wallpaper.toml`, WGSL-шейдерами и картинками. Движок
-читает его при запуске без пересборки. Примеры — `wallpapers/packages/aurora`
-(один проход, параметры, процедурный шум) и `wallpapers/packages/echo`
-(след через feedback-цель в половинном разрешении).
+A package is a directory with `wallpaper.toml`, WGSL shaders and images, read at start without a rebuild. Examples: `wallpapers/packages/aurora` (one pass, parameters, procedural noise) and `wallpapers/packages/echo` (a trail through a half-resolution feedback target).
 
 ```toml
 name = "Echo"
@@ -196,69 +110,25 @@ shader = "screen.wgsl"
 inputs = ["trail"]
 ```
 
-- `name` — имя для лога, `accent` — цвет акцента обоев для шейдера (по умолчанию общий).
-- `params` — число или массив из 2–4 чисел. Шейдер видит их как поля
-  `params.<имя>` типа `f32`, `vec2f`, `vec3f` или `vec4f`.
-- `texture` — PNG внутри пакета (`image`, до 4096 по стороне) или
-  детерминированный шум RGBA (`noise` — сторона до 1024, `seed`).
-- `target` — offscreen-цель; `scale` в (0, 1] от размера экрана, `format`
-  `rgba16float` (по умолчанию) или `rgba8unorm`. `feedback = true` даёт
-  две текстуры, которые меняются каждый кадр: проход видит прошлый кадр
-  цели, пока в этом кадре её ещё никто не записал, а после записи —
-  текущий. Без `feedback` цель читается только после прохода, который её
-  пишет. Новые цели заполнены нулями.
-- `pass` — проходы по порядку, до 8. Каждый, кроме последнего, пишет в
-  `target`; последний рисует на экран под панелями HUD. `inputs` — до 8
-  текстур и целей.
+- `params`: a number or 2–4 numbers, seen as `params.<name>` of type `f32`, `vec2f`, `vec3f` or `vec4f`.
+- `texture`: a PNG inside the package (up to 4096 per side) or deterministic RGBA noise (`noise` side up to 1024, `seed`).
+- `target`: offscreen target, `scale` in (0, 1] of the screen, `rgba16float` (default) or `rgba8unorm`. `feedback = true` gives two textures swapped every frame: a pass sees the previous frame until someone writes the target this frame, then the current one. Without feedback a target is readable only after the pass that writes it. New targets are zeroed.
+- `pass`: up to 8 in order; all but the last write a `target`, the last draws to the screen under the HUD panels. Up to 8 `inputs`.
 
-Каждый шейдер получает пролог из `prelude.wgsl` (uniform `wallpaper`, `band(i)`,
-вершинный шейдер) и сгенерированные объявления:
-
-| Привязка | Имя | Что |
+| Binding | Name | Content |
 |---|---|---|
-| 0 | `wallpaper` | время, разрешение экрана, `Signal`, акцент, прогресс трека |
-| 1 | `params` | параметры манифеста |
-| 2 | `canvas` | `vec4f(ширина, высота, 1/ширина, 1/высота)` цели прохода |
-| 3, 4 | `clamp_sampler`, `repeat_sampler` | линейные сэмплеры |
-| 5… | имена из `inputs` | `texture_2d<f32>` |
+| 0 | `wallpaper` | time, screen resolution, `Signal`, accent, progress |
+| 1 | `params` | manifest parameters |
+| 2 | `canvas` | `vec4f(width, height, 1/width, 1/height)` of the pass target |
+| 3, 4 | `clamp_sampler`, `repeat_sampler` | linear samplers |
+| 5… | names from `inputs` | `texture_2d<f32>` |
 
-`canvas_uv(pos)` переводит `@builtin(position)` в UV цели прохода. Шейдер
-задаёт `@fragment fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f`.
-Звук приходит в каждый проход через `wallpaper` и `band(i)`.
+`canvas_uv(pos)` converts `@builtin(position)` into the pass target's UV. Load-time checks: no extra manifest fields, names are WGSL identifiers not taken by the prelude, paths stay inside the package, the pass graph is valid, every shader passes the naga parser and validator. Any error is logged and the screen gets the default wallpaper; the engine never crashes. A GPU pipeline failure falls back through the `attach` error.
 
-Проверка при загрузке: манифест без лишних полей, имена — идентификаторы
-WGSL и не заняты прологом, пути только внутри пакета, граф проходов
-корректен, каждый шейдер проходит парсер и валидатор naga. Любая ошибка
-пишется в лог, и экран получает обои по умолчанию; движок не падает.
-Если GPU всё-таки отказался собрать конвейер, срабатывает тот же откат через
-ошибку `attach`.
+Hot reload: once a second the engine compares size and mtime of package files (two levels deep). A change reloads the package and rebuilds GPU resources before the next frame; an invalid new version keeps the old one.
 
-Горячая перезагрузка: раз в секунду (100 шагов) движок сравнивает размер и
-время изменения файлов пакета (до двух уровней вложенности). Изменился
-файл — пакет читается заново, ресурсы на GPU пересобираются перед следующим
-кадром. Если новая версия не проходит проверку, остаётся прежняя, ошибка
-пишется в лог.
+Tests: `core/tests/packages.rs` (`//solutions/bulb/engine/core:package_test`): deterministic snapshots of both examples, fallback on broken packages, feedback accumulation over 90 frames, reload. Snapshot tests skip without a GPU.
 
-Тесты — `core/tests/packages.rs` (`//solutions/bulb/engine/core:package_test`):
-детерминированные снимки обоих примеров, откат сломанных пакетов,
-накопление следа через feedback за 90 кадров и перезагрузка. Без GPU
-тесты со снимками пропускаются, как `snapshot_test`.
+## Names
 
-## Имена и миграция
-
-Имена установки не меняются: крейт и бинарник `bulb-engine`, каталог
-`solutions/bulb/engine`, задачи `Bulb\Wallpaper` и `Bulb\LockScreen`,
-`%LOCALAPPDATA%\Programs\Bulb`, `%APPDATA%\bulb\engine.toml`,
-`/Applications/Bulb.app`, LaunchAgent `home.bulb.engine`, `Bulb.saver`,
-`~/Library/Application Support/bulb`. Самообновление ищет
-`ghcr.io/proflyder/bulb-engine-windows` и файл `bulb-engine.exe` по имени
-субъекта в provenance; TCC на macOS привязан к идентификатору
-`home.bulb.engine`; logon provider проверяет свою DLL через
-`bulb-engine verify-release`. Переименование любого из них потребовало бы
-двухфазного релиза со старым и новым именем одновременно, а ошибка в нём
-оставила бы установленные машины без обновлений. Нейтральное имя для
-будущего переименования — `backdrop` (`solutions/backdrop`, бинарник
-`backdrop`, `home.backdrop.engine`); сейчас меняется только структура кода. Ядро хранит эти имена
-(`config::APP_DIR`, `install::AGENT_LABEL`, `update::ENGINE_IMAGE`), потому
-что оно и ставит, и обновляет приложение.
-Старый `engine.toml` без секции `[wallpaper]` даёт Bulb, как раньше.
+Installed names stay as they are: crate and binary `bulb-engine`, directory `solutions/bulb/engine`, tasks `Bulb\Wallpaper` and `Bulb\LockScreen`, `%LOCALAPPDATA%\Programs\Bulb`, `%APPDATA%\bulb\engine.toml`, `/Applications/Bulb.app`, LaunchAgent `home.bulb.engine`, `Bulb.saver`, `~/Library/Application Support/bulb`. Self-update looks up `ghcr.io/proflyder/bulb-engine-windows` and `bulb-engine.exe` by provenance subject name, macOS TCC is tied to `home.bulb.engine`, and the logon provider checks its DLL with `bulb-engine verify-release`. Renaming any of them needs a two-phase release with both names live, and a mistake would leave installed machines without updates. The neutral name for a future rename is `backdrop` (`solutions/backdrop`, binary `backdrop`, `home.backdrop.engine`). The core keeps these names (`config::APP_DIR`, `install::AGENT_LABEL`, `update::ENGINE_IMAGE`) because it both installs and updates the app.
