@@ -1,5 +1,5 @@
 {
-  "checksum": "890dd57acd0afdd299a2addac1db20d8f4fa39c34cc1bb612375560f06410fa4",
+  "checksum": "c13c62e8c53d7ed8643c28b6ea14205cde5d58c6eeba48bf02bfac61bc15b3fb",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -32991,6 +32991,7 @@
           "Win32_System_Power",
           "Win32_System_ProcessStatus",
           "Win32_System_Registry",
+          "Win32_System_RemoteDesktop",
           "Win32_System_StationsAndDesktops",
           "Win32_System_SystemServices",
           "Win32_System_Threading",

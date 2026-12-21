@@ -68,6 +68,18 @@ pub fn displays_asleep() -> bool {
     unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
 }
 
+#[cfg(windows)]
+#[must_use]
+pub fn session_locked() -> bool {
+    crate::lockscreen::windows_lock::session_locked()
+}
+
+#[cfg(not(windows))]
+#[must_use]
+pub const fn session_locked() -> bool {
+    false
+}
+
 #[cfg(not(target_os = "macos"))]
 #[must_use]
 pub const fn displays_asleep() -> bool {
