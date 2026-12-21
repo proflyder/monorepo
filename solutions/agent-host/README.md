@@ -618,6 +618,16 @@ only to the CLI). It reaches the `home-dispatcher` plugin through the
 `bb_thread_send`, `bb_thread_result` (`turn_result`), `bb_thread_stop`.
 Available to channels whose policy allows `mcp__bb__*`.
 
+The personal voice channel starts threads only with `bb_thread_start`: the
+`bb` skill makes it a two-turn flow (say what will start and ask «Да?», call
+the tool only after an explicit «да» in the next turn), and the tool
+description repeats that rule. The gateway card tools `bb_prepare_spawn`,
+`bb_confirm` and `bb_cancel` are left out of voice (no `bb` toolset): with
+both sets visible the model called `bb_prepare_spawn` right away, skipping the
+spoken question, and the gateway's own bb bridge failed with «Сервер агентов
+недоступен». App and Telegram keep the card tools. `example_configs_are_valid`
+checks this split.
+
 The limits are enforced by bb, not agent-host: the instance key on the CT is
 bound to `bb-dispatch --client agent-host-<instance>`, the plugin checks the
 client's signature, sees and spawns only its profiles, and checks the

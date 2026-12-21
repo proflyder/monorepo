@@ -74,7 +74,7 @@ toolsets:
 channels:
   voice:
     prompt_file: prompts/voice.md
-    toolsets: [home, music, infra-read, infra-restart, infra-send, time, phone, currency, bb, bb-threads]
+    toolsets: [home, music, infra-read, infra-restart, infra-send, time, phone, currency, bb-threads]
     deny_tools: &home_time_writers
       - mcp__home__StationAlarm*
       - mcp__home__StationTimer*

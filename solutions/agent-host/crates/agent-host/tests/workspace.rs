@@ -765,6 +765,25 @@ async fn unlocked_thread_start_keeps_overrides() {
     assert_eq!(spawn["machine"], "laptop");
 }
 
+#[test]
+fn thread_start_description_requires_a_prior_confirmation() {
+    for locked in [true, false] {
+        let listed = agent_host::bb_tools::tool_list(locked);
+        let start = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "bb_thread_start")
+            .unwrap();
+        assert!(
+            start["description"]
+                .as_str()
+                .unwrap()
+                .contains("only after the owner explicitly confirmed")
+        );
+    }
+}
+
 #[derive(Default)]
 struct OfflineBridge;
 
