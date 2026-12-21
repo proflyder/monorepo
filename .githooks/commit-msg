@@ -1,0 +1,14 @@
+#!/usr/bin/env node
+"use strict";
+
+const { spawnSync } = require("node:child_process");
+const path = require("node:path");
+const process = require("node:process");
+
+const root = path.resolve(__dirname, "..");
+const check = spawnSync(
+  process.execPath,
+  [path.join(root, "platform", "quality", "commit_identity.mjs"), "--commit-msg", process.argv[2]],
+  { cwd: root, stdio: "inherit" },
+);
+process.exit(check.error ? 1 : (check.status ?? 1));

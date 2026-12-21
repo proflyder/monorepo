@@ -1,6 +1,6 @@
 ---
 name: human-writing
-description: Write or edit English or Russian prose so it reads as written by a person, not a language model. Use when drafting or reviewing text people will read (PR descriptions, Jira comments, Slack replies, docs, READMEs, articles, letters), when the user asks to "humanize", "remove AI tells", "сделай по-человечески", "убери признаки ИИ", or when checking whether a text looks machine-written.
+description: Makes English or Russian prose read as written by a person, not a language model. Use before writing or reviewing text people read (PR titles and bodies, commit messages, docs, READMEs, issue comments, chat drafts, letters), when the user asks to "humanize", "remove AI tells", "сделай по-человечески", "убери признаки ИИ", or when checking whether a text looks machine-written.
 ---
 
 # Human writing

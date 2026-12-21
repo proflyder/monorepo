@@ -2,6 +2,20 @@ name: _quality
 
 on:
   workflow_call:
+    inputs:
+      pr_number:
+        description: Pull request number; empty skips the commit identity check
+        required: false
+        default: ""
+        type: string
+      pr_title:
+        required: false
+        default: ""
+        type: string
+      pr_body:
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -52,6 +66,20 @@ jobs:
         continue-on-error: true
         run: mise run lint:cyrillic
 
+      - name: Commit identity and attribution (PR commits, title, body)
+        id: identity
+        if: inputs.pr_number != ''
+        continue-on-error: true
+        env:
+          PR_TITLE: ${{ inputs.pr_title }}
+          PR_BODY: ${{ inputs.pr_body }}
+        run: node platform/quality/commit_identity.mjs --pr
+
+      - name: Agent setup (skills, CLAUDE.md, AGENTS.md size)
+        id: agents
+        continue-on-error: true
+        run: mise run lint:agents
+
       - name: Python product gates (syntax, shellcheck, secrets, k8s catalog coverage, Flux namespaces)
         id: static
         background: true
@@ -99,6 +127,8 @@ jobs:
           --check 'audit=Repository audit'
           --check 'comments=No comments in code'
           --check 'cyrillic=No Cyrillic outside the allowlist'
+          --check 'agents=Agent setup'
+          --check 'identity=Commit identity and attribution'
           --check 'static=Python product gates + k8s catalog coverage + Flux namespaces'
           --check 'units=CI unit map is valid and every source/test file is routed'
           --check 'ci-tests=CI routing and gate tests'

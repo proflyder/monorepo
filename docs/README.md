@@ -21,6 +21,7 @@ Only current operational documents. History lives in Git. Secrets live only in
 | [`REBUILD.md`](REBUILD.md) | recovery after losing a host, VM or the station |
 | [`TESTING.md`](TESTING.md) | hermetic and live checks, CI |
 | [`GIT.md`](GIT.md) | branches, pull requests, protection, rollout |
+| [`AGENT-SETUP.md`](AGENT-SETUP.md) | agent instructions: skills, hooks, rules, workers, how to extend them |
 | [`WORKSTATION.md`](WORKSTATION.md) | one-command workstation: mise, OpenBao token, SSH |
 | [`SECRETS.md`](SECRETS.md) | OpenBao path catalogue (names, no values) |
 

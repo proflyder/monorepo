@@ -100,6 +100,21 @@ for (const sha of pushed) {
     process.exit(1);
   }
 }
+const identity = spawnSync(
+  process.execPath,
+  [
+    path.join(root, "platform", "quality", "commit_identity.mjs"),
+    "--range",
+    ...pushed,
+    "--not",
+    "--remotes=origin",
+  ],
+  { cwd: root, stdio: "inherit" },
+);
+if (identity.error || identity.status !== 0) {
+  process.stderr.write("Push blocked: commit identity or attribution check failed.\n");
+  process.exit(1);
+}
 const comments = spawnSync(
   process.execPath,
   [path.join(root, "platform", "quality", "no_comments.mjs")],
