@@ -77,6 +77,7 @@ projects/home/kubernetes/agent-host/personal/instance/prompts/telegram.md  assis
 projects/home/kubernetes/agent-host/personal/instance/prompts/voice.md  assistant persona, prompts and skills that must produce Russian speech
 projects/home/kubernetes/agent-host/personal/instance/skills/alert/SKILL.md  assistant persona, prompts and skills that must produce Russian speech
 projects/home/kubernetes/agent-host/personal/instance/skills/report/SKILL.md  assistant persona, prompts and skills that must produce Russian speech
+projects/home/kubernetes/agent-host/personal/instance/skills/bb/SKILL.md  assistant persona, prompts and skills that must produce Russian speech
 projects/home/kubernetes/agent-host/work/instance/agent.yaml  assistant persona, prompts and skills that must produce Russian speech
 projects/home/kubernetes/ha-config-sync/manifests/prometheusrule.yaml  alert summary and description text sent to the owner in Russian
 projects/home/kubernetes/ha-config-sync/test_manifests.py  test asserting Russian alert text
