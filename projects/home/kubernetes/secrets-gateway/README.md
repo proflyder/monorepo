@@ -1,21 +1,22 @@
 # secrets-gateway (home deployment)
 
-Owner-only API секретов приложения. Flux (`Kustomization/app-secrets-gateway`,
-образ `SECRETS_GATEWAY_IMAGE` из pins). Один Deployment в namespace
-`home-assistant`, ClusterIP `:8096`; PVC `secrets-gateway-state` хранит отметки
-об использованных step-up nonce (не дольше 60 секунд). Владелец открывает его
-через Traefik по `secrets.<HOME_DOMAIN>` (IngressRoute `secrets-gateway` в
-`../../ingress/routes/routes.yaml`, middleware `home-allowlist`); путь вне
-LAN/VPN закрыт. Вызывающие в кластере — Traefik, mcp-gateway (health-check).
+Owner-only secrets API for the app. Flux (`Kustomization/app-secrets-gateway`,
+image `SECRETS_GATEWAY_IMAGE` from pins). One Deployment in `home-assistant`,
+ClusterIP `:8096`; PVC `secrets-gateway-state` keeps used step-up nonces (for
+at most 60 seconds). The owner reaches it through Traefik at
+`secrets.<HOME_DOMAIN>` (IngressRoute `secrets-gateway` in
+`../ingress/routes/routes.yaml`, middleware `home-allowlist`); it is closed
+outside LAN/VPN. In-cluster callers: Traefik, mcp-gateway (health check).
+Service contract: `solutions/secrets-gateway/README.md`.
 
-## Что нужно от владельца (один раз)
+## Owner setup (once)
 
-Предварительно: `mise run secrets:login` (operator token на рабочем месте) и
-доступ `mise run kubectl -- ...` (admin kubeconfig + туннель).
+Prerequisites: `mise run secrets:login` (operator token on the workstation) and
+`mise run kubectl -- ...` access.
 
-0. **DNS-запись.** Одна A-запись `secrets.<HOME_DOMAIN>` → LAN-адрес узла,
-   Cloudflare DNS only (не proxied). Wildcard-сертификат её покрывает, Flux
-   запись не создаёт. Один раз, вручную (владелец, не CI):
+1. **DNS record.** One A record `secrets.<HOME_DOMAIN>` to the node LAN
+   address, Cloudflare DNS only (not proxied). The wildcard certificate covers
+   it; Flux does not create it.
 
    ```bash
    mise run secrets:file home/vpn/cloudflare.env
@@ -24,30 +25,19 @@ LAN/VPN закрыт. Вызывающие в кластере — Traefik, mcp-
    mise run secrets:clean
    ```
 
-   Те же записи перечислены в `projects/home/kubernetes/README.md`,
-   `docs/NETWORK.md` и `docs/STATE.md`; `verify.sh` проверяет DNS и HTTPS.
+2. **Policy and Kubernetes auth role.** Applied by the same bootstrap as the
+   other OpenBao policies (policy file `policy.hcl` here):
+   `mise run admin:openbao-bootstrap`. It creates policy `secrets-gateway` and
+   `auth/kubernetes/role/secrets-gateway` (SA `secrets-gateway` in
+   `home-assistant`, TTL 20m/1h, audience `secrets-gateway`). No root or
+   operator token reaches the pod.
 
-1. **Политика и Kubernetes-auth роль.** Применяются тем же bootstrap, что и
-   остальные политики OpenBao (файл политики — `policy.hcl` в этом каталоге):
+3. **Merge.** `deploy-home` publishes the digest and Flux applies
+   `app-secrets-gateway`. If the merge lands before step 2, the pod stays
+   `Pending` (no Secret volume) and the Kustomization retries every minute;
+   other apps do not depend on it.
 
-   ```bash
-   mise run admin:openbao-bootstrap
-   ```
-
-   Создаются `policy: secrets-gateway` и
-   `auth/kubernetes/role/secrets-gateway` (SA `secrets-gateway` в namespace
-   `home-assistant`, TTL 20m/1h, audience `secrets-gateway`, policy
-   `secrets-gateway`). Root/operator token в под не попадают.
-
-2. **Merge PR.** `deploy-home` публикует digest и Flux применяет
-   `app-secrets-gateway`. Если merge случился раньше шага 1, под остаётся
-   `Pending` (нет Secret-тома), а Kustomization `app-secrets-gateway` —
-   NotReady и ретраится каждую минуту; другие приложения не зависят от неё и
-   не ломаются. Scheduler-часть обратно совместима: owner получает `secrets`
-   неявно, миграция не нужна.
-
-3. **Синхронизировать ESO и дождаться пода.** ESO обновляет
-   `ExternalSecret/secrets-gateway` раз в час; после merge форсировать:
+4. **Sync ESO and wait for the pod.** ESO refreshes hourly; force it:
 
    ```bash
    mise run kubectl -- -n home-assistant annotate externalsecret secrets-gateway \
@@ -58,93 +48,71 @@ LAN/VPN закрыт. Вызывающие в кластере — Traefik, mcp-
      -o go-template='{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}'
    ```
 
-   В Secret должен быть только `service_token`. Проверить, что под
-   `secrets-gateway` Ready: `readyz` требует свежий snapshot доступа и
-   доступный OpenBao.
+   The Secret must hold only `service_token`. `readyz` needs a fresh access
+   snapshot and a reachable OpenBao.
 
-4. **Установить новый APK.** `/v1/device/*` существует только после шага 2,
-   поэтому APK из CI (`android-distribute`) ставится после rollout. Старый APK
-   после merge не умеет step-up.
-
-5. **Привязать телефон.** Одноразовый код создаётся в OpenBao, в файл 0600
-   пишется только код; stdout печатает путь файла, не код:
+5. **Enroll the phone.** A one-time code is created in OpenBao and only the
+   code is written to a 0600 file; stdout prints the path, not the code:
 
    ```bash
    mise run admin:secrets-device-enroll
    ```
 
-   Файл по умолчанию —
-   `secrets/local/secrets-gateway/device-enroll.txt` (0600), срок — 15 минут.
-   Открыть на телефоне «Система → Секреты → Привязать телефон», ввести код;
-   приложение создаёт EC P-256 ключ в Android Keystore (StrongBox при наличии)
-   и отправляет публичный ключ, цепочку key attestation и код. Сервер сверяет
-   хеш кода (constant-time, одноразово, с backoff), сохраняет публичный ключ и
-   device id и присылает push. После проверки файл удалить.
+   Default file `secrets/local/secrets-gateway/device-enroll.txt`, valid
+   15 minutes. On the phone open System, Secrets, enroll phone, and enter the
+   code. The app creates an EC P-256 key in Android Keystore (StrongBox when
+   present) and sends the public key, the key attestation chain and the code.
+   The server checks the code hash (constant time, single use, with backoff),
+   stores the public key and device id, and sends a push. Delete the file
+   afterwards.
 
-   Повторная привязка: новый код и снова «Привязать телефон» — старый ключ
-   перестаёт приниматься сразу после успешной привязки. Отзыв без телефона:
+   Re-enrolling with a new code invalidates the old key as soon as it
+   succeeds. Revoke without the phone:
 
    ```bash
    mise run admin:secrets-device-enroll -- --revoke
    ```
 
-   Отзыв удаляет ключ из OpenBao; сервис читает его на каждый запрос, поэтому
-   новые step-up и reveal прекращаются без рестарта пода (уже открытые
-   5-минутные сессии тоже перестают проходить). Отзыв оставляет в OpenBao
-   маркер, который сервис замечает опросом (не чаще раза в 30 секунд) и
-   присылает один push «Отзыв телефона». Только после успешной привязки и
-   проверки reveal/update удалить legacy-путь
-   `secret/k8s/home-assistant/secrets-gateway`.
+   Revocation deletes the key from OpenBao. The service reads it on every
+   request, so new step-ups and reveals stop without a pod restart (open
+   5-minute sessions stop too). It leaves a marker in OpenBao that the service
+   polls at most every 30 seconds and then sends one "phone revoked" push.
 
-6. **Удалить legacy-состояние.** Файл последнего TOTP-шага больше не нужен:
-
-   ```bash
-   mise run kubectl -- -n home-assistant exec deploy/secrets-gateway -- \
-     rm -f /state/last-totp-step
-   ```
-
-## Проверка после merge
+## Checks
 
 ```bash
 mise run kubectl -- -n home-assistant get deploy secrets-gateway
 mise run kubectl -- -n home-assistant logs deploy/secrets-gateway --tail=50
 mise run kubectl -- -n home-assistant port-forward svc/secrets-gateway 8096:8096
-```
-
-Локально (owner app token, файл 0600 `secrets/local/app-tokens/owner.token`):
-
-```bash
 TOKEN="$(cat secrets/local/app-tokens/owner.token)"
 curl -fsS http://127.0.0.1:8096/v1/secrets -H "Authorization: Bearer $TOKEN"
 curl -fsS http://127.0.0.1:8096/v1/device -H "Authorization: Bearer $TOKEN"
 ```
 
-`403 module_forbidden` — токен не owner; `502 openbao_forbidden` — роль/политика
-не применены или pod не получил SA token. `GET /v1/device` показывает,
-привязан ли телефон.
+`403 module_forbidden`: the token is not the owner's. `502 openbao_forbidden`:
+role or policy missing, or the pod has no SA token. `GET /v1/device` shows
+whether a phone is enrolled.
 
-## Секреты и сеть
+## Secrets and network
 
-- `secret/k8s/home-assistant/scheduler-auth#service_token` → `service_token`
-  (snapshot доступа и bearer в phone-push).
-- `secret/k8s/home-assistant/secrets-gateway-device` — публичный ключ,
-  device id, время привязки, хеш аттестации и хеш одноразового кода. Путь
-  закрыт для HTTP API только проверкой в коде: `deny.json` его не покрывает,
-  потому что из этого файла генерируется `policy.hcl`, а поду нужен доступ.
-  Читается подом через роль `secrets-gateway`; ESO его не синхронизирует.
-- `secret/k8s/home-assistant/secrets-gateway` — legacy TOTP-секрет. После
-  перехода на ключ устройств его можно удалить; путь остаётся в `deny.json`,
-  пока он существует.
-- ConfigMap `secrets-gateway-config` собирается kustomize из
-  `manifests/catalog.json` и `manifests/deny.json`; тест сверяет каталог с
-  `platform/workstation/catalog.json`, а `policy.hcl` генерируется из того же
-  `deny.json`.
-- SA-токен проецируется с audience `secrets-gateway` (не дефолтный);
+- `secret/k8s/home-assistant/scheduler-auth#service_token` to `service_token`
+  (access snapshot and bearer for phone-push).
+- `secret/k8s/home-assistant/secrets-gateway-device`: public key, device id,
+  enrollment time, attestation hash and one-time code hash. Only a code check
+  hides it from the HTTP API: `deny.json` cannot list it, because `policy.hcl`
+  is generated from that file and the pod needs access. The pod reads it via
+  role `secrets-gateway`; ESO does not sync it.
+- `secret/k8s/home-assistant/secrets-gateway` is the old TOTP secret, unused
+  by the code. It stays in `deny.json` until the path is deleted from OpenBao.
+- ConfigMap `secrets-gateway-config` is built by kustomize from
+  `manifests/catalog.json` and `manifests/deny.json`. A test compares the
+  catalog with `platform/workstation/catalog.json`; `policy.hcl` is generated
+  from the same `deny.json`.
+- The SA token is projected with audience `secrets-gateway`;
   `automountServiceAccountToken: false`.
-- NetworkPolicy: ingress от Traefik, mcp-gateway (health-check) и узла
-  (port-forward); egress — OpenBao `:8200`, scheduler `:8098`, phone-push
-  `:8095`, DNS `:53`. Интернета нет.
-- Откат — revert pins-коммита `SECRETS_GATEWAY_IMAGE` или `flux suspend`
-  Kustomization `app-secrets-gateway`; ключ устройства остаётся в OpenBao, PVC
-  `secrets-gateway-state` (использованные nonce) сохраняется и не удаляется
-  Flux.
+- NetworkPolicy: ingress from Traefik, mcp-gateway and the node
+  (port-forward); egress to OpenBao `:8200`, scheduler `:8098`, phone-push
+  `:8095`, DNS `:53`. No internet.
+- Rollback: revert the `SECRETS_GATEWAY_IMAGE` pins commit or `flux suspend`
+  `app-secrets-gateway`. The device key stays in OpenBao; PVC
+  `secrets-gateway-state` stays and Flux does not delete it.

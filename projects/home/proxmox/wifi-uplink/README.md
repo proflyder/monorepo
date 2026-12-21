@@ -1,52 +1,53 @@
-# Proxmox Wi-Fi uplink с сохранением L2
+# Proxmox Wi-Fi uplink that keeps L2
 
-Wi-Fi RTL8821CE остаётся на Proxmox и работает в 4-address/WDS client mode.
-`vmbr0` сохраняет management IPv4/MAC и виртуальные NIC обеих VM; адреса
-HAOS/K3s и application endpoints не меняются. NAT, PCI passthrough и
-внутренняя routed сеть не нужны. IPv6 link-local/multicast остаются в LAN.
+The RTL8821CE Wi-Fi card stays on Proxmox and runs in 4-address/WDS client
+mode. `vmbr0` keeps the management IPv4/MAC and the virtual NICs of both VMs,
+so HAOS, K3s and application endpoint addresses do not change. No NAT, PCI
+passthrough or internal routed network is needed. IPv6 link-local and
+multicast stay in the LAN.
 
-**Не универсальная возможность любого Wi-Fi:** и драйвер, и AP должны
-передавать кадры 4-address. После смены роутера/firmware/драйвера проверять
-отдельным network namespace с другим MAC: DHCP, gateway ping и IPv6 multicast. Обычный ping самого
-Proxmox не доказывает передачу трафика VM.
+This does not work on any Wi-Fi: both the driver and the AP must pass
+4-address frames. After a router, firmware or driver change, test from a
+separate network namespace with a different MAC: DHCP, gateway ping and IPv6
+multicast. A plain ping of the Proxmox host proves nothing about VM traffic.
 
-## Политика uplink
+## Uplink policy
 
-`home-uplink.service` управляет только двумя physical bridge ports:
+`home-uplink.service` manages only the two physical bridge ports:
 
-- `auto`: Ethernet с carrier приоритетен; без carrier используется Wi-Fi;
-- прежде чем подключить один uplink, другой отсоединяется;
-- guest tap-интерфейсы сохраняются;
-- Ethernet держится UP даже вне моста, чтобы обнаружить подключение кабеля;
-- Wi-Fi powersave выключен; wpa_supplicant получает `-b vmbr0` для EAPOL;
-- `bridge-ports none` оставляет выбор uplink сервису; MAC моста закреплён,
-  multicast snooping выключен для discovery.
+- `auto`: Ethernet with carrier wins; without carrier, Wi-Fi is used.
+- The other uplink is detached before one is attached.
+- Guest tap interfaces are left alone.
+- Ethernet stays UP outside the bridge so a plugged cable is noticed.
+- Wi-Fi powersave is off; wpa_supplicant gets `-b vmbr0` for EAPOL.
+- `bridge-ports none` leaves the choice to the service; the bridge MAC is
+  pinned and multicast snooping is off for discovery.
 
-**Нельзя одновременно вручную добавлять Ethernet и Wi-Fi в мост:** это два
-пути в одну LAN, которые без отдельной STP-схемы создадут петлю.
+Never add Ethernet and Wi-Fi to the bridge by hand at the same time: that is
+two paths into one LAN and makes a loop without an STP setup.
 
-## Установка
+## Install
 
-Выполнять на PVE после успешной отдельной canary-проверки WDS, с Ethernet
-и локальной консолью для отката. Не переносить карту в VM параллельно.
-Нужны `python3`, `iw`, `wpasupplicant`, firmware для адаптера.
+Run on PVE only after a separate canary WDS check passed, with Ethernet and a
+local console available for rollback. Do not move the card into a VM in
+parallel. Needs `python3`, `iw`, `wpasupplicant` and the adapter firmware.
 
-Приватный профиль wpa_supplicant (0600) содержит SSID/PSK и хранится вне Git:
+The private wpa_supplicant profile (0600) holds SSID/PSK and stays out of Git:
 
 ```bash
 sudo python3 install.py --profile /root/private/wifi.conf \
   --bridge vmbr0 --wired nic0 --wifi wlp4s0
 ```
 
-Installer сохраняет previous config в root-only timestamp directory,
-закрепляет существующий MAC/IPv4 моста, устанавливает daemon/systemd units
-и закрытый профиль. Перед первым live-переключением подготовить timed
-rollback на Ethernet. Installer не создаёт профиль и не печатает credentials.
+The installer saves the previous config to a root-only timestamped directory,
+pins the bridge's current MAC/IPv4, installs the daemon, the systemd units and
+the profile. It neither creates the profile nor prints credentials. Prepare a
+timed rollback to Ethernet before the first live switch.
 
-Профиль нужен при disaster restore и в Git не хранится; на PVE он лежит в
+Disaster restore needs the profile; on PVE it is
 `/etc/wpa_supplicant/wpa_supplicant-wlp4s0.conf`.
 
-## Диагностика и приёмка
+## Diagnostics and acceptance
 
 ```bash
 systemctl status home-uplink wpa_supplicant@wlp4s0
@@ -56,30 +57,32 @@ readlink /sys/class/net/wlp4s0/master
 wpa_cli -i wlp4s0 status | grep '^wpa_state='
 ```
 
-При Wi-Fi: carrier Ethernet = 0, Wi-Fi master = vmbr0,
-wpa_state = COMPLETED. Не публиковать полный wireless status: он содержит
-SSID/MAC. Временный режим задаётся root-only `/run/home-uplink.mode`
-со значением `wifi`, `ethernet` или `auto`; после удаления файла и reboot
-используется `MODE` из `/etc/default/home-uplink` (обычно auto).
+On Wi-Fi: Ethernet carrier 0, Wi-Fi master `vmbr0`, `wpa_state=COMPLETED`.
+Do not publish the full wireless status, it contains SSID and MAC. A temporary
+mode goes in root-only `/run/home-uplink.mode` (`wifi`, `ethernet` or
+`auto`); once the file is gone and after reboot, `MODE` from
+`/etc/default/home-uplink` applies (normally `auto`).
 
-Нужны тесты: доступ по SSH/PVE, HA/MA/Grafana, K3s acceptance через tunnel,
-HTTPS-имена, связь HAOS→STT/TTS/voice-proxy, IPv6 multicast и прямое чтение
-Matter-устройства. Затем физически вынуть Ethernet и проверить reboot.
-Смена uplink — короткий разрыв связи, не бесшовная агрегация каналов.
+Acceptance: SSH/PVE access, HA/MA/Grafana, K3s acceptance through the tunnel,
+HTTPS names, HAOS to STT/TTS/voice-proxy, IPv6 multicast and a direct read of a
+Matter device. Then pull the Ethernet cable and test a reboot. Switching
+uplinks drops the link briefly; it is not link aggregation.
 
-## Восстановление
+## Recovery
 
-При проблемах Wi-Fi подключить Ethernet: auto-policy выберет его по carrier,
-VM и host сохранят прежние адреса. При ручном force-wifi сначала удалить
-`/run/home-uplink.mode` с консоли. Для полного отката с консоли остановить
-и disable `home-uplink`, остановить Wi-Fi supplicant, отсоединить Wi-Fi,
-подключить Ethernet к vmbr0 и вернуть сохранённый `/etc/network/interfaces`.
-Сам daemon при остановке не разбирает мост.
+If Wi-Fi fails, plug in Ethernet: the auto policy picks it by carrier and the
+host and VMs keep their addresses. After a manual force-wifi, first delete
+`/run/home-uplink.mode` from the console. Full rollback from the console: stop
+and disable `home-uplink`, stop the Wi-Fi supplicant, detach Wi-Fi, attach
+Ethernet to `vmbr0` and restore the saved `/etc/network/interfaces`. The
+daemon does not take the bridge apart when it stops.
 
-## Ограничения стенда
+## Traps
 
-- Netplan гостя K3s сохраняет MAC match/set-name `eth0`: без этих полей Linux
-  вернёт predictable NIC name, а node-ip/flannel-iface/firewall ожидают `eth0`.
-- Sendspin станции после reboot не находится по IPv4 mDNS через AP: в MA
-  Sendspin provider **Manual IP addresses for discovery** задан адрес станции
-  (пример: `192.0.2.13`). При восстановлении MA вернуть эту настройку.
+- The K3s guest netplan keeps the MAC match and `set-name: eth0`. Without them
+  Linux returns a predictable NIC name, while node-ip, flannel-iface and the
+  firewall expect `eth0`.
+- After a reboot the station's Sendspin is not found over IPv4 mDNS through
+  the AP. The MA Sendspin provider has the station address under **Manual IP
+  addresses for discovery** (example `192.0.2.13`). Restore that setting when
+  rebuilding MA.
