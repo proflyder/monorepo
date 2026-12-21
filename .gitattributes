@@ -7,4 +7,3 @@
 /MODULE.bazel.lock linguist-generated=true
 **/src/bindings.rs linguist-generated=true
 /projects/mobile/android/maven_install.json linguist-generated=true
-/solutions/bulb/generated/** linguist-generated=true

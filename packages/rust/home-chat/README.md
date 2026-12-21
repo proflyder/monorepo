@@ -1,41 +1,39 @@
 # home-chat
 
-Чат приложения как библиотека: сессии, сообщения, вложения, голосовые с
-расшифровкой (Wyoming), алерты, статусы, retry/stop, идемпотентность по
-`clientId`, SSE `/v1/chat/events` с версиями. Ходы выполняет подключаемый
-`TurnApi`: agent-host — свой
-`Host`. Push — через `ChatPush`.
+The app chat as a library: sessions, messages, attachments, voice messages with
+transcription (Wyoming), alerts, statuses, retry/stop, idempotency by
+`clientId`, and versioned SSE on `/v1/chat/events`. A pluggable `TurnApi` runs
+turns (agent-host provides its own `Host`); push goes through `ChatPush`.
 
-## Заметки к коду
+## Code notes
 
-- Push несёт простой текст: заголовок и тело чистит `preview` (тот же
-  разбор, что у превью списка сессий), у карточки тело — `card_preview`
-  (заголовок или первая строка). Android дополнительно чистит
-  `PushPayloads` через общий `PlainText` из `packages/kotlin/core`.
-
-- Очередь ходов: одна полоса на сессию (`tokio::sync::Mutex`, FIFO). Ходы
-  одной сессии последовательны, разных — параллельны.
-- Остановка хода вызывает `TurnApi::cancel` и ждёт его, удерживая полосу:
-  иначе отмена от остановленного хода может догнать следующий.
-- Сессия `kind = speaker` создаётся `Options::speaker`, всегда закреплена,
-  первая в списке и защищена от удаления и архивации.
-- Сессия `kind = alerts` создаётся `Options::alerts` так же, но второй, сразу
-  под `speaker`. В неё пишутся карточки Alertmanager и старые сообщения без
-  сессии; без `Options::alerts` алерты идут в `default_session`. На каждом
-  старте `ensure_session` переписывает заголовок, `kind`, `pinned = 1` и
-  снимает архив: так прежняя «Главный чат» с тем же id становится «Алертами»,
-  повторный старт ничего не меняет.
-- `Store::open_read_only` не трогает схему: так читается старая база при
-  миграции. `import` идемпотентен (`INSERT OR IGNORE`), версии назначаются
-  заново, незавершённые ответы становятся прерванными.
-- Эталоны API — `src/testdata/contract/*.json` (`UPDATE_CHAT_GOLDEN=1`).
-- `Message.card` (`src/cards.rs`) — интерактивная карточка; `Chat::post_card`
-  и `Chat::update_card` пишут её с новой версией и событием `message`.
-  Колонка `card` добавляется миграцией к старой базе.
-- `Message.suggestions` (`src/suggestions.rs`) — подсказки под сообщением.
-  `suggestions::strip` срезает строку `[[suggest: a | b]]` в конце ответа
-  модели (`finish_turn`, `finish_external`), `Chat::post_suggested` пишет
-  заметку с подсказками. Колонка `suggestions` добавляется миграцией.
-- `palette.rs` — модели палитры команд и заголовка сессии;
-  `Chat::publish_header` шлёт событие SSE `header` подписчикам сессии.
-  Неизвестные `kind` читаются как `other`.
+- Push carries plain text: `preview` cleans title and body (the same parsing as
+  the session list preview); for a card the body is `card_preview` (title or
+  first line). Android also cleans `PushPayloads` with the shared `PlainText`
+  from `packages/kotlin/core`.
+- Turn queue: one lane per session (`tokio::sync::Mutex`, FIFO). Turns of one
+  session are sequential, turns of different sessions run in parallel.
+- Stopping a turn calls `TurnApi::cancel` and waits for it while holding the
+  lane; otherwise a cancel from the stopped turn could hit the next one.
+- A `kind = speaker` session comes from `Options::speaker`; it is always
+  pinned, first in the list, and cannot be deleted or archived.
+- A `kind = alerts` session comes from `Options::alerts` the same way, second,
+  right under `speaker`. Alertmanager cards and old session-less messages go
+  there; without `Options::alerts` alerts go to `default_session`. On every
+  start `ensure_session` rewrites title, `kind`, `pinned = 1` and unarchives, so
+  the former main chat with the same id becomes the alerts chat and a restart
+  changes nothing.
+- `Store::open_read_only` does not touch the schema; migration reads the old
+  database this way. `import` is idempotent (`INSERT OR IGNORE`), versions are
+  reassigned, unfinished replies become interrupted.
+- API golden files: `src/testdata/contract/*.json` (`UPDATE_CHAT_GOLDEN=1`).
+- `Message.card` (`src/cards.rs`) is an interactive card; `Chat::post_card` and
+  `Chat::update_card` write it with a new version and a `message` event. A
+  migration adds the `card` column to old databases.
+- `Message.suggestions` (`src/suggestions.rs`): suggestion chips under a
+  message. `suggestions::strip` cuts a trailing `[[suggest: a | b]]` line from
+  the model reply (`finish_turn`, `finish_external`); `Chat::post_suggested`
+  writes a note with suggestions. A migration adds the `suggestions` column.
+- `palette.rs`: command palette and session header models;
+  `Chat::publish_header` sends the SSE `header` event to session subscribers.
+  Unknown `kind` values read as `other`.

@@ -1,124 +1,111 @@
-# GIT — ветки, pull request и выкладка
+# Git: branches, pull requests, rollout
 
-Как изменения попадают в `develop` и домой. Правила для агентов — `AGENTS.md`;
-CI и маршрутизация юнитов — `TESTING.md`; деплой сервисов —
+How changes reach `develop` and the home. Agent rules: `AGENTS.md`; CI and unit
+routing: `TESTING.md`; service deploy:
 `projects/home/kubernetes/scheduler/README.md`.
 
-## Ветки
+## Branches
 
-| Ветка | Назначение | Публикуется |
+| Branch | Purpose | Published |
 |---|---|---|
-| `develop` | основная, единственная долгоживущая; из неё деплоится дом | только через PR |
-| `<type>/<name>` | рабочая ветка одного изменения | да, для PR |
-| архивные refs, теги | локальные | никогда |
+| `develop` | main and only long-lived branch; the home deploys from it | only through PRs |
+| `<type>/<name>` | work branch for one change | yes, for the PR |
+| archive refs, tags | local | never |
 
-`<type>`: `feat`, `fix`, `chore`, `docs`, `ci`, `refactor`, `test`, `perf`;
-`<name>` — строчные буквы, цифры, `.`, `_`, `-` (например `fix/deploy-digest`).
+`<type>`: `feat`, `fix`, `chore`, `docs`, `ci`, `refactor`, `test`, `perf`.
+`<name>`: lowercase letters, digits, `.`, `_`, `-` (for example
+`fix/deploy-digest`).
 
-## Поток
+## Flow
 
-```text
-git fetch origin
-git switch -c fix/<name> origin/develop     # или git worktree add … для параллельной работы
-…правки, проверки, коммиты…
-git push -u origin fix/<name>               # pre-push guard
-gh pr create --base develop --fill          # PR в develop
-# CI: ci-ok зелёный → mise run pr:merge <N> → ветка удаляется
-# push в develop = merge PR → deploy-home пинует digest'ы затронутых юнитов,
-#   Flux их применяет, warm-android/warm-rust прогревают кэши для PR
-```
+Branch from a fresh `origin/develop` (or a `git worktree`), commit, push the
+branch (the pre-push guard runs), open a PR to `develop`. After a green `ci-ok`
+merge with `mise run pr:merge <N>`; the branch is deleted. A merge into
+`develop` makes `deploy-home` pin the digests of the affected units, Flux
+applies them, and `warm-android`/`warm-rust` warm the caches for PRs.
 
-- Одно логическое изменение — одна ветка и один PR. Мелкие PR проще
-  проверять и откатывать.
-- Заголовок PR становится сообщением squash-коммита: повелительное
-  наклонение, по-английски, как в истории (`Add …`, `Fix …`).
-- Описание PR: что и зачем, какие проверки выполнены, влияние на live
-  (деплой, режимы, устройства). Секреты, реальные адреса и логи не вставлять.
-- Долго живущий PR перед merge обновить от `develop` (rebase или merge в
-  ветку) и дождаться нового `ci-ok`: после merge код сразу уходит в деплой.
-  `mise run pr:merge <N>` делает это сам (см. «Merge»).
-- После merge ветку не переиспользовать; следующая работа — новая ветка от
-  свежего `origin/develop`.
+- One logical change is one branch and one PR.
+- The PR title becomes the squash commit message: imperative, English, like the
+  history (`Add ...`, `Fix ...`).
+- The PR body says what and why, which checks ran, and the live impact
+  (deploy, modes, devices). No secrets, real addresses or logs.
+- A long-lived PR must be refreshed from `develop` and get a new `ci-ok` before
+  merge, because merged code deploys at once. `mise run pr:merge` does this.
+- Do not reuse a merged branch.
 
 ## Merge
 
-Merge в `develop` — только `mise run pr:merge <N>`
-(`platform/ci/safe-merge.mjs`, тесты — `safe-merge.test.mjs`). Скрипт:
+Merge into `develop` only with `mise run pr:merge <N>`
+(`platform/ci/safe-merge.mjs`). The script:
 
-- требует OPEN PR в `develop` без конфликтов;
-- если база устарела, вливает `develop` в ветку (`gh pr update-branch`) и
-  ждёт зелёный `ci-ok` на новом head (`--timeout <min>`, по умолчанию 90);
-- обновление пропускается (новый прогон CI — 15–30 минут), если на текущем
-  head зелёный `ci-ok`, PR `MERGEABLE`, файлы PR и новых коммитов `develop`
-  не пересекаются (с учётом переименований), и новые коммиты `develop` не
-  трогают `CI_GLOBAL_PATHS` из скрипта; `--always-refresh` отключает это
-  исключение;
-- перед merge снова проверяет базу (до трёх обновлений) и мержит
-  `gh pr merge <N> --squash --admin --delete-branch --match-head-commit <head>`:
-  сдвинутый head GitHub отклонит;
-- печатает merge-sha и ссылку на запуск `deploy-home`.
+- requires an OPEN PR into `develop` without conflicts;
+- if the base is stale, merges `develop` into the branch
+  (`gh pr update-branch`) and waits for a green `ci-ok` on the new head
+  (`--timeout <min>`, default 90);
+- skips the refresh (a CI run costs 15 to 30 minutes) when the current head has
+  a green `ci-ok`, the PR is `MERGEABLE`, the PR files and the new `develop`
+  commits do not overlap (renames included), and the new commits do not touch
+  `CI_GLOBAL_PATHS`; `--always-refresh` disables the shortcut;
+- checks the base again right before merging (up to three refreshes) and runs
+  `gh pr merge <N> --squash --admin --delete-branch --match-head-commit <head>`,
+  so GitHub rejects a moved head;
+- prints the merge sha and the `deploy-home` run link.
 
-`--dry-run` — план без изменений, `--no-update` — только проверка.
+`--dry-run` prints the plan; `--no-update` only checks.
 
-Очередь: `node platform/ci/safe-merge.mjs --queue <N> <N>... [--deploy-wait]`
-(`mise run pr:merge --queue <N>...`). Сначала каждый PR получает
-`gh pr ready` и `update-branch`, чтобы CI всех PR шли параллельно. Merge — по
-одному в заданном порядке теми же проверками, что и одиночный режим; сразу
-после каждого merge остальные PR снова обновляются от `develop` (без ожидания
-деплоя). PR с красным `ci-ok` или конфликтом пропускается, очередь идёт
-дальше; в конце пропущенные PR пробуются ещё раз, если `ci-ok` не красный.
-`--deploy-wait` печатает запуск `deploy-home` после каждого merge и в конце
-ждёт их итог. Каждое событие — одна строка `#<N> ...`; код выхода 1, если
-что-то пропущено.
+Queue: `mise run pr:merge --queue <N> <N>... [--deploy-wait]`. Every PR first
+gets `gh pr ready` and `update-branch` so all CI runs go in parallel. Merges
+happen one at a time in the given order with the same checks; after each merge
+the remaining PRs are refreshed again (without waiting for the deploy). A PR
+with a red `ci-ok` or a conflict is skipped; skipped PRs get one more try at
+the end if `ci-ok` is not red. `--deploy-wait` prints the `deploy-home` run
+after each merge and waits for all of them at the end. Each event is one line
+`#<N> ...`; exit code 1 if anything was skipped.
 
-Почему не `gh pr merge` вручную: `ci-ok` проверяет tree PR, а squash на
-уехавший `develop` даёт tree, которого CI не видел, и `deploy-home`
-fail-closed отказывает затронутым юнитам. Ruleset не strict, поэтому гонку
-закрывает только проверка базы непосредственно перед merge.
+Why not a manual `gh pr merge`: `ci-ok` checks the PR tree, and a squash onto a
+moved `develop` produces a tree CI never saw, so `deploy-home` fails closed for
+the affected units. The ruleset is not strict, so only the base check right
+before merge closes the race.
 
-## Защита на GitHub
+## GitHub protection
 
-Ruleset ветки по умолчанию (`develop`):
+Default branch ruleset (`develop`):
 
-- прямой push, удаление и force-push запрещены; история линейная;
-- merge только squash, только через PR;
-- обязательная проверка `ci-ok` (итог CI, публикуется GitHub Actions);
-- администратор может обойти правила только при merge PR — осознанным
-  действием в интерфейсе. Мержить с красным `ci-ok` не нужно: исправить и
-  дождаться зелёного.
+- no direct push, deletion or force-push; linear history;
+- squash merge only, only through a PR;
+- required check `ci-ok` (the CI summary from GitHub Actions);
+- an admin can bypass only when merging a PR, as a deliberate UI action. Do not
+  merge with a red `ci-ok`; fix it.
 
-Ruleset машинной ветки `deploy/home-apps` (`Deploy pins branch`):
+Ruleset of the machine branch `deploy/home-apps` (`Deploy pins branch`):
 
-- удаление и force-push запрещены, поэтому история pins не переписывается и
-  откат всегда делается revert-коммитом;
-- обычный push не ограничен: в личном репозитории GitHub не позволяет
-  добавить GitHub Actions в bypass, поэтому правило «пишет только CI» не
-  выразить без отдельного deploy key. Писать в ветку может только владелец
-  и Flux image automation (свой deploy key с правом записи); руками коммитить
-  туда только для аварийного отката.
+- no deletion or force-push, so pin history is never rewritten and a rollback
+  is always a revert commit;
+- plain push is not restricted: a personal repository cannot add GitHub Actions
+  to the bypass list, so "only CI writes" cannot be expressed without a
+  separate deploy key. Only the owner and Flux image automation (its own write
+  deploy key) write there; commit by hand only for an emergency rollback.
 
-## Локальная защита
+## Local protection
 
-`core.hooksPath=.githooks`. `pre-commit` проверяет staged-файлы на
-комментарии в коде (`platform/quality/no_comments.mjs --staged`). `pre-push`:
+`core.hooksPath=.githooks`. `pre-commit` checks staged files for code comments
+(`platform/quality/no_comments.mjs --staged`). `pre-push`:
 
-- разрешён только push текущей рабочей ветки `<type>/<name>` в одноимённую
-  удалённую; `develop`, архивные refs и теги заблокированы;
-- удаление веток через push заблокировано (ветки удаляет GitHub после merge);
-- рабочее дерево чистое, Gitleaks по исходящим коммитам без находок,
-  `platform/quality/no_comments.mjs` и
-  `platform/quality/audit_repository.mjs` без замечаний.
+- allows only pushing the current `<type>/<name>` branch to the same remote
+  name; `develop`, archive refs and tags are blocked;
+- blocks branch deletion through push (GitHub deletes branches after merge);
+- requires a clean tree, no Gitleaks findings in outgoing commits, and clean
+  `no_comments.mjs` and `audit_repository.mjs`.
 
-Не обходить guard (`--no-verify`, смена `hooksPath`, mirror push). Если в
-основном checkout есть чужие незакоммиченные изменения, публиковать из
-отдельного `git worktree` той же ветки.
+Never bypass the guard (`--no-verify`, another `hooksPath`, mirror push). If the
+main checkout has someone else's uncommitted changes, publish from a separate
+`git worktree` of the same branch.
 
-## Учётная запись для push
+## Push account
 
-Push и PR выполняются от аккаунта владельца репозитория. Если на машине
-несколько GitHub-аккаунтов (например рабочий SSH-ключ), для этого
-репозитория использовать HTTPS и `gh` как credential helper со своим
-профилем, а не глобальный SSH-ключ:
+Push and PRs use the repository owner's account. If the machine has several
+GitHub accounts (a work SSH key, say), use HTTPS with `gh` as the credential
+helper for this repository instead of the global SSH key:
 
 ```bash
 git -c credential.helper= \
@@ -126,32 +113,33 @@ git -c credential.helper= \
   push https://github.com/<owner>/<repo>.git <type>/<name>
 ```
 
-## Выкладка и откат
+## Rollout and rollback
 
-- Релиз — `.github/workflows/deploy-home.yml` на push в `develop`: job `images`
-  собирает и публикует затронутые образы с тегом `1.0.<N>`, Flux image automation пишет
-  digest'ы в `deploy/home-apps`, а Flux применяет манифесты из `develop`. Прямого доступа CI в K3s нет.
-- Режимы исполнения (`execute`, `shadow`, `control-*`) — Git-состояние в
-  `scheduler/manifests/kustomization.yaml`; учения — `flux suspend` плюс
-  admin-скрипт, затем `flux resume`.
-- Откат приложения — revert pins-коммита или `flux suspend`, не
-  `kubectl rollout undo`. Откат изменения целиком — новый PR с
-  `git revert <squash-commit>`; историю `develop` не переписывать.
+- Release: `.github/workflows/deploy-home.yml` on push to `develop`. Job
+  `images` builds and publishes the affected images tagged `1.0.<N>`; Flux image
+  automation writes digests to `deploy/home-apps`; Flux applies manifests from
+  `develop`. CI has no direct access to K3s.
+- Execution modes (`execute`, `shadow`, `control-*`) are Git state in
+  `scheduler/manifests/kustomization.yaml`; drills use `flux suspend` plus an
+  admin script, then `flux resume`.
+- Roll back an app by reverting the pins commit or `flux suspend`, not
+  `kubectl rollout undo`. Roll back a whole change with a new PR containing
+  `git revert <squash-commit>`; never rewrite `develop`.
 
-## Версии и публикация артефактов
+## Versions and artifacts
 
-Native-юниты (Pulsar, Windows logon provider, bulb-engine) PR CI только
-собирает; push в `develop` собирает их заново и публикует релизные теги с
-provenance. Версию вычисляет CI: `VERSION` — только major.minor, patch —
-число коммитов юнита (`platform/ci/version.mjs`, решение 60); отдельного PR с
-бампом нет. Тег версии неизменяем по содержимому. Подробности —
-`OPERATIONS.md` («Артефакты GHCR и CI-релизы»).
+PR CI only builds the native units (Pulsar, Windows logon provider,
+bulb-engine); a push to `develop` builds them again and publishes release tags
+with provenance. CI computes the version: `VERSION` holds major.minor, the patch
+is the unit's commit count (`platform/ci/version.mjs`, decision 60); there is no
+bump PR. A version tag is immutable. Details: `OPERATIONS.md` ("GHCR artifacts
+and CI releases").
 
-## Агенты
+## Agents
 
-- Исполнитель работает в рабочей ветке или отдельном worktree, может
-  коммитить в неё, но не пушит и не открывает PR.
-- Primary проверяет diff и результаты проверок, публикует ветку, открывает
-  PR, дожидается `ci-ok`, мержит и проверяет деплой.
-- Вложенные upstream-репозитории в `resources/` живут по своим правилам из
-  `AGENTS.md`; их ветки и remote этот поток не трогает.
+- A worker works in a branch or separate worktree, may commit there, and does
+  not push or open PRs.
+- The primary checks the diff and the check results, publishes the branch,
+  opens the PR, waits for `ci-ok`, merges and checks the deploy.
+- Nested upstream repositories in `resources/` follow their own rules from
+  `AGENTS.md`; this flow does not touch their branches or remotes.

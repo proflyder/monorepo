@@ -1,229 +1,235 @@
-# ARCHITECTURE — устройство стенда
+# Architecture
 
-Текущие факты и версии — `STATE.md`; сеть/порты — `NETWORK.md`; секреты —
-`SECRETS.md`; решения — `DECISIONS.md`; поток веток — `GIT.md`.
+Current facts and versions: `STATE.md`; network and ports: `NETWORK.md`;
+secrets: `SECRETS.md`; decisions: `DECISIONS.md`; branch flow: `GIT.md`.
 
-## Компоненты
+## Components
 
 ```text
-Интернет
-  ├─ VPN 443/tcp+udp ──► CT 102 vpn (ocserv): группы lan / full / ci
-  │      lan: 10.77.0.0/24 → домашняя LAN, DNS 192.0.2.1
-  ├─ VPN 51820/udp ───► CT 102 vpn (WireGuard wg0): 10.77.2.0/24, как full;
-  │      peer'ы выдаёт scheduler (/v1/vpn/profile), CT тянет /v1/vpn/peers
+Internet
+  ├─ VPN 443/tcp+udp ──► CT 102 vpn (ocserv): groups lan / full / ci
+  │      lan: 10.77.0.0/24 → home LAN, DNS 192.0.2.1
+  ├─ VPN 51820/udp ───► CT 102 vpn (WireGuard wg0): 10.77.2.0/24, like full;
+  │      the scheduler issues peers (/v1/vpn/profile), the CT pulls /v1/vpn/peers
   └─ Cloudflare Tunnel ─► K3s cloudflared
-         публично только /repository/* → Nexus (read-only CI cache)
+         only /repository/* is public → Nexus (read-only CI cache)
   │
   ▼
-роутер/DNS 192.0.2.1
+router/DNS 192.0.2.1
   │ LAN 192.0.2.0/24
   ├─ Proxmox PVE .26 — Ethernet / Wi-Fi 4addr uplink
   │    ├─ HAOS VM 100 .28 — HA + MA + Matter add-ons
   │    ├─ K3s VM 101 .27 — Traefik, OpenBao, ESO, STT/TTS,
   │    │                    agent-host, scheduler, currency-bot, observability
-  │    └─ CT 103 bb .30 — сервер bb, SQLite, плагины profiles/home-dispatcher
-  ├─ Станция Midi .13 — Pulsar, ESPHome, Sendspin
-  └─ Mac .11 — DHCP, рабочая машина (треды bb)
+  │    └─ CT 103 bb .30 — bb server, SQLite, profiles/home-dispatcher plugins
+  ├─ Station Midi .13 — Pulsar, ESPHome, Sendspin
+  └─ Mac .11 — DHCP, workstation (bb threads)
 ```
 
-- **PVE** — гипервизор; VM получают L2 через `vmbr0`.
-- **HAOS** — единственный HA runtime; MA/Matter — add-ons, не K3s.
-- **K3s** — приложения реального времени, scheduler/ha-bridge/ha-control/
-  ha-scenario, intercom, agent-host (`agent-host-work`, `agent-host-personal`),
-  currency-bot, Nexus, OpenBao/ESO и наблюдаемость.
-- **VPN CT** — основная точка входа снаружи; через Cloudflare Tunnel публично
-  открыт только read-only `/repository/*` Nexus.
-- **Станция** — ESPHome-спутник HA и Sendspin-плеер; `maind` остановлен.
-- **Scheduler** — единственный владелец расписаний/таймеров; HA bridge
-  исполняет очередь `home`, ha-control — каталог Home и очередь `control`.
-- **Currency bot** — Rust-бэкенд курсов: SQLite на PVC, алерты в канал
-  Telegram токеном бота личного ассистента, внутренний JSON API; команды и
-  вопросы о курсе — у ассистента через mcp-gateway `currency_*`
-  (`solutions/currency-bot/README.md`).
-- **Intercom** — Rust-сигналинг WebRTC-звонка телефон ↔ колонка: SDP/ICE
-  relay, server-streaming `Watch`; внутреннее имя
-  `intercom.home.<home-suffix>` через Traefik, медиа идёт P2P.
-- **Nexus** — кэш артефактов CI: Maven/Google Maven/PyPI/npm через свои
-  прокси, read-only публичный путь `/repository/*` через Cloudflare Tunnel.
-- **MCP gateway** — единый MCP-сервер для инфраструктуры: чтение
-  Prometheus/Alertmanager/Loki/Kubernetes и подтверждаемый rollout restart.
-  Ассистенты (agent-host) сами не имеют доступа к Kubernetes API; весь доступ идёт через шлюз
-  (ClusterIP, Bearer, без ingress). Там же группы `bb.read`/`bb.act` для
-  личных тредов и голосовой маршрут `/v1/voice/*`; до bb шлюз доходит только
-  SSH forced command'ом до CT 103.
-- **bb server (CT 103)** — сервер bb и его SQLite; входящих портов не
-  публикует. Домашние сервисы трогают bb только через плагины `profiles`
-  (изоляция work/personal и allowlist провайдеров/машин) и `home-dispatcher`
-  (восемь методов для голоса и ассистентов). Треды и агенты выполняются на машинах
-  bb; в bb голос пишет только в треды режима агента личного профиля,
-  созданные плагином. Фиксированного рабочего треда и ленты `updates` нет
-  (решение 83).
-- **Mac** — управление, тесты, recovery; рабочая машина bb.
+- PVE is the hypervisor; VMs get L2 through `vmbr0`.
+- HAOS is the only HA runtime; MA and Matter are add-ons, not K3s.
+- K3s runs the real-time apps, scheduler/ha-bridge/ha-control/ha-scenario,
+  intercom, agent-host (`agent-host-work`, `agent-host-personal`),
+  currency-bot, Nexus, OpenBao/ESO and observability.
+- The VPN CT is the main entry from outside; the Cloudflare Tunnel exposes only
+  Nexus's read-only `/repository/*`.
+- The station is an ESPHome satellite of HA and a Sendspin player; `maind` is
+  stopped.
+- The scheduler is the only owner of schedules and timers; `ha-bridge` executes
+  the `home` queue, `ha-control` the Home catalogue and the `control` queue.
+- currency-bot is the Rust rates backend: SQLite on a PVC, alerts to a Telegram
+  channel with the personal assistant's bot token, an internal JSON API.
+  Commands and rate questions go to the assistant through mcp-gateway
+  `currency_*` (`solutions/currency-bot/README.md`).
+- intercom is the Rust WebRTC signalling for phone-to-speaker calls: SDP/ICE
+  relay, server-streaming `Watch`, internal name `intercom.home.<home-suffix>`
+  through Traefik; media goes P2P.
+- Nexus caches CI artifacts: Maven, Google Maven, PyPI and npm through separate
+  proxies; the read-only public path `/repository/*` goes through the Cloudflare
+  Tunnel.
+- mcp-gateway is the single MCP server for infrastructure: reads
+  Prometheus/Alertmanager/Loki/Kubernetes and a confirmed rollout restart.
+  Assistants (agent-host) have no Kubernetes API access of their own; all of it
+  goes through the gateway (ClusterIP, Bearer, no ingress). It also hosts the
+  `bb.read`/`bb.act` groups for personal threads and the voice route
+  `/v1/voice/*`; it reaches bb only through an SSH forced command to CT 103.
+- The bb server (CT 103) holds bb and its SQLite and publishes no inbound
+  ports. Home services touch bb only through the `profiles` plugin (work/personal
+  isolation, provider and machine allowlist) and `home-dispatcher` (eight
+  methods for voice and assistants). Threads and agents run on bb machines; voice
+  writes only to agent-mode threads of the personal profile that the plugin
+  created. There is no fixed work thread and no `updates` feed (decision 83).
+- The Mac handles control, tests and recovery, and is a bb machine.
 
-## Потоки
+## Flows
 
-### Голос
+### Voice
 
-1. Pulsar: VQE + on-device wake «Рикардо» → ESPHome `:6053`.
-2. HA pipeline: GigaAM v3 primary / Whisper fallback.
-3. Локальные intents (свет, музыка, таймеры, будильники) — в HA и canonical
-   SchedulerService; HA остаётся исполнителем звука.
-4. Свободная речь → `voice-proxy` (Rust, `solutions/voice-proxy`): сначала
-   точный cancel guard, затем
-   профиль из `input_select.ricardo_voice_profile` и
-   `mcp-gateway /v1/voice/utterance`:
+1. Pulsar: VQE plus the on-device wake word, then ESPHome `:6053`.
+2. HA pipeline: GigaAM v3 primary, Whisper fallback.
+3. Local intents (lights, music, timers, alarms) stay in HA and the canonical
+   SchedulerService; HA remains the sound executor.
+4. Free speech goes to `voice-proxy` (`solutions/voice-proxy`): first an exact
+   cancel guard, then the profile from `input_select.ricardo_voice_profile`,
+   then `mcp-gateway /v1/voice/utterance`:
 
    ```text
-   профиль не прочитан            → «Не могу подтвердить профиль.»
-   work                           → agent-host-work
-   personal + режим агента        → bb home-dispatcher → активный тред
-   personal                       → agent-host-personal («Колонка») → Piper Puriso
+   profile unreadable          → «Не могу подтвердить профиль.» (spoken refusal)
+   work                        → agent-host-work
+   personal + agent mode       → bb home-dispatcher → active thread
+   personal                    → agent-host-personal (the speaker session) → Piper Puriso
    ```
 
-   Маршруты профилей — `assistant-routes.yaml` релиза `runtime` и
-   `MCP_VOICE_PROFILE_ROUTES` шлюза. В рабочем профиле откат в личный
-   экземпляр запрещён: при недоступном шлюзе — короткая фраза отказа. Поздний
-   ответ треда озвучивается `script.schedule_announce`.
-5. Инфраструктурные вопросы («проверь сервисы», «почему не работает X»)
-   Личный ассистент решает через `mcp-gateway` (MCP Streamable HTTP, Bearer): только
-   чтение, а перезапуск — лишь после голосового/Telegram-подтверждения, одним
-   двухшаговым действием. Запуск агента — `bb_prepare_spawn` → подтверждение →
-   `bb_confirm`, только личный профиль.
-6. TTS/announce/alarm → Pulsar; Pulsar не владеет alarm/timer state.
+   Profile routes: `assistant-routes.yaml` of the `runtime` release and the
+   gateway's `MCP_VOICE_PROFILE_ROUTES`. The work profile never falls back to
+   the personal instance: if the gateway is down it says a short refusal. A late
+   thread answer is spoken through `script.schedule_announce`.
+5. Infrastructure questions ("check the services", "why is X down") go from the
+   personal assistant to `mcp-gateway` (MCP Streamable HTTP, Bearer): reads
+   only; a restart needs a voice or Telegram confirmation and is one two-step
+   action. Spawning an agent is `bb_prepare_spawn`, confirmation, `bb_confirm`,
+   personal profile only.
+6. TTS, announcements and alarms play on Pulsar; Pulsar owns no alarm or timer
+   state.
 
-### Музыка
+### Music
 
-- MA в HAOS (add-on); Spotify Connect.
-- Sendspin-плеер «Яндекс Станция Миди»; source router
-  `Music Assistant` / `Spotify Connect`.
-- Voice play/volume идут через HA scripts; Connect — через Spotify Web API.
+- MA in HAOS (add-on); Spotify Connect.
+- The Sendspin player on the speaker; source router `Music Assistant` /
+  `Spotify Connect`.
+- Voice play/volume go through HA scripts; Connect through the Spotify Web API.
 
-### Сеть и HTTPS
+### Network and HTTPS
 
-- PVE `home-uplink`: ровно один physical uplink — Ethernet при carrier,
-  иначе Wi-Fi 4-address/WDS. Оба одновременно в мост не подключать.
-- VM сохраняют `.27/.28`, L2, ARP/mDNS/IPv6; NAT и PCI passthrough нет.
-- Traefik в `hostNetwork` (`80/443`) публикует `ha`, `grafana`, `alarms`,
-  `control`, `currency`, `intercom`, `secrets`, `vault`, `passwords` и `nexus` как
-  `https://<name>.home.example.com`; сертификат — wildcard Let's Encrypt от
-  cert-manager (ACME DNS-01 Cloudflare).
-- Трафик снаружи приходит через VPN; исключение — Cloudflare Tunnel
-  `home-k3s`, который публикует только `ci-nexus.<public-zone>` путь
-  `^/repository/` на Nexus (остальное — 404). Allow-list
-  Traefik пускает LAN и pod CIDR, VPN-клиенты приходят NAT-ом с адреса CT.
-- Станция: egress guard; публичный WAN и Яндекс закрыты, разрешён только
-  `tcp/443` к публичным IPv4-диапазонам GitHub для updater'а.
+- PVE `home-uplink`: exactly one physical uplink, Ethernet when it has carrier,
+  otherwise Wi-Fi 4-address/WDS. Never both in the bridge.
+- VMs keep `.27/.28`, L2, ARP/mDNS/IPv6; no NAT, no PCI passthrough.
+- Traefik in `hostNetwork` (`80/443`) serves `ha`, `grafana`, `alarms`,
+  `control`, `currency`, `intercom`, `secrets`, `vault`, `passwords` and `nexus`
+  as `https://<name>.home.example.com` with a wildcard Let's Encrypt
+  certificate from cert-manager (ACME DNS-01, Cloudflare).
+- Outside traffic arrives through the VPN. The exception is the Cloudflare
+  Tunnel `home-k3s`, which publishes only `ci-nexus.<public-zone>` path
+  `^/repository/` to Nexus (everything else is 404). The Traefik allow-list
+  admits LAN and the pod CIDR; VPN clients arrive NATed from the CT address.
+- Station: egress guard; public WAN and Yandex are closed, only `tcp/443` to
+  GitHub's public IPv4 ranges is allowed for the updater.
 
-### Секреты
+### Secrets
 
 ```text
-GitHub Actions ──OIDC──► OpenBao jwt роли android-distribute / android-release /
+GitHub Actions ──OIDC──► OpenBao jwt roles android-distribute / android-release /
                               │  android-cleanup (Environment Android)
                               │  secret/ci/android-distribute
                               ▼
-                         VPN группа ci → Traefik 443 → HA/OpenBao
+                         VPN group ci → Traefik 443 → HA/OpenBao
 
 OpenBao KV v2 secret/k8s/* ──► ESO ClusterSecretStore/openbao
                               │  Kubernetes auth
                               ▼
-                     Secrets приложений в namespace
+                     application Secrets in their namespaces
 ```
 
-- **OpenBao** — единственный источник правды для секретов: raft на локальном
-  PV, статический auto-unseal, audit в stdout → Loki, UI `vault`.
-- **External Secrets Operator** синхронизирует `secret/k8s/*` в Kubernetes
-  Secrets приложений; deploy-скрипты их не пишут. Пути — `SECRETS.md`.
-- Входящего CI-доступа в K3s нет. Приватные
-  env приложений лежат в `secret/k8s/flux-system/app-settings`, values релиза `runtime` —
-  в `secret/k8s/flux-system/runtime-values`; ESO создаёт из них
-  `flux-app-settings`/`runtime-values`, и Flux подставляет их при применении.
+- OpenBao is the only source of truth for secrets: raft on a local PV, static
+  auto-unseal, audit to stdout and Loki, UI at `vault`.
+- External Secrets Operator syncs `secret/k8s/*` into application Secrets;
+  deploy scripts never write them. Paths: `SECRETS.md`.
+- CI has no inbound access to K3s. Private app env lives in
+  `secret/k8s/flux-system/app-settings` and the `runtime` release values in
+  `secret/k8s/flux-system/runtime-values`; ESO creates
+  `flux-app-settings`/`runtime-values` from them and Flux substitutes them on
+  apply.
 
 ### CI/CD
 
 ```text
-ветка <type>/<name> → PR → ci.yml (обёртка) → _ci.yml (units.mjs, reusable) → ci-ok
-   → squash merge в develop
-   → deploy-home.yml (push, обёртка) → _deploy-home.yml plan (units.mjs)
-        → images: сборка, push 1.0.<N> + provenance в GHCR → notify-flux (Receiver)
-             → Flux image automation: setter → машинная ветка deploy/home-apps
-             → Flux: ConfigMap/home-app-images → применяет workload из develop
-        → station-updater в K3s: новая версия pulsar-firmware → HA update.install
+branch <type>/<name> → PR → ci.yml (wrapper) → _ci.yml (units.mjs, reusable) → ci-ok
+   → squash merge into develop
+   → deploy-home.yml (push wrapper) → _deploy-home.yml plan (units.mjs)
+        → images: build, push 1.0.<N> + provenance to GHCR → notify-flux (Receiver)
+             → Flux image automation: setter → machine branch deploy/home-apps
+             → Flux: ConfigMap/home-app-images → applies workloads from develop
+        → station-updater in K3s: new pulsar-firmware version → HA update.install
 ```
 
-- Все приложения (scheduler/executors, wakegrant, intercom, currency-bot,
-  mcp-gateway, runtime, agent-host) применяет Flux из кластера: CI не входит в VPN, не
-  читает OpenBao и не вызывает kubectl/helm. Откат — revert-коммит кода в
-  `develop` (новая версия с прежним кодом), не `kubectl rollout undo`; ручная
-  правка пина в `deploy/home-apps` перезатирается image automation при
-  следующем скане; аварийная заморозка — `flux suspend`.
-- `deploy-home` содержит только `plan`, `images` (`_unit-publish.yml`),
-  `native` (`_native.yml`) + `native-publish` (`_native-publish.yml`),
-  `notify-flux`, `warm-*`; те же reusable вызывает ручной
-  `deploy-services.yml` (только на `develop`). PR CI только собирает и
-  тестирует, прав на запись в GHCR у него нет (решение 80). Станцию обновляет
-  `station-updater` в кластере. VPN-группа `ci` (только `tcp/443` до K3s)
-  нужна Android-джобам OIDC (`ci-android`).
-- Прямой push в `develop` запрещён; merge PR = деплой затронутых юнитов.
-- CI-скачивания Maven/Google Maven/PyPI/npm у Bazel идут напрямую с раннеров,
-  а Nexus — запасной путь (второе rewrite-правило) при 429/5xx/обрыве; pip/npm
-  шаги используют Nexus, когда заданы `NEXUS_HOST` и `NEXUS_CI_PASSWORD`.
-  Nexus, платформу и наблюдаемость разворачивает Flux из Git; вручную
-  остаются только OpenBao, host-firewall (nftables) и Cloudflare DNS.
-- Сервисные образы собираются Bazel `rules_oci` (distroless) и адресуются по
-  digest в GHCR (Docker-сборок нет; юнит может задать пакет на образ —
-  `deploy.bazel_images`). `home-deploy converge` — только admin-инструмент (drills,
-  cutover).
-- Режимы исполнения (`execute`, `shadow`, `control-*`) — Git-состояние в
-  `scheduler/manifests/kustomization.yaml`; учения — `flux suspend` плюс
-  admin-скрипт `scheduler/deploy.sh`, затем `flux resume`.
+- Flux applies every app (scheduler and executors, wakegrant, intercom,
+  currency-bot, mcp-gateway, runtime, agent-host) from inside the cluster: CI
+  never joins the VPN, reads OpenBao or calls kubectl/helm. Roll back with a
+  revert commit in `develop` (a new version with the old code), not
+  `kubectl rollout undo`. A hand edit of a pin in `deploy/home-apps` is
+  overwritten by image automation on the next scan; `flux suspend` is the
+  emergency freeze.
+- `deploy-home` has only `plan`, `images` (`_unit-publish.yml`), `native`
+  (`_native.yml`) plus `native-publish` (`_native-publish.yml`), `notify-flux`
+  and `warm-*`. The manual `deploy-services.yml` (on `develop` only) calls the
+  same reusables. PR CI only builds and tests and has no GHCR write access
+  (decision 80). `station-updater` in the cluster updates the station. The VPN
+  group `ci` (only `tcp/443` to K3s) is for the Android OIDC jobs
+  (`ci-android`).
+- No direct push to `develop`; merging a PR deploys the affected units.
+- Bazel's Maven/Google Maven/PyPI/npm downloads in CI go straight from the
+  runners, with Nexus as the fallback (second rewrite rule) on 429/5xx/drops;
+  pip/npm steps use Nexus when `NEXUS_HOST` and `NEXUS_CI_PASSWORD` are set.
+  Flux deploys Nexus, the platform and observability from Git; only OpenBao,
+  the host firewall (nftables) and Cloudflare DNS stay manual.
+- Service images are built by Bazel `rules_oci` (distroless) and addressed by
+  digest in GHCR; there are no Docker builds. A unit may set one package per
+  image (`deploy.bazel_images`). `home-deploy converge` is an admin tool only
+  (drills, cutover).
+- Execution modes (`execute`, `shadow`, `control-*`) are Git state in
+  `scheduler/manifests/kustomization.yaml`; drills are `flux suspend`, the admin
+  script `scheduler/deploy.sh`, then `flux resume`.
 
-Pulsar живёт в монорепозитории (`projects/station/pulsar/`). Релиз — любое
-смерженное изменение `projects/station/pulsar/**`; сборка и публикация — в
-монорепо, без GitHub Releases и тегов. Поток:
+Pulsar lives in the monorepo (`projects/station/pulsar/`). Any merged change
+under `projects/station/pulsar/**` is a release; build and publish happen in the
+monorepo, with no GitHub Releases or tags:
 
 ```text
-PR CI (_native.yml): сборка aarch64/armhf с вычисленной версией
-   (platform/ci/version.mjs), radio, SHA256SUMS, проверка --version под qemu
-merge PR в develop, затрагивающего Pulsar
-   → deploy-home plan: юнит pulsar → native
-   → native (_native.yml): та же сборка → native-publish (_native-publish.yml) → publish-oci.sh →
-        ghcr.io/proflyder/pulsar-firmware:<version> и :latest (+ provenance)
+PR CI (_native.yml): build aarch64/armhf with the computed version
+   (platform/ci/version.mjs), radio, SHA256SUMS, --version check under qemu
+merge of a PR that touches Pulsar
+   → deploy-home plan: unit pulsar → native
+   → native (_native.yml): same build → native-publish (_native-publish.yml) → publish-oci.sh →
+        ghcr.io/proflyder/pulsar-firmware:<version> and :latest (+ provenance)
    → notify-flux: Receiver deploy-now → ImageRepository pulsar-firmware
-   → station-updater (Deployment в home-assistant): ImagePolicy pulsar-firmware
-        новее installed_version → HA update_entity + update.install
-        → проверка installed_version == version и 90 с стабильности;
-          откат делает supervise.sh станции (.prev), версия помечается failed
+   → station-updater (Deployment in home-assistant): ImagePolicy pulsar-firmware
+        newer than installed_version → HA update_entity + update.install
+        → checks installed_version == version and 90 s of stability;
+          the station's supervise.sh rolls back (.prev) and the version is marked failed
 ```
 
-- Версия вычисляется CI: база `VERSION` (`v0.6`) + число коммитов Pulsar
-  (решение 60); updater ставит только строго большую `vMAJOR.MINOR.PATCH`.
-- Откат через CI невозможен (updater только повышает версию): на станции
-  `.prev` + `ctl.sh reload`.
-- CI-юнит `pulsar-bazel` (job `bazel-linux` в `.github/workflows/_ci.yml`) выполняет fmt, clippy и
-  тесты; юнит `pulsar` (`.github/workflows/_native.yml`) — Bazel-кросс-сборку
-  обеих архитектур, installer, radio и ssh.
+- CI computes the version: `VERSION` base (`v0.6`) plus the Pulsar commit count
+  (decision 60); the updater installs only a strictly greater
+  `vMAJOR.MINOR.PATCH`.
+- CI cannot roll back (the updater only moves up): use `.prev` and
+  `ctl.sh reload` on the station.
+- CI unit `pulsar-bazel` (job `bazel-linux` in `_ci.yml`) runs fmt, clippy and
+  tests; unit `pulsar` (`_native.yml`) cross-builds both architectures, the
+  installer, radio and ssh.
 
-## Данные
+## Data
 
-- Расписания/таймеры — SQLite scheduler на PVC; каталог Home — live HA.
-- История курсов и `sent_alerts` — SQLite currency-bot на PVC
-  `currency-bot-data`; логи — stdout → Alloy → Loki.
-- HA state — HAOS Supervisor backup.
-- K3s data/PV — `/srv/k3s/runtime`, `/srv/k3s/volumes/*`; `Retain`.
-- OpenBao — raft/backups на отдельных PV, audit — stdout → Loki; живой seal
-  key — Secret `openbao-seal`, recovery keys — у владельца, не на диске.
-- bb — SQLite и данные плагинов на CT 103 (`/home/bb/.bb-machines/<host>/`);
-  восстанавливаемый артефакт — `bb server export` (`/var/backups/bb`).
-- Секреты приложений — OpenBao → ESO.
-- Recovery — `REBUILD.md`, `KUBERNETES-OPERATIONS.md`.
+- Schedules and timers: scheduler SQLite on a PVC; the Home catalogue is live HA.
+- Rate history and `sent_alerts`: currency-bot SQLite on PVC
+  `currency-bot-data`; logs go stdout, Alloy, Loki.
+- HA state: HAOS Supervisor backup.
+- K3s data/PVs: `/srv/k3s/runtime`, `/srv/k3s/volumes/*`; `Retain`.
+- OpenBao: raft and backups on separate PVs, audit to stdout and Loki; the live
+  seal key is Secret `openbao-seal`, recovery keys are with the owner, not on
+  disk.
+- bb: SQLite and plugin data on CT 103 (`/home/bb/.bb-machines/<host>/`); the
+  restorable artifact is `bb server export` (`/var/backups/bb`).
+- Application secrets: OpenBao through ESO.
+- Recovery: `REBUILD.md`, `KUBERNETES-OPERATIONS.md`.
 
-## Границы
+## Limits
 
-- Один K3s node, без HA control plane/distributed storage.
-- Публичного HA/Grafana/OpenBao нет; только LAN/VPN, кроме read-only Nexus
-  `/repository/*` через Cloudflare Tunnel.
-- Offsite backup и внешний dead-man switch live; проверенного disaster
-  restore с чистого железа пока нет.
-- API bb не публикуется: дом ходит в него только плагином + SSH forced
-  command; профиль голоса переключается вручную и не выводится из речи.
-- Станция — единственный экземпляр; factory/recovery image отсутствует.
+- One K3s node, no HA control plane or distributed storage.
+- No public HA, Grafana or OpenBao; LAN/VPN only, except the read-only Nexus
+  `/repository/*` through the Cloudflare Tunnel.
+- Offsite backup and the external dead-man switch are live; a verified disaster
+  restore on clean hardware has not been done.
+- The bb API is not published: the home reaches it only through the plugin and
+  an SSH forced command. The voice profile is switched by hand and never
+  inferred from speech.
+- The station is a single unit with no factory or recovery image.

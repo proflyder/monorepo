@@ -1,39 +1,40 @@
 # home.v1 protobuf
 
-- `scheduler.proto` — `SchedulerService`: schedules, timers,
-  `ListDueEvents`/`AckEvent`, `EnqueueTask`/`CancelTask`, `GetStatus`.
-- `scenario.proto` — `ScenarioService`: определения сценариев и `RunScenario`
-  в очередь `scenario`; исполняет `ha-scenario`, не scheduler.
-- `alarms.proto` — legacy `AlarmService`, wire-совместимый facade над
-  schedules (`SCHEDULE_KIND_ALARM`), не второй планировщик.
-- `intercom.proto` — `IntercomService`: сигналинг WebRTC-звонка
-  (`solutions/intercom`), медиа не несёт.
-- `text.proto` — `LocalizedText` (`key` + `args`): текст сервера как
-  стабильный ключ, который клиент переводит своими ресурсами.
+- `scheduler.proto`: `SchedulerService` (schedules, timers,
+  `ListDueEvents`/`AckEvent`, `EnqueueTask`/`CancelTask`, `GetStatus`).
+- `scenario.proto`: `ScenarioService`, scenario definitions and `RunScenario`
+  into the `scenario` queue. `ha-scenario` executes them, not the scheduler.
+- `alarms.proto`: legacy `AlarmService`, a wire-compatible facade over
+  schedules (`SCHEDULE_KIND_ALARM`), not a second scheduler.
+- `intercom.proto`: `IntercomService`, WebRTC call signalling
+  (`solutions/intercom`); carries no media.
+- `text.proto`: `LocalizedText` (`key` + `args`), server text as a stable key
+  that the client translates with its own resources.
 
-Это внешний контракт: имена полей, номера и enum-значения заморожены, правки
-только additive. Транспорт и семантика — [`docs/GRPC.md`](../../../../docs/GRPC.md).
+This is an external contract: field names, numbers and enum values are frozen,
+changes are additive only. Transport and semantics:
+[`docs/GRPC.md`](../../../../docs/GRPC.md).
 
-## Локализация ошибок
+## Error localisation
 
-Connect-ошибка несёт `message` и detail `home.v1.LocalizedText`. Android
-переводит ключ через `strings.xml`, затем откатывается на `message`, затем на
-общий текст. В `key` сервер никогда не кладёт человекочитаемую фразу.
+A Connect error carries `message` and a `home.v1.LocalizedText` detail. Android
+translates the key through `strings.xml`, then falls back to `message`, then to
+a generic text. The server never puts a human-readable phrase in `key`.
 
-## Сгенерированные типы
+## Generated types
 
-Коммитятся только Rust-стабы (`packages/rust/home-proto/src/generated`,
-перегенерация — `generate.sh`). Android использует kotlinx.serialization DTO
-(`projects/mobile/android/core/network/impl/src/main/kotlin/dev/proflyder/home/core/network/WireDtos.kt`). `proto_library`
-в `BUILD.bazel` — схема для descriptor tooling.
+Only the Rust stubs are committed (`packages/rust/home-proto/src/generated`,
+regenerate with `generate.sh`). Android uses kotlinx.serialization DTOs
+(`projects/mobile/android/core/network/impl/src/main/kotlin/dev/proflyder/home/core/network/WireDtos.kt`).
+The `proto_library` in `BUILD.bazel` is the schema for descriptor tooling.
 
-## Заметки к коду
+## Contract notes
 
-- `ListSchedules` с `SCHEDULE_KIND_UNSPECIFIED` не возвращает строки
-  `SCHEDULE_KIND_SCENARIO`: их видно только при явном запросе этого kind.
-- `RunScenario` разрешён и для выключенного сценария: `enabled` управляет
-  только автоматическими time-триггерами.
-- `GetStatus.ready` истинно только при недавнем успешном tick; устаревший
-  `last_tick_unix` не маскирует падающий tick.
-- Тела SDP в intercom передаются без изменений и не логируются; пустой список
-  `GetIceConfig` — только host-кандидаты (LAN/VPN).
+- `ListSchedules` with `SCHEDULE_KIND_UNSPECIFIED` does not return
+  `SCHEDULE_KIND_SCENARIO` rows; they appear only when that kind is requested.
+- `RunScenario` works on a disabled scenario too: `enabled` only gates the
+  automatic time triggers.
+- `GetStatus.ready` is true only after a recent successful tick; a stale
+  `last_tick_unix` does not hide a failing tick.
+- Intercom SDP bodies pass through unchanged and are never logged. An empty
+  `GetIceConfig` list means host candidates only (LAN/VPN).

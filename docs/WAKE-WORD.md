@@ -1,410 +1,211 @@
 # Wake word «Рикардо»
 
-Модель, данные, обучение и установка. Статус — `STATE.md`; команды
-инструментов — `projects/station/tools/wakeword-personalize/README.md`;
-контракт записи событий — `projects/station/pulsar/RICARDO.md`.
+Model, data, training and install. Status: `STATE.md`; tool commands:
+`projects/station/tools/wakeword-personalize/README.md`; the event recording
+contract: `projects/station/pulsar/RICARDO.md`.
 
-## Модель
+## Model
 
-- On-device microWakeWord. С 2026-12-18 установлен ансамбль v32 (ниже), до
-  этого v28 (`v28-station-scratch-sel14-20261112`, SHA256
-  `a039ed2d…e05efb6e`), threshold `0.9`, окно `10`; pre-roll Pulsar
-  `PrerollRule::Fixed(8)`.
-- Активный профиль — `projects/station/configs/wakeword-personal.json` (SHA256
-  и путь к модели в private registry). Веса и происхождение —
-  `local-data/wakeword/model-registry/ricardo/` (ссылка
-  `local-data/model-registry/ricardo/`), вне Git; `active.json` — последняя
-  установка, `index.json` — список версий.
-- Откат: `wakeword-v27.json` → `wakeword-v24.json` (best-known/reference) →
-  `wakeword-v22.json` → `wakeword-baseline.json` (исходная v1, сама модель —
-  `artifacts/wakeword/ricardo-v1/`). `wakeword-v28.json` — профиль текущей
-  v28, откат на неё после установки следующей версии.
-- Кандидат v29 (`v29-station-scratch-sel22-20261217`, SHA256
-  `40d30b61…2e67aad4`) обучен, не установлен; см. «Обучение v29».
-- Кандидат v30 (`v30-scratch-sp8-sel21-20261217`, SHA256
-  `3c9acb67…cb23c768`) хуже v28 и v29 по станционным FP, не установлен; см.
-  «Обучение v30».
-- Кандидат v32 (`v32-ens-v28-s1-20261218`, SHA256 `5a229186…3f376626c3`) —
-  ансамбль v28 и модели по рецепту v29 в одном tflite, threshold `0.88`,
-  окно `8`; офлайн выполняет цель по всем проверкам, установлен 2026-12-18
-  как временная мера; см. «Эксперимент v32».
-- Кандидат v33 (`v33-w192-kd-s7-20261218`, SHA256 `d7161445…e2d481c65`) —
-  одна сеть w192, дистиллированная из v32, threshold `0.90`, окно `8`,
-  профиль `wakeword-v33.json`; не установлен; см. «Одна модель вместо
-  ансамбля».
-- Установка model-only не является приёмкой: `active.json` хранит
-  `live_voice_acceptance=pending` до живой проверки голосом.
+- On-device microWakeWord. Since 2026-12-18 the active model is the v32
+  ensemble (`v32-ens-v28-s1-20261218`, SHA256 `5a229186…3f376626c3`), threshold
+  `0.88`, window `8`, installed as a stopgap. Before it: v28
+  (`v28-station-scratch-sel14-20261112`, SHA256 `a039ed2d…e05efb6e`), `0.9`/`10`.
+  Pulsar pre-roll is `PrerollRule::Fixed(8)`.
+- Next candidate: v33 (`v33-w192-kd-s7-20261218`, SHA256 `d7161445…e2d481c65`,
+  profile `wakeword-v33.json`), one w192 network distilled from v32, `0.90`/`8`.
+  Not installed; see "One model instead of the ensemble" and `PENDING.md`.
+- The active profile is `projects/station/configs/wakeword-personal.json`
+  (SHA256 and the model path in the private registry). Weights and provenance
+  live in `local-data/wakeword/model-registry/ricardo/` (link
+  `local-data/model-registry/ricardo/`), outside Git; `active.json` is the last
+  install, `index.json` the version list.
+- Rollback chain: `wakeword-v28.json`, `wakeword-v27.json`, `wakeword-v24.json`
+  (best known reference), `wakeword-v22.json`, `wakeword-baseline.json` (the
+  original v1; the model itself is in `artifacts/wakeword/ricardo-v1/`).
+- A model-only install is not acceptance: `active.json` keeps
+  `live_voice_acceptance=pending` until a live voice check.
 
-## Где лежат данные
+## Where the data lives
 
-Всё приватное — `local-data/wakeword/`, вне Git; точка входа —
-`local-data/wakeword/README.md`, пути и рецепт — `HANDOFF.md` там же.
+Everything private is in `local-data/wakeword/`, outside Git. Entry point:
+`local-data/wakeword/README.md`; paths and recipe: `HANDOFF.md` next to it.
 
-| Что | Где |
+| What | Where |
 |---|---|
-| записи и sidecar рекордера | `local-data/wakeword/recorder/` |
-| датасеты, контексты, разметка | `local-data/wakeword/datasets/` |
-| снимки станционных wake-событий | `local-data/datasets/station-events/` |
-| кандидаты, веса эпох, provenance | `local-data/wakeword/model-registry/ricardo/` |
-| staging манифестов и признаки | `local-data/wakeword/experiments/` |
-| журналы установки и отката | `local-data/wakeword/deployments/` |
-| обучение (GPU) | приватный WSL-каталог; путь — в `HANDOFF.md` |
+| recorder clips and sidecars | `local-data/wakeword/recorder/` |
+| datasets, contexts, labels | `local-data/wakeword/datasets/` |
+| station wake event snapshots | `local-data/datasets/station-events/` |
+| candidates, epoch weights, provenance | `local-data/wakeword/model-registry/ricardo/` |
+| manifest staging, features, experiment reports (v30 to v33) | `local-data/wakeword/experiments/` |
+| install and rollback logs | `local-data/wakeword/deployments/` |
+| training (GPU) | private WSL directory; path in `HANDOFF.md` |
 
-Аугментации сохранены как признаки и воспроизводятся по рецептам/seed;
-синтетические признаки исходной модели и дополнительного голоса лежат только
-на WSL.
+Augmentations are stored as features and are reproducible from recipes and
+seeds; the synthetic features of the original model and the extra voice exist
+only on WSL.
 
-## Проверочные данные
+## Evaluation sets
 
-- **Валидация манер речи** — 32 блока (relaxed 3, normal 9, whisper 8,
-  quiet 4, commands 6, sharp 2) из личных записей, распознавание каждой
-  манеры при 0.9/10; прогон — непрерывный replay целых дорожек.
-- **Станционный val/test** — подтверждённые ложные `hit` и `near-miss` из
-  `station-events`, делятся по дням UTC (70/15/15). Test-дни не участвуют в
-  выборе эпохи.
-- **Регрессия** — 164 подтверждённых обращения прежнего test-набора
-  (многократно просмотрен, это не слепой тест).
-- **Сложные негативы (test)** — отдельная дорожка сложных слов/фона,
-  157,184 с; не смешивается с бытовым FP/ч.
+- Speaking style validation: 32 blocks from personal recordings (relaxed 3,
+  normal 9, whisper 8, quiet 4, commands 6, sharp 2), each style must be
+  recognised at the chosen threshold/window; continuous replay of whole tracks.
+- Station val/test: confirmed false `hit`s and `near` misses from
+  `station-events`, split by UTC day (70/15/15). Test days never take part in
+  epoch selection. Six `near` events in which GigaAM hears the wake word are
+  excluded (test is 200 clips).
+- Regression: 164 confirmed wake-ups from the old test set (seen many times, so
+  not a blind test), 35 of them quiet.
+- Hard negatives (test): a separate track of tricky words and background,
+  157,184 s; never mixed into the household FP/h.
 
-## Обучение v28
+The offline evaluator reproduces the station detector exactly, including the
+reset after a trigger. Offline numbers do not replace live acceptance.
 
-Только с нуля (решение 56): дообучение от весов ухудшало распознавание даже
-с малым LR и замороженным BatchNorm.
+## What works and why
 
-- `finetune.py --from-scratch --steps 15000 --learning-rate 0.001`, конфиг
-  `ricardo-w128.yaml` (MixedNet pointwise 128×4, first conv 64, stride 3,
-  контекст 204×40), `--extra-features` — синтетический голос Puriso2,
-  `--extra-manifest` — станционные события, `--feature-mode continuous
-  --no-freeze-batchnorm`; early stopping на эпохе 21.
-- Батч 128: 12.5% личные позитивы, 25% исходные синтетические позитивы,
-  12.5% Puriso-позитивы, 12.5% личный фон, 6.25% личные hard negatives,
-  6.25% станционные ложные, 12.5% исходные синтетические негативы, 12.5%
-  Puriso-негативы.
-- Данные: manifest v27-run (74 трека); станционный manifest без
-  `--include-suspected` — 39 confirmed false + 289 near-miss (train 206,
-  val 63, test 59 клипов); снимки `20261104T080941Z`, `20261110T195906Z`,
-  215,36 ч прослушивания.
-- Выбор эпохи: непрерывная validation всех 21 эпох против v27 — каждая манера
-  не ниже v27, затем минимум FP на station-val и ambient-val, затем больше
-  matched, затем более ранняя эпоха. Выбрана 14; test прогнан один раз.
+- Train from scratch only (decision 56). Fine-tuning from existing weights
+  lowered recall even with a small LR and frozen BatchNorm.
+- Base recipe (v28/v29): `finetune.py --from-scratch`, config
+  `ricardo-w128.yaml` (MixedNet pointwise 128x4, first conv 64, stride 3,
+  context 204x40), `--extra-features` with the Puriso2 synthetic voice,
+  `--extra-manifest` with station events, `--feature-mode continuous
+  --no-freeze-batchnorm`. The batch mixes personal positives, original and
+  Puriso synthetic positives, personal background, personal hard negatives,
+  station false triggers, and original and Puriso synthetic negatives.
+- Epoch selection: every style not worse than the reference, then minimum FP on
+  station-val plus ambient-val, then more matches, then the earlier epoch. Test
+  runs once after selection.
+- The v29 recipe depends heavily on the seed: early stopping on `val_loss`
+  stopped runs at epoch 13 to 44 of 150 with the LR still near 90 % of its
+  start. A full cosine schedule and the last epoch remove most of that spread.
+  Because of this, single runs cannot be compared; v30 and v31 were judged
+  against a lucky v29 seed.
+- v32 is an ensemble: one tflite with two branches (v28 and a v29-recipe model,
+  `--seed 1`), output is the mean probability (`ensemble_export.py`). The
+  signature is the station one (int8 [1,3,40] to uint8 [1,1]), so Pulsar treats
+  it as a normal model. v28 holds regression, quiet speech and hard negatives;
+  the v29 member removes station false triggers.
+- v33 distils v32 into one w192 network (274k parameters, 365 KB; the owner
+  approved the width because one network is cheaper than two branches).
+  Teacher v28 plus the v32 member, `--distill-alpha 0.7`, `--distill-keep-hard`,
+  12,000 steps without early stopping, last epoch. `--distill-keep-hard` is
+  required: without it the teacher softens labels on hard negatives to about
+  0.45 and the student gets more false triggers. Distilling into w128 passed
+  the bar on 1 seed of 4; w192 on 3 of 4.
+- Bar for a single model: station test at most 2, validation about 0 + 2,
+  regression 164, quiet 35, hard negatives at most 9, on at least 3 of 4 seeds
+  at one threshold/window chosen on validation.
 
-| Проверка (офлайн) | v27 | v28 |
-|---|---|---|
-| validation по манерам | 32/32 | 32/32 |
-| станционный val, клипов с FP | 7 | 2 |
-| станционный test, клипов с FP | 13 | 1 |
-| регрессия 164 | 161 | 164 |
-| hard-negative test events | 15 | 14 |
-| FP/ч на 39 confirmed (`calibrate.py`) | ~0.14 | ~0.01 |
-
-Ambient-val: 2 → 3 клипа с FP (station-val + ambient-val: 9 → 5). Офлайн-числа
-не заменяют живую приёмку.
-
-## Обучение v29
-
-Рецепт v28 без изменений (с нуля, те же конфиг, шаги, LR, доли батча),
-новые только станционные события.
-
-- Снимок `20261216T213208Z`: 947 новых событий, из них 851 от v28
-  (1079,31 ч прослушивания, 37 подтверждённых ложных = 0,034 FP/ч, 29
-  подозрительных, 685 near, 1 «не услышала»). Всего в трёх снимках 1294,67 ч.
-- Manifest (`to-manifest` без `--include-suspected`): 87 confirmed false +
-  1013 near; train 708, val 188, test 204 клипа; запись «не услышала» —
-  review-only. Сплит по дням детерминирован: старые события остались в своих
-  частях.
-- Выбор эпохи — критерий v28 против v28: 23 эпохи, review-only записи
-  исключены из station-val. Выбрана 22; test прогнан один раз.
-
-| Проверка (офлайн) | v28 | v29 |
-|---|---|---|
-| validation по манерам | 32/32 | 32/32 |
-| station-val + ambient-val, клипов с FP | 7 + 3 | 4 + 3 |
-| станционный test, клипов с FP (из 204) | 15 | 7 |
-| — события эпохи v28 (из 114) | 11 | 3 |
-| — confirmed false в test (из 27) | 9 | 2 |
-| регрессия 164 | 164 | 160 |
-| hard-negative test events | 14 | 17 |
-
-Регрессия v29 теряет 3 тихих и 1 обычное обращение. FP/ч `calibrate.py`
-(0,02 → 0,00) считается на всех 87 confirmed, включая train, и не является
-оценкой.
-
-## Обучение v30
-
-Рецепт v29 с нуля на пересобранном наборе. Отчёты по данным, таблицы абляций
-и списки клипов — `local-data/wakeword/experiments/v30/`.
-
-- Piper: 60 000 позитивов прогнаны через GigaAM v3 CTC (локальная копия
-  серверной модели, int8, CPU), оставлены клипы с «рикардо» или «рекардо»:
-  train 15 004 из 50 000, val 2 964 из 10 000. На 112 пробных клипах
-  локальная копия совпала с сервером в 58 случаях, расхождения в основном в
-  конечной о/а, так что фильтр отбрасывает и часть «рикарда».
-- Qwen3-TTS 1.7B: 7 000 голосов VoiceDesign (пол, возраст, тембр, темп,
-  интонация; обычная 60%, тихая 25%, шёпот 15%) и 630 клонов по 63
-  станционным обращениям train-дней. Акут «Рика́рдо» даёт верное ударение
-  (9/10), но GigaAM распознаёт такие клипы в 12% случаев против 67% у обычного
-  написания, поэтому после первых 2 064 клипов текст обычный, а ударение
-  задаётся в описании голоса. После GigaAM и фильтра ударения: train 3 380,
-  val 412; 316 клипов длиннее 4 с отброшены.
-- Ударение: forced alignment `rikardo` (torchaudio MMS_FA), счёт гласной —
-  логарифм длительности плюс громкость. На 376 личных обращениях «а»
-  получает 85%, на станционных 8/10. Отбрасывается клип, где «и» или «о»
-  опережает «а» на 1.0 и больше (личных так отсеялось бы 1,3%): в Piper
-  таких нет, в Qwen 74.
-- Станционный manifest: из 1 101 записи исключены 6 (`audit-report.json`):
-  в пяти «ложных» GigaAM слышит wake word (`20261103T133710Z-hit-26`,
-  `20261105T133248Z-near-69`, `20261110T182432Z-near-10`,
-  `20261111T214344Z-near-6`, `20261201T113107Z-near-31`), одна запись
-  перекрывает соседнюю (`20261122T110749Z-near-36`). Тишины, обрезанных
-  клипов и дублей нет; 30 клипов с клиппингом до 5% оставлены. На личных
-  фоновых дорожках GigaAM wake word не нашёл.
-- Станционные позитивы: снимок собран до меток по умолчанию, `true` в нём
-  нет, поэтому позитивом считается неразмеченный hit, в котором GigaAM
-  слышит «рикардо|рекардо»: 80 клипов (train 63, val 5, test 12). Окно
-  заканчивается в момент срабатывания, как у `to-manifest`.
-- Тихая/дальняя аугментация: 300 shoebox RIR на 2–5 м, усиление −30…−10 дБ,
-  фон −62…−48 dBFS; 25% аугментированных вариантов личных позитивов и один
-  вариант на каждый синтетический train-клип.
-- С 32 вариантами на станционный позитив (28% личных позитивов) ни одна
-  эпоха не держит шёпот на уровне v28. С 8 вариантами критерий выбрал эпоху
-  21 из 30; test прогнан один раз.
-
-| Проверка (офлайн) | v28 | v29 | v30 |
+| Offline check | v28 0.9/10 | v32 0.88/8 | v33 seed 7 0.90/8 |
 |---|---|---|---|
-| validation по манерам | 32/32 | 32/32 | 32/32 |
-| station-val + ambient-val, клипов с FP | 7 + 3 | 4 + 3 | 24 + 9 |
-| станционный test, клипов с FP (из 202) | 14 | 6 | 22 |
-| — события эпохи v28 (из 113) | 11 | 3 | 11 |
-| — confirmed false в test (из 27) | 9 | 2 | 4 |
-| регрессия 164 | 164 | 160 | 163 |
-| — тихие (из 35) | 35 | 32 | 35 |
-| hard-negative test events | 14 | 17 | 25 |
-| станционные позитивы test (из 12) | 11 | 12 | 12 |
+| style validation | 32/32 | 32/32 | 32/32 |
+| station-val + ambient-val | 7 + 3 | 0 + 2 | 0 + 2 |
+| station test (of 200) | 14 | 0 | 0 |
+| confirmed false in test (of 27) | 9 | 0 | 0 |
+| station train (of 706) | 33 | 4 | 0 |
+| regression 164 / quiet 35 | 164 / 35 | 164 / 35 | 164 / 35 |
+| hard-negative test events | 14 | 9 | 8 |
 
-Числа v28/v29 пересчитаны на очищенном наборе (в test стало на 2 записи
-меньше). v30 не теряет тихие обращения, но на станционных near-событиях
-срабатывает втрое чаще v29 и не выучивает даже train-события (40 клипов
-против 3 у v29).
+Cost on x86, one thread: 4.2 µs per call for v28, 7.5 for v32, 5.4 for v33. On
+the station v32 added about 1 % of a core to Pulsar's 38 %. Trigger latency
+after the end of the word: v32 p50 110 ms, p90 170 ms (v28: 150 and 230).
 
-Абляции (лучшая эпоха по тому же критерию, station-val + ambient-val):
+## What did not work
 
-| Прогон | Эпоха | FP |
-|---|---|---|
-| v29 | 22 | 4 + 3 |
-| рецепт v29 на очищенном manifest | 26 | 11 + 4 |
-| + станционные позитивы ×32 | 8 | 21 + 4 |
-| + станционные позитивы ×32 и тихая/дальняя | 38 | 11 + 2 |
-| новые синтетические + станционные ×32, без тихой/дальней | 10 | 87 + 18 |
-| v30 целиком, станционные ×32 | — | — |
-| v30 целиком, станционные ×8 | 21 | 24 + 9 |
+- New synthetic positives raise station false triggers at any share (v30, v31).
+  Qwen3-TTS (VoiceDesign voices and clones, filtered by GigaAM and a stress
+  filter) at 5, 10 and 20 % of positive slots added FP; 20 % tripled them. The
+  likely reasons: clean TTS versus the post-AEC station signal teaches "a clean
+  TTS voice looks positive", and a wider positive class pulls in similar
+  negatives. Seed spread (16 versus 27 FP for one recipe) is as large as the
+  effect, so effects under about 10 FP are invisible in one run.
+- Station positives with 32 augmented variants each crowd out personal whisper;
+  8 variants is the most that keeps it.
+- An acute accent in TTS text («Рика́рдо») gives the right stress but GigaAM then
+  recognises only 12 % of clips (67 % without it), so stress goes into the voice
+  description instead.
+- English Piper `libritts_r` with phoneme input for «Рикардо»: GigaAM does not
+  recognise most clips (957 empty of 2,400), and 421 close clips at 5 % of
+  positives added ambient false triggers. English [ɹ], r-coloured vowels and the
+  final diphthong make it a different word for the detector; Italian and
+  Spanish are closer but none has the soft [rʲ].
+- TTS neighbour negatives (`tts_neighbors.py`, 6,200 Piper clips over 28
+  words) at 12.5 % lower hard negatives of a single model to 8 to 12 but do not
+  lower station FP and cost one regression wake-up on one seed. The words that
+  wake the hard-negative track: «петарда», «пикадо», «рекорды», «авокадо»;
+  «пикато» on ambient-val is the only ambient FP source for every model.
+- Calibrating v28 alone (window 11 to 12, threshold 0.91 to 0.93) cuts station
+  test to 3 to 5 but loses one regression wake-up and one style.
+- Also no gain: averaging late-epoch weights, focal loss (alone or with KD),
+  EMA, SWA, positive weight 2.0, warm start from v28/v29 (the seed stops
+  mattering but the start model's errors become systematic), a second
+  distillation round from a student ensemble, epoch choice among the last 10.
+- The owner's final vowel is a reduced «а»: MMS_FA gives «а» 78 %, «о» 13 % on
+  personal recordings, 48 % and 29 % on station hits.
 
-Станционные FP поднимают новые синтетические позитивы. Станционные
-позитивы с 32 вариантами вытесняют личный шёпот; `to-manifest` даёт
-финальным `true`-hits те же 32 варианта по умолчанию. Разброс между прогонами
-большой: контрольный прогон почти на данных v29 дал 15 FP против 7 у v29.
+Not tried: a conv-attention head, a cascade verifier, station channel
+simulation.
 
-## Эксперимент v31
+## Alternatives reviewed (2026-12)
 
-Исходный Piper целиком (`mww_features`, без фильтра GigaAM) плюс Qwen
-малой долей, остальное как в v30: станционные позитивы ×8, тихая/дальняя
-аугментация, очищенный manifest. Qwen-признаки — 3 380 train-клипов v30
-(×4 и тихий/дальний вариант), `finetune.py --qwen-features --qwen-share`
-забирает слоты у Piper. Доля — от 64 позитивных слотов батча: 3 (5%),
-6 (10%), 13 (20%). q00 — контроль без Qwen; s7 — повтор с `--seed 7`.
-Эпоха выбрана по критерию v28 для каждого прогона; test прогнан один раз
-по всем выбранным эпохам после выбора. Отчёты —
-`local-data/wakeword/experiments/v31/`.
+- microWakeWord stays: no other option has a confirmed advantage for Russian on
+  an armhf station. openWakeWord's ready models are CC BY-NC-SA 4.0 and its HA
+  docs say it is English-only for lack of many-speaker models; Picovoice
+  Porcupine closed its free tier; phoneme open-vocabulary engines are
+  English-only. livekit-wakeword 2.x (Apache-2.0) wins its own English
+  benchmark but its runtime on the station is unchecked; its encoder idea and a
+  phoneme verifier like ZP-KWS (arXiv 2606.20106) are the candidates for a
+  second cascade stage.
+- TTS for voice diversity: Qwen3-TTS and VoxCPM2 (open weights, Apache-2.0,
+  Russian listed) are the only useful ones. Piper `en_US-libritts_r` and Kokoro
+  have many voices under permissive licences but are English-domain. F5-TTS,
+  XTTS-v2 and Silero have non-commercial licences that also bind the output.
+  The ElevenLabs use policy forbids training models on its output.
+- Quiet and far speech come from augmentation (shoebox RIRs at 2 to 5 m, gain
+  -30 to -10 dB, background -62 to -48 dBFS), not from TTS styles.
+- The long-term target is training on real wake-ups only (see below).
 
-| Проверка (офлайн) | v28 | v29 | v30 | q00 | q00 s7 | q05 | q05 s7 | q10 | q20 |
-|---|---|---|---|---|---|---|---|---|---|
-| эпоха | 14 | 22 | 21 | 29 | 27 | 19 | 12 | 14 | 5 |
-| validation по манерам | 32/32 | 32/32 | 32/32 | 32/32 | 32/32 | 32/32 | 32/32 | 32/32 | 32/32 |
-| station-val + ambient-val | 7 + 3 | 4 + 3 | 24 + 9 | 12 + 4 | 24 + 3 | 26 + 7 | 22 + 6 | 30 + 6 | 77 + 7 |
-| станционный test (из 202) | 14 | 6 | 22 | 15 | 29 | 26 | 22 | 26 | 76 |
-| — события эпохи v28 (из 113) | 11 | 3 | 11 | 9 | 14 | 15 | 14 | 16 | 44 |
-| — confirmed false (из 27) | 9 | 2 | 4 | 4 | 7 | 6 | 5 | 6 | 11 |
-| станционный train (из 706) | 33 | 3 | 40 | 27 | 56 | 56 | 43 | 80 | 266 |
-| регрессия 164 | 164 | 160 | 163 | 164 | 164 | 164 | 163 | 162 | 158 |
-| — тихие (из 35) | 35 | 32 | 35 | 35 | 35 | 35 | 35 | 34 | 33 |
-| hard-negative test events | 14 | 17 | 25 | 23 | 23 | 25 | 24 | 24 | 30 |
-| станционные позитивы test (из 12) | 11 | 12 | 12 | 12 | 12 | 12 | 12 | 12 | 12 |
-
-Каждая доля Qwen добавляет станционные FP, 20% — втрое. Разница q05 и q00
-(в среднем 30 против 22 FP на val) меньше разброса между seed (q00: 16 и 27).
-Ни один вариант не лучше v28: даже без Qwen рецепт со станционными
-позитивами и тихой/дальней аугментацией даёт больше FP, чем v29, и не
-выучивает станционные train-события. Регрессия и тихие обращения у всех
-вариантов, кроме q20, не хуже v28.
-
-## Эксперимент v32
-
-Цель — офлайн на очищенном наборе меньше ложных, чем у v28 (станционный
-test не больше 6 из 202, train заметно меньше 33), при регрессии 164/164,
-тихих 35/35 и hard-negative не хуже 14. Оценка повторяет детектор станции
-точно, включая сброс после срабатывания; для v28 она совпала с прежними
-цифрами. Отчёт, сетки и скрипты — `local-data/wakeword/experiments/v32/`.
-
-Кандидат — ансамбль: одна модель tflite с двумя ветками, v28 и модель по
-рецепту v29 с `--seed 1`, выход — среднее вероятностей
-(`ensemble_export.py`). Сигнатура станционная (int8 [1,3,40] → uint8
-[1,1]), Pulsar работает с ним как с обычной моделью. Пара и порог выбраны
-по validation (station-val + ambient-val при 32/32 манерах, затем
-наименьший порог и меньшее окно), test прогнан после выбора.
-
-| Проверка (офлайн) | v28 0.9/10 | v29 0.9/10 | v32: v28 + seed 1, 0.88/8 | v28 + seed 7 | v28 + seed 5 | v28 + seed 42 |
-|---|---|---|---|---|---|---|
-| validation по манерам | 32/32 | 32/32 | 32/32 | 32/32 | 32/32 | 32/32 |
-| station-val + ambient-val | 7 + 3 | 4 + 3 | 0 + 2 | 1 + 3 | 1 + 3 | 2 + 4 |
-| станционный test (из 202) | 14 | 6 | 0 | 3 | 2 | 9 |
-| — события эпохи v28 (из 113) | 11 | 3 | 0 | 2 | 1 | 9 |
-| — confirmed false (из 27) | 9 | 2 | 0 | 1 | 2 | 5 |
-| станционный train (из 706) | 33 | 3 | 4 | 6 | 4 | 16 |
-| регрессия 164 | 164 | 160 | 164 | 164 | 164 | 164 |
-| — тихие (из 35) | 35 | 32 | 35 | 35 | 35 | 35 |
-| hard-negative test events | 14 | 17 | 9 | 11 | 14 | 14 |
-| станционные позитивы test/val | 11/5 | 12/4 | 12/4 | 11/5 | 12/5 | 11/5 |
-
-Колонки после v32 — та же пара с другим seed члена при 0.88/8 (seed 7 —
-0.88/10). Задержка срабатывания после конца слова у v32 — p50 110 мс,
-p90 170 мс (v28: 150 и 230). Две ветки на x86 в один поток стоят 0.007 мс
-на вызов против 0.004 у v28; загрузку CPU станции перед установкой нужно
-замерить.
-
-Выводы:
-
-- Рецепт v29 сильно зависит от seed: лучшая эпоха на validation даёт от
-  1 + 3 (seed 7) до 11 + 5 (seed 42) ложных; исходный и очищенный manifest
-  различаются меньше. Успех v29 — во многом удачный seed, поэтому v30 и v31
-  нельзя было сравнивать с ней по одному прогону.
-- В ансамбле v28 держит регрессию, тихие обращения и hard-negative, а член
-  по рецепту v29 убирает станционные ложные. Цель выполняется с четырьмя
-  членами из шести (seed 1, 5, 7, 7 на очищенном наборе); с плохими по
-  validation seed 3 и 42 — нет, с самой v29 теряется одно обращение
-  регрессии.
-- Калибровка одной v28 (окно 11–12, порог 0.91–0.93) снижает станционный
-  test до 3–5, но теряет одно обращение регрессии и одну манеру validation.
-- Усреднение весов поздних эпох одного прогона хуже лучшей эпохи.
-- Hard-negative дорожку будят слова «петарда», «пикадо», «рекорды»,
-  «авокадо». Негативы-соседи (`tts_neighbors.py`, 6 200 клипов Piper на 28
-  словах) долей 12.5% снижают hard-negative одиночной модели до 8–12, но не
-  снижают станционные ложные и у одного seed теряют обращение регрессии.
-- Английский Piper libritts_r с фонемами «Рикардо» GigaAM почти не узнаёт
-  (957 пустых из 2 400); 421 близкий клип долей 5% позитивов добавляет
-  ambient-ложные.
-- Конечный гласный у владельца — редуцированный «а»: MMS_FA на личных
-  записях даёт «а» 78%, «о» 13%, на станционных hits — 48% и 29%.
-
-Не проверялись: голова conv-attention, каскадный верификатор, симуляция
-канала станции — ансамбль закрыл цель раньше.
-
-## Одна модель вместо ансамбля
-
-v32 установлена 2026-12-18 как временная мера. Цель — одна сеть, которая
-сама проходит ту же планку (станционный test ≤ 2, validation около 0 + 2,
-регрессия 164, тихие 35, hard-negative ≤ 9) минимум на 3 seed из 4 при
-одном пороге и окне, выбранных по validation. Владелец разрешил ширину
-w192: одна сеть дешевле двух веток v32. Оценка та же, что в v32; из
-negatives и test исключены 6 near-событий, где GigaAM слышит
-«рикардо/лекардо» (test теперь 200). Отчёт, сетки и скрипты —
-`local-data/wakeword/experiments/v32/`.
-
-Кандидат v33 (`v33-w192-kd-s7-20261218`, SHA256 `d7161445…e2d481c65`,
-профиль `wakeword-v33.json`): MixedNet w192 (274 тыс. параметров, 365 КБ),
-дистилляция от v32. Флаги — `wakeword-personalize/README.md`, «Дистилляция
-и полное расписание»: учитель v28 + член v32, `--distill-alpha 0.7`,
-`--distill-keep-hard`, 12 000 шагов без early stopping, последняя эпоха.
-Точка 0.90/8 выбрана по validation, общая для всех seed: наименьший порог с
-окном 8, при котором station-val + ambient-val ≤ 2.
-
-| Проверка (офлайн) | v28 0.9/10 | v32 0.88/8 | v33: seed 7 | seed 1 | seed 42 | seed 3 |
-|---|---|---|---|---|---|---|
-| validation по манерам | 32/32 | 32/32 | 32/32 | 32/32 | 31/32 | 32/32 |
-| station-val + ambient-val | 7 + 3 | 0 + 2 | 0 + 2 | 0 + 2 | 0 + 2 | 1 + 2 |
-| станционный test (из 200) | 14 | 0 | 0 | 0 | 0 | 0 |
-| — события эпохи v28 (из 111) | 11 | 0 | 0 | 0 | 0 | 0 |
-| — confirmed false (из 27) | 9 | 0 | 0 | 0 | 0 | 0 |
-| станционный train (из 706) | 33 | 4 | 0 | 0 | 0 | 0 |
-| регрессия 164 | 164 | 164 | 164 | 164 | 164 | 163 |
-| — тихие (из 35) | 35 | 35 | 35 | 35 | 35 | 34 |
-| hard-negative test events | 14 | 9 | 8 | 7 | 6 | 8 |
-| станционные позитивы test/val | 11/5 | 12/4 | 11/5 | 11/4 | 11/4 | 11/5 |
-
-Планку проходят seed 7, 1 и 42; seed 42 теряет одно обращение validation
-манер (тест и регрессия не страдают), seed 3 — одно station-val и одно
-тихое обращение регрессии. Стоимость на x86 в один поток: 5.4 мкс на вызов
-против 4.2 у v28 и 7.5 у v32; на станции v32 добавила около 1% ядра к 38%.
-
-Выводы:
-
-- Лотерею seed в рецепте v29 давал early stopping по `val_loss`: прогоны
-  останавливались на 13–44 эпохе из 150 при learning rate около 90% от
-  начального. Полное косинусное расписание и последняя эпоха убирают
-  большую часть разброса по станционным ложным.
-- Остаток разброса — пограничные события по одному: у каждого seed своё
-  обращение регрессии, «пикато» на ambient-val (единственный источник
-  ambient-ложных у всех моделей, включая v32), одно station-val. Его снимают
-  только ансамбль или дистилляция из него.
-- Дистилляция в w128 (размер v28) даёт регрессию 164 почти на всех порогах,
-  но проходит планку на 1 seed из 4 (`--steps 12000`, alpha 0.5, seed 7: 0.90/10,
-  validation 0 + 2, test 0, train 0, hard 8). w192 с теми же флагами — на 3
-  из 4.
-- `--distill-keep-hard` нужен: без него учитель смягчает метки на трудных
-  негативах до 0.45 («пикадо», соседи TTS) и студент даёт больше ложных.
-- Не помогли: focal loss (теряет одно обращение регрессии, с KD хуже обоих),
-  EMA, SWA поздних эпох, `--neighbor-share` вместе с focal, positive weight
-  2.0, 8 000 шагов без KD, alpha 0.3 и 0.5 на w192, тёплый старт
-  (`--init-weights`) от v29 или v28 (seed перестаёт влиять, но ошибка
-  стартовой модели становится систематической), второй виток дистилляции от
-  ансамбля студентов (учитель лучше v32, студенты осторожнее и теряют
-  recall), выбор эпохи по validation среди последних 10.
-
-Литература: ансамблевая дистилляция для KWS без роста CPU —
+Literature: ensemble distillation for KWS without CPU growth,
 [Tucker et al., Interspeech 2016](https://www.isca-archive.org/interspeech_2016/tucker16_interspeech.html);
-дистилляция для wake word с малыми данными —
-[Ghosh et al., 2022](https://arxiv.org/pdf/2207.03331); «терпеливый и
-согласованный» учитель (одинаковая аугментация, длинное расписание) —
-[Beyer et al., CVPR 2022](https://arxiv.org/abs/2106.05237); focal loss и
-hard-negative mining в KWS — [RepCNN, 2024](https://arxiv.org/pdf/2406.02652).
+distillation for low-data wake words, [Ghosh et al., 2022](https://arxiv.org/pdf/2207.03331);
+the patient and consistent teacher, [Beyer et al., CVPR 2022](https://arxiv.org/abs/2106.05237).
 
-## Wake-события и FP/ч
+## Wake events and FP/h
 
-При `wake_event_recording=1` в `state.conf` Pulsar пишет в
-`/data/pulsar/wake-events/` (схема 1) тот же PCM, что слышит детектор:
-`hit` — срабатывание (3 с до + 1 с после), `near` — пик ниже порога, `miss` —
-кнопка «не услышала» (30 с до). `stats.json` — часы прослушивания, счётчики,
-`model_sha256`; `report` группирует FP/ч по модели.
+With `wake_event_recording=1` in `state.conf` Pulsar writes the same PCM the
+detector hears into `/data/pulsar/wake-events/` (schema 1): `hit` is a trigger
+(3 s before, 1 s after), `near` a peak below threshold, `miss` the "did not
+hear" button (30 s before). `stats.json` holds listening hours, counters and
+`model_sha256`; `report` groups FP/h by model.
 
-Сущности HA (устройство «Яндекс Станция Миди»): кнопки «Wake: ложное
-срабатывание» (`button.iandeks_stantsiia_midi_wake_lozhnoe_srabatyvanie`,
-помечает последний hit за 10 минут как `false`) и «Wake: не услышала»
-(`button.iandeks_stantsiia_midi_wake_ne_uslyshala`), переключатели «Wake:
-запись событий» и «Wake: тестовый режим (без ответа)» (dry-run пишет
-`outcome=dry_run`). «Рикардо: не услышала» в приложении Home или HA нажимать
-в течение ~20 с, пока обращение попадает в окно.
+HA entities on the speaker device: the button «Wake: ложное срабатывание»
+("false trigger", `button.iandeks_stantsiia_midi_wake_lozhnoe_srabatyvanie`,
+marks the last hit within 10 minutes as `false`), the button «Wake: не
+услышала» ("did not hear", `button.iandeks_stantsiia_midi_wake_ne_uslyshala`),
+and the switches «Wake: запись событий» (event recording) and «Wake: тестовый
+режим (без ответа)» (dry run, writes `outcome=dry_run`). Press "did not hear"
+within about 20 s so the attempt is still in the window.
 
-Метки по умолчанию: с версии Pulsar после этого изменения каждый новый `hit`
-пишется с `label=true`, `label_source=default` — срабатывание считается
-верным, пока владелец не нажмёт «Ложное» (приложение Home, speed dial →
-`script.wake_false_alarm` → кнопка станции, окно 10 минут; позже — локально
-`station_events.py label --label false`, отмена — `--label true`). Default
-становится финальным через 24 ч (`--grace-hours`); до этого инструменты
-считают событие неразмеченным. События до деплоя остаются без метки (среди
-них много ложных по тексту ASR) и в позитивы не попадают.
+Default labels: each new `hit` is written with `label=true`,
+`label_source=default` and counts as correct until the owner presses "false"
+(Home app speed dial, `script.wake_false_alarm`, the station button, 10-minute
+window; later locally `station_events.py label --label false`, undo with
+`--label true`). A default label becomes final after 24 h (`--grace-hours`);
+until then tools treat the event as unlabelled. Events from before default
+labels stay unlabelled and never become positives.
 
-Цель — учить только на реальных обращениях, без синтетических позитивов
-Piper. `to-manifest` превращает финальные `true` hits в позитивы с целью на
-моменте срабатывания, `finetune.py --no-synthetic-positives` (без
-`--extra-features`) убирает синтетику из батча, validation и калибровки,
-`report` печатает «Real positives for training: N». Переходить на этот режим
-стоит, когда реальных позитивов хватает на train- и val-дни.
+The goal is to train on real wake-ups only. `to-manifest` turns final `true`
+hits into positives targeted at the trigger moment; `finetune.py
+--no-synthetic-positives` (without `--extra-features`) drops synthetic data
+from the batch, validation and calibration; `report` prints "Real positives
+for training: N". Switch once there are enough real positives for both train
+and val days.
 
-Основная метрика — подтверждённые FP на час прослушивания, отдельно от
-подозрительных (пустой STT/отмена) и near-miss. Цикл: `collect` →
-`review`/`label` → `report` → `to-manifest` → обучение → `calibrate` →
-`deploy.py`.
+The main metric is confirmed FP per listening hour, separate from suspected
+(empty STT or cancel) and near misses. Loop: `collect`, `review`/`label`,
+`report`, `to-manifest`, training, `calibrate`, `deploy.py`.
 
-## Сборка Pulsar
+## Building Pulsar
 
 ```bash
 bazel build -c opt --platforms=//platform/bazel/zig:armhf_linux \
@@ -412,22 +213,22 @@ bazel build -c opt --platforms=//platform/bazel/zig:armhf_linux \
   //projects/station/pulsar/satellite:station_binary
 ```
 
-Rust (`rust-toolchain.toml`), zig и sendspin-cpp Bazel скачивает по
-`MODULE.bazel`; сборка — Linux/WSL2. Результат —
-`bazel-bin/projects/station/pulsar/satellite/pulsar` и `pulsar.debug`.
-Модель общего профиля кладётся в `satellite/wakewords/` по его README;
-персональные веса туда не копируются — они ставятся model-only deploy.
+Build on Linux/WSL2. Output: `bazel-bin/projects/station/pulsar/satellite/pulsar`
+and `pulsar.debug`. The shared profile model goes into `satellite/wakewords/`
+per its README; personal weights never go there, they ship through the
+model-only deploy.
 
-## Установка и откат
+## Install and rollback
 
-- Модель — `deploy.py` (`wakeword-personalize/README.md`, «Model-only deploy
-  и откат»); local endpointing остаётся включённым (`local_endpointing=` в `state.conf`).
-- Бинарник — `pulsar.prev` (`OPERATIONS.md`); `ctl.sh disable` возвращает
-  `maind`, `enable` — Pulsar.
+- Model: `deploy.py` (`wakeword-personalize/README.md`, model-only deploy and
+  rollback); local endpointing stays on (`local_endpointing=` in `state.conf`).
+- Binary: `pulsar.prev` (`OPERATIONS.md`); `ctl.sh disable` returns to `maind`,
+  `enable` to Pulsar.
 
-## Приёмка
+## Acceptance
 
-- Wake → ответ HA; «Рикардо, стоп» доходит до HA и не глушит музыку локально.
-- Пустой STT после wake — тихая отмена; duck/resume музыки сохраняются.
-- Recall/FP в тишине и шуме, latency — на живом микрофоне, синтетика не
-  заменяет.
+- Wake word, then an HA answer; «Рикардо, стоп» reaches HA and does not mute
+  music locally.
+- Empty STT after a wake is a silent cancel; music duck/resume still works.
+- Recall, FP in silence and noise, and latency are measured on the live
+  microphone; synthetic data does not replace that.
