@@ -1,212 +1,173 @@
-# gRPC / Connect contract
+# gRPC/Connect contract
 
-Контракт `home.v1`, по которому Android, HA-исполнители и голос говорят со
-scheduler и intercom. Причины выбора стека — `DECISIONS.md` 41, 48a.
+The `home.v1` contract that Android, the HA executors and voice use to talk to
+the scheduler and intercom. Why this stack: `DECISIONS.md` 41, 48a. The RPC
+lists are in the `.proto` files; this page holds what the schema cannot say.
 
-## Канонические контракты
+## Services
 
 ```text
-packages/proto/home/v1/scheduler.proto   home.v1.SchedulerService (основной)
+packages/proto/home/v1/scheduler.proto   home.v1.SchedulerService (main)
 packages/proto/home/v1/scenario.proto    home.v1.ScenarioService
 packages/proto/home/v1/alarms.proto      home.v1.AlarmService (legacy facade)
-packages/proto/home/v1/intercom.proto    home.v1.IntercomService (WebRTC signaling)
+packages/proto/home/v1/intercom.proto    home.v1.IntercomService (WebRTC signalling)
 ```
 
-`SchedulerService` — один protobuf-контракт для расписаний, таймеров,
-durable outbox и generic-очереди задач:
+- `SchedulerService` is one contract for schedules, timers, the durable outbox
+  and the generic task queue.
+- `ScenarioService` runs in the same scheduler process; the scheduler stores
+  definitions, `ha-scenario` executes them.
+- `AlarmService` is a wire-compatible facade over the same schedules
+  (`SCHEDULE_KIND_ALARM`), same process and database, not a second scheduler.
+  `Alarm.revision` (field 12) was added for optimistic concurrency.
+- `IntercomService` lives in `solutions/intercom`, not in the scheduler. It
+  stores no media and writes nothing to disk.
 
-- schedules: `CreateSchedule`, `GetSchedule`, `ListSchedules`,
-  `UpdateSchedule`, `DeleteSchedule`, `SetScheduleEnabled`,
-  `SnoozeSchedule`, `StopSchedule`, `SkipScheduleOccurrence`;
-- timers: `StartTimer`, `GetTimer`, `ListTimers`, `PauseTimer`,
-  `ResumeTimer`, `CancelTimer`;
-- outbox: `ListDueEvents`, `AckEvent`;
-- queue: `EnqueueTask`, `CancelTask`;
-- status: `GetStatus`.
+## Transport
 
-`ScenarioService` (тот же процесс scheduler): `CreateScenario`, `GetScenario`,
-`ListScenarios`, `UpdateScenario`, `DeleteScenario`, `SetScenarioEnabled`,
-`RunScenario`; определения хранит scheduler, исполняет `ha-scenario`.
+One listener (`SCHEDULER_LISTEN`, default `127.0.0.1:8098`) serves through the
+official Rust `connectrpc` (feature `json`, to keep HTTP/2 out of the station
+firmware):
 
-`AlarmService` сохранён как wire-совместимый facade над теми же schedules
-(`SCHEDULE_KIND_ALARM`). Оба сервиса отдаются одним процессом и одной БД; это
-не два планировщика. `Alarm.revision` (поле 12) добавлено additive для
-optimistic concurrency.
+- Connect unary, JSON (`application/json`) and binary (`application/proto`);
+- gRPC-Web for browser clients behind a proxy (HTTP/1.1);
+- gRPC over h2c is not served: no live client uses it (Android, HA, bridge and
+  healthcheck use Connect JSON). It can come back as a separate `h2` dependency
+  without a contract change.
 
-Streaming (`WatchEvents`) не реализован; unary-контракта достаточно для
-текущего среза. Recurring generic task schedules (`SCHEDULE_KIND_TASK`) тоже
-не реализованы — generic-очередь пока one-shot (`EnqueueTask`).
+There is no REST facade: `POST /home.v1.SchedulerService/CreateSchedule` with a
+JSON body is Connect JSON over the same protobuf. TLS and external proxying
+belong to the deployment layer; there is no built-in TLS.
 
-`IntercomService` — отдельный сервис в `solutions/intercom`, не часть
-scheduler: `RegisterEndpoint`, `ListEndpoints`, `StartCall`, `Answer`,
-`Hangup`, `GetCall`, `SendSignal`, `Watch` (server streaming),
-`GetIceConfig`, `GetStatus`. Он не хранит медиа и не пишет на диск.
+Protobuf JSON rules:
 
-## Транспорт
+- field names are lowerCamelCase (`nextDueUnix`, `consumerId`);
+- `int64` is a decimal string, `int32` a number;
+- enums are string names (`SCHEDULE_KIND_ALARM`, `REPEAT_KIND_DAILY`);
+- default-valued fields may be absent from responses;
+- every `SchedulerService` and `AlarmService` request carries
+  `Time-Zone: <IANA>`, the zone in which the client sends and reads `at`,
+  `onceDate` and `weekdays`. The server stores UTC and converts in one place.
+  Without the header times are UTC (with a log warning); an unknown zone gives
+  `400 invalid Time-Zone header`. There is no `timezone` field in the body or
+  the database.
 
-Один listener (`SCHEDULER_LISTEN`, по умолчанию `127.0.0.1:8098`) отдаёт
-протоколы через официальный Rust `connectrpc` (фича `json`, чтобы не тянуть
-HTTP/2 в прошивку станции):
+## Auth and limits
 
-- **Connect unary** — JSON (`application/json`) и binary
-  (`application/proto`);
-- **gRPC-Web** — для браузерных клиентов за прокси (HTTP/1.1);
-- **gRPC over h2c** сейчас не отдаётся: живых клиентов на нём нет (Android,
-  HA, bridge и healthcheck используют Connect JSON). Возврат возможен
-  отдельной `h2`-зависимостью без изменения контракта.
+- `Authorization: Bearer <token>` on every RPC; constant-time comparison of
+  SHA-256.
+- App tokens are checked per module (`base` for GetStatus, `alarms_timers`,
+  `scenarios`, `home` for EnqueueTask/CancelTask). The service token comes from
+  `SCHEDULER_SERVICE_TOKEN[_FILE]`, is mandatory, and never falls back to
+  `SCHEDULER_TOKEN`; without it the process does not start.
+- `SCHEDULER_CONSUMERS` is an optional `consumer_id` allowlist for executors.
+- Request/message body is limited to 1 MiB, the schedule payload to 16 KiB
+  (`SCHEDULER_MAX_PAYLOAD_BYTES`).
+- Token values and payloads are never logged; `GetStatus.last_tick_error` is
+  bounded and carries no secrets.
 
-Отдельного REST-фасада нет: `/home.v1.SchedulerService/CreateSchedule` с
-JSON body — это Connect JSON поверх того же protobuf, а не hand-written API.
-TLS/проксирование наружу — задача deployment-слоя; встроенного TLS нет.
+### Intercom server streaming
 
-Правила protobuf JSON:
+`IntercomService/Watch` is the only streaming RPC: one long-lived server stream
+per endpoint, while unary `SendSignal` carries SDP/ICE the other way. Connect
+server streaming works over HTTP/1.1 and suits Android; Connect bidi would need
+HTTP/2 and is not used.
 
-- имена полей — lowerCamelCase (`nextDueUnix`, `consumerId`);
-- `int64` — decimal string; `int32` — число;
-- enum — строковое имя (`SCHEDULE_KIND_ALARM`, `REPEAT_KIND_DAILY`);
-- поля с дефолтным значением могут отсутствовать в ответе;
-- `Time-Zone: <IANA>` на каждом запросе `SchedulerService` и
-  `AlarmService` — зона, в которой клиент присылает и читает `at`,
-  `onceDate` и `weekdays`. Сервер хранит UTC и конвертирует в одном месте;
-  без заголовка времена считаются UTC (warning в логе), неизвестная зона —
-  `400 invalid Time-Zone header`. Поля `timezone` в теле и БД нет.
+Intercom auth uses two bearers: the app's phone token (the shared token also
+used for scheduler/control) and the station device token. The identity
+(`phone`/`station`) comes from the matching token; `endpoint_id` in
+`WatchRequest` must equal it. A non-participant gets `PERMISSION_DENIED`. SDP
+bodies are never logged.
 
-Пример (loopback, тестовый токен подставляется из окружения; не логируется):
+## Semantics clients must know
 
-```bash
-curl -sS http://127.0.0.1:8098/home.v1.SchedulerService/CreateSchedule \
-  -H 'Content-Type: application/json' \
-  -H 'Time-Zone: Asia/Almaty' \
-  -H "Authorization: Bearer $SCHEDULER_TOKEN" \
-  -d '{"label":"wake","kind":"SCHEDULE_KIND_ALARM",
-       "at":{"hour":7,"minute":30},"repeat":"REPEAT_KIND_DAILY","enabled":true}'
-```
+- Time: a rule is stored as local wall time plus an IANA zone. In a
+  spring-forward gap the occurrence is skipped; in a fall-back overlap the
+  earlier UTC instant wins. `next_due_unix` is UTC epoch seconds.
+- Missed grace: 600 s by default. An older occurrence emits an explicit
+  `SKIPPED` event, then the schedule jumps to the next occurrence after `now`
+  (coalescing, no avalanche).
+- Ringing window: the active occurrence is stored on the schedule
+  (`active_occurrence_unix`, `active_until_unix`), separate from the event's
+  transport state. A `DELIVERED` ack does not block `Stop`/`Snooze`.
+  `RingWindow` is the maximum ring duration: the tick closes an expired window
+  and, in the same transaction, enqueues a durable `STOP` for that occurrence
+  (alarm) and cancels a pending `FIRE` of the same occurrence. The executor must
+  accept that STOP idempotently and leave newer occurrences alone. Editing or
+  re-enabling a rule during an active occurrence closes it with the same durable
+  STOP (`detail=rule_changed`).
+- Control events: `SnoozeSchedule` enqueues an immediate `STOP` plus a delayed
+  `FIRE`; `StopSchedule` an immediate `STOP`. `DueEvent.action` is
+  `FIRE`/`STOP`; `UNSPECIFIED` from old rows means `FIRE`. Control events never
+  change the user's `payload_json`; the reason is in `detail`.
+- Recurrence: snooze/stop do not shift the schedule. `ONCE` turns off after
+  emission but can be snoozed inside the active window.
+- Idempotency: `CreateSchedule`, `StartTimer` and `EnqueueTask` take a key; a
+  repeat with the same payload returns the original resource, another payload
+  gives `ALREADY_EXISTS`.
+- Revision: a non-zero `UpdateSchedule.expected_revision` that does not match
+  gives `ABORTED`. Engine changes (fire, snooze, stop, window expiry) bump the
+  revision, so a stale UI cannot overwrite newer state.
+- Outbox: `ListDueEvents` leases events (`lease_seconds`); an expired lease
+  comes back with the same id; after the attempt limit the event is `FAILED`.
+  The first `AckEvent` needs `LEASED`, the exact `consumer_id` and an unexpired
+  lease.
+- Queues: alarm/reminder/timer conveniences go to `home` with
+  `task_type=alarm.fire|reminder.fire|timer.fire` (`.stop` for control).
+  Generic `EnqueueTask` goes to `tasks` (default) or the named queue
+  (`home.control` to `control`). An executor leases only its own queue;
+  `queue=""` means admin/all. Scenario events are isolated in the `scenario`
+  queue (`scenario.fire`/`scenario.stop`), never reach `home`, and only
+  `ha-scenario` leases them.
+- Sound: the service never claims an alarm sounded. `GetStatus` reports server
+  clock, backlog, known queues, consumer liveness, `ready` and the last tick
+  error. Only the executor confirms audibility.
 
-## Auth и лимиты
+## Errors
 
-- `Authorization: Bearer <token>` обязателен для каждого RPC; сравнение
-  constant-time по SHA-256;
-- app-токены проверяются по модулям (`base` для GetStatus, `alarms_timers`,
-  `scenarios`, `home` для EnqueueTask/CancelTask); service-token задаётся
-  `SCHEDULER_SERVICE_TOKEN[_FILE]` (обязателен, без fallback на `SCHEDULER_TOKEN`); без него
-  процесс не стартует;
-- `SCHEDULER_CONSUMERS` — опциональный allowlist `consumer_id` для
-  executor-ов;
-- тело запроса/сообщения ограничено 1 MiB, payload расписания — 16 KiB
-  (`SCHEDULER_MAX_PAYLOAD_BYTES`);
-- значения токенов и payload не пишутся в логи; `GetStatus.last_tick_error`
-  ограничен и не содержит секретов.
-
-### Intercom: server-streaming
-
-`IntercomService/Watch` — единственный streaming RPC: один долгоживущий
-server stream на endpoint, unary `SendSignal` отправляет SDP/ICE в обратную
-сторону. Connect server-streaming работает по HTTP/1.1 и совместим с
-Android; Connect bidi потребовал бы HTTP/2 и поэтому не используется.
-События `WatchEvent`: `CallEvent` (снимок звонка + предыдущее состояние),
-`SdpEvent`, `IceCandidateEvent`, `IceEndEvent`.
-
-Авторизация intercom — два bearer: phone token приложения (тот же общий
-токен, что scheduler/control) и station device token. Identity
-(`phone`/`station`) берётся из совпавшего токена; `endpoint_id` в
-`WatchRequest` допускается только равный identity. Неучастник звонка получает
-`PERMISSION_DENIED`. Тела SDP не логируются.
-
-## Семантика, которую должен знать клиент
-
-- **Время:** правило хранится как local wall time + IANA timezone. В
-  spring-forward gap occurrence пропускается, в fall-back overlap берётся
-  ранний UTC instant. `next_due_unix` — UTC epoch seconds.
-- **Missed grace:** 600 с по умолчанию. Более старый occurrence даёт явный
-  `SKIPPED` event, затем расписание перескакивает к следующему occurrence
-  после `now` (coalescing, без лавины).
-- **Ringing window:** активное occurrence хранится в schedule
-  (`active_occurrence_unix`, `active_until_unix`) отдельно от transport
-  состояния события. `DELIVERED` ack не запрещает `Stop`/`Snooze`.
-  `RingWindow` — максимальная длительность срабатывания: tick закрывает
-  истёкшее окно и в той же транзакции ставит durable `STOP` для этого
-  occurrence (alarm), отменяя pending `FIRE` того же occurrence. executor
-  обязан идемпотентно принять такой STOP и не затрагивать более новый
-  occurrence. Правка правила или повторное включение во время активного
-  occurrence закрывает его тем же durable STOP (`detail=rule_changed`).
-- **Control events:** `SnoozeSchedule` ставит немедленный `STOP` + отложенный
-  `FIRE`; `StopSchedule` — немедленный `STOP`. `DueEvent.action`:
-  `FIRE`/`STOP`; `UNSPECIFIED` от старых строк трактуется как `FIRE`.
-  Control events не меняют пользовательский `payload_json`; причина в
-  `detail`.
-- **Recurrence:** snooze/stop не сдвигают расписание. `ONCE` выключается
-  после emission, но может быть snoozed в активном окне.
-- **Idempotency:** `CreateSchedule`, `StartTimer`, `EnqueueTask` принимают
-  ключ; повтор с тем же payload возвращает исходный ресурс, другой payload —
-  `ALREADY_EXISTS`.
-- **Revision:** `UpdateSchedule.expected_revision` ≠ 0 и не совпал —
-  `ABORTED`. Engine-изменения (fire, snooze, stop, истечение окна) повышают
-  revision, поэтому stale UI не перезапишет новое состояние.
-- **Outbox:** `ListDueEvents` арендует события (`lease_seconds`), expired
-  lease возвращается с тем же id, после лимита attempts — `FAILED`. Первый
-  `AckEvent` требует `LEASED` + точный `consumer_id` + неистёкший lease.
-- **Очереди:** convenience alarm/reminder/timer идут в `home` с
-  `task_type=alarm.fire|reminder.fire|timer.fire` (`.stop` для control).
-  Generic `EnqueueTask` — в `tasks` (default) или указанную очередь
-  (`home.control` — в `control`). Executor арендует только свою очередь;
-  `queue=""` — admin/all.
-  Scenario-события изолированы в очереди `scenario` (`scenario.fire` /
-  `scenario.stop`) и не попадают в home; их арендует только `ha-scenario`.
-- **Звук:** сервис никогда не утверждает, что будильник прозвучал.
-  `GetStatus` отдаёт server clock, backlog, known queues, consumer liveness,
-  `ready` и last tick error. Audibility подтверждает только executor.
-
-## Ошибки
-
-| Код | Когда |
+| Code | When |
 |---|---|
-| `INVALID_ARGUMENT` | bad timezone/time/date/weekday, payload >16 KiB, duration вне границ, bad task_type/queue |
-| `NOT_FOUND` | неизвестный id или удалённый ресурс |
-| `ALREADY_EXISTS` | idempotency key с другим payload |
+| `INVALID_ARGUMENT` | bad timezone/time/date/weekday, payload over 16 KiB, duration out of bounds, bad task_type/queue |
+| `NOT_FOUND` | unknown id or deleted resource |
+| `ALREADY_EXISTS` | idempotency key with another payload |
 | `ABORTED` | revision conflict |
-| `FAILED_PRECONDITION` | snooze/stop не в ringing window, cancel leased task, ack без активного lease, неверный consumer |
-| `PERMISSION_DENIED` | consumer вне allowlist |
-| `RESOURCE_EXHAUSTED` | превышен лимит активных таймеров |
-| `UNAUTHENTICATED` | нет/неверный bearer |
-| `INTERNAL` | внутренняя ошибка без деталей клиенту |
+| `FAILED_PRECONDITION` | snooze/stop outside the ringing window, cancel of a leased task, ack without an active lease, wrong consumer |
+| `PERMISSION_DENIED` | consumer outside the allowlist |
+| `RESOURCE_EXHAUSTED` | active timer limit reached |
+| `UNAUTHENTICATED` | missing or wrong bearer |
+| `INTERNAL` | internal error, no details to the client |
 
-## Сгенерированные исходники
+## Generated sources
 
-Rust-стабы (`connectrpc-build` + `buffa`) **лежат в репозитории**
-(`packages/rust/home-proto/src/generated`), поэтому `cargo`/`bazel build` не
-требуют protoc. Перегенерация и проверка:
+Rust stubs (`connectrpc-build` + `buffa`) are committed in
+`packages/rust/home-proto/src/generated`, so `cargo`/`bazel build` need no
+protoc. Regenerate with `mise exec -- packages/rust/home-proto/generate.sh`
+(protoc from `mise.toml`); `--check` verifies. Android uses typed
+kotlinx.serialization DTOs (`WireDtos.kt` in
+`projects/mobile/android/core/network/impl`) over Retrofit Connect JSON
+clients. `packages/proto/home/v1/BUILD.bazel` keeps the `proto_library` as the
+canonical schema for descriptor tooling and other languages.
 
-```bash
-mise exec -- packages/rust/home-proto/generate.sh   # protoc 36.2 из mise.toml
-packages/rust/home-proto/generate.sh --check
-```
+## Clients
 
-Android использует типизированные kotlinx.serialization DTO
-(`projects/mobile/android/core/network/impl/src/main/kotlin/dev/proflyder/home/core/network/WireDtos.kt`) поверх Retrofit-клиентов
-Connect JSON.
-`packages/proto/home/v1/BUILD.bazel` держит `proto_library` как каноническую
-схему для descriptor tooling и других языков.
+- Android (`projects/mobile/android`) speaks Connect JSON. The server is
+  authoritative for schedules and events; there are no native phone alarms.
+  Transport is LAN/VPN; TLS terminates at Traefik.
+- `ha-bridge` leases only `queue=home` and maps `alarm.fire` to `alarm_start`,
+  reminder/timer to the announce script, `STOP` to `alarm_stop`.
+- `ha-control` serves `GET /v1/catalog` from live HA (scenarios are scripts
+  labelled `scenario`) and executes only `home.control` from the `control`
+  queue.
+- `ha-scenario` leases the `scenario` queue: conditions
+  (`entity_state`/`time_window`) and `catalog`/`speak`/`delay` steps from the
+  scheduler definition; STOP cancels a running `delay`.
 
-## Клиенты
+## Not implemented
 
-- **Android** (`projects/mobile/android`, namespace `dev.proflyder.home`,
-  Views + Kotlin + Metro, single Activity + typed Fragment router) говорит
-  Connect JSON по тому же контракту. Сервер авторитетен для расписаний и
-  событий; нативных phone alarm нет. Транспорт —
-  LAN/VPN; TLS-терминация — на Traefik.
-- **HA bridge** арендует только `queue=home`, маппит `alarm.fire` →
-  `alarm_start`, reminder/timer → announce script, `STOP` → `alarm_stop`.
-- **ha-control** отдаёт `GET /v1/catalog` из live HA (сценарии — скрипты с
-  меткой `scenario`) и исполняет только `home.control` из очереди `control`.
-- **ha-scenario** арендует очередь `scenario`: условия
-  (`entity_state`/`time_window`) и шаги `catalog`/`speak`/`delay` из
-  определения scheduler; STOP отменяет выполняющийся `delay`.
-
-## Что не реализовано
-
-- streaming `WatchEvents` в scheduler (у intercom отдельный server-streaming `Watch`);
-- recurring generic tasks и event-trigger rules;
-- event-триггеры сценариев (определения уже поддерживают только manual/time);
-- группа `scheduler.*` в `mcp-gateway`;
-- Kafka/external broker (SQLite inbox/outbox достаточен для одного сервиса;
-  broker можно добавить позже без изменения контракта).
+- Streaming `WatchEvents` in the scheduler (intercom has its own `Watch`).
+- Recurring generic tasks (`SCHEDULE_KIND_TASK`) and event-trigger rules; the
+  generic queue is one-shot (`EnqueueTask`).
+- Event triggers for scenarios (definitions support only manual and time).
+- A `scheduler.*` group in `mcp-gateway`.
+- Kafka or another external broker. SQLite inbox/outbox is enough for one
+  service; a broker can come later without a contract change.

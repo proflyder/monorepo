@@ -1,36 +1,52 @@
-# Работа с yandex-station-lab
+# Working in yandex-station-lab
 
-## Сначала документация, в конце уборка
+## Docs first, clean up last
 
-- Перед любым ответом или действием про инфраструктуру, устройства, сервисы или
-  процессы сначала читать документацию репозитория: `docs/README.md` (индекс),
-  `docs/STATE.md`, `docs/NETWORK.md`, `docs/ARCHITECTURE.md`, профильный README
-  и `docs/SECRETS.md` для доступов. Не угадывать инвентарь (хосты, VM/CT
-  Proxmox, адреса, версии) и не спрашивать владельца о том, что уже записано.
-- После завершения всех работ по задаче убрать за собой: удалить неактуальные
-  worktree и их ветки (только `^bb/` и свои временные), остановленные/лишние
-  Docker-контейнеры, образы и тома, созданные для задачи, Bazel output base и
-  кэши отработавших worktree (`bazel clean --expunge` или удаление output base),
-  временные файлы в `/tmp` и `$BB_THREAD_STORAGE`, тестовые bb-треды и
-  завершённые треды воркеров. Не трогать `local-history`, бэкапы
-  (`local-data/local/backups`) и данные других сессий. В отчёте перечислить, что
-  удалено и сколько места освобождено.
+- Before answering or acting on infrastructure, devices, services or processes,
+  read the repository docs: `docs/README.md` (index), `docs/STATE.md`,
+  `docs/NETWORK.md`, `docs/ARCHITECTURE.md`, the relevant README and
+  `docs/SECRETS.md` for access. Do not guess the inventory (hosts, Proxmox
+  VMs/CTs, addresses, versions) and do not ask the owner for what is written
+  down.
+- When the task is done, clean up: remove stale worktrees and their branches
+  (only `^bb/` and your own temporary ones), stopped or extra Docker containers,
+  images and volumes created for the task, the Bazel output base and caches of
+  finished worktrees (`bazel clean --expunge` or delete the output base),
+  temporary files in `/tmp` and `$BB_THREAD_STORAGE`, test bb threads and
+  finished worker threads. Never touch `local-history`, backups
+  (`local-data/local/backups`) or other sessions' data. The report lists what
+  was removed and how much space was freed.
 
-## Код без комментариев
+## Documentation rules
 
-- Всем агентам запрещено писать комментарии в коде на любом языке:
-  `//`, `/* */`, `///`, `//!`, KDoc/JSDoc, `#`, docstring, `<!-- -->`, `--`.
-  Код, которому нужно пояснение, переписывается (имя функции/константы).
-- Пояснения, инварианты, причины решений, протоколы и предупреждения —
-  только в Markdown: README модуля (раздел «Заметки к коду»),
-  `docs/DECISIONS.md`, `docs/ARCHITECTURE.md`, RICARDO.md и т.п.
-- Проверка — `platform/quality/no_comments.mjs` (`mise run lint:comments`):
-  хуки pre-commit/pre-push и шаг в `_quality.yml` внутри `ci-ok`.
-  Допустимы только машинные директивы из allowlist (shebang, `#MISE`,
-  `# shellcheck`, директивы парсеров, однострочный `// SAFETY:` для
-  `clippy::undocumented_unsafe_blocks`); список и исключения —
-  `docs/TESTING.md` («Код без комментариев»). Расширять allowlist — только
-  если без директивы не работает инструмент.
+- Docs are written in English. The only Russian allowed is functional text the
+  product needs at runtime (UI strings, voice grammar, assistant prompts, TTS
+  text, Russian test fixtures, the wake word); a doc that quotes it explains it
+  in English.
+- Docs hold only what code cannot: why a design was chosen and what was
+  rejected, invariants and contracts between components, where things live and
+  what links to what, runbooks, hardware and protocol facts, known traps, open
+  work, decision records. No file-by-file walkthroughs, no field lists that
+  mirror structs or configs, no usage that `--help` prints, no history
+  narratives.
+- One canonical place per fact; link to it instead of copying. Load the
+  human-writing skill (`.claude/skills/human-writing/SKILL.md`) before writing.
+
+## Code without comments
+
+- No agent writes code comments in any language: `//`, `/* */`, `///`, `//!`,
+  KDoc/JSDoc, `#`, docstrings, `<!-- -->`, `--`. Code that needs an
+  explanation is rewritten (function or constant name).
+- Explanations, invariants, reasons, protocols and warnings go only in
+  Markdown: the module README ("Code notes"), `docs/DECISIONS.md`,
+  `docs/ARCHITECTURE.md`, RICARDO.md and similar.
+- The check is `platform/quality/no_comments.mjs` (`mise run lint:comments`):
+  pre-commit/pre-push hooks and a step in `_quality.yml` inside `ci-ok`. Only
+  machine directives from the allowlist are allowed (shebang, `#MISE`,
+  `# shellcheck`, parser directives, a one-line `// SAFETY:` for
+  `clippy::undocumented_unsafe_blocks`); list and exclusions in
+  `docs/TESTING.md` ("Code without comments"). Extend the allowlist only when a
+  tool does not work without the directive.
 
 ## Agent orchestration and model policy
 
@@ -76,38 +92,38 @@
   or take over implementation. The primary may directly edit orchestration
   instructions and perform review/integration checks.
 
-## CI: один триггер на воркфлоу
+## CI: one trigger per workflow
 
-- У каждого файла `.github/workflows/*.yml` ровно одно событие в `on:`
-  (`workflow_dispatch`, `workflow_call`, `pull_request`, `push` или
-  `schedule`). Нужны два события — два тонких файла-обёртки, вызывающих один
-  reusable `_*.yml` (`on: workflow_call`); общие шаги — composite action в
+- Every `.github/workflows/*.yml` has exactly one event in `on:`
+  (`workflow_dispatch`, `workflow_call`, `pull_request`, `push` or `schedule`).
+  Two events mean two thin wrapper files calling one reusable `_*.yml`
+  (`on: workflow_call`); shared steps are a composite action in
   `.github/actions/<name>/`.
-- Вся логика живёт в reusable (`_ci.yml`, `_deploy-home.yml`,
-  `_android.yml`, `_android-release.yml`, `_cleanup.yml`,
-  `_unit.yml`, `_native.yml`, ...). Внутри reusable нельзя ветвиться по
-  `github.event_name` (это событие вызывающего файла) — вызывающий передаёт
-  явные inputs: `mode`, `dry_run`, `publish`, `distribution`,
+- All logic lives in reusables (`_ci.yml`, `_deploy-home.yml`, `_android.yml`,
+  `_android-release.yml`, `_cleanup.yml`, `_unit.yml`, `_native.yml`, ...). A
+  reusable never branches on `github.event_name` (the caller's event); the
+  caller passes explicit inputs: `mode`, `dry_run`, `publish`, `distribution`,
   `save_cache`.
-- Names, от которых зависят внешние контракты, не меняются: required check
-  `ci-ok` (branch protection и `platform/ci/safe-merge.mjs`) и файл
-  `deploy-home.yml` (деплой после merge ждётся по нему). Поэтому `ci-ok`
-  остаётся job в `ci.yml`, а `_ci.yml` отдаёт ему агрегат `ok`/`failing`.
-- Одна точка правды для Android-релиза: сборка — `_android.yml`, подпись и
-  выкладка в Firebase — `_android-release.yml`; их вызывают PR CI
-  (`_ci.yml`) и ручной `android-release.yml`.
-- Правило проверяет `platform/ci/check_units.mjs`
-  (`workflowTriggerProblems`, `mise run ci:units`): больше одного события,
-  `_*.yml` без `workflow_call` или reusable без `_` — красный CI.
-- Вызывающий job обязан выдать права, которые запрашивает reusable. Его
-  эффективные права — job-level `permissions`, иначе workflow-level, иначе
-  ничего; требуемые права reusable — union job-level и workflow-level
-  `permissions` всех его job'ов и вложенных `uses: ./.github/workflows/_*.yml`
-  рекурсивно. Уровни `none < read < write`; если caller меньше — GitHub падает
-  на `startup_failure` ещё до запуска (инцидент #338/#339), поэтому
-  `workflowCallerPermissionProblems` (`mise run ci:units`) делает это красным
-  CI. `actionlint` такого не ловит.
-- Паттерн и таблица «триггер → обёртка → reusable» — `docs/TESTING.md` (CI).
+- Names that external contracts depend on never change: the required check
+  `ci-ok` (branch protection and `platform/ci/safe-merge.mjs`) and the file
+  `deploy-home.yml` (the post-merge deploy is awaited by it). So `ci-ok` stays a
+  job in `ci.yml` and `_ci.yml` hands it an `ok`/`failing` aggregate.
+- One source of truth for the Android release: build in `_android.yml`, signing
+  and Firebase in `_android-release.yml`; PR CI (`_ci.yml`) and the manual
+  `android-release.yml` call them.
+- `platform/ci/check_units.mjs` enforces the rule (`workflowTriggerProblems`,
+  `mise run ci:units`): more than one event, a `_*.yml` without
+  `workflow_call`, or a reusable without `_` turns CI red.
+- The caller job must grant the permissions its reusable requests. Its
+  effective permissions are job-level `permissions`, else workflow-level, else
+  none; the reusable's required permissions are the union of job-level and
+  workflow-level `permissions` of all its jobs and nested
+  `uses: ./.github/workflows/_*.yml`, recursively. Levels are
+  `none < read < write`; if the caller grants less, GitHub fails with
+  `startup_failure` before the run (incident #338/#339), so
+  `workflowCallerPermissionProblems` (`mise run ci:units`) turns it red.
+  `actionlint` does not catch this.
+- Pattern and the trigger/wrapper/reusable table: `docs/TESTING.md` (CI).
 
 ## Home platform architecture
 
@@ -134,171 +150,168 @@
 - The scheduler owns live schedules and `ha-bridge` is their only executor;
   never enable a second executor for the same live schedules implicitly.
 
-## Git и pull request
+## Git and pull requests
 
-Репозиторий опубликован на GitHub (`origin`). `develop` меняется только через
-PR со squash-merge и зелёным `ci-ok`; merge в `develop` = деплой затронутых
-юнитов домой. Подробно — `docs/GIT.md`.
+The repository is published on GitHub (`origin`). `develop` changes only
+through a squash-merged PR with a green `ci-ok`; a merge into `develop` deploys
+the affected units at home. Details: `docs/GIT.md`.
 
-- Каждое изменение — рабочая ветка `<type>/<name>` от свежего
-  `origin/develop` (или отдельный `git worktree`), коммиты с понятным
-  описанием после проверки diff и подходящих проверок.
-- Push рабочей ветки и PR — только по задаче пользователя или в рамках
-  согласованного потока; прямой push в `develop` запрещён. Не создавать
-  новые remote.
-- Merge в `develop` — только `mise run pr:merge <N>`: скрипт подтягивает
-  свежий `develop` в ветку и ждёт `ci-ok` на итоговом head; ручной
-  `gh pr merge` на уехавшую базу даёт непроверенный CI tree.
-- Не переписывать историю и не откатывать чужие изменения; в проекте могут
-  одновременно работать несколько чатов. Перед правкой читать актуальные
-  файлы; чужие незакоммиченные изменения сохранять.
-- Изменения сохранять внутри этого проекта; документацию вести здесь.
+- Every change is a `<type>/<name>` branch from a fresh `origin/develop` (or a
+  separate `git worktree`), with clear commit messages after checking the diff
+  and running suitable checks.
+- Push a work branch and open a PR only when the user asks or within an agreed
+  flow; direct push to `develop` is forbidden. Do not add remotes.
+- Merge into `develop` only with `mise run pr:merge <N>`: the script merges a
+  fresh `develop` into the branch and waits for `ci-ok` on the final head; a
+  manual `gh pr merge` on a moved base gives an unchecked CI tree.
+- Never rewrite history or revert others' changes; several chats may work in
+  the project at once. Read current files before editing; keep others'
+  uncommitted changes.
+- Keep changes and documentation inside this project.
 
-## Вложенные upstream-репозитории
+## Nested upstream repositories
 
-`resources/` содержит независимые checkout сторонних проектов. Их `.git`,
-историю, staged/unstaged изменения и remote сохранять; не превращать их
-автоматически в submodule и не включать как gitlink в корневой репозиторий.
-Существующие upstream remote не означают разрешения публиковать наши изменения.
+`resources/` holds independent checkouts of third-party projects. Keep their
+`.git`, history, staged/unstaged changes and remotes; never turn them into
+submodules or gitlinks in the root repository. An existing upstream remote is
+not permission to publish our changes.
 
-Активный Pulsar — first-party код в `projects/station/pulsar/` (AGPL-3.0;
-`LICENSE`, README, docs и RICARDO.md сохранены). Upstream `Morvex885/pulsar`
-вливается вручную патчем:
+The active Pulsar is first-party code in `projects/station/pulsar/` (AGPL-3.0;
+`LICENSE`, README, docs and RICARDO.md kept). Upstream `Morvex885/pulsar` comes
+in by hand as a patch:
 
 ```bash
 git -C <upstream-checkout> diff vOLD..vNEW > /tmp/pulsar-upstream.patch
 git apply -3 --directory=projects/station/pulsar /tmp/pulsar-upstream.patch
 ```
 
-затем обычный squash PR. Релиз Pulsar — любое смерженное изменение
-`projects/station/pulsar/**`: версию вычисляет CI (`VERSION` хранит только
-major.minor, patch — число коммитов юнита, `platform/ci/version.mjs`,
-решение 60). PR CI собирает обе архитектуры без публикации; merge в
-`develop` собирает их заново и публикует теги `<version>` и `:latest` с
-provenance, затем `station-updater` в K3s ставит релиз на колонку через HA.
-GitHub Releases и теги в монорепо запрещены. Процедуры —
-`docs/OPERATIONS.md` и `projects/station/pulsar/RICARDO.md`. Правила самого
-Pulsar — `projects/station/pulsar/AGENTS.md`.
+then a normal squash PR. Any merged change to `projects/station/pulsar/**` is a
+Pulsar release: CI computes the version (`VERSION` holds only major.minor, the
+patch is the unit's commit count, `platform/ci/version.mjs`, decision 60). PR CI
+builds both architectures without publishing; the merge into `develop` builds
+them again and publishes the `<version>` and `:latest` tags with provenance,
+then `station-updater` in K3s installs the release on the speaker through HA.
+GitHub Releases and tags in the monorepo are forbidden. Procedures:
+`docs/OPERATIONS.md` and `projects/station/pulsar/RICARDO.md`. Pulsar's own
+rules: `projects/station/pulsar/AGENTS.md`.
 
-## Монорепозиторий и Bazel
+## Monorepo and Bazel
 
-- Горизонтальная структура: `solutions/` — переиспользуемые решения,
-  `packages/` — общий код/контракты, `projects/` — композиции и deployment.
-  `projects/home-assistant/` — HA runtime, `projects/station/` — станция/Pulsar,
-  `resources/` — только внешние checkout'ы.
-- Корневой build contract — `MODULE.bazel` + Bazelisk. Не добавлять
-  `WORKSPACE` и не дублировать toolchain-настройки по приложениям.
-- First-party Rust собирается `rules_rust`. Весь Rust — один корневой Cargo
+- Horizontal layout: `solutions/` are reusable solutions, `packages/` shared
+  code and contracts, `projects/` compositions and deployment.
+  `projects/home-assistant/` is the HA runtime, `projects/station/` the
+  station and Pulsar, `resources/` only external checkouts.
+- The root build contract is `MODULE.bazel` plus Bazelisk. Never add
+  `WORKSPACE` or duplicate toolchain settings per app.
+- First-party Rust builds with `rules_rust`. All Rust is one root Cargo
   workspace (`/Cargo.toml`, `/Cargo.lock`, `/rust-toolchain.toml`,
-  `@crates//`), включая `projects/station/ble-gateway` (`zbus`/`tokio`, armhf
-  через `//platform/bazel/zig:armhf_linux`) и Windows logon provider; общий
-  код с несколькими потребителями — `packages/rust/`. Go в репозитории нет.
-- После добавления Rust-зависимости обновлять `Cargo.toml`/`Cargo.lock` и
-  `crate-universe.lock` (`CARGO_BAZEL_REPIN=1 bazel build ...`), затем
-  проверять `bazel build` и `bazel test`.
-- Не коммитить Bazel output base, `bazel-*` symlinks и тяжёлые кэши;
-  `MODULE.bazel.lock` — коммитить для воспроизводимости.
-- Solution не должен импортировать project или содержать project-specific
-  endpoint/DB path. Один и тот же solution запускается в разных projects.
-- Архитектурные границы и выбор языков — `docs/MONOREPO.md`.
+  `@crates//`), including `projects/station/ble-gateway` (`zbus`/`tokio`,
+  armhf through `//platform/bazel/zig:armhf_linux`) and the Windows logon
+  provider; shared code with several consumers goes to `packages/rust/`. There
+  is no Go.
+- After adding a Rust dependency update `Cargo.toml`/`Cargo.lock` and
+  `crate-universe.lock` (`CARGO_BAZEL_REPIN=1 bazel build ...`), then run
+  `bazel build` and `bazel test`.
+- Never commit the Bazel output base, `bazel-*` symlinks or heavy caches;
+  commit `MODULE.bazel.lock`.
+- A solution never imports a project or holds a project-specific endpoint or DB
+  path. The same solution runs in different projects.
+- Architecture boundaries and language choice: `docs/MONOREPO.md`.
 
-## GitOps под Flux
+## GitOps under Flux
 
-- Инфраструктура, отданная Flux (`projects/home/kubernetes/flux/`):
-  платформа (`platform`: ESO → cert-manager → Traefik → общие маршруты),
-  observability, Vaultwarden и Nexus. Меняется только через Git и merge в
-  `develop`. Ручной `kubectl apply` этих объектов не использовать — Flux
-  вернёт состояние из Git. OpenBao, host-firewall (nftables) и Cloudflare DNS
-  остаются ручными.
-- Bootstrap/секреты/статус — `projects/home/kubernetes/flux/README.md`;
-  деплой-ключ и настройки живут в OpenBao (`secret/k8s/flux-system/*`), не в
-  Git. Сервисы приложений применяет Flux из pins; входящего доступа CI в
-  K3s нет (этап 6.7 завершён).
+- Infrastructure handed to Flux (`projects/home/kubernetes/flux/`): the platform
+  (`platform`: ESO, cert-manager, Traefik, shared routes), observability,
+  Vaultwarden and Nexus. It changes only through Git and a merge into
+  `develop`. Never `kubectl apply` these objects by hand; Flux restores Git
+  state. OpenBao, the host firewall (nftables) and Cloudflare DNS stay manual.
+- Bootstrap, secrets and status: `projects/home/kubernetes/flux/README.md`; the
+  deploy key and settings live in OpenBao (`secret/k8s/flux-system/*`), not in
+  Git. Flux applies app services from pins; CI has no inbound access to K3s.
 
-## Совместимость функциональности
+## Feature compatibility
 
-Pulsar развиваем поверх актуального общего состояния всех сессий. Нельзя
-восстанавливать старую сборку или исходники поверх свежего исправления.
-Сохранять on-device «Рикардо», pre-roll, ALSA ABI shim, mute, HA/MA,
-duck/resume и передачу wake-команд в HA. Текущая версия — в `docs/STATE.md`.
+Develop Pulsar on top of the current shared state of all sessions. Never restore
+an old build or old sources over a fresh fix. Keep the on-device wake word,
+pre-roll, the ALSA ABI shim, mute, HA/MA, duck/resume and forwarding wake
+commands to HA. The current version is in `docs/STATE.md`.
 
-## Секреты: только OpenBao
+## Secrets: OpenBao only
 
-- Единственный источник секретов — OpenBao (`secret/k8s/*` для ESO,
-  `secret/ci/*` для CI, `secret/infra/*` для доступа владельца). Локально
-  лежат только `secrets/openbao/operator.token` (политика `operator-kv`:
-  чтение/запись `secret/{ci,k8s,infra}/*`, без delete), `secrets/openbao/addr`
-  и SSH-ключи `~/.ssh/home-lab/` (алиасы `ssh -F ~/.ssh/home-lab/config
-  pve|k3s|haos`). Карта путей — `docs/SECRETS.md` и
-  `platform/workstation/catalog.json`; рабочее место — `docs/WORKSTATION.md`.
-- Нужен доступ или креды (SSH к хосту, токен, пароль, адрес) — сначала
-  каталог, а не перебор ключей и не вопрос владельцу: `docs/SECRETS.md`
-  (раздел «Доступ к хостам») → `secrets/NETWORK.md` (адреса, пользователи) →
-  `~/.ssh/home-lab/` (ключи после `mise run secrets:pull`) → OpenBao
-  `secret/infra/*` через `operator.token`. Просить у владельца — только если
-  в каталоге этого нет; найденный пробел дописать в каталог.
-- Инструменты — только из `mise.toml` (`mise install`); не скачивать бинарники
-  вручную и не класть их в `local-data/`.
-- Скрипты деплоя и обслуживания запускать только через `mise run admin:*`
-  (`mise tasks | grep admin:`): секреты передаёт fnox по профилю скрипта
-  (`fnox.toml`, только ссылки на OpenBao), во временных файлах, которые
-  удаляются после команды; туннель к API K3s поднимается сам. Новый скрипт с
-  секретами — профиль в `fnox.toml` + задача `admin:*`. Разовая команда —
-  `mise run secrets:exec -- -P <profile> exec -- <cmd>`. Запасной путь для
-  файла вручную — `mise run secrets:file`/`secrets:clean`. Значения не
-  печатать и не копировать в другие файлы, логи, чат.
-  `mise run doctor` показывает, чего не хватает; `secrets:login` (пароль +
-  TOTP) выполняет только человек.
-- Кластер K3s: только `mise run kubectl -- <args>` и `mise run helm -- <args>`
-  (профиль `kube`: admin kubeconfig из OpenBao + SSH-туннель к API). Голый
-  `kubectl`/`helm` на рабочей машине смотрит в чужие кластеры (текущий
-  контекст по умолчанию — не домашний), его не использовать и `~/.kube/config`
-  не менять. Логи и `exec` — тем же путём, например
+- The only secret source is OpenBao (`secret/k8s/*` for ESO, `secret/ci/*` for
+  CI, `secret/infra/*` for owner access). Locally there are only
+  `secrets/openbao/operator.token` (policy `operator-kv`: read/write
+  `secret/{ci,k8s,infra}/*`, no delete), `secrets/openbao/addr` and the SSH
+  keys in `~/.ssh/home-lab/` (aliases
+  `ssh -F ~/.ssh/home-lab/config pve|k3s|haos`). Path map: `docs/SECRETS.md`
+  and `platform/workstation/catalog.json`; workstation: `docs/WORKSTATION.md`.
+- When you need access or credentials (SSH to a host, a token, a password, an
+  address), go to the catalogue, not key guessing or the owner:
+  `docs/SECRETS.md` ("Host access"), then `secrets/NETWORK.md` (addresses,
+  users), then `~/.ssh/home-lab/` (keys after `mise run secrets:pull`), then
+  OpenBao `secret/infra/*` with `operator.token`. Ask the owner only if the
+  catalogue lacks it, and add the gap to the catalogue.
+- Tools come only from `mise.toml` (`mise install`); never download binaries by
+  hand or put them in `local-data/`.
+- Run deploy and maintenance scripts only through `mise run admin:*`
+  (`mise tasks | grep admin:`): fnox passes secrets per the script's profile
+  (`fnox.toml`, OpenBao references only) in temporary files deleted after the
+  command; the K3s API tunnel opens by itself. A new script with secrets gets a
+  profile in `fnox.toml` and an `admin:*` task. A one-off command:
+  `mise run secrets:exec -- -P <profile> exec -- <cmd>`. Manual file fallback:
+  `mise run secrets:file`/`secrets:clean`. Never print values or copy them to
+  other files, logs or chat. `mise run doctor` shows what is missing;
+  `secrets:login` (password plus TOTP) is for humans only.
+- K3s cluster: only `mise run kubectl -- <args>` and `mise run helm -- <args>`
+  (profile `kube`: admin kubeconfig from OpenBao plus an SSH tunnel to the API).
+  Bare `kubectl`/`helm` on the workstation points at other clusters (the
+  default context is not the home one); do not use it and do not change
+  `~/.kube/config`. Logs and `exec` go the same way, e.g.
   `mise run kubectl -- -n nexus logs nexus-0 -c nexus`.
-- Запись: GET → merge → POST с `options.cas`. Новый путь — сразу в OpenBao
-  плюс запись в `platform/workstation/catalog.json` и `docs/SECRETS.md`
-  (`mise run secrets:check` должен быть чистым); локальные копии не создавать.
-- Admin OpenBao (политики, auth) — только по запросу человека; recovery keys и
-  seal key на диске больше не хранятся (копии у владельца в Bitwarden).
-- После изменений в OpenBao владелец обновляет копию в Vaultwarden:
-  `mise run vault:sync` (нужен `BW_SESSION`).
+- Writes: GET, merge, POST with `options.cas`. A new path goes straight to
+  OpenBao plus an entry in `platform/workstation/catalog.json` and
+  `docs/SECRETS.md` (`mise run secrets:check` must be clean); no local copies.
+- OpenBao admin (policies, auth) only at a human's request; recovery keys and
+  the seal key are no longer on disk (the owner keeps copies in Bitwarden).
+- After OpenBao changes the owner updates the Vaultwarden copy with
+  `mise run vault:sync` (needs `BW_SESSION`).
 
-## Документация и приватные данные
+## Documentation and private data
 
-- `docs/STATE.md` — текущие факты; `OPERATIONS.md` — актуальные команды;
-  `PENDING.md` — только открытая работа; `DECISIONS.md` — действующие решения.
-  История изменений остаётся в Git. Не сохранять завершённые планы миграций,
-  разовые исследования, аудиты и сгенерированные отчёты в исходном дереве.
-- Секреты, env с ключами, голосовые записи, логи, дампы, тяжёлые бэкапы и
-  бинарники сборки не коммитить. Исключения заданы в `.gitignore`.
-- В `artifacts/wakeword/ricardo-v1/` версионируется компактная модель и её
-  метаданные; сборки станции остаются на диске вне Git.
-- Не выводить значения секретов в чат или диагностические отчёты.
-- Git не заменяет резервное копирование: игнорируемые recovery-данные
-  сохранять отдельно, не удалять ради чистого git status.
+- `docs/STATE.md` holds current facts; `OPERATIONS.md` current commands;
+  `PENDING.md` only open work; `DECISIONS.md` decisions in force. History stays
+  in Git. Do not keep finished migration plans, one-off research, audits or
+  generated reports in the source tree.
+- Never commit secrets, env files with keys, voice recordings, logs, dumps,
+  heavy backups or build binaries. Exceptions are in `.gitignore`.
+- `artifacts/wakeword/ricardo-v1/` versions the compact model and its metadata;
+  station builds stay on disk outside Git.
+- Never print secret values in chat or diagnostic reports.
+- Git is not a backup: keep ignored recovery data separately and never delete it
+  for a clean git status.
 
-## Проверки и изменения станции
+## Station checks and changes
 
-Проверки выбирать по изменению. Документация/Git-настройки не требуют
-перезапуска колонки или повторного полного live-теста. Для кода использовать
-тесты рядом с кодом и профильные проверки. Не менять устройство, музыку,
-громкость или будильник только ради обслуживания Git.
+Pick checks by change. Docs and Git settings need no speaker restart or full
+live test. For code use the tests next to it and the relevant checks. Never
+change the device, music, volume or alarm only for Git maintenance.
 
-## Публикация и защита
+## Publishing and protection
 
-- Публиковать только рабочие ветки `<type>/<name>`; `develop` обновляется
-  merge PR. Никогда не отправлять архивные refs или теги.
-- Локальный `core.hooksPath=.githooks` включает pre-push: только текущая
-  рабочая ветка в одноимённую, без удаления; проверка чистого дерева, Gitleaks исходящих коммитов и аудита.
-- Не обходить hook через `--no-verify`, смену hooksPath или mirror push.
-- В публичных документах и примерах использовать обезличенные пути/имена
-  и TEST-NET `192.0.2.0/24`. Оригинальные deployment-конфиги — только secrets/.
-- После правок запускайте `node platform/quality/audit_repository.mjs` и Gitleaks.
-  Не добавлять широкие исключения сканера; каждое исключение проверять.
+- Publish only `<type>/<name>` work branches; `develop` updates by PR merge.
+  Never push archive refs or tags.
+- Local `core.hooksPath=.githooks` enables pre-push: only the current work
+  branch to the same name, no deletion; a clean tree, Gitleaks on outgoing
+  commits and the audit.
+- Never bypass the hook with `--no-verify`, another hooksPath or a mirror push.
+- Public docs and examples use anonymised paths and names and TEST-NET
+  `192.0.2.0/24`. Original deployment configs live only in `secrets/`.
+- After edits run `node platform/quality/audit_repository.mjs` and Gitleaks. Do
+  not add broad scanner exceptions; review every exception.
 
-## Размещение тестов
+## Test placement
 
-- Unit/компонентные тесты размещать рядом с проверяемым кодом.
-- E2E размещать в `projects/<project>/e2e/`, запуск — проектным скриптом.
-- Не создавать общую корневую папку tests. Общие проверки репозитория
-  и оркестрация — `platform/quality/`; правила запуска — `docs/TESTING.md`.
+- Unit and component tests live next to the code under test.
+- E2E lives in `projects/<project>/e2e/`, run by a project script.
+- No root tests directory. Shared repository checks and orchestration live in
+  `platform/quality/`; run rules in `docs/TESTING.md`.

@@ -1,375 +1,262 @@
-# NETWORK — публичная карта стенда
+# Network: public map
 
-**Назначение:** обезличенное описание домашней сети, портов и удалённого
-доступа. Документ можно публиковать.
+An anonymised description of the home network, ports and remote access; safe
+to publish. Every address here is an example from the documentation range
+`192.0.2.0/24` (RFC 5737). The real map with LAN IPs, VPN/HTTPS names and exact
+firewall sources is the private `secrets/NETWORK.md`. Current versions:
+`STATE.md`.
 
-> **Важно:** все адреса ниже — примеры из документационного диапазона
-> `192.0.2.0/24` (RFC 5737), а не реальные адреса стенда. Реальная карта
-> с LAN-IP и именами VPN/HTTPS хранится отдельно, в приватном
-> `secrets/NETWORK.md`, и не публикуется.
-
-Текущее состояние и версии — `STATE.md`. Этот файл описывает сетевую
-архитектуру и классы доступа, а не конкретные текущие параметры.
-
-## 1. Схема
+## Layout
 
 ```text
-Интернет
+Internet
    │
    ├── Cloudflare Tunnel ──► K3s cloudflared
-   │        публично только ci-nexus.<public-zone>/repository/* (Nexus, read-only) и /hook/<sha> (Flux Receiver)
+   │        public only: ci-nexus.<public-zone>/repository/* (Nexus, read-only) and /hook/<sha> (Flux Receiver)
    │
-   └── роутер / gateway / DNS       192.0.2.1
+   └── router / gateway / DNS       192.0.2.1
           │
-          └── LAN 192.0.2.0/24, плоский L2, без VLAN
+          └── LAN 192.0.2.0/24, flat L2, no VLANs
                  │
                  ├── Proxmox VE host               192.0.2.26
                  │      vmbr0, Wi-Fi 4addr / Ethernet
                  │      ├── VM 100  HAOS          192.0.2.28
-                 │      │      HA + MA + Matter add-ons
                  │      ├── VM 101  Ubuntu/K3s    192.0.2.27
-                 │      │      STT/TTS, agent-host, intercom, Nexus, observability
-                 │      ├── CT 102  vpn           192.0.2.29
-                 │      │      ocserv (OpenConnect), WireGuard
-                 │      └── CT 103  bb            192.0.2.30
-                 │             bb server, SQLite, исходящий Connect
+                 │      ├── CT 102  vpn           192.0.2.29   ocserv, WireGuard
+                 │      └── CT 103  bb            192.0.2.30   bb server, outbound Connect
                  │
-                 ├── Станция Midi                 192.0.2.13
-                 │      Pulsar, ESPHome, Sendspin
-                 │
-                 └── Mac (DHCP, не фиксирован)    192.0.2.11
+                 ├── Station Midi                 192.0.2.13   Pulsar, ESPHome, Sendspin
+                 └── Mac (DHCP, not fixed)        192.0.2.11
 ```
 
-Компоненты:
+HAOS and K3s use static addresses inside the guest; the router also reserves
+the Proxmox, VM and station addresses. The network is flat, with no guest or
+IoT VLANs. The Proxmox host keeps L2 over a Wi-Fi 4-address/WDS uplink;
+`home-uplink` picks Ethernet when it has carrier, otherwise Wi-Fi, never both.
+VM addresses do not change and there is no NAT. The Wi-Fi profile is private.
 
-- **Proxmox host** — гипервизор и management-точка; не публикует HA.
-- **HAOS VM** — Home Assistant, Music Assistant и Matter Server add-ons.
-- **K3s VM** — STT/TTS, ассистенты agent-host, currency-bot, intercom, Nexus, наблюдаемость
-  и Grafana.
-- **VPN CT** — вход в домашнюю LAN снаружи: WireGuard и ocserv.
-- **BB CT** — сервер bb и SQLite; входящих портов не публикует, ходит
-  исходящим HTTPS к bb Connect.
-- **Cloudflare Tunnel** — единственный публичный HTTP-путь: read-only
-  `/repository/*` Nexus для CI.
-- **Станция** — Pulsar/ESPHome-спутник и Sendspin-плеер.
-- **Mac** — рабочая машина; адрес может меняться по DHCP.
+`22222/tcp` on HAOS is the host SSH (dropbear), not an add-on. The
+ha-config-sync key is accepted only as
+`restrict,command="HA_CONFIG_AGENT_ALLOWED_FROM=<K3s node> /mnt/data/ha-config-sync/agent.sh"`.
+dropbear cannot restrict by address in authorized_keys, so the agent checks
+the source.
 
-## 2. Адреса и роли
+## Ports
 
-| Узел | Пример адреса | Роль |
-|---|---|---|
-| Gateway/DNS | `192.0.2.1` | роутер, DHCP/DNS |
-| Proxmox VE | `192.0.2.26` | `pve`, management `vmbr0` |
-| HAOS VM 100 | `192.0.2.28` | HA Core/Supervisor |
-| K3s VM 101 | `192.0.2.27` | Ubuntu, K3s node |
-| VPN CT 102 | `192.0.2.29` | Debian 13, ocserv |
-| BB CT 103 | `192.0.2.30` | Debian 13, bb server |
-| Станция | `192.0.2.13` | Pulsar |
-| Mac | `192.0.2.11` | DHCP |
-
-`22222/tcp` на HAOS — host SSH (dropbear), не add-on. Ключ ha-config-sync
-принимается только через `restrict,command="HA_CONFIG_AGENT_ALLOWED_FROM=<K3s node> /mnt/data/ha-config-sync/agent.sh"`;
-dropbear не поддерживает ограничение по адресу в authorized_keys, поэтому
-источник проверяет агент.
-
-HAOS и K3s используют статические адреса внутри guest. Сеть плоская;
-отдельных VLAN для гостей/IoT нет. Proxmox host использует Wi-Fi 4-address/WDS uplink с сохранением L2.
-Сервис `home-uplink` выбирает Ethernet при наличии carrier, иначе Wi-Fi;
-оба physical uplink одновременно к мосту не подключаются. Адреса VM не
-меняются, NAT нет. Адреса Proxmox, VM и станции дополнительно зарезервированы на роутере. Профиль Wi-Fi хранится только приватно.
-
-## 3. Порты
-
-Порты сгруппированы по смыслу. Конкретные firewall-правила и source-адреса
-не публикуются; в реальной карте они есть.
+Exact firewall rules and source addresses are only in the private map.
 
 ### Proxmox host
 
-| Порт | Назначение | Класс доступа |
+| Port | Purpose | Access |
 |---|---|---|
 | `22/tcp` | SSH | LAN |
 | `8006/tcp` | PVE web UI, HTTPS | LAN |
 | `3128/tcp` | SPICE proxy | LAN |
-| `111/tcp,udp` | rpcbind | LAN, не management-путь |
+| `111/tcp,udp` | rpcbind | LAN, not a management path |
 
 ### HAOS
 
-| Порт | Назначение | Класс доступа |
+| Port | Purpose | Access |
 |---|---|---|
 | `8123/tcp` | Home Assistant | LAN |
 | `8095/tcp` | Music Assistant UI/API | LAN |
 | `8097/tcp` | MA stream | LAN |
 | `8927/tcp` | MA Sendspin | LAN |
-| `5580/tcp` | Matter Server | только loopback внутри HAOS |
-| `22222/tcp` | SSH хоста HAOS (dropbear) для ha-config-sync | LAN, только K3s-узел, ключ с forced command |
+| `5580/tcp` | Matter Server | loopback inside HAOS only |
+| `22222/tcp` | HAOS host SSH (dropbear) for ha-config-sync | LAN, K3s node only, forced-command key |
 
 ### K3s VM
 
-| Порт | Назначение | Класс доступа |
+| Port | Purpose | Access |
 |---|---|---|
 | `22/tcp` | SSH | LAN |
-| `80/tcp` | Traefik, редирект на HTTPS | LAN/VPN, IP allow-list |
-| `443/tcp` | Traefik, TLS для `*.home.example.com` | LAN/VPN, IP allow-list |
+| `80/tcp` | Traefik, redirect to HTTPS | LAN/VPN, IP allow-list |
+| `443/tcp` | Traefik, TLS for `*.home.example.com` | LAN/VPN, IP allow-list |
 | `30300/tcp` | Grafana NodePort | LAN, login required |
 | `30098/tcp` | scheduler NodePort (`SCHEDULER_NODE_PORT`) | LAN/VPN, Bearer, nft LAN/pod allow-list |
 | `30099/tcp` | ha-control NodePort (`CONTROL_NODE_PORT`) | LAN/VPN, Bearer, nft LAN/pod allow-list |
 | `30130/tcp` | wakegrant NodePort (`WAKE_GRANT_NODE_PORT`) | LAN |
 | `30100/tcp` | currency-bot API NodePort | LAN, Bearer, nft LAN/pod allow-list |
-| `30097/tcp` | intercom signaling NodePort (аварийный путь) | LAN/VPN, Bearer, nft LAN/pod allow-list |
+| `30097/tcp` | intercom signalling NodePort (emergency path) | LAN/VPN, Bearer, nft LAN/pod allow-list |
 | `10200/tcp` | Piper TTS | LAN/HA |
-| `10300/tcp` | Whisper fallback | LAN/HA, agent-host (резерв для голосовых чата) |
-| `10305/tcp` | GigaAM STT | LAN/HA, agent-host (голосовые чата) |
-| `8643/tcp` | voice-proxy | только HAOS/K3s/loopback |
-| `6443/tcp` | K3s API | localhost/pod/node; не обычный LAN |
-| `10250/tcp` | kubelet | localhost/pod/node; не обычный LAN |
-| `9100/tcp` | node-exporter | не обычный LAN |
-| `9116/tcp` | runtime health exporter | не обычный LAN |
-| `8472/udp` | Flannel VXLAN | cluster-only |
+| `10300/tcp` | Whisper fallback | LAN/HA, agent-host (fallback for chat voice messages) |
+| `10305/tcp` | GigaAM STT | LAN/HA, agent-host (chat voice messages) |
+| `8643/tcp` | voice-proxy | HAOS/K3s/loopback only |
+| `6443/tcp` | K3s API | localhost/pod/node, not plain LAN |
+| `10250/tcp` | kubelet | localhost/pod/node, not plain LAN |
+| `9100/tcp` | node-exporter | not plain LAN |
+| `9116/tcp` | runtime health exporter | not plain LAN |
+| `8472/udp` | Flannel VXLAN | cluster only |
 
-K3s management/metrics-порты закрыты firewall от обычных LAN-клиентов.
-Администрирование — через SSH и локальный туннель к API, а не через
-публикацию `6443` в LAN.
+Administration goes through SSH and a local tunnel to the API
+(`ssh -N -L 127.0.0.1:16443:127.0.0.1:6443 <user>@<K3S_IP>`), never by
+publishing `6443` to the LAN.
 
-### Currency bot
+### currency-bot
 
-У `currency-bot` нет входящего webhook: алерты он шлёт исходящим
-`sendMessage` токеном бота ассистента. API и `/metrics` `:8080` — из
-mcp-gateway (инструменты `currency_*`), кластера, узла, LAN CIDR через Traefik
-и Prometheus. Для голосового intent «курс валют» тот же API Service
-дополнительно публикуется как NodePort (пример `30100`, реальное значение —
-`CURRENCY_BOT_NODE_PORT` в `secrets/home/currency-bot.env`) только в LAN:
-host-nftables фильтр `table inet home_currency_bot` разрешает источник
-`LAN_CIDR` и pod CIDR и дропает IPv6/остальные источники до kube-proxy
-DNAT. Запросы всё равно требуют Bearer. Наружу API выходит только как
-`https://currency.home.example.com/api/*` (LAN/VPN, Bearer); публичного
-маршрута нет.
+currency-bot has no inbound webhook; it sends alerts with an outbound
+`sendMessage` using the assistant's bot token. Its API and `/metrics` on `:8080`
+are reachable from mcp-gateway (`currency_*` tools), the cluster, the node, the
+LAN CIDR through Traefik, and Prometheus. For the voice intent the same Service
+is also a LAN-only NodePort (example `30100`; the real value is
+`CURRENCY_BOT_NODE_PORT` in `secrets/home/currency-bot.env`). The host nftables
+table `inet home_currency_bot` admits `LAN_CIDR` and the pod CIDR and drops IPv6
+and other sources before kube-proxy DNAT. Requests still need the Bearer. From
+outside the node the API is only `https://currency.home.example.com/api/*`
+(LAN/VPN, Bearer); there is no public route.
 
 ### Nexus
 
-Nexus (`home/kubernetes/nexus`) слушает `8081` только внутри кластера. UI и
-`/service/rest/*` доступны как `https://nexus.home.example.com/` через Traefik
-с `home-allowlist` (LAN/VPN). Для CI существующий туннель `home-k3s`
-публикует только `ci-nexus.<public-zone>/repository/*` с read-only учёткой
-`ci-reader`; остальные пути на публичном имени отдают 404. Отдельный входящий
-порт на роутере не открывается.
+Nexus listens on `8081` inside the cluster only. The UI and `/service/rest/*`
+are at `https://nexus.home.example.com/` through Traefik with
+`home-allowlist` (LAN/VPN). For CI the `home-k3s` tunnel publishes only
+`ci-nexus.<public-zone>/repository/*` with the read-only `ci-reader` account;
+other paths on the public name return 404. No router port is opened.
 
 ### VPN CT 102
 
-| Порт | Назначение | Класс доступа |
+| Port | Purpose | Access |
 |---|---|---|
-| `443/tcp` | ocserv, TLS/OpenConnect | LAN + проброс ONT/AX3 |
-| `443/udp` | ocserv, DTLS | LAN + проброс ONT/AX3 |
-| `51820/udp` | WireGuard `wg0`, пул `10.77.2.0/24` | LAN; проброс ONT/AX3 — `PENDING.md` |
-| `22/tcp` | SSH | только LAN `192.0.2.0/24` |
+| `443/tcp` | ocserv, TLS/OpenConnect | LAN plus router forward |
+| `443/udp` | ocserv, DTLS | LAN plus router forward |
+| `51820/udp` | WireGuard `wg0`, pool `10.77.2.0/24` | LAN; router forward pending (`PENDING.md`) |
+| `22/tcp` | SSH | LAN `192.0.2.0/24` only |
 
-Внутри CT — пул `10.77.0.0/24`, nftables `drop` по умолчанию, masquerade
-VPN → LAN/WAN. Профили `lan`/`full`; отдельная группа `ci` получает пул
-`10.77.1.0/24` и маршрут только до K3s. На пользователя — не больше 10
-одновременных сессий. Сертификат
-Let's Encrypt для `vpn.example.com` продлевается certbot-ом (DNS-01
-Cloudflare) автоматически.
+Inside the CT: pool `10.77.0.0/24`, nftables default `drop`, masquerade from
+VPN to LAN/WAN. Profiles `lan`/`full`; the separate `ci` group gets pool
+`10.77.1.0/24` and a route to K3s only. At most 10 concurrent sessions per
+user. certbot renews the Let's Encrypt certificate for `vpn.example.com`
+(DNS-01 Cloudflare).
 
-### BB CT 103
+### bb CT 103
 
-| Порт | Назначение | Класс доступа |
+| Port | Purpose | Access |
 |---|---|---|
-| публичные входящие | не публикуются | — |
-| `22/tcp` | SSH; forced command `bb-dispatch` для моста | LAN; из кластера — только mcp-gateway с ограниченным ключом |
-| `443/tcp` + DNS | исходящий bb Connect и enrollment | egress из CT |
+| public inbound | none | |
+| `22/tcp` | SSH; forced command `bb-dispatch` for the bridge | LAN; from the cluster only mcp-gateway with a restricted key |
+| `443/tcp` + DNS | outbound bb Connect and enrollment | egress from the CT |
 
-Сервер bb слушает loopback внутри CT; удалённый доступ идёт через
-исходящий канал `bb connect`, входящие порты на роутере не открываются.
-SSH в CT — только LAN, как у остальных гостей. SQLite-копия лежит в
-`/var/backups/bb`, ночной vzdump включает CT 103.
+The bb server listens on loopback inside the CT; remote access goes through the
+outbound `bb connect` channel. The voice path opens no HTTP port on the CT:
+`mcp-gateway` runs `ssh` to `CT 103:22` with its own ed25519 key, pinned
+`known_hosts` and forced command `/usr/local/bin/bb-dispatch`, and the bridge
+calls the `home-dispatcher` plugin's loopback route. The gateway's
+NetworkPolicy allows egress only to `${BB_CT_IP}:22`. The plugin token and HMAC
+secret stay on the CT.
 
-Голосовой путь не открывает в CT HTTP-порт: `mcp-gateway` в K3s ходит
-`ssh` на `CT 103:22` отдельным ed25519-ключом с pinned `known_hosts` и
-forced command `/usr/local/bin/bb-dispatch`; мост уже на CT обращается к
-loopback-маршруту плагина `home-dispatcher`. NetworkPolicy шлюза разрешает
-egress ровно на `${BB_CT_IP}:22`, публикации API bb наружу нет. Токен
-плагина и HMAC-секрет остаются на CT.
+### Station
 
-### Станция
-
-| Порт | Назначение | Класс доступа |
+| Port | Purpose | Access |
 |---|---|---|
 | `6053/tcp` | ESPHome/Pulsar API | LAN |
 | `8928/tcp` | Sendspin | LAN |
 | `8099/tcp` | HTTP control | LAN, bearer auth |
-| `8929/tcp` | Поток признаков музыки (`pulsar-motion`) | LAN; только с узла K3s (`PULSAR_MOTION_ALLOW`), без auth |
-| `9101/tcp` | Prometheus-метрики Pulsar | LAN; только с адреса Prometheus |
+| `8929/tcp` | music feature stream (`pulsar-motion`) | LAN; only from the K3s node (`PULSAR_MOTION_ALLOW`), no auth |
+| `9101/tcp` | Pulsar Prometheus metrics | LAN; only from the Prometheus address |
 | `5555/tcp` | ADB | LAN |
 | `22/tcp` | SSH | LAN |
-| `6638/tcp` | Zigbee coordinator | закрыт/не используется; без auth, не публиковать |
+| `6638/tcp` | Zigbee coordinator | closed/unused; no auth, never publish |
 
-Станция использует egress guard: публичный WAN закрыт, разрешены LAN,
-loopback, DHCP, multicast, NTP и `tcp/443` к диапазонам GitHub для updater'а
-(`ALLOW_GITHUB`, `GITHUB_NETS` в `station-egress-guard.sh`). Это часть голосового контура и не должно
-меняться без отдельной проверки Pulsar/HA.
+The egress guard closes public WAN and allows LAN, loopback, DHCP, multicast,
+NTP and `tcp/443` to GitHub ranges for the updater (`ALLOW_GITHUB`,
+`GITHUB_NETS` in `station-egress-guard.sh`). It is part of the voice design;
+change it only with a separate Pulsar/HA check.
 
-## 4. Grafana и HA
+## HTTPS names (LAN/VPN)
 
-- HA доступен по LAN: `http://192.0.2.28:8123`
-- Grafana доступна по LAN: `http://192.0.2.27:30300/` (корень)
-- HTTPS (LAN/VPN): `https://ha.home.example.com/`,
-  `https://grafana.home.example.com/`,
-  `https://alarms.home.example.com/` (scheduler),
-  `https://control.home.example.com/` (ha-control),
-  `https://secrets.home.example.com/` (secrets-gateway, owner-only API),
-  `https://currency.home.example.com/` (currency-bot API, Bearer),
-  `https://intercom.home.example.com/` (intercom signaling, Bearer;
-  аварийный путь — NodePort `30097`),
-  `https://vault.home.example.com/` (OpenBao UI/API),
-  `https://passwords.home.example.com/` (Vaultwarden, клиенты Bitwarden),
-  `https://nexus.home.example.com/` (Nexus UI/admin, LAN/VPN)
-- Публично (Cloudflare Tunnel): только
-  `https://ci-nexus.<public-zone>/repository/*` (Nexus, read-only,
-  `ci-reader`); остальные пути — 404.
-- Grafana требует login; анонимный доступ выключен.
-- Matter не имеет отдельного LAN UI: используется HA add-on ingress.
+Traefik (`hostNetwork`, `80/443` on the node) and cert-manager (ACME DNS-01
+Cloudflare) issue and renew the wildcard `*.home.example.com`.
 
-## 5. Удалённый доступ
+- A records `ha`, `grafana`, `alarms` (scheduler), `control` (ha-control),
+  `currency`, `intercom`, `secrets` (secrets-gateway), `passwords`
+  (Vaultwarden), `vault` (OpenBao), `nexus` point to `192.0.2.27`, DNS only
+  (not proxied). `projects/home/kubernetes/cloudflare_dns.py` creates them by
+  hand (Flux does not); `nexus` is in the Nexus README.
+- `80` redirects to `443`; only LAN `192.0.2.0/24` (VPN arrives NATed from the
+  CT), the pod CIDR and loopback are admitted.
+- HA sees the node address `192.0.2.27` as the source; `trusted_proxies` is not
+  widened.
+- WebSockets (`/api/websocket`, Grafana `/api/live/ws`) pass through.
+- The router does not forward `80/443`: names resolve to a private address and
+  work only from LAN/VPN.
+- `intercom` is long-lived HTTP/1.1 server streaming (`Watch`): the Traefik
+  route sets `flushInterval: 100ms` and the `websecure` entrypoint
+  `writeTimeout: 0s` / `idleTimeout: 1800s`, so frames are not buffered and the
+  stream does not time out. NetworkPolicy `intercom-ingress` admits LAN/VPN
+  (including the Traefik node in `hostNetwork`) and the pod CIDR.
+- The VPN group `ci` routes only to `192.0.2.27`; nft `forward` allows only
+  `tcp/443` to Traefik for HA and the OpenBao API for GitHub OIDC
+  (`deploy-station`, `android-distribute`, `android-release`,
+  `android-cleanup`). The old `6443` rule went away with the CI deploy.
+- `control` `/v1/system/hud` is read by the Bulb wallpaper on the LAN PC: same
+  allow-list, an app token with module `system`, CORS on that path only. For the
+  HUD mcp-gateway TCP-probes ocserv (`VPN_CT_IP:443`) and the station motion
+  port (`STATION_IP:8929`, allowed in `mcp-gateway-egress`) and fetches weather
+  on outbound `443` (Open-Meteo, `ipwho.is`).
+- Grafana requires login; anonymous access is off. Matter has no LAN UI; use
+  the HA add-on ingress.
 
-Удалённый доступ — собственный VPN на CT 102: WireGuard (`51820/udp`,
-основной для приложения «Дом») и ocserv (`443/tcp+udp`, запасной и для CI).
-На роутере проброшены только порты VPN; остальные сервисы в интернет не
-публикуются.
+## Cloudflare Tunnel routes
 
-VPN доступен из LAN по `https://192.0.2.29/` и снаружи по
-`https://vpn.example.com/`. Клиент — Cisco Secure Client / OpenConnect,
-аутентификация — пароль + TOTP (6 цифр, 30 с, Google Authenticator) или
-клиентский сертификат.
+The remotely managed tunnel `home-k3s` runs as Deployment `cloudflared` in
+namespace `currency-bot` and only connects outward (`7844/udp` QUIC, `443/tcp`
+fallback, DNS):
 
-- `443/tcp` и `443/udp` (DTLS), TLS 1.2+, без compression;
-- профили `lan` (split tunnel, маршрут только на домашнюю LAN, DNS
-  `192.0.2.1`) и `full` (весь трафик через дом); отдельная группа `ci` — только
-  для GitHub Actions и только до K3s;
-- при входе по сертификату клиент не показывает выбор группы: по умолчанию
-  `lan`, а `full` выбирается адресом сервера с суффиксом группы
-  (`vpn.example.com/full`) — на телефоне это отдельное подключение
-  «Home full» с тем же сертификатом;
-- NAT/masquerade делает CT, маршруты на LAN-устройствах не нужны;
-- сертификат Let's Encrypt на `vpn.example.com`, продление certbot-ом
-  (DNS-01 Cloudflare);
-- встроенный бан неудачных попыток, SSH в CT — только из LAN.
-
-### HTTPS-имена в LAN/VPN
-
-В K3s работают Traefik (`hostNetwork`, порты `80/443` на узле) и
-cert-manager с ACME DNS-01 Cloudflare. Wildcard-сертификат
-`*.home.example.com` выпускается автоматически и продлевается cert-manager.
-
-- A-записи `ha`, `grafana`, `alarms`, `control`, `currency`, `intercom`,
-  `secrets`, `passwords`, `vault`, `nexus` → `192.0.2.27`, Cloudflare DNS only (не
-  proxied), TTL auto; apex и прочие записи не меняются. Записи создаются
-  вручную `projects/home/kubernetes/cloudflare_dns.py` (Flux их не трогает);
-  `nexus` — Flux/README Nexus.
-- `80` редиректит на `443`; вход разрешён только LAN `192.0.2.0/24` (VPN
-  приходит NAT-ом с адреса CT), pod CIDR и loopback.
-- HA видит источником адрес узла `192.0.2.27`; `trusted_proxies` не
-  расширяется.
-- WebSocket (`/api/websocket`, Grafana `/api/live/ws`) проходит через прокси.
-- Роутер по-прежнему не пробрасывает `80/443`: имена резолвятся в приватный
-  адрес и работают только из LAN/VPN. Публичный HTTP идёт только исходящим
-  Cloudflare Tunnel (read-only Nexus `/repository/*`).
-- `intercom` — долгоживущий server-streaming HTTP/1.1 (`Watch`): Traefik
-  маршрут задаёт `flushInterval: 100ms`, а entrypoint `websecure` —
-  `writeTimeout: 0s` / `idleTimeout: 1800s`, поэтому кадры не буферизуются
-  и стрим не обрывается по таймауту. NetworkPolicy `intercom-ingress`
-  допускает LAN/VPN (включая узел с Traefik в `hostNetwork`) и pod CIDR.
-- Группа VPN `ci` (CI) маршрутизируется только до `192.0.2.27`; nft
-  `forward` разрешает лишь `tcp/443`: Traefik → HA (`deploy-station`) и
-  OpenBao API/UI для GitHub OIDC (`deploy-station`, `android-distribute`,
-  `android-release`, `android-cleanup`).
-  Остальные адреса и порты для пула `10.77.1.0/24` закрыты; правило
-  `6443` снято вместе с CI-деплоем.
-
-- `control` → `/v1/system/hud` читают обои Bulb на ПК в LAN: тот же
-  allow-list, токен приложения с модулем `system`, CORS только для этого
-  пути. mcp-gateway для HUD ходит TCP-пробой к ocserv (`VPN_CT_IP:443`) и к
-  motion-порту станции (`STATION_IP:8929`, добавлен в egress
-  `mcp-gateway-egress`), а за погодой — наружу на `443` (Open-Meteo,
-  `ipwho.is`; правило `0.0.0.0/0:443` уже было).
-
-### Публичные маршруты Cloudflare Tunnel
-
-Remotely-managed Cloudflare Tunnel `home-k3s` работает как Deployment
-`cloudflared` в namespace `currency-bot` и ходит только наружу
-(`7844/udp` QUIC + `443/tcp` fallback и DNS). На стороне Cloudflare один
-маршрут (прежний `tg.example.com` для webhook currency-bot снят):
-
-- `ci-nexus.<public-zone>` путь `^/repository/` →
-  `http://nexus.nexus.svc.cluster.local:8081`, read-only учётка `ci-reader`.
-- `ci-nexus.<public-zone>` путь `^/hook/[0-9a-f]{64}$` →
+- `ci-nexus.<public-zone>` path `^/repository/` to
+  `http://nexus.nexus.svc.cluster.local:8081`, read-only `ci-reader`.
+- `ci-nexus.<public-zone>` path `^/hook/[0-9a-f]{64}$` to
   `http://webhook-receiver.flux-system.svc.cluster.local:80`, Flux Receiver
-  `deploy-now`; путь — sha256 от токена, только запуск reconcile.
+  `deploy-now`; the path is the sha256 of the token and can only trigger a
+  reconcile.
 
-Остальные пути на этих именах отдают 404; входящих портов на роутере это не
-открывает.
+Other paths return 404. Management and checks:
+`projects/home/kubernetes/ingress/README.md`. Direct LAN addresses and
+NodePorts remain the emergency path.
 
-Управление и проверки — `projects/home/kubernetes/ingress/README.md` и
-`KUBERNETES-OPERATIONS.md`. Прямые LAN-адреса и NodePort остаются аварийным
-путём.
+## Remote access
 
-## 6. Политика доступа
+Remote access is the self-hosted VPN on CT 102: WireGuard (`51820/udp`, the
+main path for the Home app) and ocserv (`443/tcp+udp`, fallback and CI). The
+router forwards only the VPN ports.
 
-- Административные интерфейсы — только LAN или VPN.
-- `6443/10250/9100/9116/8472` не публикуются в обычный LAN.
-- `8643` voice proxy доступен только HAOS, K3s и loopback.
-- `8123/8095/8099/6053/6638` не пробрасываются в интернет; `9101` — только
-  LAN и только для Prometheus.
-- Currency API NodePort (пример `30100`) — только LAN, Bearer и nft
-  allow-list; в интернет не пробрасывается.
-- `80/443` на узле K3s обслуживает только Traefik с IP allow-list; роутер их
-  не пробрасывает, имена `*.home.example.com` работают только из LAN/VPN.
-- Из интернета входят только порты VPN (`443/tcp+udp`, `51820/udp`); SSH в
-  VPN-CT остаётся LAN-only. HTTP наружу идёт только исходящим Cloudflare
-  Tunnel: read-only `ci-nexus.<public-zone>/repository/*`.
-- `6638` (Zigbee) не имеет auth; при включении не выставлять наружу.
-- Сервер bb (CT 103) не публикует входящих портов: доступ идёт через
-  исходящий Connect, SSH — только LAN, а из кластера — только `mcp-gateway`
-  по SSH с ограниченным ключом и forced command.
-- Станция не должна получать публичный WAN: egress guard — часть дизайна.
-- Секреты и реальные адреса хранятся только в `secrets/`; в публичных
-  документах — примеры и имена переменных.
+ocserv is at `https://192.0.2.29/` from the LAN and `https://vpn.example.com/`
+from outside. Client: Cisco Secure Client or OpenConnect; auth is password plus
+TOTP (6 digits, 30 s) or a client certificate.
 
-## 7. Проверки
+- TLS 1.2+, DTLS, no compression.
+- Profiles `lan` (split tunnel to the home LAN only, DNS `192.0.2.1`) and
+  `full` (all traffic through home); group `ci` is for GitHub Actions and
+  reaches K3s only.
+- With certificate login the client shows no group choice: the default is
+  `lan`, and `full` is selected by a server address with the group suffix
+  (`vpn.example.com/full`). On the phone that is a separate "Home full"
+  connection with the same certificate.
+- The CT does NAT; LAN devices need no routes.
+- Failed attempts are banned; SSH to the CT is LAN-only.
 
-Проверки выполняются с подстановкой реальных адресов из приватной карты:
+## Access policy
 
-```bash
-curl -fsS -o /dev/null -w 'HA %{http_code}\n' \
-  http://<HAOS_IP>:8123/
+- Admin interfaces are LAN or VPN only.
+- `6443/10250/9100/9116/8472` are not published to the plain LAN.
+- `8643` (voice-proxy) is reachable only from HAOS, K3s and loopback.
+- `8123/8095/8099/6053/6638` are never forwarded to the internet; `9101` is
+  LAN-only for Prometheus.
+- Only the VPN ports (`443/tcp+udp`, `51820/udp`) enter from the internet.
+  Public HTTP goes only through the outbound Cloudflare Tunnel.
+- `6638` (Zigbee) has no auth; if it is ever enabled, never expose it.
+- The bb server publishes no inbound ports.
+- The station must never get public WAN.
+- Secrets and real addresses live only in `secrets/`; public docs use examples
+  and variable names.
 
-curl -fsS -o /dev/null -w 'Grafana %{http_code}\n' \
-  http://<K3S_IP>:30300/api/health
+## Checks
 
-curl -fsS -o /dev/null -w 'MA %{http_code}\n' \
-  http://<HAOS_IP>:8095/
-
-curl -fsS -o /dev/null -w 'HA https %{http_code}\n' \
-  https://ha.home.example.com/
-
-curl -fsS -o /dev/null -w 'OpenBao %{http_code}\n' \
-  https://vault.home.example.com/v1/sys/health
-curl -fsS https://grafana.home.example.com/api/health
-
-```
-
-K3s API не публикуется в LAN; для административного доступа используется
-SSH-туннель:
+Substitute real addresses from the private map:
 
 ```bash
-ssh -N -L 127.0.0.1:16443:127.0.0.1:6443 <user>@<K3S_IP>
+curl -fsS -o /dev/null -w 'HA %{http_code}\n' http://<HAOS_IP>:8123/
+curl -fsS -o /dev/null -w 'Grafana %{http_code}\n' http://<K3S_IP>:30300/api/health
+curl -fsS -o /dev/null -w 'MA %{http_code}\n' http://<HAOS_IP>:8095/
+curl -fsS -o /dev/null -w 'HA https %{http_code}\n' https://ha.home.example.com/
+curl -fsS -o /dev/null -w 'OpenBao %{http_code}\n' https://vault.home.example.com/v1/sys/health
 ```
-
-## 8. Связанные документы
-
-- `STATE.md` — текущее состояние;
-- `ARCHITECTURE.md` — устройство стенда и потоки;
-- `KUBERNETES-OPERATIONS.md` — K3s, Helm и firewall;
-- `INSTALL-PROXMOX.md` — VM, Terraform и Wi-Fi uplink;
-- `SECURITY.md` — политики, риски и реестр приватных данных.
-
-Реальная карта с LAN-IP, именами VPN/HTTPS и точными firewall source —
-`secrets/NETWORK.md`; она не входит в публичный Git.
