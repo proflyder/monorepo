@@ -34,7 +34,9 @@ fn render(gpu: &Gpu, engine: &mut Engine, v: Viewport, now: f64) -> Vec<u8> {
         sample_count: 1,
         dimension: w::TextureDimension::D2,
         format: FORMAT,
-        usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+        usage: w::TextureUsages::RENDER_ATTACHMENT
+            | w::TextureUsages::COPY_SRC
+            | w::TextureUsages::STORAGE_BINDING,
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
@@ -388,7 +390,9 @@ fn frame_times(gpu: &Gpu, adaptive: bool, frames: u32) -> (f64, f64, u64) {
         sample_count: 1,
         dimension: w::TextureDimension::D2,
         format: FORMAT,
-        usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+        usage: w::TextureUsages::RENDER_ATTACHMENT
+            | w::TextureUsages::COPY_SRC
+            | w::TextureUsages::STORAGE_BINDING,
         view_formats: &[],
         texture_binding_view_dimension: None,
     });

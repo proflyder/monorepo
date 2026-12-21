@@ -50,7 +50,8 @@ pub async fn open(instance: w::Instance, surface: Option<&w::Surface<'_>>) -> an
 fn features(adapter: &w::Adapter) -> w::Features {
     let unified = adapter.get_info().backend == w::Backend::Metal;
     if unified {
-        adapter.features() & w::Features::MAPPABLE_PRIMARY_BUFFERS
+        adapter.features()
+            & (w::Features::MAPPABLE_PRIMARY_BUFFERS | crate::render::probe::STORAGE_READ)
     } else {
         w::Features::empty()
     }
