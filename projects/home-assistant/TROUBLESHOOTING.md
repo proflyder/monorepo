@@ -1,8 +1,9 @@
-# TROUBLESHOOTING — домашний сервер и станция
+# Troubleshooting: home server and station
 
-Текущая сеть: PVE Wi-Fi 4addr/WDS, Ethernet fallback. Факты — `../../docs/STATE.md`.
+Network: PVE Wi-Fi 4addr/WDS with Ethernet fallback
+(`../home/proxmox/wifi-uplink/README.md`). Facts: `../../docs/STATE.md`.
 
-## Wi-Fi на PVE
+## Wi-Fi on PVE
 
 ```bash
 systemctl status home-uplink wpa_supplicant@wlp4s0
@@ -12,14 +13,14 @@ ip -br addr
 bridge link
 ```
 
-- Должен быть ровно один physical uplink в `vmbr0`: `nic0` или `wlp4s0`.
-- Оба одновременно не подключать — петля.
-- `wlp4s0` в 4addr; без поддержки AP/драйвера VM потеряют L2.
-- После reboot проверить VM `.27/.28`, HA/MA/Grafana.
+- `vmbr0` must have exactly one physical uplink: `nic0` or `wlp4s0`. Both at
+  once make a loop.
+- `wlp4s0` runs in 4addr mode; without AP and driver support the VMs lose L2.
+- After a reboot, check VMs `.27`/`.28` and HA/MA/Grafana.
 
 ## `rtw88_8821ce: failed to send h2c command`
 
-Обычно firmware/regulatory или power-save. Проверить:
+Usually firmware, regulatory or power save:
 
 ```bash
 dmesg | grep -Ei 'rtw|8821|firmware'
@@ -27,7 +28,7 @@ iw dev wlp4s0 link
 iw dev wlp4s0 set power_save off
 ```
 
-Не переустанавливать PVE; сначала проверить профиль/AP/канал.
+Do not reinstall PVE; check the profile, AP and channel first.
 
 ## Secure Boot / DKMS
 
@@ -36,15 +37,15 @@ mokutil --sb-state
 dkms status
 ```
 
-Wi-Fi-модуль должен быть подписан MOK. Не удалять
-`/var/lib/shim-signed/mok/`. После обновления ядра:
+The Wi-Fi module must be signed with the MOK. Never delete
+`/var/lib/shim-signed/mok/`. After a kernel update:
 
 ```bash
 sudo dkms autoinstall
 sudo update-initramfs -u
 ```
 
-## HA/MA/Grafana не открываются
+## HA, MA or Grafana do not open
 
 ```bash
 curl -fsS -o /dev/null -w 'HA %{http_code}\n' http://192.0.2.28:8123/
@@ -53,55 +54,57 @@ curl -fsS -o /dev/null -w 'Grafana %{http_code}\n' \
   http://192.0.2.27:30300/api/health
 ```
 
-- HAOS VM running? `qm status 100` на PVE.
+- HAOS VM running? `qm status 100` on PVE.
 - K3s VM running? `qm status 101`; `mise run kubectl -- get pods -A`.
-- HTTPS ingress: `curl -k --resolve ha.home.example.com:443:<K3S_IP>` и
+- HTTPS ingress: `curl -k --resolve ha.home.example.com:443:<K3S_IP>` and
   `mise run kubectl -- -n traefik get ingressroute,certificate`.
-- Не путать `.27:8123` (закрыт) с `.28:8123`.
+- `.27:8123` is closed; HA is `.28:8123`.
 
-## Voice / Whisper / Piper
+## Voice, Whisper, Piper
 
 ```bash
 mise run kubectl -- -n home-assistant get pods
 ssh -F ~/.ssh/home-lab/config k3s
-curl -fsS http://127.0.0.1:10305/  # Wyoming
+curl -fsS http://127.0.0.1:10305/
 curl -fsS http://127.0.0.1:10200/
 curl -fsS http://127.0.0.1:8643/v1/models
 ```
 
-Проверить HA pipeline, `stt.onnx_asr`, `tts.piper`, voice
-`ru_puriso2-medium`. Голосовой прокси `8643` — только HAOS/K3s.
+The first two `curl` calls hit Wyoming. Check the HA pipeline, `stt.onnx_asr`,
+`tts.piper` and the voice `ru_puriso2-medium`. Voice proxy `8643` accepts only
+HAOS and K3s.
 
-## Колонка отвечает на wake красным, но не подключена к HA
+## The speaker answers the wake word in red but is not connected to HA
 
-Различать два случая: агент `conversation.assistant` в HA недоступен
-(проверить llama_cpp setup/voice proxy), либо сам `assist_satellite` unavailable.
-Во втором случае проверить IP станции, ESPHome 6053 и ADB/SSH с Mac и VM.
-Запись online в роутере сама по себе не доказывает, что станция отвечает в LAN.
+Two cases: the HA agent `conversation.assistant` is unavailable (check
+voice-proxy and agent-host), or the `assist_satellite` itself is unavailable.
+For the second, check the station IP, ESPHome 6053 and ADB/SSH from the Mac and
+the VM. An "online" entry in the router does not prove the station answers on
+the LAN.
 
-Без сети резервный BLE gateway открывается тремя короткими нажатиями mute
-или удержанием 5 с **на уже включённой станции**
-(`../station/ble-gateway/README.md`). Не делать factory reset.
+Without network, the backup BLE gateway opens with three short mute presses
+or a 5 s hold **on a station that is already on**
+(`../station/ble-gateway/README.md`). Do not factory reset.
 
-Если не отвечают ARP и все LAN-службы, а BLE provisioning даёт TIMEOUT —
-отключить питание на 20–30 с и включить без кнопок, дождаться HA и
-Sendspin, проверить wake/ответ. Pulsar не откатывать; диагностика —
+If ARP and every LAN service are silent and BLE provisioning times out, cut
+power for 20 to 30 s, power on without pressing buttons, wait for HA and
+Sendspin, test wake and answer. Do not roll Pulsar back; diagnostics:
 `../station/scripts/NETWORK-DIAGNOSTIC.md`.
 
-## Boot degraded / нет Ethernet
+## Slow boot or no Ethernet
 
-`systemd-networkd-wait-online` не должен блокировать boot при Wi-Fi.
-Если boot долгий — проверить `home-uplink`, `wpa_supplicant@wlp4s0`,
-`nic0` carrier. Ethernet не обязателен, но остаётся fallback.
+`systemd-networkd-wait-online` must not block boot on Wi-Fi. If boot is slow,
+check `home-uplink`, `wpa_supplicant@wlp4s0` and `nic0` carrier. Ethernet is
+optional but stays the fallback.
 
 ## Rollback
 
-- Wi-Fi uplink: остановить `home-uplink`, вернуть Ethernet в `vmbr0`.
-- HA/K3s: `../../docs/REBUILD.md`; не запускать второй writer.
+- Wi-Fi uplink: stop `home-uplink`, put Ethernet back into `vmbr0`.
+- HA/K3s: `../../docs/REBUILD.md`; never start a second writer.
 
-## Не делать
+## Never
 
-- Не подключать Ethernet и Wi-Fi одновременно в мост.
-- Не менять AP/драйвер без проверки отдельным MAC/DHCP/IPv6.
-- Не переустанавливать PVE при потере Wi-Fi — сначала консоль/профиль.
-- Не публиковать SSID/PSK/ключи.
+- Bridge Ethernet and Wi-Fi at the same time.
+- Change the AP or driver without a test from a separate MAC (DHCP, IPv6).
+- Reinstall PVE after losing Wi-Fi; use the console and the profile first.
+- Publish SSID, PSK or keys.

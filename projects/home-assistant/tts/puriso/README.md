@@ -1,45 +1,51 @@
-# Puriso через существующий Piper
+# Puriso on the existing Piper
 
-Фактический текущий статус — `../../../../docs/STATE.md`; команды — `../../../../docs/OPERATIONS.md`.
+Status: `docs/STATE.md`; commands: `docs/OPERATIONS.md`.
 
-Источник: https://huggingface.co/dhammagift/piper-ru-puriso
+Source: https://huggingface.co/dhammagift/piper-ru-puriso, checkpoint revision
+`4f826cf39157118a2854f0b825917c1f83a342e7`. The ONNX and ONNX JSON files are
+unchanged from that revision. Wyoming voice ID **`ru_puriso2-medium`**,
+language **`ru`**, 22050 Hz mono. It uses the stock Piper phonemizer; RUAccent
+is not needed to reproduce the sample the owner accepted.
 
-Checkpoint revision: `4f826cf39157118a2854f0b825917c1f83a342e7`. Файлы ONNX + ONNX JSON неизменны относительно этого revision. Voice ID в Wyoming — **`ru_puriso2-medium`**, язык **`ru`**. Sample rate 22050 Hz, mono. Используется штатный Piper phonemizer; RUAccent не добавлялся и не нужен для воспроизведения принятого пользователем сэмпла.
+Checkpoint licenses per the author: CC BY-NC-SA 4.0 and OpenRAIL-M.
+Attribution: Puriso voice by Dhamma.Gift, based on Piper ruslan and
+Supertonic M1. Model card: [MODEL_CARD.md](MODEL_CARD.md).
 
-Лицензии checkpoint по автору: CC BY-NC-SA 4.0 и OpenRAIL-M. Attribution: Puriso voice by Dhamma.Gift, based on Piper ruslan and Supertonic M1.
+## Installing the weights
 
-## Установка весов
-
-На том узле, где находится Piper data-dir:
+On the node that holds the Piper data dir:
 
 ```bash
 python3 projects/home-assistant/tools/tts-lab/install_puriso.py --data-dir /srv/k3s/volumes/piper
-```
-
-Скрипт скачивает только два файла с закреплённого revision, проверяет SHA256, не перезапускает сервисы. Если путь скрипта другой, передать его фактический путь. Проверка уже загруженных файлов без сети:
-
-```bash
 python3 projects/home-assistant/tools/tts-lab/install_puriso.py --data-dir /srv/k3s/volumes/piper --verify-only
 ```
 
-В private values Piper (K3s runtime):
-
-```text
-PIPER_VOICE=ru_puriso2-medium
-```
-
-После сохранения файлов и backup перезапустить только Deployment:
+The script downloads only the two files of the pinned revision, checks SHA256
+and restarts nothing; `--verify-only` checks downloaded files offline. In the
+Piper private values (K3s runtime) set `PIPER_VOICE=ru_puriso2-medium`, then
+after the files and a backup are in place restart only the Deployment:
 
 ```bash
 mise run kubectl -- -n home-assistant rollout restart deploy/piper
 ```
 
-В HA pipeline «Рикардо»: engine `tts.piper`, language `ru`, voice `ru_puriso2-medium`. Применять через UI/WebSocket API, не править работающую `.storage` вручную.
+In the HA pipeline «Рикардо»: engine `tts.piper`, language `ru`, voice
+`ru_puriso2-medium`. Apply through the UI or WebSocket API; never edit a live
+`.storage` by hand.
 
-Для явного `tts.speak`: `language: ru`, `options: {voice: ru_puriso2-medium}`. В будильнике сохранять ESPHome endpoint `media_player.iandeks_stantsiia_midi_media_player`.
+For an explicit `tts.speak`: `language: ru`, `options: {voice:
+ru_puriso2-medium}`. The alarm keeps the ESPHome endpoint
+`media_player.iandeks_stantsiia_midi_media_player`.
 
-## Откат к Irina
+## Rollback to Irina
 
-Вернуть в pipeline `tts_language: ru_RU`, `tts_voice: ru_RU-irina-medium`. В private values вернуть `PIPER_VOICE=ru_RU-irina-medium`, перезапустить Piper. В `alarm_announce` убрать новые `language/options` либо явно задать Irina с `ru_RU`; reload scripts. Веса Irina не удалять. Проверить local intent → TTS и конечное состояние спутника.
+Set the pipeline back to `tts_language: ru_RU`, `tts_voice:
+ru_RU-irina-medium`, set `PIPER_VOICE=ru_RU-irina-medium` in the private values
+and restart Piper. In `alarm_announce` remove the new `language/options` or set
+Irina with `ru_RU` explicitly, then reload scripts. Keep the Irina weights.
+Check a local intent through TTS and the satellite's final state.
 
-Откат не требует перезагрузки HA, станции или STT. Не восстанавливать целиком устаревшую `.env`/scripts.yaml из backup поверх чужих последующих изменений: применить точечные изменения либо сначала сравнить файлы.
+Rollback needs no HA, station or STT restart. Do not restore an old
+`.env`/`scripts.yaml` wholesale from a backup over later changes: apply the
+specific edits or diff first.

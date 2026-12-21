@@ -1,45 +1,45 @@
-# Observability проекта
+# Project observability
 
-Dashboard JSON лежит в `chart/dashboards/`; `chart/templates/dashboards.yaml`
-пакует каждый файл в ConfigMap с `grafana_dashboard: "1"` и папкой Home Assistant.
-LAN UI: `http://192.0.2.27:30300/` (NodePort `grafana-lan`); HTTPS
-`https://grafana.home.example.com/` (LAN/VPN, Traefik).
+Dashboard JSON lives in `chart/dashboards/`; `chart/templates/dashboards.yaml`
+packs each file into a ConfigMap with `grafana_dashboard: "1"` and the Home
+Assistant folder. LAN UI: `http://192.0.2.27:30300/` (NodePort `grafana-lan`);
+HTTPS: `https://grafana.home.example.com/` (LAN/VPN through Traefik).
 
-Release `ha-observability` устанавливается в namespace monitoring, Grafana sidecar
-читает ConfigMaps только из monitoring и provision’ит JSON. Имена Pod не нужны.
+Release `ha-observability` goes into namespace `monitoring`; the Grafana
+sidecar reads ConfigMaps only from `monitoring` and provisions the JSON. Flux
+reconciles the release together with Prometheus/Loki/Alloy: HelmRelease
+`ha-observability` in `projects/home/kubernetes/observability/manifests/` takes
+the chart from Git. Change dashboards by merging to `develop`; no manual
+`helm upgrade`. UI edits of provisioned dashboards are not saved, so edit the
+JSON. Datasource UIDs are `prometheus` and `loki`; dashboard UIDs are stable.
 
-В репозитории пять дашбордов: K3s VM (файл `nettop.json`), cluster, runtime voice endpoints, infrastructure logs и currency bot.
-`currency-bot.json` показывает `currency_bot_rate` (USD/RUB → KZT, buy/sell),
-job runs/failures, parse duration, Telegram send failures, HTTP requests по
-route/status, а Loki-панели — объём логов по `level` и ERROR-строки
-`{namespace="currency-bot"}`. Диапазон по умолчанию — `now-7d` под retention
-Loki. Datasource UIDs: `prometheus`, `loki`; dashboard UIDs
-стабильны, UI-изменения provisioned dashboard не сохраняются — менять JSON в Git.
+Five dashboards: the K3s VM (file `nettop.json`), cluster, runtime voice
+endpoints, infrastructure logs and the currency bot. `currency-bot.json` shows
+`currency_bot_rate` (USD/RUB to KZT, buy/sell), job runs and failures, parse
+duration, Telegram send failures, HTTP requests by route and status, plus Loki
+panels for log volume by `level` and ERROR lines of
+`{namespace="currency-bot"}`. Its default range is `now-7d` to match Loki
+retention.
 
-Release `ha-observability` (вместе с Prometheus/Loki/Alloy) reconciled Flux из
-этого каталога: HelmRelease `ha-observability` в
-`projects/home/kubernetes/observability/manifests/` берёт chart из Git.
-Dashboard меняются merge'ем в `develop`; `helm upgrade` вручную не нужен.
+Pinned Prometheus/Grafana, Loki and Alloy values:
+`projects/home/kubernetes/observability/values/`. Retention: Prometheus
+7d/12GB on a 20Gi PVC; Loki 7d on a 20Gi PVC with the Compactor on. That is
+not a hard disk quota; watch free space.
 
-Pinned values Prometheus/Grafana, Loki и Alloy — 
-`projects/home/kubernetes/observability/values/`. Composition/версии —
-`projects/home/kubernetes`.
-Retention: Prometheus 7d/12GB при PVC 20Gi; Loki 7d при PVC 20Gi и включённом
-Compactor. Это не жёсткая дисковая квота: следить за свободным местом.
+Alloy collects CRI logs of `kube-system`, `monitoring` and `currency-bot`,
+except its own pod. Redaction strips Bearer, `token=`, `password=`,
+`api_key=` and Telegram bot tokens (`<digits>:<35 chars>`);
+`projects/home-assistant/deploy/test_charts.py::AlloyPrivacy` checks the
+contract. Speech text, assistant requests and answers and private HA data are
+not collected. Adding a log source needs its own content review; the redaction
+regex alone is not enough.
 
-Alloy собирает CRI-логи kube-system/monitoring и `currency-bot`, исключая
-собственный Pod. Redaction вырезает Bearer/`token=`/`password=`/`api_key=`
-маркеры и Telegram bot token (`<digits>:<35 chars>`); контракт проверяется
-`projects/home-assistant/deploy/test_charts.py::AlloyPrivacy`.
-Тексты речи, запросы/ответы ассистентов и приватные данные HA не собираются.
-Расширение списка источников требует отдельной проверки содержимого, одной
-redaction regex недостаточно. Алерты уходят во внешний канал — Telegram через
-`k8s/home-assistant/assistant-telegram` (`token`, `owner_id`, личный бот
-ассистента; ответ на алерт цитатой уходит личному agent-host). Watchdog-пинг в heartbeat
-имеет таймаут вебхука 10 с, а стандартные алерты доставки Alertmanager
-исключают `integration="webhook"`; постоянные сбои пинга ловит
-`HeartbeatPingFailing`.
+Alerts go to Telegram through `k8s/home-assistant/assistant-telegram`
+(`token`, `owner_id`, the assistant's personal bot; a quote reply to an alert
+goes to the personal agent-host). The Watchdog ping to heartbeat has a 10 s
+webhook timeout, and the standard Alertmanager delivery alerts exclude
+`integration="webhook"`; persistent ping failures fire `HeartbeatPingFailing`.
 
-Приложения не обязаны иметь нативный `/metrics`: TCP availability собирается
-health exporter’ом, host/container state — node-exporter/kubelet/kube-state-metrics.
-STT/TTS/LLM latency не инструментирована (`docs/PENDING.md`).
+Applications need no native `/metrics`: the health exporter collects TCP
+availability, and node-exporter, kubelet and kube-state-metrics cover host and
+container state. STT/TTS/LLM latency is not instrumented (`docs/PENDING.md`).

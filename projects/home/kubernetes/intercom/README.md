@@ -1,49 +1,51 @@
-# intercom в K3s
+# intercom on K3s
 
-Сигналинг звонка телефон ↔ колонка; код и контракт —
+Call signalling between the phone and the speaker; code and contract:
 [`solutions/intercom`](../../../../solutions/intercom/README.md).
 
-- `manifests/intercom.yaml` — Deployment (1 реплика, `Recreate`: состояние
-  звонков in-memory), NodePort `${INTERCOM_NODE_PORT}`, пробы
+- `manifests/intercom.yaml`: Deployment (1 replica, `Recreate` because call
+  state is in memory), NodePort `${INTERCOM_NODE_PORT}`, probes run
   `intercom -healthcheck`.
-- `manifests/external-secrets.yaml` — `ExternalSecret/intercom`.
-- HTTPS-маршрут `intercom.<HOME_DOMAIN>` и NetworkPolicy `intercom-ingress`
-  принадлежат ingress-юниту (`../ingress/routes/`): LAN/VPN, pod CIDR,
-  kubelet probes.
+- `manifests/external-secrets.yaml`: `ExternalSecret/intercom`.
+- The HTTPS route `intercom.<HOME_DOMAIN>` and NetworkPolicy
+  `intercom-ingress` belong to the ingress unit (`../ingress/routes/`): LAN/VPN,
+  pod CIDR, kubelet probes.
 
-## Деплой
+## Deploy
 
-Flux (`Kustomization/app-intercom`) применяет `manifests/` из `develop`,
-образ `INTERCOM_IMAGE` — из `deploy/home-apps`. Секреты (`docs/SECRETS.md`):
+Flux (`Kustomization/app-intercom`) applies `manifests/` from `develop`; the
+`INTERCOM_IMAGE` comes from `deploy/home-apps`. Secrets (`docs/SECRETS.md`):
 
-- service-token для snapshot app-токенов — `scheduler-auth#service_token`;
-  ни legacy `token`, ни `app_tokens` интеркому не нужны;
-- `secret/k8s/home-assistant/intercom#station_token` (≥32 случайных байта, не
-  равен токену приложения);
+- the service token for the app token snapshot,
+  `scheduler-auth#service_token`; intercom needs neither the legacy `token`
+  nor `app_tokens`;
+- `secret/k8s/home-assistant/intercom#station_token` (at least 32 random
+  bytes, different from the app token);
 - `secret/k8s/flux-system/app-settings#INTERCOM_NODE_PORT`.
 
-NodePort фильтруется на узле `../scheduler/nft` (LAN/VPN и pod CIDR); после
-смены порта или сети переустановить фильтр. NodePort — аварийный путь на
-случай проблем с DNS/Traefik.
+The node filter `../scheduler/nft` restricts the NodePort (LAN/VPN and pod
+CIDR); reinstall it after a port or network change. The NodePort is the
+fallback when DNS or Traefik breaks.
 
-Откат — revert pins-коммита (при необходимости сначала
-`flux suspend kustomization/app-intercom`); ручного deploy-скрипта нет.
+Rollback: revert the pins commit (if needed, first
+`flux suspend kustomization/app-intercom`). There is no manual deploy script.
 
-## Клиенты
+## Clients
 
-Firebase Remote Config, JSON-параметр `home_connection`:
+Firebase Remote Config, JSON parameter `home_connection`:
 
 ```json
 {"intercomBaseUrl": "https://intercom.home.<home-suffix>"}
 ```
 
-Без `/v1`, без порта и без `/` в конце; через Traefik обязателен `https`,
-аварийный NodePort допускает `http`.
+No `/v1`, no port, no trailing `/`. Through Traefik `https` is required; the
+fallback NodePort allows `http`.
 
-`Watch` — долгий server-streaming Connect поверх HTTP/1.1: маршрут задаёт
-`flushInterval: 100ms`, Traefik — `writeTimeout: 0s`, `idleTimeout: 1800s`.
+`Watch` is a long server-streaming Connect call over HTTP/1.1: the route sets
+`flushInterval: 100ms`, Traefik sets `writeTimeout: 0s` and
+`idleTimeout: 1800s`.
 
-## Проверка
+## Checks
 
 ```bash
 TOKEN=$(tr -d '\r\n' < secrets/home/intercom.token)
@@ -54,5 +56,5 @@ curl -sS -N --http1.1 --max-time 120 -H "Authorization: Bearer $TOKEN" \
   "https://intercom.home.<home-suffix>/home.v1.IntercomService/Watch"
 ```
 
-`ListEndpoints` → `{}` или `{"endpoints":[...]}`; `Watch` держится до
-`--max-time` без `504`/обрыва через 60 с.
+`ListEndpoints` returns `{}` or `{"endpoints":[...]}`; `Watch` stays open
+until `--max-time` with no `504` and no drop at 60 s.

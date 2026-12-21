@@ -2,7 +2,7 @@
 
 [prometheus-pve-exporter](https://github.com/prometheus-pve/prometheus-pve-exporter)
 for Proxmox guest metrics (VM/CT status, CPU, memory, disk, uptime, onboot).
-It feeds `GET /v1/system/hosts` of `mcp-gateway` and the Android «Система» tab.
+It feeds `GET /v1/system/hosts` of `mcp-gateway` and the Android System tab.
 Host metrics (CPU, RAM, disk, temperature) stay on the PVE node exporter
 (`job="pve-node"`).
 
@@ -21,7 +21,7 @@ Host metrics (CPU, RAM, disk, temperature) stay on the PVE node exporter
   Service, so the PVE address never enters Git.
 - Flux Kustomization `pve-exporter` (`flux/cluster/apps.yaml`), `wait: false`:
   a missing token must not block the `observability` or `platform` reconcile;
-  without data the dashboard shows «нет данных» for guests.
+  without data the dashboard shows "no data" for guests.
 
 ## PVE API token (read-only)
 

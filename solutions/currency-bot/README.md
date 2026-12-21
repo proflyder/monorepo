@@ -17,9 +17,9 @@ deployment is described in
   IQR outliers per field and averages the best five quotes:
   - `sell` = lowest five (cheapest rate when you buy currency),
   - `buy` = highest five (best rate when you sell currency).
-  The `buy`/`sell` labels in the Telegram message are **deliberately inverted**
-  relative to the model: "Покупка" prints `sell`,
-  "Продажа" prints `buy`.
+  The Telegram labels are **deliberately inverted** relative to the model:
+  «Покупка» (purchase) prints `sell`, «Продажа» (sale) prints `buy`, as the
+  channel has always shown them. Every assistant tool keeps that mapping.
   A non-2xx response or a body larger than 10 MiB fails the job instead of
   being parsed. A non-positive or non-finite rate is skipped by the threshold
   check, so a broken historical row cannot produce a `+Inf` alert.
@@ -54,16 +54,14 @@ deployment is described in
   `sendMessage`.
 - **Time zone.** Schedules run in `TZ` (default `UTC`, any IANA zone).
 - **Manual trigger asymmetry (kept intentionally).** `POST /api/trigger`
-  (the assistant's `currency_check`) skips dedup reads and always send, but still write
-  `sent_alerts` and never save history. This can suppress the next scheduled
+  (the assistant's `currency_check`) skips dedup reads and always sends, but still writes
+  `sent_alerts` and never saves history. This can suppress the next scheduled
   alert until the rate leaves the re-alert band.
 - **One message formatter.** `domain::message::format` is the only renderer
   of the channel message. `GET /api/render` (the assistant's `/rates`) runs
   the same fetch and alert plan as the manual trigger and returns that text
   without sending, saving history or touching `sent_alerts`;
   `pipeline::tests` asserts the rendered text equals what the sender gets.
-- **Labels.** «Покупка» is the `sell` field and «Продажа» is `buy`, as the
-  channel has always shown them; every assistant tool keeps that mapping.
 
 ## Configuration
 
@@ -116,23 +114,7 @@ Auth is `Authorization: Bearer <API_TOKEN>` with a constant-time comparison.
 An unparseable `date`, `from` or `to` returns `400 Bad Request` with the usual
 error envelope and `errorCode=BAD_REQUEST`.
 
-Response shape:
-
-```json
-{"records":[{"timestamp":"2026-10-31T12:00:00Z",
-  "rates":{"usdToKzt":{"buy":485.5,"sell":487.2},
-           "rubToKzt":{"buy":4.85,"sell":4.92}}}],"totalCount":1}
-```
-
-```json
-{"timestamp":"2026-10-31T12:00:00Z",
- "rates":{"usdToKzt":{"buy":485.5,"sell":487.2},
-          "rubToKzt":{"buy":4.85,"sell":4.92}}}
-```
-
-```json
-{"message":"Currency rates updated and sent to Telegram successfully","executionTimeMs":123}
-```
+Response shapes are pinned by the goldens in `testdata/contract/`.
 
 Errors use the compatibility envelope (`timestamp`, `status`, `error`,
 `message`, `path`, `errorCode`, `service`, optional `details`). Trigger failures
@@ -165,12 +147,9 @@ JSON via `home-telemetry` to stdout (no files, no Promtail). Every line has
 
 ## Storage
 
-SQLite through the shared `home-sqlite` single-writer actor (WAL):
-
-- `currency_history(id, timestamp, usd_buy, usd_sell, rub_buy, rub_sell)`,
-  index on `timestamp`; `timestamp` is Unix milliseconds UTC.
-- `sent_alerts(id, pair, period, rate_type, level, direction, rate_at_alert,
-  change_percent)` with a unique index on `(pair, period, rate_type)`.
+SQLite through the shared `home-sqlite` single-writer actor (WAL): tables
+`currency_history` (timestamps in Unix milliseconds UTC) and `sent_alerts`
+(unique on `(pair, period, rate_type)`).
 
 ## Build and test
 

@@ -1,618 +1,420 @@
 # ha-bridge
 
-Исполнитель (executor) durable-планировщика `home.v1.SchedulerService` для
-Home Assistant. Забирает события из очереди `home`, вызывает allowlisted HA
-script и подтверждает доставку только после HTTP 2xx от Home Assistant.
+Home Assistant executors for the durable scheduler `home.v1.SchedulerService`.
+One crate `crates/ha-bridge`, three binaries (images via `rust_service_image`,
+each with `-healthcheck`):
 
-Владелец расписаний — scheduler; HA выполняет только звук (`alarm_start`,
-`schedule_announce`, `alarm_stop`). Мост не создаёт, не включает и не
-импортирует расписания. Домашний инстанс — `projects/home/kubernetes/scheduler/`.
+- `ha-bridge`: executor of queue `home` (alarms, reminders, timers);
+- `ha-control`: the catalog `GET /v1/catalog`, the station player API and the
+  executor of queue `control`;
+- `ha-scenario`: executor of queue `scenario`.
 
-## Состав
+`testdata/events/*.json`, `testdata/ledger/v1.json` and `testdata/catalog/**`
+are frozen golden vectors the Rust tests read as is. Home instance:
+`projects/home/kubernetes/scheduler/`.
 
-Один крейт `crates/ha-bridge`, три бинаря (образы `rust_service_image`, у
-каждого `-healthcheck`):
+## Boundaries
 
-- `ha-bridge` — исполнитель очереди `home` (будильники, напоминания, таймеры);
-- `ha-control` — каталог `GET /v1/catalog` и исполнитель очереди `control`;
-- `ha-scenario` — исполнитель очереди `scenario`.
+- The scheduler owns schedules, timers, occurrence state, lease/ack and
+  queues. The bridge stores no schedules and has no database.
+- Home Assistant performs only the side effect: ring, chime, TTS, stop.
+  Volume, source restore, media player and TTS stay in HA/Pulsar.
+- The phone only manages server state; it is not an executor and owns no
+  alarms.
+- The bridge talks only to the scheduler domain API. No MCP, no LLM, no
+  assistant integration; MCP is the shared `solutions/mcp-gateway`.
+- `ha-bridge` has no listening port and no unauthenticated entry point.
+- Never run a second executor on the same schedules. Rollback: stop the bridge
+  (leases expire and unacked events come back), bring back the previous
+  executor, stop the current sound if needed. Keep the ledger; it only
+  suppresses repeats.
 
-`testdata/events/*.json`, `testdata/ledger/v1.json` и `testdata/catalog/**` —
-замороженные golden-векторы; Rust-тесты читают их без изменений.
-
-## Границы
-
-- Планировщик владеет расписаниями, таймерами, occurrence state, lease/ack и
-  очередями. Мост не хранит расписание и не имеет собственной БД.
-- Home Assistant выполняет только side effect: звонок, chime, TTS, stop.
-  Громкость, restore source, media player и TTS остаются в HA/Pulsar.
-- Телефон — только управление состоянием на сервере; он не является
-  исполнителем и не владеет будильниками.
-- Мост говорит только с доменным scheduler API. В нём нет MCP, LLM,
-  интеграции с ассистентом и входящего HTTP. MCP для ассистентов и других проектов —
-  общий `solutions/mcp-gateway`, а не MCP внутри моста.
-- Нет слушающего порта и нет неаутентифицированной входящей точки.
-
-## Схема
+## ha-bridge: alarms, reminders, timers
 
 ```text
 scheduler (SQLite durable outbox)
   │  Connect JSON POST /home.v1.SchedulerService/ListDueEvents  (queue="home")
-  │  Authorization: Bearer <scheduler token>
+  │  Authorization: Bearer <scheduler service token>
   ▼
-ha-bridge (этот solution)  ──►  Home Assistant REST
+ha-bridge  ──►  Home Assistant REST
   │  POST /api/services/script/turn_on          (Bearer <HA token>)
   │  entity_id: script.<configured>
   │  variables: label/kind/message/chime/event_id/source_id
   ▼
 Connect JSON POST /home.v1.SchedulerService/AckEvent
-  DELIVERED только после 2xx от HA; FAILED только для неисполнимых событий
+  DELIVERED only after a 2xx from HA; FAILED only for events that can never run
 ```
 
-Цикл execute-режима:
+Loop in execute mode:
 
-1. `ListDueEvents(consumer_id, queue, lease_seconds, limit)` — ровно одна
-   ограниченная пачка; очередь всегда задана явно.
-2. События одной пачки упорядочиваются по source, затем по `due_unix`; при
-   одинаковом due `STOP` выполняется раньше `FIRE`. Обработка последовательная.
-3. Для каждого события: проверка allowlist, опциональная проверка локального
-   receipt-ledger, вызов HA, запись ledger, затем `AckEvent`.
-4. `BRIDGE_POLL_INTERVAL` (по умолчанию 1 s) между пачками; при ошибке
-   лизинга — экспоненциальный backoff до `BRIDGE_MAX_BACKOFF`.
+1. `ListDueEvents(consumer_id, queue, lease_seconds, limit)`: one bounded
+   batch, always with an explicit queue (an empty queue means all queues, so
+   the bridge never sends one).
+2. Within a batch, events are ordered by source, then `due_unix`; with equal
+   due, `STOP` runs before `FIRE`. Processing is sequential.
+3. Per event: allowlist check, optional receipt ledger check, HA call, ledger
+   write, then `AckEvent`.
+4. `BRIDGE_POLL_INTERVAL` (default 1 s) between batches; lease errors back off
+   exponentially up to `BRIDGE_MAX_BACKOFF`.
 
-Snooze создаёт на сервере отложенный `FIRE`; STOP приходит как control event с
-`action=STOP`. Мост **не вызывает** `alarm_snooze`: snooze полностью принадлежит
-планировщику, иначе появилось бы второе расписание в HA.
-
-`alarm_stop` в HA глобальный, поэтому STOP разрешён только для alarm-события,
-чей `source_id`, occurrence и due-порядок совпадают с активным alarm, который
-запустил этот мост. Активный source вместе с `occurrence_unix` и `due_unix`
-FIRE хранится в receipt-ledger (`activeAlarm`) и восстанавливается после
-рестарта. Поздний STOP от старой occurrence или от времени раньше активного
-FIRE (например, после snooze re-fire) не останавливает новый звонок; сравнение
-идёт только по значениям scheduler, не по wall-clock моста. Timer/reminder STOP
-не вызывает HA: announce — one-shot, и глобальный stop мог бы оборвать чужой
-будильник. Такие события подтверждаются `ACK_OUTCOME_SKIPPED` с безопасной причиной.
-
-### Очереди
-
-- `BRIDGE_QUEUE` по умолчанию `home`: будильники, напоминания, таймеры.
-- События `SOURCE_KIND_TASK` (generic tasks, `EnqueueTask`) не являются
-  действием HA. Мост не запрашивает очередь `tasks`; значение `BRIDGE_QUEUE=tasks`
-  отклоняется при старте. Если task-событие всё же придёт в `home`, оно
-  завершается `ACK_OUTCOME_FAILED` без вызова HA.
-- Пустая очередь в `ListDueEventsRequest` означает «все очереди», поэтому мост
-  никогда не отправляет пустое значение.
-
-### Маппинг событий
-
-| Событие | Script (по умолчанию) | Variables |
+| Event | Script (default) | Variables |
 | --- | --- | --- |
 | `FIRE`, `SOURCE_KIND_ALARM` | `alarm_start` | `label`, `kind`, `event_id`, `source_id` |
 | `FIRE`, `SOURCE_KIND_TIMER` / `REMINDER` | `schedule_announce` | `message`, `chime=true`, `label`, `kind`, `event_id`, `source_id` |
-| `STOP`, alarm, source = активный alarm этого моста | `alarm_stop` | `reason=scheduler_stop`, `label`, `kind`, `event_id`, `source_id` |
-| `STOP`, alarm, другой/неизвестный source | — | `ACK_OUTCOME_SKIPPED`, HA не вызывается |
-| `STOP`, timer/reminder | — | `ACK_OUTCOME_SKIPPED`: one-shot announce нельзя безопасно остановить глобальным stop |
-| `TASK`, `SCENARIO`, неизвестный kind/action, чужая queue | — | `ACK_OUTCOME_FAILED`, HA не вызывается |
+| `STOP`, alarm, source is this bridge's active alarm | `alarm_stop` | `reason=scheduler_stop`, `label`, `kind`, `event_id`, `source_id` |
+| `STOP`, alarm, other or unknown source | none | `ACK_OUTCOME_SKIPPED` |
+| `STOP`, timer/reminder | none | `ACK_OUTCOME_SKIPPED`: a one-shot announce cannot be stopped safely with a global stop |
+| `TASK`, `SCENARIO`, unknown kind/action, foreign queue | none | `ACK_OUTCOME_FAILED` |
 
-`schedule_announce` — существующий HA script с полями `message` и `chime`
-(`projects/home-assistant/ha-voice/scripts.yaml`). `alarm_start`/`alarm_stop`
-там же. Имена переопределяются; никакой runtime-контракт, кроме этих трёх
-полей, не подразумевается.
+The scripts live in `projects/home-assistant/ha-voice/scripts.yaml`; their
+names are configurable and nothing beyond these fields is assumed. An event
+never chooses a service or entity: the script comes only from config.
+`payload_json` (up to 16 KiB) is not read today; any future executor must treat
+it as data, never as a service or entity choice. `schedule_announce` has
+`mode: restart`, so a new announce replaces the previous one.
 
-Событие никогда не выбирает service/entity: script берётся только из
-конфигурации. `payload_json` (proto `string`, ≤16 KiB) сегодня не читается и
-не влияет на исполнение; любой будущий executor обязан трактовать его как
-данные, а не как выбор service/entity.
+Snooze creates a delayed `FIRE` on the server and STOP arrives as a control
+event. The bridge **never calls** `alarm_snooze`: snooze belongs to the
+scheduler, otherwise HA would hold a second schedule.
 
-`alarm_stop` — глобальный stop для активного звонка; это согласуется с моделью
-«одна активная occurrence на исполнителя». `schedule_announce` имеет
-`mode: restart`, поэтому новый announce заменяет предыдущий.
+`alarm_stop` in HA is global, so STOP is allowed only for an alarm event whose
+`source_id`, occurrence and due order match the active alarm this bridge
+started. The active source with the FIRE's `occurrence_unix` and `due_unix`
+is kept in the receipt ledger (`activeAlarm`) and restored after a restart. A
+late STOP from an old occurrence, or from before the active FIRE (e.g. after a
+snooze re-fire), does not stop the new ring; comparisons use scheduler values
+only, never the bridge's wall clock.
 
-## Конфигурация
+`SOURCE_KIND_TASK` events (generic tasks) are not HA actions: the bridge never
+leases `tasks` (`BRIDGE_QUEUE=tasks` is rejected at start), and a task event in
+`home` ends as `ACK_OUTCOME_FAILED` without an HA call.
 
-Все значения читаются из окружения. Токены — только через env или файл; файл
-имеет приоритет. Значения токенов никогда не логируются.
+### Delivery semantics
 
-| Переменная | Обяз. | По умолчанию | Смысл |
-| --- | --- | --- | --- |
-| `HA_URL` | да | — | База HA, `http(s)://host:port`, без credentials/query |
-| `SCHEDULER_ENDPOINT` | да | — | База scheduler; допускается суффикс `/home.v1.SchedulerService` |
-| `SCHEDULER_SERVICE_TOKEN` / `SCHEDULER_SERVICE_TOKEN_FILE` | да | — | service-token для scheduler (без fallback) |
-| `HA_TOKEN` / `HA_TOKEN_FILE` | в execute | — | Bearer для HA; в dry-run опционален |
-| `BRIDGE_CONSUMER_ID` | да | — | Стабильный id `[A-Za-z0-9._-]{1,64}` |
-| `BRIDGE_QUEUE` | нет | `home` | Очередь; `tasks` запрещена |
-| `BRIDGE_EXECUTE` | нет | `false` | `true` включает lease/execute/ack |
-| `BRIDGE_BATCH_SIZE` | нет | `10` | 1..200 |
-| `BRIDGE_LEASE_SECONDS` | нет | `300` | 1..3600; должен покрывать бюджет пачки |
-| `BRIDGE_POLL_INTERVAL` | нет | `1s` | Пауза между пачками (быстрый STOP для интерактивного управления) |
-| `BRIDGE_MAX_BACKOFF` | нет | `5m` | Потолок backoff |
-| `BRIDGE_HA_TIMEOUT` | нет | `10s` | Таймаут одного вызова HA |
-| `BRIDGE_SCHEDULER_TIMEOUT` | нет | `10s` | Таймаут одного RPC |
-| `BRIDGE_MAX_ATTEMPTS` | нет | `10` | Предел попыток для 401/403 до `ACK_OUTCOME_FAILED` |
-| `BRIDGE_ALARM_SCRIPT` | нет | `alarm_start` | Script для FIRE alarm |
-| `BRIDGE_ANNOUNCE_SCRIPT` | нет | `schedule_announce` | Script для FIRE timer/reminder |
-| `BRIDGE_STOP_SCRIPT` | нет | `alarm_stop` | Script для STOP |
-| `BRIDGE_LEDGER_PATH` | нет | — | JSON-ledger; без него dedupe только в памяти процесса |
-| `HA_CA_FILE` | нет | — | Дополнительный CA для приватного TLS HA |
-| `SCHEDULER_CA_FILE` | нет | — | Дополнительный CA для приватного TLS scheduler |
+- **At least once.** `ACK_OUTCOME_DELIVERED` only after a 2xx from HA. The ACK
+  does not clear the active occurrence; STOP/snooze stay available while the
+  window is open.
+- Transient errors (network, timeout, 5xx, 429, 408) are not acked: the lease
+  expires and the event comes again.
+- Structural HA 4xx (400/404/405/409/422) give `ACK_OUTCOME_FAILED` with a
+  short detail; retrying will not help until config changes.
+- 401/403 retry up to `BRIDGE_MAX_ATTEMPTS`, then `ACK_OUTCOME_FAILED`, so a
+  wrong token does not loop forever.
+- The local receipt ledger (`BRIDGE_LEDGER_PATH`) reduces duplicates: a
+  redelivered event already in the ledger is acked without calling HA. The same
+  file atomically stores `activeAlarm`. Writes are atomic (`temp` + `fsync` +
+  `rename`). This is **not** exactly-once: a crash between the HA side effect
+  and the ledger write, or between ledger and ACK, repeats. The ledger is not a
+  source of truth; it keeps event ids and metadata for 30 days, up to 20,000
+  entries. Without the file the marker lives only in memory.
+- One consumer per queue; the bridge does not coordinate with other instances.
+- STOP/FIRE order is guaranteed only within one batch and one source; across
+  batches there can be a race, which is why `BRIDGE_POLL_INTERVAL` matters for
+  an interactive STOP. A STOP for an alarm not yet started is skipped and does
+  not silence a later FIRE.
+- One global audio channel: one active alarm is tracked. A second alarm
+  overwrites the marker, and the first one's STOP is then safely skipped. After
+  a crash between the HA call and the ledger write the marker may be missing;
+  that STOP is skipped and the sound has to be stopped in HA by hand.
 
-`BRIDGE_LEASE_SECONDS` проверяется при старте: он должен быть больше
-`batch_size × (HA timeout + scheduler timeout + 1s) + 15s`. Иначе мост
-завершается с ошибкой, не начиная лизинг.
+### Configuration
 
-Пример (LAN):
+Required: `HA_URL` (no credentials or query), `SCHEDULER_ENDPOINT` (a
+`/home.v1.SchedulerService` suffix is allowed),
+`SCHEDULER_SERVICE_TOKEN[_FILE]` (no fallback), `HA_TOKEN[_FILE]` (in execute
+mode), `BRIDGE_CONSUMER_ID` (`[A-Za-z0-9._-]{1,64}`). A `_FILE` wins over the
+inline value; token values are never logged. `BRIDGE_EXECUTE=true` enables
+lease/execute/ack; the default is a dry run that only calls `GetStatus` and,
+with a token, `GET /api/`. Optional: `BRIDGE_LEDGER_PATH`, `HA_CA_FILE`,
+`SCHEDULER_CA_FILE`, script names, batch size, timeouts; see `--help`.
 
-```bash
-export HA_URL=http://192.0.2.28:8123
-export SCHEDULER_ENDPOINT=http://192.0.2.27:8098
-export SCHEDULER_SERVICE_TOKEN_FILE=/etc/ha-bridge/scheduler.token
-export HA_TOKEN_FILE=/etc/ha-bridge/ha.token
-export BRIDGE_CONSUMER_ID=ha-bridge-home
-```
+`BRIDGE_LEASE_SECONDS` (default 300) is checked at start: it must exceed
+`batch_size × (HA timeout + scheduler timeout + 1s) + 15s`, otherwise the
+bridge exits before leasing.
 
-TLS-проверка всегда включена. URL с `user:pass@` отклоняется, редиректы
-отключены (`redirect::Policy::none()`), поэтому Bearer не уходит на
-чужой хост, а 3xx считается ошибкой.
+TLS verification is always on. URLs with `user:pass@` are rejected and
+redirects are off (`redirect::Policy::none()`), so the bearer never goes to
+another host and a 3xx is an error.
 
-## Запуск
+`SIGINT`/`SIGTERM` stop leasing; interrupted events are not acked and come
+back when the lease expires.
 
-Dry-run (по умолчанию; только `GetStatus` и, при наличии токена, `GET /api/`):
-
-```bash
-cargo run -p ha-bridge
-```
-
-Execute:
-
-```bash
-BRIDGE_EXECUTE=true \
-BRIDGE_LEDGER_PATH=/var/lib/ha-bridge/ledger.json \
-cargo run -p ha-bridge
-```
-
-Проверки и golden-векторы:
-
-```bash
-cargo test -p ha-bridge
-cargo clippy -p ha-bridge --all-targets -- -D warnings
-```
-
-Bazel:
-
-```bash
-bazel build //solutions/ha-bridge/...
-bazel test //solutions/ha-bridge/...
-```
-
-Остановка — `SIGINT`/`SIGTERM`: мост прекращает лизинг, не подтверждает
-прерванные события, и они возвращаются после истечения lease.
-
-## Семантика доставки
-
-- Доставка **at-least-once**. `ACK_OUTCOME_DELIVERED` отправляется только после 2xx от
-  HA. Ответ scheduler ACK не очищает активную occurrence — STOP/snooze остаются
-  доступны, пока окно активно.
-- Транзиентные ошибки (сеть, timeout, 5xx, 429, 408) не подтверждаются: lease
-  истекает, событие приходит снова. Backoff применяется к ошибкам лизинга.
-- Структурные 4xx HA (400/404/405/409/422) → `ACK_OUTCOME_FAILED` с коротким detail:
-  повтор не поможет до изменения конфигурации.
-- 401/403 → повтор до `BRIDGE_MAX_ATTEMPTS`, затем `ACK_OUTCOME_FAILED` (граница, чтобы
-  не крутиться бесконечно при неверном токене).
-- Локальный receipt-ledger (`BRIDGE_LEDGER_PATH`) уменьшает дубли: повторно
-  доставленное событие с записью в ledger подтверждается без вызова HA. Тот же
-  файл атомарно хранит `activeAlarm`, поэтому STOP после рестарта не теряет
-  активный source. Без файла (in-memory fallback) marker живёт только в
-  процессе.
-  Запись — атомарная (`temp` + `fsync` + `rename`). Это **не** exactly-once:
-  падение между side effect в HA и записью ledger или между ledger и ACK даёт
-  повтор. Ledger не является источником истины.
-- Один потребитель на очередь: мост не координируется с другими экземплярами.
-  Параллельные исполнители для одних и тех же событий не поддерживаются.
-- Порядок STOP/FIRE гарантируется только внутри одной пачки и одного source.
-  Между пачками возможна гонка; для интерактивного STOP важен `BRIDGE_POLL_INTERVAL`.
-  STOP для ещё не запущенного alarm пропускается и не глушит последующий FIRE.
-  Для той же recurring occurrence STOP с due раньше активного FIRE (после snooze)
-  пропускается; актуальный STOP с более поздним due разрешён.
-- Один глобальный аудиоканал: одновременно отслеживается один активный alarm.
-  Второй alarm перезаписывает marker; STOP первого после этого безопасно
-  пропускается. После падения между вызовом HA и записью ledger marker может
-  отсутствовать — STOP тогда пропускается, звук останавливается вручную в HA.
-
-## Тесты
-
-Тесты не обращаются к живому scheduler, HA или устройству.
-Процессный E2E (реальные бинарники, fake HA на loopback, временные SQLite и
-ledger) — `projects/home/e2e/scheduler_smoke.py`; живой звук и cutover он не
-проверяет.
-
-## Rollback
-
-Второго исполнителя на одних расписаниях держать нельзя. Откат: остановить
-мост (lease истечёт, неподтверждённые события вернутся), вернуть прежний
-исполнитель, при необходимости остановить текущий звук. Ledger сохранить: он
-лишь подавляет повторы.
-
-## Ограничения
-
-- Нет exactly-once и нет распределённой блокировки между экземплярами.
-- Глобальный `alarm_stop` останавливает текущий звонок целиком; отдельного
-  per-source stop в HA нет. Мост ограничивает его активным alarm-marker, но
-  второй одновременный alarm не поддерживается.
-- STOP timer/reminder не останавливает уже проигранный one-shot announce;
-  событие закрывается как `ACK_OUTCOME_SKIPPED`, backend-состояние при этом
-  отменяется.
-- Ledger хранит только event id и метаданные; ретенция 30 дней, предел 20 000
-  записей.
-- Generic tasks (`EnqueueTask`) и recurring task schedules не исполняются.
-- Нет MCP, LLM, уведомлений на телефон и импорта расписаний.
-
-## ha-control: каталог устройств и сценариев для телефона
-
-`ha-control` — **отдельный** бинарь того же крейта (`cargo run -p ha-bridge --
---bin ha-control`, Bazel `//solutions/ha-bridge/crates/ha-bridge:ha-control`). Алармовый `ha-bridge`
-остаётся без listener и без изменений поведения; `ha-control` решает другую
-задачу: дать телефону список управляемых сценариев и устройств и исполнить
-команды, которые телефон кладёт в планировщик.
+## ha-control: device and scenario catalog for the phone
 
 ```text
-phone ── GET  /v1/catalog ─────────────► ha-control ── /api/states, /api/template ─► HA   (только чтение)
+phone ── GET  /v1/catalog ─────────────► ha-control ── /api/states, /api/template ─► HA   (read only)
 phone ── EnqueueTask(queue=control) ───► scheduler ◄── ListDueEvents ──── ha-control (execute)
                                                        └─ POST /api/services/<domain>/<service> ─► HA
 ```
 
-### Каталог собирается по факту из Home Assistant
+### The catalog is discovered from HA
 
-Никакого списка сущностей на сервере нет. При каждом запросе (кэш `CONTROL_CACHE_TTL`,
-3 s) `ha-control` читает из HA:
+There is no entity list on the server. On each request (cache
+`CONTROL_CACHE_TTL`, 3 s) `ha-control` reads from HA: entities of domains
+`light`, `switch`, `button`, `scene`, `script` with name, icon and state
+(`/api/states`); the HA area (`area_name()` via `/api/template`); hidden
+entities (`is_hidden_entity()`, left out); labels (`label_entities()`); the
+device (`device_id()` and `device_attr(..., 'name_by_user')` or `name`); and
+the entity category from the WebSocket entity registry. New devices, renames,
+room moves, hiding and labels are picked up without server or app changes.
 
-- сущности домена `light`, `switch`, `button`, `scene`, `script` с `friendly_name`,
-  `icon` и состоянием (`/api/states`);
-- **комнату** — HA area сущности (`area_name()` через `/api/template`);
-- **скрытые** сущности (`is_hidden_entity()`): всё, что скрыто в HA, не попадает в каталог;
-- **метки** — какие скрипты помечены ролью «сценарий» и какая сущность помечена
-  ролью «профиль» (`label_entities()`);
-- **устройство** — `device_id()` и имя устройства (`device_attr(..., 'name_by_user')`
-  или `name`) через `/api/template`; **категория сущности** — из WebSocket
-  реестра сущностей (`config/entity_registry/list`, см. ниже).
+Rules, not lists:
 
-Правила, а не списки:
-
-| Что | Правило |
+| What | Rule |
 | --- | --- |
-| `light`, `switch` | показываются все; скрытые в HA (`hidden`) и попавшие под `CONTROL_EXCLUDE` — нет |
-| `button` | вид `button`, единственное действие `press`; подходит для одноразовых команд (заблокировать/разблокировать ПК) |
-| `switch` с меткой профиля | вид `profile`: селектор профиля ассистента, всегда первым в каталоге |
-| `scene` | показываются все (сцена — пользовательский пресет по определению); `hidden`/`CONTROL_EXCLUDE` действуют |
-| `script` | **только с меткой роли «сценарий»**: HA label с id `scenario` (`CONTROL_SCENARIO_LABEL`) |
-| действие `speak` | синтетическая запись `action.station_speak` (`kind: "action"`) появляется, только если в HA есть `script.speak_text`; device/room — от сущности `assist_satellite` |
-| иконка, area, имя | только отображение; на то, что показывать, не влияют |
-| `CONTROL_EXCLUDE=glob,glob` | `path.Match`-маски по entity id, например `switch.*_child_lock` |
-| `CONTROL_TOGGLES` | JSON-массив синтетических бинарных элементов: `state` (датчик on/off), `on`/`off` (кнопки или переключатели), необязательный `visibleWhen: {entry, state}` |
+| `light`, `switch` | all, except hidden in HA and `CONTROL_EXCLUDE` matches |
+| `button` | kind `button`, one action `press`; for one-off commands (lock/unlock the PC) |
+| `switch` with the profile label | kind `profile`: the assistant profile selector, always first |
+| `scene` | all (a scene is a user preset by definition); hidden/exclude apply |
+| `script` | **only with the scenario role label**: HA label id `scenario` (`CONTROL_SCENARIO_LABEL`) |
+| `speak` action | synthetic entry `action.station_speak` (`kind: "action"`), present only while HA has `script.speak_text`; device and room from the `assist_satellite` entity |
+| icon, area, name | display only; never decide what is shown |
+| `CONTROL_EXCLUDE=glob,glob` | entity id masks, e.g. `switch.*_child_lock` |
+| `CONTROL_TOGGLES` | JSON array of synthetic binary items: `state` (an on/off sensor), `on`/`off` (buttons or switches), optional `visibleWhen: {entry, state}` |
 
-`CONTROL_TOGGLES` заменяет пару кнопок одной записью `switch` с действиями
-`turn_on`/`turn_off`: например, `toggle.komp_lock` слушает
-`binary_sensor.komp_razblokirovan` (on = разблокирован, поэтому плитка «Блокировка»
-включена при `off`), а `turn_on`/`turn_off` нажимают
-`button.komp_lock`/`button.komp_unlock`. Исходные кнопки из каталога исчезают.
-`visibleWhen` заставляет клиент скрывать элемент, пока указанная запись не в
-нужном состоянии (`on`/`off`).
+`CONTROL_TOGGLES` replaces a pair of buttons with one `switch` entry with
+`turn_on`/`turn_off`. For example `toggle.komp_lock` follows
+`binary_sensor.komp_razblokirovan` (on = unlocked, so the lock tile is on when
+it is `off`) and presses `button.komp_lock`/`button.komp_unlock`; the original
+buttons disappear from the catalog. `visibleWhen` makes the client hide the
+item until the named entry is in the given state.
 
-Кнопки и другие сущности без entity-registry device (шаблонные сущности HA)
-клиент группирует по общему префиксу entity id: `switch.komp` — базовая
-сущность, `button.komp_lock`/`button.komp_unlock` попадают в настройки того же
-устройства «Комп». Группировка требует совпадения комнаты и наличия базовой
-сущности с точным локальным id (`komp`).
+The client groups buttons and other entities without a registry device
+(template entities) by shared entity id prefix: `switch.komp` is the base,
+`button.komp_lock`/`button.komp_unlock` go into the same device's settings.
+This needs the same room and a base entity with the exact local id (`komp`).
 
-Что значит метка `scenario`: «сценарий, который я запускаю лично». Это доменная роль,
-а не имя клиента: тот же смысл может использовать приложение, голос или MCP-gateway. Почему именно метка. Скрипты в HA — смесь пользовательских сценариев и
-инфраструктуры (будильники, RPC-обёртки, музыкальные действия), а нативного признака
-«это моё» у скрипта нет: *Expose to Assist* — голосовой концепт (в нём уже есть
-музыкальные действия), иконка и категория — оформление, `fields`/`mode` — техническое.
-Единственное, что выражает намерение пользователя, — явная метка. Метки в HA
-поддерживаются нативно у любой сущности с записью в реестре, в том числе у скриптов
-(у них есть `unique_id` и реестровая запись); проставляются в UI (Настройки → Области, метки и
-зоны → Метки → создать метку **Scenario**, затем *Метки* в настройках скрипта) или
-через entity registry API. В YAML метку не задать — она хранится в реестре.
+**Why a label for scenarios.** HA scripts mix user scenarios with
+infrastructure (alarms, RPC wrappers, music actions), and a script has no
+native "this is mine" flag: Expose to Assist is a voice concept (music actions
+are already exposed), icon and category are decoration, `fields`/`mode` are
+technical. Only an explicit label states the user's intent. Labels are native
+for any registry entity, scripts included; set them in the UI (Settings,
+Areas, labels and zones, Labels, create **Scenario**, then assign it in the
+script's settings) or through the entity registry API. YAML cannot set a
+label. The `scenario` label means "a scenario I run myself"; it is a domain
+role, not a client name, so the app, voice or MCP can share it.
 
-Что значит метка `voice_profile`: «эта `switch`-сущность задаёт именованный профиль
-ассистента». Каталог отдаёт её как `kind: "profile"` — не как устройство: приложение
-закрепляет её над сценариями, не показывает в фильтрах и счётчиках устройств и
-рисует сегментированным переключателем вместо строки-выключателя. Состояние остаётся
-обычным `on`/`off` HA-switch: **`on` = второй (рабочий) профиль, `off` = профиль по
-умолчанию (личный)**, команды — те же `turn_on`/`turn_off`, никаких новых RPC. Источник
-истины — сама сущность в HA (например template switch над `input_select`); `ha-control`
-её не дублирует. Метка ставится так же, как `scenario` (создать метку **Voice
-profile** с id `voice_profile` и назначить её переключателю), либо задаётся другой id
-через `CONTROL_PROFILE_LABEL`. Без метки сущность остаётся обычным устройством —
-поведение каталога не меняется.
+**The `voice_profile` label** marks a `switch` that selects a named assistant
+profile. The catalog returns it as `kind: "profile"`, not a device: the app
+pins it above scenarios, leaves it out of device filters and counters and draws
+a segmented control. State stays a plain HA switch: **`on` is the second
+(work) profile, `off` the default (personal)**, with the same
+`turn_on`/`turn_off`. The HA entity (e.g. a template switch over an
+`input_select`) is the source of truth. Another id can be set with
+`CONTROL_PROFILE_LABEL`; without the label it stays a normal device.
 
-### Устройства, заголовки и служебные сущности
+### Devices, titles and setting entities
 
-Записи каталога остаются плоскими (одна сущность HA — одна запись), но несут
-`device_id` и `device`, поэтому клиент группирует их по устройству сам.
-`friendly_name` в HA — это `<имя устройства> <имя сущности>`; заголовок каталога
-отрезает префикс устройства, затем ведущие разделители (`*`, `-`, `:` и т. п.) и
-лишние пробелы. Если после этого ничего не осталось, заголовком становится имя
-устройства; сущность без устройства или без префикса сохраняет своё имя.
+Entries stay flat (one HA entity per entry) but carry `device_id` and
+`device`, so the client groups by device. HA's `friendly_name` is
+`<device name> <entity name>`; the catalog title drops the device prefix,
+leading separators (`*`, `-`, `:` …) and extra spaces. If nothing is left, the
+title is the device name; an entity without a device or prefix keeps its name.
 
-`role` различает основные сущности и служебные настройки устройства:
+`role` separates main entities from device settings:
 
-- `setting` — HA `entity_category` `config` или `diagnostic` (например
-  переключатели колонки `Clock`/`Wake`/`Microphone`);
-- `setting` — также `switch`-сущность без категории (`entity_category: null`),
-  если у того же устройства есть сущность домена `light` **и** интеграция не
-  размечает на этом устройстве ни одной категории `config`/`diagnostic`:
-  у Yeelight лампа — это управление, а `delay-off`/`pomodoro`/`save-state`/
-  `*_enable` — её настройки, хотя HA отдаёт для них `null`. Если интеграция
-  категории размечает (как колонка), реестр авторитетен: у «Яндекс Станция
-  Миди» есть light `Ring`, но `Microphones` и `Clock display` с `null`
-  остаются основными;
-- `primary` — всё остальное (у колонки `mute_microphones`, `clock_display` и
-  подобные остаются основными);
-- пусто — реестр не прочитался: роль неизвестна, сущности не теряются.
+- `setting`: HA `entity_category` `config` or `diagnostic` (e.g. the speaker's
+  `Clock`/`Wake`/`Microphone` switches);
+- `setting` also for an uncategorised `switch` when the same device has a
+  `light` entity **and** the integration marks no `config`/`diagnostic`
+  category on that device. For Yeelight the lamp is the control and
+  `delay-off`/`pomodoro`/`save-state`/`*_enable` are its settings, though HA
+  reports `null`. Where the integration does mark categories (the speaker),
+  the registry is authoritative: the speaker has a `Ring` light, yet
+  `Microphones` and `Clock display` with `null` stay primary;
+- `primary`: everything else;
+- empty: the registry could not be read; the role is unknown and nothing is
+  dropped.
 
-Служебные сущности не удаляются из каталога: клиент решает, показывать ли их
-отдельной группой.
+Setting entities stay in the catalog; the client decides whether to show them
+as a separate group.
 
-Категория читается best effort по WebSocket: `/api/states` её не отдаёт, а у
-entity registry нет REST-эндпоинта. `home-ha` открывает одно короткое
-соединение `ws(s)://…/api/websocket` на каждое обновление каталога (кэш
-`CONTROL_CACHE_TTL`), аутентифицируется тем же токеном и запрашивает
-`config/entity_registry/list`; для `https` используется `wss` и тот же
-`HA_CA_FILE`. Всё ограничено таймаутом клиента. При ошибке каталог отдаётся без
-ролей (и без device-эвристики), в лог идёт предупреждение, следующий TTL
-повторяет попытку.
+The category is read best effort over WebSocket: `/api/states` lacks it and
+the entity registry has no REST endpoint. `home-ha` opens one short
+`ws(s)://…/api/websocket` connection per catalog refresh, authenticates with
+the same token and asks `config/entity_registry/list` (`wss` and `HA_CA_FILE`
+for `https`), bounded by the client timeout. On error the catalog has no roles
+(and no device heuristic), a warning is logged and the next TTL retries.
 
-Новое устройство, переименование, перенос в другую комнату, скрытие, снятие/постановка
-метки в HA подхватываются сами, без правок на сервере и в приложении.
+Failures: if HA is unreachable, the last known catalog is served with
+`statesOk=false` and every entry `available=false`; with no catalog yet,
+`502`. If the scenario label cannot be read (old HA without labels), scripts
+are hidden (**fail closed**) while devices and scenes work. Areas and hidden
+are best effort. An unreadable profile label only loses the role.
 
-### Действие «сказать на колонке»
+### The speak action
 
-`action.station_speak` — единственная сегодня запись `kind: "action"`. Она
-появляется в каталоге, пока в Home Assistant есть `script.speak_text`, и
-исчезает вместе со скриптом (скрипт скрыт в HA — тоже исчезает). `device_id`,
-`device` и `room` берутся у сущности `assist_satellite`; без неё действие
-остаётся доступным, но без группировки. Действие одно: `speak`.
+`action.station_speak` is the only `kind: "action"` entry today. Task:
+`{"entry":"action.station_speak","action":"speak","text":"..."}`. The text is
+required, trimmed, 1 to 500 chars, no control chars; otherwise
+`ACK_OUTCOME_FAILED` with a detail that omits the text. The executor calls
+`script.turn_on` for `script.speak_text` with `variables: {message: <text>}`.
+The text is user data: it never reaches logs, detail, ledger or reports.
+Volume is not passed yet; unknown payload fields are ignored.
 
-Задача: `{"entry":"action.station_speak","action":"speak","text":"..."}`.
-Текст обязателен, обрезается по краям, 1–500 символов, без управляющих
-символов; иначе `ACK_OUTCOME_FAILED` с detail без текста. Исполнитель вызывает
-`script.turn_on` для `script.speak_text` с `variables: {message: <текст>}`.
-Текст — пользовательские данные: он не попадает в логи, detail, ledger или
-отчёты, а service/entity из payload не выбираются. Громкость пока не
-передаётся: неизвестные поля payload игнорируются, как и раньше.
+### Speaker volume
 
-Сбои: если HA недоступен, отдаётся последний известный каталог с
-`statesOk=false` и `available=false` у всех записей; если каталога ещё не было —
-`502`. Если метка сценария не читается (старый HA без labels), скрипты не показываются
-(**закрыто**), устройства и сцены работают. Области и hidden — best effort: без них
-записи остаются без комнаты / без фильтра скрытых (в лог идёт предупреждение).
-Непрочитанная метка профиля только теряет роль: `switch` остаётся обычным устройством
-и продолжает работать.
+Two synthetic `kind: "volume"` entries control the Pulsar speaker. Their
+entities are fixed in the catalog code
+(`media_player.iandeks_stantsiia_midi_media_player` and
+`number.spalnia_iandeks_stantsiia_midi_gromkost_obiavlenii`), so a payload
+cannot choose another entity or service.
 
-### Громкость колонки
-
-Две синтетические записи `kind: "volume"` управляют колонкой Pulsar. Они не
-появляются для произвольных `media_player`: сущности жёстко заданы в каталоге
-(`media_player.iandeks_stantsiia_midi_media_player` и
-`number.spalnia_iandeks_stantsiia_midi_gromkost_obiavlenii`), поэтому payload не
-может выбрать другую сущность или сервис.
-
-| Запись | `state` | Действия | HA-вызов |
+| Entry | `state` | Actions | HA call |
 | --- | --- | --- | --- |
-| `volume.station` | уровень 0–100 (`round(volume_level*100)`) | `set`, `mute`, `unmute` | `media_player.volume_set` (`volume_level` = level/100), `media_player.volume_mute` (`is_volume_muted`) |
-| `volume.station_announce` | уровень объявлений 0–100 | `set` | `number.set_value` (`value`) |
+| `volume.station` | level 0 to 100 (`round(volume_level*100)`) | `set`, `mute`, `unmute` | `media_player.volume_set`, `media_player.volume_mute` |
+| `volume.station_announce` | announcement level 0 to 100 | `set` | `number.set_value` |
 
-`set` требует `level` 0–100 кратный 5; иначе `ACK_OUTCOME_FAILED` без вызова HA.
-`mute`/`unmute` не принимают параметров. Запись `volume` в ответе каталога
-содержит `{"level": 45, "muted": false}`; `detailKey` равен
-`catalog.volume.muted`, когда звук выключен. Обе записи привязаны к устройству
-колонки (`device_id`, `device`, `room`), поэтому клиент группирует их в карточку
-колонки. Если сущности нет в HA, запись не отдаётся; если она `unavailable`,
-запись остаётся с `available: false`. Задача:
-`{"entry":"volume.station","action":"set","level":45}`;
-`{"entry":"volume.station","action":"mute"}`.
+`set` needs `level` 0 to 100 in steps of 5, otherwise `ACK_OUTCOME_FAILED`
+without an HA call. The entry carries `{"level": 45, "muted": false}`, and
+`detailKey` is `catalog.volume.muted` when muted. Both attach to the speaker
+device. A missing entity drops the entry; `unavailable` keeps it with
+`available: false`.
 
-### Исполнение — через планировщик
+### Light settings
 
-Телефон делает `EnqueueTask(task_type="home.control", queue="control",
-payload={"entry": "<id>", "action": "run|turn_on|turn_off|set|speak"})`. Исполнитель
-**заново** обнаруживает каталог и принимает команду только если `entry` есть в нём
-сейчас: id вне правил (например `script.alarm_stop`) отклоняется с `ACK_OUTCOME_FAILED`
-без вызова HA. `run` → `<domain>.turn_on` для script/scene; `turn_on`/`turn_off` —
-для light/switch и `profile`; `speak` — только для `action.station_speak` и только
-с `text`. Service и entity из payload никогда не берутся. `toggle` нет
-намеренно (доставка at-least-once не должна переключать дважды). Если HA недоступен
-в момент исполнения — событие остаётся без ack и придёт повторно (до 10 попыток, не настраивается).
+Capabilities come from HA attributes (`supported_color_modes`,
+`min/max_color_temp_kelvin`, `brightness`, `color_temp_kelvin`, `hs_color`,
+`effect_list`). The catalog returns `light` only for adjustable lamps:
+`brightness`, `colorTemp` (+ Kelvin range), `color`, `effects` and current
+values. A lamp without colour gets only temperature; an on/off lamp nothing.
 
-Планировщик ничего не знает о каталоге: он лишь хранит очередь `control`
-(очереди `home` и `tasks` исполнителю запрещены).
+`set` payload: `{"entry","action":"set","brightness":1-100,"kelvin":N,
+"hue":0-360,"saturation":0-100,"effect":"Day","transition":0.5}`. `turn_on`
+takes the same optional fields, `turn_off` only `transition` (0 to 300 s).
+`effect` must be one of `light.effects`; if the lamp reports no `effect_list`
+a non-empty string passes through. The executor checks the command against the
+lamp's current capabilities (temperature in range, colour only as hue +
+saturation, not both temperature and colour, no adjustments on `turn_off`) and
+calls `light.turn_on`/`light.turn_off`.
 
-### API и безопасность
+### Execution goes through the scheduler
 
-`GET /v1/catalog`, `Authorization: Bearer <app-token>` с модулем `home` (AccessClient,
-пустой токен не авторизует никого). Ответ: `{"statesOk": bool, "entries": [{id,
-kind, title, room, icon, device_id, device, role, actions[], state("on"/"off",
-устройства и профиль; "0"–"100" у громкости), available, light, volume}]}`;
-`kind` — `scenario`, `light`, `switch`, `profile`, `action` или `volume`; порядок:
-профиль, сценарии, действия, устройства по комнатам. `device_id`, `device` и `role` (`primary`/`setting`) опускаются, пока пусты. `light.effects`
-(список `effect_list` лампы) — тоже аддитивное поле, опускается, если HA его не
-отдаёт. Действия
-уровня устройства приходят отдельными записями с `kind: "action"`, тем же
-`device_id` и своей разрешённой командой, не меняя формат задачи
-`{"entry", "action"}`; сейчас такое действие одно — `speak`. Старый клиент,
-не знающий `action`, показывает запись как неизвестный kind и не действует
-ею. Сервер только читает. Телефон шлёт
-тот же bearer, что и планировщику (можно задать общий). Слушает `CONTROL_LISTEN`
-(по умолчанию `127.0.0.1:8099`; для LAN/VPN — адрес интерфейса). TLS на
-уровне процесса нет, как у scheduler: доверенная сеть LAN/VPN.
+The phone sends `EnqueueTask(task_type="home.control", queue="control",
+payload={"entry": "<id>", "action": "run|turn_on|turn_off|set|speak|press"})`.
+The executor rediscovers the catalog and accepts the command only if `entry`
+is in it **now**: an id outside the rules (e.g. `script.alarm_stop`) gets
+`ACK_OUTCOME_FAILED` without an HA call. `run` is `<domain>.turn_on` for
+script/scene; `turn_on`/`turn_off` for light, switch and profile; `speak` only
+for `action.station_speak`. Service and entity never come from the payload.
+There is deliberately no `toggle`: at-least-once delivery must not flip twice.
+If HA is down at execution time the event stays unacked and returns (up to 10
+attempts, fixed). The scheduler knows nothing about the catalog; it only holds
+queue `control` (`home` and `tasks` are forbidden to this executor).
 
-| Переменная | Обяз. | По умолчанию | Смысл |
-| --- | --- | --- | --- |
-| `HA_URL`, `HA_TOKEN[_FILE]`, `HA_CA_FILE` | да | — | Как у ha-bridge |
-| `SCHEDULER_ENDPOINT`, `SCHEDULER_SERVICE_TOKEN[_FILE]`, `SCHEDULER_CA_FILE` | да | — | Как у ha-bridge |
-| `CONTROL_TOKEN[_FILE]` | да | — | legacy bearer каталога; авторизация `/v1/catalog` — app-токен с модулем `home` |
-| `CONTROL_CONSUMER_ID` | да | — | Стабильный id потребителя |
-| `CONTROL_SCENARIO_LABEL` | нет | `scenario` | HA label id роли «сценарий» (устаревшая `CONTROL_LABEL` при старте отклоняется) |
-| `CONTROL_PROFILE_LABEL` | нет | `voice_profile` | HA label id роли «профиль» (вид `profile` для `switch`) |
-| `CONTROL_EXCLUDE` | нет | — | Маски entity id через запятую |
-| `CONTROL_TOGGLES` | нет | — | JSON синтетических бинарных элементов (`state`, `on`, `off`, `visibleWhen`) |
-| `CONTROL_MOTION_ADDRESS` | нет | — | `host:port` потока признаков Pulsar для `/v1/player/motion` |
-| `CONTROL_PLAYER_ENTITY` | нет | — | `media_player` станции для `/v1/player*`; без него плеер `configured=false` |
-| `CONTROL_LISTEN` | нет | `127.0.0.1:8099` | Адрес каталога |
-| `CONTROL_QUEUE` | нет | `control` | Очередь команд (не `home`/`tasks`) |
-| `CONTROL_EXECUTE` | нет | `false` | `true` включает исполнение очереди; без него только каталог |
-| `CONTROL_CACHE_TTL`, `CONTROL_POLL_INTERVAL`, `CONTROL_MAX_BACKOFF`, `CONTROL_HA_TIMEOUT`, `CONTROL_SCHEDULER_TIMEOUT` | нет | `3s`, `500ms`, `2m`, `10s`, `10s` | Тайминги |
+The phone sees only "queued" (the app rereads device state after about 1.5 s).
+There is no dedupe ledger, so a redelivery can repeat a `turn_on` or a
+scenario.
 
-Ограничения: телефон видит только «поставлено в очередь» (для устройств приложение
-через ~1.5 с перечитывает реальное состояние); ledger для дедупа нет, поэтому
-повторная доставка может повторить `turn_on`/сценарий.
+### API
 
-```bash
-CONTROL_EXECUTE=true cargo run -p ha-bridge --bin ha-control
-bazel test //solutions/ha-bridge/...
-```
+`GET /v1/catalog` with an app token that has module `home` (AccessClient; an
+empty token authorises nobody). The response is `{"statesOk": bool,
+"entries": [...]}`; `kind` is `scenario`, `light`, `switch`, `profile`,
+`action` or `volume`. Order: profile, scenarios, actions, devices by room.
+`device_id`, `device`, `role` and `light.effects` are additive and omitted
+when empty. Device-level actions come as separate `kind: "action"` entries
+with the same `device_id` and their own command, without changing the
+`{"entry", "action"}` task format; an old client shows an unknown kind and
+cannot act on it. The server only reads. It listens on `CONTROL_LISTEN`
+(default `127.0.0.1:8099`); no TLS in process, like the scheduler (trusted
+LAN/VPN). Requests time out after 30 s; title and room are cut by chars, not
+bytes.
 
-HTTP-сервер ограничен таймаутом запроса (30 s); Title/Room режутся по
-символам, не по байтам.
+Config mirrors ha-bridge (`HA_*`, `SCHEDULER_*`) plus `CONTROL_CONSUMER_ID`
+(required), `CONTROL_TOKEN[_FILE]` (required, a legacy bearer; `/v1/catalog`
+authorises by app token), `CONTROL_EXECUTE` (default `false`: catalog only),
+`CONTROL_QUEUE` (`control`), the labels, `CONTROL_EXCLUDE`, `CONTROL_TOGGLES`,
+`CONTROL_PLAYER_ENTITY` and `CONTROL_MOTION_ADDRESS`. The old `CONTROL_LABEL`
+is rejected at start.
 
-### Плеер станции
+### Station player
 
-Вкладка «Музыка» в приложении читает и управляет одним `media_player`
-(Music Assistant в HA), заданным `CONTROL_PLAYER_ENTITY`. Все маршруты требуют
-модуль `home`.
+The app's Music tab reads and controls one `media_player` (Music Assistant in
+HA) set by `CONTROL_PLAYER_ENTITY`. Every route needs module `home`.
 
-| Маршрут | Что делает |
+| Route | Does |
 |---|---|
-| `GET /v1/player` | `state`, `title`, `artist`, `album`, `source`, `durationMs`, `positionMs` на момент `positionAt`, `serverTime`, `volume` 0–100, `muted`, `actions` из `supported_features`, `artwork` — хэш `entity_picture` для сброса кэша |
-| `POST /v1/player/command` | `{"action": play \| pause \| play_pause \| next \| previous \| seek \| volume \| mute}`, `positionMs`/`level`/`muted` по действию; `200 {"ok":true}` |
-| `GET /v1/player/motion` | поток признаков музыки со станции (`CONTROL_MOTION_ADDRESS`, `host:port` Pulsar `:8929`), байты ретранслируются как есть, из query на станцию уходит только числовой `bands=N` (спектр, версия 2), формат — `pulsar-motion` в docs/architecture.md Pulsar; без адреса 404, станция недоступна — 502 |
-| `GET /v1/player/artwork` | байты `entity_picture` из HA (только пути `/api/...`, только `image/*`, до 4 МБ) |
+| `GET /v1/player` | `state`, `title`, `artist`, `album`, `source`, `durationMs`, `positionMs` at `positionAt`, `serverTime`, `volume` 0 to 100, `muted`, `actions` from `supported_features`, `artwork` (an `entity_picture` hash for cache busting); `configured=false` without the entity |
+| `POST /v1/player/command` | `{"action": play \| pause \| play_pause \| next \| previous \| seek \| volume \| mute}` with `positionMs`/`level`/`muted` as needed; `200 {"ok":true}` |
+| `GET /v1/player/motion` | the station's music feature stream (`CONTROL_MOTION_ADDRESS`, Pulsar `host:8929`), relayed byte for byte; only a numeric `bands=N` from the query reaches the station (spectrum, version 2); format `pulsar-motion` in the Pulsar architecture doc; no address 404, station down 502 |
+| `GET /v1/player/artwork` | `entity_picture` bytes from HA (only `/api/...` paths, only `image/*`, up to 4 MB) |
 
-Команды плеера идут в HA синхронно, без очереди `control`: это интерактивное
-управление (перемотка, громкость ползунком), задержка lease-цикла и повторы
-после таймаута тут вредны. Ошибка HA — `502`, приложение показывает её сразу.
+Player commands go to HA synchronously, not through queue `control`: seeking
+and volume sliders are interactive, and lease delays and retries after a
+timeout would hurt. An HA error is `502` and the app shows it at once.
 
-### Настройка света
+## ha-scenario: scenario executor
 
-Возможности светильника не перечислены вручную: берутся из атрибутов HA
-(`supported_color_modes`, `min/max_color_temp_kelvin`, текущие `brightness`,
-`color_temp_kelvin`, `hs_color`, `effect_list`). Каталог отдаёт `light` только для
-регулируемых ламп: `brightness`, `colorTemp` (+ диапазон Кельвинов), `color`,
-`effects` (список `effect_list`, если интеграция его сообщает) и текущие
-значения. Лампа без цвета получает только температуру, лампа on/off — ничего.
-
-Команда `set` приходит в payload задачи: `{"entry","action":"set","brightness":1-100,
-"kelvin":N,"hue":0-360,"saturation":0-100,"effect":"Day","transition":0.5}`.
-`turn_on` принимает те же необязательные поля, `turn_off` — только `transition`
-(0–300 секунд, float). `effect` должен совпасть с одним из `light.effects`; если
-лампа `effect_list` не отдаёт, непустая строка передаётся как есть. Исполнитель
-проверяет команду по возможностям лампы из текущего каталога (температура в
-диапазоне, цвет только парой hue+saturation, температура и цвет вместе нельзя,
-`turn_off` не принимает регулировки) и вызывает `light.turn_on`/`light.turn_off`;
-произвольные сервисы и данные недоступны.
-
-## ha-scenario: исполнитель сценариев
-
-`ha-scenario` — третий бинарь того же крейта (`src/ha_scenario.rs`, Bazel
-`//solutions/ha-bridge/crates/ha-bridge:ha-scenario`). Он забирает очередь
-`scenario` с собственным `consumer_id` (`SCENARIO_CONSUMER_ID`) и собственным
-ledger, поэтому алармовый `ha-bridge` (`home`) и `ha-control` (`control`)
-продолжают работать без изменений. Определения сценариев живут в scheduler
-(`home.v1.ScenarioService`); исполнитель их не создаёт и не меняет.
+Leases queue `scenario` with its own `SCENARIO_CONSUMER_ID` and its own
+ledger, so `ha-bridge` (`home`) and `ha-control` (`control`) are unaffected.
+Definitions live in the scheduler (`ScenarioService`); the executor never
+creates or changes them.
 
 ```text
 scheduler (SQLite durable outbox, queue="scenario")
   │  ListDueEvents(consumer_id=<SCENARIO_CONSUMER_ID>, queue="scenario")
-  │  ScenarioService/GetScenario(id)                   (bearer, как у ha-control)
+  │  ScenarioService/GetScenario(id)
   ▼
-ha-scenario ── /api/states (условия) ─────────────────► HA
-             ── catalog discovery + /api/services/... ► HA (шаги)
+ha-scenario ── /api/states (conditions) ──────────────► HA
+             ── catalog discovery + /api/services/... ► HA (steps)
   │
   └─ AckEvent(DELIVERED | SKIPPED | FAILED)
 ```
 
-### События
+Events: `scenario.fire` with `{"scenario_id":"…","trigger_index":0}` (time
+trigger) or `{"scenario_id":"…","trigger":"manual"}` (`RunScenario`);
+`scenario.stop` (action `STOP`) cancels a running instance of the same
+scenario and interrupts `delay` at once. A scenario never runs twice in
+parallel: a second FIRE gets `ACK_OUTCOME_SKIPPED` "already running". FIRE runs
+in its own task and acks itself, so a STOP from the next lease does not wait
+for `delay`.
 
-- `scenario.fire`, payload `{"scenario_id":"…","trigger_index":0}` — time-триггер,
-  или `{"scenario_id":"…","trigger":"manual"}` — `RunScenario`.
-- `scenario.stop` (action `STOP`) — отменяет выполняющийся экземпляр того же
-  `scenario_id`; `delay` прерывается сразу. FIRE/STOP никогда не выполняются
-  параллельно сами с собой: второй FIRE получает `ACK_OUTCOME_SKIPPED`
-  «already running».
+1. `GetScenario`; missing → `ACK_OUTCOME_SKIPPED` "scenario not found". A time
+   trigger on a disabled scenario → SKIPPED "scenario is disabled"; a manual
+   run of a disabled scenario is allowed.
+2. Conditions: `entity_state` compares `/api/states` exactly; `time_window`
+   uses the first time trigger's timezone, otherwise `SCENARIO_TIMEZONE` (a built-in
+   default zone when unset), supports windows across midnight and `weekdays` (ISO; for
+   a window across midnight the day is the one the window started on). Not met
+   → SKIPPED "condition not met".
+3. Steps in order: `catalog` resolves entry/action/`params_json` against the
+   **live** catalog (same discovery as `ha-control`) and calls the service;
+   `speak` uses the `action.station_speak` path and never logs the text;
+   `delay` is a cancellable `tokio::sleep`.
+4. `continue_on_error=false` stops at the first error; `true` logs and
+   continues. All steps OK → DELIVERED; any error → FAILED with detail
+   `step N: <short reason>` (no speak text). Once steps start there is no
+   retry.
 
-FIRE выполняется в отдельной задаче и подтверждает себя сам, поэтому STOP из
-следующего lease не ждёт окончания `delay`. Один экземпляр на сценарий
-удерживается реестром в памяти процесса.
+Retries (no ack, lease expires) happen only before the first step: scheduler,
+HA, catalog or conditions unavailable, capped by `SCENARIO_MAX_ATTEMPTS`.
 
-### Условия и шаги
+`SCENARIO_LEDGER_PATH` stores `started`/`completed` per `event_id` (JSON v1,
+atomic writes, 30 days / 20,000 entries, no step parameters or text).
+`started` is written right before the first step. A redelivery with `started`
+but no `completed` (crash during `delay`) is FAILED "interrupted" and steps do
+not repeat; `completed` is SKIPPED "already completed". Without the path the
+ledger is in memory only.
 
-1. `GetScenario`; нет сценария → `ACK_OUTCOME_SKIPPED` «scenario not found».
-   Time-триггер у `enabled=false` → `ACK_OUTCOME_SKIPPED` «scenario is disabled»;
-   manual-запуск disabled-сценария разрешён.
-2. Условия: `entity_state` читает `/api/states` и сравнивает строку точно;
-   `time_window` использует timezone первого time-триггера, иначе
-   `SCENARIO_TIMEZONE` (default `Asia/Almaty`), поддерживает окно через
-   полночь и `weekdays` (ISO 1=Mon..7=Sun; для окна через полночь дни
-   относятся к суткам, в которые окно началось). Не выполнено →
-   `ACK_OUTCOME_SKIPPED` «condition not met».
-3. Шаги по порядку:
-   - `catalog` — entry/action/`params_json` резолвятся по **живому** каталогу
-     (тот же discovery, что у `ha-control`), затем `call_service`; неизвестный
-     entry или невалидные параметры — ошибка шага;
-   - `speak` — тот же путь, что `action.station_speak` (`script.speak_text`,
-     `variables.message`); текст не пишется в логи, ledger и ack detail;
-   - `delay` — отменяемый `tokio::sleep`.
-4. `continue_on_error=false` останавливает сценарий на первой ошибке;
-   `true` пишет ошибку в журнал и идёт дальше. Все шаги успешны →
-   `ACK_OUTCOME_DELIVERED`; была ошибка → `ACK_OUTCOME_FAILED` с detail `step N: <краткая
-   причина>` (без текста speak). Ошибка вызывается только один раз: после
-   начала шагов повторной попытки нет.
+`SCENARIO_LEASE_SECONDS` defaults to 3600: a run longer than the lease cannot
+ack (an ack after expiry is rejected), so keep the sum of `delay` steps inside
+it. `-healthcheck` is shared with `ha-bridge`: an authenticated
+`GetStatus.ready`.
 
-Ретраи (без ack, lease истекает) — только до первого шага: недоступны
-scheduler, HA, каталог или условия. `SCENARIO_MAX_ATTEMPTS` ограничивает
-число таких повторов.
+## Tests
 
-### Ledger и идемпотентность
+```bash
+cargo test -p ha-bridge
+cargo clippy -p ha-bridge --all-targets -- -D warnings
+bazel test //solutions/ha-bridge/...
+```
 
-`SCENARIO_LEDGER_PATH` хранит
-`started`/`completed` по `event_id`; формат JSON v1, атомарная запись,
-retention 30 дней / 20 000 записей, без параметров шагов и текста. Запись
-`started` делается непосредственно перед первым шагом. Повторная доставка
-того же события:
-
-- `started` без `completed` (краш/рестарт во время `delay`) → `ACK_OUTCOME_FAILED`
-  «interrupted», шаги не повторяются;
-- `completed` → `ACK_OUTCOME_SKIPPED` «already completed».
-
-Без `SCENARIO_LEDGER_PATH` ledger живёт только в памяти процесса.
-
-### Конфигурация
-
-| Переменная | Обяз. | По умолчанию | Смысл |
-| --- | --- | --- | --- |
-| `HA_URL`, `HA_TOKEN[_FILE]`, `HA_CA_FILE` | да | — | Как у ha-bridge/ha-control |
-| `SCHEDULER_ENDPOINT`, `SCHEDULER_SERVICE_TOKEN[_FILE]`, `SCHEDULER_CA_FILE` | да | — | Как у ha-control |
-| `SCENARIO_CONSUMER_ID` | да | — | Стабильный id потребителя |
-| `SCENARIO_QUEUE` | нет | `scenario` | `home`/`tasks` запрещены |
-| `SCENARIO_EXECUTE` | нет | `false` | `true` включает lease/execute/ack |
-| `SCENARIO_TIMEZONE` | нет | `Asia/Almaty` | Fallback для `time_window` |
-| `SCENARIO_LEDGER_PATH` | нет | — | JSON-ledger; без него dedupe только в памяти |
-| `SCENARIO_BATCH_SIZE` | нет | `10` | 1..200 |
-| `SCENARIO_LEASE_SECONDS` | нет | `3600` | 1..86400; прогон должен уложиться в lease |
-| `SCENARIO_MAX_ATTEMPTS` | нет | `10` | Ретраи до первого шага |
-| `SCENARIO_POLL_INTERVAL`, `SCENARIO_MAX_BACKOFF`, `SCENARIO_HA_TIMEOUT`, `SCENARIO_SCHEDULER_TIMEOUT`, `SCENARIO_CATALOG_TTL` | нет | `500ms`, `2m`, `10s`, `10s`, `3s` | Тайминги |
-
-`-healthcheck` — общий с `ha-bridge`: аутентифицированный `GetStatus.ready`.
-Ограничение: прогон длиннее lease не может подтвердиться (ack после истечения
-lease отклоняется); держите сумму `delay` в пределах `SCENARIO_LEASE_SECONDS`.
-
-### Тесты
-
-`cargo test -p ha-bridge` покрывает условия (`entity_state`; окно через
-полночь; `weekdays`), шаги (catalog ok/неизвестный entry, speak без утечки
-текста, delay с отменой по STOP), `continue_on_error`, «already running»,
-`interrupted` по ledger, disabled+time → SKIPPED и manual для disabled.
-Фейки scheduler/HA работают на loopback; живые HA, scheduler и колонка в
-тестах не участвуют.
+The tests never touch a live scheduler, HA or device; fakes run on loopback.
+`ha-scenario` coverage includes conditions (midnight windows, weekdays), steps
+(catalog OK and unknown entry, speak without text leaks, delay cancelled by
+STOP), `continue_on_error`, "already running", `interrupted` via the ledger,
+disabled + time → SKIPPED and manual for disabled. The process E2E with real
+binaries, a fake HA, temp SQLite and ledger is
+`projects/home/e2e/scheduler_smoke.py`; it does not check live sound.
