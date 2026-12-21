@@ -621,3 +621,12 @@
     не раз в 0.25 с. На Windows путь прежний. Новый код рендера не должен
     добавлять копии, compute или `write_buffer` в каждый кадр. Подробно —
     `solutions/bulb/engine/README.md` (память на macOS).
+
+88. **Проба HUD на macOS без копии из drawable (2026-12).** Под музыку
+    проба адаптивной палитры идёт раз в 0.25 с, и `copy_texture_to_buffer`
+    держал пул драйвера из решения 87: на двух экранах footprint 342 МБ
+    против 258 МБ без адаптации. На Metal строки под панелями читает
+    render pass: drawable как read-only storage-текстура, запись в буфер
+    `STORAGE | MAP_READ`. Частота и палитра прежние, footprint 258 МБ. На
+    DX12 и Vulkan проба копирует, как раньше. Подробно —
+    `solutions/bulb/engine/README.md` (адаптация к фону, память на macOS).
