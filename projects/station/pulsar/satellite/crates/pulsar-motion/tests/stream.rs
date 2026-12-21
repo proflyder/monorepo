@@ -51,6 +51,9 @@ fn feed_paced(tap: &pulsar_motion::MotionTap, periods: usize) {
     }
 }
 
+const HOPS_PER_PERIOD: usize = 10;
+const PERIODS_IN_LOCKSTEP: usize = 15;
+
 #[test]
 fn streams_frames_to_a_listener_then_stop() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -71,22 +74,26 @@ fn streams_frames_to_a_listener_then_stop() {
         std::thread::sleep(Duration::from_millis(5));
     }
     tap.configure(48_000, 2, 16);
-    feed_paced(&tap, 20);
 
+    let period = vec![0u8; 4_800 * 4];
     let mut frames = 0;
     let mut seq = None;
-    while frames < 150 {
-        let p = packet(&mut s);
-        if p.kind != Kind::Frames {
-            continue;
+    for fed in 1..=PERIODS_IN_LOCKSTEP {
+        tap.feed(&period, Duration::ZERO);
+        while frames < fed * HOPS_PER_PERIOD {
+            let p = packet(&mut s);
+            if p.kind != Kind::Frames {
+                continue;
+            }
+            assert_eq!(p.frames.len(), 5);
+            if let Some(prev) = seq {
+                assert_eq!(p.seq, prev + 5);
+            }
+            seq = Some(p.seq);
+            frames += p.frames.len();
         }
-        assert_eq!(p.frames.len(), 5);
-        if let Some(prev) = seq {
-            assert_eq!(p.seq, prev + 5);
-        }
-        seq = Some(p.seq);
-        frames += p.frames.len();
     }
+    assert_eq!(frames, 150);
     tap.stop();
     let mut kind = packet(&mut s).kind;
     while kind != Kind::Stop {
