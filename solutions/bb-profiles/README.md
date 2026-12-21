@@ -1,124 +1,99 @@
 # bb-profiles
 
-Плагин bb для изолированных профилей работы и личного: отдельные логины,
-конфиги, память и история провайдеров на проект, плюс allowlist провайдеров и
-машин.
+A bb plugin for isolated work and personal profiles: separate logins,
+configs, memory and provider history per project, plus allowlists of
+providers and machines.
 
-Плагин не хранит секреты: профиль — это только пути и имена переменных
-окружения. Провайдеры запускаются на машине треда; сервер bb может жить на
-другом хосте.
+The plugin stores no secrets: a profile is only paths and environment variable
+names. Providers run on the thread's machine; the bb server can live on
+another host.
 
-## Что делает
+## Behaviour
 
-- Профиль — набор env-переменных по провайдеру (`claude-code`, `codex`, `pi`,
-  `acp-cursor`, `opencode`, `*`). `*` применяется ко всем провайдерам профиля.
-- Проект привязан к одному профилю. Env применяется через
-  `bb.providers.experimental_contributeEnv` со следующего сообщения.
-- Allowlist провайдеров (`allowed`) и машин (`machines`) проверяется хуком
-  `message.dispatch` до отправки сообщения провайдеру.
-- `null` (команда `all`) означает «без ограничения». Профиль без записи в
-  `allowed`/`machines` не ограничен. Исключение — свежая установка без ключа
-  `allowed`: тогда действует `work → ["claude-code"]`.
-- Профили по умолчанию (пока нет ключа `profiles`): `work` без env (обычные
-  `~/.claude`, `~/.codex`) и `personal` с `CLAUDE_CONFIG_DIR` и
-  `GH_CONFIG_DIR` в `~/.bb-profiles/personal/`. Профиль по умолчанию для
-  непривязанных проектов — настройка `defaultProfile` (`work`).
-- Боковая панель показывает только проекты активного профиля; страница
-  **Profiles** назначает профили и создаёт проекты.
+- A profile is a set of env variables per provider (`claude-code`, `codex`,
+  `pi`, `acp-cursor`, `opencode`, `*`); `*` applies to every provider of the
+  profile.
+- A project is bound to one profile. Env applies through
+  `bb.providers.experimental_contributeEnv` from the next message on.
+- The `message.dispatch` hook checks the provider (`allowed`) and machine
+  (`machines`) allowlists before a message reaches the provider.
+- `null` (command `all`) means no restriction. A profile without an entry in
+  `allowed`/`machines` is unrestricted. The exception is a fresh install
+  without the `allowed` key, where `work → ["claude-code"]` applies.
+- Default profiles (until a `profiles` key exists): `work` without env (plain
+  `~/.claude`, `~/.codex`) and `personal` with `CLAUDE_CONFIG_DIR` and
+  `GH_CONFIG_DIR` under `~/.bb-profiles/personal/`. Unbound projects get the
+  `defaultProfile` setting (`work`).
+- The sidebar shows only the active profile's projects; the **Profiles** page
+  assigns profiles and creates projects.
 
-## Команды
+Commands: `bb profiles --help`. `bb profiles machines` checks host ids through
+`bb.sdk.hosts.list()`; if the list is unavailable the update goes through with
+a warning that the ids were not checked.
 
-```bash
-bb profiles list
-bb profiles show [project-id]
-bb profiles create <name>
-bb profiles use <project-id> <profile>
-bb profiles env <profile> <provider|*> <NAME> <value>
-bb profiles unset <profile> <provider|*> <NAME>
-bb profiles providers <profile> <id,id,...|all>
-bb profiles machines <profile> <hostId,...|all>
-```
+### Policy RPC for other plugins
 
-`bb profiles machines` проверяет hostId через `bb.sdk.hosts.list()`; `all`
-снимает ограничение. Если список машин недоступен, обновление проходит с
-предупреждением, что id не проверены.
+Plugin `profiles` exposes `allowedProviders({ profile })` and
+`allowedMachines({ profile })` (`string[] | null`) and `profilePolicy({ profile
+})` (`{ providers, machines }`). `null` means everything is allowed; an unknown
+profile is refused with `not_found`. `bb-home-dispatcher` relies on this.
 
-### Чтение политики из других плагинов
+## Storage
 
-RPC-контракт плагина (`profiles`):
+State lives in the plugin kv at `<bb-data-dir>/plugins/profiles/`: keys
+`profiles`, `assignments`, `allowed`, `machines`, `active`, `lastThreads`,
+`hiddenManaged`.
 
-- `allowedProviders({ profile })` → `string[] | null`
-- `allowedMachines({ profile })` → `string[] | null`
-- `profilePolicy({ profile })` → `{ providers: string[] | null, machines: string[] | null }`
+**Never change the plugin id (`profiles`), the package name
+(`bb-plugin-profiles`) or the format of these keys**: live data must survive
+upgrades. `bb plugin remove profiles` deletes settings and state and is not
+needed for an upgrade.
 
-`null` означает «все разрешены». Неизвестный профиль — отказ `not_found`.
+### profileEnv with a separate server and provider machine
 
-## Хранилище
+New profiles use paths relative to the provider machine's home:
+`~/.bb-profiles/<profile>/...`. Older absolute values are kept as they are.
 
-Состояние лежит в kv плагина `<bb-data-dir>/plugins/profiles/`:
-
-| Ключ | Значение |
-|---|---|
-| `profiles` | профиль → провайдер → env-переменные |
-| `assignments` | projectId → профиль |
-| `allowed` | профиль → список провайдеров или `null` |
-| `machines` | профиль → список hostId или `null` |
-| `active` | активный профиль в интерфейсе |
-| `lastThreads` | профиль → последний тред (навигация) |
-| `hiddenManaged` | группы, которые плагин скрыл в списке тредов |
-
-**Не менять id плагина (`profiles`), имя пакета (`bb-plugin-profiles`) и
-формат этих ключей.** Живые данные должны пережить обновление. Команда
-`bb plugin remove profiles` удаляет настройки и состояние — для обновления она
-не нужна.
-
-### profileEnv и раздельные сервер/провайдер
-
-Новые профили создаются с путями относительно домашнего каталога машины
-провайдера: `~/.bb-profiles/<profile>/...`. Абсолютные значения, сохранённые
-раньше, не переписываются и работают как есть.
-
-При запуске провайдера `~` раскрывается в домашний каталог целевой машины из
-настройки `hostHomes`:
+When a provider starts, `~` expands to the target machine's home from the
+`hostHomes` setting:
 
 ```bash
-bb machines list                            # host id каждой машины
+bb machines list
 bb plugin config profiles set hostHomes '{"<hostId>":"/home/<user>"}'
 ```
 
-Пустая настройка означает домашний каталог сервера bb — это верно только для
-all-in-one установки. На раздельной установке (сервер на Linux, треды на Mac)
-`hostHomes` нужно заполнить, иначе новые профили получат путь относительно
-домашнего каталога сервера. Каталоги на самом сервере плагин создаёт только
-для путей, лежащих в его собственном `~/.bb-profiles`; каталог на удалённой
-машине создаёт провайдер или оператор.
+An empty setting means the bb server's home, which is right only for an
+all-in-one install. With a split install (server on Linux, threads on the Mac)
+fill `hostHomes`, otherwise new profiles get paths relative to the server's
+home. The plugin creates directories on the server only for paths inside its
+own `~/.bb-profiles`; on a remote machine the provider or the operator creates
+them.
 
-### Выбор папки
+`pickFolder` uses the native macOS dialog (`osascript`). On a non-macOS server
+the **Choose…** button is hidden and the path is typed in; the RPC returns a
+clear error instead of crashing.
 
-`pickFolder` использует нативный диалог macOS (`osascript`). На не-macOS
-сервере кнопка **Choose…** скрыта, путь вводится вручную; RPC возвращает
-понятную ошибку вместо падения.
-
-## Разработка и проверки
+## Development
 
 ```bash
 cd solutions/bb-profiles
-npm install          # только для сборки и типов; node_modules не коммитить
-npm test             # node --test tests/*.test.js, без внешних секретов
-bb plugin build      # dist/ собирается локально и не коммитится
+npm install
+npm test
+bb plugin build
 ```
 
-Тесты — чистые ES-модули из `lib/policy.js`, без bb SDK и npm-зависимостей.
-CI-юнит `bb-profiles` (`platform/ci/units.mjs`) запускает те же
-`tests/*.test.js` через `node --test`.
+`npm install` is only for build and types; `node_modules` and `dist/` are not
+committed. The tests are pure ES modules over `lib/policy.js` without the bb
+SDK or npm dependencies; CI unit `bb-profiles` (`platform/ci/units.mjs`) runs
+the same `tests/*.test.js` with `node --test`.
 
-## Раскатка на сервер bb
+## Rollout to the bb server
 
-Плагин установлен как локальный path-плагин. Состояние bb хранит по id
-(`<bb-data-dir>/plugins/profiles/`) отдельно от исходников, поэтому
-обновление той же папки сохраняет профили, привязки и allowlist;
-`bb plugin install path:<new dir>` для того же id тоже их сохраняет,
-`bb plugin remove` — нет.
+The plugin is installed from a local path. bb keeps state by id
+(`<bb-data-dir>/plugins/profiles/`) apart from the sources, so updating the
+same directory keeps profiles, bindings and allowlists;
+`bb plugin install path:<new dir>` for the same id keeps them too,
+`bb plugin remove` does not.
 
 ```bash
 cp -a "$HOME/bb-plugins/bb-plugin-profiles" "$HOME/bb-plugins/bb-plugin-profiles.backup"
@@ -129,5 +104,5 @@ bb plugin reload profiles
 bb plugin logs profiles -n 50 && bb profiles list
 ```
 
-Откат: вернуть содержимое из `bb-plugin-profiles.backup` и выполнить
-`bb plugin reload profiles`; состояние в `<bb-data-dir>` не затрагивается.
+Rollback: restore `bb-plugin-profiles.backup` and run
+`bb plugin reload profiles`; state in `<bb-data-dir>` is untouched.
