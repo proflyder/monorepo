@@ -164,7 +164,7 @@ impl Drop for CallOut {
 
 #[allow(
     clippy::needless_pass_by_value,
-    reason = "поток владеет Arc; ссылку в 'static поток не передать"
+    reason = "the thread owns the Arc; a reference cannot move into a 'static thread"
 )]
 fn writer(shared: Arc<Shared>, mut device: AlsaDevice, tuning: CallTuning) {
     let req = PcmRequest {

@@ -1,48 +1,49 @@
-# Рикардо — первая обученная модель (baseline v1)
+# Ricardo wake word: first trained model (baseline v1)
 
-Это исторический baseline и профиль обратного переключения
-(`projects/station/configs/wakeword-baseline.json`). Установленная модель —
-v28, её веса и происхождение private; факты, данные и рецепт —
-`docs/WAKE-WORD.md`. Порог/окно v1 совпадают с текущими (0.9/10); живой
-приёмки v1 не было, персональные версии обучены на записях владельца.
+This is the historical baseline and the fallback profile
+(`projects/station/configs/wakeword-baseline.json`). The installed model is
+v28; its weights and provenance are private, and its facts, data and recipe are
+in `docs/WAKE-WORD.md`. The v1 threshold and window match the current ones
+(0.9/10). v1 never had a live acceptance test; the personal versions are
+trained on the owner's recordings.
 
-Обучена 26–27 октября 2026 (около 2 ч 17 мин на WSL).
+Trained on 26–27 October 2026 (about 2 h 17 min on WSL).
 
-## Результат
+## Result
 
-- ru_ricardo_mww.tflite: 86 240 байт (84,2 KiB), streaming INT8.
-- Вход [1, 3, 40], int8; выход [1, 1], uint8.
+- ru_ricardo_mww.tflite: 86,240 bytes (84.2 KiB), streaming INT8.
+- Input [1, 3, 40], int8; output [1, 1], uint8.
 - ru_ricardo_mww.json: threshold 0.9, sliding window 10.
-- `tensor_arena_size=20000` в manifest задан экспортёром и не измерен для
-  TFLite Micro; перед установкой в микроконтроллер его нужно уточнить.
+- `tensor_arena_size=20000` in the manifest comes from the exporter and was not
+  measured for TFLite Micro; check it before installing on a microcontroller.
 
-## Данные и обучение
+## Data and training
 
-Синтезированы около 90 тысяч клипов четырьмя Piper RU голосами.
-После аугментаций: 450 000 позитивных окон train, 30 000 val;
-87 487 негативных train, 9 721 val, в том числе 22 208 фоновых HF-окон до split.
-Обучение: batch 128, 2 эпохи по 4 199 шагов (фактически 8 398 шагов;
-trainer округляет запрошенные 10 000 вниз до целых эпох).
-Сохранены лучшие веса второй эпохи.
+About 90 thousand clips were synthesized with four Piper RU voices.
+After augmentation: 450,000 positive train windows, 30,000 val;
+87,487 negative train, 9,721 val, including 22,208 HF background windows before the split.
+Training: batch 128, 2 epochs of 4,199 steps (8,398 steps in total; the
+trainer rounds the requested 10,000 down to whole epochs).
+The best weights of the second epoch were kept.
 
-## Метрики — только синтетическая валидация Keras
+## Metrics: synthetic Keras validation only
 
-- Accuracy: 99,15%.
-- Precision: 98,95%.
-- Recall: 99,94%.
-- Loss: 0,0342.
+- Accuracy: 99.15%.
+- Precision: 98.95%.
+- Recall: 99.94%.
+- Loss: 0.0342.
 
-Это не измерения готового потокового детектора на реальном голосе и не
-оценка ложных пробуждений в час. Порог классификации Keras отличается
-от итогового threshold 0.9 со сглаживанием. Качество нужно проверить
-на независимых реальных WAV, затем на микрофонах Station Midi с VQE.
+These are not measurements of the finished streaming detector on a real voice,
+and not a false wakes per hour figure. The Keras classification threshold
+differs from the final threshold 0.9 with smoothing. Quality has to be checked
+on independent real WAVs, then on the Station Midi microphones with VQE.
 
-## Файлы и воспроизводимость
+## Files and reproducibility
 
-В этой папке сохранены модель, manifest, контрольные суммы, конфиг,
-training-metrics.csv, requirements.lock.txt, provenance.txt и trainer-local.patch.
-Полные данные, Keras-модель и веса остаются в приватном WSL-каталоге
-тренировки (`training/output/ru_ricardo/`); его актуальный путь, доступ и
-текущие run'ы — `local-data/wakeword/HANDOFF.md`.
+This directory keeps the model, manifest, checksums, config,
+training-metrics.csv, requirements.lock.txt, provenance.txt and trainer-local.patch.
+The full data, the Keras model and the weights stay in the private WSL training
+directory (`training/output/ru_ricardo/`); its current path, access and runs
+are in `local-data/wakeword/HANDOFF.md`.
 
-Перед публикацией модели нужна отдельная проверка лицензий голосов и данных.
+Publishing the model needs a separate licence check of the voices and data.

@@ -46,6 +46,12 @@ jobs:
         continue-on-error: true
         run: mise run lint:comments
 
+      - name: No Cyrillic outside the allowlist
+        id: cyrillic
+        background: true
+        continue-on-error: true
+        run: mise run lint:cyrillic
+
       - name: Python product gates (syntax, shellcheck, secrets, k8s catalog coverage, Flux namespaces)
         id: static
         background: true
@@ -92,6 +98,7 @@ jobs:
           node platform/ci/step_report.mjs --title quality
           --check 'audit=Repository audit'
           --check 'comments=No comments in code'
+          --check 'cyrillic=No Cyrillic outside the allowlist'
           --check 'static=Python product gates + k8s catalog coverage + Flux namespaces'
           --check 'units=CI unit map is valid and every source/test file is routed'
           --check 'ci-tests=CI routing and gate tests'

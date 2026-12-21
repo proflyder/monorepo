@@ -873,7 +873,7 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        source: "docs/KUBERNETES-OPERATIONS.md (Автодеплой voice-proxy / health exporter)",
+        source: "docs/KUBERNETES-OPERATIONS.md (voice-proxy and health exporter autodeploy)",
         note:
           "Flux: `HelmRelease/runtime` uses upgrade.remediation.strategy " +
           "rollback (smoke hook failure included). Manual emergency path: " +
@@ -1264,7 +1264,7 @@ export const config = {
       },
       rollback: {
         kind: "pulsar",
-        source: "docs/OPERATIONS.md (Станция / Pulsar, откат на pulsar.prev)",
+        source: "docs/OPERATIONS.md (Station and Pulsar, rollback to pulsar.prev)",
         instruction:
           "adb -s <station>:5555 shell 'cd /data/pulsar && cp -p pulsar.prev " +
           "pulsar.rollback && mv pulsar.rollback pulsar && /data/pulsar/ctl.sh reload'",

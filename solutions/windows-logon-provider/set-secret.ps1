@@ -35,7 +35,7 @@ if (-not (Test-Path -LiteralPath $DataDir -PathType Container)) {
 }
 
 if ($null -eq $Password) {
-    $Password = Read-Host -AsSecureString -Prompt 'Пароль Windows для учетной записи входа'
+    $Password = Read-Host -AsSecureString -Prompt 'Windows password of the logon account'
 }
 
 if ([string]::IsNullOrWhiteSpace($Key)) {

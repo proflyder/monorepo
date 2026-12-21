@@ -1,10 +1,10 @@
-name: "Android: собрать и выложить"
+name: "Android: build and publish"
 
 on:
   workflow_dispatch:
     inputs:
       release_notes:
-        description: Необязательный текст release notes (по умолчанию — тема коммита и SHA)
+        description: Optional release notes (default is the commit subject and SHA)
         required: false
         type: string
         default: ""
@@ -78,7 +78,7 @@ jobs:
     with:
       openbao_role: android-release
       release_notes: ${{ inputs.release_notes }}
-      label: ручной релиз с ${{ github.ref_name }}
+      label: manual release from ${{ github.ref_name }}
     secrets:
       VPN_SERVER: ${{ secrets.VPN_SERVER }}
       VPN_CERT_P12_B64: ${{ secrets.VPN_CERT_P12_B64 }}

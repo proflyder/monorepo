@@ -1,4 +1,4 @@
-name: "CI: полный прогон вручную"
+name: "CI: full manual run"
 
 on:
   workflow_dispatch:

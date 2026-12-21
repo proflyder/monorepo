@@ -499,11 +499,11 @@ impl Controller {
     fn on_button(&mut self, id: ButtonId) {
         match id {
             ButtonId::WakeFalseAlarm => {
-                info!("wake events: «ложное срабатывание» pressed");
+                info!("wake events: false trigger pressed");
                 return self.deps.frontend.wake_event_false_alarm();
             }
             ButtonId::WakeMissed => {
-                info!("wake events: «не услышала» pressed");
+                info!("wake events: missed wake pressed");
                 return self.deps.frontend.wake_missed();
             }
             ButtonId::ZigbeeJoin | ButtonId::ZigbeeLeave => {}
