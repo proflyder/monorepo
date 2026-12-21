@@ -1,133 +1,130 @@
-# Железо станций
+# Station hardware
 
-Факты железа — на вики hackalice.me; страницы и docs моделей перечислены в [«Модели»](#модели),
-правило отбора — в [AGENTS.md, «Документация»](../AGENTS.md#документация). Здесь общее для всех
-моделей: C API библиотек Яндекса, ABI alsa-lib, RAM и tmpfs, зависший dmix lock. Детект модели,
-выбор ABI, цепочка загрузки и раскладка `/data/pulsar` описаны в
-[development.md, «Установка и станция»](development.md#установка-и-станция).
+Hardware facts are on the hackalice.me wiki; the pages and model docs are listed in
+["Models"](#models), and the selection rule is in [AGENTS.md, "Documentation"](../AGENTS.md#documentation).
+What is common to all models is here: the C API of the Yandex libraries, the alsa-lib ABI, RAM and
+tmpfs, the stuck dmix lock. Model detection, ABI selection, the boot chain and the `/data/pulsar`
+layout are in [development.md, "Install and station"](development.md#install-and-station).
 
-## Модели
+## Models
 
-| Модель | Кодовое имя | Данные | Вики | Doc модели |
+| Model | Codename | Data | Wiki | Model doc |
 |---|---|---|---|---|
-| Миди | `cucumber` | станция мейнтейнера | [station-midi](https://hackalice.me/devices/station-midi/) | [midi.md](midi.md) |
-| Лайт 2 | `plum` | станция мейнтейнера | [station-lite2](https://hackalice.me/devices/station-lite2/) | [lite2.md](lite2.md) |
-| Мини 2 | `station-mini2` | контрибьюторы: [#9](https://github.com/Morvex885/pulsar/pull/9), станция из [#38](https://github.com/Morvex885/pulsar/issues/38) | [station-mini2](https://hackalice.me/devices/station-mini2/) | [mini2.md](mini2.md) |
-| Мини 3 | `bergamot` | контрибьютор: [#30](https://github.com/Morvex885/pulsar/pull/30) | [station-mini3](https://hackalice.me/devices/station-mini3/) | [mini3.md](mini3.md) |
-| Мини | `yandexmini` | контрибьютор: [#35](https://github.com/Morvex885/pulsar/pull/35) | [station-mini](https://hackalice.me/devices/station-mini/) | [mini.md](mini.md) |
+| Midi | `cucumber` | maintainer's station | [station-midi](https://hackalice.me/devices/station-midi/) | [midi.md](midi.md) |
+| Lite 2 | `plum` | maintainer's station | [station-lite2](https://hackalice.me/devices/station-lite2/) | [lite2.md](lite2.md) |
+| Mini 2 | `station-mini2` | contributors: [#9](https://github.com/Morvex885/pulsar/pull/9), speaker from [#38](https://github.com/Morvex885/pulsar/issues/38) | [station-mini2](https://hackalice.me/devices/station-mini2/) | [mini2.md](mini2.md) |
+| Mini 3 | `bergamot` | contributor: [#30](https://github.com/Morvex885/pulsar/pull/30) | [station-mini3](https://hackalice.me/devices/station-mini3/) | [mini3.md](mini3.md) |
+| Mini | `yandexmini` | contributor: [#35](https://github.com/Morvex885/pulsar/pull/35) | [station-mini](https://hackalice.me/devices/station-mini/) | [mini.md](mini.md) |
 
-Авторитетны данные Миди и Лайт 2; данные контрибьюторов не перепроверены.
+Midi and Lite 2 data is authoritative; contributor data is not re-verified.
 
-## Библиотеки Яндекса (C API)
+## Yandex libraries (C API)
 
-Wake word, командный спотер и эхоподавление работают на проприетарных библиотеках прошивки.
-Демон загружает их через `dlopen` во время работы, в репозиторий они не копируются
-([AGENTS.md](../AGENTS.md#git), «Git»). C API восстановлен реверсом `maind`, а сигнатуры, которые
-использует код, лежат в
+The wake word, command spotter and echo cancellation run on proprietary firmware libraries. The
+daemon loads them with `dlopen` at run time, and does not copy them into the repository
+([AGENTS.md](../AGENTS.md#git), "Git"). The C API was reconstructed by reversing `maind`, and the
+signatures the code uses are in
 [`../satellite/crates/pulsar-audio/src/engine/`](../satellite/crates/pulsar-audio/src/engine/).
 
-`libyandex_evil.so` лежит в `/system/vendor/quasar/libs/` вместе с `libtflite.so` и
+`libyandex_evil.so` is in `/system/vendor/quasar/libs/` together with `libtflite.so` and
 `libiconv.so`.
 
 - VQE: `YandexVqeC_Config_CreateFromPreset(preset, &cfg)`,
   `YandexVqeC_Create(cfg, models_dir, 0, nullptr, &vqe)`,
-  `YandexVqeC_Process(vqe, mics, nmic * chunk, spk, nspk * chunk)`. Сэмплы передаются как float в
-  [-1, 1], с чередованием по кадрам. Размер входного чанка (`GetInputChunkSize`) и выходного кадра
-  (`GetProcessingFrame`) задаёт пресет; значения по моделям — в разделе «Звук» docs моделей
-  ([«Модели»](#модели)).
-- `YandexVqeC_GetOutputChannelData(vqe, type, idx, &ptr, &n)` всегда возвращает «нет ошибки».
-  Если выхода такого типа нет, функция отдаёт `n == 0`.
-- `YandexVqeC_Config_GetOutputChannelCount` принимает `(cfg, type, int *out)`. Остальные геттеры
-  `Config_Get*` возвращают значение напрямую.
-- Спотер: `spotter_create_multichannel(conf, rate, n, types, false, &err)` и
-  `spotter_submit_raw_data(sp, s16_interleaved, bytes, &err)`. Сколько каналов нужно каждому
-  типу, задаёт конфиг модели спотера (`spotter_conf_get_required_channel_count`). Какой выход VQE
-  питает каждый тип — ниже.
-- Каналы спотера → выходы VQE (`voicetech.AudioInputChannelType`, имена
-  `AUDIO_INPUT_CHANNEL_TYPE_*` в `libyandex_evil.so`) — контракт библиотеки, общий для всех
-  моделей. Таблица восстановлена реверсом конвертеров `maind` (`toSpotterChannelType`,
-  [#60](https://github.com/Morvex885/pulsar/pull/60)); названия флагов каналов спотера в
-  библиотеке совпадают с ней по смыслу. Номера 2, 6, 8 проверены, 3, 5, 7 — по порядку
-  имён enum (вывод).
+  `YandexVqeC_Process(vqe, mics, nmic * chunk, spk, nspk * chunk)`. Samples are passed as float in
+  [-1, 1], interleaved per frame. The input chunk size (`GetInputChunkSize`) and output frame
+  (`GetProcessingFrame`) are set by the preset; the per-model values are in the "Audio" section of
+  the model docs (["Models"](#models)).
+- `YandexVqeC_GetOutputChannelData(vqe, type, idx, &ptr, &n)` always returns "no error". If there is
+  no output of that type, the function returns `n == 0`.
+- `YandexVqeC_Config_GetOutputChannelCount` takes `(cfg, type, int *out)`. The other `Config_Get*`
+  getters return the value directly.
+- Spotter: `spotter_create_multichannel(conf, rate, n, types, false, &err)` and
+  `spotter_submit_raw_data(sp, s16_interleaved, bytes, &err)`. How many channels each type needs is
+  set by the spotter model config (`spotter_conf_get_required_channel_count`). Which VQE output feeds
+  each type is below.
+- Spotter channels → VQE outputs (`voicetech.AudioInputChannelType`, the `AUDIO_INPUT_CHANNEL_TYPE_*`
+  names in `libyandex_evil.so`) is a library contract, shared across models. The table was
+  reconstructed by reversing maind's converters (`toSpotterChannelType`,
+  [#60](https://github.com/Morvex885/pulsar/pull/60)); the spotter channel flag names in the library
+  match it in meaning. Numbers 2, 6, 8 are verified; 3, 5, 7 follow the enum name order (inference).
 
-  | Тип | Флаг в `flags.txt` модели | Выход VQE |
+  | Type | Flag in the model's `flags.txt` | VQE output |
   |---|---|---|
-  | 0 | основной (`omni-channel`) | 6 `VQE_OMNI` |
+  | 0 | main (`omni-channel`) | 6 `VQE_OMNI` |
   | 1 | `beamforming-channels` | 7 `VQE_BEAMFORMING` |
   | 2 | `feedback-channel` | 5 `RAW_FEEDBACK_SYNC` |
   | 3 | `bnr-channel` | 8 `VQE_BACKGROUND_NOISE_REDUCER` |
   | 4 | `raw-mic-channels`, `freq-filter-audio-channel raw-mic` | 2 `RAW_MAIN_MIC_SYNC` |
   | 5 | — | 3 `RAW_AUXILIARY_MIC_SYNC` |
 
-  Типы 3 и 4 подтверждены парами «флаг — запрошенный тип» у `alisa` Миди и Лайт 2, остальные
-  флаги — по именам. Прежняя раскладка pulsar `[9,2,6]` пришла из списка maind со старой
-  нумерацией и подавала wake-спотеру усиленный канал вместо BNR. Командная модель работает
-  только с `VQE_OMNI` (10/14 синтетических команд против 0/14 на канале после AGC). Если в
-  пресете VQE нет выхода из таблицы, спотер переходит на прежнюю раскладку с предупреждением в
-  логе; нет и её выходов — спотер выключается с ошибкой.
-- Главный канал стока — `vqe_0` (выход 6): в `quasar.cfg` это `audiod.audioDevice.mainChannel`
-  (канал распознавания SpeechKit: в `maind` — `NSpeechKit::AudioStreamProcess::
-  setMainChannelName`), `audiosender.spotterChannelName` и `audiosender.playerChannelName`.
-  `vqe_gain` (выход 9 = выход 6 × `omniChannelGainCoefficient` пресета; у `cucumber` и `plum` — 50
-  по отношению отсчётов выходов 9 и 6; AGC пресета выключен) — только звонки (`phone_calls.*.
-  channel`), в `audiosender.availableChannels` его нет. Так в `quasar.cfg` Миди, Лайт 2, Мини,
-  Мини 2 и Станции 2; `bergamot` и `pickle` не смотрелись. Уровень `vqe_0` у моделей разный:
-  на Мини он около −45 dBFS на фоне и −20 dBFS на речи, без насыщения
-  ([mini.md, «Звук»](mini.md#звук)), а усиленный выход там перегружен. Поэтому в HA и в пре-ролл
-  идёт `VQE_OMNI`, а уровень возвращает настройка «Microphone gain» (0–40 дБ): по умолчанию 34 дБ —
-  прежний уровень усиленного канала, поэтому обновление не меняет звук, уходящий в STT. На Мини 1,
-  где усиленный канал перегружен, поставьте 0.
-- События спотера (`event_id_to_str`): 2 и 5 — срабатывания (`CONFIRMATION_1ST_STAGE` и
-  `_2ND_STAGE`), 3 — `1ST_STAGE_HIT` (верификатор ждёт ещё данных), 6 — отказ второй стадии.
-  Спотер подтверждает слово через несколько чанков после того, как оно закончилось. По замеру
-  `frontend_probe` от 2026-10-28 обе модели Лайт 2 и «Яндекс» на Миди события 3 не выдают
-  (подтверждают событием 2), а у «Алисы» на Миди событие 3 приходит в одном чанке с 5. Как
-  измерять пре-ролл, описано в
-  [voice.md, «Пре-ролл: методика измерения»](voice.md#пре-ролл-методика-измерения).
-- `libquasar_gstreamer.so` — GStreamer 1.14.5 из прошивки, тоже загружается через `dlopen`. При
-  переходе PLAYING → PAUSED его alsasink делает `snd_pcm_drop`: на Миди каждая пауза съедала около
-  200 мс ответа. С `sync=true` опоздавшие сэмплы отбрасываются. В сборке Миди нет экспорта ни
-  appsink API, ни `gst_buffer_map`; `parse_launch`, `g_object_get` / `g_object_set` и
-  `gst_bin_get_by_name` есть на всех моделях.
+  Types 3 and 4 are confirmed by the "flag — requested type" pairs of `alisa` on Midi and Lite 2; the
+  other flags are by name. pulsar's former `[9,2,6]` layout came from a maind list with the old
+  numbering and fed the wake spotter the gained channel instead of BNR. The command model works only
+  with `VQE_OMNI` (10/14 synthetic commands against 0/14 on the channel after AGC). If a VQE preset
+  lacks a table output, the spotter falls back to the former layout with a log warning; without its
+  outputs either, the spotter turns off with an error.
+- The stock main channel is `vqe_0` (output 6): in `quasar.cfg` it is
+  `audiod.audioDevice.mainChannel` (the SpeechKit recognition channel: in `maind`,
+  `NSpeechKit::AudioStreamProcess::setMainChannelName`), `audiosender.spotterChannelName` and
+  `audiosender.playerChannelName`. `vqe_gain` (output 9 = output 6 x the preset's
+  `omniChannelGainCoefficient`; on `cucumber` and `plum`, 50 by the sample ratio of outputs 9 and 6;
+  the preset AGC is off) is calls only (`phone_calls.*.channel`) and is not in
+  `audiosender.availableChannels`. So it is in the `quasar.cfg` of Midi, Lite 2, Mini, Mini 2 and
+  Station 2; `bergamot` and `pickle` were not examined. The `vqe_0` level differs by model: on the
+  Mini it is about −45 dBFS on background and −20 dBFS on speech, without saturation
+  ([mini.md, "Audio"](mini.md#audio)), while the gained output clips there. So HA and the pre-roll
+  receive `VQE_OMNI`, and the "Microphone gain" setting (0-40 dB) restores the level: the default
+  34 dB is the gained channel's former level, so an update does not change the audio going to STT. On
+  Mini 1, where the gained channel clips, set 0.
+- Spotter events (`event_id_to_str`): 2 and 5 are triggers (`CONFIRMATION_1ST_STAGE` and `_2ND_STAGE`),
+  3 is `1ST_STAGE_HIT` (the verifier waits for more data), 6 is a second-stage rejection. The spotter
+  confirms the word a few chunks after it ended. Per the `frontend_probe` measurement of 2026-10-28,
+  both Lite 2 models and "Yandex" on the Midi do not emit event 3 (they confirm with event 2), while
+  "Alisa" on the Midi has event 3 in the same chunk as 5. How to measure the pre-roll is in
+  [voice.md, "Pre-roll: measurement method"](voice.md#pre-roll-measurement-method).
+- `libquasar_gstreamer.so` is GStreamer 1.14.5 from the firmware, also loaded with `dlopen`. On a
+  PLAYING → PAUSED transition its alsasink does `snd_pcm_drop`: on the Midi every pause ate about
+  200 ms of the answer. With `sync=true` late samples are dropped. The Midi build exports neither the
+  appsink API nor `gst_buffer_map`; `parse_launch`, `g_object_get` / `g_object_set` and
+  `gst_bin_get_by_name` are on all models.
 
-## alsa-lib: версионированная и неверсионированная
+## alsa-lib: versioned and unversioned
 
-alsa-lib на armhf-образах Миди версионированная (ALSA_0.9 + ALSA_0.9.0rc4). Там обычные имена
-функций `snd_pcm_hw_params_*` (get и `set_*_near`) могут привязаться к compat-записям ALSA_0.9,
-которые принимают значения вместо указателей: period и buffer читаются как 0, и wake word не
-работает. Текущий ABI доступен под алиасами `__snd_pcm_hw_params_*`. У неверсионированной
-библиотеки Лайт 2 таких алиасов нет, и текущий ABI там под обычными именами.
+alsa-lib on the Midi's armhf images is versioned (ALSA_0.9 + ALSA_0.9.0rc4). There the plain names of
+the `snd_pcm_hw_params_*` functions (get and `set_*_near`) can bind to the ALSA_0.9 compat entries,
+which take values instead of pointers: period and buffer read as 0, and the wake word fails. The
+current ABI is available under the `__snd_pcm_hw_params_*` aliases. The Lite 2's unversioned library
+has no such aliases, and the current ABI there is under the plain names.
 
-## RAM и tmpfs
+## RAM and tmpfs
 
-`/tmp` на станциях — tmpfs: тестовые файлы в нём занимают RAM.
+`/tmp` on the stations is tmpfs: test files in it use RAM.
 
-| Модель | RAM (MemTotal) | Источник |
+| Model | RAM (MemTotal) | Source |
 |---|---|---|
-| Миди | ~974 МиБ | вики (MemTotal 997788 kB) |
-| Лайт 2 | ~237 МиБ | мейнтейнер |
-| Мини 2 | ~238 МиБ | вики (MemTotal 243996 kB) |
-| Мини 3 | ~238 МиБ | вики (MemTotal 243908 kB) |
-| Мини | ~236 МиБ, tmpfs ~118 МиБ | вики (MemTotal 242028 kB); tmpfs — #35 |
+| Midi | ~974 MiB | wiki (MemTotal 997788 kB) |
+| Lite 2 | ~237 MiB | maintainer |
+| Mini 2 | ~238 MiB | wiki (MemTotal 243996 kB) |
+| Mini 3 | ~238 MiB | wiki (MemTotal 243908 kB) |
+| Mini | ~236 MiB, tmpfs ~118 MiB | wiki (MemTotal 242028 kB); tmpfs — #35 |
 
-## Зависший dmix lock
+## Stuck dmix lock
 
-Зависший dmix lock (stale dmix lock): если процесс убит во время воспроизведения, все следующие
-плееры молчат, пока lock не снят (`supervise.sh` снимает его перед каждым запуском демона), иначе —
-до перезагрузки. Причина — dmix в alsa-lib
-прошивки: shm-сегмент остаётся со счётчиком клиентов, который уже никто не уменьшит. Механизм
-подробно описан в заголовке
-[`../satellite/deploy/supervise.sh`](../satellite/deploy/supervise.sh); там он прописан для Миди и
-Лайт 2.
+A stuck dmix lock: if a process is killed during playback, every later player is silent until the
+lock is cleared (`supervise.sh` clears it before each daemon start), otherwise until a reboot. The
+cause is the dmix of the firmware's alsa-lib: the shm segment stays with a client count that nobody
+will decrement again. The mechanism is described in detail in the header of
+[`../satellite/deploy/supervise.sh`](../satellite/deploy/supervise.sh); there it is written for Midi
+and Lite 2.
 
-Ключи IPC:
+IPC keys:
 
-- `speakers` прошивки (Миди, Лайт 2) и `dmix_speakers` Мини 3 (`ipc_key 1024`):
-  shm 0x400, 0x401 (буфер микширования), семафор 0x400;
-- `minidmix` у Мини (`ipc_key 2277` в [`../satellite/deploy/asound.conf`](../satellite/deploy/asound.conf)):
-  shm 0x8e5, 0x8e6, семафор 0x8e5;
-- `dmix_spk_plug` у Мини 2: ключ не сверен.
+- the firmware's `speakers` (Midi, Lite 2) and the Mini 3's `dmix_speakers` (`ipc_key 1024`): shm
+  0x400, 0x401 (the mixing buffer), semaphore 0x400;
+- the Mini's `minidmix` (`ipc_key 2277` in [`../satellite/deploy/asound.conf`](../satellite/deploy/asound.conf)):
+  shm 0x8e5, 0x8e6, semaphore 0x8e5;
+- the Mini 2's `dmix_spk_plug`: the key is not verified.
 
-Вручную lock снимают так: `ipcrm -M 0x400 -M 0x401 -S 0x400` (у Мини —
-`ipcrm -M 0x8e5 -M 0x8e6 -S 0x8e5`), и только если `ipcs -m` показывает nattch 0 у обоих
-сегментов.
+By hand the lock is cleared with `ipcrm -M 0x400 -M 0x401 -S 0x400` (on the Mini,
+`ipcrm -M 0x8e5 -M 0x8e6 -S 0x8e5`), and only if `ipcs -m` shows nattch 0 on both segments.
