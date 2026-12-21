@@ -1,72 +1,64 @@
 # bb-home-dispatcher
 
-Тонкий, детерминированный исполнитель для домашнего голосового пути:
+A thin, deterministic executor for the home voice path:
 
 ```text
-голос / ассистент -> mcp-gateway (allowlist, pending, аудит) -> SSH forced command
-              -> curl на loopback -> этот плагин -> bb.sdk -> треды bb
+voice / assistant -> mcp-gateway (allowlist, pending, audit) -> SSH forced command
+              -> curl on loopback -> this plugin -> bb.sdk -> bb threads
 ```
 
-Плагин не содержит LLM, не открывает API bb наружу и не умеет ничего, кроме
-восьми операций ниже. Терминалы, удаление, произвольные команды, установка
-плагинов и доступ к файлам отсутствуют.
+The plugin has no LLM, never exposes the bb API outside and can do nothing but
+the eight methods below. No terminals, deletion, arbitrary commands, plugin
+installs or file access.
 
-## Установка на сервер bb
+## Install on the bb server
 
-Плагин ставится как локальный path-плагин, как `profiles`:
+A local path plugin, like `profiles`:
 
 ```bash
-# на машине, где живёт bb server; путь — любой checkout этого каталога
 bb plugin install path:/home/bb/plugins/bb-home-dispatcher
-bb plugin token home-dispatcher          # токен для x-bb-plugin-token
+bb plugin token home-dispatcher
 bb plugin config home-dispatcher set hmacSecret <random-secret>
 ```
 
-`hmacSecret` хранится как secret-настройка (0600), не в коде и не в БД.
-`bb plugin token` выдаётся bb и ротируется через `--rotate`.
+`bb plugin token` gives the value for `x-bb-plugin-token` and rotates with
+`--rotate`. `hmacSecret` is a secret setting (0600), not in code or the DB.
+Full rollout with the SSH bridge: `projects/home/proxmox/bb/README.md`.
 
-Для работы метода `targets` должен быть установлен плагин `profiles`: профиль
-проекта читается через его RPC `listProjects`, а allowlist провайдеров и машин —
-через `profilePolicy({profile})`. Без него `targets` и
-`validate_spawn`/`spawn` отвечают `profiles_unavailable`; если профиль исчез из
-`profiles` — `profile_not_found`.
+The `profiles` plugin is required: the project profile comes from its RPC
+`listProjects`, the provider and machine allowlists from
+`profilePolicy({profile})`. Without it `targets`, `validate_spawn` and `spawn`
+answer `profiles_unavailable`; a profile missing from `profiles` gives
+`profile_not_found`. `null` in the policy means any provider or any machine.
 
-## Настройки
+## Settings
 
-| Ключ | По умолчанию | Назначение |
+| Key | Default | Purpose |
 |---|---|---|
-| `hmacSecret` | нет | Секрет HMAC-SHA256; без него маршрут отвечает 503. |
-| `clients` | `""` | Secret-настройка: JSON `{"<id>": {"secret": "…", "profiles": ["…"]}}` — клиенты экземпляров ассистента (раздел «Клиенты экземпляров»). |
-| `workerLimit` | `2` | Максимум одновременно `starting`/`active`/`pending` тредов, созданных этим плагином. |
-| `permissionMode` | `auto` | Режим разрешений для создаваемых тредов: только `auto` или `accept-edits`; `full` отклоняется схемой настройки. |
-| `compactAfterTurns` | `30` | Сжать при следующем idle-`send`, если с последней компакции прошло столько отправок. |
-| `compactAtContextPercent` | `70` | Порог заполнения контекста в процентах; при наличии данных он приоритетнее счётчика реплик. |
-| `dispatcherReminder` | текст роли голосового агента | Напоминание, один раз добавляемое к первому сообщению после успешной компакции; пустая строка отключает его. |
+| `hmacSecret` | none | HMAC-SHA256 secret; without it the route answers 503 |
+| `clients` | `""` | secret setting: JSON `{"<id>": {"secret": "…", "profiles": ["…"]}}`, the assistant instance clients |
+| `workerLimit` | `2` | max `starting`/`active`/`pending` threads created by this plugin at once |
+| `permissionMode` | `auto` | for created threads: `auto` or `accept-edits` only; the setting schema rejects `full` |
+| `compactAfterTurns` | `30` | compact on the next idle `send` after this many sends since the last compaction |
+| `compactAtContextPercent` | `70` | context fill threshold; wins over the turn counter when a measurement exists |
+| `dispatcherReminder` | the voice agent role text | added once to the first message after a successful compaction; empty disables it |
 
-Политика провайдеров и машин живёт в плагине `profiles` (`bb profiles providers`, `bb profiles machines`) и
-читается через `profilePolicy`. `null` в ответе RPC означает «любой провайдер»
-или «любая машина».
+## HTTP route
 
-## HTTP-маршрут
+`POST /api/v1/plugins/home-dispatcher/http/rpc` with two auth layers:
 
-`POST /api/v1/plugins/home-dispatcher/http/rpc`
-
-Аутентификация двухслойная:
-
-1. `auth: "token"` самого bb — заголовок `x-bb-plugin-token` (или `?token=`).
-2. HMAC-SHA256 подписи тела:
+1. bb's own `auth: "token"`: header `x-bb-plugin-token` (or `?token=`).
+2. HMAC-SHA256 over the body:
 
 ```text
 x-bb-dispatch-timestamp: <unix seconds>
 x-bb-dispatch-signature: <hex hmac_sha256(secret, "<timestamp>\n" + body)>
 ```
 
-Окно метки времени — ±30 секунд; подпись сравнивается за постоянное время.
-Тело ограничено 16 KiB (по `content-length` и по фактическим байтам). Любая
-ошибка аутентификации — 401, не-JSON `content-type` — 415, слишком большое
-тело — 413, не настроенный секрет — 503.
-
-Пример подписи:
+The timestamp window is ±30 s and the signature compare is constant time. The
+body is capped at 16 KiB (by `content-length` and by actual bytes). Auth errors
+give 401, a non-JSON `content-type` 415, an oversized body 413, a missing
+secret 503.
 
 ```bash
 body='{"method":"targets","params":{}}'
@@ -81,297 +73,218 @@ curl -sS -X POST \
   http://127.0.0.1:38886/api/v1/plugins/home-dispatcher/http/rpc
 ```
 
-## Клиенты экземпляров
+## Instance clients
 
-Экземпляр ассистента (agent-host) — отдельный клиент со своим секретом и
-списком профилей bb. Запрос клиента несёт заголовок
-`x-bb-dispatch-client: <id>` и подписан секретом этого клиента (тот же
-формат HMAC); общий `hmacSecret` для клиента не подходит. Неизвестный id —
-401 `unknown_client`. `id` — `[a-z0-9][a-z0-9-]{0,63}`, секрет — от 32
-символов, `profiles` — непустой список; лишние поля и ошибки отклоняются
-схемой настройки.
+Each assistant instance (agent-host) is a separate client with its own secret
+and list of bb profiles. Its requests carry `x-bb-dispatch-client: <id>` and
+are signed with that client's secret (same HMAC format); the shared
+`hmacSecret` does not work for a client. An unknown id gets 401
+`unknown_client`. `id` is `[a-z0-9][a-z0-9-]{0,63}`, the secret at least 32
+chars, `profiles` a non-empty list; the setting schema rejects extra fields.
 
-Ограничения действуют внутри плагина, клиент их не выбирает:
+The plugin enforces the limits; the client cannot pick them:
 
-- `targets` — только проекты профилей клиента;
-- `status` — только треды проектов этих профилей; фильтр по чужому профилю —
-  `profile_not_allowed`;
-- `validate_spawn`/`spawn` — `profile` обязан быть профилем клиента и
-  совпадать с профилем проекта в `profiles` (`profile_mismatch`); тред
-  получает `pluginMetadata.client`; машину выбирает политика профиля
-  (`profilePolicy.machines`), как и для владельца;
-- `send`, `turn_result`, `stop` — только треды, созданные плагином, у которых
-  профиль из записи плагина, из `pluginMetadata` и текущий профиль проекта
-  входят в профили клиента.
+- `targets`: only projects of the client's profiles;
+- `status`: only threads of those projects; filtering by another profile
+  gives `profile_not_allowed`;
+- `validate_spawn`/`spawn`: `profile` must be the client's and match the
+  project's profile in `profiles` (`profile_mismatch`); the thread gets
+  `pluginMetadata.client`; the machine follows the profile policy as for the
+  owner;
+- `send`, `turn_result`, `stop`: only plugin-created threads whose profile in
+  the plugin record, in `pluginMetadata` and the project's current profile are
+  all among the client's profiles.
 
-Без заголовка запрос — владельца, как раньше (голосовой путь через
-mcp-gateway). На CT клиента задаёт SSH-ключ: forced command
-`bb-dispatch --client <id>` подписывает секретом
-`~/.config/home-dispatcher/clients/<id>.hmac`
-(`projects/home/proxmox/bb/README.md`).
+A request without the header is the owner's (the voice path through
+mcp-gateway). On the CT the SSH key decides the client: the forced command
+`bb-dispatch --client <id>` signs with
+`~/.config/home-dispatcher/clients/<id>.hmac`.
 
-## Формат запроса и ответа
+## Request and response
 
-Запрос: ровно `{"method": "...", "params": {...}}`, лишние поля отклоняются.
+Request: exactly `{"method": "...", "params": {...}}`; extra fields are
+rejected. Success is `{ "ok": true, "result": {...}, "speech": "..." }`; a
+method refusal (validation, limit, foreign profile) is
+`{ "ok": false, "code": "profile_mismatch", "speech": "..." }`. `speech` is a
+short Russian phrase for the speaker, at most 160 chars, no Markdown.
+Transport and schema errors are HTTP 400/401/413/503; method refusals are
+HTTP 200 with `ok: false` so the voice path can speak them.
 
-Успех:
+## Field contract
 
-```json
-{ "ok": true, "result": { "...": "..." }, "speech": "короткая русская фраза" }
-```
+The schema is strict: an unknown field in `params` is `invalid_request`, and
+required fields are checked separately. `contract/params.json` (method to
+`required`/`optional`) is the single source of truth:
 
-Отказ метода (валидация, лимит, чужой профиль):
+- `lib/schema.js` keeps the same table in `METHOD_PARAMS`;
+  `tests/contract.test.js` fails if they drift.
+- `solutions/mcp-gateway` serialises only fields from the fixture; its
+  `SpawnRequest`/`SendRequest` types and the golden fixtures in
+  `crates/mcp-gateway/tests/contract.rs` pin them. For example,
+  `validate_spawn` takes only target fields; `title`, `prompt` and
+  `idempotencyKey` exist only on `spawn`.
 
-```json
-{ "ok": false, "code": "profile_mismatch", "speech": "Проект относится к профилю «personal», а не «work»." }
-```
+Add or remove a field in the fixture, `schema.js` and the gateway in one
+change; CI unit `mcp-gateway` reruns when the fixture changes.
 
-`speech` — всегда ≤160 символов, без markdown. Ошибки транспорта и схемы
-возвращают HTTP 400/401/413/503; отказы методов — HTTP 200 с `ok: false`,
-чтобы голосовой путь мог их озвучить.
-
-## Методы
+## Methods
 
 ### `targets`
 
-Без параметров. Отдаёт проекты из `profiles`, машину исходника, статус
-машины, политику профиля и разрешённых провайдеров с моделями и уровнями
-reasoning:
-
-```json
-{
-  "projects": [
-    {
-      "projectId": "proj_...",
-      "name": "Project",
-      "profile": "work",
-      "policy": { "providers": ["cli-agent"], "machines": null },
-      "machine": { "hostId": "host_...", "name": "Mac", "status": "connected", "online": true },
-      "providers": [
-        {
-          "providerId": "cli-agent",
-          "displayName": "CLI agent",
-          "models": [
-            {
-              "model": "model-a",
-              "displayName": "Model A",
-              "defaultReasoningLevel": "medium",
-              "reasoningLevels": ["low", "medium", "high"]
-            }
-          ]
-        }
-      ]
-    }
-  ]
-}
-```
-
-Политика — эффективная, из `profiles`: `providers: null` или `machines: null`
-означает отсутствие ограничения.
+No params. Returns the projects from `profiles` with the source machine and
+its status, the effective profile policy, and the allowed providers with their
+models and reasoning levels.
 
 ### `status`
 
-`{ "limit": 10, "profile"?: "personal", "recentHours"?: 24 }` (limit 1–100,
-recentHours 1–168). Фильтры по профилю и окну применяются до `limit`, архивные
-и удалённые треды не входят. Возвращает треды: id, title, project, profile,
-machine, status, `updatedAt`, `runtimeSeconds` (для активных — от последнего
-`turn/started`, иначе `null`). Статус `waiting` — у простаивающего треда есть
-pending interaction (ждёт владельца). С `recentHours` остаются занятые
-(работают или ждут) и обновлённые за окно. Занятые идут первыми, затем по
-`updatedAt`.
+`{ limit, profile?, recentHours? }` (limit 1 to 100, recentHours 1 to 168).
+Profile and window filters apply before `limit`; archived and deleted threads
+are excluded. Returns threads with id, title, project, profile, machine,
+status, `updatedAt` and `runtimeSeconds` (from the last `turn/started` for
+active threads, otherwise `null`). `waiting` means an idle thread has a
+pending interaction (waits for the owner). With `recentHours` the result keeps
+busy threads (running or waiting) and those updated within the window. Busy
+threads come first, then by `updatedAt`.
 
-У каждого треда есть `compact` — состояние автосжатия для отладки:
-`turnsSinceCompaction`, `lastCompactionAt`, `lastCompactionReason`
-(`turns`/`context`; `nightly` — только у старых записей), `lastCompactionStatus`
-(`requested`/`completed`/`failed`), `pendingReminder`, `compactionPending`.
-Рядом, на верхнем уровне, `compaction` повторяет действующие настройки
-(`afterTurns`, `atContextPercent`).
+Each thread has `compact` for debugging: `turnsSinceCompaction`,
+`lastCompactionAt`, `lastCompactionReason` (`turns`/`context`; `nightly` only
+in old records), `lastCompactionStatus` (`requested`/`completed`/`failed`),
+`pendingReminder`, `compactionPending`. A top-level `compaction` repeats the
+effective settings (`afterTurns`, `atContextPercent`).
 
 ### `validate_spawn`
 
-`{ profile, projectId, providerId, model, reasoningLevel }`.
+`{ profile, projectId, providerId, model, reasoningLevel, machine? }`. Checks
+that the project belongs to the profile, the provider and the project machine
+are allowed by the profile, the provider is available on the machine, the
+model exists, the model supports the reasoning level, the machine is online
+and the plugin's active threads are below `workerLimit`.
 
-Проверяет: проект принадлежит профилю; провайдер разрешён профилем
-(`profilePolicy.providers`); машина проекта разрешена профилем
-(`profilePolicy.machines`, `null` = любая); провайдер доступен на машине;
-модель есть в каталоге; уровень reasoning поддерживается моделью; машина
-online; число активных тредов плагина меньше `workerLimit`. Возвращает
-`ok: true` и `result`, либо `ok: false` с кодом и `speech`.
-
-Коды: `profiles_unavailable`, `profile_not_found`, `project_not_found`,
+Codes: `profiles_unavailable`, `profile_not_found`, `project_not_found`,
 `profile_mismatch`, `provider_not_allowed`, `machine_not_allowed`,
 `machine_missing`, `machine_offline`, `provider_unavailable`,
 `model_not_found`, `reasoning_not_supported`, `thread_limit`, `bad_settings`.
 
+`machine` (id or name) is only a check: `threads.spawn` cannot choose a
+machine and uses the project source's. A different machine gives
+`machine_mismatch`, an offline one `machine_offline`; no thread is created
+elsewhere.
+
 ### `spawn`
 
-Те же поля плюс `title`, `prompt`, `idempotencyKey`.
+The same fields plus `title`, `prompt`, `idempotencyKey`. Repeats
+`validate_spawn`, then creates a **visible** thread with an explicit title,
+an explicit `permissionMode` and `pluginMetadata` (`dispatcher`,
+`idempotencyKey`, `profile`, `projectId`) marking it as the plugin's. The
+prompt gets a Russian tail (`lib/dispatcher.js`) that asks the agent to end
+every answer with a separate line `🔊 <1-2 phrases to speak in Russian>`, and
+to end that line with «?» only when it waits for the owner. The question mark
+matters: the voice path announces the line through
+`assist_satellite.start_conversation` and keeps the microphone open only for a
+question.
 
-`machine` (необязательно, у `validate_spawn` и `spawn`) — id или имя машины.
-`threads.spawn` машину не выбирает (берёт машину источника проекта), поэтому
-поле — проверка: машина проекта другая — `machine_mismatch`, не в сети —
-`machine_offline`; тред на другом хосте не создаётся.
-
-Повторяет `validate_spawn`, создаёт **видимый** тред с явным title,
-`permissionMode` (всегда передаётся явно; по умолчанию `auto`, `full`
-запрещён настройкой) и `pluginMetadata` (`dispatcher`, `idempotencyKey`,
-`profile`, `projectId`), помечая его как созданный плагином. В конец prompt
-добавляется:
-
-```text
----
-В конце каждого ответа добавляй отдельной строкой:
-🔊 <1–2 фразы для озвучивания по-русски>. Если ждёшь ответа владельца,
-🔊-строка заканчивается вопросом со знаком «?»; если ответ не нужен — без
-вопросительного знака в конце.
-```
-
-Вопросительный знак в конце 🔊-строки важен: голосовой путь объявляет её
-через `assist_satellite.start_conversation` и оставляет микрофон открытым
-только для вопроса.
-
-Идемпотентность: повтор с тем же ключом и теми же параметрами возвращает тот
-же `threadId` и `idempotent: true`; тот же ключ с другими параметрами —
-`idempotency_conflict`. Одновременные запросы с одним ключом сериализуются
-внутри процесса.
+Idempotency: a retry with the same key and parameters returns the same
+`threadId` with `idempotent: true`; the same key with different parameters is
+`idempotency_conflict`. Concurrent requests with one key are serialised in
+process.
 
 ### `send`
 
-`{ threadId, text, idempotencyKey }`.
+`{ threadId, text, idempotencyKey }`, only into plugin-created threads (the
+personal profile's agent mode writes into the active thread made by `spawn`).
+Returns `afterSeq` (the last seq before sending, the cursor for
+`turn_result`), `requestSeq`/`requestId` of the `client/turn/requested` event
+if the turn has started, `delivery`, `compactFirst`, `compactTrigger`
+(`turns`/`context` or `null`) and `reminder: true` if the role reminder was
+added. The compaction decision is made before sending; the counter is saved
+only after `threads.send` succeeds.
 
-Разрешён только в треды, созданные плагином (так работает режим агента
-личного профиля: mcp-gateway пишет в активный тред, созданный `spawn`).
-Возвращает `afterSeq` (последний seq перед отправкой), `requestSeq`/`requestId`
-события `client/turn/requested` (если ход уже начался), `delivery`,
-`compactFirst`, `compactTrigger` (`turns`/`context`, иначе `null`) и
-`reminder: true`, если к тексту добавлено напоминание роли. `afterSeq` —
-курсор для `turn_result`. Решение о сжатии принимается до отправки; состояние
-счётчика сохраняется только после успешного `threads.send`.
+### Auto compaction
 
-### Автосжатие
+The provider's own auto compaction can fire in the middle of a voice turn, so
+the plugin compacts the threads it writes to ahead of time and only when idle.
+There is no nightly schedule.
 
-Встроенное автосжатие провайдера может сработать посреди голосового хода.
-Плагин сжимает контекст тредов, в которые пишет `send`, заранее и только в
-простое. Ночного расписания нет: оно обслуживало только фиксированный рабочий
-тред, которого больше нет.
-
-**По порогу.** Каждый `send` в тред увеличивает счётчик в `kv`. Если тред
-простаивает, следующий `send` при `turnsSinceCompaction >= compactAfterTurns`
-уходит с `compactFirst: true` и `mode: "auto"` (SDK запрещает `compactFirst`
-вместе с `mode: "steer"`). Если SDK отдаёт замер контекста
-(`threads.context` → `usage.usedTokens` / `modelContextWindow`), решение
-принимается по `compactAtContextPercent`, а счётчик используется только как
-запасной вариант. Занятый тред получает обычную отправку без компакции, а
-счётчик сохраняется.
-
-**Напоминание.** После успешной компакции ровно одно следующее сообщение
-дополняется `dispatcherReminder`. При `compactFirst` компакция выполняется до
-доставки этого же сообщения, поэтому напоминание добавляется к нему.
-
-**Пока компакция идёт**, новый prompt отправляется с `mode: "queue"`, чтобы не
-вклиниться в ход сжатия; если событие `thread/compacted` не пришло за 15
-минут, ожидание снимается. После свежей компакции действует 10-минутный
-cooldown, чтобы устаревший замер контекста не вызвал повторное сжатие.
+- **Threshold.** Each `send` increments a counter in `kv`. If the thread is
+  idle and `turnsSinceCompaction >= compactAfterTurns`, the next `send` goes
+  with `compactFirst: true` and `mode: "auto"` (the SDK forbids `compactFirst`
+  with `mode: "steer"`). When the SDK has a context measurement
+  (`threads.context` → `usage.usedTokens` / `modelContextWindow`),
+  `compactAtContextPercent` decides and the counter is only the fallback. A
+  busy thread gets a plain send and keeps its counter.
+- **Reminder.** After a successful compaction exactly one next message gets
+  `dispatcherReminder`. With `compactFirst` the compaction runs before that
+  same message, so the reminder goes on it.
+- **While compacting**, a new prompt is sent with `mode: "queue"` so it does not
+  cut into the compaction turn; if `thread/compacted` does not arrive within
+  15 minutes the wait is dropped. A 10-minute cooldown after a fresh
+  compaction stops a stale context measurement from triggering another one.
 
 ### `stop`
 
-`{ threadId, children? }`. Останавливает тред (`threads.stop`, как `bb thread stop`).
-С `children: true` затем останавливает работающие треды, у которых
-`parentThreadId` или `lifecycleOwnerThreadId` равен `threadId`, и возвращает
-их id в `children`.
-Разрешён для тредов плагина; для клиента — с
-проверкой профиля. Если у SDK нет `threads.stop` — `stop_unsupported`.
+`{ threadId, children? }`: `threads.stop`, like `bb thread stop`. With
+`children: true` it then stops running threads whose `parentThreadId` or
+`lifecycleOwnerThreadId` is `threadId` and returns their ids. Plugin threads
+only; for a client, with the profile check. Without `threads.stop` in the SDK:
+`stop_unsupported`.
 
 ### `compact`
 
-`{ threadId, atContextPercent }` (1–100). Права — как у `stop` для клиента.
-Если тред простаивает (`idle`/`error`, без pending interaction) и замер
-`threads.context` не ниже порога — `threads.compact`. Ответ: `compacted`,
+`{ threadId, atContextPercent }` (1 to 100), same rights as `stop`. If the
+thread is idle (`idle`/`error`, no pending interaction) and `threads.context`
+is at or above the threshold, calls `threads.compact`. Returns `compacted`,
 `reason` (`requested`, `busy`, `below_threshold`, `no_usage`, `refused`,
-`gone`), `contextPercent`.
+`gone`) and `contextPercent`.
 
 ### `turn_result`
 
-`{ threadId, afterSeq }`.
+`{ threadId, afterSeq }`. Reads events **after** `afterSeq`, finds the first
+`client/turn/requested` and then the `turn/completed` after it. This
+correlates exactly this turn, so answers of parallel or earlier turns never
+leak in.
 
-Читает события **после** `afterSeq`, находит первый `client/turn/requested`,
-затем `turn/completed` после него. Это корреляция именно этого хода, а не
-«предыдущего ответа»: ответы параллельных/прошлых ходов не подмешиваются.
+Statuses: `running`, `idle`, `failed`, `waiting_input` (the agent waits on an
+interaction). A finished turn returns `spoken` (the last `🔊` line, or
+`null`), `text` (first ~200 chars without Markdown), `requestSeq`,
+`completedSeq`, `threadId`, `ref` and `tail` (the last 2000 chars, uncleaned,
+for report marker lines). Without `🔊`, `spoken` is `null` and `speech` is
+«Готово.» ("Done.").
 
-Статусы: `running`, `idle`, `failed`, `waiting_input`. Для завершённого хода
-возвращает `spoken` — строку после `🔊` (последнюю в ответе), иначе `null`;
-`text` — первые ~200 символов без markdown; `requestSeq`, `completedSeq`,
-`threadId`, `ref`, `tail` — последние 2000 символов ответа без очистки (для
-маркерных строк отчёта). Если `🔊` нет, `spoken: null`, а `speech` = «Готово.».
-Если агент ждёт ответа на interaction — `waiting_input`.
+## Security
 
-## Контракт полей
+- Only this token + HMAC route is exposed; the bb API is not published.
+- A client sees and changes only its profiles' threads; the profile list lives
+  in the plugin, not in the request.
+- No methods for terminals, files, deletion, archiving, plugin installs or
+  arbitrary `bb` commands.
+- `send` cannot write to an arbitrary thread; `spawn` uses only the project
+  source's machine, and only if the profile allows it.
+- The thread limit and body limit stop runaway spawning and bloated requests.
+- Prompts and message text are not logged; only method, project/thread id,
+  idempotency key and outcome are.
 
-Схема плагина строгая: неизвестное поле в `params` — `invalid_request`, а
-обязательные поля проверяются отдельно. Единственный источник правды —
-`contract/params.json` (метод → `required`/`optional`):
-
-- `lib/schema.js` держит ту же таблицу в `METHOD_PARAMS` и валидирует по ней;
-  `tests/contract.test.js` падает, если таблица и фикстура разошлись.
-- Шлюз `solutions/mcp-gateway` сериализует только поля из фикстуры:
-  Rust-типы `SpawnRequest`/`SendRequest` и golden-фикстуры
-  `crates/mcp-gateway/tests/contract.rs` фиксируют набор полей. Например, `validate_spawn` принимает
-  только target-поля: `title`, `prompt` и `idempotencyKey` есть лишь у
-  `spawn`.
-
-Поле добавляется или убирается в фикстуре, `schema.js` и шлюзе одним
-изменением; CI-юнит `mcp-gateway` перезапускается при изменении фикстуры.
-
-## Безопасность и границы
-
-- Наружу открыт только этот маршрут с token+HMAC; API bb не публикуется.
-- Клиент экземпляра видит и меняет только треды своих профилей; список
-  профилей хранится в плагине, а не приходит в запросе.
-- Нет методов для терминалов, файлов, удаления, архивации, установки
-  плагинов, произвольных `bb`-команд.
-- `send` не может писать в произвольный тред; `spawn` не принимает
-  произвольную машину — только машину исходника проекта, и только если она
-  разрешена профилю в `profiles`.
-- Лимит одновременных тредов и лимит тела защищают от случайного «размножения»
-  и раздутых запросов.
-- Prompt и текст сообщений не пишутся в лог; логируются только method,
-  project/thread id, idempotency key и исход.
-- Секрет HMAC и токен bb не хранятся в репозитории.
-
-## Разработка и проверки
+## Development
 
 ```bash
 node --test solutions/bb-home-dispatcher/tests/*.test.js
 bb plugin build solutions/bb-home-dispatcher
 ```
 
-CI-юнит `bb-home-dispatcher` в `platform/ci/units.mjs` запускает тесты на
-pinned Node без npm-зависимостей. Сборка плагина выполняется `bb plugin build`
-(сборщик bb), `dist/` в Git не коммитится.
+CI unit `bb-home-dispatcher` (`platform/ci/units.mjs`) runs the tests on pinned
+Node without npm dependencies; `dist/` is not committed.
 
-## Использованные API bb
+## SDK notes and open questions
 
-- `bb.background.schedule(name, cron, fn)` — расписания плагина; cron
-  разбирается `cron-parser` в локальной зоне сервера, статус и следующий
-  запуск видны в `bb plugin list`.
-- `threads.stop({ threadId })` — остановка треда (метод `stop`); наличие
-  проверяется в рантайме.
-- `threads.compact({ threadId })` — ставит тот же `/compact`-ход, что
-  `bb thread compact`; требует `idle`/`error` и провайдера с ручной
-  компакцией, иначе 409 `invalid_request`.
-- `threads.send({ compactFirst: true, mode })` — сжатие перед доставкой;
-  несовместимо с `mode: "steer"` и `sendAt`.
-- `threads.context({ threadId })` → `{ usage: { usedTokens,
-  modelContextWindow, estimated } | null }` — последний сохранённый замер
-  контекста без запуска запроса к провайдеру.
-- Событие `thread/compacted` — подтверждение завершённой компакции.
-
-## Открытые вопросы к SDK
-
-- `turn/completed` не содержит `turnId`/`requestId`, поэтому корреляция идёт по
-  seq (`afterSeq` → `client/turn/requested` → `turn/completed`). При
-  параллельных ходах в одном треде это работает для последовательных
-  отправок; для одновременных steer'ов нужен `turnId` в событии.
-- У `threads.spawn` нет отдельного параметра «машина» для
-  `project-default`; машина определяется источником проекта. Это совпадает с
-  проверкой `machine online`, но не позволяет выбрать другую машину.
+- `threads.compact({ threadId })` queues the same `/compact` turn as
+  `bb thread compact`; it needs `idle`/`error` and a provider with manual
+  compaction, otherwise 409 `invalid_request`.
+- `threads.send({ compactFirst: true, mode })` is incompatible with
+  `mode: "steer"` and `sendAt`.
+- `threads.context({ threadId })` returns the last stored measurement
+  (`{ usage: { usedTokens, modelContextWindow, estimated } | null }`) without
+  calling the provider.
+- `turn/completed` has no `turnId`/`requestId`, so correlation goes by seq
+  (`afterSeq` → `client/turn/requested` → `turn/completed`). That works for
+  sequential sends; simultaneous steers would need a `turnId` in the event.
+- `threads.spawn` has no machine parameter for `project-default`; the project
+  source decides the machine.
