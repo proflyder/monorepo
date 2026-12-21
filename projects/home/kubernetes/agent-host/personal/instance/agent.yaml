@@ -5,7 +5,7 @@ context_files: [context.md]
 bb_profile: personal
 skills:
   dir: skills
-  enabled: [report, alert]
+  enabled: [report, alert, bb]
 bb:
   listen: 127.0.0.1:8650
   address_env: BB_SSH_ADDR
@@ -74,7 +74,7 @@ toolsets:
 channels:
   voice:
     prompt_file: prompts/voice.md
-    toolsets: [home, music, infra-read, infra-restart, infra-send, time, phone, currency, bb]
+    toolsets: [home, music, infra-read, infra-restart, infra-send, time, phone, currency, bb, bb-threads]
     deny_tools: &home_time_writers
       - mcp__home__StationAlarm*
       - mcp__home__StationTimer*
@@ -84,7 +84,7 @@ channels:
       - mcp__home__schedule_timer_*
       - mcp__home__schedule_reminder_*
       - mcp__home__alarm_*
-    skills: []
+    skills: [bb]
     process: warm
     reply_budget_ms: 6000
     turn_params:

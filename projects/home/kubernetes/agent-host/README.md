@@ -218,9 +218,15 @@ tokens, CLI credentials, the bb key) and send it to allowlisted hosts. See
 - Network: API ingress from mcp-gateway and the node (voice-proxy runs in
   hostNetwork); egress to HAOS `:8123/:8095`, mcp-gateway `:8080`, public 443
   through the egress proxy.
-- bb threads: the built-in MCP `bb` (set `bb-threads` on channels `app` and
-  `telegram`) with client `agent-host-personal`; the plugin allows only profile
-  `personal`. The voice channel uses the `infra` tools.
+- bb threads: the built-in MCP `bb` (toolset `bb-threads` on channels `voice`,
+  `app` and `telegram`) with client `agent-host-personal`; the plugin allows
+  only profile `personal`, so work projects stay out of reach. Voice follows
+  skill [`bb`](personal/instance/skills/bb/SKILL.md): spoken names map to
+  provider, model and effort (low by default), the assistant reads the launch
+  back and calls `bb_thread_start` only after a spoken "да". The worker prompt
+  points at the monorepo `AGENTS.md` and `spawn-worker` skill and lists what a
+  worker must not run. Status, answering a worker and stopping a thread go
+  through the same skill; threads are deleted in bb, not by voice.
 - Content (persona, context, prompts, skills `report` and `alert`) lives only
   in `personal/instance`. It is Russian on purpose: the assistant speaks and
   writes Russian.
