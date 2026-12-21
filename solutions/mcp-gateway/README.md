@@ -1,701 +1,457 @@
 # mcp-gateway
 
-Один расширяемый MCP-шлюз для инфраструктуры: read-only диагностика,
-подтверждаемый перезапуск и отправка отчётов. Шлюз не знает, где он запущен:
-все endpoint'ы, пространства имён, каталог сервисов и секреты приходят из
-окружения или смонтированных файлов.
+One extensible MCP gateway for the home: read-only diagnostics, a confirmed
+restart, reports, assistant tools, voice routing and the app APIs. The
+gateway does not know where it runs: endpoints, namespaces, the service
+catalog and secrets come from env or mounted files.
 
 ```
 MCP client (agent-host, IDE, agent)          voice proxy
         │  Streamable HTTP + Bearer        │  HTTP + voice Bearer
         ▼                                  ▼
    mcp-gateway ── infra.read   → Prometheus / Alertmanager / Loki / Kubernetes REST
-        │      ── infra.fix    → rollout restart (единственная мутация)
-        │      ── infra.report → Telegram Bot API (фиксированный получатель)
-        │      ── bb.read      → bb home-dispatcher: status тредов (личный профиль)
+        │      ── infra.fix    → rollout restart (the only mutation)
+        │      ── infra.report → Telegram Bot API (fixed recipient)
+        │      ── bb.read      → bb home-dispatcher: thread status (personal profile)
         │      ── bb.act       → bb home-dispatcher: prepare/confirm/cancel spawn
-        │      ── /v1/voice/*  → маршрутизация речи: ассистент, агент
+        │      ── /v1/voice/*  → speech routing: assistant or agent
         ▼
   /healthz  /readyz  /metrics
 
-  mcp-gateway ── SSH (одна сессия на вызов, JSON в stdin) ──► forced command
-       на bb-хосте ──► HTTP loopback ──► плагин bb home-dispatcher
+  mcp-gateway ── SSH (one session per call, JSON on stdin) ──► forced command
+       on the bb host ──► HTTP loopback ──► bb home-dispatcher plugin
 ```
 
-Шлюз не знает plugin-token и HMAC-секрет bb: их держит мост на хосте bb.
-Шлюз владеет только ограниченным ed25519-ключом и pinned `known_hosts`.
+The gateway never sees the bb plugin token or HMAC secret: the bridge on the
+bb host holds them. The gateway owns only a restricted ed25519 key and a
+pinned `known_hosts`.
 
-## Транспорт и аутентификация
+## Transport and auth
 
-- MCP Streamable HTTP: `POST /mcp` (Rust SDK `rmcp`; только серверный
-  транспорт, без клиентских фич).
-- `Authorization: Bearer <token>`. Токен MCP читается из `MCP_AUTH_TOKEN_FILE`,
-  сравнивается в постоянное время. Без токена — `401`.
-- `/v1/voice/*` защищён **отдельным** токеном `MCP_VOICE_TOKEN_FILE`: голосовой
-  токен не даёт `/mcp`, а MCP-токен не даёт voice-маршруты. Оба сравниваются в
-  постоянное время и обязаны различаться (проверяется при старте).
-- `/healthz`, `/readyz`, `/metrics` не требуют токена и предназначены только
-  для кластерной сети (ServiceMonitor и kubelet probes). Наружу не публиковать.
-- `-healthcheck` — самопроверка без shell (distroless): читает конфигурацию и
-  запрашивает `/healthz` по loopback-адресу.
+- MCP Streamable HTTP: `POST /mcp` (Rust SDK `rmcp`, server transport only).
+- `/mcp` takes the bearer from `MCP_AUTH_TOKEN_FILE`; `/v1/voice/*` takes a
+  **separate** one from `MCP_VOICE_TOKEN_FILE`. Neither opens the other's
+  routes, both compare in constant time, and they must differ (checked at
+  start). App routes use app tokens (below); the Alertmanager webhook has its
+  own token. Secrets are read only from `*_FILE`.
+- `/healthz`, `/readyz`, `/metrics` have no auth and are for the cluster
+  network only (ServiceMonitor, kubelet probes). Never publish them.
+- `-healthcheck` is a shell-free self check for distroless: it reads config and
+  requests `/healthz` on loopback.
+- After each MCP session initialises, the gateway sends
+  `notifications/tools/list_changed` once. A client that reconnects may keep
+  its old tool registry while the server is silent, so without the
+  notification it would not see a new tool set until restarted. A notification
+  sent before the standalone GET stream opens is buffered by the SDK and
+  replayed on connect; there are no retries, an error is only logged.
 
-### Уведомление об изменении списка инструментов
+## Tool groups
 
-После инициализации каждой MCP-сессии шлюз один раз отправляет
-`notifications/tools/list_changed` (`tools.listChanged` в `initialize`):
-MCP-клиент при переподключении может не перезаписывать свой реестр инструментов, пока
-сервер молчит, поэтому без уведомления новый набор он не увидит и его пришлось
-бы перезапускать. Уведомление, отправленное до открытия standalone GET-потока,
-буферизуется SDK и проигрывается при подключении; повторов нет, ошибка только
-логируется.
+`MCP_GROUPS` (CSV) enables groups; an unknown group fails the start. A new
+group implements the `ToolGroup` trait (`tools/mod.rs`) and registers in
+`app`, with no transport or auth changes.
 
-## Группы инструментов
+Every tool returns `{"speech": "...", "details": {...}}`. `speech` is one
+Russian line for the voice path: no markdown, no URLs, at most 160 chars.
+`details` is structured data for the model. An unset backend does not crash
+the process: the tool says it is not configured and `infra_status` marks the
+check incomplete.
 
-Группы включаются через `MCP_GROUPS` (CSV). Неизвестная группа — ошибка
-запуска. Реестр расширяемый: новая группа реализует трейт `ToolGroup`
-(`tools/mod.rs`) и регистрируется в `app`, без изменений транспорта и auth.
+### `infra.read` (all `readOnlyHint=true`)
 
-### `infra.read` (все `readOnlyHint=true`)
-
-| Инструмент | Что делает |
+| Tool | What it does |
 |---|---|
-| `infra_status()` | Один агрегированный вызов: активные алерты Alertmanager, сигналы каталога, доступность workload'ов и перезапуски подов за час. Параллельные запросы с таймаутами; общий бюджет `MCP_STATUS_TIMEOUT` (8 с). |
-| `infra_service(name)` | Разрешает spoken-имя (регистр и ё/е не важны, лёгкая нечёткость) и отдаёт workload, поды, перезапуски, события, сигналы и связанные алерты. |
-| `infra_alert(ref)` | Объясняет один активный алерт по fingerprint Alertmanager (полному или префиксу от 6 символов) либо по имени. Возвращает labels/annotations и detail связанного сервиса из каталога (сопоставление по namespace/deployment/pod/endpoint/job и алиасам), чтобы можно было ответить на уточнение «а что с этим алертом?». |
-| `infra_logs(name, since, grep, limit)` | Логи сервиса: Loki, если он там есть, иначе `pods/log` (все контейнеры каталога или выбранные). Секреты редактируются. Размер ограничен `MCP_LOG_BYTE_CAP`. |
-| `infra_query(promql)` | Один instant-запрос PromQL, только чтение, результат ограничен. |
-| `infra_overview()` | Топология и каталог для контекста модели. |
-| `infra_report(verbose)` | Полный отчёт по всем сервисам каталога: статус, готовые реплики, перезапуски за час, образ (digest сокращён), возраст, внешние проверки, версии HA и активные алерты. Заголовок отчёта печатается в зоне `MCP_TIMEZONE`. Возвращает короткий вердикт и компактный plain-text отчёт (≤ 3500 символов) для Telegram: проблемы первыми, затем «В норме» по группам каталога. Образ выбирается по `containers[0]`, затем по имени workload/суффиксу, затем по порядку контейнеров в поде — сайдкар не подменяет основной контейнер. Две кластерные проверки добавляются в группу «Платформа»: **Flux** (каждый Kustomization и HelmRelease должен быть `Ready=True`; `suspend: true` показывается числом, но не считается проблемой, а причина и сообщение условия Ready попадают в текст; `Ready=Unknown` с причиной `Progressing` — штатный reconcile, он показывается как «обновляется N» и не считается проблемой, пока не истекло окно 15 минут с `lastTransitionTime` — то же `for:`, что у алертов `FluxKustomizationNotReady`/`HelmReleaseNotReady`) и **Каталог отчёта** (любой workload вне каталога — проблема «не в каталоге отчёта», см. `ignore_workloads`). `verbose: true` добавляет секцию «Версии» (образ, возраст, версии); по умолчанию их нет в тексте, но они есть в `details` JSON. |
-| ресурс `infra://catalog` | То же в виде markdown-ресурса. |
+| `infra_status()` | One aggregated call: active alerts, catalog signals, workload availability, pod restarts in the last hour. Parallel requests within `MCP_STATUS_TIMEOUT` (8 s). |
+| `infra_service(name)` | Resolves a spoken name (case and ё/е insensitive, light fuzziness) and returns workload, pods, restarts, events, signals and related alerts. |
+| `infra_alert(ref)` | Explains one active alert by Alertmanager fingerprint (full or a prefix of 6+) or by name, with the related catalog service, so a follow-up question about "this alert" can be answered. |
+| `infra_logs(name, since, grep, limit)` | Loki when the service is there, otherwise `pods/log` (at most three pods). Secrets are redacted; size is capped by `MCP_LOG_BYTE_CAP`. |
+| `infra_query(promql)` | One read-only instant PromQL query, result capped. |
+| `infra_overview()`, resource `infra://catalog` | Topology and catalog for model context. |
+| `infra_report(verbose)` | Full report of all catalog services for Telegram (at most 3500 chars, problems first). See below. |
+
+`infra_report` notes:
+
+- The image is picked from `containers[0]`, then by workload name or suffix,
+  then by container order, so a sidecar never replaces the main container.
+- **Flux** check: every Kustomization and HelmRelease must be `Ready=True`.
+  `suspend: true` is counted but is not a problem. `Ready=Unknown` with reason
+  `Progressing` is a normal reconcile and shows as "updating N" until 15
+  minutes pass since `lastTransitionTime`, the same `for:` as the
+  `FluxKustomizationNotReady`/`HelmReleaseNotReady` alerts.
+- **Catalog coverage** check: any cluster Deployment/StatefulSet/DaemonSet
+  not in `services` or `ignore_workloads` is a problem, so a new service
+  cannot be left out. `KubernetesCatalogCoverageTests` in
+  `platform/quality/test_static.py` (`mise run test:static`) runs the same
+  check statically over `projects/home/kubernetes/**/*.yaml`.
+- The header time uses `MCP_TIMEZONE`. `verbose: true` adds a versions
+  section; versions are always in `details`.
 
 ### `infra.fix` (`destructiveHint=true`)
 
-| Инструмент | Что делает |
+| Tool | What it does |
 |---|---|
-| `infra_prepare_restart(name)` | Проверяет `restart.allowed`, наличие workload'а, отсутствие текущего rollout и cooldown. Кладёт **одно** отложенное действие (TTL 90 с, заменяет предыдущее) и возвращает короткий русский вопрос с предупреждением каталога. |
-| `infra_confirm()` | Выполняет отложенное действие. Аргументов нет — работает, даже если клиент потерял историю. Rollout restart = strategic-merge patch аннотации `kubectl.kubernetes.io/restartedAt` плюс `mcp-gateway/last-restart` для cooldown. Для `self_disrupting` патч откладывается на `MCP_SELF_RESTART_DELAY` (20 с), чтобы ответ успели озвучить. |
-| `infra_cancel()` | Удаляет отложенное действие. |
+| `infra_prepare_restart(name)` | Checks `restart.allowed`, that the workload exists, no rollout in progress and the cooldown. Stores **one** pending action (TTL 90 s, replaces the previous one) and returns a short Russian question with the catalog warning. |
+| `infra_confirm()` | Runs the pending action. No arguments, so it works even if the client lost history. |
+| `infra_cancel()` | Drops the pending action. |
 
-Единственный глагол — rollout restart. Нет delete/scale/exec/apply и нет
-перезапуска внешних (не Kubernetes) сервисов.
+The only verb is a rollout restart: a strategic-merge patch of
+`kubectl.kubernetes.io/restartedAt` plus `mcp-gateway/last-restart`. The
+cooldown (`MCP_RESTART_COOLDOWN`, 5 min) is read from that annotation, so it
+survives a process restart. For `self_disrupting` services the patch waits
+`MCP_SELF_RESTART_DELAY` (20 s) so the answer can be spoken first. No delete,
+scale, exec or apply, and no restart of external services.
 
 ### `infra.report`
 
-| Инструмент | Что делает |
+`infra_send_report(title, text)` sends to Telegram with HTML escaping, 4096
+char chunks and redaction. The recipient is fixed by config (the first id if
+the file holds a list); the model cannot choose it.
+
+### `bb.read` and `bb.act` (personal profile only)
+
+| Tool | What it does |
 |---|---|
-| `infra_send_report(title, text)` | Отправляет отчёт в Telegram: HTML-экранирование, разбиение по 4096 символов, редактирование секретов. Получатель фиксирован конфигурацией; модель не может его выбрать. |
-
-### `bb.read` и `bb.act` (личный ассистент — только личный профиль)
-
-| Инструмент | Что делает |
-|---|---|
-| `bb_status()` | Короткая сводка работающих тредов. Возвращает только треды профиля `personal`; рабочие треды не попадают ни в `speech`, ни в `details`. |
-| `bb_prepare_spawn(project, model?, effort?, task)` | Резолвит проект по имени/алиасу **только среди `targets` с профилем `personal`** из allowlist `bb-targets.yaml`. Провайдер по умолчанию `claude-code`; модель и reasoning-уровень берутся из живого ответа плагина и проверяются им же. Вызывает `validate_spawn`, кладёт **один** pending на 90 с (ключ `bb.spawn`, отдельно от restart) и возвращает вопрос «Запустить агента … . Подтверждаете?» — последним предложением, чтобы колонка продолжала слушать. |
-| `bb_confirm()` | Забирает pending и вызывает `spawn` с сохранённым `idempotencyKey`, затем включает режим агента на созданный тред. Аргументов нет. |
-| `bb_cancel()` | Удаляет pending без запуска. |
-
-Рабочий проект для личного ассистента неотличим от несуществующего: тот же ответ «не
-нашёл», без кода `profile_mismatch` и без имени проекта. Запуск всегда
-двухшаговый; свободный текст проекта не принимается.
-
-### `time` (ассистент: будильники, таймеры, напоминания)
-
-Группа говорит с durable `home.v1.SchedulerService` тем же Connect JSON API,
-что Home Assistant и Android; звук по-прежнему проигрывает `ha-bridge` через
-`script.alarm_start` / `schedule_announce` / `alarm_stop`. В HA не осталось
-шаблонов времени: фразы маршрутизируются в ассистента, а он зовёт эти
-инструменты.
-
-| Инструмент | Что делает |
-|---|---|
-| `time_now()` | Текущее локальное время дома (`MCP_TIMEZONE`), RFC3339 с офсетом, человеческая строка и IANA-пояс. Первый вызов для любой фразы про время. `alarm_*`/`reminder_*` пишут в scheduler с заголовком `Time-Zone: MCP_TIMEZONE`; сервер хранит UTC, поэтому шлюз сам время не пересчитывает. |
-| `alarm_set(at, label?, repeat?)` | Абсолютное время RFC3339 **с офсетом**. `repeat`: `once`/`daily`/`weekdays`/`weekends`. Однократный — не дальше 7 дней, прошедшее время отклоняется без создания. Создаёт тот же `CreateSchedule`, что HA: `kind=SCHEDULE_KIND_ALARM`, `payloadJson="{}"`, метка по умолчанию «Будильник HH:MM». |
-| `alarm_list(include_disabled?)` | Ближайшее срабатывание, метка, повтор; id для остальных операций. |
-| `alarm_cancel(id?, all?)` | Выключить (`SetScheduleEnabled=false`), не удаляя. |
-| `alarm_delete(id?, all?)` | Удалить навсегда. |
-| `alarm_update(id, at)` | Перенести на новое абсолютное время, сохранив повтор и метку; `expectedRevision` защищает от гонки. |
-| `alarm_snooze(id?)` / `alarm_stop(id?)` | Отложить на 9 минут / остановить; без id ищут активный звонок. |
-| `timer_set(seconds, label?)` | Длительность 1…604800 с; 0, отрицательное и больше 7 дней отклоняются. |
-| `timer_list(include_finished?)` | Остаток и состояние (идёт/пауза). |
-| `timer_cancel(id?, all?)`, `timer_pause(id?)`, `timer_resume(id?)` | Управление таймером; без id работает, если активен ровно один. |
-| `reminder_set(at, text)` / `reminder_list(include_disabled?)` | Однократные напоминания (`SCHEDULE_KIND_REMINDER`). |
-
-Ответ всегда содержит итоговое локальное время или длительность человеческим
-текстом для озвучки; ошибки планировщика озвучиваются короткой фразой, без
-технических деталей. Токен — `MCP_SCHEDULER_SERVICE_TOKEN_FILE`
-(`k8s/home-assistant/scheduler-auth`), URL — `MCP_SCHEDULER_URL`.
-
-### `phone` (ассистент: найти телефон, уведомление, список телефонов)
-
-| Инструмент | Что делает |
-|---|---|
-| `phone_find(reason?, name?)` | «Где телефон», «найди телефон»: `solutions/phone-push` отправляет **data-only** FCM-сообщение высокого приоритета без `notification`-блока. Приложение запускает foreground-сервис: громкий звонок через `USAGE_ALARM` в обход беззвучного режима и DND, вибрация, экран поверх блокировки с кнопкой «Нашёл», автостоп через 60 с. Поведение одинаково при выключенном экране, в фоне и в убитом приложении: high-priority FCM разрешает старт FGS, а трей не рисуется. |
-| `phone_notify(title, body, deep_link?, name?)` | Обычное уведомление: заголовок, текст и необязательный `deep_link` (`home://…`), канал `home_notifications`. Подписи кнопок и каналов — из ресурсов приложения; сервер присылает только текст. |
-| `phone_list()` | Имена и идентификаторы зарегистрированных телефонов. Read-only. |
-
-`name` — имя телефона дословно, как его произнёс владелец. Gateway сам
-сопоставляет русские падежи и уменьшительные («Стас», «Стаса», «телефон
-Стаса», «Стасику»): он читает `GET /v1/push/devices` у `phone-push`, находит
-единственное совпадение и передаёт в отправку `deviceId`. Если имя не
-названо и телефон один, вопрос не задаётся. Названное имя всегда должно
-совпасть: телефон другого человека не звонит даже тогда, когда он
-единственный зарегистрированный, — речь говорит, что телефона с этим именем
-нет, перечисляет зарегистрированные и подсказывает проверить имя токена
-приложения: имя телефона — имя токена, которым он зарегистрирован. Если телефонов несколько и имя не названо
-или подходит к нескольким, инструмент возвращает `details` со списком имён и
-речь-вопрос; ассистент задаёт ровно один короткий вопрос и не угадывает. После
-отправки речь называет телефон, который ответил.
-
-Ответ отправки — `{device:{id,name}, sent, failed, devices}`: токены
-устройств не попадают ни в речь, ни в `details`. `phone_find` и
-`phone_notify` — `destructiveHint` (действуют на реальное устройство);
-`phone_list` — `readOnlyHint`.
-
-Токены хранит scheduler (`POST/GET /v1/push/devices`, схема v4, ключ —
-`deviceId`), а FCM service account — единственный секрет `phone-push`;
-gateway и ассистент его не видят. `MCP_GROUPS` должен включать `phone`.
-
-### `currency` (ассистент: курсы валют)
-
-Группа читает внутренний API `solutions/currency-bot` (`MCP_CURRENCY_URL`,
-Bearer `API_TOKEN` из `MCP_CURRENCY_TOKEN_FILE`). В `details.display` —
-Markdown-подмножество для Telegram и приложения (его показывают команды
-`/rates` agent-host без хода модели), в `speech` — одна фраза без разметки
-для голоса.
-
-| Инструмент | Что делает |
-|---|---|
-| `currency_latest()` | Последний снимок USD/KZT и RUB/KZT. «Покупка» — поле `sell` модели (лучшие дешёвые котировки, цена для владельца), «продажа» — `buy`; то же правило, что в алертах. |
-| `currency_message()` | `GET /api/render`: свежая сводка в формате канала курсов, `details.html` — HTML ровно как в канале (один форматтер в currency-bot, здесь копии нет). Ничего не отправляет. Это ответ `/rates` в agent-host. |
-| `currency_history(period? \| from+to)` | `period`: `hour`/`day`/`week`/`month` (по умолчанию `day`) или RFC3339-диапазон до 35 дней. Сводка по каждой стороне: первый → последний, мин/макс/среднее, изменение в процентах; битые значения пропускаются. |
-| `currency_check()` | `POST /api/trigger`: свежий скрейп и сводка в канал курсов (без записи в историю, см. README currency-bot); отправленный HTML — в `details.html`. |
-
-Недоступный сервис — короткая фраза («Сервис курсов сейчас недоступен.»);
-пустая история — «Курсов пока нет». Тесты — `tools/currency.rs` против
-фейкового HTTP API currency-bot.
-
-### Голосовой вход (`/v1/voice/*`)
-
-Отдельный Bearer-токен, только для voice proxy в том же namespace.
-
-| Маршрут | Назначение |
-|---|---|
-| `POST /v1/voice/utterance {text, profile}` | Маршрутизация одной фразы. |
-| `POST /v1/voice/result {threadId, afterSeq, waitSeconds}` | Long-poll `turn_result` (≤25 с), ответ `{status, speech}` или `{status:"running"}`. |
-| `GET /v1/voice/state` | `{agentMode, threadId?}` для отладки. |
-
-Маршруты utterance, по порядку:
-
-1. фраза выхода («выйди из режима агента», «выключи режим агента», «закончи
-   разговор с агентом») — целиком, не подстрокой — выключает режим и отвечает
-   `{route:"local", speech:"Выключил режим агента."}`; прокси не форвардит её;
-2. `profile == personal` и включён режим агента → `send` в активный тред,
-   `{route:"bb", threadId, afterSeq, speech:"Передал агенту."}`; поздний ответ
-   прокси забирает через `/v1/voice/result` по этим `threadId`/`afterSeq`;
-3. иначе → `{route:"assistant"}` (proxy сам зовёт экземпляр профиля).
-
-Ошибка bb всегда остаётся на `route:"bb"` с `ok:false` и короткой фразой.
-`profile == work` всегда получает `{route:"assistant"}` (рабочий экземпляр
-agent-host), даже если режим агента включён; режим при этом не сбрасывается. Режим агента — только возможность
-личного профиля; фраза выхода из него работает в любом профиле. Состояние
-режима — in-memory, один активный тред, исчезает при рестарте (это routing
-hint, не конфигурация).
-Текст ограничен 2000 символами; действует rate-limit; в лог пишутся маршрут,
-профиль, id треда и длина текста, **никогда** сам текст речи.
-
-## Дашборд системы (`/v1/system/*`)
-
-Read-only агрегатор для вкладки «Система» Android-приложения. Отдельного
-сервиса нет: шлюз уже читает Prometheus, Alertmanager и реестр push, а
-дашборд — это ещё одно представление тех же источников. Код —
-`crates/mcp-gateway/src/system/`.
-
-- Аутентификация: `Authorization: Bearer <токен приложения>`; решение
-  принимает общий `home-app-auth` по snapshot scheduler (`/v1/access/snapshot`,
-  кэш 30 с). `/v1/system/*` требует модуль `system` (по умолчанию только
-  owner), `/v1/chat/*` — `chat`. MCP- и voice-токены здесь отклоняются
-  (`401`, realm `home-app`). Маршруты включает `MCP_APP_API=true`; snapshot
-  читается service-токеном `MCP_SCHEDULER_SERVICE_TOKEN_FILE`.
-- Push из чата: alert-карточки уходят с `module=alerts`, ответы ассистента —
-  с `module=chat`; scheduler доставляет их только устройствам токенов с этим
-  модулем (и owner).
-- Внешний маршрут (только `/v1/system/` и `/v1/chat/`, без `/mcp`) — в
-  [README деплоя](../../projects/home/kubernetes/mcp-gateway/README.md).
-- Кэш секции 15 с (`CACHE_TTL`); параллельные запросы делят одно обновление.
-  Таймаут одного запроса к Prometheus/реестру 5 с, всей секции 8 с.
-- Ошибка или отсутствие источника → секция `unknown` («нет данных»), HTTP
-  остаётся `200`. Уровни: `ok < unknown < warning < critical`. Общий статус —
-  худший из измеренных секций и алертов (`severity` `critical`/`warning`);
-  `Watchdog`, `InfoInhibitor` и `severity=none` игнорируются.
-
-| Маршрут | Источник | Содержимое |
-|---|---|---|
-| `GET /v1/system/summary` | все секции + Alertmanager | `status`, `generatedAt`, `sections{host,guests,k8s,devices}`, `alerts[]`, `alertsAvailable` |
-| `GET /v1/system/hosts` | node exporter PVE (`job="pve-node"`), prometheus-pve-exporter (`job="pve-guests"`) | хост: CPU, ОЗУ, диск `/`, max coretemp, аптайм; гости: VMID, имя, VM/CT, running, onboot, CPU/ОЗУ/диск/аптайм. Остановленный гость с автозапуском — `critical`, проблемные первыми; `targets[]` — каждый scrape-job Prometheus (`count/sum by (job) (up)`): `job`, `up`, `total`, `status` (0 живых — `critical`, часть — `warning`) |
-| `GET /v1/system/k8s` | kube-state-metrics + cAdvisor | неймспейсы → поды: phase, ready/containers, рестарты (всего и за час), waiting reason, CPU, working set, возраст. `Succeeded` скрыты; проблемные неймспейсы и поды первыми |
-| `GET /v1/system/devices` | экспортёр Pulsar (`job="station"`), `phone-push` | колонка: up, версия/модель из `pulsar_info`, задержка = `scrape_duration_seconds`, Wi-Fi RSSI (`pulsar_wifi_rssi_dbm`, если экспортируется), температура, аптайм; телефоны из реестра push (без токенов) |
-| `GET /v1/system/hud?city=…` или `?lat=…&lon=…` | все секции, Alertmanager, Flux (`gotk_resource_info`), vzdump (`home_vzdump_last_backup_timestamp_seconds`), `pulsar_wake_model_info`, TCP-пробы, Open-Meteo | компактная сводка для HUD обоев Bulb, см. ниже |
-
-Числа — JSON numbers; неизвестное значение опускается, а не превращается в `0`.
-Эталонные ответы — `crates/mcp-gateway/src/system/testdata/contract/*.json`
-(их же читает Android-тест `core/network`); пересборка эталонов —
-`UPDATE_SYSTEM_GOLDEN=1 cargo test -p mcp-gateway --lib system`, затем
-скопировать файлы в `projects/mobile/android/core/network/impl/src/test/resources/fixtures/system/`.
-Входные ответы Prometheus — `src/system/testdata/{hosts,guests,k8s,station}.json`.
-
-### HUD обоев (`/v1/system/hud`)
-
-Один вызов для обоев Wallpaper Engine ([solutions/bulb/wallpaper](../bulb/wallpaper/README.md)):
-`v`, `status`, `generatedAt`, `hosts[]` (хост PVE и гости с автозапуском или
-запущенные: `id`, `kind` `host`/`vm`/`ct`, `status`, `up`, доли `cpu`/`mem`/`disk`,
-байты `memUsed`/`memTotal`/`diskUsed`/`diskTotal`, `temp` в °C, `uptime`), `k8s` (`pods`, `notReady`, до 4 проблемных `ns/pod`),
-`flux` (Kustomization в `flux-system` без `suspend`: `total`, `notReady`,
-`pending`, до 4 имён упавших), `alerts` (`count`, до 6 `{name,severity}`), `backup` (возраст самого
-старого из последних vzdump: больше 30 ч — `warning`, больше 72 ч —
-`critical`), `vpn` и `station` (`version`, `wakeModel`, `motion`), `weather`.
-Эталон — `src/system/testdata/contract/hud.json`.
-
-- Flux: `Ready=True` — норма. `Ready=Unknown` или `Ready=False` с причиной
-  `DependencyNotReady`, `Progressing`, `Reconciling` — `pending`, статус не
-  портит. `Ready=False` с другой причиной (или без метрики причины) и любой
-  не-Ready дольше 15 минут — `notReady`, `warning`. Причину отдаёт
-  kube-state-metrics (`gotk_resource_ready_reason`, отдельная метрика, чтобы
-  смена причины не сбрасывала `for:` алертов на `gotk_resource_info`), время —
-  подзапрос `count_over_time(...[16m:1m])`.
-- Алерты — только firing: Alertmanager получает от Prometheus лишь сработавшие
-  правила (pending остаётся в Prometheus), шлюз берёт `active`, без silenced и
-  inhibited.
-- Память гостя: если node-exporter (`job="node-exporter"`) отдаёт узел с тем же
-  `nodename`, что имя гостя в PVE (VM `lab-k3s`), занято = `MemTotal -
-  MemAvailable`. `pve_memory_usage_bytes` для VM считает кэш гостя занятым и
-  показывал ~99%. Остальные гости — по PVE.
-
-- Без адресов: TCP-пробы задаёт `MCP_HUD_PROBES`
-  (`vpn=<host>:443,motion=<host>:8929`), в ответе только `up`/`motion`.
-  Проба — голый TCP connect без запроса, таймаут 2 с; motion-порт станции на
-  connect без запроса ничего не открывает. Без пробы поле `unknown`.
-- Погода включается `MCP_HUD_WEATHER=true`. Место: `lat`/`lon`
-  (округляются до 0,01°), иначе `city` (до 64 символов, геокодер Open-Meteo),
-  иначе внешний IP самого шлюза (`ipwho.is`). Прогноз — Open-Meteo без ключа:
-  `temp`, `feels`, `condition` (`clear`, `partly`, `cloudy`, `fog`, `drizzle`,
-  `rain`, `snow`, `storm`), `day`, `next[]` на 6 часов (`hour`, `time` `HH:00`
-  местного времени места, `temp`, `condition`) и `days[]` на 3 дня с сегодняшнего
-  (`date` `YYYY-MM-DD`, `min`, `max`, `condition`). Кэш погоды 10 минут
-  на место, геокодинга — сутки; ошибка отдаёт прошлое значение или убирает
-  `weather`, HUD остаётся `200`. Неверные `lat`/`lon`/`city` — `400`.
-- Обои открываются с `file://` (origin `null`), поэтому у этого маршрута
-  CORS: `OPTIONS` без токена отвечает `204` с `Access-Control-Allow-Origin: *`,
-  `Allow-Headers: authorization` и `Allow-Private-Network: true`, `GET` по
-  прежнему требует токен с модулем `system`. Cookie не используются, поэтому
-  `*` не расширяет доступ. Остальные `/v1/system/*` CORS не отдают.
-
-## Чат приложения (`/v1/chat/*`)
-
-Для экземпляра ассистента с апстримом agent-host (`url` в
-`MCP_ASSISTANTS_FILE`) шлюз чат не хранит: `/v1/chat/*` проксируется в
-agent-host с ключом экземпляра (`src/shared_chat/proxy.rs`), SSE и вложения
-идут потоком. Недоступный экземпляр — `503 chat_upstream_unavailable`. Там
-же два фоновых задания под супервизором:
-
-- миграция: `chat-<id>.sqlite` (для экземпляра по умолчанию ещё и
-  `MCP_CHAT_DB`) открывается только на чтение, сессии, сообщения и
-  вложения из `MCP_CHAT_MEDIA_DIR` уходят в `/v1/import/chat/*`; после
-  успеха рядом пишется `<файл>.migrated`, при ошибке — повтор через 30 с.
-  Старое хранилище не удаляется и больше не пишется;
-- push: подписка на `/v1/chat/events` экземпляра, push на каждый готовый
-  ответ ассистента (заголовок — название экземпляра).
-
-Чаты, сообщения, вложения и STT живут в экземпляре (`packages/rust/home-chat`,
-решение 74); ниже — контракт, который видит приложение через прокси.
-Аутентификация — app-токен с модулем `chat`; alert-сообщения (`kind=alert`)
-отдаются только токену с модулем `alerts`.
-
-| Маршрут | Назначение |
-|---|---|
-| `GET /v1/chat/sessions?archived=<bool>` | Сессии: закреплённые, затем по последней активности; `preview` — последнее сообщение (роль, вид, текст до 120 символов, статус). |
-| `POST /v1/chat/sessions {title?}` | Новая сессия `app_<uuid>`. |
-| `PATCH /v1/chat/sessions/{id} {title?, pinned?, archived?}` | Название 1–80 символов, иначе `400 chat_title_invalid`. |
-| `DELETE /v1/chat/sessions/{id}` | Сессия, её сообщения и файлы вложений; идущий ход останавливается. SSE `session_removed`. |
-| `POST /v1/chat/messages/{id}/stop` | Остановить `pending`/`streaming` ответ, иначе `409 chat_not_stoppable`. |
-| `GET /v1/chat/messages?session=<id>&before=<seq>&limit=<n>` | Неизвестная сессия — `404 chat_session_not_found`. | Страница истории (по умолчанию 50, максимум 200) в порядке возрастания `seq`; `hasMore`, `cursor` — текущая версия для `events`. |
-| `POST /v1/chat/messages {clientId, sessionId?, text, replyTo?}` | Сообщение и плейсхолдер ответа `pending`. Повтор с тем же `clientId` возвращает ту же пару без нового хода — офлайн-очередь телефона повторяет безопасно. `replyTo` — id цитируемого сообщения; ассистент получает цитату строкой «[Ответ на сообщение (role): «…»]». |
-| `POST /v1/chat/messages/{id}/retry` | Повтор упавшего ответа (`assistant` + `failed`), иначе `409 chat_not_retryable`. |
-| `GET /v1/chat/events?after=<version>&session=<id>` | SSE; с `session` — только события этой сессии, без — все (экран списка слушает `message`, `session`, `session_removed`). Сначала все сообщения с `version > after`, затем живые события: `message` (полная версия сообщения, `id:` = `version`) и `delta` `{id, offset, text}`. `offset` — длина уже показанного текста в UTF-16 (как `String.length` в Kotlin): клиент применяет дельту, только если она продолжает его текст, иначе ждёт следующего `message`. Keepalive 15 с; при отставании подписчика поток закрывается, клиент переподключается со своим `after`. |
-
-### Голос и вложения
-
-| Маршрут | Назначение |
-|---|---|
-| `POST /v1/chat/attachments?name=<имя>` | Тело — сырые байты, тип — `Content-Type`. Ответ — `{id, kind, mime, size, name, durationMs?}`. Лимит тела 6 МБ + запас. |
-| `GET /v1/chat/attachments/{id}` | Байты вложения с исходным `Content-Type` (кэшируется телефоном). |
-
-- `kind=voice` — только `audio/wav` PCM 16 кГц, моно, 16 бит (приложение пишет
-  его само), до 4 МБ (~2 мин); иначе `chat_voice_format`. Шлюз не
-  перекодирует звук: те же байты уходят в Wyoming.
-- `kind=image` — `image/jpeg|png|webp` (проверяется сигнатура), до 6 МБ;
-  ассистент получает их тем же путём, что фото из Telegram: частью
-  `image_url` (data URL) мультимодального сообщения, подпись — текстом.
-- `kind=file` — UTF-8 текст (`text/plain|markdown|csv|x-log`,
-  `application/json`) до 256 КБ; встраивается в сообщение блоком
-  «[Файл имя]» с кодом. Остальное — `chat_attachment_unsupported`
-  (файловые части в ход не передаются).
-- В `POST /v1/chat/messages` вложения передаются `attachments: [id]` (до 4;
-  голосовое — только одно и без других вложений); текст при вложениях может
-  быть пустым. `kind` сообщения: `voice`, `image`, `file` или `text`.
-- Голосовое распознаёт Wyoming STT экземпляра (`chat.stt_addrs`, по очереди,
-  таймаут 60 с). Расшифровка сохраняется в поле `transcript`
-  сообщения пользователя (событие `message` с новой версией, приложение
-  показывает её под голосовым), ассистент получает «[Голосовое сообщение]:
-  <текст>». Ошибка/пустая речь — ответ `failed` с `chat_stt_failed`
-  (повтор перезапускает распознавание).
-- Файлы — в каталоге медиа экземпляра (`<id>.bin` + `<id>.json`).
-
-### Алерты и push
-
-- Alertmanager шлёт алерты `warning|critical` (маршрут `chat`) только
-  вебхуком `POST /v1/chat/alerts` (`send_resolved`,
-  отдельный Bearer `MCP_CHAT_ALERTS_TOKEN_FILE`, realm `home-alerts`;
-  OpenBao `k8s/home-assistant/chat-alerts`); шлюз пересылает вебхук в
-  экземпляр по умолчанию с его ключом (`shared_chat::proxy::alerts_router`). Каждый алерт — сообщение
-  `role=system`, `kind=alert` с полем `alert` (`fingerprint`, `name`,
-  `severity`, `status` `firing|resolved`, `summary`, `description`,
-  `namespace`, `object`, `startsAt`, `endsAt?`, `runbookUrl`) и текстом как в
-  Telegram, включая «🔎 <12 символов отпечатка>». Ключ — отпечаток + `startsAt`:
-  повтор группы не плодит карточки, `resolved` обновляет ту же карточку новой
-  версией, повторное срабатывание после решения — новая карточка.
-- Ответ на алерт в приложении — обычный `replyTo`: ассистент получает цитату с
-  отпечатком и, как в Telegram, разбирает его через `infra_alert`.
-- Push через `phone-push` (`MCP_PUSH_URL`, группа `phone`), deep link
-  `home://chat/message/<id>`: один раз на новый алерт (`firing`) и один раз на
-  готовый ответ Рикардо. Решение алерта и сообщения пользователя push не
-  шлют; приложение само не показывает уведомление чата, пока вкладка «Чат» открыта.
-
-Сообщение: `id`, `seq` (порядок в ленте), `version` (монотонная версия
-изменения), `clientId?`, `role` (`user`/`assistant`/`system`), `kind`
-(`text`/`voice`/`image`/`file`/`alert`), `text` (Markdown), `replyTo? {id, role, text}`
-(текст цитаты обрезан до 200 символов), `status`
-(`pending`/`streaming`/`done`/`failed`), `error?` — ключ ресурса приложения
-(`chat_text_empty`, `chat_text_too_long`, `chat_client_id_invalid`,
-`chat_reply_not_found`, `chat_not_found`, `chat_not_retryable`,
-`chat_upstream_unavailable`, `chat_upstream_failed`, `chat_interrupted`,
-`chat_storage_failed`), `createdAt`/`updatedAt` — unix ms. Ошибки запросов —
-`{"code": "<ключ>"}` с `400/404/409/503` (поле `code` — как у Connect-ошибок,
-поэтому общий парсер приложения отдаёт ключ без отдельного формата). Сервер не шлёт пользовательских
-строк: тексты ошибок — ресурсы приложения.
-
-Текст пользователя ≤ 4000 символов, `clientId` — 1–64 символа
-`[A-Za-z0-9_-]`. Во время генерации текст сохраняется в базу каждые 2 с, а
-снимок для нового подписчика берёт актуальный текст из памяти.
-
-Эталоны — `packages/rust/home-chat/src/testdata/contract/*.json`
-(`send`, `page`, `events`, `error`, `attachment`, `voice`, `alert`); их же читает Android-тест
-`core/network` (`ChatClientTest`: `events.json` собирается в SSE-поток). Пересборка: `UPDATE_CHAT_GOLDEN=1 cargo test -p home-chat`, затем скопировать в
-`projects/mobile/android/core/network/impl/src/test/resources/fixtures/chat/`.
-
-## Панель ассистента (`/v1/assistant/*`)
-
-Read-only экран «Ассистент» Android-приложения (вход строкой на вкладке
-«Система»). Модуль `chat` и owner, как у чата; маршруты включаются вместе с
-справочником ассистентов (`MCP_APP_API=true` и `MCP_ASSISTANTS_FILE`), по
-панели на экземпляр. Код — `crates/mcp-gateway/src/panel/`. Мутаций нет, поэтому аудита нет; ошибка
-источника не даёт `5xx`, а выставляет `available=false`.
-
-| Маршрут | Источник | Содержимое |
-|---|---|---|
-| `GET /v1/assistant/agents` | bb-диспетчер, метод `status` `{limit: 60, profile: "personal", recentHours: 24}` | треды личного профиля всех проектов: работающие, ждущие ответа (`waiting` — у треда есть pending interaction) и обновлённые за 24 ч; занятые первыми, затем по `updatedAt`. Поля: `id`, `title`, `project`, `status`, `runtimeSeconds`, `updatedAt`; `available` |
-| `GET /v1/assistant/reports` | экземпляр `GET /api/sessions?source=telegram` и `source=api_server`, по 10 последних сессий → `GET /api/sessions/<id>/messages` | отчёты из любого канала: ход, в котором вызван инструмент `infra_report` (`tool_calls`/`tool_name`), либо сообщение с маркером скилла `report`/`/report`; ответ — последний непустой ответ ассистента хода. `channel`: `telegram`, `app` (`app_*`, `home-app`), `voice` (`api-…`); `requestedAt`, `completedAt`, `text` (через `redact`), `failed`. В голосе ответ — короткая озвучка, а не полный текст отчёта |
-| `GET /v1/assistant/voice` | экземпляр `GET /v1/health`; сессии `source=api_server` с id `api-…` (голосовые ходы), 10 последних | `relayUp` (ответил экземпляр), `assistantUp`/`assistantVersion`, `agentMode` (голосовой режим агента шлюза), `requests[]`: `at`, `text`, `reply`, `latencyMs` (между временем сообщения пользователя и ответа), `failed` |
-
-| `GET /v1/assistant/toolsets` | экземпляр `GET /v1/toolsets` | наборы конфига экземпляра и `mcp-<server>` (`enabled` — для канала сессий); `name`, `label` (пустой → `name`), `description`, `enabled`, `configured`, `toolCount`, `tools[]`; включённые первыми; `available` |
-| `GET /v1/assistant/skills` | экземпляр `GET /v1/skills` | установленные навыки: `name`, `description`, `category?`; по категории, затем по имени; `available` |
-
-Эталоны навыков и наборов — `crates/mcp-gateway/src/panel/testdata/contract/*.json`
-(их же читает Android-тест `core/network`); пересборка —
-`UPDATE_PANEL_GOLDEN=1 cargo test -p mcp-gateway --lib panel`, затем
-скопировать в `projects/mobile/android/core/network/impl/src/test/resources/fixtures/assistant/`.
-
-Чего нет и почему:
-
-- **Память агента и включение наборов/навыков.** API экземпляра только
-  читает; конфиг — overlay экземпляра в Git, переключатель в приложении
-  разошёлся бы с GitOps.
-
-- **Отмена агента.** Метод `stop` в плагине и контракте есть
-  (`solutions/bb-home-dispatcher/README.md`); шлюзу нужен инструмент с
-  подтверждением и аудитом.
-- **Отчёт bb-агента.** `turn_result` требует `afterSeq` конкретного хода, а
-  `status` его не отдаёт. Нужен метод «последний завершённый ход треда».
-- **Ошибки голосового пути до ассистента.** Отказы роутера voice-proxy (профиль,
-  шлюз, отмена) не сохраняются; видны только ходы, дошедшие до экземпляра. Нужен
-  журнал событий voice-proxy или метрики с разбивкой по исходу.
-
-## Экземпляры ассистента (`/v1/instances`)
-
-`MCP_ASSISTANTS_FILE` — справочник экземпляров: `default` и `instances.<id>`
-с `title`, обязательными `url` + `token_file` (API экземпляра) и `agents`
-(показывать треды bb в панели). У каждого экземпляра свой прокси чата и своя
-панель. Экземпляр с нечитаемым ключом пропускается с предупреждением.
-
-- `GET /v1/instances` → `{default, instances: [{id, title}]}` — только
-  доступные токену. Каждый ответ пишет в лог `event=assistant_instances`
-  со статусом и числом экземпляров.
-- Снаружи путь доходит до шлюза только через отдельное правило
-  `Path(/v1/instances)` в IngressRoute `ha-control`
-  (`projects/home/kubernetes/ingress/routes/routes.yaml`); без него запрос
-  уходит в catch-all `ha-control`, приложение получает ошибку и прячет
-  переключатель. Покрытие всех app-маршрутов шлюза проверяет
-  `platform/ci/control_routes.test.mjs`.
-- `/v1/chat/*` и `/v1/assistant/*` выбирают экземпляр по заголовку
-  `X-Assistant-Instance`, без него — `default`.
-- Права: экземпляр по умолчанию — модуль `chat`; остальные — запись
-  `assistant:<id>` в modules токена (владелец видит все). Чужой экземпляр —
-  `403 assistant_forbidden`.
-
-Голос: `MCP_VOICE_PROFILE_ROUTES` (`profile=route,...`): `assistant` —
-ответ `route=assistant` (voice-proxy выбирает экземпляр сам), `assistant_agent_mode`
-— то же, но действует режим агента bb. По умолчанию и в деплое
-`personal=assistant_agent_mode,work=assistant`. Старое значение `thread`
-больше не принимается; лишняя переменная `MCP_BB_DISPATCHER_THREAD_ID`
-игнорируется.
-
-## Контракт ответа
-
-Каждый инструмент возвращает JSON:
-
-```json
-{
-  "speech": "Планировщик работает: готовы 1 из 1, подов 1.",
-  "details": { }
-}
-```
-
-- `speech` — одна строка на русском, без markdown и URL, не длиннее 160
-  символов. Это то, что озвучивает голосовой путь.
-- `details` — структурированные данные для модели.
-
-## Переменные окружения
-
-Секреты — только через файлы (`*_FILE`), значения в env не читаются.
-
-| Переменная | Обязательна | По умолчанию | Назначение |
-|---|---|---|---|
-| `MCP_AUTH_TOKEN_FILE` | да | — | Bearer-токен для `/mcp`. |
-| `MCP_GROUPS` | нет | `infra.read` | Включённые группы: `infra.read`, `infra.fix`, `infra.report`, `bb.read`, `bb.act`, `time`, `phone`. |
-| `MCP_INFRA_CATALOG_FILE` | для read/fix | — | YAML-каталог сервисов. |
-| `MCP_HTTP_ADDR` | нет | `:8080` | Адрес HTTP-сервера. |
-| `MCP_TIMEZONE` | нет | `Asia/Almaty` | IANA-зона дома: заголовок `Time-Zone` для scheduler и человекочитаемое время в текстах инструментов. Проверяется при загрузке; для distroless-образа IANA tzdata встроена в бинарник. |
-| `MCP_PROMETHEUS_URL` | нет | — | База Prometheus API, например `http://prometheus.example:9090`. |
-| `MCP_ALERTMANAGER_URL` | нет | — | База Alertmanager, без `/api/v2`. |
-| `MCP_LOKI_URL` | нет | — | База Loki, например `http://loki.example:3100`. |
-| `MCP_HA_URL` | нет | — | База Home Assistant REST для `ha_*`-проверок каталога. Вместе с токеном; если не задана, проверки честно сообщают «не настроено». |
-| `MCP_HA_TOKEN_FILE` | нет | — | Файл long-lived токена Home Assistant (Authorization: Bearer). |
-| `MCP_REPORT_TIMEOUT` | нет | `9s` | Общий бюджет `infra_report` (все проверки параллельно). |
-| `KUBERNETES_API_URL` | нет | in-cluster | Переопределение API-сервера (тесты, внешний кластер). |
-| `KUBERNETES_TOKEN_FILE` | нет | `/var/run/secrets/kubernetes.io/serviceaccount/token` | ServiceAccount-токен; перечитывается на каждый запрос. |
-| `KUBERNETES_CA_FILE` | нет | `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt` | CA кластера. |
-| `TELEGRAM_API_URL` | нет | `https://api.telegram.org` | База Bot API. |
-| `TELEGRAM_BOT_TOKEN_FILE` | для report | — | Токен бота. |
-| `TELEGRAM_CHAT_ID_FILE` | для report | — | Chat id получателя; если в файле список через запятую, берётся первый элемент. |
-| `MCP_BB_SSH_ADDR` | для bb/voice | — | `host:port` моста bb (forced command). |
-| `MCP_BB_SSH_USER` | нет | `bb` | Пользователь ограниченного ключа. |
-| `MCP_BB_SSH_KEY_FILE` | для bb/voice | — | Файл ed25519-ключа; ключ принимается только forced command'ом. |
-| `MCP_BB_KNOWN_HOSTS_FILE` | для bb/voice | — | Pinned host key bb-хоста. |
-| `MCP_BB_TIMEOUT` | нет | `15s` | Таймаут одного SSH-вызова (1s–60s). |
-| `MCP_BB_TARGETS_FILE` | для `bb.act` | — | Allowlist личных проектов и spoken-алиасов. |
-| `MCP_VOICE_TOKEN_FILE` | нет | — | Включает `/v1/voice/*`; токен обязан отличаться от MCP-токена. |
-| `MCP_SCHEDULER_URL` | для `time` | — | База `home.v1.SchedulerService`, например `http://scheduler.home-assistant.svc.cluster.local:8098`. |
-| `MCP_SCHEDULER_SERVICE_TOKEN_FILE` | для `time`/app | — | обязательный service-token планировщика (`scheduler-auth#service_token`). |
-| `MCP_PUSH_URL` | для `phone` | — | База `solutions/phone-push`, например `http://phone-push.home-assistant.svc.cluster.local:8095`. |
-| `MCP_PUSH_SERVICE_TOKEN_FILE` | для `phone` | — | обязательный service-token phone-push. |
-| `MCP_CURRENCY_URL` | для `currency` | — | База `solutions/currency-bot`, например `http://currency-bot.currency-bot.svc.cluster.local:8080`. |
-| `MCP_CURRENCY_TOKEN_FILE` | для `currency` | — | `API_TOKEN` currency-bot. |
-| `MCP_APP_API` | нет | `false` | `true` включает `/v1/system/*` и `/v1/chat/*`; требует `MCP_SCHEDULER_URL` и `MCP_SCHEDULER_SERVICE_TOKEN_FILE`. |
-| `MCP_HUD_PROBES` | нет | пусто | TCP-пробы HUD: `vpn=<host>:<port>,motion=<host>:<port>`; другие имена — ошибка запуска. |
-| `MCP_HUD_WEATHER` | нет | `false` | `true` добавляет погоду в `/v1/system/hud` (исходящий HTTPS к Open-Meteo и `ipwho.is`). |
-| `MCP_CHAT_DB` | нет | `/var/lib/mcp-gateway/chat.db` | Прежняя SQLite чата: только источник миграции в экземпляр по умолчанию. |
-| `MCP_CHAT_MEDIA_DIR` | нет | `/var/lib/mcp-gateway/media` | Вложения прежнего чата (источник миграции). |
-| `MCP_CHAT_ALERTS_TOKEN_FILE` | нет | — | Включает `POST /v1/chat/alerts` (вебхук Alertmanager); токен отличается от остальных. |
-| `MCP_PENDING_TTL` | нет | `90s` | Время жизни отложенного действия. |
-| `MCP_RESTART_COOLDOWN` | нет | `5m` | Минимальный интервал между перезапусками одного workload'а. |
-| `MCP_SELF_RESTART_DELAY` | нет | `20s` | Задержка перезапуска `self_disrupting` сервиса. |
-| `MCP_QUERY_TIMEOUT` | нет | `4s` | Таймаут одного запроса к бэкенду. |
-| `MCP_STATUS_TIMEOUT` | нет | `8s` | Таймаут всего `infra_status`. |
-| `MCP_LOG_BYTE_CAP` | нет | `65536` | Максимальный размер логов в ответе. |
-
-Незаданный бэкенд не роняет процесс: инструмент честно сообщает, что бэкенд не
-настроен, а `infra_status` помечает проверку как неполную.
-
-## Allowlist личных проектов bb
-
-`MCP_BB_TARGETS_FILE` — deployment data, по образцу каталога:
+| `bb_status()` | Short summary of running threads, only profile `personal`; work threads never reach `speech` or `details`. |
+| `bb_prepare_spawn(project, model?, effort?, task)` | Resolves the project **only among `personal` targets** in the `bb-targets.yaml` allowlist. Provider defaults to `claude-code`; model and reasoning level come from and are checked against the live plugin answer. Calls `validate_spawn`, stores one pending (90 s, key `bb.spawn`, separate from restart) and ends with the confirmation question so the speaker keeps listening. |
+| `bb_confirm()` | Takes the pending, calls `spawn` with the stored `idempotencyKey`, then turns agent mode on for the new thread. |
+| `bb_cancel()` | Drops the pending. |
+
+A work project looks exactly like a missing one: the same "not found" answer,
+no `profile_mismatch` code, no project name. Spawn is always two-step; free
+text is never taken as a project.
+
+Allowlist (`MCP_BB_TARGETS_FILE`, deployment data):
 
 ```yaml
 targets:
-  - project: proj_example        # projectId или точное имя проекта из плагина
+  - project: proj_example
     aliases: ["стан лэб", "station lab"]
-    provider: claude-code        # необязательный pin
-    model: ""                    # пусто = первая разрешённая модель
-    effort: ""                   # пусто = defaultReasoningLevel модели
+    provider: claude-code
+    model: ""
+    effort: ""
     title_prefix: "Голос"
 ```
 
-- Резолвинг идёт только по проектам с `profile: personal` из живого ответа
-  `targets`; проект из другого профиля даёт тот же отказ, что неизвестное имя.
-- Явно заданные `model`/`effort` всё равно проверяются по списку моделей и
-  reasoning-уровней плагина; неподдерживаемое значение — отказ до pending.
-- Pending spawn лежит в `KeyedStore` под ключом `bb.spawn`, restart — в
-  отдельном `PendingStore`, поэтому группы не перезаписывают друг друга.
+`project` is a projectId or the exact project name; aliases are spoken names
+(Russian here). Empty `model` means the first allowed model, empty `effort` the
+model's default level; explicit values are still checked against the plugin's
+lists before any pending is stored. `title_prefix` ("Voice") prefixes the
+thread title.
 
-## Каталог сервисов
+### `time` (alarms, timers, reminders)
 
-Схема (полный нейтральный пример — `testdata/catalog.example.yaml`):
+The group talks to `home.v1.SchedulerService` over the same Connect JSON API
+as HA and Android; `ha-bridge` still plays the sound through
+`script.alarm_start` / `schedule_announce` / `alarm_stop`. HA has no time
+templates left: phrases go to the assistant, which calls these tools.
 
-```yaml
-overview: |
-  Свободный markdown о топологии: без секретов и реальных адресов.
+- `time_now()` is the first call for any time phrase: home local time
+  (`MCP_TIMEZONE`), RFC3339 with offset, a human string and the IANA zone.
+- Writes send `Time-Zone: MCP_TIMEZONE`; the server stores UTC, so the gateway
+  never converts time itself.
+- `alarm_set(at, label?, repeat?)` needs absolute RFC3339 **with offset**;
+  `repeat` is `once`/`daily`/`weekdays`/`weekends`. A one-shot alarm is at
+  most 7 days ahead and a past time is rejected. It creates the same
+  `CreateSchedule` as HA (`SCHEDULE_KIND_ALARM`, `payloadJson="{}"`).
+- `alarm_list`, `alarm_cancel` (disable), `alarm_delete`, `alarm_update`
+  (keeps repeat and label; `expectedRevision` guards the race),
+  `alarm_snooze` (9 min) / `alarm_stop` (without id they find the ringing
+  alarm).
+- `timer_set(seconds)` takes 1 to 604800; `timer_list`, `timer_cancel`,
+  `timer_pause`, `timer_resume` work without id when exactly one is active.
+- `reminder_set(at, text)`, `reminder_list`: one-shot reminders.
 
-ignore_alerts: [Watchdog, InfoInhibitor]   # всегда активные алерты, не проблема
-ignore_workloads:                          # workload'ы вне каталога по замыслу
-  - kube-system/DaemonSet/svclb-traefik    # namespace/Kind/name
-group_order: [Apps, External]              # фиксированный порядок групп в отчёте
+Answers always include the resulting local time or duration as speakable
+text; scheduler errors become a short phrase without technical detail.
 
-services:
-  - id: scheduler                # стабильный идентификатор
-    title: Scheduler             # необязательное отображаемое имя (отчёт, статус, речь)
-    group: Apps                  # необязательная группа отчёта
-    host_title: HAOS VM          # необязательное имя хоста для external-сервисов
-    aliases:
-      ru: [планировщик]          # spoken-имена, обязателен хотя бы один alias
-      en: [scheduler]
-    kind: k8s                    # k8s | external
-    namespace: example-apps      # только для k8s
-    workload:
-      kind: Deployment           # Deployment | StatefulSet | DaemonSet
-      name: scheduler
-    containers: [scheduler]      # containers[0] задаёт образ в отчёте и pods/log
-    signals:
-      - promql: up{job="scheduler"} == 0
-        meaning: планировщик недоступен
-        status: true             # включать в infra_status
-    logs:
-      source: pods               # loki | pods | none
-      selector: '{namespace="example-apps"}'   # обязателен для loki
-      containers: [scheduler]    # необязательное сужение для pods
-    restart:
-      allowed: true              # разрешает infra.fix
-      self_disrupting: false     # отложить патч, чтобы ответ успели озвучить
-      warning: Будильники в ближайшие минуты могут не сработать.
-    description: Планировщик фоновых задач.
-```
+### `phone` (find phone, notify, list)
 
-Сигнал с `status: true` попадает в `infra_status`; сам PromQL должен
-описывать *плохое* состояние (например `up{job="x"} == 0`), потому что любой
-непустой результат считается срабатыванием. Сигналы без `status` доступны
-только в `infra_service`.
+| Tool | What it does |
+|---|---|
+| `phone_find(reason?, name?)` | `solutions/phone-push` sends a **data-only** high-priority FCM message with no `notification` block. The app starts a foreground service: loud ring via `USAGE_ALARM` past silent mode and DND, vibration, a lock-screen activity with a stop button, auto-stop after 60 s. Works with screen off, in background and with the app killed: high-priority FCM allows the FGS start and nothing is drawn in the tray. |
+| `phone_notify(title, body, deep_link?, name?)` | A normal notification on channel `home_notifications`; button and channel labels come from app resources, the server sends only text. |
+| `phone_list()` | Names and ids of registered phones. Read only. |
 
-`title`, `group` и `host_title` необязательны, но если заданы — не могут быть
-пустыми. `title` заменяет первый alias во всех человекочитаемых местах
-(отчёт, статус, речь); `group` задаёт секцию отчёта, порядок секций —
-`group_order`; `host_title` не даёт печатать сырой адрес внешнего хоста.
+`name` is the phone name as the owner said it. The gateway matches Russian
+case forms and diminutives (e.g. «Стас», «Стаса», «телефон Стаса», «Стасику»
+are forms of one name) against `GET /v1/push/devices` and passes the single
+match's `deviceId`. With no name and one phone there is no question. A named
+phone must match: another person's phone never rings even if it is the only
+one; the speech says there is no such phone, lists the registered ones and
+hints that the phone name is the name of the app token it registered with.
+With several phones and no or an ambiguous name the tool returns the names
+and one question; the assistant asks once and never guesses.
 
-`ignore_workloads` — `namespace/Kind/name` workload'ов, которые существуют
-намеренно, но не являются сервисами каталога (например, служебные
-DaemonSet'ы K3s). `infra_report` перечисляет кластерные
-Deployment/StatefulSet/DaemonSet и показывает каждый workload, которого нет
-ни в `services`, ни здесь, отдельной проблемой «не в каталоге отчёта:
-ns/Kind/name» — поэтому новый сервис нельзя забыть внести в каталог. Ту же
-сверку заранее делает статическая проверка
-`KubernetesCatalogCoverageTests` в `platform/quality/test_static.py`
-(`mise run test:static`, quality-пайплайн): она читает все Deployment/
-StatefulSet/DaemonSet из `projects/home/kubernetes/**/*.yaml` и падает,
-перечисляя сразу все workload'ы, которых нет ни в `services`, ни в
-`ignore_workloads`. Формат записи — ровно три части
-`namespace/Kind/name` с известным видом; дубликаты — ошибка.
+The send result is `{device:{id,name}, sent, failed, devices}`; device tokens
+never reach speech or `details`. Tokens live in the scheduler
+(`/v1/push/devices`); the FCM service account is `phone-push`'s only secret.
 
-`ignore_alerts` — имена алертов, которые активны постоянно по замыслу
-(у kube-prometheus-stack это `Watchdog` и `InfoInhibitor`). `infra_status`
-выносит их в `details.ignoredAlerts`, не считает проблемой и не произносит;
-`infra_alert` и `infra_service` по-прежнему показывают их явно. Сравнение
-имён без учёта регистра; пустые и повторяющиеся имена — ошибка загрузки.
+### `currency` (exchange rates)
 
-Логи из подов читаются максимум с трёх подов и всех контейнеров каталога
-(или выбранного списка), с ограничением `MCP_LOG_BYTE_CAP`.
+Reads the internal API of `solutions/currency-bot`. `details.display` is a
+Markdown subset for Telegram and the app (agent-host `/rates` shows it
+without a model turn); `speech` is one plain phrase.
 
-Проверки внешних (и любых других) сервисов объявляются в каталоге списком
-`checks:`; решение ничего не знает о конкретных адресах, host/URL приходят из
-каталога (в проекте — через плейсхолдеры, рендерятся при деплое):
+- `currency_latest()`: last USD/KZT and RUB/KZT snapshot. The spoken "buy" is
+  the model's `sell` field (the best low quotes, the owner's price) and "sell"
+  is `buy`, the same rule as the alerts.
+- `currency_message()`: `GET /api/render`, the rates channel message;
+  `details.html` is exactly the channel HTML (one formatter, in currency-bot).
+  Sends nothing.
+- `currency_history(period? | from+to)`: `hour`/`day`/`week`/`month` or an
+  RFC3339 range up to 35 days; first → last, min/max/mean, change in percent
+  per side; broken values are skipped.
+- `currency_check()`: `POST /api/trigger`, a fresh scrape posted to the
+  channel (not written to history).
 
-```yaml
-checks:
-  - {type: tcp, label: API, host: 192.0.2.10, port: 8123}
-  - {type: http, label: REST, url: "http://192.0.2.10:8123/api/",
-     expect_status: 200, auth: ha}
-  - {type: ha_state, label: спутник, entity_id: assist_satellite.example,
-     bad_states: [unavailable, unknown]}          # bad_states по умолчанию
-  - {type: ha_template, label: версия,
-     template: "{{ device_attr(device_id('assist_satellite.example'), 'sw_version') }}",
-     required: false}                              # справочно
-  - {type: ha_unavailable_summary, label: недоступные,
-     domains: [media_player]}                      # до 10 сущностей в details
-```
+## Voice routing (`/v1/voice/*`)
 
-Правила проверок: `label` обязателен; `tcp` требует host и port 1..65535;
-`http` — url, `auth` из `none|ha`, `expect_status` 100..599 (по умолчанию 200),
-тело не возвращается; `ha_state` — entity_id; `ha_template` — template
-(пустой результат не ошибка, если не `required: true`);
-`ha_unavailable_summary` считает сущности в состоянии `unavailable`
-(опционально только указанные домены). Все проверки идут параллельно с
-таймаутом `MCP_QUERY_TIMEOUT`; при незаданных `MCP_HA_URL`/токене `ha_*`
-помечаются `skipped`, а не падают.
+Only for the voice proxy in the same namespace.
 
-Правила валидации: уникальный `id`, хотя бы один alias, `kind` из двух
-значений, для `k8s` обязательны namespace и workload поддерживаемого вида, для
-`external` запрещены workload/restart/pods-log, для `restart.allowed` обязателен
-`warning`, для `loki` обязателен selector, у каждого сигнала есть `promql` и
-`meaning`, у каждой проверки — известный тип и обязательные для типа поля.
+| Route | Purpose |
+|---|---|
+| `POST /v1/voice/utterance {text, profile}` | Route one phrase. |
+| `POST /v1/voice/result {threadId, afterSeq, waitSeconds}` | Long-poll `turn_result` (at most 25 s): `{status, speech}` or `{status:"running"}`. |
+| `GET /v1/voice/state` | `{agentMode, threadId?}` for debugging. |
 
-## Безопасность
+Utterance routes, in order:
 
-- Только чтение плюс один вид мутации: strategic-merge patch аннотации
-  rollout restart. Никаких других глаголов в коде нет.
-- Список целей — только каталог; имена не принимаются из свободного текста.
-- Перезапуск всегда двухшаговый; подтверждение хранится на сервере, TTL 90 с,
-  одно действие за раз.
-- Cooldown читается из аннотации объекта `mcp-gateway/last-restart` (5 минут по
-  умолчанию), поэтому он переживает перезапуск процесса.
-- `self_disrupting` откладывает патч на 20 секунд: сначала озвучивается ответ.
-- bb: SSH только ключом к forced command, один JSON в stdin, без shell и без
-  произвольных методов. Plugin-token и HMAC-секрет на хосте bb шлюзу не видны.
-  Список проектов — только `bb-targets.yaml` и только `personal`; рабочие
-  проекты неотличимы от несуществующих.
-- voice: отдельный токен, только `/v1/voice/*`; ошибки bb для `work` не
-  откатываются в личный экземпляр; текст речи никогда не пишется в лог.
-- Логи и отчёты проходят через redaction (bearer/Authorization, `token=`,
-  `password=`, JWT, длинные hex/base64).
-- Секреты не логируются; аудит — структурированные JSON-логи
-  (`event=action`, `action`, `target`, `outcome`) и метрика
-  `mcp_gateway_actions_total{action,target,outcome}`.
-- TLS: workspace `reqwest` собран без встроенных корней, поэтому внешние
-  HTTPS-клиенты (Prometheus/Alertmanager/Loki, Telegram, HA и внешние `http`
-  проверки) берут системный PEM-бандл через `packages/rust/home-tls`
-  (`SSL_CERT_FILE`, иначе `/etc/ssl/certs/ca-certificates.crt`). Клиент
-  Kubernetes API доверяет **только** CA сервис-аккаунта из
-  `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`
-  (`tls_built_in_root_certs(false)`), а не системным корням.
-- Решения о RBAC, NetworkPolicy и TLS принимает проект, который разворачивает
-  шлюз. Шлюз не публикует себя наружу.
+1. An exit phrase, matched whole, not as a substring (for example «выйди из
+   режима агента», "leave agent mode") turns agent mode off and answers
+   `route:"local"` with a spoken confirmation; the proxy does not forward it.
+   It works in any profile.
+2. A profile routed `assistant_agent_mode` with agent mode on: `send` to the
+   active thread, `{route:"bb", threadId, afterSeq, speech}`. The proxy
+   collects the late answer through `/v1/voice/result`. A bb error stays on
+   `route:"bb"` with `ok:false` and a short phrase.
+3. Otherwise `{route:"assistant"}`; the proxy calls the profile's instance.
 
-## Метрики
+`MCP_VOICE_PROFILE_ROUTES` maps profiles to `assistant` or
+`assistant_agent_mode`; default and deployment:
+`personal=assistant_agent_mode,work=assistant`. So `work` always goes to its
+own instance, even with agent mode on, and agent mode is not reset. Agent
+mode is in memory, one active thread, gone on restart: a routing hint, not
+config. Text is capped at 2000 chars and rate limited; logs carry route,
+profile, thread id and length, **never** the text.
 
-- `mcp_gateway_actions_total{action,target,outcome}` — попытки мутаций.
-- `mcp_gateway_tool_calls_total{tool,outcome}` и
-  `mcp_gateway_tool_duration_seconds{tool}` — вызовы инструментов.
-- `mcp_gateway_http_requests_total{route,status}` — HTTP-запросы.
-- `mcp_gateway_voice_utterances_total{route,outcome}` — маршруты голосовых фраз.
-- `mcp_gateway_tool_list_changed_total{outcome}` — попытки объявить новый
-  список инструментов MCP-сессии (`sent`/`error`).
+## App APIs
 
-## Сборка и тесты
+Enabled by `MCP_APP_API=true`. Auth is an app token checked by the shared
+`home-app-auth` against the scheduler snapshot (`/v1/access/snapshot`, cached
+30 s, read with the scheduler service token). MCP and voice tokens get `401`
+(realm `home-app`). The external route covers only `/v1/system/`,
+`/v1/chat/`, `/v1/assistant/` and `/v1/instances`, never `/mcp`; see the
+[deployment README](../../projects/home/kubernetes/mcp-gateway/README.md) and
+`projects/home/kubernetes/ingress/routes/routes.yaml`. Without the
+`Path(/v1/instances)` rule the request falls into the `ha-control` catch-all
+and the app hides the instance switcher; `platform/ci/control_routes.test.mjs`
+checks that every app route is covered.
+
+Golden responses are shared with the Android `core/network` tests. Rebuild
+with the `UPDATE_*_GOLDEN=1` env var below and copy the files into
+`projects/mobile/android/core/network/impl/src/test/resources/fixtures/<area>/`:
+
+| Area | Goldens | Rebuild |
+|---|---|---|
+| system | `crates/mcp-gateway/src/system/testdata/contract/` | `UPDATE_SYSTEM_GOLDEN=1 cargo test -p mcp-gateway --lib system` |
+| chat | `packages/rust/home-chat/src/testdata/contract/` | `UPDATE_CHAT_GOLDEN=1 cargo test -p home-chat` |
+| assistant | `crates/mcp-gateway/src/panel/testdata/contract/` | `UPDATE_PANEL_GOLDEN=1 cargo test -p mcp-gateway --lib panel` |
+
+### System dashboard (`/v1/system/*`, module `system`)
+
+A read-only aggregator for the app's System tab, in `src/system/`. There is
+no separate service: the gateway already reads Prometheus, Alertmanager and
+the push registry, and the dashboard is one more view of them.
+
+| Route | Sources |
+|---|---|
+| `GET /v1/system/summary` | all sections and Alertmanager |
+| `GET /v1/system/hosts` | PVE node exporter (`job="pve-node"`), pve-exporter (`job="pve-guests"`), `up` per scrape job |
+| `GET /v1/system/k8s` | kube-state-metrics, cAdvisor |
+| `GET /v1/system/devices` | Pulsar exporter (`job="station"`), `phone-push` (no tokens) |
+| `GET /v1/system/hud` | all of the above, Flux, vzdump, TCP probes, Open-Meteo |
+
+- Section cache 15 s with one shared refresh; 5 s per request, 8 s per
+  section.
+- A failing or missing source makes the section `unknown`; HTTP stays `200`.
+  Levels: `ok < unknown < warning < critical`; overall status is the worst of
+  measured sections and alerts. `Watchdog`, `InfoInhibitor` and
+  `severity=none` are ignored. A stopped guest with autostart is `critical`.
+- Numbers are JSON numbers; an unknown value is omitted, never `0`.
+- Alerts are firing only: Alertmanager gets only fired rules, and the gateway
+  takes `active` without silenced and inhibited.
+- Guest memory: when node-exporter has a node whose `nodename` equals the PVE
+  guest name (the K3s VM), used = `MemTotal - MemAvailable`.
+  `pve_memory_usage_bytes` counts the guest's page cache as used and showed
+  about 99%.
+
+The HUD (`/v1/system/hud`) is one call for the
+[wallpaper](../bulb/wallpaper/README.md); golden `hud.json`.
+
+- Flux: `Ready=True` is fine. `Ready=Unknown`, or `Ready=False` with reason
+  `DependencyNotReady`, `Progressing` or `Reconciling`, is `pending` and does
+  not degrade status. Other `Ready=False`, or any non-ready longer than 15
+  minutes, is `notReady` (`warning`). The reason comes from a separate
+  kube-state-metrics metric (`gotk_resource_ready_reason`) so a reason change
+  does not reset the alerts' `for:` on `gotk_resource_info`.
+- Backup age: oldest of the latest vzdumps, over 30 h `warning`, over 72 h
+  `critical`.
+- No addresses in the answer: `MCP_HUD_PROBES`
+  (`vpn=<host>:443,motion=<host>:8929`) are bare TCP connects with a 2 s
+  timeout; only `up` is returned. The station's motion port opens nothing on a
+  bare connect.
+- Weather (`MCP_HUD_WEATHER=true`): place from `lat`/`lon` (rounded to
+  0.01°), else `city` (Open-Meteo geocoder), else the gateway's external IP
+  (`ipwho.is`). Forecast cached 10 min per place, geocoding a day; an error
+  serves the previous value or drops `weather`. Bad parameters are `400`.
+- The wallpaper is opened from `file://` (origin `null`), so only this route
+  has CORS: `OPTIONS` without a token returns `204` with
+  `Access-Control-Allow-Origin: *` and `Allow-Private-Network: true`; `GET`
+  still needs a token. No cookies are used, so `*` grants nothing extra.
+
+### Chat (`/v1/chat/*`, module `chat`)
+
+For an assistant instance with an agent-host upstream, the gateway stores no
+chat: `/v1/chat/*` is proxied to agent-host with the instance key
+(`src/shared_chat/proxy.rs`), SSE and attachments are streamed. Chats,
+messages, attachments and STT live in the instance (`packages/rust/home-chat`,
+decision 74); the goldens there are the contract. An unreachable instance is
+`503 chat_upstream_unavailable`. Alert messages (`kind=alert`) are served only
+to tokens with module `alerts`.
+
+Two supervised background jobs:
+
+- migration: the old `chat-<id>.sqlite` (plus `MCP_CHAT_DB` for the default
+  instance) is opened read only and sessions, messages and media go to
+  `/v1/import/chat/*`. On success `<file>.migrated` is written; on error it
+  retries in 30 s. The old store is never deleted or written again;
+- push: subscribes to the instance's `/v1/chat/events` and pushes each
+  finished assistant answer (title = instance name).
+
+Contract points the goldens do not show:
+
+- `POST /v1/chat/messages` with the same `clientId` returns the same pair
+  without a new turn, so the phone's offline queue can retry safely.
+- SSE `delta` `offset` is in UTF-16 units (like Kotlin `String.length`); the
+  client applies a delta only if it continues its text, otherwise it waits for
+  the next `message`. A lagging subscriber is closed and reconnects with its
+  `after`.
+- The server sends no user-facing strings: errors are `{"code": "<key>"}`
+  (the same field as Connect errors) and the app maps keys to resources.
+- Voice attachments are `audio/wav` PCM 16 kHz mono 16-bit up to 4 MB, passed
+  as is to the instance's Wyoming STT; the transcript is stored on the user
+  message. Images (`jpeg|png|webp`, signature checked) reach the assistant the
+  same way as Telegram photos.
+- Alertmanager posts `warning|critical` alerts to `POST /v1/chat/alerts`
+  (own bearer `MCP_CHAT_ALERTS_TOKEN_FILE`, realm `home-alerts`); the gateway
+  forwards to the default instance. Card key is fingerprint + `startsAt`: a
+  repeated group adds no card, `resolved` updates the same card, a re-fire
+  after resolve is a new card. A reply to an alert card is a normal `replyTo`;
+  the assistant reads the fingerprint and uses `infra_alert`, as in Telegram.
+- Push (`phone-push`, deep link `home://chat/message/<id>`): once per new
+  firing alert (module `alerts`) and once per finished answer (module
+  `chat`). Resolves and user messages are not pushed.
+
+### Assistant panel (`/v1/assistant/*`)
+
+The read-only Assistant screen of the app, in `src/panel/`. Needs
+`MCP_ASSISTANTS_FILE`; one panel per instance. No mutations, so no audit; a
+source error gives `available=false`, never `5xx`.
+
+| Route | Source |
+|---|---|
+| `GET /v1/assistant/agents` | bb dispatcher `status` `{limit: 60, profile: "personal", recentHours: 24}` |
+| `GET /v1/assistant/reports` | instance sessions (`source=telegram`, `api_server`) whose turn called `infra_report` or used the `report` skill |
+| `GET /v1/assistant/voice` | instance `/v1/health` and voice sessions (`api-…`) |
+| `GET /v1/assistant/toolsets` | instance `/v1/toolsets` |
+| `GET /v1/assistant/skills` | instance `/v1/skills` |
+
+Not there, and why:
+
+- **Toggling memory, toolsets or skills.** The instance API is read only; the
+  config is the instance overlay in Git, and a switch in the app would drift
+  from GitOps.
+- **Stopping an agent.** The plugin has `stop`
+  ([bb-home-dispatcher](../bb-home-dispatcher/README.md)); the gateway needs a
+  confirmed, audited tool first.
+- **A bb agent's report.** `turn_result` needs the turn's `afterSeq`, which
+  `status` does not return. Needs a "last finished turn" method.
+- **Voice failures before the assistant.** voice-proxy refusals are not
+  stored; only turns that reached the instance are visible.
+
+### Instances (`/v1/instances`)
+
+`MCP_ASSISTANTS_FILE` lists `default` and `instances.<id>` with `title`,
+required `url` + `token_file`, and `agents` (show bb threads in the panel).
+An instance with an unreadable key is skipped with a warning.
+`GET /v1/instances` returns only the instances the token may use.
+`/v1/chat/*` and `/v1/assistant/*` pick the instance by
+`X-Assistant-Instance`, default `default`. The default instance needs module
+`chat`, others `assistant:<id>` (the owner sees all); otherwise
+`403 assistant_forbidden`.
+
+## Configuration
+
+Required: `MCP_AUTH_TOKEN_FILE`. Each group needs its backend:
+`MCP_INFRA_CATALOG_FILE` (infra), `TELEGRAM_*_FILE` (report),
+`MCP_BB_SSH_ADDR`/`_KEY_FILE`/`_KNOWN_HOSTS_FILE` (bb and voice),
+`MCP_BB_TARGETS_FILE` (`bb.act`), `MCP_SCHEDULER_URL` +
+`MCP_SCHEDULER_SERVICE_TOKEN_FILE` (time and app APIs), `MCP_PUSH_URL` +
+`MCP_PUSH_SERVICE_TOKEN_FILE` (phone), `MCP_CURRENCY_URL` +
+`MCP_CURRENCY_TOKEN_FILE` (currency). The full list with defaults is in
+`crates/mcp-gateway/src/config.rs`.
+
+`MCP_TIMEZONE` is the home IANA zone for the scheduler `Time-Zone` header and
+human-readable times; it is validated at load and tzdata is built into the
+binary for distroless. `MCP_HUD_PROBES` accepts only `vpn` and `motion`.
+`MCP_BB_TIMEOUT` is 1 to 60 s.
+
+## Service catalog
+
+Full neutral example: `testdata/catalog.example.yaml`. The parts that are not
+obvious from it:
+
+- A signal's PromQL must describe the **bad** state (`up{job="x"} == 0`):
+  any non-empty result counts as firing. Only `status: true` signals enter
+  `infra_status`; the rest show in `infra_service`.
+- `title` replaces the first alias in all human-readable places; `group` sets
+  the report section (ordered by `group_order`); `host_title` keeps a raw
+  external address out of speech. If set, none may be empty.
+- `ignore_workloads` (`namespace/Kind/name`, exactly three parts, no
+  duplicates) lists workloads that exist on purpose but are not services, such
+  as K3s system DaemonSets.
+- `ignore_alerts` (case-insensitive) lists always-firing alerts
+  (`Watchdog`, `InfoInhibitor`). `infra_status` moves them to
+  `details.ignoredAlerts` and does not speak them; `infra_alert` and
+  `infra_service` still show them.
+- `checks:` declare external probes (`tcp`, `http` with `auth: none|ha`,
+  `ha_state`, `ha_template`, `ha_unavailable_summary`); hosts and URLs come
+  from the catalog (rendered at deploy). They run in parallel within
+  `MCP_QUERY_TIMEOUT`; without `MCP_HA_URL` and token the `ha_*` checks are
+  `skipped`, not failed. `http` never returns the body.
+- Validation: unique `id`, at least one alias; `k8s` needs namespace and a
+  supported workload kind; `external` forbids workload, restart and pod logs;
+  `restart.allowed` needs a `warning`; `loki` needs a selector.
+
+## Security
+
+- Read only plus one mutation: the rollout restart annotation patch. Targets
+  come only from the catalog, never from free text. Restart is always two-step
+  with the confirmation held on the server (TTL 90 s, one at a time).
+- bb: SSH by key to a forced command only, one JSON on stdin, no shell, no
+  arbitrary methods. Only `personal` projects from `bb-targets.yaml`.
+- Voice: its own token, only `/v1/voice/*`; bb errors for `work` never fall
+  back to the personal instance; speech text is never logged.
+- Logs and reports go through redaction (bearer/Authorization, `token=`,
+  `password=`, JWT, long hex/base64). Mutations are audited as JSON logs
+  (`event=action`) and `mcp_gateway_actions_total{action,target,outcome}`.
+- TLS: the workspace `reqwest` has no built-in roots, so external HTTPS
+  clients load the system PEM bundle through `packages/rust/home-tls`
+  (`SSL_CERT_FILE`, else `/etc/ssl/certs/ca-certificates.crt`). The
+  Kubernetes client trusts **only** the service account CA.
+- RBAC, NetworkPolicy and TLS are decided by the deploying project.
+
+## Build and tests
 
 ```bash
 cargo test -p mcp-gateway
@@ -703,16 +459,10 @@ bazel test //solutions/mcp-gateway/... //projects/home/kubernetes/mcp-gateway/..
 bazel build //solutions/mcp-gateway:mcp-gateway_image
 ```
 
-Образ — статический `x86_64-unknown-linux-musl` бинарник на digest-pinned
-distroless static; `rust_service_image` сам применяет musl-переход, поэтому
-отдельный флаг `--platforms` не нужен.
-
-Тесты герметичны: фейковые HTTP-бэкенды для Prometheus, Alertmanager, Loki,
-Kubernetes REST и Telegram; сеть и кластер не используются. MCP-транспорт
-проверяется через Streamable HTTP с bearer-токеном на замороженных фикстурах
-`testdata/contract/{server,tools}`. bb проверяется на уровне трейта `BbApi` и
-встроенного фейкового SSH-сервера (реальные key/known_hosts пути), голос — на
-фейковом dispatcher'е (`testdata/contract/voice`): prepare/confirm/cancel/TTL,
-маршруты utterance, выход из режима, fail-closed для work и long-poll
-результата. `tests/deploy_contract.rs` проверяет tracked-каталог и
-bb-allowlist настоящими валидаторами.
+The image is a static `x86_64-unknown-linux-musl` binary on digest-pinned
+distroless static; `rust_service_image` applies the musl transition itself.
+Tests are hermetic: fake HTTP backends, a built-in fake SSH server for bb, a
+fake dispatcher for voice, frozen MCP fixtures in
+[`testdata/contract`](testdata/contract/README.md).
+`tests/deploy_contract.rs` checks the tracked catalog and bb allowlist with
+the real validators.
