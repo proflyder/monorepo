@@ -256,7 +256,7 @@ fn attach(shared: &mut Shared, view: *mut AnyObject) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("no 8-bit UNORM surface format"))?;
     let (width, height, dpr) = sizes(view);
     let config = w::SurfaceConfiguration {
-        usage: surface_usage(&caps),
+        usage: surface_usage(&caps, &gpu.device),
         format,
         width,
         height,

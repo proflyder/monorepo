@@ -96,9 +96,13 @@ pub fn bind(device: &w::Device, p: &w::RenderPipeline, buf: &w::Buffer) -> w::Bi
 }
 
 #[must_use]
-pub fn surface_usage(caps: &w::SurfaceCapabilities) -> w::TextureUsages {
-    let copy = caps.usages & w::TextureUsages::COPY_SRC;
-    w::TextureUsages::RENDER_ATTACHMENT | copy
+pub fn surface_usage(caps: &w::SurfaceCapabilities, device: &w::Device) -> w::TextureUsages {
+    let read = if probe::drawn(device) {
+        w::TextureUsages::STORAGE_BINDING
+    } else {
+        w::TextureUsages::COPY_SRC
+    };
+    w::TextureUsages::RENDER_ATTACHMENT | (caps.usages & read)
 }
 
 #[must_use]

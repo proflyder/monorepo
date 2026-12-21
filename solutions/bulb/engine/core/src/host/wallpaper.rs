@@ -230,7 +230,7 @@ impl App {
                 .ok_or_else(|| anyhow::anyhow!("no 8-bit UNORM surface format"))?;
             let size = window.inner_size();
             let config = w::SurfaceConfiguration {
-                usage: surface_usage(&caps),
+                usage: surface_usage(&caps, &gpu.device),
                 format,
                 width: size.width.max(1),
                 height: size.height.max(1),
