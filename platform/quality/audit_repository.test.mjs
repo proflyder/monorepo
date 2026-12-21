@@ -17,8 +17,8 @@ const LEGACY_HOME = "/Users/stanislav" + "plotnikov";
 
 test("audit: exact public domain is accepted", () => {
   for (const text of [
-    `Сайт: https://${DOMAIN}`,
-    `Домен ${DOMAIN} используется для приложения.`,
+    `Site: https://${DOMAIN}`,
+    `The app uses the domain ${DOMAIN}.`,
     `link http://${DOMAIN}/path?q=1`,
   ]) {
     assert.deepEqual(scanText("docs/example.md", text), [], text);
@@ -78,7 +78,7 @@ function assertFlagged(text) {
 }
 
 test("audit: bare personal name is rejected", () => {
-  assertFlagged(`Автор ${NAME} пишет код.`);
+  assertFlagged(`The author ${NAME} writes code.`);
 });
 
 test("audit: unrelated com domain is rejected", () => {

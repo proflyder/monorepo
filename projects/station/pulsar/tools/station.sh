@@ -18,20 +18,20 @@ if [ -z "$H" ]; then
       {
         IFS= read -r H || :
         if IFS= read -r extra || [ -n "$extra" ]; then
-          echo "заблокирован: в $file ожидается одна строка с SSH-назначением" >&2
+          echo "blocked: expected one line with an SSH destination in $file" >&2
           exit 2
         fi
       } < "$file"
     fi
   fi
   if [ -z "$H" ]; then
-    echo "заблокирован: нет $var и локального SSH-назначения для $1" >&2
+    echo "blocked: no $var and no local SSH destination for $1" >&2
     exit 2
   fi
 fi
 case "$H" in
   -*|*[[:space:]]*)
-    echo "заблокирован: некорректное SSH-назначение для $1" >&2
+    echo "blocked: invalid SSH destination for $1" >&2
     exit 2 ;;
 esac
 station=$1
@@ -132,12 +132,12 @@ test_lifecycle_lock() {
   exec 9>> "$1/.station-test.lock" || exit 1
   flock -n 9 || { echo 'test lifecycle lock unavailable: retry after the other command ends' >&2; exit 1; }
 }
-# Обёртка удерживает блокировку до возврата ctl, не передавая её демонам.
+# The wrapper holds the lock until ctl returns and does not pass it to daemons.
 test_lifecycle_child() (
   "$@" 9>&-
   exit $?
 )
-# Поле starttime отличает повторно использованный PID; зомби уже не запустит код.
+# starttime tells a reused PID apart; a zombie can no longer run code.
 test_process_start() {
   awk '{ sub(/^.*\) /, ""); if ($1 != "Z" && $1 != "X") print $20 }' "/proc/$1/stat" 2>/dev/null
 }
@@ -168,7 +168,7 @@ resume_installed() {
 if $PROD_BT_CTL; then
   '$D/ctl.sh' reload --stop || {
     stop_status=\$?
-    # ctl подтверждает остановку кодом 75, если не удалось только скрыть окно.
+    # ctl confirms the stop with code 75 when only hiding the window failed.
     if [ \"\$stop_status\" -eq 75 ]; then
       echo 'installed Bluetooth window not hidden; leaving binaries untouched' >&2
       resume_installed
@@ -183,7 +183,7 @@ if $PROD_BT_CTL; then
     exit 1
   fi
 fi
-# Старый ctl может сообщить об успехе, не восстановив один из путей снимка.
+# An old ctl can report success without restoring one of the snapshot paths.
 reject_bt_marker() {
   echo \"installed Bluetooth snapshot still present: \$1; use the current ctl.sh to recover it; leaving binaries untouched\" >&2
   exit 1
@@ -318,31 +318,31 @@ if [ "$bt" = 1 ]; then
     echo 'Bluetooth test needs an installed ctl.sh with Bluetooth ownership locking' >&2
     exit 1
   fi
-  # Прямой bt-restore должен закончиться до публикации резерва.
+  # A direct bt-restore must finish before the reservation is published.
   saved_umask=$(umask) || exit 1
   umask 077
   exec 8>> "$production_lock" || exit 1
   umask "$saved_umask" || exit 1
   flock -n 8 || { echo 'installed Bluetooth ownership lock unavailable: retry after restore ends' >&2; exit 1; }
-  # Одним ln публикуем резерв и PID начала запуска. test-stop не снимает
-  # резерв, пока этот shell может ещё запустить процесс.
+  # One ln publishes the reservation and the launch PID. test-stop does not drop
+  # the reservation while this shell can still start the process.
   started=$(test_process_start "$$") || exit 1
   [ -n "$started" ] || exit 1
   ln -s "$$:$started" "$T/bt-reserved" ||
     { echo 'test Bluetooth already reserved: run test-stop' >&2; exit 1; }
   trap 'rm -f "$T/bt-reserved"' EXIT
-  # Supervisor, появившийся до резерва, побеждает; появившийся после
-  # увидит резерв сам. Не изменяем тестовый state.conf при отказе.
+  # A supervisor that appeared before the reservation wins; one that appears after
+  # sees the reservation itself. A refusal leaves the test state.conf unchanged.
   production_stopped && stock_stopped || exit 1
   exec 8>&-
 fi
-# api_key не копируется: тестовый экземпляр отдаёт plaintext API, ключ клиенту не нужен.
+# api_key is not copied: the test instance serves a plaintext API, the client needs no key.
 if [ "$bt" = 1 ]; then set -- -e '^zigbee_role='; else set --; fi
 grep -v -e '^volume=' -e '^volume2=' -e '^volume_curve=' -e '^muted=' -e '^auto_update=' -e '^update_attempt=' \
   "$@" "$D/state.conf" > "$T/state.conf" 2>/dev/null || true
 printf 'volume2=%s\nmuted=0\nauto_update=0\n' "$vol" >> "$T/state.conf" || exit 1
 if [ "$bt" = 1 ]; then
-  # Миди не должна открывать радио или применять его образ в Bluetooth-тесте.
+  # Midi must not open the radio or apply its image in the Bluetooth test.
   printf 'zigbee_role=off\n' >> "$T/state.conf" || exit 1
 else
   for z in "$D"/zigbee-*.ybl; do [ -f "$z" ] && cp "$z" "$T/"; done
@@ -352,15 +352,15 @@ if [ "$station" = mini ]; then
   [ -f "$D/asound.conf" ] || { echo 'Mini needs /data/pulsar/asound.conf (satellite/deploy/asound.conf)' >&2; exit 1; }
 fi
 rm -f "$T/pid" || exit 1
-# После этой точки резерв снимает только test-stop, даже если запуск оборвётся.
+# After this point only test-stop drops the reservation, even if the launch dies.
 trap '' HUP
 trap - EXIT
 launch=$(cat <<'LAUNCH'
 T=$1
 bt=$2
 starter=$3
-# Отдельный shell знает свой PID. Унаследованный fd защищает и промежуток
-# до регистрации, если управляющий shell уже погиб.
+# A separate shell knows its PID. The inherited fd also covers the gap
+# before registration if the controlling shell has already died.
 started=$(awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$$/stat") || exit 1
 [ -n "$started" ] && ln -s "$$:$started" "$T/test-launch" || exit 1
 i=0
@@ -369,8 +369,8 @@ while ! { IFS= read -r ack < "$T/pid" && [ "$ack" = "$$" ]; } 2>/dev/null; do
   sleep 1
   i=$((i + 1))
 done
-# Допуск подтверждён. До exec test-stop защищает записанная идентичность,
-# а самому демону блокировка больше не нужна.
+# Admission confirmed. Until exec, the recorded identity guards test-stop,
+# and the daemon itself no longer needs the lock.
 exec 9>&-
 exec env PULSAR_PORT_OFFSET=10000 PULSAR_BT_MANAGED="$bt" PULSAR_BT_OWNER="$T/bt-owner" \
   ./pulsar "$T/state.conf"
@@ -462,7 +462,7 @@ if [ -e "$T/pid" ] || [ -L "$T/test-launch" ] || [ "$reserved" = 1 ] || test_bt_
   done
   rm -f "$T/pid" "$T/.pid-launch" || exit 1
 fi
-# После выхода процесса, но до запуска штатного проигрывателя.
+# After the process exits, but before the stock player starts.
 clear_dmix
 if test_bt_pending; then
   if ! test_lifecycle_child "$T/ctl.sh" bt-restore --test; then

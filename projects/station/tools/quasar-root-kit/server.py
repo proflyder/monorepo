@@ -13,7 +13,7 @@ def load_rules():
         with open(RULES_F, encoding="utf-8") as f:
             return json.load(f)
     except Exception as e:
-        print("rules.json битый, работаю по умолчанию:", e)
+        print("rules.json is broken, using defaults:", e)
         return {}
 
 def log(msg):
@@ -41,12 +41,12 @@ def real_ip():
             ips = [a.get("data") for a in d.get("Answer", []) if a.get("type") == 1]
             if ips:
                 _real_ip_cache.update({"ip": ips[0], "ts": now})
-                log(f"   [upstream] реальный IP quasar.yandex.net = {ips[0]} (DoH {doh})")
+                log(f"   [upstream] real IP quasar.yandex.net = {ips[0]} (DoH {doh})")
                 return ips[0]
         except Exception as e:
-            log(f"   [upstream] DoH {doh} не ответил: {e!r}")
+            log(f"   [upstream] DoH {doh} did not answer: {e!r}")
     _real_ip_cache.update({"ip": REAL_IP_FALLBACK, "ts": now})
-    log(f"   [upstream] DoH не вышел, фолбэк на {REAL_IP_FALLBACK}")
+    log(f"   [upstream] DoH failed, falling back to {REAL_IP_FALLBACK}")
     return REAL_IP_FALLBACK
 
 class PinnedHTTPS(http.client.HTTPSConnection):
@@ -112,7 +112,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
-        log(f"-> {code} ({len(data)} байт) клиенту")
+        log(f"-> {code} ({len(data)} bytes) to client")
 
     def _save_capture(self, q, name, data):
         r = load_rules(); cap = r.get("capture"), r.get("capture_dir", "captures")
@@ -152,18 +152,18 @@ class H(http.server.BaseHTTPRequestHandler):
                          (r.get("upstream") or {}).get("timeout_connect", 15),
                          (r.get("upstream") or {}).get("timeout_read", 30))
             st, uh, udata = up.request(method, self.path, h, body)
-            log(f"   upstream {my_host} -> {st}, {len(udata)} байт")
+            log(f"   upstream {my_host} -> {st}, {len(udata)} bytes")
         except Exception as e:
-            log(f"   upstream ОШИБКА: {e!r}")
+            log(f"   upstream ERROR: {e!r}")
             self._reply(502, b"{}")
             return
         if is_check and check_mode == "block":
             offered = "?"
             try:
-                offered = json.loads(udata).get("version", "нет")
+                offered = json.loads(udata).get("version", "none")
             except Exception:
-                offered = "не-JSON"
-            log(f"   OTA-ЩИТ: Яндекс предлагал: {offered} -> отдаю колонке hasUpdate:false")
+                offered = "non-JSON"
+            log(f"   OTA SHIELD: upstream offered: {offered} -> returning hasUpdate:false to the speaker")
             self._save_capture(urllib.parse.urlparse(self.path).query, "legit", udata)
             self._reply(200, b'{"hasUpdate":false}')
             return
@@ -176,7 +176,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 udata = json.dumps(obj, separators=(",", ":")).encode()
                 self._save_capture(q, "patched", udata)
             except Exception as e:
-                log(f"   rewrite пропущен (не JSON?): {e!r}")
+                log(f"   rewrite skipped (not JSON?): {e!r}")
         elif is_sync and mode == "passthrough":
             q = urllib.parse.urlparse(self.path).query
             self._save_capture(q, "legit", udata)
@@ -188,7 +188,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(udata)))
         self.end_headers()
         self.wfile.write(udata)
-        log(f"-> {st} ({len(udata)} байт) клиенту")
+        log(f"-> {st} ({len(udata)} bytes) to client")
 
     def do_GET(self):
         self._log("GET"); self._forward("GET")
@@ -209,7 +209,7 @@ class S(http.server.ThreadingHTTPServer):
         try:
             tls = CTX.wrap_socket(request, server_side=True)
         except ssl.SSLError as e:
-            log(f"!! TLS-рукопожатие ОТКЛОНЕНО {client_address[0]}: {e!r} — серт колонкой НЕ принят (в её бандле нет AAA?)")
+            log(f"!! TLS handshake REJECTED {client_address[0]}: {e!r} - the speaker did NOT accept the cert (no AAA in its bundle?)")
             try: request.close()
             except Exception: pass
             return
@@ -218,6 +218,6 @@ class S(http.server.ThreadingHTTPServer):
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 443
     httpd = S(("0.0.0.0", port), H)
-    print(f"HTTPS-прокси на :{port}; серт: {CHAIN}")
-    print(f"правила: {RULES_F} (можно править на ходу); лог: {LOG}; захват: captures/")
+    print(f"HTTPS proxy on :{port}; cert: {CHAIN}")
+    print(f"rules: {RULES_F} (editable at runtime); log: {LOG}; capture: captures/")
     httpd.serve_forever()

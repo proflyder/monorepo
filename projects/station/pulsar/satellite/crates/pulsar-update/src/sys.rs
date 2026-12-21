@@ -1,4 +1,4 @@
 pub fn sync() {
-    // SAFETY: sync() не принимает аргументов, не трогает память процесса и не может вернуть ошибку.
+    // SAFETY: sync() takes no arguments, touches no process memory and cannot fail.
     unsafe { libc::sync() }
 }

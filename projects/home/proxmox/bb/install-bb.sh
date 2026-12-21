@@ -173,7 +173,7 @@ error: the systemd user bus for user `bb` is not reachable after enabling linger
 
 This unprivileged LXC cannot host the bb background service: bb would run
 without a service and would not survive a reboot.
-LXC не подходит, используйте VM: create a Debian 13 VM with the same resources,
+LXC does not fit, use a VM: create a Debian 13 VM with the same resources,
 run this installer there, and move the server to that VM instead.
 Do not enroll this container.
 EOF

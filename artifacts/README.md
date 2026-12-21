@@ -1,32 +1,33 @@
-# Артефакты и recovery-ассеты
+# Artifacts and recovery assets
 
-**Правило:** здесь только то, что нужно для воспроизведения/восстановления.
-TTS-исследования — не recovery-critical; Mini 2 — в `archive/legacy/mini2/`.
-Кроме `wakeword/ricardo-v1/`, всё ниже — локальное и в Git не входит.
+**Rule:** only what is needed to reproduce or recover belongs here.
+TTS research is not recovery-critical; Mini 2 lives in `archive/legacy/mini2/`.
+Apart from `wakeword/ricardo-v1/`, everything below is local and not in Git.
 
-| Путь | Что | Зачем |
+| Path | What | Why |
 |---|---|---|
-| `alice-mitm-bootstrap-2026-10-21.tar.gz` | полный bootstrap kit (Bun-прокси, certs, source) | stage 1: вернуть ADB после factory reset |
-| `desktop-originals/alice-mitm-bootstrap-20261026.tar.gz` | архив legacy source | восстановление Mac/Quasar |
-| `ssh/dropbear`, `ssh/dropbearkey` | статические ARM32-бинарники | SSH на станции |
-| `pcap/station.pcap` | TLS-захват | диагностика bootstrap |
-| `firmware/yandexmidi-…zip` | официальная прошивка **Station 2** | **НЕ для Midi**; не прошивать |
-| `wakeword/ricardo-v1/` | baseline v1: модель, manifest, конфиг, метрики и зависимости | воспроизведение и откат |
-| `reference/jarvis.zip` | сторонний on-device wake word | reference |
-| `prior-session/codex-session-…md` | транскрипт прошлой сессии | исторический; **секреты** |
-| `tts-research-2026-10-26/`, `tts-samples/` | TTS-ресерч/сэмплы | research, не recovery |
-| `desktop-originals/TTS-voices-20261026.zip` | первый набор TTS | research |
-| `desktop-originals/TTS-voices-README.txt` | описание набора | research |
+| `alice-mitm-bootstrap-2026-10-21.tar.gz` | full bootstrap kit (Bun proxy, certs, source) | stage 1: get ADB back after a factory reset |
+| `desktop-originals/alice-mitm-bootstrap-20261026.tar.gz` | legacy source archive | Mac/Quasar recovery |
+| `ssh/dropbear`, `ssh/dropbearkey` | static ARM32 binaries | SSH on the station |
+| `pcap/station.pcap` | TLS capture | bootstrap diagnostics |
+| `firmware/yandexmidi-…zip` | official **Station 2** firmware | **NOT for Midi**; do not flash |
+| `wakeword/ricardo-v1/` | baseline v1: model, manifest, config, metrics and dependencies | reproduction and rollback |
+| `reference/jarvis.zip` | third-party on-device wake word | reference |
+| `prior-session/codex-session-…md` | transcript of an earlier session | historical; **contains secrets** |
+| `tts-research-2026-10-26/`, `tts-samples/` | TTS research and samples | research, not recovery |
+| `desktop-originals/TTS-voices-20261026.zip` | first TTS voice set | research |
+| `desktop-originals/TTS-voices-README.txt` | description of that set | research |
 
-## Важное
+## Important
 
-- `firmware/yandexmidi` — **Station 2**, не Midi `cucumber`; прошивка не
-  совместима. Проверенного factory/recovery образа Midi нет.
-- Mini 2 downgrade/rollback перенесены в `archive/legacy/mini2/`; **не запускать
-  на Midi**.
-- `alice-mitm`/`prior-session` — чувствительные; см. `docs/SECURITY.md`
-  («Приватные данные»).
-- Персональные модели v2+ и их веса здесь не лежат: private registry
-  `local-data/wakeword/model-registry/ricardo/` (вне Git); профили отката —
-  `projects/station/configs/wakeword-*.json`, факты — `docs/WAKE-WORD.md`.
-- Полный recovery-порядок — `docs/REBUILD.md`.
+- `firmware/yandexmidi` is **Station 2**, not the Midi `cucumber`; the firmware
+  is not compatible. There is no verified factory or recovery image for Midi.
+- Mini 2 downgrade and rollback moved to `archive/legacy/mini2/`; **never run
+  them on Midi**.
+- `alice-mitm` and `prior-session` are sensitive; see `docs/SECURITY.md`
+  (private data).
+- Personal models v2+ and their weights are not here: they live in the private
+  registry `local-data/wakeword/model-registry/ricardo/` (outside Git); rollback
+  profiles are `projects/station/configs/wakeword-*.json`, facts are in
+  `docs/WAKE-WORD.md`.
+- The full recovery order is in `docs/REBUILD.md`.

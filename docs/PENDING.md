@@ -64,6 +64,10 @@ improvements; P3 is acceptance and new work.
       with a local certificate; create it on the Mac
       (`solutions/bulb/engine/README.md`, macOS signing), reinstall, and check
       that the permission survives the next reinstall.
+- [ ] **`pulsar/satellite:bt_ownership_test` flaked once on CI.** It failed on
+      run 50766122700 (job 156657533262) and passed on rerun; the log shows only
+      script output and `Terminated`. Find the race. Close after a week of green
+      CI without reruns.
 
 ## P3: acceptance and new work
 
