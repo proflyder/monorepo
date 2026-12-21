@@ -1,165 +1,170 @@
 # secrets-gateway
 
-Owner-only серверный API для просмотра и изменения секретов приложения из
-`home-app-auth`-модуля `secrets`. Сервис не хранит значения: источник правды —
-OpenBao KV v2 (`secret/`), доступ — Kubernetes auth ролью `secrets-gateway`, а
-не operator-токеном. Телефон/клиент получает app-токен; `secrets` — owner-only
-модуль, поэтому gateway отвечает только владельцу.
+Owner-only server API for viewing and changing secrets from the app's
+`home-app-auth` module `secrets`. It stores no values: OpenBao KV v2
+(`secret/`) is the source of truth, reached with Kubernetes auth role
+`secrets-gateway`, never an operator token. The phone holds an app token, and
+`secrets` is an owner-only module, so only the owner gets answers.
 
 ```
 app token ──▶ secrets-gateway ──Kubernetes auth──▶ OpenBao KV v2
                    │  list / meta / reveal / update / rollback / delete
                    │  device enroll / step-up challenge
-                   ├──▶ scheduler  GET /v1/access/snapshot (service-token)
+                   ├──▶ scheduler  GET /v1/access/snapshot (service token)
                    ├──▶ phone-push POST /v1/push/notify  module=secrets
-                   └──▶ structured audit log (без значений)
+                   └──▶ structured audit log (no values)
 ```
 
-## Контракт
+## Contract
 
-Bearer — app-токен из snapshot scheduler'а, модуль `secrets`. Без модуля —
-`403 {"error":"module_forbidden","module":"secrets"}`; без токена — `401`.
-Пути — логические (без `secret/`): `k8s/test`, `k8s/home-assistant/phone-push`.
-Принимаются также `secret/data/<path>`, `secret/metadata/<path>` и
-`secret/<path>`; `..`, пустые сегменты, не-ASCII и слишком длинные пути
-отклоняются.
+Bearer is an app token from the scheduler snapshot with module `secrets`.
+Without the module: `403 {"error":"module_forbidden","module":"secrets"}`;
+without a token: `401`. Paths are logical (no `secret/`): `k8s/test`,
+`k8s/home-assistant/phone-push`. `secret/data/<path>`,
+`secret/metadata/<path>` and `secret/<path>` are accepted too; `..`, empty
+segments, non-ASCII and over-long paths are rejected.
 
-| Метод | Назначение |
+| Method | Purpose |
 |---|---|
-| `GET /v1/secrets` | каталог: `manifests/catalog.json` (`purpose`/`consumer`) + live-листинг KV; core-пути и состояние устройства скрыты, ответ содержит `truncated` |
-| `GET /v1/secrets/meta/{path}` | метаданные: `currentVersion`, `oldestVersion`, версии (`createdTime`, `deletionTime`, `destroyed`) и имена ключей текущей версии — **без значений** |
-| `POST /v1/secrets/reveal/{path}` `{key,version}` | значение одного ключа одной версии; нужен step-up session |
-| `POST /v1/secrets/update/{path}` `{key,value,cas}` | CAS-запись одного ключа в новую версию (остальные ключи сохраняются); soft-deleted текущая версия → `409 version_unavailable`; нужна подпись операции |
-| `POST /v1/secrets/rollback/{path}` `{version,cas}` | читает старую версию и пишет её как новую (CAS); нужна подпись операции |
-| `DELETE /v1/secrets/{path}?cas=N&version=N` | soft-delete последней версии (`DELETE secret/data/…`); `cas`/`version` обязаны совпасть с текущей, перед удалением метаданные перечитываются; нужна подпись операции; **destroy/metadata-delete/undelete недоступны** |
-| `GET /v1/device` | привязан ли телефон: `{enrolled, deviceId, enrolledAt}` |
-| `POST /v1/device/challenge` | одноразовый nonce для key attestation: `{challenge, expiresIn}` (15 минут) |
-| `POST /v1/device/enroll` `{code,publicKey,attestationChallenge,attestationChain}` | одноразовый код привязки + публичный ключ P-256; сервер сохраняет ключ и device id, старый ключ перестаёт работать |
-| `POST /v1/step-up/challenge` `{action,path?,key?,version?,cas?}` | nonce, привязанный к token id, действию, пути/ключу/версии и сроку 60 секунд: `{challenge,payload,expiresIn}` |
-| `POST /v1/step-up` `{challenge,signature}` | проверяет подпись `action=session` и открывает 5-минутную сессию; `Cache-Control: no-store` |
-| `GET /healthz`, `GET /readyz` | пробы без токена; `readyz` проверяет свежесть snapshot и доступность OpenBao |
+| `GET /v1/secrets` | catalog: `manifests/catalog.json` (`purpose`/`consumer`) plus the live KV listing; core paths and device state hidden; has `truncated` |
+| `GET /v1/secrets/meta/{path}` | metadata: versions and the key names of the current version, **no values** |
+| `POST /v1/secrets/reveal/{path}` `{key,version}` | one key of one version; needs a step-up session |
+| `POST /v1/secrets/update/{path}` `{key,value,cas}` | CAS write of one key into a new version (other keys kept); a soft-deleted current version gives `409 version_unavailable`; needs an operation signature |
+| `POST /v1/secrets/rollback/{path}` `{version,cas}` | reads an old version and writes it as a new one (CAS); needs an operation signature |
+| `DELETE /v1/secrets/{path}?cas=N&version=N` | soft delete of the latest version; `cas`/`version` must match the current one, metadata is reread first; needs an operation signature; **no destroy, metadata delete or undelete** |
+| `GET /v1/device` | `{enrolled, deviceId, enrolledAt}` |
+| `POST /v1/device/challenge` | one-time nonce for key attestation, 15 minutes |
+| `POST /v1/device/enroll` `{code,publicKey,attestationChallenge,attestationChain}` | one-time enroll code plus a P-256 public key; the old key stops working |
+| `POST /v1/step-up/challenge` `{action,path?,key?,version?,cas?}` | nonce bound to the token id, action, path/key/version and a 60 s expiry |
+| `POST /v1/step-up` `{challenge,signature}` | checks an `action=session` signature and opens a 5-minute session; `Cache-Control: no-store` |
+| `GET /healthz`, `GET /readyz` | probes without a token; `readyz` checks snapshot freshness and OpenBao |
 
-`cas` — ожидаемая текущая версия. Несовпадение с OpenBao — `409
-{"error":"conflict","currentVersion":N}`; гонка на стороне OpenBao с
-`check-and-set` тоже `409`. `key` — до 128 ASCII-символов, значение — до 32
-KiB. Ответ reveal `Cache-Control: no-store`; значения никогда не попадают в
-логи, audit-push и тексты ошибок. Request timeout — 15 секунд, body limit —
-128 KiB, live-листинг ограничен 200 записями и 64 каталогами.
+`cas` is the expected current version. A mismatch gives `409
+{"error":"conflict","currentVersion":N}`, as does a `check-and-set` race inside
+OpenBao. `key` is up to 128 ASCII chars, a value up to 32 KiB. Reveal answers
+with `Cache-Control: no-store`; values never reach logs, audit pushes or error
+texts. Request timeout 15 s, body limit 128 KiB; the live listing stops at 200
+entries, 64 directories and 5 levels.
 
-## Step-up: ключ, привязанный к телефону
+## Step-up with a phone-bound key
 
-TOTP удалён. Приложение создаёт неэкспортируемый EC P-256 ключ в Android
-Keystore (StrongBox при наличии), с обязательной аутентификацией на каждое
-использование (`timeout 0`, `BIOMETRIC_STRONG | DEVICE_CREDENTIAL` на Android
-11+), и подписывает серверные challenge через `BiometricPrompt.CryptoObject`.
-Публичный ключ и device id хранятся в OpenBao
-`k8s/home-assistant/secrets-gateway-device`; путь скрыт из HTTP API только
-проверкой в коде (reserved path): `deny.json` его не покрывает, потому что из
-того же файла генерируется `policy.hcl`, а поду нужен доступ. ESO этот путь не
-синхронизирует.
+The app creates a non-exportable EC P-256 key in Android Keystore (StrongBox
+when present) that needs authentication on every use (`timeout 0`,
+`BIOMETRIC_STRONG | DEVICE_CREDENTIAL` on Android 11+), and signs server
+challenges through `BiometricPrompt.CryptoObject`. The public key and device
+id live in OpenBao `k8s/home-assistant/secrets-gateway-device`. Only a code
+check hides that path from the HTTP API (reserved path): `deny.json` cannot
+list it because `policy.hcl` is generated from the same file and the pod needs
+access. ESO does not sync it.
 
-- **Привязка** — `mise run admin:secrets-device-enroll`: генерирует 16 байт
-  (base32, 26 символов), пишет хеш SHA-256 и срок 15 минут в OpenBao, а сам код
-  — в файл 0600 (stdout печатает путь). Код одноразовый, сравнение
-  constant-time, ошибки дают backoff; nonce расходуется только после успешной
-  проверки кода. `--revoke` удаляет ключ и код.
-- **Attestation** — цепочка из `KeyStore.getCertificateChain` (leaf → … →
-  корень, 2–8 сертификатов, base64url или стандартный base64, с паддингом или
-  без) проверяется до закреплённых в коде корней Google Hardware Attestation
-  (RSA и ECDSA). Пиннинг — по DER верхнего сертификата или по подписи его ключом
-  закреплённого корня; срок действия к верхнему (anchor) не применяется, у листа
-  и промежуточных проверяется. `attestationChallenge` должен совпадать с
-  выданным nonce, `securityLevel` — TEE или StrongBox, публичный ключ листа —
-  с привязываемым ключом. `verified boot` обязателен: `VERIFIED` и
-  `deviceLocked=true`; иначе привязка отклоняется, а в лог уходят причина
-  (`length`, `parse`, `expired`, `link`, `authority`, `anchor`, `clock`), длина
-  цепочки и для каждого сертификата subject, issuer и notAfter.
-- **Challenge** — 32 случайных байта; payload
-  `home-secrets-step-up/1` содержит id, `principal`, действие, путь, ключ,
-  версию, `cas`, хеш нового значения (`valueSha256`, только update) и
-  `expires`. Клиент подписывает payload как есть
-  (`SHA256withECDSA`, DER), сервер проверяет ECDSA-P256 (`p256`) и сверяет
-  операцию с запросом. Подпись нельзя переиспользовать на другом пути,
-  действии, версии или после рестарта: использованные nonce пишутся на PVC
-  (`/state/step-up.json`) на 60 секунд.
-- reveal требует `X-Step-Up-Session`, полученный обменом подписи
-  `action=session` на `POST /v1/step-up`; сессия живёт 5 минут, привязана к
-  `token_id` и отпечатку ключа, не переживает рестарт.
-- update/rollback/delete требуют `X-Step-Up-Challenge` и
-  `X-Step-Up-Signature`; nonce одноразовый и связан с точной операцией.
-- 5 ошибок подписи/кода включают экспоненциальную блокировку
-  `60s, 120s, 240s, …` до часа; после 10 ошибок за 60 с глобальный лимитер
-  блокирует все токены на 5 минут. Ответ — `429` c `Retry-After`.
-- Ошибки: `step_up_required`, `step_up_invalid`, `step_up_expired`,
-  `device_not_enrolled`, `device_unavailable`, `enrollment_invalid` (общий
-  ответ на неверный/просроченный код, nonce или аттестацию; точная причина —
-  только в audit-логе), `enrollment_conflict`, `rate_limited`.
+- **Enroll**: `mise run admin:secrets-device-enroll` generates 16 bytes
+  (base32, 26 chars), writes the SHA-256 hash and a 15-minute expiry to OpenBao
+  and the code itself to a 0600 file (stdout prints the path). Single use,
+  constant-time compare, backoff on errors; the nonce is spent only after the
+  code checks out. `--revoke` deletes the key and the code.
+- **Attestation**: the chain from `KeyStore.getCertificateChain` (leaf to
+  root, 2 to 8 certificates, base64url or standard base64, padded or not) must
+  end at the Google Hardware Attestation roots pinned in code (RSA and ECDSA).
+  Pinning is by the DER of the top certificate or by its signature with a
+  pinned root's key; validity is not checked on the anchor but is on the leaf
+  and intermediates. `attestationChallenge` must equal the issued nonce,
+  `securityLevel` must be TEE or StrongBox, and the leaf public key must be the
+  key being enrolled. Verified boot is required (`VERIFIED`,
+  `deviceLocked=true`). A rejection logs the reason (`length`, `parse`,
+  `expired`, `link`, `authority`, `anchor`, `clock`), the chain length and
+  each certificate's subject, issuer and notAfter.
+- **Challenge**: 32 random bytes; the `home-secrets-step-up/1` payload holds
+  the id, `principal`, action, path, key, version, `cas`, the new value's hash
+  (`valueSha256`, update only) and `expires`. The client signs the payload as
+  is (`SHA256withECDSA`, DER); the server verifies ECDSA-P256 (`p256`) and
+  matches the operation with the request. A signature cannot be reused for
+  another path, action or version, or after a restart: used nonces are written
+  to the PVC (`/state/step-up.json`) for 60 s before the response.
+- Reveal needs `X-Step-Up-Session` from exchanging an `action=session`
+  signature at `POST /v1/step-up`. The session lives 5 minutes, is bound to
+  `token_id` and the key fingerprint, and does not survive a restart.
+- Update, rollback and delete need `X-Step-Up-Challenge` and
+  `X-Step-Up-Signature`; the nonce is single-use and bound to the exact
+  operation.
+- 5 signature or code failures start an exponential lockout (60 s, 120 s,
+  240 s, … up to an hour); 10 failures within 60 s lock every token for
+  5 minutes. The answer is `429` with `Retry-After`.
+- Errors: `step_up_required`, `step_up_invalid`, `step_up_expired`,
+  `device_not_enrolled`, `device_unavailable`, `enrollment_invalid` (one answer
+  for a bad or expired code, nonce or attestation; the exact reason is only in
+  the audit log), `enrollment_conflict`, `rate_limited`.
+
+The public key is read from OpenBao on every challenge and session check, so
+`--revoke` takes effect at once. The service notices a revoke by polling
+OpenBao (at most every 30 s) and sends one push.
 
 ## Denylist
 
-Владелец решил открыть из телефона **весь** каталог, кроме ядра. Сервис
-отказывает (`403 {"error":"path_forbidden"}`) до обращения в OpenBao только
-для:
+The owner chose to expose **the whole** catalog to the phone except the core.
+The service answers `403 {"error":"path_forbidden"}` before calling OpenBao
+only for:
 
-- `openbao/*` — operator token, unseal и внутренние данные OpenBao;
-- `infra/vpn/client-ca` — приватный ключ клиентского CA;
-- `k8s/flux-system/*` — GitOps deploy key и служебные данные Flux;
-- `k8s/home-assistant/scheduler-auth` — app-токены и service-token;
-- `k8s/home-assistant/secrets-gateway` — legacy TOTP-секрет.
+- `openbao/*`: operator token, unseal and OpenBao internals;
+- `infra/vpn/client-ca`: the client CA private key;
+- `k8s/flux-system/*`: the GitOps deploy key and Flux internals;
+- `k8s/home-assistant/scheduler-auth`: app tokens and the service token;
+- `k8s/home-assistant/secrets-gateway`: the old TOTP secret.
 
-Дополнительно код скрывает и запрещает собственный путь состояния
-`k8s/home-assistant/secrets-gateway-device`, даже если он появится в
-live-листинге: публичный ключ и хеш кода не должен отдавать HTTP API.
-`infra/*` и `ci/*` вне этих пяти префиксов доступны (например,
-`infra/backup/offsite`, `ci/test`). Список задан в
+The code also hides and forbids its own state path
+`k8s/home-assistant/secrets-gateway-device`, even if it shows up in a live
+listing. `infra/*` and `ci/*` outside these prefixes are open (for example
+`infra/backup/offsite`, `ci/test`). The list is
 [`manifests/deny.json`](../../projects/home/kubernetes/secrets-gateway/manifests/deny.json),
-монтируется ConfigMap и читается сервисом. `policy.hcl` генерируется из того
-же файла в `openbao/configure.py`; тест сравнивает политику с `deny.json`,
-поэтому код и policy не расходятся. Политика дополнительно запрещает
-`sys/*`, `auth/*`, `identity/*`, а также endpoint'ы destroy/delete/undelete/
-subkeys; metadata-delete не выдан. Capability `delete` есть только на
-`secret/data/*` — это soft-delete версии, не destroy.
+mounted from a ConfigMap. `openbao/configure.py` generates `policy.hcl` from the
+same file and a test compares them, so code and policy cannot drift. The policy
+also forbids `sys/*`, `auth/*`, `identity/*` and the destroy, delete,
+undelete and subkeys endpoints; metadata delete is not granted. `delete` exists
+only on `secret/data/*`, which is a version soft delete, not destroy.
 
 ## Audit
 
-Каждый запрос пишет structured-строку `event=secrets.access` (`action`,
-`principal`, `path`, `key`, `version`, `outcome`) без значений; привязка
-телефона — `action=device_enroll`, отзыв — `action=device_revoke`.
+Every request logs `event=secrets.access` (`action`, `principal`, `path`,
+`key`, `version`, `outcome`) without values; enrollment is
+`action=device_enroll`, revocation `action=device_revoke`. The push body type
+is built only from action and path, so a value cannot leak into it.
 
-Push в `phone-push` (`module=secrets`, только owner-устройства) уходит не на
-каждый запрос: `list` и `metadata` только логируются. Push получают reveal,
-update, rollback и delete, привязка и отзыв телефона, неудачный/запрещённый
-step-up и rate-limit. Каждый push несёт `data {entity:"secrets", path?}` и
-`deepLink home://secrets/path/<path с %2F вместо />` (без пути —
-`home://secrets`, для привязки — `home://secrets/device`), поэтому
-`NotificationTargets` в приложении открывает нужный экран по тапу.
-Текст содержит действие и путь, но не значение. Push отправляется
-асинхронно и не ломает запрос при недоступном phone-push; `module=secrets`
-уходит в FCM `data`, и приложение показывает его с `VISIBILITY_SECRET`, чтобы
-пути не появлялись на экране блокировки. Отзыв, сделанный
-`admin:secrets-device-enroll -- --revoke`, сервис замечает опросом OpenBao
-(не чаще раза в 30 секунд) и присылает один push.
+Pushes to `phone-push` (`module=secrets`, owner devices only) are not sent for
+every request: `list` and `metadata` are only logged. Reveal, update,
+rollback, delete, enroll, revoke, a failed or forbidden step-up and rate
+limiting push. Each push carries `data {entity:"secrets", path?}` and
+`deepLink home://secrets/path/<path with %2F for />` (`home://secrets`
+without a path, `home://secrets/device` for enrollment), so the app opens the
+right screen on tap. The text has the action and path, never the value. Pushes
+are async and never fail the request; the app shows `module=secrets` with
+`VISIBILITY_SECRET`, so paths stay off the lock screen.
 
-## Переменные окружения
+## Environment
 
-| Переменная | Обязательна | По умолчанию | Назначение |
-|---|---|---|---|
-| `SECRETS_GATEWAY_LISTEN` | нет | `0.0.0.0:8096` | адрес HTTP |
-| `SECRETS_GATEWAY_SCHEDULER_URL` | да | — | база scheduler'а (snapshot доступа) |
-| `SECRETS_GATEWAY_SERVICE_TOKEN_FILE` | да | — | service-токен scheduler'а |
-| `SECRETS_GATEWAY_OPENBAO_URL` | нет | `http://openbao.openbao.svc:8200` | OpenBao |
-| `SECRETS_GATEWAY_OPENBAO_ROLE` | нет | `secrets-gateway` | Kubernetes auth роль |
-| `SECRETS_GATEWAY_SA_TOKEN_FILE` | нет | `/var/run/secrets/tokens/token` | projected JWT пода с audience `secrets-gateway` |
-| `SECRETS_GATEWAY_CATALOG_FILE` | да | — | `catalog.json` из ConfigMap |
-| `SECRETS_GATEWAY_DENY_FILE` | да | — | `deny.json` из ConfigMap |
-| `SECRETS_GATEWAY_STATE_FILE` | нет | `/state/step-up.json` | durable использованные nonce на PVC |
-| `SECRETS_GATEWAY_DEVICE_PATH` | нет | `k8s/home-assistant/secrets-gateway-device` | путь ключа устройства в OpenBao |
-| `SECRETS_GATEWAY_PHONE_PUSH_URL` | да | — | база phone-push |
-| `SECRETS_GATEWAY_PHONE_PUSH_TOKEN_FILE` | нет | service-token | bearer для phone-push |
-| `SECRETS_GATEWAY_TIMEOUT` | нет | `10s` | таймаут OpenBao (0.5–60 с) |
-| `SECRETS_GATEWAY_MAX_LIST_ENTRIES` | нет | `200` | предел live-листинга (1–1000) |
+Required: `SECRETS_GATEWAY_SCHEDULER_URL`, `SECRETS_GATEWAY_SERVICE_TOKEN_FILE`,
+`SECRETS_GATEWAY_CATALOG_FILE`, `SECRETS_GATEWAY_DENY_FILE`,
+`SECRETS_GATEWAY_PHONE_PUSH_URL`. Defaults worth knowing: OpenBao
+`http://openbao.openbao.svc:8200`, role `secrets-gateway`, SA token
+`/var/run/secrets/tokens/token` (projected with audience `secrets-gateway`),
+state `/state/step-up.json`, device path
+`k8s/home-assistant/secrets-gateway-device`, listen `0.0.0.0:8096`.
 
-## Сборка и тесты
+## Code notes
+
+- The OpenBao token from Kubernetes auth is cached until
+  `lease_duration - 60s`. The projected SA JWT file is reread on every login,
+  so kubelet rotation does not break it. A `403` clears the cache and retries
+  login once. The mutex is held during login so parallel requests do not open
+  several sessions.
+- Without its state file the service does not start.
+- `deny.json` and `catalog.json` come from the ConfigMap, so the solution
+  embeds no project paths.
+- Handlers return `Result<Response, Rejection>` with `Rejection` holding a
+  `Box<Response>`, so `?` works without `clippy::result_large_err`.
+  `AuditScope` records action, principal, path and key once per request, and
+  every refusal goes through `scope.reject(...)`, so audit and response always
+  agree.
+
+## Build and tests
 
 ```bash
 cargo test -p secrets-gateway
@@ -167,53 +172,14 @@ bazel test //solutions/secrets-gateway/...
 bazel build //solutions/secrets-gateway:secrets-gateway_image
 ```
 
-Тесты герметичны: fake OpenBao HTTP server (auth login, list, metadata, data,
-CAS, soft delete, состояние устройства) и fake phone-push. Fake OpenBao
-проверяет capability по `policy.hcl` для каждого запроса, поэтому пропавший
-`delete`/`read`/`list` ломает тест. Покрыты deny-list, скрытие пути
-устройства, owner-only на всех ручках, истечение сессии, привязка challenge к
-операции, replay, чужая подпись, отзыв ключа, одноразовость/срок/лимит кода
-привязки, CAS conflict, soft-deleted update, отсутствие destroy,
-traversal/percent-encoding и audit-push без значений. Реальный OpenBao и
-кластер не нужны.
+Hermetic: a fake OpenBao (auth login, list, metadata, data, CAS, soft delete,
+device state) and a fake phone-push. The fake OpenBao checks capabilities
+against `policy.hcl` on every request, so a missing `delete`/`read`/`list`
+fails a test. Covered: the denylist, hidden device path, owner-only on every
+route, session expiry, challenge bound to the operation, replay, a foreign
+signature, key revocation, enroll code single use, expiry and limits, CAS
+conflicts, soft-deleted update, no destroy, traversal and percent encoding, and
+audit pushes without values.
 
-## Заметки к коду
-
-- `openbao.rs` держит Kubernetes-auth **токен OpenBao** в памяти до
-  `lease_duration - 60s`; путь к projected SA JWT хранится в конфигурации, а
-  сам файл перечитывается на каждом login, поэтому ротация kubelet не ломает
-  вход. На `403` кэш сбрасывается и выполняется один повторный login. Мьютекс
-  удерживается во время login, чтобы параллельные запросы не открывали
-  несколько сессий.
-- `stepup.rs` держит сессии в памяти; выданные challenge — 60 секунд, а
-  отметки об использованных nonce пишутся в `/state/step-up.json` до ответа,
-  поэтому рестарт не позволяет replay. Нет состояния — сервис не стартует.
-- `device.rs` читает публичный ключ из OpenBao на каждый challenge/проверку
-  сессии, поэтому `--revoke` действует сразу. Код привязки сравнивается
-  constant-time по SHA-256, attestation проверяется по Google-корням, а в
-  OpenBao сохраняется только её хеш и итоговое состояние.
-- `audit.rs` создаёт `PushBody` только из action/path; значения не входят в
-  тип события, поэтому не могут утечь в push по ошибке.
-- `catalog.rs` и `deny.rs` читают файлы из ConfigMap (`SECRETS_GATEWAY_*_FILE`),
-  поэтому solution не вшивает project-пути; `deny.json` — источник и для кода,
-  и для сгенерированной `policy.hcl`.
-- `api/` разделён по ответственности: `mod.rs` (состояние и роутер),
-  `catalog.rs` (список, метаданные), `secret.rs` (reveal/update/rollback/delete),
-  `stepup.rs`, `device.rs`, `guard.rs` (аутентификация, нормализация пути,
-  проверка step-up подписи), `reply.rs` (ответы), `validate.rs`, `request.rs`.
-  Хендлеры возвращают `Result<Response, Rejection>`; `Rejection` хранит
-  `Box<Response>`, поэтому `?` работает без `clippy::result_large_err`.
-  `AuditScope` фиксирует action/principal/path/key один раз на запрос, и
-  каждый отказ проходит через `scope.reject(...)`: аудит и ответ не
-  расходятся.
-- `health.rs` проверяет свежесть snapshot и `/v1/sys/health` OpenBao; liveness
-  остаётся статической.
-- `openbao::list_all` ограничен 200 записями, 64 каталогами и 5 уровнями;
-  `truncated` возвращается клиенту. HTTP-слой — 15-секундный timeout и
-  128-KiB body limit.
-
-## Деплой
-
-Манифесты, роль OpenBao, политика и привязка телефона —
-[`projects/home/kubernetes/secrets-gateway/README.md`](../../projects/home/kubernetes/secrets-gateway/README.md)
-и `docs/OPERATIONS.md`.
+Deployment, OpenBao role, policy and phone enrollment:
+[`projects/home/kubernetes/secrets-gateway/README.md`](../../projects/home/kubernetes/secrets-gateway/README.md).

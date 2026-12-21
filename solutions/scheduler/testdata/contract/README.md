@@ -1,9 +1,7 @@
 # Contract fixtures
 
-Замороженные golden HTTP-фикстуры контракта `home.v1`. Формат и семантика
-`capture`, `{{name}}` и плейсхолдеров описаны в
-`packages/rust/home-contracttest/README.md`.
-
-Их читает раннер `solutions/scheduler/crates/scheduler/tests/contract.rs`.
-Фикстуры не перегенерируются автоматически: изменение wire-поведения требует
-осознанной правки фикстуры в том же PR.
+Frozen golden HTTP fixtures of the `home.v1` contract, replayed by
+`solutions/scheduler/crates/scheduler/tests/contract.rs`. Format, `capture`,
+`{{name}}` and placeholders: `packages/rust/home-contracttest/README.md`.
+Nothing regenerates them: a wire behaviour change needs a deliberate fixture
+edit in the same PR.

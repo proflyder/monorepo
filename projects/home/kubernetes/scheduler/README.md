@@ -113,8 +113,8 @@ HA_TOKEN_FILE=secrets/home/ha.token NODE_SSH=labuser@node \
 `./backup.sh [dir]` records replica counts, scales the writers to 0 (fails
 closed if a writer pod remains), copies the SQLite and ledger volumes with
 SHA-256 sums and restores the counts. Default output
-`local-data/local/backups/scheduler/<timestamp>`. Restore —
-`docs/REBUILD.md` («Scheduler из SQLite»).
+`local-data/local/backups/scheduler/<timestamp>`. Restore:
+`docs/REBUILD.md`, section "Scheduler из SQLite".
 
 ## Limits
 

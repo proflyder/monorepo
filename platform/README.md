@@ -1,49 +1,47 @@
 # platform
 
-Общая платформенная обвязка.
-
-- `bazel/` — toolchains, платформы, downloader-конфиг CI ([README](bazel/README.md)).
-- `ci/` — карта юнитов `units.mjs`, маршрутизация, `ci-ok` gate, promotion,
-  pins, уборка GHCR/Firebase, `safe-merge.mjs`.
-- `quality/` — аудит репозитория, статические проверки, запрет комментариев
+- `bazel/`: toolchains, platforms, CI downloader config ([README](bazel/README.md)).
+- `ci/`: unit map `units.mjs`, routing, the `ci-ok` gate, promotion, pins,
+  GHCR/Firebase cleanup, `safe-merge.mjs`.
+- `quality/`: repository audit, static checks, the no-comments rule
   ([README](quality/README.md)).
-- `deploy-rs/` — CLI `home-deploy` (Rust) ([README](deploy-rs/README.md));
-  `deploy/` — `resolve.sh` и общие манифесты ([README](deploy/README.md)).
-- `android/` — Bazel-правила, lint, detekt, подпись и инструменты Android-сборки.
-- `mise-tasks/` — код задач `mise run ...`; `ops/` — реестр бэкапов;
-  `workstation/` — доступ рабочего места к OpenBao.
+- `deploy-rs/`: the `home-deploy` CLI ([README](deploy-rs/README.md));
+  `deploy/`: `resolve.sh` and shared manifests ([README](deploy/README.md)).
+- `android/`: Bazel rules, lint, detekt, signing and Android build tools.
+- `mise-tasks/`: code behind `mise run ...`; `ops/`: backup registry;
+  `workstation/`: workstation access to OpenBao.
 
-CI и правила workflow — [`docs/TESTING.md`](../docs/TESTING.md), Git —
+CI and workflow rules: [`docs/TESTING.md`](../docs/TESTING.md); Git:
 [`docs/GIT.md`](../docs/GIT.md).
 
-## Заметки к коду
+## Code notes
 
-- `android/BUILD.bazel`: Firebase-конфиг не коммитится; без gitignored
-  симлинка приложение собирается, Firebase не инициализируется. Без
-  `--android_platforms` нативные библиотеки (libwebrtc) собираются под CPU
-  хоста, и APK не ставится на телефон — это ловит `apk_abi_test`.
-- `android/apk_manifest_test.sh`: манифест библиотеки мержится, только если
-  она выставляет `exports_manifest`.
-- `android/sign-release.sh`: ожидаемый подписант обязателен — его отсутствие
-  ошибка, а не предупреждение.
-- `ci/affected.mjs`: инвалидации с `deploy: false` перезапускают проверки, но
-  не деплой; Markdown внутри дерева приложения не публикует APK.
-- `ci/check_units.mjs`: не больше четырёх образов на юнит — по числу
-  статических attestation-шагов в `_unit-publish.yml`.
-- `ci/check_units.mjs` (`publishPermissionProblems`): PR-воркфлоу не достаёт
-  до `packages`/`attestations: write`, publish-job'ы стоят под
+- `android/BUILD.bazel`: the Firebase config is not committed. Without the
+  gitignored symlink the app still builds and Firebase stays uninitialised.
+  Without `--android_platforms` native libraries (libwebrtc) build for the host
+  CPU and the APK will not install on a phone; `apk_abi_test` catches that.
+- `android/apk_manifest_test.sh`: a library manifest is merged only if the
+  library sets `exports_manifest`.
+- `android/sign-release.sh`: the expected signer is mandatory; a missing one is
+  an error, not a warning.
+- `ci/affected.mjs`: invalidations with `deploy: false` rerun checks but not the
+  deploy; Markdown inside an app tree does not publish an APK.
+- `ci/check_units.mjs`: at most four images per unit, matching the number of
+  static attestation steps in `_unit-publish.yml`.
+- `ci/check_units.mjs` (`publishPermissionProblems`): PR workflows never reach
+  `packages`/`attestations: write`; publish jobs run under
   `github.ref == 'refs/heads/develop'`.
-- `ci/fad_cleanup.mjs`: все релизы с максимальным `createTime` считаются
-  новейшими — гонка загрузок не удаляет одну из двух свежих сборок.
-- `ci/safe-merge.mjs`: compare-ответ без массива `files` ничего не доказывает
-  и не читается как «нет изменений»; после `update-branch` compare может
-  несколько секунд отдавать старый `behind_by`.
-- `mise-tasks/test/bazel.sh`: `//...` включает Android-цели, поэтому
-  передаётся `--config=android`.
-- `workstation/run.sh`: интерпретатор берётся `mise which`, чтобы shim'ы
-  asdf/pyenv раньше в `PATH` не подменили `python3`.
-- `workstation/with-kube-tunnel.sh`: API K3s закрыт из LAN, поэтому на время
-  команды поднимается SSH-туннель на `127.0.0.1:16443`; уже открытый туннель
-  переиспользуется.
-- `workstation/bin/vault`: fnox вызывает `vault`, а `bao` совместим по
-  используемым KV-операциям.
+- `ci/fad_cleanup.mjs`: every release with the maximum `createTime` counts as
+  newest, so an upload race does not delete one of two fresh builds.
+- `ci/safe-merge.mjs`: a compare response without a `files` array proves
+  nothing and is not read as "no changes". After `update-branch` the compare
+  API can return the old `behind_by` for a few seconds.
+- `mise-tasks/test/bazel.sh`: `//...` includes Android targets, so it passes
+  `--config=android`.
+- `workstation/run.sh`: the interpreter comes from `mise which`, so asdf/pyenv
+  shims earlier in `PATH` cannot replace `python3`.
+- `workstation/with-kube-tunnel.sh`: the K3s API is closed to the LAN, so the
+  command runs inside an SSH tunnel on `127.0.0.1:16443`; an open tunnel is
+  reused.
+- `workstation/bin/vault`: fnox calls `vault`; `bao` is compatible for the KV
+  operations it uses.

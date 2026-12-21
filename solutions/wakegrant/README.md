@@ -13,7 +13,7 @@ PC logon component
   → POST /v1/challenge                        single-use nonce, 60 s
   → POST /v1/claim (HMAC)                     one logon grant consumed
 
-HA «разблокируй комп»
+HA «разблокируй комп» (unlock komp)
   → POST /v1/grants  {"purpose":"unlock","ttlSeconds":60}
 PC unlock component
   → POST /v1/claim {"purpose":"unlock","waitSeconds":20}   long-poll
@@ -90,20 +90,9 @@ decode to exactly 32 bytes; otherwise the process refuses to start.
 
 ## Implementation
 
-Rust crate `crates/wakegrant`:
-
-| module | contents |
-|---|---|
-| `domain` | purposes, TTL/wait rules, nonce store, rate limiter, long-poll waiters; pure logic, time via the `Clock` trait |
-| `store` | SQL over `home-sqlite` (single writer, `UPDATE … RETURNING` consumption) |
-| `api` | axum routes, bearer via `home-http`, long-poll on `tokio::sync::Notify`, 4 KiB body limit, 40 s request timeout |
-| `config` | `clap`/`home-config` environment parsing |
-| `app` | composition root, `Supervisor` and the periodic grant cleanup |
-
-The binary is a static `x86_64-unknown-linux-musl` executable on a distroless
-static base. `-healthcheck` probes the loopback address and is used by the
-Deployment probe. The SQLite schema is version 2 (`schema_meta`); existing
-databases open in place.
+Rust crate `crates/wakegrant`, a static `x86_64-unknown-linux-musl` binary on a
+distroless static base. `-healthcheck` probes the loopback address for the
+Deployment probe.
 
 ## Tests
 

@@ -1,82 +1,85 @@
-# Kubernetes runtime Home Assistant
+# Home Assistant Kubernetes runtime
 
-Chart `chart/` (релиз `runtime`, Flux `app-voice-runtime`) управляет Piper,
-Whisper, GigaAM, голосовым прокси `voice-proxy` и TCP health exporter. HA Core,
-**Music Assistant** и **Matter Server** работают отдельно в HAOS как add-ons.
-Все Deployment используют hostNetwork (loopback и LAN discovery) и Recreate;
-данные — в Retain local PV/PVC.
+Chart `chart/` (release `runtime`, Flux `app-voice-runtime`) runs Piper,
+Whisper, GigaAM, the voice proxy `voice-proxy` and the TCP health exporter. HA
+Core, **Music Assistant** and **Matter Server** run separately in HAOS as
+add-ons. Every Deployment uses hostNetwork (loopback and LAN discovery) and
+Recreate; data sits on Retain local PV/PVCs.
 
-Ассистенты — agent-host: личный `agent-host-personal` и рабочий
-`agent-host-work`, деплой —
+The assistants are agent-host instances, `agent-host-personal` and
+`agent-host-work`, deployed from
 [`projects/home/kubernetes/agent-host`](../../home/kubernetes/agent-host/README.md).
-Голос колонки идёт через voice-proxy в экземпляр по профилю колонки.
+The speaker voice goes through voice-proxy to the instance chosen by the
+speaker profile.
 
-HAOS обращается к HA напрямую `.28:8123` (`internal_url`); voice-proxy
-слушает `.27:8643` и ограничен nftables-правилом: только HAOS `.28` и сам K3s
-`.27` (`projects/home/kubernetes/voice-firewall`).
+HAOS reaches HA directly at `.28:8123` (`internal_url`). voice-proxy listens on
+`.27:8643`, and an nftables rule allows only HAOS `.28` and the K3s node `.27`
+(`projects/home/kubernetes/voice-firewall`).
 
-## Что откуда
+## Sources
 
-| Workload | Где описан | Образ |
+| Workload | Defined in | Image |
 |---|---|---|
-| `gigaam`, `whisper`, `piper`, `runtime-health-exporter` | приватные values (`workloads`), chart рендерит только имена из `privateWorkloads` | приватные values; exporter — pin `HEALTH_EXPORTER_IMAGE` через postRenderer |
-| `voice-proxy` | `chart/templates/voice-proxy.yaml`, включается values HelmRelease | pin `VOICE_PROXY_IMAGE` |
+| `gigaam`, `whisper`, `piper`, `runtime-health-exporter` | private values (`workloads`); the chart renders only names listed in `privateWorkloads` | private values; the exporter uses pin `HEALTH_EXPORTER_IMAGE` through a postRenderer |
+| `voice-proxy` | `chart/templates/voice-proxy.yaml`, enabled by HelmRelease values | pin `VOICE_PROXY_IMAGE` |
 | smoke hook | `chart/templates/smoke-hook.yaml` | pin `HOME_DEPLOY_IMAGE` |
 
-Приватные values — OpenBao `secret/k8s/flux-system/runtime-values` (поле
-`values`, без токенов): узел, storage и workloads STT/TTS/exporter. ESO создаёт
-`Secret/runtime-values` для `valuesFrom`. Workload из приватных values, которого
-нет в `privateWorkloads`, chart не рендерит. Не добавлять реальные private
-values в Git и не выводить `helm get values` в публичные отчёты.
+Private values live in OpenBao `secret/k8s/flux-system/runtime-values` (field
+`values`, no tokens): node, storage and the STT/TTS/exporter workloads. ESO
+creates `Secret/runtime-values` for `valuesFrom`. A workload in the private
+values that is missing from `privateWorkloads` is not rendered. Never put real
+private values in Git or paste `helm get values` into public reports.
 
 ## voice-proxy
 
-Rust-сервис [`solutions/voice-proxy`](../../../solutions/voice-proxy/README.md),
-образ `//solutions/voice-proxy:voice-proxy_image` (distroless, без shell),
-пушится байт-в-байт `//solutions/voice-proxy:voice-proxy_push`.
+Rust service [`solutions/voice-proxy`](../../../solutions/voice-proxy/README.md),
+image `//solutions/voice-proxy:voice-proxy_image` (distroless, no shell),
+pushed byte for byte by `//solutions/voice-proxy:voice-proxy_push`.
 
-| Что | Откуда |
+| What | Source |
 |---|---|
-| Адрес HA | `voiceProxy.haUrl` = `http://${HAOS_IP}:8123` (`flux-app-settings`) |
-| Токен HA | `Secret/ha-service-token#token` (ESO `k8s/home-assistant/ha-service-token`) |
-| Токен голосового API mcp-gateway | `Secret/mcp-gateway-voice#token` |
-| Токен scheduler | `Secret/scheduler-auth#service_token` |
-| Таблица профиль → экземпляр | ConfigMap `assistant-routes` из `flux/assistant-routes.yaml` |
-| Ключи экземпляров | `Secret/assistant-keys` (`work`, `personal`) |
+| HA address | `voiceProxy.haUrl` = `http://${HAOS_IP}:8123` (`flux-app-settings`) |
+| HA token | `Secret/ha-service-token#token` (ESO `k8s/home-assistant/ha-service-token`) |
+| mcp-gateway voice API token | `Secret/mcp-gateway-voice#token` |
+| Scheduler token | `Secret/scheduler-auth#service_token` |
+| Profile to instance table | ConfigMap `assistant-routes` from `flux/assistant-routes.yaml` |
+| Instance keys | `Secret/assistant-keys` (`work`, `personal`) |
 
-Токены монтируются файлами (`*_TOKEN_FILE`) и перечитываются при каждом
-использовании, поэтому ротация не требует рестарта. Probe — только TCP
-`:8643`: exec-probe в distroless не работает. Под занимает host-порт 8643 и
-становится готов только после того, как прежний владелец порта завершился.
+Tokens are mounted as files (`*_TOKEN_FILE`) and reread on every use, so
+rotation needs no restart. The probe is TCP `:8643` only: exec probes do not
+work in distroless. The pod holds host port 8643 and becomes ready only after
+the previous holder of the port is gone.
 
-Профиль `personal` и запросы без профиля (`GET /v1/models`, health) идут в
-`agent-host-personal`, `work` — в `agent-host-work`; голос попадает в
-закреплённую сессию «Колонка» экземпляра.
+Profile `personal` and requests without a profile (`GET /v1/models`, health)
+go to `agent-host-personal`; `work` goes to `agent-host-work`. Voice lands in
+the instance's pinned session «Колонка» ("Speaker").
 
-## Images и CI
+## Images and CI
 
-Юнит `voice-runtime` (`platform/ci/units.mjs`) собирает Bazel-образы
-`voice-proxy`, `health-exporter` и `home-deploy` (карта
-`deploy.bazel_images`). `deploy-home` только пинует проверенные digest'ы; Flux
-(`HelmRelease/runtime`) обновляет релиз, post-upgrade hook проверяет Assist
-через `conversation.assistant` (`home-deploy assist-smoke`) и при провале
-откатывает релиз на прежнюю ревизию. Сборка без новых digest'ов не перезапускает
-контур.
+Unit `voice-runtime` (`platform/ci/units.mjs`) builds the Bazel images
+`voice-proxy`, `health-exporter` and `home-deploy` (map
+`deploy.bazel_images`). `deploy-home` only pins verified digests. Flux
+(`HelmRelease/runtime`) upgrades the release; a post-upgrade hook checks
+Assist through `conversation.assistant` (`home-deploy assist-smoke`) and rolls
+back to the previous revision on failure. A build with no new digests does not
+restart anything.
 
-Health exporter — Rust-бинарник `health-exporter/crates/health-exporter`
+The health exporter is the Rust binary `health-exporter/crates/health-exporter`
 (`//projects/home-assistant/deploy/health-exporter:health-exporter_image`):
-метрики `up` по endpoint'ам, порт 9116, цели из переменных `ENDPOINT_HOST_*`.
-PostRenderer задаёт ему image, command и пустые `volumeMounts`/`volumes`,
-поэтому приватные values менять не нужно.
+`up` metrics per endpoint on port 9116, targets from `ENDPOINT_HOST_*`
+variables. The postRenderer sets its image, command and empty
+`volumeMounts`/`volumes`, so the private values need no change. It only checks
+TCP connect and exports `home_endpoint_up{endpoint="..."}`; this is not an
+end-to-end voice latency measurement.
 
 ## Storage
 
-`apply-runtime.sh` применяет storage (PV/PVC) через `kubectl`, workloads — Flux.
-Для ручного полного apply нужен digest exporter'а
-`HEALTH_EXPORTER_IMAGE=ghcr.io/proflyder/health-exporter@sha256:…`. PV/PVC
-помечены `helm.sh/resource-policy: keep` и не входят в Helm-релиз.
+`projects/home/kubernetes/apply-runtime.sh` applies storage (PV/PVC) with
+`kubectl`; Flux applies the workloads. A manual full apply needs the exporter
+digest `HEALTH_EXPORTER_IMAGE=ghcr.io/proflyder/health-exporter@sha256:…`.
+PV/PVC carry `helm.sh/resource-policy: keep` and are not in the Helm release.
 
-## Проверки
+## Checks
 
 ```bash
 python3 -m unittest discover -s projects/home-assistant/deploy -p 'test_*.py' -v
@@ -87,7 +90,6 @@ helm lint projects/home-assistant/deploy/chart
 helm lint projects/home-assistant/observability/chart
 ```
 
-Health exporter проверяет только TCP connect и экспортирует
-`home_endpoint_up{endpoint="..."}`; это не измерение end-to-end voice latency.
-Полные live проверки — `e2e/kubernetes_runtime.py`, `e2e/wyoming_smoke.py`
-и HA E2E в `../e2e/`. [Эксплуатация](../../../docs/KUBERNETES-OPERATIONS.md).
+Full live checks: `e2e/kubernetes_runtime.py`, `e2e/wyoming_smoke.py` and the
+HA E2E in `../e2e/`. Operations:
+[`docs/KUBERNETES-OPERATIONS.md`](../../../docs/KUBERNETES-OPERATIONS.md).

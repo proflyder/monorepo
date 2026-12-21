@@ -1,30 +1,32 @@
-# SECRETS — где лежат секреты
+# Secrets: where they live
 
-Все секреты — только в OpenBao (KV v2, mount `secret`), `https://vault.<home-domain>/`
-(LAN/VPN). В Git — только имена: машинный каталог
-`platform/workstation/catalog.json`, эта таблица его отражает (тест
-`platform/workstation/test_workstation.py`). Значения не публикуются никогда.
+Every secret lives only in OpenBao (KV v2, mount `secret`) at
+`https://vault.<home-domain>/` (LAN/VPN). Git holds only names: the machine
+catalogue `platform/workstation/catalog.json`, mirrored by the table below
+(`platform/workstation/test_workstation.py` checks that every catalogue path
+appears here). Values are never published.
 
-- `secret/k8s/<ns>/<name>` — Secrets приложений; Kubernetes Secret создаёт ESO.
-- `secret/ci/<name>` — CI по GitHub OIDC.
-- `secret/infra/<group>/<name>` — доступ владельца и агентов (operator token).
+- `secret/k8s/<ns>/<name>`: application Secrets; ESO creates the Kubernetes
+  Secret.
+- `secret/ci/<name>`: CI through GitHub OIDC.
+- `secret/infra/<group>/<name>`: owner and agent access (operator token).
 
-Доступ с рабочего места — `docs/WORKSTATION.md`: `mise run secrets:login` выдаёт
-машине periodic operator token (политика `operator-kv`: read/write
-`secret/{ci,k8s,infra}/*`, без delete). Скрипты получают секреты через
-`mise run admin:*`: fnox (`fnox.toml`, профиль на скрипт) передаёт их во
-временных файлах и переменных; `mise run secrets:file <file>` — запасной путь
-для файла вручную; `mise run secrets:check` сверяет каталог и ссылки
-`fnox.toml` с OpenBao. Recovery keys и static seal key OpenBao хранятся
-только у владельца (Bitwarden `Home recovery`, Vaultwarden `openbao:bootstrap`).
-Копия всего KV — Vaultwarden (`mise run vault:sync`).
+Workstation access: `docs/WORKSTATION.md`. `mise run secrets:login` gives the
+machine a periodic operator token (policy `operator-kv`: read/write
+`secret/{ci,k8s,infra}/*`, no delete). Scripts get secrets through
+`mise run admin:*` (fnox profile per script); `mise run secrets:check` compares
+the catalogue and the `fnox.toml` references with OpenBao. OpenBao recovery
+keys and the static seal key are held only by the owner (Bitwarden
+`Home recovery`, Vaultwarden `openbao:bootstrap`). The whole KV is copied to
+Vaultwarden by `mise run vault:sync`.
 
-Запись: GET → merge → POST с `options.cas` (PATCH admin-политике запрещён).
-Новый путь — сразу в OpenBao и строкой в каталог (+ эта таблица).
+Writes: GET, merge, POST with `options.cas` (PATCH is denied to the admin
+policy). A new path goes straight to OpenBao and gets a catalogue entry and a
+row here.
 
-## Пути
+## Paths
 
-| Путь | Что | Кто читает |
+| Path | What | Read by |
 |---|---|---|
 | `ci/android-distribute` | Android: APK release signing key, passwords, alias and certificate; Firebase App Distribution | CI android-distribute + android-cleanup (OIDC) |
 | `ci/deploy-station` | Pulsar rollout through HA (url, token, firmware entity, `motion_allow` — K3s node address for port 8929) | unused since station-updater; delete after it is verified |
@@ -71,101 +73,77 @@
 | `k8s/flux-system/receiver-token` | token of the Flux Receiver `deploy-now` (field `token`) | ESO → flux-system (`flux-receiver-token`) |
 | `k8s/home-assistant/station-updater` | station updater: `ha_token`, `entity_id`, `motion_allow` (values of `ci/deploy-station`) | ESO → home-assistant (`station-updater`) |
 | `k8s/flux-system/app-settings` | non-secret app env for Flux postBuild (`PVE_IP`, `HAOS_IP`, `STATION_IP`, `VPN_CT_IP`, `BB_CT_IP`, NodePorts, `HA_URL`, bb project/thread ids; `CURRENCY_WEBHOOK_URL` is unused) | ESO → flux-system (`flux-app-settings`) |
-| `k8s/flux-system/runtime-values` | приватные values релиза `runtime` без токенов (поле `values`: узел, storage, STT/TTS и exporter) | ESO → flux-system (`runtime-values`, `valuesFrom`) |
+| `k8s/flux-system/runtime-values` | runtime HelmRelease private values without tokens (node, storage, STT/TTS and exporter workloads) | ESO → flux-system (runtime-values, valuesFrom) |
 | `k8s/flux-system/settings` | Flux deployment settings (`NEXUS_HOST`, `NEXUS_PUBLIC_HOST`, `NODE_LAN_IP`, `HOME_DOMAIN`, `LAN_CIDR`, `HAOS_ADDRESS`, `PVE_NODE_TARGET`) | ESO → flux-system (postBuild substitution) |
-| `k8s/agent-host-work/api` | рабочий agent-host: `key` — bearer API (32+ случайных символа), им же ходит смоук после деплоя | ESO → agent-host-work (`SecretStore openbao`, `agent-host-api`) |
-| `k8s/agent-host-work/telegram` | рабочий agent-host: `token` бота, `owner_id` — единственный разрешённый числовой id владельца | ESO → agent-host-work (`agent-host-telegram`) |
-| `k8s/agent-host-personal/api` | личный agent-host: `key` — bearer API, им же ходит смоук | ESO → agent-host-personal (`agent-host-api`) |
-| `k8s/agent-host-personal/telegram` | личный agent-host: `token` личного бота, `owner_id` — единственный разрешённый id владельца | ESO → agent-host-personal (`agent-host-telegram`) |
-| `k8s/agent-host-personal/mcp` | личный agent-host: `home_token` (HA), `music_token` (MA), `infra_token` (mcp-gateway) | ESO → agent-host-personal (`agent-host-mcp`) |
-| `k8s/agent-host-work/workspace` | рабочий agent-host: `url` репозитория-workspace (HTTPS, без учётных данных в URL), `token` — read-only токен, `branch` — ветка workspace (`workspace.branch_env`); в git попадает только через askpass, не в argv и не в URL | ESO → agent-host-work (`agent-host-workspace`) |
-| `k8s/agent-host-work/mcp-env` | рабочий agent-host: произвольная map `KEY` → значение для заголовков MCP из оверлея workspace (`${KEY}`); монтируется файлами и передаётся только дочернему CLI | ESO → agent-host-work (`agent-host-mcp-env`, `dataFrom.extract`) |
-| `k8s/agent-host-work/bb-ssh` | клиент bb экземпляра `work`: `id_ed25519` (ключ с forced command `bb-dispatch --client agent-host-work`), `known_hosts` (ключ хоста CT 103) | ESO → agent-host-work (`agent-host-bb-ssh`) |
-| `k8s/agent-host-personal/bb-ssh` | клиент bb экземпляра `personal`: `id_ed25519` (ключ с forced command `bb-dispatch --client agent-host-personal`), `known_hosts` (ключ хоста CT 103) | ESO → agent-host-personal (`agent-host-bb-ssh`) |
-| `k8s/home-assistant/assistant-keys` | копии ключей API экземпляров: `work`, `personal` | ESO → home-assistant (`assistant-keys`: voice-proxy, mcp-gateway) |
-| `k8s/home-assistant/assistant-telegram` | копия `k8s/agent-host-personal/telegram` для отправителей: `token`, `owner_id` (отчёты mcp-gateway, алерты курсов currency-bot — только `sendMessage`) | ESO → home-assistant (`mcp-gateway-telegram`), currency-bot (`currency-bot-telegram`) |
+| `k8s/agent-host-work/api` | work agent-host API bearer key (key, 32+ random chars): API clients and the post-upgrade smoke | ESO → agent-host-work (SecretStore openbao, agent-host-api) |
+| `k8s/agent-host-work/telegram` | work agent-host Telegram bot: token, owner_id (the single allowed numeric user id) | ESO → agent-host-work (SecretStore openbao, agent-host-telegram) |
+| `k8s/agent-host-personal/api` | personal agent-host API bearer key (key, 32+ random chars): the smoke; the same value is copied to k8s/home-assistant/assistant-keys#personal | ESO → agent-host-personal (SecretStore openbao, agent-host-api) |
+| `k8s/agent-host-personal/telegram` | personal agent-host Telegram bot: token, owner_id (the personal bot; consumed only after the cutover) | ESO → agent-host-personal (SecretStore openbao, agent-host-telegram) |
+| `k8s/agent-host-personal/mcp` | personal agent-host MCP bearers: home_token (HA long-lived token), music_token (Music Assistant token), infra_token (mcp-gateway MCP token) | ESO → agent-host-personal (SecretStore openbao, agent-host-mcp) |
+| `k8s/agent-host-work/workspace` | work agent-host workspace git repository: url (HTTPS, no credentials), token (read-only, used only through the git askpass helper) | ESO → agent-host-work (SecretStore openbao, agent-host-workspace) |
+| `k8s/agent-host-work/mcp-env` | work agent-host MCP header values: any KEY → value map, referenced by name from the workspace overlay headers; passed only to the CLI process | ESO → agent-host-work (SecretStore openbao, agent-host-mcp-env, mounted as files) |
+| `k8s/agent-host-work/bb-ssh` | work agent-host bb bridge client: id_ed25519 (key bound to bb-dispatch --client agent-host-work), known_hosts (CT 103 host key) | ESO → agent-host-work (SecretStore openbao, agent-host-bb-ssh) |
+| `k8s/agent-host-personal/bb-ssh` | personal agent-host bb bridge client: id_ed25519 (key bound to bb-dispatch --client agent-host-personal), known_hosts (CT 103 host key) | ESO → agent-host-personal (SecretStore openbao, agent-host-bb-ssh) |
+| `k8s/home-assistant/assistant-keys` | agent-host API keys for the callers in home-assistant: work, personal (copies of k8s/agent-host-*/api#key) | ESO → home-assistant (assistant-keys: voice-proxy upstream table, mcp-gateway assistant directory) |
+| `k8s/home-assistant/assistant-telegram` | personal assistant bot token and owner chat id for senders: token, owner_id (copy of k8s/agent-host-personal/telegram); token also sends currency-bot alerts | ESO → home-assistant (mcp-gateway-telegram), currency-bot (currency-bot-telegram) |
 | `k8s/home-assistant/ha-bridge-ha` | HA long-lived token for ha-bridge | ESO → home-assistant |
-| `k8s/home-assistant/ha-service-token` | HA long-lived token (`token`): чтение профиля колонки и объявления voice-proxy, ha-config-sync | ESO → home-assistant (`ha-service-token`, `ha-config-sync`) |
+| `k8s/home-assistant/ha-service-token` | HA long-lived token for the voice-proxy profile reads and announcements and for ha-config-sync | ESO → home-assistant (ha-service-token, ha-config-sync) |
 | `k8s/home-assistant/ha-config-sync` | HAOS forced-command agent key and pinned host key for ha-config-sync | ESO → home-assistant |
 | `k8s/home-assistant/chat-alerts` | bearer of the Alertmanager webhook into the app chat (mcp-gateway `/v1/chat/alerts`) | ESO → home-assistant (`mcp-gateway-chat-alerts`), monitoring (`alertmanager-telegram`) |
-| `k8s/home-assistant/intercom` | intercom signaling: station device token; app tokens и service-token приходят из `scheduler-auth` | ESO → home-assistant |
+| `k8s/home-assistant/intercom` | intercom signaling: phone bearer and station device token (created) | ESO → home-assistant |
 | `k8s/home-assistant/mcp-gateway-auth` | MCP gateway bearer | ESO → home-assistant |
 | `k8s/home-assistant/mcp-gateway-bb-ssh` | SSH key + known_hosts for bb dispatch from the MCP gateway | ESO → home-assistant |
 | `k8s/home-assistant/mcp-gateway-voice` | voice tool bearer of the MCP gateway | ESO → home-assistant |
-| `k8s/home-assistant/phone-push` | FCM service account (Firebase Cloud Messaging API Admin) for phone-push; service-token — из `scheduler-auth` | ESO → home-assistant |
-| `k8s/home-assistant/scheduler-auth` | app access: legacy `token` («Мама», все модули кроме owner-only `admin` и `secrets`), seed `app_tokens` (только sha256), обязательный `service_token` (+ временный `service_token_previous` только из прежнего service_token), WireGuard peer-sync bearer (`vpn_sync_token`, копия в CT 102 `/etc/wireguard/sync.header`), VPN-профиль (`vpn.json`) | ESO → home-assistant |
-| `k8s/home-assistant/secrets-gateway` | legacy TOTP-секрет `secrets-gateway`; после перехода на ключ телефона не используется и удаляется владельцем | нет |
-| `k8s/home-assistant/secrets-gateway-device` | публичный EC P-256 ключ телефона, device id, хеш аттестации и одноразового кода привязки; путь скрыт от HTTP API | secrets-gateway (Kubernetes auth) |
+| `k8s/home-assistant/phone-push` | FCM service account (Firebase Cloud Messaging API Admin) for phone-push | ESO → home-assistant |
+| `k8s/home-assistant/scheduler-auth` | app access tokens seed (app_tokens, sha256 only), legacy token (mama), service_token (with transient service_token_previous), WireGuard peer-sync bearer (vpn_sync_token) and VPN profile settings (vpn.json) | ESO → home-assistant |
+| `k8s/home-assistant/secrets-gateway` | legacy secrets-gateway TOTP secret; unused after the device-key migration, safe to delete | none |
+| `k8s/home-assistant/secrets-gateway-device` | device-bound step-up key, device id and one-time enrollment code hash (hidden from the API); managed by admin:secrets-device-enroll | secrets-gateway |
 | `k8s/home-assistant/wakegrant` | wakegrant issuer token and per-machine keys | ESO → home-assistant |
 | `k8s/monitoring/grafana-admin` | Grafana admin login | ESO → monitoring |
 | `k8s/monitoring/heartbeat` | dead-man switch Worker URL and token | ESO → monitoring |
-| `k8s/monitoring/pve-exporter` | read-only Proxmox API token (`pve-exporter@pve!dashboard`, роль `PVEAuditor`): `user`, `token_name`, `token_value` | ESO → monitoring (prometheus-pve-exporter) |
+| `k8s/monitoring/pve-exporter` | read-only Proxmox API token (pve-exporter@pve!dashboard, PVEAuditor) for prometheus-pve-exporter | ESO → monitoring |
 | `k8s/nexus/nexus-secrets` | Nexus admin password and read-only `ci-reader` password | ESO → nexus (init container, provisioning Job) |
 | `k8s/test` | smoke probe, not secret | Kubernetes auth smoke |
 | `k8s/vaultwarden/vaultwarden-admin` | Argon2id hash of the Vaultwarden /admin token | ESO → vaultwarden |
 
-### Изоляция рабочего agent-host
+### Work agent-host isolation
 
-`secret/k8s/agent-host-{work,personal}/*` читают только роли Kubernetes auth
-`agent-host-<instance>-eso` (ServiceAccount `agent-host-work/agent-host-secrets`,
-политика `agent-host-work-eso`, `read` без `list`). Общая роль ESO
-(`k8s-read`) и secrets-gateway получают на этот путь `deny`;
-`ClusterSecretStore openbao` не обслуживает namespace `agent-host-work`
-(`spec.conditions`). Код — `projects/home/kubernetes/openbao/configure.py`
-(`ISOLATED_AGENT_HOST_INSTANCES`). Пишет секреты владелец (`operator-kv`);
-шаги — [`projects/home/kubernetes/agent-host/README.md`](../projects/home/kubernetes/agent-host/README.md).
-Учётных данных CLI-агента в OpenBao нет: владелец входит штатно
-(`agent-host login` в поде), CLI хранит и сам обновляет их на PVC экземпляра.
+`secret/k8s/agent-host-{work,personal}/*` is readable only by the Kubernetes
+auth roles `agent-host-<instance>-eso` (ServiceAccount
+`agent-host-work/agent-host-secrets`, policy `agent-host-work-eso`, `read`
+without `list`). The shared ESO role (`k8s-read`) and secrets-gateway get
+`deny` on this path; `ClusterSecretStore openbao` does not serve the
+`agent-host-work` namespace (`spec.conditions`). Code:
+`projects/home/kubernetes/openbao/configure.py`
+(`ISOLATED_AGENT_HOST_INSTANCES`). The owner writes these secrets
+(`operator-kv`); steps in
+[`projects/home/kubernetes/agent-host/README.md`](../projects/home/kubernetes/agent-host/README.md).
+The CLI agent's credentials are not in OpenBao: the owner logs in normally
+(`agent-host login` in the pod) and the CLI stores and refreshes them on the
+instance PVC.
 
-Поля `ci/android-distribute`: `signing_keystore_b64` (base64 PKCS12),
+`ci/android-distribute` fields: `signing_keystore_b64` (base64 PKCS12),
 `signing_store_password`, `signing_key_password`, `signing_key_alias`,
-`signing_cert_sha256` (обязательный ожидаемый отпечаток) и
-`firebase_service_account_json_b64` — base64 одной строкой, потому что
-`vault-action` маскирует каждую строку многострочного значения.
-`google-services.json` не секрет: приходит из repository variable
-`GOOGLE_SERVICES_JSON_B64`. Локально — fnox-профиль `android`
-(`mise run admin:android-distribute`) или `mise run secrets:file android/<имя>`.
-Процедура — Android README, раздел Signing.
+`signing_cert_sha256` (mandatory expected fingerprint) and
+`firebase_service_account_json_b64`, base64 on one line because `vault-action`
+masks each line of a multi-line value separately. `google-services.json` is not
+secret; it comes from the repository variable `GOOGLE_SERVICES_JSON_B64`.
+Locally use the fnox profile `android` (`mise run admin:android-distribute`) or
+`mise run secrets:file android/<name>`. Procedure: Android README, Signing.
 
-## Доступ к хостам
+## Host access
 
-Адреса и имена пользователей — в `secrets/NETWORK.md` (приватная копия
-`infra/docs/network`), ключи — в `~/.ssh/home-lab/` после
-`mise run secrets:pull`. Перебирать ключи вслепую нельзя: Windows OpenSSH
-после нескольких неудачных попыток рвёт соединения.
+Addresses and user names are in `secrets/NETWORK.md` (private copy of
+`infra/docs/network`); keys are in `~/.ssh/home-lab/` after
+`mise run secrets:pull` (file list: `pull` in `catalog.json`). Do not try keys
+blindly: Windows OpenSSH drops connections after a few failed attempts.
 
-| Хост | Как зайти | Ключ (OpenBao) |
+| Host | How | Key (OpenBao) |
 |---|---|---|
 | PVE, K3s, HAOS | `ssh -F ~/.ssh/home-lab/config pve\|k3s\|haos` | `infra/ssh/proxmox-admin` |
-| Комп (Windows) | `ssh -i ~/.ssh/home-lab/dev_ed25519 -o UserKnownHostsFile=~/.ssh/home-lab/known_hosts_komp <user>@<komp-ip>`; ключ `komp-dev-mac`, админ, без forced command; PowerShell — через `-EncodedCommand` | `infra/ssh/komp#dev_ed25519` |
-| Комп из HA | только `shutdown`/`cancel`/`lock` (forced command) | `infra/ssh/komp#komp_ed25519` |
-| Колонка | `ssh -i ~/.ssh/home-lab/station_ed25519 root@<station-ip>` | `infra/ssh/station` |
-| WSL на компе | `~/.ssh/home-lab/wsl_ed25519` | `infra/ssh/wsl` |
+| Windows PC | `ssh -i ~/.ssh/home-lab/dev_ed25519 -o UserKnownHostsFile=~/.ssh/home-lab/known_hosts_komp <user>@<komp-ip>`; key `komp-dev-mac`, admin, no forced command; PowerShell via `-EncodedCommand` | `infra/ssh/komp#dev_ed25519` |
+| Windows PC from HA | only `shutdown`/`cancel`/`lock` (forced command) | `infra/ssh/komp#komp_ed25519` |
+| Station | `ssh -i ~/.ssh/home-lab/station_ed25519 root@<station-ip>` | `infra/ssh/station` |
+| WSL on the PC | `~/.ssh/home-lab/wsl_ed25519` | `infra/ssh/wsl` |
 
-`<user>`, `<komp-ip>`, `<station-ip>` — из `secrets/NETWORK.md`.
-
-## Что `mise run secrets:pull` кладёт на рабочее место
-
-| Файл | Источник |
-|---|---|
-| `~/.ssh/home-lab/proxmox_admin` | `infra/ssh/proxmox-admin#proxmox_admin` |
-| `~/.ssh/home-lab/proxmox_admin.pub` | `infra/ssh/proxmox-admin#proxmox_admin_pub` |
-| `~/.ssh/home-lab/known_hosts_pve` | `infra/ssh/proxmox-admin#known_hosts` |
-| `~/.ssh/home-lab/known_hosts_k3s` | `infra/ssh/proxmox-admin#guest_known_hosts` |
-| `~/.ssh/home-lab/known_hosts_haos` | `infra/ssh/proxmox-admin#haos_known_hosts` |
-| `~/.ssh/home-lab/config` | `infra/ssh/proxmox-admin#home_lab_ssh_config` |
-| `~/.ssh/home-lab/dev_ed25519` | `infra/ssh/komp#dev_ed25519` |
-| `~/.ssh/home-lab/dev_ed25519.pub` | `infra/ssh/komp#dev_ed25519_pub` |
-| `~/.ssh/home-lab/known_hosts_komp` | `infra/ssh/komp#known_hosts` |
-| `~/.ssh/home-lab/vps_ed25519` | `infra/ssh/currency-bot-vps#vps_ed25519` |
-| `~/.ssh/home-lab/vps_ed25519.pub` | `infra/ssh/currency-bot-vps#vps_ed25519_pub` |
-| `~/.ssh/home-lab/station_ed25519` | `infra/ssh/station#private_key` |
-| `~/.ssh/home-lab/station_ed25519.pub` | `infra/ssh/station#public_key` |
-| `~/.ssh/home-lab/wsl_ed25519` | `infra/ssh/wsl#private_key` |
-| `~/.ssh/home-lab/wsl_ed25519.pub` | `infra/ssh/wsl#public_key` |
-| `~/.ssh/home-lab/ha_addon_ed25519` | `infra/ssh/ha-addon#private_key` |
-| `~/.ssh/home-lab/ha_addon_ed25519.pub` | `infra/ssh/ha-addon#public_key` |
-| `secrets/NETWORK.md` | `infra/docs/network#network_md` |
-
-`~/.ssh/home-lab/config` даёт алиасы `pve`, `k3s`, `haos`:
-`ssh -F ~/.ssh/home-lab/config k3s 'sudo -n k3s kubectl get nodes'`.
+`<user>`, `<komp-ip>`, `<station-ip>` come from `secrets/NETWORK.md`.

@@ -1,94 +1,101 @@
-# Vaultwarden — менеджер паролей
+# Vaultwarden
 
-Vaultwarden — сервер, совместимый с Bitwarden (официальные приложения,
-расширения браузера и `bw` CLI), на K3s: `https://passwords.<home-domain>/`,
-только LAN/VPN через Traefik и `home-allowlist`.
+A Bitwarden-compatible server (official apps, browser extensions, `bw` CLI) on
+K3s at `https://passwords.<home-domain>/`, LAN/VPN only through Traefik and
+`home-allowlist`.
 
-Роль: удобный доступ человека к паролям и копия секретов OpenBao на всех
-устройствах. Клиенты Bitwarden держат зашифрованный офлайн-кэш хранилища,
-поэтому при падении домашнего сервера данные остаются на телефоне и Mac
-(без синхронизации). Источник правды для машинных секретов — по-прежнему
-OpenBao (`secret/{k8s,ci,infra}/*`).
+It gives a person easy access to passwords and keeps a copy of OpenBao secrets
+on every device. Bitwarden clients keep an encrypted offline cache, so if the
+home server dies the data is still on the phone and the Mac (without sync).
+OpenBao (`secret/{k8s,ci,infra}/*`) stays the source of truth for machine
+secrets.
 
-## Устройство
+## Layout
 
-Flux Kustomization `vaultwarden` (`kustomization.yaml` → `manifests/`):
-namespace, ExternalSecret, NetworkPolicies (ingress 8080 только с узла/LAN,
-egress только DNS), PVC `vaultwarden-data` (`local-retain` 2Gi, `keep` +
-`prune: disabled`), Deployment (`Recreate`, один SQLite writer), Service,
+Flux Kustomization `vaultwarden` (`kustomization.yaml` to `manifests/`):
+namespace, ExternalSecret, NetworkPolicies (ingress 8080 only from the node and
+LAN, egress only DNS), PVC `vaultwarden-data` (`local-retain` 2Gi, `keep` +
+`prune: disabled`), Deployment (`Recreate`, one SQLite writer), Service,
 IngressRoute.
 
-- Образ `docker.io/vaultwarden/server` по digest (`versions.sh`), non-root
-  (65534), read-only rootfs, порт 8080, WebSocket-уведомления на том же порту.
-- Регистрация закрыта (`SIGNUPS_ALLOWED=false`); аккаунты — по приглашению из
-  `/admin`. SMTP нет: приглашённый адрес регистрируется сам на странице входа.
-- Исходящего трафика нет: иконки сайтов не скачиваются, push-relay не
-  настроен (мобильные клиенты синхронизируются при открытии и по pull).
-- Настройки `/admin` не сохраняются (`CONFIG_FILE` в `/tmp`): конфигурация —
-  только env в манифесте.
-- Данные (`db.sqlite3`, `attachments/`, `sends/`, `rsa_key*`) — PVC
-  `vaultwarden-data`. Ежедневный offsite-бэкап (`projects/home/backup/offsite`):
-  online-копия SQLite + tar остального.
+- Image `docker.io/vaultwarden/server` by digest (`versions.sh`), non-root
+  (65534), read-only rootfs, port 8080, WebSocket notifications on the same
+  port.
+- Signups are closed (`SIGNUPS_ALLOWED=false`); accounts come by invitation
+  from `/admin`. There is no SMTP: the invited address registers itself on the
+  login page.
+- No outbound traffic: site icons are not fetched and the push relay is not
+  configured (mobile clients sync on open and by pull).
+- `/admin` settings are not persisted (`CONFIG_FILE` in `/tmp`); configuration
+  is only the env in the manifest.
+- Data (`db.sqlite3`, `attachments/`, `sends/`, `rsa_key*`) lives in PVC
+  `vaultwarden-data`. The daily offsite backup (`projects/home/backup/offsite`)
+  takes an online SQLite copy and a tar of the rest.
 
-## Секреты
+## Secrets
 
-| OpenBao | Что |
+| OpenBao | Contents |
 |---|---|
-| `secret/k8s/vaultwarden/vaultwarden-admin#ADMIN_TOKEN` | Argon2id PHC-хэш пароля `/admin` (ESO → env) |
-| `secret/infra/vaultwarden/admin#admin_password` | сам пароль `/admin` для входа человека |
+| `secret/k8s/vaultwarden/vaultwarden-admin#ADMIN_TOKEN` | Argon2id PHC hash of the `/admin` password (ESO to env) |
+| `secret/infra/vaultwarden/admin#admin_password` | the `/admin` password itself, for a human login |
 
-Смена пароля `/admin`: новый случайный пароль → Argon2id
-(`m=65540,t=3,p=4`, как `vaultwarden hash`) → оба поля в OpenBao →
+Changing the `/admin` password: new random password, Argon2id
+(`m=65540,t=3,p=4`, same as `vaultwarden hash`), both fields into OpenBao,
+then
 `kubectl -n vaultwarden annotate externalsecret vaultwarden-admin force-sync="$(date +%s)" --overwrite`
-→ `kubectl -n vaultwarden rollout restart deployment/vaultwarden`.
+and `kubectl -n vaultwarden rollout restart deployment/vaultwarden`.
 
-## Деплой
+## Deploy
 
-Namespace, ExternalSecret, NetworkPolicies, workload и маршрут reconciled Flux
-(`vaultwarden` Kustomization, dependsOn `platform`). `HOME_DOMAIN`,
-`NODE_LAN_IP` и `LAN_CIDR` подставляются из `secret/k8s/flux-system/settings`.
+Flux reconciles everything (`vaultwarden` Kustomization, dependsOn
+`platform`). `HOME_DOMAIN`, `NODE_LAN_IP` and `LAN_CIDR` come from
+`secret/k8s/flux-system/settings`. After a merge to `develop`:
 
 ```bash
-# после merge в develop
 mise run kubectl -- -n flux-system annotate kustomization/vaultwarden \
   reconcile.fluxcd.io/requestedAt="$(date +%s)" --overwrite
 mise run kubectl -- -n vaultwarden get pod,pvc,externalsecret
 ```
 
-Обновление версии — новый digest в `versions.sh` **и** в
-`manifests/vaultwarden.yaml` (тест сверяет их), затем merge.
+To upgrade, put the new digest in `versions.sh` **and**
+`manifests/vaultwarden.yaml` (a test compares them), then merge.
 
-DNS-запись `passwords.<home-domain>` — вручную (`cloudflare_dns.py`, `../README.md`).
+The DNS record `passwords.<home-domain>` is manual (`cloudflare_dns.py`,
+`../README.md`).
 
-## Первый вход
+## First login
 
-1. `https://passwords.<home-domain>/admin` → пароль из
-   `secret/infra/vaultwarden/admin` → Users → Invite (email владельца).
-2. `https://passwords.<home-domain>/` → Create account с этим email; мастер-пароль
-   хранится только в голове/на бумаге — его нельзя восстановить.
-3. Приложения Bitwarden: при входе выбрать Self-hosted, Server URL
-   `https://passwords.<home-domain>`. Вне дома — через VPN.
+1. `https://passwords.<home-domain>/admin` with the password from
+   `secret/infra/vaultwarden/admin`, Users, Invite (owner's email).
+2. `https://passwords.<home-domain>/`, Create account with that email. The
+   master password lives only in your head or on paper; it cannot be
+   recovered.
+3. Bitwarden apps: choose Self-hosted at login, Server URL
+   `https://passwords.<home-domain>`. Away from home, use the VPN.
 
-## Копия секретов OpenBao
+## Copy of OpenBao secrets
 
-`sync_openbao.py` копирует все пути `secret/{ci,k8s,infra}/*` в папку `OpenBao`:
-Secure Note `openbao:<path>` (короткие значения — скрытые поля, длинные —
-вложения), отдельные SSH key items `ssh:infra/ssh/...` для SSH-агента
-Bitwarden и `openbao:bootstrap` (operator token; recovery keys и seal key
-обновляются, только если лежат на диске — иначе item не трогается). Идемпотентно (поле `_digest`), удалённые в OpenBao записи
-только отмечаются. Править — в OpenBao, затем перезапуск:
+`sync_openbao.py` copies every `secret/{ci,k8s,infra}/*` path into the
+`OpenBao` folder: a Secure Note `openbao:<path>` (short values as hidden
+fields, long ones as attachments), separate SSH key items `ssh:infra/ssh/...`
+for the Bitwarden SSH agent, and `openbao:bootstrap` (operator token; recovery
+keys and the seal key are updated only if they are on disk, otherwise the item
+is left alone). It is idempotent (field `_digest`); paths deleted in OpenBao
+are only marked. Edit in OpenBao, then rerun:
 
 ```bash
-bw config server https://passwords.<home-domain> && bw login   # один раз
+bw config server https://passwords.<home-domain> && bw login
 export BW_SESSION=$(bw unlock --raw)
 mise run vault:sync -- --dry-run
 mise run vault:sync
 bw lock
 ```
 
-## Восстановление
+`bw config` and `bw login` are needed once.
 
-Из offsite (`restic restore`): `sqlite/vaultwarden.sqlite3` → `db.sqlite3`,
-`vaultwarden/files.tar` распаковать рядом, в корень PVC `vaultwarden-data`
-при остановленном Deployment (`kubectl scale --replicas=0`), затем
-`--replicas=1`.
+## Restore
+
+From offsite (`restic restore`): `sqlite/vaultwarden.sqlite3` becomes
+`db.sqlite3` and `vaultwarden/files.tar` is unpacked next to it, in the root
+of PVC `vaultwarden-data`, with the Deployment stopped
+(`kubectl scale --replicas=0`); then `--replicas=1`.

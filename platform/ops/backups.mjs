@@ -75,7 +75,7 @@ export const TARGETS = [
       "`restic check --read-data-subset=5%` — документированная воскресная " +
       "проверка; читает данные из Drive и нагружает канал. " +
       "`restic snapshots` — более легкая альтернатива.",
-    restore_doc: "docs/OPERATIONS.md#offsite-backup-google-drive--restic",
+    restore_doc: "docs/OPERATIONS.md#offsite-backup-google-drive-and-restic",
   },
   {
     id: "bb-db",
@@ -121,7 +121,7 @@ export const TARGETS = [
     verify_note:
       "Проверяются контрольные суммы и целостность SQLite последнего " +
       "каталога backup.sh (процедура из docs/REBUILD.md).",
-    restore_doc: "docs/REBUILD.md#scheduler-из-sqlite",
+    restore_doc: "docs/REBUILD.md#scheduler-from-sqlite",
   },
   {
     id: "openbao-raft",
@@ -146,7 +146,7 @@ export const TARGETS = [
     verify_note:
       "Restore-drill — `projects/home/kubernetes/openbao/restore_drill.py` " +
       "(docs/REBUILD.md §6); нагружает стенд, запускать вручную.",
-    restore_doc: "docs/KUBERNETES-OPERATIONS.md#backup--restore",
+    restore_doc: "docs/KUBERNETES-OPERATIONS.md#backup-and-restore",
   },
 ];
 

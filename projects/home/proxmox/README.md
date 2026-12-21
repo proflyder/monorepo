@@ -1,39 +1,39 @@
 # Proxmox bootstrap
 
-Хост Proxmox и его гости: VM 100 `haos`, VM 101 K3s, CT 102 `vpn`, CT 103
-`bb`. Факты (версии, адреса, ресурсы) — `docs/STATE.md`, реальные адреса —
-`secrets/NETWORK.md`, физическая установка и восстановление —
-`docs/INSTALL-PROXMOX.md` и `docs/REBUILD.md`.
+The Proxmox host and its guests: VM 100 `haos`, VM 101 K3s, CT 102 `vpn`,
+CT 103 `bb`. Facts (versions, addresses, resources): `docs/STATE.md`; real
+addresses: `secrets/NETWORK.md`; physical install and recovery:
+`docs/INSTALL-PROXMOX.md` and `docs/REBUILD.md`.
 
-| Путь | Что |
+| Path | Contents |
 |---|---|
-| [vpn/](vpn/README.md) | CT 102: ocserv + WireGuard |
+| [vpn/](vpn/README.md) | CT 102: ocserv and WireGuard |
 | [bb/](bb/README.md) | CT 103: bb server |
-| [wifi-uplink/](wifi-uplink/) | Wi-Fi 4-address/WDS uplink `vmbr0` с fallback на Ethernet |
-| `terraform/` | VM 100 и 101 (`prevent_destroy`) |
-| `cloud-init.yaml` | публичная часть cloud-init K3s (приватная добавляет SSH key); сохраняет SSH host keys при смене instance ID |
-| `authorize.sh HOST KEY KNOWN_HOSTS` | интерактивно с Mac после установки PVE: ssh-copy-id отдельного ключа; fingerprint сверить с физической консолью |
-| `bootstrap-host.sh` | no-subscription repository, отключение enterprise/Ceph feeds, upgrade simulation (само обновление и reboot — отдельно) |
-| `set-startup-order.sh` | startup order 1/2/3 для HAOS, K3s, bb (root: PVE API требует `Sys.Modify`, которого у API user нет) |
-| `versions.sh` | версии шаблонов и Node.js для CT |
-| `bootstrap-wifi-mapping.sh`, `backup-before-install.py` | разовые помощники миграции; в эксплуатации не используются |
+| [wifi-uplink/](wifi-uplink/README.md) | Wi-Fi 4-address/WDS uplink for `vmbr0` with Ethernet fallback |
+| `terraform/` | VMs 100 and 101 (`prevent_destroy`) |
+| `cloud-init.yaml` | public part of the K3s cloud-init (the private part adds the SSH key); keeps SSH host keys when the instance ID changes |
+| `authorize.sh HOST KEY KNOWN_HOSTS` | run interactively from the Mac after installing PVE: ssh-copy-id of a dedicated key; check the fingerprint on the physical console |
+| `bootstrap-host.sh` | no-subscription repository, disables enterprise/Ceph feeds, simulates the upgrade (the upgrade and reboot are separate steps) |
+| `set-startup-order.sh` | startup order 1/2/3 for HAOS, K3s, bb (runs as root: the PVE API needs `Sys.Modify`, which the API user lacks) |
+| `versions.sh` | CT template and Node.js versions |
+| `bootstrap-wifi-mapping.sh`, `backup-before-install.py` | one-off migration helpers, unused in operation |
 
 ## Terraform
 
-- Каталог и state — на PVE в root-only `/var/lib/home-terraform/`; после apply
-  state сохраняется в OpenBao
-  `secret/infra/proxmox/terraform#pve_terraform_tfstate`. Конфигурация
-  синхронизируется из tracked `main.tf`, lock копируется обратно.
-- Запуск на Linux с проверкой CA (Go TLS на macOS игнорирует
-  `SSL_CERT_FILE`), `insecure=false`, CA получен по проверенному SSH.
-  Endpoint/token — из environment, не из tfvars.
-- API user: read-only audit, VM admin только для 100/101, место на `local` и
-  `local-lvm`, `vmbr0`. Startup policy Terraform игнорирует.
-- Статический IP K3s — приватные переменные `k3s_ipv4_address` (CIDR) и
-  `k3s_ipv4_gateway`; DHCP по умолчанию — только для новых инсталляций.
-- State с локальной файловой блокировкой: не запускать параллельный apply.
+- Config and state live on PVE in root-only `/var/lib/home-terraform/`. After
+  an apply the state goes to OpenBao
+  `secret/infra/proxmox/terraform#pve_terraform_tfstate`. Config is synced
+  from the tracked `main.tf`; the lock file is copied back.
+- Run it on Linux with CA verification (Go TLS on macOS ignores
+  `SSL_CERT_FILE`), `insecure=false`, CA fetched over verified SSH. Endpoint
+  and token come from the environment, not tfvars.
+- The API user has read-only audit, VM admin only on 100/101, space on `local`
+  and `local-lvm`, and `vmbr0`. Terraform ignores the startup policy.
+- The K3s static IP comes from the private variables `k3s_ipv4_address` (CIDR)
+  and `k3s_ipv4_gateway`; the DHCP default is only for new installs.
+- State uses a local file lock: never run two applies at once.
 
-## Проверки
+## Checks
 
 ```bash
 python3 -m unittest discover -s projects/home/proxmox -v

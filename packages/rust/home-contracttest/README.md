@@ -1,22 +1,21 @@
 # home-contracttest
 
-Общий раннер golden-фикстур внешних HTTP-контрактов. Формат ниже нормативный;
-единственная реализация — Rust-крейт `home-contracttest`, поэтому менять формат
-нужно вместе с ней.
+Shared golden fixture runner for external HTTP contracts. The format below is
+normative; the only implementation is this crate, so the format and the crate
+change together.
 
-Фикстуры фиксируют wire-поведение (методы, пути, статусы, значимые
-заголовки, тела), а не внутреннее устройство, поэтому переживают
-переписывание сервиса.
+Fixtures pin wire behaviour (methods, paths, statuses, significant headers,
+bodies), not internals, so they survive a service rewrite.
 
-## Файлы
+## Files
 
-`<пакет>/testdata/contract/<scenario>.json` рядом с тестируемым пакетом,
-один файл на сценарий:
+`<package>/testdata/contract/<scenario>.json` next to the package under test,
+one file per scenario:
 
 ```json
 {
   "name": "create_schedule_idempotency",
-  "description": "почему сценарий важен и какие плейсхолдеры использованы",
+  "description": "why the scenario matters and which placeholders it uses",
   "steps": [
     {
       "request": {
@@ -37,90 +36,81 @@
 }
 ```
 
-Поля шага:
+Step fields:
 
-| Поле | Обязательно | Значение |
+| Field | Required | Meaning |
 |---|---|---|
-| `request.method` | да | HTTP-метод |
-| `request.path` | да | путь; подставляются `{{name}}` |
-| `request.headers` | нет | заголовки запроса дословно (после подстановки) |
-| `request.body` | нет | JSON-значение или строка |
-| `response.status` | да | ожидаемый HTTP-статус |
-| `response.format` | нет | `sse` — тело является SSE-кадром `event: message\ndata: <json>\n\n`; байтово проверяется обрамление, `body` сравнивается с JSON-payload |
-| `response.headers` | нет | только значимые заголовки; остальные игнорируются |
-| `response.body` | нет | JSON-значение (структурное сравнение) или строка (побайтное) |
-| `compare` | нет | режим сравнения тела: `exact` (по умолчанию) или `semantic`; можно задать на файле и переопределить на шаге |
-| `capture` | нет | имя → путь в JSON-ответе (`schedule.id`, `events[0].id`) |
-| `captureHeaders` | нет | имя → имя заголовка ответа |
+| `request.method` | yes | HTTP method |
+| `request.path` | yes | path; `{{name}}` is substituted |
+| `request.headers` | no | request headers verbatim (after substitution) |
+| `request.body` | no | JSON value or string |
+| `response.status` | yes | expected HTTP status |
+| `response.format` | no | `sse`: the body is an SSE frame `event: message\ndata: <json>\n\n`; framing is checked byte for byte, `body` is compared with the JSON payload |
+| `response.headers` | no | significant headers only; others are ignored |
+| `response.body` | no | JSON value (structural compare) or string (byte compare) |
+| `compare` | no | body compare mode: `exact` (default) or `semantic`; set per file, override per step |
+| `capture` | no | name to JSON path in the response (`schedule.id`, `events[0].id`) |
+| `captureHeaders` | no | name to response header name |
 
-## Сравнение
+## Comparison
 
-- `response.body` — JSON-объект/массив/число → структурное сравнение: порядок
-  ключей не важен, лишние и недостающие ключи — ошибка.
-- `response.body` — строка → побайтное сравнение (SSE, `ok\n`, текст).
-- Числа сравниваются по десятичному представлению: фикстура и ответ
-  декодируются в `serde_json::Number`, поэтому `1`, `1.0` и `1e0` различаются
-  так же, как в исходном JSON.
+- A JSON object, array or number in `response.body` is compared structurally:
+  key order does not matter, extra and missing keys fail.
+- A string in `response.body` is compared byte for byte (SSE, `ok\n`, text).
+- Numbers compare by decimal representation: both sides decode into
+  `serde_json::Number`, so `1`, `1.0` and `1e0` differ as they do in the source
+  JSON.
 
-### Семантический режим (`compare: semantic`)
+### Semantic mode (`compare: semantic`)
 
-Режим для кадров, которые генерирует MCP SDK: реализация на другом SDK или
-другой версии протокола может добавить необязательные поля, не меняя смысл
-контракта. В семантическом режиме:
+For frames produced by the MCP SDK: another SDK or protocol version may add
+optional fields without changing the contract's meaning. In semantic mode:
 
-- объекты сравниваются как **подмножества**: каждый ожидаемый ключ должен
-  присутствовать и совпасть, лишние фактические ключи разрешены;
-- массивы остаются **точными** (длина и порядок важны): список инструментов,
-  алертов или сервисов — часть контракта;
-- скаляры, числа и плейсхолдеры сравниваются так же, как в `exact`.
+- objects compare as subsets: every expected key must be present and match,
+  extra actual keys are allowed;
+- arrays stay exact (length and order matter): the list of tools, alerts or
+  services is part of the contract;
+- scalars, numbers and placeholders compare as in `exact`.
 
-Так фиксируются имена инструментов, описания, свойства `inputSchema`,
-аннотации `readOnlyHint`/`destructiveHint` и `speech`/`details`, но
-SDK-специфичные `ttlMs`, `cacheScope` или `idempotentHint: false` можно
-опустить: они не входят в ожидаемое подмножество.
+This pins tool names, descriptions, `inputSchema` properties, the
+`readOnlyHint`/`destructiveHint` annotations and `speech`/`details`, while
+SDK-specific `ttlMs`, `cacheScope` or `idempotentHint: false` can be omitted.
 
 ### SSE (`response.format: "sse"`)
 
-Обрамление кадра проверяется побайтно: тело обязано начинаться ровно с
-`event: message\ndata: ` и заканчиваться `\n\n`. Полезная нагрузка между ними
-декодируется как JSON и сравнивается по правилам `compare` (`exact` или
-`semantic`). Обрамление в фикстуре не сохраняется: оно нормативно и
-проверяется раннером.
+Framing is checked byte for byte: the body must start with exactly
+`event: message\ndata: ` and end with `\n\n`. The payload between them is
+decoded as JSON and compared under `compare`. The fixture does not store the
+framing; it is normative and the runner checks it.
 
-## Подстановки и плейсхолдеры
+## Substitution and placeholders
 
-- `{{name}}` в `path`, `headers`, `body` запроса и в ожидаемом `body`
-  заменяется значением из `capture`/`captureHeaders`. Отсутствующее имя —
-  ошибка теста.
-- `<uuid>` в ожидаемом теле совпадает с любым каноническим UUID.
-- `<base64-32>` совпадает с base64 любых 32 байт (nonce).
-- `<any>` совпадает с любым непустым значением (в том числе числом).
+- `{{name}}` in the request `path`, `headers`, `body` and in the expected `body`
+  is replaced with a value from `capture`/`captureHeaders`. A missing name fails
+  the test.
+- `<uuid>` in the expected body matches any canonical UUID.
+- `<base64-32>` matches base64 of any 32 bytes (a nonce).
+- `<any>` matches any non-empty value, numbers included.
 
-## Недетерминизм и нормализация
+## Nondeterminism
 
-Сервис обязан убрать недетерминизм инжекцией (фейковые часы, фиксированные
-ключи). Если seam'а нет, сервис передаёт нормализатор: он получает уже
-подставленные `{{name}}` и заменяет свои случайные значения на
-`<uuid>`/`<base64-32>`/`<any>`; причина и плейсхолдер описываются в
-`description`. Хук перед шагом получает имя сценария и номер шага, поэтому
-позволяет двигать фейковые часы и выполнять tick движка между шагами
-конкретного сценария.
+The service removes nondeterminism by injection (fake clock, fixed keys).
+Without a seam the service passes a normaliser: it receives the body with
+`{{name}}` already substituted and replaces its random values with
+`<uuid>`/`<base64-32>`/`<any>`; the reason and placeholder go in `description`.
+A before-step hook receives the scenario name and step number, so it can move
+the fake clock or run an engine tick between steps of a given scenario.
 
-## Запуск
+## Running
 
-```bash
-cargo test -p <crate> contract
-bazel test //solutions/<service>/crates/<crate>:unit_tests
-```
+The runner finds the directory both from the package directory (`cargo test`)
+and from the runfiles root (Bazel). `dir` is a repository-relative path; a
+suffix from `testdata/` is tried as well.
 
-Раннер сам находит каталог в двух режимах: из каталога пакета (`cargo test`)
-и от корня runfiles (Bazel). `dir` передаётся репозиторий-относительным путём;
-дополнительно пробуется суффикс от `testdata/`.
+The server factory runs once per scenario and returns an `axum::Router` with
+fake dependencies. It can seed state there (for example a nonce and grant test
+vector) because the scenario name is available.
 
-Фабрика сервера вызывается на каждый сценарий и возвращает готовый
-`axum::Router` с фейковыми зависимостями; там же можно засеять состояние
-(например, тест-вектор nonce и гранта), потому что имя сценария доступно.
-
-Rust-раннер только проверяет закоммиченные фикстуры: режима `-update` нет.
-Запись новых ответов — ручное изменение `response`-половины фикстуры, запросы
-и описания не трогаются.
+The runner only checks committed fixtures; there is no update mode. Recording a
+new response is a manual edit of the fixture's `response` half; requests and
+descriptions stay as they are.

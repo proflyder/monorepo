@@ -1,21 +1,21 @@
-# tts-lab — прослушивание голосов
+# tts-lab: voice listening tests
 
-Лабораторный инструмент для сравнения TTS-голосов до замены Piper в живом
-контуре. Ничего не устанавливает на станцию и не меняет HA.
+A lab tool for comparing TTS voices before replacing Piper in the live loop. It
+installs nothing on the station and does not change HA.
 
-## Сэмплы
+## Samples
 
-Готовые сэмплы лежат в
-`artifacts/tts-samples/` (локальная приватная папка от корня репозитория):
+Samples live in `artifacts/tts-samples/` (a local private directory at the
+repository root):
 
-- `index.html` — плеер (открыть в браузере);
-- `piper/` — прежний `ru_RU-irina-medium` и мужские Denis/Dmitri/Ruslan;
-- `silero-v5-cis/` — 10 мужских голосов Silero v5 CIS base, короткий и
-  длинный текст, плюс варианты ударения в «Рикардо».
+- `index.html`: the player, open it in a browser;
+- `piper/`: the old `ru_RU-irina-medium` and the male Denis/Dmitri/Ruslan;
+- `silero-v5-cis/`: 10 male Silero v5 CIS base voices, a short and a long
+  text, plus stress variants of «Рикардо» (the wake word name).
 
-Слушать лучше на самой колонке через HA `tts.speak` и в наушниках.
+Listen on the speaker itself through HA `tts.speak` and on headphones.
 
-## Генерация
+## Generating
 
 ```bash
 cd projects/home-assistant/tools/tts-lab
@@ -25,36 +25,37 @@ pip install torch silero soundfile
 python generate_samples.py
 ```
 
-Модель `v5_cis_base_nostress.pt` (87 МБ, MIT) скачивается в
-`~/.cache/tts-lab/`; можно указать свой путь через `--model` или
-`TTS_LAB_CACHE`.
+The model `v5_cis_base_nostress.pt` (87 MB, MIT) downloads to
+`~/.cache/tts-lab/`; override with `--model` or `TTS_LAB_CACHE`.
 
-## Лицензия
+## License
 
-Модель `v5_cis_base_nostress` — MIT (см. `LICENSE_CIS` в репозитории
-Silero). Модели `v5_5_ru`/`v5_6_ru` — CC BY-NC; для домашнего использования
-это допустимо, для коммерческого — нет.
+`v5_cis_base_nostress` is MIT (`LICENSE_CIS` in the Silero repository).
+`v5_5_ru`/`v5_6_ru` are CC BY-NC: fine for home use, not for commercial use.
 
-## Проверено и отвергнуто
+## Tried and rejected
 
-Для замены Piper Puriso рассматривались варианты ниже; сэмплы и скрипты не
-хранятся. Требования: русский, CPU без GPU (VM 8 vCPU), локально, Wyoming/HA.
+Candidates for replacing Piper Puriso; their samples and scripts are not kept.
+Requirements: Russian, CPU only (VM with 8 vCPU), local, Wyoming/HA.
 
-| Кандидат | Результат |
+| Candidate | Result |
 |---|---|
-| NVIDIA Nemotron Speech / Magpie TTS | Русского нет (12 языков: ar, de, en, es, fr, hi, it, ja, ko, pt, vi, zh); нужен GPU. Nemotron/Parakeet ASR знают русский, но это STT. |
-| Chatterbox (NIM) | Русский есть, но слабый; сторонняя модель, в NIM 44 GiB VRAM. |
-| ESpeech TTS-1 RL-V2 (Apache-2.0) | Клонирование тембра; RTF 1.4–2.1 на CPU — медленнее реального времени. |
-| XTTS v2 (CPML, некоммерческая) | Русский есть, RTF ≈0.8–0.9 на M3 Pro, ударений нет; пользователю не подошёл. |
-| Pocket-TTS (Kyutai) | Русского нет; веса gated. |
-| xVASynth | Только Windows; русские голоса — community, слабые. |
-| Qwen3-TTS (Apache-2.0) | Русский есть, но 1.7B на CPU ≈40 с на фразу; не запускался. |
-| Supertonic 3 (OpenRAIL-M) | Русский есть, 99M, ONNX, RTF 0.18–0.29 на 4 потоках (M3 Pro). Голоса M1–M5/F1–F5; M3 понравился. Wyoming-обёртки нет; не внедрён. |
+| NVIDIA Nemotron Speech / Magpie TTS | No Russian (12 languages: ar, de, en, es, fr, hi, it, ja, ko, pt, vi, zh); needs a GPU. Nemotron/Parakeet ASR know Russian, but that is STT. |
+| Chatterbox (NIM) | Russian exists but is weak; third-party model, 44 GiB VRAM in NIM. |
+| ESpeech TTS-1 RL-V2 (Apache-2.0) | Voice cloning; RTF 1.4 to 2.1 on CPU, slower than real time. |
+| XTTS v2 (CPML, non-commercial) | Russian, RTF about 0.8 to 0.9 on M3 Pro, no stress control; the owner rejected it. |
+| Pocket-TTS (Kyutai) | No Russian; gated weights. |
+| xVASynth | Windows only; Russian voices are community-made and weak. |
+| Qwen3-TTS (Apache-2.0) | Russian, but 1.7B on CPU takes about 40 s per phrase; not run. |
+| Supertonic 3 (OpenRAIL-M) | Russian, 99M, ONNX, RTF 0.18 to 0.29 on 4 threads (M3 Pro). Voices M1-M5/F1-F5; the owner liked M3. No Wyoming wrapper; not adopted. |
 
-Итоговая оценка пользователя: сэмплы неудовлетворительны (M3 Supertonic был «неплох»). Puriso сделан из Piper
-Ruslan дистилляцией Supertonic M1: тем же способом можно дообучить Piper на
-другом голосе-учителе (лицензия результата останется некоммерческой, CC BY-NC-SA).
+The owner found all samples unsatisfactory (Supertonic M3 was "not bad").
+Puriso is Piper Ruslan distilled from Supertonic M1; Piper can be fine-tuned
+on another teacher voice the same way (the result stays non-commercial,
+CC BY-NC-SA).
 
 ## Puriso
 
-Текущий статус — `docs/STATE.md` (от корня репозитория); установка/откат — `projects/home-assistant/tts/puriso/README.md`. `install_puriso.py` скачивает закреплённые веса/config и проверяет SHA256, но не меняет HA/Compose.
+Status: `docs/STATE.md`. Install and rollback:
+`projects/home-assistant/tts/puriso/README.md`. `install_puriso.py` downloads
+the pinned weights and config and checks SHA256; it does not touch HA.

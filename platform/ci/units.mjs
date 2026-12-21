@@ -626,8 +626,6 @@ export const config = {
         "solutions/bulb/native/**",
         "solutions/bulb/web/**",
         "solutions/bulb/wallpaper/**",
-        "solutions/bulb/presentation/**",
-        "solutions/bulb/generated/**",
       ],
       bazel: {
         roots: ["//solutions/bulb"],

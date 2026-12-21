@@ -73,12 +73,14 @@ K3s. A small stdlib WebSocket client avoids an extra apt dependency.
 
 ## Install / run
 
+Secrets come from OpenBao through fnox (profile `offsite`); the target is the
+`k3s` alias from `~/.ssh/home-lab/config`. `rclone.conf` is not uploaded on
+later runs: rclone refreshes its OAuth token on the node, and a copy from
+OpenBao would overwrite it. For the first install pass
+`OFFSITE_RCLONE_CONF=<file>` (`mise run secrets:file home/offsite-rclone.conf`,
+then `secrets:clean`).
+
 ```bash
-# секреты — OpenBao через fnox (профиль offsite), цель — алиас k3s
-# из ~/.ssh/home-lab/config. rclone.conf НЕ загружается: на узле rclone сам
-# обновляет OAuth-токен, повторная загрузка копии из OpenBao его затёрла бы.
-# Первая установка: OFFSITE_RCLONE_CONF=<файл> (mise run secrets:file
-# home/offsite-rclone.conf, затем secrets:clean).
 mise run admin:offsite-install -- --dry-run
 mise run admin:offsite-install
 mise run admin:offsite-install -- --run-now

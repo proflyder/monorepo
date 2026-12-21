@@ -1,297 +1,294 @@
-# agent-host: деплой экземпляров
+# agent-host: instance deployment
 
-Код сервиса — [`solutions/agent-host`](../../../../solutions/agent-host/README.md).
-Здесь чарт, Flux base и overlay экземпляров: `work` (рабочий, cli-stream,
-Telegram) и `personal` (личный, cli-rpc, MCP к HA, Music Assistant и infra,
-личный Telegram-бот, голос колонки и вкладка «Личный» приложения).
+Service code: [`solutions/agent-host`](../../../../solutions/agent-host/README.md).
+This directory holds the chart, the Flux base and the instance overlays: `work`
+(cli-stream, Telegram) and `personal` (cli-rpc, MCP to HA, Music Assistant and
+infra, the personal Telegram bot, the speaker voice and the app's Personal
+tab).
 
-| Что | Где |
+| What | Where |
 |---|---|
-| Чарт | [`chart/`](chart): всё имя выводится из `instance` (`agent-host-<instance>`) |
+| Chart | [`chart/`](chart): every name derives from `instance` (`agent-host-<instance>`) |
 | Base | [`flux/base/`](flux/base): namespace `agent-host-${AGENT_HOST_INSTANCE}`, `SecretStore`, `ExternalSecret` (`telegram`, `api`, `bb-ssh`), `HelmRelease` |
-| Overlay `work` | [`work/`](work): values чарта и конфиг экземпляра `work/instance/{agent.yaml,persona.md}` как ConfigMap |
-| Overlay `personal` | [`personal/`](personal): конфиг, persona, context, промпты каналов и навыки; `configItems` раскладывает их по каталогам; `ExternalSecret` MCP-токенов |
-| Flux | `app-agent-host-work` и `app-agent-host-personal` в `flux/cluster/apps.yaml`, `AGENT_HOST_INSTANCE=<instance>` |
-| Образ | `ghcr.io/proflyder/agent-host`, Bazel `//solutions/agent-host:agent-host_image`, pin `AGENT_HOST_IMAGE` |
-| Секреты | `secret/k8s/agent-host-<instance>/*`, только роль `agent-host-<instance>-eso`; `work`: `{telegram,api,workspace,mcp-env,bb-ssh}`, `personal`: `{telegram,api,mcp,bb-ssh}` |
-| Данные | PVC `agent-host-<instance>-data` (`local-retain`, `helm.sh/resource-policy: keep`) |
-| Бэкап | ночной vzdump VM K3s, как у остальных `local-retain` томов |
+| Overlay `work` | [`work/`](work): chart values and the instance config `work/instance/{agent.yaml,persona.md}` as a ConfigMap |
+| Overlay `personal` | [`personal/`](personal): config, persona, context, channel prompts and skills; `configItems` places them in directories; `ExternalSecret` for MCP tokens |
+| Flux | `app-agent-host-work` and `app-agent-host-personal` in `flux/cluster/apps.yaml`, `AGENT_HOST_INSTANCE=<instance>` |
+| Image | `ghcr.io/proflyder/agent-host`, Bazel `//solutions/agent-host:agent-host_image`, pin `AGENT_HOST_IMAGE` |
+| Secrets | `secret/k8s/agent-host-<instance>/*`, readable only by role `agent-host-<instance>-eso`; `work`: `{telegram,api,workspace,mcp-env,bb-ssh}`, `personal`: `{telegram,api,mcp,bb-ssh}` |
+| Data | PVC `agent-host-<instance>-data` (`local-retain`, `helm.sh/resource-policy: keep`) |
+| Backup | nightly vzdump of the K3s VM, like the other `local-retain` volumes |
 
-## Как устроен под
+## The pod
 
-- Один контейнер `agent-host serve --config /etc/agent-host/agent.yaml`,
-  UID 65532, корень только для чтения, без токена ServiceAccount, Pod
-  Security `restricted`.
-- `/data` — PVC: `state_dir` экземпляра, SQLite сессий, `HOME` и каталог
-  настроек CLI (`/data/home`, `/data/cli-config`), которые требует валидатор
-  гарантий.
-- Учётные данные CLI: штатный вход CLI один раз, интерактивно в поде
-  (`agent-host login`). CLI сам хранит и обновляет их в
-  `/data/cli-config/.credentials.json` на PVC; agent-host их не читает и
-  ничего не передаёт CLI. Процесс работает с `umask 077`, каталог настроек
-  создаётся с правами 0700. После рестарта пода учётка остаётся: она на PVC.
-  Обновление токена CLI делает под собственной блокировкой (lock-файл в
-  каталоге настроек, повтор при занятой блокировке), поэтому одновременные
-  процессы CLI одного экземпляра файл не портят.
-- Состояние входа: `GET /health` → `"login": "ok" | "required"` и
+- One container `agent-host serve --config /etc/agent-host/agent.yaml`, UID
+  65532, read-only root, no ServiceAccount token, Pod Security `restricted`.
+- `/data` is the PVC: the instance `state_dir`, the sessions SQLite, `HOME` and
+  the CLI config directory (`/data/home`, `/data/cli-config`) that the
+  guarantees validator requires.
+- CLI credentials: the CLI's own login, once, interactively in the pod
+  (`agent-host login`). The CLI stores and refreshes them in
+  `/data/cli-config/.credentials.json` on the PVC; agent-host never reads them
+  or passes anything to the CLI. The process runs with `umask 077`, the config
+  directory is 0700, and the login survives pod restarts. Token refresh takes
+  a lock file in the config directory (retried when busy), so concurrent CLI
+  processes of one instance do not corrupt the file.
+- Login state: `GET /health` returns `"login": "ok" | "required"` and
   `"auth": {"cli": ..., "mcp": {"<server>": "connected" | "needs_auth" |
-  "failed"}}`. `required` — файла учётки нет или ход завершился ошибкой входа
-  после последнего изменения файла. Первая ошибка входа и первый `needs_auth`
-  MCP-сервера приходят владельцу в бот одним сообщением; панель ассистента
-  в приложении показывает то же в разделе «Голос» → «Вход».
-- Сеть: default-deny, DNS к kube-dns и TCP 443 в публичные адреса (частные
-  диапазоны исключены). Домены ограничивает CONNECT-прокси внутри agent-host
-  на `127.0.0.1:3128`: CLI и Telegram-клиент ходят через него, разрешены
-  только `egress.allow_hosts` из `work/instance/agent.yaml` (хосты API, входа
-  и обновления токена CLI по официальной документации и `api.telegram.org`).
-  Необязательный трафик CLI выключен переменными в `process.env`.
-- Наблюдения (`watches`) объявляет оверлей workspace. `work/instance/agent.yaml`
-  задаёт механику: `account_connectors` (каналы наблюдений с `connectors`
-  запускаются без строгого MCP-конфига, allowlist прежний) и
-  `cli_config_files` (workspace доверенный для неинтерактивного CLI).
-  Подробно — [`WATCHES.md`](../../../../solutions/agent-host/WATCHES.md).
-- Треки: `tracks` в `work/instance/agent.yaml` (MCP `tracks` на
-  `127.0.0.1:8651`, закреплённая сессия «Треки», `/sync` в боте; SQLite
-  `/data/tracks.sqlite`). Политика записи `write_tools` и имена
-  инструментов коннекторов — только в оверлее workspace. Оверлей
-  объявляет:
-  - `write_tools.deny` — все инструменты коннекторов аккаунта, которые
-    отправляют, планируют, создают черновики, канвасы и реакции, и
-    записывающие инструменты трекера задач (точными именами или шаблонами
-    сервера);
-  - `write_tools.allow_in.action:reply` — инструмент отправки сообщения
-    (кнопка «Отправить» предложенного ответа);
-  - `write_tools.allow_in.watch:<id>.poll` — только для наблюдения, которому
-    запись нужна в опросе;
-  - `tracks.connectors` — шаблоны коннекторов для ходов треков и отправки
-    ответа из карточки трека;
-  - наблюдение обновления треков (`tools: ["mcp__tracks__*"]` не нужен —
-    разрешён всем каналам, `connectors` — источники) с промптом сверки
-    открытых треков и, по желанию, `reply` в элементах наблюдений.
-- Вход в API (`:8642`) открыт только смоук-подам этого релиза.
-- Смоук: Helm `post-install,post-upgrade` Job из того же образа,
-  `agent-host smoke` — `GET /health`, затем короткий chat completion с
-  bearer-ключом. Если `login: required`, ход пропускается и смоук успешен с
-  предупреждением, поэтому первый деплой до входа не откатывается.
-  Лимит провайдера (usage/rate limit) тоже не откатывает деплой: смоук
-  успешен с событием `smoke_degraded` (`reason: provider_quota`), без
-  повторов completion. Провал
-  смоука откатывает `HelmRelease` (`upgrade.remediation.strategy: rollback`).
+  "failed"}}`. `required` means no credentials file, or a turn failed with a
+  login error after the file last changed. The first login error and the first
+  `needs_auth` of an MCP server reach the owner's bot as one message; the app's
+  assistant panel shows the same under Voice, Login.
+- Network: default deny, DNS to kube-dns and TCP 443 to public addresses
+  (private ranges excluded). A CONNECT proxy inside agent-host on
+  `127.0.0.1:3128` restricts domains: the CLI and the Telegram client go
+  through it, and only `egress.allow_hosts` from `work/instance/agent.yaml` are
+  allowed (the CLI API, login and token refresh hosts from the official docs,
+  and `api.telegram.org`). Optional CLI traffic is off via `process.env`.
+- The workspace overlay declares the watches. `work/instance/agent.yaml` sets
+  the mechanics: `account_connectors` (watch channels with `connectors` run
+  without the strict MCP config, same allowlist) and `cli_config_files` (the
+  workspace is trusted for the non-interactive CLI). Details:
+  [`WATCHES.md`](../../../../solutions/agent-host/WATCHES.md).
+- Tracks: `tracks` in `work/instance/agent.yaml` (MCP `tracks` on
+  `127.0.0.1:8651`, pinned session «Треки» ("Tracks"), `/sync` in the bot,
+  SQLite `/data/tracks.sqlite`). The `write_tools` policy and connector tool
+  names live only in the workspace overlay, which declares:
+  - `write_tools.deny`: every account connector tool that sends, schedules,
+    creates drafts, canvases or reactions, and the task tracker's write tools
+    (exact names or server patterns);
+  - `write_tools.allow_in.action:reply`: the send-message tool (the Send button
+    of a suggested reply);
+  - `write_tools.allow_in.watch:<id>.poll`: only for a watch whose poll needs
+    to write;
+  - `tracks.connectors`: connector patterns for track turns and for sending a
+    reply from a track card;
+  - the track update watch (no need for `tools: ["mcp__tracks__*"]`, every
+    channel has it; `connectors` are the sources) with a prompt that reconciles
+    open tracks and, optionally, `reply` in watch items.
+- The API (`:8642`) accepts traffic only from this release's smoke pods.
+- Smoke: a Helm `post-install,post-upgrade` Job from the same image runs
+  `agent-host smoke`: `GET /health`, then a short chat completion with the
+  bearer key. With `login: required` the turn is skipped and the smoke passes
+  with a warning, so the first deploy before login is not rolled back. A
+  provider usage or rate limit also passes, with event `smoke_degraded`
+  (`reason: provider_quota`) and no completion retries. Any other smoke
+  failure rolls the `HelmRelease` back (`upgrade.remediation.strategy:
+  rollback`).
 
-## Ручные шаги владельца
+## Owner steps
 
-До первого merge (без них под не стартует):
+Before the first merge (the pod does not start without them):
 
-1. **Telegram-бот.** В @BotFather: `/newbot`, имя и username, сохранить
-   токен. `/setjoingroups` → Disable, `/setprivacy` → Enable. Свой числовой id
-   узнать у @userinfobot.
-2. **Ключ API.** `openssl rand -hex 32`.
-3. **Записать секреты** в OpenBao через `operator-kv` (GET → merge → POST с
-   `options.cas`, как в `docs/SECRETS.md`):
-   - `secret/k8s/agent-host-work/telegram`: `token`, `owner_id`;
-   - `secret/k8s/agent-host-work/api`: `key`.
-   Затем `mise run vault:sync`, чтобы копия в Vaultwarden обновилась.
-4. **Политики OpenBao.** Роль `agent-host-work-eso`, её политика и `deny` в
-   `k8s-read` и secrets-gateway создаются
-   `projects/home/kubernetes/openbao/configure.py`. Его запускает человек с
-   admin-токеном (раздел «Настройка» в
-   [`openbao/README.md`](../openbao/README.md)); политику secrets-gateway —
-   по [`secrets-gateway/README.md`](../secrets-gateway/README.md).
-5. Merge PR. CI собирает образ, коммит в `deploy/home-apps` ставит
-   `AGENT_HOST_IMAGE`, Flux применяет `app-agent-host-work`. Смоук пройдёт с
-   предупреждением `login required`.
+1. **Telegram bot.** In @BotFather: `/newbot`, name and username, keep the
+   token. `/setjoingroups` Disable, `/setprivacy` Enable. Get your numeric id
+   from @userinfobot.
+2. **API key.** `openssl rand -hex 32`.
+3. **Write secrets** to OpenBao through `operator-kv` (GET, merge, POST with
+   `options.cas`, see `docs/SECRETS.md`):
+   `secret/k8s/agent-host-work/telegram` (`token`, `owner_id`) and
+   `secret/k8s/agent-host-work/api` (`key`). Then `mise run vault:sync`.
+4. **OpenBao policies.** `projects/home/kubernetes/openbao/configure.py`
+   creates role `agent-host-work-eso`, its policy and the `deny` in `k8s-read`
+   and secrets-gateway. A human runs it with an admin token
+   ([`openbao/README.md`](../openbao/README.md)); the secrets-gateway policy
+   follows [`secrets-gateway/README.md`](../secrets-gateway/README.md).
+5. Merge. CI builds the image, a commit to `deploy/home-apps` sets
+   `AGENT_HOST_IMAGE`, Flux applies `app-agent-host-work`. The smoke passes
+   with a `login required` warning.
 
-После первого деплоя — вход CLI (один раз):
+After the first deploy, log the CLI in once:
 
 6. `mise run kubectl -- -n agent-host-work exec -it deploy/agent-host-work -- agent-host login --config /etc/agent-host/agent.yaml`
-7. CLI печатает ссылку. Открыть её в браузере на своей машине, войти рабочей
-   учёткой, скопировать показанный код и вставить его в терминал после
-   `Paste code here`. Команда завершается JSON `{"login":"ok"}`.
-8. Проверка: `/health` отдаёт `"login": "ok"`, бот отвечает в Telegram.
+7. The CLI prints a link. Open it in a browser on your machine, log in with the
+   work account, copy the code and paste it after `Paste code here`. The
+   command ends with `{"login":"ok"}`.
+8. Check: `/health` shows `"login": "ok"` and the bot answers in Telegram.
 
-Перелогин (смена учётки, отозванная сессия, `login: required` в health,
-уведомление бота или «Нужен вход» в приложении) — любым из трёх способов:
+Re-login (account change, revoked session, `login: required` in health, a bot
+notice or "login needed" in the app), any of:
 
-- **Telegram:** `/login` в боте. Бот присылает ссылку и код устройства, код
-  подтверждения (если CLI его просит) отправляется ответным сообщением. Бот
-  завершает «Вход выполнен» или «Вход не выполнен». `/login <server>` — вход
-  MCP-сервера, если у него есть неинтерактивный вход (`login.args` в
-  `mcp_servers`); иначе бот подскажет следующий способ.
-- **`mise run assistant:login <instance>`** с рабочей машины — шаги 6–7 без
-  ручного `kubectl` (`work` или `personal`).
-- **`mise run assistant:cli <instance>`** — интерактивный CLI в поде с тем
-  же окружением, что у ходов (каталог настроек и `HOME` на PVC,
-  egress-прокси, рабочая папка — workspace, MCP канала сессий; другой канал —
-  `--channel <name>`). Нужен для MCP-серверов, где вход возможен только
-  через браузер с редиректом на localhost: войти командой CLI изнутри
-  сессии. Режима пропуска прав нет.
+- **Telegram:** `/login` in the bot. It sends the link and device code; a
+  confirmation code, if the CLI asks for one, goes back as a reply. The bot
+  ends with success or failure. `/login <server>` logs an MCP server in if it
+  has a non-interactive login (`login.args` in `mcp_servers`); otherwise the
+  bot suggests the next option.
+- **`mise run assistant:login <instance>`** from the workstation: steps 6 and 7
+  without manual `kubectl` (`work` or `personal`).
+- **`mise run assistant:cli <instance>`**: an interactive CLI in the pod with
+  the same environment as turns (config directory and `HOME` on the PVC,
+  egress proxy, workspace as working directory, MCP of the sessions channel;
+  another channel with `--channel <name>`). Use it for MCP servers that only
+  log in through a browser redirect to localhost: run the CLI's login command
+  inside the session. There is no permission bypass mode.
 
-Обе mise-задачи ходят в кластер через `mise run kubectl` (kubeconfig дома
-из OpenBao и туннель), не через текущий контекст `kubectl`. Новый вход перезаписывает
-учётку в том же каталоге, отдельный выход не нужен. Уже запущенный тёплый
-процесс CLI может держать прежнюю сессию до простоя; `/new` в Telegram
-начинает разговор в новом процессе сразу.
+Both mise tasks reach the cluster through `mise run kubectl` (home kubeconfig
+from OpenBao plus tunnel), never the current `kubectl` context. A new login
+overwrites the credentials in place; no logout needed. A warm CLI process may
+keep the old session until it idles; `/new` in Telegram starts a new process
+right away.
 
-## Workspace и треды bb (`work`)
+## Workspace and bb threads (`work`)
 
-Рабочее содержимое экземпляра `work` (инструкции, MCP-серверы, политика
-инструментов, промпты, навыки, домены egress, проект bb по умолчанию) в этом
-репозитории не хранится: оно в отдельном git-репозитории-workspace и в
-секретах. Механика и контракт оверлея —
-[`solutions/agent-host/README.md`](../../../../solutions/agent-host/README.md)
-(«Workspace», «Оверлей workspace», «Треды bb»).
+The `work` instance's content (instructions, MCP servers, tool policy, prompts,
+skills, egress domains, default bb project) is not in this repository: it
+lives in a separate workspace git repository and in secrets. Mechanics and the
+overlay contract: [`solutions/agent-host/README.md`](../../../../solutions/agent-host/README.md).
 
-| Что | Где в поде | Откуда |
+| What | In the pod | Source |
 |---|---|---|
-| URL, read-only токен и ветка workspace | env `AGENT_HOST_WORKSPACE_URL`/`_TOKEN`/`_BRANCH` (только у agent-host, CLI их не получает) | `k8s/agent-host-work/workspace#url,token,branch` → `agent-host-workspace` |
-| Значения заголовков MCP | файлы `/run/secrets/agent-host/mcp-env/<KEY>` → окружение CLI | `k8s/agent-host-work/mcp-env` целиком (`dataFrom.extract`) → `agent-host-mcp-env` |
-| Ключ моста bb | `/run/secrets/agent-host/bb-ssh/{id_ed25519,known_hosts}` | `k8s/agent-host-<instance>/bb-ssh` → `agent-host-bb-ssh` (оба экземпляра) |
-| Адрес моста | env `BB_SSH_ADDR=${BB_CT_IP}:22` | `flux-app-settings` |
+| Workspace URL, read-only token and branch | env `AGENT_HOST_WORKSPACE_URL`/`_TOKEN`/`_BRANCH` (agent-host only, never the CLI) | `k8s/agent-host-work/workspace#url,token,branch` to `agent-host-workspace` |
+| MCP header values | files `/run/secrets/agent-host/mcp-env/<KEY>` into the CLI environment | all of `k8s/agent-host-work/mcp-env` (`dataFrom.extract`) to `agent-host-mcp-env` |
+| bb bridge key | `/run/secrets/agent-host/bb-ssh/{id_ed25519,known_hosts}` | `k8s/agent-host-<instance>/bb-ssh` to `agent-host-bb-ssh` (both instances) |
+| Bridge address | env `BB_SSH_ADDR=${BB_CT_IP}:22` | `flux-app-settings` |
 
-Клон — `/data/workspace` на PVC. git ходит напрямую (публичный 443 открыт
-NetworkPolicy), CLI — через egress-прокси; домены MCP из оверлея прокси
-пропускает по `egress_hosts`. SSH к CT 103 — отдельное правило NetworkPolicy
-`${BB_CT_IP}/32:22` у обоих экземпляров. Встроенный MCP `bb` слушает
-`127.0.0.1:8650`, CLI ходит к нему мимо прокси (`NO_PROXY`).
+The clone is `/data/workspace` on the PVC. git goes direct (NetworkPolicy
+opens public 443), the CLI goes through the egress proxy, which passes MCP
+domains from the overlay's `egress_hosts`. SSH to CT 103 is a separate
+NetworkPolicy rule `${BB_CT_IP}/32:22` on both instances. The built-in MCP `bb`
+listens on `127.0.0.1:8650`; the CLI bypasses the proxy for it (`NO_PROXY`).
 
-Изменённый оверлей применяется перезапуском процесса, когда нет активных
-ходов (рестарт контейнера, PVC и вход CLI сохраняются). Состояние —
-`GET /health` → `instance.workspace`, `instance.overlay`.
+A changed overlay is applied by restarting the process when no turns are
+active (container restart; PVC and CLI login stay). State:
+`GET /health`, `instance.workspace` and `instance.overlay`.
 
-### Ручные шаги до merge
+### Owner steps before merge
 
-1. **Репозиторий-workspace.** Read-only токен только на чтение содержимого
-   этого репозитория. В корне — `CLAUDE.md`/`AGENTS.md`, оверлей
-   `.agent-host/instance.yaml` (формат — README agent-host).
-2. **OpenBao** через `operator-kv` (GET → merge → POST с `options.cas`):
-   - `secret/k8s/agent-host-work/workspace`: `url` (HTTPS без учётных данных),
-     `token`;
-   - `secret/k8s/agent-host-work/mcp-env`: по ключу на каждую переменную,
-     на которую ссылается оверлей (`${KEY}`); имена `[A-Z_][A-Z0-9_]*`;
-   - `secret/k8s/agent-host-work/bb-ssh` и
-     `secret/k8s/agent-host-personal/bb-ssh`: `id_ed25519` (новый ключ
-     `ssh-keygen -t ed25519 -N ''` на экземпляр), `known_hosts`
-     (`ssh-keyscan -t ed25519 <CT 103>`, сверить отпечаток).
-   Затем `mise run vault:sync`.
-3. **CT 103** (под `bb`, `umask 077`), для каждого экземпляра `<i>` из
-   `work`, `personal`:
-   - секрет клиента `openssl rand -hex 32` →
+1. **Workspace repository.** A read-only token for that repository's contents.
+   The root holds `CLAUDE.md`/`AGENTS.md` and the overlay
+   `.agent-host/instance.yaml` (format in the agent-host README).
+2. **OpenBao** through `operator-kv`:
+   - `secret/k8s/agent-host-work/workspace`: `url` (HTTPS without
+     credentials), `token`;
+   - `secret/k8s/agent-host-work/mcp-env`: one key per variable the overlay
+     references (`${KEY}`), names `[A-Z_][A-Z0-9_]*`;
+   - `secret/k8s/agent-host-work/bb-ssh` and
+     `secret/k8s/agent-host-personal/bb-ssh`: `id_ed25519` (a new
+     `ssh-keygen -t ed25519 -N ''` key per instance) and `known_hosts`
+     (`ssh-keyscan -t ed25519 <CT 103>`, check the fingerprint).
+   Then `mise run vault:sync`.
+3. **CT 103** (as `bb`, `umask 077`), for each instance `<i>` of `work`,
+   `personal`:
+   - client secret `openssl rand -hex 32` into
      `/home/bb/.config/home-dispatcher/clients/agent-host-<i>.hmac`;
-   - `install-bb.sh --dispatch-pubkey <i>.pub --dispatch-from <K3s-узел>
-     --dispatch-client agent-host-<i>` (строка `authorized_keys` с
+   - `install-bb.sh --dispatch-pubkey <i>.pub --dispatch-from <k3s-node>
+     --dispatch-client agent-host-<i>` (an `authorized_keys` line with
      `command="/usr/local/bin/bb-dispatch --client agent-host-<i>"`);
-   - обновить плагин `home-dispatcher` и настроить клиентов одним
-     JSON: `bb plugin config home-dispatcher set clients
+   - update the `home-dispatcher` plugin and set the clients in one JSON:
+     `bb plugin config home-dispatcher set clients
      '{"agent-host-work":{"secret":"…","profiles":["work"]},"agent-host-personal":{"secret":"…","profiles":["personal"]}}'`;
-   - обновить `/usr/local/bin/bb-dispatch` из `projects/home/proxmox/bb`.
-   У профиля `work` в `profiles` машиной должен быть разрешён только Mac
-   (`bb profiles machines`), иначе треды могут уйти на другую машину.
-4. Merge. Без секретов из шага 2 `ExternalSecret` не готов, и Flux
-   Kustomization экземпляра не проходит health check.
+   - update `/usr/local/bin/bb-dispatch` from `projects/home/proxmox/bb`.
+   The `work` profile must allow only the Mac as a machine
+   (`bb profiles machines`), otherwise threads can land on another machine.
+4. Merge. Without the step 2 secrets the `ExternalSecret` is not ready and the
+   instance's Flux Kustomization fails its health check.
 
-## Полный доступ внутри пода
+## Full access inside the pod
 
-Оба экземпляра идут с `guarantees.full_access: true`: `personal` —
-`approvalPolicy: never`, `sandbox: danger-full-access`, все встроенные
-инструменты; `work` — `--permission-mode bypassPermissions` без `--tools`,
-во всех каналах и наблюдениях. Граница безопасности — под: Telegram только
-владельца, egress allowlist и NetworkPolicy, свои namespace и PVC, нет
-токена serviceaccount и RBAC, конфиг `work` — только из оверлея workspace.
-Цена: модель может прочитать всё смонтированное в под (токены MCP, учётку
-CLI, ключ bb) и отправить на хосты из allowlist. Подробно —
-[`solutions/agent-host`](../../../../solutions/agent-host/README.md)
-(«Полный доступ»).
+Both instances run with `guarantees.full_access: true`: `personal` with
+`approvalPolicy: never`, `sandbox: danger-full-access` and every built-in
+tool; `work` with `--permission-mode bypassPermissions` and no `--tools`, in
+every channel and watch. The pod is the security boundary: owner-only
+Telegram, the egress allowlist and NetworkPolicy, its own namespace and PVC,
+no ServiceAccount token or RBAC, and `work` config only from the workspace
+overlay. The cost: the model can read everything mounted in the pod (MCP
+tokens, CLI credentials, the bb key) and send it to allowlisted hosts. See
+[`solutions/agent-host`](../../../../solutions/agent-host/README.md).
 
-## Личный экземпляр (`personal`)
+## Personal instance (`personal`)
 
-- Исполнитель `cli-rpc`, бинарник `/opt/agent-rpc-cli/bin/agent-rpc-cli`
-  (`MODULE.bazel`, `agent_rpc_cli_linux_amd64`) и рядом его code-mode host
-  (`agent_rpc_cli_code_mode_host_linux_amd64`, тот же релиз): функция
-  `code_mode_host` включена в CLI по умолчанию, без файла падает каждый
-  MCP-вызов. `process.feature_helpers` не даёт поду стартовать без него. Вход — штатный
-  `login --device-auth`, учётка в `/data/cli-config/auth.json` на PVC.
-- Каналы: `voice` (completions для голоса и HA-агента `conversation.assistant`,
-  `effort: low`, закреплённая сессия «Колонка»), `app` (сессии приложения и
-  закреплённая сессия «Алерты»), `telegram` (личный бот, `quote_context`:
-  ответ цитатой на алерт попадает в ход вместе с текстом алерта, навыки
-  `alert` и `report`; меню команд `/chats`, `/new`, `/cancel`, `/login` и
-  команды CLI — [`solutions/agent-host`](../../../../solutions/agent-host/README.md)).
-- MCP: `home` (HA `/api/mcp`), `music` (MA `/mcp/v1`), `infra` (mcp-gateway).
-  Адрес HAOS подставляет Flux (`${HAOS_IP}` из `flux-app-settings`). HA
-  отдаётся целиком, кроме записывающих время сценариев: частичные шаблоны
-  оболочка разворачивает в точный список по `tools/list` сервера. Инструменты
-  infra перечислены точными именами по группам mcp-gateway.
-- Сеть: вход API — mcp-gateway и узел (voice-proxy в hostNetwork); выход —
-  HAOS `:8123/:8095`, mcp-gateway `:8080`, публичный 443 через egress-прокси.
-- Треды bb: встроенный MCP `bb` (набор `bb-threads` у каналов `app` и
-  `telegram`) с клиентом `agent-host-personal`, плагин пускает только профиль
-  `personal`. Голосовой канал ходит через инструменты `infra`.
-- Содержимое (persona, context, промпты, навыки `report` и `alert`) живёт
-  только в `personal/instance`.
-- Дайджест: наблюдение `digest` каждый день в 09:00 Asia/Almaty, сессия
-  «Дайджест», канал `news` без MCP-серверов (только веб-поиск CLI,
-  `web_search="live"` в аргументах исполнителя). Один элемент в день
-  (`key: digest-<дата>`): 5–10 пунктов по-русски с названием источника,
-  ссылки — только в `links` карточки. Темы — список `topics` в промпте
-  наблюдения, пустой — все темы IT.
+- Executor `cli-rpc`, binary `/opt/agent-rpc-cli/bin/agent-rpc-cli`
+  (`MODULE.bazel`, `agent_rpc_cli_linux_amd64`) plus its code-mode host
+  (`agent_rpc_cli_code_mode_host_linux_amd64`, same release). The CLI enables
+  `code_mode_host` by default, and without the file every MCP call fails;
+  `process.feature_helpers` keeps the pod from starting without it. Login is
+  the CLI's `login --device-auth`; credentials in `/data/cli-config/auth.json`
+  on the PVC.
+- Channels: `voice` (completions for the voice and the HA agent
+  `conversation.assistant`, `effort: low`, pinned session «Колонка»
+  ("Speaker")), `app` (app sessions and the pinned session «Алерты»
+  ("Alerts")), `telegram` (personal bot with `quote_context`: replying with a
+  quote to an alert brings the alert text into the turn; skills `alert` and
+  `report`; command menu `/chats`, `/new`, `/cancel`, `/login` and CLI
+  commands, see [`solutions/agent-host`](../../../../solutions/agent-host/README.md)).
+- MCP: `home` (HA `/api/mcp`), `music` (MA `/mcp/v1`), `infra`
+  (mcp-gateway). Flux fills in the HAOS address (`${HAOS_IP}` from
+  `flux-app-settings`). HA is exposed whole except the time-writing scripts:
+  the wrapper expands partial patterns into an exact list from the server's
+  `tools/list`. infra tools are listed by exact name per mcp-gateway group.
+- Network: API ingress from mcp-gateway and the node (voice-proxy runs in
+  hostNetwork); egress to HAOS `:8123/:8095`, mcp-gateway `:8080`, public 443
+  through the egress proxy.
+- bb threads: the built-in MCP `bb` (set `bb-threads` on channels `app` and
+  `telegram`) with client `agent-host-personal`; the plugin allows only profile
+  `personal`. The voice channel uses the `infra` tools.
+- Content (persona, context, prompts, skills `report` and `alert`) lives only
+  in `personal/instance`. It is Russian on purpose: the assistant speaks and
+  writes Russian.
+- Digest: watch `digest` daily at 09:00 local time, session «Дайджест»
+  ("Digest"), channel `news` without MCP servers (only the CLI web search,
+  `web_search="live"` in the executor args). One item per day
+  (`key: digest-<date>`): 5 to 10 points in Russian with the source name;
+  links only in the card's `links`. Topics are the `topics` list in the watch
+  prompt; empty means all IT topics. Source notes:
+  [`personal/instance/digest-sources.md`](personal/instance/digest-sources.md).
 
-### Первичная настройка экземпляра
+### Personal instance setup
 
-1. `openssl rand -hex 32` — ключ API личного экземпляра.
-2. OpenBao через `operator-kv` (GET → merge → POST с `options.cas`):
+1. `openssl rand -hex 32`: the personal instance API key.
+2. OpenBao through `operator-kv`:
    - `secret/k8s/agent-host-personal/api`: `key`;
-   - `secret/k8s/agent-host-personal/telegram`: `token`, `owner_id` — токен
-     личного бота и id владельца;
-   - `secret/k8s/agent-host-personal/mcp`: `home_token` (новый long-lived
-     токен HA), `music_token` (новый токен MA), `infra_token` (значение
+   - `secret/k8s/agent-host-personal/telegram`: `token`, `owner_id` (personal
+     bot token and owner id);
+   - `secret/k8s/agent-host-personal/mcp`: `home_token` (new long-lived HA
+     token), `music_token` (new MA token), `infra_token` (the value of
      `k8s/home-assistant/mcp-gateway-auth#token`);
-   - `secret/k8s/home-assistant/assistant-keys`: `work` (=
-     `agent-host-work/api#key`), `personal` (= ключ из шага 1).
-   Затем `mise run vault:sync`.
-3. `configure.py` с admin-токеном: роль `agent-host-personal-eso` и deny в
-   `k8s-read`/secrets-gateway (как для `work`).
-4. Merge. Flux поднимает `app-agent-host-personal`; смоук пройдёт с
+   - `secret/k8s/home-assistant/assistant-keys`: `work` (equals
+     `agent-host-work/api#key`), `personal` (the key from step 1).
+   Then `mise run vault:sync`.
+3. `configure.py` with an admin token: role `agent-host-personal-eso` and the
+   deny in `k8s-read`/secrets-gateway (as for `work`).
+4. Merge. Flux brings up `app-agent-host-personal`; the smoke passes with
    `login required`.
-5. Вход: `mise run kubectl -- -n agent-host-personal exec -it deploy/agent-host-personal -- agent-host login --config /etc/agent-host/agent.yaml`,
-   открыть ссылку, ввести код. Проверка: `/health` → `"login": "ok"`.
+5. Login: `mise run kubectl -- -n agent-host-personal exec -it deploy/agent-host-personal -- agent-host login --config /etc/agent-host/agent.yaml`,
+   open the link, enter the code. Check `/health` for `"login": "ok"`.
 
-### Голос, HA и алерты
+### Voice, HA and alerts
 
-Маршрут `personal` в `assistant-routes.yaml` и запись `personal` в
-`assistants.yaml` релиза `runtime` указывают на этот экземпляр (решение 75 в
-`docs/DECISIONS.md`); Telegram-поллер личного бота — только здесь. Один поллер
-на токен обеспечивает порядок Flux: `app-agent-host-personal` зависит от
-`app-voice-runtime`, а тот готов только после того, как voice-proxy занял
-host-порт 8643.
+The `personal` route in `assistant-routes.yaml` and the `personal` entry in
+`assistants.yaml` of the `runtime` release point at this instance (decision 75
+in `docs/DECISIONS.md`). The personal bot's Telegram poller runs only here.
+Flux ordering keeps one poller per token: `app-agent-host-personal` depends on
+`app-voice-runtime`, which is ready only after voice-proxy holds host port
+8643.
 
-Секреты рядом с экземпляром (OpenBao, `operator-kv`, затем
+Secrets next to the instance (OpenBao, `operator-kv`, then
 `mise run vault:sync`):
 
-- `secret/k8s/home-assistant/assistant-telegram`: `token`, `owner_id` —
-  копия `secret/k8s/agent-host-personal/telegram` (отправитель алертов и
-  отчётов);
-- `secret/k8s/home-assistant/ha-service-token`: `token` — HA-токен
-  голосового контура.
+- `secret/k8s/home-assistant/assistant-telegram`: `token`, `owner_id`, a copy
+  of `secret/k8s/agent-host-personal/telegram` (the alert and report sender);
+- `secret/k8s/home-assistant/ha-service-token`: `token`, the HA token of the
+  voice loop.
 
-В HA сущность разговорного агента — `conversation.assistant`, её использует
-pipeline «Рикардо» и intent-скрипты.
+The HA conversation agent entity is `conversation.assistant`; the voice
+pipeline and intent scripts use it.
 
-Проверка после выката: `/health` личного экземпляра, голос колонки в личном
-профиле (ответ в закреплённой сессии «Колонка» приложения), вкладка «Личный»,
-ответ боту в Telegram и ответ цитатой на алерт.
+Check after rollout: personal `/health`, the speaker voice in the personal
+profile (the answer appears in the pinned «Колонка» session of the app), the
+Personal tab, a Telegram bot reply and a quote reply to an alert.
 
-## Откат
+## Rollback
 
-Revert коммита `deploy/home-apps`, который поменял `AGENT_HOST_IMAGE`; Flux
-вернёт прежний дайджест. Неудачный смоук откатывает релиз сам. PVC с
-`resource-policy: keep` переживает и откат, и удаление релиза.
+Revert the `deploy/home-apps` commit that changed `AGENT_HOST_IMAGE`; Flux
+restores the previous digest. A failed smoke rolls the release back by itself.
+The PVC with `resource-policy: keep` survives both a rollback and deleting the
+release.
 
-## Заметки к коду
+## Code notes
 
-- `test_chart.py` рендерит чарт через `helm template` и проверяет Flux base и
-  overlay по файлам; валидность `work/instance/agent.yaml` проверяет
-  `//solutions/agent-host/crates/agent-host:runner_tests`.
-- Новый экземпляр: каталог overlay рядом с `work/`, Flux Kustomization с
-  `AGENT_HOST_INSTANCE=<имя>`, имя в `ISOLATED_AGENT_HOST_INSTANCES`
-  (`openbao/configure.py`), исключение в `ClusterSecretStore` и `deny` в
-  secrets-gateway.
+- `test_chart.py` renders the chart with `helm template` and checks the Flux
+  base and overlays file by file; `//solutions/agent-host/crates/agent-host:runner_tests`
+  validates `work/instance/agent.yaml`.
+- A new instance needs an overlay directory next to `work/`, a Flux
+  Kustomization with `AGENT_HOST_INSTANCE=<name>`, the name in
+  `ISOLATED_AGENT_HOST_INSTANCES` (`openbao/configure.py`), an exclusion in
+  `ClusterSecretStore` and a `deny` in secrets-gateway.

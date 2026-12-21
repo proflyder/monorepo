@@ -1,423 +1,355 @@
 # scheduler
 
-Durable планировщик будильников, напоминаний, таймеров и generic-задач.
-Один процесс, одна SQLite-база, один поток тиков. Сервис **не проигрывает
-звук**: он фиксирует occurrence в durable outbox, а executor (HA bridge,
-Android, будущий агент) забирает событие, выполняет действие и подтверждает
-его.
+Durable scheduler for alarms, reminders, timers and generic tasks. One
+process, one SQLite database, one tick thread. It **never plays sound**: it
+records an occurrence in a durable outbox, and an executor (HA bridge,
+Android, a future agent) leases the event, acts and acknowledges it.
 
-Процесс — Rust-крейт `crates/scheduler`; домашний деплой —
+Rust crate `crates/scheduler`; home deployment:
 [`projects/home/kubernetes/scheduler/`](../../projects/home/kubernetes/scheduler/README.md).
-`testdata/contract`, `testdata/planner`, `testdata/ids.json` и
-`testdata/go_v1.sql` (дамп схемы v1) — замороженные golden-данные.
+`testdata/contract`, `testdata/planner`, `testdata/ids.json` and
+`testdata/go_v1.sql` (v1 schema dump) are frozen golden data.
 
-`home.v1.AlarmService` отдаётся на том же listener и той же реализации, что и
-`home.v1.SchedulerService`; это facade над теми же schedules, не второй
-планировщик.
+## Contract
 
-## Контракт
+`packages/proto/home/v1/scheduler.proto` (`SchedulerService`: schedules,
+timers, outbox, generic queue, status) and `scenario.proto`
+(`ScenarioService`). `home.v1.AlarmService` is served on the same listener by
+the same implementation: a facade over the same schedules, not a second
+scheduler. All 8 of its RPCs run over `kind=SCHEDULE_KIND_ALARM`;
+`Alarm.revision` gives optimistic concurrency for `UpdateAlarm`, and
+`last_ring_unix` means "last emission", not "was heard".
 
-`packages/proto/home/v1/scheduler.proto`, package `home.v1`,
-service `SchedulerService`:
+Streaming (`WatchEvents`) is deferred; unary is enough for the phone and the
+HA bridge. Connect JSON uses lowerCamelCase field names, `int64` as decimal
+strings, and may omit empty or default fields.
 
-- schedules: `CreateSchedule`, `GetSchedule`, `ListSchedules`,
-  `UpdateSchedule`, `DeleteSchedule`, `SetScheduleEnabled`,
-  `SnoozeSchedule`, `StopSchedule`, `SkipScheduleOccurrence`;
-- scenarios: `home.v1.ScenarioService` в `packages/proto/home/v1/scenario.proto`
-  — `CreateScenario`, `GetScenario`, `ListScenarios`, `UpdateScenario`,
-  `DeleteScenario`, `SetScenarioEnabled`, `RunScenario`. Scheduler только
-  хранит и валидирует определения; условия и шаги исполняет отдельный
-  `ha-scenario` (`solutions/ha-bridge`). `GetStatus.scenario_execution_supported`
-  — флаг `SCENARIO_EXECUTION` (default `false`), включаемый вместе с
-  исполнителем;
-- timers: `StartTimer`, `GetTimer`, `ListTimers`, `PauseTimer`,
-  `ResumeTimer`, `CancelTimer`;
-- outbox: `ListDueEvents`, `AckEvent`;
-- generic queue: `EnqueueTask`, `CancelTask`;
-- status: `GetStatus`.
+One listener serves Connect unary (JSON and binary) and gRPC-Web over
+HTTP/1.1. There is no separate REST API: `Content-Type: application/json` +
+`/home.v1.SchedulerService/<Method>` is Connect JSON. gRPC over h2c is not
+served: `connectrpc` is built only with feature `json` (no `hyper/http2`);
+adding h2c is a separate decision with an image dependency review.
 
-Streaming (`WatchEvents`) отложен; unary-контракта достаточно для мобильного
-клиента и HA bridge. Field names в Connect JSON — lowerCamelCase, `int64` —
-decimal string (стандартный protobuf JSON). Пустые/дефолтные поля могут
-отсутствовать в JSON.
+Auth: `Authorization: Bearer <token>` on every RPC, constant-time compare over
+SHA-256, never logged. `SCHEDULER_CONSUMERS` optionally restricts
+`consumer_id` to an allowlist.
 
-### Транспорты
+## Recurrence, UTC and the Time-Zone header
 
-Один listener отдаёт Connect unary (JSON и binary) и gRPC-Web по HTTP/1.1.
-Отдельного REST API нет. `Content-Type: application/json` +
-`/home.v1.SchedulerService/<Method>` — это Connect JSON, а не hand-written
-REST.
+The server stores and computes **only UTC**: `at_*` is a UTC time of day,
+`weekdays` a UTC ISO mask (1=Mon..7=Sun), `once_unix` a UTC instant. Neither
+protobuf nor the DB has a `timezone` field.
 
-gRPC over h2c не отдаётся: `connectrpc` собран только с feature `json` (без
-`hyper/http2`). Добавление h2c — отдельное решение с проверкой зависимостей
-образа.
+The client must send `Time-Zone: <IANA>` on **every** request
+(`SchedulerService` and `AlarmService`). The API converts
+`at`/`once_date`/`weekdays` from the client zone to UTC on write and back on
+read; `nextDueUnix`/`nextRunUnix` are UTC epochs the client renders. Without
+the header times are treated as UTC with a warning; an unknown zone gives
+`400 invalid Time-Zone header`. The conversion lives in one place,
+`api/zone.rs` + `domain/rule.rs` (`local_to_utc`/`utc_to_local`), including
+shifting the day mask across UTC midnight. Example: "weekdays 03:00" in a
+UTC+5 zone is stored as Sun-Thu 22:00 UTC and shown to a UTC+3 client as
+Mon-Fri 01:00.
 
-Auth: `Authorization: Bearer <token>` на каждом RPC. Сравнение
-constant-time по SHA-256; токен не логируется. `SCHEDULER_CONSUMERS`
-опционально ограничивает `consumer_id` allowlist.
+`REPEAT_KIND_ONCE/DAILY/WEEKDAYS/WEEKENDS/CUSTOM`. A reminder is
+`SCHEDULE_KIND_REMINDER` and must be `REPEAT_KIND_ONCE` with `once_date`.
+Recurring next-fire is a calendar calculation in UTC without tzdb or DST; DST
+transitions are the client's problem.
 
-## Recurrence, UTC и заголовок Time-Zone
+## Late and missed occurrences
 
-Сервер хранит и считает **только UTC**: `at_*` — UTC time-of-day,
-`weekdays` — UTC-маска ISO 1=Mon..7=Sun, `once_unix` — UTC instant.
-Поля `timezone` в protobuf и в БД нет.
+- Grace is `SCHEDULER_MISSED_GRACE_SECONDS` (default 600); an occurrence within
+  grace is emitted as `FIRE`.
+- An older occurrence becomes an explicit `SKIPPED` event with
+  `detail=missed_grace`, and the schedule **coalesces** to the first
+  occurrence after `now`. Missed days never turn into a flood of events and
+  never block timers.
+- A timer overdue by any amount is emitted once (the countdown ended while the
+  process was down).
+- `ONCE` is disabled after emission; snooze still works while the ringing
+  window is active.
 
-Клиент обязан присылать `Time-Zone: <IANA>` на **каждом** запросе
-(`home.v1.SchedulerService` и `home.v1.AlarmService`). По нему API
-переводит `at`/`once_date`/`weekdays` из зоны клиента в UTC при записи и
-обратно при чтении; `nextDueUnix`/`nextRunUnix` — UTC epoch, клиент
-рендерит его в своей зоне. Нет заголовка — времена трактуются как UTC и
-пишется warning; неизвестная зона — `400 invalid Time-Zone header`.
-Конверсия живёт в одном месте: `api/zone.rs` + `domain/rule.rs`
-(`local_to_utc`/`utc_to_local`), включая сдвиг маски дней через полночь
-UTC. Пример: Алматы «будни 03:00» хранится как вс–чт 22:00 UTC и
-отдаётся Москве как пн–пт 01:00.
+## Ringing window, stop and snooze
 
-`REPEAT_KIND_ONCE/DAILY/WEEKDAYS/WEEKENDS/CUSTOM` (ISO 1=Mon..7=Sun).
-Reminder — `SCHEDULE_KIND_REMINDER`, обязательно `REPEAT_KIND_ONCE` с
-`once_date`. Для повторяющихся правил next-fire — календарный расчёт по
-UTC, без tzdb и DST; DST-переходы остаются заботой клиента.
+The active occurrence is stored on the schedule (`active_occurrence_unix`,
+`active_until_unix`) **apart from** the event's transport state
+(`PENDING/LEASED/DELIVERED`). So:
 
-## Политика опозданий и повторов
+- a `DELIVERED` ack means "the executor accepted the action" and does not
+  remove `Stop`/`Snooze`;
+- `SnoozeSchedule` queues an immediate `STOP` control event and a delayed
+  `FIRE` (same occurrence, `snooze_seq+1`);
+- `StopSchedule` queues an immediate `STOP` and cancels pending triggers;
+- `SkipScheduleOccurrence` moves a recurring schedule to the next occurrence
+  without disabling it: the pending `FIRE` of the skipped occurrence becomes
+  `SKIPPED` (`detail=skipped`) and the active occurrence closes; one-shot and
+  disabled schedules are rejected;
+- a second `Stop` in the same window is idempotent (same STOP event);
+- `Snooze` after `Stop` is `FAILED_PRECONDITION`;
+- snoozing again during a snooze wait is allowed;
+- `UpdateSchedule` and `SetScheduleEnabled(true)` during an active occurrence
+  (ringing or pending snooze) close it with a durable STOP
+  (`detail=rule_changed`) carrying the old label/payload and cancel that
+  occurrence's pending `FIRE`; a `Stop` right after the edit is idempotent;
+- `SetScheduleEnabled(false)` does not close the window: STOP comes when
+  `RingWindow` ends;
+- snooze and stop never shift the recurrence.
 
-- grace `SCHEDULER_MISSED_GRACE_SECONDS` (600 по умолчанию);
-- occurrence в пределах grace эмитится как `FIRE`;
-- более старый occurrence фиксируется как явный `SKIPPED` event с
-  `detail=missed_grace`, после чего расписание **coalesce**-ится к первому
-  occurrence после `now`. Пропущенные дни не разворачиваются в лавину
-  событий и не блокируют таймеры;
-- timer, просроченный на любой срок, эмитится один раз (countdown завершился,
-  пока процесс лежал);
-- `ONCE` после emission выключается; `snooze` для него всё равно доступен,
-  пока активно ringing window.
+`DueEvent.action`: `FIRE` starts an occurrence, `STOP` stops the sound.
+Control events **never overwrite** the user's `payload_json`; the reason is in
+`detail`. Trigger and control events have different stable dedupe identities.
 
-## Ringing window, stop и snooze
+### Ring window expiry
 
-Активное occurrence хранится в schedule (`active_occurrence_unix`,
-`active_until_unix`) **отдельно** от transport-состояния события
-(`PENDING/LEASED/DELIVERED`). Поэтому:
+`RingWindow` (`SCHEDULER_RING_WINDOW_SECONDS`, default 900) is the **maximum
+length of one ring**, not a delivery grace. The scheduler owns the occurrence
+lifecycle, so expiry closes the ring, not just the state:
 
-- `DELIVERED` ack означает «executor принял действие», но не стирает
-  возможность `Stop`/`Snooze`;
-- `SnoozeSchedule` ставит немедленный `STOP` control event и отложенный
-  `FIRE` (тот же occurrence, `snooze_seq+1`);
-- `StopSchedule` ставит немедленный `STOP` и отменяет pending triggers;
-- `SkipScheduleOccurrence` сдвигает recurring schedule на следующее
-  occurrence без выключения: pending `FIRE` пропускаемого occurrence
-  помечается `SKIPPED` (`detail=skipped`), активное occurrence закрывается;
-  one-shot и уже выключенный schedule отвергаются;
-- повторный `Stop` в том же окне идемпотентен (тот же STOP event);
-- `Snooze` после `Stop` возвращает `FAILED_PRECONDITION`;
-- пока идёт snooze-ожидание, повторный snooze разрешён (active snooze
-  semantics);
-- `UpdateSchedule` и `SetScheduleEnabled(true)` во время активного occurrence
-  (звонок или pending snooze) закрывают его durable STOP
-  (`detail=rule_changed`) со старым label/payload и отменяют pending `FIRE`
-  этого occurrence; `Stop` сразу после правки идемпотентен;
-- `SetScheduleEnabled(false)` окно не закрывает: STOP придёт по истечении
-  `RingWindow`;
-- recurrence не сдвигается snooze/stop.
+- In the same tick transaction, pending/leased `FIRE` events of **that**
+  occurrence become `SKIPPED` (`detail=ring_window_expired`), so a late
+  delivery cannot start the sound after the window closed.
+- For `SCHEDULE_KIND_ALARM` exactly one logical STOP is created with the
+  expired `occurrence_unix` and the stable dedupe key
+  `expiry:stop:<kind>:<id>:<occurrence>`; another tick, a restart or a lease
+  redelivery return the same event id. Delivery is the normal at-least-once
+  durable queue, retries capped by `SCHEDULER_EVENT_MAX_ATTEMPTS`; HA treats a
+  repeated STOP on a silent ring as a no-op.
+- The window and snooze clear and the revision grows.
+- Reminders and timers get no global STOP (they have no safe shared stop);
+  their pending `FIRE` is cancelled too.
+- `StopSchedule` within `RingWindow` after expiry is idempotent (replays the
+  same STOP); `SnoozeSchedule` stays `FAILED_PRECONDITION`.
+- The expired occurrence's STOP never touches the next occurrence of the same
+  schedule: the bridge matches source + occurrence, HA matches source + FIRE
+  event id.
 
-`DueEvent.action`: `FIRE` — начать occurrence, `STOP` — остановить звук.
-Control events **не перезаписывают** пользовательский `payload_json`; причина
-лежит в `detail`. Trigger и control имеют разные стабильные dedupe identity.
+## Scenarios
 
-### Истечение ringing window
+`ScenarioService` stores scenario definitions. The scheduler is their only
+owner; it neither runs steps nor evaluates conditions (`ha-scenario` in
+`solutions/ha-bridge` does).
 
-`RingWindow` (`SCHEDULER_RING_WINDOW_SECONDS`, 900 по умолчанию) — это
-**максимальная длительность одного срабатывания**, а не grace доставки.
-Scheduler владеет lifecycle occurrence, поэтому истечение окна закрывает
-срабатывание, а не только чистит state:
+- v1 triggers: `manual` and `time` (IANA timezone, `WallTime`, repeat
+  once/daily/weekdays/weekends/custom with the same DST policy as schedules).
+  The model is a `oneof`, so new trigger kinds do not break it.
+- v1 conditions: `entity_state{entity_id,state}` and
+  `time_window{start,end,weekdays}`, evaluated by the executor.
+- v1 steps: `catalog{entry_id,action,params_json}` (`home.control` format),
+  `speak{text}` (1 to 500 chars, no control chars), `delay{seconds}` (1 to
+  3600).
+- Limits: label up to 80 bytes, up to 8 triggers, 8 conditions and 32 steps,
+  body up to `SCHEDULER_MAX_PAYLOAD_BYTES` (16 KiB).
 
-- в той же SQLite-транзакции tick: pending/leased `FIRE` **этого же**
-  occurrence помечаются `SKIPPED` (`detail=ring_window_expired`), чтобы
-  поздняя доставка не начала звук после закрытия окна;
-- для `SCHEDULE_KIND_ALARM` создаётся ровно одна логическая STOP-запись с
-  `occurrence_unix` истёкшего occurrence и стабильным dedupe key
-  `expiry:stop:<kind>:<id>:<occurrence>`; повторный tick, restart и
-  lease-redelivery возвращают тот же event id. Доставка — штатная durable
-  очередь с at-least-once (не exactly-once side effect), retry ограничен
-  `SCHEDULER_EVENT_MAX_ATTEMPTS`; HA-сторона делает повторный STOP no-op,
-  если звонок уже молчит;
-- окно и snooze очищаются, revision растёт;
-- для reminder/timer глобальный STOP не создаётся (у них нет безопасного
-  общего stop); их pending `FIRE` также отменяется;
-- `StopSchedule` в пределах `RingWindow` после expiry идемпотентен (тот же
-  STOP replay), `SnoozeSchedule` остаётся `FAILED_PRECONDITION`;
-- STOP истёкшего occurrence не трогает следующий occurrence того же
-  расписания: bridge сверяет source+occurrence, HA — source+FIRE event id.
-
-
-## Сценарии
-
-`home.v1.ScenarioService` хранит определения сценариев. scheduler — их
-единственный владелец: он не исполняет шаги и не вычисляет условия.
-
-- `Scenario`: `id`, `label`, `description`, `enabled`, `revision`,
-  timestamps, `triggers`, `conditions`, `steps`, `continue_on_error` и
-  вычисляемый `next_due_unix` (ближайший time-триггер; 0 — disabled/manual/
-  exhausted).
-- Триггеры v1: `manual` и `time` (IANA timezone, `WallTime`, повтор
-  once/daily/weekdays/weekends/custom — та же политика DST, что у Schedule).
-  Модель — `oneof`, новые виды триггеров добавляются без ломки.
-- Условия v1: `entity_state{entity_id,state}` и
-  `time_window{start,end,weekdays}`. Их вычисляет исполнитель.
-- Шаги v1 (`oneof`): `catalog{entry_id,action,params_json}` (формат
-  `home.control`), `speak{text}` (1..500 символов, без control-символов),
-  `delay{seconds}` (1..3600).
-- Лимиты: label ≤ 80 байт, ≤ 8 триггеров, ≤ 8 условий, ≤ 32 шагов, тело
-  определения ≤ `SCHEDULER_MAX_PAYLOAD_BYTES` (16 KiB).
-
-Time-триггеры не живут отдельной очередью: при create/update/enable каждый
-time-триггер материализуется строкой `schedules` с
-`kind=SCHEDULE_KIND_SCENARIO` и payload
-`{"scenario_id":"…","trigger_index":n}`. Tick, DST, missed grace, dedupe и
-outbox переиспользуются. Событие уходит в очередь `scenario` с
-`task_type=scenario.fire`. Update/Delete/SetEnabled пересобирают эти строки в
-одной транзакции с определением: активный occurrence закрывается как при
-`rule_changed`, pending FIRE отменяются. У disabled-сценария строки остаются
-с `enabled=0` и `next_due=0`; удаление сценария удаляет их. `RunScenario`
-кладёт manual-событие
-(`payload={"scenario_id":…,"trigger":"manual"}`) в ту же очередь; непустой
-`idempotency_key` возвращает то же событие. Manual-запуск разрешён и для
-disabled-сценария: `enabled` отключает только автотриггеры.
+Time triggers have no queue of their own: on create, update and enable each
+time trigger becomes a `schedules` row with `kind=SCHEDULE_KIND_SCENARIO` and
+payload `{"scenario_id":"…","trigger_index":n}`, reusing tick, DST, missed
+grace, dedupe and the outbox. The event goes to queue `scenario` with
+`task_type=scenario.fire`. Update, delete and enable rebuild these rows in the
+same transaction as the definition: the active occurrence closes as with
+`rule_changed` and pending FIREs are cancelled. A disabled scenario keeps its
+rows with `enabled=0` and `next_due=0`; deleting the scenario deletes them.
+`RunScenario` queues a manual event (`{"scenario_id":…,"trigger":"manual"}`)
+on the same queue; a non-empty `idempotency_key` returns the same event.
+Manual runs work on disabled scenarios too: `enabled` turns off only automatic
+triggers.
 
 `GetStatus.scenario_store_supported=true`; `scenario_execution_supported`
-отражает deployment-флаг `SCENARIO_EXECUTION` (очередь `scenario` исполняет
-отдельный `ha-scenario`).
-`ListSchedules` без явного `kind` (UNSPECIFIED) исключает scenario-строки;
-только `kind=SCENARIO` их возвращает, поэтому Android-будильники и голосовые
-скрипты не видят внутренние триггеры. Прямые
-`UpdateSchedule`/`DeleteSchedule`/`SetScheduleEnabled`/`SnoozeSchedule`/
-`StopSchedule` по scenario-строке отвечают `FAILED_PRECONDITION`
-(`managed by scenario <id>`), а `CreateSchedule` с `kind=SCENARIO` —
-`INVALID_ARGUMENT`: такие строки создаются только `ScenarioService`.
+reflects the deployment flag `SCENARIO_EXECUTION` (default `false`).
+`ListSchedules` without an explicit `kind` excludes scenario rows, so Android
+alarms and voice scripts never see internal triggers. Direct
+`Update/Delete/SetScheduleEnabled/Snooze/StopSchedule` on a scenario row
+answer `FAILED_PRECONDITION` (`managed by scenario <id>`), and `CreateSchedule`
+with `kind=SCENARIO` is `INVALID_ARGUMENT`.
 
 ## Durable outbox, leases, tasks
 
-- `events.dedupe_key` уникален; event id = UUIDv5(dedupe identity), поэтому
-  повторный tick, redelivery и restart возвращают тот же id;
-- `ListDueEvents` арендует события (`lease_seconds`, default 60) и повышает
-  `attempts`; expired lease возвращается в `PENDING`, после
-  `SCHEDULER_EVENT_MAX_ATTEMPTS` — `FAILED`;
-- первый `AckEvent` требует `LEASED`, точного `consumer_id` и неистёкшего
-  lease; невалидный ack не создаёт consumer heartbeat. Terminal replay
-  идемпотентен;
-- `EnqueueTask` — реальная durable generic-очередь: `task_type`, JSON payload
-  (≤16 KiB), `run_at_unix`, `queue`, idempotency key. Один shot; recurring
-  generic task schedules пока не реализованы (`SCHEDULE_KIND_TASK` не
-  добавлен);
-- queues: convenience alarm/reminder/timer события идут в `home` с
-  `task_type=alarm.fire|reminder.fire|timer.fire` (плюс `.stop` для control);
-  generic tasks по умолчанию в `tasks`. Executor арендует только свою
-  очередь; `ListDueEvents.queue=""` — admin/all;
-- `CancelTask` отменяет только `PENDING` task event; leased → precondition;
-- `GetStatus` показывает server clock, backlog, known queues, consumer
-  liveness, `ready` и last tick error. Он не утверждает, что звук был слышен.
-- `SCHEDULER_EVENT_RETENTION_SECONDS` чистит только terminal events и старые
+- `events.dedupe_key` is unique; event id = UUIDv5(dedupe identity), so a
+  repeated tick, redelivery and restart return the same id.
+- `ListDueEvents` leases events (`lease_seconds`, default 60) and bumps
+  `attempts`; an expired lease returns to `PENDING`, and after
+  `SCHEDULER_EVENT_MAX_ATTEMPTS` the event is `FAILED`.
+- The first `AckEvent` needs `LEASED`, the exact `consumer_id` and an unexpired
+  lease; an invalid ack does not count as a consumer heartbeat. Terminal
+  replays are idempotent.
+- `EnqueueTask` is a real durable generic queue: `task_type`, JSON payload (up
+  to 16 KiB), `run_at_unix`, `queue`, idempotency key. One-shot only;
+  recurring generic tasks (`SCHEDULE_KIND_TASK`) do not exist yet.
+- Alarm, reminder and timer events go to queue `home` with
+  `task_type=alarm.fire|reminder.fire|timer.fire` (plus `.stop` for control);
+  generic tasks default to `tasks`. An executor leases only its own queue;
+  `ListDueEvents.queue=""` is admin/all.
+- `CancelTask` cancels only a `PENDING` task event; leased is a precondition
+  failure.
+- `GetStatus` shows the server clock, backlog, known queues, consumer liveness,
+  `ready` and the last tick error. It never claims the sound was heard.
+- `SCHEDULER_EVENT_RETENTION_SECONDS` purges only terminal events and old
   idempotency keys.
 
-## Broker / MCP boundary
+There is no external broker: a SQLite outbox is enough for one home service.
+A broker, if ever needed, becomes another consumer/producer and
+`EnqueueTask`/`ListDueEvents`/`AckEvent` stay the contract. The scheduler
+imports no assistant or HA code; MCP is the shared `solutions/mcp-gateway`.
 
-Внешнего broker нет: SQLite outbox достаточен для одного home-сервиса. Broker,
-если понадобится, станет ещё одним consumer/producer, а `EnqueueTask`/
-`ListDueEvents`/`AckEvent` останутся контрактом. Scheduler не импортирует
-ассистентов/HA; MCP — общий `solutions/mcp-gateway`.
+## Storage
 
-## Хранилище
+SQLite through `home-sqlite` (`rusqlite`, bundled), WAL, `busy_timeout`, one
+connection and so one writer. A tick inserts the event and advances its source
+in one transaction. A second process on the same DB is not supported. The
+schema version is checked: a DB newer than the binary is rejected, so rolling
+the binary back after a migration needs the previous DB copy. Older databases
+migrate in place at start without touching schedules, timers, events or
+idempotency. `backup.sh` copies the whole file and needs no schema awareness.
 
-SQLite через `home-sqlite` (`rusqlite`, bundled), WAL, `busy_timeout`,
-одно соединение => один writer. Tick выполняет
-event-insert и advance источника в одной транзакции. `BEGIN IMMEDIATE`
-не нужен, пока процесс один; второй процесс на той же БД не поддерживается.
-Schema version проверяется: БД новее бинарника отвергается.
+v4 moved the push registry's key from the FCM token to a stable `device_id`.
+v3 rows keyed by token keep the token as a provisional `device_id`; the first
+registration from an updated app sends the real `device_id` and collapses the
+old row instead of creating a second one.
 
-Схема v2 добавляет таблицу `scenarios(id, body_json, enabled, revision,
-created_unix, updated_unix)`, схема v3 — реестр `push_devices`, схема v4
-переключает его первичный ключ с FCM-токена на стабильный `device_id`
-(`push_devices(device_id PRIMARY KEY, token UNIQUE, platform, app_version,
-device_name, created_unix, updated_unix)`), схема v6 — VPN-пиры, схема v7 —
-`notifications(id, device_id, type, title, body, deep_link, created_unix,
-read_unix)` с индексом `(device_id, created_unix DESC)`. База v1/v2/v3 мигрирует на месте при старте без
-изменения schedules, timers, events и idempotency. Записи v3, ключённые по
-токену, сохраняются с токеном в роли provisional `device_id`; первая
-регистрация обновлённого приложения присылает настоящий `device_id` и
-схлопывает старую строку того же токена, а не создаёт вторую. Обратный откат
-бинарника после миграции требует восстановить копию БД предыдущей версии:
-старый бинарник отвергает более новую схему. `backup.sh` копирует файл
-целиком и schema-проверок не делает, поэтому менять его не требуется.
+### Push devices (`/v1/push/devices`)
 
-### Push-устройства (`/v1/push/devices`)
+The phone registers its FCM token on the same endpoint and bearer as Connect
+RPC: `POST /v1/push/devices` (upsert by the app's stable `deviceId`, up to 16
+devices), `POST /v1/push/devices/rename` (kept for old app versions: changes
+nothing and returns the device), `POST /v1/push/devices/remove`,
+`GET /v1/push/devices` (read by `solutions/phone-push`). This is plain JSON
+next to the Connect fallback, so the phone needs no second address or token.
+The scheduler stores tokens and sends nothing; the FCM account and sending
+live in `phone-push`. A token rotation updates the row of the same
+`device_id`; tokens are unique. Responses carry the token (the registry needs
+it), but it is never logged or spoken by MCP tools.
 
-Телефон регистрирует FCM-токен на том же endpoint'е и тем же bearer'ом, что и
-Connect RPC: `POST /v1/push/devices` (upsert по стабильному `deviceId` от
-приложения, ≤16 устройств), `POST /v1/push/devices/rename` (совместимость со
-старыми версиями приложения: имя не меняет, возвращает устройство), `POST /v1/push/devices/remove`, `GET /v1/push/devices`
-(читает `solutions/phone-push`). Это не часть `SchedulerService`: регистрация
-— plain JSON рядом с Connect-fallback'ом, чтобы телефону не понадобился
-второй адрес или второй токен. Scheduler хранит токены и ничего не
-отправляет; FCM service account и сама отправка — в `phone-push`, поэтому
-доставка не попадает в планировщик. Ротация FCM-токена обновляет строку
-того же `device_id`; токен уникален в реестре. Ответы содержат token (нужен
-реестру), но токен никогда не пишется в лог и не попадает в речь
-MCP-инструментов.
+The device name is the name of the app token the phone registered with:
+registration takes it from the token and ignores `deviceName` in the body, and
+reads substitute the active token's current name, so renaming a token shows up
+at once. Rows without an active token keep the stored name. The phone reads
+its own name from `GET /v1/access/me`.
 
-Имя устройства (`deviceName`) — имя токена приложения, которым телефон
-зарегистрировался: регистрация пишет его из токена и игнорирует
-`deviceName` из тела, чтение подставляет текущее имя активного токена
-(переименование токена сразу видно в списке). Строки без активного токена
-сохраняют записанное имя. Миграция v11 переписала имена существующих строк из
-`app_tokens`. Своё имя телефон читает из `GET /v1/access/me`.
+### Notification history (`/v1/push/history`)
 
-### История уведомлений (`/v1/push/history`)
+History is per-device scheduler state. The device comes from the
+`Home-Device-Id` header on every request; without it `400
+{"error":"device_required"}` (the client knows only this code). `phone-push`
+writes rows after a successful delivery, one per delivered `deviceId`.
 
-История — per-device состояние scheduler'а, а не телефона. Телефон берётся из
-заголовка `Home-Device-Id` на каждом запросе; без него — `400` с телом
-`{"error":"device_required"}` (клиент распознаёт только этот код). Записи
-создаёт `phone-push` после успешной доставки (по одной на доставленный
-`deviceId`), поэтому телефон ничего не загружает в историю сам.
+- `GET /v1/push/history?cursor=&limit=20`: newest first, keyset cursor
+  `created_unix:id`, `nextCursor` only on a full page, `limit` at most 50;
+- `GET /v1/push/history/unread-count`: `{"unread":n}` for the badge;
+- `POST /v1/push/history/read` `{"id","read"}`, `POST .../read-all`
+  (`{"updated":n}`), `POST .../remove` `{"id"}`, `POST .../clear`;
+- `POST /v1/push/history`: the internal write from `phone-push`; an explicit
+  `id` makes a retry idempotent.
 
-- `GET /v1/push/history?cursor=&limit=20` — новые сверху, keyset-курсор
-  `created_unix:id`, `nextCursor` есть только у полной страницы; предел
-  `limit` — 50;
-- `GET /v1/push/history/unread-count` — `{"unread":n}` для бейджа;
-- `POST /v1/push/history/read` `{"id","read"}` — прочитано/не прочитано;
-- `POST /v1/push/history/read-all` — `{"updated":n}`;
-- `POST /v1/push/history/remove` `{"id"}` и `POST /v1/push/history/clear`;
-- `POST /v1/push/history` — внутренняя запись от `phone-push`
-  (`{"deviceId","id","type","title","body","deepLink"}`); явный `id` делает
-  повтор идемпотентным.
+`type` is `notify|find`; title up to 120, body 500, deep link 512 chars. At
+most 200 rows per phone, oldest evicted. Removing a `push_devices` row
+(including the token collapse) deletes its history. Every history change sends
+a sync push `entity=notifications` only to the history owner
+(`targetDeviceId`), and none when the change came from that same phone, which
+already applied it optimistically.
 
-`type` — `notify|find`; заголовок ≤120, текст ≤500, deep link ≤512 символов.
-На телефон хранится не больше 200 записей, старые вытесняются. Удаление
-`push_devices`-строки (включая схлопывание по токену) удаляет историю этого
-устройства. Каждое изменение истории публикует sync-пуш
-`entity=notifications` только владельцу истории (`targetDeviceId`); если
-изменение пришло с этого же телефона, пуш не отправляется, потому что у него
-уже есть оптимистичное обновление. Устройство берётся из `Home-Device-Id`.
+### VPN profiles (`/v1/vpn/*`)
 
-### VPN-профили (`/v1/vpn/*`)
+WireGuard access for the app, on the same base URL and bearer as
+`/v1/push/devices`. The phone generates the key pair and sends only the public
+key; the private key never leaves the phone.
 
-Выдача WireGuard-доступа приложению — тот же base URL и bearer, что
-`/v1/push/devices`. Телефон сам генерирует пару ключей и присылает только
-публичный ключ; приватный ключ не покидает телефон.
+- `POST /v1/vpn/profile` `{"deviceId","publicKey","deviceName"}`: idempotent
+  upsert by `deviceId`; the pool address is kept and a key rotation updates the
+  same row. Another device's key gives `409`, a bad key or `deviceId` `400`, no
+  settings `503`. The response `{"profile":{...}}` has the WireGuard interface
+  and peer (server key, `endpoint`, `lanEndpoint`, `allowedIps`,
+  `persistentKeepalive`), `splitAllowedIps` and a fallback `ocserv` block.
+- `POST /v1/vpn/profile/remove` `{"deviceId"}` returns `{"removed":bool}`.
+- `GET /v1/vpn/peers` is for the peer sync on the VPN host, with its own bearer
+  `SCHEDULER_VPN_SYNC_TOKEN_FILE`; the tokens are not interchangeable.
 
-- `POST /v1/vpn/profile` `{"deviceId","publicKey","deviceName"}` —
-  идемпотентный upsert по `deviceId`: адрес из пула сохраняется, ротация
-  ключа обновляет ту же строку; ключ другого устройства — `409`, неверный
-  ключ/`deviceId` — `400`, нет настроек — `503`. Ответ — `{"profile":{...}}`
-  с `wireguard.interface` (`address`, `dns`, `mtu`), `wireguard.peer`
-  (`publicKey` сервера, `endpoint`, `lanEndpoint`, `allowedIps`,
-  `persistentKeepalive`),
-  `wireguard.splitAllowedIps` и запасным `ocserv` (`url`, `group`,
-  `splitGroup`, `authentication`).
-- `POST /v1/vpn/profile/remove` `{"deviceId"}` → `{"removed":bool}`.
-- `GET /v1/vpn/peers` — для синхронизатора пиров на VPN-хосте, отдельный
-  bearer `SCHEDULER_VPN_SYNC_TOKEN_FILE`; токены не взаимозаменяемы.
+Settings are JSON in `SCHEDULER_VPN_SETTINGS_FILE`. Without the file, or with
+an invalid one, the service starts and the VPN API answers `503`. The optional
+`lanEndpoint` (`host:port` on the home network) is the WireGuard address
+inside the home: the router does no hairpin NAT for UDP, so the public
+`endpoint` does not answer from the home Wi-Fi. The server never issues ocserv
+client certificates: only the owner holds the CA key.
 
-Настройки — JSON `SCHEDULER_VPN_SETTINGS_FILE`. Без файла или с невалидным файлом сервис стартует, а VPN-API
-отвечает `503`. Необязательное поле `lanEndpoint` (`host:port` в домашней
-сети) отдаётся телефону как адрес WireGuard внутри дома: роутер не делает
-hairpin NAT для UDP, поэтому публичный `endpoint` из домашней Wi-Fi не
-отвечает. Клиентский сертификат ocserv сервер не выпускает: приватный ключ
-CA хранится только у владельца.
+## App access (modules)
 
-## Доступ приложения (модули)
+The scheduler SQLite is the source of truth: `app_tokens` stores only the
+sha256, name, module set and owner flag; `access_meta` holds a monotonic
+revision. Tokens are created only through the admin API (the value is shown
+once). The old shared token was imported at migration as «Мама» ("Mom", id
+`mama`) with every module except `admin` and `secrets`, the owner's choice so
+existing phones, HA and APKs kept working. There is one owner token (id
+`owner`); it cannot be revoked or lose `admin`. Names are unique
+case-insensitively (Cyrillic included); a revoked token's name is freed. At
+most 64 active tokens (`429`).
 
-Источник правды — SQLite scheduler (schema v11): `app_tokens` хранит только
-sha256, имя, набор модулей и флаг owner; `access_meta` — монотонную ревизию.
-Токен создаётся только через admin API (значение показывается один раз), а
-старый общий токен при миграции импортируется как «Мама» (id `mama`) со
-всеми модулями, кроме `admin`: решение владельца на время миграции, чтобы до
-UI выдачи именованных токенов у существующих телефонов, HA и APK не было
-регрессий. Owner-токен один (id `owner`), его нельзя отозвать и нельзя лишить
-`admin`. Имена уникальны без учёта регистра (включая кириллицу); имя
-отозванного токена освобождается. Активных токенов не больше 64 (`429`).
+The owner token seed (`SCHEDULER_APP_TOKENS_FILE`) applies on every start: a
+new token is inserted with the seed's name; for an existing one the seed
+updates only the sha256, modules and owner flag and keeps the stored name, so
+a rename in the app survives deploys.
 
-Seed owner-токена (`SCHEDULER_APP_TOKENS_FILE`) применяется при каждом
-старте: новый токен вставляется с именем из seed, у существующего seed
-обновляет только sha256, модули и флаг owner, а имя остаётся тем, что
-сохранено (переименование в приложении переживает деплой).
-
-| Модуль | Эндпоинты |
+| Module | Endpoints |
 |---|---|
-| `base` | `SchedulerService/GetStatus`, `GET /v1/me`, `POST /v1/push/devices` (регистрация устройства) |
-| `home` | `GET /v1/catalog` (ha-control); `EnqueueTask/CancelTask` только `queue=control`, `taskType=home.control` (остальное — owner/service) |
+| `base` | `SchedulerService/GetStatus`, `GET /v1/me`, `POST /v1/push/devices` |
+| `home` | `GET /v1/catalog` (ha-control); `EnqueueTask/CancelTask` only with `queue=control`, `taskType=home.control` |
 | `scenarios` | `ScenarioService/*` |
-| `alarms_timers` | `AlarmService/*`, `SchedulerService/*` по расписаниям и таймерам |
+| `alarms_timers` | `AlarmService/*`, `SchedulerService/*` for schedules and timers |
 | `intercom_call` | `IntercomService/*` |
-| `notifications` | `GET /v1/push/devices`, `/v1/push/devices/{remove,rename}`, `/v1/push/history*` — только устройства своего токена; admin видит все |
-| `chat` | `mcp-gateway /v1/chat/*` (кроме сервисного `/v1/chat/alerts`) |
+| `notifications` | `GET /v1/push/devices`, `/v1/push/devices/{remove,rename}`, `/v1/push/history*`, own token's devices only; admin sees all |
+| `chat` | `mcp-gateway /v1/chat/*` (except the service `/v1/chat/alerts`) |
 | `vpn` | `POST /v1/vpn/profile`, `/v1/vpn/profile/remove` |
 | `system` | `mcp-gateway /v1/system/summary|hosts|k8s|devices` |
-| `infra_reports` | зарезервирован: app-эндпоинтов в PR1 нет |
-| `alerts` | фильтр alert-сообщений в `/v1/chat/messages` и `/v1/chat/events` и push alert-карточек; `/v1/chat/alerts` закрыт отдельным токеном Alertmanager (`chat-alerts`) |
-| `secrets` | `secrets-gateway /v1/secrets/*` и step-up; owner-only |
+| `infra_reports` | reserved, no app endpoints yet |
+| `alerts` | filters alert messages in `/v1/chat/messages` and `/v1/chat/events` and alert card pushes; `/v1/chat/alerts` takes the separate Alertmanager token (`chat-alerts`) |
+| `secrets` | `secrets-gateway /v1/secrets/*` and step-up; owner only |
 | `admin` | `GET /v1/access/modules`, `GET/POST /v1/access/tokens`, `PATCH/DELETE /v1/access/tokens/{id}` |
 
-Любой действующий токен получает `base` неявно. Набор legacy-токена «Мама» —
-все модули, кроме owner-only `admin` и `secrets` (см. выше). Owner — все
-модули. Запрос без модуля получает `403
-{"error":"module_forbidden","module":"<id>"}`; без/с неверным токеном — `401`.
+Every valid token gets `base`; the owner gets everything. A request without
+the module gets `403 {"error":"module_forbidden","module":"<id>"}`; a missing
+or wrong token `401`. `scenarios` can run any HA action, so it is as strong as
+`home`; grant it to the same people.
 
-Admin API:
+Admin API errors: unknown module id `400`; taken name or granting `admin`
+`409`; granting `secrets` to a non-owner `403 module_forbidden` (store and
+API); token limit `429`. `PATCH` applies name and modules in one transaction.
+Revoking a token deletes its push devices, their history and its VPN peers.
 
-- `GET /v1/access/modules` — каталог `{id,title}`;
-- `GET /v1/access/tokens` — активные токены (без хэшей);
-- `POST /v1/access/tokens` `{name,modules}` → `{token,access}` (токен один раз);
-- `PATCH /v1/access/tokens/{id}` `{name?,modules?}`;
-- `DELETE /v1/access/tokens/{id}` — отзыв (owner запрещён);
-- `GET /v1/me` — `{name,modules,owner}` для текущего токена.
+Push devices and VPN peers are bound to the registering `token_id`:
+list/rename/remove/history filter by token, another token's
+`Home-Device-Id` gives `404`, owner and service token see all. At start,
+ownerless rows from before that binding are assigned to the legacy «Мама»
+token, idempotently, so current phones keep refreshing their FCM token without
+`409`. Registration is atomic. A device of another token can be re-registered
+only with the same FCM token (the same app install, e.g. moving from «Мама» to
+a named token) or with the owner token; otherwise `409`. A VPN peer of another
+token can be taken over only by the owner: a WireGuard public key is not a
+secret and proves nothing. `GET /v1/push/devices?module=<id>` with an unknown
+module gives `400`.
 
-Неизвестный id модуля в admin API — `400`; занятое имя и попытка выдать
-`admin` — `409`; выдать `secrets` не-owner'у — `403 module_forbidden`
-(и store, и admin API); лимит токенов — `429`. Owner неявно имеет `secrets`,
-а `clean_modules` хранит его в наборе owner-токена. `PATCH` применяет имя и
-модули в одной транзакции. Отзыв удаляет push-устройства, их историю и
-VPN-peer'ы токена.
-Модуль `scenarios` даёт создавать и запускать сценарии с любыми HA-действиями,
-то есть по силе равен управлению домом; выдавать его стоит тем же, кому `home`.
+The internal `GET /v1/access/snapshot` (service token) returns
+`{revision,tokens:[{id,name,sha256,owner,modules}]}`; no header `401`, an app
+token `403 service_only`. Consumers (`AccessClient` from `home-app-auth`)
+refresh it every 30 s and on demand for an unknown token (at most once a
+second, concurrent requests share one refresh). After an hour without a
+successful refresh the cache is stale and every app request gets `401` (fail
+closed): an hour covers a long rollout or a scheduler move without breaking
+calls and control, while a revoke with a live scheduler lands within 30 s.
+Unknown modules in a snapshot are ignored with a `warn`. The scheduler
+publishes a sync `entity=access`, but Android does not handle it yet, so the
+phone sees module changes on its next `/v1/me` read. The service token lives in
+the same secret; the scheduler refuses to start if the service token (or
+`service_token_previous`) equals the legacy app token. Rotation:
+`admin:app-token-bootstrap --rotate-service` (`docs/OPERATIONS.md`).
 
-Push-устройства привязаны к `token_id` регистрации (schema v9), VPN-peer'ы —
-тоже (v10): list/rename/remove/history фильтруются по токену, чужой
-`Home-Device-Id` → `404`, owner и service-token видят все. При старте
-scheduler строки без владельца (созданные до v9/v10) идемпотентно
-назначаются legacy-токену «Мама», поэтому текущие телефоны продолжают
-обновлять FCM-токен без `409`. Регистрация атомарна (одна транзакция).
-Устройство чужого токена можно перерегистрировать, только предъявив тот же
-FCM-токен (та же установка приложения, например переход с «Мамы» на
-именованный токен) или owner-токеном; иначе `409`. VPN-peer чужого токена
-перехватывает только owner: публичный ключ WireGuard не секрет и владения не
-доказывает. `GET /v1/push/devices?module=<id>` с неизвестным модулем —
-`400`.
+## Configuration
 
-Внутренний `GET /v1/access/snapshot` (service-token) отдаёт
-`{revision,tokens:[{id,name,sha256,owner,modules}]}`; без заголовка — `401`,
-app-токеном — `403 service_only`. Потребители (`AccessClient` из
-`home-app-auth`) обновляют snapshot раз в 30 с и по требованию при
-неизвестном токене (не чаще раза в секунду, одновременные запросы ждут одно
-обновление). Если успешного обновления не было час, кэш считается протухшим и
-все app-запросы получают `401` (fail-closed): час переживает долгую раскатку
-или перенос scheduler без отказа звонков и управления, а отзыв при живом
-scheduler доходит за 30 с. Неизвестные модули в
-snapshot игнорируются с `warn`. Scheduler публикует sync `entity=access`, но
-Android пока его не обрабатывает (приходит во втором PR), поэтому телефон
-увидит изменения модулей при следующем чтении `/v1/me`. `service_token` живёт в том же секрете; scheduler
-не стартует, если service-токен (или `service_token_previous`) совпадает с
-legacy app-токеном. Ротация — `admin:app-token-bootstrap --rotate-service`
-(`docs/OPERATIONS.md`).
-
-## Конфигурация
-
-`SCHEDULER_*` и legacy fallback `ALARM_*`:
+`SCHEDULER_*`, with legacy fallbacks `ALARM_DB_PATH` and `ALARM_LISTEN`:
 
 ```text
-SCHEDULER_DB_PATH=scheduler.db              (ALARM_DB_PATH)
-SCHEDULER_LISTEN=127.0.0.1:8098             (ALARM_LISTEN; loopback default)
-SCHEDULER_TOKEN=...                         (или SCHEDULER_TOKEN_FILE; legacy app token «Мама»)
-SCHEDULER_APP_TOKENS_FILE=...               (optional seed owner-токена из OpenBao)
-SCHEDULER_SERVICE_TOKEN_FILE=...            (обязателен, без fallback на legacy)
-SCHEDULER_SERVICE_TOKEN_PREVIOUS_FILE=...   (optional, второй service-token на время ротации)
+SCHEDULER_DB_PATH=scheduler.db
+SCHEDULER_LISTEN=127.0.0.1:8098
+SCHEDULER_TOKEN=...                         (or SCHEDULER_TOKEN_FILE; the legacy app token)
+SCHEDULER_APP_TOKENS_FILE=...               (optional owner token seed from OpenBao)
+SCHEDULER_SERVICE_TOKEN_FILE=...            (required, no fallback)
+SCHEDULER_SERVICE_TOKEN_PREVIOUS_FILE=...   (optional, second service token during rotation)
 SCHEDULER_MISSED_GRACE_SECONDS=600
 SCHEDULER_RING_WINDOW_SECONDS=900
 SCHEDULER_EVENT_RETENTION_SECONDS=2592000
@@ -427,55 +359,42 @@ SCHEDULER_MAX_PAYLOAD_BYTES=16384
 SCHEDULER_EVENT_MAX_ATTEMPTS=5
 SCHEDULER_TICK_MS=1000
 SCHEDULER_CONSUMERS=ha-bridge,android       (optional allowlist)
-SCENARIO_EXECUTION=false                    (GetStatus.scenario_execution_supported)
-SCHEDULER_VPN_SETTINGS_FILE=...             (optional, без него /v1/vpn/* → 503)
-SCHEDULER_VPN_SYNC_TOKEN_FILE=...           (optional, bearer /v1/vpn/peers)
-SCHEDULER_PUSH_URL=http://phone-push:8095   (optional, sync-пуши)
+SCENARIO_EXECUTION=false
+SCHEDULER_VPN_SETTINGS_FILE=...             (optional; without it /v1/vpn/* answers 503)
+SCHEDULER_VPN_SYNC_TOKEN_FILE=...           (optional, bearer for /v1/vpn/peers)
+SCHEDULER_PUSH_URL=http://phone-push:8095   (optional, sync pushes)
 ```
 
-Sync-пуши: если задан `SCHEDULER_PUSH_URL`, после каждой мутации будильника,
-напоминания, таймера и сценария (RPC и тик движка) scheduler фоном шлёт
-`POST {url}/v1/push/sync` `{entity, op, id, originDeviceId}` с тем же
-bearer-токеном. `entity` — `alarms|reminders|timers|scenarios` (по `kind`
-расписания), `notifications` (после изменения истории) и `access` (после
-изменения токенов), `op` —
-`upsert|delete`. Необязательный `targetDeviceId` адресует пуш одному
-устройству (для истории); `originDeviceId` по-прежнему исключает инициатора. `originDeviceId` берётся из заголовка
-`Home-Device-Id` запроса; phone-push этому устройству пуш не шлёт. Ошибка
-доставки только логируется и не влияет на ответ RPC.
+Sync pushes: with `SCHEDULER_PUSH_URL` set, after each mutation of an alarm,
+reminder, timer or scenario (RPC or engine tick) the scheduler sends
+`POST {url}/v1/push/sync` `{entity, op, id, originDeviceId}` in the background
+with the service token. `entity` is `alarms|reminders|timers|scenarios` (by
+schedule `kind`), `notifications` (history change) or `access` (token change);
+`op` is `upsert|delete`. Optional `targetDeviceId` addresses one device (for
+history); `originDeviceId` comes from the request's `Home-Device-Id` and that
+device gets no push. Delivery errors are only logged and never affect the RPC.
 
-Токен обязателен: без него процесс не стартует; `SCHEDULER_TOKEN` побеждает
-`SCHEDULER_TOKEN_FILE`. Временная зона из env не читается — она приходит в
-заголовке `Time-Zone` каждого запроса. `-healthcheck` и `-status` читают токен
-из файла и не кладут его в аргументы. Значения секретов не
-логируются. Для минимальных хостов IANA tzdata встроена в бинарник.
+The token is required; `SCHEDULER_TOKEN` wins over `SCHEDULER_TOKEN_FILE`. The
+timezone is never read from env; it comes in the `Time-Zone` header.
+`-healthcheck` and `-status` read the token from the file and never put it in
+argv. IANA tzdata is built into the binary for minimal hosts.
 
-## Сборка и проверки
+## Build and checks
 
 ```bash
 cargo test -p scheduler
 cargo clippy -p scheduler --all-targets -- -D warnings
-
 bazel test //solutions/scheduler/... //packages/proto/...
 ```
 
-`proto_library` в `packages/proto/home/v1` остаётся канонической схемой;
-Rust-стабы перегенерируются `packages/rust/home-proto/generate.sh`.
+`proto_library` in `packages/proto/home/v1` is the canonical schema; the Rust
+stubs are regenerated by `packages/rust/home-proto/generate.sh`.
 
-## AlarmService facade
+## Limits
 
-Все 8 RPC `AlarmService` реализованы поверх того же store
-(`kind=SCHEDULE_KIND_ALARM`). `Alarm.revision` (поле 12, additive) даёт
-optimistic concurrency для `UpdateAlarm`. `last_ring_unix` означает
-«последний emission», а не «прозвучал». Audibility доказывается только
-executor-ом и не гарантируется этим сервисом.
-
-## Ограничения
-
-- `ha-scenario` исполняет очередь `scenario`; event-триггеры сценариев
-  (кроме manual/time) не поддерживаются;
-- нет recurring generic tasks (`SCHEDULE_KIND_TASK`);
-- нет streaming `WatchEvents`;
-- SQLite рассчитан на один процесс; горизонтальное масштабирование
-  потребует другого storage/broker;
-- звук, громкость, рингтон и restore source остаются у HA/Pulsar.
+- `ha-scenario` runs queue `scenario`; scenario event triggers beyond manual
+  and time are not supported.
+- No recurring generic tasks (`SCHEDULE_KIND_TASK`).
+- No streaming `WatchEvents`.
+- SQLite is for one process; scaling out needs another storage or broker.
+- Sound, volume, ringtone and source restore stay in HA/Pulsar.
