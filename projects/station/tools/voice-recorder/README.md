@@ -1,49 +1,49 @@
-# Локальный сбор голоса для Ricardo
+# Local voice collection for the wake word model
 
-Временный инструмент: веб-интерфейс на Mac, микрофоны станции, WAV и JSON
-только в приватной папке Mac. Он не обучает и не заменяет модель.
+A temporary tool: a web UI on the Mac, the speaker microphones, WAV and JSON
+only in a private folder on the Mac. It does not train or replace the model.
 
-## Режимы и границы
+## Modes and limits
 
-Обычный режим не меняется до нажатия «Включить режим записи» и отметки
-согласия. На время сеанса Pulsar останавливается корректным SIGTERM, его
-существующие supervisor-процессы приостанавливаются SIGSTOP. Самостоятельный
-`voicestream` читает тот же `pulsar-audio` / VQE_OMNI_WITH_GAIN:
-16 кГц, mono, PCM S16LE. Детекция wake/локальных команд выключена; HA
-контроллера в процессе нет. Первый ~1 с VQE пропускается.
+Normal operation is unchanged until you press "Enable recording mode" and
+confirm consent. For the session Pulsar is stopped with a clean SIGTERM and its
+existing supervisor processes are paused with SIGSTOP. A standalone
+`voicestream` reads the same `pulsar-audio` / VQE_OMNI_WITH_GAIN output: 16 kHz
+mono PCM S16LE. Wake and local-command detection is off; there is no HA
+controller in the process. The first ~1 s of VQE is skipped.
 
-**Во время сеанса недоступны голосовой ассистент, музыка и другие функции
-Pulsar.** Физический mute не включать: он может выключить сами микрофоны.
-После завершения supervisor получает SIGCONT и запускает прежний Pulsar.
-Это не замена бинарника: `pulsar`, `state.conf`, Noise/Sendspin keys,
-`enabled`, init scripts, HA, сеть и авторизация SSH инструментом не меняются.
-Сам штатный Pulsar может сохранить свои настройки при корректном выходе.
-Внешние события/воспроизведение в паузе не гарантированно восстанавливаются:
-лучше начинать запись при остановленной музыке и отсутствии будильника.
+**During the session the voice assistant, music and other Pulsar features are
+unavailable.** Do not engage the hardware mute; it can switch off the
+microphones themselves. When the session ends the supervisor gets SIGCONT and
+starts the previous Pulsar. This is not a binary swap: `pulsar`, `state.conf`,
+Noise/Sendspin keys, `enabled`, init scripts, HA, network and SSH auth are
+untouched. Stock Pulsar may keep its own settings on a clean exit. External
+events and playback paused mid-way are not guaranteed to resume: start recording
+with music stopped and no alarm pending.
 
-Поток идёт бинарно по SSH **без PTY**, с проверкой известного host key.
-Прошивочный ADB имеет только PTY и для бинарного потока непригоден;
-он используется только для копирования временного helper в `/tmp`.
-Новые порты на станции, ключи, службы и автозапуск не создаются.
+The stream goes over SSH as binary **without a PTY**, with a known-host-key
+check. Firmware ADB offers only a PTY and cannot carry the binary stream; it is
+used only to copy the temporary helper into `/tmp`. No new ports, keys, services
+or autostart are created on the speaker.
 
-## Подготовка
+## Setup
 
-Нужны Rust/cargo-zigbuild, ARM target и Zig 0.14.1. Helper — член корневого
-Cargo workspace и использует audio/core crates Pulsar.
+You need Rust/cargo-zigbuild, an ARM target and Zig 0.14.1. The helper is a
+member of the root Cargo workspace and uses Pulsar's audio/core crates.
 
 ```sh
 .venv/bin/pip install -r projects/station/tools/voice-recorder/requirements.txt
-# Только если Zig ещё не установлен:
+# only if Zig is not installed yet:
 .venv/bin/pip install ziglang==0.14.1
 projects/station/tools/voice-recorder/build-helper.sh
 ```
 
-Другой Zig: `ZIG=/path/to/zig .../build-helper.sh`. Бинарник и target cache
-остаются в `local-data/local-tools/voice-recorder-target/`. Версии зависимостей
-helper — в корневом `/Cargo.lock`. Сборка armhf; ABI других моделей проверять
-до запуска.
+Another Zig: `ZIG=/path/to/zig .../build-helper.sh`. The binary and target cache
+stay in `local-data/local-tools/voice-recorder-target/`. Helper dependency
+versions are in the root `/Cargo.lock`. The build is armhf; check the ABI of
+other models before running.
 
-Создайте приватный `local-data/voice-recorder/connection.json` (chmod 600):
+Create a private `local-data/voice-recorder/connection.json` (chmod 600):
 
 ```json
 {
@@ -54,89 +54,87 @@ helper — в корневом `/Cargo.lock`. Сборка armhf; ABI други
 }
 ```
 
-Подставьте реальные локальные адреса вне Git; ключ —
-`~/.ssh/home-lab/station_ed25519` (`mise run secrets:pull`). Аварийный режим по
-паролю: `credentials` — путь к временному файлу со строкой таблицы
-`| SSH-пароль | \`<пароль>\` |` (пароль — OpenBao
-`secret/infra/station/access#ssh_root_password`); файл удалить после работы.
-Пароль не копируется в конфигурацию, subprocess arguments, браузер или код.
-Незнакомый/изменившийся SSH host key отклоняется; не отключайте эту проверку.
-Ключи и настройки доступа инструмент не устанавливает.
+Use real local addresses outside Git; the key is `~/.ssh/home-lab/station_ed25519`
+(`mise run secrets:pull`). Password fallback: `credentials` is the path to a
+temporary file with a table row `| SSH password | \`<password>\` |` (the password
+is OpenBao `secret/infra/station/access#ssh_root_password`); delete the file
+afterwards. The password is never copied into config, subprocess arguments, the
+browser or code. An unknown or changed SSH host key is rejected; do not disable
+that check. The tool installs no keys or access settings.
 
-## Пользование
+## Use
 
-1. Двойной щелчок по `start.command` или запуск его из Terminal.
-2. Откройте `http://127.0.0.1:8765`. Начало работы сервера ничего не
-   переключает на станции. Не запускайте несколько экземпляров инструмента.
-3. Остановите музыку, убедитесь, что сейчас не требуется будильник/ассистент.
-   Отметьте согласие и включите режим записи. Дождитесь живого уровня звука.
-4. Выберите «Обучение», блок и заметку о расстоянии/обстановке. Начните дубль,
-   подождите секунду и произнесите 10–15 примеров с паузами 2–3 с.
-   Нажмите «Сохранить дубль». Название блока произносить не требуется.
-5. Продолжайте с другими блоками. Голосовой дубль — максимум 8 минут,
-   фоновый — максимум 8 минут (но не дольше остатка сеанса);
-   один сеанс — максимум ~9½ минут. Для продолжения создайте новый сеанс.
-6. Нажмите «Завершить сеанс и вернуть ассистента», дождитесь подтверждения
-   запуска Pulsar. Теперь можно прослушать WAV. Неудачные дубли исключаются
-   обратимо, оригиналы остаются. Прослушивайте в наушниках; не воспроизводите
-   примеры через колонку, чтобы снова не вызвать ассистента.
-7. Проверочный набор запишите в другой сеанс позже и выберите «Проверка».
-   Не используйте один и тот же дубль для обучения и оценки.
+1. Double-click `start.command` or run it from Terminal.
+2. Open `http://127.0.0.1:8765`. Starting the server switches nothing on the
+   speaker. Do not run several instances.
+3. Stop music, make sure no alarm or assistant is needed now. Confirm consent
+   and enable recording mode. Wait for a live audio level.
+4. Pick "Training", a block and a note on distance and surroundings. Start a
+   take, wait a second and speak 10-15 examples with 2-3 s gaps. Press "Save
+   take". You do not need to say the block name.
+5. Continue with other blocks. A voice take is at most 8 minutes, a background
+   take at most 8 minutes (and no longer than the session's remainder); one
+   session is at most ~9.5 minutes. Create a new session to continue.
+6. Press "End session and restore the assistant", wait for confirmation that
+   Pulsar started. Now you can play the WAV back. Failed takes are excluded
+   reversibly; the originals stay. Listen on headphones; do not play examples
+   through the speaker, which would trigger the assistant again.
+7. Record the evaluation set in a separate session later and pick "Evaluation".
+   Do not use the same take for training and evaluation.
 
-Рекомендуемый первый проход: 30 обычных, 30 расслабленных, 20 тихих,
-20 шёпотом и 40 обращений с командами, в нескольких сеансах. Начните с
-одного короткого дубля и проверки звука. Фон без wake word и конкретные
-ложные срабатывания нужны отдельно. Колонка в этом режиме не воспроизводит
-музыку сама: для примеров телевизора/музыки используйте внешний источник.
-Сбор звука при собственном Sendspin-воспроизведении потребует иного режима.
+A good first pass: 30 normal, 30 relaxed, 20 quiet, 20 whispered and 40 with
+commands, across several sessions. Start with one short take and an audio check.
+Background without a wake word and specific false triggers are collected
+separately. The speaker does not play music by itself in this mode; use an
+external source for TV/music examples. Collecting audio during the speaker's own
+Sendspin playback would need a different mode.
 
-Каждый дубль: отдельный WAV + JSON (блок, train/test, сеанс, заметка,
-число кадров, peak, длительность, SHA256, прерывание и исключение).
-По умолчанию: `local-data/voice-recorder/recordings/`. Нет автоматической
-нормализации, удаления шума, нарезки по тишине или выгрузки в облако.
-Запись после VQE подходит для детектора, но не позволяет восстановить
-исходные микрофонные каналы или диагностировать потерянный VQE шёпот.
+Each take: a WAV plus JSON (block, train/test, session, note, frame count, peak,
+duration, SHA256, interruption and exclusion). Default:
+`local-data/voice-recorder/recordings/`. No automatic normalization, denoising,
+silence trimming or cloud upload. Recording post-VQE suits the detector but
+cannot recover the raw microphone channels or diagnose VQE-lost whisper.
 
-## Защита от обрыва и восстановление
+## Drop protection and recovery
 
-- Страница подтверждает активность; без неё ~10 с локальный сервер
-  останавливает сеанс. Закрытие страницы также отправляет stop.
-- Самостоятельный watchdog на станции проверяет heartbeat раз в 2 с.
-  Потеря heartbeat ~12 с: убить только наш helper и возобновить только
-  прежние supervisor PID с проверкой cmdline.
-- Вне зависимости от соединения helper имеет лимит 600 с. Watchdog
-  также имеет независимый предел 600 с. Shell EXIT/HUP/INT/TERM trap
-  возвращает supervisor. Это не гарантия при отказе питания/ядра/накопителя.
-- Stop сохраняет завершённый дубль; при обрыве текущий дубль помечается
-  interrupted. После принудительного убийства самого сервера WAV может
-  остаться с незавершённым заголовком: такие файлы без JSON в список не входят.
+- The page confirms activity; without it the local server stops the session
+  after ~10 s. Closing the page also sends stop.
+- A standalone watchdog on the speaker checks the heartbeat every 2 s. On
+  ~12 s heartbeat loss it kills only our helper and resumes only the previous
+  supervisor PIDs, checking the cmdline.
+- Regardless of the connection the helper has a 600 s limit. The watchdog has
+  its own 600 s limit. A shell EXIT/HUP/INT/TERM trap restores the supervisor.
+  None of this survives a power, kernel or storage failure.
+- Stop saves the finished take; on a drop the current take is marked
+  interrupted. If the server itself is force-killed a WAV may stay with an
+  unfinished header: such files have no JSON and are not listed.
 
-Если интерфейс не подтвердил восстановление, сначала проверьте связь.
-Явное восстановление **только этой интеграции**:
+If the UI does not confirm recovery, check the connection first. Explicit
+recovery of **this integration only**:
 
 ```sh
 projects/station/tools/voice-recorder/start.command --recover-device
 ```
 
-Оно останавливает наш helper и возобновляет сохранённые supervisor PID.
-Если они уже отсутствуют, диагностику и восстановление штатного Pulsar
-проводить по `docs/OPERATIONS.md`; автоматически включать другой стек нельзя.
+It stops our helper and resumes the saved supervisor PIDs. If those are already
+gone, diagnose and restore stock Pulsar per `docs/OPERATIONS.md`; do not bring
+up another stack automatically.
 
-## Полное удаление
+## Full removal
 
-1. Завершите сеанс и убедитесь, что Pulsar запущен.
-2. Выполните `start.command --remove-device`: удаляется исключительно
-   `/tmp/voice-recorder/`; при активном lock удаление запрещено.
-   Ключи, конфигурация и сервисы станции не затрагиваются.
-3. Остановите локальный сервер Ctrl+C. Автозапуска на Mac нет.
-4. Записи и кэш (`local-data/voice-recorder/`,
-   `local-data/local-tools/voice-recorder-target/`) удалять отдельно, только
-   когда они больше не нужны.
+1. End the session and confirm Pulsar is running.
+2. Run `start.command --remove-device`: it removes only `/tmp/voice-recorder/`,
+   and refuses while a lock is active. Speaker keys, config and services are
+   untouched.
+3. Stop the local server with Ctrl+C. There is no autostart on the Mac.
+4. Remove the recordings and cache (`local-data/voice-recorder/`,
+   `local-data/local-tools/voice-recorder-target/`) separately, only when they
+   are no longer needed.
 
-При перезагрузке станции `/tmp` очищается и запускается обычный штатный
-Pulsar. Никакого startup-флага режима записи не создаётся.
+On a speaker reboot `/tmp` is cleared and stock Pulsar starts as usual. No
+recording-mode startup flag is created.
 
-## Проверки
+## Checks
 
 ```sh
 .venv/bin/python -m unittest discover -s projects/station/tools/voice-recorder -p 'test_*.py' -v
@@ -145,5 +143,5 @@ sh -n projects/station/tools/voice-recorder/session.sh
 sh -n projects/station/tools/voice-recorder/recover.sh
 ```
 
-Не запускать live запись как hermetic-тест. Voice recordings/connection
-config/диагностика не должны попадать в Git или публичный отчёт.
+Do not run a live recording as a hermetic test. Voice recordings, the connection
+config and diagnostics must not reach Git or a public report.

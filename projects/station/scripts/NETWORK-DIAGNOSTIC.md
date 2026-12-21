@@ -1,37 +1,32 @@
-# Диагностика потери сети станции
+# Station network loss diagnostics
 
-`station-network-diagnostic.sh` (на станции — `/data/quasar/station-network-diagnostic.sh`)
-только читает состояние: не меняет Wi-Fi профили, не перезапускает радио,
-DHCP, Bluetooth или Pulsar, не ставит startup hook и не делает reboot.
+`station-network-diagnostic.sh` (`/data/quasar/station-network-diagnostic.sh`
+on the speaker) only reads state. It does not touch Wi-Fi profiles, radio, DHCP,
+Bluetooth or Pulsar, installs no startup hook and never reboots.
 
 ```sh
 DIAG_MAX_SAMPLES=2 DIAG_INTERVAL=1 /data/quasar/station-network-diagnostic.sh run
-/data/quasar/station-network-diagnostic.sh start   # фоновый сбор
+/data/quasar/station-network-diagnostic.sh start
 /data/quasar/station-network-diagnostic.sh stop
 ```
 
-По умолчанию до 120 samples с интервалом 5 с (`DIAG_MAX_SAMPLES`,
-`DIAG_INTERVAL`, корень `DIAG_ROOT`). Каждый boot — отдельная папка
-`/data/quasar/network-diag/<boot-id>/` (каталог 0700, файлы 0600): uptime,
-WPA state, адреса/маршруты/соседи, доступность gateway, сетевые процессы,
-хвосты kernel/syslog. Логи раскрывают LAN — в Git не добавлять, хранить в
-приватной папке проекта.
+Defaults: 120 samples every 5 s; root via `DIAG_ROOT`. Each boot gets
+`/data/quasar/network-diag/<boot-id>/` (dir 0700, files 0600). The logs expose
+the LAN: keep them out of Git, in the private project folder.
 
-## Сбор через reboot
+Kernel log and syslog live in `/tmp` and are lost on power-off. To catch a
+failure after a reboot, start collection after boot too, with a temporary hook
+in the existing rootkeeper: save the original rootkeeper, test the hook on the
+current boot, arrange for someone to be at the power plug, and afterwards remove
+the hook and arming flag and restore the original, checking its hash.
 
-Kernel/syslog живут в `/tmp` и теряются при снятии питания, поэтому для
-отказа после reboot сбор нужно запускать и после загрузки — временным hook в
-существующем rootkeeper. Порядок: сохранить оригинал rootkeeper, проверить
-hook на текущем boot, согласовать присутствие человека у питания; после
-теста удалить hook/arming flag и вернуть оригинал со сверкой хэша.
+## Known so far
 
-## Известное
-
-- Симптом: станция не отвечает на ARP/IPv4/IPv6/ADB/SSH/ESPHome, хотя роутер
-  видит её online; BLE provisioning даёт TIMEOUT; cold power cycle
-  восстанавливает. Контролируемый warm reboot отказ не воспроизвёл —
-  он не на каждом reboot.
-- Wi-Fi/BT станции — Amlogic W1 (`vlsicomm`/`aml_sdio`, `sdio_bt`), общий SDIO;
-  гипотеза — состояние SDIO после warm reboot.
-- Драйвер не менять, защиту не отключать и Pulsar не откатывать только на
-  основании гипотез. Открытая задача — `docs/PENDING.md`.
+- Symptom: the speaker stops answering ARP/IPv4/IPv6/ADB/SSH/ESPHome while the
+  router still lists it online; BLE provisioning times out; a cold power cycle
+  fixes it. A controlled warm reboot did not reproduce it, so it does not
+  happen on every reboot.
+- Wi-Fi and BT are an Amlogic W1 (`vlsicomm`/`aml_sdio`, `sdio_bt`) on a shared
+  SDIO bus. Hypothesis: SDIO state after a warm reboot.
+- Do not change the driver, disable protection or roll back Pulsar on the
+  hypothesis alone. Open item in `docs/PENDING.md`.

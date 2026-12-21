@@ -1,48 +1,47 @@
-# Персонализация wake word по приватным записям
+# Wake word personalization from private recordings
 
-Offline pipeline: разметка, обучение с нуля, сбор станционных wake-событий,
-сравнение, калибровка и model-only deploy. Станцию меняет только явный
-`deploy.py`; остальное не трогает Pulsar, HA и текущую модель. Личные WAV,
-разметка, метрики и веса остаются в `local-data/wakeword/` (точка входа —
-`local-data/wakeword/README.md`) и в приватном run-каталоге WSL; в Git не
-коммитятся. Модель, рецепт v28, данные и результаты —
+An offline pipeline: labelling, training from scratch, collecting on-device wake
+events, comparison, calibration and a model-only deploy. Only an explicit
+`deploy.py` changes the speaker; nothing else touches Pulsar, HA or the live
+model. Private WAV, labels, metrics and weights stay in `local-data/wakeword/`
+(entry point `local-data/wakeword/README.md`) and in a private WSL run
+directory; none of it is committed. The model, the v28 recipe, data and results:
 [`docs/WAKE-WORD.md`](../../../../docs/WAKE-WORD.md).
 
-## Входные данные и разделение
+## Inputs and the split
 
-- WAV + JSON из `voice-recorder` (PCM16 mono 16 kHz, блок, train/test,
-  исключение, прерывание, SHA256). Изменённый после записи файл отклоняется.
-- Длинная положительная дорожка — не один позитив: `align.py` выделяет
-  кандидаты по энергии и распознаёт фрагменты ASR на GPU. ASR — помощник:
-  `prepare.py` кладёт неподтверждённые интервалы в `review_regions`, они не
-  становятся позитивами автоматически. Отрицательная метка требует
-  подтверждённого содержимого, не одного ASR-текста и не предсказания самого
-  детектора.
-- Test-записи не участвуют в обучении и выборе checkpoint. В train-дорожке
-  начало — train, конец — val, между ними временной guard
-  (`validation_boundary`/`validation_guard`). Фон делится целыми дублями.
-  Аугментация — только после разделения; validation использует исходный PCM.
-- Однажды просмотренный test становится регрессионным набором, а не слепым
-  тестом. `mined_events` (ложные срабатывания для адресного hard-negative
-  mining) берутся только с обучающей отрицательной дорожки.
+- WAV + JSON from `voice-recorder` (PCM16 mono 16 kHz, block, train/test,
+  exclusion, interruption, SHA256). A file changed after recording is rejected.
+- A long positive track is not a single positive: `align.py` picks candidates by
+  energy and transcribes fragments with GPU ASR. ASR is an aid: `prepare.py`
+  puts unconfirmed intervals into `review_regions` and does not promote them to
+  positives. A negative label needs confirmed content, not an ASR text or the
+  detector's own prediction.
+- Test recordings take no part in training or checkpoint selection. In a train
+  track the start is train, the end is val, with a time guard between them
+  (`validation_boundary`/`validation_guard`). Background is split by whole takes.
+  Augmentation happens only after the split; validation uses the raw PCM.
+- A test set, once viewed, becomes a regression set, not a blind test.
+  `mined_events` (false triggers for targeted hard-negative mining) come only
+  from the training negative track.
 
-## Окружение
+## Environments
 
-- `transcribe.py`/`align.py` — отдельный GPU ASR venv (`faster-whisper`,
-  NumPy, SciPy, CUDA/cuDNN); скачивается публичная ASR-модель, записи в
-  облако не уходят. `prepare.py` — стандартный Python.
-- `finetune.py`/`evaluate.py` — существующее окружение microwakeword-trainer
-  с checkpoint, `mww_features` и локальными патчами mmap/GPU/export; версии —
-  `artifacts/wakeword/ricardo-v1/requirements.lock.txt` и `provenance.txt`.
-  GPU обязателен, fallback на CPU запрещён.
-- На WSL копировать весь каталог инструментов (рядом с `finetune.py` нужен
-  `registry.py`). При tar-передаче с macOS отключать AppleDouble/xattrs.
-- `PRIVATE_RUN`, `TRAINER` — приватные пути; в `PRIVATE_RUN/recordings/`
-  заранее копируются WAV и JSON. Run-каталог после обучения не
-  переиспользуется; новое обучение — новый run и новая registry version.
-  Обучение — под отдельным lock/tmux, без второго процесса.
+- `transcribe.py`/`align.py` use a separate GPU ASR venv (`faster-whisper`,
+  NumPy, SciPy, CUDA/cuDNN); a public ASR model is downloaded and recordings
+  never leave for the cloud. `prepare.py` runs on standard Python.
+- `finetune.py`/`evaluate.py` use the existing microwakeword-trainer
+  environment with its checkpoint, `mww_features` and local mmap/GPU/export
+  patches; versions in `artifacts/wakeword/ricardo-v1/requirements.lock.txt` and
+  `provenance.txt`. A GPU is required; a CPU fallback is forbidden.
+- On WSL copy the whole tools directory (`finetune.py` needs `registry.py`
+  beside it). When tarring from macOS, strip AppleDouble/xattrs.
+- `PRIVATE_RUN`, `TRAINER` are private paths; copy WAV and JSON into
+  `PRIVATE_RUN/recordings/` in advance. A run directory is not reused after
+  training; new training means a new run and a new registry version. Train under
+  a separate lock/tmux, with no second process.
 
-## Разметка и оценка
+## Labelling and evaluation
 
 ```sh
 python transcribe.py --run "$PRIVATE_RUN" --model small
@@ -57,18 +56,18 @@ python compare.py --manifest "$PRIVATE_RUN/manifest.json" \
   --output "$PRIVATE_RUN/comparison.json"
 ```
 
-Replay моделирует порог 0.9, окно 10, warm-up 100 кадров и сброс после
-срабатывания с шагом 10 мс. На станции звук идёт чанками VQE, а
-HA-controller арбитрирует wake, поэтому raw detector events не равны числу
-запусков ассистента. `compare.py` сопоставляет один hit одному
-подтверждённому target с заданным допуском и суммирует дубли одной манеры.
-`evaluate.py --cutoff/--window` исследует порог offline, не меняя живой
-детектор. Сложные негативы не смешиваются с бытовым FP/ч.
+Replay models threshold 0.9, window 10, a 100-frame warm-up and a reset after a
+trigger with a 10 ms step. On the speaker audio arrives in VQE chunks and the HA
+controller arbitrates wake, so raw detector events are not the number of
+assistant launches. `compare.py` matches one hit to one confirmed target within
+a tolerance and sums takes of the same manner. `evaluate.py --cutoff/--window`
+explores the threshold offline without touching the live detector. Hard
+negatives are not mixed with everyday FP/h.
 
-## Wake-события со станции
+## Wake events from the speaker
 
-Формат событий и кнопки HA — `docs/WAKE-WORD.md`, «Wake-события и FP/ч».
-Это единственный источник настоящих бытовых false positives.
+Event format and the HA buttons: `docs/WAKE-WORD.md`, "Wake events and FP/h".
+This is the only source of real everyday false positives.
 
 ```sh
 python station_events.py collect --host 192.0.2.13 --ssh-key PRIVATE_KEY \
@@ -82,38 +81,36 @@ python station_events.py to-manifest --events local-data/datasets/station-events
   --output PRIVATE_RUN/station-manifest.json
 ```
 
-- `collect` тянет каталог одним `ssh host tar -cf - .` (busybox, без rsync) в
-  неизменяемый снимок по UTC с `SHA256SUMS`; уже полученные `id`+SHA256
-  пропускаются, неизвестная схема sidecar отклоняется, sidecar без аудио не
-  принимается. `--prune-labeled` — единственное удаление на устройстве и
-  только для локально проверенных файлов с явной или финальной меткой.
-- Метка по умолчанию: новый `hit` приходит с `label=true`,
-  `label_source=default`. Она становится финальной через `--grace-hours`
-  (24 по умолчанию) от `labeled_utc`; до этого событие считается
-  неразмеченным. `label` пишет локальный `labels.json` и перекрывает метку
-  станции в обе стороны (`--label false` и обратно `--label true`);
-  `review` печатает подозрительные `hit` (`empty_stt`/`cancelled`) без
-  явной метки.
-- `report` считает часы прослушивания (дельты `stats.json`), подтверждённые
-  FP/ч, подозрительные/ч, near-miss/ч и dry-run FP/ч отдельно по `model_sha256`,
-  а также реальные позитивы: явные `true`, финальные default и ещё не
-  финальные (`real_positives`).
-- `to-manifest`: `label=false` hits и `near` → hard negatives (весь клип);
-  near за ≤15 с до hit или «не услышала» без метки не берётся
-  (`--no-near-negatives` убирает все near); неразмеченные
-  `empty_stt`/`cancelled` берёт только `--include-suspected` (риск настоящих
-  обращений); `hit` с явной или финальной `true` → позитив с целью
-  `pre_ms − 0.18 с` (окно признаков кончается на моменте срабатывания),
-  `station_positive=true`; default в grace window пропускается;
-  `missed` → только `review_regions`. Дни UTC делятся
-  хешем на train/val/test 70/15/15; нужны и train-, и val-дни, иначе
-  `finetune.py` остановится.
+- `collect` pulls the directory in one `ssh host tar -cf - .` (busybox, no
+  rsync) into an immutable UTC snapshot with `SHA256SUMS`; already-fetched
+  `id`+SHA256 are skipped, an unknown sidecar schema is rejected, a sidecar
+  without audio is not accepted. `--prune-labeled` is the only on-device
+  deletion and only for locally reviewed files with an explicit or final label.
+- Default label: a new `hit` arrives with `label=true`, `label_source=default`.
+  It becomes final `--grace-hours` (24 by default) after `labeled_utc`; until
+  then the event counts as unlabelled. `label` writes a local `labels.json` and
+  overrides the station label both ways (`--label false` and back to
+  `--label true`); `review` prints suspicious `hit`s (`empty_stt`/`cancelled`)
+  without an explicit label.
+- `report` counts listening hours (`stats.json` deltas), confirmed FP/h,
+  suspected/h, near-miss/h and dry-run FP/h separately by `model_sha256`, and
+  the real positives: explicit `true`, final default and not-yet-final
+  (`real_positives`).
+- `to-manifest`: `label=false` hits and `near` → hard negatives (the whole
+  clip); a near within ≤15 s before a hit, or a "missed" without a label, is not
+  taken (`--no-near-negatives` drops all near); unlabelled `empty_stt`/`cancelled`
+  are taken only with `--include-suspected` (risking real requests); a `hit`
+  with an explicit or final `true` → a positive targeted at `pre_ms − 0.18 s`
+  (the feature window ends at the trigger), `station_positive=true`; a default in
+  the grace window is skipped; `missed` → `review_regions` only. UTC days are
+  hashed into train/val/test 70/15/15; both train and val days are needed or
+  `finetune.py` stops.
 
-## Обучение
+## Training
 
-Только с нуля (`--from-scratch`, решение 56 в `docs/DECISIONS.md`):
-дообучение от весов ухудшало распознавание. `--from-scratch` запрещает
-`--base-weights`; BatchNorm обучается, каждая эпоха сохраняется.
+From scratch only (`--from-scratch`, decision 56 in `docs/DECISIONS.md`):
+fine-tuning from weights hurt recognition. `--from-scratch` forbids
+`--base-weights`; BatchNorm trains, every epoch is saved.
 
 ```sh
 python finetune.py --trainer "$TRAINER" --run "$PRIVATE_RUN" \
@@ -127,47 +124,45 @@ python evaluate.py --model "$PRIVATE_RUN/NEW_MODEL_mww.tflite" \
   --recordings "$PRIVATE_RUN/recordings" --output "$PRIVATE_RUN/candidate.json"
 ```
 
-- `--config` — абсолютный путь (скрипт меняет рабочий каталог).
-  `--pointwise-filters 128,128,128,128` и `--first-conv-filters 64` меняют
-  ширину; число ширин должно совпадать с `repeat_in_block`. Потоковый
-  контракт не меняется: экспорт обязан дать `int8[1,3,40]` → `uint8[1,1]`,
-  иначе отклоняется. Параметры и форма экспорта —
-  `training-provenance.json`.
-- `--extra-features` — `positive/negative_{train,val}.npy` дополнительного
-  синтетического голоса; его негативы обязательны, чтобы тембр не стал
-  признаком wake word.
-- `--extra-manifest` объединяет станционные события с manifest по
-  уникальному `id`; ложные идут отдельным bucket, позитивы — в общий
-  `real/train_pos`. Доли батча — `mixture_buckets` в `finetune.py`.
-- `--no-synthetic-positives` убирает исходные синтетические позитивы Piper
-  из батча, validation и калибровки; их доля уходит реальным позитивам
-  (личные треки и станционные `hit`). Для полного отказа от синтетики не
-  передавать и `--extra-features`. Сколько реальных позитивов накоплено —
-  `station_events.py report`.
-- `--feature-mode continuous` извлекает признаки из полной дорожки, затем
-  режет окна; `reset` — только для сравнения со старым режимом.
-- Выбор по `val_loss` предварительный: после экспорта все эпохи прогоняются
-  непрерывной validation против активной модели, test — один раз после выбора.
-- `--synthetic-features DIR` заменяет исходный `mww_features` (собирает
-  `synthetic_features.py`). `--quiet-far-share`, `--far-rir-dir`,
-  `--background-dir`, `--quiet-gain-db` делают долю аугментированных
-  вариантов личных позитивов тихими и дальними (RIR, ослабление, фон);
-  при `0` поведение прежнее.
-- `--qwen-features DIR --qwen-share F` отдают долю `F` всех позитивных
-  слотов батча признакам `DIR/positive_train.npy` (Qwen3-TTS), забирая их
-  у синтетических позитивов; округление до целого слота. `--seed` задаёт
-  seed TensorFlow и выборки батчей (по умолчанию 42).
-- Разброс между seed одного рецепта больше эффекта большинства изменений
-  данных (v32: 1+3 … 11+5 FP на validation). Кандидата сравнивать минимум
-  на двух seed; для установки обучать несколько seed и брать лучший по
-  validation.
-- `--neighbor-features DIR --neighbor-share F` — то же для негативов:
-  `DIR/negative_train.npy` слов-соседей занимает долю `F` всех негативных
-  слотов, забирая их у синтетических негативов.
+- `--config` is an absolute path (the script changes the working directory).
+  `--pointwise-filters 128,128,128,128` and `--first-conv-filters 64` change the
+  width; the number of widths must match `repeat_in_block`. The streaming
+  contract does not change: export must give `int8[1,3,40]` → `uint8[1,1]` or it
+  is rejected. Parameters and export shape go in `training-provenance.json`.
+- `--extra-features` is `positive/negative_{train,val}.npy` of extra synthetic
+  voice; its negatives are mandatory so timbre does not become a wake-word cue.
+- `--extra-manifest` merges station events into the manifest by unique `id`;
+  false ones go in a separate bucket, positives into the shared
+  `real/train_pos`. Batch shares are `mixture_buckets` in `finetune.py`.
+- `--no-synthetic-positives` drops the original Piper synthetic positives from
+  the batch, validation and calibration; their share goes to real positives
+  (private tracks and station `hit`s). To drop synthetics entirely, also omit
+  `--extra-features`. How many real positives are collected: `station_events.py
+  report`.
+- `--feature-mode continuous` extracts features from the full track, then cuts
+  windows; `reset` is only for comparing with the old mode.
+- Selection by `val_loss` is preliminary: after export every epoch is run
+  through continuous validation against the active model, and the test set once,
+  after selection.
+- `--synthetic-features DIR` replaces the original `mww_features`
+  (`synthetic_features.py` builds it). `--quiet-far-share`, `--far-rir-dir`,
+  `--background-dir`, `--quiet-gain-db` make a share of the augmented variants of
+  the private positives quiet and far (RIR, attenuation, background); at `0` the
+  behaviour is unchanged.
+- `--qwen-features DIR --qwen-share F` give a share `F` of all positive batch
+  slots to `DIR/positive_train.npy` features (Qwen3-TTS), taken from the
+  synthetic positives; rounded to a whole slot. `--seed` sets the TensorFlow and
+  batch-sampling seed (42 by default).
+- Spread between seeds of one recipe is larger than the effect of most data
+  changes (v32: 1+3 … 11+5 FP on validation). Compare a candidate on at least
+  two seeds; to install, train several seeds and take the best on validation.
+- `--neighbor-features DIR --neighbor-share F` is the same for negatives:
+  `DIR/negative_train.npy` of neighbour words takes a share `F` of all negative
+  slots, from the synthetic negatives.
 
-## Пересборка синтетических позитивов
+## Rebuilding the synthetic positives
 
-Инструменты v30; результаты и выводы — `docs/WAKE-WORD.md`, «Обучение v30».
+v30 tools; results and conclusions in `docs/WAKE-WORD.md`, "v30 training".
 
 ```sh
 python asr_screen.py PRIVATE_WAV_DIR --output PRIVATE/asr.jsonl --workers 8
@@ -185,31 +180,31 @@ python manifest_audit.py --personal-manifest RUN/manifest.json \
   --positive-recordings RUN/recordings --output NEW_RUN
 ```
 
-- `asr_screen.py` — GigaAM v3 CTC int8 на CPU с предобработкой сервера
-  (resample soxr, int16, по 1 с тишины по краям). Wake word — токен
-  «рикардо» или «рекардо» после ё→е. JSONL дописывается, готовые файлы
-  пропускаются.
-- `stress_check.py` — MMS_FA alignment `rikardo`; вердикт `a`, `i`/`o` (при
-  перевесе над «а» не меньше `--margin`) или `uncertain`. Фильтровать только
-  `i`/`o`. Нужен torchaudio с CUDA.
-- `qwen_positives.py` — Qwen3-TTS VoiceDesign и клоны (`x_vector_only_mode`).
-  `--spelling plain` по умолчанию: акут ухудшает распознавание.
-  `--max-new-tokens` обязателен для пакетной генерации, без него бывают
-  бесконечные генерации. Сплит — sha256 от id или от имени референса.
-- `synthetic_features.py` режет окна как `train_mww.py` (шаг 17 кадров,
-  среднее ≥ 0.5 плюс центральное окно), val — только центральное окно.
-  Негативы — symlink на исходные.
-- `manifest_audit.py` исключает станционные записи (тишина, обрезка,
-  длинные нули, клиппинг > 5%, GigaAM слышит wake word, дубли SHA256,
-  перекрытие), добавляет станционные позитивы
-  (`--station-positive-variants`, по умолчанию 8) и `exclude_intervals`
-  для фона с wake word. Пишет `audit-report.json`.
-- GPU-задачи (Qwen, MMS_FA, обучение) запускать строго по одной: при
-  параллельной нагрузке WSL-хост уходил в BSOD 0xD1.
+- `asr_screen.py` runs GigaAM v3 CTC int8 on CPU with the server's
+  preprocessing (soxr resample, int16, 1 s of silence on each edge). The wake
+  word is the token "рикардо" or "рекардо" after ё→е (the Russian wake name as
+  the ASR hears it). JSONL is appended; finished files are skipped.
+- `stress_check.py` runs MMS_FA alignment of `rikardo`; verdict `a`, `i`/`o`
+  (when it outweighs "а" by at least `--margin`) or `uncertain`. Filter only
+  `i`/`o`. Needs torchaudio with CUDA.
+- `qwen_positives.py` runs Qwen3-TTS VoiceDesign and clones
+  (`x_vector_only_mode`). `--spelling plain` by default: an acute accent hurts
+  recognition. `--max-new-tokens` is required for batch generation; without it
+  generation can run away. The split is sha256 of the id or reference name.
+- `synthetic_features.py` cuts windows like `train_mww.py` (17-frame step,
+  mean ≥ 0.5 plus the central window), val is the central window only. Negatives
+  are symlinks to the originals.
+- `manifest_audit.py` excludes station recordings (silence, clipping edges, long
+  zeros, clipping > 5%, GigaAM hearing the wake word, SHA256 duplicates,
+  overlap), adds station positives (`--station-positive-variants`, 8 by default)
+  and `exclude_intervals` for background containing the wake word. Writes
+  `audit-report.json`.
+- Run GPU jobs (Qwen, MMS_FA, training) strictly one at a time: under parallel
+  load the WSL host hit a BSOD 0xD1.
 
-## Негативы-соседи и ансамбль
+## Neighbour negatives and the ensemble
 
-Инструменты v32; результаты — `docs/WAKE-WORD.md`, «Эксперимент v32».
+v32 tools; results in `docs/WAKE-WORD.md`, "v32 experiment".
 
 ```sh
 python tts_neighbors.py --kind negative --voice PRIVATE_VOICES/en_US-libritts_r-medium.onnx \
@@ -225,32 +220,33 @@ python ensemble_export.py --trainer "$TRAINER" \
   --positives RUN/training-output/MODEL/mww_features/positive_train.npy --output PRIVATE/ensemble.tflite
 ```
 
-- `tts_neighbors.py` — Piper (пакет `piper-tts`, CPU). Русские голоса
-  читают слова-соседи текстом, остальные — фонемами в `[[ ]]` (слова,
-  которые ложно будили модель на hard-negative дорожке, плюс похожие имена).
-  `--kind positive` — «Рикардо» фонемами для не-русских голосов, конечный
-  гласный в основном [ə]/[ɐ], как у владельца. Многодикторная модель даёт
-  `--max-speakers` дикторов по `--per-speaker` клипов, однодикторная — в 25
-  раз больше клипов на голос. `clips.json` хранит текст, диктора и просодию.
-- `asr_screen.py` перед признаками отсеивает негативы, в которых GigaAM
-  слышит wake word.
-- `synthetic_features.py --negatives-only` пишет только `negative_train.npy`
-  (окна как у позитивов), без val и symlink.
-- `finetune.py --neighbor-share` забирает долю всех негативных слотов батча
-  у исходных синтетических негативов (как `--qwen-share` у позитивов).
-- `ensemble_export.py` строит из весов членов стриминговые модели, усредняет
-  их выход в одной Keras-модели и квантует как `train_mww.py` (int8 вход,
-  uint8 выход, первые 500 позитивов — representative set). Результат —
-  обычный tflite с сигнатурой станции: Pulsar и `evaluate.py` работают с ним
-  как с одной моделью. Члены должны совпадать по stride и длине
-  спектрограммы. Ветки выполняются последовательно, цена вызова растёт
-  пропорционально числу членов. Порог и окно ансамбля подбираются заново
-  (`calibrate.py`) и записываются в его `<stem>.json`.
+- `tts_neighbors.py` runs Piper (`piper-tts` package, CPU). Russian voices read
+  the neighbour words as text, the rest as phonemes in `[[ ]]` (words that
+  falsely woke the model on the hard-negative track, plus similar names).
+  `--kind positive` renders "Рикардо" (the Russian wake name) as phonemes for
+  non-Russian voices, the final vowel mostly [ə]/[ɐ] as the owner says it. A
+  multi-speaker model yields `--max-speakers` speakers at `--per-speaker` clips,
+  a single-speaker one 25x more clips per voice. `clips.json` keeps the text,
+  speaker and prosody.
+- `asr_screen.py` drops, before features, the negatives in which GigaAM hears
+  the wake word.
+- `synthetic_features.py --negatives-only` writes only `negative_train.npy`
+  (windows as for positives), no val and no symlinks.
+- `finetune.py --neighbor-share` takes a share of all negative batch slots from
+  the original synthetic negatives (as `--qwen-share` does for positives).
+- `ensemble_export.py` builds streaming models from member weights, averages
+  their output in one Keras model and quantizes it like `train_mww.py` (int8 in,
+  uint8 out, the first 500 positives as the representative set). The result is a
+  plain tflite with the station signature: Pulsar and `evaluate.py` treat it as
+  one model. Members must match in stride and spectrogram length. Branches run
+  sequentially, so the call cost grows with the member count. The ensemble's
+  threshold and window are recalibrated (`calibrate.py`) and written to its
+  `<stem>.json`.
 
-## Дистилляция и полное расписание
+## Distillation and the full schedule
 
-Инструменты одиночной модели после v32; результаты — `docs/WAKE-WORD.md`,
-«Одна модель вместо ансамбля».
+Single-model tools after v32; results in `docs/WAKE-WORD.md`, "One model instead
+of the ensemble".
 
 ```sh
 python finetune.py ... --from-scratch --steps 12000 --learning-rate 0.001 --no-early-stopping \
@@ -260,25 +256,25 @@ python finetune.py ... --from-scratch --steps 12000 --learning-rate 0.001 --no-e
   --distill-alpha 0.7 --distill-keep-hard
 ```
 
-- `--no-early-stopping` проходит всё косинусное расписание. С остановкой по
-  `val_loss` (patience 8) прогоны v29 обрывались на 13–44 эпохе из 150, при
-  learning rate около 90% от начального, и итог зависел от seed. Берётся
-  последняя эпоха, порог и окно калибруются отдельно.
-- `--teacher CONFIG:WEIGHTS` (повторяемый) — учитель-ансамбль. В tf.data
-  после SpecAugment учителя размечают тот же аугментированный батч, цель
-  студента `(1 - alpha) * y + alpha * p_teacher`, где `p_teacher` —
-  среднее вероятностей учителей. Учителя могут быть другой ширины, каждый
-  строится по своему `config.json`. Validation остаётся с жёсткими метками.
-- `--distill-keep-hard` оставляет метку 0 на реальных hard-негативах и
-  ложных событиях станции (`hard_train_neg`, `station_train_neg`); учитель
-  смягчает остальное. В батче такие примеры помечены смещением метки на
-  `KEPT_HARD_OFFSET`, `teacher_targets` снимает его перед смешиванием.
-- `--focal-gamma` — бинарная focal loss; вероятности ниже, рабочий порог
-  около 0.75–0.80. `--ema` — веса с экспоненциальным средним, сохраняются
-  и валидируются EMA-веса. `--init-weights` — рецепт `--from-scratch`, но
-  с готовых весов вместо случайной инициализации.
+- `--no-early-stopping` runs the whole cosine schedule. With a `val_loss` stop
+  (patience 8) v29 runs cut off at epoch 13-44 of 150, at a learning rate around
+  90% of the start, and the result depended on the seed. The last epoch is
+  taken; the threshold and window are calibrated separately.
+- `--teacher CONFIG:WEIGHTS` (repeatable) is a teacher ensemble. In tf.data,
+  after SpecAugment, the teachers label the same augmented batch; the student
+  target is `(1 - alpha) * y + alpha * p_teacher`, where `p_teacher` is the mean
+  teacher probability. Teachers may be of a different width, each built from its
+  own `config.json`. Validation stays on hard labels.
+- `--distill-keep-hard` keeps label 0 on real hard negatives and station false
+  events (`hard_train_neg`, `station_train_neg`); the teacher softens the rest.
+  Such examples carry a label offset of `KEPT_HARD_OFFSET` in the batch;
+  `teacher_targets` removes it before mixing.
+- `--focal-gamma` is binary focal loss; probabilities are lower, the working
+  threshold around 0.75-0.80. `--ema` keeps exponential-moving-average weights,
+  saved and validated. `--init-weights` is the `--from-scratch` recipe but from
+  given weights instead of random init.
 
-## Калибровка
+## Calibration
 
 ```sh
 python calibrate.py --model PRIVATE_MODEL_DIR/ru_ricardo_mww.tflite \
@@ -286,19 +282,18 @@ python calibrate.py --model PRIVATE_MODEL_DIR/ru_ricardo_mww.tflite \
   --output PRIVATE_RUN/calibration.json --manifest PRIVATE_MODEL_DIR/ru_ricardo_mww.json
 ```
 
-Таблица `(cutoff, window)`: recall на позитивах и FP/ч на подтверждённых
-станционных false hits. Брать наименьший FP/ч при recall не ниже текущей
-0.9/10. `--manifest` меняет только `micro.probability_cutoff` и
+A `(cutoff, window)` table: recall on positives and FP/h on confirmed station
+false hits. Take the lowest FP/h with recall no worse than the current 0.9/10.
+`--manifest` changes only `micro.probability_cutoff` and
 `micro.sliding_window_size`.
 
-## Реестр версий
+## Version registry
 
-Реестр — `local-data/model-registry/ricardo/` (Mac) и
-`TRAINER/training/model-registry/ricardo/` (WSL, по умолчанию для
-`finetune.py`; `--registry`/`--version` переопределяют). `index.json` —
-список версий, `VERSION.json` — происхождение и инвентарь, `SHA256SUMS` —
-проверки. Версия неизменяема; синхронизация Mac↔WSL ручная и не заменяет
-бэкап.
+The registry is `local-data/model-registry/ricardo/` (Mac) and
+`TRAINER/training/model-registry/ricardo/` (WSL, the `finetune.py` default;
+`--registry`/`--version` override). `index.json` lists versions, `VERSION.json`
+holds provenance and inventory, `SHA256SUMS` the checks. A version is immutable;
+Mac↔WSL sync is manual and does not replace a backup.
 
 ```sh
 python registry.py --registry PRIVATE_REGISTRY --version VERSION --verify
@@ -306,10 +301,10 @@ python registry.py --registry PRIVATE_REGISTRY --version NEW_VERSION \
   --from-dir PRIVATE_EXPORT_DIRECTORY --metadata PRIVATE_METADATA_JSON
 ```
 
-## Model-only deploy и откат
+## Model-only deploy and rollback
 
-Профили — `projects/station/configs/wakeword-*.json` (SHA256 и путь в
-private registry; порядок отката — `docs/WAKE-WORD.md`).
+Profiles are `projects/station/configs/wakeword-*.json` (SHA256 and the path in
+the private registry; rollback order in `docs/WAKE-WORD.md`).
 
 ```sh
 mise run secrets:exec -- -P station exec -- python3 \
@@ -319,21 +314,21 @@ mise run secrets:exec -- -P station exec -- python3 \
   --profile projects/station/configs/wakeword-v27.json
 ```
 
-HA token — профиль fnox `station` (`HA_TOKEN_FILE`), доступ к станции —
-`local-data/voice-recorder/connection.json`. Deploy отказывается при активном
-будильнике или голосовом pipeline. Он сохраняет текущую пару model/manifest
-в `/data/pulsar/backups/model-*`, меняет только её, делает `ctl.sh reload`,
-проверяет HA Assist, MA и хэши, при неуспехе откатывается. Перезапуск идёт
-без `PULSAR_LOCAL_ENDPOINTING=1` — после deploy вернуть его:
-`PULSAR_LOCAL_ENDPOINTING=1 /data/pulsar/ctl.sh reload`. При сетевом отказе
-смотреть журнал в `local-data/wakeword/deployments/`, а не запускать второй
-deploy. `active.json` фиксирует последний выбор; установка не заменяет живую
-приёмку голосом.
+The HA token is in the fnox `station` profile (`HA_TOKEN_FILE`); station access
+is `local-data/voice-recorder/connection.json`. Deploy refuses while an alarm or
+voice pipeline is active. It saves the current model/manifest pair in
+`/data/pulsar/backups/model-*`, changes only it, runs `ctl.sh reload`, checks HA
+Assist, MA and the hashes, and rolls back on failure. The restart runs without
+`PULSAR_LOCAL_ENDPOINTING=1`; restore it after deploy:
+`PULSAR_LOCAL_ENDPOINTING=1 /data/pulsar/ctl.sh reload`. On a network failure,
+read the log in `local-data/wakeword/deployments/` rather than starting a second
+deploy. `active.json` records the last choice; installing does not replace live
+acceptance by voice.
 
-## Проверки
+## Checks
 
 ```sh
 python3 -m unittest discover -s projects/station/tools/wakeword-personalize -p 'test_*.py' -v
 ```
 
-Без TensorFlow/GPU и инфраструктуры.
+No TensorFlow/GPU or infrastructure.
