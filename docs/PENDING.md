@@ -25,6 +25,11 @@ improvements; P3 is acceptance and new work.
 
 ## P2: infrastructure checks and improvements
 
+- [ ] **`pulsar-motion:stream_test` was flaky on CI.**
+      `streams_frames_to_a_listener_then_stop` counted frames by wall clock; on a
+      busy runner the hub idle-flushed and sent a 2-frame packet instead of 5
+      (run 50761635342). The test now runs in lockstep (feed one period, wait
+      for its 10 frames). Close after a week of green CI without reruns.
 - [ ] **Built-in HA intents grab phrases from the speaker.** With the satellite
       bound (it has a media_player) the built-in media intent took «включи …
       плейлист» ("play … playlist") and failed with `failed_to_handle` (fixed for
