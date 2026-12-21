@@ -89,11 +89,14 @@ Ruleset of the machine branch `deploy/home-apps` (`Deploy pins branch`):
 ## Local protection
 
 `core.hooksPath=.githooks`. `pre-commit` checks staged files for code comments
-(`platform/quality/no_comments.mjs --staged`). `pre-push`:
+(`platform/quality/no_comments.mjs --staged`). `commit-msg` runs
+`platform/quality/commit_identity.mjs` (identity and attribution, see
+`docs/AGENT-SETUP.md`). `pre-push`:
 
 - allows only pushing the current `<type>/<name>` branch to the same remote
   name; `develop`, archive refs and tags are blocked;
 - blocks branch deletion through push (GitHub deletes branches after merge);
+- checks author, committer and trailers of every outgoing non-merge commit;
 - requires a clean tree, no Gitleaks findings in outgoing commits, and clean
   `no_comments.mjs` and `audit_repository.mjs`.
 

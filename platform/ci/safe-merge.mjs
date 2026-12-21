@@ -3,6 +3,7 @@
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import { allowedEmail, messageProblems } from "../quality/commit_identity.mjs";
 
 export const BASE_BRANCH = "develop";
 export const REQUIRED_CHECK = "ci-ok";
@@ -252,6 +253,36 @@ export function checkPull(pull) {
     url: pull.url || "",
     title: pull.title || "",
   };
+}
+
+export function squashMessage(pull) {
+  const subject = `${pull.title.trim() || `PR #${pull.number}`} (#${pull.number})`;
+  const body = pull.url || `PR #${pull.number}`;
+  const problems = messageProblems(`${subject}\n\n${body}`, `PR #${pull.number} squash message`);
+  if (problems.length) {
+    throw new Error(`${problems.join("; ")}; fix the PR title before merging`);
+  }
+  return { subject, body };
+}
+
+export function mergeArgs(pr, pull, repository) {
+  const { subject, body } = squashMessage(pull);
+  return [
+    "pr",
+    "merge",
+    String(pr),
+    "--squash",
+    "--admin",
+    "--delete-branch",
+    "--match-head-commit",
+    pull.head,
+    "--subject",
+    subject,
+    "--body",
+    body,
+    "--author-email",
+    allowedEmail(String(repository).split("/")[0]),
+  ];
 }
 
 export function decideBehind({ behindBy, noUpdate = false }) {
@@ -755,8 +786,7 @@ export async function runSafeMerge(options) {
     }
     if (dryRun) {
       log(
-        `[dry-run] would run: gh pr merge ${pr} --squash --admin --delete-branch ` +
-          `--match-head-commit ${pull.head}`,
+        `[dry-run] would run: gh ${mergeArgs(pr, pull, repository).join(" ")}`,
       );
       return { status: "dry-run", wouldMerge: true, head: pull.head };
     }
@@ -827,16 +857,7 @@ export async function runSafeMerge(options) {
 
     log(`merging PR #${pr} (squash) at ${pull.head.slice(0, 12)}`);
     try {
-      exec("gh", [
-        "pr",
-        "merge",
-        String(pr),
-        "--squash",
-        "--admin",
-        "--delete-branch",
-        "--match-head-commit",
-        pull.head,
-      ]);
+      exec("gh", mergeArgs(pr, pull, repository));
     } catch (error) {
       throw new Error(
         `gh pr merge failed (the head may have moved; re-run): ${error.message}`,

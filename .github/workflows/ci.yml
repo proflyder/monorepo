@@ -23,6 +23,7 @@ jobs:
       distribution: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
       pr_number: ${{ github.event.pull_request.number }}
       pr_title: ${{ github.event.pull_request.title }}
+      pr_body: ${{ github.event.pull_request.body }}
     secrets: inherit
 
   ci-ok:

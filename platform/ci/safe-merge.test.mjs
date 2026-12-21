@@ -1,7 +1,9 @@
+import { allowedEmail } from "../quality/commit_identity.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  squashMessage,
   CI_GLOBAL_PATHS,
   changedFiles,
   checkPull,
@@ -345,6 +347,12 @@ test("runs the happy path: up to date, ci green, squash merge by head", async ()
     "--delete-branch",
     "--match-head-commit",
     HEAD,
+    "--subject",
+    "Add a thing (#7)",
+    "--body",
+    "https://github.com/acme/home-lab/pull/7",
+    "--author-email",
+    allowedEmail("acme"),
   ]);
   const compare = calls.find((call) => String(call[2]).includes("/compare/"));
   assert.match(compare[2], new RegExp(`/compare/develop\\.\\.\\.${HEAD}$`));
@@ -363,7 +371,7 @@ test("updates a branch behind develop and waits for the new head", async () => {
   assert.equal(result.head, HEAD2);
   assert.ok(hasCall(calls, "pr", "update-branch"));
   const merge = calls.find((call) => call[1] === "pr" && call[2] === "merge");
-  assert.equal(merge[merge.length - 1], HEAD2);
+  assert.equal(merge[merge.indexOf("--match-head-commit") + 1], HEAD2);
   const compares = calls.filter((call) => String(call[2]).includes("/compare/"));
   assert.equal(compares.length, 3);
   assert.match(compares[1][2], new RegExp(`${HEAD2}$`));
@@ -383,7 +391,7 @@ test("disjoint develop commits merge on green ci-ok without refreshing the branc
   assert.equal(result.head, HEAD);
   assert.ok(!hasCall(calls, "pr", "update-branch"));
   const merge = calls.find((call) => call[1] === "pr" && call[2] === "merge");
-  assert.equal(merge[merge.length - 1], HEAD);
+  assert.equal(merge[merge.indexOf("--match-head-commit") + 1], HEAD);
   assert.ok(
     calls.some((call) => String(call[2]).includes(`/compare/${BASE_SHA}...develop`)),
   );
@@ -897,4 +905,10 @@ test("single mode still looks up the deploy run after merge", async () => {
   assert.equal(result.deployRun.databaseId, 5);
   assert.ok(hasCall(calls, "run", "list"));
   assert.ok(!hasCall(calls, "pr", "ready"));
+});
+
+test("the squash message carries no trailers and refuses an attributed title", () => {
+  const pull = { number: 7, head: HEAD, url: "https://x/pull/7", title: "Add a thing" };
+  assert.deepEqual(squashMessage(pull), { subject: "Add a thing (#7)", body: "https://x/pull/7" });
+  assert.throws(() => squashMessage({ ...pull, title: "Generated with a bot" }), /Generated with/);
 });
