@@ -8,9 +8,6 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Power::{
     DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, POWERBROADCAST_SETTING, PowerSettingRegisterNotification,
 };
-use windows::Win32::System::StationsAndDesktops::{
-    CloseDesktop, DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS, OpenInputDesktop,
-};
 use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
 use windows::Win32::UI::Shell::{
     QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
@@ -185,20 +182,6 @@ fn foreground_fullscreen() -> Option<Rect> {
     (busy || monitor.covered_by(&window)).then_some(monitor)
 }
 
-fn locked() -> bool {
-    let desk = unsafe {
-        OpenInputDesktop(
-            DESKTOP_CONTROL_FLAGS(0),
-            false,
-            DESKTOP_ACCESS_FLAGS(0x0100),
-        )
-    };
-    desk.map_or(true, |d| {
-        unsafe { CloseDesktop(d).ok() };
-        false
-    })
-}
-
 pub struct WinDesktop {
     target: Option<Target>,
     children: Vec<HWND>,
@@ -364,7 +347,7 @@ impl Desktop for WinDesktop {
             self.children.clear();
         }
         Status {
-            paused: locked() || DISPLAY_OFF.load(Ordering::Relaxed),
+            paused: crate::platform::session_locked() || DISPLAY_OFF.load(Ordering::Relaxed),
             covered: foreground_fullscreen().into_iter().collect(),
             rebuild,
         }

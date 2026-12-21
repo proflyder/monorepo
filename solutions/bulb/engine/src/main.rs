@@ -147,6 +147,11 @@ fn lock_once(config: &Config, out: Option<PathBuf>) -> anyhow::Result<()> {
         None => platform::lock_target(config.lockscreen.path.as_deref())
             .context("no place for the lock screen image")?,
     };
+    let touches_lock_screen = !matches!(target, platform::LockTarget::File(_));
+    if lockscreen::skip_refresh(touches_lock_screen, platform::session_locked()) {
+        logfile::say(lockscreen::SKIPPED_LOCKED);
+        return Ok(());
+    }
     let png = render_lock(config)?;
     let image = match &target {
         platform::LockTarget::File(p) => {
@@ -163,9 +168,7 @@ fn lock_once(config: &Config, out: Option<PathBuf>) -> anyhow::Result<()> {
         std::fs::remove_file(&image).ok();
         return Err(e);
     }
-    if !matches!(target, platform::LockTarget::File(_))
-        && let Some(dir) = image.parent()
-    {
+    if touches_lock_screen && let Some(dir) = image.parent() {
         lockscreen::prune_snapshots(dir, &image, lockscreen::KEEP_SNAPSHOTS)?;
     }
     logfile::say(&image.display().to_string());

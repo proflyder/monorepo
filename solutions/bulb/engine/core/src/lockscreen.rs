@@ -5,6 +5,8 @@ use std::time::Duration;
 pub const DEFAULT_MINUTES: u32 = 5;
 pub const FILE_NAME: &str = "lockscreen.png";
 pub const KEEP_SNAPSHOTS: usize = 2;
+pub const SKIPPED_LOCKED: &str = "lock screen refresh skipped: session locked";
+const WTS_SESSIONSTATE_LOCK: i32 = 0;
 const SNAPSHOT_PREFIX: &str = "lockscreen-";
 const SNAPSHOT_SUFFIX: &str = ".png";
 
@@ -48,6 +50,16 @@ impl Schedule {
             _ => Duration::ZERO,
         }
     }
+}
+
+#[must_use]
+pub fn session_locked_from(session_flags: Option<i32>, input_desktop_open: bool) -> bool {
+    session_flags == Some(WTS_SESSIONSTATE_LOCK) || !input_desktop_open
+}
+
+#[must_use]
+pub const fn skip_refresh(touches_lock_screen: bool, session_locked: bool) -> bool {
+    touches_lock_screen && session_locked
 }
 
 fn temp_name(target: &Path) -> PathBuf {
@@ -154,6 +166,13 @@ pub mod windows_lock {
         REG_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegGetValueW,
         RegOpenKeyExW, RegSetValueExW,
     };
+    use windows::Win32::System::RemoteDesktop::{
+        WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSFreeMemory, WTSINFOEXW,
+        WTSQuerySessionInformationW, WTSSessionInfoEx,
+    };
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS, OpenInputDesktop,
+    };
     use windows::core::{HSTRING, PCWSTR, w};
 
     pub const CSP_KEY: PCWSTR =
@@ -259,6 +278,51 @@ pub mod windows_lock {
             return Ok(());
         }
         status.ok()
+    }
+
+    const DESKTOP_SWITCHDESKTOP: u32 = 0x0100;
+
+    fn session_flags() -> Option<i32> {
+        let mut buffer = windows::core::PWSTR::null();
+        let mut size = 0u32;
+        unsafe {
+            WTSQuerySessionInformationW(
+                Some(WTS_CURRENT_SERVER_HANDLE),
+                WTS_CURRENT_SESSION,
+                WTSSessionInfoEx,
+                &raw mut buffer,
+                &raw mut size,
+            )
+        }
+        .ok()?;
+        if buffer.is_null() {
+            return None;
+        }
+        let flags = (size as usize >= size_of::<WTSINFOEXW>()).then(|| {
+            let info = unsafe { &*buffer.0.cast::<WTSINFOEXW>() };
+            (info.Level == 1).then_some(unsafe { info.Data.WTSInfoExLevel1.SessionFlags })
+        });
+        unsafe { WTSFreeMemory(buffer.0.cast()) };
+        flags.flatten()
+    }
+
+    fn input_desktop_open() -> bool {
+        let desk = unsafe {
+            OpenInputDesktop(
+                DESKTOP_CONTROL_FLAGS(0),
+                false,
+                DESKTOP_ACCESS_FLAGS(DESKTOP_SWITCHDESKTOP),
+            )
+        };
+        desk.is_ok_and(|d| {
+            unsafe { CloseDesktop(d).ok() };
+            true
+        })
+    }
+
+    #[must_use]
+    pub fn session_locked() -> bool {
+        super::session_locked_from(session_flags(), input_desktop_open())
     }
 
     pub fn set_user_image(path: &Path) -> windows::core::Result<()> {
@@ -371,6 +435,24 @@ mod tests {
         assert!(dir.join(snapshot_name(7)).exists());
         assert!(!dir.join(snapshot_name(6)).exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn wts_lock_flag_or_a_closed_input_desktop_means_locked() {
+        assert!(session_locked_from(Some(0), true));
+        assert!(!session_locked_from(Some(1), true));
+        assert!(!session_locked_from(Some(-1), true));
+        assert!(!session_locked_from(None, true));
+        assert!(session_locked_from(None, false));
+        assert!(session_locked_from(Some(1), false));
+    }
+
+    #[test]
+    fn refresh_is_skipped_only_when_it_would_touch_a_locked_lock_screen() {
+        assert!(skip_refresh(true, true));
+        assert!(!skip_refresh(true, false));
+        assert!(!skip_refresh(false, true));
+        assert!(!skip_refresh(false, false));
     }
 
     #[test]
