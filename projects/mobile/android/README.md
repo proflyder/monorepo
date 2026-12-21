@@ -22,7 +22,7 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   `home.v1.ScenarioService`) and **System** (home dashboard from `mcp-gateway`)
   are Settings entries; their routes and deep links are unchanged.
 - Assistant instances: the server directory `GET /v1/instances` (id and
-  title per instance, e.g. «Личный | Рабочий») drives a
+  title per instance, e.g. "Personal | Work") drives a
   switcher (pill tabs over a swipeable pager on the chat list, one page and
   list per instance; the same pill tabs on the assistant panel overview),
   shown only with more than one instance. The choice lives in
@@ -111,7 +111,7 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   when notifications are allowed. No foreground service: the session only
   mirrors server state; the notification times out after 10 minutes only while
   playing (a paused notification has no timeout).
-- **Music UI**: the **Music** tab is the Bulb «Перелив» hero
+- **Music UI**: the **Music** tab is the Bulb Tide hero
   ([`solutions/bulb/android`](../../../solutions/bulb/android)) or the
   loading/not-configured/unavailable/idle/offline message. The shared mini
   player (artwork, title, play/pause, next) sits above the bottom navigation
@@ -123,7 +123,7 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   share one `MusicViewModel` and one `PlayerSheetState` (`MusicUiState.sheet`
   is the single source of truth; sheet callbacks only dispatch intents), so
   state survives opening and closing the overlay and switching tabs. A 404 or
-  `not_found` from the player endpoint is the «not configured» state.
+  `not_found` from the player endpoint is the "not configured" state.
 - **Bulb input**: the phone never receives PCM or the station audio stream.
   The scene is an external-features session (`Motion.external()`, Bulb C ABI
   `bulb_create(0,0)`). While the track is playing and the hero is visible,
@@ -143,7 +143,7 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   features drive the scene through `Motion.controls`; a tick without a frame
   calls `Motion.gap()`. Everything after that lives in the Bulb core, the same
   code the Wallpaper Engine wallpaper runs
-  ([13-unified](../../../solutions/bulb/13-unified.md)): AGC, adaptive beats
+  ([Bulb design](../../../solutions/bulb/DESIGN.md#one-behaviour-on-every-surface)): AGC, adaptive beats
   and accents, the size pulse, a 0.5 s hold without events, a 1.4 s fade into
   the per-track ambient motion, the palette and its hue rotation. The app only
   sends the track (`title|artist|album`, playing, volume) and the artwork
@@ -162,8 +162,7 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   or stopping closes the timeline/Motion and `BulbLayer` on the GL thread
   before pausing the surface; recreating them happens on the GL thread again.
   Without GLES 3 or when the JNI library cannot load (Robolectric, old
-  devices) the static poster keeps the theme tint. See the [Bulb README](../../../solutions/bulb/README.md)
-  and [Android notes](../../../solutions/bulb/README.md#android).
+  devices) the static poster keeps the theme tint. See the [Bulb README](../../../solutions/bulb/README.md#android-and-the-station-feature-stream).
 
 ## App chrome
 
@@ -267,6 +266,7 @@ adb install -r bazel-bin/projects/mobile/android/app/app.apk
   | `PublicInImpl` | top-level declarations in `*/impl/src/main/` are `internal`/`private` (exceptions: [Metro and internal](#metro-and-internal)) |
   | `NoDirectStateWrite` | a `BaseViewModel` changes state only through `updateState` |
   | `NoUiOwnedControlState` | UI never flips `isChecked`/`isSelected`/`toggle()` itself |
+  | `NoCodeLayoutManager` | layout managers are declared in XML, except a grid that installs a `SpanSizeLookup` |
 
 - **Zero warnings.** Building the app and `android_tests` must not print
   `warning:` from first-party code, resources, manifests or rules (`warn =
@@ -919,7 +919,7 @@ navigate by route string, not by an impl destination.
   phone. The DataStore key stays `push_device_id`; the VPN profile uses the
   same id. Registration (`POST /v1/push/devices` on the scheduler URL) is
   reactive on token, server, name and version, plus every 24 h.
-  «Update registration» re-requests a missing FCM token (a failed fetch at
+  "Update registration" re-requests a missing FCM token (a failed fetch at
   start is not final) and reports a typed result: no FCM token, server or
   token not set, or the server failure text; never a generic error.
 - **Call foreground service** claims `phoneCall|microphone` (microphone only
@@ -927,12 +927,12 @@ navigate by route string, not by an impl destination.
   microphone is cut once the call screen stops, e.g. when the proximity
   sensor blanks it. The proximity lock is held only on the earpiece route.
   If Telecom refuses the self-managed connection, the call is placed
-  directly instead of hanging in «Dialing».
+  directly instead of hanging in "Dialing".
 - **Call screen closing.** The screen closes on `IDLE` only after the call
   it started has left `IDLE` at least once. The decision is made in a single
   collector of the controller state, reading the current flags directly; it
   must not come out of the `combine` that renders the screen: `combine` may
-  deliver the cleared «awaiting start» flag before its own copy of `DIALING`
+  deliver the cleared "awaiting start" flag before its own copy of `DIALING`
   and then judge a stale `IDLE`, which closed the screen ~40 ms after start.
 - **Find phone.** A high-priority FCM data message is the case Android allows
   a killed app to start a foreground service from. The ring uses

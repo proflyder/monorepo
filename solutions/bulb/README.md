@@ -1,149 +1,137 @@
-# Bulb · библиотека визуализации музыки
+# Bulb
 
-**Рабочая сборка 0.3.2 · 18.12.2026 · спецификация 0.2**
+Bulb is a music visualizer library. It takes PCM or ten precomputed features per 10 ms and draws one scene: a translucent drop whose edge is pressed in by low hits and whose inner fold carries the light. The first material is Tide (`shaders/tide.wgsl`, called «Перелив» in the Russian UI); Ribbon (`shaders/ribbon.wgsl`) is a second material that proves new shapes plug in without touching analysis. One Rust core drives every surface: the Android Music tab, the native wallpaper engine, the Wallpaper Engine web wallpaper, the browser player and the Windows test host.
 
-Начать с [обзора версии и интеграции](RELEASE-0.3.md), плеера (`dist/Bulb-Player.html` после `CARGO_TARGET_DIR=target node build.cjs` из `solutions/bulb`; PowerShell однократно: `cmd /c "set CARGO_TARGET_DIR=target&& node build.cjs"`) и [инструкции](IMPLEMENTATION.md). Есть общее Rust-ядро, автономный браузерный плеер, Windows-хост и интерфейс C. Состояние реализации и фактические ограничения описаны в инструкции. Ниже сохранены проектные цели. [Замеры GPU](GPU-RESULTS.md) · [Проверка аудио](AUDIO-RESULTS.md).
+Source version 0.3.2. Design rules and why they were chosen: [DESIGN.md](DESIGN.md). Decision log: [DECISIONS.md](DECISIONS.md). Measurements: [RESULTS.md](RESULTS.md). Art target (a still, not a frame of the renderer): [concept.png](concept.png).
 
-**Разрешение задаёт хост.** По умолчанию каждый пиксель выхода, включая 8K и 16K, вычисляется в родной сетке. Для каждого вида отдельно можно менять renderScale без перезапуска музыки. [Размеры, тайлы и приёмка](12-resolution.md).
-
-![Перелив, художественный ориентир](concept.png)
-
-**Перелив** — первый образ библиотеки. Звук вдавливает край прозрачной капли, бежит по складке внутри и постепенно меняет цвет её изнанки. Два удара через 180 мс встречаются в одной световой дуге через 280 мс от первого. Это контрольный жест, который можно проверить по кадрам. На протяжённом вокале или струнных зритель видит, как плёнка разворачивается даже между ударами.
-
-**Bulb** — рабочее название самой библиотеки. Она принимает звук или уже рассчитанные признаки. Отдаёт готовый виджет, прозрачный слой на совместимом устройстве или данные для собственной графики приложения. Один анализ может вести несколько независимых сцен и экранов. Палитра, фон, прозрачность, движение, эффекты, плавность и связь с музыкой изменяются во время работы.
-
-### С чего начать
-
-* Для знакомства открыть [концепт крупно](concept.png) и прочитать [художественное задание](03-direction.md). Изображение задаёт материал, оно не является кадром работающей библиотеки.
-* Для передачи разработчику начать с [первой задачи и 12-секундного этюда](10-handoff.md), [контракта библиотеки](06-library.md) и [обязательных проверок производительности](09-performance.md).
-* Для изменения решений вести [журнал](11-decisions.md). Наблюдения, внешние исследования, авторские гипотезы и ещё не измеренные цели разделены.
-
-### Навигация
-
-| Документ | На какой вопрос отвечает |
-|---|---|
-| [01. Записи](01-recordings.md) · [CSV](measurements.csv) | Что происходит в трёх роликах и как меняется связь яркости со звуком |
-| [02. Восприятие](02-evidence.md) | Что известно об интересе, синхронности и утомлении. Как проверить предпочтение |
-| [03. Художественное задание](03-direction.md) | Почему капля, как выглядит движение, где разместить объект и какие есть альтернативы |
-| [04. Источники](04-platforms.md) | Как получить выбранный звук, трек и обложку на Windows и Android. Что делать без доступа |
-| [05. Звук](05-audio.md) | Форматы, часы, спектр, события, тишина, тесты детектора |
-| [06. Библиотека](06-library.md) | Модули, владение, версии, Rust, C ABI, Kotlin, сайт, проектор и точки расширения |
-| [07. Настройка](07-configuration.md) | Параметры, пресеты, связи, горячие изменения и второй тип анимации |
-| [08. Движение и свет](08-motion-render.md) | Математика контрольного жеста, материал, оптическая глубина и прозрачность |
-| [09. Производительность](09-performance.md) | Бюджеты, 1440p180, 4K, мобильный нагрев, энергия, проверка качества |
-| [10. Передача в разработку](10-handoff.md) | Первое задание, контрольные времена, порядок работ, результаты и критерии |
-| [11. Журнал](11-decisions.md) | Что принято, чем обосновано и что ещё предстоит доказать |
-| [12. Разрешение](12-resolution.md) | Как динамически менять масштаб и обеспечить нативную детализацию вплоть до 16K |
-| [13. Одно поведение](13-unified.md) | Общий слой ядра для всех поверхностей: AGC, удары, палитры, обрывы данных, отражения, тесты соответствия |
-| [14. HUD на обоях](14-wallpaper-hud.md) | Часы, погода и HUD домашней инфраструктуры по краям обоев WE, один вызов `/v1/system/hud` |
-| [Нативные обои](engine/README.md) | `bulb-engine` на wgpu: тот же рендер и HUD без браузера, снимок в PNG |
-| [Обои Wallpaper Engine](wallpaper/README.md) | Сборка, установка, свойства, история v1→v3, что осталось |
-
-### Три условия выпуска
-
-1. **Честный источник.** Выделенная дорожка даёт лучший контроль. Выбор приложения может включать другие звуки этого же приложения. При недоступном PCM не изображать попадание в такт по метаданным.
-2. **Одинаковая пластика.** Частота показа, число подключённых дисплеев и тип хоста не меняют музыкальное время. Новая форма подключается отдельным модулем.
-3. **Сохранение качества.** Бюджет ресурсов проверяется при заказанном физическом размере, частоте, прозрачности и полном наборе эффектов. Нарушение требуется измерить и исправить. Скрытое упрощение не принимается.
-
-Плановые показатели из 09 остаются требованиями. Измерена часть из них. Файлы 01–12 сохраняют исходный контекст проектирования.
-
-
-
-
-
-
-
-## В монорепозитории
-
-Bulb живёт в `solutions/bulb`: переиспользуемое решение без привязки к проекту. Документы 01–12, выпуски и замеры лежат рядом с кодом в исходном виде. Снимок старой презентации — `generated/Bulb.html` (собранный бандл), сторонний `marked` — `presentation/vendor/`.
-
-| Часть | Сборка | CI |
+| Part | Build | CI |
 |---|---|---|
-| Rust-ядро (`src/`, `Cargo.toml`) | член корневого Cargo workspace; Bazel `//solutions/bulb:bulb`, staticlib `:bulb_static`, C-заголовок `:c_api` | юнит `bulb`: `unit_tests`, `motion_tests`, `conformance_tests` (golden-фикстуры), `abi_test` (`tests/abi.c` против staticlib), `clippy`, `rustfmt` |
-| Android (`android/`) | `//solutions/bulb/android:bulb` — `android_library` с `Motion`, `BulbLayer`, GLSL в `assets/bulb/` и JNI `libbulb_bridge.so` | юнит `bulb-android`: `jni_test` (ELF arm64-v8a и x86_64, экспорт JNI), `apk_test` (фикстура APK) |
-| Web (`web/`, `build.cjs`, `tests/*.cjs`) | вручную, см. ниже | не входит |
-| Обои WE (`wallpaper/`) | `node wallpaper/build.cjs`, см. [README](wallpaper/README.md) | не входит; `tests/conformance.cjs` локально |
-| Нативные обои (`engine/`) | `//solutions/bulb/engine:bulb-engine`, см. [README](engine/README.md) | юнит `bulb-engine`: `unit_tests`, `snapshot_test` (пропуск без GPU), `clippy`, `rustfmt`, компиляция под Windows |
-| Windows-хост (`native/`) | отдельный Cargo-проект со своим `Cargo.lock`, исключён из workspace | не входит |
-
-### Android и поток признаков станции
-
-Музыкальная вкладка приложения `projects/mobile/android` показывает Bulb «Перелив» как hero и подключает `//solutions/bulb/android:bulb`. Поток признаков идёт со станции: Pulsar `pulsar-motion` считает 10 признаков на шаг 10 мс через `bulb::audio::Analyzer` из PCM Sendspin до программной громкости и отдаёт `GET /v1/motion` (порт 8929); `ha-control` из `solutions/ha-bridge` ретранслирует его как `GET /v1/player/motion` с типом `application/x-bulb-motion`; Android принимает пакеты (`MotionFrames`) и подаёт их в `Motion.external()` (`bulb_create(0,0)`); на тике без кадра вызывается `bulb_gap`. Обложка уходит в ядро пикселями 48×48, палитру, удержание и ambient считает ядро ([13-unified](13-unified.md)). Подробности интеграции — [projects/mobile/android/README.md](../../projects/mobile/android/README.md), протокол — [pulsar-motion](../../projects/station/pulsar/docs/architecture.md#pulsar-motion).
-
-Проверки локально:
+| Rust core (`src/`, `Cargo.toml`) | root Cargo workspace member; Bazel `//solutions/bulb:bulb`, staticlib `:bulb_static`, header `:c_api` | unit `bulb`: `unit_tests`, `motion_tests`, `conformance_tests`, `abi_test` (`tests/abi.c` against the staticlib), `clippy`, `rustfmt` |
+| Android (`android/`) | `//solutions/bulb/android:bulb`: `Motion`, `BulbLayer`, GLSL in `assets/bulb/`, JNI `libbulb_bridge.so` | unit `bulb-android`: `jni_test`, `apk_test` |
+| Native wallpaper (`engine/`) | `//solutions/bulb/engine:bulb-engine`, see [engine/README.md](engine/README.md) | unit `bulb-engine` |
+| Web (`web/`, `build.cjs`, `tests/*.cjs`) | manual, below | none |
+| Wallpaper Engine (`wallpaper/`) | `node wallpaper/build.cjs`, see [wallpaper/README.md](wallpaper/README.md) | none |
+| Windows test host (`native/`) | separate Cargo project with its own `Cargo.lock`, excluded from the workspace | none |
 
 ```sh
 mise run test bulb
 mise run test bulb-android
+cargo test -p bulb --locked
 ```
 
-CI запускает только Bazel-цели `bulb` и `bulb-android`; браузерные `tests/*.cjs`, Windows-хост, физический Android и запись демо остаются локальными — см. [инструкцию](IMPLEMENTATION.md).
+CI never runs the browser tests, the Windows host, a physical Android device or GPU benchmarks.
 
-### Android
+## Android and the station feature stream
 
-Приложение подключает `//solutions/bulb/android:bulb` в `deps`. JNI-библиотека собирается из исходников: Rust-ядро — staticlib под `aarch64-linux-android`/`x86_64-linux-android` (`rules_rust`), `src/main/cpp/bridge.c` линкуется NDK из `MODULE.bazel` (`rules_android_ndk`) в `libbulb_bridge.so` с выравниванием страниц 16 КБ и скрытыми символами Rust. Готовые `.a` в репозиторий не кладутся. В host-конфигурации (без `--config=android`) библиотека отдаёт только Kotlin и шейдеры, `.so` добавляется при сборке APK под ABI из `--android_platforms` (сейчас только `arm64-v8a`).
+The phone never gets PCM. Pulsar's `pulsar-motion` runs `bulb::audio::Analyzer` on the Sendspin PCM before software volume and serves ten features per 10 ms on `GET /v1/motion` (port 8929). `ha-control` in `solutions/ha-bridge` relays it as `GET /v1/player/motion` (`application/x-bulb-motion`). The app buffers frames (`MotionFrames`), feeds them to `Motion.external()` (`bulb_create(0,0)`) and calls `bulb_gap` on a tick without a frame. It also sends the track key and 48×48 artwork pixels; palette, hold and ambient motion are computed in the core. App side: [projects/mobile/android/README.md](../../projects/mobile/android/README.md); protocol: [pulsar-motion](../../projects/station/pulsar/docs/architecture.md#pulsar-motion).
 
-`android/BulbView.kt` (WebView-виджет) в Bazel-цель не входит: ему нужен `Bulb-View.html` из web-сборки в assets. Gradle-обвязка (`build.gradle.kts`, `src/main/cpp/CMakeLists.txt`, `android.ps1`, `package.ps1`) сохранена для сборки вне монорепозитория; `android.ps1` кладёт staticlib в `android/prebuilt/` (каталог игнорируется Git), ожидая локальный `target/<triple>/release/libbulb.a` и собранный `dist/` — в монорепо ему нужен `CARGO_TARGET_DIR=target` (PowerShell: `cmd /c "set CARGO_TARGET_DIR=target&& powershell -NoProfile -File android.ps1"` из `solutions/bulb`). `package.ps1` только упаковывает готовые `dist/`, локальный `target/release` (`bulb.dll`, `libbulb.dll.a`), отдельный `native/target/release/bulb-native.exe` и `android/prebuilt`, сам ничего не собирает; демо-медиа и AAR в архив не входят (подробности в [инструкции](IMPLEMENTATION.md)).
+The JNI library is built from source: the core as a staticlib for `aarch64-linux-android` and `x86_64-linux-android` (`rules_rust`), linked with `src/main/cpp/bridge.c` by the NDK from `MODULE.bazel` into `libbulb_bridge.so` with 16 KB page alignment and hidden Rust symbols (`-Wl,-z,max-page-size=16384`, `-Wl,--exclude-libs,ALL`). No prebuilt `.a` lives in Git. Without `--config=android` the target only carries Kotlin and shaders; the `.so` joins the APK for the ABIs in `--android_platforms` (today `arm64-v8a`). `jni_test` checks ELF machine 183/62 and the exported `Java_app_bulb_Motion_*` symbols; `apk_test` checks the fixture APK contents. Neither runs on a device.
 
-### Web
+`android/BulbView.kt` (WebView widget) is not in the Bazel target: it needs `Bulb-View.html` from the web build. The Gradle files, `android.ps1` and `package.ps1` are kept for building outside the monorepo; both scripts expect a local `solutions/bulb/target`, so run them with `CARGO_TARGET_DIR=target`. `package.ps1` only packs files that already exist and fails if one is missing.
 
-Сборка Web в монорепо из `solutions/bulb`: при подготовленных внешних требованиях прежней среды (цель `wasm32-unknown-unknown` из `rust-toolchain.toml`, `naga-cli` 31.0.1; для тестов `playwright-core@1.66.0` и Chrome; установка вне этой инструкции) выполнить `CARGO_TARGET_DIR=target node build.cjs`, PowerShell однократно: `cmd /c "set CARGO_TARGET_DIR=target&& node build.cjs"`. Команда собирает `dist/` (плеер, `bulb.mjs`, `Bulb-View.html`, GLSL). Переменная обязательна на этой команде: в монорепо Cargo по умолчанию пишет wasm в корневой `target/`, а `build.cjs` читает `solutions/bulb/target/wasm32-unknown-unknown/release/bulb.wasm`. Браузерные тесты `tests/*.cjs` запускаются вручную по [инструкции](IMPLEMENTATION.md); `dist/` игнорируется Git. После изменения `shaders/*.wgsl` пересобрать и скопировать GLSL из `dist/` в `android/src/main/assets/bulb/`. Эти файлы — единственная сгенерированная копия GLSL в Git: из неё же собираются обои. Вывод `naga-cli` 31.0.1 и crate `naga` 31.0.1 (`back::glsl`, ES 300, опции по умолчанию) совпадает побайтно.
+## Web
 
-### Отличия от исходной копии
+From `solutions/bulb`, with the `wasm32-unknown-unknown` target and `naga-cli` 31.0.1 installed:
 
-* `Cargo.toml` наследует лицензию и линты workspace и добавляет `staticlib` к типам крейта. Собственный `[profile.release]` убран: Cargo применяет профили только из корня workspace, поэтому действует корневой (`lto = "thin"`, `panic = "unwind"`). Собственный `Cargo.lock` ядра заменён корневым.
-* Правки clippy (`-Dwarnings` с линтами workspace) без изменения поведения: тесты ядра проходят.
-* Комментарии из кода перенесены в «Заметки к коду».
+```sh
+CARGO_TARGET_DIR=target node build.cjs
+```
 
-## Заметки к коду
+PowerShell: `cmd /c "set CARGO_TARGET_DIR=target&& node build.cjs"`. The variable is required: Cargo in the monorepo writes to the root `target/`, while `build.cjs` reads `solutions/bulb/target/wasm32-unknown-unknown/release/bulb.wasm`. Output goes to `dist/` (ignored by Git): `Bulb-Player.html` (offline player), `Bulb-View.html` (transparent widget for a WebView), `bulb.mjs` (ES module with embedded Wasm and GLSL), compiled GLSL.
 
-Пояснения, которые раньше жили в комментариях исходников. В коде монорепозитория комментариев нет (`AGENTS.md`).
+After changing `shaders/*.wgsl`, rebuild and copy the GLSL from `dist/` into `android/src/main/assets/bulb/`. That directory is the only generated GLSL in Git, and the wallpaper build reads it too. `naga-cli` 31.0.1 and the `naga` 31.0.1 crate (`back::glsl`, ES 300, default options) produce identical bytes.
 
-### Rust-ядро (`src/`)
+Browser checks (need `playwright-core@1.66.0` and Chrome; they test software WebGL2 output, not display frames):
 
-* `lib.rs` — платформенно-независимый движок движения; единицы — секунды и линейные доли. `Scene::push` вызывать ровно раз на 10 мс, а не на каждый кадр дисплея; уровень — нормализованный абсолютный уровень источника после source gain или от хоста. `MIN_DRIVE`/`slope` — отношение начальной крутизны к исходной линейной: одна рациональная кривая без изломов, k = 1 даёт ровно линейную зависимость. Сглаживание идёт на частоте аудиошага, не в `render()`, с фиксированными постоянными 12/32 шага. Локальные опорные уровни сохраняют контраст на компрессированных записях. Фразировка ударных смещает течение с инерцией: интегрируется затухающий импульс, чтобы новая атака не дёргала ориентацию. Задний слой переносится по собственным часам от спектрального потока. `sample` только читает: для интерполяции передавать кадр `ceil(t*100)`. Активные хвосты удерживаются все, для попиксельного расчёта выбираются восемь. Вращение палитры вокруг нейтральной оси — один раз на вид; перед каждым вызовом восстанавливать базовые тройки RGB, серая ось неподвижна.
-* `audio.rs` — каузальный анализ стерео PCM, шаг 10 мс, без аллокаций в `push`/`hop`. При разрывах потока анализатор пересоздаётся, тайминг и маршрутизация — забота хоста. Один комплексный FFT от L+iR: противоположные бины гасят перекрёстные члены даже для противофазного стерео; у периодического окна Ханна сумма квадратов 3N/8. Мощности интегрируются с дробными граничными бинами, включая полосы уже одного бина (частоты в единицах бинов). Сетка темпа (фаза в циклах, период в шагах) только рекомендательная: детектор ударов её не ждёт, и сетка не порождает ударов. Пики лагов оцениваются по нормированной на перекрытие корреляции, фаза подгоняется с допуском ±30 мс; при конкуренции гармоник предпочитается текущий период. Вход — номинальные 44,1/48 кГц, моно дублируется в L/R. Фазу игнорировать при уверенности < 0,65. `level()` — абсолютный уровень последнего шага, независимый от адаптивной опоры; абсолютные dBFS с запасом для компрессированных мастеров. Порядок признаков: low, body, air, energy, tone, brightness, flux, impact, accent, section. Бочка 500 мс с затуханием 45 мс может провести ровно 180 мс ниже гейта: сетка скрывается сразу, но свидетельства интервалов сохраняются на паузах короче секунды, синтетических ударов нет. В тестовом сигнале индекс фазовой модуляции 8/6 даёт 440 ± 8 Гц при шести циклах в секунду.
-* `ffi.rs` — интерфейс только для данных; сессия принадлежит создавшему её потоку. Контракты `unsafe`: `bulb_pcm` — `src` читаем, выровнен, float32, `frames * channels` значений; `bulb_controls` — 10 выровненных float; `bulb_latest` — выходные массивы выровнены, валидны и не перекрываются; `bulb_sample` — запись 64 выровненных float.
-* `study.rs` — сценарий входов из `10-handoff.md`; метки кадров — правые границы.
-* `wasm.rs` — плоский мост Wasm: каждый экземпляр владеет своими буферами, указатели в JS не отдаются.
+| Test | Checks |
+|---|---|
+| `tests/player.cjs [files...]` | repeat frame at 1.06 s, change at 2.78 s, alpha at 9.5 s, event boundaries, seeking |
+| `tests/widget.cjs` | style export/import, old styles get `optics=1` and `slope=9`, invalid values rejected without partial apply, 44.1/48 kHz PCM |
+| `tests/curve.cjs` | response curve for `k = 1, 5, 9, 20`, reset to 9, writes `dist/Response.png` |
+| `tests/volume.cjs` | mute and back, pause, digital gain, 1–100 response |
+| `tests/tracks.cjs` | streamed and precomputed poses match, palette angles |
+| `tests/disc.cjs` | 24-triangle disc against the full-screen `reference.vert`, at most 4/255 apart, nothing changes outside the circle |
+| `tests/light.cjs` | 2×2400 frames: mean RGBA change per frame under 5%, outer field under 3%, transparent border |
+| `tests/rays.cjs` | extra alpha 22 px outside the edge in 360 directions; each direction against its neighbours at ±2°, peak at most 8/255 |
+| `tests/stress.cjs` | 6000 `BulbView` updates without WebGL errors or context loss |
+| `tests/conformance.cjs` | the wallpaper/web Wasm against the golden fixtures |
 
-### C ABI (`include/bulb.h`)
+`bulb.mjs`: `createBulb(canvas)` resolves to a WebGL2 instance that owns the canvas context; `createAnalyzer(rate)` runs in a Worker. Feed `pushFeatures(features, level)` per step and call `renderLive(fraction)` per display frame, or pass a whole track with `setTrack(frames, levels)` and call `render(seconds)`. Wallpaper Engine input is `pushSpectrum(bands128)` plus `step()` every 10 ms and `pushGap()` for a missing frame. The widget switches to idle after 130 ms without input.
 
-ABI 1. Сериализовать вызовы на создавшем потоке; в `bulb_pcm` и `bulb_sample` нет аллокаций. Ошибки: −1 неверные аргументы, −2 устаревший или чужой дескриптор, −3 время вне истории. Массивы указанной длины и выравнивания, время отсчитывается от reset.
+## Integration contract
 
-* `bulb_create` — 44100 или 48000 Гц, моно или стерео; `(0,0)` принимает только внешние признаки. Ноль — ошибка. Не больше 16 сессий на поток.
-* `bulb_source_gain` — только для входа до регулятора громкости, 0..1, сохраняется через reset; для PCM после громкости оставить 1. Индекс 2 выхода `bulb_sample` — интерполированная сила движения 0,01..1,00.
-* `bulb_controls` — один вызов на 10 мс: low, body, air, energy, tone, brightness, flux, impact, accent, section.
-* `bulb_sample` — последний шаг и 50 предыдущих; время не позже `tick*10000` мкс. 256 байт копируются в binding 0 `shaders/tide.wgsl`.
+Every host turns its source into one frame of ten values in 0..1, in this order: low, body, air, energy, tone, brightness, flux, impact, accent, section. Everything after that (AGC, beats, palette, gaps, ambient) is the core, so all surfaces behave the same on the same music; see [DESIGN.md](DESIGN.md#one-behaviour-on-every-surface).
 
-### Шейдеры
+- **Rust.** After each `Some(v)` from `Analyzer::push`, call `scene.push_level(v, analyzer.level())`. External features without a level go through `scene.push(v)`. A tick without data is `scene.gap()`. Push every 10 ms, silence included, or the core clock stops. Track and loudness: `set_track`; artwork: `set_artwork`; explicit palette: `set_palette`; style: `look`.
+- **C ABI 2** (`include/bulb.h`, `bulb_abi_version() == 2`). Serialize calls on the thread that created the session; at most 16 sessions per thread; `bulb_pcm` and `bulb_sample` never allocate. Errors: −1 bad arguments, −2 stale or foreign handle, −3 time outside history, −4 grey artwork (palette unchanged). `bulb_create(rate, channels)` takes 44100/48000 Hz, mono or stereo; `(0,0)` accepts only `bulb_controls`. `bulb_source_gain` (0..1, survives reset) is only for PCM taken before the volume control; leave it at 1 when the PCM already has volume applied. `bulb_latest` returns the last step only, so events between two reads are lost; `bulb_sample` reaches the last step and the 50 before it. There is no symbol for `slope`; C, Android and the Windows host use 9.
+- **Android.** Create, feed, sample and close `Motion` on one dedicated thread (sessions are thread-local), then hand snapshots to the GL thread. One `BulbLayer` per GLES 3 context; the host owns the framebuffer, viewport, clear and GL state restore. `BulbLayer.spill` draws the reflection pass from `Motion.spill`. The palette is written by the core; the host does not touch those slots.
+- **Windows host / wgpu.** `native` exposes `Layer::new(device, format, Material::Tide | Material::Ribbon)` for a shared wgpu 24 device: one layer per independent view, one encode per layer between submits, `Bgra8Unorm` or `Rgba8Unorm`, SDR, premultiplied alpha. The host owns the device, targets, submit order and device loss.
 
-* `shaders/tide.wgsl` — один источник для wgpu и WebGL2 (через Naga); цвета кодируются для дисплея на выходе. 24 треугольника описывают оптическую опору; аналитическая плёнка и сглаживание от этого не меняются, `vs_main` остаётся для хостов с тремя вершинами. Колокол на единичной окружности не даёт плеча там, где вмятина встречает плёнку. Широкие световые пятна скользят по поверхности, их касательный и нормальный размеры независимы, без угловых спиц и линейных примитивов. Два противоположных локальных вихря сгибают непрерывную мембрану в поворачивающуюся складку. Изнанка смещается гребнем и заворачивается внутрь у обоих остриёв. Подводная каустика катится по широкой грани между ударами.
-* `shaders/ribbon.wgsl` — альтернативный материал «Лента», не зависит от формы первой сцены и источника звука.
+### Snapshot block (256 bytes)
+
+Sixteen `vec4<f32>`. `bulb_sample` and `Scene::sample` return it; it is binding 0 of `tide.wgsl`.
+
+| vec4 | Floats | Content |
+|---|---|---|
+| 0 | 0–3 | aspect, flow phase, smoothed response 0.01–1.00 (Web multiplies by intensity), alpha (1 in the core; Web multiplies by opacity) |
+| 1 | 4–7 | low, body, air, energy |
+| 2 | 8–11 | tone, brightness, section × drive, high accent |
+| 3 | 12–15 | left and right entry envelopes, trail weight, palette angle (rad) |
+| 4–10 | 16–43 | up to seven trails: position along the path, strength, direction, width |
+| 11 | 44–47 | size pulse, 0 (so the trail loop skips it), reflections strength, unused |
+| 12–14 | 48–59 | cold, warm and middle colours in display-encoded 0..1; the `w` slots carry low, mid and high deltas |
+| 15 | 60–63 | rays code 0.5 + 0.5 × rays, glow, clarity (all from `Look`), far-layer phase |
+
+`bulb_spill` copies the block, writes `cx, cy, radius, aspect` (target NDC, radius in half-heights) into vec4 4 and zeroes vec4 5–10.
+
+## Windows test host (`native/`)
+
+A standalone Windows x64 player on the same core and `tide.wgsl`, with wgpu 24.0.5 and winit 0.30.12 pinned in `native/Cargo.lock`. Build from the repository root with the `x86_64-pc-windows-gnu` target and GNU binutils (`dlltool`, `as`) on `PATH`; output goes to `solutions/bulb/native/target/`, not the root `target/`.
+
+```powershell
+cargo build --release --locked --manifest-path solutions/bulb/native/Cargo.toml
+.\solutions\bulb\native\target\release\bulb-native.exe --smoke
+.\solutions\bulb\native\target\release\bulb-native.exe --bench
+.\solutions\bulb\native\target\release\bulb-native.exe --pid 1234
+.\solutions\bulb\native\target\release\bulb-native.exe "C:\Music\track.wav"
+```
+
+No argument plays the silent 12-second étude (`src/study.rs`) in a loop. A WAV (mono or stereo, 44.1/48 kHz, up to 10 minutes) is decoded into RAM, about 22 MiB per minute at 48 kHz. `--pid` captures the process tree through Windows process loopback; there is no fallback to the endpoint or the microphone, all sounds of that tree arrive together, and after 40 ms without packets analysis continues on zeros. `--smoke` checks the native path and two non-native scales and is the only mode that reads frames back. `--bench` times the off-screen pass with GPU timestamps; it is not FPS, display latency or DSP cost. Keys: F11 fullscreen, Esc quit, `+`/`−` scale by 25 points within 25–200%, `0` back to 100%.
+
+At 100% the scene draws straight into the surface. At other scales an extra texture is recreated only when size or scale changes; upscaling is bilinear, downscaling averages area in linear RGB (`resample.wgsl`).
+
+## Code notes
+
+### Core (`src/`)
+
+- `lib.rs`: call `Scene::push` exactly once per 10 ms, never per display frame. Smoothing runs at the audio step rate with fixed 12/32-step constants, not in `render()`. `slope` is the ratio of the initial slope to the linear one: one rational curve without a knee, k = 1 is exactly linear. Local reference levels keep contrast on compressed masters. Drum phrasing shifts the flow through a decaying integrated impulse, so a new attack does not jerk the orientation. The back layer moves on its own clock driven by spectral flux. `sample` only reads: for interpolation pass the frame `ceil(t*100)`. All live trails are kept; the eight strongest go to the pixel shader. Palette hue rotates around the neutral axis once per view; restore the base RGB triples before every call so grey stays grey.
+- `audio.rs`: causal stereo analysis, 10 ms step, no allocation in `push`/`hop`. The host recreates the analyzer on stream breaks. One complex FFT of L+iR: opposite bins cancel the cross terms, so anti-phase stereo bass survives; the periodic Hann window has a square sum of 3N/8. Band powers integrate fractional edge bins, including bands narrower than one bin. The tempo grid (phase in cycles, period in steps) is advisory: the beat detector never waits for it and it never creates beats. Lag peaks use overlap-normalised correlation, phase is fitted within ±30 ms, and the current period wins between competing harmonics. Ignore phase below confidence 0.65. `level()` is the absolute level of the last step, independent of the adaptive reference. A 500 ms kick with a 45 ms decay spends exactly 180 ms below the gate: the grid hides at once, but interval evidence survives pauses under one second.
+- `ffi.rs`: data-only interface. `unsafe` contracts: `bulb_pcm` reads `frames * channels` aligned floats; `bulb_controls` reads 10; `bulb_latest` writes into aligned, valid, non-overlapping arrays; `bulb_sample` writes 64 aligned floats.
+- `study.rs`: the 12-second test étude; frame stamps are right edges.
+- `wasm.rs`: flat Wasm bridge; each instance owns its buffers and no pointer reaches JS.
+
+### Shaders
+
+- `tide.wgsl` is the single source for wgpu and, through Naga, WebGL2; colours are display-encoded on output. 24 triangles around the circle bound the work; the analytic film and anti-aliasing do not depend on them, and `vs_main` stays for hosts that draw three vertices. A bell on the unit circle avoids a shoulder where a dent meets the film. Broad light patches slide over the surface with independent tangent and normal sizes, so there are no angular spokes or line primitives. Two opposite local vortices bend the membrane into a turning fold.
+- `ribbon.wgsl` does not depend on the drop shape or the audio source.
+- `spill.wgsl` is the background light pass, separate from `tide.wgsl` because the drop is scissored to its square while the wallpaper needs the whole screen.
 
 ### Android (`android/`)
 
-* `Motion` — создавать, кормить, опрашивать и закрывать на одном выделенном потоке; снимки передавать в GL. `Motion.external()` — сессия `(0,0)` без PCM: хост раз в 10 мс подаёт `controls` из 10 значений 0..1 (порядок как у `bulb_controls`), `push` для неё запрещён.
-* Палитра — слоты снимка 48–50, 52–54, 56–58, 60–62 (четыре цвета RGB 0..1); хост может перезаписать их перед `BulbLayer.draw`, например цветами обложки.
-* `BulbLayer` — один экземпляр на текущий контекст GLES 3; framebuffer, viewport и очистка — на хосте.
-* `BulbView` — только на UI-потоке, с выделенным WebView; разрешения на сеть и запись не нужны. `push` принимает 10–100 мс знакового little-endian PCM; при `false` повторить позже. `setScene` принимает объект scene из экспортированного стиля плеера.
-* `bridge.c` — Kotlin передаёт хранилище с нулевым дополнением и для моно, поэтому даже устаревшее число каналов не позволит нативному коду читать за границу Java-массива.
+- `Motion.external()` forbids `push`; the host sends `controls` every 10 ms.
+- `bridge.c`: Kotlin passes zero-padded storage even for mono, so a stale channel count cannot make native code read past the Java array.
+- `BulbView`: UI thread only, a dedicated WebView, no network or storage permission. `push` takes 10–100 ms of signed little-endian PCM; on `false` retry later.
 
-### Web (`web/`, `build.cjs`, `tests/`)
+### Web
 
-* `build.cjs` запускать из `solutions/bulb` с cargo, подготовленными `wasm32-unknown-unknown`, `naga-cli` 31.0.1 и явным `CARGO_TARGET_DIR=target node build.cjs` (PowerShell однократно: `cmd /c "set CARGO_TARGET_DIR=target&& node build.cjs"`).
-* `engine.js` — анализатор запускать в Worker, вне аудиоколбэка; `onFrame` получает заимствованный вид. У каждого экземпляра своя сцена, GPU-привязки и курсор транспорта. Потоковый вход ограничен; рендер раз на кадр дисплея с долей интерполяции между двумя последними шагами 10 мс, никогда не из аудиоколбэка.
-* `player.js` — показания часов могут быть квантованы или опаздывать на миллисекунды: плеер ведёт гладкую шкалу отображения и после остановки снова привязывается к аудио.
-* `worker.js` — встроенная композиция рендерится в PCM и идёт ровно тем же путём анализа, что и пользовательский звук.
-* `tests/player.cjs` — `node tests/player.cjs [пути к локальным аудио или видео...]`.
-* `tests/rays.cjs` — каждое направление сравнивается с соседними на том же отступе от локального края: тонкие изолированные пики имеют большую кривизну.
+- `engine.js`: run the analyzer in a Worker, never in the audio callback; `onFrame` gets a borrowed view, copy it before returning. Each instance has its own scene, GPU bindings and transport cursor. Render once per display frame with the interpolation fraction between the last two steps.
+- `player.js`: clock readings may be quantised or late by milliseconds, so the player keeps a smooth display timeline and re-anchors to audio after a stop.
+- `worker.js`: the built-in track is rendered to PCM and goes through exactly the same analysis as user audio.
 
-### Windows-хост (`native/`)
+### Windows host (`native/`)
 
-* `lib.rs` — интеграция хоста с общим устройством wgpu 24, без захвата экрана и без владения swapchain. Вызывать раз на слой на отправку очереди, один слой на независимый вид.
-* `gpu.rs` — readback только off-screen; обычная презентация никогда не ждёт GPU readback.
-* `bench.rs` — ограниченный off-screen бенчмарк, одна пара GPU-таймстемпов на проход; время прохода не выдавать за задержку физического дисплея.
-* `loopback.rs` — явный вход дерева процессов, без отката на захват endpoint или микрофона. Заимствованный blob на стеке нельзя очищать через `PropVariantClear`. Некоторые заглушённые источники перестают слать пакеты вместо нулей.
-* `metadata.rs` — вызывать из MTA-потока, никогда из колбэка рендера или аудио. AUMID и id процесса — разные идентичности, отката на текущую сессию нет.
-* `music.rs` — локальный WAV-транспорт: декодировать один раз, I/O и анализ вне аудиоколбэка. Шум планировщика сглаживается без задержки интерполяции между пакетами. При возобновлении устаревшие атаки пропускаются, а не анализируются минуты истории за один кадр.
-* `resample.wgsl` — текстура декодирует sRGB до фильтрации; при масштабе 1x проход пропускается. Точное box-интегрирование до трёх текселей по оси при 1–2x.
+- `gpu.rs`: readback is off-screen only; presentation never waits for a GPU readback.
+- `loopback.rs`: a borrowed blob on the stack must not be freed with `PropVariantClear`. Some muted sources stop sending packets instead of sending zeros.
+- `metadata.rs`: call from an MTA thread, never from a render or audio callback. AUMID and process id are different identities; there is no fallback to the current session.
+- `music.rs`: decode once, keep I/O and analysis out of the audio callback. On resume, stale attacks are skipped instead of analysing minutes of history in one frame.
+- `resample.wgsl`: the texture decodes sRGB before filtering; the pass is skipped at 1x. Exact box integration over up to three texels per axis at 1–2x.
