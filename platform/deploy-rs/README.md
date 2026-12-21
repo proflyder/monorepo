@@ -1,7 +1,7 @@
 # home-deploy
 
-The `home-deploy` deploy CLI (Rust). `platform/deploy/resolve.sh`, the image and
-the in-cluster Jobs all use `//platform/deploy-rs:home-deploy`. Subcommands —
+The deploy CLI (Rust). `platform/deploy/resolve.sh`, the image and
+the in-cluster Jobs all use `//platform/deploy-rs:home-deploy`. Subcommands:
 [`platform/deploy/README.md`](../deploy/README.md).
 
 ## Assist smoke
@@ -26,16 +26,7 @@ expected file is a deliberate contract change and is reviewed like code. Some
 emitters (`yaml.rs`, `gojson.rs`, `oci.rs`, single-dash
 flags in `cli.rs`) exist only to keep these bytes stable.
 
-## Checks
-
-```bash
-cargo fmt --all --check
-cargo clippy -p home-deploy --all-targets -- -D warnings
-cargo test -p home-deploy
-bazel test //platform/deploy-rs/...   # unit_tests, clippy, rustfmt, parity
-```
-
-## Заметки к коду
+## Code notes
 
 - `state record` is fail-closed: only a NotFound answer from the API server
   means the Deployment does not exist.

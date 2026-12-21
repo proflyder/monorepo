@@ -1,299 +1,258 @@
-# SECURITY — политики и риски
+# Security: policy and risks
 
-Факты — `STATE.md`; сеть — `NETWORK.md`; пути OpenBao — `SECRETS.md`.
-Реестр приватных данных — раздел «Приватные данные» ниже.
+Facts: `STATE.md`; network and port access: `NETWORK.md`; OpenBao paths:
+`SECRETS.md`. The private-data registry is at the end of this page.
 
-## Границы
+## Boundaries
 
-- Стенд только для своих устройств в своей сети.
-- Не публиковать `secrets/`, ключи, архивы, HA auth, логи с токенами.
-- Не пробрасывать HA/MA/ADB/Zigbee в интернет.
-- Публичный доступ — собственный VPN (WireGuard, ocserv) и read-only
-  `/repository/*` Nexus через Cloudflare Tunnel; больше наружу ничего не
-  публикуется.
-
-## Сеть
-
-- HAOS `.28`: `8123`, `8095/8097/8927` — LAN/VPN, login/MFA.
-- K3s `.27`: `30300` Grafana — LAN/VPN, login; `8643` — только
-  HAOS/K3s/loopback; `6443/10250/9100/9116/9118/8472` — firewall.
-- currency-bot: входящего webhook нет, `8080` API/metrics — mcp-gateway,
-  кластер/узел/LAN и Traefik; API `currency.home.example.com` — LAN/VPN,
-  Bearer. Токен бота ассистента он использует только для `sendMessage`.
-  Публично только `ci-nexus.<public-zone>/repository/*` через туннель.
-- Станция `.13`: `6053`, `8928`, `8929`, `8099`, `9101`, `5555`, `22` — только LAN.
-  `8099` — bearer token; `9101` — метрики, доступ только с адреса
-  Prometheus; `8929` — признаки музыки без auth, только с узла K3s
-  (`PULSAR_MOTION_ALLOW`); ADB root без пароля; SSH root по паролю.
-- `6638` Zigbee — без auth; сейчас закрыт/не используется, наружу не выставлять.
-- ONT/AX3: пробрасываются только порты VPN; `22`, `80`, `8006`, `8443` из WAN
-  закрыты.
+- The lab serves only our own devices on our own network.
+- Never publish `secrets/`, keys, archives, HA auth or logs with tokens.
+- Never forward HA, MA, ADB or Zigbee to the internet.
+- Public access is the self-hosted VPN (WireGuard, ocserv) and Nexus's
+  read-only `/repository/*` through the Cloudflare Tunnel; nothing else.
+- Station: `8099` needs a bearer token; `9101` admits only the Prometheus
+  address; `8929` (music features, no auth) admits only the K3s node
+  (`PULSAR_MOTION_ALLOW`); ADB root has no password; SSH root accepts a
+  password. All of these are LAN-only.
+- The router forwards only the VPN ports; `22`, `80`, `8006`, `8443` are closed
+  from WAN.
 
 ## VPN
 
-- ocserv в CT 102: `443/tcp` + `443/udp`, TLS 1.2+, без compression,
-  `isolate-workers`, встроенный бан.
-- Два способа входа: пароль + TOTP (основной резервный путь) и клиентский
-  сертификат частного CA (без пароля/OTP). Сертификат — `auth = "certificate"`,
-  пароль + TOTP — `enable-auth = "plain[...]"`.
-- Приватный ключ CA (RSA 4096, 10 лет) хранится только на рабочей машине в
-  `secrets/home/vpn/client-ca/`; на CT попадают только `client-ca.pem` и
-  `client-ca.crl`. Клиентские сертификаты — RSA 2048, 2 года, EKU clientAuth,
-  CN = пользователь.
-- Отзыв: `vpncerts.py revoke` обновляет CRL, кладёт его в CT и перезагружает
-  ocserv; отозванный сертификат больше не проходит проверку.
-- Профили `lan` (только домашняя LAN) и `full`; группы берутся из OU
-  сертификата (`cert-group-oid`), по умолчанию `lan`. Пул `10.77.0.0/24`,
-  masquerade в CT.
-- Группа `ci` для GitHub Actions изолирована: пул `10.77.1.0/24`, маршрут
-  только до K3s, без DNS; nftables `forward` разрешает только `tcp/443`
-  (Traefik → HA для установки прошивки станции) и `drop` остальное. K3s API
-  (`6443`), SSH, PVE, станция и другие LAN-адреса недоступны. Порт `443` и
-  группа `ci` нужны сертификатам `ci-pulsar` (`deploy-station`) и
-  `ci-android` (`android-distribute`).
-- SSH в CT — только из LAN. Лимит `max-same-clients = 10` на пользователя.
-- Серверный сертификат — публичный Let's Encrypt с автоматическим продлением
-  (certbot, DNS-01 Cloudflare). Приватные пароли/TOTP/QR и ключ клиентского
-  CA — только в `secrets/home/vpn/`.
+- ocserv in CT 102: TLS 1.2+, no compression, `isolate-workers`, built-in ban,
+  `max-same-clients = 10` per user, SSH to the CT from LAN only.
+- Two login methods: password plus TOTP (the main fallback) and a client
+  certificate from a private CA (no password or OTP). Certificate is
+  `auth = "certificate"`, password plus TOTP is `enable-auth = "plain[...]"`.
+- The CA private key (RSA 4096, 10 years) lives only in OpenBao
+  (`infra/vpn/client-ca`); the CT gets only `client-ca.pem` and `client-ca.crl`.
+  Client certificates: RSA 2048, 2 years, EKU clientAuth, CN is the user.
+- Revocation: `vpncerts.py revoke` updates the CRL, puts it on the CT and
+  reloads ocserv.
+- Profiles `lan` (home LAN only) and `full`; the group comes from the
+  certificate OU (`cert-group-oid`), default `lan`.
+- The `ci` group for GitHub Actions is isolated: pool `10.77.1.0/24`, a route to
+  K3s only, no DNS; nftables `forward` allows only `tcp/443` and drops the
+  rest. The K3s API, SSH, PVE, the station and other LAN addresses are
+  unreachable. Certificates `ci-pulsar` (`deploy-station`, to be revoked once
+  station-updater is verified) and `ci-android` (`android-distribute`) use it.
+- The server certificate is a public Let's Encrypt one renewed by certbot
+  (DNS-01 Cloudflare).
 
 ## Cloudflare Tunnel
 
-- Remotely-managed tunnel `home-k3s` запущен как Deployment `cloudflared` в
-  namespace `currency-bot`; он только исходящий: `7844/udp` (QUIC) +
-  `443/tcp` fallback и DNS. Входящих портов на роутере не добавляет.
-- Публичный маршрут один: `ci-nexus.<public-zone>` путь `^/repository/`
-  → `nexus.nexus.svc:8081` (read-only `ci-reader`); остальные пути — 404.
-  Туннель не даёт доступа к HA, API, Grafana, OpenBao, K3s API или админке
-  Nexus.
-- `TUNNEL_TOKEN` — только OpenBao `k8s/currency-bot/cloudflared-tunnel` → ESO Secret
-  `cloudflared-tunnel`; Cloudflare API token и tunnel credentials — в
-  `secrets/currency-bot/`. Токены не логировать.
-- `cloudflared` egress ограничен NetworkPolicy: только CI-кэш
-  `nexus.nexus.svc:8081`.
+- The tunnel only connects outward and adds no router ports. Routes:
+  `NETWORK.md`. It gives no access to HA, APIs, Grafana, OpenBao, the K3s API
+  or the Nexus admin.
+- `TUNNEL_TOKEN` comes only from OpenBao `k8s/currency-bot/cloudflared-tunnel`
+  through ESO Secret `cloudflared-tunnel`; the Cloudflare API token and tunnel
+  metadata are in `infra/cloudflare/currency-bot-tunnel`. Never log tokens.
+- A NetworkPolicy limits `cloudflared` egress to Nexus and the Flux receiver.
 
-## Egress guard
+## Station egress guard
 
-- Разрешены LAN, loopback, DHCP, multicast, Google NTP и `tcp/443` к
-  публичным IPv4-диапазонам GitHub (updater, `ALLOW_GITHUB=1`); остальной
-  публичный WAN — `DROP`; Яндекс — отдельный block.
-- Private LAN считается доверенной; для строгого режима сузить allowlist.
-- Снятие guard не снимает Яндекс-блок/OTA.
+- Allowed: LAN, loopback, DHCP, multicast, Google NTP and `tcp/443` to GitHub's
+  public IPv4 ranges (updater, `ALLOW_GITHUB=1`); other public WAN is `DROP`;
+  Yandex has a separate block.
+- The private LAN is trusted; narrow the allowlist for a strict mode.
+- Removing the guard does not remove the Yandex block or the OTA block.
 
-## Секреты
+## Secrets
 
-`secrets/` — 700, файлы 600. Реестр — «Приватные данные» ниже.
-
-- `secrets/NETWORK.md` — реальные IP/порты/VPN/HTTPS (копия в OpenBao
+- `secrets/` is 700, files 600. Passwords, keys and certificates live only in
+  OpenBao (`SECRETS.md`); locally only `secrets/openbao/{addr,operator.token}`,
+  `~/.ssh/home-lab/` and `secrets/NETWORK.md` (copy of
   `secret/infra/docs/network`).
-- Пароли, ключи и сертификаты — только OpenBao (`docs/SECRETS.md`); локально
-  `secrets/openbao/{addr,operator.token}` и `~/.ssh/home-lab/`.
-- currency-bot: VPS key/config, tunnel/API tokens, env — OpenBao
-  `secret/infra/{ssh/currency-bot-vps,currency-bot/vps,cloudflare/currency-bot-tunnel}`;
-  экспорт SQLite/CSV — `local-data/currency-bot/`.
-- Секреты agent-host — namespaced SecretStore экземпляра; вход CLI — на PVC экземпляра.
-- BLE token — `/data/quasar/ble-gateway/token`; HTTP control token —
-  `/data/quasar/ble-gateway/control-token`; HA token — `secrets.yaml`.
-- MOK private key на PVE — root-only; без него DKMS Wi-Fi не загрузится.
-- Wi-Fi profile — 0600, вне Git.
-
-Не коммитить, не синхронизировать без шифрования, не печатать в чат.
+- agent-host secrets come from the instance's namespaced SecretStore; the CLI
+  login lives on the instance PVC.
+- On the station: BLE token `/data/quasar/ble-gateway/token`, HTTP control
+  token `/data/quasar/ble-gateway/control-token`; the HA token is in
+  `secrets.yaml`.
+- The MOK private key on PVE is root-only; without it DKMS Wi-Fi does not load.
+- Never commit, sync unencrypted or print secrets in chat.
 
 ## Vaultwarden
 
-- `https://passwords.<home-suffix>/`, только LAN/VPN (`home-allowlist`).
-- Регистрация закрыта, вход — мастер-пароль владельца (+2FA в аккаунте).
-  Хранилище шифруется на клиенте; сервер видит только шифротекст.
-- `/admin` включён; в поде только Argon2id-хэш токена, пароль — в OpenBao
-  `secret/infra/vaultwarden/admin`.
-- NetworkPolicy: вход только с узла/LAN на 8080, выход только DNS — сервер не
-  может ничего отправить наружу.
+- `https://passwords.<home-suffix>/`, LAN/VPN only (`home-allowlist`).
+- Registration closed; the owner logs in with the master password and account
+  2FA. The vault is encrypted on the client; the server sees ciphertext only.
+- `/admin` is on; the pod holds only the Argon2id hash of the token, the
+  password is in OpenBao `secret/infra/vaultwarden/admin`.
+- NetworkPolicy: ingress only from the node/LAN on 8080, egress only DNS, so the
+  server cannot send anything out.
 
 ## OpenBao
 
-- UI/API — `https://vault.<home-suffix>/`, только LAN/VPN через Traefik и
-  `home-allowlist`; listener внутри кластера без TLS.
-- Auto-unseal — встроенный `static` seal: 32-байтный ключ в Kubernetes Secret
-  `openbao-seal` на том же узле, что и raft-данные. Это компромисс ради
-  перезагрузки без человека: компромисс узла даёт и ключ, и данные. Ключ не
-  копируется в snapshot. Риск принят владельцем, KMS не
-  планируется; в offsite-бэкапе ключ и raft-снапшоты хранятся раздельно.
-- Recovery keys (5/3) и seal key — у владельца в Bitwarden (`Home recovery`) и в Vaultwarden (`openbao:bootstrap`), не на диске.
-  Root-токен после bootstrap отозван; новый выпускается процедурой
-  `generate-root` из recovery keys.
-- Человек: `userpass` (имя — `secrets/openbao/username`) → политика `admin` с запретом
-  `sys/seal`, `sys/step-down`, `sys/raw/*`, `sys/replication/*`,
-  `sys/rotate`, `sys/rekey*`. Вход человека — пароль + обязательный
-  TOTP (enforcement на `auth/userpass`).
-- Операторская автоматизация (агент на Mac владельца): orphan periodic token
-  (period 30 дней, продлевается при использовании) с политикой `operator-kv` —
-  только create/read/update/patch KV `secret/{ci,k8s,infra}/*`, без
-  delete/destroy, `sys/*`, auth и политик. Файл
-  `secrets/openbao/operator.token` (600). Компромисс рабочей машины даёт
-  чтение/изменение этих секретов — риск принят владельцем; отзыв — `bao token revoke` или UI.
-- CI: `jwt` mount `github`, только GitHub OIDC (без статических токенов):
-  issuer `https://token.actions.githubusercontent.com`, audience = адрес
-  OpenBao, TTL 10/15 мин. Остались роли `deploy-station` (Environment
-  `Station`, политика `ci-station` — только `secret/ci/deploy-station`),
-  `android-distribute` (Environment `Android` на PR, политика `ci-android` —
-  только `secret/ci/android-distribute`) и `android-cleanup` (та же политика и
-  Environment, но для ежедневной чистки App Distribution из `develop`) и
-  `android-release` (ручной релиз). Home-сервисы применяет Flux, CI в OpenBao
-  за ними не ходит.
-- Поды: `kubernetes` auth через TokenReview (`system:auth-delegator` на SA
-  `openbao`); политика `k8s-read` — read только `secret/k8s/*`. Роль
-  `external-secrets` используется External Secrets Operator (namespace
-  `external-secrets`), который создаёт Secrets приложений из OpenBao.
-  Роль `secrets-gateway` (SA `secrets-gateway`, namespace `home-assistant`,
-  audience `secrets-gateway`) даёт сервису секретов приложения
-  read/update/delete на `secret/data/*` (delete — только soft-delete версии) и
-  read/list на `secret/metadata/*`. Destroy, metadata-delete, undelete,
-  sys/auth/identity запрещены. По решению владельца из телефона достижим весь
-  каталог, кроме ядра: `openbao/*`, `infra/vpn/client-ca`,
-  `k8s/flux-system/*`, `k8s/home-assistant/scheduler-auth`,
-  `k8s/home-assistant/secrets-gateway`. Остальные `infra/*` и `ci/*` открыты;
-  список один для кода и политики
-  (`manifests/deny.json` → `policy.hcl`). Root и operator token в под не
-  попадают. Step-up — подпись EC P-256 ключа в Android Keystore: публичный
-  ключ, device id и хеш одноразового кода лежат в
-  `secret/k8s/home-assistant/secrets-gateway-device`; путь скрыт от HTTP API.
-  `admin:secrets-device-enroll` создаёт код на 15 минут и пишет его в файл
-  0600, `--revoke` удаляет ключ; сервис читает ключ на каждый запрос. Цепочка
-  key attestation проверяется до закреплённых Google Hardware Attestation
-  корней, challenge/nonce, TEE/StrongBox, публичный ключ; verified boot должен
-  быть `VERIFIED` и `deviceLocked=true`, иначе привязка отклоняется.
-- Audit — декларативный девайс `stdout/`: kubelet ротирует лог, Alloy
-  отправляет его в Loki (7 дней). Значения в записях HMAC-хэшированы, но пути
-  и metadata запросов видны — Loki доступен только из LAN/VPN.
-- Backup — raft snapshot в локальный PV, ночной vzdump на отдельный SSD и
-  зашифрованная offsite-копия (restic → Google Drive). Ключ auto-unseal и
-  recovery keys в offsite-архив не входят; restore drill — `REBUILD.md` §6.
-- Секреты приложений живут в `secret/k8s/*`; источник правды — OpenBao,
-  Kubernetes Secrets создаёт ESO. Ручные правки Kubernetes Secret ESO
-  перезапишет.
-- Не переносятся: `openbao-seal` (нужен до старта OpenBao), helm release
-  Secrets, SA token Secrets, TLS, выпускаемые cert-manager, служебные Secrets
-  контроллеров.
+- UI/API at `https://vault.<home-suffix>/`, LAN/VPN only through Traefik and
+  `home-allowlist`; the in-cluster listener has no TLS.
+- Auto-unseal uses the built-in `static` seal: a 32-byte key in Secret
+  `openbao-seal` on the same node as the raft data. This trades security for
+  unattended reboots: compromising the node gives both the key and the data. The
+  key is not in snapshots. The owner accepted the risk and no KMS is planned;
+  the offsite backup stores the key and raft snapshots separately.
+- Recovery keys (5 of 3) and the seal key are with the owner in Bitwarden
+  (`Home recovery`) and Vaultwarden (`openbao:bootstrap`), not on disk. The root
+  token was revoked after bootstrap; a new one needs `generate-root` with
+  recovery keys.
+- Humans: `userpass` with mandatory TOTP (enforced on `auth/userpass`), policy
+  `admin` with `sys/seal`, `sys/step-down`, `sys/raw/*`, `sys/replication/*`,
+  `sys/rotate`, `sys/rekey*` denied.
+- Operator automation (agents on the owner's machines): an orphan periodic
+  token (30 days, renewed on use) with policy `operator-kv`, which allows only
+  create/read/update/patch on KV `secret/{ci,k8s,infra}/*`, no delete/destroy,
+  `sys/*`, auth or policies. A compromised workstation can read and change those
+  secrets; the owner accepted that risk. Revoke with `bao token revoke` or the
+  UI.
+- CI: `jwt` mount `github`, GitHub OIDC only, no static tokens. Issuer
+  `https://token.actions.githubusercontent.com`, audience is the OpenBao
+  address, TTL 10/15 minutes. Roles: `deploy-station` (Environment `Station`,
+  policy `ci-station`, only `secret/ci/deploy-station`), `android-distribute`
+  (Environment `Android` on PRs, policy `ci-android`, only
+  `secret/ci/android-distribute`), `android-cleanup` (same policy, daily App
+  Distribution cleanup from `develop`) and `android-release` (manual release).
+  Flux applies home services; CI never reads OpenBao for them.
+- Pods: `kubernetes` auth through TokenReview (`system:auth-delegator` on SA
+  `openbao`); policy `k8s-read` reads only `secret/k8s/*`. Role
+  `external-secrets` is used by ESO.
+- Role `secrets-gateway` (SA and audience `secrets-gateway`, namespace
+  `home-assistant`) gives the app secrets service read/update/delete on
+  `secret/data/*` (delete is a soft delete of a version) and read/list on
+  `secret/metadata/*`. Destroy, metadata delete, undelete and sys/auth/identity
+  are denied. By the owner's choice the phone reaches the whole catalogue except
+  the core: `openbao/*`, `infra/vpn/client-ca`, `k8s/flux-system/*`,
+  `k8s/home-assistant/scheduler-auth`, `k8s/home-assistant/secrets-gateway`. The
+  list is shared by code and policy (`manifests/deny.json` to `policy.hcl`).
+  Root and operator tokens never reach the pod.
+- Step-up is a signature by an EC P-256 key in the Android Keystore. The public
+  key, device id and the one-time code hash are in
+  `secret/k8s/home-assistant/secrets-gateway-device`, hidden from the HTTP API.
+  `admin:secrets-device-enroll` creates a 15-minute code in a 0600 file;
+  `--revoke` removes the key; the service reads the key on every request. The
+  key attestation chain must end at pinned Google Hardware Attestation roots,
+  with matching challenge/nonce, TEE/StrongBox and public key; verified boot
+  must be `VERIFIED` with `deviceLocked=true`, otherwise enrollment fails.
+- Audit goes to the declarative `stdout/` device; kubelet rotates the log and
+  Alloy ships it to Loki (7 days). Values are HMAC-hashed but request paths and
+  metadata are visible, so Loki is LAN/VPN only.
+- Backup: raft snapshot to a local PV, nightly vzdump to a separate SSD, and an
+  encrypted offsite copy (restic to Google Drive). The auto-unseal key and
+  recovery keys are not in the offsite archive. Restore drill: `REBUILD.md`.
+- App secrets live in `secret/k8s/*`; ESO creates the Kubernetes Secrets and
+  overwrites manual edits.
+- Not migrated to OpenBao: `openbao-seal` (needed before OpenBao starts), helm
+  release Secrets, SA token Secrets, cert-manager TLS, controller internals.
 
-## HA / MCP / LLM
+## HA, MCP, LLM
 
-- MCP-токены — минимальные права; опасные действия — с подтверждением.
-- Ассистент видит распознанный текст; для приватности — локальная модель.
-- Ассистент не владеет alarm/timer state; при его падении локальные команды
-  должны работать.
-- MA MCP experimental; full access включён осознанно.
-- bb наружу не публикуется: API слушает loopback на CT 103, доступ — только
-  плагин `home-dispatcher` (токен плагина + HMAC) за SSH forced command с
-  отдельным ключом и pinned `known_hosts`. Токен и HMAC — только на CT;
-  шлюз ключа плагина не знает и shell не получает. Маршрут плагина через bb
-  Connect закрыт (401).
-- Голосовой профиль (Личный/Рабочий) переключается только вручную и читается
-  из HA как источник истины; ошибка чтения — отказ, а не догадка. В рабочем
-  профиле свободная речь не уходит в личный экземпляр (fail-closed): только в рабочий
-  экземпляр. Личный экземпляр и `bb_status` видят только личные проекты;
-  рабочие неотличимы от несуществующих.
-- Текст речи не пишется в логи voice-proxy и шлюза (только маршрут, профиль,
-  id треда и длина); prompt'ы и тексты сообщений bb-диспетчера не логируются.
-- HUD обоев (`GET /v1/system/hud` в mcp-gateway) только читает. Для обоев
-  выпускается отдельный токен приложения с одним модулем `system`, его можно
-  отозвать, не трогая телефон. Токен хранится в свойствах Wallpaper Engine
-  открытым текстом в профиле пользователя ПК: это токен только на чтение
-  сводки. Ответ без IP и секретов. CORS `*` открыт только этому пути, cookie
-  нет, preflight токен не проверяет и данных не отдаёт. Место для погоды
-  задаётся в свойствах обоев и в Git не попадает; без него шлюз определяет
-  место по своему внешнему IP через `ipwho.is`, Open-Meteo получает только
-  координаты, округлённые до 0,01°.
+- MCP tokens have minimal rights; dangerous actions need confirmation.
+- The assistant sees recognised text; use a local model for privacy.
+- The assistant owns no alarm or timer state; local commands must work when it
+  is down.
+- The MA MCP server is experimental; full access is enabled deliberately.
+- bb is not published: its API listens on loopback on CT 103 and is reached
+  only through the `home-dispatcher` plugin (plugin token plus HMAC) behind an
+  SSH forced command with its own key and pinned `known_hosts`. The token and
+  HMAC stay on the CT; the gateway never sees the plugin key and gets no shell.
+  The plugin route through bb Connect is closed (401).
+- The voice profile (personal/work) is switched only by hand and read from HA
+  as the source of truth; a read error is a refusal, not a guess. In the work
+  profile free speech never goes to the personal instance (fail-closed). The
+  personal instance and `bb_status` see only personal projects; work projects
+  look the same as non-existent ones.
+- Speech text is not logged by voice-proxy or the gateway (only route, profile,
+  thread id and length); bb dispatcher prompts and message texts are not logged.
+- The wallpaper HUD (`GET /v1/system/hud` in mcp-gateway) is read-only. The
+  wallpaper gets its own app token with only the `system` module, revocable
+  without touching the phone. The token sits in plain text in the Wallpaper
+  Engine properties in the PC user profile; it only reads a summary. The
+  response has no IPs or secrets. CORS `*` applies only to this path, there are
+  no cookies, and the preflight neither checks the token nor returns data. The
+  weather location is set in the wallpaper properties and never reaches Git;
+  without it the gateway geolocates its external IP through `ipwho.is`, and
+  Open-Meteo gets only coordinates rounded to 0.01°.
 
-## Secure Boot / host
+## Secure Boot and host
 
-- Secure Boot включён; Wi-Fi DKMS подписан MOK.
-- Secure Boot PK остаётся `DO NOT TRUST - AMI Test PK`; менять только с
-  физдоступом и планом.
-- `labuser` с sudo NOPASSWD — root-эквивалент; убрать при многопользовательском
-  доступе.
-- CI не имеет SSH, root и доступа к K3s API: группа `ci` маршрутизируется
-  только до `K3S_NODE`, VPN nft разрешает только `tcp/443` (Traefik → HA для
-  `deploy-station`, OpenBao для OIDC `deploy-station`/`android-distribute`);
-  `6443` закрыт. CI-пользователи VPN — `ci-pulsar` (станция) и `ci-android`
-  (App Distribution).
-- Kubeconfig у CI нет: применение в кластере делает Flux in-cluster.
-- Образы неизменяемы и адресуются по digest; GHCR-пакеты должны быть
-  публичными (pull без секрета), push выполняет job-scoped `GITHUB_TOKEN` в
-  CI-джобах, собирающих образ (unit/native), с `packages: write`; ветку pins
-  пишет только Flux image automation своим deploy key, у CI на этом пути
-  только `contents: read`.
-- Секреты Environment `Station` (VPN p12/пароль,
-  `OPENBAO_ADDR`, `OPENBAO_ROLE`) загружаются primary вручную через `gh`; в Git
-  их нет. Приватные env приложений лежат в `secret/k8s/flux-system/app-settings`,
-  values релиза `runtime` — в `secret/k8s/flux-system/runtime-values`; их читает ESO
-  (Kubernetes auth, только `secret/k8s/*`), а не job CI. HA/scheduler токены
-  CI не нужны.
+- Secure Boot is on; the Wi-Fi DKMS module is signed with the MOK.
+- The Secure Boot PK is still `DO NOT TRUST - AMI Test PK`; change it only with
+  physical access and a plan.
+- `labuser` with sudo NOPASSWD is root-equivalent; remove it if more people get
+  access.
+- CI has no SSH, root, kubeconfig or K3s API access; Flux applies in-cluster.
+- Images are immutable and addressed by digest. GHCR packages must be public
+  (pull without a secret); push uses the job-scoped `GITHUB_TOKEN` with
+  `packages: write` only in the image-building jobs (unit/native). Only Flux
+  image automation writes the pins branch, with its own deploy key; CI has only
+  `contents: read` there.
+- The `Station` Environment secrets (VPN p12 and password, `OPENBAO_ADDR`,
+  `OPENBAO_ROLE`) are uploaded by hand with `gh` and are not in Git. CI needs no
+  HA or scheduler tokens.
 
-## Логи / публикация
+## Logs and publication
 
-- Логи стека/станции могут содержать IP, SSID, device_id, URL.
-- Перед публикацией: `mise run test`, реестр «Приватные данные», проверка истории Git.
-- Публичные docs используют `192.0.2.x`; реальные значения — только `secrets/`.
-- При публикации проверять всю Git-историю, а не только HEAD.
+- Stack and station logs can contain IPs, SSIDs, device ids and URLs.
+- Before publishing: `mise run test`, the private-data registry below, and a
+  check of the whole Git history, not only HEAD.
+- Public docs use `192.0.2.x`; real values live only in `secrets/`.
 
-## Обновления / recovery
+## Updates and recovery
 
-- OTA на станции заблокирован: `updatesd` удалён, `ota_script.pub` подменён,
-  `device_ota_update.sh` — no-op.
-- Factory reset сносит `/data`, root/SSH/guard/OTA; проверенного recovery-образа
-  Midi нет.
-- Не считать OTA-блок аппаратной защитой; raw boot/recovery не сохранён.
+- OTA on the station is blocked: `updatesd` removed, `ota_script.pub` replaced,
+  `device_ota_update.sh` a no-op. The OTA block is not hardware protection.
+- A factory reset wipes `/data`, root, SSH, guard and the OTA block; there is no
+  verified Midi recovery image and no saved raw boot/recovery.
 
-## Что не делать
+## Do not
 
-- Mini 2/Light downgrade и rollback — только private archive (`archive/legacy/mini2/`); не запускать на Midi.
-- Не менять `ota_script.pub`, пока обновление ещё нужно.
-- Не запускать p2p0-эксперимент при рабочей сети.
-- Не делать `setenforce 0`, не оставлять rootfs `rw`, не запускать `curl | sh`.
-- Не выставлять `31116` в LAN; stock `quasar-server` API без auth. Сейчас
-  stock-стек остановлен (работает Pulsar); при возврате закрыть порт.
+- Run Mini 2/Light downgrade or rollback tools (private archive
+  `archive/legacy/mini2/`) on the Midi.
+- Change `ota_script.pub` while an update is still wanted.
+- Run the p2p0 experiment while the network works.
+- Run `setenforce 0`, leave rootfs `rw` or run `curl | sh`.
+- Expose `31116` to the LAN: the stock `quasar-server` API has no auth. The
+  stock stack is stopped now (Pulsar runs); close the port if it ever returns.
 
-## Приватные данные
+## Private data
 
-Реестр мест, где лежат приватные данные (значений здесь нет). Все секреты —
-в OpenBao: `secret/k8s/*` (ESO), `secret/ci/*` (CI), `secret/infra/*` (доступ
-владельца: SSH-ключи, CA, VPN, бэкап-пароли, admin kubeconfig, Terraform,
-Wi-Fi/BLE станции). Файл, который читает локальный скрипт, выдаёт fnox через
-`mise run admin:*` во временных файлах; вручную — `mise run secrets:file` /
-`secrets:clean`.
+Where private data lives (no values here). All secrets are in OpenBao:
+`secret/k8s/*` (ESO), `secret/ci/*` (CI), `secret/infra/*` (owner access: SSH
+keys, CA, VPN, backup passwords, admin kubeconfig, Terraform, station Wi-Fi and
+BLE). A file a local script needs comes from fnox through `mise run admin:*` as
+a temporary file; by hand use `mise run secrets:file` / `secrets:clean`.
 
-### Высокий риск
+### High risk
 
-| Путь | Что | Почему |
+| Path | What | Why |
 |---|---|---|
-| `secrets/NETWORK.md` | реальные LAN IP, порты, VPN/HTTPS | карта сети |
-| `secrets/openbao/` | operator token, адрес, TOTP method id | постоянный KV-доступ агентов |
-| `secrets/local/secrets-gateway/` | одноразовые коды привязки телефона (0600, 15 минут) | доступ к секретам до истечения кода |
-| `~/.ssh/home-lab/` | ключи PVE/K3s/HAOS, Комп, VPS + known_hosts | рабочий SSH; копии в `secret/infra/ssh/*` |
-| `local-data/local/backups/`, `local-data/proxmox-install/*.tar*` | бэкапы станции/HA/Wi-Fi | внутри исторические токены/ключи |
-| `/data/quasar/ble-gateway/token`, `control-token` | BLE и HTTP control токены | смена Wi-Fi, управление gateway |
-| `/var/lib/shim-signed/mok/MOK.priv` на PVE | MOK private key | DKMS при Secure Boot |
-| `/data/cli-config` на PVC agent-host | вход CLI ассистента | доступ к LLM-подписке |
+| `secrets/NETWORK.md` | real LAN IPs, ports, VPN/HTTPS | network map |
+| `secrets/openbao/` | operator token, address, TOTP method id | persistent KV access for agents |
+| `secrets/local/secrets-gateway/` | one-time phone enrollment codes (0600, 15 minutes) | secret access until the code expires |
+| `~/.ssh/home-lab/` | PVE/K3s/HAOS, Windows PC, VPS keys and known_hosts | working SSH; copies in `secret/infra/ssh/*` |
+| `local-data/local/backups/`, `local-data/proxmox-install/*.tar*` | station, HA, Wi-Fi backups | old tokens and keys inside |
+| `/data/quasar/ble-gateway/token`, `control-token` | BLE and HTTP control tokens | Wi-Fi change, gateway control |
+| `/var/lib/shim-signed/mok/MOK.priv` on PVE | MOK private key | DKMS under Secure Boot |
+| `/data/cli-config` on the agent-host PVC | assistant CLI login | access to the LLM subscription |
 
-### Средний риск
+### Medium risk
 
-| Путь | Что | Почему |
+| Path | What | Why |
 |---|---|---|
-| `local-data/local/logs/`, `archive/logs/` | статусы/диагностика | IP, URL, иногда токены |
-| `local-data/local/artifacts/` | архивы, pcap, прошивки | метаданные/ключи внутри |
-| `local-data/local/snapshots/` | снапшоты станции и проекта | сеть/конфиги |
-| `projects/station/configs/*.env` | station env | IP/URL, возможно ключи |
-| `artifacts/firmware/*.zip` | прошивка Station 2 | юридический риск, риск кирпича |
-| `artifacts/alice-mitm-*`, `artifacts/prior-session/` | bootstrap kit, транскрипт сессии | ключи и секреты внутри |
+| `local-data/local/logs/`, `archive/logs/` | status, diagnostics | IPs, URLs, sometimes tokens |
+| `local-data/local/artifacts/` | archives, pcaps, firmware | metadata and keys inside |
+| `local-data/local/snapshots/` | station and project snapshots | network and configs |
+| `projects/station/configs/*.env` | station env | IPs, URLs, maybe keys |
+| `artifacts/firmware/*.zip` | Station 2 firmware | legal risk, brick risk |
+| `artifacts/alice-mitm-*`, `artifacts/prior-session/` | bootstrap kit, session transcript | keys and secrets inside |
 
-Низкий риск: `projects/station/configs/*.crt` (публичные сертификаты),
-`artifacts/ssh/dropbear*` (бинарники, не ключи).
+Low risk: `projects/station/configs/*.crt` (public certificates),
+`artifacts/ssh/dropbear*` (binaries, not keys).
 
-### Правила
+### Rules
 
-1. Не публиковать `secrets/`, бэкапы, `artifacts/prior-session`,
+1. Never publish `secrets/`, backups, `artifacts/prior-session` or
    `archive/legacy/**/certs/*.key`.
-2. В docs и чатах — имена переменных, не значения.
-3. Offsite — только шифрованный архив с отдельным паролем.
-4. При утечке — ротация SSH/ADB/BLE/LLM/VPN, отзыв HA tokens.
-5. Значение секрета приложения менять в `secret/k8s/<ns>/<name>` и
-   запускать `force-sync` ESO.
+2. Docs and chats name variables, never values.
+3. Offsite is only an encrypted archive with its own password.
+4. After a leak rotate SSH/ADB/BLE/LLM/VPN and revoke HA tokens.
+5. Change an app secret in `secret/k8s/<ns>/<name>` and run the ESO
+   `force-sync`.

@@ -1,50 +1,54 @@
-# Документация стенда
+# Lab documentation
 
-Только актуальные эксплуатационные документы. История, ресерчи и планы
-удалены; они остаются в Git-истории. Секреты — только в `secrets/`.
+Only current operational documents. History lives in Git. Secrets live only in
+`secrets/` and OpenBao.
 
-## Старт
+## Start
 
-| Документ | Содержимое |
+| Document | Contents |
 |---|---|
-| [`STATE.md`](STATE.md) | текущие факты: host, VM, HA, K3s, VPN, OpenBao, CI/CD, станция |
-| [`OPERATIONS.md`](OPERATIONS.md) | ежедневные команды и откаты |
-| [`NETWORK.md`](NETWORK.md) | публичная схема LAN/портов; реальные адреса — `secrets/NETWORK.md` |
-| [`PENDING.md`](PENDING.md) | открытые задачи с приоритетами P1–P3 |
+| [`STATE.md`](STATE.md) | current facts: host, VMs, HA, K3s, VPN, OpenBao, CI/CD, station |
+| [`OPERATIONS.md`](OPERATIONS.md) | daily commands and rollbacks |
+| [`NETWORK.md`](NETWORK.md) | public LAN and port layout; real addresses in `secrets/NETWORK.md` |
+| [`PENDING.md`](PENDING.md) | open work, P1 to P3 |
 
-## Эксплуатация
+## Operations
 
-| Документ | Содержимое |
+| Document | Contents |
 |---|---|
 | [`KUBERNETES-OPERATIONS.md`](KUBERNETES-OPERATIONS.md) | K3s, Helm, Grafana, volumes |
-| [`INSTALL-PROXMOX.md`](INSTALL-PROXMOX.md) | PVE, VM, Terraform, Wi-Fi uplink |
-| [`REBUILD.md`](REBUILD.md) | восстановление после потери host/VM/станции |
-| [`TESTING.md`](TESTING.md) | hermetic и live-проверки |
-| [`GIT.md`](GIT.md) | ветки, pull request, защита и выкладка |
-| [`WORKSTATION.md`](WORKSTATION.md) | рабочее место за одну команду: mise, токен OpenBao, SSH |
-| [`SECRETS.md`](SECRETS.md) | каталог путей OpenBao (имена, без значений) |
+| [`INSTALL-PROXMOX.md`](INSTALL-PROXMOX.md) | PVE, VMs, Terraform, Wi-Fi uplink |
+| [`REBUILD.md`](REBUILD.md) | recovery after losing a host, VM or the station |
+| [`TESTING.md`](TESTING.md) | hermetic and live checks, CI |
+| [`GIT.md`](GIT.md) | branches, pull requests, protection, rollout |
+| [`WORKSTATION.md`](WORKSTATION.md) | one-command workstation: mise, OpenBao token, SSH |
+| [`SECRETS.md`](SECRETS.md) | OpenBao path catalogue (names, no values) |
 
-## Политики и дизайн
+## Policy and design
 
-| Документ | Содержимое |
+| Document | Contents |
 |---|---|
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | компоненты и потоки |
-| [`DECISIONS.md`](DECISIONS.md) | ключевые решения |
-| [`SECURITY.md`](SECURITY.md) | сеть, VPN, секреты, обновления, реестр приватных данных |
-| [`GRPC.md`](GRPC.md) | gRPC-контракт |
-| [`MONOREPO.md`](MONOREPO.md) | структура репозитория |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | components and flows |
+| [`DECISIONS.md`](DECISIONS.md) | decision records |
+| [`SECURITY.md`](SECURITY.md) | network, VPN, secrets, updates, private-data registry |
+| [`GRPC.md`](GRPC.md) | gRPC contract |
+| [`MONOREPO.md`](MONOREPO.md) | repository structure |
 
-## Станция
+## Station
 
-| Документ | Содержимое |
+| Document | Contents |
 |---|---|
-| [`STATION-SOFTWARE.md`](STATION-SOFTWARE.md) | состав ПО колонки, `station-audit`, OTA/ADB fortress, Wi-Fi provisioning |
-| [`WAKE-WORD.md`](WAKE-WORD.md) | сборка и установка «Рикардо» |
+| [`STATION-SOFTWARE.md`](STATION-SOFTWARE.md) | speaker software, `station-audit`, OTA/ADB fortress, Wi-Fi provisioning |
+| [`WAKE-WORD.md`](WAKE-WORD.md) | building and installing the wake word |
 
-## Правила
+## Rules
 
-1. Факты — `STATE.md`; задачи — `PENDING.md`; команды — `OPERATIONS.md`.
-2. Не добавлять историю, дневники, ресерчи и планы в `docs/`.
-3. Не дублировать состояние между документами: ссылаться на владельца факта.
-4. В публичных документах — адреса-примеры `192.0.2.x`; реальные — в `secrets/`.
-5. Перед публикацией: `mise run test` + проверка `SECURITY.md` («Приватные данные»).
+1. Docs are in English and hold only what code cannot: why, where, contracts,
+   runbooks, hardware facts, traps. No restating code.
+2. Facts go to `STATE.md`, open work to `PENDING.md`, commands to
+   `OPERATIONS.md`, decisions to `DECISIONS.md`.
+3. No diaries, finished plans or one-off audits. Link to the owner of a fact
+   instead of copying it.
+4. Public docs use example addresses `192.0.2.x`; real ones live in `secrets/`.
+5. Before publishing: `mise run test` and the private-data check in
+   `SECURITY.md`.

@@ -1,273 +1,215 @@
-# OPERATIONS — ежедневные команды
+# Operations
 
-Факты — `STATE.md`; K3s — `KUBERNETES-OPERATIONS.md`; сеть — `NETWORK.md`;
-секреты и доступы — `SECRETS.md`, `WORKSTATION.md`. Подробные команды
-модуля — в его README (таблица ниже); здесь только общие точки входа и то,
-чего нет в README.
+Facts: `STATE.md`; K3s: `KUBERNETES-OPERATIONS.md`; network: `NETWORK.md`;
+secrets and access: `SECRETS.md`, `WORKSTATION.md`. Module commands live in the
+module README (table below); this page has the shared entry points and what no
+README covers.
 
-## Единая точка входа: `mise tasks`
+## Entry point: `mise tasks`
 
-`mise tasks` перечисляет локальные задачи. Деплоимые юниты и процедура отката
-живут в `platform/ci/units.mjs` (`deploy` и `rollback`), список —
-`mise run units`.
+`mise tasks` lists the local tasks. Deployable units and their rollback live in
+`platform/ci/units.mjs` (`deploy` and `rollback`); `mise run units` lists them.
 
 ```bash
-# принудительно подтянуть последние версии образов: gh workflow run deploy-now.yml
-# (-f unit=…) или curl -fsS -X POST "$FLUX_RECEIVER_URL" (см. flux/README.md)
 mise run deploy scheduler --dry-run
 mise run deploy scheduler,ha-bridge --yes --watch
-mise run deploy all --yes
-
-mise run deploy:status scheduler          # последние запуски deploy-home
-mise run deploy:status scheduler --live   # + read-only kubectl get deploy
-
-mise run rollback scheduler --dry-run     # план из units.mjs
-mise run rollback scheduler --yes         # выполнить документированную команду
+mise run deploy:status scheduler --live
+mise run rollback scheduler --dry-run
 ```
 
-`with-kube-tunnel.sh` отказывается работать без явного `KUBECONFIG` и
-проверяет, что его сервер — `https://127.0.0.1:16443`; поэтому голый
-`kubectl` и `~/.kube/config` не используются. `--live` и `rollback --yes` берут admin kubeconfig из OpenBao через fnox
-(профиль `kube`) и сами поднимают туннель к API. `rollback` для `forward-only`
-завершается ненулевым кодом, для `pulsar` только печатает команду для
-станции.
+To pull the latest images right away: `gh workflow run deploy-now.yml`
+(`-f unit=...`) or a POST to the Flux Receiver (`flux/README.md`).
 
-Бэкапы — реестр `platform/ops/backups.mjs` (раздел «Backup»):
+`with-kube-tunnel.sh` refuses to run without an explicit `KUBECONFIG` and checks
+that its server is `https://127.0.0.1:16443`, so bare `kubectl` and
+`~/.kube/config` are never used. `--live` and `rollback --yes` take the admin
+kubeconfig from OpenBao through fnox (profile `kube`) and open the tunnel
+themselves. `rollback` exits non-zero for `forward-only` units and only prints
+the station command for `pulsar`.
 
-```bash
-mise run backup:list
-mise run backup:status [<id>] [--dry-run]
-mise run backup:now <id> --dry-run|--yes
-mise run backup:verify [<id>] --dry-run|--yes
-```
+Backups use the registry `platform/ops/backups.mjs`: `mise run backup:list`,
+`backup:status`, `backup:now <id>`, `backup:verify`. `backup:now` runs only the
+target's documented command; a UI-only target (HA backup) prints `manual`.
+Restore is not automated; the output names the `restore_doc`.
 
-`backup:now` выполняет только документированную команду цели; цель только
-через UI (HA backup) печатает `manual`. Restore не автоматизирован: вывод
-содержит `restore_doc`.
+## App tokens and the service token
 
-App-токены (модули доступа) и service-token:
+`mise run admin:service-token-init` creates `service_token`,
+`service_token_previous` and `app_tokens` if missing.
+`mise run admin:app-token-bootstrap` issues the owner token into a 0600 file
+(the path is printed, the token is not); `-- --rotate-service` rotates the
+service token.
 
-```bash
-mise run admin:scheduler-backup     # консистентная копия БД scheduler
-mise run admin:service-token-init   # идемпотентно создаёт service_token, service_token_previous, app_tokens
-mise run admin:app-token-bootstrap  # owner-токен (файл 0600, путь печатается, сам токен нет)
-mise run admin:app-token-bootstrap -- --rotate-service   # ротация service-token
-```
+- Bootstrap is repeatable. The owner token is issued once; a rerun compares the
+  file with the seed and changes nothing; a lost file needs an explicit
+  `--rotate-owner`. The new token goes to a temporary 0600 file that is renamed
+  only after the CAS write to OpenBao succeeds.
+- Then: ExternalSecret force-sync waiting for a new `refreshTime` and the actual
+  Secret values, scheduler restart, checks of the Secret, of
+  `-service-token-sha256` in the scheduler pod and of the owner hash in
+  `app_tokens`. Without `--rotate-service` no service restarts.
+- With `--rotate-service` the old token moves to `service_token_previous`;
+  `scheduler-auth`, `phone-push`, `mcp-gateway-scheduler` and `intercom` sync;
+  the existing deployments `phone-push`, `mcp-gateway`, `intercom`,
+  `ha-control`, `ha-bridge`, `ha-scenario` restart (missing ones are skipped
+  with a message; voice-proxy rereads its token file itself). Then
+  `service_token_previous` becomes `""`, followed by a sync and a scheduler
+  restart. An interrupted rotation (previous not empty) is finished on the next
+  run without a second rotation.
+- The preflight, before any change, requires `deployment/voice-proxy` to mount
+  `scheduler-auth#service_token` (volume `scheduler`) and searches the
+  `home-assistant` Secrets/ConfigMaps (except ESO-derived ones) for the legacy
+  value. `--skip-preflight` bypasses it.
 
-Bootstrap повторяем. Owner-токен выпускается один раз; повторный запуск
-сверяет файл с seed и ничего не меняет, потерянный файл — только явный
-`--rotate-owner`. Новый токен пишется во временный 0600-файл, который
-переименовывается в целевой только после успешной CAS-записи в OpenBao.
-Дальше: force-sync ExternalSecret с ожиданием **нового** `refreshTime` и
-фактических значений в Secret, рестарт scheduler, проверка Secret и
-`-service-token-sha256` в поде scheduler, owner-хэша в `app_tokens`. Без
-`--rotate-service` сервисы не перезапускаются: service-token не меняется.
-С `--rotate-service` старый токен уходит в `service_token_previous`,
-синхронизируются `scheduler-auth`, `phone-push`, `mcp-gateway-scheduler`,
-`intercom`, перезапускаются существующие deployment `phone-push`,
-`mcp-gateway`, `intercom`, `ha-control`, `ha-bridge`, `ha-scenario`
-(отсутствующие пропускаются с сообщением; voice-proxy перечитывает файл токена
-сам и рестарта не требует),
-затем `service_token_previous` становится `""`, синк и рестарт scheduler.
-Прерванная ротация (previous не пуст) при следующем запуске доводится до
-конца без второй ротации.
+Consumers of the legacy app token («Мама») that stay as they are: HA
+`secrets.yaml` `scheduler_bearer` (`rest_command.scheduler_rpc`, app RPC only),
+old APKs, `secrets/home/scheduler.token` and the fnox profile `ingress`, the
+scenario seed and manual e2e. `ha-control -healthcheck` calls `/v1/catalog`
+with the legacy token (`CONTROL_TOKEN`).
 
-Preflight (до любых изменений) требует, чтобы `deployment/voice-proxy`
-монтировал `scheduler-auth#service_token` (volume `scheduler`), и ищет legacy-значение в Secrets/ConfigMaps
-`home-assistant` кроме производных ESO-секретов. Обход — `--skip-preflight`.
+## secrets-gateway first enable
 
-Потребители legacy app-токена «Мама», которые не меняются: HA
-`secrets.yaml` → `scheduler_bearer` (`rest_command.scheduler_rpc`, только
-app-RPC), старые APK, `secrets/home/scheduler.token` и `fnox`-профиль
-`ingress`, seed сценариев и ручные e2e. `ha-control -healthcheck` ходит в
-`/v1/catalog` legacy-токеном (`CONTROL_TOKEN`).
+Owner steps; never print secrets or codes:
 
-Скрипты с секретами — только `mise run admin:*` (`mise tasks | grep admin:`),
-kubectl/helm — `mise run kubectl|helm -- …`. Разовая команда с kubeconfig:
+1. `mise run admin:openbao-bootstrap` (policy and
+   `auth/kubernetes/role/secrets-gateway`, audience `secrets-gateway`).
+2. Merge; Flux rolls out the pod. If the merge lands before step 1 the pod stays
+   Pending and Kustomization `app-secrets-gateway` NotReady; other apps are
+   fine.
+3. Force-sync ESO, wait for the pod, check the Secret:
+   ```bash
+   mise run kubectl -- -n home-assistant annotate externalsecret secrets-gateway \
+     force-sync="$(date +%s)" --overwrite
+   mise run kubectl -- -n home-assistant wait --for=condition=Ready \
+     externalsecret/secrets-gateway --timeout=120s
+   ```
+4. Install the CI APK (android-distribute) after the new server is up:
+   `/v1/device/*` exists only after step 2, and an older APK cannot do step-up.
+5. Enroll the phone: `mise run admin:secrets-device-enroll` writes a 15-minute
+   one-time code to `secrets/local/secrets-gateway/device-enroll.txt` (0600).
+   In the app: System, Secrets, the enroll card above the list; afterwards the
+   device is managed from the screen menu. Check reveal/update, then delete the
+   code file. Revoke without the phone: `-- --revoke`.
+6. Remove the unused legacy file:
+   `mise run kubectl -- -n home-assistant exec deploy/secrets-gateway -- rm -f /state/last-totp-step`.
 
-```bash
-mise run secrets:exec -- -P kube exec -- \
-  platform/workstation/with-kube-tunnel.sh kubectl get pods -A
-```
+Only after a successful enrollment and reveal/update check delete the legacy
+path `secret/k8s/home-assistant/secrets-gateway` (TOTP is no longer used).
 
-## secrets-gateway (owner-only секреты приложения)
-
-Порядок первого включения (владелец; секреты и коды не печатать):
-
-```bash
-# 1. policy + auth/kubernetes/role/secrets-gateway (audience secrets-gateway)
-mise run admin:openbao-bootstrap
-
-# 2. merge; Flux выкатывает новый под. Если merge раньше шага 1 — под Pending,
-#    Kustomization app-secrets-gateway NotReady, другие приложения не ломаются
-# 3. force-sync ESO, дождаться пода и проверить Secret
-mise run kubectl -- -n home-assistant annotate externalsecret secrets-gateway \
-  force-sync="$(date +%s)" --overwrite
-mise run kubectl -- -n home-assistant wait --for=condition=Ready \
-  externalsecret/secrets-gateway --timeout=120s
-mise run kubectl -- -n home-assistant get secret secrets-gateway \
-  -o go-template='{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}'
-
-# 4. установить APK из CI (android-distribute) уже поверх нового сервера:
-#    /v1/device/* существует только после шага 2, поэтому раньше привязка
-#    невозможна. Старый APK после merge не умеет step-up.
-
-# 5. привязать телефон: одноразовый код в файл 0600, действует 15 минут
-mise run admin:secrets-device-enroll
-# приложение: Система → Секреты → карточка «Привязать» над списком
-# после привязки управление телефоном — в меню экрана «Устройство»
-# проверить reveal/update, затем удалить файл с кодом
-# повторная привязка — новый код; отзыв без телефона:
-mise run admin:secrets-device-enroll -- --revoke
-
-# 6. убрать legacy-файл последнего TOTP-шага (не используется):
-mise run kubectl -- -n home-assistant exec deploy/secrets-gateway -- \
-  rm -f /state/last-totp-step
-```
-
-Только после успешной привязки и проверки reveal/update удалить legacy-путь
-`secret/k8s/home-assistant/secrets-gateway` (TOTP больше не нужен).
-
-В Secret должен быть только `service_token`; в поде — SA `secrets-gateway` с
-projected audience `secrets-gateway` (`automountServiceAccountToken: false`),
-без root/operator token. PVC `secrets-gateway-state` хранит только
-использованные step-up nonce (60 секунд). Код привязки — в
-`secrets/local/secrets-gateway/device-enroll.txt` (0600), после проверки файл
-удалить. `--revoke` удаляет ключ из OpenBao; сервис читает его на каждый
-запрос, поэтому отзыв действует без рестарта (новые step-up и уже открытые
-сессии перестают проходить). Маршрут `secrets.<HOME_DOMAIN>` — Traefik и
-wildcard TLS, DNS-запись создаётся один раз вручную. Проверка и откат —
-`projects/home/kubernetes/secrets-gateway/README.md`; API и step-up —
+The Secret must hold only `service_token`; the pod runs as SA `secrets-gateway`
+with projected audience `secrets-gateway` (`automountServiceAccountToken:
+false`) and no root/operator token. PVC `secrets-gateway-state` stores only used
+step-up nonces (60 s). `--revoke` deletes the key from OpenBao; the service reads
+it on every request, so revocation works without a restart. The route
+`secrets.<HOME_DOMAIN>` uses Traefik and wildcard TLS; the DNS record is created
+once by hand. Checks and rollback:
+`projects/home/kubernetes/secrets-gateway/README.md`; API and step-up:
 `solutions/secrets-gateway/README.md`.
 
-## Ассистенты agent-host
+## agent-host assistants
 
-Экземпляры `work` и `personal`; обе задачи ходят в кластер через
-`mise run kubectl`.
+Instances `work` and `personal`. `mise run assistant:login <instance>` re-logs
+the CLI (or `/login` in Telegram); `mise run assistant:cli <instance>` opens an
+interactive CLI in the pod with the same environment as turns. Details:
+`projects/home/kubernetes/agent-host/README.md`.
 
-```bash
-mise run assistant:login personal   # перелогин CLI экземпляра (или /login в Telegram)
-mise run assistant:cli work         # интерактивный CLI в поде, окружение как у ходов
-```
+## Where module commands live
 
-Подробно — `projects/home/kubernetes/agent-host/README.md`.
-
-## Где команды модулей
-
-| Тема | Документ |
+| Topic | Document |
 |---|---|
-| VPN (ocserv, клиентские сертификаты, WireGuard, проброс портов) | `projects/home/proxmox/vpn/README.md` |
-| BB server (CT 103), плагины, backup базы | `projects/home/proxmox/bb/README.md` |
+| VPN (ocserv, client certificates, WireGuard, port forwarding) | `projects/home/proxmox/vpn/README.md` |
+| bb server (CT 103), plugins, database backup | `projects/home/proxmox/bb/README.md` |
 | OpenBao | `projects/home/kubernetes/openbao/README.md` |
 | External Secrets Operator | `projects/home/kubernetes/external-secrets/README.md` |
-| Flux, pins, первая установка | `projects/home/kubernetes/flux/README.md` |
+| Flux, pins, first install | `projects/home/kubernetes/flux/README.md` |
 | HTTPS ingress, Cloudflare DNS | `projects/home/kubernetes/ingress/README.md` |
 | Vaultwarden | `projects/home/kubernetes/vaultwarden/README.md` |
-| ha-config-sync (доставка ha-voice) | `projects/home/kubernetes/ha-config-sync/README.md` |
-| MCP-шлюз, голосовой маршрут, мост bb | `projects/home/kubernetes/mcp-gateway/README.md` |
-| Планировщик, ha-bridge, ha-scenario, сид сценариев | `projects/home/kubernetes/scheduler/README.md` |
-| Intercom | `projects/home/kubernetes/intercom/README.md` |
-| secrets-gateway (OpenBao KV, device-key step-up, audit) | `solutions/secrets-gateway/README.md`, `projects/home/kubernetes/secrets-gateway/README.md` |
+| ha-config-sync (ha-voice delivery) | `projects/home/kubernetes/ha-config-sync/README.md` |
+| MCP gateway, voice route, bb bridge | `projects/home/kubernetes/mcp-gateway/README.md` |
+| scheduler, ha-bridge, ha-scenario, scenario seed | `projects/home/kubernetes/scheduler/README.md` |
+| intercom | `projects/home/kubernetes/intercom/README.md` |
+| secrets-gateway | `solutions/secrets-gateway/README.md`, `projects/home/kubernetes/secrets-gateway/README.md` |
 | wakegrant | `projects/home/kubernetes/wakegrant/README.md` |
-| Currency bot | `projects/home/kubernetes/currency-bot/README.md` |
-| Голосовой runtime (STT/TTS, voice-proxy) | `projects/home-assistant/deploy/README.md`, `KUBERNETES-OPERATIONS.md` |
-| Ассистенты agent-host | `projects/home/kubernetes/agent-host/README.md` |
-| Голос, фразы, профиль | `projects/home-assistant/ha-voice/README.md` |
-| Комп (Windows-ПК) | `projects/home/windows-pc/README.md` |
-| Модуль входа (logon provider) | `solutions/windows-logon-provider/README.md` |
-| Android, App Distribution, ручной релиз | `projects/mobile/android/README.md` |
+| currency-bot | `projects/home/kubernetes/currency-bot/README.md` |
+| voice runtime (STT/TTS, voice-proxy) | `projects/home-assistant/deploy/README.md`, `KUBERNETES-OPERATIONS.md` |
+| agent-host assistants | `projects/home/kubernetes/agent-host/README.md` |
+| voice, phrases, profile | `projects/home-assistant/ha-voice/README.md` |
+| Windows PC | `projects/home/windows-pc/README.md` |
+| logon provider | `solutions/windows-logon-provider/README.md` |
+| Android, App Distribution, manual release | `projects/mobile/android/README.md` |
 | BLE gateway | `projects/station/ble-gateway/README.md` |
-| Wake-события и модель | `projects/station/tools/wakeword-personalize/README.md`, `WAKE-WORD.md` |
-| Offsite backup | `projects/home/backup/offsite/README.md` |
-| Тесты | `TESTING.md` |
+| wake events and the model | `projects/station/tools/wakeword-personalize/README.md`, `WAKE-WORD.md` |
+| offsite backup | `projects/home/backup/offsite/README.md` |
+| tests | `TESTING.md` |
 
-## Доступ
+## Access
 
 ```bash
 adb connect 192.0.2.13:5555
-ssh -i ~/.ssh/home-lab/station_ed25519 root@192.0.2.13   # пароль — fallback
-mise run station:audit -- --ip 192.0.2.13                # read-only сверка
-
-ssh -F ~/.ssh/home-lab/config pve|k3s|haos               # после secrets:pull
+ssh -i ~/.ssh/home-lab/station_ed25519 root@192.0.2.13
+ssh -F ~/.ssh/home-lab/config pve|k3s|haos
 ```
 
-HA `http://192.0.2.28:8123`, MA `:8095`, Grafana LAN
-`http://192.0.2.27:30300/`. HTTPS (LAN/VPN):
-`https://{ha,grafana,alarms,control,currency,intercom,secrets,vault,passwords,nexus}.home.example.com/`.
-Реальные адреса — `secrets/NETWORK.md`. Не пробрасывать на роутере
-`8123/8095/8099/6053/6638` и `80/443`.
+Real addresses: `secrets/NETWORK.md`. Never forward
+`8123/8095/8099/6053/6638` or `80/443` on the router.
 
-CT 102 (VPN): команды, которые перезапускают ocserv/nftables/ssh/сеть, —
-только отсоединённо (`pct exec 102 -- systemd-run --unit=<name> <команда>`,
-затем `journalctl -u <name>`): синхронный запуск рвёт связь владельцу,
-сидящему через ocserv `full`.
+CT 102 (VPN): run anything that restarts ocserv, nftables, ssh or the network
+detached (`pct exec 102 -- systemd-run --unit=<name> <command>`, then
+`journalctl -u <name>`). A synchronous run cuts off an owner connected through
+ocserv `full`.
 
-## Android: обновление через App Distribution
+## Android updates through App Distribution
 
-Приложение обновляется само из Firebase App Distribution, но установку
-подтверждает человек. Первый запуск на телефоне:
+The app updates itself from Firebase App Distribution, but a human confirms the
+install. First run on the phone: Settings, System, Check for updates; sign in
+with the Google account invited to the `admins` tester group (App Distribution
+keeps the sign-in; the app never sees the password); when a version with
+release notes appears, tap Update and allow installs from this source. After
+that the check runs when the app comes to the foreground, at most once every 6
+hours; the settings row checks at once. There are no automatic installs.
+Details: `projects/mobile/android/README.md` (In-app updates).
 
-1. Открыть **Настройки → Система → Проверить обновления**, убедиться, что
-   показана текущая версия.
-2. Нажать **Войти** и войти в тот Google-аккаунт, который приглашён в группу
-   тестировщиков `admins` (Firebase App Distribution хранит вход сам, пароль
-   приложение не видит).
-3. Когда появится доступная версия с релизными заметками, нажать
-   **Обновить** и разрешить установку из этого источника в системном окне.
-
-Дальше проверка идёт при выходе приложения на передний план не чаще раза в
-6 часов; строка в настройках проверяет сразу. Автоматических установок нет.
-Детали — `projects/mobile/android/README.md` (In-app updates).
-
-## Проверка
+## Checks
 
 ```bash
-mise run test                # hermetic; стенд не трогает
-mise run test:e2e            # live HA/BLE read-only; нужны HA_URL, HA_TOKEN
+mise run test
+mise run test:e2e
 STATION_E2E_MUTATE=1 mise run test:e2e
 STATION_E2E_AUDIO=1 mise run test:e2e
-```
-
-```bash
-mise run kubectl -- get kustomizations -A
-mise run kubectl -- -n flux-system get configmap home-app-images -o yaml   # pins
-mise run kubectl -- -n flux-system annotate kustomization/<name> \
-  reconcile.fluxcd.io/requestedAt="$(date +%s)" --overwrite
+mise run kubectl -- -n flux-system get configmap home-app-images -o yaml
 mise run admin:ingress-verify
 ```
 
-Откат приложения — не `kubectl rollout undo`: `flux suspend` Kustomization,
-revert pins-коммита в `deploy/home-apps`, `resume` (`mise run rollback <unit>`
-печатает план). `app-ha-executors` — один Kustomization на scheduler,
-`ha-bridge`, `ha-control`, `ha-scenario`; режимы и реплики — в Git, учения —
-через `flux suspend` + `deploy.sh` (README scheduler). `app-voice-runtime` —
-`HelmRelease/runtime` с `remediation.strategy: rollback`; аварийный путь —
-`helm rollback runtime <revision>`.
+`test:e2e` is live HA/BLE, read-only by default, and needs `HA_URL` and
+`HA_TOKEN`.
 
-Не запускать второй writer для HA/MA/SQLite: один Deployment — одна replica,
-Recreate; Helm rollback state не откатывает.
+App rollback is never `kubectl rollout undo`: `flux suspend` the Kustomization,
+revert the pins commit in `deploy/home-apps`, `resume` (`mise run rollback
+<unit>` prints the plan). `app-ha-executors` is one Kustomization for the
+scheduler, `ha-bridge`, `ha-control` and `ha-scenario`; modes and replicas are
+in Git, drills use `flux suspend` plus `deploy.sh` (scheduler README).
+`app-voice-runtime` is `HelmRelease/runtime` with `remediation.strategy:
+rollback`; the emergency path is `helm rollback runtime <revision>`.
 
-## Внешний heartbeat (dead-man switch)
+Never run a second writer for HA, MA or SQLite: one Deployment, one replica,
+Recreate. Helm rollback does not roll back state.
 
-`Watchdog` Alertmanager пингует Cloudflare Worker `solutions/heartbeat`
-(контракт — его README). Приватные значения —
-`secrets/home/heartbeat.env` (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`,
-`KV_NAMESPACE_ID`, `PING_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`);
-Alertmanager читает URL и токен из OpenBao `secret/k8s/monitoring/heartbeat`.
+## External heartbeat (dead-man switch)
 
-```bash
-node --test solutions/heartbeat/src/*.test.js
-mise run admin:heartbeat                 # деплой Worker
-mise run admin:heartbeat -- --secrets    # + секреты Worker
-mise run kubectl -- -n monitoring annotate externalsecret alertmanager-telegram \
-  force-sync="$(date +%s)" --overwrite
-```
+Alertmanager's `Watchdog` pings the Cloudflare Worker `solutions/heartbeat`
+(contract in its README). Worker values live in `secrets/home/heartbeat.env`
+(`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `KV_NAMESPACE_ID`,
+`PING_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`); Alertmanager reads the
+URL and token from OpenBao `secret/k8s/monitoring/heartbeat`. Deploy with
+`mise run admin:heartbeat` (`-- --secrets` also pushes Worker secrets), then
+force-sync ExternalSecret `alertmanager-telegram` in `monitoring`.
 
-Ротация `PING_TOKEN`: env → `admin:heartbeat -- --secrets` → запись в
-OpenBao. Смена Telegram-бота — то же плюс
-`secret/k8s/home-assistant/assistant-telegram` и
-`secret/k8s/agent-host-personal/telegram`, чтобы heartbeat, отчёты
-mcp-gateway и личный ассистент остались на одном боте. Outage-тест — silence только на `Watchdog`:
+Rotating `PING_TOKEN`: env, `admin:heartbeat -- --secrets`, OpenBao write.
+Changing the Telegram bot: the same plus
+`secret/k8s/home-assistant/assistant-telegram` and
+`secret/k8s/agent-host-personal/telegram`, so heartbeat, mcp-gateway reports
+and the personal assistant stay on one bot. Outage test: silence only
+`Watchdog`:
 
 ```bash
 mise run kubectl -- -n monitoring exec alertmanager-monitoring-alertmanager-0 -c alertmanager -- \
@@ -275,88 +217,83 @@ mise run kubectl -- -n monitoring exec alertmanager-monitoring-alertmanager-0 -c
   --comment="heartbeat outage test" --alertmanager.url=http://127.0.0.1:9093
 ```
 
-Через `GRACE_SECONDS` + cron-тик приходит «дом молчит»; после истечения
-silence первый ping даёт recovery.
+After `GRACE_SECONDS` plus a cron tick the "home is silent" alert arrives; the
+first ping after the silence expires sends recovery.
 
-## Станция / Pulsar
+## Station and Pulsar
 
 ```bash
 adb -s 192.0.2.13:5555 shell '/data/pulsar/ctl.sh status'
 adb -s 192.0.2.13:5555 shell '/data/pulsar/ctl.sh log 100'
 adb -s 192.0.2.13:5555 shell '/data/pulsar/ctl.sh restart'
-adb -s 192.0.2.13:5555 shell '/data/pulsar/ctl.sh disable'  # вернуть maind
+adb -s 192.0.2.13:5555 shell '/data/pulsar/ctl.sh disable'
 adb -s 192.0.2.13:5555 shell '/data/pulsar/ctl.sh enable'
-adb -s 192.0.2.13:5555 shell '/data/pulsar/pulsar --version'
 ```
 
-Откат на `pulsar.prev` — только на станции, не через CI (updater предлагает
-лишь более новые версии); атомарно, не поверх работающего файла:
+`disable` returns to `maind`, `enable` to Pulsar.
+
+Rollback to `pulsar.prev` happens only on the station, never through CI (the
+updater only offers newer versions), and atomically, not over the running file:
 
 ```bash
 adb -s 192.0.2.13:5555 shell 'cd /data/pulsar && cp -p pulsar.prev pulsar.rollback && mv pulsar.rollback pulsar && /data/pulsar/ctl.sh reload'
 ```
 
-`mise run rollback pulsar` печатает эту команду, станцию не трогает.
+`mise run rollback pulsar` prints this command without touching the station.
+With the Bluetooth-mode scripts (`supervise.sh`/`ctl.sh` from the installer)
+`/data/pulsar/ctl.sh rollback` is shorter: under the same lock it hands
+Bluetooth back to the stock `bluealsa-aplay` and installs `.prev`. The command
+above is also safe: before starting another binary the supervisor runs
+`ctl.sh bt-restore` and starts nothing on error (contract:
+`projects/station/pulsar/docs/bluetooth.md`).
 
-Со скриптами Bluetooth-режима (`supervise.sh` / `ctl.sh` из установщика) короче
-`/data/pulsar/ctl.sh rollback`: он под тем же замком возвращает Bluetooth штатному
-`bluealsa-aplay` и ставит `.prev`. Команда выше тоже безопасна: перед запуском другого
-бинарника супервизор сам выполняет `ctl.sh bt-restore` и при ошибке ничего не запускает
-(контракт — `projects/station/pulsar/docs/bluetooth.md`).
+Local endpointing (experimental) is the key `local_endpointing=` in
+`/data/pulsar/state.conf` (default `1`); it survives HA updates, `deploy.py`,
+rollback and reboot. To turn it off set `local_endpointing=0` with Pulsar
+stopped (`ctl.sh reload --stop`, edit, `ctl.sh reload`);
+`PULSAR_LOCAL_ENDPOINTING=0`/`1` on the process overrides the file for one run.
 
-Локальный endpointing (экспериментальный) задаётся ключом
-`local_endpointing=` в `/data/pulsar/state.conf` (по умолчанию `1`) и переживает
-обновление из HA, `deploy.py`, откат и reboot. Выключить — `local_endpointing=0`
-при остановленном Pulsar (`ctl.sh reload --stop`, правка, `ctl.sh reload`);
-`PULSAR_LOCAL_ENDPOINTING=0`/`1` у процесса перекрывает файл на один запуск.
+Returning to stock (`ctl.sh disable` or a crash loop) reopens
+`quasar-server :31116` without auth; close the port with an INPUT rule first.
+StationCancel without speech is HA config, not the binary.
 
-При возврате на stock (`ctl.sh disable` или crash-loop) снова откроется
-`quasar-server :31116` без auth — перед возвратом закрыть порт правилом INPUT.
-StationCancel без речи — HA-конфиг, не бинарник.
-
-Модель wake word меняется отдельно от бинарника; текущая и профили отката —
-`STATE.md`. Откат на профиль (подставить LAN-адрес HA):
+The wake word model changes separately from the binary; the current model and
+rollback profiles are in `STATE.md`. Roll back to a profile (substitute the HA
+LAN address):
 
 ```bash
 mise run secrets:exec -- -P station exec -- \
   python3 projects/station/tools/wakeword-personalize/deploy.py \
   --ha-url http://192.0.2.28:8123 \
-  --profile projects/station/configs/wakeword-v27.json
+  --profile projects/station/configs/wakeword-v28.json
 ```
 
-После рестарта Pulsar MA переподключается сам (~3 с). Если
-`media_player.iandeks_stantsiia_midi` остаётся `unavailable` — один рестарт
-add-on MA (`hassio.addon_restart`, `addon: d5369777_music_assistant`), без
-рестарта HA.
+After a Pulsar restart MA reconnects by itself in about 3 s. If
+`media_player.iandeks_stantsiia_midi` stays `unavailable`, restart the MA add-on
+once (`hassio.addon_restart`, `addon: d5369777_music_assistant`), not HA.
 
-```bash
-projects/station/scripts/station-status.sh
-projects/station/scripts/restore-ota-fortress.sh   # осторожно, откат
-```
+### Pulsar release and deploy
 
-### Релиз и деплой Pulsar
+Full procedure: `projects/station/pulsar/RICARDO.md`; versioning: decision 60.
 
-Полная процедура — `projects/station/pulsar/RICARDO.md`, «Релизы и деплой»;
-версия — решение 60. Кратко:
+1. A normal PR, squash after a green `ci-ok`; never edit `VERSION` by hand. The
+   PR only builds; the merge builds again and publishes
+   `ghcr.io/proflyder/pulsar-firmware:<version>` and `latest` with provenance.
+2. `station-updater` in K3s sees the new version in
+   `ImagePolicy/pulsar-firmware` (scan every 10 minutes, immediately after a
+   merge through the Receiver), installs it with HA `update_entity` plus
+   `update.install`, and waits for `installed_version == version` and 90 s of
+   stability. Log: `mise run kubectl -- -n home-assistant logs deploy/station-updater`.
+3. To install now: the HA button `input_button.station_firmware_update` (it also
+   clears the failed mark) or `gh workflow run deploy-now.yml`.
+4. A broken release: a revert commit in `develop` (see Rollback below) or
+   `deploy-services.yml` with `pulsar` checked. `station-updater` keeps the
+   failed mark in `ConfigMap/station-updater-state`, so after a pod restart it
+   does not reinstall a release the station rolled back.
 
-1. Обычный PR, squash после зелёного `ci-ok`; `VERSION` руками не правится.
-   PR только собирает; merge собирает заново и публикует
-   `ghcr.io/proflyder/pulsar-firmware:<version>` и `latest` с provenance.
-2. `station-updater` в K3s видит новую версию в `ImagePolicy/pulsar-firmware`
-   (скан раз в 10 мин, после merge сразу через Receiver) и ставит её через
-   HA `update_entity` + `update.install`, ждёт `installed_version == version`
-   и 90 с стабильности. Журнал: `mise run kubectl -- -n home-assistant logs
-   deploy/station-updater`.
-3. Немедленно — кнопка HA `input_button.station_firmware_update` (заодно
-   снимает пометку failed) или `gh workflow run deploy-now.yml`.
-4. Сломанный релиз — revert-коммит в `develop` (см. «Откат» ниже) или
-   «Пересобрать и задеплоить сервисы» с галочкой `pulsar`. Пометку failed
-   `station-updater` хранит в `ConfigMap/station-updater-state` и после
-   рестарта пода откатанный станцией релиз повторно не ставит.
+Upstream sync is by patch; see `AGENTS.md` (nested upstream repositories).
 
-Sync upstream — патчем, см. `AGENTS.md` («Вложенные upstream-репозитории»).
-
-## Egress / карантин станции
+## Station egress and quarantine
 
 ```bash
 adb -s 192.0.2.13:5555 shell 'iptables -S EGRESS_GUARD; ip6tables -S EGRESS_GUARD6'
@@ -365,54 +302,49 @@ adb -s 192.0.2.13:5555 shell /data/quasar/egress-guard-off.sh
 adb -s 192.0.2.13:5555 shell /data/quasar/yandex-block.sh
 ```
 
-Guard разрешает LAN/DHCP/NTP и при `ALLOW_GITHUB=1` (по умолчанию) `tcp/443`
-к диапазонам GitHub из `GITHUB_NETS` в скрипте (для updater'а); остальной
-WAN и Яндекс — DROP. Снятие guard не снимает Яндекс-блок/OTA.
+Policy: `SECURITY.md` (station egress guard).
 
-## Артефакты GHCR и CI-релизы
+## GHCR artifacts and CI releases
 
-PR CI только собирает и тестирует; merge в `develop` собирает затронутые
-юниты и публикует версионные артефакты (решение 79). Карта воркфлоу —
-`TESTING.md` (CI). Профилактика уехавшей базы — `mise run pr:merge <N>`
-(`GIT.md`).
+PR CI only builds and tests; a merge into `develop` builds the affected units and
+publishes versioned artifacts (decision 79). Workflow map: `TESTING.md` (CI).
 
-`publish-oci.sh` отказывается перезаписать существующий тег версии другим
-содержимым: такой merge-job красный, нужен коммит по путям юнита или подъём
-`VERSION` floor. Уже опубликованный сломанный тег чинится только явной
-пересборкой (`replace_artifacts`).
+- `publish-oci.sh` refuses to overwrite an existing version tag with different
+  content: that merge job goes red and needs a commit under the unit's paths or
+  a `VERSION` floor bump. A broken published tag is fixed only by an explicit
+  rebuild (`replace_artifacts`).
+- A native unit releases only when its own paths change (`publish_when`,
+  otherwise `paths`). Shared inputs (`MODULE.bazel`, `Cargo.lock`,
+  `platform/mise-tasks/**`, `_native.yml`) rebuild and test the unit but do not
+  publish or deploy it; otherwise the bytes would change without a version bump.
+- Honest rebuild: Actions, `deploy-services.yml` on `develop`. Group checkboxes
+  are defined in `platform/ci/rebuild.mjs`; the `units` field takes exact ids.
+  `replace_artifacts` lets new native bytes replace a published version tag;
+  images get the current `develop` `1.0.<N>` tag again (Flux sees the new digest
+  through `digestReflectionPolicy: Always`).
+- Only develop paths publish: `_unit-publish.yml` and `_native-publish.yml` are
+  called from `_deploy-home.yml` and `deploy-services.yml`, and their publish
+  jobs run under `github.ref == 'refs/heads/develop'`; PR CI has no
+  `packages: write` or `attestations: write` (`publishPermissionProblems`,
+  `mise run ci:units`).
 
-Релиз native-юнита запускает только изменение его собственных путей
-(`publish_when`, иначе `paths`). Общие входы (`MODULE.bazel`, `Cargo.lock`,
-`platform/mise-tasks/**`, `_native.yml`) пересобирают и тестируют юнит, но не
-публикуют и не деплоят его: иначе версия не растёт, а байты меняются.
+### Rollback
 
-Честная пересборка: Actions → «Пересобрать и задеплоить сервисы»
-(`deploy-services.yml`) на `develop`. Галочки групп — `platform/ci/rebuild.mjs`,
-поле `units` — точные id. `replace_artifacts` позволяет новым native-байтам
-заменить опубликованный version-тег; образы получают тег `1.0.<N>` текущего
-`develop` заново (Flux видит новый digest через `digestReflectionPolicy: Always`).
+Roll back a service or firmware with a revert commit in `develop` through a
+normal PR: the merge publishes a new version with the old code and Flux and
+`station-updater` install it like any release. Versions only grow; you cannot
+"go back to an old tag". A hand edit of a pin in `deploy/home-apps`
+(`pins/home-app-images.yaml`) lasts until the next Flux scan:
+`ImageUpdateAutomation` rewrites it with the newest `ImagePolicy` tag within 10
+minutes.
 
-Публикуют только develop-пути: `_unit-publish.yml` и `_native-publish.yml`
-вызываются из `_deploy-home.yml` и `deploy-services.yml`, их publish-job'ы
-стоят под `github.ref == 'refs/heads/develop'`; у PR CI нет
-`packages: write` и `attestations: write` (`publishPermissionProblems`,
-`mise run ci:units`).
+What shipped: the summary of the `images / <unit>` job in the `deploy-home` run,
+the Flux commit in `deploy/home-apps`, ConfigMap `home-app-images`, and for the
+`runtime` release `mise run helm -- -n home-assistant history runtime`.
 
-### Откат
-
-Откат сервиса или прошивки — revert-коммит в `develop` обычным PR: merge
-публикует новую версию с прежним кодом, Flux и `station-updater` ставят её как
-любой релиз. Версии только растут, «вернуть старый тег» нельзя. Ручная правка
-пина в `deploy/home-apps` (`pins/home-app-images.yaml`) живёт до следующего
-скана Flux: `ImageUpdateAutomation` перезаписывает пин последним тегом
-`ImagePolicy`, то есть ручной откат пином перезатирается в течение 10 минут.
-
-Что приехало: summary job'а `images / <unit>` в прогоне `deploy-home`, коммит Flux в `deploy/home-apps`, configmap
-`home-app-images`, для релиза `runtime` — `mise run helm -- -n home-assistant history runtime`.
-
-Уборка — `_cleanup.yml` (джобы `ghcr` и `fad`), триггеры `cleanup.yml`
-(ежедневно) и `cleanup-manual.yml` (`dry_run` по умолчанию `true`). Политика —
-в коде скриптов; локальный dry-run на фикстурах:
+Cleanup: `_cleanup.yml` (jobs `ghcr` and `fad`), triggered by `cleanup.yml`
+(daily) and `cleanup-manual.yml` (`dry_run` defaults to `true`). The policy is
+in the scripts; a local dry run uses fixtures:
 
 ```bash
 node platform/ci/ghcr_cleanup.mjs \
@@ -421,29 +353,27 @@ node platform/ci/fad_cleanup.mjs \
   --fixture platform/ci/testdata/fad-releases.json --now 2026-11-04T12:00:00Z
 ```
 
-`ghcr` не удаляет digest'ы, на которые ссылаются пины в `deploy/home-apps`
-(`pins/home-app-images.yaml`, читается через API, без него уборка падает), и
-версию с наибольшим тегом каждой `ImagePolicy`
-(`flux/image-automation/policies/images.yaml`).
-
-`ghcr` без права удаления требует секрет `GHCR_CLEANUP_TOKEN`; `fad` — роль
-Firebase App Distribution Admin у сервис-аккаунта и OIDC-роль OpenBao
-`android-cleanup` (`configure.py`, применяется `mise run admin:openbao-bootstrap`).
+`ghcr` never deletes digests referenced by the pins in `deploy/home-apps`
+(`pins/home-app-images.yaml`, read through the API; cleanup fails without it) or
+the highest tag of each `ImagePolicy`
+(`flux/image-automation/policies/images.yaml`). `ghcr` needs the
+`GHCR_CLEANUP_TOKEN` secret for deletion; `fad` needs the Firebase App
+Distribution Admin role on the service account and the OpenBao OIDC role
+`android-cleanup` (`configure.py`, applied by `mise run admin:openbao-bootstrap`).
 
 ## Reboot
 
 ```bash
-ssh -F ~/.ssh/home-lab/config pve 'qm reboot 100'   # HAOS
-ssh -F ~/.ssh/home-lab/config pve 'qm reboot 101'   # K3s
+ssh -F ~/.ssh/home-lab/config pve 'qm reboot 100'
+ssh -F ~/.ssh/home-lab/config pve 'qm reboot 101'
 ```
 
-После reboot проверить HA, K3s pods, Grafana, HTTPS ingress, Sendspin и
-Pulsar. Аварийный доступ к PVE — LAN/Wi-Fi.
+VM 100 is HAOS, 101 is K3s. After a reboot check HA, K3s pods, Grafana, HTTPS
+ingress, Sendspin and Pulsar. Emergency access to PVE is LAN/Wi-Fi.
 
 ## Backup
 
-Все цели — `mise run backup:list` (реестр `platform/ops/backups.mjs`).
-Proxmox: ночной vzdump `nightly` (04:00), storage `backup`.
+Proxmox: nightly vzdump `nightly` (04:00), storage `backup`.
 
 ```bash
 ssh -F ~/.ssh/home-lab/config pve 'pvesh get /cluster/backup; pvesm list backup | tail'
@@ -451,29 +381,23 @@ ssh -F ~/.ssh/home-lab/config pve 'vzdump 101 --storage backup --mode snapshot -
 ssh -F ~/.ssh/home-lab/config pve 'qmrestore /mnt/pve/backup/dump/<archive> <new-vmid> --storage local-lvm'
 ```
 
-Проверочный restore — в новый VMID без сети (`--unique`, отключить `net0`),
-не поверх живой VM. HA full backup — HA UI/Supervisor (automatic encrypted
-backup 03:30, 3 копии). K3s — `KUBERNETES-OPERATIONS.md`, `REBUILD.md`. Не
-удалять: `/srv/k3s/volumes/*`, `/srv/k3s/recovery`, `secrets/`, `backups/`.
+A test restore goes to a new VMID without network (`--unique`, disable `net0`),
+never over the live VM. HA full backup: HA UI/Supervisor (automatic encrypted
+backup at 03:30, 3 copies). K3s: `KUBERNETES-OPERATIONS.md`, `REBUILD.md`. Never
+delete `/srv/k3s/volumes/*`, `/srv/k3s/recovery`, `secrets/` or `backups/`.
 
-### Offsite backup (Google Drive + restic)
+### Offsite backup (Google Drive and restic)
 
-K3s-узел, `offsite-backup.timer` 04:45 → restic `rclone:gdrive:home-offsite-v2`
-(scope `drive.file`: rclone видит только файлы своего OAuth client).
-Устройство, лимиты, retention и restore —
-`projects/home/backup/offsite/README.md`.
+On the K3s node, `offsite-backup.timer` at 04:45 runs restic to
+`rclone:gdrive:home-offsite-v2` (scope `drive.file`: rclone sees only files of
+its own OAuth client). Design, limits, retention and restore:
+`projects/home/backup/offsite/README.md`. Install with
+`mise run admin:offsite-install`; check with `mise run backup:status
+offsite-restic` and `backup:verify offsite-restic --yes`.
 
-```bash
-mise run admin:offsite-install
-mise run admin:pve-backup-install
-mise run backup:status offsite-restic
-mise run backup:verify offsite-restic --yes
-```
-
-Приватные входы — OpenBao `secret/infra/backup` (`offsite/*`, fnox-профиль
-`offsite`); файлы `home/offsite-rclone.conf` и
-`home/offsite-gdrive-client.env` — через `mise run secrets:file`
-(каталог — `SECRETS.md`). Новый
-OAuth-токен: `rclone authorize drive <base64 JSON {"client_id","client_secret","scope":"drive.file"}>`,
-собрать `[gdrive]` в `offsite-rclone.conf`, переустановить. Смена client =
-новый репозиторий (drive.file не видит файлы другого client).
+Private inputs: OpenBao `secret/infra/backup` (`offsite/*`, fnox profile
+`offsite`); the files `home/offsite-rclone.conf` and
+`home/offsite-gdrive-client.env` come through `mise run secrets:file`. A new
+OAuth token: `rclone authorize drive <base64 JSON {"client_id","client_secret","scope":"drive.file"}>`,
+build `[gdrive]` in `offsite-rclone.conf`, reinstall. A new client means a new
+repository (drive.file cannot see another client's files).

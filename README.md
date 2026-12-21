@@ -1,66 +1,66 @@
-# Yandex Station Midi — home lab
+# Yandex Station Midi home lab
 
-Стенд: Proxmox + HAOS VM + Ubuntu/K3s VM; станция Midi с Pulsar.
-Публичные адреса — примеры; реальные — в `secrets/`.
+A Proxmox host runs a HAOS VM and an Ubuntu VM with K3s; a Yandex Station Midi
+runs Pulsar firmware. Addresses in public docs are examples; real ones live in
+`secrets/`.
 
-## Старт
+## Where to start
 
-- [Текущее состояние](docs/STATE.md)
-- [Архитектура](docs/ARCHITECTURE.md)
-- [Эксплуатация](docs/OPERATIONS.md)
+- [Current state](docs/STATE.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Operations](docs/OPERATIONS.md)
 - [Kubernetes/K3s](docs/KUBERNETES-OPERATIONS.md)
-- [Сеть и порты](docs/NETWORK.md)
-- [Восстановление](docs/REBUILD.md)
-- [Секреты и доступы](docs/SECRETS.md)
-- [Все документы](docs/README.md)
+- [Network and ports](docs/NETWORK.md)
+- [Rebuild](docs/REBUILD.md)
+- [Secrets and access](docs/SECRETS.md)
+- [All docs](docs/README.md)
 
-## Что где
+## Layout
 
 ```text
-projects/station/       Pulsar, BLE gateway, инструменты станции
-projects/home/          Proxmox, K3s, Terraform, VPN
-projects/home-assistant/HA, voice, MA, TTS, dashboards
-projects/mobile/        Android-клиент
-solutions/              переиспользуемые сервисы (scheduler, mcp-gateway, …)
-packages/               proto, контракты, общий Rust/Kotlin-код
-platform/               CI, Bazel, деплой, проверки качества
-docs/                   эксплуатация и политики
-secrets/                реальные адреса, доступы, recovery (вне Git)
+projects/station/        Pulsar, BLE gateway, station tools
+projects/home/           Proxmox, K3s, Terraform, VPN
+projects/home-assistant/ HA, voice, MA, TTS, dashboards
+projects/mobile/         Android client
+solutions/               reusable services (scheduler, mcp-gateway, ...)
+packages/                proto, contracts, shared Rust/Kotlin code
+platform/                CI, Bazel, deploy, quality checks
+docs/                    operations and policies
+secrets/                 real addresses, access, recovery (outside Git)
 ```
 
-## Компоненты
+## Components
 
-- **HAOS** — единственный HA runtime: Home Assistant, Music Assistant,
-  Matter Server как add-ons.
-- **K3s** — STT/TTS, voice-proxy, ассистенты agent-host, scheduler и его исполнители,
-  intercom, mcp-gateway, phone-push, secrets-gateway, currency-bot, OpenBao, Vaultwarden, Nexus,
-  observability; всё, кроме OpenBao, применяет Flux.
-- **VPN** — собственный WireGuard + ocserv в CT 102.
-- **Станция** — Pulsar (Rust, armhf), wake word «Рикардо», BLE gateway.
-- **Android** — `dev.proflyder.home` (`projects/mobile/android`).
-- **CI/CD** — PR → `ci-ok` → squash merge → `deploy-home` пинует digest'ы,
-  Flux применяет. Входящего доступа CI в K3s нет.
+- HAOS is the only HA runtime: Home Assistant, Music Assistant and Matter
+  Server run as add-ons.
+- K3s runs STT/TTS, voice-proxy, agent-host assistants, the scheduler and its
+  executors, intercom, mcp-gateway, phone-push, secrets-gateway, currency-bot,
+  OpenBao, Vaultwarden, Nexus and observability. Flux applies all of it except
+  OpenBao.
+- VPN: self-hosted WireGuard and ocserv in CT 102.
+- Station: Pulsar (Rust, armhf), the on-device wake word «Рикардо», BLE gateway.
+- Android: `dev.proflyder.home` in `projects/mobile/android`.
+- CI/CD: PR, then `ci-ok`, then squash merge; `deploy-home` pins digests and
+  Flux applies them. CI has no inbound access to K3s.
 
-Версии, адреса и порты — `docs/STATE.md` и `docs/NETWORK.md`; доступы —
-`docs/SECRETS.md` (раздел «Доступ к хостам»).
+Versions, addresses and ports are in `docs/STATE.md` and `docs/NETWORK.md`;
+access is in `docs/SECRETS.md` ("Host access").
 
-## Тесты
+## Tests
 
 ```bash
 mise run test      # hermetic
-mise run coverage  # coverage (reports/TEST-COVERAGE.md, not tracked)
-mise run test:e2e  # live HA/BLE, нужны токены
+mise run coverage  # reports/TEST-COVERAGE.md, not tracked
+mise run test:e2e  # live HA/BLE, needs tokens
 ```
 
-Подробности — `docs/TESTING.md`: слои, live-проверки и CI
-(`.github/workflows/ci.yml`, `deploy-home.yml`).
+Layers, live checks and CI are described in `docs/TESTING.md`.
 
-## Публикация
+## Publishing
 
-Изменения попадают в `develop` только через pull request (squash, обязательный
-`ci-ok`); merge в `develop` пересчитывает pins, а сервисы применяет Flux.
-Перед push: `mise run test`, `node platform/quality/audit_repository.mjs`,
-реестр приватных данных (`docs/SECURITY.md`) и Gitleaks (их же выполняет
-pre-push guard). Поток веток и PR — `docs/GIT.md`.
+Changes reach `develop` only through a squash-merged PR with a green `ci-ok`.
+The merge recomputes pins and Flux applies the services. The pre-push hook runs
+`node platform/quality/audit_repository.mjs`, the private-data registry
+(`docs/SECURITY.md`) and Gitleaks. Branch and PR flow: `docs/GIT.md`.
 
-Секреты, записи голоса, backups и тяжёлые сборки остаются вне Git.
+Secrets, voice recordings, backups and heavy builds stay outside Git.

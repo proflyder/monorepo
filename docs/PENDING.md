@@ -1,242 +1,221 @@
-# PENDING — открытая работа
+# Open work
 
-Только незакрытые задачи. Факты — `STATE.md`; команды — `OPERATIONS.md`.
-Приоритет: **P1** — безопасность/надёжность и восстановимость; **P2** —
-проверки и улучшения инфраструктуры; **P3** — приёмка и развитие.
+Open items only. Facts: `STATE.md`; commands: `OPERATIONS.md`. Priority: P1 is
+security, reliability and recoverability; P2 is infrastructure checks and
+improvements; P3 is acceptance and new work.
 
-## P1 — безопасность и надёжность
+## P1: security and reliability
 
-- [ ] **Flux не подхватывает develop после мержа.** 2026-12-20 GitRepository
-      `flux-system` стоял на ревизии до #578, пока reconcile не запросили
-      вручную; `app-station-updater` ждал `flux-image-policies`. Проверить
-      Receiver `deploy-now` и интервалы, добиться выкатки без ручного шага.
-- [ ] **Автосжатие сессий agent-host не работает.** На обоих экземплярах
-      каждая сессия пропускается с `context window unknown`; контекст растёт
-      без сжатия.
-- [ ] **`agent-host compact` падал с паникой rustls.** CLI-подкоманды не
-      ставили crypto provider (`rustls-no-provider` в reqwest). После
-      выкатки фикса прогнать в поде
-      `agent-host compact --config /etc/agent-host/agent.yaml --all --dry-run`
-      и проверить колонку `window`: для `gpt-6.3-astra` ждём 258400.
-- [ ] **ha-config-sync не делает новые скрипты доступными.** После #575
-      файлы применены (`drift 2`), но `script.music_queue_build` появился
-      только после ручного `script.reload` и `rest_command.reload`, хотя
-      перезагрузка прописана в `sync.yaml`.
+- [ ] **Flux does not pick up develop after a merge.** On 2026-12-20
+      GitRepository `flux-system` sat on a revision before #578 until a manual
+      reconcile; `app-station-updater` waited for `flux-image-policies`. Check
+      the `deploy-now` Receiver and intervals so rollouts need no manual step.
+- [ ] **agent-host session auto-compaction does nothing.** On both instances
+      every session is skipped with `context window unknown`; context grows
+      without compaction.
+- [ ] **`agent-host compact` panicked in rustls.** CLI subcommands did not
+      install a crypto provider (`rustls-no-provider` in reqwest). After the fix
+      ships, run `agent-host compact --config /etc/agent-host/agent.yaml --all
+      --dry-run` in the pod and check the `window` column: `gpt-6.3-astra`
+      should show 258400.
+- [ ] **ha-config-sync does not make new scripts available.** After #575 the
+      files were applied (`drift 2`), but `script.music_queue_build` appeared
+      only after a manual `script.reload` and `rest_command.reload`, although
+      `sync.yaml` lists the reload.
 
-## P2 — проверки и улучшения инфраструктуры
+## P2: infrastructure checks and improvements
 
-- [ ] **Встроенные интенты HA перехватывают фразы с колонки.** С
-      привязкой к спутнику (у него есть media_player) встроенный медиа-интент
-      забирал «включи … плейлист» и падал с `failed_to_handle` (закрыто для
-      плейлистов в #579). Проверить остальные наши фразы против встроенных
-      интентов и закрыть перехваты.
-- [ ] **Дымовая проверка «Представься» пишет в живые сессии ассистента.**
-      Каждый деплой добавляет её в историю диалога личного экземпляра.
-      Нужна отдельная сессия или маркер, который не попадает в историю.
-- [ ] **Egress `*.oaiusercontent.com` закрыт для agent-host-personal.** В
-      логе постоянные `egress_denied`; выяснить, что ассистент не может
-      скачать (файлы, картинки), и решить про allowlist.
-- [ ] **Очередь Spotify принимает мусорные совпадения.** На бессмысленный
-      запрос Spotify отдаёт случайный трек, `music_queue_build` считает его
-      найденным. Нужна проверка сходства названия с запросом.
-- [ ] **Mac: движок обоев видит один экран из двух после #572.** Ждёт
-      подтверждения владельца, что оба экрана включены.
-- [ ] **CT 103 после #576.** Обновить копию плагина `bb-home-dispatcher` и
-      `bb-dispatch`, убрать `dispatcherThreadId` и `compactAt` из конфига
-      плагина, удалить тред рабочего диспетчера и
-      `BB_DISPATCHER_THREAD_ID` из `flux-app-settings`.
+- [ ] **Built-in HA intents grab phrases from the speaker.** With the satellite
+      bound (it has a media_player) the built-in media intent took «включи …
+      плейлист» ("play … playlist") and failed with `failed_to_handle` (fixed for
+      playlists in #579). Check our other phrases against the built-in intents.
+- [ ] **The «Представься» smoke check writes into live assistant sessions.**
+      Each deploy adds it to the personal instance's dialogue history. It needs
+      its own session or a marker that keeps it out of history.
+- [ ] **Egress to `*.oaiusercontent.com` is closed for agent-host-personal.**
+      The log shows constant `egress_denied`; find out what the assistant
+      cannot download (files, images) and decide on the allowlist.
+- [ ] **The Spotify queue accepts junk matches.** For a nonsense query Spotify
+      returns a random track and `music_queue_build` treats it as found. Needs a
+      title-to-query similarity check.
+- [ ] **Mac: the wallpaper engine sees one of two screens after #572.** Waiting
+      for the owner to confirm both screens are on.
+- [ ] **CT 103 after #576.** Update the copies of the `bb-home-dispatcher`
+      plugin and `bb-dispatch`, remove `dispatcherThreadId` and `compactAt` from
+      the plugin config, delete the work dispatcher thread and
+      `BB_DISPATCHER_THREAD_ID` from `flux-app-settings`.
+- [ ] **WireGuard from outside.** The server on CT 102 works (`51820/udp`,
+      checked from the LAN) and the scheduler VPN API is merged (#372). Owner:
+      forward `51820/udp` on the router (`projects/home/proxmox/vpn/README.md`),
+      then check that `wg-peer-sync` gets no 404 (`journalctl -u wg-peer-sync`)
+      and connect from the phone over mobile data.
+- [ ] **`gh` and CLI agent login on CT 103.** Needed only for agents that run
+      on the bb server itself; threads on the Mac work without it. Log in `gh`
+      and the CLI agent as user `bb` before the first such run.
+- [ ] **Bulb.app on macOS loses the system audio recording permission.** The
+      build is ad-hoc signed, so after a rebuild and reinstall its code identity
+      changes, TCC resets the screen and system audio permission, and system
+      audio capture does not start. The build and `bulb-engine install` can sign
+      with a local certificate; create it on the Mac
+      (`solutions/bulb/engine/README.md`, macOS signing), reinstall, and check
+      that the permission survives the next reinstall.
 
-- [ ] **WireGuard снаружи.** Сервер на CT 102 работает (`51820/udp`,
-      проверен из LAN), VPN-API scheduler смержен (#372). Владельцу: проброс
-      `51820/udp` на ONT и AX3 (`docs/OPERATIONS.md`, «WireGuard: проброс
-      порта»); затем проверить, что `wg-peer-sync` не получает 404
-      (`journalctl -u wg-peer-sync`), и подключиться с телефона через
-      мобильную сеть.
+## P3: acceptance and new work
 
-- [ ] **Вход `gh` и CLI-агента на CT 103.** Нужен только для агентов, запускаемых
-      на самом сервере bb; треды на Mac работают без него. Следующий шаг:
-      авторизовать `gh` и CLI-агент под пользователем `bb` перед первым таким
-      запуском.
-- [ ] **Bulb.app на macOS теряет разрешение на запись системного звука.**
-      Сборка подписана ad-hoc, после пересборки и переустановки у неё другая
-      идентичность кода, TCC сбрасывает «Запись экрана и системного звука», и
-      захват системного звука не стартует. Сборка и `bulb-engine install`
-      умеют подписывать локальным сертификатом; осталось создать его на Mac
-      (`solutions/bulb/engine/README.md`, «Подпись на macOS»), переустановить
-      и проверить, что разрешение переживает следующую переустановку.
+### Android: VPN home
 
-## P3 — приёмка и развитие
+- [ ] **Acceptance of the built-in VPN on the phone.** The client (#373, #375,
+      #377) and `/v1/vpn/profile` (#372) are merged. Check: profile issuance at
+      home, WireGuard away from home, fallback to OpenConnect with `51820/udp`
+      closed, auto-connect, the QS tile, always-on. Details:
+      `projects/mobile/android/README.md` (VPN).
+- [ ] **Native OpenConnect (libopenconnect over JNI) instead of the external
+      client.** Build `libopenconnect` (LGPL) and its dependencies (GnuTLS +
+      nettle/gmp or OpenSSL, libxml2, zlib, lz4; stoken optional) for
+      `arm64-v8a` with the NDK toolchain as Bazel `cc_library`/foreign rules, a
+      thin JNI bridge (`setupTunFd`, `obtainCookie`, `makeCstpConnection`,
+      `mainloop`, `setClientCert`, login form callbacks) and our own
+      `VpnService` handing it the tun fd. It plugs in as another `VpnTransport`
+      under `transport/<protocol>/` plus a `@Binds @IntoSet` line in
+      `VpnBindings`; the `.p12` password would then be stored encrypted next to
+      the container. Estimate 3 to 5 days, mostly the hermetic C build and
+      licences.
 
-### Android: VPN домой
+### Station and voice
 
-- [ ] **Приёмка встроенного VPN на телефоне.** Клиент (#373, #375, #377) и
-      `/v1/vpn/profile` (#372) смержены. Проверить: выпуск профиля дома, WireGuard вне
-      дома, переход на OpenConnect при закрытом `51820/udp`, автоподключение,
-      плитка QS, always-on. Детали — `projects/mobile/android/README.md` (VPN).
-- [ ] **Нативный OpenConnect (libopenconnect через JNI) вместо внешнего
-      клиента.** Собрать `libopenconnect` (LGPL) с зависимостями (GnuTLS +
-      nettle/gmp или OpenSSL, libxml2, zlib, lz4; stoken опционально) для
-      `arm64-v8a` NDK-тулчейном как Bazel `cc_library`/foreign rules, тонкий
-      JNI-мост (`setupTunFd`, `obtainCookie`, `makeCstpConnection`,
-      `mainloop`, `setClientCert`, колбэки формы входа) и свой `VpnService`,
-      отдающий ему tun fd. Подключается как ещё один `VpnTransport` в
-      `transport/<protocol>/` плюс строка `@Binds @IntoSet` в `VpnBindings`;
-      пароль `.p12` тогда хранить зашифрованным рядом с контейнером. Оценка
-      3–5 дней, в основном герметичная сборка C-зависимостей и лицензии.
-
-### Станция и голос
-
-- [ ] **Выкатка Pulsar с вычисляемой версией на колонку.** `v0.6.51`
-      опубликован, но `deploy station` упал на чужой версии; передача версии
-      исправлена (#369, #371). На колонке `v0.5.1020`. Следующий шаг:
-      перезапустить `deploy-home` с `units=pulsar`, approve, проверить
+- [ ] **Roll the computed-version Pulsar onto the speaker.** `v0.6.51` is
+      published; the speaker runs `v0.5.1020`. Next: let `station-updater`
+      install it (or press `input_button.station_firmware_update`) and check
       `installed_version`.
-- [ ] **Приёмка `v0.5.1020` (upstream `v0.6.2`).** Проверить в HA
-      переключатели «Wake sound» и «Clock colon blink» (ключи 42/43) и живо
-      «Рикардо, стоп» в диалоге от wake word (уходит в HA) и
-      от кнопки (отменяет локально). Откат — `rollback` юнита `pulsar` в
-      `platform/ci/units.mjs` (`pulsar.prev` + `ctl.sh reload`).
-- [ ] **Ricardo pre-roll 256 ms.** `PrerollRule::Fixed(8)` в текущей сборке; база n=3, риск среза первого слога.
-      Следующий шаг: живая проверка «Рикардо отмена/который час/сколько
-      времени» и других фраз. Откат на предыдущую сборку — `pulsar.prev`.
-- [ ] **Локальный endpointing.** Включается только ручным reload, не
-      boot-persistent; model-only установка через `deploy.py` его теряет;
-      пороги не откалиброваны.
-      Следующий шаг: живая проверка «Рикардо отмена» + повтор, обычных пауз,
-      continued conversation и earcon; затем калибровка onset/release/trailing
-      и решение о boot-persistent/default-on.
-- [ ] **Wake word v33.** С 2026-12-18 установлен ансамбль v32 (0.88/8) как
-      временная мера. Кандидат v33 — одна сеть w192, дистиллированная из
-      v32, 0.90/8: офлайн validation 0 + 2, станционный test 0 из 200,
-      train 0 из 706 (у v32 4), регрессия 164/164, тихие 35/35,
-      hard-negative 8; рецепт проходит планку на 3 seed из 4
-      (`WAKE-WORD.md`, «Одна модель вместо ансамбля»). Следующий шаг:
-      установка владельцем через `deploy.py --profile
-      projects/station/configs/wakeword-v33.json`, замер CPU Pulsar и живая
-      проверка. Откат — `wakeword-personal.json` (v32 после #529), затем
+- [ ] **Acceptance of `v0.5.1020` (upstream `v0.6.2`).** Check the HA switches
+      "Wake sound" and "Clock colon blink" (keys 42/43) and, live, «Рикардо,
+      стоп» in a wake word dialogue (goes to HA) and from the button (cancels
+      locally). Rollback: `pulsar.prev` plus `ctl.sh reload`.
+- [ ] **Pre-roll 256 ms.** The current build uses `PrerollRule::Fixed(8)`;
+      the baseline was n=3 and the first syllable may be clipped. Next: a live
+      check of «Рикардо, отмена», «который час», «сколько времени» and other
+      phrases. Rollback: `pulsar.prev`.
+- [ ] **Local endpointing.** On by default and persistent (`state.conf`), but
+      thresholds are not calibrated. Next: a live check of «Рикардо, отмена»
+      and a repeat, normal pauses, continued conversation and the earcon; then
+      calibrate onset/release/trailing.
+- [ ] **Wake word v33.** The v32 ensemble (0.88/8) has been a stopgap since
+      2026-12-18. Candidate v33 (one w192 network distilled from v32, 0.90/8)
+      passes the offline bar on 3 of 4 seeds (`WAKE-WORD.md`). Next: the owner
+      installs it with `deploy.py --profile
+      projects/station/configs/wakeword-v33.json`, then measure Pulsar CPU and
+      check live. Rollback: `wakeword-personal.json` (v32), then
       `wakeword-v28.json`.
-- [ ] **Двухступенчатый верификатор.** Следующий шаг: после первых
-      station-данных проверить второй каскад поверх Ricardo на подтверждённых
-      false hits; сравнить FP/ч и recall, не ухудшая текущую приёмку 0.9/10.
-- [ ] **Wake-free команды.** «продолжи» не распознаётся локальным споттером,
-      «назад» упирается в отсутствие previous transport у MA.
-      Следующий шаг: расширить локальный набор или сделать fallback в HA.
-- [ ] **Отмена в LISTENING/PROCESSING/SPEAKING.** Тихие API-проверки прошли,
-      включая voice proxy v6 и free follow-up.
-      Следующий шаг: голосовая проверка повторного wake во время
-      LISTENING/PROCESSING/SPEAKING и что «Рикардо, стоп» останавливает
-      будильник.
-- [ ] **Живая приёмка expiry→STOP.** Юнит/store/bridge/HA-template и live
-      no-op guard проверены; реального 15-минутного звонка не было.
-      Следующий шаг: запустить громкий звонок, дождаться
-      `SCHEDULER_RING_WINDOW_SECONDS` (900 с) и проверить восстановление
-      source/volume/resume без HA-таймера.
-- [ ] **Музыка/MA.** Phone→speaker/transfer, MA Liked Songs sync и «включи
-      любимое» при пустом плейлисте.
-      Следующий шаг: прогнать transfer с телефона и наполнить/проверить
-      Liked Songs.
-- [ ] **Bluetooth-пара телефона.** `bluetoothctl devices` на станции пуст;
-      HA `bluetooth` в `setup_retry`, adapter станции недоступен из HAOS VM.
-      Следующий шаг: спаривать на станции, не через HA; помнить, что 4
-      нажатия могут уронить Wi-Fi.
-- [ ] **Квота провайдера личного ассистента.** Нет fallback при 429.
-      Следующий шаг: определить локальный/альтернативный fallback и проверить
-      поведение при ошибке провайдера.
-- [ ] **Падение ассистента.** Локальные таймеры/будильник/громкость должны
-      работать без LLM.
-      Следующий шаг: остановить agent-host-personal и прогнать локальные команды и
-      будильник.
-- [ ] **BLE gateway: 3 нажатия без nRF Connect.** Голосовые
-      «включи/выключи гейтвей» проверены.
-      Следующий шаг: проверить физические 3 нажатия и запись в логе.
-- [ ] **Живая приёмка голосового профиля через колонку.** Тихие проверки
-      прошли: маршрут work → agent-host-work, personal + режим агента →
-      активный тред, fail-closed без личного экземпляра, карточка «Личный | Рабочий» в
-      Android, цвет кольца по профилю.
-      Следующий шаг (за владельцем): проговорить с колонки в рабочем профиле
-      и убедиться, что ответ пришёл из agent-host-work; затем то же в личном профиле без режима
-      агента (agent-host-personal, «Колонка») и с режимом; проверить смену
-      цвета Blue/Violet и что рабочая фраза не уходит в личный экземпляр.
+- [ ] **Two-stage verifier.** Try a second stage over the wake word on
+      confirmed false hits; compare FP/h and recall without worsening current
+      acceptance.
+- [ ] **Wake-free commands.** «продолжи» ("continue") is not recognised by the
+      local spotter; «назад» ("back") fails because MA has no previous
+      transport. Next: extend the local set or fall back to HA.
+- [ ] **Cancel in LISTENING/PROCESSING/SPEAKING.** Quiet API checks passed,
+      including voice proxy v6 and free follow-up. Next: a voice check of a
+      repeated wake during LISTENING/PROCESSING/SPEAKING and that «Рикардо,
+      стоп» stops an alarm.
+- [ ] **Live acceptance of expiry to STOP.** Unit, store, bridge, HA template
+      and the live no-op guard are checked; a real 15-minute ring has not
+      happened. Next: start a loud ring, wait for
+      `SCHEDULER_RING_WINDOW_SECONDS` (900 s) and check source/volume/resume
+      restore without an HA timer.
+- [ ] **Music/MA.** Phone-to-speaker transfer, MA Liked Songs sync and «включи
+      любимое» ("play favourites") with an empty playlist.
+- [ ] **Phone Bluetooth pairing.** `bluetoothctl devices` on the station is
+      empty; HA `bluetooth` is in `setup_retry`; the station adapter is not
+      reachable from the HAOS VM. Next: pair on the station, not through HA;
+      four presses can drop Wi-Fi.
+- [ ] **Personal assistant provider quota.** No fallback on 429. Next: pick a
+      local or alternative fallback and check behaviour on provider errors.
+- [ ] **Assistant down.** Local timers, alarms and volume must work without the
+      LLM. Next: stop agent-host-personal and run local commands and an alarm.
+- [ ] **BLE gateway: 3 presses without nRF Connect.** The voice commands to turn
+      the gateway on/off are checked. Next: check the physical 3 presses and the
+      log entry.
+- [ ] **Live acceptance of the voice profile on the speaker.** Quiet checks
+      passed: work to agent-host-work, personal plus agent mode to the active
+      thread, fail-closed without the personal instance, the profile card in
+      Android, ring colour by profile. Next (owner): speak in the work profile
+      and confirm the answer came from agent-host-work; then personal without
+      agent mode (agent-host-personal, speaker session) and with it; check the
+      Blue/Violet colour change and that a work phrase never reaches the
+      personal instance.
 
-### Станция: установка и защита от дрейфа
+### Station: install and drift protection
 
-Каждый этап — отдельный PR со своими проверками; факты о составе ПО —
+Each stage is its own PR with its own checks; software facts are in
 `STATION-SOFTWARE.md`.
 
-- [ ] **Один установщик.** Расширить `pulsar-install` (или добавить
-      `station-install`) до идемпотентной установки всего манифеста: версии,
-      sha256, права, порядок запуска, `--dry-run` и отчёт; единственный вход
-      для BLE gateway, dropbear, guard, block, конфигов и rootfs-правок,
-      ручной `adb push` — аварийный путь. Критерий: повторный запуск не меняет
-      устройство, аудит остаётся `OK`.
-- [ ] **Один супервизор.** Убрать дублирование `rootkeeper.sh` /
-      `supervise.sh` / `S99*`: один супервизор с декларативным списком
-      процессов (adbd, ble-gateway, guard, block) и health-проверками; Pulsar
-      остаётся под своим `supervise.sh` до отдельного решения. Критерий: после
-      reboot все процессы поднимаются без второго цикла и гонок.
-- [ ] **Наблюдаемость guard/gateway в HA.** Публиковать состояние egress guard
-      (цепочки/счётчики), BLE gateway (running/auto/ошибка) и rootkeeper в HA
-      (сенсоры + алерт при пропаже), только чтение; управление — существующие
-      `ctl.sh`/`start.sh`. Критерий: алерт при остановленном guard/gateway и
-      отсутствии ADB.
-- [ ] **Rootfs-правки вне OTA.** Формализовать `/system/vendor/quasar` и
-      `/etc`: снимок оригиналов, версия применённого набора, проверка после
-      обновления прошивки, откат; не возвращать эти файлы в OTA Pulsar.
-      Критерий: новая прошивка не ломает fortress молча, аудит показывает
-      понятный DRIFT.
-- [ ] **Приёмка и защита от дрейфа.** Сделать `station-audit --fail-on drift`
-      регулярной проверкой (по расписанию/после обновления), добавить в отчёт
-      ожидаемые версии из CI. Критерий: аудит зелёный на живой колонке и в
-      отчёте о восстановлении.
+- [ ] **One installer.** Extend `pulsar-install` (or add `station-install`) to
+      an idempotent install of the whole manifest: versions, sha256,
+      permissions, start order, `--dry-run` and a report; the only entry for the
+      BLE gateway, dropbear, guard, block, configs and rootfs edits, with manual
+      `adb push` as the emergency path. Done when a rerun changes nothing and
+      the audit stays `OK`.
+- [ ] **One supervisor.** Remove the overlap of `rootkeeper.sh`,
+      `supervise.sh` and `S99*`: one supervisor with a declarative process list
+      (adbd, ble-gateway, guard, block) and health checks; Pulsar stays under
+      its own `supervise.sh` for now. Done when every process comes up after a
+      reboot without a second cycle or races.
+- [ ] **Guard and gateway visibility in HA.** Publish egress guard state
+      (chains, counters), BLE gateway (running, auto, error) and rootkeeper to HA
+      as read-only sensors with an alert when they vanish; control stays with
+      `ctl.sh`/`start.sh`. Done when a stopped guard/gateway or missing ADB
+      raises an alert.
+- [ ] **Rootfs edits outside OTA.** Formalise `/system/vendor/quasar` and
+      `/etc`: snapshot of originals, version of the applied set, a check after a
+      firmware update, rollback; never put these files back into Pulsar OTA.
+      Done when new firmware cannot silently break the fortress and the audit
+      shows a clear DRIFT.
+- [ ] **Drift acceptance.** Make `station-audit --fail-on drift` a regular
+      check (scheduled and after updates) and add expected versions from CI to
+      the report. Done when the audit is green on the live speaker and in the
+      recovery report.
 
-### Планировщик / Android
+### Scheduler and Android
 
-- [ ] **Home control.** Интерактивная проверка фильтров и подтверждение
-      действий пользователем; автоматические нажатия блокирует HyperOS.
-      Следующий шаг: согласовать окно и проверить на реальном телефоне, не
-      трогая production-устройства без согласования.
-- [ ] **Первый тестовый краш в Crashlytics.** Выкладка в Firebase App
-      Distribution работает (`android-distribute` в PR CI, например #364).
-      Следующий шаг: краш через `adb shell am crash dev.proflyder.home` и отчёт в
-      Crashlytics.
-- [ ] **Живой звонок на колонку.** Клиент и станционный `pulsar-call` (#231)
-      готовы; нужна проверка на устройстве: микрофон, Opus, AEC, маршруты,
-      lock screen, отмена/завершение. Без устройства не проверялось; живые
-      вызовы не выполнялись.
-- [ ] **Входящие звонки.** Контракт симметричен, `Watch` уже распознаёт
-      входящий `RINGING`, но UI и `addNewIncomingCall` — заглушка (сейчас
-      отклоняется).
-- [ ] **Push и «Найди телефон»: живая приёмка.** Сервер раскатан
-      (`secret/k8s/home-assistant/phone-push`). Следующий шаг:
-      на телефоне выдать три разрешения, открыть приложение и
-      проверить: «где телефон» при включённом экране, при выключенном, в фоне
-      и с убитым приложением, плюс стоп «Нашёл» и автостоп через минуту.
-- [ ] **Android: экран секретов.** Сервер secrets-gateway и маршрут
-      `secrets.<domain>` раскатаны; клиент проверен Robolectric-тестами.
-      Следующий шаг: привязать телефон одноразовым кодом, пройти биометрию,
-      reveal, update, rollback и soft delete по реальному пути OpenBao.
-- [ ] **Android-приёмка.** Остальные экраны на реальном устройстве.
-      Следующий шаг: пройти сценарии, затем решить по offline cache и generic
-      task UI.
-- [ ] **Recurring generic task schedules.** `EnqueueTask` — one-shot.
-      Следующий шаг: добавить `SCHEDULE_KIND_TASK` и тесты повторяемости.
+- [ ] **Home control.** Interactive check of filters and user confirmation of
+      actions; HyperOS blocks automated taps. Next: agree a window and check on
+      a real phone without touching production devices unannounced.
+- [ ] **First test crash in Crashlytics.** App Distribution works
+      (`android-distribute` in PR CI). Next: `adb shell am crash
+      dev.proflyder.home` and a Crashlytics report.
+- [ ] **Live call to the speaker.** The client and the station `pulsar-call`
+      (#231) are ready; needs an on-device check: microphone, Opus, AEC, routes,
+      lock screen, cancel/hang-up. No live calls have been made.
+- [ ] **Incoming calls.** The contract is symmetric and `Watch` already sees an
+      incoming `RINGING`, but the UI and `addNewIncomingCall` are a stub (calls
+      are rejected).
+- [ ] **Push and "find my phone": live acceptance.** The server is rolled out
+      (`secret/k8s/home-assistant/phone-push`). Next: grant the three
+      permissions on the phone, open the app and check "where is the phone"
+      with the screen on, off, in the background and with the app killed, plus
+      the "found it" stop and the one-minute auto-stop.
+- [ ] **Android Secrets screen.** secrets-gateway and the `secrets.<domain>`
+      route are rolled out; the client passes Robolectric tests. Next: enroll
+      the phone with a one-time code, pass biometrics, reveal, update, rollback
+      and soft delete on a real OpenBao path.
+- [ ] **Android acceptance.** The other screens on a real device; then decide
+      on an offline cache and a generic task UI.
+- [ ] **Recurring generic task schedules.** `EnqueueTask` is one-shot. Next: add
+      `SCHEDULE_KIND_TASK` and recurrence tests.
 
-### Инфраструктура и станция
+### Infrastructure
 
-- [ ] **Logon provider `1.4.x` на Компе.** На ПК `1.3.15`; релиз `1.4.62`
-      (DLL `HomeKompLogon.dll`) есть в GHCR. Следующий шаг (владелец):
-      установить по `solutions/windows-logon-provider/README.md` и проверить
-      вход и разблокировку по пропуску.
-
-- [ ] **Потеря LAN станцией после reboot.** Роутер online, ARP/ADB/ESPHome
-      недоступны, BLE Wi-Fi TIMEOUT; cold power cycle восстанавливает.
-      Следующий шаг: собрать read-only диагностику
-      (`projects/station/scripts/NETWORK-DIAGNOSTIC.md`), прошивку без
-      диагностики не менять.
-- [ ] **Latency instrumentation voice pipeline.** wake→answer до старта TTS
-      уже измеряется (#301); разбивки по STT/intent/TTS пока нет.
-      Следующий шаг: добавить метрики по этим этапам.
-- [ ] **Secure Boot PK `DO NOT TRUST - AMI Test PK`.** Следующий шаг: решать
-      только с физдоступом и планом, не менять вслепую.
-- [ ] **Factory/recovery image Midi и raw dump.** Следующий шаг: согласовать
-      read-only дамп на запасной станции.
+- [ ] **Logon provider `1.4.x` on the Windows PC.** The PC has `1.3.15`;
+      release `1.4.62` (DLL `HomeKompLogon.dll`) is in GHCR. Next (owner):
+      install per `solutions/windows-logon-provider/README.md` and check logon
+      and unlock with a pass.
+- [ ] **Station loses the LAN after a reboot.** The router is online, but
+      ARP/ADB/ESPHome are unreachable and BLE Wi-Fi times out; a cold power
+      cycle fixes it. Next: collect read-only diagnostics
+      (`projects/station/scripts/NETWORK-DIAGNOSTIC.md`); do not change the
+      firmware without them.
+- [ ] **Voice pipeline latency instrumentation.** Wake to answer before TTS
+      start is measured (#301); there is no STT/intent/TTS breakdown yet.
+- [ ] **Secure Boot PK `DO NOT TRUST - AMI Test PK`.** Decide only with
+      physical access and a plan.
+- [ ] **Midi factory/recovery image and raw dump.** Agree on a read-only dump
+      from a spare station.
