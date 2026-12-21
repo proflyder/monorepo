@@ -1,26 +1,20 @@
-# Bulb engine · нативные обои
+# bulb-engine
 
-`bulb-engine` — движок нативных обоев: ядро даёт платформенные сервисы (окно под иконками, экран блокировки, заставка, звук, now playing, погода, часы, HUD, самообновление), а картинку рисуют обои через трейт `Wallpaper`. Встроены `bulb` (по умолчанию) и `shader` (свой WGSL-шейдер). Устройство ядра, API обоев и решение по именам — [docs/WALLPAPERS.md](docs/WALLPAPERS.md).
+Native wallpaper engine. The core provides platform services: a window under the desktop icons, lock screen image, screen saver, audio, now playing, weather, clock, HUD and self-update. Wallpapers draw the picture through the `Wallpaper` trait; built in are `bulb` (default) and `shader` (a user WGSL shader). Crate layout, the wallpaper API and the naming decision: [docs/WALLPAPERS.md](docs/WALLPAPERS.md).
 
-Обои Bulb рисуются без браузера: ядро `//solutions/bulb` напрямую, wgpu + winit, HUD растеризуется на CPU (cosmic-text + tiny-skia). Заменяет `wallpaper/` (wasm + WebGL + DOM HUD) и Wallpaper Engine: на Windows окно встаёт под иконки рабочего стола, на macOS — на уровень рабочего стола. Звук берётся из системы, когда что-то играет, иначе со станции. На Windows по расписанию обновляется картинка экрана блокировки, на macOS — картинка рабочего стола, которую показывает экран блокировки; там же есть заставка `Bulb.saver`.
+Bulb draws without a browser: the `//solutions/bulb` core directly, wgpu and winit, HUD rasterised on the CPU (cosmic-text and tiny-skia). It replaces `wallpaper/` (Wasm, WebGL, DOM HUD) and Wallpaper Engine. On Windows the window sits under the desktop icons, on macOS at desktop level. Audio comes from the system while something plays, otherwise from the station.
 
-## Запуск
+## Run
 
 ```bash
 cargo run --release -p bulb-engine -- run
 cargo run --release -p bulb-engine -- run --silent --width 1920 --height 1080
-cargo run --release -p bulb-engine -- snapshot --out shot.png --width 1920 --height 1080
 cargo run --release -p bulb-engine -- snapshot --out shot.png --hud-json core/testdata/hud-alerts.json --offline --no-clock
-cargo run --release -p bulb-engine -- config-path
 cargo run --release -p bulb-engine -- run --wallpaper
 cargo run --release -p bulb-engine -- lockscreen --once --out lock.png
 ```
 
-В окне: `Esc` — выход, `F11` — полный экран, `P` — пауза.
-
-`snapshot` рендерит кадр без окна, с текущими данными HUD (один запрос `/v1/system/hud`), и пишет PNG. Время снимка видно в панели строкой `SNAP HH:MM:SS` под `SYNC`.
-
-Bazel:
+Window keys: `Esc` quit, `F11` fullscreen, `P` pause. `snapshot` renders one frame without a window with live HUD data and prints `SNAP HH:MM:SS` under `SYNC`.
 
 ```bash
 bazel build //solutions/bulb/engine:bulb-engine
@@ -32,139 +26,83 @@ bazel build -c opt //solutions/bulb/engine:Bulb.saver
 ./build-windows.sh
 ```
 
-`check-platforms.sh` гоняет rustfmt и clippy под Windows-платформой Bazel и `cargo clippy --target aarch64-apple-darwin` с zig из Bazel как C-компилятором (нужен для `ring`), поэтому macOS-код проверяется и на Linux. `build-windows.sh` кладёт `out/bulb-engine.exe` и `out/SHA256SUMS`.
+`check-platforms.sh` runs rustfmt and clippy for the Bazel Windows platform and `cargo clippy --target aarch64-apple-darwin` with zig from Bazel as the C compiler (needed by `ring`), so macOS code is checked on Linux too. `build-windows.sh` writes `out/bulb-engine.exe` and `out/SHA256SUMS`.
 
-## Установка на Windows
+## Install on Windows
 
-Сборка выходит из CI как native-юнит `bulb-engine-windows`: OCI-артефакт `ghcr.io/<owner>/bulb-engine-windows:<version>` (и `sha-<commit12>`) с `bulb-engine.exe`, `SHA256SUMS` и provenance-аттестацией. Скачать: `oras pull ghcr.io/<owner>/bulb-engine-windows:<version>`, проверить `SHA256SUMS`.
+CI publishes the native unit `bulb-engine-windows` as an OCI artifact `ghcr.io/<owner>/bulb-engine-windows:<version>` (and `sha-<commit12>`) with `bulb-engine.exe`, `SHA256SUMS` and a provenance attestation: `oras pull`, then check `SHA256SUMS`.
 
-1. Закрыть Wallpaper Engine (или убрать его из автозапуска), чтобы два движка не рисовали фон одновременно.
-2. Под своим пользователем: `bulb-engine.exe install`. Команда копирует exe в `%LOCALAPPDATA%\Programs\Bulb`, создаёт `%APPDATA%\bulb\engine.toml` из настроек обоев Bulb в `config.json` Wallpaper Engine (адрес сервера, токен в `hud.token`, город; файл WE только читается, существующий `engine.toml` не трогается) и регистрирует в Планировщике две задачи: `Bulb\Wallpaper` (при входе, interactive, highest available, перезапуск при сбое) и `Bulb\LockScreen` (при входе и дальше каждые `lockscreen.minutes`). `--no-lockscreen` пропускает вторую задачу. Повторный `install` поверх работающей копии завершает обе задачи, ждёт выхода процессов установленного exe до 5 с, затем завершает их принудительно, заменяет файл (до 10 попыток rename) и снова запускает `Bulb\Wallpaper`.
-3. Один раз от администратора, для экрана блокировки: `bulb-engine.exe lockscreen-setup`. Создаёт `C:\ProgramData\Bulb`, даёт группе «Пользователи» право записи в папку и право `QueryValues,SetValue` на ключ `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\PersonalizationCSP`, пишет в него `LockScreenImagePath`, `LockScreenImageUrl` и `LockScreenImageStatus` = 1. Это работает на Pro без Enterprise. Без шага 3 задача ставит картинку пользовательским API `LockScreen.SetImageFileAsync` из `%LOCALAPPDATA%\Bulb` (админ не нужен; ломается, если политика запрещает менять экран блокировки, и не действует, пока задана политика CSP).
-4. Ошибки видны в терминале (команды CLI подключаются к консоли родителя) и в `%LOCALAPPDATA%\Bulb\bulb-engine.log`. exe собран как GUI-приложение, поэтому `cmd` не ждёт его завершения и `%ERRORLEVEL%` остаётся 0; код выхода видно через `start /wait bulb-engine.exe install` и `echo %ERRORLEVEL%` или `(Start-Process bulb-engine.exe install -Wait -PassThru).ExitCode`.
-5. `bulb-engine.exe uninstall` снимает обе задачи и удаляет копию exe. Конфиг остаётся. Политику HKLM снимает `bulb-engine.exe lockscreen-setup --remove` от администратора.
+1. Close Wallpaper Engine or remove it from autostart, so two engines do not draw the desktop.
+2. As your user: `bulb-engine.exe install`. It copies the exe to `%LOCALAPPDATA%\Programs\Bulb`, creates `%APPDATA%\bulb\engine.toml` from the Bulb settings in Wallpaper Engine's `config.json` (read only; an existing `engine.toml` is kept) and registers two Task Scheduler tasks: `Bulb\Wallpaper` (at logon, interactive, highest available, restart on failure) and `Bulb\LockScreen` (at logon and every `lockscreen.minutes`). `--no-lockscreen` skips the second. Reinstalling over a running copy ends both tasks, waits up to 5 s for the processes, kills them, replaces the file (up to 10 rename attempts) and starts `Bulb\Wallpaper` again.
+3. Once as administrator, for the lock screen: `bulb-engine.exe lockscreen-setup`. It creates `C:\ProgramData\Bulb`, gives Users write access there and `QueryValues,SetValue` on `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\PersonalizationCSP`, and sets `LockScreenImagePath`, `LockScreenImageUrl` and `LockScreenImageStatus` = 1. This works on Pro without Enterprise. Without it the task uses the user API `LockScreen.SetImageFileAsync`, which fails when policy forbids changing the lock screen and has no effect while the CSP policy is set.
+4. Errors go to the terminal and to `%LOCALAPPDATA%\Bulb\bulb-engine.log`. The exe is a GUI app, so `cmd` does not wait and `%ERRORLEVEL%` stays 0; use `start /wait bulb-engine.exe install` or `(Start-Process bulb-engine.exe install -Wait -PassThru).ExitCode`.
+5. `bulb-engine.exe uninstall` removes both tasks and the exe and keeps the config. `lockscreen-setup --remove` as administrator removes the HKLM policy.
 
-## Установка на macOS
+## Install on macOS
 
-1. `bazel build -c opt //solutions/bulb/engine:Bulb.app`, скопировать `bazel-bin/solutions/bulb/engine/Bulb.app` в `/Applications`. Бандл подписывает `macos/sign.sh` (см. «Подпись на macOS» ниже), `LSUIElement`: без Dock и меню. Проверка: `codesign -dv /Applications/Bulb.app` и `codesign -d -r- /Applications/Bulb.app`. Запуск `Bulb.app` без аргументов (Finder, Spotlight, перезапуск после окна разрешений) окно не открывает: если агент установлен, делает `launchctl kickstart gui/<uid>/home.bulb.engine` и выходит, иначе пишет в лог команду `install`.
-2. `/Applications/Bulb.app/Contents/MacOS/bulb-engine install` пишет `~/Library/LaunchAgents/home.bulb.engine.plist` (запуск при входе, перезапуск при сбое, stderr в `~/Library/Logs/bulb-engine.stderr.log`) и загружает его через `launchctl bootstrap gui/<uid>`.
-3. Процесс агента (`run --wallpaper`) запрашивает «Запись экрана и системного звука» (`CGRequestScreenCaptureAccess`) один раз на установленный бинарник: SHA-256 исполняемого файла пишется в `~/Library/Application Support/bulb/screen-capture-requested`, и пока он совпадает, повторного окна нет. Обычный `run`, запуск без аргументов и заставка не спрашивают никогда. Спросить заново — `bulb-engine request-permissions`. Дальше Bulb появляется в «Конфиденциальность и безопасность». Перезапуск после разрешения не нужен: каждые 10 с Bulb проверяет доступ запросом `SCShareableContent` (`getShareableContentWithCompletionHandler`) и сам включает захват, как только запрос вернул контент. `CGPreflightScreenCaptureAccess` для этого не годится: на macOS 15+ ответ кэшируется на процесс и для процесса из LaunchAgent оставался `false` при включённом Bulb в «Запись экрана и системного звука», поэтому захват не стартовал никогда. Preflight остался только для решения, показывать ли окно запроса. Ошибка ScreenCaptureKit пишется в лог с доменом и кодом (например `com.apple.ScreenCaptureKit.SCStreamErrorDomain -3801`) один раз на каждое изменение результата (`permission::ChangeLog`). Отдельный список «Только запись системного звука» (`kTCCServiceAudioCapture`) относится к Core Audio process tap, а не к ScreenCaptureKit, поэтому `SCStream` с `capturesAudio` по-прежнему требует «Запись экрана и системного звука». Пока доступа нет, звук идёт со станции (`source = "auto"`) или его нет (`source = "system"`). Доступ к локальной сети macOS спрашивает при первом подключении к серверу; без `NSLocalNetworkUsageDescription` в `Info.plist` соединения молча падали с «No route to host».
-4. `install` копирует `Bulb.app/Contents/Resources/Bulb.saver` в `~/Library/Screen Savers` (через `ditto`, подпись сохраняется). Заставку выбирают в «Заставка» в настройках.
-5. `bulb-engine uninstall` выгружает и удаляет агент, удаляет `~/Library/Screen Savers/Bulb.saver` и возвращает исходные картинки рабочего стола (см. ниже), затем удаляет `~/Library/Application Support/bulb/lockscreen/`.
+1. `bazel build -c opt //solutions/bulb/engine:Bulb.app`, copy `bazel-bin/solutions/bulb/engine/Bulb.app` to `/Applications`. The bundle is `LSUIElement` (no Dock, no menu). Starting `Bulb.app` without arguments (Finder, Spotlight, relaunch after the permission prompt) opens no window: with the agent installed it runs `launchctl kickstart gui/<uid>/home.bulb.engine`, otherwise it logs the `install` command.
+2. `/Applications/Bulb.app/Contents/MacOS/bulb-engine install` writes `~/Library/LaunchAgents/home.bulb.engine.plist` (start at login, restart on crash, stderr to `~/Library/Logs/bulb-engine.stderr.log`) and loads it with `launchctl bootstrap gui/<uid>`.
+3. The agent process (`run --wallpaper`) asks for Screen & System Audio Recording once per installed binary: the executable's SHA-256 goes into `~/Library/Application Support/bulb/screen-capture-requested`, and while it matches there is no second prompt. Plain `run`, a launch without arguments and the screen saver never ask. `bulb-engine request-permissions` asks again. No restart is needed after granting: every 10 s the engine probes `SCShareableContent` and starts capture once it returns content. `CGPreflightScreenCaptureAccess` cannot be used for this: on macOS 15+ its answer is cached per process and stayed `false` for a LaunchAgent process even with access granted. It only decides whether to show the prompt. ScreenCaptureKit errors are logged with domain and code once per change. The separate "System Audio Recording Only" list (`kTCCServiceAudioCapture`) is for Core Audio process taps; `SCStream` with `capturesAudio` still needs Screen & System Audio Recording. Without access audio comes from the station (`source = "auto"`) or there is none (`source = "system"`). Without `NSLocalNetworkUsageDescription` in `Info.plist` connections to the server failed silently with "No route to host".
+4. `install` copies `Bulb.app/Contents/Resources/Bulb.saver` to `~/Library/Screen Savers` with `ditto`, keeping the signature.
+5. `bulb-engine uninstall` unloads and removes the agent, removes the screen saver, restores the original desktop pictures and deletes `~/Library/Application Support/bulb/lockscreen/`.
 
-### Подпись на macOS
+### Signing on macOS
 
-Без сертификата `Bulb.app` и `Bulb.saver` подписаны ad-hoc с designated requirement `identifier "home.bulb.engine"`. На практике TCC после переустановки такой сборки разрешение «Запись экрана и системного звука» не сохраняет: у ad-hoc подписи нет стабильного сертификата, и системный звук после переустановки не включается, пока разрешение не выдать заново. Стабильная подпись — локальный самоподписанный сертификат для подписи кода в связке ключей login.
+Without a certificate `Bulb.app` and `Bulb.saver` are ad-hoc signed with designated requirement `identifier "home.bulb.engine"`. TCC does not keep Screen & System Audio Recording across reinstalls of such a build, so system audio stays off until access is granted again. A stable signature needs a local self-signed code signing certificate in the login keychain:
 
-Один раз на Mac:
+1. Keychain Access → Certificate Assistant → Create a Certificate: name `Bulb Local Code Signing`, identity type Self-Signed Root, certificate type Code Signing.
+2. Certificate → Trust → Code Signing: Always Trust. `security find-identity -v -p codesigning` must list it without `CSSMERR_`.
+3. Rebuild. If Bazel cached an ad-hoc bundle, add `--action_env=BULB_SIGN_IDENTITY="Bulb Local Code Signing"`, which changes the cache key.
+4. Copy the bundle, run `install` and grant access one last time; allow `codesign` to use the key permanently.
 
-1. «Связка ключей» → «Ассистент сертификации» → «Создать сертификат»: имя `Bulb Local Code Signing`, тип удостоверения «Самоподписанный корневой», тип сертификата «Подпись кода». Ключ остаётся в связке login.
-2. В свойствах сертификата → «Доверие» → «Подпись кода»: «Всегда доверять». Проверка: `security find-identity -v -p codesigning` показывает `"Bulb Local Code Signing"` без `CSSMERR_`.
-3. Пересобрать: `bazel build -c opt //solutions/bulb/engine:Bulb.app`. Если бандл уже был в кэше Bazel с ad-hoc подписью, добавить `--action_env=BULB_SIGN_IDENTITY="Bulb Local Code Signing"` (другое имя сертификата задаётся той же переменной), это меняет ключ кэша.
-4. Скопировать бандл и запустить `install`, выдать разрешение последний раз. При первом использовании ключа `codesign` спросит доступ к связке: «Разрешать всегда».
+`macos/sign.sh` looks for `$BULB_SIGN_IDENTITY` and signs with `--identifier home.bulb.engine` (`home.bulb.saver` for the saver); the designated requirement then pins the certificate leaf hash, which stays the same across builds. Without the identity it stays ad-hoc. `install` re-signs an ad-hoc bundle in place when the identity exists, otherwise logs a warning. Replacing the certificate means granting access once more.
 
-Как работает: `macos/sign.sh` ищет удостоверение `$BULB_SIGN_IDENTITY` (по умолчанию `Bulb Local Code Signing`) в `security find-identity -v -p codesigning`. Если оно есть, подписывает им с `--identifier home.bulb.engine` (`home.bulb.saver` для заставки), и designated requirement по умолчанию — `identifier "home.bulb.engine" and certificate leaf = H"<sha1 сертификата>"`. Он не меняется между сборками, пока тот же сертификат, поэтому TCC сохраняет разрешение. Если удостоверения нет, остаётся ad-hoc. `bulb-engine install` проверяет подпись бандла, из которого запущен: если она ad-hoc, а удостоверение есть, переподписывает `Bulb.saver` и `Bulb.app` на месте; если удостоверения нет, пишет предупреждение в лог. Удалить или пересоздать сертификат — значит снова выдать разрешение один раз.
+### Lock screen on macOS
 
-### Экран блокировки на macOS
+On macOS 14+ the lock screen shows the main display's desktop picture. The wallpaper window covers the desktop, so the picture itself is free. With `lockscreen.enabled = true` the wallpaper process renders a frame every `lockscreen.minutes` like `snapshot --no-clock` (weather stays, macOS draws the clock) for each screen at its current pixel mode and sets it with `NSWorkspace setDesktopImageURL:forScreen:options:`. Extra frames before sleep and on lock, at most once per 30 s.
 
-На macOS 14+ экран блокировки показывает картинку рабочего стола главного дисплея. Окно обоев закрывает рабочий стол, поэтому сама картинка свободна. Процесс обоев (`run --wallpaper`) при `lockscreen.enabled = true` раз в `lockscreen.minutes` минут рендерит кадр как `snapshot --no-clock` (погода остаётся, часы рисует macOS) для каждого экрана в пикселях его текущего режима (`CGDisplayModeGetPixelWidth/Height`, HUD в масштабе `backingScaleFactor`) и ставит его через `NSWorkspace setDesktopImageURL:forScreen:options:`. Внеочередной кадр — перед сном (`NSWorkspaceWillSleepNotification`, `NSWorkspaceScreensDidSleepNotification`) и при блокировке (`com.apple.screenIsLocked`), не чаще раза в 30 с.
+Files are `~/Library/Application Support/bulb/lockscreen/screen-<display id>-<unix>.png`, a new name every time because macOS caches by URL; two per screen are kept. The original picture of each screen is saved in `originals.json` before the first replacement and restored by `uninstall` on screens that still show ours. A screen whose picture the user changed is left alone. Scaling options of the original are not saved.
 
-Файлы — `~/Library/Application Support/bulb/lockscreen/screen-<display id>-<unix>.png`, каждый раз новое имя (macOS кэширует по URL), на экран хранятся два последних. Перед первой заменой исходная картинка каждого экрана записывается в `originals.json` рядом; `uninstall` возвращает её на экраны, где стоит наша картинка. Экран, где пользователь сменил картинку сам, не трогается; экрану, которого не было при записи (сменился display id), достаётся первая записанная картинка. Опции масштабирования исходной картинки не сохраняются: при возврате берутся опции по умолчанию.
+What is known about the lock screen cache (macOS 27.3, read only):
 
-Что известно про кэш экрана блокировки (macOS 27.3, проверено только чтением, картинки этого Mac не менялись):
+- In a user session WallpaperAgent draws the lock screen from `~/Library/Application Support/com.apple.wallpaper/Store/Index.plist`, where desktop and lock screen are `Linked`. No separate refresh step is needed.
+- `/Library/Caches/Desktop Pictures/<user UUID>/` is the login window cache before the session loads (after reboot, FileVault). Bulb does not touch it, so the login window may show an old picture after a reboot.
+- A selected screen saver, or a wallpaper set to "Show as screen saver", may replace the desktop picture on the lock screen.
 
-- В сеансе пользователя экран блокировки рисует WallpaperAgent по `~/Library/Application Support/com.apple.wallpaper/Store/Index.plist`. Там рабочий стол и экран блокировки связаны (`Linked`), отдельного кэша для блокировки нет, поэтому отдельный шаг обновления не нужен: после `setDesktopImageURL` новая картинка должна появиться при следующей блокировке.
-- `/Library/Caches/Desktop Pictures/<UUID пользователя>/` (группа `_securityagent`) — кэш окна входа до загрузки сеанса (после перезагрузки, FileVault). Каталог этого пользователя пуст; когда система его заполняет, не проверено. Bulb его не трогает, поэтому после перезагрузки окно входа может показывать старую картинку.
-- Если в настройках выбрана отдельная заставка или обои с режимом «Показывать как заставку», экран блокировки может показывать их, а не картинку рабочего стола.
+### Bulb.saver
 
-### Заставка Bulb.saver
+A bundle with a `ScreenSaverView` subclass `BulbSaverView`; the executable is a `cdylib` (`//solutions/bulb/engine:bulb_saver`) with the same engine, rendering through wgpu/Metal straight into the saver view. It shows the drop, HUD, weather, clock and track; audio and track come from the station. System audio and Spotify/Music are not used: those permissions belong to the app, while `legacyScreenSaver` runs the saver. The config is read from the real home directory (`getpwuid`) because `HOME` in the `legacyScreenSaver` sandbox points into its container; the log goes to that container's `Library/Logs/bulb-engine.log`.
 
-`Bulb.saver` — бандл с `ScreenSaverView`-подклассом `BulbSaverView`, исполняемый файл — `cdylib` (`//solutions/bulb/engine:bulb_saver`) с тем же движком. Рендер идёт через wgpu/Metal прямо в view заставки (`create_surface_unsafe` с `AppKitWindowHandle`): Metal в `.saver` работает, путь снимков с низким fps не понадобился. Показываются шар, HUD, погода, часы и трек; звук и трек — со станции, как в обоях (`audio.station` или relay сервера, `media.enabled`). Системный звук (ScreenCaptureKit) и Spotify/Music в заставке не используются: эти разрешения выдаются приложению, а заставку запускает системный `legacyScreenSaver`. Конфиг — `engine.toml` из настоящего домашнего каталога (`getpwuid`), потому что `HOME` в песочнице `legacyScreenSaver` указывает в его контейнер; лог пишется в `Library/Logs/bulb-engine.log` этого контейнера.
+`legacyScreenSaver` on macOS 14+:
 
-Особенности `legacyScreenSaver` на macOS 14+ и что с ними сделано:
+- It creates one view per screen, sometimes extra ones. All views share one `Engine` and GPU device; resources are created on `startAnimation` and freed on `stopAnimation`/`dealloc`.
+- `stopAnimation` does not arrive after the saver exits and the process keeps calling `animateOneFrame`. Bulb listens to `com.apple.screensaver.willstop`: with no live preview views the process exits (`legacyScreenSaver` restarts it next time), otherwise only fullscreen views are freed.
+- `animationTimeInterval` is `1 / render.fps`. There is no configure sheet; settings live in `engine.toml`.
 
-- Создаёт по view на экран, иногда лишние. Все view делят один `Engine` и один GPU-девайс, у каждой свой `ViewId` и surface; ресурсы создаются на `startAnimation`, освобождаются на `stopAnimation`/`dealloc`, движок закрывается вместе с последней view.
-- `stopAnimation` после выхода из заставки не приходит, процесс продолжает жить и звать `animateOneFrame`. Bulb слушает `com.apple.screensaver.willstop`: если живых preview-view нет, процесс завершается (`exit(0)`, `legacyScreenSaver` перезапустит его при следующем запуске заставки), иначе освобождаются только полноэкранные view.
-- `animationTimeInterval` = `1 / render.fps`. `hasConfigureSheet` — нет, настройки только в `engine.toml`.
+## Self-update
 
-## Самообновление
+On Windows, `run --wallpaper` checks `ghcr.io/proflyder/bulb-engine-windows` every `update.hours` (default 6, first check 2 minutes after start): takes the highest `X.Y.Z` tag, downloads `SHA256SUMS` and `bulb-engine.exe`, checks each blob against the manifest and the exe against `SHA256SUMS`, writes `bulb-engine.exe.new`, renames the current exe to `.old`, moves the new one in place and writes `bulb-engine.exe.release.json`. Once a minute the process compares its exe size and mtime with those at start and relaunches itself with the same arguments when they differ. It never installs a version below the one in `release.json`.
 
-Запущенный на Windows `bulb-engine run --wallpaper` раз в `update.hours`
-часов (по умолчанию 6, первая проверка через 2 минуты после старта)
-спрашивает GHCR `ghcr.io/proflyder/bulb-engine-windows`: берёт наибольший тег
-`X.Y.Z`, скачивает `SHA256SUMS` и `bulb-engine.exe`, сверяет sha256 каждого
-blob с манифестом и exe с `SHA256SUMS`, кладёт рядом `bulb-engine.exe.new`,
-переименовывает текущий в `.old`, новый на его место и пишет
-`bulb-engine.exe.release.json` (`version`, `sha256`). Раз в минуту процесс
-сравнивает размер и время изменения своего exe с теми, что были при старте, и
-при отличии запускает себя заново с теми же аргументами и выходит. Версию
-ниже записанной в `release.json` он не ставит.
+Probation: after a swap `bulb-engine.exe.probation.json` holds the new version, the previous `release.json` and a start counter, and `.old` stays. If the new exe runs 10 minutes, probation and `.old` are deleted. If the counter exceeds 3 (it crashes at start and gets restarted), the engine restores `.old` and the previous `release.json`, records the version in `bulb-engine.exe.rejected.json` and restarts; a rejected version is never installed again, the next one is.
 
-Испытательный срок: после замены рядом лежит `bulb-engine.exe.probation.json`
-(новая версия, прежняя запись `release.json`, счётчик стартов), `.old` не
-удаляется. Каждый старт увеличивает счётчик; если новый exe проработал 10 минут,
-файл испытания и `.old` удаляются. Если счётчик превысил 3 (exe падает на старте
-и его перезапускают), движок возвращает `.old` на место, восстанавливает прежний
-`release.json`, записывает версию в `bulb-engine.exe.rejected.json` и
-перезапускается; отклонённую версию он больше не ставит, следующую — ставит.
+Auto-update runs only when the running exe matches `release.json` by SHA-256. Without a record (manual or dev build) the loop is off and says so in the log; `bulb-engine update` runs it once by hand and creates the record.
 
-Автообновление работает, только если запущенный exe совпадает по sha256 с
-`release.json`. Без записи или при несовпадении (ручная или dev-сборка) цикл
-обновления выключен и пишет это в лог; `bulb-engine update` выполняет его
-вручную и создаёт запись.
+### Provenance check
 
-Вручную: `bulb-engine update` (проверка, загрузка, замена; запущенный
-движок перезапустится сам в течение минуты).
+Before replacing the exe and before staging a DLL, each file goes through `attest::verify_provenance`; `bulb-engine verify-release <file> --name <artifact>` does the same (exit 0 means accepted). Bundles come from `api.github.com/repos/proflyder/monorepo/attestations/sha256:<hash>`; a file is accepted when one bundle passes all of:
 
-### Проверка provenance
+1. Sigstore verification with `sigstore-verify` (`=0.18.0`) against the public-good trusted root embedded in the crate: Fulcio chain, SCT, Rekor entry (inclusion proof and SET), certificate time, DSSE signature, subject digest equal to the file's SHA-256.
+2. Certificate SAN `https://github.com/proflyder/monorepo/.github/workflows/_native-publish.yml@refs/heads/develop`, issuer `https://token.actions.githubusercontent.com`. GitHub puts `job_workflow_ref` in the SAN, i.e. the reusable workflow that signs, not the calling `deploy-home.yml`/`deploy-services.yml`.
+3. Fulcio extensions: Build Config URI is `deploy-home.yml` or `deploy-services.yml` at `refs/heads/develop`, Source Repository URI is this repository, ref `refs/heads/develop`.
+4. The statement is SLSA v1 with the artifact name and SHA-256 as subject.
 
-Перед заменой exe и перед staging DLL каждый файл проходит
-`attest::verify_provenance`; то же делает `bulb-engine verify-release <file>
---name <artifact>` (код выхода 0 — файл принят). Бандлы берутся из
-`api.github.com/repos/proflyder/monorepo/attestations/sha256:<hash>`, файл
-принимается, если хотя бы один бандл проходит всё:
+The crypto provider is our own `ring`-based `RingProvider`, not aws-lc, so the zig cross-build for Windows needs no C/asm dependencies. It does not verify prehashed signatures; DSSE, Rekor and the X.509 chain sign raw data. Fulcio/Rekor key rotation means updating `sigstore-verify`. `testdata/attestation-bulb-engine-0.1.63.json` is a real API response; tests tamper with payload, signature, digest, name, SAN and Build Config URI.
 
-1. Sigstore-проверка `sigstore-verify` против public-good trusted root,
-   встроенного в крейт (`=0.18.0`): цепочка Fulcio, SCT, запись Rekor
-   (inclusion proof и SET), время сертификата по integrated time/RFC 3161,
-   DSSE-подпись над payload, привязка subject digest к sha256 файла;
-2. SAN сертификата — `https://github.com/proflyder/monorepo/.github/workflows/_native-publish.yml@refs/heads/develop`,
-   issuer — `https://token.actions.githubusercontent.com`. В SAN GitHub пишет
-   `job_workflow_ref`, то есть reusable workflow, который подписывает, а не
-   вызвавший его `deploy-home.yml`/`deploy-services.yml`;
-3. расширения Fulcio: Build Config URI — `deploy-home.yml` или
-   `deploy-services.yml` `@refs/heads/develop`, Source Repository URI — этот
-   репозиторий, Source Repository Ref — `refs/heads/develop`;
-4. подписанный statement — SLSA v1, subject с именем артефакта и его sha256,
-   `workflow` `deploy-home.yml`/`deploy-services.yml` в `refs/heads/develop`.
+`update.logon_provider = true` (only on the machine with the logon provider): the same loop downloads and checks `HomeKompLogon.dll` from `ghcr.io/proflyder/windows-logon-provider` and, if it differs from the installed one, puts it in `C:\ProgramData\Home\KompLogon\staged` with `staged.json`. There is no hot swap because LogonUI holds the DLL; the `HomeKompLogonApplyStaged` task (SYSTEM, at boot) installs it. The macOS build is not published and does not update itself.
 
-Крипто-провайдер — свой на `ring` (`RingProvider`), без aws-lc: так
-кросс-сборка под Windows через zig не тянет C/asm-зависимости. Prehashed
-подписи он не проверяет: DSSE, Rekor и цепочка X.509 подписаны над сырыми
-данными. Ротация ключей Fulcio/Rekor — обновление `sigstore-verify` с новым
-trusted root. Тест-фикстура `testdata/attestation-bulb-engine-0.1.63.json` —
-ответ API для реального релиза; тесты проверяют подмену payload, подписи,
-digest, имени, SAN и Build Config URI.
+## Configuration
 
-```toml
-[update]
-enabled = true
-hours = 6
-logon_provider = false
-```
-
-`logon_provider = true` (только на машине с logon provider): тот же цикл
-скачивает и проверяет `HomeKompLogon.dll` из
-`ghcr.io/proflyder/windows-logon-provider` и, если он отличается от
-`C:\Program Files\Home\KompLogon\HomeKompLogon.dll`, кладёт его в
-`C:\ProgramData\Home\KompLogon\staged` со `staged.json`. Горячей замены
-DLL нет: её держит LogonUI. Ставит её задача `HomeKompLogonApplyStaged`
-(SYSTEM, при загрузке) — см. README logon provider. macOS-сборка движка в
-GHCR не публикуется и не обновляется сама.
-
-## Конфигурация
-
-Файл `bulb/engine.toml` в каталоге настроек ОС: `%APPDATA%` на Windows, `~/Library/Application Support` на macOS, `$XDG_CONFIG_HOME` или `~/.config` на Linux. Путь печатает `config-path`, другой файл задаёт `--config`. Неизвестные ключи — ошибка. Все секции необязательны.
+`bulb/engine.toml` in the OS config directory (`%APPDATA%`, `~/Library/Application Support`, `$XDG_CONFIG_HOME` or `~/.config`). `config-path` prints it, `--config` overrides it. Unknown keys are errors; every section is optional.
 
 ```toml
 [server]
@@ -213,83 +151,70 @@ enabled = true
 [lockscreen]
 enabled = true
 minutes = 5
+
+[update]
+enabled = true
+hours = 6
+logon_provider = false
 ```
 
-`wallpaper.name` — обои по умолчанию (`bulb`, `shader`, имя пакета из `wallpaper.dir` или путь к пакету), `wallpaper.screens` — обои для монитора по имени (имена пишутся в лог строкой `wallpaper on N screen(s) [...]`). `[scene]` — настройки Bulb, `[shader]` — файл фрагментного шейдера для `shader` (без него встроенный). Пакеты обоев, крейты ядра и Bulb — [docs/WALLPAPERS.md](docs/WALLPAPERS.md).
+- `wallpaper.screens` maps a monitor name (logged as `wallpaper on N screen(s) [...]`) to a wallpaper.
+- `hud.palette`: `orb` (accent in the drop's hue), `lilac` (accent in the background hue) or `dual`. `hud.adaptive = false` keeps a static palette.
+- `audio.source`: `auto` uses system audio until it is really silent (raw capture RMS over 1 s below −62 dBFS) and the station otherwise; `system`, `station`, `silent` pick one. `lockscreen.path` overrides the file (Windows only).
+- `place` is `lat,lon` or a city. Empty: Windows.Devices.Geolocation or CoreLocation if access is already granted, else IP lookup (`ipwho.is`, then `ipapi.co`). Coordinates are rounded to 0.01°, cached for a day in `location.json` and never logged.
+- `url` must be https; http is allowed for loopback. Prefer `token_file` over `token`.
+- Log: `%LOCALAPPDATA%\Bulb\bulb-engine.log` or `~/Library/Logs/bulb-engine.log`, rotated to `.log.1` at 1 MB; `BULB_ENGINE_LOG=<file>` redirects it. `snapshot` and `run` without `--wallpaper` are dev commands and log only to stderr unless `BULB_ENGINE_LOG` is set.
+- Time uses the OS time zone. The server sends `at` (unix time) per forecast hour and the engine formats it locally.
 
-`hud.palette` — схема цветов HUD и колонки часов: `orb` (по умолчанию, акцент в оттенке сферы), `lilac` (акцент в оттенке фона) или `dual` (подписи сиреневые, графика в оттенке сферы). `hud.adaptive = false` отключает подстройку светлоты под фон и оставляет статичную палитру.
+## Differences from the web wallpaper
 
-`audio.source`: `auto` (по умолчанию) берёт звук системы, пока он не замолчал по-настоящему (RMS сырого захвата за 1 с ниже −62 dBFS), и станцию в остальное время; `system`, `station`, `silent` — один источник. `lockscreen.path` задаёт свой файл вместо выбранного автоматически (только Windows; на macOS картинки всегда в `bulb/lockscreen/`).
+Same: shaders, palettes and reflections from the core, drop geometry, spill, breathing background, vignette, wave strip; HUD tags, lines, bars, status, warning/critical pulse, "link lost" after 65 s; ellipsis instead of overflow, PENDING separate from DEGRADED, memory and disk as `used/totalG`; clock, date, weather with `HH:00` hours and three days, mirrored corner. The HUD has its own contrast-safe palette instead of the scene accent.
 
-`place` разбирается как в web-версии: `lat,lon` или название города. Если `place` пуст, место определяется само: Windows.Devices.Geolocation или CoreLocation, если доступ к геопозиции уже разрешён, иначе по IP (`ipwho.is`, запасной `ipapi.co`, без ключа). Координаты округляются до 0,01°, кэшируются на сутки в `location.json` рядом с конфигом и в лог не пишутся.
+Track title sits at 68% of the height and the artist in caps at 75%, hidden when stopped. Sources: on Windows GSMTC (`Windows.Media.Control`), then the station; on macOS Spotify and Music, then the station (`GET {server.url}/v1/player` on ha-bridge with the motion token). macOS has no public now-playing API (MediaRemote is closed to third-party processes since 15.4), so local players are read through AppleScript. Missing: artwork palette, HUD glitch, diagnostics overlay. A station with spectrum support sends 64 bands per 10 ms and the wave is built from them; older firmware sends only features, which move the drop while the wave stays flat. Blur differs slightly from CSS, fonts come from the system, spill renders at full resolution.
 
-Лог — `%LOCALAPPDATA%\Bulb\bulb-engine.log` на Windows и `~/Library/Logs/bulb-engine.log` на macOS: запуск, адаптер GPU, источник места, ошибки, раз в минуту после старта и дальше раз в 6 часов память процесса. При 1 МБ файл переезжает в `bulb-engine.log.1`. `BULB_ENGINE_LOG=<файл>` переносит лог в другой файл; под `bazel test` лог пишется в `$TEST_TMPDIR`. `snapshot` и `run` без `--wallpaper` — команды разработки, в пользовательский лог они не пишут: без `BULB_ENGINE_LOG` ошибки идут только в stderr. Ручные проверки бинарника запускайте с `BULB_ENGINE_LOG` во временный каталог.
+## Code notes
 
-Время (часы, дата, `SYNC`/`SNAP`, подписи почасового прогноза) идёт в часовом поясе ОС. Сервер отдаёт для каждого часа `at` (unix-время), движок форматирует его локально; без `at` берётся `time`. `url` — только https, http допустим для loopback. `token` можно задать прямо, но лучше `token_file`.
-
-## Что совпадает с web-обоями
-
-- Шейдеры, палитры и отражения ядра, геометрия сферы, spill, фон с «дыханием», виньетка, полоса волны.
-- HUD HOME//GRID: теги, строки, полосы, статус, пульсация warning/critical, состояние «связь потеряна» через 65 с. Цвета HUD свои: палитра с гарантированным контрастом вместо акцента сцены.
-- Поведение #542: многоточие вместо переполнения, PENDING отдельно от DEGRADED, память и диск как `used/totalG`.
-- Часы, дата, погода с почасовыми `HH:00` и прогнозом на 3 дня, зеркалирование угла.
-
-Название трека и исполнитель показываются как в web-версии: строка трека на 68 % высоты, исполнитель капсом на 75 %, при остановке скрываются. Источники выбираются автоматически: на Windows GSMTC (`Windows.Media.Control`), затем станция; на macOS Spotify и Music, затем станция. Станция — `GET {server.url}/v1/player` ha-bridge с тем же токеном, что и motion. Публичного API now-playing на macOS нет (MediaRemote закрыт для сторонних процессов с 15.4), поэтому локальные плееры читаются через AppleScript. Чего пока нет: обложки в палитре, glitch-анимации HUD, диагностического оверлея. От станции с поддержкой спектра приходят 64 полосы на шаг 10 мс, волна строится из них тем же сглаживанием, что и для локального захвата; со старой прошивкой приходят только признаки: они двигают пузырь, а волна остаётся плоским рядом точек. Blur немного отличается от CSS, шрифты берутся из системы, spill рисуется в полном разрешении вместо половинного.
-
-## Заметки к коду
-
-- Ядро и обои разделены: `engine.rs` держит симуляцию 100 Гц, `Signal`, панели HUD и по `View` на экран, обои (`wallpaper/`) рисуют в общий render pass до панелей. `wallpaper/bulb/` — сцена ядра `//solutions/bulb`, `layout.rs` (геометрия сферы, волны, «дыхание»), `render.rs` (пайплайны фона, spill, сферы, виньетки и волны). `render/` — общие помощники пайплайнов и `PanelLayer`, `stage.rs` — `Viewport`, отступ и углы панелей. Разделение не меняет пиксели Bulb: снимки `snapshot --offline --no-clock` до и после совпадают побайтно.
-- Обои создаются при старте `Engine` для всех имён из `[wallpaper]` и получают каждый шаг, даже если сейчас ни на одном экране; так переключение экрана между обоями не сбрасывает симуляцию.
-- Шейдерные обои собирают пайплайн с явным layout группы 0, поэтому шейдер может не читать uniform. Ошибки валидации ловит `push_error_scope`; при ошибке обои переходят на встроенный шейдер.
-
-- `feed.rs` — путь кадров признаков: 128 полос → `Spectrum` → 10 признаков, джиттер-буфер как в Android (prefill 8, предел 40), шаг ядра 100 Гц. `Feed::step` отдаёт признаки шага (`None` — пропуск), их получают обои; Bulb кладёт их в сцену (`push_scaled`) или отмечает пропуск (`gap`).
-- `audio/` — `trait AudioSource` (`drain`, `status`). `Silent`, `StationSource` (протокол `BM` с порта 8929 или relay `/v1/player/motion` с Bearer-токеном; запрашивает `?bands=64` и принимает v2 с полосами как `Input::Station`, v1 как `Input::Features`), `wasapi::LoopbackSource` (loopback устройства вывода по умолчанию, переоткрывается при смене устройства), `sck::ScreenCaptureSource` (ScreenCaptureKit, 48 кГц стерео, кадры экрана 2×2 раз в секунду только чтобы поток жил) и `select::Auto`. При переключении `Auto` шлёт `Input::Reset`.
-- `audio/bands.rs` повторяет вход `wallpaperRegisterAudioListener`: 128 значений, 64 левых и 64 правых, около 30 кадров в секунду. Окно Ханна на 2048 отсчётов, шаг `rate/30`, 64 логарифмические полосы 30 Гц–16 кГц, в полосе пик амплитуды, нормированный на сумму окна, и шкала −60…0 дБ → 0…1. Дальше та же `Spectrum::push`, что в web.
-- `host/` — `trait DesktopHost`. `WindowedHost` — обычное окно. `WallpaperHost` — по окну на монитор, общий wgpu-девайс, по `View` на окно в `Engine` (свои панели под размер монитора). Раз в секунду опрашивает `trait Desktop`: блокировка или выключенный дисплей ставят всё на паузу (на macOS — `CGSSessionScreenIsLocked` из `CGSessionCopyCurrentDictionary` и `CGDisplayIsAsleep` главного дисплея), полноэкранное окно гасит свой монитор, смена мониторов, перезапуск explorer или скачок часов после сна пересоздают окна. Решения — чистые функции в `host/plan.rs`.
-- `host/win.rs`: Progman получает `0x052C`; если WorkerW оказался внутри Progman (Windows 11 24H2), окно становится дочерним Progman сразу под `SHELLDLL_DefView`, иначе дочерним WorkerW за иконками. Стили `WS_CHILD`, `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`. Блокировка — `OpenInputDesktop`, дисплей — `GUID_CONSOLE_DISPLAY_STATE` через `PowerSettingRegisterNotification`, полноэкранный режим — `SHQueryUserNotificationState` и окно переднего плана на весь монитор. Процесс per-monitor DPI aware v2.
-- Windows: окно после `adopt` нельзя трогать через `Window::set_visible` и другие сеттеры winit, меняющие флаги: winit перезаписывает `GWL_STYLE` своим набором без `WS_CHILD`, и `GetParent` начинает возвращать owner вместо Progman/WorkerW. Так раньше каждая проверка раз в секунду считала окно отцепленным и пересобирала все окна и surface. Показ делает сам `adopt` (`WS_VISIBLE` + `SWP_SHOWWINDOW`, `Desktop::shows_adopted`), а прикрепление проверяется через `GetAncestor(GA_PARENT)` (`plan::attached`).
-- Пересборка обоев пишет в лог причину (`wallpaper rebuild: ...`); одинаковые строки статуса и ошибок пересборки пишутся один раз до изменения (`plan::ChangeLog`). При пересборке старые surface, окна и view движка освобождаются, затем `device.poll` дожидается GPU, чтобы DX12 освободил swapchain сразу.
-- `host/mac.rs`: уровень `kCGDesktopWindowLevel`, `canJoinAllSpaces | stationary | ignoresCycle`, `ignoresMouseEvents`. Окклюзию (полноэкранное приложение, блокировка, сон дисплея) отдаёт winit через `WindowEvent::Occluded`. Если `CGGetActiveDisplayList` пуст (дисплеи спят), берётся главный монитор, а после пробуждения окна пересоздаются.
-- `lockscreen.rs`: `Schedule` выравнивает запуски по сетке интервала и переживает скачки часов; `atomic_write` пишет во временный файл рядом, делает `fsync` и `rename`, поэтому LogonUI не видит недописанный PNG. `lockscreen` без `--once` сам крутит расписание, задача Планировщика вызывает `--once`.
-- Экран блокировки кэширует картинку по пути: и PersonalizationCSP, и `SetImageFileAsync` не перечитывают файл, перезаписанный под тем же именем. Поэтому каждый снимок пишется в новый файл `lockscreen-<unix>.png` (`write_snapshot`), затем в CSP записываются новые `LockScreenImagePath`/`LockScreenImageUrl` и `LockScreenImageStatus` = 1 (или вызывается `SetImageFileAsync` с новым файлом), и только после успеха `prune_snapshots` оставляет два последних снимка и удаляет старый `lockscreen.png`. Файл, на который указывает политика, не удаляется. Задача идёт от пользователя, поэтому запись в HKLM требует права, которое выдаёт `lockscreen-setup`; без него задача пишет ошибку с подсказкой. Явный `lockscreen.path` или `--out` пишется по заданному пути без ротации.
-- Прогресс трека — порт `drawWave`/`timelinePosition` из `wallpaper.js`: при известном таймлайне волна до головки рисуется в полную силу со свечением, остальная часть с альфой 0.38, под волной на 84 % высоты тонкая линия, заполненная градиентом до головки, и белая точка. На Windows источник — `GetTimelineProperties` GSMTC раз в секунду: позиция относительно `StartTime`, длительность `EndTime - StartTime`, при воспроизведении позиция досчитывается от `LastUpdatedTime` (`media::project_sample`). `media::Timeline` между выборками интерполирует по монотонному времени, сглаживает дрейф до -1.4…+0.6 с, на паузе замораживает позицию, при смене трека, стопе или без таймлайна прогресс скрывается.
-- Выбор источника — `media::pick` над слотами `media::Sources` в порядке приоритета: первый играющий, иначе первый с непустой строкой трека (пауза), остановленные пропускаются.
-- Станция (`media::station`): опрос раз в 2 с, при ошибке слот очищается и следующий запрос через 15 с. Маппинг как у Android-плеера: `idle`/`on` с названием — пауза (сохранённый трек), без названия — стоп; `available: false` — нет источника. Позиция при воспроизведении досчитывается на `serverTime - positionAt`, дальше интерполирует `media::Timeline`.
-- macOS (`media::apple`): раз в 1 с `pgrep -x` проверяет, что Spotify или Music запущены, и только тогда `osascript` читает состояние, трек, позицию и длительность (Spotify отдаёт её в мс). Плеер не запускается. Нужен доступ Automation (`NSAppleEventsUsageDescription` в Info.plist); при отказе (`-1743`) плеер пропускается 10 минут, причина пишется в лог один раз. Десятичная запятая локали в числах допускается.
-- Снимок экрана блокировки (`show_clock = false`, `--no-clock`) скрывает только крупные время и дату (`ClockInput::show_time`), погода и прогноз остаются в той же колонке: время рисует сама Windows. `clock.enabled = false` в конфиге по-прежнему скрывает всю колонку.
-- `host/win.rs`: родитель окна (Progman или WorkerW) должен покрывать монитор (`plan::parent_fits`). После перезапуска Explorer поиск WorkerW может вернуть чужое или ещё не развёрнутое окно; дочернее окно обрезается по его границам, и пропадает левая колонка (часы, погода), а центр и правый край видны. Такой родитель отклоняется с ошибкой в логе (`desktop parent ... does not cover monitor`), и пересборка повторяется на следующем опросе.
-- `install.rs` и `migrate.rs`: XML задач Планировщика (UTF-16 с BOM для `schtasks /XML`), plist LaunchAgent, поиск `config.json` Wallpaper Engine в Steam и `libraryfolders.vdf`. Чистые функции покрыты тестами, платформенные части за `cfg`.
-- Линковка exe: `windows-targets 0.52` (через winit) собирается с `--cfg windows_raw_dylib` (аннотация в `MODULE.bazel`), import-библиотека из `windows_x86_64_gnu` не нужна.
-- `pacing.rs` — fps из конфига, `idle_fps` после `idle_after_secs` тишины, остановка шага при паузе или окклюзии. Источник звука при этом продолжает читаться.
-- Обои держат fps по каждому экрану отдельно: у окна своя `pacing::Cadence`, следующий кадр отсчитывается от прошлого срока, а не от момента пробуждения, поэтому опоздание таймера на несколько миллисекунд не съедает кадры. Пауза, окклюзия и пересборка сбрасывают каденцию, первый кадр после них рисуется сразу. Раз в минуту в лог пишется строка `wallpaper frames over 60s: [i] N fps, acquire avg/max, stalls` (`pacing::FrameMeter`, stall — `get_current_texture` дольше 20 мс); пока все экраны стоят, строки нет.
-- macOS: процесс при первом опросе берёт `NSProcessInfo.beginActivityWithOptions` (`UserInitiatedAllowingIdleSystemSleep`) и держит его до выхода. Окна обоев лежат под рабочим столом, и система считает приложение невидимым: после блокировки App Nap коалесцировал таймеры, и установленный движок рисовал около 5 fps до перезапуска. Активность не мешает сну дисплея и системы.
-- Замер fps на macOS — только процессом, запущенным через LaunchServices (`open`) или launchd. Процесс из фонового терминала агента получает огрублённые таймеры (`sleep(33 мс)` просыпается на 50 мс позже), и обои показывали около 10 fps на любой сборке.
-- Палитра HUD (`hud/palette.rs`). Оттенки ролей фиксированы на цветовом круге OKLCH: фон фиолетовый (h ≈ 292°), сфера голубая (h ≈ 225°). Нейтральный текст — оттенок фона с хромой 0.03 (светлый лавандовый), акцент `orb` — аналогичный сфере голубой, статусы — бирюзовый OK (h 180°), янтарный warning (h 75°) и красный critical (h 25°): тёплая сторона круга против холодного фона. У каждой роли есть нижняя светлость (иерархия primary > value > ink > label > dim > stamp) и цель контраста WCAG: текст 4.5:1 (мелкий тоже), графика (иконки, полосы, рамка, разделители, бордеры чипов, уголки) 3:1, пустая часть полосы 1.8:1 (не несёт данных). `solve` бинарным поиском поднимает светлость L до цели с учётом `hud.opacity` поверх фона заданной яркости; хрома при выходе из sRGB уменьшается, оттенок не меняется. Порядок иерархии при подъёме сохраняется. Если фон ярче `SCRIM_LIMIT` (Y 0.06), появляется подложка: тёмная заливка в оттенке фона с размытым краем (glow 2.5 em), альфа ровно такая, чтобы фон под текстом стал не ярче предела. OK, warning и critical различаются в симуляции дейтеранопии и протанопии (расстояние OKLab > 0.08), это проверяет тест.
-- Адаптация к фону. `render/probe.rs` раз в 0.25 с после прохода обоев читает по 6 строк пикселей под панелью HUD и под колонкой часов и продолжает кадр вторым проходом с `LoadOp::Load` для панелей. Буфер читается асинхронно: `map_async` после submit, результат забирает следующий вызов `panels` через `device.poll(Poll)`, ожидания GPU нет. По каждой панели берётся 98-й перцентиль яркости (каждый второй пиксель строки): тонкие яркие линии волны не поднимают уровень, свечение сферы под панелью поднимает. `Adapt` сглаживает яркость экспонентой (0.5 с вверх, 1 с вниз) и квантует её в уровни `LEVELS` с гистерезисом 20 % вниз; панель перерисовывается только при смене уровня, поэтому текст не мигает с битом. На Metal строки читает отдельный render pass: фрагментный шейдер `render/probe.wgsl` берёт пиксели drawable как read-only storage-текстуру и пишет их в буфер `STORAGE | MAP_READ` (`MAPPABLE_PRIMARY_BUFFERS`, `BGRA8UNORM_STORAGE`, `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`). Поверхность при этом запрашивает `STORAGE_BINDING`; `TEXTURE_BINDING` Metal для drawable не даёт. На DX12 и Vulkan строки копируются `copy_texture_to_buffer`, поверхность запрашивает `COPY_SRC`. Если нужного usage нет, остаётся статичная палитра уровня `STATIC_LEVEL`. Офскрин-цели (`snapshot`, `tests/hud_contrast.rs`) запрашивают оба usage. Снимок (`snapshot`, экран блокировки Windows, картинки macOS) рендерит кадр, синхронно читает пробу (`Engine::settle`) и рисует второй раз уже с подобранной палитрой. Стоимость на M3 Pro, 2560×1440, 60 кадров: около +0.04 мс CPU на кадр в среднем, время кадра CPU+GPU в пределах шума (`tests/hud_contrast.rs`, `probe_cost`).
-- `tests/hud_contrast.rs` (`#[ignore]`, нужен `HUD_REPORT_DIR`): `hud_contrast_report` рисует кадр с HUD и тот же кадр без HUD, для каждого элемента layout считает контраст по реальным пикселям под ним (минимум и медиана) и пишет PNG и таблицу; `HUD_REPORT_PALETTE` и `HUD_REPORT_ADAPTIVE=0` выбирают вариант.
-- `hud/` — `data` (терпимый разбор JSON по секциям), `format` (порт `hud.js`), `layout` (блоки из CSS-правил, правый угол выравнивает строки вправо), `paint` (растр и glow по радиусам), `text` (стеки шрифтов как в Chrome).
-- Бэкенд wgpu по умолчанию один: DX12 на Windows, Metal на macOS. Иначе instance поднимает и Vulkan, и DX12, и в процесс грузятся оба драйвера. `WGPU_BACKEND=vulkan` переключает. База шрифтов после выбора семейств урезается до файлов этих семейств, остальные mmap системных шрифтов отпускаются.
-- Память на macOS (M3 Pro, окно 1920×1080, Metal): RSS около 100 МБ, `phys_footprint` около 300 МБ, из них около 190 МБ драйвер Metal выделяет на первом submit даже для пустого clear-прохода; размер окна, лимиты устройства и `MemoryHints` на это не влияют.
-- jiff собран с `tz-system`: без этой фичи `TimeZone::system()` всегда UTC. Если пояс ОС не распознан, берётся фиксированное смещение из `GetTimeZoneInformation`.
-- `install` пишет в задачу Планировщика SID текущего пользователя из токена процесса (`TokenUser`), имя `DOMAIN\user` из `LookupAccountSidW` идёт только в `Author`. Переменные `USERDOMAIN`/`USERNAME` под OpenSSH дают `WORKGROUP\user`, который schtasks не сопоставляет с SID.
-- Рендер идёт в UNORM-формат, не sRGB, чтобы цвета совпадали с WebGL.
-- `snapshot` прогревает сцену 600 шагами и читает кадр с выравниванием строки 256 байт.
-- LaunchAgent запускает бинарник из `Bulb.app` напрямую и указывает `AssociatedBundleIdentifiers = home.bulb.engine`, чтобы macOS относила процесс и его разрешения к бандлу. Через `/usr/bin/open -W -a Bulb.app` не запускаем: launchd следил бы за `open`, а не за Bulb, и `KeepAlive.SuccessfulExit = false` перестал бы перезапускать упавший процесс.
-- Окна на macOS ставятся в логических точках: winit отдаёт позицию монитора как точки, умноженные на scale этого монитора, а `with_position(Physical…)` делит на scale окна. На встроенном 2x + внешнем 1x окно внешнего монитора оказывалось в правой верхней четверти встроенного и в половину размера. `plan::points_frame` делит на scale своего монитора; на Windows остаются физические координаты (per-monitor DPI).
-- HUD, часы и трек рисуются на каждом экране: у каждого окна свой `ViewId` и свои панели под его размер.
-- Смена раскладки мониторов применяется, только если новая раскладка держится 3 с (`plan::LayoutWatch`). Пока основной дисплей спит (`CGDisplayIsAsleep`), отчёты с меньшим числом экранов игнорируются.
-- Раскладка сравнивается целиком: ID дисплея (`CGDirectDisplayID`, `HMONITOR`), рамка и scale (`plan::same_monitors`). После ночного сна Mac число экранов то же, а ID и рамки другие; по одному числу пересборки не было, окно внешнего монитора пропадало, а на встроенном съезжало вверх.
-- macOS: `NSWorkspaceDidWakeNotification`, `NSWorkspaceScreensDidWakeNotification` и `NSApplicationDidChangeScreenParametersNotification` (`host/mac.rs`) пересобирают окна через 3 с после последнего события (`plan::EventWatch`), причина пишется в лог.
-- Каждый опрос сверяет рамку окна и монитор под ним с рамкой своего экрана (Windows: физические пиксели, допуск 2 px, `plan::frame_matches`; macOS: точки, `plan::window_on_screen`). Первое расхождение — перестановка окна (`Desktop::reposition`; на Windows `SetWindowPos` в координатах родителя), если и на следующем опросе окно не на месте или перестановка упала — пересборка (`plan::placement`). Пока дисплеи спят, проверка пропускается. На macOS рамка окна от winit — в пикселях его `scale_factor`, а рамка экрана — в пикселях масштаба своего монитора; после сна Retina-окно на внешнем мониторе 1x отдавало `5120x2880` против `2560x1440` и никогда не совпадало. Поэтому обе рамки переводятся в точки (`plan::window_points`, `plan::points_frame`). Неудачная пересборка повторяется с паузой 1, 2, 4… до 60 с (`plan::Backoff`); после 10 подряд процесс выходит с ошибкой, чтобы launchd (`KeepAlive.SuccessfulExit = false`) его перезапустил. `run --wallpaper` не выходит с кодом 0, кроме `--seconds`: если систему закрывает цикл событий (Quit, перезапуск после окна разрешений), `exiting` завершает процесс с кодом 75.
-- Полосы станции приводятся к уровню локального захвата (`feed::StationLevel`). Pulsar считает спектр по PCM до программной громкости, то есть в полном масштабе, а WASAPI и ScreenCaptureKit слышат звук после системной громкости. Шкала −60…0 дБ общая, поэтому без поправки почти все 64 полосы станции стояли высоко и волна на Mac была широким горбом. Пик полос отслеживается с мгновенной атакой и спадом 2 дБ/с, и все полосы сдвигаются вниз так, чтобы пик был на −26 дБ (громкая музыка при системной громкости около −20 дБ). Поправка только ослабляет. `audio/parity.rs` гонит одинаковые сигналы (тон, kick + hi-hat, розовый шум, тихий фрагмент после громкого) через оба пути и сравнивает долю активных столбцов и отношение пика к среднему.
-- Кадры станции v1 без полос волну не рисуют: синтезированные из признаков столбцы выглядели как фейковый спектр и были хуже, чем ничего. Полосы станции используются только из v2.
-- `audio::select::Auto` решает по уровню сырого захвата, а не по полосам после маппинга: `Analyzer` к каждому кадру добавляет RMS хопа в dBFS (`Input::Level`). Порог по полосам (пик 0.12) считал тихую музыку тишиной, и Windows уходил на синтезированные столбцы станции. Сейчас RMS за скользящее окно 1 с с гистерезисом: системный звук включается от −55 dBFS, станция — только когда RMS за полное окно ниже −62 dBFS или захват не присылает кадров дольше 1 с. При Spotify Connect на станцию компьютер молчит, и loopback/ScreenCaptureKit дают тишину. Каждое переключение пишется в `bulb-engine.log` с причиной и уровнем.
-- `media::station` при ошибке `/v1/player` (например 503) держит последний трек и прогресс 30 с, повторяя запрос с backoff 2→4→8→15 с; после этого очищает now playing. Начало, очистка и восстановление пишутся в лог по одному разу.
-- `pictures.rs` — чистая логика картинок рабочего стола на macOS: имена `screen-<id>-<unix>.png`, ротация по экрану (текущий файл не удаляется), `Refresh` (сетка `Schedule` плюс внеочередной запуск по событию не чаще `FORCED_GAP_SECS`), `Originals` (запомнить первую чужую картинку экрана, план возврата). `host/mac_pictures.rs` — AppKit-часть: `NSScreen`, `NSWorkspace`, наблюдатели сна и блокировки; рендер идёт в отдельном потоке на общем wgpu-девайсе обоев (`snapshot::render_on`), картинка ставится в основном потоке на следующем опросе (`Chore` в `WallpaperHost`, раз в секунду).
-- `saver.rs` регистрирует `BulbSaverView` через `ClassBuilder` поверх `ScreenSaverView`; `saver/lib.rs` вызывает регистрацию из `__DATA,__mod_init_func`, чтобы класс существовал к моменту, когда `NSBundle` ищет `NSPrincipalClass`. `CGRect` описан своими структурами с `Encode`, чтобы не включать фичу `NSGeometry` у `objc2-foundation`.
-- Сборка `Bulb.app` не требует Android NDK: `//platform/android:ndk.bzl` создаёт `@androidndk` из `rules_android_ndk` только при заданном `ANDROID_NDK_HOME`, иначе пустой репозиторий без тулчейнов.
-- Память на macOS (M3 Pro, один экран 3456x2234, кадр 30 fps): `footprint` около 235 МБ, было около 365 МБ. Около 110 МБ — «Owned physical footprint (unmapped) (graphics)», пулы драйвера по 4 МБ, которые появляются при рендере в drawable окна (даже пустой clear без present); от размера окна они не зависят. Ещё около 90 МБ драйвер выделяет, пока в кадрах есть blit или compute: любой `queue.write_buffer`, `copy_*` или dispatch. Пул живёт, пока такие команды идут чаще раза в несколько секунд. Поэтому:
-  - uniform каждого кадра пишутся без копий через `render::ring::Uniform`: три слота `UNIFORM | MAP_WRITE` (`MAPPABLE_PRIMARY_BUFFERS`, на Metal память общая), запись в отображённый слот, `map_async` после submit (`Engine::submitted` → `Wallpaper::submitted`, панели). Без этой фичи (DX12, Vulkan) остаётся один буфер и `write_buffer`, как раньше;
-  - проба HUD читает строки раз в 0.25 с, пока яркость под панелью выходит из полосы гистерезиса текущего уровня (`Adapt::holds`), иначе раз в 8 с (`probe::STEADY_EVERY`). Под музыку фон меняется всё время, и проба идёт на 0.25 с почти постоянно. Пока это была копия из drawable, пул держался: на двух экранах (3456x2234 + 2560x1440) footprint 342 МБ, graphics unmapped 204 МБ. Чтение render pass'ом в отображаемый буфер blit не содержит: при той же частоте 258 и 116 МБ, как без адаптации;
-  - аллокации от 1 МБ (`alloc::Allocator`, глобальный аллокатор `bulb-engine` на macOS) идут через `mmap`/`munmap`: xzone malloc держал освобождённые pixmap панелей (около 40 МБ) грязными, `malloc_zone_pressure_relief` их не возвращал.
-  Drawable `CAMetalLayer` — 28 МБ на экран 3456x2234 и 14 МБ на 2560x1440, их по два на экран: wgpu ставит `maximumDrawableCount = desired_maximum_frame_latency + 1 = 2`, меньше слой не принимает. Отсюда IOSurface 87 МБ на двух экранах; уменьшить его можно только разрешением. Живой heap — около 12 МБ, ресурсы движка — единицы мегабайт.
+- `engine.rs` owns the 100 Hz simulation, `Signal`, HUD panels and one `View` per screen; wallpapers draw into the shared render pass before the panels. The split did not change Bulb pixels: `snapshot --offline --no-clock` is byte-identical before and after.
+- All wallpapers named in `[wallpaper]` are created at start and get every step even when no screen shows them, so moving a screen between wallpapers does not reset the simulation.
+- Shader wallpapers build their pipeline with an explicit group 0 layout, so a shader may ignore the uniform. Validation errors are caught with `push_error_scope` and fall back to the built-in shader.
+- `feed.rs`: 128 bands → `Spectrum` → 10 features, jitter buffer as on Android (prefill 8, max 40), 100 Hz core step.
+- `audio/`: `Silent`, `StationSource` (`BM` protocol on port 8929 or relay `/v1/player/motion` with a bearer token; asks for `?bands=64`, takes v2 with bands and v1 with features), `wasapi::LoopbackSource` (default output, reopened when the device changes), `sck::ScreenCaptureSource` (48 kHz stereo; 2×2 screen frames once a second only to keep the stream alive) and `select::Auto`, which sends `Input::Reset` on a switch.
+- `audio/bands.rs` reproduces `wallpaperRegisterAudioListener`: Hann window of 2048, hop `rate/30`, 64 log bands 30 Hz–16 kHz, band peak amplitude normalised by the window sum, −60…0 dB → 0…1.
+- Station bands are scaled to the level of local capture (`feed::StationLevel`). Pulsar computes its spectrum before software volume, while WASAPI and ScreenCaptureKit hear audio after system volume; on the shared −60…0 dB scale almost all station bands sat high and the wave was one wide hump. The band peak is tracked with instant attack and 2 dB/s release and all bands shift down so the peak sits at −26 dB. The correction only attenuates. `audio/parity.rs` runs the same signals through both paths.
+- Station v1 frames without bands draw no wave: bars synthesised from features looked like a fake spectrum.
+- `select::Auto` decides on raw capture RMS (`Input::Level`), not on mapped bands: a band-peak threshold of 0.12 treated quiet music as silence. System audio turns on at −55 dBFS; the station takes over only when RMS over a full 1 s window is below −62 dBFS or capture sends nothing for over 1 s. With Spotify Connect on the station the computer is silent. Every switch is logged with reason and level.
+- `media::station` keeps the last track and progress for 30 s on `/v1/player` errors, retrying with 2→4→8→15 s backoff.
+- `host/`: `WindowedHost`, and `WallpaperHost` with one window per monitor, one shared wgpu device and one `View` per window. Once a second it polls `Desktop`: lock or display off pause everything, a fullscreen window blanks its own monitor, monitor changes, Explorer restarts or clock jumps after sleep rebuild the windows. Decisions are pure functions in `host/plan.rs`.
+- `host/win.rs`: Progman gets `0x052C`; if WorkerW ended up inside Progman (Windows 11 24H2) the window becomes a child of Progman right under `SHELLDLL_DefView`, otherwise a child of WorkerW behind the icons. Styles `WS_CHILD`, `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`. Per-monitor DPI aware v2.
+- Windows: after `adopt`, never touch the window through `Window::set_visible` or other winit setters that change flags. winit rewrites `GWL_STYLE` without `WS_CHILD` and `GetParent` starts returning the owner, so every poll saw a detached window and rebuilt everything. `adopt` shows the window itself and attachment is checked with `GetAncestor(GA_PARENT)`.
+- The parent (Progman or WorkerW) must cover the monitor (`plan::parent_fits`). After an Explorer restart the WorkerW search may return a foreign or not yet sized window; the child gets clipped and the left column disappears. Such a parent is rejected with a log line and the rebuild retries on the next poll.
+- Rebuilds log their reason; repeated status and error lines are logged once until they change (`plan::ChangeLog`). Old surfaces, windows and views are freed and `device.poll` waits for the GPU so DX12 releases the swapchain at once.
+- `host/mac.rs`: `kCGDesktopWindowLevel`, `canJoinAllSpaces | stationary | ignoresCycle`, `ignoresMouseEvents`. Occlusion comes from `WindowEvent::Occluded`. If `CGGetActiveDisplayList` is empty (displays asleep) the main monitor is used and windows are rebuilt after wake.
+- macOS window positions are in points: winit reports a monitor position as points times that monitor's scale, while `with_position(Physical…)` divides by the window's scale. On a 2x built-in plus 1x external display the external window landed in the top-right quarter of the built-in one at half size. `plan::points_frame` divides by the monitor's own scale; Windows keeps physical coordinates.
+- A monitor layout change applies only after it holds for 3 s (`plan::LayoutWatch`); while the main display sleeps, reports with fewer screens are ignored. Layouts are compared whole: display id, frame and scale (`plan::same_monitors`). After a night's sleep the count was the same but ids and frames differed, and the external window vanished.
+- macOS wake and screen-parameter notifications rebuild the windows 3 s after the last event (`plan::EventWatch`).
+- Each poll compares the window frame and the monitor under it with its screen (Windows: physical pixels, 2 px tolerance; macOS: points). The first mismatch repositions; a second one rebuilds. After sleep a Retina window on a 1x external monitor reported `5120x2880` against `2560x1440` and never matched, so both frames are converted to points. Failed rebuilds back off 1, 2, 4… up to 60 s; after 10 in a row the process exits with an error so launchd restarts it. `run --wallpaper` never exits with 0 except with `--seconds`; when the system closes the event loop it exits with 75.
+- `lockscreen.rs`: `Schedule` aligns runs to the interval grid and survives clock jumps; `atomic_write` writes a temp file, `fsync`s and renames, so LogonUI never sees a half-written PNG. The lock screen caches the image by path: neither PersonalizationCSP nor `SetImageFileAsync` rereads a file overwritten under the same name. So every snapshot is a new `lockscreen-<unix>.png`, the CSP values are rewritten, and only after success are old files pruned (two kept; the file the policy points to is never deleted).
+- A lock screen snapshot (`--no-clock`) hides only the large time and date; weather stays, Windows draws the time.
+- Progress bar: port of `drawWave`/`timelinePosition` from `wallpaper.js`. On Windows `GetTimelineProperties` once a second, projected from `LastUpdatedTime` while playing. `media::Timeline` interpolates on monotonic time, smooths drift within −1.4…+0.6 s, freezes on pause and hides on track change or stop. `media::pick` takes the first playing source, else the first with a track (paused).
+- macOS players (`media::apple`): `pgrep -x` once a second, and only then `osascript`; the player is never launched. Needs Automation access (`NSAppleEventsUsageDescription`); on `-1743` that player is skipped for 10 minutes. A locale decimal comma is accepted.
+- `install.rs`, `migrate.rs`: Task Scheduler XML (UTF-16 with BOM for `schtasks /XML`), LaunchAgent plist, Wallpaper Engine `config.json` lookup via Steam `libraryfolders.vdf`. The task uses the current user's SID from the process token; `USERDOMAIN`/`USERNAME` under OpenSSH give `WORKGROUP\user`, which schtasks does not map to a SID.
+- Linking: `windows-targets 0.52` builds with `--cfg windows_raw_dylib` (annotation in `MODULE.bazel`), so the `windows_x86_64_gnu` import library is not needed.
+- `pacing.rs`: each screen has its own `Cadence`; the next frame is due from the previous deadline, not from wake-up, so a timer late by a few ms does not eat frames. Pause, occlusion and rebuild reset it. Once a minute the log gets `wallpaper frames over 60s: [i] N fps, acquire avg/max, stalls` (a stall is `get_current_texture` over 20 ms).
+- macOS: the process holds `NSProcessInfo.beginActivityWithOptions` (`UserInitiatedAllowingIdleSystemSleep`) until exit. The windows sit under the desktop, the system treats the app as invisible, and after a lock App Nap coalesced timers down to about 5 fps. The activity does not block display or system sleep.
+- Measure fps on macOS only in a process started by LaunchServices (`open`) or launchd. A process from a background agent terminal gets coarse timers (a 33 ms sleep wakes 50 ms late) and shows about 10 fps on any build.
+- HUD palette (`hud/palette.rs`): fixed OKLCH hues per role (background violet h ≈ 292°, drop blue h ≈ 225°, OK teal 180°, warning amber 75°, critical red 25°). Each role has a minimum lightness and a WCAG contrast target: text 4.5:1, graphics 3:1, empty bar part 1.8:1. `solve` raises L by binary search until the target holds over the background at `hud.opacity`; chroma drops when leaving sRGB, hue never changes. Above `SCRIM_LIMIT` (Y 0.06) a dark scrim appears with just enough alpha. OK, warning and critical stay apart under deuteranopia and protanopia simulation (OKLab distance > 0.08), checked by a test.
+- Background adaptation: every 0.25 s `render/probe.rs` reads six pixel rows under the HUD panel and the clock column, then finishes the frame with a second pass (`LoadOp::Load`). The read is async (`map_async` after submit, picked up by the next `panels` call via `device.poll(Poll)`). Per panel the 98th percentile of luminance is used, so thin wave lines do not lift it but drop glow does. `Adapt` smooths it (0.5 s up, 1 s down) and quantises into `LEVELS` with 20% hysteresis, so text does not blink with the beat. On Metal a render pass (`render/probe.wgsl`) reads the drawable as a read-only storage texture into a `STORAGE | MAP_READ` buffer, because Metal does not give `TEXTURE_BINDING` on a drawable; DX12 and Vulkan use `copy_texture_to_buffer`. Without the needed usage the palette stays at `STATIC_LEVEL`. Snapshots read the probe synchronously (`Engine::settle`) and render twice. Cost on M3 Pro at 2560×1440: about +0.04 ms CPU per frame.
+- `tests/hud_contrast.rs` (`#[ignore]`, needs `HUD_REPORT_DIR`) renders with and without HUD and reports real contrast per layout element.
+- One wgpu backend by default: DX12 on Windows, Metal on macOS; otherwise both Vulkan and DX12 drivers load into the process. `WGPU_BACKEND=vulkan` switches. The font database is trimmed to the chosen families.
+- jiff needs `tz-system`, otherwise `TimeZone::system()` is always UTC. An unknown OS zone falls back to the fixed offset from `GetTimeZoneInformation`.
+- Rendering uses a UNORM format, not sRGB, so colours match WebGL. `snapshot` warms up 600 steps and reads with 256-byte row alignment.
+- The LaunchAgent starts the binary inside `Bulb.app` directly with `AssociatedBundleIdentifiers = home.bulb.engine`. Through `/usr/bin/open -W -a` launchd would watch `open`, and `KeepAlive.SuccessfulExit = false` would stop restarting a crashed engine.
+- `pictures.rs` is the pure logic of macOS desktop pictures (names, rotation, refresh schedule, originals); `host/mac_pictures.rs` is the AppKit part. Rendering runs on a separate thread on the wallpaper's device; the picture is set on the main thread on the next poll.
+- `saver.rs` registers `BulbSaverView` with `ClassBuilder`; `saver/lib.rs` calls it from `__DATA,__mod_init_func` so the class exists before `NSBundle` looks up `NSPrincipalClass`.
+- Building `Bulb.app` does not need the Android NDK: `//platform/android:ndk.bzl` creates `@androidndk` only when `ANDROID_NDK_HOME` is set.
+- macOS memory (M3 Pro, one 3456×2234 screen at 30 fps): footprint about 235 MB, down from 365 MB. About 110 MB is driver graphics pools that appear when rendering into a window drawable, independent of size. Another 90 MB stays while frames contain any blit or compute (`queue.write_buffer`, `copy_*`, dispatch). Therefore:
+  - per-frame uniforms go through `render::ring::Uniform`: three `UNIFORM | MAP_WRITE` slots written while mapped (`MAPPABLE_PRIMARY_BUFFERS`; Metal memory is shared). DX12 and Vulkan keep one buffer and `write_buffer`;
+  - the HUD probe reads every 0.25 s only while luminance leaves the hysteresis band (`Adapt::holds`), otherwise every 8 s. As a drawable copy it kept the pool alive (342 MB on two screens); a render-pass read has no blit (258 MB);
+  - allocations from 1 MB use `mmap`/`munmap` (`alloc::Allocator`): xzone malloc kept freed panel pixmaps (about 40 MB) dirty.
+  `CAMetalLayer` drawables are 28 MB per 3456×2234 screen, two per screen, because wgpu sets `maximumDrawableCount` to 2 and the layer accepts no fewer. Live heap is about 12 MB.
