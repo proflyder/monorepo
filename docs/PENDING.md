@@ -74,6 +74,11 @@ improvements; P3 is acceptance and new work.
 
 ### Station and voice
 
+- [ ] **Rare voice repeats left after #622.** Found by reading the code only.
+      Home Assistant may resend a phrase if it loses the connection to
+      `voice-proxy` before the answer; a finished agent answer may be announced
+      twice if the HA call times out after it ran. Next: a request ID from HA
+      to the chat store, if `voice_route` logs ever show a repeat.
 - [ ] **Ducking waits for arbitration.** With `nearest_answers` on, the speaker
       shows listening during the 250 ms arbitration, but `want_duck` ignores it
       (`controller/logic.rs`, `voice.rs`), so music ducks only after the claim
