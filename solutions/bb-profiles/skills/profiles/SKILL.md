@@ -13,6 +13,10 @@ The default profile is `work` and uses the normal ~/.claude and ~/.codex.
 - `bb profiles create <name>` — new profile with its own config directories
 - `bb profiles env <profile> <provider|*> <NAME> <value>` — extra env var (paths only, no secrets)
 - `bb profiles unset <profile> <provider|*> <NAME>` — remove an env var
+- `bb profiles host-env <profile> <hostId> <provider|*> <NAME> <value>` — override on one machine; beats all global env
+- `bb profiles host-unset <profile> <hostId> <provider|*> <NAME>` — remove that override
+- `bb profiles effective <profile> <hostId> [provider]` — resolved env on a machine, with sources
+- `bb profiles remove <profile>` — remove an unassigned, non-default profile (files and policy stay)
 - `bb profiles providers <profile> <id,id,...|all>` — restrict providers
 - `bb profiles machines <profile> <hostId,...|all>` — restrict execution machines
 

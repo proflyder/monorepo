@@ -11,21 +11,28 @@ import { z } from "zod";
 import {
   describePolicy,
   dispatchDecision,
+  effectiveProviderEnv,
   ENV_NAME,
   folderPickerAvailable,
   folderPickerError,
   KNOWN_PROVIDERS,
+  MAX_CONTRIBUTED_ENV,
   parseHostHomes,
+  planHostEnvSet,
+  planHostEnvUnset,
   planMachinesUpdate,
+  planProfileRemoval,
   PROFILE_NAME,
   PROFILES_DIRNAME,
   profileEnv,
   profilePolicy as resolvePolicy,
-  resolveProviderEnv,
+  validateMachineIds,
 } from "./lib/policy.js";
 
 export type ProfileEnv = Record<string, Record<string, string>>;
 export type Profiles = Record<string, ProfileEnv>;
+type EnvEntry = { name: string; value: string; source: string };
+export type HostEnv = Record<string, Record<string, ProfileEnv>>;
 
 const CHANGED = "profiles-changed";
 
@@ -161,6 +168,20 @@ export default async function plugin(bb: BbPluginApi) {
   async function readMachines(): Promise<Record<string, string[] | null>> {
     return (await bb.storage.kv.get<Record<string, string[] | null>>("machines")) ?? {};
   }
+  async function readHostEnv(): Promise<HostEnv> {
+    return (await bb.storage.kv.get<HostEnv>("hostEnv")) ?? {};
+  }
+  async function checkHost(hostId: string): Promise<string> {
+    let known: string[];
+    try {
+      known = (await bb.sdk.hosts.list()).map((host) => host.id);
+    } catch {
+      return "\ncould not list machines; the host id was not verified";
+    }
+    const error = validateMachineIds([hostId], known);
+    if (error !== null) refuse("not_found", error);
+    return "";
+  }
   async function readAssignments(): Promise<Record<string, string>> {
     return (await bb.storage.kv.get<Record<string, string>>("assignments")) ?? {};
   }
@@ -254,6 +275,27 @@ export default async function plugin(bb: BbPluginApi) {
     bb.realtime.publish(CHANGED, { profile: name });
     return Object.keys(profiles);
   }
+  async function removeProfile(name: string): Promise<string> {
+    const active = await activeProfile();
+    const plan = planProfileRemoval({
+      name,
+      profiles: await readProfiles(),
+      defaultProfile: await defaultProfile(),
+      assignments: await readAssignments(),
+      active,
+      hostEnv: await readHostEnv(),
+      lastThreads:
+        (await bb.storage.kv.get<Record<string, string>>("lastThreads")) ?? {},
+    });
+    if (plan.error !== undefined) refuse("invalid", plan.error);
+    if (plan.active !== active) await bb.storage.kv.set("active", plan.active);
+    await bb.storage.kv.set("profiles", plan.profiles);
+    await bb.storage.kv.set("hostEnv", plan.hostEnv);
+    await bb.storage.kv.set("lastThreads", plan.lastThreads);
+    await safeApplyHidden();
+    bb.realtime.publish(CHANGED, { profile: name, active: plan.active });
+    return plan.active;
+  }
   async function addProject(
     name: string,
     path: string,
@@ -296,6 +338,9 @@ export default async function plugin(bb: BbPluginApi) {
   const providerIds = new Set([
     ...KNOWN_PROVIDERS,
     ...Object.values(await readProfiles()).flatMap((env) => Object.keys(env)),
+    ...Object.values(await readHostEnv())
+      .flatMap((hosts) => Object.values(hosts))
+      .flatMap((env) => Object.keys(env)),
   ]);
   providerIds.delete("*");
   for (const providerId of providerIds) {
@@ -303,14 +348,19 @@ export default async function plugin(bb: BbPluginApi) {
       const name = await profileFor(context.projectId);
       const profile = (await readProfiles())[name] ?? {};
       const home = await profileHome(context.hostId);
-      const merged = resolveProviderEnv(profile, providerId, home);
-      const entries = Object.entries(merged).slice(0, 32);
-      for (const [, value] of entries) {
+      const hostProfile = (await readHostEnv())[name]?.[context.hostId];
+      const entries: EnvEntry[] = effectiveProviderEnv(
+        profile,
+        providerId,
+        home,
+        hostProfile,
+      ).slice(0, MAX_CONTRIBUTED_ENV);
+      for (const { value } of entries) {
         if (value.startsWith(profilesRoot)) {
           await mkdir(value, { recursive: true });
         }
       }
-      return entries.map(([key, value]) => ({
+      return entries.map(({ name: key, value }) => ({
         name: key,
         value,
         reason: `Profile "${name}" isolates ${providerId}`,
@@ -388,6 +438,11 @@ export default async function plugin(bb: BbPluginApi) {
 
   void safeApplyHidden();
 
+  const reloadNote = (providerId: string) =>
+    providerId === "*" || providerIds.has(providerId)
+      ? ""
+      : "\nNew provider id: run `bb plugin reload profiles` to apply it.";
+
   const usage = [
     "Usage:",
     "  bb profiles list",
@@ -395,6 +450,10 @@ export default async function plugin(bb: BbPluginApi) {
     "  bb profiles use <project-id> <profile>",
     "  bb profiles env <profile> <provider|*> <NAME> <value>",
     "  bb profiles unset <profile> <provider|*> <NAME>",
+    "  bb profiles host-env <profile> <hostId> <provider|*> <NAME> <value>",
+    "  bb profiles host-unset <profile> <hostId> <provider|*> <NAME>",
+    "  bb profiles effective <profile> <hostId> [provider]",
+    "  bb profiles remove <profile>",
     "  bb profiles show [project-id]",
     "  bb profiles providers <profile> <id,id,...|all>",
     "  bb profiles machines <profile> <hostId,...|all>",
@@ -419,6 +478,26 @@ export default async function plugin(bb: BbPluginApi) {
         name: "unset",
         summary: "Remove an env var of a profile, so the provider uses its default",
         usage: "bb profiles unset <profile> <provider|*> <NAME>",
+      },
+      {
+        name: "host-env",
+        summary: "Override an env var of a profile on one machine",
+        usage: "bb profiles host-env <profile> <hostId> <provider|*> <NAME> <value>",
+      },
+      {
+        name: "host-unset",
+        summary: "Remove a machine override, so the profile's global env applies",
+        usage: "bb profiles host-unset <profile> <hostId> <provider|*> <NAME>",
+      },
+      {
+        name: "effective",
+        summary: "Show the env providers get on one machine and where each value comes from",
+        usage: "bb profiles effective <profile> <hostId> [provider]",
+      },
+      {
+        name: "remove",
+        summary: "Remove an unused, non-default profile; files on disk stay",
+        usage: "bb profiles remove <profile>",
       },
       {
         name: "providers",
@@ -477,13 +556,9 @@ export default async function plugin(bb: BbPluginApi) {
             }
             profile[providerId] = { ...profile[providerId], [key]: value };
             await bb.storage.kv.set("profiles", profiles);
-            const note =
-              providerId === "*" || providerIds.has(providerId)
-                ? ""
-                : "\nNew provider id: run `bb plugin reload profiles` to apply it.";
             return {
               exitCode: 0,
-              stdout: `${name}/${providerId}: ${key} set${note}`,
+              stdout: `${name}/${providerId}: ${key} set${reloadNote(providerId)}`,
             };
           }
           case "unset": {
@@ -498,6 +573,96 @@ export default async function plugin(bb: BbPluginApi) {
             profiles[name]![providerId] = rest;
             await bb.storage.kv.set("profiles", profiles);
             return { exitCode: 0, stdout: `${name}/${providerId}: ${key} removed` };
+          }
+          case "host-env": {
+            if (args.length !== 5) break;
+            const [profile, hostId, providerId, name, value] = args as [
+              string,
+              string,
+              string,
+              string,
+              string,
+            ];
+            const warning = await checkHost(hostId);
+            const plan = planHostEnvSet({
+              hostEnv: await readHostEnv(),
+              profiles: await readProfiles(),
+              profile,
+              hostId,
+              providerId,
+              name,
+              value,
+            });
+            if (plan.error !== undefined) return { exitCode: 1, stderr: plan.error };
+            await bb.storage.kv.set("hostEnv", plan.hostEnv);
+            return {
+              exitCode: 0,
+              stdout: `${profile}@${hostId}/${providerId}: ${name} set${reloadNote(providerId)}${warning}`,
+            };
+          }
+          case "host-unset": {
+            if (args.length !== 4) break;
+            const [profile, hostId, providerId, name] = args as [
+              string,
+              string,
+              string,
+              string,
+            ];
+            const plan = planHostEnvUnset({
+              hostEnv: await readHostEnv(),
+              profile,
+              hostId,
+              providerId,
+              name,
+            });
+            if (plan.error !== undefined) return { exitCode: 1, stderr: plan.error };
+            await bb.storage.kv.set("hostEnv", plan.hostEnv);
+            return {
+              exitCode: 0,
+              stdout: `${profile}@${hostId}/${providerId}: ${name} removed`,
+            };
+          }
+          case "effective": {
+            if (args.length !== 2 && args.length !== 3) break;
+            const [profile, hostId, providerId] = args as [string, string, string?];
+            const profiles = await readProfiles();
+            if (!Object.hasOwn(profiles, profile)) {
+              return { exitCode: 1, stderr: `No profile "${profile}"` };
+            }
+            if (providerId === "*") {
+              return { exitCode: 1, stderr: "Give a provider id, or omit it to list all" };
+            }
+            const warning = await checkHost(hostId);
+            const home = await profileHome(hostId);
+            const hostProfile = (await readHostEnv())[profile]?.[hostId];
+            const sections = (providerId === undefined ? [...providerIds] : [providerId]).map(
+              (id) => {
+                const entries: EnvEntry[] = effectiveProviderEnv(profiles[profile], id, home, hostProfile);
+                const lines = entries.map(
+                  (entry, index) =>
+                    `  ${entry.name}=${entry.value}  [${entry.source}]` +
+                    (index < MAX_CONTRIBUTED_ENV ? "" : " (not applied: over the limit)"),
+                );
+                return (
+                  [`${id}:`, ...(lines.length === 0 ? ["  (no overrides)"] : lines)].join("\n") +
+                  reloadNote(id)
+                );
+              },
+            );
+            return {
+              exitCode: 0,
+              stdout: `${profile}@${hostId} (home ${home})\n${sections.join("\n")}${warning}`,
+            };
+          }
+          case "remove": {
+            if (args.length !== 1) break;
+            const active = await removeProfile(args[0]!);
+            return {
+              exitCode: 0,
+              stdout:
+                `${args[0]} removed; active profile: ${active}\n` +
+                "Its files on disk and its provider/machine policy were kept.",
+            };
           }
           case "providers": {
             if (args.length !== 2) break;
@@ -542,12 +707,14 @@ export default async function plugin(bb: BbPluginApi) {
             const profiles = await readProfiles();
             const name = await profileFor(projectId);
             const policy = await policyFor(name);
+            const hosts = (await readHostEnv())[name];
             return {
               exitCode: 0,
               stdout:
                 `${projectId ?? "(default)"} -> ${name}\n` +
                 `${describePolicy(policy)}\n` +
-                `env:\n${JSON.stringify(profiles[name] ?? {}, null, 2)}`,
+                `env:\n${JSON.stringify(profiles[name] ?? {}, null, 2)}` +
+                (hosts === undefined ? "" : `\nhost env:\n${JSON.stringify(hosts, null, 2)}`),
             };
           }
         }

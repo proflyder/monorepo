@@ -31,6 +31,32 @@ Commands: `bb profiles --help`. `bb profiles machines` checks host ids through
 `bb.sdk.hosts.list()`; if the list is unavailable the update goes through with
 a warning that the ids were not checked.
 
+### Env on one machine
+
+`host-env` overrides a profile's env on one machine. Later layers win: global
+`*`, global provider, host `*`, host provider. A host `*` value therefore beats
+a global value set for a specific provider. `host-unset` drops the override and
+the global value applies again; a global variable cannot be hidden on a single
+machine.
+
+```bash
+bb profiles host-env personal <hostId> codex CODEX_HOME '~/.codex-personal'
+bb profiles effective personal <hostId> codex
+bb profiles host-unset personal <hostId> codex CODEX_HOME
+```
+
+Quote `~`, otherwise the local shell expands it. `effective` prints the expanded
+values with their source layer.
+
+### Removing a profile
+
+`bb profiles remove <profile>` refuses the default profile and any profile
+that still has an assigned project, including assignments left by deleted
+projects (reassign those with `bb profiles use`). If the profile was active,
+the default becomes active. Directories on disk stay. The `allowed` and
+`machines` entries stay too, so recreating the name does not lift its
+restrictions.
+
 ### Policy RPC for other plugins
 
 Plugin `profiles` exposes `allowedProviders({ profile })` and
@@ -42,7 +68,7 @@ profile is refused with `not_found`. `bb-home-dispatcher` relies on this.
 
 State lives in the plugin kv at `<bb-data-dir>/plugins/profiles/`: keys
 `profiles`, `assignments`, `allowed`, `machines`, `active`, `lastThreads`,
-`hiddenManaged`.
+`hiddenManaged`, `hostEnv` (profile → host id → provider → variables).
 
 **Never change the plugin id (`profiles`), the package name
 (`bb-plugin-profiles`) or the format of these keys**: live data must survive
@@ -61,6 +87,10 @@ When a provider starts, `~` expands to the target machine's home from the
 bb machines list
 bb plugin config profiles set hostHomes '{"<hostId>":"/home/<user>"}'
 ```
+
+Windows homes need a drive-absolute path, `C:/Users/<user>` or
+`C:\\Users\\<user>` (escaped in JSON); expanded paths use forward slashes.
+Relative homes, including `C:Users`, are ignored.
 
 An empty setting means the bb server's home, which is right only for an
 all-in-one install. With a split install (server on Linux, threads on the Mac)
