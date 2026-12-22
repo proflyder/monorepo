@@ -28,10 +28,15 @@ const EXIT_CODES: &str = "Exit codes:
 
 Data lives in $CODE_INDEX_HOME, $XDG_DATA_HOME/code-index or ~/.local/share/code-index.";
 
+const VERSION: &str = match option_env!("CODE_INDEX_VERSION") {
+    Some(release) => release,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 #[derive(Parser)]
 #[command(
     name = "code-index",
-    version,
+    version = VERSION,
     about = "Find code by meaning-bearing words in registered git projects",
     after_help = EXIT_CODES,
     disable_help_subcommand = true,

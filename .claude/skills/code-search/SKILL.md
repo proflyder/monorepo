@@ -1,6 +1,6 @@
 ---
 name: code-search
-description: Finds and prints the code behind a question with the local code-index program, many functions in one call instead of rounds of grep and file reads. Use when you need to learn how something works, where it happens or who uses it and do not know the files yet. Not for an exact string or config value (use rg) and not for a file you already know (read it).
+description: Finds and prints the code behind a question with the local code-index program, many functions in one call instead of rounds of grep and file reads. Use when the question is "how does X work", "where does X happen" or "what happens when X" and you do not know the files yet. Not for a name, string or config value you already have (use rg) and not for a file you already know (read it).
 ---
 
 # Code search

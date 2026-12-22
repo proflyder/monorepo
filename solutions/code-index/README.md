@@ -2,11 +2,40 @@
 
 Code search over registered git projects: words in, ranked `path:line` out. No
 daemon and no network. Two more commands print the code itself, so an agent needs
-fewer reading steps. The program is not installed anywhere yet; the agent skill is
-`.claude/skills/code-search/`.
+fewer reading steps. The agent skill is `.claude/skills/code-search/`.
 
 `crates/code-index` is the command-line program, `crates/code-index-core` the
 library: segment file, freshness, ranking, splitting files into definitions.
+
+## Installing
+
+macOS arm64 and Linux x86_64, from a checkout of this repository. No account,
+`sudo`, service or schedule.
+
+```bash
+solutions/code-index/install.sh install
+solutions/code-index/install.sh install 0.2.7
+solutions/code-index/install.sh rollback
+solutions/code-index/install.sh uninstall
+code-index project add ~/src/shop
+```
+
+- `install` without a version takes the highest one, so it is also the update
+  command. It resolves the version tag to a digest and downloads everything by
+  digest from `ghcr.io/proflyder/code-index`. A file whose SHA-256 is wrong or that
+  does not start is never linked.
+- Programs are in `versions/<version>/` in the data directory, and
+  `~/.local/bin/code-index` is a link to one of them. The link is replaced with one
+  rename, so a search always starts either the old or the new version, and a
+  running one finishes on its own.
+- One earlier version is kept. `rollback` swaps the two, so a second `rollback`
+  undoes the first.
+- `uninstall` keeps the project list and the indexes; `--purge` deletes them too.
+- Installing registers no project. The owner decides what is indexed.
+- A `~/.local/bin/code-index` that this script did not make stops every command.
+
+To check where a program was built, with `gh` logged in:
+`gh attestation verify "$(readlink ~/.local/bin/code-index)" --repo proflyder/monorepo`.
 
 ## Using the program
 
@@ -62,6 +91,8 @@ code-index doctor
 | `projects/<id>/lock` | taken to build, change or remove this project |
 | `projects/<id>/<copy>-f<format>-t<text>-g<generation>.seg` | index of one working copy; `<copy>` is a hash of its real path |
 | the same with `.tmp` | a build in progress, or one that was killed |
+| `versions/<version>/code-index` | installed programs; written only by `install.sh` |
+| `versions/previous` | the version `rollback` returns to |
 
 - Lock files stay after `project remove`. Deleting a lock that someone holds
   would let a second process take it.
@@ -178,9 +209,35 @@ The program itself, release profile, whole process including its start (about
 `context` and `show` ran at load 9 on the small corpus and about 34 on the large one.
 At load 40 `context` on the small corpus reached 50 / 162 ms.
 
-The binary is 4.5 MB.
+The released programs are 5.1 MB (macOS) and 4.3 MB (Linux). They are built without
+thin LTO: with it the macOS program had the same search time (13 ms) and size.
+
+## Release
+
+Unit `code-index-release` in `platform/ci/units.mjs`. A pull request builds and tests
+both programs; a merge to `develop` builds them again and publishes one OCI artifact
+with both files and `SHA256SUMS`, tagged with the version and `sha-<commit>`
+(decisions 34, 79, 80). `VERSION` holds major.minor, the patch is a commit count.
+
+| Script | What |
+|---|---|
+| `build.sh` | both programs with Bazel and zig, into `out/` |
+| `run-tests.sh` | install and publish script tests; on Linux also the command-line tests (sandbox, locks) against the static program |
+| `test-macos.sh <dir>` | on a macOS runner: checksums, signature, install script with the real program |
+| `publish-oci.sh` | push; a version that exists with other content is an error |
+
+GHCR may create the package as private. Until it is made public once in the UI,
+`install.sh` says that it got no anonymous token.
 
 ## Code notes
+
+### Installing and releasing
+
+- The macOS program is cross-built on Linux with zig, as it needs only libSystem.
+  Zig's linker adds the ad-hoc signature that arm64 macOS requires. The macOS
+  runner builds nothing.
+- `install.sh` does not use `curl --retry`: with curl 8.14.1 from macOS, `-f` together
+  with `--retry` returned exit code 0 on HTTP 403 and 404.
 
 ### Rebuilding
 
