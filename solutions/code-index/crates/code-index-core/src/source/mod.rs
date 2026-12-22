@@ -1,4 +1,5 @@
 mod changes;
+mod copy;
 mod fingerprint;
 mod rules;
 mod walk;
@@ -13,9 +14,11 @@ use memchr::memmem;
 use xxhash_rust::xxh3::xxh3_64;
 
 pub use changes::{Candidate, Changes};
+pub use copy::{WorkingCopy, linked_copies};
 pub(crate) use fingerprint::Clock;
 pub use fingerprint::Fingerprint;
 pub(crate) use rules::Rules;
+pub use rules::git;
 pub use walk::{Excluded, Listing, Reason};
 
 use crate::error::{Error, Result};
@@ -25,6 +28,7 @@ use rules::GitDirs;
 pub const MAX_FILE_BYTES: u64 = 400_000;
 const RACY_WINDOW: Duration = Duration::from_secs(2);
 const READ_ATTEMPTS: usize = 3;
+const EXCLUSIONS_VERSION: &str = "2";
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -72,7 +76,7 @@ impl Source {
         let globs = globs
             .build()
             .map_err(|error| Error::Glob(error.to_string()))?;
-        let mut parts = vec!["include"];
+        let mut parts = vec![EXCLUSIONS_VERSION, "include"];
         parts.extend(options.include.iter().map(String::as_str));
         parts.push("exclude");
         parts.extend(options.exclude.iter().map(String::as_str));
@@ -106,6 +110,10 @@ impl Source {
         }
         let loaded = self.load(path, buffer)?;
         Ok(loaded.is_some_and(|loaded| loaded.content == Content::Text && loaded.hash == hash))
+    }
+
+    pub fn content(&self, path: &str, buffer: &mut Vec<u8>) -> Result<Option<Content>> {
+        Ok(self.load(path, buffer)?.map(|loaded| loaded.content))
     }
 
     #[cfg(test)]

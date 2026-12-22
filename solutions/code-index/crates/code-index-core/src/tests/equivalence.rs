@@ -2,7 +2,7 @@ use std::fs::File;
 
 use rayon::prelude::*;
 
-use super::repo::{EVERYTHING, Repo, search};
+use super::repo::{EVERYTHING, Repo, search, search_files};
 use crate::{Hit, Options, Segment, Source, build};
 
 const NAMES: [&str; 5] = ["a.rs", "b.rs", "Readme.md", "queueWorker.kt", "note.log"];
@@ -154,6 +154,11 @@ fn base_with_delta_equals_a_full_rebuild() {
                 results(&source, None),
                 "case {case} round {round} in memory"
             );
+            for query in QUERIES {
+                let live = search_files(&source, Some(&base), query);
+                assert_eq!(live, search_files(&source, Some(&rebuilt), query));
+                assert_eq!(live, search_files(&source, None, query));
+            }
             for pair in live.chunks(2) {
                 assert_eq!(pair[0], pair[1][..pair[1].len().min(3)]);
             }

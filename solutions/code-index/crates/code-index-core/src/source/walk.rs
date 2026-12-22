@@ -273,7 +273,8 @@ pub(super) fn reason(source: &Source, path: &str) -> Option<Reason> {
 
 fn is_secret_name(name: &str) -> bool {
     const SUFFIXES: [&str; 6] = [".pem", ".key", ".p12", ".jks", ".token", ".env"];
-    const PREFIXES: [&str; 3] = [".env", "id_", "kubeconfig"];
+    const PREFIXES: [&str; 1] = [".env"];
+    const KEYS: [&str; 5] = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_xmss"];
     const NAMES: [&str; 2] = [".npmrc", ".netrc"];
     let name = name.as_bytes();
     let starts = |prefix: &str| {
@@ -285,9 +286,28 @@ fn is_secret_name(name: &str) -> bool {
             .checked_sub(suffix.len())
             .is_some_and(|start| name[start..].eq_ignore_ascii_case(suffix.as_bytes()))
     };
+    let is_key = |prefix: &str| {
+        starts(prefix)
+            && name
+                .get(prefix.len())
+                .is_none_or(|next| !next.is_ascii_alphabetic())
+    };
     SUFFIXES.into_iter().any(ends)
         || PREFIXES.into_iter().any(starts)
         || NAMES
             .into_iter()
             .any(|known| name.eq_ignore_ascii_case(known.as_bytes()))
+        || (KEYS.into_iter().any(is_key) || starts("kubeconfig")) && !has_code_extension(name)
+}
+
+fn has_code_extension(name: &[u8]) -> bool {
+    const CODE: [&str; 34] = [
+        "bash", "bazel", "bzl", "c", "cc", "cpp", "cs", "cxx", "dart", "go", "gradle", "groovy",
+        "h", "hpp", "java", "js", "jsx", "kt", "kts", "lua", "m", "mjs", "nix", "php", "pl",
+        "proto", "ps1", "py", "rb", "rs", "scala", "sh", "swift", "ts",
+    ];
+    let extension = memchr::memrchr(b'.', name).map_or(&name[..0], |dot| &name[dot + 1..]);
+    CODE.into_iter()
+        .chain(["tsx", "zsh"])
+        .any(|known| extension.eq_ignore_ascii_case(known.as_bytes()))
 }

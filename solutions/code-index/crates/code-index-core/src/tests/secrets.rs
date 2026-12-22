@@ -22,7 +22,16 @@ fn excludes_secret_names_and_keeps_code_about_secrets() {
         ".npmrc",
         "a/.netrc",
         "ssh/id_ed25519",
+        "ssh/id_ed25519.bak",
+        "ssh/ID_RSA",
+        "ssh/id_rsa_work",
+        "ssh/id_rsa2",
+        "ssh/id_dsa",
+        "ssh/id_ecdsa_sk",
+        "ssh/id_ed25519_sk.pub",
+        "kubeconfig",
         "kubeconfig-home",
+        "a/kubeconfig.yaml",
     ];
     let code = [
         "features/secrets/api/SecretsRepository.kt",
@@ -33,6 +42,11 @@ fn excludes_secret_names_and_keeps_code_about_secrets() {
         "src/token.rs",
         "src/keyboard.key.rs",
         "src/grid_id.rs",
+        "src/id_map.rs",
+        "src/id_rsa_parser.rs",
+        "src/id_rsabc",
+        "src/kubeconfig.rs",
+        "src/kubeconfig_loader.py",
     ];
     let mut repo = Repo::new();
     for path in secret.iter().chain(&code) {

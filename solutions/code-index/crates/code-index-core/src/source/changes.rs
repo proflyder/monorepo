@@ -24,6 +24,7 @@ pub struct Changes {
     pub candidates: Vec<Candidate>,
     pub(crate) removed: Vec<u32>,
     pub walked: bool,
+    pub asked_git: bool,
 }
 
 impl Changes {
@@ -160,6 +161,7 @@ impl Source {
         found.extend(descend(self, segment.rules(), clock, added).files);
         found.retain(|path| segment.find_file(path).is_err());
         found.extend(self.compare_tracked_ignored(segment, &mut gone)?);
+        let asked_git = !segment.rules().index_is_current(self);
         let mut candidates = found
             .into_iter()
             .map(|path| Candidate { path, base: None })
@@ -175,7 +177,10 @@ impl Source {
             }
         }
         self.compare_files(segment, &known, &mut removed, &mut candidates);
-        Ok(Some(finish(removed, candidates, false)))
+        Ok(Some(Changes {
+            asked_git,
+            ..finish(removed, candidates, false)
+        }))
     }
 
     fn compare_dirs<'a>(&self, segment: &'a Segment) -> (Vec<&'a str>, BTreeSet<&'a str>) {
@@ -306,5 +311,6 @@ fn finish(mut removed: Vec<u32>, mut candidates: Vec<Candidate>, walked: bool) -
         candidates,
         removed,
         walked,
+        asked_git: walked,
     }
 }

@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 
-use crate::{Changes, Delta, Hit, Options, Postings, Query, Segment, Source, build, top};
+use crate::{
+    Changes, Delta, Hit, Options, Postings, Query, Ranked, Segment, Source, build, top, top_files,
+};
 
 pub(super) const EVERYTHING: usize = 100_000;
 
@@ -163,6 +165,20 @@ pub(super) fn search(
         text,
         limit,
     )
+}
+
+pub(super) fn search_files(source: &Source, segment: Option<&Segment>, text: &str) -> Ranked {
+    let query = Query::new(text);
+    let changes = source.changes(segment).unwrap();
+    let delta = Delta::build(source, segment, changes, &query).unwrap();
+    let postings = Postings::read(segment, &query).unwrap();
+    top_files(segment, &delta, postings, &[5, EVERYTHING], |path| {
+        Some(usize::from(
+            Path::new(path)
+                .extension()
+                .is_some_and(|extension| extension == "md"),
+        ))
+    })
 }
 
 pub(super) fn paths(hits: &[Hit]) -> Vec<&str> {

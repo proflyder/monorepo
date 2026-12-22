@@ -10,8 +10,8 @@ use crate::error::{Error, Result};
 
 #[derive(Debug)]
 pub(super) struct GitDirs {
-    own: PathBuf,
-    common: PathBuf,
+    pub(super) own: PathBuf,
+    pub(super) common: PathBuf,
 }
 
 impl GitDirs {
@@ -227,7 +227,7 @@ fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn git(root: &Path, command: &'static str, arguments: &[&str]) -> Result<Vec<u8>> {
+pub fn git(root: &Path, command: &'static str, arguments: &[&str]) -> Result<Vec<u8>> {
     let mut process = Command::new("git");
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("GIT_") {
