@@ -16,6 +16,7 @@ API or binary and **no tie to a specific project, database or instance**.
 | `agent-host/` | Rust | assistant shell over an unmodified CLI agent: executors `cli-stream`, `cli-rpc`, `fake`, neutral instance config |
 | `phone-push/` | Rust | phone delivery through FCM HTTP v1: find my phone and notifications |
 | `secrets-gateway/` | Rust | owner-only secrets API over OpenBao KV v2: catalog, metadata, reveal/update/rollback/soft delete, device-key step-up and audit pushes |
+| `code-index/` | Rust (`crates/code-index-core`) | local search index of a git working copy: segment file, freshness by fingerprints, BM25; library only so far |
 | `heartbeat/` | JS | Cloudflare Worker: external dead man's switch for the Alertmanager `Watchdog` |
 | `bb-home-dispatcher/` | TS | bb plugin: deterministic executor of voice commands from `mcp-gateway` |
 | `bb-profiles/` | TS | bb plugin: isolated profiles (logins, configs, providers, machines) |
