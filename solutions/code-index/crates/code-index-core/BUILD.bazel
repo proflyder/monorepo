@@ -1,0 +1,72 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_library", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+DEPS = [
+    "@crates//:hashbrown",
+    "@crates//:ignore",
+    "@crates//:memchr",
+    "@crates//:rayon",
+    "@crates//:rust-stemmers",
+    "@crates//:thiserror",
+    "@crates//:xxhash-rust",
+]
+
+rust_library(
+    name = "code_index_core",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/tests/**"],
+    ),
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS,
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "medium",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = DEPS + ["@crates//:tempfile"],
+)
+
+rust_binary(
+    name = "measure",
+    srcs = ["examples/measure.rs"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = [
+        ":code_index_core",
+        "@crates//:rayon",
+    ],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = [
+        ":code_index_core",
+        ":measure",
+        ":unit_tests",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = [
+        ":code_index_core",
+        ":measure",
+        ":unit_tests",
+    ],
+)

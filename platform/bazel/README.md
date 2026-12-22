@@ -5,6 +5,8 @@ Shared toolchains and platforms for the root `MODULE.bazel`.
 - `zig/`: hermetic zig 0.14.1 cc toolchain and the
   `//platform/bazel/zig:<arch>_linux` platforms for the station (Pulsar, BLE
   gateway).
+  `aarch64_macos` there is for programs that need only libSystem: no
+  frameworks, no C++, no dylibs.
 - `windows/`: the `x86_64_windows` platform for the Windows logon provider.
 - `rust/musl_binary.bzl`, `oci/`: static musl binaries and service images;
   `//platform/bazel:linux_amd64` is the image target platform.
@@ -26,5 +28,9 @@ under `zig/**` or `windows/**` selects only the native units; anything else in
   rewritten to Maven Central; otherwise each such artifact was a 404 in
   `google-maven` (about 230 per Android job). A new Google group outside the
   list fails to download and must be added to both Google Maven rules.
+- `zig/repositories.bzl`, macOS wrapper: rustc's `-mmacosx-version-min` is dropped
+  because the pinned target already has it, `-oso_prefix` because zig does not know
+  it and it only shortens debug paths. Zig 0.14 also rejects
+  `-exported_symbols_list`, so proc macros and dylibs cannot be linked for macOS.
 - `zig/repositories.bzl`: `ctx.os.name` on macOS is `mac os x`, not the spelling
   in the zig archive name. `nm`/`gcov` are unused, but Bazel needs a valid path.

@@ -611,3 +611,14 @@ decision changes, update this file and `STATE.md`.
     texture, written to a `STORAGE | MAP_READ` buffer. Same rate and palette,
     258 MB. DX12 and Vulkan still copy. Details:
     `solutions/bulb/engine/README.md`.
+89. **Own lexical code index for agents (2026-12).** `solutions/code-index` ranks
+    files by words (BM25, no model, no daemon, no network), and `context`/`show`
+    print the functions themselves instead of a file list: the tokens go into
+    the reading rounds after a search. Input tokens of an agent against plain
+    grep and reads: 21% fewer on 24 unseen questions with the prototype, 33%
+    fewer on the 12 development questions with this version; correctness did
+    not change. Rejected: code graph tools (no gain on this repository), an
+    embedding model (no gain that pays for the model) and mmap of the index (no
+    gain over plain reads). It ships like 34: one public OCI artifact with
+    macOS arm64 and static Linux x86_64 programs, both cross-built on Linux with
+    zig. Only the owner registers projects.

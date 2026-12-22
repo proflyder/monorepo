@@ -21,6 +21,7 @@ solutions/                reusable solutions
   wakegrant/              one-time logon grants for the WoL machine
   windows-logon-provider/ Windows Credential Provider (Rust, Bazel)
   bulb/                   music visualisation: Rust core, C ABI, Android, web
+  code-index/             local code search over git projects (Rust CLI)
   heartbeat/              external dead-man switch (Cloudflare Worker)
   bb-home-dispatcher/     bb plugin: voice command executor
   bb-profiles/            bb plugin: isolated profiles

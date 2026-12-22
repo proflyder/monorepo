@@ -315,6 +315,7 @@ export function testCommands(unit, root = ROOT) {
               "projects/home/kubernetes/scheduler/nft/*.sh",
               "projects/home/kubernetes/currency-bot/nft/*.sh",
               "projects/station/scripts/*.sh",
+              "solutions/code-index/*.sh",
               "solutions/windows-logon-provider/*.sh",
               "platform/workstation/env.sh",
               "platform/workstation/run.sh",

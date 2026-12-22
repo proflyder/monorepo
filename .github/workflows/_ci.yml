@@ -365,6 +365,7 @@ jobs:
       workdir: ${{ matrix.workdir }}
       build: ${{ matrix.build }}
       test: ${{ matrix.test }}
+      macos_test: ${{ matrix.macos_test }}
       artifacts: ${{ matrix.artifacts }}
       checksums: ${{ matrix.checksums }}
       save_cache: ${{ inputs.mode != 'pull_request' }}

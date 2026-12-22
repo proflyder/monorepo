@@ -79,6 +79,7 @@ dist/
 
 *.generated
 
+/solutions/code-index/out/
 /solutions/windows-logon-provider/out/
 /solutions/windows-logon-provider/target/
 /projects/station/ble-gateway/target/

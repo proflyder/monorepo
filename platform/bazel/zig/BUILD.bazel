@@ -32,3 +32,12 @@ platform(
         "@zig_0_14_1//:station",
     ],
 )
+
+platform(
+    name = "aarch64_macos",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:aarch64",
+        "@zig_0_14_1//:macos",
+    ],
+)

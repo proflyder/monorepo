@@ -319,6 +319,8 @@ solutions/bulb/web/engine.js  Bulb player and wallpaper UI shown to Russian user
 solutions/bulb/web/player.html  Bulb player and wallpaper UI shown to Russian users
 solutions/bulb/web/player.js  Bulb player and wallpaper UI shown to Russian users
 solutions/bulb/web/worker.js  Bulb player and wallpaper UI shown to Russian users
+solutions/code-index/crates/code-index-core/src/tests/words.rs  tests over Russian word splitting and stemming
+solutions/code-index/crates/code-index-core/src/text.rs  Russian stop words dropped from search queries
 solutions/currency-bot/README.md  doc quoting functional Russian labels, glossed in English
 solutions/currency-bot/crates/currency-bot/src/domain/message.rs  Telegram currency message in Russian
 solutions/currency-bot/crates/currency-bot/src/domain/model.rs  Telegram currency message in Russian
