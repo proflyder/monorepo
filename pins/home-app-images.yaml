@@ -10,7 +10,7 @@ metadata:
     proflyder.dev/verified-at: "2026-12-19T23:18:58Z"
     proflyder.dev/run: "https://github.com/proflyder/monorepo/actions/runs/50552087327"
 data:
-  AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host:1.0.719@sha256:c195ce656cb16b02fbfa0e65e76a66f7be726c8a35227dc46c792869671de67a" # {"$imagepolicy": "flux-system:agent-host"}
+  AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host:1.0.722@sha256:c195ce656cb16b02fbfa0e65e76a66f7be726c8a35227dc46c792869671de67a" # {"$imagepolicy": "flux-system:agent-host"}
   BUILD_ID: "f4a0e685ffec"
   CURRENCY_BOT_IMAGE: "ghcr.io/proflyder/currency-bot:1.0.719@sha256:883848f57edbb4e24d34961de5a797848074a20a683d392d9ccd508791775911" # {"$imagepolicy": "flux-system:currency-bot"}
   HA_BRIDGE_IMAGE: "ghcr.io/proflyder/ha-bridge:1.0.719@sha256:1021ed89bf8dde92c8b5cb118a6eccf741ccf591d3114e5da3cde3f5ed44d0b0" # {"$imagepolicy": "flux-system:ha-bridge"}
