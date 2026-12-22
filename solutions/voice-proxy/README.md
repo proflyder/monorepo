@@ -89,11 +89,31 @@ present, each chat turn is routed before the assistant:
 | Profile read | Gateway | Result |
 |---|---|---|
 | failed / unmapped | not called | «Не могу подтвердить профиль.» (cannot confirm the profile), fail closed for every profile |
-| any | error | `work`: «Сервер агентов недоступен.» (agent server unavailable); `personal`: forwarded to the personal instance |
+| any | did not act | `work`: «Сервер агентов недоступен.» (agent server unavailable); `personal`: forwarded to the personal instance |
+| any | outcome unknown | «Команда могла дойти. Проверь, прежде чем повторять.» (the command may have arrived, check before repeating), never forwarded for any profile; counted as `gateway_unknown` |
 | any | `route=assistant` | forwarded to the profile's instance unchanged |
 | any | `route=bb` with `ok:true`, `threadId`, `afterSeq` | ack spoken locally, the assistant is never called, final answer announced later |
 | any | `route=local` | the gateway phrase is spoken locally |
 | any | unknown route or `ok:false` | «Сервер агентов недоступен.», never forwarded |
+
+**Lost gateway answer.** In agent mode the gateway may have delivered the phrase
+to a bb thread before its answer is lost, so forwarding it would run the command
+twice. The gateway did not act when it is not configured, the connection was
+never established, or it answered with a non-2xx status: its utterance handler
+returns 200 for every phrase it dispatched, including a failed dispatch.
+Anything else after connecting is an unknown outcome: a timeout, a dropped
+connection, an unreadable body, or a 2xx body that does not match the contract.
+
+`reqwest` reports the total request timeout the same way during connect and
+while waiting for the answer; only its separate `connect_timeout` produces an
+error with `is_connect()`. The gateway client therefore limits connecting to
+half of `VOICE_GATEWAY_TIMEOUT`, so an unreachable gateway still counts as one
+that did not act.
+
+**Client retries.** Home Assistant's `openai` client repeats a completion up to
+twice after a 409, a 5xx or a cut body. Every chat completion response carries
+`x-should-retry: false`, which that client honours. The exception is an
+assistant that was never reached: that 503 carries `true`.
 
 An acknowledgement is always shaped with `EnsureNotQuestion`, because HA
 starts continued conversation when a reply ends with `?`.

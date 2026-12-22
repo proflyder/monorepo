@@ -27,6 +27,13 @@ pub enum UpstreamError {
     Body(#[source] reqwest::Error),
 }
 
+impl UpstreamError {
+    #[must_use]
+    pub fn never_connected(&self) -> bool {
+        matches!(self, Self::Request(error) if error.is_connect())
+    }
+}
+
 #[derive(Clone)]
 pub struct Upstream {
     base: String,

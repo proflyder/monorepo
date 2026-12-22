@@ -21,13 +21,15 @@ use crate::domain::profile::Profile;
 use crate::domain::sanitize::{StreamingSanitizer, sanitize_chat_payload};
 use crate::openai::{self, ChatChunk, ChatRequest};
 use crate::relay::sse;
-use crate::relay::{MAX_BODY, Target, Targets, Upstream};
+use crate::relay::{MAX_BODY, Target, Targets, Upstream, UpstreamError};
 use crate::services::VoiceRouter;
 
 pub const DEFAULT_COMPLETION_ID: &str = "chatcmpl-voice-local";
 pub const CANCEL_COMPLETION_ID: &str = "chatcmpl-ricardo-cancel";
 pub const CANCEL_SILENCE: &str = " ";
 pub const DEFAULT_PROFILE: Profile = Profile::Personal;
+pub const SHOULD_RETRY: &str = "x-should-retry";
+const CHAT_PATH: &str = "/v1/chat/completions";
 pub const UPSTREAM_UNAVAILABLE: &str = "Assistant upstream is unavailable";
 
 pub struct Options {
@@ -115,7 +117,16 @@ async fn dispatch(State(proxy): State<Arc<Proxy>>, request: Request<Body>) -> Re
     let headers = request.headers().clone();
     match method {
         Method::GET => proxy.handle_get(&path_and_query, &headers).await,
-        Method::POST => proxy.handle_post(&path_and_query, request).await,
+        Method::POST => {
+            let mut response = proxy.handle_post(&path_and_query, request).await;
+            if path_and_query.starts_with(CHAT_PATH) {
+                response
+                    .headers_mut()
+                    .entry(SHOULD_RETRY)
+                    .or_insert(HeaderValue::from_static("false"));
+            }
+            response
+        }
         other => {
             let body = format!("Unsupported method ({other})\n");
             send(
@@ -165,7 +176,7 @@ impl Proxy {
                 _ => return upstream_unavailable(),
             }
         };
-        let is_chat = path_and_query.starts_with("/v1/chat/completions");
+        let is_chat = path_and_query.starts_with(CHAT_PATH);
         let mut request_payload = serde_json::from_value::<ChatRequest>(value.clone()).ok();
         let mut target = &self.upstream;
         let mut probe = false;
@@ -234,8 +245,9 @@ impl Proxy {
                 header_str(&parts.headers, ACCEPT),
             )
             .await;
-        let Ok(fetch) = result else {
-            return upstream_unavailable();
+        let fetch = match result {
+            Ok(fetch) => fetch,
+            Err(error) => return upstream_failed(&error),
         };
         let mut body = fetch.body;
         if is_chat
@@ -310,11 +322,12 @@ impl Proxy {
         let Ok(body) = serde_json::to_vec(payload) else {
             return upstream_unavailable();
         };
-        let Ok(response) = upstream
+        let response = match upstream
             .open_stream(path_and_query, body, authorization)
             .await
-        else {
-            return upstream_unavailable();
+        {
+            Ok(response) => response,
+            Err(error) => return upstream_failed(&error),
         };
         let status = response.status();
         if status.as_u16() >= 400 {
@@ -610,6 +623,16 @@ fn header_str(headers: &HeaderMap, name: axum::http::HeaderName) -> Option<&str>
 
 fn header_value(headers: &HeaderMap, name: axum::http::HeaderName) -> Option<HeaderValue> {
     headers.get(name).cloned()
+}
+
+fn upstream_failed(error: &UpstreamError) -> Response {
+    let mut response = upstream_unavailable();
+    if error.never_connected() {
+        response
+            .headers_mut()
+            .insert(SHOULD_RETRY, HeaderValue::from_static("true"));
+    }
+    response
 }
 
 fn upstream_unavailable() -> Response {

@@ -17,8 +17,21 @@ pub enum GatewayError {
     Request(#[source] reqwest::Error),
     #[error("gateway returned HTTP {0}")]
     Status(u16),
+    #[error("gateway request could not be encoded")]
+    Encode,
     #[error("gateway response is not valid JSON")]
     Decode,
+}
+
+impl GatewayError {
+    #[must_use]
+    pub fn may_have_acted(&self) -> bool {
+        match self {
+            Self::NotConfigured | Self::Encode | Self::Status(_) => false,
+            Self::Request(error) => !(error.is_connect() || error.is_builder()),
+            Self::Decode => true,
+        }
+    }
 }
 
 pub struct Gateway {
@@ -52,6 +65,7 @@ impl Gateway {
         };
         let client = reqwest::Client::builder()
             .timeout(timeout)
+            .connect_timeout(timeout / 2)
             .build()
             .map_err(GatewayError::Request)?;
         Ok(Self {
@@ -72,15 +86,9 @@ impl Gateway {
             profile: profile.as_str().to_owned(),
         };
         let value = self.post(UTTERANCE_PATH, &body, self.timeout).await?;
-        Ok(value
+        value
             .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or(UtteranceResponse {
-                route: voice_contract::Route::Unknown(String::new()),
-                ok: None,
-                thread_id: None,
-                after_seq: None,
-                speech: None,
-            }))
+            .ok_or(GatewayError::Decode)
     }
 
     pub async fn result(
@@ -120,7 +128,7 @@ impl Gateway {
         if self.base_url.is_empty() {
             return Err(GatewayError::NotConfigured);
         }
-        let payload = serde_json::to_vec(body).map_err(|_| GatewayError::Decode)?;
+        let payload = serde_json::to_vec(body).map_err(|_| GatewayError::Encode)?;
         let response = self
             .client
             .post(format!("{}{path}", self.base_url))
@@ -234,17 +242,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_non_object_response_is_an_empty_answer() {
+    async fn a_non_object_response_may_follow_a_delivered_phrase() {
         let app = Router::new().route(
             "/v1/voice/utterance",
             post(|| async { Json(json!(["not", "an", "object"])) }),
         );
         let base = serve(app).await;
-        let response = client(&base)
+        let error = client(&base)
             .utterance("x", Profile::Work)
             .await
-            .expect("utterance");
-        assert_eq!(response.route, Route::Unknown(String::new()));
+            .expect_err("array");
+        assert!(matches!(error, GatewayError::Decode));
+        assert!(error.may_have_acted());
+    }
+
+    #[tokio::test]
+    async fn a_connect_timeout_is_told_apart_from_a_read_timeout() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        let gateway = |scheme: &str| {
+            Gateway::new(
+                &format!("{scheme}://{address}"),
+                Arc::new(|| "token".to_owned()),
+                Duration::from_millis(600),
+            )
+            .expect("client")
+        };
+        for (scheme, connecting) in [("https", true), ("http", false)] {
+            let error = gateway(scheme)
+                .utterance("x", Profile::Work)
+                .await
+                .expect_err("timeout");
+            let GatewayError::Request(source) = &error else {
+                panic!("{scheme}: {error:?}");
+            };
+            assert!(source.is_timeout(), "{scheme}: {source:?}");
+            assert_eq!(source.is_connect(), connecting, "{scheme}: {source:?}");
+            assert_eq!(error.may_have_acted(), !connecting, "{scheme}");
+        }
     }
 
     #[tokio::test]
@@ -259,5 +296,6 @@ mod tests {
             .await
             .expect_err("503");
         assert!(matches!(error, GatewayError::Status(503)));
+        assert!(!error.may_have_acted());
     }
 }
