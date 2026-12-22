@@ -1,5 +1,5 @@
 {
-  "checksum": "0ec2e4da4ef25dea649d3eae3abdbc9c15621f7d705a9965eb488c1756adc069",
+  "checksum": "0b79285c811c0595726b0585af51c30c252c1bfa1d05846dcdbab237f62b1278",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -2034,6 +2034,37 @@
         }
       ],
       "version": "1.8.3"
+    },
+    "bb-targets 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "serde-saphyr 2.1.1",
+            "target": "serde_saphyr"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "bb_targets",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "bb-targets",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "bb_targets",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
     },
     "bcrypt-pbkdf 0.11.0": {
       "common_attrs": {
@@ -36342,6 +36373,7 @@
   ],
   "workspace_members": {
     "agent-host 0.1.0": "solutions/agent-host/crates/agent-host",
+    "bb-targets 0.1.0": "packages/rust/bb-targets",
     "ble-gateway 0.2.0": "projects/station/ble-gateway/crates/ble-gateway",
     "bulb 0.3.2": "solutions/bulb",
     "bulb-engine 0.1.0": "solutions/bulb/engine",

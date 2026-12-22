@@ -134,6 +134,7 @@ fn remembered(host: &Host, session: &str, native_id: Option<&str>) {
         channel: "app".into(),
         established: true,
         native_id: native_id.map(str::to_owned),
+        prompt: None,
     };
     host.store.set_handle(session, &handle).expect("handle");
 }

@@ -13,10 +13,16 @@ pub const DEFAULT_TTL: Duration = Duration::from_secs(300);
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(45);
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolInfo {
+    pub name: String,
+    pub input_schema: Value,
+}
+
 pub struct ToolCatalog {
     http: reqwest::Client,
     ttl: Duration,
-    cache: Mutex<BTreeMap<String, (Instant, Vec<String>)>>,
+    cache: Mutex<BTreeMap<String, (Instant, Vec<ToolInfo>)>>,
 }
 
 impl ToolCatalog {
@@ -35,7 +41,7 @@ impl ToolCatalog {
         })
     }
 
-    fn cached(&self, server: &str) -> Option<Vec<String>> {
+    fn cached(&self, server: &str) -> Option<Vec<ToolInfo>> {
         let cache = self
             .cache
             .lock()
@@ -46,7 +52,7 @@ impl ToolCatalog {
             .map(|(_, tools)| tools.clone())
     }
 
-    fn remember(&self, server: &str, tools: &[String]) {
+    fn remember(&self, server: &str, tools: &[ToolInfo]) {
         let mut cache = self
             .cache
             .lock()
@@ -60,6 +66,16 @@ impl ToolCatalog {
         definition: &McpServer,
         secrets: &SecretEnv,
     ) -> Result<Vec<String>, String> {
+        let tools = self.describe(server, definition, secrets).await?;
+        Ok(tools.into_iter().map(|tool| tool.name).collect())
+    }
+
+    pub async fn describe(
+        &self,
+        server: &str,
+        definition: &McpServer,
+        secrets: &SecretEnv,
+    ) -> Result<Vec<ToolInfo>, String> {
         if let Some(tools) = self.cached(server) {
             return Ok(tools);
         }
@@ -178,9 +194,9 @@ impl Session<'_> {
         Ok(result.unwrap_or(Value::Null))
     }
 
-    async fn list(&self) -> Result<Vec<String>, String> {
+    async fn list(&self) -> Result<Vec<ToolInfo>, String> {
         let session_id = self.open().await?;
-        let mut names = Vec::new();
+        let mut tools = Vec::new();
         let mut cursor: Option<String> = None;
         for page in 0..MAX_PAGES {
             let id = u64::try_from(page).unwrap_or(0) + 2;
@@ -191,7 +207,7 @@ impl Session<'_> {
                 json!({ "jsonrpc": "2.0", "id": id, "method": "tools/list", "params": params });
             let (_, result) = self.post(session_id.as_deref(), &request, Some(id)).await?;
             let result = result.unwrap_or(Value::Null);
-            names.extend(tool_names(&result));
+            tools.extend(listed_tools(&result));
             cursor = result["nextCursor"]
                 .as_str()
                 .filter(|next| !next.is_empty())
@@ -200,9 +216,9 @@ impl Session<'_> {
                 break;
             }
         }
-        names.sort();
-        names.dedup();
-        Ok(names)
+        tools.sort_by(|left, right| left.name.cmp(&right.name));
+        tools.dedup_by(|left, right| left.name == right.name);
+        Ok(tools)
     }
 
     async fn post(
@@ -278,14 +294,18 @@ fn candidates(text: &str) -> Vec<Value> {
     )
 }
 
-fn tool_names(result: &Value) -> Vec<String> {
+fn listed_tools(result: &Value) -> Vec<ToolInfo> {
     result["tools"]
         .as_array()
         .map(|tools| {
             tools
                 .iter()
-                .filter_map(|tool| tool["name"].as_str())
-                .map(str::to_owned)
+                .filter_map(|tool| {
+                    Some(ToolInfo {
+                        name: tool["name"].as_str()?.to_owned(),
+                        input_schema: tool["inputSchema"].clone(),
+                    })
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -294,6 +314,13 @@ fn tool_names(result: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tool_names(result: &Value) -> Vec<String> {
+        listed_tools(result)
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect()
+    }
 
     #[test]
     fn reads_plain_and_event_stream_responses() {

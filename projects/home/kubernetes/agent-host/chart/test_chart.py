@@ -219,6 +219,8 @@ class PersonalInstance(unittest.TestCase):
         self.assertEqual(paths["skill-report.md"], "skills/report/SKILL.md")
         self.assertEqual(paths["prompt-voice.md"], "prompts/voice.md")
         self.assertEqual(paths["agent.yaml"], "agent.yaml")
+        config = yaml.safe_load((PERSONAL / "instance" / "agent.yaml").read_text())
+        self.assertEqual(paths["bb-targets.yaml"], config["bb_spawn"]["targets_file"])
 
     def test_mcp_tokens_api_key_and_telegram_come_from_secrets(self):
         pod = one(self.docs(), "Deployment")["spec"]["template"]["spec"]

@@ -3,6 +3,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bb_targets::{BbTargets, Project};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -482,37 +483,18 @@ impl SpawnAction {
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct TargetsFile {
-    #[serde(default)]
-    targets: Vec<TargetEntry>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-pub struct TargetEntry {
-    #[serde(default)]
-    pub project: String,
-    #[serde(default)]
-    pub aliases: Vec<String>,
-    #[serde(default)]
-    pub provider: Option<String>,
-    #[serde(default)]
-    pub model: Option<String>,
-    #[serde(default)]
-    pub effort: Option<String>,
-    #[serde(default)]
-    pub title_prefix: Option<String>,
-}
+pub use bb_targets::{TargetEntry, normalize};
 
 #[derive(Debug, Clone, Default)]
 pub struct BbResolver {
-    entries: Vec<TargetEntry>,
+    names: BbTargets,
     default_provider: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolveError {
     TargetNotFound,
+    TargetAmbiguous,
     ProviderUnavailable,
     ModelNotFound,
     EffortNotSupported,
@@ -522,6 +504,7 @@ impl std::fmt::Display for ResolveError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::TargetNotFound => "bb: target not found",
+            Self::TargetAmbiguous => "bb: target ambiguous",
             Self::ProviderUnavailable => "bb: provider unavailable",
             Self::ModelNotFound => "bb: model not found",
             Self::EffortNotSupported => "bb: reasoning level not supported",
@@ -548,56 +531,15 @@ impl BbResolver {
     }
 
     pub fn parse(data: &[u8]) -> Result<Self, String> {
-        let file: TargetsFile =
-            serde_saphyr::from_slice(data).map_err(|error| format!("bb targets: {error}"))?;
-        if file.targets.is_empty() {
-            return Err("bb targets: at least one target is required".to_owned());
-        }
-        let mut seen: std::collections::BTreeMap<String, String> =
-            std::collections::BTreeMap::new();
-        let mut entries = Vec::with_capacity(file.targets.len());
-        for mut entry in file.targets {
-            let project = entry.project.trim().to_owned();
-            entry.project = project;
-            entry.provider = trimmed_option(entry.provider);
-            entry.model = trimmed_option(entry.model);
-            entry.effort = trimmed_option(entry.effort);
-            entry.title_prefix = trimmed_option(entry.title_prefix);
-            if entry.project.is_empty() {
-                return Err("bb targets: project is required".to_owned());
-            }
-            if entry.aliases.is_empty() {
-                return Err(format!("bb targets: {:?} has no aliases", entry.project));
-            }
-            let mut aliases = Vec::with_capacity(entry.aliases.len());
-            for alias in entry.aliases {
-                let normalized = normalize(&alias);
-                if normalized.is_empty() {
-                    return Err(format!(
-                        "bb targets: {:?} has an empty alias",
-                        entry.project
-                    ));
-                }
-                if let Some(other) = seen.insert(normalized, entry.project.clone()) {
-                    return Err(format!(
-                        "bb targets: alias {alias:?} is used by {other:?} and {:?}",
-                        entry.project
-                    ));
-                }
-                aliases.push(alias.trim().to_owned());
-            }
-            entry.aliases = aliases;
-            entries.push(entry);
-        }
         Ok(Self {
-            entries,
+            names: BbTargets::parse(data)?,
             default_provider: DEFAULT_PROVIDER.to_owned(),
         })
     }
 
     #[must_use]
     pub fn entries(&self) -> &[TargetEntry] {
-        &self.entries
+        &self.names.targets
     }
 
     pub fn resolve(
@@ -607,16 +549,23 @@ impl BbResolver {
         model: &str,
         effort: &str,
     ) -> Result<Resolution, ResolveError> {
-        let normalized = normalize(spoken);
-        if normalized.is_empty() {
-            return Err(ResolveError::TargetNotFound);
-        }
-        let mut entry = self.match_entry(&normalized).unwrap_or_default();
-        let target =
-            find_personal(targets, &entry, &normalized).ok_or(ResolveError::TargetNotFound)?;
-        if entry.project.is_empty() {
-            entry.project = target.name.clone();
-        }
+        let personal: Vec<&Target> = personal_projects(targets).collect();
+        let live: Vec<Project<'_>> = personal
+            .iter()
+            .map(|target| Project {
+                id: &target.project_id,
+                name: &target.name,
+            })
+            .collect();
+        let (index, entry) = self.names.project(&live, spoken).map_err(|refusal| {
+            if refusal.ambiguous {
+                ResolveError::TargetAmbiguous
+            } else {
+                ResolveError::TargetNotFound
+            }
+        })?;
+        let target = personal.get(index).ok_or(ResolveError::TargetNotFound)?;
+        let entry = entry.cloned().unwrap_or_default();
 
         let mut provider_id = entry.provider.clone().unwrap_or_default();
         if provider_id.is_empty() {
@@ -624,13 +573,27 @@ impl BbResolver {
         }
         let mut pinned_model = entry.model.clone().unwrap_or_default();
         let override_model = model.trim();
-        if !override_model.is_empty() {
+        if let Some(agent) = self.names.agent(override_model) {
+            provider_id.clone_from(&agent.provider);
+            pinned_model = agent
+                .model
+                .clone()
+                .or_else(|| {
+                    self.names
+                        .provider_model(&agent.provider)
+                        .map(str::to_owned)
+                })
+                .unwrap_or_default();
+        } else if !override_model.is_empty() {
             override_model.clone_into(&mut pinned_model);
         }
         let mut pinned_effort = entry.effort.clone().unwrap_or_default();
         let override_effort = effort.trim();
         if !override_effort.is_empty() {
-            override_effort.clone_into(&mut pinned_effort);
+            self.names
+                .effort(override_effort)
+                .unwrap_or(override_effort)
+                .clone_into(&mut pinned_effort);
         }
 
         let provider = target
@@ -672,64 +635,16 @@ impl BbResolver {
             provider_id: provider.provider_id.clone(),
             model: selected.model.clone(),
             effort: level,
-            title_prefix: entry.title_prefix.clone().unwrap_or_default(),
+            title_prefix: entry.title_prefix.unwrap_or_default(),
         })
     }
-
-    fn match_entry(&self, normalized: &str) -> Option<TargetEntry> {
-        self.entries
-            .iter()
-            .find(|entry| {
-                entry
-                    .aliases
-                    .iter()
-                    .any(|alias| normalize(alias) == normalized)
-            })
-            .cloned()
-    }
 }
 
-fn trimmed_option(value: Option<String>) -> Option<String> {
-    value
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
-}
-
-fn find_personal<'a>(
-    targets: &'a Targets,
-    entry: &TargetEntry,
-    normalized: &str,
-) -> Option<&'a Target> {
-    let wanted = normalize(&entry.project);
-    targets.projects.iter().find(|target| {
-        if target.profile != PROFILE_PERSONAL {
-            return false;
-        }
-        if !entry.project.is_empty() {
-            return target.project_id.trim() == entry.project.trim()
-                || normalize(&target.name) == wanted;
-        }
-        normalize(&target.name) == normalized
-    })
-}
-
-#[must_use]
-pub fn normalize(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    let mut space = false;
-    for character in value.trim().to_lowercase().chars() {
-        let character = if character == 'ё' { 'е' } else { character };
-        if character.is_alphanumeric() {
-            if space && !out.is_empty() {
-                out.push(' ');
-            }
-            space = false;
-            out.push(character);
-        } else {
-            space = true;
-        }
-    }
-    out.trim().to_owned()
+pub fn personal_projects(targets: &Targets) -> impl Iterator<Item = &Target> {
+    targets
+        .projects
+        .iter()
+        .filter(|target| target.profile == PROFILE_PERSONAL)
 }
 
 #[cfg(test)]
@@ -842,9 +757,17 @@ targets:
     }
 
     #[test]
-    fn normalization_folds_yo_and_punctuation() {
-        assert_eq!(normalize("  Стан-Лэб!  "), "стан лэб");
-        assert_eq!(normalize("Ещё"), "еще");
+    fn spoken_case_forms_agents_and_efforts_resolve() {
+        let file = format!(
+            "{TARGETS}agents: [{{aliases: [\"сонет\"], provider: claude-code, model: sonnet}}]\nefforts: {{high: [\"высокий\"]}}\n"
+        );
+        let resolver = BbResolver::parse(file.as_bytes()).expect("targets");
+        let resolution = resolver
+            .resolve(&live_targets(), "в стан лэбе", "сонетом", "высоком")
+            .expect("resolve");
+        assert_eq!(resolution.project_id, "proj_personal");
+        assert_eq!(resolution.model, "sonnet");
+        assert_eq!(resolution.effort, "high");
     }
 
     struct FakeRunner {

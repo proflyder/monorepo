@@ -161,6 +161,9 @@ failing every MCP call. Feature and file names live only in config.
 - `permission_denials` in `result` become `ToolDenied`.
 - Cancel and timeout: SIGINT to the process group, SIGKILL after
   `cancel_grace_ms`.
+- A changed prompt needs no extra work here: `{system_prompt_file}` is passed
+  on every process start, resume included, and warm processes do not outlive
+  the agent-host process that rendered the prompt.
 
 ## cli-rpc
 
@@ -179,6 +182,52 @@ checked against the schema the CLI itself emits
   set; MCP elicitation is accepted only for the channel's servers;
   `item/tool/requestUserInput` gets empty answers; anything else `-32601`.
 - Cancel is `turn/interrupt`, then the process stops after `cancel_grace_ms`.
+
+### Prompt changes in live sessions
+
+The app-server keeps the developer instructions a thread was started with:
+`thread/resume` accepts new ones, but the model does not see them until the
+next compaction (checked on CLI 0.172.0). So each session stores a fingerprint
+of its rendered prompt (`SessionHandle.prompt`), and a mismatch is handled by
+session kind:
+
+- the speaker session rotates to a new generation and the recap carries the
+  last turns;
+- any other session keeps its thread. After `thread/resume` agent-host sends
+  the new prompt once through `thread/inject_items` as a developer message that
+  replaces the earlier instructions. The history stays; the old prompt also
+  stays in the context until compaction drops it. A refused injection is logged
+  as `prompt_not_replaced` and retried when the next process opens.
+
+A session without a fingerprint (created by an older release) counts as
+changed. The fingerprint covers the prompt files and the `tool_hints` block,
+not the tool list fetched from the servers, so a server that is down or gains a
+tool never rotates a session.
+
+### Tool hints
+
+The CLI defers MCP tools: without help the model first searches `ALL_TOOLS`
+for the name and schema, which costs a model step. `tool_hints` puts the
+callable signatures into the prompt:
+
+```yaml
+tool_hints:
+  intro: Call these directly through exec.
+  call: "tools.mcp__{server}__{tool}({args})"
+  server_chars: 4000
+  servers:
+    home: [HassTurnOn, HassTurnOff]
+    music: []
+```
+
+- The list is built from `tools/list` when a process opens, and only from tools
+  the channel policy allows, sorted by name.
+- `servers` narrows a large server to the named tools; an empty list hides it.
+  `server_chars` caps each server's block. Tools that are not listed still work
+  through the CLI's own search.
+- Servers are asked in parallel with a 3 s limit. One that fails is left out and
+  not asked again for 60 s.
+- Only `cli-rpc` supports the block; other runners reject it.
 
 ## Latency
 
@@ -580,6 +629,14 @@ substitutes `${NAME}`. cli-rpc passes `Authorization: Bearer ${NAME}` as
 `{http_headers}`; validation requires `mcp_server_args` to use them when such
 headers exist.
 
+## Inline skills
+
+A CLI without a file-reading tool spends a shell step on each `SKILL.md`, and
+the runtime image has `sh` but no `cat`. With `skills.inline: true` the bodies
+of the channel's skills go into its system prompt, and `skills_link` points at
+an empty read-only directory in `state_dir`, so the CLI does not offer the same
+skills again.
+
 ## bb threads
 
 Block `bb` enables the built-in MCP server `bb` on loopback:
@@ -627,6 +684,33 @@ both sets visible the model called `bb_prepare_spawn` right away, skipping the
 spoken question, and the gateway's own bb bridge failed with «Сервер агентов
 недоступен». App and Telegram keep the card tools. `example_configs_are_valid`
 checks this split.
+
+`project`, `provider`, `model` and `reasoning_level` accept what the owner
+said. Names are matched in code (`packages/rust/bb-targets`), not by the model:
+
+- Exact ids and names win, then aliases, Russian case endings and close
+  misspellings. An ambiguous or weak match is refused, and the refusal lists the
+  available projects. A project from `bb.defaults` is matched exactly only.
+- With no agent named, `bb.defaults` decides. A named provider without a model
+  gets that provider's own model from the alias file, or its first one, never
+  the default model of another provider.
+- An effort the model does not support is refused when the owner named it. A
+  default one falls back to the model's own.
+
+```yaml
+bb_spawn:
+  targets_file: bb-targets.yaml
+  prompt_rules: |
+    Rules every worker gets.
+```
+
+`targets_file` is the gateway's alias file; agent-host uses its project aliases,
+`agents` and `efforts`, and ignores the per-project provider, model and effort.
+If it cannot be read, agent-host logs a warning and only exact names work.
+`prompt_rules` is appended to the prompt of `bb_thread_start`, so the model
+passes only the task. Track workers have their own prompt and do not get it.
+Both settings sit outside `bb` because an older image rejects unknown fields
+there.
 
 The limits are enforced by bb, not agent-host: the instance key on the CT is
 bound to `bb-dispatch --client agent-host-<instance>`, the plugin checks the
@@ -809,7 +893,8 @@ native.
 - CLI login with an isolated settings dir is verified only in deployment.
 - With the stream-json CLI, MCP tools outside the allowlist are visible to the
   model (the call is denied). Put them in deny to hide them.
-- Skills per channel: the CLI sees the whole `skills_link` directory.
+- Skills per channel: without `skills.inline` the CLI sees the whole
+  `skills_link` directory.
 - No cross-session semaphore (shared subscription limit) and no pre-warmed
   process for new voice conversations.
 - `/v1/capabilities` reports `run_submission: false`.

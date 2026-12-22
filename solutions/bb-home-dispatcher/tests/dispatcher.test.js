@@ -387,6 +387,7 @@ function makeWorld() {
     events,
     pending,
     contextUsage,
+    models,
     policies,
     pushEvent,
     setThreadStatus,
@@ -1749,6 +1750,86 @@ async function contractAnswers() {
   answers.refused = await answer("validate_spawn", { ...target, projectId: "proj_missing" });
   return answers;
 }
+
+function modelCalls(world) {
+  return world.callsTo("providers.models");
+}
+
+test("targets loads provider models in parallel", async () => {
+  const world = makeWorld();
+  const load = world.sdk.providers.models;
+  let running = 0;
+  let peak = 0;
+  world.sdk.providers.models = async (query) => {
+    running += 1;
+    peak = Math.max(peak, running);
+    await new Promise((resolve) => setImmediate(resolve));
+    running -= 1;
+    return load(query);
+  };
+  const { dispatcher } = makeCompactionDispatcher({ world, nowRef: { value: 1000 } });
+  const result = await dispatcher.call("targets", {});
+  assert.ok(peak >= 3, `peak ${peak}`);
+  const alpha = result.projects.find((row) => row.name === "Alpha");
+  assert.deepEqual(
+    alpha.providers.map((row) => row.providerId),
+    ["codex", "opencode", "claude-code"],
+  );
+});
+
+test("provider models are cached for a minute and failures never are", async () => {
+  const world = makeWorld();
+  const load = world.sdk.providers.models;
+  let broken = true;
+  world.sdk.providers.models = async (query) => {
+    const answer = await load(query);
+    if (broken && query.providerId === "codex") throw new Error("down");
+    return answer;
+  };
+  const clock = { value: 1000 };
+  const { dispatcher } = makeCompactionDispatcher({ world, nowRef: clock });
+  const codexOf = (result) =>
+    result.projects
+      .find((row) => row.name === "Alpha")
+      .providers.find((row) => row.providerId === "codex");
+  assert.equal(codexOf(await dispatcher.call("targets", {})).modelLoadError, "failed");
+  broken = false;
+  const recovered = codexOf(await dispatcher.call("targets", {}));
+  assert.equal(recovered.modelLoadError, undefined);
+  assert.equal(recovered.models.length, 1);
+
+  const online = (call) => call.args.hostId === "host_mac";
+  const loaded = modelCalls(world).filter(online).length;
+  await dispatcher.call("targets", {});
+  assert.equal(modelCalls(world).filter(online).length, loaded);
+  clock.value += 60_000;
+  await dispatcher.call("targets", {});
+  assert.ok(modelCalls(world).filter(online).length > loaded);
+});
+
+test("validate_spawn reloads a cached model list before it refuses", async () => {
+  const world = makeWorld();
+  const { dispatcher } = makeCompactionDispatcher({ world, nowRef: { value: 1000 } });
+  await dispatcher.call("targets", {});
+  world.models.codex.rows.push({
+    id: "gpt-new",
+    displayName: "New",
+    defaultReasoningEffort: "low",
+    supportedReasoningEfforts: ["low"],
+  });
+  const params = {
+    profile: "work",
+    projectId: "proj_alpha",
+    providerId: "codex",
+    model: "gpt-new",
+    reasoningLevel: "low",
+  };
+  assert.equal((await dispatcher.call("validate_spawn", params)).model, "gpt-new");
+  await assert.rejects(
+    dispatcher.call("validate_spawn", { ...params, model: "gpt-missing" }),
+    { code: "model_not_found" },
+  );
+});
 
 test("contract: the gateway fixture is what the plugin answers", async () => {
   assert.deepEqual(await contractAnswers(), ANSWERS);

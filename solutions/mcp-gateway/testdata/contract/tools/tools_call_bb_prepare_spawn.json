@@ -155,7 +155,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Не нашёл такой личный проект.\",\n  \"details\": {\n    \"allowed\": false,\n    \"project\": \"\",\n    \"reason\": \"bb: target not found\"\n  }\n}",
+                "text": "{\n  \"speech\": \"Не нашёл такой личный проект. Есть: Station Lab.\",\n  \"details\": {\n    \"allowed\": false,\n    \"project\": \"\",\n    \"reason\": \"bb: target not found\"\n  }\n}",
                 "type": "text"
               }
             ]
@@ -198,7 +198,7 @@
           "result": {
             "content": [
               {
-                "text": "{\n  \"speech\": \"Не нашёл такой личный проект.\",\n  \"details\": {\n    \"allowed\": false,\n    \"project\": \"\",\n    \"reason\": \"bb: target not found\"\n  }\n}",
+                "text": "{\n  \"speech\": \"Не нашёл такой личный проект. Есть: Station Lab.\",\n  \"details\": {\n    \"allowed\": false,\n    \"project\": \"\",\n    \"reason\": \"bb: target not found\"\n  }\n}",
                 "type": "text"
               }
             ]

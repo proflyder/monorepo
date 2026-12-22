@@ -42,6 +42,7 @@ const DEFAULT_DISPATCHER_REMINDER =
   "Напоминание: ты голосовой агент; отвечай коротко по-русски " +
   "и заканчивай строкой 🔊 с 1–2 фразами для озвучивания. " +
   VOICE_ANSWER_RULE;
+const MODEL_CACHE_MS = 60 * 1000;
 const COMPACTION_PENDING_TIMEOUT_MS = 15 * 60 * 1000;
 const COMPACTION_COOLDOWN_MS = 10 * 60 * 1000;
 
@@ -310,13 +311,6 @@ export function createDispatcher({
     }
   }
 
-  async function policyForProfile(profile, cache) {
-    if (cache.has(profile)) return cache.get(profile);
-    const policy = await readProfilePolicy(profile);
-    cache.set(profile, policy);
-    return policy;
-  }
-
   async function readProjects() {
     const rows = await sdk().projects.list({ includePersonal: true });
     return Array.isArray(rows) ? rows : [];
@@ -399,79 +393,96 @@ export function createDispatcher({
     return { profiles, profileRow, project, machine, hosts: hostMap };
   }
 
-  async function providerModelsFor({
-    projectId,
-    hostId,
-    profile,
-    providers: allowed,
-    cache,
-  }) {
-    const key = `${projectId}\u0000${hostId}\u0000${profile}`;
-    if (cache.has(key)) return cache.get(key);
-    const promise = (async () => {
-      const [catalog, available] = await Promise.all([
-        sdk().providers.catalog(),
-        sdk().providers.list({ hostId }),
-      ]);
-      const availableIds = new Set(
-        (Array.isArray(available) ? available : [])
-          .filter((row) => row?.available !== false)
-          .map((row) => row.id),
-      );
-      const providers = (Array.isArray(catalog) ? catalog : [])
-        .filter(
-          (row) =>
-            row?.enabled === true &&
-            availableIds.has(row.id) &&
-            (allowed === null || allowed.includes(row.id)),
-        )
-        .map((row) => ({ id: row.id, displayName: row.displayName ?? row.id }));
+  async function allowedProviders(hostId, allowed) {
+    const [catalog, available] = await Promise.all([
+      sdk().providers.catalog(),
+      sdk().providers.list({ hostId }),
+    ]);
+    const availableIds = new Set(
+      (Array.isArray(available) ? available : [])
+        .filter((row) => row?.available !== false)
+        .map((row) => row.id),
+    );
+    return (Array.isArray(catalog) ? catalog : [])
+      .filter(
+        (row) =>
+          row?.enabled === true &&
+          availableIds.has(row.id) &&
+          (allowed === null || allowed.includes(row.id)),
+      )
+      .map((row) => ({ id: row.id, displayName: row.displayName ?? row.id }));
+  }
 
-      const result = [];
-      for (const provider of providers) {
-        let models = [];
-        let modelLoadError = null;
-        try {
-          const response = await sdk().providers.models({
-            hostId,
-            projectId,
-            providerId: provider.id,
-          });
-          const providerInfo = (response?.providers ?? []).find(
-            (row) => row?.id === provider.id,
-          );
-          const providerLevels = (providerInfo?.reasoningLevels ?? []).map(
-            (level) => level.id,
-          );
-          models = (response?.models ?? []).map((model) => {
-            const levels = (model.supportedReasoningEfforts ?? [])
-              .map((effort) => effort.reasoningEffort)
-              .filter((value) => typeof value === "string");
-            return {
-              model: model.id ?? model.model,
-              displayName: model.displayName ?? model.id ?? model.model,
-              defaultReasoningLevel: model.defaultReasoningEffort ?? null,
-              reasoningLevels: levels.length > 0 ? levels : providerLevels,
-            };
-          });
-          if (response?.modelLoadError) {
-            modelLoadError = response.modelLoadError.code ?? "failed";
-          }
-        } catch (cause) {
-          modelLoadError = "failed";
-          log.warn(`provider models failed for ${provider.id}: ${messageOf(cause)}`);
-        }
-        result.push({
+  async function loadModels({ projectId, hostId, providerId }) {
+    try {
+      const response = await sdk().providers.models({
+        hostId,
+        projectId,
+        providerId,
+      });
+      const providerInfo = (response?.providers ?? []).find(
+        (row) => row?.id === providerId,
+      );
+      const providerLevels = (providerInfo?.reasoningLevels ?? []).map(
+        (level) => level.id,
+      );
+      const models = (response?.models ?? []).map((model) => {
+        const levels = (model.supportedReasoningEfforts ?? [])
+          .map((effort) => effort.reasoningEffort)
+          .filter((value) => typeof value === "string");
+        return {
+          model: model.id ?? model.model,
+          displayName: model.displayName ?? model.id ?? model.model,
+          defaultReasoningLevel: model.defaultReasoningEffort ?? null,
+          reasoningLevels: levels.length > 0 ? levels : providerLevels,
+        };
+      });
+      return {
+        models,
+        modelLoadError: response?.modelLoadError
+          ? (response.modelLoadError.code ?? "failed")
+          : null,
+      };
+    } catch (cause) {
+      log.warn(`provider models failed for ${providerId}: ${messageOf(cause)}`);
+      return { models: [], modelLoadError: "failed" };
+    }
+  }
+
+  const modelCache = new Map();
+
+  async function modelsOf(query, { fresh = false } = {}) {
+    const key = [query.projectId, query.hostId, query.providerId].join("\u0000");
+    const cached = modelCache.get(key);
+    if (!fresh && cached !== undefined && now() - cached.at < MODEL_CACHE_MS) {
+      return { ...cached.loaded, cached: true };
+    }
+    const loaded = await loadModels(query);
+    if (loaded.modelLoadError === null && loaded.models.length > 0) {
+      modelCache.set(key, { at: now(), loaded });
+    } else {
+      modelCache.delete(key);
+    }
+    return { ...loaded, cached: false };
+  }
+
+  async function providerModelsFor({ projectId, hostId, providers: allowed }) {
+    const providers = await allowedProviders(hostId, allowed);
+    return Promise.all(
+      providers.map(async (provider) => {
+        const { models, modelLoadError } = await modelsOf({
+          projectId,
+          hostId,
+          providerId: provider.id,
+        });
+        return {
           providerId: provider.id,
           displayName: provider.displayName,
           models,
           ...(modelLoadError === null ? {} : { modelLoadError }),
-        });
-      }
-      return result;
-    })();
-    cache.set(key, promise);
-    return promise;
+        };
+      }),
+    );
   }
 
   async function requireThreadScope(threadId, scope) {
@@ -586,42 +597,45 @@ export function createDispatcher({
     ]);
     const hostMap = new Map(hosts.map((host) => [host.id, host]));
     const projectMap = new Map(projects.map((project) => [project.id, project]));
-    const cache = new Map();
-    const policyCache = new Map();
-    const rows = [];
-    for (const profileProject of profiles) {
-      if (!allows(scope, profileProject.profile)) continue;
-      const project = projectMap.get(profileProject.projectId);
-      if (project === undefined) continue;
-      const machine = machineOf(project, hostMap);
-      const policy = await policyForProfile(profileProject.profile, policyCache);
-      const providers =
-        machine === null
-          ? []
-          : await providerModelsFor({
-              projectId: project.id,
-              hostId: machine.hostId,
-              profile: profileProject.profile,
-              providers: policy.providers,
-              cache,
-            });
-      rows.push({
-        projectId: project.id,
-        name: profileProject.name,
-        profile: profileProject.profile,
-        policy,
-        machine:
+    const policies = new Map();
+    const policyOf = (profile) => {
+      if (!policies.has(profile)) policies.set(profile, readProfilePolicy(profile));
+      return policies.get(profile);
+    };
+    const visible = profiles.filter(
+      (row) => allows(scope, row.profile) && projectMap.has(row.projectId),
+    );
+    const rows = await Promise.all(
+      visible.map(async (profileProject) => {
+        const project = projectMap.get(profileProject.projectId);
+        const machine = machineOf(project, hostMap);
+        const policy = await policyOf(profileProject.profile);
+        const providers =
           machine === null
-            ? null
-            : {
+            ? []
+            : await providerModelsFor({
+                projectId: project.id,
                 hostId: machine.hostId,
-                name: machine.name,
-                status: machine.status,
-                online: machine.online,
-              },
-        providers,
-      });
-    }
+                providers: policy.providers,
+              });
+        return {
+          projectId: project.id,
+          name: profileProject.name,
+          profile: profileProject.profile,
+          policy,
+          machine:
+            machine === null
+              ? null
+              : {
+                  hostId: machine.hostId,
+                  name: machine.name,
+                  status: machine.status,
+                  online: machine.online,
+                },
+          providers,
+        };
+      }),
+    );
     rows.sort((a, b) => a.name.localeCompare(b.name, "ru"));
     return {
       projects: rows,
@@ -749,29 +763,35 @@ export function createDispatcher({
         `Машина «${target.machine.name}» не разрешена профилю «${params.profile}».`,
       );
     }
-    const providers = await providerModelsFor({
-      projectId: params.projectId,
-      hostId: target.machine.hostId,
-      profile: params.profile,
-      providers: policy.providers,
-      cache: new Map(),
-    });
-    const provider = providers.find(
-      (row) => row.providerId === params.providerId,
+    const providers = await allowedProviders(
+      target.machine.hostId,
+      policy.providers,
     );
-    if (provider === undefined) {
+    if (!providers.some((row) => row.id === params.providerId)) {
       throw new DispatchError(
         "provider_unavailable",
         `Провайдер «${params.providerId}» недоступен на машине.`,
       );
     }
-    if (provider.modelLoadError !== undefined && provider.models.length === 0) {
+    const query = {
+      projectId: params.projectId,
+      hostId: target.machine.hostId,
+      providerId: params.providerId,
+    };
+    const wantedModel = (loaded) =>
+      loaded.models.find((row) => row.model === params.model);
+    let loaded = await modelsOf(query);
+    const known = wantedModel(loaded);
+    const accepted =
+      known !== undefined && reasoningSupported(known, params.reasoningLevel);
+    if (loaded.cached && !accepted) loaded = await modelsOf(query, { fresh: true });
+    if (loaded.modelLoadError !== null && loaded.models.length === 0) {
       throw new DispatchError(
         "provider_unavailable",
         `Провайдер «${params.providerId}» не отдаёт список моделей.`,
       );
     }
-    const model = provider.models.find((row) => row.model === params.model);
+    const model = wantedModel(loaded);
     if (model === undefined) {
       throw new DispatchError(
         "model_not_found",

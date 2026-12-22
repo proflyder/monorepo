@@ -11,6 +11,7 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
 
 | Crate | Purpose |
 |---|---|
+| `bb-targets` | spoken bb project, agent and effort names resolved against the alias file |
 | `home-telemetry` | `tracing` bootstrap: level, stderr/file, text or JSON, custom `Layer`s |
 | `home-runtime` | `shutdown_signal()` and `Supervisor` (`spawn` for `Send`, `spawn_local` for `!Send`; `shutdown(timeout)` returns the tasks that did not finish) |
 | `home-actor` | `Handle<C>` and `channel()`, an actor command channel |
@@ -34,6 +35,12 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
 
 ## Code notes
 
+- `bb-targets`: three passes, exact, same sound, close; the first pass with a
+  hit decides, and two different targets in it are ambiguous. "Same sound"
+  strips Russian case endings and folds both alphabets to one key. "Close"
+  allows one error from 5 letters of the key and two from 10, so short words
+  match only by sound. An alias of a configured but absent project still takes
+  part, so its name never falls through to a neighbour.
 - `home-config`: when `NAME_FILE` is set its content is authoritative. A read
   error or an empty file does not fall back to `NAME`, so a broken Secret is
   never replaced by a stale env value.

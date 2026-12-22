@@ -254,7 +254,7 @@ async fn prepare_spawn(deps: &Deps, arguments: Value) -> ToolOutcome {
         Ok(resolved) => resolved,
         Err(error) => {
             return failure(
-                resolve_speech(error),
+                resolve_speech(error, &targets),
                 Some(PrepareDetail::refused(error.to_string())),
             );
         }
@@ -321,12 +321,25 @@ struct SpawnInput {
     task: String,
 }
 
-fn resolve_speech(error: ResolveError) -> &'static str {
-    match error {
+fn resolve_speech(error: ResolveError, targets: &bb::Targets) -> String {
+    let speech = match error {
         ResolveError::TargetNotFound => "Не нашёл такой личный проект.",
+        ResolveError::TargetAmbiguous => "Подходит несколько проектов.",
         ResolveError::ProviderUnavailable => "Провайдер для этого проекта недоступен.",
         ResolveError::ModelNotFound => "Эта модель недоступна.",
         ResolveError::EffortNotSupported => "Этот уровень усилия недоступен.",
+    };
+    let names: Vec<&str> = bb::personal_projects(targets)
+        .map(|target| target.name.as_str())
+        .collect();
+    let lists_projects = matches!(
+        error,
+        ResolveError::TargetNotFound | ResolveError::TargetAmbiguous
+    );
+    if lists_projects && !names.is_empty() {
+        format!("{speech} Есть: {}.", names.join(", "))
+    } else {
+        speech.to_owned()
     }
 }
 

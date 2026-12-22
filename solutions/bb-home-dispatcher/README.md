@@ -139,6 +139,12 @@ No params. Returns the projects from `profiles` with the source machine and
 its status, the effective profile policy, and the allowed providers with their
 models and reasoning levels.
 
+Projects and providers load in parallel. A provider's model list is cached in
+memory for 60 s per project and machine; failed and empty answers are not
+cached. `validate_spawn` and `spawn` read profiles, policy, machine and
+available providers fresh, and reload a cached model list before they refuse a
+model or level.
+
 ### `status`
 
 `{ limit, profile?, recentHours? }` (limit 1 to 100, recentHours 1 to 168).

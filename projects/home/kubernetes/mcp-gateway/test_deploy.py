@@ -233,7 +233,7 @@ class BBTargetTests(unittest.TestCase):
         self.assertTrue(targets)
         seen = set()
         for entry in targets:
-            self.assertTrue(entry["project"].startswith("${"))
+            self.assertRegex(entry["project"], r"^(\$\{[A-Z_]+\}|\*\.github\.io|Desktop)$")
             self.assertTrue(entry["aliases"], entry["project"])
             for alias in entry["aliases"]:
                 key = normalize(alias)
@@ -247,7 +247,8 @@ class BBTargetTests(unittest.TestCase):
         aliases = [alias.lower() for entry in load_bb_targets()["targets"] for alias in entry["aliases"]]
         for alias in aliases:
             self.assertNotIn("work", alias)
-            self.assertNotIn("рабоч", alias)
+            if alias != "рабочий стол":
+                self.assertNotIn("рабоч", alias)
 
 
 class RbacTests(unittest.TestCase):

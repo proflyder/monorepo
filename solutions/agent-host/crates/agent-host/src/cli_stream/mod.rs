@@ -56,8 +56,8 @@ impl CliStreamRunner {
         crate::isolation::prepare(config)?;
         let policies = policy::resolve(config, &runner.process.default_deny_tools)?;
         let prompts = prepare_prompts(config)?;
-        if let (Some(link), Some(dir)) = (&runner.skills_link, &config.skills.dir) {
-            link_skills(dir, link)?;
+        if let Some(link) = &runner.skills_link {
+            expose_skills(config, link)?;
         }
         let mcp_dir = config.state_dir.join("mcp");
         std::fs::create_dir_all(&mcp_dir)?;
@@ -134,6 +134,10 @@ pub fn prepare_prompts(config: &InstanceConfig) -> Result<BTreeMap<String, PathB
             text.push_str("\n\n");
             text.push_str(read(prompt)?.trim_end());
         }
+        for skill in inline_skills(config, name) {
+            text.push_str("\n\n");
+            text.push_str(&skill);
+        }
         if config.serves_chat(name) {
             text.push_str("\n\n");
             text.push_str(SUGGESTIONS_RULE);
@@ -144,6 +148,53 @@ pub fn prepare_prompts(config: &InstanceConfig) -> Result<BTreeMap<String, PathB
         prompts.insert(name.clone(), path);
     }
     Ok(prompts)
+}
+
+fn inline_skills(config: &InstanceConfig, channel: &str) -> Vec<String> {
+    let Some(dir) = config.skills.dir.as_ref().filter(|_| config.skills.inline) else {
+        return Vec::new();
+    };
+    config
+        .channel_skills(channel)
+        .iter()
+        .filter_map(|name| {
+            let text = std::fs::read_to_string(dir.join(name).join("SKILL.md")).ok()?;
+            let (description, body) = split_skill(&text);
+            Some(format!("# Skill {name}: {description}\n\n{}", body.trim()))
+        })
+        .collect()
+}
+
+fn split_skill(text: &str) -> (&str, &str) {
+    let Some((front, body)) = text
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+    else {
+        return ("", text);
+    };
+    let description = front
+        .lines()
+        .find_map(|line| line.strip_prefix("description:"))
+        .unwrap_or_default();
+    (description.trim(), body)
+}
+
+const NO_SKILLS_DIR: &str = "no-skills";
+const READ_ONLY_DIR: u32 = 0o555;
+
+pub fn expose_skills(config: &InstanceConfig, link: &Path) -> Result<(), RunnerError> {
+    use std::os::unix::fs::PermissionsExt;
+    if !config.skills.inline {
+        return config
+            .skills
+            .dir
+            .as_ref()
+            .map_or(Ok(()), |dir| link_skills(dir, link));
+    }
+    let empty = config.state_dir.join(NO_SKILLS_DIR);
+    std::fs::create_dir_all(&empty)?;
+    std::fs::set_permissions(&empty, std::fs::Permissions::from_mode(READ_ONLY_DIR))?;
+    link_skills(&empty, link)
 }
 
 pub fn link_skills(dir: &Path, link: &Path) -> Result<(), RunnerError> {
