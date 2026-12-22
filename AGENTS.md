@@ -18,6 +18,24 @@ acting. How this setup is organised and grown: `docs/AGENT-SETUP.md`.
 
 Boundaries and language choice: `docs/MONOREPO.md`.
 
+## Finding code
+
+When the question is how, where or why something works and the files are not
+known yet, the first search is `code-index`, not `rg`, even if you can guess a
+word the code uses:
+
+```bash
+code-index context "claim expired lease" "retry backoff attempts exhausted"
+code-index show claim_due store.rs:Lease src/api.rs:40-90
+```
+
+`context` takes one to four queries of 3 to 8 English words, each for a
+different part of the question, and prints whole functions with their users.
+Fetch what is still missing with one `show`. This is enough to start; the
+`code-search` skill only adds details. Use `rg` for an exact string or name you
+were given and to list every occurrence, and when the program is missing or
+exits with code 3. Never register projects yourself.
+
 ## How much process a task needs
 
 | Task | Process |
