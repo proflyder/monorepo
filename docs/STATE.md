@@ -133,8 +133,8 @@ service works is in its module README.
   on; live acceptance of v32 not done. Pulsar CPU 39.4 % of one core versus
   38.3 % with v28. Rollback: `projects/station/configs/wakeword-v28.json`.
   Details: `WAKE-WORD.md`.
-- BLE gateway `Station-Gateway` (`/data/quasar/ble-gateway`): the build on the
-  device predates the version fix and reports `ble-gateway 0.0.0`. Update:
+- BLE gateway `Station-Gateway` (`/data/quasar/ble-gateway`): version
+  `0.2.0`, revision `12cbe297`, installed 2026-12-23. Update:
   `STATION-SOFTWARE.md`.
 - SSH: dropbear from rootfs under `/etc/init.d/S99dropbear`, key
   `~/.ssh/home-lab/station_ed25519`; password login kept as a fallback.

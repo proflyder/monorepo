@@ -28,9 +28,8 @@ Non-obvious:
   `/etc/init.d/S99dropbear` (copy in `projects/station/configs/station-applied/`).
   `projects/station/pulsar/ssh/` (`/data/dropbear`) is not used on this station;
   it exists only for `pulsar-install --ssh`.
-- The installed BLE gateway reports `--version` as `0.0.0` (built before
-  `version = PACKAGE_VERSION` in `BUILD.bazel`), so the manifest pins it by
-  `deployed_sha256`.
+- The manifest pins the BLE gateway by `deployed_sha256`: the version changes
+  only when `Cargo.toml` does, so two different builds can report the same one.
 
 ## Audit: `station-audit`
 
@@ -66,8 +65,9 @@ of `mise run check` (needs the live speaker).
    ```
 2. Copy the binary to `/data/quasar/ble-gateway/ble-gateway`, keeping the
    current one as `ble-gateway.prev`; `start.sh`/`stop.sh`/`status.sh` stay.
-3. Check `--dry-run --auto=false --no-button --force` prints `DRY_RUN_OK`, then
-   provision on a test network.
+3. Trial start of the new binary:
+   [`README.md`, "Dry-run"](../projects/station/ble-gateway/README.md#dry-run).
+   Then provision on a test network.
 4. Update `deployed_sha256` in `manifest.yaml`; `mise run station:audit` must
    show `0 DRIFT, 0 EXTRA`.
 5. Rollback: stop the gateway, restore `ble-gateway.prev`, `start.sh`.

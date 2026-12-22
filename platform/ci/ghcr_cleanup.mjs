@@ -25,7 +25,7 @@ export const PROTECTED_DIGESTS = [];
 export const PINS_BRANCH = "deploy/home-apps";
 export const PINS_PATH = "pins/home-app-images.yaml";
 export const IMAGE_POLICIES_PATH = "projects/home/kubernetes/flux/image-automation/policies/images.yaml";
-const PINNED_IMAGE = /ghcr\.io\/[A-Za-z0-9_.-]+\/([A-Za-z0-9_.-]+)@(sha256:[0-9a-f]{64})/g;
+const PINNED_IMAGE = /ghcr\.io\/[A-Za-z0-9_.-]+\/([A-Za-z0-9_.-]+)(?::[A-Za-z0-9_][A-Za-z0-9_.-]*)?@(sha256:[0-9a-f]{64})/g;
 export const EXCLUDED_PACKAGES = new Set();
 
 function packageName(repository) {
