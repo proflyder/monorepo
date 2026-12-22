@@ -74,14 +74,10 @@ improvements; P3 is acceptance and new work.
 
 ### Station and voice
 
-- [ ] **Starting a bb worker by voice.** Check on the speaker after the deploy:
-      ask for a worker in «монорепе» (the monorepo), the question must come
-      without tool calls; say «да» ("yes") and check that the thread appears in
-      Monorepo on Opus at low effort. The bb plugin needs a rebuild and reload
-      on the bb server to load models in parallel.
-- [ ] **Starting a bb worker from the app.** Measure the same request again: it
-      took 13.8 s on 2026-12-22, with 2.5 s of tool search and 3.2 s in
-      `bb_prepare_spawn`.
+- [ ] **Worker rules for bb workers started from the app and Telegram.**
+      agent-host appends `bb_spawn.prompt_rules` only in `bb_thread_start`
+      (voice). `bb_prepare_spawn` goes through mcp-gateway and sends the bare
+      task, so those workers never get the list of forbidden actions.
 - [ ] **Roll the computed-version Pulsar onto the speaker.** `v0.6.51` is
       published; the speaker runs `v0.5.1020`. Next: let `station-updater`
       install it (or press `input_button.station_firmware_update`) and check

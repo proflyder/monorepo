@@ -8,6 +8,7 @@ export const KNOWN_PROVIDERS = [
   "opencode",
 ];
 export const PROFILES_DIRNAME = ".bb-profiles";
+export const MAX_CONTRIBUTED_ENV = 32;
 const HOST_ID = /^[^\s,]+$/;
 
 function trimSlash(value) {
@@ -26,20 +27,121 @@ export function profileEnv(name, home = "~") {
 export function expandHome(value, home) {
   if (home == null || home === "") return value;
   const root = trimSlash(home);
-  if (value === "~") return root;
+  if (value === "~") return /^[A-Za-z]:$/.test(root) ? `${root}/` : root;
   if (value.startsWith("~/")) return `${root}${value.slice(1)}`;
   return value;
 }
 
-export function resolveProviderEnv(profile, providerId, home) {
-  const merged = { ...(profile?.["*"] ?? {}), ...(profile?.[providerId] ?? {}) };
-  const result = {};
-  for (const [key, value] of Object.entries(merged)) {
-    if (ENV_NAME.test(key) && typeof value === "string") {
-      result[key] = expandHome(value, home);
+export function effectiveProviderEnv(profile, providerId, home, hostProfile) {
+  const layers = [
+    ["*", profile?.["*"]],
+    [providerId, profile?.[providerId]],
+    ["host *", hostProfile?.["*"]],
+    [`host ${providerId}`, hostProfile?.[providerId]],
+  ];
+  const merged = new Map();
+  for (const [source, vars] of layers) {
+    for (const [name, value] of Object.entries(vars ?? {})) {
+      merged.set(name, { name, value, source });
     }
   }
-  return result;
+  return [...merged.values()]
+    .filter(({ name, value }) => ENV_NAME.test(name) && typeof value === "string")
+    .map((entry) => ({ ...entry, value: expandHome(entry.value, home) }));
+}
+
+export function resolveProviderEnv(profile, providerId, home, hostProfile) {
+  return Object.fromEntries(
+    effectiveProviderEnv(profile, providerId, home, hostProfile).map(
+      ({ name, value }) => [name, value],
+    ),
+  );
+}
+
+export function planHostEnvSet({ hostEnv, profiles, profile, hostId, providerId, name, value }) {
+  if (!Object.hasOwn(profiles, profile)) {
+    return { ok: false, error: `No profile "${profile}"` };
+  }
+  if (!HOST_ID.test(hostId) || hostId === "all" || hostId === "*") {
+    return { ok: false, error: `Invalid host id "${hostId}"` };
+  }
+  if (!ENV_NAME.test(name)) return { ok: false, error: "Invalid env var name" };
+  const hosts = hostEnv[profile] ?? {};
+  const providers = hosts[hostId] ?? {};
+  const vars = { ...providers[providerId], [name]: value };
+  return {
+    ok: true,
+    hostEnv: {
+      ...hostEnv,
+      [profile]: { ...hosts, [hostId]: { ...providers, [providerId]: vars } },
+    },
+  };
+}
+
+export function planHostEnvUnset({ hostEnv, profile, hostId, providerId, name }) {
+  const vars = hostEnv[profile]?.[hostId]?.[providerId];
+  if (vars === undefined || !Object.hasOwn(vars, name)) {
+    return { ok: false, error: `${profile}@${hostId}/${providerId}: ${name} is not set` };
+  }
+  const next = structuredClone(hostEnv);
+  delete next[profile][hostId][providerId][name];
+  if (Object.keys(next[profile][hostId][providerId]).length === 0) {
+    delete next[profile][hostId][providerId];
+  }
+  if (Object.keys(next[profile][hostId]).length === 0) delete next[profile][hostId];
+  if (Object.keys(next[profile]).length === 0) delete next[profile];
+  return { ok: true, hostEnv: next };
+}
+
+export function planProfileRemoval({
+  name,
+  profiles,
+  defaultProfile,
+  assignments,
+  active,
+  hostEnv,
+  lastThreads,
+}) {
+  if (!Object.hasOwn(profiles, name)) {
+    return { ok: false, error: `No profile "${name}"` };
+  }
+  if (name === defaultProfile) {
+    return { ok: false, error: `"${name}" is the default profile; change defaultProfile first` };
+  }
+  if (!Object.hasOwn(profiles, defaultProfile)) {
+    return {
+      ok: false,
+      error: `The default profile "${defaultProfile}" does not exist; fix defaultProfile first`,
+    };
+  }
+  const projects = Object.keys(assignments).filter((id) => assignments[id] === name);
+  if (projects.length > 0) {
+    return {
+      ok: false,
+      error:
+        `Profile "${name}" is assigned to: ${projects.join(", ")}. ` +
+        "Reassign with `bb profiles use <project-id> <profile>` first",
+    };
+  }
+  const { [name]: _profile, ...remaining } = profiles;
+  const { [name]: _hosts, ...remainingHostEnv } = hostEnv;
+  const { [name]: _thread, ...remainingThreads } = lastThreads;
+  return {
+    ok: true,
+    profiles: remaining,
+    hostEnv: remainingHostEnv,
+    lastThreads: remainingThreads,
+    active: active === name ? defaultProfile : active,
+  };
+}
+
+function normalizeHome(value) {
+  if (typeof value !== "string") return null;
+  const home = value.trim();
+  if (home.startsWith("/")) return trimSlash(home);
+  if (!/^[A-Za-z]:[\\/]/.test(home)) return null;
+  const path = home.replace(/[\\/]+/g, "/");
+  return path.length === 3 ? path : trimSlash(path);
 }
 
 export function parseHostHomes(raw) {
@@ -55,13 +157,8 @@ export function parseHostHomes(raw) {
   }
   const result = {};
   for (const [hostId, home] of Object.entries(parsed)) {
-    if (
-      HOST_ID.test(hostId) &&
-      typeof home === "string" &&
-      home.trim().startsWith("/")
-    ) {
-      result[hostId] = trimSlash(home.trim());
-    }
+    const normalized = normalizeHome(home);
+    if (HOST_ID.test(hostId) && normalized !== null) result[hostId] = normalized;
   }
   return result;
 }

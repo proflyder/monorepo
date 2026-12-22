@@ -3,12 +3,16 @@ import test from "node:test";
 import {
   describePolicy,
   dispatchDecision,
+  effectiveProviderEnv,
   expandHome,
   folderPickerAvailable,
   folderPickerError,
   parseHostHomes,
   parseMachineList,
+  planHostEnvSet,
+  planHostEnvUnset,
   planMachinesUpdate,
+  planProfileRemoval,
   profileEnv,
   profilePolicy,
   resolveProviderEnv,
@@ -57,6 +61,27 @@ test("parseHostHomes accepts an absolute per-host map and ignores junk", () => {
   assert.deepEqual(parseHostHomes("not json"), {});
   assert.deepEqual(parseHostHomes("[]"), {});
   assert.deepEqual(parseHostHomes(undefined), {});
+});
+
+test("parseHostHomes normalizes Windows drive homes and rejects drive-relative ones", () => {
+  const homes = parseHostHomes(
+    JSON.stringify({
+      slash: "C:/Users/user/",
+      backslash: "C:\\Users\\user\\",
+      root: "D:\\",
+      relative: "C:Users/user",
+      relativeBackslash: "C:Users\\user",
+      bare: "C:",
+      rooted: "\\Users\\user",
+    }),
+  );
+  assert.deepEqual(homes, { slash: "C:/Users/user", backslash: "C:/Users/user", root: "D:/" });
+  for (const host of ["slash", "backslash"]) {
+    assert.equal(expandHome("~/.codex", homes[host]), "C:/Users/user/.codex");
+    assert.equal(expandHome("~", homes[host]), "C:/Users/user");
+  }
+  assert.equal(expandHome("~/.codex", homes.root), "D:/.codex");
+  assert.equal(expandHome("~", homes.root), "D:/");
 });
 
 test("profilePolicy returns null for an unrestricted profile", () => {
@@ -239,5 +264,89 @@ test("describePolicy renders all and restricted values", () => {
   assert.equal(
     describePolicy({ providers: ["claude-code"], machines: ["host_a"] }),
     "providers: claude-code\nmachines: host_a",
+  );
+});
+
+test("host env overrides global env, provider layers beat '*' within a level", () => {
+  const profile = {
+    "*": { A: "global-any", B: "global-any", GH_CONFIG_DIR: "~/gh" },
+    codex: { B: "global-codex", C: "global-codex", D: "global-codex" },
+  };
+  const host = { "*": { C: "host-any", D: "host-any" }, codex: { D: "~/d" }, pi: { E: "x" } };
+  assert.deepEqual(effectiveProviderEnv(profile, "codex", HOME, host), [
+    { name: "A", value: "global-any", source: "*" },
+    { name: "B", value: "global-codex", source: "codex" },
+    { name: "GH_CONFIG_DIR", value: "/home/bb/gh", source: "*" },
+    { name: "C", value: "host-any", source: "host *" },
+    { name: "D", value: "/home/bb/d", source: "host codex" },
+  ]);
+  assert.deepEqual(
+    resolveProviderEnv(profile, "codex", HOME, undefined),
+    resolveProviderEnv(profile, "codex", HOME),
+  );
+});
+
+const profiles = { work: {}, personal: profileEnv("personal") };
+const override = {
+  profile: "personal",
+  hostId: "host_a",
+  providerId: "codex",
+  name: "CODEX_HOME",
+};
+
+test("host env set and unset round-trip without touching other entries", () => {
+  const before = { personal: { host_b: { "*": { A: "1" } } } };
+  const set = planHostEnvSet({ hostEnv: before, profiles, ...override, value: "D:/codex" });
+  assert.equal(set.ok, true);
+  assert.deepEqual(set.hostEnv, {
+    personal: { host_b: { "*": { A: "1" } }, host_a: { codex: { CODEX_HOME: "D:/codex" } } },
+  });
+  assert.deepEqual(before, { personal: { host_b: { "*": { A: "1" } } } });
+  assert.deepEqual(planHostEnvUnset({ hostEnv: set.hostEnv, ...override }), {
+    ok: true,
+    hostEnv: before,
+  });
+  const only = planHostEnvSet({ hostEnv: {}, profiles, ...override, value: "x" });
+  assert.deepEqual(planHostEnvUnset({ hostEnv: only.hostEnv, ...override }).hostEnv, {});
+  assert.match(planHostEnvUnset({ hostEnv: {}, ...override }).error, /is not set/);
+});
+
+test("host env set rejects unknown profiles, bad hosts and bad names", () => {
+  const plan = (change) =>
+    planHostEnvSet({ hostEnv: {}, profiles, ...override, value: "x", ...change });
+  assert.match(plan({ profile: "missing" }).error, /No profile/);
+  assert.match(plan({ profile: "constructor" }).error, /No profile/);
+  assert.match(plan({ hostId: "all" }).error, /Invalid host id/);
+  assert.match(plan({ hostId: "a b" }).error, /Invalid host id/);
+  assert.match(plan({ name: "lower" }).error, /Invalid env var name/);
+});
+
+test("profile removal drops its state and falls back from the active profile", () => {
+  const state = {
+    name: "personal",
+    profiles,
+    defaultProfile: "work",
+    assignments: { p1: "work" },
+    active: "personal",
+    hostEnv: { personal: { host_a: {} }, work: { host_a: {} } },
+    lastThreads: { personal: "t1", work: "t2" },
+  };
+  assert.deepEqual(planProfileRemoval(state), {
+    ok: true,
+    profiles: { work: {} },
+    hostEnv: { work: { host_a: {} } },
+    lastThreads: { work: "t2" },
+    active: "work",
+  });
+  assert.equal(planProfileRemoval({ ...state, active: "work" }).active, "work");
+  assert.match(planProfileRemoval({ ...state, name: "missing" }).error, /No profile/);
+  assert.match(planProfileRemoval({ ...state, name: "work" }).error, /is the default/);
+  assert.match(
+    planProfileRemoval({ ...state, defaultProfile: "gone" }).error,
+    /does not exist/,
+  );
+  assert.match(
+    planProfileRemoval({ ...state, assignments: { p1: "personal" } }).error,
+    /assigned to: p1/,
   );
 });
