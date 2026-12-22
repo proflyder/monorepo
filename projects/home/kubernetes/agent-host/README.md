@@ -226,8 +226,9 @@ tokens, CLI credentials, the bb key) and send it to allowlisted hosts. See
   recognition near-misses and the defaults (Opus, low effort), and the assistant
   only asks. After a spoken "да" it reads skill
   [`bb`](personal/instance/skills/bb/SKILL.md), which maps names to provider,
-  model and effort, and calls `bb_thread_start`. The skill uses the `opus`
-  alias because the plugin accepts only models from the bb catalogue. The worker prompt
+  model and effort, and calls `bb_thread_start`. The skill names
+  exact models: the plugin accepts only the models of the project's machine, and
+  that list has no aliases such as `opus`. The worker prompt
   points at the monorepo `AGENTS.md` and `spawn-worker` skill and lists what a
   worker must not run. Status, answering a worker and stopping a thread go
   through the same skill; threads are deleted in bb, not by voice.

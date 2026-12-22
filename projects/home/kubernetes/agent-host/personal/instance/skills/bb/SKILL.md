@@ -11,8 +11,8 @@ description: Запуск агентов bb голосом и управлени
   `.github.io` и других проектов показывает `bb_threads`. Если bb не нашёл
   проект, назови, что услышал, и спроси один раз.
 - Агент:
-  - «опусом», «опус» — `provider` `claude-code`, `model` `opus`;
-  - «клодом», «клод», «сонетом» — `claude-code`, `sonnet`;
+  - «опусом», «опус» — `provider` `claude-code`, `model` `claude-opus-5-6`;
+  - «клодом», «клод», «сонетом» — `claude-code`, `claude-sonnet-5-6`;
   - «кодексом», «кодекс» — `codex`, модель по умолчанию;
   - «дипсиком», «дипсик» — `acp-opencode`,
     `opencode-go/deepseek-v4.1-flash`.
