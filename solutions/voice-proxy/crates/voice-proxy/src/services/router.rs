@@ -43,11 +43,11 @@ impl VoiceRouter {
     pub async fn route(&self, utterance: &str) -> Decision {
         let profile = self.profile.profile().await;
         let answer = match profile {
-            Some(profile) => self
-                .gateway
-                .utterance(utterance, profile)
-                .await
-                .map_or(GatewayAnswer::Failed, GatewayAnswer::Ok),
+            Some(profile) => match self.gateway.utterance(utterance, profile).await {
+                Ok(response) => GatewayAnswer::Ok(response),
+                Err(error) if error.may_have_acted() => GatewayAnswer::Unknown,
+                Err(_) => GatewayAnswer::Failed,
+            },
             None => GatewayAnswer::Failed,
         };
         let decision = decide(profile, answer, &self.routes);

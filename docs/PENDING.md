@@ -74,6 +74,10 @@ improvements; P3 is acceptance and new work.
 
 ### Station and voice
 
+- [ ] **Ducking waits for arbitration.** With `nearest_answers` on, the speaker
+      shows listening during the 250 ms arbitration, but `want_duck` ignores it
+      (`controller/logic.rs`, `voice.rs`), so music ducks only after the claim
+      is won. Next: decide if ducking should start at the wake word, check live.
 - [ ] **`code-index doctor` prints the crate version.** It shows `0.1.0` while
       `code-index --version` shows the release. Next: use `VERSION` from
       `cli.rs` in `cli/checks.rs` with the next change of the tool.

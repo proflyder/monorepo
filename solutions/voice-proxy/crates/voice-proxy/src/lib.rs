@@ -12,4 +12,6 @@ pub mod services;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
+mod duplicate_tests;
+#[cfg(test)]
 mod voice_session_tests;

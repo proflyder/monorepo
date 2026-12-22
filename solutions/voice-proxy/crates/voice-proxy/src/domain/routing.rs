@@ -6,11 +6,13 @@ use super::sanitize::{ensure_not_question, trim_space};
 
 pub const SPEECH_PROFILE_UNKNOWN: &str = "Не могу подтвердить профиль.";
 pub const SPEECH_AGENTS_DOWN: &str = "Сервер агентов недоступен.";
+pub const SPEECH_GATEWAY_UNKNOWN: &str = "Команда могла дойти. Проверь, прежде чем повторять.";
 
 #[derive(Debug, Clone)]
 pub enum GatewayAnswer {
     Ok(UtteranceResponse),
     Failed,
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +72,13 @@ pub fn decide(profile: Option<Profile>, gateway: GatewayAnswer, routes: &RouteTa
                 }
             };
         }
+        GatewayAnswer::Unknown => {
+            return Decision::local(
+                profile,
+                SPEECH_GATEWAY_UNKNOWN.to_owned(),
+                "gateway_unknown",
+            );
+        }
         GatewayAnswer::Ok(response) => response,
     };
 
@@ -127,7 +136,9 @@ pub fn decide(profile: Option<Profile>, gateway: GatewayAnswer, routes: &RouteTa
 mod tests {
     use voice_contract::UtteranceResponse;
 
-    use super::{Decision, GatewayAnswer, SPEECH_AGENTS_DOWN, SPEECH_PROFILE_UNKNOWN};
+    use super::{
+        Decision, GatewayAnswer, SPEECH_AGENTS_DOWN, SPEECH_GATEWAY_UNKNOWN, SPEECH_PROFILE_UNKNOWN,
+    };
     use crate::domain::instances::RouteTable;
     use crate::domain::profile::Profile;
 
@@ -163,6 +174,18 @@ mod tests {
         assert!(!personal.handled);
         assert_eq!(personal.outcome, "gateway_down_forward");
         assert_eq!(personal.profile, Some(Profile::Personal));
+    }
+
+    #[test]
+    fn an_unknown_gateway_outcome_is_never_forwarded() {
+        for profile in [Profile::Work, Profile::Personal] {
+            let decision = decide(Some(profile), GatewayAnswer::Unknown);
+            assert!(decision.handled);
+            assert_eq!(decision.speech.as_deref(), Some(SPEECH_GATEWAY_UNKNOWN));
+            assert_eq!(decision.outcome, "gateway_unknown");
+            assert!(decision.announcement.is_none());
+        }
+        assert!(!SPEECH_GATEWAY_UNKNOWN.contains('?'));
     }
 
     #[test]
