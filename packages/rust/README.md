@@ -11,7 +11,7 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
 
 | Crate | Purpose |
 |---|---|
-| `bb-targets` | spoken bb project, agent and effort names resolved against the alias file |
+| `bb-targets` | spoken bb project, agent and effort names resolved against the alias file; worker rules added to a prompt |
 | `home-telemetry` | `tracing` bootstrap: level, stderr/file, text or JSON, custom `Layer`s |
 | `home-runtime` | `shutdown_signal()` and `Supervisor` (`spawn` for `Send`, `spawn_local` for `!Send`; `shutdown(timeout)` returns the tasks that did not finish) |
 | `home-actor` | `Handle<C>` and `channel()`, an actor command channel |

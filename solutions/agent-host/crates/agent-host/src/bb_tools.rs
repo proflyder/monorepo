@@ -7,7 +7,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use bb_targets::{BbTargets, Project};
+use bb_targets::{BbTargets, MAX_PROMPT_BYTES, Project};
 use serde_json::{Value, json};
 
 use crate::config::{
@@ -15,7 +15,6 @@ use crate::config::{
 };
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
-const MAX_PROMPT_BYTES: usize = 12 * 1024;
 const MAX_TITLE_CHARS: usize = 80;
 const STATUS_LIMIT: u64 = 100;
 pub const MACHINE_UNAVAILABLE: &str = "машина недоступна";
@@ -73,7 +72,6 @@ pub struct BbTools {
     locked: bool,
     token: String,
     names: BbTargets,
-    prompt_rules: String,
 }
 
 pub const PINNED_KEYS: [&str; 5] = ["project", "provider", "model", "reasoning_level", "machine"];
@@ -135,7 +133,6 @@ impl BbTools {
             locked,
             token,
             names: BbTargets::default(),
-            prompt_rules: String::new(),
         })
     }
 
@@ -149,22 +146,21 @@ impl BbTools {
                     .and_then(|data| BbTargets::parse(&data))
             },
         );
-        let names = names.unwrap_or_else(|error| {
-            eprintln!("agent-host: warning: spoken bb names are unavailable: {error}");
+        let mut names = names.unwrap_or_else(|error| {
+            eprintln!(
+                "agent-host: warning: spoken bb names and shared worker rules are unavailable: {error}"
+            );
             BbTargets::default()
         });
+        if let Some(rules) = &spawn.prompt_rules {
+            rules.trim().clone_into(&mut names.prompt_rules);
+        }
         Arc::new(Self {
             bridge: Arc::clone(&self.bridge),
             defaults: self.defaults.clone(),
             locked: self.locked,
             token: self.token.clone(),
             names,
-            prompt_rules: spawn
-                .prompt_rules
-                .as_deref()
-                .map(str::trim)
-                .unwrap_or_default()
-                .to_owned(),
         })
     }
 
@@ -396,14 +392,10 @@ impl BbTools {
                 .filter(|value| !value.is_empty())
         };
         let task = text("prompt").ok_or("prompt is required")?;
-        let prompt = if self.prompt_rules.is_empty() {
-            task.to_owned()
-        } else {
-            format!("{task}\n\n{}", self.prompt_rules)
-        };
-        if prompt.len() > MAX_PROMPT_BYTES {
-            return Err("prompt is too long".into());
-        }
+        let prompt = self
+            .names
+            .worker_prompt(task)
+            .map_err(|_| "prompt is too long")?;
         let target = self.resolve(args).await?;
         let title = text("title").unwrap_or_else(|| task.lines().next().unwrap_or("task"));
         self.spawn_target(&target, title, &prompt, idempotency_key)

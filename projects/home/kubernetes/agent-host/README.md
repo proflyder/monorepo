@@ -224,10 +224,10 @@ tokens, CLI credentials, the bb key) and send it to allowlisted hosts. See
   two turns. The first turn uses no tools: the assistant only asks. After a
   spoken "да" ("yes") it calls `bb_thread_start` with the project as heard and
   the owner's task; an unclear answer is asked again once. Defaults (Opus, low
-  effort) are in `bb.defaults`, the rules every worker gets in
-  `bb_spawn.prompt_rules`. Names come from
+  effort) are in `bb.defaults`. Names and the rules every worker gets
+  (`prompt_rules`) come from
   [`bb-targets.yaml`](../mcp-gateway/manifests/bb-targets.yaml), which the
-  overlay ships from the gateway directory so both services share one list.
+  overlay ships from the gateway directory so both services share one file.
   Threads are deleted in bb, not by voice.
 - Skills are inlined into the prompt and `tool_hints` lists the callable MCP
   tools. When a Home Assistant script becomes part of a common request, add it

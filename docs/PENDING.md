@@ -74,10 +74,6 @@ improvements; P3 is acceptance and new work.
 
 ### Station and voice
 
-- [ ] **Worker rules for bb workers started from the app and Telegram.**
-      agent-host appends `bb_spawn.prompt_rules` only in `bb_thread_start`
-      (voice). `bb_prepare_spawn` goes through mcp-gateway and sends the bare
-      task, so those workers never get the list of forbidden actions.
 - [ ] **Roll the computed-version Pulsar onto the speaker.** `v0.6.51` is
       published; the speaker runs `v0.5.1020`. Next: let `station-updater`
       install it (or press `input_button.station_firmware_update`) and check

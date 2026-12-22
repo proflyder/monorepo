@@ -125,6 +125,28 @@ async fn the_failed_voice_request_now_reaches_the_right_target() {
     let prompt = spawn["prompt"].as_str().expect("prompt");
     assert!(prompt.starts_with("проверь ридми\n\nПравила:"), "{prompt}");
     assert!(prompt.contains("bb thread spawn"), "{prompt}");
+    assert_eq!(prompt.matches("Правила:").count(), 1, "{prompt}");
+}
+
+#[tokio::test]
+async fn instance_rules_replace_the_shared_ones() {
+    let mut spawn = personal().bb_spawn;
+    spawn.prompt_rules = Some(" own rules\n".into());
+    let bridge = Arc::new(LiveBridge::default());
+    BbTools::new(
+        Arc::clone(&bridge) as Arc<dyn Bridge>,
+        BbDefaults::default(),
+        "token".into(),
+    )
+    .with_spawn(&spawn)
+    .call_tool(
+        "bb_thread_start",
+        &json!({ "project": "monorepo", "prompt": "x" }),
+    )
+    .await
+    .expect("spawn");
+    let spawns = bridge.spawns.lock().expect("spawns");
+    assert_eq!(spawns[0]["prompt"], "x\n\nown rules");
 }
 
 #[tokio::test]
