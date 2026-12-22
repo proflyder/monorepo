@@ -3,7 +3,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bb_targets::{BbTargets, Project};
+use bb_targets::{BbTargets, Project, PromptTooLong};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -540,6 +540,10 @@ impl BbResolver {
     #[must_use]
     pub fn entries(&self) -> &[TargetEntry] {
         &self.names.targets
+    }
+
+    pub fn worker_prompt(&self, task: &str) -> Result<String, PromptTooLong> {
+        self.names.worker_prompt(task)
     }
 
     pub fn resolve(

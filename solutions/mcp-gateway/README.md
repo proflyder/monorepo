@@ -142,6 +142,8 @@ agents:
   - {aliases: ["опус", "opus"], provider: claude-code, model: claude-opus-5-6}
 efforts:
   low: ["низкий", "быстро"]
+prompt_rules: |
+  Rules every worker gets.
 ```
 
 `project` is a projectId, the exact project name, or `*` plus a name suffix
@@ -152,7 +154,9 @@ name is refused, and the refusal lists the personal projects. `model` and
 `packages/rust/bb-targets`, shared with agent-host, which reads the same file. Empty `model` means the first allowed model, empty `effort` the
 model's default level; explicit values are still checked against the plugin's
 lists before any pending is stored. `title_prefix` ("Voice") prefixes the
-thread title.
+thread title. `prompt_rules` is appended to the task sent to bb; the
+confirmation question and the thread title show only the task. agent-host
+appends the same text in `bb_thread_start`.
 
 ### `time` (alarms, timers, reminders)
 

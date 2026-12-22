@@ -233,6 +233,12 @@ async fn prepare_spawn(deps: &Deps, arguments: Value) -> ToolOutcome {
             Some(PrepareDetail::refused("task too long")),
         );
     }
+    let Ok(prompt) = resolver.worker_prompt(&task) else {
+        return failure(
+            "Задача вместе с правилами слишком длинная.",
+            Some(PrepareDetail::refused("prompt too long")),
+        );
+    };
     let spoken = input.project.trim();
     if spoken.is_empty() {
         return failure(
@@ -267,7 +273,7 @@ async fn prepare_spawn(deps: &Deps, arguments: Value) -> ToolOutcome {
         model: resolved.model.clone(),
         reasoning_level: resolved.effort.clone(),
         title: title(&resolved.title_prefix, &task),
-        prompt: task.clone(),
+        prompt,
         idempotency_key: new_idempotency_key(),
     };
     if let Err(error) = api.validate_spawn(action.request()).await {

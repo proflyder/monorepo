@@ -700,17 +700,17 @@ said. Names are matched in code (`packages/rust/bb-targets`), not by the model:
 ```yaml
 bb_spawn:
   targets_file: bb-targets.yaml
-  prompt_rules: |
-    Rules every worker gets.
 ```
 
 `targets_file` is the gateway's alias file; agent-host uses its project aliases,
-`agents` and `efforts`, and ignores the per-project provider, model and effort.
-If it cannot be read, agent-host logs a warning and only exact names work.
+`agents`, `efforts` and `prompt_rules`, and ignores the per-project provider,
+model and effort. If it cannot be read, agent-host logs a warning, only exact
+names work and workers start without the shared rules.
 `prompt_rules` is appended to the prompt of `bb_thread_start`, so the model
 passes only the task. Track workers have their own prompt and do not get it.
-Both settings sit outside `bb` because an older image rejects unknown fields
-there.
+An instance can set `bb_spawn.prompt_rules` to replace the shared text; an empty
+string turns the rules off. `bb_spawn` sits outside `bb` because an older image
+rejects unknown fields there.
 
 The limits are enforced by bb, not agent-host: the instance key on the CT is
 bound to `bb-dispatch --client agent-host-<instance>`, the plugin checks the

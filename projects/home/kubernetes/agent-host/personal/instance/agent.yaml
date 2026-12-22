@@ -18,13 +18,6 @@ bb:
     reasoning_level: low
 bb_spawn:
   targets_file: bb-targets.yaml
-  prompt_rules: |
-    Правила: прочитай AGENTS.md проекта, если он есть, а в монорепе ещё
-    .claude/skills/spawn-worker (SKILL.md и prompt-rules.md), и следуй им.
-    Запрещено: ssh, kubectl, adb, bao, деплой, merge, launchctl, установки в
-    /Applications, bb thread spawn, инструмент Agent, комментарии в коде,
-    упоминания AI в коммитах и PR.
-    В конце: что сделано, изменённые файлы, проверки, блокеры.
 tool_hints:
   intro: >-
     Инструменты MCP ниже уже подключены. Вызывай их сразу через exec, как

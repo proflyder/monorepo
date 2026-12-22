@@ -243,6 +243,11 @@ class BBTargetTests(unittest.TestCase):
             self.assertEqual(entry.get("provider"), "claude-code")
             self.assertTrue(entry.get("title_prefix", "").strip())
 
+    def test_worker_rules_are_shipped(self):
+        rules = load_bb_targets()["prompt_rules"]
+        for forbidden in ("ssh", "kubectl", "merge", "bb thread spawn"):
+            self.assertIn(forbidden, rules)
+
     def test_aliases_do_not_name_work_projects(self):
         aliases = [alias.lower() for entry in load_bb_targets()["targets"] for alias in entry["aliases"]]
         for alias in aliases:

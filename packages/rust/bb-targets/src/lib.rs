@@ -6,6 +6,8 @@ use serde::Deserialize;
 
 pub use spoken::{Match, best_match, normalize};
 
+pub const MAX_PROMPT_BYTES: usize = 12 * 1024;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct TargetEntry {
     #[serde(default)]
@@ -40,7 +42,12 @@ pub struct BbTargets {
     pub agents: Vec<AgentEntry>,
     #[serde(default)]
     pub efforts: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub prompt_rules: String,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PromptTooLong;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Project<'a> {
@@ -75,6 +82,7 @@ impl BbTargets {
         if file.targets.is_empty() {
             return Err("bb targets: at least one target is required".to_owned());
         }
+        file.prompt_rules = file.prompt_rules.trim().to_owned();
         for entry in &mut file.targets {
             entry.project = entry.project.trim().to_owned();
             entry.provider = trimmed(entry.provider.take());
@@ -107,6 +115,18 @@ impl BbTargets {
                 .map(|(level, aliases)| (level.clone(), aliases)),
         )?;
         Ok(file)
+    }
+
+    pub fn worker_prompt(&self, task: &str) -> Result<String, PromptTooLong> {
+        let prompt = if self.prompt_rules.is_empty() || task.contains(&self.prompt_rules) {
+            task.to_owned()
+        } else {
+            format!("{task}\n\n{}", self.prompt_rules)
+        };
+        if prompt.len() > MAX_PROMPT_BYTES {
+            return Err(PromptTooLong);
+        }
+        Ok(prompt)
     }
 
     pub fn project(
@@ -307,6 +327,28 @@ efforts:
         assert_eq!(targets.effort("на низком"), Some("low"));
         assert_eq!(targets.effort("серьёзно"), Some("high"));
         assert_eq!(targets.effort("как-нибудь"), None);
+    }
+
+    #[test]
+    fn a_worker_prompt_carries_the_rules_once() {
+        let file = format!("{FILE}prompt_rules: |\n  Rules:\n  no deploys\n");
+        let targets = BbTargets::parse(file.as_bytes()).expect("targets");
+        let prompt = targets.worker_prompt("fix it").expect("prompt");
+        assert_eq!(prompt, "fix it\n\nRules:\nno deploys");
+        assert_eq!(targets.worker_prompt(&prompt), Ok(prompt.clone()));
+        assert_eq!(
+            self::targets().worker_prompt("fix it"),
+            Ok("fix it".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_size_limit_covers_the_rules() {
+        let task = "x".repeat(MAX_PROMPT_BYTES);
+        let mut targets = targets();
+        assert_eq!(targets.worker_prompt(&task), Ok(task.clone()));
+        targets.prompt_rules = "rules".to_owned();
+        assert_eq!(targets.worker_prompt(&task), Err(PromptTooLong));
     }
 
     #[test]

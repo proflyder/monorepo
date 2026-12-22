@@ -466,10 +466,13 @@ targets:
     title_prefix: "Голос"
   - project: proj_work
     aliases: ["работа"]
+prompt_rules: |
+  Правила: без деплоя.
 "#;
 
 #[derive(Default)]
 struct ContractBb {
+    spawns: Mutex<Vec<SpawnRequest>>,
     targets: Mutex<Option<Targets>>,
     status: Mutex<StatusResult>,
     status_error: Mutex<Option<BbError>>,
@@ -565,8 +568,9 @@ impl BbApi for ContractBb {
         })
     }
 
-    fn spawn(&self, _request: SpawnRequest) -> BbFuture<'_, Result<SpawnResult, BbError>> {
+    fn spawn(&self, request: SpawnRequest) -> BbFuture<'_, Result<SpawnResult, BbError>> {
         Box::pin(async move {
+            self.spawns.lock().expect("bb").push(request);
             if let Some(error) = self.spawn_error.lock().expect("bb").clone() {
                 return Err(error);
             }
@@ -1156,9 +1160,8 @@ fn build_deps(catalog: Arc<Catalog>, world: &Arc<World>) -> Arc<Deps> {
     })
 }
 
-fn tools_router(scenario: &str, worlds: &Worlds) -> Router {
-    let catalog = Arc::new(Catalog::parse(CONTRACT_CATALOG).expect("catalog"));
-    let world = Arc::new(World {
+fn new_world() -> Arc<World> {
+    Arc::new(World {
         prom: Arc::new(FakeProm::new()),
         alerts: Arc::new(FakeAlerts::new()),
         loki: Arc::new(FakeLoki::default()),
@@ -1167,7 +1170,12 @@ fn tools_router(scenario: &str, worlds: &Worlds) -> Router {
         clock: Arc::new(FakeClock::new()),
         log_byte_cap: Arc::new(std::sync::atomic::AtomicUsize::new(64 << 10)),
         bb: Arc::new(ContractBb::new()),
-    });
+    })
+}
+
+fn tools_router(scenario: &str, worlds: &Worlds) -> Router {
+    let catalog = Arc::new(Catalog::parse(CONTRACT_CATALOG).expect("catalog"));
+    let world = new_world();
     seed(scenario, &world);
     worlds
         .lock()
@@ -1412,4 +1420,37 @@ async fn plugin_turn_results_decode_without_text() {
         assert_eq!(turn.text, text);
         assert_eq!(turn.spoken, None);
     }
+}
+
+#[tokio::test]
+async fn a_confirmed_spawn_sends_the_task_with_the_worker_rules() {
+    let world = new_world();
+    *world.bb.spawn_result.lock().expect("bb") = SpawnResult {
+        thread_id: "thr_1".to_owned(),
+        ..SpawnResult::default()
+    };
+    let catalog = Arc::new(Catalog::parse(CONTRACT_CATALOG).expect("catalog"));
+    let group = mcp_gateway::tools::bb::BbActGroup::new(build_deps(catalog, &world));
+    let question = group
+        .call(
+            "bb_prepare_spawn",
+            serde_json::json!({ "project": "стан лэб", "task": "почини тесты" }),
+        )
+        .await
+        .expect("prepare");
+    assert_eq!(
+        question.speech,
+        "Запустить агента в Station Lab: почини тесты. Подтверждаете?"
+    );
+    assert!(!format!("{question:?}").contains("Правила"));
+    assert!(world.bb.spawns.lock().expect("bb").is_empty());
+
+    group
+        .call("bb_confirm", serde_json::json!({}))
+        .await
+        .expect("confirm");
+    let spawns = world.bb.spawns.lock().expect("bb");
+    assert_eq!(spawns.len(), 1);
+    assert_eq!(spawns[0].prompt, "почини тесты\n\nПравила: без деплоя.");
+    assert_eq!(spawns[0].title, "Голос: почини тесты");
 }
