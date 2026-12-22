@@ -47,15 +47,15 @@ fn files_of_other_versions_are_left_alone_until_the_project_is_removed() {
     let version = bytes
         .windows(4)
         .take(16)
-        .position(|part| part == 2_u32.to_le_bytes())
+        .position(|part| part == 3_u32.to_le_bytes())
         .unwrap();
     foreign_header[version] = 99;
     let foreign = [
-        (name.replace("-f2-", "-f9-"), b"newer format".to_vec()),
-        (name.replace("-f2-", "-f1-"), bytes.clone()),
+        (name.replace("-f3-", "-f9-"), b"newer format".to_vec()),
+        (name.replace("-f3-", "-f1-"), bytes.clone()),
         (name.replace("-t1-", "-t0-"), bytes),
         (
-            name.replace("-g1.seg", "-g3.tmp").replace("-f2-", "-f9-"),
+            name.replace("-g1.seg", "-g3.tmp").replace("-f3-", "-f9-"),
             b"building".to_vec(),
         ),
     ];

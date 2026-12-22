@@ -353,6 +353,19 @@ impl Code {
     }
 }
 
+pub(crate) const NAME_MARK: u8 = 1;
+const MAX_NAME: usize = 120;
+
+pub(crate) fn name_term(name: &[u8], term: &mut Vec<u8>) -> bool {
+    if name.is_empty() || name.len() > MAX_NAME || std::str::from_utf8(name).is_err() {
+        return false;
+    }
+    term.clear();
+    term.push(NAME_MARK);
+    term.extend_from_slice(name);
+    true
+}
+
 #[derive(Default)]
 pub(crate) struct Chunker {
     word: Vec<u8>,
@@ -435,12 +448,83 @@ impl Query {
     }
 
     #[must_use]
+    pub fn all(queries: &[Self]) -> Self {
+        let mut terms: Vec<Box<[u8]>> = Vec::new();
+        for term in queries.iter().flat_map(|query| &query.terms) {
+            if !terms.contains(term) {
+                terms.push(term.clone());
+            }
+        }
+        Self { terms }
+    }
+
+    #[must_use]
+    pub fn exact(name: &str) -> Self {
+        let stems = Stems::new();
+        let mut terms: Vec<Box<[u8]>> = Vec::new();
+        words(name.as_bytes(), &mut Vec::new(), |word| {
+            terms.push(stems.stem(word).into());
+        });
+        terms.sort_unstable();
+        terms.dedup();
+        Self { terms }
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.terms.len()
+    }
+
+    #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.terms.is_empty()
     }
 
     pub(crate) fn terms(&self) -> &[Box<[u8]>] {
         &self.terms
+    }
+}
+
+pub struct Counter<'a> {
+    query: &'a Query,
+    stems: Stems,
+    known: Interner,
+    slots: Vec<Option<usize>>,
+    word: Vec<u8>,
+}
+
+impl<'a> Counter<'a> {
+    #[must_use]
+    pub fn new(query: &'a Query) -> Self {
+        Self {
+            query,
+            stems: Stems::new(),
+            known: Interner::default(),
+            slots: Vec::new(),
+            word: Vec::new(),
+        }
+    }
+
+    pub fn count(&mut self, text: &[u8], counts: &mut Vec<u32>) {
+        let Self {
+            query,
+            stems,
+            known,
+            slots,
+            word,
+        } = self;
+        counts.clear();
+        counts.resize(query.terms.len(), 0);
+        words(text, word, |word| {
+            let (id, is_new) = known.intern(word);
+            if is_new {
+                let stem = stems.stem(word);
+                slots.push(query.terms.iter().position(|term| **term == *stem));
+            }
+            if let Some(slot) = slots[id as usize] {
+                counts[slot] += 1;
+            }
+        });
     }
 }
 

@@ -77,9 +77,9 @@ fn run_search(source: &Source, path: &Path, query: &str) -> Outcome<()> {
     let fresh = Instant::now();
     let delta = Delta::build(source, segment.as_ref(), changes, &query)?;
     let merged = Instant::now();
-    let postings = Postings::read(segment.as_ref(), &query)?;
+    let postings = Postings::read(segment.as_ref(), &delta, &query)?;
     let decoded = Instant::now();
-    let ranked = top_files(segment.as_ref(), &delta, postings, &[10], |_| Some(0));
+    let ranked = top_files(segment.as_ref(), &delta, &postings, &[10], |_| Some(0));
     let done = Instant::now();
     report("open", opened - start);
     report("freshness", fresh - opened);

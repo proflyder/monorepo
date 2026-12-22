@@ -2,20 +2,24 @@ mod admin;
 mod checks;
 
 use std::io::{ErrorKind, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use code_index_core::{Error, Query, Source, WorkingCopy};
+use code_index_core::{Error, Query, Segment, Source, WorkingCopy};
 
+use crate::answer::{self, Answer};
+use crate::context;
 use crate::failure::{FAILED, Failure, Result};
 use crate::home::Home;
-use crate::indexer::{self, CopyState, Index, REBUILD_COMMAND, Threads};
+use crate::indexer::{self, CopyState, Index, REBUILD_COMMAND, Threads, Work};
 use crate::registry::{Project, ProjectId, Registry};
 use crate::render;
 use crate::search::{Request, Results, path_filter, search};
+use crate::show;
 
 const MAX_LIMIT: u16 = 100;
+const NO_WORDS: &str = "the query has no words of 2 to 40 letters or digits; use rg for symbols";
 const EXIT_CODES: &str = "Exit codes:
   0  success, also when nothing was found
   2  wrong arguments
@@ -60,6 +64,26 @@ working copy. Edited, new and deleted files are taken into account. Output is li
   code-index search wake word --project my-project --json"
     )]
     Search(SearchArgs),
+    #[command(
+        about = "Print the code that answers one to four queries, with what it uses and who uses it",
+        long_about = "Print the best functions and types for one to four quoted queries in full, with \
+line numbers, the outline of their files, where used names are defined and who uses the shown ones. \
+Each query should cover a different part of the question. Output is limited to 21,000 bytes.",
+        after_help = "Examples:
+  code-index context \"claim expired lease\" \"retry backoff limit\"
+  code-index context \"wake word threshold\" --path 'projects/station/**'"
+    )]
+    Context(ContextArgs),
+    #[command(
+        about = "Print definitions, line ranges or file outlines, many in one call",
+        long_about = "Print definitions, line ranges or files, many in one call. A file over 220 \
+lines is printed as an outline. Paths are relative to the root of the working copy or to the current \
+directory. Output is limited to 21,000 bytes; what did not fit is listed as the next command.",
+        after_help = "Examples:
+  code-index show claim_due store.rs:Lease src/api.rs:40-90
+  code-index show src/api.rs:120 src/store.rs"
+    )]
+    Show(ShowArgs),
     #[command(subcommand, about = "Register, inspect and change projects")]
     Project(ProjectCommand),
     #[command(
@@ -111,6 +135,46 @@ struct SearchArgs {
     limit: u16,
     #[arg(long, help = "Print one JSON object instead of text")]
     json: bool,
+}
+
+#[derive(Args)]
+struct ContextArgs {
+    #[arg(
+        required = true,
+        value_name = "QUERY",
+        help = "Quoted queries of 3 to 8 words the code itself would use"
+    )]
+    queries: Vec<String>,
+    #[arg(
+        long,
+        value_name = "ID",
+        help = "Use this project from any directory (its main working copy unless you are in another)"
+    )]
+    project: Option<ProjectId>,
+    #[arg(
+        long,
+        value_name = "GLOB",
+        help = "Only paths matching this .gitignore-style glob, for example 'src/**' or '*.rs'"
+    )]
+    path: Option<String>,
+    #[arg(long, help = "Print one JSON object instead of text")]
+    json: bool,
+}
+
+#[derive(Args)]
+struct ShowArgs {
+    #[arg(
+        required = true,
+        value_name = "PLACE",
+        help = "name, path:name, path:from-to, path:line (the definition around it) or path"
+    )]
+    places: Vec<String>,
+    #[arg(
+        long,
+        value_name = "ID",
+        help = "Use this project from any directory (its main working copy unless you are in another)"
+    )]
+    project: Option<ProjectId>,
 }
 
 #[derive(Args)]
@@ -196,7 +260,7 @@ pub fn run() -> ExitCode {
     match execute(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
-            note(&failure.message);
+            failure.message.lines().for_each(note);
             ExitCode::from(failure.code)
         }
     }
@@ -207,6 +271,8 @@ fn execute(cli: Cli) -> Result<()> {
     let home = Home::find();
     match cli.command {
         Command::Search(arguments) => run_search(&home?, threads, &arguments),
+        Command::Context(arguments) => run_context(&home?, threads, &arguments),
+        Command::Show(arguments) => run_show(&home?, threads, arguments),
         Command::Project(command) => admin::run(&home?, threads, command),
         Command::Prune { dry_run } => checks::prune(&home?, dry_run),
         Command::Doctor => checks::doctor(home),
@@ -226,32 +292,122 @@ fn run_search(home: &Home, threads: Threads, arguments: &SearchArgs) -> Result<(
         limit: arguments.limit.into(),
     };
     if request.query.is_empty() {
-        return Err(Failure::usage(
-            "the query has no words of 2 to 40 letters or digits; use rg for symbols",
-        ));
+        return Err(Failure::usage(NO_WORDS));
     }
+    ask(
+        home,
+        threads,
+        arguments.project.as_ref(),
+        |source, segment, _| {
+            let (Results { found, git_failure }, work) = search(source, segment, &request)?;
+            Ok(((found, git_failure), work))
+        },
+        |id, root, found| {
+            print(&if arguments.json {
+                render::json(id.as_str(), root, found)
+            } else {
+                render::text(found)
+            })
+        },
+    )
+}
+
+fn run_context(home: &Home, threads: Threads, arguments: &ContextArgs) -> Result<()> {
+    let paths = arguments.path.as_deref().map(path_filter).transpose()?;
+    let request = context::Request::new(&arguments.queries, paths);
+    if request.is_empty() {
+        return Err(Failure::usage(NO_WORDS));
+    }
+    ask(
+        home,
+        threads,
+        arguments.project.as_ref(),
+        |source, segment, id| {
+            let print = |answer: &Answer| {
+                if arguments.json {
+                    answer.json(id.as_str(), source.root())
+                } else if *answer == Answer::default() {
+                    render::NOTHING.to_owned()
+                } else {
+                    answer.print()
+                }
+            };
+            let mut budget = answer::MAX_BYTES;
+            let ((mut answer, git_failure), work) =
+                context::context(source, segment, &request, budget)?;
+            let mut text = print(&answer);
+            if text.len() > answer::MAX_BYTES {
+                budget = budget * answer::MAX_BYTES / text.len() * 97 / 100;
+                (answer, _) = context::context(source, segment, &request, budget)?.0;
+                text = print(&answer);
+            }
+            while text.len() > answer::MAX_BYTES && answer.shrink() {
+                text = print(&answer);
+            }
+            Ok(((text, git_failure), work))
+        },
+        |_, _, text| print(&text),
+    )
+}
+
+fn run_show(home: &Home, threads: Threads, arguments: ShowArgs) -> Result<()> {
+    let here = std::env::current_dir()
+        .and_then(|here| here.canonicalize())
+        .map_err(|error| Failure::failed(format!("no current directory: {error}")))?;
+    let mut request = show::Request {
+        names: arguments.places,
+        root: PathBuf::new(),
+        here,
+    };
+    ask(
+        home,
+        threads,
+        arguments.project.as_ref(),
+        |source, segment, _| {
+            source.root().clone_into(&mut request.root);
+            let (mut shows, work) = show::show(source, segment, &request)?;
+            let git_failure = shows.git_failure.take();
+            Ok(((shows, git_failure), work))
+        },
+        |_, _, shows| {
+            if shows.text.is_empty() {
+                return Err(Failure::failed(shows.notes.join("\n")));
+            }
+            print(&shows.text)
+        },
+    )
+}
+
+fn ask<T: Send>(
+    home: &Home,
+    threads: Threads,
+    wanted: Option<&ProjectId>,
+    mut question: impl FnMut(
+        &Source,
+        Option<&Segment>,
+        &ProjectId,
+    ) -> code_index_core::Result<((T, Option<String>), Work)>
+    + Send,
+    finish: impl FnOnce(&ProjectId, &Path, T) -> Result<()>,
+) -> Result<()> {
     let registry = Registry::load(home)?;
-    let (id, project, root) = choose(&registry, arguments.project.as_ref())?;
+    let (id, project, root) = choose(&registry, wanted)?;
     let source = Source::open(&root, &indexer::options(project))?;
     let index = Index::new(home, id, project, root, threads)?;
     let pool = threads.search_pool()?;
-    let answer = index.ask(|segment| pool.install(|| search(&source, segment, &request)))?;
+    let answer = index.ask(|segment| pool.install(|| question(&source, segment, id)))?;
     if let Some(reason) = &answer.memory_reason {
         note(&format!(
             "note: the index cannot be written ({reason}); searched in memory, which is slower"
         ));
     }
-    let Results { found, git_failure } = answer.value;
+    let (value, git_failure) = answer.value;
     if let Some(reason) = git_failure {
         note(&format!(
             "warning: git failed ({reason}); searched with its last known file list, so ignored files added to git since may be missing"
         ));
     }
-    print(&if arguments.json {
-        render::json(id.as_str(), &index.root, found)
-    } else {
-        render::text(found)
-    })?;
+    finish(id, &index.root, value)?;
     if let Some(known) = answer.stale_after {
         index.rebuild_in_background(known);
     }

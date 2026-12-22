@@ -148,8 +148,8 @@ pub(super) fn search_changes(
 ) -> Vec<FileHit> {
     let query = Query::new(text);
     let delta = Delta::build(source, segment, changes, &query).unwrap();
-    let postings = Postings::read(segment, &query).unwrap();
-    let mut ranked = top_files(segment, &delta, postings, &[limit], |_| Some(0));
+    let postings = Postings::read(segment, &delta, &query).unwrap();
+    let mut ranked = top_files(segment, &delta, &postings, &[limit], |_| Some(0));
     ranked.groups.remove(0)
 }
 
@@ -172,8 +172,8 @@ pub(super) fn search_files(source: &Source, segment: Option<&Segment>, text: &st
     let query = Query::new(text);
     let changes = source.changes(segment).unwrap();
     let delta = Delta::build(source, segment, changes, &query).unwrap();
-    let postings = Postings::read(segment, &query).unwrap();
-    top_files(segment, &delta, postings, &[5, EVERYTHING], |path| {
+    let postings = Postings::read(segment, &delta, &query).unwrap();
+    top_files(segment, &delta, &postings, &[5, EVERYTHING], |path| {
         Some(usize::from(
             Path::new(path)
                 .extension()

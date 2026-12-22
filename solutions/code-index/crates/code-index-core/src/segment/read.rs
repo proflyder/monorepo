@@ -10,7 +10,7 @@ use super::codec::{
 };
 use crate::error::{Error, Result};
 use crate::source::{Fingerprint, Rules};
-use crate::text::Code;
+use crate::text::{Code, NAME_MARK};
 
 #[derive(Debug)]
 pub struct Segment {
@@ -187,12 +187,44 @@ impl Segment {
         corrupt_unless(input.is_empty(), "postings")
     }
 
+    pub(crate) fn names(&self, mut emit: impl FnMut(&str)) -> Result<()> {
+        let end = partition(self.terms.count, |block| {
+            self.terms.name_bytes(block)[0] <= NAME_MARK
+        });
+        for block in 0..end {
+            self.read_block(block, |name, _, _| {
+                if let Some((&NAME_MARK, name)) = name.split_first()
+                    && let Ok(name) = std::str::from_utf8(name)
+                {
+                    emit(name);
+                }
+                true
+            })?;
+        }
+        Ok(())
+    }
+
     fn find_term(&self, term: &[u8]) -> Result<Option<(u32, Span)>> {
         let block = match self.terms.find(term) {
             Ok(block) => block,
             Err(0) => return Ok(None),
             Err(next) => next - 1,
         };
+        let mut found = None;
+        self.read_block(block, |name, documents, span| {
+            if name == term {
+                found = Some((documents, span));
+            }
+            name < term
+        })?;
+        Ok(found)
+    }
+
+    fn read_block(
+        &self,
+        block: u32,
+        mut goes_on: impl FnMut(&[u8], u32, Span) -> bool,
+    ) -> Result<()> {
         let row = self.terms.row(block);
         let start = u64::from(u32_at(row, 4));
         let end = if block + 1 < self.terms.count {
@@ -218,17 +250,14 @@ impl Segment {
             }
             is_first = false;
             let (documents, length) = (input.varint()?, input.varint()?.into());
-            if name == term {
-                return Ok(Some((documents, Span { offset, length })));
-            }
-            if name.as_slice() > term {
-                return Ok(None);
+            if !goes_on(&name, documents, Span { offset, length }) {
+                return Ok(());
             }
             offset = offset
                 .checked_add(length)
                 .ok_or(Error::Corrupt("dictionary"))?;
         }
-        Ok(None)
+        Ok(())
     }
 
     fn section(&self, section: Section) -> Result<Vec<u8>> {

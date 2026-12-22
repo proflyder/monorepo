@@ -34,10 +34,10 @@ fn read(path: &Path, bytes: &[u8]) -> Result<Vec<FileHit>> {
     std::fs::write(path, bytes).unwrap();
     let segment = Segment::open(path)?;
     let query = crate::Query::new(QUERY);
-    let postings = crate::Postings::read(Some(&segment), &query)?;
     let delta = crate::Delta::default();
+    let postings = crate::Postings::read(Some(&segment), &delta, &query)?;
     let limits = [EVERYTHING];
-    let mut ranked = crate::top_files(Some(&segment), &delta, postings, &limits, |_| Some(0));
+    let mut ranked = crate::top_files(Some(&segment), &delta, &postings, &limits, |_| Some(0));
     Ok(ranked.groups.remove(0))
 }
 
@@ -107,7 +107,7 @@ fn other_versions_are_reported_and_left_alone() {
     let path = repo.outside().join("newer");
     assert!(matches!(
         read(&path, &bytes),
-        Err(Error::Version { format: 3, .. })
+        Err(Error::Version { format: 4, .. })
     ));
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }

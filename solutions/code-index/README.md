@@ -1,10 +1,12 @@
 # code-index
 
 Code search over registered git projects: words in, ranked `path:line` out. No
-daemon and no network. Installation and the agent skill do not exist yet.
+daemon and no network. Two more commands print the code itself, so an agent needs
+fewer reading steps. The program is not installed anywhere yet; the agent skill is
+`.claude/skills/code-search/`.
 
 `crates/code-index` is the command-line program, `crates/code-index-core` the
-library: segment file, freshness, ranking.
+library: segment file, freshness, ranking, splitting files into definitions.
 
 ## Using the program
 
@@ -12,6 +14,8 @@ library: segment file, freshness, ranking.
 code-index project add ~/src/shop --exclude 'vendor/**'
 cd ~/src/shop && code-index search expired lease returned to queue
 code-index search retry backoff --path 'solutions/scheduler/**' --json
+code-index context "claim expired lease" "retry backoff attempts"
+code-index show claim_due store.rs:Lease src/api.rs:40-90 src/api.rs:120 src/api.rs
 code-index project refresh shop
 code-index doctor
 ```
@@ -27,6 +31,17 @@ code-index doctor
   on top of that limit. With `--path`, `--limit` applies to each group instead.
 - Question words such as "how", "where" and "the" (English and Russian) are ignored
   unless the query has nothing else.
+- `context` prints up to 5 files with their best blocks, the outline of the rest of
+  each file, "Defined elsewhere, used above", "Used at", other files, tests and
+  documents. `show` prints what it is asked for, each line once, then the same two
+  lists. Both stop at 21,000 bytes; `show` ends with a ready `Next: show ...` line if
+  something did not fit.
+- Leading spaces are halved in files indented by 4, and blank lines are skipped.
+  Line numbers are always the real ones.
+- `show` takes paths from the root, from the current directory, or the unique end of
+  a path (`store.rs`). Only indexed files are shown, so `secrets/` stays closed. An
+  argument that is not found gives one line with the closest name or path; the exit
+  code is 4 only when nothing at all was shown.
 - Exit codes: 0 success or nothing found, 2 wrong arguments, 3 not registered,
   4 failure. Code 3 names no registration command on purpose: agents read it, and
   the owner decides what gets indexed.
@@ -95,12 +110,13 @@ let segment = Segment::open(file)?;
 let query = Query::new("expired lease queue");
 let changes = source.changes(Some(&segment))?;
 let delta = Delta::build(&source, Some(&segment), changes, &query)?;
-let postings = Postings::read(Some(&segment), &query)?;
-let ranked = top_files(Some(&segment), &delta, postings, &[10], |_| Some(0));
+let postings = Postings::read(Some(&segment), &delta, &query)?;
+let ranked = top_files(Some(&segment), &delta, &postings, &[10], |_| Some(0));
 ```
 
 The closure puts a path into one of the groups, each with its own limit, or skips
-it. `Lines` picks the lines to show.
+it. `Lines` picks the lines to show. `Page` splits one file into definitions and
+blocks; `Symbols` finds the files that define or mention a name.
 
 Rules for the caller:
 
@@ -131,18 +147,19 @@ peak memory from `/usr/bin/time`.
 
 Apple M3 Pro, 12 cores, warm cache, load average 8 to 15, corpus 7161de2f. The
 large corpus is nine copies of it in one repository (38,826 files). Rows marked *
-are from format 1 at load 5 to 8 and were not repeated for format 2.
+are from format 1 at load 5 to 8 and were not repeated since. Build and segment size
+are for format 3 at load 9 to 17; format 2 measured in the same run is in brackets.
 
 | p95 | 4,314 files | 38,826 files |
 |---|---|---|
-| build | 137 ms, 17.2 MB | 919 ms, 76 MB |
+| build | 203 ms, 18.9 MB (187 ms, 18.6 MB) | 1.24 s, 91 MB (1.11 s, 80 MB) |
 | search | 3.8 ms, 2.9 MB | 30 ms, 10.2 MB |
 | ten searches at once | 56 ms | 524 ms |
 | full walk instead of fingerprints * | 63 ms | 442 ms |
 | search after 20 edits * | 6 ms | |
 | same, edits staged in git * | 37 ms | |
 | fresh checkout indexed within 2 s * | 88 ms | |
-| segment size | 2.6 MB | 21.4 MB |
+| segment size | 3.09 MB (2.59 MB) | 22.7 MB (21.4 MB) |
 
 The program itself, release profile, whole process including its start (about
 5 ms here); same machine and corpora:
@@ -151,11 +168,17 @@ The program itself, release profile, whole process including its start (about
 |---|---|---|
 | search | 13 / 14 ms, 3.9 MB | 42 / 43 ms, 10.8 MB |
 | ten searches at once | 48 / 59 ms | 529 / 558 ms |
+| `context`, four queries | 20 / 23 ms, 7.8 MB | 72 / 81 ms, 19.6 MB |
+| `show`, six arguments | 17 / 19 ms, 4.3 MB | 52 / 55 ms, 10.8 MB |
+| ten `context` at once | 69 / 75 ms | 418 / 452 ms |
 | first search with build * | 149 / 152 ms, 18.4 MB | 0.96 / 1.65 s, 79 MB |
 | search that starts a rebuild (230 and 2,000 edited files) * | 15 / 17 ms | 344 / 382 ms |
 | same, rebuilding before exit * | 158 / 528 ms | 1.28 / 1.28 s |
 
-The binary is 3.8 MB, 2.7 MB stripped.
+`context` and `show` ran at load 9 on the small corpus and about 34 on the large one.
+At load 40 `context` on the small corpus reached 50 / 162 ms.
+
+The binary is 4.5 MB.
 
 ## Code notes
 
@@ -187,6 +210,37 @@ The binary is 3.8 MB, 2.7 MB stripped.
 - Control, zero-width and text-direction characters are removed from everything
   printed, error messages included.
 
+### Context and show
+
+- The file score of `context` is the best over the queries, each list divided by its
+  top score. A block scores BM25 over its own text, plus 0.8 of the rarity of the
+  query words in its name, times 0.35 plus the file score. Blocks under a third of
+  the best one are dropped, bodies get 68% of the limit and one file 62% of that.
+- A block over 110 lines is cut to 56 lines around its best line.
+- Text and line numbers come from one read of the file during the call. The index only
+  says which files to read.
+- "Defined elsewhere" lists module or class level definitions only. An imported name
+  goes to the file that matches the import best. Without an import, a name must be in
+  the same directory, or be compound (`claim_due`, `LeaseRow`) and share two leading
+  directories; a function must also be called in the shown code. Names bound there by
+  `let` or as a parameter are skipped.
+- "Used at" reads at most 60 files per name, nearest first. The files come from the
+  postings of the words the name consists of.
+- If JSON does not fit, the answer is computed again with a smaller budget.
+
+### Splitting a file
+
+- There is no parser. A small lexer knows strings, comments, character literals and
+  regular expressions of each language and gives the bracket depth of every line.
+  When brackets or quotes do not balance, the file is split by indentation instead.
+  All 2,151 Rust, Kotlin, JS/TS, Python, C and proto files here balance.
+- A container over 70 lines gives its members and its header, a smaller one is a block
+  itself. Files with fewer than two definitions, and long stretches of top-level
+  code in scripts, give windows of 25 lines every 20.
+- YAML splits into documents, or keys and named list items; TOML into tables.
+- In Rust everything under `#[cfg(test)]` or `#[test]` is a test and is left out of
+  `context`.
+
 ### Segment file
 
 Little-endian. A fixed header (signature, format and word-rule versions, counts,
@@ -203,6 +257,9 @@ the checksum table.
 | TermIndex | first word of every block of 32, block offset, postings offset |
 | Terms | the other words of each block, with the prefix shared with the previous word cut |
 
+- Names of definitions are dictionary words too, stored as they are after a `0x01`
+  byte, with the chunk that holds the definition. They need no section of their own.
+  The line is found in the file at question time.
 - Checksums cover 16 KB pages of each section, so a search verifies what it reads
   without loading all postings. Decoding still checks every bound: a checksum
   protects against damage, and a bad file must never cause a panic.
@@ -272,6 +329,7 @@ Small and large corpus; memory is the peak.
 | Blocks of 16 or 64 | within 1% in size and memory | rejected |
 | Count folded into the gap | postings -19% / -17%; decoding 0.5 to 2 ns per posting slower | kept |
 | Bit packing, blocks of 128 | postings another -7% / -6%, decoding 1.4 / 2.3 times slower | rejected |
+| Names of definitions in the dictionary | segment +19% / +6%, build time +7% / +9%; `context` 18 ms instead of 805 ms without them on the small corpus | kept |
 | Sorted runs, 8 per thread, and the 4-thread walk | build memory -22% / -32%, time +5% / +10% | kept |
 
 ### Exclusions

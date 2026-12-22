@@ -3,7 +3,7 @@ use xxhash_rust::xxh3::xxh3_64;
 use crate::error::{Error, Result};
 use crate::text::{self, Code};
 
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 pub(super) const PAGE_BYTES: usize = 16 * 1024;
 pub(super) const MAGIC: [u8; 8] = *b"CODEIDX\0";
 pub(super) const DICT_BLOCK: usize = 32;

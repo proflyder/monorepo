@@ -4,8 +4,9 @@ use rayon::prelude::*;
 
 use super::codec::{Reader, put_name, put_posting, put_varint};
 use crate::error::{Error, Result};
+use crate::page;
 use crate::source::{Clock, Content, Fingerprint, Source};
-use crate::text::{Chunker, Code, Interner, Stems};
+use crate::text::{CHUNK_STEP, Chunker, Code, Interner, Stems, name_term};
 
 const MIN_PART_FILES: usize = 64;
 const PARTS_PER_THREAD: usize = 8;
@@ -73,6 +74,8 @@ struct Scratch {
     terms: Interner,
     lists: Vec<List>,
     counter: Counter,
+    names: Vec<(u32, u32)>,
+    name: Vec<u8>,
 }
 
 impl Scratch {
@@ -86,6 +89,8 @@ impl Scratch {
             terms: Interner::default(),
             lists: Vec::new(),
             counter: Counter::default(),
+            names: Vec::new(),
+            name: Vec::new(),
         }
     }
 
@@ -99,6 +104,8 @@ impl Scratch {
             terms,
             lists,
             counter,
+            names,
+            name,
         } = self;
         chunker.read(path, text, |word| {
             let (id, is_new) = words.intern(word);
@@ -107,16 +114,27 @@ impl Scratch {
             }
             term_of[id as usize]
         });
+        names.clear();
+        page::names(path, text, |line, found| {
+            if name_term(found, name) {
+                names.push((line as u32 / CHUNK_STEP, terms.intern(name).0));
+            }
+        });
         if lists.len() < terms.len() {
             lists.resize_with(terms.len(), List::default);
             counter.codes.resize(terms.len(), Code::default());
         }
-        for chunk in chunker.chunks() {
+        let last = chunker.chunks().count().saturating_sub(1) as u32;
+        let mut names = names.iter().peekable();
+        for (step, chunk) in (0..).zip(chunker.chunks()) {
             for &term in chunk.path {
                 counter.code(term).add_path();
             }
             for &term in chunk.body {
                 counter.code(term).add_word();
+            }
+            while let Some((_, term)) = names.next_if(|(at, _)| (*at).min(last) <= step) {
+                counter.code(*term).add_word();
             }
             let document = lengths.len() as u32;
             for term in counter.touched.drain(..) {

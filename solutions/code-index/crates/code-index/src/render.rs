@@ -10,7 +10,7 @@ const MIN_CODE: usize = 5;
 const SCHEMA_VERSION: u32 = 1;
 const CUT: &str =
     "Output cut at 4 KB. To narrow it, add rarer words, use --path <glob> or a smaller --limit.\n";
-const NOTHING: &str =
+pub const NOTHING: &str =
     "Nothing found. Try other words for the same thing, a wider --path, or rg for exact text.\n";
 
 #[derive(Serialize)]
@@ -38,7 +38,7 @@ pub fn clean_line(line: &[u8]) -> String {
     text.trim().to_owned()
 }
 
-fn visible(char: char) -> Option<char> {
+pub fn visible(char: char) -> Option<char> {
     match char {
         '\t' => Some(' '),
         '\u{ad}'

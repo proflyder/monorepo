@@ -83,11 +83,8 @@ fn search_once(
     segment: Option<&Segment>,
     request: &Request,
 ) -> Result<(Vec<Option<Found>>, Option<String>, Work)> {
-    let mut changes = source.changes(segment)?;
-    let git_failure = changes.git_failure.take();
-    let has_slow_check = git_failure.is_none() && (changes.walked || changes.asked_git);
-    let delta = Delta::build(source, segment, changes, &request.query)?;
-    let postings = Postings::read(segment, &request.query)?;
+    let (delta, git_failure, work) = prepare(source, segment, &request.query)?;
+    let postings = Postings::read(segment, &delta, &request.query)?;
     let cap = |most: usize| {
         if request.paths.is_some() {
             request.limit
@@ -96,22 +93,14 @@ fn search_once(
         }
     };
     let limits = [request.limit, cap(MAX_TESTS), cap(MAX_DOCUMENTS)];
-    let Ranked { groups, rarity } = top_files(segment, &delta, postings, &limits, |path| {
+    let Ranked { groups } = top_files(segment, &delta, &postings, &limits, |path| {
         let is_wanted = request
             .paths
             .as_ref()
             .is_none_or(|paths| !paths.matched(path, false).is_ignore());
         is_wanted.then(|| kind_of(path) as usize)
     });
-    let work = Work {
-        files: segment.map_or(0, Segment::file_count) as usize,
-        changed: delta.changed_files(),
-        rechecked: delta.rechecked_files(),
-        has_new_options: segment.is_some_and(|segment| segment.rules_hash() != source.rules_hash()),
-        has_slow_check,
-    };
-
-    let mut lines = Lines::new(&request.query, &rarity);
+    let mut lines = Lines::new(&request.query, postings.rarity());
     let mut text = Vec::new();
     let mut found = Vec::new();
     for (kind, files) in [Kind::Code, Kind::Test, Kind::Document]
@@ -123,6 +112,25 @@ fn search_once(
         }
     }
     Ok((found, git_failure, work))
+}
+
+pub fn prepare(
+    source: &Source,
+    segment: Option<&Segment>,
+    query: &Query,
+) -> Result<(Delta, Option<String>, Work)> {
+    let mut changes = source.changes(segment)?;
+    let git_failure = changes.git_failure.take();
+    let has_slow_check = git_failure.is_none() && (changes.walked || changes.asked_git);
+    let delta = Delta::build(source, segment, changes, query)?;
+    let work = Work {
+        files: segment.map_or(0, Segment::file_count) as usize,
+        changed: delta.changed_files(),
+        rechecked: delta.rechecked_files(),
+        has_new_options: segment.is_some_and(|segment| segment.rules_hash() != source.rules_hash()),
+        has_slow_check,
+    };
+    Ok((delta, git_failure, work))
 }
 
 fn read_lines(
