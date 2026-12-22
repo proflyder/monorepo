@@ -26,6 +26,13 @@ on:
         required: false
         default: ""
         type: string
+      macos_test:
+        description: >-
+          Optional command, run from workdir on a macOS runner with the
+          directory of the built artifact as its argument (script kind)
+        required: false
+        default: ""
+        type: string
       artifacts:
         description: Space separated artifact paths, relative to workdir (script kind)
         required: false
@@ -134,6 +141,7 @@ jobs:
       - name: Build ${{ inputs.unit }}
         env:
           BUILD_COMMAND: ${{ inputs.build }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: bash -eu -o pipefail -c "$BUILD_COMMAND"
 
       - name: Report the test and build results
@@ -196,6 +204,28 @@ jobs:
           path: ${{ steps.artifact-paths.outputs.paths }}
           if-no-files-found: error
           retention-days: ${{ inputs.retention_days }}
+
+  macos-test:
+    name: macos test / ${{ inputs.unit }}
+    needs: native
+    if: inputs.macos_test != ''
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: ${{ inputs.workdir }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ inputs.unit }}
+          path: ${{ runner.temp }}/artifact
+
+      - name: Test ${{ inputs.unit }} on macOS
+        working-directory: ${{ inputs.workdir }}
+        env:
+          TEST_COMMAND: ${{ inputs.macos_test }}
+        run: bash -eu -o pipefail -c "$TEST_COMMAND \"\$1\"" -- "$RUNNER_TEMP/artifact"
 
   pulsar-build:
     name: native / pulsar-build (${{ matrix.arch }})

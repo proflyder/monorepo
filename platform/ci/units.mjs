@@ -151,6 +151,28 @@ export const config = {
       },
     },
     {
+      id: "code-index-release",
+      platform: "native",
+      title: "solutions/code-index (macOS arm64 and static Linux x86_64 programs, install script)",
+      paths: ["solutions/code-index/**", "platform/bazel/zig/**", "MODULE.bazel"],
+      bazel: {
+        roots: ["//solutions/code-index"],
+      },
+      native: {
+        workdir: "solutions/code-index",
+        kind: "script",
+        test: "./run-tests.sh",
+        macos_test: "./test-macos.sh",
+        build: "./build.sh",
+        artifacts: ["out/code-index-darwin-arm64", "out/code-index-linux-x86_64"],
+        checksums: "out/SHA256SUMS",
+        publish_script: "solutions/code-index/publish-oci.sh",
+        publish_repository: "ghcr.io/proflyder/code-index",
+        publish_tags: ["{version}", "sha-{commit12}"],
+        publish_attest_glob: "code-index-*",
+      },
+    },
+    {
       id: "health-exporter",
       platform: "bazel",
       title: "projects/home-assistant/deploy/health-exporter (runtime chart)",

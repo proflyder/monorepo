@@ -23,6 +23,7 @@ export const GROUPS = {
   pulsar: ["pulsar"],
   "logon-provider": ["logon-provider"],
   "bulb-engine": ["bulb-engine-windows"],
+  "code-index": ["code-index-release"],
 };
 
 export function isNative(unit) {
@@ -96,6 +97,7 @@ export function nativeEntry(unit) {
     workdir: unit.nativeWorkdir,
     build: unit.nativeBuild,
     test: unit.nativeTest,
+    macos_test: unit.nativeMacosTest,
     artifacts: unit.nativeArtifacts.join(" "),
     checksums: unit.nativeChecksums,
     publish_repository: unit.nativePublishRepository,
