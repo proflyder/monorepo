@@ -5,7 +5,14 @@ targets:
       - "станция лаб"
       - "стан лаб"
       - "station lab"
+      - "yandex station lab"
+      - "монорепа"
+      - "монорепо"
+      - "манарепа"
+      - "станция"
     provider: claude-code
+    model: opus
+    effort: low
     title_prefix: "Голос"
 
   - project: "${BB_PROJECT_ENGLISH_NOTES}"
@@ -15,4 +22,6 @@ targets:
       - "english notes"
       - "инглиш"
     provider: claude-code
+    model: opus
+    effort: low
     title_prefix: "Инглиш"

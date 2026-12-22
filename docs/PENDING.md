@@ -21,6 +21,10 @@ improvements; P3 is acceptance and new work.
       busy runner the hub idle-flushed and sent a 2-frame packet instead of 5
       (run 50761635342). The test now runs in lockstep (feed one period, wait
       for its 10 frames). Close after a week of green CI without reruns.
+- [ ] **`pulsar/satellite:bt_ownership_test` under heavy load.** #610 fixed the
+      `supervisor did not start` race. Under extreme CPU load one run of 24
+      still failed with `test pulsar not running`: the daemon may miss the 2 s
+      wait in `station.sh`. Close after a week of green CI without reruns.
 - [ ] **Built-in HA intents: live check.** #587 closed the Russian collisions for
       music, volume and timers in the templates. Say a few of those phrases to
       the speaker and check that our intents answer.
