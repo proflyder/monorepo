@@ -1,0 +1,313 @@
+{
+  "targets": {
+    "ok": true,
+    "result": {
+      "projects": [
+        {
+          "projectId": "proj_alpha",
+          "name": "Alpha",
+          "profile": "work",
+          "policy": {
+            "providers": [
+              "codex"
+            ],
+            "machines": []
+          },
+          "machine": {
+            "hostId": "host_mac",
+            "name": "Mac",
+            "status": "connected",
+            "online": true
+          },
+          "providers": [
+            {
+              "providerId": "codex",
+              "displayName": "Codex",
+              "models": [
+                {
+                  "model": "gpt-5.2-codex",
+                  "displayName": "GPT-5.2 Codex",
+                  "defaultReasoningLevel": "medium",
+                  "reasoningLevels": [
+                    "low",
+                    "medium",
+                    "high"
+                  ]
+                },
+                {
+                  "model": "gpt-plain",
+                  "displayName": "GPT Plain",
+                  "defaultReasoningLevel": null,
+                  "reasoningLevels": [
+                    "low",
+                    "medium",
+                    "high"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "projectId": "proj_beta",
+          "name": "Beta",
+          "profile": "personal",
+          "policy": {
+            "providers": null,
+            "machines": null
+          },
+          "machine": {
+            "hostId": "host_mac",
+            "name": "Mac",
+            "status": "connected",
+            "online": true
+          },
+          "providers": [
+            {
+              "providerId": "codex",
+              "displayName": "Codex",
+              "models": [
+                {
+                  "model": "gpt-5.2-codex",
+                  "displayName": "GPT-5.2 Codex",
+                  "defaultReasoningLevel": "medium",
+                  "reasoningLevels": [
+                    "low",
+                    "medium",
+                    "high"
+                  ]
+                },
+                {
+                  "model": "gpt-plain",
+                  "displayName": "GPT Plain",
+                  "defaultReasoningLevel": null,
+                  "reasoningLevels": [
+                    "low",
+                    "medium",
+                    "high"
+                  ]
+                }
+              ]
+            },
+            {
+              "providerId": "opencode",
+              "displayName": "OpenCode",
+              "models": [
+                {
+                  "model": "opencode-go/deepseek-v4.1-flash",
+                  "displayName": "DeepSeek Flash",
+                  "defaultReasoningLevel": "low",
+                  "reasoningLevels": [
+                    "low",
+                    "medium"
+                  ]
+                }
+              ]
+            },
+            {
+              "providerId": "claude-code",
+              "displayName": "Claude Code",
+              "models": [
+                {
+                  "model": "claude-sonnet",
+                  "displayName": "Claude Sonnet",
+                  "defaultReasoningLevel": "high",
+                  "reasoningLevels": [
+                    "low",
+                    "high"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "projectId": "proj_delta",
+          "name": "Delta",
+          "profile": "work",
+          "policy": {
+            "providers": [
+              "codex"
+            ],
+            "machines": []
+          },
+          "machine": null,
+          "providers": []
+        },
+        {
+          "projectId": "proj_gamma",
+          "name": "Gamma",
+          "profile": "work",
+          "policy": {
+            "providers": [
+              "codex"
+            ],
+            "machines": []
+          },
+          "machine": {
+            "hostId": "host_off",
+            "name": "Offline",
+            "status": "disconnected",
+            "online": false
+          },
+          "providers": []
+        }
+      ],
+      "speech": "Доступно проектов: 4."
+    },
+    "speech": "Доступно проектов: 4."
+  },
+  "validate_spawn": {
+    "ok": true,
+    "result": {
+      "projectId": "proj_beta",
+      "profile": "personal",
+      "providerId": "claude-code",
+      "model": "claude-sonnet",
+      "reasoningLevel": "low",
+      "machine": {
+        "hostId": "host_mac",
+        "name": "Mac",
+        "status": "connected"
+      },
+      "activeThreads": 0,
+      "limit": 2,
+      "speech": "Можно запускать."
+    },
+    "speech": "Можно запускать."
+  },
+  "spawn": {
+    "ok": true,
+    "result": {
+      "threadId": "thr_1",
+      "title": "Fix flaky test",
+      "projectId": "proj_beta",
+      "profile": "personal",
+      "machine": {
+        "hostId": "host_mac",
+        "name": "Mac",
+        "status": "connected"
+      },
+      "ref": "thread:thr_1",
+      "speech": "Запустил тред «Fix flaky test»."
+    },
+    "speech": "Запустил тред «Fix flaky test»."
+  },
+  "spawn_repeated": {
+    "ok": true,
+    "result": {
+      "threadId": "thr_1",
+      "projectId": "proj_beta",
+      "profile": "personal",
+      "ref": "thread:thr_1",
+      "idempotent": true,
+      "speech": "Тред уже создан."
+    },
+    "speech": "Тред уже создан."
+  },
+  "turn_not_started": {
+    "ok": true,
+    "result": {
+      "threadId": "thr_1",
+      "ref": "thread:thr_1",
+      "status": "idle",
+      "speech": "Ход ещё не начался.",
+      "spoken": null,
+      "text": null
+    },
+    "speech": "Ход ещё не начался."
+  },
+  "send": {
+    "ok": true,
+    "result": {
+      "threadId": "thr_1",
+      "afterSeq": 0,
+      "requestSeq": 1,
+      "requestId": "req_1",
+      "delivery": "sent",
+      "compactFirst": false,
+      "compactTrigger": null,
+      "ref": "thread:thr_1",
+      "speech": "Передал агенту."
+    },
+    "speech": "Передал агенту."
+  },
+  "turn_running": {
+    "ok": true,
+    "result": {
+      "threadId": "thr_1",
+      "ref": "thread:thr_1",
+      "status": "running",
+      "speech": "Выполняется.",
+      "spoken": null,
+      "text": null,
+      "requestSeq": 1
+    },
+    "speech": "Выполняется."
+  },
+  "turn_waiting_input": {
+    "ok": true,
+    "result": {
+      "threadId": "thr_1",
+      "ref": "thread:thr_1",
+      "status": "waiting_input",
+      "speech": "Ждёт ответа.",
+      "spoken": null,
+      "text": null
+    },
+    "speech": "Ждёт ответа."
+  },
+  "turn_completed": {
+    "ok": true,
+    "result": {
+      "threadId": "thr_1",
+      "ref": "thread:thr_1",
+      "status": "idle",
+      "speech": "Готово.",
+      "spoken": null,
+      "text": "All tests pass.",
+      "tail": "All tests pass.",
+      "requestSeq": 1,
+      "completedSeq": 3
+    },
+    "speech": "Готово."
+  },
+  "status": {
+    "ok": true,
+    "result": {
+      "threads": [
+        {
+          "threadId": "thr_1",
+          "title": null,
+          "projectId": "proj_removed",
+          "projectName": null,
+          "profile": null,
+          "machine": null,
+          "status": "idle",
+          "runtimeSeconds": null,
+          "updatedAt": 1700000000000,
+          "compact": {
+            "turnsSinceCompaction": 0,
+            "lastCompactionAt": null,
+            "lastCompactionReason": null,
+            "lastCompactionStatus": null,
+            "pendingReminder": false,
+            "compactionPending": false
+          }
+        }
+      ],
+      "limit": 20,
+      "compaction": {
+        "afterTurns": 30,
+        "atContextPercent": 70
+      },
+      "speech": "Работающих тредов нет."
+    },
+    "speech": "Работающих тредов нет."
+  },
+  "refused": {
+    "ok": false,
+    "code": "project_not_found",
+    "speech": "Проект не найден в профилях bb."
+  }
+}

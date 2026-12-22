@@ -5,9 +5,9 @@ use axum::Router;
 use home_contracttest::Options;
 use jiff::Timestamp;
 use mcp_gateway::bb::{
-    BbApi, BbFuture, BbResolver, Error as BbError, SendRequest, SendResult, SpawnAction,
-    SpawnRequest, SpawnResult, StatusQuery, StatusResult, Targets, Thread, TurnResultRequest,
-    TurnResultResult,
+    BbApi, BbFuture, BbResolver, Dispatcher, Error as BbError, Runner, SendRequest, SendResult,
+    SpawnAction, SpawnRequest, SpawnResult, StatusQuery, StatusResult, Targets, Thread,
+    TurnResultRequest, TurnResultResult,
 };
 use mcp_gateway::domain::alert::Alert;
 use mcp_gateway::domain::catalog::{Catalog, Service};
@@ -1304,4 +1304,112 @@ async fn tool_contract_fixtures() {
     .await
     .expect("tool contract fixtures");
     assert!(scenarios >= 17, "replayed {scenarios} scenarios");
+}
+
+struct PluginAnswer(Vec<u8>);
+
+impl Runner for PluginAnswer {
+    fn run<'a>(
+        &'a self,
+        _payload: &'a [u8],
+    ) -> BbFuture<'a, Result<mcp_gateway::ssh::Answer, mcp_gateway::ssh::Error>> {
+        Box::pin(async move {
+            Ok(mcp_gateway::ssh::Answer {
+                stdout: self.0.clone(),
+                exit_code: Some(0),
+            })
+        })
+    }
+}
+
+fn plugin(answer: &str) -> Dispatcher {
+    let path = fixture_dir("../bb-home-dispatcher/contract").join("answers.json");
+    let answers: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path).expect("answers")).expect("json");
+    assert!(answers[answer].is_object(), "no answer {answer}");
+    Dispatcher::new(
+        Arc::new(PluginAnswer(answers[answer].to_string().into_bytes())),
+        std::time::Duration::from_secs(1),
+    )
+}
+
+#[tokio::test]
+async fn plugin_targets_keep_any_and_none_apart() {
+    let targets = plugin("targets").targets().await.expect("targets");
+    let project = |id: &str| {
+        targets
+            .projects
+            .iter()
+            .find(|target| target.project_id == id)
+            .expect("project")
+    };
+    assert_eq!(project("proj_beta").policy.providers, None);
+    assert_eq!(project("proj_beta").policy.machines, None);
+    assert_eq!(
+        project("proj_alpha").policy.providers,
+        Some(vec!["codex".to_owned()])
+    );
+    assert_eq!(project("proj_alpha").policy.machines, Some(Vec::new()));
+    assert!(project("proj_alpha").machine.is_some());
+    assert_eq!(project("proj_delta").machine, None);
+
+    let resolver =
+        BbResolver::parse(b"targets: [{project: proj_beta, aliases: [beta], provider: codex}]")
+            .expect("resolver");
+    let effort = |model| {
+        resolver
+            .resolve(&targets, "beta", model, "")
+            .expect("resolve")
+            .effort
+    };
+    assert_eq!(effort("gpt-5.2-codex"), "medium");
+    assert_eq!(effort("gpt-plain"), "low");
+}
+
+#[tokio::test]
+async fn plugin_thread_answers_decode() {
+    let request = SpawnRequest::default();
+    plugin("validate_spawn")
+        .validate_spawn(request.clone())
+        .await
+        .expect("validate_spawn");
+    for (answer, idempotent) in [("spawn", false), ("spawn_repeated", true)] {
+        let spawned = plugin(answer).spawn(request.clone()).await.expect(answer);
+        assert_eq!(spawned.thread_id, "thr_1");
+        assert_eq!(spawned.idempotent, idempotent);
+    }
+    let sent = plugin("send")
+        .send(SendRequest::default())
+        .await
+        .expect("send");
+    assert_eq!((sent.after_seq, sent.request_seq), (0, Some(1)));
+    let status = plugin("status")
+        .status(StatusQuery::personal(20))
+        .await
+        .expect("status");
+    assert_eq!(status.threads[0].id, "thr_1");
+    assert_eq!(status.threads[0].profile, "");
+    let refused = plugin("refused")
+        .validate_spawn(request)
+        .await
+        .expect_err("refused");
+    assert_eq!(refused.code, "project_not_found");
+}
+
+#[tokio::test]
+async fn plugin_turn_results_decode_without_text() {
+    for (answer, status, text) in [
+        ("turn_not_started", "idle", ""),
+        ("turn_running", "running", ""),
+        ("turn_waiting_input", "waiting_input", ""),
+        ("turn_completed", "idle", "All tests pass."),
+    ] {
+        let turn = plugin(answer)
+            .turn_result(TurnResultRequest::default())
+            .await
+            .expect(answer);
+        assert_eq!(turn.status, status);
+        assert_eq!(turn.text, text);
+        assert_eq!(turn.spoken, None);
+    }
 }

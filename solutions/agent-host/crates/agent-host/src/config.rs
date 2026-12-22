@@ -337,6 +337,22 @@ impl Channel {
 
 impl InstanceConfig {
     #[must_use]
+    pub fn missing_skills(&self) -> Vec<String> {
+        let shipped = |name: &String| {
+            self.skills
+                .dir
+                .as_ref()
+                .is_some_and(|dir| dir.join(name).join("SKILL.md").is_file())
+        };
+        self.skills
+            .enabled
+            .iter()
+            .filter(|name| !shipped(name))
+            .cloned()
+            .collect()
+    }
+
+    #[must_use]
     pub fn serves_chat(&self, channel: &str) -> bool {
         let app = self
             .chat

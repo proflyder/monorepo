@@ -689,6 +689,9 @@ fn example_configs_are_valid() {
             }
             assert_eq!(voice.skills.as_deref(), Some(&["bb".to_owned()][..]));
             assert!(config.skills.enabled.iter().any(|name| name == "bb"));
+            assert!(config.missing_skills().is_empty());
+            config.skills.enabled.push("absent".to_owned());
+            assert_eq!(config.missing_skills(), ["absent"]);
             let digest = config
                 .watches
                 .iter()

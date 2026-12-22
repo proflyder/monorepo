@@ -753,13 +753,14 @@ class ImageAutomation(unittest.TestCase):
         self.assertEqual(secrets["flux-pins-write-key"]["spec"]["dataFrom"][0]["extract"]["key"],
                          "k8s/flux-system/git-deploy-key-write")
 
-    def test_receiver_reconciles_images_automation_and_pins(self):
+    def test_receiver_reconciles_images_automation_and_sources(self):
         receiver = by_name(self.policies, "Receiver")["deploy-now"]["spec"]
         self.assertEqual(receiver["secretRef"]["name"], "flux-receiver-token")
         kinds = {(r["kind"], r["name"]) for r in receiver["resources"]}
         self.assertEqual(kinds, {
             ("ImageRepository", "*"), ("ImageUpdateAutomation", "home-app-pins"),
             ("GitRepository", "flux-pins-write"), ("GitRepository", "flux-pins"),
+            ("GitRepository", "flux-system"),
         })
         route = by_name(self.policies, "IngressRoute")["flux-receiver"]["spec"]["routes"][0]
         self.assertIn("PathPrefix(`/hook/`)", route["match"])

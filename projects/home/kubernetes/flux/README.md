@@ -88,15 +88,15 @@ The ImagePolicy name equals the image name; the key is
 ### Deploy now
 
 `Receiver/deploy-now` (type `generic`) reconciles every `ImageRepository`
-labelled `proflyder.dev/image-set: home-apps`, the automation and both pins
-`GitRepository` objects. Its path is
+labelled `proflyder.dev/image-set: home-apps`, the automation, both pins
+`GitRepository` objects and `flux-system` (`develop`). Its path is
 `/hook/<sha256(token + "deploy-now" + "flux-system")>`, published by
 `IngressRoute/flux-receiver` on the Nexus hosts (`POST` only, rate limited).
 The full URL is the repository secret `FLUX_RECEIVER_URL` (read it from
 `status.webhookPath` of the Receiver). Ways to trigger:
 
-- after every publish: job `notify-flux` of `deploy-home` and
-  `deploy-services` (a missing secret or failed call is a warning only);
+- job `notify-flux`: in `deploy-home` after every merge, config-only ones
+  included, once its builds end; in `deploy-services` after a publish (a missing secret or failed call is a warning only);
 - `gh workflow run deploy-now.yml [-f unit=<id>]` (fails if the call fails;
   `unit` is only checked, every repository is rescanned);
 - `curl -fsS -X POST "$FLUX_RECEIVER_URL"`.

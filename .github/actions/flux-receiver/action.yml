@@ -1,5 +1,5 @@
 name: flux-receiver
-description: Ask the home Flux Receiver deploy-now to rescan the image repositories and run the image automation now.
+description: Ask the home Flux Receiver deploy-now to fetch develop and the pins, rescan the image repositories and run the image automation now.
 
 inputs:
   url:
@@ -31,7 +31,7 @@ runs:
             echo "::error title=flux receiver::$1"
             exit 1
           fi
-          echo "::warning title=flux receiver::$1; Flux still picks the release up on its 10m poll"
+          echo "::warning title=flux receiver::$1; Flux still picks the change up on its 10m poll"
           exit 0
         }
         [[ -n "$RECEIVER_URL" ]] || report "FLUX_RECEIVER_URL is not set"

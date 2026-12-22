@@ -296,6 +296,7 @@ solutions/agent-host/crates/agent-host/tests/watch_chat.rs  tests over Russian b
 solutions/agent-host/crates/agent-host/tests/watch_runs.rs  tests over Russian bot text and titles
 solutions/agent-host/crates/agent-host/tests/watches.rs  tests over Russian bot text and titles
 solutions/bb-home-dispatcher/README.md  doc quoting functional Russian speech, glossed in English
+solutions/bb-home-dispatcher/contract/answers.json  fixture of the plugin's Russian speech
 solutions/bb-home-dispatcher/lib/clients.js  voice dispatcher prompt and speech in Russian
 solutions/bb-home-dispatcher/lib/dispatcher.js  voice dispatcher prompt and speech in Russian
 solutions/bb-home-dispatcher/lib/errors.js  voice dispatcher prompt and speech in Russian

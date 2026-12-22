@@ -214,7 +214,26 @@ printf 'quasar:%s\n' "$1" >> "$BT_FIXTURE/events"
 EOF
 cat > "$BT_FIXTURE/bin/sleep" <<'EOF'
 #!/bin/sh
-# The signal below, not this delay, confirms the test process is ready.
+polled_state() {
+  "$REAL_READLINK" "$BT_FIXTURE/test/test-launch"
+  for pid_file in "$BT_FIXTURE/test/pid" "$PULSAR_DIR/.pulsar-daemon"; do
+    [ -s "$pid_file" ] || continue
+    read -r p _ < "$pid_file"
+    printf '%s %s\n' "$p" "$("$REAL_READLINK" "/proc/$p/exe" 2>/dev/null)"
+  done
+}
+test_daemon_running() {
+  [ -s "$BT_FIXTURE/test/pid" ] && read -r p < "$BT_FIXTURE/test/pid" &&
+    [ "$("$REAL_READLINK" "/proc/$p/exe" 2>/dev/null)" = "$BT_FIXTURE/test/pulsar" ]
+}
+state_changed() { [ -e "$BT_FIXTURE/supervisor-running" ] || [ "$(polled_state)" != "$before" ]; }
+sleep_until() {
+  ticks=$(($1 * 100))
+  while [ "$ticks" -gt 0 ] && ! "$2"; do
+    "$REAL_SLEEP" 0.01
+    ticks=$((ticks - 1))
+  done
+}
 if [ "$1" = 2 ] && [ "${HOLD_TEST_EXEC:-0}" = 1 ]; then
   touch "$BT_FIXTURE/launcher-held"
   i=0
@@ -223,10 +242,12 @@ if [ "$1" = 2 ] && [ "${HOLD_TEST_EXEC:-0}" = 1 ]; then
     i=$((i + 1))
   done
 fi
-if [ "$1" = 1 ] && [ "${HOLD_TEST_REGISTER:-0}" = 1 ]; then
-  exec "$REAL_SLEEP" 1
-fi
-case "$1" in 60|2) exec "$REAL_SLEEP" 0.15 ;; 1|3|6|12|24|30) exec "$REAL_SLEEP" 0.01 ;; esac
+case "$1" in
+  1) before=$(polled_state); sleep_until 1 state_changed ;;
+  2) sleep_until 2 test_daemon_running ;;
+  60) exec "$REAL_SLEEP" 0.15 ;;
+  3|6|12|24|30) exec "$REAL_SLEEP" 0.01 ;;
+esac
 EOF
 cat > "$BT_FIXTURE/bin/ln" <<'EOF'
 #!/bin/sh

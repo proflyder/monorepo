@@ -420,7 +420,7 @@ export const config = {
       title: "solutions/mcp-gateway (Rust MCP infra gateway) + home deployment",
       paths: [
         "solutions/mcp-gateway/**",
-        "solutions/bb-home-dispatcher/contract/params.json",
+        "solutions/bb-home-dispatcher/contract/**",
         "projects/home/kubernetes/mcp-gateway/**",
         "platform/deploy/**",
         "platform/deploy-rs/**",

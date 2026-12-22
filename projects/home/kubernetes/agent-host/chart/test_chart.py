@@ -276,5 +276,33 @@ class PersonalInstance(unittest.TestCase):
         self.assertEqual(config["api"]["completions_channel"], "voice")
 
 
+class InstanceSkills(unittest.TestCase):
+    def test_every_enabled_skill_and_skill_directory_is_shipped(self):
+        for overlay in (WORK, PERSONAL):
+            with self.subTest(overlay=overlay.name):
+                config = yaml.safe_load((overlay / "instance" / "agent.yaml").read_text())
+                skills = config.get("skills") or {}
+                needed = set(skills.get("enabled") or [])
+                for channel in config["channels"].values():
+                    needed.update(channel.get("skills") or [])
+                needed.update(path.name for path in (overlay / "instance" / "skills").glob("*/"))
+                expected = {f"{skills.get('dir')}/{name}/SKILL.md" for name in needed}
+                self.assertEqual(expected - shipped_paths(overlay), set())
+
+
+def shipped_paths(overlay):
+    kustomization = yaml.safe_load((overlay / "kustomization.yaml").read_text())
+    generator = next(item for item in kustomization["configMapGenerator"]
+                     if item["name"] == f"agent-host-{overlay.name}-instance")
+    sources = {}
+    for entry in generator["files"]:
+        key, _, source = entry.rpartition("=")
+        sources[key or Path(source).name] = source
+    items = yaml.safe_load((overlay / "values.yaml").read_text()).get("configItems") or []
+    return {item["path"] for item in items
+            if sources.get(item["key"]) == f"instance/{item['path']}"
+            and (overlay / sources[item["key"]]).is_file()}
+
+
 if __name__ == "__main__":
     unittest.main()
