@@ -23,8 +23,10 @@ code-index doctor
   the main working copy.
 - Globs follow `.gitignore` syntax from the root. For `--path` and `--include`, a
   directory name also covers everything below it.
-- Tests come after all other code, so they only show up when fewer than `--limit`
-  code files match. Use `--path` to look at tests.
+- Up to `--limit` code files come first, then up to 2 tests and up to 3 documents
+  on top of that limit. With `--path`, `--limit` applies to each group instead.
+- Question words such as "how", "where" and "the" (English and Russian) are ignored
+  unless the query has nothing else.
 - Exit codes: 0 success or nothing found, 2 wrong arguments, 3 not registered,
   4 failure. Code 3 names no registration command on purpose: agents read it, and
   the owner decides what gets indexed.
@@ -78,6 +80,11 @@ not trusted, so an earlier rebuild would end in the same state.
 If the data directory is not writable, a search without an index runs in memory
 and says so on stderr.
 
+If git cannot run, for example in a sandbox that forbids child processes, a search
+uses the file list from the last index, prints one warning on stderr and starts no
+rebuild. Only ignored files that were added to git since can be missing. The first
+index of a working copy still needs git.
+
 ## Using the library
 
 ```rust
@@ -89,10 +96,11 @@ let query = Query::new("expired lease queue");
 let changes = source.changes(Some(&segment))?;
 let delta = Delta::build(&source, Some(&segment), changes, &query)?;
 let postings = Postings::read(Some(&segment), &query)?;
-let hits = top(Some(&segment), &delta, postings, 10);
+let ranked = top_files(Some(&segment), &delta, postings, &[10], |_| Some(0));
 ```
 
-`top_files` ranks files instead of chunks, and `Lines` picks the lines to show.
+The closure puts a path into one of the groups, each with its own limit, or skips
+it. `Lines` picks the lines to show.
 
 Rules for the caller:
 
@@ -101,7 +109,7 @@ Rules for the caller:
 - After `Error::Corrupt`, rebuild. After `Error::Version`, leave the file alone:
   another version of the program owns it.
 - Pass `None` as the segment to search without an index, all in memory.
-- `Hit` has no text. Read it with `Source::text(path, hash)`, which returns
+- `FileHit` has no text. Read it with `Source::text(path, hash)`, which returns
   `false` if the file changed or its parent now leads outside the root.
 - `Delta::changed_files` counts real changes, `Delta::rechecked_files` files that
   had to be hashed and turned out equal. Rebuild when either gets large: the
@@ -121,30 +129,31 @@ target/release/examples/measure repeat 40 1 search <root> <segment>
 `repeat <runs> <parallel>` starts separate processes and prints p50, p95 and
 peak memory from `/usr/bin/time`.
 
-Apple M3 Pro, 12 cores, warm cache, load average 5 to 8, corpus 7161de2f. The
-large corpus is nine copies of it in one repository (38,826 files).
+Apple M3 Pro, 12 cores, warm cache, load average 8 to 15, corpus 7161de2f. The
+large corpus is nine copies of it in one repository (38,826 files). Rows marked *
+are from format 1 at load 5 to 8 and were not repeated for format 2.
 
 | p95 | 4,314 files | 38,826 files |
 |---|---|---|
-| build | 136 ms, 17.5 MB | 1.10 s, 81 MB |
-| search | 3.3 ms, 2.9 MB | 41 ms, 10.6 MB |
-| ten searches at once | 57 ms | 465 ms |
-| full walk instead of fingerprints | 63 ms | 442 ms |
-| search after 20 edits | 6 ms | |
-| same, edits staged in git | 37 ms | |
-| fresh checkout indexed within 2 s | 88 ms | |
-| segment size | 2.6 MB | 21.9 MB |
+| build | 137 ms, 17.2 MB | 919 ms, 76 MB |
+| search | 3.8 ms, 2.9 MB | 30 ms, 10.2 MB |
+| ten searches at once | 56 ms | 524 ms |
+| full walk instead of fingerprints * | 63 ms | 442 ms |
+| search after 20 edits * | 6 ms | |
+| same, edits staged in git * | 37 ms | |
+| fresh checkout indexed within 2 s * | 88 ms | |
+| segment size | 2.6 MB | 21.4 MB |
 
 The program itself, release profile, whole process including its start (about
 5 ms here); same machine and corpora:
 
 | p50 / p95 | 4,314 files | 38,826 files |
 |---|---|---|
-| search | 11 / 12 ms, 3.9 MB | 47 / 51 ms, 11.8 MB |
-| ten searches at once | 53 / 57 ms | 450 / 464 ms |
-| first search with build | 149 / 152 ms, 18.4 MB | 0.96 / 1.65 s, 79 MB |
-| search that starts a rebuild (230 and 2,000 edited files) | 15 / 17 ms | 344 / 382 ms |
-| same, rebuilding before exit | 158 / 528 ms | 1.28 / 1.28 s |
+| search | 13 / 14 ms, 3.9 MB | 42 / 43 ms, 10.8 MB |
+| ten searches at once | 48 / 59 ms | 529 / 558 ms |
+| first search with build * | 149 / 152 ms, 18.4 MB | 0.96 / 1.65 s, 79 MB |
+| search that starts a rebuild (230 and 2,000 edited files) * | 15 / 17 ms | 344 / 382 ms |
+| same, rebuilding before exit * | 158 / 528 ms | 1.28 / 1.28 s |
 
 The binary is 3.8 MB, 2.7 MB stripped.
 
@@ -167,13 +176,14 @@ The binary is 3.8 MB, 2.7 MB stripped.
 
 ### Output
 
-- A file scores its best chunk plus 0.3 and 0.15 of the next two.
 - The first line shown has the largest sum of word rarities, times 1.5 for a
   definition. The second is at least 3 lines away and counts words already shown
   at a quarter.
 - 160 characters cover the whole printed line. The path and number are never cut,
   the text is.
-- To fit 4 KB, second lines go first, then the lowest results.
+- To fit 4 KB, second lines go first, then the lowest code results down to 5 files,
+  then documents and tests, then the remaining code. With `--path`, tests and
+  documents beyond their usual 2 and 3 go before any code.
 - Control, zero-width and text-direction characters are removed from everything
   printed, error messages included.
 
@@ -188,8 +198,8 @@ the checksum table.
 | Rules | ignore-rule files with fingerprints, git index fingerprint, tracked files that rules ignore |
 | Dirs | every walked directory with its fingerprint, sorted by path |
 | Files | fingerprint, path end, end of its chunk range, content hash; sorted by path |
-| Lengths | words per chunk |
-| Postings | per word: chunk gap and count |
+| Lengths | words per chunk, path not included |
+| Postings | per word: chunk gap and code (count in the text, word in the path or not) |
 | TermIndex | first word of every block of 32, block offset, postings offset |
 | Terms | the other words of each block, with the prefix shared with the previous word cut |
 
@@ -198,8 +208,10 @@ the checksum table.
   protects against damage, and a bad file must never cause a panic.
 - Chunk numbers follow path, then line. Sorting by chunk number is therefore
   sorting by path and line, and a chunk's line is its place in the file times 100.
-- A posting stores `gap * 2 + 1` when the count is 1, which most are. Otherwise it
-  stores `gap * 2` and the count.
+- The code is `count * 2`, plus 1 if the path has the word. Only a file's first
+  chunk carries that bit, so a search never splits paths into words.
+- A posting stores `gap * 2 + 1` when the word occurs once and is not in the path,
+  which is the usual case. Otherwise it stores `gap * 2` and the code.
 - Reads are positioned, not mapped: truncating a mapped file kills the process.
 - Bump `segment::FORMAT_VERSION` when the layout changes and `text::VERSION` when
   word splitting, stemming or chunking changes.
@@ -224,11 +236,24 @@ the checksum table.
 
 ### Ranking
 
+- A chunk scores BM25 (k1 1.2, b 0.75) over its text. A file scores its best three
+  chunks at 1, 0.3 and 0.15, plus 0.5 of the rarity of every query word it has
+  anywhere, plus the full rarity of every query word in its path.
+- Rarity counts chunks. A word in the path counts for the first chunk even if the
+  text of that chunk lacks it.
+- A file that matches only by path is still found, and its first chunk supplies the
+  line to show.
+- Stop words are compared before stemming and only in the query. The index keeps
+  every word, so changing the list needs no rebuild.
+- Checked on 219 commits of this repository: the commit title is the query, run on
+  the parent commit, and the files the commit changed are the answer. One of them is
+  in the first ten results for 78.5% (70.8% when files are ranked by the rarity of
+  the words they contain, path words twice); MRR 0.554 against 0.406.
 - Word and chunk totals count live chunks only. That makes base plus delta equal
   to a full rebuild, bit for bit; a random-edit test checks it.
 - The delta keeps counts for the query words only, so it needs no dictionary.
 - A chunk is 120 lines, every 100 lines. Text is split once into 20-line stripes
-  which overlapping chunks share. Path words count three times.
+  which overlapping chunks share.
 
 ### Building
 

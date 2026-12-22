@@ -104,6 +104,20 @@ impl Source {
         walk::list(self, Rules::read(self, clock)?, clock)
     }
 
+    fn list_after(&self, known: &Rules) -> Result<(Listing, Option<String>)> {
+        match self.list() {
+            Err(Error::Git { message, .. }) => {
+                let mut rules = known.clone();
+                rules
+                    .tracked_ignored
+                    .retain(|path| walk::reason(self, path).is_none());
+                let clock = Clock::now(self.racy_window);
+                Ok((walk::list(self, rules, clock)?, Some(message)))
+            }
+            listing => Ok((listing?, None)),
+        }
+    }
+
     pub fn text(&self, path: &str, hash: u64, buffer: &mut Vec<u8>) -> Result<bool> {
         if !self.contains(path) {
             return Ok(false);

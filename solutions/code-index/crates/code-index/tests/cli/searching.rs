@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::setup::{Lab, found};
 
 #[test]
-fn code_comes_first_then_tests_then_three_documents() {
+fn code_comes_first_then_two_tests_then_three_documents() {
     let mut files = vec![
         (
             "src/lease.rs".to_owned(),
@@ -14,6 +14,7 @@ fn code_comes_first_then_tests_then_three_documents() {
         ("src/other.rs".to_owned(), "lease"),
         ("src/tests/lease.rs".to_owned(), "lease lease lease"),
         ("app/LeaseTest.kt".to_owned(), "lease lease lease"),
+        ("app/fixtures/lease.kt".to_owned(), "lease"),
     ];
     for name in 0..5 {
         files.push((format!("docs/lease{name}.md"), "lease lease lease"));
@@ -28,13 +29,18 @@ fn code_comes_first_then_tests_then_three_documents() {
     let paths = found(&output);
     assert_eq!(paths[..2], ["src/lease.rs", "src/other.rs"]);
     assert_eq!(paths.len(), 7);
-    assert!(paths[2..4].contains(&"app/LeaseTest.kt"));
+    assert!(paths[2..4].iter().all(|path| !path.starts_with("docs/")));
     assert!(paths[4..].iter().all(|path| path.starts_with("docs/")));
     assert!(output.starts_with("src/lease.rs:3: pub fn lease() {}\n"));
     assert!(output.contains("\nTests:\n") && output.contains("\nDocuments:\n"));
 
     let limited = lab.ok("shop", &["search", "lease", "--limit", "1"]);
-    assert_eq!(found(&limited), ["src/lease.rs", "docs/lease0.md"]);
+    assert_eq!(found(&limited).len(), 3);
+    assert_eq!(found(&limited)[0], "src/lease.rs");
+    for (glob, count) in [("docs/**", 5), ("app", 2), ("**", 10)] {
+        let output = lab.ok("shop", &["search", "lease", "--path", glob]);
+        assert_eq!(found(&output).len(), count, "{glob}: {output}");
+    }
     for glob in ["src/**", "src", "./src/"] {
         let output = lab.ok("shop", &["search", "lease", "--path", glob, "--limit", "3"]);
         assert_eq!(
@@ -114,6 +120,39 @@ fn output_stays_within_its_limits() {
     assert_eq!(report["truncated"], true);
     let short = lab.ok("shop", &["search", "marker", "--limit", "3"]);
     assert!(!short.contains("Output cut"));
+}
+
+#[test]
+fn a_full_answer_keeps_tests_and_documents() {
+    let deep = "deep".repeat(20);
+    let text = format!("marker {}", "word ".repeat(40));
+    let names: Vec<String> = (0..30)
+        .flat_map(|name| {
+            [
+                format!("src/{deep}/{name}.rs"),
+                format!("tests/{deep}/{name}.rs"),
+                format!("docs/{deep}/{name}.md"),
+            ]
+        })
+        .collect();
+    let files: Vec<_> = names
+        .iter()
+        .map(|path| (path.as_str(), text.as_str()))
+        .collect();
+    let lab = Lab::new();
+    lab.project("shop", &files);
+    for (path, limit) in [(None, "30"), (Some("**"), "30"), (None, "10")] {
+        for json in [false, true] {
+            let mut arguments = vec!["search", "marker", "--limit", limit, "--json"];
+            arguments.truncate(if json { 5 } else { 4 });
+            arguments.extend(path.iter().flat_map(|path| ["--path", path]));
+            let output = lab.ok("shop", &arguments);
+            assert!(output.len() <= 4096);
+            let count = |dir: &str| output.matches(&format!("{dir}/{deep}")).count();
+            assert!(count("src") >= 5, "{output}");
+            assert_eq!((count("tests"), count("docs")), (2, 3), "{output}");
+        }
+    }
 }
 
 #[test]

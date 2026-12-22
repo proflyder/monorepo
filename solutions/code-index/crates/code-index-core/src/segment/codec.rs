@@ -1,9 +1,9 @@
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::error::{Error, Result};
-use crate::text;
+use crate::text::{self, Code};
 
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 pub(super) const PAGE_BYTES: usize = 16 * 1024;
 pub(super) const MAGIC: [u8; 8] = *b"CODEIDX\0";
 pub(super) const DICT_BLOCK: usize = 32;
@@ -224,10 +224,10 @@ pub(super) fn put_name(out: &mut Vec<u8>, previous: &[u8], name: &[u8]) {
     out.extend_from_slice(&name[shared..]);
 }
 
-pub(super) fn put_posting(out: &mut Vec<u8>, gap: u32, count: u32) {
-    put_varint(out, (gap << 1) | u32::from(count == 1));
-    if count != 1 {
-        put_varint(out, count);
+pub(super) fn put_posting(out: &mut Vec<u8>, gap: u32, code: Code) {
+    put_varint(out, (gap << 1) | u32::from(code == Code::ONCE));
+    if code != Code::ONCE {
+        put_varint(out, code.bits());
     }
 }
 

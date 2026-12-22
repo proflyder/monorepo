@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use code_index_core::{Delta, Options, Postings, Query, Segment, Source, build, top};
+use code_index_core::{Delta, Options, Postings, Query, Segment, Source, build, top_files};
 
 type Outcome<T> = Result<T, Box<dyn Error>>;
 
@@ -79,7 +79,7 @@ fn run_search(source: &Source, path: &Path, query: &str) -> Outcome<()> {
     let merged = Instant::now();
     let postings = Postings::read(segment.as_ref(), &query)?;
     let decoded = Instant::now();
-    let hits = top(segment.as_ref(), &delta, postings, 10);
+    let ranked = top_files(segment.as_ref(), &delta, postings, &[10], |_| Some(0));
     let done = Instant::now();
     report("open", opened - start);
     report("freshness", fresh - opened);
@@ -92,8 +92,8 @@ fn run_search(source: &Source, path: &Path, query: &str) -> Outcome<()> {
         delta.changed_files(),
         delta.rechecked_files()
     );
-    for hit in hits {
-        eprintln!("{:.3} {}:{}", hit.score, hit.path, hit.line);
+    for hit in &ranked.groups[0] {
+        eprintln!("{:.3} {}:{}", hit.score, hit.path, hit.chunk_lines[0]);
     }
     Ok(())
 }

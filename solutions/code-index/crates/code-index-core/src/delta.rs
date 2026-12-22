@@ -1,9 +1,11 @@
+use std::ops::Range;
+
 use rayon::prelude::*;
 
 use crate::error::Result;
 use crate::segment::Segment;
 use crate::source::{Changes, Content, Source};
-use crate::text::{Chunker, Interner, PATH_WEIGHT, Query, Stems};
+use crate::text::{Chunker, Code, Interner, Query, Stems};
 
 const OTHER: u32 = u32::MAX;
 const MIN_BATCH: usize = 8;
@@ -12,7 +14,7 @@ const MIN_BATCH: usize = 8;
 pub struct Delta {
     pub(crate) files: Vec<LiveFile>,
     pub(crate) chunks: Vec<LiveChunk>,
-    pub(crate) counts: Vec<u32>,
+    pub(crate) codes: Vec<Code>,
     pub(crate) total_length: u64,
     pub(crate) dead: Vec<bool>,
     pub(crate) dead_chunks: u32,
@@ -25,12 +27,12 @@ pub struct Delta {
 pub(crate) struct LiveFile {
     pub(crate) path: String,
     pub(crate) hash: u64,
+    pub(crate) chunks: Range<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LiveChunk {
     pub(crate) file: u32,
-    pub(crate) step: u32,
     pub(crate) length: u32,
 }
 
@@ -41,7 +43,7 @@ enum Outcome {
         base: Option<u32>,
         file: LiveFile,
         lengths: Vec<u32>,
-        counts: Vec<u32>,
+        codes: Vec<Code>,
     },
 }
 
@@ -99,22 +101,23 @@ impl Delta {
                     base,
                     file,
                     lengths,
-                    counts,
-                } => (base, Some((file, lengths, counts))),
+                    codes,
+                } => (base, Some((file, lengths, codes))),
             };
             delta.changed_files += 1;
             if let Some((file, segment)) = base.zip(segment) {
                 delta.bury(segment, file);
             }
-            if let Some((file, lengths, counts)) = live {
+            if let Some((mut file, lengths, codes)) = live {
                 let index = delta.files.len() as u32;
+                let start = delta.chunks.len();
+                file.chunks = start..start + lengths.len();
                 delta.files.push(file);
-                delta.counts.extend(counts);
-                for (step, length) in (0..).zip(lengths) {
+                delta.codes.extend(codes);
+                for length in lengths {
                     delta.total_length += u64::from(length);
                     delta.chunks.push(LiveChunk {
                         file: index,
-                        step,
                         length,
                     });
                 }
@@ -169,7 +172,7 @@ fn scan(
         return Ok(Outcome::Same);
     }
     let mut lengths = Vec::new();
-    let mut counts = Vec::new();
+    let mut codes = Vec::new();
     if loaded.content == Content::Text {
         chunker.read(&path, text, |word| {
             let (id, is_new) = words.intern(word);
@@ -181,12 +184,13 @@ fn scan(
             slots[id as usize]
         });
         for chunk in chunker.chunks() {
-            let first = counts.len();
-            counts.resize(first + terms.len(), 0);
-            for (ids, weight) in [(chunk.path, PATH_WEIGHT), (chunk.body, 1)] {
-                for &slot in ids.iter().filter(|slot| **slot != OTHER) {
-                    counts[first + slot as usize] += weight;
-                }
+            let first = codes.len();
+            codes.resize(first + terms.len(), Code::default());
+            for &slot in chunk.path.iter().filter(|slot| **slot != OTHER) {
+                codes[first + slot as usize].add_path();
+            }
+            for &slot in chunk.body.iter().filter(|slot| **slot != OTHER) {
+                codes[first + slot as usize].add_word();
             }
             lengths.push(chunk.len());
         }
@@ -194,11 +198,12 @@ fn scan(
     let file = LiveFile {
         path,
         hash: loaded.hash,
+        chunks: 0..0,
     };
     Ok(Outcome::Live {
         base,
         file,
         lengths,
-        counts,
+        codes,
     })
 }

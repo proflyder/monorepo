@@ -3,11 +3,13 @@ use std::fs::File;
 use rayon::prelude::*;
 
 use super::repo::{EVERYTHING, Repo, search, search_files};
-use crate::{Hit, Options, Segment, Source, build};
+use crate::{FileHit, Options, Segment, Source, build};
 
 const NAMES: [&str; 5] = ["a.rs", "b.rs", "Readme.md", "queueWorker.kt", "note.log"];
 const DIRS: [&str; 6] = ["", "src", "src/deep", "src/deep/er", "docs", "zeta"];
-const WORDS: [&str; 10] = [
+const WORDS: [&str; 12] = [
+    "the",
+    "only",
     "lease",
     "leases",
     "queue",
@@ -19,7 +21,10 @@ const WORDS: [&str; 10] = [
     "alpha",
     "beta",
 ];
-const QUERIES: [&str; 4] = [
+const QUERIES: [&str; 7] = [
+    "how is the lease only in docs",
+    "zeta deep src",
+    "only the",
     "expired lease queue",
     "worker rs md",
     "http server retry alpha",
@@ -113,7 +118,7 @@ fn step(repo: &Repo, seed: &mut u64) {
     }
 }
 
-fn results(source: &Source, segment: Option<&Segment>) -> Vec<Vec<Hit>> {
+fn results(source: &Source, segment: Option<&Segment>) -> Vec<Vec<FileHit>> {
     let mut all = Vec::new();
     for query in QUERIES {
         for limit in [3, EVERYTHING] {
@@ -193,7 +198,7 @@ fn build_does_not_depend_on_the_number_of_threads() {
 }
 
 #[test]
-fn equal_scores_are_ordered_by_path_and_line() {
+fn equal_scores_are_ordered_by_path() {
     let text = "same words here\n".repeat(320);
     let mut repo = Repo::with(&[("b/x.rs", &text), ("d/x.rs", &text)]);
     let source = repo.source();
@@ -201,20 +206,9 @@ fn equal_scores_are_ordered_by_path_and_line() {
     repo.write("a/x.rs", &text);
     repo.write("c/x.rs", &text);
     let hits = search(&source, Some(&base), "same", EVERYTHING);
-    let places: Vec<(&str, u32)> = hits
-        .iter()
-        .map(|hit| (hit.path.as_str(), hit.line))
-        .collect();
-    let full: Vec<(&str, u32)> = places
-        .iter()
-        .copied()
-        .filter(|(_, line)| *line < 201)
-        .collect();
-    let expected: Vec<(&str, u32)> = ["a/x.rs", "b/x.rs", "c/x.rs", "d/x.rs"]
-        .into_iter()
-        .flat_map(|path| [(path, 1), (path, 101)])
-        .collect();
-    assert_eq!(full, expected);
+    let found: Vec<&str> = hits.iter().map(|hit| hit.path.as_str()).collect();
+    assert_eq!(found, ["a/x.rs", "b/x.rs", "c/x.rs", "d/x.rs"]);
+    assert!(hits.iter().all(|hit| hit.chunk_lines == [1, 101, 201]));
     for limit in 1..hits.len() {
         assert_eq!(search(&source, Some(&base), "same", limit), hits[..limit]);
     }

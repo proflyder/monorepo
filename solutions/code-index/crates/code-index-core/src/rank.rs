@@ -1,26 +1,21 @@
 use std::cmp::Ordering;
+use std::ops::Range;
 
 use crate::delta::Delta;
 use crate::error::Result;
 use crate::segment::Segment;
-use crate::text::{CHUNK_STEP, Query};
+use crate::text::{CHUNK_STEP, Code, Query};
 
 const SATURATION: f32 = 1.2;
 const LENGTH_SHARE: f32 = 0.75;
 const BEST_CHUNKS: usize = 3;
 const CHUNK_SHARES: [f32; BEST_CHUNKS] = [1.0, 0.3, 0.15];
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Hit {
-    pub path: String,
-    pub line: u32,
-    pub score: f32,
-    pub hash: u64,
-}
+const PRESENCE_SHARE: f32 = 0.5;
+const PATH_SHARE: f32 = 1.0;
 
 #[derive(Debug, Default)]
 pub struct Postings {
-    lists: Vec<Vec<(u32, u32)>>,
+    lists: Vec<Vec<(u32, Code)>>,
 }
 
 impl Postings {
@@ -51,109 +46,147 @@ pub struct Ranked {
 
 #[derive(Default)]
 struct Scores {
-    base: u32,
-    values: Vec<f32>,
+    chunks: Vec<f32>,
+    files: Vec<f32>,
     rarity: Vec<f32>,
 }
 
 impl Scores {
     fn count(segment: Option<&Segment>, delta: &Delta, mut postings: Postings) -> Self {
         let base = segment.map_or(0, Segment::chunk_count);
-        let chunks = base - delta.dead_chunks + delta.chunks.len() as u32;
+        let base_files = segment.map_or(0, Segment::file_count);
+        let live = base - delta.dead_chunks + delta.chunks.len() as u32;
         let total =
             segment.map_or(0, Segment::total_length) - delta.dead_length + delta.total_length;
-        if chunks == 0 {
-            return Self::default();
-        }
-        let average = (total as f64 / f64::from(chunks)) as f32;
-        let length_of = |chunk: u32| {
+        let average = (total as f64 / f64::from(live.max(1))) as f32;
+        let file_of = segment.map(files_of_chunks).unwrap_or_default();
+        let place = |chunk: u32| {
             chunk.checked_sub(base).map_or_else(
-                || segment.map_or(0, |segment| segment.chunk_length(chunk)),
-                |live| delta.chunks[live as usize].length,
+                || {
+                    let length = segment.map_or(0, |segment| segment.chunk_length(chunk));
+                    (file_of[chunk as usize], length)
+                },
+                |index| {
+                    let chunk = delta.chunks[index as usize];
+                    (base_files + chunk.file, chunk.length)
+                },
             )
         };
 
         let width = postings.lists.len();
-        let mut rarities = Vec::with_capacity(width);
-        let mut scores = vec![0_f32; base as usize + delta.chunks.len()];
+        let mut scores = Self {
+            chunks: vec![0.0; base as usize + delta.chunks.len()],
+            files: vec![0.0; base_files as usize + delta.files.len()],
+            rarity: Vec::with_capacity(width),
+        };
         for (slot, list) in postings.lists.iter_mut().enumerate() {
             if !delta.dead.is_empty() {
                 list.retain(|(chunk, _)| !delta.is_dead(*chunk));
             }
-            let live = delta.counts.iter().skip(slot).step_by(width);
+            let codes = delta.codes.iter().skip(slot).step_by(width);
             list.extend(
                 (base..)
-                    .zip(live)
-                    .filter(|(_, count)| **count > 0)
-                    .map(|(chunk, count)| (chunk, *count)),
+                    .zip(codes)
+                    .filter(|(_, code)| !code.is_empty())
+                    .map(|(chunk, code)| (chunk, *code)),
             );
-            let rarity = rarity(chunks, list.len() as u32);
-            rarities.push(rarity);
-            for &(chunk, count) in list.iter() {
-                let share = length_of(chunk) as f32 / average;
-                let norm = SATURATION * (1.0 - LENGTH_SHARE + LENGTH_SHARE * share);
-                let count = count as f32;
-                scores[chunk as usize] += rarity * count * (SATURATION + 1.0) / (count + norm);
+            let rarity = rarity(live, list.len() as u32);
+            scores.rarity.push(rarity);
+            let mut previous = None;
+            for &(chunk, code) in list.iter() {
+                let (file, length) = place(chunk);
+                if previous != Some(file) {
+                    scores.files[file as usize] += PRESENCE_SHARE * rarity;
+                    previous = Some(file);
+                }
+                if code.is_in_path() {
+                    scores.files[file as usize] += PATH_SHARE * rarity;
+                }
+                if code.count() > 0 {
+                    let share = length as f32 / average;
+                    let norm = SATURATION * (1.0 - LENGTH_SHARE + LENGTH_SHARE * share);
+                    let count = code.count() as f32;
+                    scores.chunks[chunk as usize] +=
+                        rarity * count * (SATURATION + 1.0) / (count + norm);
+                }
             }
         }
-        Self {
-            base,
-            values: scores,
-            rarity: rarities,
-        }
+        scores
     }
 }
 
-#[must_use]
-pub fn top(segment: Option<&Segment>, delta: &Delta, postings: Postings, limit: usize) -> Vec<Hit> {
-    let Scores {
-        base,
-        values: scores,
-        ..
-    } = Scores::count(segment, delta, postings);
-    if limit == 0 {
-        return Vec::new();
+fn files_of_chunks(segment: &Segment) -> Vec<u32> {
+    let mut files = Vec::with_capacity(segment.chunk_count() as usize);
+    for file in 0..segment.file_count() {
+        files.resize(segment.chunks_of(file).end as usize, file);
     }
-    let place = |chunk: u32| place(segment, delta, base, chunk);
-    let order = |a: &u32, b: &u32| -> Ordering {
-        scores[*b as usize]
-            .total_cmp(&scores[*a as usize])
-            .then_with(|| {
-                if (*a < base) == (*b < base) {
-                    a.cmp(b)
-                } else {
-                    let (a, b) = (place(*a), place(*b));
-                    (a.0, a.1).cmp(&(b.0, b.1))
-                }
-            })
-    };
-    let mut best: Vec<u32> = (0..scores.len() as u32)
-        .filter(|chunk| scores[*chunk as usize] > 0.0)
-        .collect();
-    if limit < best.len() {
-        best.select_nth_unstable_by(limit, order);
-        best.truncate(limit);
+    files
+}
+
+struct Files<'a> {
+    segment: Option<&'a Segment>,
+    delta: &'a Delta,
+    base: u32,
+    base_chunks: usize,
+}
+
+impl<'a> Files<'a> {
+    fn path(&self, file: u32) -> &'a str {
+        match (file.checked_sub(self.base), self.segment) {
+            (Some(live), _) => &self.delta.files[live as usize].path,
+            (None, Some(segment)) => segment.file_path(file),
+            (None, None) => "",
+        }
     }
-    best.sort_unstable_by(order);
-    best.into_iter()
-        .map(|chunk| {
-            let (path, step, hash) = place(chunk);
-            Hit {
-                path: path.to_owned(),
-                line: step * CHUNK_STEP + 1,
-                score: scores[chunk as usize],
-                hash,
+
+    fn hash(&self, file: u32) -> u64 {
+        match (file.checked_sub(self.base), self.segment) {
+            (Some(live), _) => self.delta.files[live as usize].hash,
+            (None, Some(segment)) => segment.file_hash(file),
+            (None, None) => 0,
+        }
+    }
+
+    fn chunks(&self, file: u32) -> Range<usize> {
+        match (file.checked_sub(self.base), self.segment) {
+            (Some(live), _) => {
+                let chunks = &self.delta.files[live as usize].chunks;
+                self.base_chunks + chunks.start..self.base_chunks + chunks.end
+            }
+            (None, Some(segment)) => {
+                let chunks = segment.chunks_of(file);
+                chunks.start as usize..chunks.end as usize
+            }
+            (None, None) => 0..0,
+        }
+    }
+
+    fn order(&self, a: &(f32, u32), b: &(f32, u32)) -> Ordering {
+        b.0.total_cmp(&a.0).then_with(|| {
+            if (a.1 < self.base) == (b.1 < self.base) {
+                a.1.cmp(&b.1)
+            } else {
+                self.path(a.1).cmp(self.path(b.1))
             }
         })
-        .collect()
-}
+    }
 
-#[derive(Clone, Copy)]
-struct FileScore<'a> {
-    path: &'a str,
-    hash: u64,
-    score: f32,
-    best: [(f32, u32); BEST_CHUNKS],
+    fn hit(&self, score: f32, file: u32, chunks: &[f32]) -> FileHit {
+        let mut chunk_lines: Vec<u32> = best_chunks(&chunks[self.chunks(file)])
+            .iter()
+            .filter(|(score, _)| *score > 0.0)
+            .map(|(_, step)| step * CHUNK_STEP + 1)
+            .collect();
+        if chunk_lines.is_empty() {
+            chunk_lines.push(1);
+        }
+        FileHit {
+            path: self.path(file).to_owned(),
+            hash: self.hash(file),
+            score,
+            chunk_lines,
+        }
+    }
 }
 
 pub fn top_files(
@@ -164,60 +197,39 @@ pub fn top_files(
     group_of: impl Fn(&str) -> Option<usize>,
 ) -> Ranked {
     let scores = Scores::count(segment, delta, postings);
-    let mut groups: Vec<Vec<FileScore>> = limits.iter().map(|_| Vec::new()).collect();
-    let mut add = |path, hash, chunks: &[f32]| {
-        let Some(best) = best_chunks(chunks) else {
-            return;
-        };
-        if let Some(group) = group_of(path).and_then(|group| groups.get_mut(group)) {
-            let score = best
+    let files = Files {
+        segment,
+        delta,
+        base: segment.map_or(0, Segment::file_count),
+        base_chunks: segment.map_or(0, Segment::chunk_count) as usize,
+    };
+    let mut groups: Vec<Vec<(f32, u32)>> = limits.iter().map(|_| Vec::new()).collect();
+    for (file, &presence) in (0..).zip(&scores.files) {
+        if presence == 0.0 {
+            continue;
+        }
+        if let Some(group) = group_of(files.path(file)).and_then(|group| groups.get_mut(group)) {
+            let text: f32 = best_chunks(&scores.chunks[files.chunks(file)])
                 .iter()
                 .zip(CHUNK_SHARES)
                 .map(|((score, _), share)| score * share)
                 .sum();
-            group.push(FileScore {
-                path,
-                hash,
-                score,
-                best,
-            });
-        }
-    };
-    let (base, live) = scores
-        .values
-        .split_at_checked(scores.base as usize)
-        .unwrap_or_default();
-    if let Some(segment) = segment.filter(|_| !base.is_empty()) {
-        for file in 0..segment.file_count() {
-            let chunks = segment.chunks_of(file);
-            let chunks = &base[chunks.start as usize..chunks.end as usize];
-            add(segment.file_path(file), segment.file_hash(file), chunks);
+            group.push((text + presence, file));
         }
     }
-    let mut start = 0;
-    for chunks in delta.chunks.chunk_by(|a, b| a.file == b.file) {
-        let file = &delta.files[chunks[0].file as usize];
-        let end = start + chunks.len();
-        add(
-            &file.path,
-            file.hash,
-            live.get(start..end).unwrap_or_default(),
-        );
-        start = end;
-    }
-
-    let order =
-        |a: &FileScore, b: &FileScore| b.score.total_cmp(&a.score).then_with(|| a.path.cmp(b.path));
     let groups = groups
         .into_iter()
         .zip(limits)
-        .map(|(mut files, &limit)| {
-            if limit < files.len() {
-                files.select_nth_unstable_by(limit, order);
-                files.truncate(limit);
+        .map(|(mut found, &limit)| {
+            if limit < found.len() {
+                found.select_nth_unstable_by(limit, |a, b| files.order(a, b));
+                found.truncate(limit);
             }
-            files.sort_unstable_by(order);
-            files.into_iter().map(FileHit::from).collect()
+            found.sort_unstable_by(|a, b| files.order(a, b));
+            found
+                .into_iter()
+                .map(|(score, file)| files.hit(score, file, &scores.chunks))
+                .collect()
         })
         .collect();
     Ranked {
@@ -226,23 +238,7 @@ pub fn top_files(
     }
 }
 
-impl From<FileScore<'_>> for FileHit {
-    fn from(file: FileScore<'_>) -> Self {
-        Self {
-            path: file.path.to_owned(),
-            hash: file.hash,
-            score: file.score,
-            chunk_lines: file
-                .best
-                .iter()
-                .filter(|(score, _)| *score > 0.0)
-                .map(|(_, step)| step * CHUNK_STEP + 1)
-                .collect(),
-        }
-    }
-}
-
-fn best_chunks(scores: &[f32]) -> Option<[(f32, u32); BEST_CHUNKS]> {
+fn best_chunks(scores: &[f32]) -> [(f32, u32); BEST_CHUNKS] {
     let mut best = [(0.0, 0); BEST_CHUNKS];
     for (step, &score) in (0..).zip(scores) {
         let rank = best.iter().position(|(known, _)| score > *known);
@@ -251,31 +247,10 @@ fn best_chunks(scores: &[f32]) -> Option<[(f32, u32); BEST_CHUNKS]> {
             best[rank] = (score, step);
         }
     }
-    (best[0].0 > 0.0).then_some(best)
+    best
 }
 
 fn rarity(chunks: u32, matching: u32) -> f32 {
     let (chunks, matching) = (f64::from(chunks), f64::from(matching));
     (1.0 + (chunks - matching + 0.5) / (matching + 0.5)).ln() as f32
-}
-
-fn place<'a>(
-    segment: Option<&'a Segment>,
-    delta: &'a Delta,
-    base: u32,
-    chunk: u32,
-) -> (&'a str, u32, u64) {
-    match (chunk.checked_sub(base), segment) {
-        (Some(live), _) => {
-            let live = delta.chunks[live as usize];
-            let file = &delta.files[live.file as usize];
-            (&file.path, live.step, file.hash)
-        }
-        (None, Some(segment)) => {
-            let file = segment.file_of(chunk);
-            let step = chunk - segment.chunks_of(file).start;
-            (segment.file_path(file), step, segment.file_hash(file))
-        }
-        (None, None) => ("", 0, 0),
-    }
 }

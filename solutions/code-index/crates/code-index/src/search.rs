@@ -8,7 +8,8 @@ use crate::failure::{self, Failure};
 use crate::indexer::{Work, with_children};
 use crate::render::clean_line;
 
-const MAX_DOCUMENTS: usize = 3;
+pub const MAX_TESTS: usize = 2;
+pub const MAX_DOCUMENTS: usize = 3;
 const PLACES: usize = 2;
 const ATTEMPTS: usize = 3;
 
@@ -32,6 +33,12 @@ pub struct Found {
 pub struct Match {
     pub line: u32,
     pub text: String,
+}
+
+#[derive(Debug, Default)]
+pub struct Results {
+    pub found: Vec<Found>,
+    pub git_failure: Option<String>,
 }
 
 pub struct Request {
@@ -59,13 +66,14 @@ pub fn search(
     source: &Source,
     segment: Option<&Segment>,
     request: &Request,
-) -> Result<(Vec<Found>, Work)> {
+) -> Result<(Results, Work)> {
     let mut attempt = 0;
     loop {
         attempt += 1;
-        let (found, work) = search_once(source, segment, request)?;
+        let (found, git_failure, work) = search_once(source, segment, request)?;
         if attempt == ATTEMPTS || found.iter().all(Option::is_some) {
-            return Ok((found.into_iter().flatten().collect(), work));
+            let found = found.into_iter().flatten().collect();
+            return Ok((Results { found, git_failure }, work));
         }
     }
 }
@@ -74,16 +82,20 @@ fn search_once(
     source: &Source,
     segment: Option<&Segment>,
     request: &Request,
-) -> Result<(Vec<Option<Found>>, Work)> {
-    let changes = source.changes(segment)?;
-    let has_slow_check = changes.walked || changes.asked_git;
+) -> Result<(Vec<Option<Found>>, Option<String>, Work)> {
+    let mut changes = source.changes(segment)?;
+    let git_failure = changes.git_failure.take();
+    let has_slow_check = git_failure.is_none() && (changes.walked || changes.asked_git);
     let delta = Delta::build(source, segment, changes, &request.query)?;
     let postings = Postings::read(segment, &request.query)?;
-    let limits = [
-        request.limit,
-        request.limit,
-        request.limit.min(MAX_DOCUMENTS),
-    ];
+    let cap = |most: usize| {
+        if request.paths.is_some() {
+            request.limit
+        } else {
+            request.limit.min(most)
+        }
+    };
+    let limits = [request.limit, cap(MAX_TESTS), cap(MAX_DOCUMENTS)];
     let Ranked { groups, rarity } = top_files(segment, &delta, postings, &limits, |path| {
         let is_wanted = request
             .paths
@@ -106,15 +118,11 @@ fn search_once(
         .into_iter()
         .zip(groups)
     {
-        let room = match kind {
-            Kind::Code | Kind::Document => files.len(),
-            Kind::Test => request.limit - found.len(),
-        };
-        for file in files.into_iter().take(room) {
+        for file in files {
             found.push(read_lines(source, file, kind, &mut lines, &mut text)?);
         }
     }
-    Ok((found, work))
+    Ok((found, git_failure, work))
 }
 
 fn read_lines(

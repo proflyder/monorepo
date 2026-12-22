@@ -8,13 +8,132 @@ use xxhash_rust::xxh3::xxh3_64;
 pub const VERSION: u32 = 1;
 pub const CHUNK_LINES: u32 = 120;
 pub const CHUNK_STEP: u32 = 100;
-pub(crate) const PATH_WEIGHT: u32 = 3;
 
 const STRIPE_LINES: u32 = 20;
 const CHUNK_STRIPES: usize = (CHUNK_LINES / STRIPE_LINES) as usize;
 const STEP_STRIPES: usize = (CHUNK_STEP / STRIPE_LINES) as usize;
 const MIN_CHARS: u32 = 2;
 const MAX_CHARS: u32 = 40;
+
+const STOP_WORDS: &[&str] = &[
+    "an",
+    "the",
+    "to",
+    "of",
+    "in",
+    "on",
+    "and",
+    "for",
+    "with",
+    "from",
+    "by",
+    "at",
+    "as",
+    "is",
+    "its",
+    "it",
+    "one",
+    "not",
+    "into",
+    "per",
+    "every",
+    "after",
+    "before",
+    "all",
+    "no",
+    "or",
+    "when",
+    "only",
+    "up",
+    "out",
+    "over",
+    "how",
+    "what",
+    "where",
+    "which",
+    "who",
+    "why",
+    "does",
+    "do",
+    "are",
+    "was",
+    "be",
+    "this",
+    "that",
+    "во",
+    "на",
+    "со",
+    "ко",
+    "по",
+    "из",
+    "за",
+    "от",
+    "до",
+    "для",
+    "об",
+    "при",
+    "не",
+    "ни",
+    "но",
+    "или",
+    "же",
+    "ли",
+    "бы",
+    "что",
+    "как",
+    "где",
+    "когда",
+    "кто",
+    "какой",
+    "какая",
+    "какое",
+    "какие",
+    "который",
+    "которая",
+    "которое",
+    "которые",
+    "почему",
+    "зачем",
+    "куда",
+    "откуда",
+    "это",
+    "этот",
+    "эта",
+    "эти",
+    "тот",
+    "та",
+    "то",
+    "те",
+    "его",
+    "ее",
+    "их",
+    "он",
+    "она",
+    "оно",
+    "они",
+    "все",
+    "всех",
+    "каждый",
+    "каждая",
+    "каждое",
+    "только",
+    "уже",
+    "еще",
+    "если",
+    "чтобы",
+    "между",
+    "через",
+    "после",
+    "перед",
+    "над",
+    "под",
+    "есть",
+    "быть",
+    "был",
+    "была",
+    "было",
+    "были",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Class {
@@ -194,8 +313,43 @@ pub(crate) struct Chunk<'a> {
 }
 
 impl Chunk<'_> {
-    pub(crate) fn len(&self) -> u32 {
-        (self.path.len() + self.body.len()) as u32
+    pub(crate) const fn len(&self) -> u32 {
+        self.body.len() as u32
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Code(u32);
+
+impl Code {
+    pub(crate) const ONCE: Self = Self(2);
+
+    pub(crate) const fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    pub(crate) const fn bits(self) -> u32 {
+        self.0
+    }
+
+    pub(crate) const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub(crate) const fn count(self) -> u32 {
+        self.0 >> 1
+    }
+
+    pub(crate) const fn is_in_path(self) -> bool {
+        self.0 & 1 == 1
+    }
+
+    pub(crate) const fn add_path(&mut self) {
+        self.0 |= 1;
+    }
+
+    pub(crate) const fn add_word(&mut self) {
+        self.0 += 2;
     }
 }
 
@@ -249,7 +403,7 @@ impl Chunker {
                 self.stripes[first - 1]
             };
             Chunk {
-                path: &self.path,
+                path: if step == 0 { &self.path } else { &[] },
                 body: &self.body[from..self.stripes[last - 1]],
             }
         })
@@ -266,13 +420,18 @@ impl Query {
     pub fn new(text: &str) -> Self {
         let stems = Stems::new();
         let mut terms: Vec<Box<[u8]>> = Vec::new();
+        let mut skipped: Vec<Box<[u8]>> = Vec::new();
         words(text.as_bytes(), &mut Vec::new(), |word| {
+            let is_stop = std::str::from_utf8(word).is_ok_and(|word| STOP_WORDS.contains(&word));
+            let list = if is_stop { &mut skipped } else { &mut terms };
             let stem = stems.stem(word);
-            if !terms.iter().any(|term| **term == *stem) {
-                terms.push(stem.into());
+            if !list.iter().any(|term| **term == *stem) {
+                list.push(stem.into());
             }
         });
-        Self { terms }
+        Self {
+            terms: if terms.is_empty() { skipped } else { terms },
+        }
     }
 
     #[must_use]

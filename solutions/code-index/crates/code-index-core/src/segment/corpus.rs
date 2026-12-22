@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use super::codec::{Reader, put_name, put_posting, put_varint};
 use crate::error::{Error, Result};
 use crate::source::{Clock, Content, Fingerprint, Source};
-use crate::text::{Chunker, Interner, PATH_WEIGHT, Stems};
+use crate::text::{Chunker, Code, Interner, Stems};
 
 const MIN_PART_FILES: usize = 64;
 const PARTS_PER_THREAD: usize = 8;
@@ -21,19 +21,19 @@ pub(super) struct FileRow {
 #[derive(Default)]
 struct List {
     first: u32,
-    first_count: u32,
+    first_code: Code,
     last: u32,
     documents: u32,
     rest: Vec<u8>,
 }
 
 impl List {
-    fn push(&mut self, document: u32, count: u32) {
+    fn push(&mut self, document: u32, code: Code) {
         if self.documents == 0 {
             self.first = document;
-            self.first_count = count;
+            self.first_code = code;
         } else {
-            put_posting(&mut self.rest, document - self.last, count);
+            put_posting(&mut self.rest, document - self.last, code);
         }
         self.last = document;
         self.documents += 1;
@@ -49,18 +49,18 @@ pub(super) struct Part {
 
 #[derive(Default)]
 struct Counter {
-    counts: Vec<u32>,
+    codes: Vec<Code>,
     touched: Vec<u32>,
 }
 
 impl Counter {
     #[inline]
-    fn add(&mut self, term: u32, weight: u32) {
-        let count = &mut self.counts[term as usize];
-        if *count == 0 {
+    fn code(&mut self, term: u32) -> &mut Code {
+        let code = &mut self.codes[term as usize];
+        if code.is_empty() {
             self.touched.push(term);
         }
-        *count += weight;
+        code
     }
 }
 
@@ -109,19 +109,19 @@ impl Scratch {
         });
         if lists.len() < terms.len() {
             lists.resize_with(terms.len(), List::default);
-            counter.counts.resize(terms.len(), 0);
+            counter.codes.resize(terms.len(), Code::default());
         }
         for chunk in chunker.chunks() {
             for &term in chunk.path {
-                counter.add(term, PATH_WEIGHT);
+                counter.code(term).add_path();
             }
             for &term in chunk.body {
-                counter.add(term, 1);
+                counter.code(term).add_word();
             }
             let document = lengths.len() as u32;
             for term in counter.touched.drain(..) {
-                let count = std::mem::take(&mut counter.counts[term as usize]);
-                lists[term as usize].push(document, count);
+                let code = std::mem::take(&mut counter.codes[term as usize]);
+                lists[term as usize].push(document, code);
             }
             lengths.push(chunk.len());
         }
@@ -139,7 +139,7 @@ impl Scratch {
             for value in [
                 list.documents,
                 list.first,
-                list.first_count,
+                list.first_code.bits(),
                 list.last,
                 list.rest.len() as u32,
             ] {
@@ -207,7 +207,7 @@ pub(super) struct Cursor<'a> {
     pub(super) term: Vec<u8>,
     pub(super) documents: u32,
     pub(super) first: u32,
-    pub(super) first_count: u32,
+    pub(super) first_code: Code,
     pub(super) last: u32,
     pub(super) rest: &'a [u8],
     input: Reader<'a>,
@@ -220,7 +220,7 @@ impl<'a> Cursor<'a> {
             term: Vec::new(),
             documents: 0,
             first: 0,
-            first_count: 0,
+            first_code: Code::default(),
             last: 0,
             rest: &[],
             input: Reader::new(run),
@@ -235,7 +235,7 @@ impl<'a> Cursor<'a> {
         self.input.name(&mut self.term)?;
         self.documents = self.input.varint()?;
         self.first = self.input.varint()?;
-        self.first_count = self.input.varint()?;
+        self.first_code = Code::from_bits(self.input.varint()?);
         self.last = self.input.varint()?;
         let length = self.input.varint()? as usize;
         self.rest = self.input.take(length)?;

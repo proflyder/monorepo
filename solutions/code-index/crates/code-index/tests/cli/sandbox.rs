@@ -68,6 +68,31 @@ fn a_sandbox_without_child_processes_still_answers() {
 }
 
 #[test]
+fn a_sandbox_without_child_processes_uses_the_known_file_list() {
+    if !has_sandbox() {
+        return;
+    }
+    let lab = Lab::with("shop", &[("a.rs", "marker"), ("kept.log", "marker")]);
+    lab.git("shop", &["add", "-A"]);
+    lab.write("shop/.gitignore", "*.log\n");
+    lab.ok("shop", &["search", "marker"]);
+    lab.write("shop/b.rs", "marker");
+    lab.git("shop", &["add", "-A"]);
+    let wrapper = [SANDBOX, "-p", NO_CHILDREN];
+    let search = || {
+        let command = ["search", "marker"];
+        let ran = ran(lab.wrapped("shop", &wrapper, &command).output().unwrap());
+        assert_eq!(ran.code, 0, "{}", ran.err);
+        assert_eq!(ran.err.matches("warning: git failed").count(), 1);
+        assert_eq!(ran.err.lines().count(), 1, "{}", ran.err);
+        ran.out
+    };
+    assert_eq!(found(&search()), ["a.rs", "b.rs", "kept.log"]);
+    lab.write("shop/.gitignore", "*.log\nb.rs\n");
+    assert_eq!(found(&search()), ["a.rs", "kept.log"]);
+}
+
+#[test]
 fn a_directory_without_write_permission_is_searched_in_memory() {
     let lab = Lab::with("shop", &[("a.rs", "marker")]);
     let set_mode = |mode| {

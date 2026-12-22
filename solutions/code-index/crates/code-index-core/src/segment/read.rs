@@ -10,6 +10,7 @@ use super::codec::{
 };
 use crate::error::{Error, Result};
 use crate::source::{Fingerprint, Rules};
+use crate::text::Code;
 
 #[derive(Debug)]
 pub struct Segment {
@@ -152,16 +153,12 @@ impl Segment {
         start..self.chunk_end(file)
     }
 
-    pub(crate) fn file_of(&self, chunk: u32) -> u32 {
-        partition(self.header.files, |file| self.chunk_end(file) <= chunk)
-    }
-
     #[inline]
     pub(crate) fn chunk_length(&self, chunk: u32) -> u32 {
         u32_at(&self.lengths, chunk as usize * 4)
     }
 
-    pub(crate) fn postings(&self, term: &[u8], out: &mut Vec<(u32, u32)>) -> Result<()> {
+    pub(crate) fn postings(&self, term: &[u8], out: &mut Vec<(u32, Code)>) -> Result<()> {
         out.clear();
         let Some((documents, span)) = self.find_term(term)? else {
             return Ok(());
@@ -174,13 +171,17 @@ impl Segment {
         for index in 0..documents {
             let head = input.varint()?;
             let gap = head >> 1;
-            let count = if head & 1 == 1 { 1 } else { input.varint()? };
+            let code = if head & 1 == 1 {
+                Code::ONCE
+            } else {
+                Code::from_bits(input.varint()?)
+            };
             let document = next.saturating_add(gap);
             corrupt_unless(
-                document < self.header.chunks && count > 0 && (gap > 0 || index == 0),
+                document < self.header.chunks && !code.is_empty() && (gap > 0 || index == 0),
                 "postings",
             )?;
-            out.push((document, count));
+            out.push((document, code));
             next = document;
         }
         corrupt_unless(input.is_empty(), "postings")

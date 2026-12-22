@@ -57,6 +57,22 @@ fn query_joins_forms_of_a_word() {
 }
 
 #[test]
+fn query_drops_stop_words_unless_nothing_remains() {
+    let dropped = "how are expired leases returned to the queue and why is this only before all";
+    assert_eq!(
+        Query::new(dropped),
+        Query::new("expired leases returned queue")
+    );
+    assert_eq!(
+        Query::new("как и где очередь для задач"),
+        Query::new("очередь задач")
+    );
+    assert_eq!(Query::new("Every"), Query::new("every"));
+    assert!(!Query::new("the who").is_empty());
+    assert_ne!(Query::new("the who"), Query::new("who"));
+}
+
+#[test]
 fn stems_random_words_without_panics() {
     let stems = Stems::new();
     let alphabet: Vec<char> = ('a'..='z').chain('а'..='я').chain("0ıß'".chars()).collect();

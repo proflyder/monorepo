@@ -4,11 +4,11 @@ use rayon::prelude::*;
 
 use super::repo::{EVERYTHING, Repo, search_changes};
 use crate::segment::{HEADER_BYTES, reseal};
-use crate::{Changes, Error, Hit, Result, Segment, Source};
+use crate::{Changes, Error, FileHit, Result, Segment, Source};
 
 const QUERY: &str = "lease queue worker7 file rs";
 
-fn sample() -> (Repo, Source, Vec<u8>, Vec<Hit>) {
+fn sample() -> (Repo, Source, Vec<u8>, Vec<FileHit>) {
     let mut repo = Repo::new();
     for file in 0..12 {
         let text: String = (0..file * 20)
@@ -25,22 +25,20 @@ fn sample() -> (Repo, Source, Vec<u8>, Vec<Hit>) {
         QUERY,
         EVERYTHING,
     );
-    assert!(hits.len() > 12);
+    assert!(hits.len() == 12);
     let bytes = std::fs::read(repo.outside().join("1.segment")).unwrap();
     (repo, source, bytes, hits)
 }
 
-fn read(path: &Path, bytes: &[u8]) -> Result<Vec<Hit>> {
+fn read(path: &Path, bytes: &[u8]) -> Result<Vec<FileHit>> {
     std::fs::write(path, bytes).unwrap();
     let segment = Segment::open(path)?;
     let query = crate::Query::new(QUERY);
     let postings = crate::Postings::read(Some(&segment), &query)?;
-    Ok(crate::top(
-        Some(&segment),
-        &crate::Delta::default(),
-        postings,
-        EVERYTHING,
-    ))
+    let delta = crate::Delta::default();
+    let limits = [EVERYTHING];
+    let mut ranked = crate::top_files(Some(&segment), &delta, postings, &limits, |_| Some(0));
+    Ok(ranked.groups.remove(0))
 }
 
 fn for_each_damage(count: usize, check: impl Fn(usize, &Path) + Sync) {
@@ -109,7 +107,7 @@ fn other_versions_are_reported_and_left_alone() {
     let path = repo.outside().join("newer");
     assert!(matches!(
         read(&path, &bytes),
-        Err(Error::Version { format: 2, .. })
+        Err(Error::Version { format: 3, .. })
     ));
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }

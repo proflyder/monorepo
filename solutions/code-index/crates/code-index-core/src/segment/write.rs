@@ -227,7 +227,7 @@ fn write_postings(
         put_posting(
             &mut head,
             shift + cursor.first - list.last,
-            cursor.first_count,
+            cursor.first_code,
         );
         pages.write(&head).map_err(Error::io(output))?;
         pages.write(cursor.rest).map_err(Error::io(output))?;

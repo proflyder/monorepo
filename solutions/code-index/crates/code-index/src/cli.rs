@@ -13,7 +13,7 @@ use crate::home::Home;
 use crate::indexer::{self, CopyState, Index, REBUILD_COMMAND, Threads};
 use crate::registry::{Project, ProjectId, Registry};
 use crate::render;
-use crate::search::{Request, path_filter, search};
+use crate::search::{Request, Results, path_filter, search};
 
 const MAX_LIMIT: u16 = 100;
 const EXIT_CODES: &str = "Exit codes:
@@ -52,7 +52,7 @@ enum Command {
     #[command(
         about = "Search the current working copy",
         long_about = "Search the current working copy and print path:line with the matching line, \
-best files first, tests after other code, at most 3 documents last. Paths start at the root of the \
+best files first, then up to 2 tests and up to 3 documents (more of both with --path). Paths start at the root of the \
 working copy. Edited, new and deleted files are taken into account. Output is limited to 4 KB.",
         after_help = "Examples:
   code-index search expired lease returned to queue
@@ -106,7 +106,7 @@ struct SearchArgs {
         value_name = "N",
         default_value_t = 10,
         value_parser = clap::value_parser!(u16).range(1..=i64::from(MAX_LIMIT)),
-        help = "Files to show, not counting documents"
+        help = "Code files to show; with --path also the most tests and the most documents"
     )]
     limit: u16,
     #[arg(long, help = "Print one JSON object instead of text")]
@@ -241,10 +241,16 @@ fn run_search(home: &Home, threads: Threads, arguments: &SearchArgs) -> Result<(
             "note: the index cannot be written ({reason}); searched in memory, which is slower"
         ));
     }
+    let Results { found, git_failure } = answer.value;
+    if let Some(reason) = git_failure {
+        note(&format!(
+            "warning: git failed ({reason}); searched with its last known file list, so ignored files added to git since may be missing"
+        ));
+    }
     print(&if arguments.json {
-        render::json(id.as_str(), &index.root, answer.value)
+        render::json(id.as_str(), &index.root, found)
     } else {
-        render::text(answer.value)
+        render::text(found)
     })?;
     if let Some(known) = answer.stale_after {
         index.rebuild_in_background(known);

@@ -47,14 +47,15 @@ fn files_of_other_versions_are_left_alone_until_the_project_is_removed() {
     let version = bytes
         .windows(4)
         .take(16)
-        .position(|part| part == 1_u32.to_le_bytes())
+        .position(|part| part == 2_u32.to_le_bytes())
         .unwrap();
     foreign_header[version] = 99;
     let foreign = [
-        (name.replace("-f1-", "-f9-"), b"newer format".to_vec()),
+        (name.replace("-f2-", "-f9-"), b"newer format".to_vec()),
+        (name.replace("-f2-", "-f1-"), bytes.clone()),
         (name.replace("-t1-", "-t0-"), bytes),
         (
-            name.replace("-g1.seg", "-g3.tmp").replace("-f1-", "-f9-"),
+            name.replace("-g1.seg", "-g3.tmp").replace("-f2-", "-f9-"),
             b"building".to_vec(),
         ),
     ];
@@ -66,13 +67,13 @@ fn files_of_other_versions_are_left_alone_until_the_project_is_removed() {
     assert_eq!(found(&lab.ok("shop", &["search", "marker"])).len(), 3);
     lab.ok("", &["prune"]);
     let files = lab.files("shop");
-    assert_eq!(files.len(), 4);
+    assert_eq!(files.len(), 5);
     for (name, bytes) in &foreign {
         assert_eq!(files.get(name), Some(bytes));
     }
     assert!(
         lab.ok("", &["doctor"])
-            .contains("3 files belong to another version")
+            .contains("4 files belong to another version")
     );
     lab.ok("", &["project", "remove", "shop"]);
     assert!(lab.names("shop").is_empty());

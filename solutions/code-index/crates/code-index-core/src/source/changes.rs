@@ -8,7 +8,7 @@ use rayon::prelude::*;
 use super::fingerprint::{Clock, Fingerprint};
 use super::walk::{Dir, Visit, descend, is_tracked_file, level_of, visit};
 use super::{Source, rules};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::segment::Segment;
 
 const MIN_BATCH: usize = 128;
@@ -25,6 +25,7 @@ pub struct Changes {
     pub(crate) removed: Vec<u32>,
     pub walked: bool,
     pub asked_git: bool,
+    pub git_failure: Option<String>,
 }
 
 impl Changes {
@@ -54,7 +55,7 @@ impl Source {
     }
 
     fn compare_listing(&self, segment: &Segment) -> Result<Changes> {
-        let listing = self.list()?;
+        let (listing, git_failure) = self.list_after(segment.rules())?;
         let mut removed = Vec::new();
         let mut known = Vec::with_capacity(segment.file_count() as usize);
         let mut candidates = Vec::new();
@@ -73,7 +74,10 @@ impl Source {
         }
         removed.extend(base..segment.file_count());
         self.compare_files(segment, &known, &mut removed, &mut candidates);
-        Ok(finish(removed, candidates, true))
+        Ok(Changes {
+            git_failure,
+            ..finish(removed, candidates, true)
+        })
     }
 
     fn compare_files(
@@ -160,8 +164,20 @@ impl Source {
         let clock = Clock::now(Duration::ZERO);
         found.extend(descend(self, segment.rules(), clock, added).files);
         found.retain(|path| segment.find_file(path).is_err());
-        found.extend(self.compare_tracked_ignored(segment, &mut gone)?);
         let asked_git = !segment.rules().index_is_current(self);
+        let mut git_failure = None;
+        let tracked = if asked_git {
+            match rules::tracked_ignored(self) {
+                Err(Error::Git { message, .. }) => {
+                    git_failure = Some(message);
+                    None
+                }
+                tracked => Some(tracked?),
+            }
+        } else {
+            None
+        };
+        found.extend(self.compare_tracked_ignored(segment, tracked.as_deref(), &mut gone));
         let mut candidates = found
             .into_iter()
             .map(|path| Candidate { path, base: None })
@@ -179,6 +195,7 @@ impl Source {
         self.compare_files(segment, &known, &mut removed, &mut candidates);
         Ok(Some(Changes {
             asked_git,
+            git_failure,
             ..finish(removed, candidates, false)
         }))
     }
@@ -250,22 +267,22 @@ impl Source {
         visits.map(|visits| visits.into_iter().flatten().collect())
     }
 
-    fn compare_tracked_ignored(&self, segment: &Segment, gone: &mut [bool]) -> Result<Vec<String>> {
-        let rules = segment.rules();
-        let current;
-        let after = if rules.index_is_current(self) {
-            &rules.tracked_ignored
-        } else {
-            current = rules::tracked_ignored(self)?;
-            for path in &rules.tracked_ignored {
+    fn compare_tracked_ignored(
+        &self,
+        segment: &Segment,
+        current: Option<&[String]>,
+        gone: &mut [bool],
+    ) -> Vec<String> {
+        let known = &segment.rules().tracked_ignored;
+        if current.is_some() {
+            for path in known {
                 if let Ok(file) = segment.find_file(path) {
                     gone[file as usize] = true;
                 }
             }
-            &current
-        };
+        }
         let mut found = Vec::new();
-        for path in after {
+        for path in current.unwrap_or(known) {
             let exists = is_tracked_file(self, path);
             match segment.find_file(path) {
                 Ok(file) => gone[file as usize] = !exists,
@@ -273,7 +290,7 @@ impl Source {
                 Err(_) => {}
             }
         }
-        Ok(found)
+        found
     }
 }
 
@@ -311,6 +328,7 @@ fn finish(mut removed: Vec<u32>, mut candidates: Vec<Candidate>, walked: bool) -
         candidates,
         removed,
         walked,
+        git_failure: None,
         asked_git: walked,
     }
 }

@@ -5,7 +5,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 use crate::{
-    Changes, Delta, Hit, Options, Postings, Query, Ranked, Segment, Source, build, top, top_files,
+    Changes, Delta, FileHit, Options, Postings, Query, Ranked, Segment, Source, build, top_files,
 };
 
 pub(super) const EVERYTHING: usize = 100_000;
@@ -145,11 +145,12 @@ pub(super) fn search_changes(
     changes: Changes,
     text: &str,
     limit: usize,
-) -> Vec<Hit> {
+) -> Vec<FileHit> {
     let query = Query::new(text);
     let delta = Delta::build(source, segment, changes, &query).unwrap();
     let postings = Postings::read(segment, &query).unwrap();
-    top(segment, &delta, postings, limit)
+    let mut ranked = top_files(segment, &delta, postings, &[limit], |_| Some(0));
+    ranked.groups.remove(0)
 }
 
 pub(super) fn search(
@@ -157,7 +158,7 @@ pub(super) fn search(
     segment: Option<&Segment>,
     text: &str,
     limit: usize,
-) -> Vec<Hit> {
+) -> Vec<FileHit> {
     search_changes(
         source,
         segment,
@@ -181,7 +182,7 @@ pub(super) fn search_files(source: &Source, segment: Option<&Segment>, text: &st
     })
 }
 
-pub(super) fn paths(hits: &[Hit]) -> Vec<&str> {
+pub(super) fn paths(hits: &[FileHit]) -> Vec<&str> {
     let mut paths: Vec<&str> = hits.iter().map(|hit| hit.path.as_str()).collect();
     paths.sort_unstable();
     paths.dedup();

@@ -2,10 +2,11 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::search::{Found, Kind, Match};
+use crate::search::{Found, Kind, MAX_DOCUMENTS, MAX_TESTS, Match};
 
 pub const MAX_BYTES: usize = 4096;
 pub const MAX_LINE: usize = 160;
+const MIN_CODE: usize = 5;
 const SCHEMA_VERSION: u32 = 1;
 const CUT: &str =
     "Output cut at 4 KB. To narrow it, add rarer words, use --path <glob> or a smaller --limit.\n";
@@ -99,15 +100,27 @@ fn fit(
             file.matches.truncate(1);
             continue;
         }
-        let documents = found
-            .iter()
-            .filter(|file| file.kind == Kind::Document)
-            .count();
-        let code = found.len() - documents;
-        let last = if code > documents { code } else { found.len() };
-        found.remove(last - 1);
+        let kind = kind_to_cut(&found);
+        if let Some(last) = found.iter().rposition(|file| file.kind == kind) {
+            found.remove(last);
+        }
     }
     (found, is_cut)
+}
+
+fn kind_to_cut(found: &[Found]) -> Kind {
+    let count = |kind| found.iter().filter(|file| file.kind == kind).count();
+    let [code, tests, documents] = [Kind::Code, Kind::Test, Kind::Document].map(count);
+    if tests <= MAX_TESTS && documents <= MAX_DOCUMENTS && code > MIN_CODE || tests + documents == 0
+    {
+        Kind::Code
+    } else if documents.saturating_sub(MAX_DOCUMENTS) >= tests.saturating_sub(MAX_TESTS)
+        && documents > 0
+    {
+        Kind::Document
+    } else {
+        Kind::Test
+    }
 }
 
 fn text_of(found: &[Found]) -> String {

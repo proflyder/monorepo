@@ -3,29 +3,133 @@ use std::path::PathBuf;
 use super::repo::{EVERYTHING, Repo, git_in, search, search_files};
 use crate::{Error, Lines, Query, WorkingCopy, linked_copies};
 
+const CHUNK: usize = 120;
+const STEP: usize = 100;
+
+fn count(text: &str, term: &str) -> f64 {
+    let is_match = |word: &&str| word.trim_end_matches('s').eq_ignore_ascii_case(term);
+    let words = text.split(|char: char| !char.is_alphanumeric());
+    words.filter(is_match).count() as f64
+}
+
+fn chunks_of(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let more = lines.len().saturating_sub(CHUNK).div_ceil(STEP);
+    (0..=more)
+        .map(|step| {
+            let end = (step * STEP + CHUNK).min(lines.len());
+            lines[step * STEP..end].join("\n")
+        })
+        .collect()
+}
+
+fn expected_scores(files: &[(&str, &str)], terms: &[&str]) -> Vec<(String, f64)> {
+    let chunks: Vec<Vec<String>> = files.iter().map(|(_, text)| chunks_of(text)).collect();
+    let length = |chunk: &String| {
+        let words = chunk.split(|char: char| !char.is_alphanumeric());
+        words.filter(|word| word.len() > 1).count() as f64
+    };
+    let total = chunks.iter().flatten().count() as f64;
+    let average = chunks.iter().flatten().map(length).sum::<f64>() / total;
+    let rarity = |term: &str| {
+        let matching = files.iter().zip(&chunks).map(|((path, _), chunks)| {
+            let is_match = |(step, chunk): (usize, &String)| {
+                count(chunk, term) > 0.0 || step == 0 && count(path, term) > 0.0
+            };
+            chunks
+                .iter()
+                .enumerate()
+                .filter(|item| is_match(*item))
+                .count()
+        });
+        let matching = matching.sum::<usize>() as f64;
+        (1.0 + (total - matching + 0.5) / (matching + 0.5)).ln()
+    };
+    let mut scores = Vec::new();
+    for ((path, text), chunks) in files.iter().zip(&chunks) {
+        let mut values: Vec<f64> = chunks
+            .iter()
+            .map(|chunk| {
+                let norm = 1.2 * (0.25 + 0.75 * length(chunk) / average);
+                let bm25 = |term: &&str| {
+                    let count = count(chunk, term);
+                    rarity(term) * count * 2.2 / (count + norm)
+                };
+                terms.iter().map(bm25).sum()
+            })
+            .collect();
+        values.sort_by(|a, b| b.total_cmp(a));
+        let mut score: f64 = values
+            .iter()
+            .zip([1.0, 0.3, 0.15])
+            .map(|(a, b)| a * b)
+            .sum();
+        for term in terms {
+            let is_in_path = count(path, term) > 0.0;
+            if is_in_path || count(text, term) > 0.0 {
+                score += 0.5 * rarity(term);
+            }
+            if is_in_path {
+                score += rarity(term);
+            }
+        }
+        if score > 0.0 {
+            scores.push((path.to_string(), score));
+        }
+    }
+    scores.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    scores
+}
+
 #[test]
-fn file_score_adds_a_share_of_further_chunks() {
-    let text = format!("{}marker one\n", "filler\n".repeat(250)).repeat(4);
-    let mut repo = Repo::with(&[("long.rs", &text), ("b.rs", "marker"), ("c.md", "marker")]);
+fn file_scores_follow_the_formula() {
+    let long = format!("{}marker queue\n", "filler text\n".repeat(130)).repeat(5);
+    let late = format!("{}marker\n", "filler\n".repeat(400));
+    let files = [
+        ("alpha.rs", "marker marker queue\nother"),
+        ("empty/queue.rs", ""),
+        ("late.rs", &late),
+        ("long.rs", &long),
+        ("marker/marker/queue.rs", "nothing here"),
+        ("marker/zeta.rs", "queues\nmarker"),
+        ("other.rs", "nothing"),
+    ];
+    let mut repo = Repo::with(&files);
     let source = repo.source();
     let segment = repo.index(&source);
-    let ranked = search_files(&source, Some(&segment), "marker");
-    let long = ranked.groups[0]
+    for (query, terms) in [
+        ("marker", &["marker"][..]),
+        ("the queue marker", &["queue", "marker"]),
+        ("queue zeta nothing", &["queue", "zeta", "nothing"]),
+    ] {
+        let expected = expected_scores(&files, terms);
+        for base in [Some(&segment), None] {
+            let found = search(&source, base, query, EVERYTHING);
+            assert_eq!(found.len(), expected.len(), "{query}");
+            for (found, (path, score)) in found.iter().zip(&expected) {
+                assert_eq!(&found.path, path, "{query}");
+                assert!(
+                    (f64::from(found.score) - score).abs() < 1e-4,
+                    "{query} {path}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_file_that_matches_only_by_its_path_is_found() {
+    let mut repo = Repo::with(&[("lease/a.rs", "one"), ("b.rs", "two"), ("c.md", "lease")]);
+    let source = repo.source();
+    let segment = repo.index(&source);
+    repo.write("lease/new.rs", "");
+    let ranked = search_files(&source, Some(&segment), "lease");
+    let code: Vec<_> = ranked.groups[0]
         .iter()
-        .find(|file| file.path == "long.rs")
-        .unwrap();
-    let hits = search(&source, Some(&segment), "marker", EVERYTHING);
-    let chunks: Vec<_> = hits.iter().filter(|hit| hit.path == "long.rs").collect();
-    let expected: f32 = chunks
-        .iter()
-        .zip([1.0, 0.3, 0.15])
-        .map(|(hit, share)| hit.score * share)
-        .sum();
-    assert_eq!(long.score, expected);
-    let lines: Vec<u32> = chunks.iter().take(3).map(|hit| hit.line).collect();
-    assert_eq!(long.chunk_lines, lines);
+        .map(|file| (file.path.as_str(), file.chunk_lines.as_slice()))
+        .collect();
+    assert_eq!(code, [("lease/a.rs", &[1][..]), ("lease/new.rs", &[1])]);
     assert_eq!(ranked.groups[1].len(), 1);
-    assert_eq!(ranked.groups[1][0].path, "c.md");
 }
 
 fn best(text: &str, query: &str, rarity: &[f32], chunk_lines: &[u32]) -> Vec<(u32, String)> {
