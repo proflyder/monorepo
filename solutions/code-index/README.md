@@ -223,7 +223,7 @@ with both files and `SHA256SUMS`, tagged with the version and `sha-<commit>`
 |---|---|
 | `build.sh` | both programs with Bazel and zig, into `out/` |
 | `run-tests.sh` | install and publish script tests; on Linux also the command-line tests (sandbox, locks) against the static program |
-| `test-macos.sh <dir>` | on a macOS runner: checksums, signature, install script with the real program |
+| `test-macos.sh <dir>` | on a macOS runner, in pull requests only: checksums, signature, install script with the real program |
 | `publish-oci.sh` | push; a version that exists with other content is an error |
 
 GHCR may create the package as private. Until it is made public once in the UI,
