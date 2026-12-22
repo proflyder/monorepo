@@ -24,7 +24,7 @@ if [ -z "${TELINK_TC:-}" ]; then
   if [ ! -e toolchain/.fetched ]; then
     rm -rf toolchain
     mkdir -p toolchain
-    curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o toolchain/tc.zip "$TC_URL"
+    curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 10240 --speed-time 60 -o toolchain/tc.zip "$TC_URL"
     echo "$TC_SHA256  toolchain/tc.zip" | sha256sum -c - >/dev/null
     unzip -q toolchain/tc.zip -d toolchain
     rm toolchain/tc.zip
