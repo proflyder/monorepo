@@ -175,7 +175,12 @@ To check GATT without changing Wi-Fi:
   --log /data/quasar/ble-gateway/test.log
 ```
 
-Commit returns `DRY_RUN_OK` in this mode.
+The process keeps running. The start is successful when the log reaches
+`status=READY`; then stop it with `kill <pid>`. `DRY_RUN_OK` is not printed at
+start: it is the status a client gets after writing `Commit` over Bluetooth.
+
+If the installed gateway is still running, a `bind control HTTP` warning is
+expected: it holds port 8099.
 
 ## Rebuild
 

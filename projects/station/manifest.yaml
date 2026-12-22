@@ -90,15 +90,15 @@ components:
     files:
       - device: /data/quasar/ble-gateway/ble-gateway
         compare: version
-        deployed_sha256: cdadac02b864b26fc6979965ebf5d2be3bc68c34e775aab1d6deff26e8a9377f
+        deployed_sha256: f8a581765090cc01f4aa82046f203d79b5f782d1b0109d3178bbd177882598d3
         version_command: /data/quasar/ble-gateway/ble-gateway --version
         expected:
           repo: projects/station/ble-gateway/crates/ble-gateway/Cargo.toml
           regex: '^version = "([^"]+)"'
           prefix: "ble-gateway "
         note: >
-          build artifact (armhf, 2026-11-05); sha256 is authoritative, version
-          is informational until the next rebuild
+          build artifact (armhf, version 0.2.0, revision 12cbe297, installed
+          2026-12-23); sha256 is authoritative, version is informational
       - device: /data/quasar/ble-gateway/start.sh
         repo: projects/station/ble-gateway/station/start.sh
         compare: sha256

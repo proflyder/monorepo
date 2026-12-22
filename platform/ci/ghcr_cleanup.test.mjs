@@ -356,6 +356,20 @@ test("digests pinned in deploy/home-apps are parsed per package", () => {
   assert.deepEqual(pins.get("agent-host"), [{ digest: DIGEST("a"), reason: `pinned in ${PINS_BRANCH}` }]);
 });
 
+test("pins with and without a tag are both parsed", () => {
+  const pins = pinnedDigests(
+    [
+      `  AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host:1.0.715@${DIGEST("a")}" # {"$imagepolicy": "flux-system:agent-host"}`,
+      `  HERMES_IMAGE: "ghcr.io/proflyder/hermes@${DIGEST("b")}"`,
+    ].join("\n"),
+  );
+  const reason = `pinned in ${PINS_BRANCH}`;
+  assert.deepEqual(Object.fromEntries(pins), {
+    "agent-host": [{ digest: DIGEST("a"), reason }],
+    hermes: [{ digest: DIGEST("b"), reason }],
+  });
+});
+
 test("a pinned digest is kept even beyond the deploy window", () => {
   const versions = [1, 2, 3, 4, 5, 6, 7].map((id) =>
     version(id, `2026-10-0${id}T00:00:00Z`, [`1.0.${id}`], DIGEST(String(id))),
@@ -432,7 +446,7 @@ test("the workflow script protects pins and refuses to run without them", async 
       repos: {
         getContent: async (args) => {
           requested.push(args);
-          const text = `  AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host@${DIGEST("1")}"`;
+          const text = `  AGENT_HOST_IMAGE: "ghcr.io/proflyder/agent-host:1.0.1@${DIGEST("1")}"`;
           return { data: { content: Buffer.from(text).toString("base64") } };
         },
       },
