@@ -1,0 +1,83 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy_test", "rust_test", "rustfmt_test")
+
+package(default_visibility = ["//visibility:public"])
+
+PACKAGE_VERSION = "0.1.0"
+
+DEPS = [
+    "//solutions/code-index/crates/code-index-core:code_index_core",
+    "@crates//:clap",
+    "@crates//:ignore",
+    "@crates//:rayon",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:xxhash-rust",
+]
+
+rust_binary(
+    name = "code-index",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/tests.rs"],
+    ),
+    crate_root = "src/main.rs",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = PACKAGE_VERSION,
+    deps = DEPS,
+)
+
+rust_test(
+    name = "unit_tests",
+    size = "small",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/main.rs",
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    version = PACKAGE_VERSION,
+    deps = DEPS + ["@crates//:tempfile"],
+)
+
+rust_test(
+    name = "cli_tests",
+    size = "medium",
+    srcs = glob(["tests/cli/*.rs"]),
+    crate_root = "tests/cli/main.rs",
+    data = [":code-index"],
+    edition = "2024",
+    env = {
+        "CARGO_BIN_EXE_code-index": "$(rootpath :code-index)",
+    },
+    lint_config = ":workspace_lints",
+    deps = [
+        "@crates//:serde_json",
+        "@crates//:tempfile",
+    ],
+)
+
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    size = "small",
+    targets = [
+        ":cli_tests",
+        ":code-index",
+        ":unit_tests",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    size = "small",
+    targets = [
+        ":cli_tests",
+        ":code-index",
+        ":unit_tests",
+    ],
+)

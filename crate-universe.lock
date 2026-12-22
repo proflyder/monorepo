@@ -1,5 +1,5 @@
 {
-  "checksum": "cfae71a8284a56bf88649aee5367183e1586e3ebec6dc86dc7169f717fceb0a5",
+  "checksum": "127df9e01b646144ec341fb3fa386c82c0bf51714b56f9ec1b9d90db2fc92890",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -4006,6 +4006,51 @@
         }
       ],
       "version": "0.2.3"
+    },
+    "code-index 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "clap 4.6.7",
+            "target": "clap"
+          },
+          {
+            "id": "ignore 0.4.35",
+            "target": "ignore"
+          },
+          {
+            "id": "rayon 1.12.0",
+            "target": "rayon"
+          },
+          {
+            "id": "serde 1.0.229",
+            "target": "serde"
+          },
+          {
+            "id": "serde_json 1.0.154",
+            "target": "serde_json"
+          },
+          {
+            "id": "xxhash-rust 0.8.21",
+            "target": "xxhash_rust"
+          }
+        ],
+        "deps_dev": [
+          {
+            "id": "tempfile 3.27.0",
+            "target": "tempfile"
+          }
+        ],
+        "edition": "2024"
+      },
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "code-index",
+      "repository": null,
+      "targets": [],
+      "version": "0.1.0"
     },
     "code-index-core 0.1.0": {
       "common_attrs": {
@@ -36875,6 +36920,7 @@
     "bulb 0.3.2": "solutions/bulb",
     "bulb-engine 0.1.0": "solutions/bulb/engine",
     "bulb-wallpaper 0.1.0": "solutions/bulb/engine/wallpapers/bulb",
+    "code-index 0.1.0": "solutions/code-index/crates/code-index",
     "code-index-core 0.1.0": "solutions/code-index/crates/code-index-core",
     "cp_selftest 0.1.0": "solutions/windows-logon-provider/crates/cp-selftest",
     "currency-bot 0.1.0": "solutions/currency-bot/crates/currency-bot",

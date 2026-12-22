@@ -1,0 +1,318 @@
+mod admin;
+mod checks;
+
+use std::io::{ErrorKind, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Args, Parser, Subcommand};
+use code_index_core::{Error, Query, Source, WorkingCopy};
+
+use crate::failure::{FAILED, Failure, Result};
+use crate::home::Home;
+use crate::indexer::{self, CopyState, Index, REBUILD_COMMAND, Threads};
+use crate::registry::{Project, ProjectId, Registry};
+use crate::render;
+use crate::search::{Request, path_filter, search};
+
+const MAX_LIMIT: u16 = 100;
+const EXIT_CODES: &str = "Exit codes:
+  0  success, also when nothing was found
+  2  wrong arguments
+  3  the repository or project is not registered
+  4  failure
+
+Data lives in $CODE_INDEX_HOME, $XDG_DATA_HOME/code-index or ~/.local/share/code-index.";
+
+#[derive(Parser)]
+#[command(
+    name = "code-index",
+    version,
+    about = "Find code by meaning-bearing words in registered git projects",
+    after_help = EXIT_CODES,
+    disable_help_subcommand = true,
+    arg_required_else_help = true
+)]
+struct Cli {
+    #[arg(
+        long,
+        global = true,
+        env = "CODE_INDEX_THREADS",
+        value_name = "N",
+        value_parser = clap::value_parser!(u16).range(1..),
+        help = "Upper limit for threads (default: 8 to build, 4 to search)"
+    )]
+    threads: Option<u16>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    #[command(
+        about = "Search the current working copy",
+        long_about = "Search the current working copy and print path:line with the matching line, \
+best files first, tests after other code, at most 3 documents last. Paths start at the root of the \
+working copy. Edited, new and deleted files are taken into account. Output is limited to 4 KB.",
+        after_help = "Examples:
+  code-index search expired lease returned to queue
+  code-index search retry backoff --path 'solutions/scheduler/**' --limit 5
+  code-index search wake word --project my-project --json"
+    )]
+    Search(SearchArgs),
+    #[command(subcommand, about = "Register, inspect and change projects")]
+    Project(ProjectCommand),
+    #[command(
+        about = "Delete indexes of worktrees git no longer knows and of removed projects",
+        long_about = "Delete indexes of worktrees git no longer knows and of removed projects. A \
+missing root is only reported: the disk may be unmounted.",
+        after_help = "Example:\n  code-index prune --dry-run"
+    )]
+    Prune {
+        #[arg(long, help = "Show what would be deleted and delete nothing")]
+        dry_run: bool,
+    },
+    #[command(
+        about = "Check the data directory, the registry, git and every index",
+        after_help = "Example:\n  code-index doctor"
+    )]
+    Doctor,
+    #[command(name = REBUILD_COMMAND, hide = true)]
+    Rebuild {
+        id: ProjectId,
+        root: PathBuf,
+        known: u64,
+    },
+}
+
+#[derive(Args)]
+struct SearchArgs {
+    #[arg(required = true, value_name = "WORDS", help = "Words to look for")]
+    words: Vec<String>,
+    #[arg(
+        long,
+        value_name = "ID",
+        help = "Search this project from any directory (its main working copy unless you are in another)"
+    )]
+    project: Option<ProjectId>,
+    #[arg(
+        long,
+        value_name = "GLOB",
+        help = "Only paths matching this .gitignore-style glob, for example 'src/**' or '*.rs'"
+    )]
+    path: Option<String>,
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = 10,
+        value_parser = clap::value_parser!(u16).range(1..=i64::from(MAX_LIMIT)),
+        help = "Files to show, not counting documents"
+    )]
+    limit: u16,
+    #[arg(long, help = "Print one JSON object instead of text")]
+    json: bool,
+}
+
+#[derive(Args)]
+struct Rules {
+    #[arg(
+        long,
+        value_name = "GLOB",
+        help = "Index only matching paths; repeat for more globs"
+    )]
+    include: Vec<String>,
+    #[arg(
+        long,
+        value_name = "GLOB",
+        help = "Never index matching paths; repeat for more globs"
+    )]
+    exclude: Vec<String>,
+}
+
+#[derive(Subcommand)]
+enum ProjectCommand {
+    #[command(
+        about = "Register the git project that contains a path",
+        long_about = "Register the git project that contains a path. A subdirectory or a linked \
+worktree registers the whole project. Adding a registered project again changes nothing.",
+        after_help = "Example:\n  code-index project add ~/src/shop --id shop --exclude 'vendor/**'"
+    )]
+    Add {
+        #[arg(default_value = ".", help = "Any path inside the project")]
+        path: PathBuf,
+        #[arg(
+            long,
+            help = "Name of the project: a-z, 0-9 and '-', up to 40 characters (default: directory name)"
+        )]
+        id: Option<ProjectId>,
+        #[command(flatten)]
+        rules: Rules,
+    },
+    #[command(
+        about = "List registered projects",
+        after_help = "Example:\n  code-index project list"
+    )]
+    List,
+    #[command(
+        about = "Show settings, working copies, indexes and files left out",
+        after_help = "Example:\n  code-index project show shop"
+    )]
+    Show { id: ProjectId },
+    #[command(
+        about = "Change the rules or the place of a project",
+        long_about = "Change the rules or the place of a project. --include and --exclude replace the \
+whole list; an empty value clears it. Existing indexes are rebuilt with the new rules.",
+        after_help = "Examples:
+  code-index project set shop --exclude 'vendor/**' --exclude '*.snap'
+  code-index project set shop --include ''
+  code-index project set shop --relocate ~/work/shop"
+    )]
+    Set {
+        id: ProjectId,
+        #[command(flatten)]
+        rules: Rules,
+        #[arg(long, value_name = "PATH", help = "New place of a moved project")]
+        relocate: Option<PathBuf>,
+    },
+    #[command(
+        about = "Rebuild the indexes of a project now",
+        after_help = "Examples:\n  code-index project refresh shop\n  code-index project refresh --all"
+    )]
+    Refresh {
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        id: Option<ProjectId>,
+        #[arg(long, help = "Rebuild every registered project")]
+        all: bool,
+    },
+    #[command(
+        about = "Forget a project and delete its indexes; its files stay",
+        after_help = "Example:\n  code-index project remove shop"
+    )]
+    Remove { id: ProjectId },
+}
+
+pub fn run() -> ExitCode {
+    let cli = Cli::parse();
+    match execute(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            note(&failure.message);
+            ExitCode::from(failure.code)
+        }
+    }
+}
+
+fn execute(cli: Cli) -> Result<()> {
+    let threads = Threads(cli.threads.map(usize::from));
+    let home = Home::find();
+    match cli.command {
+        Command::Search(arguments) => run_search(&home?, threads, &arguments),
+        Command::Project(command) => admin::run(&home?, threads, command),
+        Command::Prune { dry_run } => checks::prune(&home?, dry_run),
+        Command::Doctor => checks::doctor(home),
+        Command::Rebuild { id, root, known } => {
+            let home = home?;
+            let registry = Registry::load(&home)?;
+            let project = registry.get(&id)?;
+            Index::new(&home, &id, project, root, threads)?.rebuild_after(known)
+        }
+    }
+}
+
+fn run_search(home: &Home, threads: Threads, arguments: &SearchArgs) -> Result<()> {
+    let request = Request {
+        query: Query::new(&arguments.words.join(" ")),
+        paths: arguments.path.as_deref().map(path_filter).transpose()?,
+        limit: arguments.limit.into(),
+    };
+    if request.query.is_empty() {
+        return Err(Failure::usage(
+            "the query has no words of 2 to 40 letters or digits; use rg for symbols",
+        ));
+    }
+    let registry = Registry::load(home)?;
+    let (id, project, root) = choose(&registry, arguments.project.as_ref())?;
+    let source = Source::open(&root, &indexer::options(project))?;
+    let index = Index::new(home, id, project, root, threads)?;
+    let pool = threads.search_pool()?;
+    let answer = index.ask(|segment| pool.install(|| search(&source, segment, &request)))?;
+    if let Some(reason) = &answer.memory_reason {
+        note(&format!(
+            "note: the index cannot be written ({reason}); searched in memory, which is slower"
+        ));
+    }
+    print(&if arguments.json {
+        render::json(id.as_str(), &index.root, answer.value)
+    } else {
+        render::text(answer.value)
+    })?;
+    if let Some(known) = answer.stale_after {
+        index.rebuild_in_background(known);
+    }
+    Ok(())
+}
+
+fn choose<'a>(
+    registry: &'a Registry,
+    wanted: Option<&'a ProjectId>,
+) -> Result<(&'a ProjectId, &'a Project, PathBuf)> {
+    let here = std::env::current_dir()
+        .map_err(|error| Failure::failed(format!("no current directory: {error}")))?;
+    let copy = WorkingCopy::containing(&here);
+    if let Some(id) = wanted {
+        let project = registry.get(id)?;
+        if let Ok(copy) = copy
+            && copy.common_dir == project.common_dir
+        {
+            return Ok((id, project, copy.root));
+        }
+        check_root(id, project)?;
+        return Ok((id, project, project.root.clone()));
+    }
+    let copy = match copy {
+        Ok(copy) => copy,
+        Err(Error::NotGit(_)) => {
+            return Err(Failure::not_indexed(&format!(
+                "{} (not a git working copy)",
+                here.display()
+            )));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    registry.owner_of(&copy.common_dir).map_or_else(
+        || Err(Failure::not_indexed(&copy.root.display().to_string())),
+        |(id, project)| Ok((id, project, copy.root.clone())),
+    )
+}
+
+fn check_root(id: &ProjectId, project: &Project) -> Result<()> {
+    let root = project.root.display();
+    match indexer::state(&project.root, &project.common_dir) {
+        CopyState::Present => Ok(()),
+        CopyState::Missing => Err(Failure::failed(format!(
+            "{root} is missing; mount its disk, or run: code-index project set {id} --relocate <path>"
+        ))),
+        CopyState::Foreign => Err(Failure::failed(format!(
+            "{root} is no longer the working copy registered as {id}; run: code-index project set {id} --relocate <path>"
+        ))),
+    }
+}
+
+fn print(text: &str) -> Result<()> {
+    let mut output = std::io::stdout().lock();
+    match output
+        .write_all(text.as_bytes())
+        .and_then(|()| output.flush())
+    {
+        Err(error) if error.kind() != ErrorKind::BrokenPipe => Err(Failure {
+            code: FAILED,
+            message: format!("cannot write the answer: {error}"),
+        }),
+        _ => Ok(()),
+    }
+}
+
+fn note(message: &str) {
+    let message = render::clean(message);
+    drop(writeln!(std::io::stderr(), "code-index: {message}"));
+}

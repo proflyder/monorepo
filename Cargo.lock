@@ -851,6 +851,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "code-index"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "code-index-core",
+ "ignore",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "code-index-core"
 version = "0.1.0"
 dependencies = [
