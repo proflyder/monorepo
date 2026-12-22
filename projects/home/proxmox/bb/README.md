@@ -13,6 +13,7 @@ directory are in `secrets/NETWORK.md`.
 | `bb-dispatch` | forced command of the SSH bridge to the `home-dispatcher` plugin |
 | `authorized-key.sh` | one restricted `authorized_keys` line per key, idempotent on the key body |
 | `bb-db-backup.sh` | `sqlite3 .backup` + `integrity_check` and `bb server export` |
+| `user-instructions.md` | copy of `<BB_DATA_DIR>/AGENTS.md`, see below |
 
 Node and template versions: `projects/home/proxmox/versions.sh`.
 
@@ -127,6 +128,20 @@ Rotation: `bb plugin token home-dispatcher --rotate` and rewrite `token`; set a
 new `hmacSecret` together with `hmac` (otherwise 401). Removal: the key line,
 `/usr/local/bin/bb-dispatch`, the config directory,
 `bb plugin remove home-dispatcher`.
+
+## User instructions and GitHub access
+
+bb adds `<BB_DATA_DIR>/AGENTS.md` to the system prompt of every thread, on all
+machines and providers, when a provider session starts. The file is installed
+by hand: after editing `user-instructions.md`, copy it there as user `bb`. It
+makes the agent name a thread by the meaning of the first message, because the
+title service (`bb settings ai-services`) is off: bb cloud would receive the
+first prompt of every thread.
+
+GitHub CLI comes from the official apt repository and is signed in as user `bb`
+(`gh auth login`, then `gh auth setup-git`). The token lacks the `workflow`
+scope, so pushes that change `.github/workflows` are refused until
+`gh auth refresh -s workflow`.
 
 ## 4. Backup and restore
 
