@@ -122,9 +122,9 @@ service works is in its module README.
   egress guard (`projects/station/scripts/station-egress-guard.sh`).
 - Software inventory: `projects/station/manifest.yaml` and
   `STATION-SOFTWARE.md`; audit with `mise run station:audit`.
-- Pulsar `v0.5.1020` (upstream base `v0.6.2`), rolled out 2026-11-18. The first
-  release with a computed version (`v0.6.51`) is in GHCR but not on the speaker
-  (`PENDING.md`). Rollback: `pulsar.prev` plus `ctl.sh reload`. Fork rules:
+- Pulsar `v0.6.71`, installed by `station-updater` 2026-12-23. `update_attempt`
+  in `state.conf` names the version for the first 5 minutes, then clears.
+  Rollback: `pulsar.prev` plus `ctl.sh reload`. Fork rules:
   `projects/station/pulsar/RICARDO.md`.
 - Local endpointing: key `local_endpointing=` in `state.conf`, on by default,
   survives update, rollback and reboot (`OPERATIONS.md`).
