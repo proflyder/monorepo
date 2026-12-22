@@ -140,7 +140,22 @@ interactive CLI in the pod with the same environment as turns. Details:
 | BLE gateway | `projects/station/ble-gateway/README.md` |
 | wake events and the model | `projects/station/tools/wakeword-personalize/README.md`, `WAKE-WORD.md` |
 | offsite backup | `projects/home/backup/offsite/README.md` |
+| code-index | `solutions/code-index/README.md` |
 | tests | `TESTING.md` |
+
+## code-index
+
+Code search for agents, installed per user on macOS arm64 or Linux x86_64:
+
+```bash
+solutions/code-index/install.sh install
+solutions/code-index/install.sh rollback
+code-index project add <path>
+code-index doctor
+```
+
+`install` also updates. `uninstall` keeps the indexes, `uninstall --purge` does
+not. Details: `solutions/code-index/README.md` (Installing).
 
 ## Access
 

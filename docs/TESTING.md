@@ -239,7 +239,7 @@ Workflows run the same `mise run test|build <unit>` as a workstation.
 | unit publish | `_unit-publish.yml` | develop only: build and push `1.0.<N>` images plus attestation (`packages`/`attestations: write`) |
 | python | `_python.yml` | all affected Python units in one job |
 | js | `_js.yml` | `node --test`, no npm |
-| native | `_native.yml` | cross build, `SHA256SUMS`, artifact; publishes nothing |
+| native | `_native.yml` | cross build, `SHA256SUMS`, artifact; publishes nothing. `macos_test` of a unit runs on the built artifact on a macOS runner (`code-index-release`) |
 | native publish | `_native-publish.yml` | develop only: `publish-oci.sh` with version tags from the same run's artifact, plus attestation |
 | quality | `_quality.yml` | audit, lint:comments, static (including the manifest workload/catalogue check and the Flux namespace gate), ci:units, test:ci, shellcheck, actionlint, Gitleaks, in parallel, always; fails listing every failure |
 
