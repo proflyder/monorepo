@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use pulsar_audio::Outcome;
 use pulsar_bt::{BtAction, BtEvent, BtState, Playback};
@@ -27,6 +28,7 @@ use super::{
     Controller, Pending, RunMetric, Tk, local_endpointing_choice, motion_access_choice, wiring,
 };
 use crate::settings::Store;
+use crate::version::VERSION;
 
 #[derive(Default)]
 struct Rec {
@@ -677,7 +679,19 @@ fn controller_with_bluetooth() -> Fixture {
     build(None, true)
 }
 
+fn controller_after_update(attempt: &str) -> Fixture {
+    build_with(None, false, |store| store.update_attempt = attempt.into())
+}
+
 fn build(radio: Option<Box<dyn Radio>>, bluetooth: bool) -> Fixture {
+    build_with(radio, bluetooth, |_| {})
+}
+
+fn build_with(
+    radio: Option<Box<dyn Radio>>,
+    bluetooth: bool,
+    prepare: impl FnOnce(&mut Store),
+) -> Fixture {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
         "pulsar-controller-{}-{}",
@@ -700,7 +714,8 @@ fn build(radio: Option<Box<dyn Radio>>, bluetooth: bool) -> Fixture {
         ..BtState::default()
     }));
     let model = pulsar_model::profile_from_compatible(b"yandex,cucumber\0").unwrap();
-    let store = Store::load(dir.join("state.conf"));
+    let mut store = Store::load(dir.join("state.conf"));
+    prepare(&mut store);
     let wired = wiring::Wired {
         deps: super::ports::Deps {
             sendspin: Some(Box::new(FakeSendspin {
@@ -781,6 +796,36 @@ fn build(radio: Option<Box<dyn Radio>>, bluetooth: bool) -> Fixture {
         call_muted,
         bt,
     }
+}
+
+async fn run_for(f: &mut Fixture, period: Duration) {
+    assert!(
+        tokio::time::timeout(period, f.c.run()).await.is_err(),
+        "controller exited"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn update_marker_outlives_the_rollback_window() {
+    let mut f = controller_after_update(VERSION);
+    run_for(&mut f, Duration::from_secs(299)).await;
+    assert_eq!(f.c.st.update_attempt, VERSION);
+    run_for(&mut f, Duration::from_secs(3)).await;
+    assert_eq!(f.c.st.update_attempt, "");
+    let text = std::fs::read_to_string(f.path()).unwrap();
+    assert!(text.contains("\nupdate_attempt=\n"), "{text}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn stable_run_keeps_the_marker_of_another_release() {
+    let mut f = controller_after_update("v9.9.9");
+    run_for(&mut f, Duration::from_secs(400)).await;
+    assert_eq!(f.c.st.update_attempt, "v9.9.9");
+
+    let mut f = controller_after_update(VERSION);
+    f.c.st.update_attempt = "v9.9.9".into();
+    run_for(&mut f, Duration::from_secs(400)).await;
+    assert_eq!(f.c.st.update_attempt, "v9.9.9");
 }
 
 #[tokio::test]

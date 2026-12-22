@@ -225,11 +225,13 @@ soon as the awaited state appears. Compressing them to 10 ms turned the scripts'
    exhausted by stations behind a shared VPN / CGNAT exit. The client is `reqwest` (HTTP/1, rustls
    with the ring provider) with roots from the firmware CA bundle.
 3. **The `update_attempt=<tag>` marker in `state.conf`** is written to disk before the binary swap
-   and cleared by the new binary if its version equals `<tag>`. A marker left under a different
-   version means the release did not take: a `supervise.sh` rollback or a fatal install error
-   (`UpdateError::fatal`, `pulsar-update/src/error.rs`; after a non-fatal one the marker is cleared).
-   Auto update no longer installs that tag (by hand it can). Different daemon versions read and write
-   the key.
+   and cleared by the new binary, if its version equals `<tag>`, after 5 minutes of uptime. That is
+   `LONG` in `supervise.sh`: a shorter run counts towards the rollback, so clearing earlier would
+   let the rolled-back version install the same release again. Change `UPDATE_STABLE_MS` (controller
+   `mod.rs`) and `LONG` together. A marker left under a different version means the release did not
+   take: a `supervise.sh` rollback or a fatal install error (`UpdateError::fatal`,
+   `pulsar-update/src/error.rs`; after a non-fatal one the marker is cleared). Auto update no longer
+   installs that tag (by hand it can). Different daemon versions read and write the key.
 
 ## installer/ rules
 

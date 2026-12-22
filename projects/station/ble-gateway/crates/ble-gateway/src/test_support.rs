@@ -139,21 +139,30 @@ impl TestGateway {
     where
         F: Fn(&str) -> String + Send + 'static,
     {
-        Self::with_dry_run(tag, false, responder)
+        Self::build(tag, false, Timings::default().auto_tick, responder)
+    }
+
+    pub fn new_auto<F>(tag: &str, auto_tick: Duration, responder: F) -> Self
+    where
+        F: Fn(&str) -> String + Send + 'static,
+    {
+        Self::build(tag, false, auto_tick, responder)
     }
 
     pub fn new_dry_run(tag: &str) -> Self {
-        Self::with_dry_run(tag, true, |_| "OK".to_string())
+        Self::build(tag, true, Timings::default().auto_tick, |_| {
+            "OK".to_string()
+        })
     }
 
-    fn with_dry_run<F>(tag: &str, dry_run: bool, responder: F) -> Self
+    fn build<F>(tag: &str, dry_run: bool, auto_tick: Duration, responder: F) -> Self
     where
         F: Fn(&str) -> String + Send + 'static,
     {
         let dir = temp_dir(tag);
         let wpa = fake_wpa(&dir, responder);
         let config = Config {
-            auto_wifi: false,
+            auto_wifi: true,
             log: None,
             token_file: dir.join("token"),
             button: PathBuf::from("/dev/input/event2"),
@@ -170,6 +179,7 @@ impl TestGateway {
             wifi_apply_timeout: Duration::from_secs(1),
             wifi_poll_interval: Duration::from_millis(1),
             wifi_post_connect_delay: Duration::ZERO,
+            auto_tick,
             ..Timings::default()
         };
         let credentials = Arc::new(Credentials::default());
