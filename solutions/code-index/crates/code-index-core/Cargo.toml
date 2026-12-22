@@ -1,0 +1,22 @@
+[package]
+name = "code-index-core"
+description = "Search index of one git working copy: word splitting, segment file, live delta, BM25"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hashbrown = { workspace = true }
+ignore = { workspace = true }
+memchr = { workspace = true }
+rayon = { workspace = true }
+rust-stemmers = { workspace = true }
+thiserror = { workspace = true }
+xxhash-rust = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

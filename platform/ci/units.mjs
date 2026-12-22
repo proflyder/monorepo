@@ -132,6 +132,21 @@ export const config = {
       },
     },
     {
+      id: "code-index",
+      platform: "bazel",
+      title: "solutions/code-index (Rust code search index)",
+      paths: ["solutions/code-index/**"],
+      bazel: {
+        roots: ["//solutions/code-index"],
+        test_targets: [
+          "//solutions/code-index/crates/code-index-core:unit_tests",
+          "//solutions/code-index/crates/code-index-core:clippy",
+          "//solutions/code-index/crates/code-index-core:rustfmt",
+        ],
+        build_targets: ["//solutions/code-index/..."],
+      },
+    },
+    {
       id: "health-exporter",
       platform: "bazel",
       title: "projects/home-assistant/deploy/health-exporter (runtime chart)",
