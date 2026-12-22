@@ -1,12 +1,82 @@
 # code-index
 
-Local search index for one git working copy: words in, ranked `path:line` out.
-Only the core library exists so far (`crates/code-index-core`). The CLI, the
-project registry and the agent skill are not written yet.
+Code search over registered git projects: words in, ranked `path:line` out. No
+daemon and no network. Installation and the agent skill do not exist yet.
 
-The library never writes to the index during a search, uses no network, and
-starts `git` only to build, to walk the whole tree, or after the git index
-changed.
+`crates/code-index` is the command-line program, `crates/code-index-core` the
+library: segment file, freshness, ranking.
+
+## Using the program
+
+```bash
+code-index project add ~/src/shop --exclude 'vendor/**'
+cd ~/src/shop && code-index search expired lease returned to queue
+code-index search retry backoff --path 'solutions/scheduler/**' --json
+code-index project refresh shop
+code-index doctor
+```
+
+`code-index <command> --help` has an example for every command.
+
+- A linked worktree belongs to the project that owns its git common directory
+  and gets its own index. `--project <id>` from an unrelated directory searches
+  the main working copy.
+- Globs follow `.gitignore` syntax from the root. For `--path` and `--include`, a
+  directory name also covers everything below it.
+- Tests come after all other code, so they only show up when fewer than `--limit`
+  code files match. Use `--path` to look at tests.
+- Exit codes: 0 success or nothing found, 2 wrong arguments, 3 not registered,
+  4 failure. Code 3 names no registration command on purpose: agents read it, and
+  the owner decides what gets indexed.
+- `--threads` or `CODE_INDEX_THREADS` lowers the limits of 8 threads for a build
+  and 4 for a search.
+- In JSON, `kind` is `code`, `test` or `document`, `matches` starts with the best
+  line, and `truncated` means results were dropped to stay within 4 KB.
+
+## Data directory
+
+`$CODE_INDEX_HOME`, else `$XDG_DATA_HOME/code-index`, else
+`~/.local/share/code-index`; mode 0700.
+
+| Path | Content |
+|---|---|
+| `registry.json` | version, and per project id: root, git common directory, include, exclude |
+| `registry.lock` | taken for every registry change |
+| `projects/<id>/lock` | taken to build, change or remove this project |
+| `projects/<id>/<copy>-f<format>-t<text>-g<generation>.seg` | index of one working copy; `<copy>` is a hash of its real path |
+| the same with `.tmp` | a build in progress, or one that was killed |
+
+- Lock files stay after `project remove`. Deleting a lock that someone holds
+  would let a second process take it.
+- Only files whose names fit the pattern are ever deleted, and never by a path
+  taken from the registry. The data directory, `projects` and project directories
+  must not be links.
+- A damaged registry or one from a newer version stops every command with code 4
+  and is not modified.
+- Segments of other format or word-rule versions are left alone. They disappear
+  with `project remove`, or with `prune` when their worktree is gone.
+- `prune` asks git which worktrees exist. If the root or a worktree is missing
+  from disk but git still lists it, the index stays, because the disk may be
+  unmounted.
+
+## When an index is rebuilt
+
+The first search builds; others that arrive meanwhile wait up to 30 s. Later
+searches answer from the newest valid segment plus the changes on disk, and start
+a rebuild afterwards if:
+
+| Condition | Why |
+|---|---|
+| changed files > max(200, 5%) | every search parses them again |
+| include or exclude changed | every search walks the whole tree |
+| ignore rules or the git index changed | a full walk or a git call on every search |
+| files compared by hash > max(200, 5%) | the index was built right after a checkout |
+
+The last two wait until the segment is 3 s old. Timestamps younger than 2 s are
+not trusted, so an earlier rebuild would end in the same state.
+
+If the data directory is not writable, a search without an index runs in memory
+and says so on stderr.
 
 ## Using the library
 
@@ -21,6 +91,8 @@ let delta = Delta::build(&source, Some(&segment), changes, &query)?;
 let postings = Postings::read(Some(&segment), &query)?;
 let hits = top(Some(&segment), &delta, postings, 10);
 ```
+
+`top_files` ranks files instead of chunks, and `Lines` picks the lines to show.
 
 Rules for the caller:
 
@@ -63,7 +135,47 @@ large corpus is nine copies of it in one repository (38,826 files).
 | fresh checkout indexed within 2 s | 88 ms | |
 | segment size | 2.6 MB | 21.9 MB |
 
+The program itself, release profile, whole process including its start (about
+5 ms here); same machine and corpora:
+
+| p50 / p95 | 4,314 files | 38,826 files |
+|---|---|---|
+| search | 11 / 12 ms, 3.9 MB | 47 / 51 ms, 11.8 MB |
+| ten searches at once | 53 / 57 ms | 450 / 464 ms |
+| first search with build | 149 / 152 ms, 18.4 MB | 0.96 / 1.65 s, 79 MB |
+| search that starts a rebuild (230 and 2,000 edited files) | 15 / 17 ms | 344 / 382 ms |
+| same, rebuilding before exit | 158 / 528 ms | 1.28 / 1.28 s |
+
+The binary is 3.8 MB, 2.7 MB stripped.
+
 ## Code notes
+
+### Rebuilding
+
+- The rebuild runs in a detached child process, the hidden command
+  `rebuild-segment`. An agent waits for the process to exit, so rebuilding in the
+  search process would hold up an answer that is already printed. The child has
+  its own process group and no inherited pipes.
+- The child gets the generation the search saw and does nothing if a newer one
+  exists, so ten searches do not cause ten rebuilds.
+- Where child processes are forbidden or killed with the parent, searches stay
+  correct but slow until `project refresh`.
+- The builder reads the registry under the lock before the build and again before
+  the rename. `remove` takes the same lock, so a removed project cannot come back.
+- Old generations are deleted right after the rename. A reader that loses its
+  file lists the directory again.
+
+### Output
+
+- A file scores its best chunk plus 0.3 and 0.15 of the next two.
+- The first line shown has the largest sum of word rarities, times 1.5 for a
+  definition. The second is at least 3 lines away and counts words already shown
+  at a quarter.
+- 160 characters cover the whole printed line. The path and number are never cut,
+  the text is.
+- To fit 4 KB, second lines go first, then the lowest results.
+- Control, zero-width and text-direction characters are removed from everything
+  printed, error messages included.
 
 ### Segment file
 
@@ -142,8 +254,10 @@ Small and large corpus; memory is the peak.
 Never indexed: root `secrets/`, secret file names, private keys, binary files and
 files over 400 KB. Names are in `source/walk.rs`, content checks in
 `source/mod.rs`. A line that mentions a key header stays indexed; a header alone
-on its line or followed by key data excludes the file. `id_*` and `kubeconfig*`
-match any extension, so `id_map.rs` is excluded too.
+on its line or followed by key data excludes the file. `id_rsa*` and similar key
+names and `kubeconfig*` are kept if they have a code extension (`kubeconfig.rs`).
+Bump `EXCLUSIONS_VERSION` when these rules change, otherwise existing indexes keep
+the old selection. `project show` lists what was left out.
 
 On Windows the fingerprint has no inode or change time, so an edit that keeps
 size and mtime is not noticed. Windows is untested.
