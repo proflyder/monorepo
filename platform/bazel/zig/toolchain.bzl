@@ -25,6 +25,16 @@ def _zig_cc_toolchain_config_impl(ctx):
             base + "/lib/include",
         ]
         target_libc = "ucrt"
+    elif ctx.attr.target_os == "macos":
+        include_dirs = [
+            base + "/lib/libc/include/" + ctx.attr.includes_arch + "-macos-any",
+            base + "/lib/libc/include/any-macos-any",
+            base + "/lib/libc/include/any-darwin-any",
+            base + "/lib/libcxx/include",
+            base + "/lib/libcxxabi/include",
+            base + "/lib/include",
+        ]
+        target_libc = "macosx"
     else:
         include_dirs = [
             base + "/lib/libc/include/generic-glibc",
@@ -102,6 +112,7 @@ _zig_cc_toolchain_config = rule(
 def zig_cc_toolchain(name, cpu, includes_arch, sdk_root, target_compatible_with, libc = "glibc", target_os = "linux"):
     triple = {
         "aarch64": "aarch64-linux-gnu.2.36",
+        "aarch64_macos": "aarch64-macos.11.0",
         "armv7": "arm-linux-gnueabihf.2.23",
         "x86_64_musl": "x86_64-linux-musl",
         "x86_64_windows": "x86_64-windows-gnu",

@@ -23,7 +23,7 @@ while (($#)); do
     --target|-target) shift 2 ;;
     -target=*) shift ;;
     -Wl,--fix-cortex-a53-843419) shift ;;
-{windows_args}    *) argv+=("$1"); shift ;;
+{platform_args}    *) argv+=("$1"); shift ;;
   esac
 done
 # rules_rust's cc toolchain wiring sets CC and CXX to the same gcc tool, so
@@ -85,6 +85,14 @@ _WINDOWS_ARGS = """    -Wl,*.def) argv+=("${1#-Wl,}"); shift ;;
     # dropped.
     -nodefaultlibs|-lmsvcrt|-Wl,-O1|-Wl,--disable-auto-image-base) shift ;;
 """
+
+_MACOS_ARGS = """    -mmacosx-version-min=*|-Wl,-oso_prefix,*) shift ;;
+"""
+
+_DROPPED_ARGS = {
+    "macos_aarch64": _MACOS_ARGS,
+    "windows_x86_64": _WINDOWS_ARGS,
+}
 
 def _host_platform(ctx):
     os = ctx.os.name.lower()
@@ -153,11 +161,17 @@ _WRAPPERS = [
     ("windows_x86_64", "ranlib", "ranlib", ""),
     ("windows_x86_64", "ld", "ld.lld", "-target x86_64-windows-gnu"),
     ("windows_x86_64", "objcopy", "objcopy", ""),
+    ("macos_aarch64", "cc", "cc", "-target aarch64-macos.11.0"),
+    ("macos_aarch64", "cpp", "c++", "-target aarch64-macos.11.0"),
+    ("macos_aarch64", "ar", "ar", ""),
+    ("macos_aarch64", "ranlib", "ranlib", ""),
+    ("macos_aarch64", "ld", "ld64.lld", ""),
+    ("macos_aarch64", "objcopy", "objcopy", ""),
 ]
 
 def _generate_wrappers(ctx):
     for prefix, name, subcommand, args in _WRAPPERS:
-        windows_args = _WINDOWS_ARGS if prefix == "windows_x86_64" else ""
+        platform_args = _DROPPED_ARGS.get(prefix, "")
         musl_link = ""
         if prefix == "x86_64_musl" and name in ("cc", "cpp"):
             musl_link = """has_compile=0
@@ -174,7 +188,7 @@ fi
             "tool_{}_{}".format(prefix, name),
             _WRAPPER.replace("{subcommand}", subcommand)
             .replace("{args}", args)
-            .replace("{windows_args}", windows_args)
+            .replace("{platform_args}", platform_args)
             .replace("{musl_link}", musl_link),
             executable = True,
         )
@@ -219,6 +233,13 @@ constraint_setting(name = "windows_setting")
 constraint_value(
     name = "windows",
     constraint_setting = ":windows_setting",
+)
+
+constraint_setting(name = "macos_setting")
+
+constraint_value(
+    name = "macos",
+    constraint_setting = ":macos_setting",
 )
 
 filegroup(
@@ -289,6 +310,19 @@ zig_cc_toolchain(
         ":windows",
     ],
     target_os = "windows",
+)
+
+zig_cc_toolchain(
+    name = "macos_aarch64",
+    cpu = "aarch64_macos",
+    includes_arch = "aarch64",
+    sdk_root = "{sdk_root}",
+    target_compatible_with = [
+        "@platforms//os:macos",
+        "@platforms//cpu:aarch64",
+        ":macos",
+    ],
+    target_os = "macos",
 )
 """
 
