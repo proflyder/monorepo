@@ -3,6 +3,8 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 package(default_visibility = ["//visibility:public"])
 
 _ALL_TARGETS = [
+    "//packages/rust/bb-targets:bb_targets",
+    "//packages/rust/bb-targets:unit_tests",
     "//packages/rust/home-actor:home_actor",
     "//packages/rust/home-actor:unit_tests",
     "//packages/rust/home-app-auth:home_app_auth",

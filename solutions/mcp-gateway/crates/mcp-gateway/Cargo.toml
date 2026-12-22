@@ -15,6 +15,7 @@ name = "mcp-gateway"
 path = "src/main.rs"
 
 [dependencies]
+bb-targets = { path = "../../../../packages/rust/bb-targets" }
 anyhow = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }

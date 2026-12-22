@@ -221,17 +221,17 @@ tokens, CLI credentials, the bb key) and send it to allowlisted hosts. See
 - bb threads: the built-in MCP `bb` (toolset `bb-threads` on channels `voice`,
   `app` and `telegram`) with client `agent-host-personal`; the plugin allows
   only profile `personal`, so work projects stay out of reach. Voice follows
-  two turns. The first turn uses no tools:
-  [`voice.md`](personal/instance/prompts/voice.md) holds the project aliases,
-  recognition near-misses and the defaults (Opus, low effort), and the assistant
-  only asks. After a spoken "да" it reads skill
-  [`bb`](personal/instance/skills/bb/SKILL.md), which maps names to provider,
-  model and effort, and calls `bb_thread_start`. The skill names
-  exact models: the plugin accepts only the models of the project's machine, and
-  that list has no aliases such as `opus`. The worker prompt
-  points at the monorepo `AGENTS.md` and `spawn-worker` skill and lists what a
-  worker must not run. Status, answering a worker and stopping a thread go
-  through the same skill; threads are deleted in bb, not by voice.
+  two turns. The first turn uses no tools: the assistant only asks. After a
+  spoken "да" ("yes") it calls `bb_thread_start` with the project as heard and
+  the owner's task; an unclear answer is asked again once. Defaults (Opus, low
+  effort) are in `bb.defaults`, the rules every worker gets in
+  `bb_spawn.prompt_rules`. Names come from
+  [`bb-targets.yaml`](../mcp-gateway/manifests/bb-targets.yaml), which the
+  overlay ships from the gateway directory so both services share one list.
+  Threads are deleted in bb, not by voice.
+- Skills are inlined into the prompt and `tool_hints` lists the callable MCP
+  tools. When a Home Assistant script becomes part of a common request, add it
+  to `tool_hints.servers.home`; unlisted ones still work, one step slower.
 - Content (persona, context, prompts, skills) lives only
   in `personal/instance`; each file also needs a key in `kustomization.yaml`
   and a path in `configItems` (`chart/test_chart.py` checks skills). It is

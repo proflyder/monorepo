@@ -15,6 +15,7 @@ name = "agent-host"
 path = "src/main.rs"
 
 [dependencies]
+bb-targets = { path = "../../../../packages/rust/bb-targets" }
 anyhow = { workspace = true }
 axum = { workspace = true }
 clap = { workspace = true }

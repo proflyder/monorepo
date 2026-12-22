@@ -7,9 +7,12 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
+use bb_targets::{BbTargets, Project};
 use serde_json::{Value, json};
 
-use crate::config::{BB_SERVER, BB_TOKEN_ENV, BbConfig, BbDefaults, InstanceConfig, McpServer};
+use crate::config::{
+    BB_SERVER, BB_TOKEN_ENV, BbConfig, BbDefaults, BbSpawnConfig, InstanceConfig, McpServer,
+};
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 const MAX_PROMPT_BYTES: usize = 12 * 1024;
@@ -69,6 +72,8 @@ pub struct BbTools {
     defaults: BbDefaults,
     locked: bool,
     token: String,
+    names: BbTargets,
+    prompt_rules: String,
 }
 
 pub const PINNED_KEYS: [&str; 5] = ["project", "provider", "model", "reasoning_level", "machine"];
@@ -129,6 +134,37 @@ impl BbTools {
             defaults,
             locked,
             token,
+            names: BbTargets::default(),
+            prompt_rules: String::new(),
+        })
+    }
+
+    #[must_use]
+    pub fn with_spawn(self: Arc<Self>, spawn: &BbSpawnConfig) -> Arc<Self> {
+        let names = spawn.targets_file.as_ref().map_or_else(
+            || Ok(BbTargets::default()),
+            |path| {
+                std::fs::read(path)
+                    .map_err(|error| format!("{}: {error}", path.display()))
+                    .and_then(|data| BbTargets::parse(&data))
+            },
+        );
+        let names = names.unwrap_or_else(|error| {
+            eprintln!("agent-host: warning: spoken bb names are unavailable: {error}");
+            BbTargets::default()
+        });
+        Arc::new(Self {
+            bridge: Arc::clone(&self.bridge),
+            defaults: self.defaults.clone(),
+            locked: self.locked,
+            token: self.token.clone(),
+            names,
+            prompt_rules: spawn
+                .prompt_rules
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or_default()
+                .to_owned(),
         })
     }
 
@@ -264,30 +300,23 @@ impl BbTools {
     }
 
     pub async fn resolve(&self, args: &Value) -> Result<Target, String> {
-        let wanted = args["project"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-            .or_else(|| self.defaults.project.clone())
-            .ok_or("project is required: no default project is configured")?;
-        let targets = self.plugin("targets", json!({})).await?;
-        let project = targets["projects"]
-            .as_array()
-            .and_then(|projects| {
-                projects.iter().find(|row| {
-                    row["projectId"] == wanted.as_str()
-                        || row["name"]
-                            .as_str()
-                            .is_some_and(|name| name.eq_ignore_ascii_case(&wanted))
-                })
-            })
-            .ok_or_else(|| format!("project {wanted} is not available to this instance"))?;
-        let choice = choose(project, args, &self.defaults)?;
-        let machine = args["machine"]
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
+        let given = argument(args, "project");
+        let targets = match (given, &self.defaults.project) {
+            (None, None) => {
+                return Err("project is required: no default project is configured".into());
+            }
+            _ => self.plugin("targets", json!({})).await?,
+        };
+        let projects = targets["projects"].as_array().cloned().unwrap_or_default();
+        let project = match given {
+            Some(spoken) => self.spoken_project(&projects, spoken)?,
+            None => configured_project(
+                &projects,
+                self.defaults.project.as_deref().unwrap_or_default(),
+            )?,
+        };
+        let choice = choose(project, args, &self.defaults, &self.names)?;
+        let machine = argument(args, "machine")
             .map(str::to_owned)
             .or_else(|| self.defaults.machine.clone());
         Ok(Target {
@@ -296,6 +325,30 @@ impl BbTools {
             choice,
             machine,
         })
+    }
+
+    fn spoken_project<'a>(&self, projects: &'a [Value], spoken: &str) -> Result<&'a Value, String> {
+        let live: Vec<Project<'_>> = projects
+            .iter()
+            .map(|row| Project {
+                id: row["projectId"].as_str().unwrap_or_default(),
+                name: row["name"].as_str().unwrap_or_default(),
+            })
+            .collect();
+        self.names
+            .project(&live, spoken)
+            .map(|(index, _)| &projects[index])
+            .map_err(|refusal| {
+                let reason = if refusal.ambiguous {
+                    "matches several projects"
+                } else {
+                    "is not available to this instance"
+                };
+                format!(
+                    "project {spoken} {reason}; available projects: {}",
+                    refusal.available.join(", ")
+                )
+            })
     }
 
     pub async fn pinned_target(&self) -> Result<Target, String> {
@@ -342,13 +395,18 @@ impl BbTools {
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
         };
-        let prompt = text("prompt").ok_or("prompt is required")?;
+        let task = text("prompt").ok_or("prompt is required")?;
+        let prompt = if self.prompt_rules.is_empty() {
+            task.to_owned()
+        } else {
+            format!("{task}\n\n{}", self.prompt_rules)
+        };
         if prompt.len() > MAX_PROMPT_BYTES {
             return Err("prompt is too long".into());
         }
         let target = self.resolve(args).await?;
-        let title = text("title").unwrap_or_else(|| prompt.lines().next().unwrap_or("task"));
-        self.spawn_target(&target, title, prompt, idempotency_key)
+        let title = text("title").unwrap_or_else(|| task.lines().next().unwrap_or("task"));
+        self.spawn_target(&target, title, &prompt, idempotency_key)
             .await
     }
 
@@ -402,26 +460,129 @@ pub struct Choice {
     pub reasoning: String,
 }
 
-pub fn choose(project: &Value, args: &Value, defaults: &BbDefaults) -> Result<Choice, String> {
-    let pick = |key: &str, default: &Option<String>| {
-        args[key]
-            .as_str()
-            .map(str::to_owned)
-            .filter(|value| !value.is_empty())
-            .or_else(|| default.clone())
+fn argument<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args[key]
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+fn configured_project<'a>(projects: &'a [Value], wanted: &str) -> Result<&'a Value, String> {
+    projects
+        .iter()
+        .find(|row| {
+            row["projectId"] == wanted
+                || row["name"]
+                    .as_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
+        })
+        .ok_or_else(|| format!("project {wanted} is not available to this instance"))
+}
+
+fn offers(provider: &Value, model: &str) -> bool {
+    provider["models"]
+        .as_array()
+        .is_some_and(|models| models.iter().any(|row| row["model"] == model))
+}
+
+struct Wanted {
+    provider: Option<String>,
+    model: Option<String>,
+}
+
+fn wanted_agent(providers: &[Value], args: &Value, names: &BbTargets) -> Result<Wanted, String> {
+    let mut wanted = Wanted {
+        provider: argument(args, "provider").map(str::to_owned),
+        model: argument(args, "model").map(str::to_owned),
     };
-    let providers = project["providers"].as_array().cloned().unwrap_or_default();
-    let provider = match pick("provider", &defaults.provider) {
-        Some(id) => providers
+    let spoken_provider = wanted
+        .provider
+        .as_deref()
+        .filter(|id| !providers.iter().any(|row| row["providerId"] == *id))
+        .and_then(|spoken| names.agent(spoken));
+    if let Some(agent) = spoken_provider {
+        wanted.provider = Some(agent.provider.clone());
+        wanted.model = wanted.model.or_else(|| agent.model.clone());
+    }
+    let spoken_model = wanted
+        .model
+        .as_deref()
+        .filter(|id| !providers.iter().any(|row| offers(row, id)))
+        .and_then(|spoken| names.agent(spoken));
+    if let Some(agent) = spoken_model {
+        if let Some(provider) = wanted.provider.filter(|id| *id != agent.provider) {
+            return Err(format!(
+                "provider {provider} does not run the requested model; omit one of them"
+            ));
+        }
+        wanted.provider = Some(agent.provider.clone());
+        wanted.model.clone_from(&agent.model);
+    }
+    Ok(wanted)
+}
+
+fn pick_provider<'a>(
+    providers: &'a [Value],
+    wanted: &Wanted,
+    defaults: &BbDefaults,
+) -> Result<&'a Value, String> {
+    let named = |id: &str| {
+        providers
             .iter()
-            .find(|row| row["providerId"] == id.as_str())
-            .ok_or_else(|| format!("provider {id} is not allowed for this project"))?,
-        None => providers
-            .first()
-            .ok_or("no provider is allowed for this project")?,
+            .find(|row| row["providerId"] == id)
+            .ok_or_else(|| format!("provider {id} is not allowed for this project"))
     };
+    if let Some(id) = &wanted.provider {
+        return named(id);
+    }
+    let default = defaults.provider.as_deref().map(named).transpose();
+    if let Some(model) = &wanted.model {
+        if let Ok(Some(row)) = &default
+            && offers(row, model)
+        {
+            return Ok(row);
+        }
+        let mut offering = providers.iter().filter(|row| offers(row, model));
+        return match (offering.next(), offering.next()) {
+            (Some(row), None) => Ok(row),
+            (Some(_), Some(_)) => Err(format!(
+                "model {model} is offered by several providers; name the provider"
+            )),
+            (None, _) => Err(format!("model {model} is not offered by the provider")),
+        };
+    }
+    default?
+        .or_else(|| providers.first())
+        .ok_or_else(|| "no provider is allowed for this project".to_owned())
+}
+
+fn default_model(provider: &Value, defaults: &BbDefaults, names: &BbTargets) -> Option<String> {
+    let id = provider["providerId"].as_str().unwrap_or_default();
+    match (&defaults.provider, &defaults.model) {
+        (Some(default), Some(model)) if default == id => return Some(model.clone()),
+        (None, Some(model)) if offers(provider, model) => return Some(model.clone()),
+        _ => {}
+    }
+    names
+        .provider_model(id)
+        .filter(|model| offers(provider, model))
+        .map(str::to_owned)
+}
+
+pub fn choose(
+    project: &Value,
+    args: &Value,
+    defaults: &BbDefaults,
+    names: &BbTargets,
+) -> Result<Choice, String> {
+    let providers = project["providers"].as_array().cloned().unwrap_or_default();
+    let wanted = wanted_agent(&providers, args, names)?;
+    let provider = pick_provider(&providers, &wanted, defaults)?;
     let models = provider["models"].as_array().cloned().unwrap_or_default();
-    let model = match pick("model", &defaults.model) {
+    let model = match wanted
+        .model
+        .or_else(|| default_model(provider, defaults, names))
+    {
         Some(id) => models
             .iter()
             .find(|row| row["model"] == id.as_str())
@@ -432,11 +593,29 @@ pub fn choose(project: &Value, args: &Value, defaults: &BbDefaults) -> Result<Ch
         .as_array()
         .map(|levels| levels.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    let reasoning = pick("reasoning_level", &defaults.reasoning_level)
-        .filter(|level| levels.contains(&level.as_str()))
-        .or_else(|| model["defaultReasoningLevel"].as_str().map(str::to_owned))
-        .or_else(|| levels.first().map(|level| (*level).to_owned()))
-        .ok_or("the model has no reasoning level")?;
+    let reasoning = match argument(args, "reasoning_level") {
+        Some(given) => {
+            let level = if levels.contains(&given) {
+                given
+            } else {
+                names.effort(given).unwrap_or(given)
+            };
+            if !levels.contains(&level) {
+                return Err(format!(
+                    "reasoning level {given} is not supported by the model; available: {}",
+                    levels.join(", ")
+                ));
+            }
+            level.to_owned()
+        }
+        None => defaults
+            .reasoning_level
+            .clone()
+            .filter(|level| levels.contains(&level.as_str()))
+            .or_else(|| model["defaultReasoningLevel"].as_str().map(str::to_owned))
+            .or_else(|| levels.first().map(|level| (*level).to_owned()))
+            .ok_or("the model has no reasoning level")?,
+    };
     Ok(Choice {
         provider: provider["providerId"]
             .as_str()
@@ -509,10 +688,20 @@ fn start_tool(locked: bool) -> Value {
     let description = if locked {
         "Start a visible bb thread. Call only after the owner explicitly confirmed this exact start in a previous turn. Project, provider, model, reasoning level and machine are locked by the instance config: omit them; a different value is rejected."
     } else {
-        properties["project"] = json!({ "type": "string", "description": "project name or id" });
+        properties["project"] = json!({ "type": "string", "description": "project name as the owner said it, or a project id" });
         properties["machine"] = json!({ "type": "string", "description": "bb machine id or name" });
-        for key in ["provider", "model", "reasoning_level"] {
-            properties[key] = json!({ "type": "string" });
+        for (key, description) in [
+            ("provider", "omit unless the owner named an agent"),
+            (
+                "model",
+                "agent or model as the owner said it; omit for the default",
+            ),
+            (
+                "reasoning_level",
+                "effort as the owner said it; omit for the default",
+            ),
+        ] {
+            properties[key] = json!({ "type": "string", "description": description });
         }
         "Start a visible bb thread in a project; the default project comes from the workspace. Call only after the owner explicitly confirmed this exact start in a previous turn."
     };

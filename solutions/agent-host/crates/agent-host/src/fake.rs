@@ -27,6 +27,7 @@ pub struct FakeRunner {
     prompts: Mutex<Vec<String>>,
     channels: Mutex<Vec<String>>,
     compacted: Mutex<Vec<SessionId>>,
+    prompt: Mutex<Option<String>>,
     recycled: std::sync::atomic::AtomicUsize,
 }
 
@@ -39,8 +40,20 @@ impl FakeRunner {
             prompts: Mutex::default(),
             channels: Mutex::default(),
             compacted: Mutex::default(),
+            prompt: Mutex::default(),
             recycled: std::sync::atomic::AtomicUsize::new(0),
         })
+    }
+
+    pub fn set_prompt_fingerprint(&self, fingerprint: &str) {
+        *self.prompt.lock().unwrap_or_else(PoisonError::into_inner) = Some(fingerprint.to_owned());
+    }
+
+    fn fingerprint(&self) -> Option<String> {
+        self.prompt
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn script(&self, reply: FakeReply) {
@@ -147,6 +160,10 @@ impl Runner for FakeRunner {
         })
     }
 
+    fn prompt_fingerprint(&self, _channel: &str) -> Option<String> {
+        self.fingerprint()
+    }
+
     fn compact(&self, id: SessionId) -> BoxFuture<'_, Result<(), RunnerError>> {
         Box::pin(async move {
             let _guard = self.sessions.begin_turn(&id)?;
@@ -177,6 +194,9 @@ impl Runner for FakeRunner {
     ) -> BoxFuture<'_, Result<TurnStream, RunnerError>> {
         Box::pin(async move {
             let mut guard = self.sessions.queue_turn(&id, HOLD_LIMIT).await?;
+            if !guard.handle.established {
+                guard.prompted(self.fingerprint());
+            }
             let (sender, stream) = TurnStream::channel();
             let prompt = input.render();
             self.channels

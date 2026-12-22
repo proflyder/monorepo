@@ -424,6 +424,7 @@ export const config = {
         "projects/home/kubernetes/mcp-gateway/**",
         "platform/deploy/**",
         "platform/deploy-rs/**",
+        "packages/rust/bb-targets/**",
         "packages/rust/home-clients/**",
         "packages/rust/home-telegram/**",
         "packages/rust/home-tls/**",
@@ -446,6 +447,7 @@ export const config = {
       bazel: {
         roots: ["//packages/rust", "//solutions/mcp-gateway"],
         test_targets: [
+          "//packages/rust/bb-targets:unit_tests",
           "//packages/rust/home-clients:unit_tests",
           "//packages/rust/home-telegram:unit_tests",
           "//packages/rust:clippy",
@@ -836,6 +838,7 @@ export const config = {
         "projects/home/kubernetes/agent-host/work/**",
         "projects/home/kubernetes/agent-host/personal/**",
         "projects/home/kubernetes/agent-host/README.md",
+        "projects/home/kubernetes/mcp-gateway/manifests/bb-targets.yaml",
       ],
       python: {
         suites: ["projects/home/kubernetes/agent-host/chart"],
@@ -1184,6 +1187,8 @@ export const config = {
       paths: [
         "solutions/agent-host/**",
         "projects/home/kubernetes/agent-host/**",
+        "projects/home/kubernetes/mcp-gateway/manifests/bb-targets.yaml",
+        "packages/rust/bb-targets/**",
         "platform/bazel/oci/**",
       ],
       deploy: {
@@ -1208,6 +1213,7 @@ export const config = {
           "//solutions/agent-host/crates/agent-host:runner_tests",
           "//solutions/agent-host/crates/agent-host:api_tests",
           "//solutions/agent-host/crates/agent-host:telegram_tests",
+          "//solutions/agent-host/crates/agent-host:voice_spawn_tests",
           "//solutions/agent-host/crates/agent-host:workspace_tests",
           "//solutions/agent-host/crates/agent-host:clippy",
           "//solutions/agent-host/crates/agent-host:rustfmt",

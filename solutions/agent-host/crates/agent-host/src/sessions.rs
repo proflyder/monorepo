@@ -39,6 +39,15 @@ impl TurnGuard {
     }
 }
 
+impl TurnGuard {
+    pub fn prompted(&mut self, fingerprint: Option<String>) {
+        self.handle.prompt = fingerprint;
+        if let Some(entry) = self.table.lock().get_mut(&self.handle.id) {
+            entry.handle.prompt.clone_from(&self.handle.prompt);
+        }
+    }
+}
+
 impl Drop for TurnGuard {
     fn drop(&mut self) {
         if let Some(entry) = self.table.lock().get_mut(&self.handle.id) {
@@ -64,6 +73,7 @@ impl SessionTable {
             channel: spec.channel.clone(),
             established: false,
             native_id: None,
+            prompt: None,
         };
         entries.insert(
             id,

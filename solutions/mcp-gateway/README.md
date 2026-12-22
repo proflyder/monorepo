@@ -138,10 +138,18 @@ targets:
     model: ""
     effort: ""
     title_prefix: "Голос"
+agents:
+  - {aliases: ["опус", "opus"], provider: claude-code, model: claude-opus-5-6}
+efforts:
+  low: ["низкий", "быстро"]
 ```
 
-`project` is a projectId or the exact project name; aliases are spoken names
-(Russian here). Empty `model` means the first allowed model, empty `effort` the
+`project` is a projectId, the exact project name, or `*` plus a name suffix
+(for a name that must not appear in the repository); aliases are spoken names
+(Russian here). Case endings and close misspellings match too; an ambiguous
+name is refused, and the refusal lists the personal projects. `model` and
+`effort` also accept the aliases from `agents` and `efforts`. The matcher is
+`packages/rust/bb-targets`, shared with agent-host, which reads the same file. Empty `model` means the first allowed model, empty `effort` the
 model's default level; explicit values are still checked against the plugin's
 lists before any pending is stored. `title_prefix` ("Voice") prefixes the
 thread title.

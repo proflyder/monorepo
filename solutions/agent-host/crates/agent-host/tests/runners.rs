@@ -502,7 +502,10 @@ async fn tool_server(tools: &'static [&'static str]) -> String {
                 serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {}})
             }
             Some("tools/list") => serde_json::json!({
-                "tools": tools.iter().map(|name| serde_json::json!({"name": name})).collect::<Vec<_>>()
+                "tools": tools.iter().map(|name| serde_json::json!({
+                    "name": name,
+                    "inputSchema": { "type": "object", "properties": { "area": { "type": "string" } } },
+                })).collect::<Vec<_>>()
             }),
             _ => return StatusCode::ACCEPTED.into_response(),
         };
@@ -687,8 +690,9 @@ fn example_configs_are_valid() {
                     );
                 }
             }
-            assert_eq!(voice.skills.as_deref(), Some(&["bb".to_owned()][..]));
-            assert!(config.skills.enabled.iter().any(|name| name == "bb"));
+            assert_eq!(voice.skills.as_deref(), Some(&[][..]));
+            assert!(config.skills.inline);
+            assert!(config.tool_hints.is_some());
             assert!(config.missing_skills().is_empty());
             config.skills.enabled.push("absent".to_owned());
             assert_eq!(config.missing_skills(), ["absent"]);
@@ -944,4 +948,143 @@ watches:
         .find(|line| line.contains("thread/start"))
         .expect("thread started");
     assert!(start.contains("deep-model"), "{start}");
+}
+
+async fn restarted_turn(
+    setup: &Setup,
+    config: &InstanceConfig,
+    handle: Option<agent_host::SessionHandle>,
+) -> agent_host::SessionHandle {
+    let runner = rpc_runner(config);
+    let handle = match handle {
+        Some(handle) => runner.resume(handle).await.expect("resume"),
+        None => runner
+            .start(SessionSpec::new("prompt", "chat"))
+            .await
+            .expect("start"),
+    };
+    let events = turn(runner.as_ref(), &handle.id, "hello").await;
+    assert!(
+        matches!(events.last(), Some(Event::Completed { .. })),
+        "{events:?} {}",
+        setup.log_text()
+    );
+    let stored = runner.session(&handle.id).expect("session");
+    runner.shutdown().await;
+    stored
+}
+
+fn injections(setup: &Setup) -> Vec<serde_json::Value> {
+    setup
+        .log_text()
+        .lines()
+        .filter(|line| line.contains("thread/inject_items"))
+        .map(|line| serde_json::from_str(line).expect("json"))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_prompt_reaches_a_resumed_rpc_thread_once() {
+    let setup = Setup::new();
+    let config = setup.rpc("", "cold");
+    let first = restarted_turn(&setup, &config, None).await;
+    let same = restarted_turn(&setup, &config, Some(first.clone())).await;
+    assert_eq!(first, same);
+    assert!(injections(&setup).is_empty());
+
+    std::fs::write(setup.root.join("prompts/chat.md"), "Fresh rules.").expect("prompt");
+    let updated = restarted_turn(&setup, &config, Some(same)).await;
+    assert_ne!(first.prompt, updated.prompt);
+    assert_eq!(first.native_id, updated.native_id);
+    let sent = injections(&setup);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0]["params"]["threadId"],
+        first.native_id.as_deref().expect("thread")
+    );
+    let item = &sent[0]["params"]["items"][0];
+    assert_eq!(item["role"], "developer");
+    assert!(
+        item["content"][0]["text"].as_str().is_some_and(|text| text
+            .contains("replace every earlier")
+            && text.contains("Fresh rules.")),
+        "{item}"
+    );
+    restarted_turn(&setup, &config, Some(updated)).await;
+    assert_eq!(injections(&setup).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_from_an_older_release_is_updated_and_a_refusal_is_retried() {
+    let setup = Setup::new();
+    let config = setup.rpc("      FAKE_REFUSE_INJECT: \"1\"", "cold");
+    let mut old = restarted_turn(&setup, &config, None).await;
+    old.prompt = None;
+    let text = serde_json::to_string(&old).expect("json");
+    assert!(!text.contains("prompt"), "{text}");
+    let old = serde_json::from_str(&text).expect("handle without a fingerprint");
+    let refused = restarted_turn(&setup, &config, Some(old)).await;
+    assert_eq!(refused.prompt, None);
+    let accepting = setup.rpc("", "cold");
+    let updated = restarted_turn(&setup, &accepting, Some(refused)).await;
+    assert!(updated.prompt.is_some());
+    assert_eq!(injections(&setup).len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_hints_follow_the_policy_and_never_change_the_fingerprint() {
+    let url = tool_server(&["GetLiveContext", "HassTurnOn", "StationAlarmSet"]).await;
+    let setup = Setup::new();
+    let mut config = setup.rpc("", "cold");
+    config.tool_hints = Some(
+        serde_saphyr::from_str(
+            "intro: Call directly.\ncall: \"tools.mcp__{server}__{tool}({args})\"\n",
+        )
+        .expect("hints"),
+    );
+    config.channels.get_mut("chat").expect("chat").deny_tools =
+        vec!["mcp__home__StationAlarm*".into()];
+    let down = config.clone();
+    let home = config.mcp_servers.get_mut("home").expect("home");
+    home.url = url;
+    home.token_env = None;
+    let first = restarted_turn(&setup, &config, None).await;
+    let log = setup.log_text();
+    let start = log
+        .lines()
+        .find(|line| line.contains("thread/start"))
+        .expect("start");
+    let start: serde_json::Value = serde_json::from_str(start).expect("json");
+    let prompt = start["params"]["instructions"].as_str().expect("prompt");
+    assert!(
+        prompt.ends_with(
+            "Call directly.\ntools.mcp__home__GetLiveContext({area?: string})\ntools.mcp__home__HassTurnOn({area?: string})\n"
+        ),
+        "{prompt}"
+    );
+    let later = restarted_turn(&setup, &down, Some(first.clone())).await;
+    assert_eq!(first.prompt, later.prompt);
+    assert!(injections(&setup).is_empty());
+}
+
+#[test]
+fn inline_skills_land_in_the_prompt_and_the_link_points_at_an_empty_directory() {
+    let setup = Setup::new();
+    let mut config = setup.stream("", "cold");
+    config.skills.inline = true;
+    config.channels.get_mut("voice").expect("voice").skills = Some(Vec::new());
+    let _runner = stream_runner(&config);
+    let skill = std::fs::read_to_string(setup.root.join("skills/report/SKILL.md")).expect("skill");
+    let body = skill.rsplit("---\n").next().expect("body").trim();
+    let prompt = |channel: &str| {
+        std::fs::read_to_string(setup.root.join(format!("state/prompts/{channel}.md")))
+            .expect("prompt")
+    };
+    assert!(prompt("chat").contains("# Skill report: "));
+    assert!(prompt("chat").contains(body));
+    assert!(!prompt("chat").contains("name: report"));
+    assert!(!prompt("voice").contains(body));
+    let link = std::fs::canonicalize(setup.root.join("state/agent/skills")).expect("link");
+    assert_eq!(std::fs::read_dir(link).expect("dir").count(), 0);
+    let _again = stream_runner(&config);
 }

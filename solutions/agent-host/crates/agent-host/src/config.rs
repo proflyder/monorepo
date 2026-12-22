@@ -63,6 +63,10 @@ pub struct InstanceConfig {
     pub compaction: crate::compaction::CompactionConfig,
     #[serde(default)]
     pub commands: Vec<crate::local_commands::LocalCommand>,
+    #[serde(default)]
+    pub bb_spawn: BbSpawnConfig,
+    #[serde(default)]
+    pub tool_hints: Option<crate::tool_hints::ToolHintsConfig>,
     #[serde(skip)]
     pub ignored_fields: Vec<String>,
     #[serde(skip)]
@@ -172,6 +176,15 @@ pub struct BbDefaults {
     pub reasoning_level: Option<String>,
     #[serde(default)]
     pub machine: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BbSpawnConfig {
+    #[serde(default)]
+    pub targets_file: Option<PathBuf>,
+    #[serde(default)]
+    pub prompt_rules: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -367,12 +380,16 @@ impl InstanceConfig {
     }
 
     #[must_use]
-    pub fn skill_commands(&self, channel: &str) -> Vec<(String, String)> {
-        let allowed = self
-            .channels
+    pub fn channel_skills(&self, channel: &str) -> &[String] {
+        self.channels
             .get(channel)
             .and_then(|channel| channel.skills.as_ref())
-            .unwrap_or(&self.skills.enabled);
+            .unwrap_or(&self.skills.enabled)
+    }
+
+    #[must_use]
+    pub fn skill_commands(&self, channel: &str) -> Vec<(String, String)> {
+        let allowed = self.channel_skills(channel);
         self.skills
             .commands
             .iter()
@@ -434,6 +451,8 @@ pub struct Skills {
     pub dir: Option<PathBuf>,
     #[serde(default)]
     pub enabled: Vec<String>,
+    #[serde(default)]
+    pub inline: bool,
     #[serde(default)]
     pub commands: BTreeMap<String, String>,
 }
@@ -673,6 +692,9 @@ impl InstanceConfig {
         if let Some(dir) = &mut self.skills.dir {
             join(dir);
         }
+        if let Some(file) = &mut self.bb_spawn.targets_file {
+            join(file);
+        }
         for channel in self.channels.values_mut() {
             if let Some(prompt) = &mut channel.prompt_file {
                 join(prompt);
@@ -867,6 +889,12 @@ impl InstanceConfig {
             }
         }
         crate::watch::validate(self).map_err(RunnerError::Config)?;
+        if let Some(hints) = &self.tool_hints {
+            hints.check().map_err(RunnerError::Config)?;
+            if !matches!(self.runner, RunnerConfig::CliRpc(_)) {
+                return invalid("tool_hints works only with the cli-rpc runner".into());
+            }
+        }
         self.write_tools.check().map_err(RunnerError::Config)?;
         crate::tracks::validate(self).map_err(RunnerError::Config)?;
         crate::local_commands::validate(self).map_err(RunnerError::Config)?;

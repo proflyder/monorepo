@@ -132,6 +132,8 @@ pub struct SessionHandle {
     pub channel: String,
     pub established: bool,
     pub native_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -331,6 +333,10 @@ pub trait Runner: Send + Sync {
         _args: String,
     ) -> BoxFuture<'_, Result<String, RunnerError>> {
         Box::pin(async move { Err(RunnerError::UnknownCommand(name)) })
+    }
+
+    fn prompt_fingerprint(&self, _channel: &str) -> Option<String> {
+        None
     }
 
     fn compact(&self, id: SessionId) -> BoxFuture<'_, Result<(), RunnerError>> {

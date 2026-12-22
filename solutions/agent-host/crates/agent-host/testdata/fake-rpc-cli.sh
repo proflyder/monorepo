@@ -75,6 +75,14 @@ while IFS= read -r line; do
       resumed=resumed
       printf '{"id":%s,"result":{"thread":{"id":"%s"}}}\n' "$id" "$thread"
       ;;
+    *'"method":"thread/inject_items"'*)
+      log "$line"
+      if [ -n "${FAKE_REFUSE_INJECT:-}" ]; then
+        printf '{"id":%s,"error":{"code":-32601,"message":"unknown method"}}\n' "$id"
+      else
+        printf '{"id":%s,"result":{}}\n' "$id"
+      fi
+      ;;
     *'"method":"thread/compact/start"'*)
       log "$line"
       printf '{"id":%s,"result":{}}\n' "$id"

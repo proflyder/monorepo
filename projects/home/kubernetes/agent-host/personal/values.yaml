@@ -9,7 +9,7 @@ configItems:
   - {key: prompt-app.md, path: prompts/app.md}
   - {key: skill-report.md, path: skills/report/SKILL.md}
   - {key: skill-alert.md, path: skills/alert/SKILL.md}
-  - {key: skill-bb.md, path: skills/bb/SKILL.md}
+  - {key: bb-targets.yaml, path: bb-targets.yaml}
 secretEnv:
   - {name: TELEGRAM_BOT_TOKEN, secret: agent-host-telegram, key: TELEGRAM_BOT_TOKEN}
   - {name: TELEGRAM_OWNER_ID, secret: agent-host-telegram, key: TELEGRAM_OWNER_ID}

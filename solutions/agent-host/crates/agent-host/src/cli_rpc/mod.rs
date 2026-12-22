@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 pub use protocol::{Incoming, TurnTracker, canonical_tool_name};
 
-use crate::cli_stream::{link_skills, prepare_prompts};
+use crate::cli_stream::{expose_skills, prepare_prompts};
 use crate::config::{CliRpcConfig, InstanceConfig, McpServer, ProcessConfig, ProcessMode};
 use crate::mcp_catalog::{self, ToolCatalog};
 use crate::policy::{self, ChannelPolicy, ServerTools};
@@ -33,6 +33,12 @@ pub const MODEL_TEXT: &str = "Модель:";
 pub const DEFAULT_MODEL_TEXT: &str = "по умолчанию";
 pub const NO_LIMITS_TEXT: &str = "Лимиты недоступны.";
 use crate::sessions::{SessionTable, TurnGuard};
+use crate::tool_hints::ToolHints;
+
+const PROMPT_NAMESPACE: uuid::Uuid =
+    uuid::Uuid::from_u128(0x8b1d_66c0_2f7e_4d0a_9c35_e4a7_51f2_0b98);
+const REPLACED_PROMPT_NOTE: &str = "The instructions below replace every earlier developer instruction in this conversation. The conversation itself stays valid.";
+const SYSTEM_PROMPT_VAR: &str = "system_prompt";
 
 struct RpcServer {
     name: String,
@@ -48,12 +54,14 @@ struct RpcChannel {
     servers: Vec<RpcServer>,
     policy: ChannelPolicy,
     vars: BTreeMap<&'static str, String>,
+    fingerprint: String,
 }
 
 struct Shared {
     process: ProcessConfig,
     mcp_server_args: Vec<Vec<String>>,
     catalog: ToolCatalog,
+    hints: Option<ToolHints>,
     thread_params: BTreeMap<String, Value>,
     turn_params: BTreeMap<String, Value>,
     state_dir: PathBuf,
@@ -74,9 +82,11 @@ impl CliRpcRunner {
         crate::isolation::prepare(config)?;
         let policies = policy::resolve(config, &runner.process.default_deny_tools)?;
         let prompts = prepare_prompts(config)?;
-        if let (Some(link), Some(dir)) = (&runner.skills_link, &config.skills.dir) {
-            link_skills(dir, link)?;
+        if let Some(link) = &runner.skills_link {
+            expose_skills(config, link)?;
         }
+        let hints_key = serde_json::to_string(&config.tool_hints)
+            .map_err(|error| RunnerError::Config(error.to_string()))?;
         let mut channels = BTreeMap::new();
         for (name, channel) in &config.channels {
             let policy = policies[name].clone();
@@ -84,7 +94,13 @@ impl CliRpcRunner {
             let mut vars = BTreeMap::new();
             vars.insert("instance", config.instance.clone());
             vars.insert("channel", name.clone());
-            vars.insert("system_prompt", std::fs::read_to_string(prompt_file)?);
+            let prompt = std::fs::read_to_string(prompt_file)?;
+            let fingerprint = uuid::Uuid::new_v5(
+                &PROMPT_NAMESPACE,
+                format!("{hints_key}\n{prompt}").as_bytes(),
+            )
+            .to_string();
+            vars.insert(SYSTEM_PROMPT_VAR, prompt);
             vars.insert(
                 "system_prompt_file",
                 prompt_file.to_string_lossy().into_owned(),
@@ -106,6 +122,7 @@ impl CliRpcRunner {
                     servers,
                     policy,
                     vars,
+                    fingerprint,
                 },
             );
         }
@@ -119,6 +136,7 @@ impl CliRpcRunner {
                 process: runner.process.clone(),
                 mcp_server_args: runner.mcp_server_args.clone(),
                 catalog: ToolCatalog::new(mcp_catalog::DEFAULT_TTL).map_err(RunnerError::Config)?,
+                hints: config.tool_hints.clone().map(ToolHints::new),
                 thread_params: runner.thread_params.clone(),
                 turn_params: runner.turn_params.clone(),
                 state_dir: config.state_dir.clone(),
@@ -330,12 +348,69 @@ impl Shared {
         args
     }
 
+    async fn prompt_vars(&self, channel: &RpcChannel) -> BTreeMap<&'static str, String> {
+        let mut vars = channel.vars.clone();
+        let Some(hints) = &self.hints else {
+            return vars;
+        };
+        let servers = channel
+            .servers
+            .iter()
+            .map(|server| (server.name.as_str(), &server.definition));
+        let text = hints
+            .text(
+                &self.catalog,
+                servers,
+                &channel.policy,
+                &self.process.secret_env,
+            )
+            .await;
+        if let Some(prompt) = vars.get_mut(SYSTEM_PROMPT_VAR).filter(|_| !text.is_empty()) {
+            prompt.push('\n');
+            prompt.push_str(&text);
+        }
+        vars
+    }
+
+    async fn replace_prompt(
+        &self,
+        agent: &mut AgentProcess,
+        channel: &RpcChannel,
+        thread: &str,
+        prompt: &str,
+        deadline: tokio::time::Instant,
+    ) -> Result<bool, Failure> {
+        let params = json!({
+            "threadId": thread,
+            "items": [{
+                "type": "message",
+                "role": "developer",
+                "content": [{ "type": "input_text", "text": format!("{REPLACED_PROMPT_NOTE}\n\n{prompt}") }],
+            }],
+        });
+        match self
+            .request(agent, channel, "thread/inject_items", params, deadline)
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(Failure::Event(event)) => {
+                eprintln!(
+                    "{}",
+                    json!({ "event": "prompt_not_replaced", "error": event_text(event) })
+                );
+                Ok(false)
+            }
+            Err(lost) => Err(lost),
+        }
+    }
+
     async fn open(
         &self,
         channel: &RpcChannel,
         guard: &mut TurnGuard,
         deadline: tokio::time::Instant,
     ) -> Result<AgentProcess, Event> {
+        let vars = self.prompt_vars(channel).await;
         let args = self.args(channel).await;
         let command = process::command(&self.process, &args, &self.state_dir);
         let mut agent = AgentProcess::spawn(command).map_err(|error| {
@@ -344,7 +419,9 @@ impl Shared {
                 format!("cannot start agent process: {error}"),
             )
         })?;
-        let outcome = self.handshake(&mut agent, channel, guard, deadline).await;
+        let outcome = self
+            .handshake(&mut agent, channel, &vars, guard, deadline)
+            .await;
         match outcome {
             Ok(()) => Ok(agent),
             Err(Failure::Event(event)) => {
@@ -373,6 +450,7 @@ impl Shared {
         &self,
         agent: &mut AgentProcess,
         channel: &RpcChannel,
+        vars: &BTreeMap<&'static str, String>,
         guard: &mut TurnGuard,
         deadline: tokio::time::Instant,
     ) -> Result<(), Failure> {
@@ -385,7 +463,8 @@ impl Shared {
         let _ = agent
             .write_line(&json!({ "method": "initialized" }).to_string())
             .await;
-        let mut params = render_params(&self.thread_params, &channel.vars);
+        let mut params = render_params(&self.thread_params, vars);
+        let resumed = guard.handle.established && guard.handle.native_id.is_some();
         let method = match (&guard.handle.native_id, guard.handle.established) {
             (Some(thread), true) => {
                 params.insert("threadId".into(), Value::String(thread.clone()));
@@ -402,7 +481,19 @@ impl Shared {
                 format!("{method} returned no thread id"),
             ))
         })?;
+        let outdated = resumed && guard.handle.prompt.as_ref() != Some(&channel.fingerprint);
+        let prompt = vars
+            .get(SYSTEM_PROMPT_VAR)
+            .map(String::as_str)
+            .unwrap_or_default();
+        let current = !outdated
+            || self
+                .replace_prompt(agent, channel, &thread, prompt, deadline)
+                .await?;
         guard.established(Some(thread));
+        if current {
+            guard.prompted(Some(channel.fingerprint.clone()));
+        }
         Ok(())
     }
 
@@ -737,6 +828,13 @@ impl Runner for CliRpcRunner {
                 .await
                 .map_err(RunnerError::Command)
         })
+    }
+
+    fn prompt_fingerprint(&self, channel: &str) -> Option<String> {
+        self.shared
+            .channels
+            .get(channel)
+            .map(|channel| channel.fingerprint.clone())
     }
 
     fn compact(&self, id: SessionId) -> BoxFuture<'_, Result<(), RunnerError>> {

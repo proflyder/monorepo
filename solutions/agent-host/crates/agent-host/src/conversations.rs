@@ -172,7 +172,8 @@ impl HostTurns {
 
     fn speaker_plan(&self, session: &str, route: &SpeakerRoute, text: String) -> Planned {
         let window = VoiceWindow::load(&self.host, session);
-        let rotate = window.turns >= route.context_turns;
+        let rotate = window.turns >= route.context_turns
+            || self.prompt_changed(&window.host_session(session), &route.channel);
         let next = window.advance(rotate);
         next.save(&self.host, session);
         let text = if rotate {
@@ -185,6 +186,20 @@ impl HostTurns {
             channel: route.channel.clone(),
             text,
         }
+    }
+
+    fn prompt_changed(&self, host_session: &str, channel: &str) -> bool {
+        let Some(current) = self.host.runner.prompt_fingerprint(channel) else {
+            return false;
+        };
+        self.host
+            .store
+            .handle(host_session)
+            .ok()
+            .flatten()
+            .is_some_and(|handle| {
+                handle.established && handle.prompt.as_deref() != Some(current.as_str())
+            })
     }
 
     fn recap(&self, session: &str, turns: usize) -> String {

@@ -32,6 +32,7 @@ pub mod smoke;
 pub mod store;
 pub mod telegram;
 pub mod threads;
+pub mod tool_hints;
 pub mod tracks;
 pub mod watch;
 pub mod workspace;
@@ -220,7 +221,8 @@ pub async fn serve(
     if let (Some(bb), Some(token)) = (config.bb.clone(), bb_token) {
         let bridge = bb_tools::SshBridge::from_env(&bb).map_err(|error| anyhow::anyhow!(error))?;
         let tools =
-            bb_tools::BbTools::with_lock(Arc::new(bridge), bb.defaults.clone(), bb.locked, token);
+            bb_tools::BbTools::with_lock(Arc::new(bridge), bb.defaults.clone(), bb.locked, token)
+                .with_spawn(&config.bb_spawn);
         spawner = Some(Arc::clone(&tools));
         let listener = tokio::net::TcpListener::bind(&bb.listen).await?;
         let stopping = stop.clone();

@@ -238,6 +238,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                         channel,
                         established: true,
                         native_id: None,
+                        prompt: None,
                     })
                     .await?
             } else {

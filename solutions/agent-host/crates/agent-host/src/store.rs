@@ -369,6 +369,7 @@ mod tests {
             channel: "api".into(),
             established: true,
             native_id: Some("n".into()),
+            prompt: Some("p".into()),
         };
         store.set_handle("app_1", &handle).unwrap();
         assert_eq!(store.handle("app_1").unwrap(), Some(handle));

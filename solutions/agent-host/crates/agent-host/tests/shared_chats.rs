@@ -57,8 +57,11 @@ async fn start(context_turns: usize) -> Server {
 }
 
 async fn start_with(context_turns: usize, alerts: bool) -> Server {
+    start_on(FakeRunner::new(), context_turns, alerts).await
+}
+
+async fn start_on(runner: Arc<dyn Runner>, context_turns: usize, alerts: bool) -> Server {
     let config = Arc::new(config(context_turns, alerts));
-    let runner: Arc<dyn Runner> = FakeRunner::new();
     let api = config.api.clone().expect("api");
     let host = Arc::new(Host::new(
         config,
@@ -243,6 +246,23 @@ async fn a_full_voice_window_rotates_with_a_recap_of_the_last_turns() {
     );
     assert_eq!(speak(&server, "четыре", false).await, "resumed: четыре");
     assert_eq!(speaker_texts(&server).await.len(), 8);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_voice_prompt_rotates_the_speaker_session_with_a_recap() {
+    let fake = FakeRunner::new();
+    fake.set_prompt_fingerprint("first");
+    let server = start_on(Arc::clone(&fake) as Arc<dyn Runner>, 6, false).await;
+    speak(&server, "раз", false).await;
+    assert_eq!(speak(&server, "два", false).await, "resumed: два");
+    fake.set_prompt_fingerprint("second");
+    let rotated = speak(&server, "да", false).await;
+    assert!(
+        rotated.starts_with("new: Earlier conversation:\nuser: раз"),
+        "{rotated}"
+    );
+    assert!(rotated.ends_with("\n\nда"), "{rotated}");
+    assert_eq!(speak(&server, "три", false).await, "resumed: три");
 }
 
 #[tokio::test(flavor = "multi_thread")]

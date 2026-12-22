@@ -150,7 +150,11 @@ impl Host {
             None if stored.established => self.runner.resume(stored).await?.id,
             Some(_) | None => return Ok(false),
         };
-        match self.runner.compact(id).await {
+        let compacted = self.runner.compact(id.clone()).await;
+        if let Some(handle) = self.runner.session(&id) {
+            self.store.set_handle(session, &handle)?;
+        }
+        match compacted {
             Ok(()) => {}
             Err(RunnerError::Busy(_)) => return Err(HostError::Busy(session.to_owned())),
             Err(error) => return Err(error.into()),

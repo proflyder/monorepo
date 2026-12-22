@@ -5,12 +5,58 @@ context_files: [context.md]
 bb_profile: personal
 skills:
   dir: skills
-  enabled: [report, alert, bb]
+  enabled: [report, alert]
+  inline: true
 bb:
   listen: 127.0.0.1:8650
   address_env: BB_SSH_ADDR
   key_file: /run/secrets/agent-host/bb-ssh/id_ed25519
   known_hosts_file: /run/secrets/agent-host/bb-ssh/known_hosts
+  defaults:
+    provider: claude-code
+    model: claude-opus-5-6
+    reasoning_level: low
+bb_spawn:
+  targets_file: bb-targets.yaml
+  prompt_rules: |
+    Правила: прочитай AGENTS.md проекта, если он есть, а в монорепе ещё
+    .claude/skills/spawn-worker (SKILL.md и prompt-rules.md), и следуй им.
+    Запрещено: ssh, kubectl, adb, bao, деплой, merge, launchctl, установки в
+    /Applications, bb thread spawn, инструмент Agent, комментарии в коде,
+    упоминания AI в коммитах и PR.
+    В конце: что сделано, изменённые файлы, проверки, блокеры.
+tool_hints:
+  intro: >-
+    Инструменты MCP ниже уже подключены. Вызывай их сразу через exec, как
+    написано, без поиска по ALL_TOOLS и без проверки схемы; «?» — необязательный
+    аргумент. Поиск нужен, только если подходящего инструмента в списке нет.
+  call: "tools.mcp__{server}__{tool}({args})"
+  server_chars: 4000
+  servers:
+    home:
+      - GetLiveContext
+      - HassTurnOn
+      - HassTurnOff
+      - HassLightSet
+      - HassClimateSetTemperature
+      - HassSetVolume
+      - HassMediaPause
+      - HassMediaUnpause
+      - HassMediaNext
+      - HassMediaPrevious
+      - komp_shutdown
+      - komp_cancel_shutdown
+      - komp_lock
+      - komp_unlock
+      - music_play_favorites
+      - music_play_query
+      - music_play_uri
+      - music_queue_build
+      - music_search
+      - music_status
+      - scenario_run
+      - speak_text
+    music: []
 mcp_servers:
   home:
     url: http://${HAOS_IP}:8123/api/mcp
@@ -84,7 +130,7 @@ channels:
       - mcp__home__schedule_timer_*
       - mcp__home__schedule_reminder_*
       - mcp__home__alarm_*
-    skills: [bb]
+    skills: []
     process: warm
     reply_budget_ms: 6000
     turn_params:
