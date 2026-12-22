@@ -77,7 +77,6 @@ impl<'a> Lines<'a> {
         if chosen.is_empty() && limit > 0 {
             chosen.extend(fallback.as_ref());
         }
-        chosen.sort_unstable_by_key(|line| line.number);
         chosen
             .into_iter()
             .map(|line| Place {

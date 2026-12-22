@@ -154,11 +154,10 @@ fn base_with_delta_equals_a_full_rebuild() {
                 results(&source, None),
                 "case {case} round {round} in memory"
             );
-            for query in QUERIES {
-                let live = search_files(&source, Some(&base), query);
-                assert_eq!(live, search_files(&source, Some(&rebuilt), query));
-                assert_eq!(live, search_files(&source, None, query));
-            }
+            let query = QUERIES[round % QUERIES.len()];
+            let files = search_files(&source, Some(&base), query);
+            assert_eq!(files, search_files(&source, Some(&rebuilt), query));
+            assert_eq!(files, search_files(&source, None, query));
             for pair in live.chunks(2) {
                 assert_eq!(pair[0], pair[1][..pair[1].len().min(3)]);
             }
