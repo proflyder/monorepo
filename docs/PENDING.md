@@ -34,8 +34,6 @@ improvements; P3 is acceptance and new work.
 - [ ] **Spotify junk matches: live check.** Since #587 `music_queue_build` rejects
       weak matches as `low_confidence`. Ask for a queue with a nonsense title
       and check that it is reported as missed.
-- [ ] **CT 103 after #576.** Remove `BB_DISPATCHER_THREAD_ID` from
-      `flux-app-settings`.
 - [ ] **WireGuard from outside.** The server on CT 102 works (`51820/udp`,
       checked from the LAN) and the scheduler VPN API is merged (#372). Owner:
       forward `51820/udp` on the router (`projects/home/proxmox/vpn/README.md`),
