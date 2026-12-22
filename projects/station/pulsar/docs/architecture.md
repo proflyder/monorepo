@@ -220,8 +220,8 @@ unsaved until the next change or flush.
   `zigbee_flash_failed` after a rejected radio image, and the `mic_muted` switch are written. If the
   `update_attempt` marker could not be written, the install does not begin: the former value is
   returned in memory, HA sees it as failed, and a warning goes to the log.
-- Start-up fixes (volume migration, an unknown case color, a new version resetting `update_attempt`)
-  and resetting `update_attempt` on an exit mid-install go through `persist()`.
+- Start-up fixes (volume migration, an unknown case color), a new version resetting `update_attempt`
+  once it is stable, and resetting `update_attempt` on an exit mid-install go through `persist()`.
 - After `run()`, `main` calls `flush_settings()` once, already under watchdog teardown: a hung fsync
   does not block the exit, and an aborted write leaves the old file. A crash or SIGKILL loses the last
   second's changes.

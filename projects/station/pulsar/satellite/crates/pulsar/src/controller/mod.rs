@@ -29,9 +29,10 @@ use pulsar_update::UpdateEvent;
 use pulsar_zigbee::ZigbeeEvent;
 use tokio::signal::unix::Signal;
 use tokio::sync::mpsc::UnboundedReceiver;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::settings::{self, Store};
+use crate::version::VERSION;
 use session::Session;
 use wake::Arbitration;
 
@@ -47,6 +48,7 @@ const PROCESS_TIMEOUT_MS: u64 = 120_000;
 const UPDATE_FIRST_CHECK_MS: u64 = 60_000;
 const UPDATE_CHECK_PERIOD_MS: u64 = 6 * 3_600_000;
 const UPDATE_IDLE_RETRY_MS: u64 = 10 * 60_000;
+const UPDATE_STABLE_MS: u64 = 300_000;
 const LUX_PERIOD_MS: u64 = 2000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +70,7 @@ enum Tk {
     RingTick,
     UpdateCheck,
     UpdateRetry,
+    UpdateStable,
     UpdateExit,
 }
 
@@ -369,6 +372,7 @@ impl Controller {
 
     fn on_start(&mut self, persist_on_start: bool) {
         self.publish_update();
+        self.review_update_attempt();
         self.timers.set_repeating(
             Tk::UpdateCheck,
             UPDATE_FIRST_CHECK_MS,
@@ -380,6 +384,29 @@ impl Controller {
         self.update_ui();
         self.deps.display.clock.play(ClockShot::Boot);
         if persist_on_start {
+            self.persist();
+        }
+    }
+
+    fn review_update_attempt(&mut self) {
+        if self.st.update_attempt.is_empty() {
+            return;
+        }
+        if self.st.update_attempt == VERSION {
+            info!("updated to {VERSION}");
+            self.timers.set(Tk::UpdateStable, UPDATE_STABLE_MS);
+        } else {
+            warn!(
+                "update to {} did not stay installed (rolled back?); automatic updates skip it",
+                self.st.update_attempt
+            );
+        }
+    }
+
+    fn confirm_update(&mut self) {
+        if self.st.update_attempt == VERSION {
+            info!("update to {VERSION} is stable");
+            self.st.update_attempt.clear();
             self.persist();
         }
     }
@@ -549,6 +576,7 @@ impl Controller {
             Tk::RingTick => self.ring_timer(),
             Tk::UpdateCheck => self.check_update(),
             Tk::UpdateRetry => self.maybe_auto_update(),
+            Tk::UpdateStable => self.confirm_update(),
             Tk::UpdateExit => self.exit = Some(ExitReason::Updated),
         }
     }

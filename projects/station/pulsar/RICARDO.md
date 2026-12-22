@@ -257,7 +257,7 @@ Rollback through dispatch is **impossible**: the updater offers only newer versi
 version never appears in `latest_version`. Rollback is done on the station: `.prev` (or a backup of
 the binary) and `ctl.sh restart`; details and commands are in the monorepo `docs/OPERATIONS.md` (the
 station section). After a rollback auto-update will not install the broken version again (the
-`update_attempt` marker).
+`update_attempt` marker, which a new version clears only after 5 minutes of uptime).
 
 What must be configured in GitHub (values are not stored in the repository):
 

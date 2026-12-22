@@ -322,18 +322,6 @@ impl Boot {
                 self.changed = true;
             }
         }
-        if !self.store.update_attempt.is_empty() {
-            if self.store.update_attempt == VERSION {
-                info!("updated to {VERSION}");
-                self.store.update_attempt.clear();
-                self.changed = true;
-            } else {
-                warn!(
-                    "update to {} did not stay installed (rolled back?); automatic updates skip it",
-                    self.store.update_attempt
-                );
-            }
-        }
         (mixer, clock, leds)
     }
 

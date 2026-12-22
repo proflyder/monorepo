@@ -332,20 +332,11 @@ impl Gateway {
                 }
                 continue;
             }
-            let first = match self.disconnected_since.lock() {
-                Ok(mut since) => since.replace(Instant::now()).is_none(),
-                Err(error) => {
-                    warn!(%error, "disconnect timer lock poisoned");
-                    false
-                }
-            };
-            if first {
-                continue;
-            }
             let down = match self.disconnected_since.lock() {
-                Ok(since) => since
-                    .map(|at| at.elapsed())
-                    .is_some_and(|elapsed| elapsed >= self.timings.disconnect_threshold),
+                Ok(mut since) => {
+                    since.get_or_insert_with(Instant::now).elapsed()
+                        >= self.timings.disconnect_threshold
+                }
                 Err(error) => {
                     warn!(%error, "disconnect timer lock poisoned");
                     false
@@ -529,6 +520,54 @@ mod tests {
                 .expect("task must stop")
                 .expect("task");
         }
+    }
+
+    #[tokio::test]
+    async fn outage_start_is_kept_until_wifi_returns() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+        async fn wait_for(what: &str, condition: impl Fn() -> bool) {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !condition() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{what}"));
+        }
+
+        let connected = Arc::new(AtomicBool::new(false));
+        let polls = Arc::new(AtomicUsize::new(0));
+        let (wifi, counter) = (connected.clone(), polls.clone());
+        let context =
+            TestGateway::new_auto("auto-outage", Duration::from_millis(5), move |command| {
+                if command == "STATUS" {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+                if wifi.load(Ordering::SeqCst) {
+                    "wpa_state=COMPLETED".to_string()
+                } else {
+                    "wpa_state=SCANNING".to_string()
+                }
+            });
+        let gateway = context.gateway.clone();
+        let since = || *gateway.disconnected_since.lock().expect("disconnect timer");
+        let shutdown = CancellationToken::new();
+        let auto = tokio::spawn(gateway.clone().auto_loop(shutdown.clone()));
+
+        wait_for("outage not recorded", || since().is_some()).await;
+        let started = since();
+        let seen = polls.load(Ordering::SeqCst);
+        wait_for("auto loop stalled", || {
+            polls.load(Ordering::SeqCst) >= seen + 3
+        })
+        .await;
+        assert_eq!(since(), started, "a tick restarted the outage timer");
+
+        connected.store(true, Ordering::SeqCst);
+        wait_for("outage not cleared", || since().is_none()).await;
+        shutdown.cancel();
+        auto.await.expect("auto loop");
     }
 
     #[tokio::test]
