@@ -124,8 +124,12 @@ required fields are checked separately. `contract/params.json` (method to
   `validate_spawn` takes only target fields; `title`, `prompt` and
   `idempotencyKey` exist only on `spawn`.
 
+`contract/answers.json` holds one real answer per method and state, `null`
+fields included. The plugin tests compare it with what the plugin returns, and
+the gateway tests decode it.
+
 Add or remove a field in the fixture, `schema.js` and the gateway in one
-change; CI unit `mcp-gateway` reruns when the fixture changes.
+change; CI unit `mcp-gateway` reruns when `contract/` changes.
 
 ## Methods
 

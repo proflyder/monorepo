@@ -116,6 +116,14 @@ the file holds a list); the model cannot choose it.
 | `bb_confirm()` | Takes the pending, calls `spawn` with the stored `idempotencyKey`, then turns agent mode on for the new thread. |
 | `bb_cancel()` | Drops the pending. |
 
+Plugin answers are decoded against
+`../bb-home-dispatcher/contract/answers.json`, which the plugin's own tests
+generate the same way. In a policy `null` means any provider or machine and an
+empty list means none. A failed call logs `bb call failed` at warn with the
+method and `kind`: `ssh` (code `bridge_error`), `timeout`, `decode` (code
+`decode_error`, with the field path) or `refused` (the plugin's or the
+bridge's own code). Answer bodies are never logged.
+
 A work project looks exactly like a missing one: the same "not found" answer,
 no `profile_mismatch` code, no project name. Spawn is always two-step; free
 text is never taken as a project.

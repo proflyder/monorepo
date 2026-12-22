@@ -34,6 +34,7 @@ DEPS = [
     "@crates//:rustls",
     "@crates//:serde",
     "@crates//:serde_json",
+    "@crates//:serde_path_to_error",
     "@crates//:serde-saphyr",
     "@crates//:thiserror",
     "@crates//:time",
@@ -88,6 +89,7 @@ rust_test(
     size = "small",
     srcs = ["tests/contract.rs"],
     data = [
+        "//solutions/bb-home-dispatcher:contract_answers",
         "//solutions/mcp-gateway/testdata:contract_server",
         "//solutions/mcp-gateway/testdata:contract_tools",
         "//solutions/mcp-gateway/testdata:vectors",

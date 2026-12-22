@@ -207,6 +207,11 @@ either. Replacements:
 `bt_ownership_test` puts `stat`, `realpath`, `timeout` stubs ("not found") first on `PATH` and a
 `readlink` that rejects flags: such a call fails CI.
 
+Its `sleep` stub shortens only delays nobody depends on. `sleep 1` and `sleep 2` bound waits for real
+processes (supervisor start, test launch, exec, exit), so they keep their real length and return as
+soon as the awaited state appears. Compressing them to 10 ms turned the scripts' 3 s limits into
+30 ms and failed on a busy runner with `supervisor did not start`.
+
 ## Updates from HA
 
 `pulsar-update`, the "Firmware" and "Auto update" entities; user-facing behaviour is in README,

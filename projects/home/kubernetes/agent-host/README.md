@@ -221,14 +221,20 @@ tokens, CLI credentials, the bb key) and send it to allowlisted hosts. See
 - bb threads: the built-in MCP `bb` (toolset `bb-threads` on channels `voice`,
   `app` and `telegram`) with client `agent-host-personal`; the plugin allows
   only profile `personal`, so work projects stay out of reach. Voice follows
-  skill [`bb`](personal/instance/skills/bb/SKILL.md): spoken names map to
-  provider, model and effort (low by default), the assistant reads the launch
-  back and calls `bb_thread_start` only after a spoken "да". The worker prompt
+  two turns. The first turn uses no tools:
+  [`voice.md`](personal/instance/prompts/voice.md) holds the project aliases,
+  recognition near-misses and the defaults (Opus, low effort), and the assistant
+  only asks. After a spoken "да" it reads skill
+  [`bb`](personal/instance/skills/bb/SKILL.md), which maps names to provider,
+  model and effort, and calls `bb_thread_start`. The skill uses the `opus`
+  alias because the plugin accepts only models from the bb catalogue. The worker prompt
   points at the monorepo `AGENTS.md` and `spawn-worker` skill and lists what a
   worker must not run. Status, answering a worker and stopping a thread go
   through the same skill; threads are deleted in bb, not by voice.
-- Content (persona, context, prompts, skills `report` and `alert`) lives only
-  in `personal/instance`. It is Russian on purpose: the assistant speaks and
+- Content (persona, context, prompts, skills) lives only
+  in `personal/instance`; each file also needs a key in `kustomization.yaml`
+  and a path in `configItems` (`chart/test_chart.py` checks skills). It is
+  Russian on purpose: the assistant speaks and
   writes Russian.
 - Digest: watch `digest` daily at 09:00 local time, session «Дайджест»
   ("Digest"), channel `news` without MCP servers (only the CLI web search,

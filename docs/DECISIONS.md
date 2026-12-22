@@ -489,7 +489,7 @@ decision changes, update this file and `STATE.md`.
     (`k8s/flux-system/git-deploy-key-write`); the read-only key stays with
     `flux-pins`. To force it: Receiver `deploy-now` (`generic`, token
     `k8s/flux-system/receiver-token`) on the public `/hook/` path of the same
-    ingress, called by job `notify-flux` after publishing and by workflow
+    ingress, called by job `notify-flux` after every merge and by workflow
     `deploy-now`.
 77. **station-updater in K3s updates the station without approval (2026-12).**
     The `Station` Environment approval existed only because a job held VPN and

@@ -374,7 +374,7 @@ jobs:
   notify-flux:
     name: notify flux
     needs: [images, native, native-publish]
-    if: ${{ !cancelled() && (needs.images.result != 'skipped' || needs.native-publish.result != 'skipped') }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

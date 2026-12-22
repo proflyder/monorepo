@@ -135,7 +135,7 @@ Advisory, design decisions in force (`docs/ARCHITECTURE.md`, `docs/DECISIONS.md`
 |---|---|
 | The primary thread plans, decomposes, reviews and accepts; research, implementation and test runs go to BB child threads (`bb thread spawn --parent-self`), never in-process subagents | advisory; `spawn-worker` skill |
 | A worker never spawns or hands off; too large means report to the parent | advisory |
-| Default worker: `acp-opencode`, `opencode-go/deepseek-v4.1-flash`, `--reasoning-level low` (`mode=plan` research, `mode=build` implementation); Codex workers on request use the primary's model, low. No Pro or fallback model without explicit approval for that escalation; a timeout or quota is not approval | advisory |
+| Default worker: `claude-code`, `claude-opus-5-6`, `--reasoning-level low`, `--permission-mode full`. Any other model needs explicit approval; a timeout or quota is not approval | advisory |
 | One write worker per shared checkout; concurrent writers need disjoint files or isolation | advisory |
 | The primary inspects real diffs and evidence, owns commits; if delegation is unavailable, report it, do not silently take over | advisory |
 | Full policy and assignment template | `docs/AGENT-SETUP.md` (Workers) |

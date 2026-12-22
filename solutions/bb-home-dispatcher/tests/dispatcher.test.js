@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import plugin from "../server.js";
@@ -6,6 +7,9 @@ import { parseClients } from "../lib/clients.js";
 import { createDispatcher } from "../lib/dispatcher.js";
 import { sign } from "../lib/hmac.js";
 
+const ANSWERS = JSON.parse(
+  readFileSync(new URL("../contract/answers.json", import.meta.url), "utf8"),
+);
 const SECRET = "test-secret";
 const PLUGIN_ID = "home-dispatcher";
 
@@ -375,6 +379,9 @@ function makeWorld() {
 
   return {
     sdk,
+    projects,
+    profiles,
+    models,
     calls,
     threads,
     events,
@@ -1686,4 +1693,63 @@ test("send refuses a thread that the plugin did not create even with a legacy di
   assert.equal(response.body.code, "thread_not_allowed");
   const updates = await callRoute(route, { method: "updates", params: {} });
   assert.equal(updates.body.code, "unknown_method");
+});
+
+async function contractAnswers() {
+  const world = makeWorld();
+  world.projects.push({ id: "proj_delta", name: "Delta", sources: [] });
+  world.profiles.push({ id: "proj_delta", name: "Delta", profile: "work" });
+  world.policies.set("work", { providers: ["codex"], machines: [] });
+  world.models.codex.rows.push({
+    id: "gpt-plain",
+    displayName: "GPT Plain",
+    supportedReasoningEfforts: [],
+  });
+  const { route, kv } = await makePlugin({ world });
+  const answer = async (method, params) =>
+    (await callRoute(route, { method, params })).body;
+  const answers = { targets: await answer("targets", {}) };
+
+  const spawn = spawnParams({
+    profile: "personal",
+    projectId: "proj_beta",
+    providerId: "claude-code",
+    model: "claude-sonnet",
+    reasoningLevel: "low",
+  });
+  const { title, prompt, idempotencyKey, ...target } = spawn;
+  answers.validate_spawn = await answer("validate_spawn", target);
+  answers.spawn = await answer("spawn", spawn);
+  answers.spawn_repeated = await answer("spawn", spawn);
+  const { threadId } = answers.spawn.result;
+  world.setThreadStatus(threadId, "idle");
+  answers.turn_not_started = await answer("turn_result", { threadId, afterSeq: 0 });
+
+  answers.send = await answer("send", { threadId, text: "Next step", idempotencyKey: "send-1" });
+  const turn = { threadId, afterSeq: answers.send.result.afterSeq };
+  answers.turn_running = await answer("turn_result", turn);
+  world.pending.set(threadId, [{ status: "pending" }]);
+  answers.turn_waiting_input = await answer("turn_result", turn);
+  world.pending.delete(threadId);
+  world.pushEvent(threadId, "item/completed", {
+    item: { type: "agentMessage", text: "All tests pass." },
+  });
+  world.pushEvent(threadId, "turn/completed", { status: "completed" });
+  world.setThreadStatus(threadId, "idle");
+  answers.turn_completed = await answer("turn_result", turn);
+
+  await kv.delete(`compact:${threadId}`);
+  Object.assign(world.threads.get(threadId), {
+    title: null,
+    environmentHostId: null,
+    projectId: "proj_removed",
+    updatedAt: 1700000000000,
+  });
+  answers.status = await answer("status", { limit: 20 });
+  answers.refused = await answer("validate_spawn", { ...target, projectId: "proj_missing" });
+  return answers;
+}
+
+test("contract: the gateway fixture is what the plugin answers", async () => {
+  assert.deepEqual(await contractAnswers(), ANSWERS);
 });

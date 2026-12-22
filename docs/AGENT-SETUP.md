@@ -125,14 +125,10 @@ asks for Codex workers. No in-process subagents or other delegation.
 
 - A worker (`bb status` shows a parent) never spawns or hands its task to
   another thread or model, whatever its provider. Too large means report back.
-- Default worker: provider `acp-opencode`, model
-  `opencode-go/deepseek-v4.1-flash`, `--reasoning-level low`; `mode=plan` for
-  research, `mode=build` for implementation (`mode` applies to `acp-opencode`
-  only). Codex workers, when requested: provider `codex`, the primary's model,
-  low reasoning.
-- Never launch `opencode-go/deepseek-v4-pro`, another Pro model or a fallback
-  without explicit approval for that specific escalation; first explain why
-  Flash is not enough and which bounded task needs Pro. A timeout, failure or
+- Default worker: provider `claude-code`, model `claude-opus-5-6`,
+  `--reasoning-level low`, `--permission-mode full`.
+- Any other model or a higher reasoning level needs explicit approval for that
+  task; first explain why the default is not enough. A timeout, failure or
   quota limit is not approval.
 - Every assignment states objective, context and paths, edit scope,
   constraints, acceptance criteria, validation commands and the expected

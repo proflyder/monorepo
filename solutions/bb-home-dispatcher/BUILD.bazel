@@ -4,3 +4,8 @@ filegroup(
     name = "contract_params",
     srcs = ["contract/params.json"],
 )
+
+filegroup(
+    name = "contract_answers",
+    srcs = ["contract/answers.json"],
+)

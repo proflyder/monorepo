@@ -48,6 +48,11 @@ impl Error {
     pub fn unavailable() -> Self {
         Self::new("bridge_error", SPEECH_UNAVAILABLE)
     }
+
+    #[must_use]
+    pub fn undecodable() -> Self {
+        Self::new("decode_error", SPEECH_UNAVAILABLE)
+    }
 }
 
 impl std::fmt::Display for Error {
@@ -100,11 +105,32 @@ impl Dispatcher {
             .map_err(|_| Error::new("invalid_request", "Некорректный запрос."))?;
         let answer = match tokio::time::timeout(self.timeout, self.runner.run(&payload)).await {
             Ok(Ok(answer)) => answer,
-            Ok(Err(_)) => return Err(Error::unavailable()),
-            Err(_) => return Err(Error::new("timeout", SPEECH_UNAVAILABLE)),
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    method,
+                    kind = "ssh",
+                    class = error.class().as_str(),
+                    "bb call failed"
+                );
+                return Err(Error::unavailable());
+            }
+            Err(_) => {
+                tracing::warn!(method, kind = "timeout", "bb call failed");
+                return Err(Error::new("timeout", SPEECH_UNAVAILABLE));
+            }
         };
-        let parsed: Value =
-            serde_json::from_slice(&answer.stdout).map_err(|_| Error::unavailable())?;
+        let parsed: Value = serde_json::from_slice(&answer.stdout).map_err(|error| {
+            tracing::warn!(
+                method,
+                kind = "decode",
+                category = ?error.classify(),
+                line = error.line(),
+                column = error.column(),
+                exit_code = ?answer.exit_code,
+                "bb call failed"
+            );
+            Error::undecodable()
+        })?;
         let ok = parsed.get("ok").and_then(Value::as_bool).unwrap_or(false);
         if !ok || answer.exit_code.unwrap_or(0) != 0 {
             let code = parsed
@@ -112,6 +138,7 @@ impl Dispatcher {
                 .and_then(Value::as_str)
                 .filter(|value| !value.is_empty())
                 .unwrap_or("bridge_error");
+            tracing::warn!(method, kind = "refused", code, "bb call failed");
             let speech = parsed
                 .get("speech")
                 .and_then(Value::as_str)
@@ -124,7 +151,16 @@ impl Dispatcher {
 
     async fn decode<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T, Error> {
         let raw = self.call(method, params).await?;
-        serde_json::from_value(raw).map_err(|_| Error::unavailable())
+        serde_path_to_error::deserialize(raw).map_err(|error| {
+            tracing::warn!(
+                method,
+                kind = "decode",
+                category = ?error.inner().classify(),
+                path = %error.path(),
+                "bb call failed"
+            );
+            Error::undecodable()
+        })
     }
 }
 
@@ -211,7 +247,7 @@ pub struct Target {
     #[serde(default)]
     pub policy: Policy,
     #[serde(default)]
-    pub machine: Machine,
+    pub machine: Option<Machine>,
     #[serde(default)]
     pub providers: Vec<Provider>,
 }
@@ -220,9 +256,9 @@ pub struct Target {
 #[serde(rename_all = "camelCase")]
 pub struct Policy {
     #[serde(default)]
-    pub providers: Vec<String>,
+    pub providers: Option<Vec<String>>,
     #[serde(default)]
-    pub machines: Vec<String>,
+    pub machines: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,7 +292,7 @@ pub struct Model {
     pub model: String,
     #[serde(default)]
     pub display_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_null")]
     pub default_reasoning_level: String,
     #[serde(default)]
     pub reasoning_levels: Vec<String>,
@@ -348,7 +384,7 @@ pub struct TurnResultResult {
     pub status: String,
     #[serde(default)]
     pub spoken: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_null")]
     pub text: String,
     #[serde(default)]
     pub thread_id: String,
@@ -877,7 +913,7 @@ targets:
     }
 
     #[tokio::test]
-    async fn an_unparsable_answer_is_unavailable() {
+    async fn an_unparsable_answer_is_a_decode_error() {
         let runner = Arc::new(FakeRunner {
             stdout: Mutex::new(b"not json".to_vec()),
             exit_code: Some(0),
@@ -885,7 +921,20 @@ targets:
         });
         let dispatcher = Dispatcher::new(runner, Duration::from_secs(1));
         let error = dispatcher.targets().await.expect_err("invalid");
-        assert_eq!(error.code, "bridge_error");
+        assert_eq!(error.code, "decode_error");
+        assert_eq!(speech_for_error(&error), SPEECH_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn an_unexpected_field_type_is_a_decode_error() {
+        let runner = Arc::new(FakeRunner {
+            stdout: Mutex::new(br#"{"ok":true,"result":{"projects":[{"policy":7}]}}"#.to_vec()),
+            exit_code: Some(0),
+            payloads: Mutex::new(Vec::new()),
+        });
+        let dispatcher = Dispatcher::new(runner, Duration::from_secs(1));
+        let error = dispatcher.targets().await.expect_err("invalid");
+        assert_eq!(error.code, "decode_error");
     }
 
     #[test]

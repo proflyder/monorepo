@@ -6,22 +6,13 @@ improvements; P3 is acceptance and new work.
 
 ## P1: security and reliability
 
-- [ ] **Flux does not pick up develop after a merge.** On 2026-12-20
-      GitRepository `flux-system` sat on a revision before #578 until a manual
-      reconcile; `app-station-updater` waited for `flux-image-policies`. Check
-      the `deploy-now` Receiver and intervals so rollouts need no manual step.
-- [ ] **agent-host session auto-compaction does nothing.** On both instances
-      every session is skipped with `context window unknown`; context grows
-      without compaction.
-- [ ] **`agent-host compact` panicked in rustls.** CLI subcommands did not
-      install a crypto provider (`rustls-no-provider` in reqwest). After the fix
-      ships, run `agent-host compact --config /etc/agent-host/agent.yaml --all
-      --dry-run` in the pod and check the `window` column: `gpt-6.3-astra`
-      should show 258400.
-- [ ] **ha-config-sync does not make new scripts available.** After #575 the
-      files were applied (`drift 2`), but `script.music_queue_build` appeared
-      only after a manual `script.reload` and `rest_command.reload`, although
-      `sync.yaml` lists the reload.
+- [ ] **Flux picks up develop right after a merge: live check.** The
+      `deploy-now` Receiver now lists GitRepository `flux-system`, and
+      `notify-flux` runs after every merge. After a config-only merge check that
+      `flux-system` moves to the merge revision without the 10 min poll.
+- [ ] **ha-config-sync reload: live check.** Since #587 it logs every reload and
+      verifies that new scripts and rest commands appear. After the next merge
+      that adds a script, check that it works without a manual `script.reload`.
 
 ## P2: infrastructure checks and improvements
 
@@ -30,25 +21,21 @@ improvements; P3 is acceptance and new work.
       busy runner the hub idle-flushed and sent a 2-frame packet instead of 5
       (run 50761635342). The test now runs in lockstep (feed one period, wait
       for its 10 frames). Close after a week of green CI without reruns.
-- [ ] **Built-in HA intents grab phrases from the speaker.** With the satellite
-      bound (it has a media_player) the built-in media intent took «включи …
-      плейлист» ("play … playlist") and failed with `failed_to_handle` (fixed for
-      playlists in #579). Check our other phrases against the built-in intents.
-- [ ] **The «Представься» smoke check writes into live assistant sessions.**
-      Each deploy adds it to the personal instance's dialogue history. It needs
-      its own session or a marker that keeps it out of history.
-- [ ] **Egress to `*.oaiusercontent.com` is closed for agent-host-personal.**
-      The log shows constant `egress_denied`; find out what the assistant
-      cannot download (files, images) and decide on the allowlist.
-- [ ] **The Spotify queue accepts junk matches.** For a nonsense query Spotify
-      returns a random track and `music_queue_build` treats it as found. Needs a
-      title-to-query similarity check.
-- [ ] **Mac: the wallpaper engine sees one of two screens after #572.** Waiting
-      for the owner to confirm both screens are on.
-- [ ] **CT 103 after #576.** Update the copies of the `bb-home-dispatcher`
-      plugin and `bb-dispatch`, remove `dispatcherThreadId` and `compactAt` from
-      the plugin config, delete the work dispatcher thread and
-      `BB_DISPATCHER_THREAD_ID` from `flux-app-settings`.
+- [ ] **Built-in HA intents: live check.** #587 closed the Russian collisions for
+      music, volume and timers in the templates. Say a few of those phrases to
+      the speaker and check that our intents answer.
+- [ ] **Deploy smoke stays out of live sessions: live check.** Since #587 it runs
+      in a throwaway session. After the next runtime deploy check that
+      «Представься» ("introduce yourself") is not in the speaker history.
+- [ ] **agent-host-personal: refused egress to `*.oaiusercontent.com`.** The log
+      shows one burst at the start of a CLI session: seven regional hosts, all
+      refused in the same millisecond. Turns succeed, so the allowlist stays
+      closed; open it only if a feature turns out to need these hosts.
+- [ ] **Spotify junk matches: live check.** Since #587 `music_queue_build` rejects
+      weak matches as `low_confidence`. Ask for a queue with a nonsense title
+      and check that it is reported as missed.
+- [ ] **CT 103 after #576.** Remove `BB_DISPATCHER_THREAD_ID` from
+      `flux-app-settings`.
 - [ ] **WireGuard from outside.** The server on CT 102 works (`51820/udp`,
       checked from the LAN) and the scheduler VPN API is merged (#372). Owner:
       forward `51820/udp` on the router (`projects/home/proxmox/vpn/README.md`),
@@ -57,17 +44,10 @@ improvements; P3 is acceptance and new work.
 - [ ] **`gh` and CLI agent login on CT 103.** Needed only for agents that run
       on the bb server itself; threads on the Mac work without it. Log in `gh`
       and the CLI agent as user `bb` before the first such run.
-- [ ] **Bulb.app on macOS loses the system audio recording permission.** The
-      build is ad-hoc signed, so after a rebuild and reinstall its code identity
-      changes, TCC resets the screen and system audio permission, and system
-      audio capture does not start. The build and `bulb-engine install` can sign
-      with a local certificate; create it on the Mac
+- [ ] **Bulb.app keeps the system audio permission: live check.** #592 signs it
+      with a local certificate. Create the certificate on the Mac
       (`solutions/bulb/engine/README.md`, macOS signing), reinstall, and check
       that the permission survives the next reinstall.
-- [ ] **`pulsar/satellite:bt_ownership_test` flaked once on CI.** It failed on
-      run 50766122700 (job 156657533262) and passed on rerun; the log shows only
-      script output and `Terminated`. Find the race. Close after a week of green
-      CI without reruns.
 
 ## P3: acceptance and new work
 
@@ -92,6 +72,9 @@ improvements; P3 is acceptance and new work.
 
 ### Station and voice
 
+- [ ] **Starting a bb worker by voice (#608).** Ask for a worker: the question
+      must come without tool calls. Then say «да» ("yes") and check that a
+      thread appears in bb.
 - [ ] **Roll the computed-version Pulsar onto the speaker.** `v0.6.51` is
       published; the speaker runs `v0.5.1020`. Next: let `station-updater`
       install it (or press `input_button.station_firmware_update`) and check

@@ -618,8 +618,8 @@ only to the CLI). It reaches the `home-dispatcher` plugin through the
 `bb_thread_send`, `bb_thread_result` (`turn_result`), `bb_thread_stop`.
 Available to channels whose policy allows `mcp__bb__*`.
 
-The personal voice channel starts threads only with `bb_thread_start`: the
-`bb` skill makes it a two-turn flow (say what will start and ask «Да?», call
+The personal voice channel starts threads only with `bb_thread_start`: its
+prompt makes it a two-turn flow (say what will start and ask «Да?», call
 the tool only after an explicit «да» in the next turn), and the tool
 description repeats that rule. The gateway card tools `bb_prepare_spawn`,
 `bb_confirm` and `bb_cancel` are left out of voice (no `bb` toolset): with

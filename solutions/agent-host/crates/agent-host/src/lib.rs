@@ -139,6 +139,9 @@ pub async fn prepare(mut base: InstanceConfig) -> anyhow::Result<Prepared> {
         .map_err(|error| anyhow::anyhow!("workspace: {error}"))?;
     let config_source = base.source.clone();
     let (runtime, config) = runtime::Runtime::start(base, workspace, skipped).await;
+    for skill in config.missing_skills() {
+        eprintln!("agent-host: warning: enabled skill {skill} has no SKILL.md and is unavailable");
+    }
     Ok(Prepared {
         config,
         runtime,
