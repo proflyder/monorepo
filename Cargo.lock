@@ -1206,6 +1206,7 @@ dependencies = [
  "home-config",
  "home-contracttest",
  "home-http",
+ "home-probe",
  "home-runtime",
  "home-secret",
  "home-sqlite",
@@ -2044,6 +2045,7 @@ dependencies = [
  "home-contracttest",
  "home-ha",
  "home-http",
+ "home-probe",
  "home-proto",
  "home-runtime",
  "home-secret",
@@ -2358,6 +2360,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "home-probe"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "home-tls",
+ "reqwest",
+ "tokio",
+]
+
+[[package]]
 name = "home-proto"
 version = "0.1.0"
 dependencies = [
@@ -2424,7 +2436,6 @@ name = "home-telemetry"
 version = "0.1.0"
 dependencies = [
  "time",
- "tokio",
  "tracing",
  "tracing-subscriber",
 ]
@@ -2756,6 +2767,7 @@ dependencies = [
  "home-app-auth",
  "home-config",
  "home-http",
+ "home-probe",
  "home-proto",
  "home-runtime",
  "home-secret",
@@ -3159,6 +3171,7 @@ dependencies = [
  "home-config",
  "home-contracttest",
  "home-http",
+ "home-probe",
  "home-runtime",
  "home-secret",
  "home-telegram",
@@ -4038,6 +4051,7 @@ dependencies = [
  "base64 0.23.1",
  "home-config",
  "home-http",
+ "home-probe",
  "home-runtime",
  "home-secret",
  "home-telemetry",
@@ -5408,6 +5422,7 @@ dependencies = [
  "home-config",
  "home-contracttest",
  "home-http",
+ "home-probe",
  "home-proto",
  "home-runtime",
  "home-secret",
@@ -5522,6 +5537,7 @@ dependencies = [
  "home-app-auth",
  "home-config",
  "home-http",
+ "home-probe",
  "home-runtime",
  "home-secret",
  "home-telemetry",
@@ -7056,14 +7072,13 @@ dependencies = [
  "home-config",
  "home-contracttest",
  "home-http",
+ "home-probe",
  "home-runtime",
  "home-secret",
  "home-sqlite",
  "home-telemetry",
  "http-body-util",
- "reqwest",
  "rusqlite",
- "rustls",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

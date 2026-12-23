@@ -21,6 +21,8 @@ _ALL_TARGETS = [
     "//packages/rust/home-http:unit_tests",
     "//packages/rust/home-linux:home_linux",
     "//packages/rust/home-linux:unit_tests",
+    "//packages/rust/home-probe:home_probe",
+    "//packages/rust/home-probe:unit_tests",
     "//packages/rust/home-proto:home_proto",
     "//packages/rust/home-proto:unit_tests",
     "//packages/rust/home-runtime:home_runtime",

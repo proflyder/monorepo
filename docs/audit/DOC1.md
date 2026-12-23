@@ -24,13 +24,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 - Problem: `parse_go_duration` exists twice. The copy in `home-deploy` drops a leading minus (`-5m` becomes 5 minutes) and panics on an overflow instead of returning an error. The shared version rejects both.
 - Fix: Delete the copy and call `home_config::parse_go_duration`. S.
 
-## DOC1-06. The container healthcheck is copied across the services
-
-- P3, design, size M
-- Where: `solutions/scheduler/crates/scheduler/src/config.rs:243`, `solutions/intercom/crates/intercom/src/config.rs:217`, `solutions/currency-bot/crates/currency-bot/src/config.rs:180`, `solutions/ha-bridge/crates/ha-bridge/src/control_health.rs:33`, `solutions/phone-push/crates/phone-push/src/config.rs:90`, `solutions/secrets-gateway/crates/secrets-gateway/src/config.rs:135`, `solutions/mcp-gateway/crates/mcp-gateway/src/config.rs:254`, `solutions/wakegrant/crates/wakegrant/src/config.rs:109`
-- Problem: Eight places turn a listen address into a loopback URL. Three of them (scheduler, intercom, currency-bot) are identical line by line. Next to them, phone-push, intercom, currency-bot, secrets-gateway and mcp-gateway repeat the same "GET, 4 s timeout, expect 200" client and the same error-to-exit-code wrapper.
-- Fix: Add `loopback_url(listen)` and `probe(url, timeout)` to a shared crate and delete the copies. Keep the scheduler and ha-control checks that need a token as thin callers. M.
-
 ## DOC1-07. Bearer comparison is written by hand in mcp-gateway and twice in agent-host
 
 - P3, design, size S

@@ -13,6 +13,7 @@ DEPS = [
     "//packages/rust/home-clients:home_clients",
     "//packages/rust/home-config:home_config",
     "//packages/rust/home-http:home_http",
+    "//packages/rust/home-probe:home_probe",
     "//packages/rust/home-runtime:home_runtime",
     "//packages/rust/home-secret:home_secret",
     "//packages/rust/home-telegram:home_telegram",

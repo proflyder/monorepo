@@ -104,15 +104,6 @@ impl Config {
             log_level,
         })
     }
-
-    #[must_use]
-    pub fn healthcheck_url(&self) -> String {
-        let mut address = self.listen;
-        if address.ip().is_unspecified() {
-            address.set_ip(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
-        }
-        format!("http://{address}")
-    }
 }
 
 pub fn load_machines(path: &Path) -> Result<Keys, ConfigError> {
@@ -207,21 +198,5 @@ mod tests {
         ] {
             assert!(parse_machines(body.as_bytes()).is_err(), "{body:?}");
         }
-    }
-
-    #[test]
-    fn healthcheck_url_uses_loopback_for_wildcard_binds() {
-        let config = Config {
-            listen: "0.0.0.0:8099".parse().expect("addr"),
-            db_path: PathBuf::from("x"),
-            issuer_token: Secret::new("token"),
-            machines: Keys::new(),
-            max_ttl: std::time::Duration::from_secs(600),
-            log_level: LogLevel::Info,
-        };
-        assert_eq!(config.healthcheck_url(), "http://127.0.0.1:8099");
-        let mut ipv6 = config;
-        ipv6.listen = "[::]:8099".parse().expect("addr");
-        assert_eq!(ipv6.healthcheck_url(), "http://127.0.0.1:8099");
     }
 }
