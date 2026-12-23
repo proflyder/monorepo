@@ -1,6 +1,6 @@
 # Bulb measurements
 
-What was measured, on what, and what it does not cover. No GPU run exists for 0.3.2: it changed the DSP response curve, not the render pass. A new run is `bulb-native.exe --bench`, recorded here with its version.
+What was measured, on what, and what it does not cover. No GPU run exists for 0.3.2: it changed the DSP response curve, not the render pass. The Windows figures come from the separate test host `native/`, removed in favour of `engine/`.
 
 ## GPU pass, RTX 5070
 
@@ -60,4 +60,4 @@ The first runs ten synthetic tests (silence, DC, NaN, packed FFT power, anti-pha
 - 0.3.2, Too Much (HONEYMOAN) at player volume 20/25/30%: mean response 66.55 / 72.42 / 76.96 on the 1–100 scale. At zero: 1, with RGBA change of 0.0101 steps per frame.
 - `tests/light.cjs` on 0.1.1: max mean RGBA change per frame 0.955% at default settings and 1.606% at intensity 150% with glow 200%; frames repeat only in the first 50 ms.
 - `tests/rays.cjs` peak sharpness went from 25 (0.2.0) to 6 (0.2.1); 0.2.2 and 0.3.1 are at 6.5 and 8 against a limit of 8.
-- `loopback::isolation` (`cargo test --release --manifest-path native/Cargo.toml loopback::isolation -- --ignored --nocapture`) plays a quiet 110 Hz tone for 650 ms: low band 0.862 for the own process, 0 for a silent parallel process. It does not test separation of streams inside one process.
+- `loopback::isolation` plays a quiet 110 Hz tone for 650 ms: low band 0.862 for the own process, 0 for a silent parallel process. It does not test separation of streams inside one process.

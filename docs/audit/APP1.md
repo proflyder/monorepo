@@ -74,23 +74,9 @@ Paths are relative to `solutions/bulb/` unless they start with another top-level
 - Problem: `max_scale` is parsed and clamped, and nothing reads it. `Fonts::has_faces` and `pipeline::SECTION` have no users. `Poller::set_paused` has no caller, so its `paused` flag is always false. Nothing creates `Op::Line`, though layout and paint handle it. `Snapshot::uptime` is never shown. `Shared::generation`, `Engine::has_panel`, `Feed::buffered` and the colour-blindness functions in `palette.rs` are public API used only by tests. `bar_count` always gets `live = true`.
 - Fix: delete the unused items with their branches and move test helpers into the test modules. S
 
-## APP1-20. The old Windows host `native/` is replaced by the engine but still kept, without CI
-
-- P3, dead-code, size S
-- Where: `native/`, `Cargo.toml`, `README.md`
-- Problem: `native/` is a separate Cargo project with its own lock file and wgpu 24, while the engine uses wgpu 31. No CI unit builds it, although changes under it trigger the `bulb` unit, which does not compile it. The engine now has its own WASAPI capture, now playing and window host. It will break silently on the next core change and keeps old dependency versions in the repository.
-- Fix: delete `native/`, its README rows and the unit path; if it is still needed, add a compile check. S
-
 ## APP1-21. The engine log always says version 0.1.0
 
 - P3, bug, size S
 - Where: `engine/src/main.rs:230`, `engine/BUILD.bazel:8`
 - Problem: the start line prints `CARGO_PKG_VERSION`, a constant in the build file, while releases get their version in CI. After an update or a rollback the log does not show which release is running.
 - Fix: print the version from `release.json` next to the exe and "dev" when its hash does not match. S
-
-## APP1-22. README and code notes disagree with the code in three places
-
-- P3, docs, size S
-- Where: `README.md:107`, `engine/README.md:183`, `README.md:7`
-- Problem: the core README says the eight strongest trails go to the shader; the code sends the seven most recent (`HIT_SLOTS`), as `DESIGN.md` says. The engine README points to `audio/parity.rs`, which does not exist; the file is `wallpapers/bulb/src/parity.rs`. The build table omits the `bulb-engine-windows` unit, the one that publishes the exe.
-- Fix: correct the three places. S
