@@ -12,6 +12,8 @@ pub const DEFAULT_CANCEL_PHRASES: &[&str] = &[
     "отбой",
     "забудь",
     "неважно",
+    "забей",
+    "проехали",
 ];
 
 #[derive(Debug, Clone)]

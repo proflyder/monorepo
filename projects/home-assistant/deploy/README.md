@@ -41,6 +41,7 @@ pushed byte for byte by `//solutions/voice-proxy:voice-proxy_push`.
 | HA address | `voiceProxy.haUrl` = `http://${HAOS_IP}:8123` (`flux-app-settings`) |
 | HA token | `Secret/ha-service-token#token` (ESO `k8s/home-assistant/ha-service-token`) |
 | mcp-gateway voice API token | `Secret/mcp-gateway-voice#token` |
+| Entity ids of the speaker and the voice profile | `voiceProxy.entities` in `chart/values.yaml` |
 | Scheduler token | `Secret/scheduler-auth#service_token` |
 | Profile to instance table | ConfigMap `assistant-routes` from `flux/assistant-routes.yaml` |
 | Instance keys | `Secret/assistant-keys` (`work`, `personal`) |

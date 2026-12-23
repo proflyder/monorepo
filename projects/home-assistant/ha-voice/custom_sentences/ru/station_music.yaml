@@ -32,8 +32,6 @@ lists:
         out: "1"
       - in: "второй"
         out: "2"
-      - in: "третий"
-        out: "3"
 intents:
   StationMusicPlayQuery:
     data:

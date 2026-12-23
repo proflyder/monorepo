@@ -388,17 +388,14 @@ class TimeRouterScriptTests(unittest.TestCase):
     def setUpClass(cls):
         cls.intents = yaml.safe_load((HA / "intent_scripts.yaml").read_text(encoding="utf-8"))
 
-    def test_router_forwards_to_the_assistant_and_never_writes_a_schedule(self) -> None:
-        dump = yaml.safe_dump({name: self.intents[name] for name in TIME_INTENTS}, allow_unicode=True)
-        self.assertIn("conversation.process", dump)
-        self.assertIn("conversation.assistant", dump)
-        for forbidden in (
-            "script.schedule_alarm_create",
-            "script.schedule_alarm_create_relative",
-            "script.schedule_timer_start",
-            "script.schedule_reminder_create",
-        ):
-            self.assertNotIn(forbidden, dump)
+    def test_router_forwards_to_the_assistant(self) -> None:
+        scripts = yaml.safe_load((HA / "scripts.yaml").read_text(encoding="utf-8"))
+        for name in TIME_INTENTS:
+            calls = [step["service"] for step in self.intents[name]["action"] if "service" in step]
+            self.assertEqual(calls, ["script.assistant_time_route"], name)
+        route = scripts["assistant_time_route"]["sequence"][0]
+        self.assertEqual(route["service"], "conversation.process")
+        self.assertEqual(route["data"]["agent_id"], "conversation.assistant")
 
     def test_removed_time_intent_scripts_are_gone(self) -> None:
         for name in (

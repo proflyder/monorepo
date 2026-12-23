@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 pub const TASK_TYPE: &str = "voice.announce";
 pub const QUEUE_PREFIX: &str = "voice-";
+pub const RESULT_TASK_TYPE: &str = "voice.result";
+pub const RESULT_QUEUE: &str = "voice-results";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnnouncePayload {
@@ -43,6 +45,21 @@ impl AnnouncePayload {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingResult {
+    pub thread_id: String,
+    pub after_seq: i64,
+    pub profile: String,
+    pub deadline_unix: i64,
+}
+
+impl PendingResult {
+    #[must_use]
+    pub fn key(&self) -> String {
+        format!("{}:{}", self.thread_id, self.after_seq)
+    }
+}
+
 #[must_use]
 pub fn queue_name(profile: &str) -> String {
     format!("{QUEUE_PREFIX}{profile}")
@@ -55,7 +72,7 @@ pub fn idempotency_key(thread_id: &str, seq: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{AnnouncePayload, TASK_TYPE, idempotency_key, queue_name};
+    use super::{AnnouncePayload, PendingResult, TASK_TYPE, idempotency_key, queue_name};
 
     const GOLDEN: &str = r#"{"text":"Готово.","profile":"work","thread_id":"thr_example","seq":"done:42","created_unix":1700000000}"#;
 
@@ -76,6 +93,14 @@ mod tests {
             idempotency_key("thr_example", "done:42"),
             "voice:thr_example:done:42"
         );
+    }
+
+    #[test]
+    fn a_pending_result_survives_a_new_version_of_the_service() {
+        let raw = r#"{"thread_id":"thr_example","after_seq":7,"profile":"work","deadline_unix":1700000900}"#;
+        let pending: PendingResult = serde_json::from_str(raw).expect("decode");
+        assert_eq!(serde_json::to_string(&pending).expect("encode"), raw);
+        assert_eq!(pending.key(), "thr_example:7");
     }
 
     #[test]

@@ -1,7 +1,6 @@
 alarm_previous_source:
   name: "Источник до будильника"
   max: 255
-  initial: ""
 
 music_candidates:
   name: "Последние музыкальные кандидаты"
@@ -21,22 +20,18 @@ wakegrant_endpoint:
 scheduler_active_schedule_id:
   name: "Scheduler: active schedule id"
   max: 64
-  initial: ""
 
 scheduler_active_event_id:
   name: "Scheduler: active event id"
   max: 64
-  initial: ""
 
 scheduler_active_label:
   name: "Scheduler: active label"
   max: 200
-  initial: ""
 
 scheduler_active_kind:
   name: "Scheduler: active kind"
   max: 32
-  initial: ""
 
 station_base_url:
   name: "Station HTTP control base URL"
