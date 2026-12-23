@@ -97,11 +97,7 @@ impl Exporter {
             "# HELP home_endpoint_up Whether a configured TCP endpoint accepts connections.\n\
              # TYPE home_endpoint_up gauge\n\
              # HELP home_endpoint_connect_seconds TCP connection time, not voice latency.\n\
-             # TYPE home_endpoint_connect_seconds gauge\n\
-             # HELP ricardo_endpoint_up Deprecated alias of home_endpoint_up.\n\
-             # TYPE ricardo_endpoint_up gauge\n\
-             # HELP ricardo_endpoint_connect_seconds Deprecated alias of home_endpoint_connect_seconds.\n\
-             # TYPE ricardo_endpoint_connect_seconds gauge\n",
+             # TYPE home_endpoint_connect_seconds gauge\n",
         );
         for endpoint in ENDPOINTS {
             let started = (self.now)();
@@ -123,16 +119,6 @@ impl Exporter {
             let _ = writeln!(
                 out,
                 "home_endpoint_connect_seconds{{endpoint=\"{}\"}} {seconds:.6}",
-                endpoint.name
-            );
-            let _ = writeln!(
-                out,
-                "ricardo_endpoint_up{{endpoint=\"{}\"}} {}",
-                endpoint.name, up
-            );
-            let _ = writeln!(
-                out,
-                "ricardo_endpoint_connect_seconds{{endpoint=\"{}\"}} {seconds:.6}",
                 endpoint.name
             );
         }

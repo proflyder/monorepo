@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -15,6 +16,8 @@ CHART = HERE / "chart"
 PROXY_CONFIG = (
     ROOT / "solutions" / "voice-proxy" / "crates" / "voice-proxy" / "src" / "config.rs"
 )
+CANCEL_PHRASES = PROXY_CONFIG.parent / "domain" / "cancel.rs"
+HA_CONFIG = ROOT / "projects" / "home-assistant" / "ha-voice"
 PROXY_README = ROOT / "solutions" / "voice-proxy" / "README.md"
 
 REQUIRED_ENV = (
@@ -22,6 +25,10 @@ REQUIRED_ENV = (
     "VOICE_PROXY_PORT",
     "VOICE_HA_URL",
     "VOICE_HA_TOKEN_FILE",
+    "VOICE_PROFILE_ENTITY",
+    "VOICE_SATELLITE",
+    "VOICE_MEDIA_PLAYER",
+    "VOICE_ANNOUNCE_SCRIPT",
     "VOICE_GATEWAY_URL",
     "VOICE_GATEWAY_TOKEN_FILE",
     "VOICE_SCHEDULER_URL",
@@ -111,6 +118,27 @@ class VoiceProxyDeployment(unittest.TestCase):
         readme = PROXY_README.read_text(encoding="utf-8")
         self.assertIn("Routing is enabled only when", readme)
         self.assertIn("partially configured", readme)
+
+
+class HomeAssistantContract(unittest.TestCase):
+    def test_a_follow_up_knows_every_cancel_phrase_of_home_assistant(self):
+        source = CANCEL_PHRASES.read_text(encoding="utf-8")
+        block = source.split("DEFAULT_CANCEL_PHRASES", 1)[1].split("];", 1)[0]
+        control = yaml.safe_load(
+            (HA_CONFIG / "custom_sentences/ru/station_control.yaml").read_text(encoding="utf-8")
+        )
+        sentences = [
+            sentence
+            for group in control["intents"]["StationCancel"]["data"]
+            for sentence in group["sentences"]
+        ]
+        self.assertEqual(set(re.findall(r'"([^"]+)"', block)), set(sentences))
+
+    def test_the_chart_names_entities_that_the_configuration_defines(self):
+        entities = yaml.safe_load((CHART / "values.yaml").read_text())["voiceProxy"]["entities"]
+        for key, name in (("profile", "input_select"), ("announceScript", "scripts")):
+            defined = yaml.safe_load((HA_CONFIG / f"{name}.yaml").read_text(encoding="utf-8"))
+            self.assertIn(entities[key].split(".", 1)[1], defined)
 
 
 if __name__ == "__main__":
