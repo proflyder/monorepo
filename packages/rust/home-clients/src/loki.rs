@@ -283,8 +283,8 @@ mod tests {
     fn a_text_filter_is_a_quoted_case_insensitive_line_filter() {
         assert_eq!(filtered(r#"{a="b"}"#, ""), r#"{a="b"}"#);
         assert_eq!(
-            filtered(r#"{a="b"}"#, r#"Ошибка "x" [1.5]"#),
-            r#"{a="b"} |~ "(?i)Ошибка \"x\" \\[1\\.5\\]""#
+            filtered(r#"{a="b"}"#, r#"Größe "x" [1.5]"#),
+            r#"{a="b"} |~ "(?i)Größe \"x\" \\[1\\.5\\]""#
         );
     }
 
