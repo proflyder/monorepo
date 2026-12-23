@@ -423,7 +423,8 @@ An instance with an unreadable key is skipped with a warning.
 
 Required: `MCP_AUTH_TOKEN_FILE`. Each group needs its backend:
 `MCP_INFRA_CATALOG_FILE` (infra), `TELEGRAM_*_FILE` (report),
-`MCP_BB_SSH_ADDR`/`_KEY_FILE`/`_KNOWN_HOSTS_FILE` (bb and voice),
+`MCP_BB_SSH_ADDR`, `MCP_BB_SSH_KEY_FILE` and `MCP_BB_KNOWN_HOSTS_FILE` (bb and
+voice),
 `MCP_BB_TARGETS_FILE` (`bb.act`), `MCP_SCHEDULER_URL` +
 `MCP_SCHEDULER_SERVICE_TOKEN_FILE` (time and app APIs), `MCP_PUSH_URL` +
 `MCP_PUSH_SERVICE_TOKEN_FILE` (phone), `MCP_CURRENCY_URL` +
