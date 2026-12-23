@@ -380,12 +380,13 @@ fn shared_dirs(a: &str, b: &str) -> usize {
 }
 
 fn matching_parts(import: &Import, path: &str) -> usize {
-    path.split(['/', '.', '-'])
+    let whole = path.split(['/', '.']).map(|part| part.replace('-', "_"));
+    let pieces = path.split(['/', '.', '-']).map(str::to_owned);
+    whole
+        .chain(pieces)
         .collect::<HashSet<_>>()
-        .into_iter()
-        .filter(|part| {
-            import.names.contains(*part) || import.names.contains(&part.replace('-', "_"))
-        })
+        .iter()
+        .filter(|part| import.names.contains(*part))
         .count()
 }
 
