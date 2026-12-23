@@ -24,6 +24,8 @@ marked for the gateway relay and, when `Options::push` is set, also sent through
 - The alert webhook answers `503` when a card was not stored, so Alertmanager
   sends the group again; cards are keyed, so the stored ones are not repeated.
   Cards after the first 50 of a group are dropped with a warning in the log.
+- Uploads live next to the database as files. At start `Chat` removes the ones
+  that are older than a day and are not mentioned by any message.
 - Alert times use `Notify::zone`; the default is the zone of the process (`TZ`).
 - Turn queue: one lane per session (`tokio::sync::Mutex`, FIFO). Turns of one
   session are sequential, turns of different sessions run in parallel.

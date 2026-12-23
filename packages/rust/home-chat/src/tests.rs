@@ -2278,3 +2278,46 @@ async fn following_a_reply_ends_when_its_chat_is_deleted() {
         Err(ErrorKey::ChatInterrupted)
     );
 }
+
+#[tokio::test]
+async fn old_uploads_without_a_message_are_removed_at_start() {
+    let (dir, media) = media_dir();
+    let store = Arc::new(Store::in_memory().expect("store"));
+    let start = || {
+        chat_with_media(
+            Arc::clone(&store),
+            ScriptedTurns::with(vec![vec![TurnEvent::Completed("ok".to_owned())]]),
+            Some(Arc::clone(&media)),
+        )
+    };
+    let chat = start();
+    let upload = |name: &str| chat.upload("text/plain", name, b"text").expect("upload").id;
+    let (sent, forgotten, fresh) = (upload("sent"), upload("forgotten"), upload("fresh"));
+    let message = SendRequest {
+        attachments: vec![sent.clone()],
+        ..request("c-1", "", None)
+    };
+    let reply = chat.send(&message).expect("send").reply;
+    settled(&chat, &reply.id).await;
+    let hour = 3_600_000;
+    for (id, age) in [(&sent, 48 * hour), (&forgotten, 48 * hour), (&fresh, hour)] {
+        let written =
+            std::time::UNIX_EPOCH + Duration::from_millis(u64::try_from(NOW - age).expect("time"));
+        for extension in ["bin", "json"] {
+            std::fs::File::options()
+                .write(true)
+                .open(dir.path().join(format!("{id}.{extension}")))
+                .expect("file")
+                .set_modified(written)
+                .expect("time");
+        }
+    }
+    let restarted = start();
+    assert!(restarted.download(&sent).is_ok());
+    assert!(restarted.download(&fresh).is_ok());
+    assert_eq!(
+        restarted.download(&forgotten),
+        Err(ErrorKey::ChatAttachmentNotFound)
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).expect("dir").count(), 4);
+}

@@ -1,4 +1,6 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -82,6 +84,27 @@ impl MediaStore {
         }
         let _blob = std::fs::remove_file(self.blob(id));
         let _meta = std::fs::remove_file(self.meta(id));
+    }
+
+    #[must_use]
+    pub fn written_before(&self, unix_ms: i64) -> Vec<String> {
+        let limit = UNIX_EPOCH + Duration::from_millis(u64::try_from(unix_ms).unwrap_or_default());
+        let entries = std::fs::read_dir(&self.dir)
+            .inspect_err(|error| tracing::warn!(%error, "chat: attachments not listed"));
+        let ids: BTreeSet<String> = entries
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .metadata()
+                    .and_then(|meta| meta.modified())
+                    .is_ok_and(|modified| modified < limit)
+            })
+            .filter_map(|entry| Some(entry.path().file_stem()?.to_str()?.to_owned()))
+            .filter(|id| valid_id(id).is_ok())
+            .collect();
+        ids.into_iter().collect()
     }
 
     fn blob(&self, id: &str) -> PathBuf {

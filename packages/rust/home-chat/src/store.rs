@@ -522,6 +522,17 @@ impl Store {
         })
     }
 
+    pub fn attachment_lists(&self) -> Result<Vec<String>, StoreError> {
+        self.with(|connection| {
+            let mut statement = connection
+                .prepare("SELECT attachments FROM chat_messages WHERE attachments IS NOT NULL")?;
+            let lists = statement
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            Ok(lists)
+        })
+    }
+
     pub fn first_user_text(&self, session_id: &str) -> Result<Option<String>, StoreError> {
         self.with(|connection| {
             Ok(connection

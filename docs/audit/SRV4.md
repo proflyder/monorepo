@@ -39,13 +39,6 @@ Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/sr
 - Problem: Text is escaped first and split later. When a single line is longer than the limit, the cut can land inside `&amp;`. The parts then contain broken HTML, so the message shows debris or Telegram refuses it, and the rest of the report is not sent.
 - Fix: split the raw text and escape each part, counting escaped length. S.
 
-## SRV4-17. Uploaded files that are never sent are kept forever
-
-- P3, design, size S
-- Where: `packages/rust/home-chat/src/media.rs:79`, `packages/rust/home-chat/src/lib.rs:614`
-- Problem: Attachments are written on upload and removed only with a chat whose messages mention them. An upload whose message is discarded stays on the volume with no reference to it.
-- Fix: at start, remove files older than a day that no message references. S.
-
 ## SRV4-18. A server error with a body over the logging cap is returned broken
 
 - P3, bug, size S

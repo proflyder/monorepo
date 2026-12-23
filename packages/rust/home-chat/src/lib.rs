@@ -48,6 +48,7 @@ pub const QUOTE_FOR_MODEL_CHARS: usize = 1500;
 pub const DEFAULT_ASSISTANT_TITLE: &str = "Рикардо";
 pub const APP_SESSION_PREFIX: &str = "app_";
 const EVENTS_CAPACITY: usize = 512;
+const UNUSED_MEDIA_MS: i64 = 24 * 60 * 60 * 1000;
 
 pub type Now = Arc<dyn Fn() -> i64 + Send + Sync>;
 pub type NewId = Arc<dyn Fn() -> String + Send + Sync>;
@@ -188,6 +189,7 @@ impl Chat {
             chat.store
                 .ensure_session(&session.id, &session.title, kind, (chat.now)())?;
         }
+        chat.remove_unused_media()?;
         let (pending, failed) = chat.store.recover((chat.now)())?;
         failed
             .into_iter()
@@ -205,6 +207,21 @@ impl Chat {
             }
         });
         Ok(chat)
+    }
+
+    fn remove_unused_media(&self) -> Result<(), StoreError> {
+        let Some(media) = &self.media else {
+            return Ok(());
+        };
+        let old = media.written_before((self.now)() - UNUSED_MEDIA_MS);
+        if old.is_empty() {
+            return Ok(());
+        }
+        let used = self.store.attachment_lists()?;
+        old.iter()
+            .filter(|id| !used.iter().any(|list| list.contains(id.as_str())))
+            .for_each(|id| media.remove(id));
+        Ok(())
     }
 
     fn lane_of(&self, reply_id: &str) -> Arc<tokio::sync::Mutex<()>> {
