@@ -16,3 +16,4 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 - Where: `docs/WAKE-WORD.md:12`
 - Problem: "One model instead of the ensemble" is not a section of the guide. The other facts of this finding are corrected.
 - Fix: Point to "What works and why", or add the section. S.
+- Left open: `docs/WAKE-WORD.md` is edited in a separate change.
