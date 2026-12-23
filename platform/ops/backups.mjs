@@ -15,6 +15,70 @@ export const REQUIRED_FIELDS = [
   "restore_doc",
 ];
 
+export const DAILY_LIMIT_HOURS = 30;
+
+export function newestArchives(stdout) {
+  const newest = {};
+  for (const { vmid, ctime } of JSON.parse(stdout)) {
+    newest[vmid] = Math.max(newest[vmid] ?? 0, Number(ctime));
+  }
+  return newest;
+}
+
+export function offsiteSuccess(stdout) {
+  const metric = (name) => {
+    const match = new RegExp(`^home_offsite_backup_${name} (\\S+)$`, "m").exec(stdout);
+    if (!match) {
+      throw new Error(`metric home_offsite_backup_${name} is missing`);
+    }
+    return Number(match[1]);
+  };
+  if (metric("last_run_success") !== 1) {
+    throw new Error("the last run failed");
+  }
+  return { offsite: metric("last_success_timestamp_seconds") };
+}
+
+export function fileTimes(stdout) {
+  return Object.fromEntries(
+    stdout
+      .trim()
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/))
+      .map(([file, seconds]) => [path.posix.basename(file), Number(seconds)]),
+  );
+}
+
+export function cronJobSuccess(stdout) {
+  return { snapshot: Date.parse(stdout.trim()) / 1000 };
+}
+
+export function freshness(status, stdout, now = Date.now()) {
+  let successes;
+  try {
+    successes = status.successes(stdout);
+  } catch (error) {
+    return { ok: false, detail: error.message };
+  }
+  const items = status.expected.map((name) => {
+    const seconds = successes[name];
+    if (!(seconds > 0)) {
+      return { ok: false, text: `${name}: no successful backup` };
+    }
+    const hours = (now / 1000 - seconds) / 3600;
+    const when = new Date(seconds * 1000).toISOString().slice(0, 16);
+    const text = `${name}: ${when}Z (${Math.round(hours)}h ago)`;
+    return hours <= status.maxAgeHours
+      ? { ok: true, text }
+      : { ok: false, text: `${text}, limit ${status.maxAgeHours}h` };
+  });
+  const stale = items.filter((item) => !item.ok);
+  return {
+    ok: stale.length === 0,
+    detail: (stale.length ? stale : items).map((item) => item.text).join("; "),
+  };
+}
+
 export const TARGETS = [
   {
     id: "pve-vzdump",
@@ -23,7 +87,12 @@ export const TARGETS = [
     where: "PVE (ssh alias pve)",
     status: {
       ssh: "pve",
-      shell: "pvesh get /cluster/backup; pvesm list backup | tail",
+      shell:
+        "pvesh get /nodes/$(hostname -s)/storage/backup/content " +
+        "--content backup --output-format json",
+      successes: newestArchives,
+      expected: ["100", "101", "102", "103"],
+      maxAgeHours: DAILY_LIMIT_HOURS,
     },
     run: {
       ssh: "pve",
@@ -58,9 +127,10 @@ export const TARGETS = [
     where: "K3s node (ssh alias k3s)",
     status: {
       ssh: "k3s",
-      shell:
-        "systemctl list-timers offsite-backup.timer; " +
-        "cat /var/lib/node-exporter-textfile/offsite_backup.prom",
+      shell: "cat /var/lib/node-exporter-textfile/offsite_backup.prom",
+      successes: offsiteSuccess,
+      expected: ["offsite"],
+      maxAgeHours: DAILY_LIMIT_HOURS,
     },
     run: { ssh: "k3s", shell: "systemctl start offsite-backup.service" },
     run_note:
@@ -84,7 +154,12 @@ export const TARGETS = [
     where: "BB server CT 103 (ssh alias pve → pct exec 103)",
     status: {
       ssh: "pve",
-      shell: "pct exec 103 -- systemctl list-timers bb-db-backup.timer",
+      shell:
+        "pct exec 103 -- stat -c '%n %Y' " +
+        "/var/backups/bb/bb.db /var/backups/bb/bb-server-export.tgz",
+      successes: fileTimes,
+      expected: ["bb.db", "bb-server-export.tgz"],
+      maxAgeHours: DAILY_LIMIT_HOURS,
     },
     run: {
       ssh: "pve",
@@ -106,11 +181,9 @@ export const TARGETS = [
       "There is no documented freshness command: `backup.sh` is manual, " +
       "the daily copy goes to offsite-restic. List the directory with " +
       "`ls -lt local-data/local/backups/scheduler` (outside Git).",
-    run: { shell: "projects/home/kubernetes/scheduler/backup.sh" },
+    run: { kube: true, shell: "projects/home/kubernetes/scheduler/backup.sh" },
     run_note:
-      "Run `mise run admin:scheduler-backup`: the admin kubeconfig " +
-      "comes from OpenBao through fnox (profile kube). " +
-      "The script stops the writers and restores the replicas itself.",
+      "Same as `mise run admin:scheduler-backup`. The script stops the writers and restores the replicas itself.",
     verify: {
       shell:
         'B=$(ls -dt local-data/local/backups/scheduler/* | head -1); ' +
@@ -129,15 +202,19 @@ export const TARGETS = [
     schedule: "daily 03:17 UTC (openbao-raft-snapshot CronJob)",
     where: "K3s namespace openbao, PVC openbao-backups",
     status: {
+      kube: true,
       shell:
-        "kubectl -n openbao get cronjob openbao-raft-snapshot; " +
-        "kubectl -n openbao get jobs",
+        "kubectl -n openbao get cronjob openbao-raft-snapshot " +
+        "-o jsonpath='{.status.lastSuccessfulTime}'",
+      successes: cronJobSuccess,
+      expected: ["snapshot"],
+      maxAgeHours: DAILY_LIMIT_HOURS,
     },
     run_note:
-      "Needs the admin kubeconfig: run the command through " +
-      "`mise run secrets:exec -- -P kube exec -- …`. Delete the `snapshot-manual` job " +
+      "Delete the `snapshot-manual` job " +
       "first if it exists: the docs example uses a fixed name.",
     run: {
+      kube: true,
       shell:
         "kubectl -n openbao create job --from=cronjob/openbao-raft-snapshot " +
         "snapshot-manual",
@@ -200,7 +277,17 @@ function isAction(value) {
     typeof value === "object" &&
     typeof value.shell === "string" &&
     value.shell.trim() !== "" &&
-    (value.ssh === undefined || SSH_HOSTS.includes(value.ssh))
+    (value.ssh === undefined || SSH_HOSTS.includes(value.ssh)) &&
+    !(value.ssh && value.kube)
+  );
+}
+
+function hasFreshnessLimit(status) {
+  return (
+    typeof status.successes === "function" &&
+    Array.isArray(status.expected) &&
+    status.expected.length > 0 &&
+    status.maxAgeHours > 0
   );
 }
 
@@ -233,9 +320,14 @@ export function validateTargets(list = TARGETS, options = {}) {
       const action = target[field];
       if (action !== null && action !== undefined && !isAction(action)) {
         problems.push(
-          `${name}: '${field}' must be null or { ssh?: pve|k3s|haos, shell: string }`,
+          `${name}: '${field}' must be null or { ssh?: pve|k3s|haos, kube?: true, shell: string }`,
         );
+      } else if (action && !action.ssh && !action.kube && /\b(kubectl|helm)\b/.test(action.shell)) {
+        problems.push(`${name}: '${field}' runs kubectl or helm without kube: true`);
       }
+    }
+    if (target.status && !hasFreshnessLimit(target.status)) {
+      problems.push(`${name}: status needs successes, expected and maxAgeHours`);
     }
     if (target.run === null && !String(target.manual_note ?? "").trim()) {
       problems.push(`${name}: run is null but manual_note is empty`);

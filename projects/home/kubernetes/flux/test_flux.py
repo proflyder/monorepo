@@ -156,6 +156,19 @@ def provided_variables(spec, image_keys):
     return provided
 
 
+class TraefikMiddlewareTests(unittest.TestCase):
+    def test_every_middleware_has_exactly_one_type(self):
+        found = 0
+        for path in sorted(K8S.rglob("*.yaml")):
+            if "templates" in path.parts or "kind: Middleware" not in path.read_text():
+                continue
+            for doc in of_kind(docs_from(path), "Middleware"):
+                found += 1
+                with self.subTest(file=path.relative_to(ROOT), name=doc["metadata"]["name"]):
+                    self.assertEqual(len(doc["spec"]), 1, sorted(doc["spec"]))
+        self.assertGreater(found, 0)
+
+
 class PostBuildVariables(unittest.TestCase):
     def test_every_substituted_variable_is_provided_by_flux(self):
         image_keys = unit_image_keys()

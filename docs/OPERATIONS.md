@@ -30,6 +30,10 @@ the station command for `pulsar`.
 Backups use the registry `platform/ops/backups.mjs`: `mise run backup:list`,
 `backup:status`, `backup:now <id>`, `backup:verify`. `backup:now` runs only the
 target's documented command; a UI-only target (HA backup) prints `manual`.
+`backup:status` compares the last success of every item (each guest archive, the
+offsite metric, both bb files, the OpenBao CronJob) with a 30 hour limit, the
+same as the alerts, and fails on a missing or older one. Cluster targets take
+the admin kubeconfig through fnox and the tunnel, like `mise run kubectl`.
 Restore is not automated; the output names the `restore_doc`.
 
 ## App tokens and the service token

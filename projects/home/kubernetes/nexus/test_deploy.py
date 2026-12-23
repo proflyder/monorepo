@@ -69,12 +69,19 @@ class Manifests(unittest.TestCase):
         )
         self.assertEqual(admin_rule["priority"], 10)
 
-    def test_public_route_is_body_and_rate_limited(self):
-        middlewares = of_kind(self.docs, "Middleware")
-        limits = next(d for d in middlewares if d["metadata"]["name"] == "nexus-public-limits")
-        self.assertEqual(limits["spec"]["buffering"]["maxRequestBodyBytes"], 8388608)
-        self.assertGreater(limits["spec"]["rateLimit"]["average"], 0)
-        self.assertGreater(limits["spec"]["rateLimit"]["burst"], 0)
+    def test_both_routes_are_body_and_rate_limited(self):
+        middlewares = {d["metadata"]["name"]: d["spec"]
+                       for d in of_kind(self.docs, "Middleware")}
+        body = middlewares["nexus-body-limit"]["buffering"]
+        rate = middlewares["nexus-rate-limit"]["rateLimit"]
+        self.assertEqual(body["maxRequestBodyBytes"], 8388608)
+        self.assertGreater(rate["average"], 0)
+        self.assertGreater(rate["burst"], 0)
+        for ingress in of_kind(self.docs, "IngressRoute"):
+            for route in ingress["spec"]["routes"]:
+                names = [m["name"] for m in route["middlewares"]]
+                with self.subTest(route=ingress["metadata"]["name"]):
+                    self.assertEqual(names[-2:], ["nexus-rate-limit", "nexus-body-limit"])
 
     def test_image_pinned_by_digest_from_versions(self):
         digest = re.search(r"NEXUS_IMAGE_DIGEST=(sha256:[0-9a-f]{64})", VERSIONS).group(1)
