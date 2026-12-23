@@ -4479,7 +4479,7 @@ name = "pulsar-deconz"
 version = "0.0.0"
 dependencies = [
  "home-linux",
- "libc",
+ "pulsar-core",
  "pulsar-zbhci",
  "pulsar-zigbee",
  "socket2",
@@ -4594,6 +4594,7 @@ version = "0.0.0"
 dependencies = [
  "bulb",
  "libc",
+ "pulsar-core",
  "socket2",
  "tracing",
 ]

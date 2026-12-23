@@ -6,13 +6,6 @@ Audited at `origin/develop` = `ec2d00fc`. Paths starting with `crates/` are unde
 
 The Zigbee runtime is switched off in this fork (`FEATURES.zigbee = false`, `crates/pulsar/src/controller/wiring.rs:35`). The three Zigbee bugs (STA2-03, 04, 05) therefore cannot occur on the live speaker today. They are rated P3 for that reason and should be fixed before the flag is turned on.
 
-## STA2-02. The motion accept thread spins when `accept` keeps failing
-
-- P3, bug, size S
-- Where: `crates/pulsar-motion/src/server.rs:64`
-- Problem: `listener.incoming().flatten()` drops every accept error and retries at once. If the process is out of file descriptors (EMFILE/ENFILE) while a connection is waiting, `accept` fails immediately each time. The `motion-accept` thread then uses a full CPU core at normal priority, with nothing in the log, on a device that also runs wake-word detection.
-- Fix: Match on the accept result, log the first failure and sleep 500 ms on resource exhaustion. The errno test is already duplicated in the two servers above, so move it to a shared helper and use it in all three. S.
-
 ## STA2-03. One lost energy-scan reply blocks Zigbee scans and state polling until the radio restarts
 
 - P3, bug, size S

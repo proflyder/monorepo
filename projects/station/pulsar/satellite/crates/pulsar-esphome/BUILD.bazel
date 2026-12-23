@@ -10,7 +10,6 @@ DEPS = [
     "//packages/rust/home-actor:home_actor",
     "//packages/rust/home-linux:home_linux",
     "@crates//:getrandom",
-    "@crates//:libc",
     "@crates//:prost",
     "@crates//:thiserror",
     "@crates//:tracing",
@@ -48,7 +47,7 @@ rust_test(
     edition = "2024",
     lint_config = ":workspace_lints",
     target_compatible_with = LINUX,
-    deps = ["@crates//:snow", "@crates//:tokio"],
+    deps = ["@crates//:libc", "@crates//:snow", "@crates//:tokio"],
 )
 
 extract_cargo_lints(
