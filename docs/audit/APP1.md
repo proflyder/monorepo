@@ -4,14 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths are relative to `solutions/bulb/` unless they start with another top-level directory.
 
-## APP1-04. Track titles in scripts outside two font families are drawn as missing glyphs
-
-- P2, bug, size M
-- Where: `engine/core/src/hud/text.rs:46`, `engine/core/src/hud/text.rs:75`
-- Problem: `Fonts::system` keeps only faces of one monospace and one display family and drops the rest of the system fonts to save memory. The text layout can fall back only to fonts in this database. A Japanese, Chinese, Korean, Arabic or emoji title from now playing has no glyphs in Segoe UI Variable, Consolas or Menlo and shows boxes or nothing. README mentions the trimming but not this effect.
-- Evidence: `plausible`. The trimming and the absence of any other font source are confirmed by reading; the picture was not rendered.
-- Fix: keep the slim database, and when a string has characters without a glyph, load the matching system face on demand. M
-
 ## APP1-05. GLSL for Android and the web wallpaper is copied by hand, the spill shader has no generator, and CI checks neither
 
 - P2, design, size M
