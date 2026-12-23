@@ -20,6 +20,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
 import org.webrtc.IceCandidate
+import org.webrtc.audio.AudioDeviceModule
 import org.webrtc.audio.JavaAudioDeviceModule
 import org.webrtc.MediaConstraints
 import org.webrtc.PeerConnection
@@ -40,6 +41,7 @@ private class WebRtcCallMedia(private val context: Context) : CallMedia {
     override val events: Flow<CallMediaEvent> = mutableEvents
 
     private val closed = AtomicBoolean(false)
+    private var audioModule: AudioDeviceModule? = null
     private var factory: PeerConnectionFactory? = null
     private var peerConnection: PeerConnection? = null
     private var audioSource: AudioSource? = null
@@ -52,7 +54,10 @@ private class WebRtcCallMedia(private val context: Context) : CallMedia {
         }
 
     private suspend fun prepareInternal(iceServers: List<IntercomIceServer>): Outcome<Unit> {
-        val createdFactory = buildPeerConnectionFactory(context)
+        ensurePeerConnectionFactory(context)
+        val createdModule = buildAudioModule(context)
+        audioModule = createdModule
+        val createdFactory = buildPeerConnectionFactory(createdModule)
         factory = createdFactory
 
         val audioConstraints = MediaConstraints().apply {
@@ -127,6 +132,8 @@ private class WebRtcCallMedia(private val context: Context) : CallMedia {
         audioSource = null
         factory?.dispose()
         factory = null
+        audioModule?.release()
+        audioModule = null
     }
 
     private inner class Observer : PeerConnection.Observer {
@@ -251,9 +258,8 @@ internal fun ensurePeerConnectionFactory(context: Context) {
     }
 }
 
-internal fun buildPeerConnectionFactory(context: Context): PeerConnectionFactory {
-    ensurePeerConnectionFactory(context)
-    val audioModule = JavaAudioDeviceModule.builder(context)
+internal fun buildAudioModule(context: Context): AudioDeviceModule =
+    JavaAudioDeviceModule.builder(context)
         .setUseHardwareAcousticEchoCanceler(JavaAudioDeviceModule.isBuiltInAcousticEchoCancelerSupported())
         .setUseHardwareNoiseSuppressor(JavaAudioDeviceModule.isBuiltInNoiseSuppressorSupported())
         .setAudioAttributes(
@@ -263,7 +269,8 @@ internal fun buildPeerConnectionFactory(context: Context): PeerConnectionFactory
                 .build(),
         )
         .createAudioDeviceModule()
-    return PeerConnectionFactory.builder()
+
+internal fun buildPeerConnectionFactory(audioModule: AudioDeviceModule): PeerConnectionFactory =
+    PeerConnectionFactory.builder()
         .setAudioDeviceModule(audioModule)
         .createPeerConnectionFactory()
-}

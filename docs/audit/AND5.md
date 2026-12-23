@@ -13,14 +13,6 @@ source root and package directories are left out; every file name is unique in t
 - Problem: the server does not replay events, and it ends a call when an endpoint's last watch stream closes. The client reconnects silently and never reads the call state, so after a short network drop while ringing it shows "Ringing" until the 60 s watchdog, although the server ended the call.
 - Fix: call `GetCall` for the current call id after each reconnect and apply the result. M
 
-## AND5-14. Every call leaves a WebRTC audio module unreleased
-
-- P3, bug, size S
-- Where: `A/features/call/impl WebRtcCallMedia.kt` (`buildPeerConnectionFactory`, `close`)
-- Problem: `buildPeerConnectionFactory` creates a `JavaAudioDeviceModule` and drops the reference. The creator owns it and must call `release()`; disposing the factory does not do that, so native memory grows with each call.
-- Evidence: plausible: the missing `release()` is confirmed, the size of the leak was not measured.
-- Fix: keep the module with the media object and release it after `factory.dispose()`. S
-
 ## AND5-18. The ABI check passes for an APK with no native libraries
 
 - P3, tests, size S
