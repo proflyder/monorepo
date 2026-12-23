@@ -2,12 +2,19 @@
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
-  name: nexus-public-limits
+  name: nexus-body-limit
   namespace: traefik
 spec:
   buffering:
     maxRequestBodyBytes: 8388608
     memRequestBodyBytes: 1048576
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: nexus-rate-limit
+  namespace: traefik
+spec:
   rateLimit:
     average: 200
     burst: 400
@@ -25,7 +32,8 @@ spec:
       kind: Rule
       priority: 100
       middlewares:
-        - name: nexus-public-limits
+        - name: nexus-rate-limit
+        - name: nexus-body-limit
       services:
         - name: nexus
           namespace: nexus
@@ -47,7 +55,8 @@ spec:
       priority: 10
       middlewares:
         - name: home-allowlist
-        - name: nexus-public-limits
+        - name: nexus-rate-limit
+        - name: nexus-body-limit
       services:
         - name: nexus
           namespace: nexus

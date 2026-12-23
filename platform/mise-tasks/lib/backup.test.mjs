@@ -127,6 +127,9 @@ test("backup: validation rejects duplicates, missing fields and bad docs links",
       { ...base, id: "five", run: null, manual_note: "" },
       { ...base, id: "six", status: { ssh: "router", shell: "true" } },
       { ...base, id: "seven", verify: { shell: "" } },
+      { ...base, id: "eight", run: { shell: "kubectl get pods" } },
+      { ...base, id: "nine", run: { ssh: "k3s", kube: true, shell: "true" } },
+      { ...base, id: "ten", status: { shell: "true" } },
     ],
     { fs },
   );
@@ -137,6 +140,9 @@ test("backup: validation rejects duplicates, missing fields and bad docs links",
   assert.ok(problems.some((problem) => problem.includes("five: run is null but manual_note is empty")));
   assert.ok(problems.some((problem) => problem.includes("six: 'status' must be null")));
   assert.ok(problems.some((problem) => problem.includes("seven: 'verify' must be null")));
+  assert.ok(problems.some((problem) => problem.includes("eight: 'run' runs kubectl or helm without")));
+  assert.ok(problems.some((problem) => problem.includes("nine: 'run' must be null")));
+  assert.ok(problems.some((problem) => problem.includes("ten: status needs successes")));
 });
 
 test("backup: resolveTargets defaults, expands all and rejects unknown ids", () => {
@@ -202,19 +208,54 @@ test("backup: status --dry-run prints commands and never spawns", () => {
   assert.equal(runStatus(["--dry-run"], { spawn, stdout, ...opts() }), 0);
   assert.equal(spawn.calls.length, 0);
   assert.match(stdout.text(), /\[dry-run\] offsite-restic: ssh -F/);
-  assert.match(stdout.text(), /\[dry-run\] openbao-raft: bash -c/);
+  assert.match(
+    stdout.text(),
+    /\[dry-run\] openbao-raft: \S*fnox\.sh -P kube exec -- \S*with-kube-tunnel\.sh bash -c/,
+  );
   assert.match(stdout.text(), /\[manual\] ha-supervisor/);
   assert.match(stdout.text(), /dry-run: not probing/);
 });
 
 test("backup: status reports ok/fail/manual and exits non-zero on failure", () => {
-  const stdout = buffer();
-  const okSpawn = fakeSpawn([{ status: 0, stdout: "NEXT LAST\nlast line\n" }]);
-  assert.equal(runStatus(["pve-vzdump"], { spawn: okSpawn, stdout, ...opts() }), 0);
-  assert.deepEqual(okSpawn.calls[0].args.slice(-1), [
-    "pvesh get /cluster/backup; pvesm list backup | tail",
-  ]);
-  assert.match(stdout.text(), /\[ok\] {3}pve-vzdump: last line/);
+  const now = Date.parse("2026-12-23T12:00:00Z");
+  const hoursAgo = (hours) => now / 1000 - hours * 3600;
+  const archives = (hours) =>
+    JSON.stringify(
+      Object.entries(hours).flatMap(([vmid, age]) => [
+        { vmid: Number(vmid), ctime: hoursAgo(age) },
+        { vmid: Number(vmid), ctime: hoursAgo(age + 24) },
+      ]),
+    );
+  const probe = (id, stdoutText) => {
+    const stdout = buffer();
+    const spawn = fakeSpawn([{ status: 0, stdout: stdoutText }]);
+    return { code: runStatus([id], { spawn, stdout, now, ...opts() }), text: stdout.text() };
+  };
+
+  const fresh = probe("pve-vzdump", archives({ 100: 8, 101: 8, 102: 8, 103: 8 }));
+  assert.equal(fresh.code, 0);
+  assert.match(fresh.text, /\[ok\] {3}pve-vzdump: 100: 2026-12-23T04:00Z \(8h ago\)/);
+
+  const oneStale = probe("pve-vzdump", archives({ 100: 8, 101: 720, 102: 8 }));
+  assert.equal(oneStale.code, 1);
+  assert.match(oneStale.text, /\[fail\] pve-vzdump: 101: .*720h ago\), limit 30h; 103: no successful backup/);
+
+  const prom = (success, age) =>
+    `# HELP x\nhome_offsite_backup_last_success_timestamp_seconds ${hoursAgo(age)}\n` +
+    `home_offsite_backup_last_run_success ${success}\n`;
+  assert.equal(probe("offsite-restic", prom(1, 7)).code, 0);
+  assert.equal(probe("offsite-restic", prom(1, 31)).code, 1);
+  assert.match(probe("offsite-restic", prom(0, 7)).text, /the last run failed/);
+  assert.match(probe("offsite-restic", "").text, /\[fail\] offsite-restic: metric .* is missing/);
+
+  const files = (db, tgz) =>
+    `/var/backups/bb/bb.db ${hoursAgo(db)}\n/var/backups/bb/bb-server-export.tgz ${hoursAgo(tgz)}\n`;
+  assert.equal(probe("bb-db", files(9, 9)).code, 0);
+  assert.match(probe("bb-db", files(9, 50)).text, /\[fail\] bb-db: bb-server-export\.tgz/);
+
+  assert.equal(probe("openbao-raft", "2026-12-23T03:17:20Z").code, 0);
+  assert.equal(probe("openbao-raft", "2026-12-01T03:17:20Z").code, 1);
+  assert.match(probe("openbao-raft", "").text, /snapshot: no successful backup/);
 
   const failStdout = buffer();
   const failSpawn = fakeSpawn([{ status: 1, stderr: "ssh: connect failed\n" }]);
@@ -363,4 +404,25 @@ test("backup: verify plan marks missing checks per target", () => {
   );
   assert.ok(lines.some((line) => line.includes("scheduler-db: bash -c")));
   assert.ok(lines.some((line) => line.includes("openbao-raft: no automated check")));
+});
+
+test("backup: cluster actions never use the caller's kubeconfig", async () => {
+  for (const [id, script] of [
+    ["openbao-raft", /create job --from=cronjob/],
+    ["scheduler-db", /scheduler\/backup\.sh$/],
+  ]) {
+    const spawn = fakeSpawn();
+    assert.equal(await runNow([id, "--yes"], { spawn, stdout: buffer(), ...opts() }), 0);
+    const [{ command, args, options }] = spawn.calls;
+    assert.equal(command, "/repo/platform/workstation/fnox.sh");
+    assert.deepEqual(args.slice(0, 5), [
+      "-P",
+      "kube",
+      "exec",
+      "--",
+      "/repo/platform/workstation/with-kube-tunnel.sh",
+    ]);
+    assert.match(args.at(-1), script);
+    assert.equal(options.cwd, "/repo");
+  }
 });

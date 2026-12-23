@@ -4,20 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no Bazel build, workflow run or live system was used.
 
-## CI1-01. The backup status and OpenBao snapshot commands use whatever cluster the default kubeconfig points to
-
-- P2, bug, size S
-- Where: `platform/ops/backups.mjs:132`, `platform/ops/backups.mjs:141`, `platform/mise-tasks/backup/status.sh:7`, `platform/mise-tasks/backup/now.sh:9`, `platform/mise-tasks/lib/backup.mjs:21`
-- Problem: Target `openbao-raft` runs plain `kubectl`, and the `backup:*` tasks do not go through the fnox `kube` profile and the tunnel. `mise run backup:status` covers all targets by default, so it queries the current default context, which may be an unrelated cluster, and reports the snapshot as failed. `backup:now openbao-raft --yes` would try to create a job there. AGENTS.md forbids bare `kubectl` for this reason.
-- Fix: S. Add a `kube: true` flag to these actions and run them through `fnox.sh -P kube exec -- with-kube-tunnel.sh`; do the same for `scheduler-db`.
-
-## CI1-02. `backup:status` prints `[ok]` for a backup that stopped running
-
-- P2, bug, size M
-- Where: `platform/ops/backups.mjs:26`, `platform/ops/backups.mjs:61`, `platform/ops/backups.mjs:87`, `platform/mise-tasks/lib/backup.mjs:186`
-- Problem: The task is described as a freshness probe, but the result depends only on the exit code of the last command. `pvesm list backup | tail`, `systemctl list-timers` and `cat offsite_backup.prom` succeed with month-old or failed backups, so the summary says `ok`. No date or age is compared.
-- Fix: M. Make each status command check an age limit: last success timestamp in the `.prom` file, newest archive per guest, `LastTriggerUSec` plus unit result, CronJob `lastSuccessfulTime`.
-
 ## CI1-04. A manual native rebuild takes the next release's version, or fails for Pulsar
 
 - P2, bug, size S

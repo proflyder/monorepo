@@ -6,13 +6,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 `CS` = `solutions/ha-config-sync/crates/ha-config-sync/src`. Home Assistant (HA) source was read at tag 2026.10.4;
 `docs/STATE.md` names 2026.11.0 as the running version.
 
-## VOI1-01. «Включи лампу» and «включи светильник» switch the LED strip instead
-
-- P1, bug, size S
-- Where: `HV/intent_scripts.yaml:52-69`, `HV/intent_scripts.yaml:80-97`, `HV/custom_sentences/ru/station_control.yaml` (`lists.light_target`)
-- Problem: The sentence list returns an entity id in `light_target` (`out: "light.yeelink_..."`). The intent script looks for Russian word stems (`ламп`, `светильник`) in that value, finds none and falls to the `else` branch, `light.spalnia_lenta`. Every bedside lamp and monitor light phrase, on or off, acts on the strip. The speech is always «Включаю свет» / «Выключаю свет», because `target_entity` is an action variable that the speech template cannot see.
-- Fix: Use `light_target` as `entity_id` when it starts with `light.`, map the label from `light_target` in the speech, and add a test that renders the target for each list value. S
-
 ## VOI1-02. ha-config-sync reports success after an interrupted or half-failed delivery, and HA keeps running the old config
 
 - P2, design, size M
