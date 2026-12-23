@@ -1797,7 +1797,9 @@ fn suggestions_are_parsed_and_stripped_from_the_reply() {
     assert_eq!(visible_prefix("Ответ\n[[sugg"), "Ответ\n");
     assert_eq!(visible_prefix("Ответ\n[[suggest: a |"), "Ответ\n");
     assert_eq!(visible_prefix("Ответ ["), "Ответ ");
-    assert_eq!(visible_prefix("Ответ [ссылка]"), "Ответ [ссылка]");
+    for shown in ["Ответ [ссылка]", "if [[ -f x ]]; then", "a [[b", "[[su mm"] {
+        assert_eq!(visible_prefix(shown), shown);
+    }
     let decoded: Suggestion =
         serde_json::from_value(json!({"label": "x", "text": "y", "kind": "future", "extra": 1}))
             .expect("forward compatible");
@@ -1911,7 +1913,7 @@ async fn session_headers_reach_only_their_session_stream() {
     let event = Event::Header(header);
     assert!(mine.admits(&event));
     assert!(!other.admits(&event));
-    assert!(super::sse_event(&event, false).is_some());
+    assert!(chat.sse_event(event.clone(), false).is_some());
     let encoded = serde_json::to_value(match &event {
         Event::Header(header) => header.as_ref(),
         _ => unreachable!(),
@@ -2059,4 +2061,263 @@ async fn alerts_follow_the_caller_grant() {
     assert_eq!(alert_count(&chat_only, false).await, 0);
     let alerting = app.layer(axum::Extension(principal_with(&["chat", "alerts"])));
     assert_eq!(alert_count(&alerting, true).await, 1);
+}
+
+#[tokio::test]
+async fn a_client_that_reconnects_after_a_deleted_chat_gets_the_new_messages() {
+    let chat = chat_with(
+        Arc::new(Store::in_memory().expect("store")),
+        ScriptedTurns::with(vec![]),
+    );
+    let doomed = chat
+        .create_session(&super::model::CreateSession::default())
+        .expect("session");
+    for index in 0..3 {
+        chat.post(&doomed.id, &format!("note {index}"))
+            .expect("note");
+    }
+    let cursor = chat.page(None, None).expect("page").cursor;
+    chat.delete_session(&doomed.id).expect("deleted");
+    assert_eq!(chat.page(None, None).expect("page").cursor, cursor);
+    let fresh = chat.post(DEFAULT_SESSION, "after").expect("note");
+    let missed = chat.snapshot(cursor).expect("snapshot");
+    assert_eq!(missed, vec![fresh]);
+}
+
+#[test]
+fn a_database_without_the_counter_continues_from_its_newest_message() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("chat.sqlite");
+    let store = Store::open(&path).expect("store");
+    store.adopt_legacy("s", NOW).expect("session");
+    store.insert_note("s", "m1", "one", NOW).expect("note");
+    store.insert_note("s", "m2", "two", NOW).expect("note");
+    drop(store);
+    rusqlite::Connection::open(&path)
+        .expect("raw")
+        .execute_batch("DROP TABLE chat_version")
+        .expect("old schema");
+    let store = Store::open(&path).expect("reopened");
+    assert_eq!(store.cursor().expect("cursor"), 2);
+    let next = store.insert_note("s", "m3", "three", NOW).expect("note");
+    assert_eq!(next.version, 3);
+}
+
+#[tokio::test]
+async fn only_announced_messages_carry_a_notify_version() {
+    let chat = chat_with(
+        Arc::new(Store::in_memory().expect("store")),
+        ScriptedTurns::with(vec![]),
+    );
+    let card = crate::cards::Card {
+        title: "Build".to_owned(),
+        ..crate::cards::Card::default()
+    };
+    let quiet = chat
+        .post_card(DEFAULT_SESSION, "Build", &card, false)
+        .expect("quiet");
+    let loud = chat
+        .post_card(DEFAULT_SESSION, "Build", &card, true)
+        .expect("loud");
+    let pressed = chat.update_card(&loud.id, None, &card).expect("pressed");
+    let notified = |id: &str| chat.store.notify_version(id).expect("read");
+    assert_eq!(notified(&quiet.id), None);
+    assert_eq!(notified(&loud.id), Some(loud.version));
+    assert!(pressed.version > loud.version);
+}
+
+#[tokio::test]
+async fn an_imported_attachment_needs_a_plain_id() {
+    let (dir, media) = media_dir();
+    let chat = chat_with_media(
+        Arc::new(Store::in_memory().expect("store")),
+        ScriptedTurns::with(vec![]),
+        Some(media),
+    );
+    for id in ["f_a/b", "../f_a", "note", "f_a.b"] {
+        assert_eq!(
+            chat.import_attachment(id, "text/plain", "a.txt", b"text"),
+            Err(ErrorKey::ChatAttachmentNotFound),
+            "{id}"
+        );
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).expect("dir").count(), 0);
+    assert!(
+        chat.import_attachment("f_note", "text/plain", "a.txt", b"text")
+            .is_ok()
+    );
+}
+
+#[test]
+fn alert_times_use_the_system_zone_by_default() {
+    assert_eq!(super::Notify::default().zone, jiff::tz::TimeZone::system());
+}
+
+#[tokio::test]
+async fn session_previews_follow_the_caller_grant() {
+    let chat = alerting_chat(
+        ScriptedTurns::with(vec![]),
+        Arc::new(RecordingPush::default()),
+    );
+    let alerts: Router = super::alerts_router(Arc::clone(&chat));
+    call(&alerts, "POST", "/v1/chat/alerts", Some(webhook("firing"))).await;
+    let app: Router = super::router(Arc::clone(&chat));
+    let (_, open) = call(&app, "GET", "/v1/chat/sessions", None).await;
+    assert_eq!(open["sessions"][0]["preview"]["kind"], "alert");
+
+    let limited = app.layer(axum::Extension(principal_with(&["chat"])));
+    let (_, listed) = call(&limited, "GET", "/v1/chat/sessions", None).await;
+    assert_eq!(listed["sessions"][0]["id"], DEFAULT_SESSION);
+    assert_eq!(listed["sessions"][0]["preview"], Value::Null);
+
+    let stream = Request::builder()
+        .uri("/v1/chat/events?after=1000")
+        .body(Body::empty())
+        .expect("request");
+    let mut events = limited
+        .clone()
+        .oneshot(stream)
+        .await
+        .expect("events")
+        .into_body();
+    let (_, patched) = call(
+        &limited,
+        "PATCH",
+        &format!("/v1/chat/sessions/{DEFAULT_SESSION}"),
+        Some(json!({"pinned": true})),
+    )
+    .await;
+    assert_eq!(patched["pinned"], true);
+    assert_eq!(patched["preview"], Value::Null);
+    let frame = events.frame().await.expect("frame").expect("data");
+    let text = String::from_utf8(frame.into_data().expect("bytes").to_vec()).expect("utf8");
+    assert!(text.starts_with("event: session\n"), "{text}");
+    assert!(!text.contains("preview"), "{text}");
+}
+
+#[tokio::test]
+async fn an_interrupted_api_turn_is_not_run_again_after_a_restart() {
+    let store = Arc::new(Store::in_memory().expect("store"));
+    let before = chat_with(Arc::clone(&store), ScriptedTurns::with(vec![]));
+    let (_, reply, _) = before
+        .begin_external(DEFAULT_SESSION, "api-1", "включи свет")
+        .expect("turn");
+    let turns = ScriptedTurns::with(vec![vec![TurnEvent::Completed("ok".to_owned())]]);
+    let after = chat_with(store, Arc::clone(&turns));
+    let stored = settled(&after, &reply.id).await;
+    assert_eq!(
+        (stored.status, stored.error),
+        (Status::Failed, Some(ErrorKey::ChatInterrupted))
+    );
+    assert!(turns.seen.lock().expect("seen").is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_turn_keeps_text_with_double_brackets() {
+    let text = "if [[ -f x ]]; then echo ok";
+    let turns = ScriptedTurns::with(vec![vec![
+        TurnEvent::Delta(text.to_owned()),
+        TurnEvent::Failed(ErrorKey::ChatUpstreamFailed),
+    ]]);
+    let chat = chat_with(Arc::new(Store::in_memory().expect("store")), turns);
+    let sent = chat.send(&request("c-1", "hi", None)).expect("send");
+    assert_eq!(settled(&chat, &sent.reply.id).await.text, text);
+}
+
+#[tokio::test]
+async fn an_alert_that_was_not_stored_is_not_acknowledged() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("chat.sqlite");
+    let store = Arc::new(Store::open(&path).expect("store"));
+    let chat = chat_with(store, ScriptedTurns::with(vec![]));
+    let alerts: Router = super::alerts_router(Arc::clone(&chat));
+    let raw = rusqlite::Connection::open(&path).expect("raw");
+    raw.execute_batch(
+        "CREATE TRIGGER refuse BEFORE INSERT ON chat_messages BEGIN SELECT RAISE(ABORT, 'full'); END",
+    )
+    .expect("trigger");
+    let deliver = || call(&alerts, "POST", "/v1/chat/alerts", Some(webhook("firing")));
+    let (refused, body) = deliver().await;
+    assert_eq!(
+        (refused, body["code"].clone()),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!("chat_storage_failed")
+        )
+    );
+    raw.execute_batch("DROP TRIGGER refuse").expect("drop");
+    let (stored, body) = deliver().await;
+    assert_eq!(
+        (stored, body["accepted"].clone()),
+        (StatusCode::OK, json!(1))
+    );
+}
+
+#[tokio::test]
+async fn following_a_reply_ends_when_its_chat_is_deleted() {
+    let turns = ScriptedTurns::with(vec![vec![TurnEvent::Delta(HANG.to_owned())]]);
+    let chat = chat_with(Arc::new(Store::in_memory().expect("store")), turns);
+    let session = chat
+        .create_session(&super::model::CreateSession::default())
+        .expect("session");
+    let events = chat.subscribe();
+    let sent = chat
+        .send(&in_session("c-1", &session.id, "hi"))
+        .expect("send");
+    let follow = tokio::time::timeout(
+        Duration::from_secs(2),
+        chat.follow(events, &sent.reply.id, |_| {}),
+    );
+    let delete = async {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        chat.delete_session(&session.id).expect("deleted");
+    };
+    let (outcome, ()) = tokio::join!(follow, delete);
+    assert_eq!(
+        outcome.expect("the follower ends"),
+        Err(ErrorKey::ChatInterrupted)
+    );
+}
+
+#[tokio::test]
+async fn old_uploads_without_a_message_are_removed_at_start() {
+    let (dir, media) = media_dir();
+    let store = Arc::new(Store::in_memory().expect("store"));
+    let start = || {
+        chat_with_media(
+            Arc::clone(&store),
+            ScriptedTurns::with(vec![vec![TurnEvent::Completed("ok".to_owned())]]),
+            Some(Arc::clone(&media)),
+        )
+    };
+    let chat = start();
+    let upload = |name: &str| chat.upload("text/plain", name, b"text").expect("upload").id;
+    let (sent, forgotten, fresh) = (upload("sent"), upload("forgotten"), upload("fresh"));
+    let message = SendRequest {
+        attachments: vec![sent.clone()],
+        ..request("c-1", "", None)
+    };
+    let reply = chat.send(&message).expect("send").reply;
+    settled(&chat, &reply.id).await;
+    let hour = 3_600_000;
+    for (id, age) in [(&sent, 48 * hour), (&forgotten, 48 * hour), (&fresh, hour)] {
+        let written =
+            std::time::UNIX_EPOCH + Duration::from_millis(u64::try_from(NOW - age).expect("time"));
+        for extension in ["bin", "json"] {
+            std::fs::File::options()
+                .write(true)
+                .open(dir.path().join(format!("{id}.{extension}")))
+                .expect("file")
+                .set_modified(written)
+                .expect("time");
+        }
+    }
+    let restarted = start();
+    assert!(restarted.download(&sent).is_ok());
+    assert!(restarted.download(&fresh).is_ok());
+    assert_eq!(
+        restarted.download(&forgotten),
+        Err(ErrorKey::ChatAttachmentNotFound)
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).expect("dir").count(), 4);
 }

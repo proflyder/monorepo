@@ -52,8 +52,10 @@ HelmRelease.
   CIDR, pod CIDR `10.42.0.0/16` (Traefik, voice proxy), `monitoring` (scrape).
   `/mcp` and `/v1/voice/*` need their bearer tokens and are not routed by
   Traefik; only `Host(control.${HOME_DOMAIN})` with `PathPrefix` `/v1/system/`,
-  `/v1/chat/` or `/v1/assistant/` is (`ingress/routes`; app tokens are checked against
-  modules `system`/`chat`; `/v1/assistant/*` needs module `chat`).
+  `/v1/chat/` or `/v1/assistant/`, or with `Path` `/v1/instances`, is
+  (`projects/home/kubernetes/ingress/routes`). App tokens are checked against
+  modules `system`/`chat`; `/v1/assistant/*` needs module `chat`;
+  `/v1/instances` lists only what the token may use.
 - Egress: kube-API 6443, monitoring 9090/9093/3100, catalog checks on
   `${LAN_CIDR}`, bb host exactly `${BB_CT_IP}:22`, agent-host instances `:8642`, DNS, and 443 to any
   destination for Telegram (no stable ranges).
@@ -98,7 +100,7 @@ python3 -m unittest projects/home/kubernetes/mcp-gateway/test_deploy.py
 
 A revert commit in `develop`, which also returns the catalog; emergency path with
 a pin (`MCP_GATEWAY_IMAGE`): [`../flux/README.md`](../flux/README.md#rollback).
-Full removal:
+Do not delete the Kustomization (`prune: true` removes the workload). Full removal:
 
 ```bash
 mise run kubectl -- -n flux-system patch kustomization/app-mcp-gateway \

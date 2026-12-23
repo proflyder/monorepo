@@ -23,13 +23,18 @@ another host.
 - Default profiles (until a `profiles` key exists): `work` without env (plain
   `~/.claude`, `~/.codex`) and `personal` with `CLAUDE_CONFIG_DIR` and
   `GH_CONFIG_DIR` under `~/.bb-profiles/personal/`. Unbound projects get the
-  `defaultProfile` setting (`work`).
+  `defaultProfile` setting (`work`). If that profile does not exist, the
+  `message.dispatch` hook rejects the message: running without a profile would
+  mean no isolation and no limits.
 - The sidebar shows only the active profile's projects; the **Profiles** page
-  assigns profiles and creates projects.
+  assigns profiles and creates projects. A project is created on a machine the
+  profile may use. With several of them the page asks which one, and the RPC
+  refuses a request without a machine.
 
-Commands: `bb profiles --help`. `bb profiles machines` checks host ids through
-`bb.sdk.hosts.list()`; if the list is unavailable the update goes through with
-a warning that the ids were not checked.
+Commands: `bb profiles --help`. `bb profiles providers` and `bb profiles
+machines` drop empty items and check the ids against the provider catalog and
+the machine list. An unknown id is refused; if the list is unavailable the
+update goes through with a warning that the ids were not checked.
 
 ### Env on one machine
 
@@ -109,13 +114,16 @@ clear error instead of crashing.
 cd solutions/bb-profiles
 npm install
 npm test
+npm run typecheck
 bb plugin build
 ```
 
 `npm install` is only for build and types; `node_modules` and `dist/` are not
-committed. The tests are pure ES modules over `lib/policy.js` without the bb
-SDK or npm dependencies; CI unit `bb-profiles` (`platform/ci/units.mjs`) runs
-the same `tests/*.test.js` with `node --test`.
+committed. The tests need no npm packages: `policy.test.js` covers
+`lib/policy.ts`, and `server.test.js` registers the plugin with a fake `bb`
+object and stubs of the SDK and `zod`. CI unit `bb-profiles`
+(`platform/ci/units.mjs`) runs the same `tests/*.test.js` with `node --test`;
+it does not run `typecheck` or the build, so run both before a rollout.
 
 ## Rollout to the bb server
 

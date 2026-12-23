@@ -1,35 +1,15 @@
 use std::fmt::Write as _;
 
-use super::model::{Alert, Level, Rates};
+use super::model::{Alert, ExchangeRate, Level, Pair, RateType, Rates};
 
 #[must_use]
 pub fn format(rates: &Rates, alerts: &[Alert]) -> String {
     let mut out = String::new();
     out.push_str("💱 <b>Курсы валют на kurs.kz</b>\n");
     out.push('\n');
-    out.push_str("🇺🇸 <b>USD → KZT</b>\n");
-    let _ = writeln!(
-        out,
-        "💵 Покупка: <code>{}</code> ₸",
-        fmt2(rates.usd_to_kzt.sell)
-    );
-    let _ = writeln!(
-        out,
-        "💸 Продажа: <code>{}</code> ₸",
-        fmt2(rates.usd_to_kzt.buy)
-    );
+    append_rate(&mut out, Pair::UsdToKzt, rates.usd_to_kzt);
     out.push('\n');
-    out.push_str("🇷🇺 <b>RUB → KZT</b>\n");
-    let _ = writeln!(
-        out,
-        "💵 Покупка: <code>{}</code> ₸",
-        fmt2(rates.rub_to_kzt.sell)
-    );
-    let _ = writeln!(
-        out,
-        "💸 Продажа: <code>{}</code> ₸",
-        fmt2(rates.rub_to_kzt.buy)
-    );
+    append_rate(&mut out, Pair::RubToKzt, rates.rub_to_kzt);
 
     if alerts.is_empty() {
         return out;
@@ -65,6 +45,21 @@ pub fn format(rates: &Rates, alerts: &[Alert]) -> String {
     out
 }
 
+fn append_rate(out: &mut String, pair: Pair, rate: ExchangeRate) {
+    let _ = writeln!(out, "{} <b>{}</b>", pair.emoji(), pair.display_name());
+    for (emoji, rate_type, value) in [
+        ("💵", RateType::Sell, rate.sell),
+        ("💸", RateType::Buy, rate.buy),
+    ] {
+        let _ = writeln!(
+            out,
+            "{emoji} {}: <code>{}</code> ₸",
+            rate_type.label(),
+            fmt2(value)
+        );
+    }
+}
+
 fn append_alert(out: &mut String, alert: &Alert) {
     let (direction_emoji, verb) = match alert.direction {
         super::model::Direction::Up => ("📈", "вырос"),
@@ -75,7 +70,7 @@ fn append_alert(out: &mut String, alert: &Alert) {
         "{direction_emoji} {} <b>{}</b> ({}) {verb} на <code>{}%</code> за {}",
         alert.pair.emoji(),
         alert.pair.display_name(),
-        alert.rate_type.display_name(),
+        alert.rate_type.label().to_lowercase(),
         fmt2(alert.change_percent.abs()),
         alert.period.display
     );
@@ -96,7 +91,7 @@ pub fn fmt2(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::model::{Direction, ExchangeRate, Pair, Period, RateType};
+    use crate::domain::model::{Direction, Period};
 
     fn rates() -> Rates {
         Rates {
@@ -121,7 +116,7 @@ mod tests {
     }
 
     #[test]
-    fn labels_are_inverted_and_warnings_precede_criticals() {
+    fn one_label_mapping_is_used_and_warnings_precede_criticals() {
         let warning = Alert {
             level: Level::Warning,
             period: Period::get("HOUR").expect("HOUR"),
@@ -145,7 +140,7 @@ mod tests {
         let text = format(&rates(), &[critical, warning]);
         assert!(text.contains("💵 Покупка: <code>487.20</code>"));
         assert!(text.contains("💸 Продажа: <code>485.50</code>"));
-        assert!(text.contains("(продажа) вырос на <code>0.80%</code> за час"));
+        assert!(text.contains("(покупка) вырос на <code>0.80%</code> за час"));
         let warnings = text.find("ПРЕДУПРЕЖДЕНИЯ").expect("warnings");
         let criticals = text.find("КРИТИЧЕСКИЕ ИЗМЕНЕНИЯ").expect("criticals");
         assert!(warnings < criticals);

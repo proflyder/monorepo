@@ -244,6 +244,15 @@ pub struct Message {
     pub updated_at: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageEvent {
+    #[serde(flatten)]
+    pub message: Message,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify_version: Option<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
@@ -311,6 +320,17 @@ pub struct Session {
     pub preview: Option<Preview>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+impl Session {
+    #[must_use]
+    pub fn visible_to(mut self, alerts: bool) -> Self {
+        let is_alerts = self.kind == Some(SessionKind::Alerts);
+        self.preview = self
+            .preview
+            .filter(|preview| alerts || (!is_alerts && preview.kind != Kind::Alert));
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,13 +1,17 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+use futures::future::FutureExt as _;
+use futures::stream::{self, StreamExt as _};
 use serde::Deserialize;
+use tokio::time::Instant;
 
 use crate::domain::catalog::{self, Check};
 use crate::domain::status::CheckResult;
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_BODY: usize = 4 << 20;
+const PARALLEL: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct Runner {
@@ -37,24 +41,28 @@ impl Runner {
         })
     }
 
-    pub async fn run_all(&self, services: &[catalog::Service]) -> Vec<CheckResult> {
-        let mut results = Vec::new();
-        for service in services {
-            for check in &service.checks {
-                results.push(self.run(&service.id, check).await);
-            }
-        }
-        results
+    pub async fn run_all(
+        &self,
+        services: &[catalog::Service],
+        deadline: Instant,
+    ) -> Vec<CheckResult> {
+        let calls: Vec<_> = services
+            .iter()
+            .flat_map(|service| service.checks.iter().map(move |check| (service, check)))
+            .map(|(service, check)| self.run(&service.id, check, deadline).boxed())
+            .collect();
+        stream::iter(calls).buffered(PARALLEL).collect().await
     }
 
-    pub async fn run(&self, service_id: &str, check: &Check) -> CheckResult {
+    pub async fn run(&self, service_id: &str, check: &Check, deadline: Instant) -> CheckResult {
         let mut result = CheckResult {
             service: service_id.to_owned(),
             check_type: check.check_type.clone(),
             label: check.display_label(),
             ..CheckResult::default()
         };
-        let call = tokio::time::timeout(self.timeout, self.run_inner(check, &mut result));
+        let deadline = deadline.min(Instant::now() + self.timeout);
+        let call = tokio::time::timeout_at(deadline, self.run_inner(check, &mut result));
         if call.await.is_err() && result.error.is_empty() {
             "timeout".clone_into(&mut result.error);
         }
@@ -302,6 +310,39 @@ mod tests {
         format!("http://{address}")
     }
 
+    fn soon() -> Instant {
+        Instant::now() + Duration::from_secs(5)
+    }
+
+    #[tokio::test]
+    async fn hanging_checks_end_together_at_the_deadline() {
+        let app = Router::new()
+            .route("/hang", get(std::future::pending::<&'static str>))
+            .route("/ok", get(|| async { "ok" }));
+        let base = serve(app).await;
+        let check = |path: &str| Check {
+            check_type: catalog::CHECK_HTTP.to_owned(),
+            url: format!("{base}{path}"),
+            ..Check::default()
+        };
+        let mut checks = vec![check("/ok")];
+        checks.extend((0..12).map(|_| check("/hang")));
+        let services = [catalog::Service {
+            id: "svc".to_owned(),
+            checks,
+            ..catalog::Service::default()
+        }];
+        let runner = Runner::new("", "").expect("runner");
+        let started = Instant::now();
+        let results = runner
+            .run_all(&services, started + Duration::from_millis(300))
+            .await;
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(results.len(), 13);
+        assert!(results[0].ok);
+        assert!(results[1..].iter().all(|result| result.error == "timeout"));
+    }
+
     #[tokio::test]
     async fn ha_checks_are_skipped_without_configuration() {
         let runner = Runner::new("", "").expect("runner");
@@ -311,7 +352,7 @@ mod tests {
             template: "{{ 1 }}".to_owned(),
             ..Check::default()
         };
-        let result = runner.run("ha", &check).await;
+        let result = runner.run("ha", &check, soon()).await;
         assert!(result.skipped);
         assert!(result.ok);
         assert_eq!(result.value, "Home Assistant не настроен");
@@ -319,19 +360,41 @@ mod tests {
 
     #[tokio::test]
     async fn tcp_and_template_checks_run() {
-        let app = Router::new()
-            .route("/api/template", axum::routing::post(|| async { "1.2.3" }))
-            .route("/api/states", get(|| async { "[]" }));
+        let app = Router::new().route(
+            "/api/template",
+            axum::routing::post(
+                |headers: http::HeaderMap,
+                 axum::Json(body): axum::Json<serde_json::Value>| async move {
+                    assert_eq!(headers["authorization"], "Bearer token");
+                    assert_eq!(body["template"], "{{ version }}");
+                    " 1.2.3\n"
+                },
+            ),
+        );
         let base = serve(app).await;
         let runner = Runner::new(&base, "token").expect("runner");
-        let tcp = Check {
-            check_type: catalog::CHECK_TCP.to_owned(),
-            host: "192.0.2.1".to_owned(),
-            port: 9,
+        let template = Check {
+            check_type: catalog::CHECK_HA_TEMPLATE.to_owned(),
+            template: "{{ version }}".to_owned(),
             ..Check::default()
         };
-        let result = runner.run("svc", &tcp).await;
-        assert!(!result.ok);
-        assert!(!result.error.is_empty());
+        let result = runner.run("ha", &template, soon()).await;
+        assert!(result.ok, "{}", result.error);
+        assert_eq!(result.value, "1.2.3");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let tcp = Check {
+            check_type: catalog::CHECK_TCP.to_owned(),
+            host: "127.0.0.1".to_owned(),
+            port: listener.local_addr().expect("address").port().into(),
+            ..Check::default()
+        };
+        assert!(runner.run("svc", &tcp, soon()).await.ok);
+        drop(listener);
+        let closed = runner.run("svc", &tcp, soon()).await;
+        assert!(!closed.ok);
+        assert!(!closed.error.is_empty());
     }
 }

@@ -3,7 +3,7 @@ use std::time::Duration;
 use home_secret::Token;
 use home_telegram::Bot;
 
-use crate::pipeline::{BoxFuture, MessageSender};
+use crate::pipeline::{BoxFuture, MessageSender, SendError};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -20,27 +20,25 @@ impl TelegramSender {
 }
 
 impl MessageSender for TelegramSender {
-    fn send<'a>(&'a self, chat_id: &'a str, text: &'a str) -> BoxFuture<'a, Result<(), String>> {
+    fn send<'a>(&'a self, chat_id: &'a str, text: &'a str) -> BoxFuture<'a, Result<(), SendError>> {
         Box::pin(async move {
             self.bot
                 .send_message(chat_id, text)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| SendError {
+                    is_transient: error.is_transient(),
+                    message: error.to_string(),
+                })
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::path::{Path, PathBuf};
 
-    const SOURCES: [(&str, &str); 5] = [
-        ("app.rs", include_str!("app.rs")),
-        ("config.rs", include_str!("config.rs")),
-        ("pipeline.rs", include_str!("pipeline.rs")),
-        ("api/mod.rs", include_str!("api/mod.rs")),
-        ("api/history.rs", include_str!("api/history.rs")),
-    ];
+    use super::*;
+    use crate::testdata;
 
     const POLLING_OWNER_ONLY: [&str; 6] = [
         "set_webhook",
@@ -53,13 +51,32 @@ mod tests {
 
     #[test]
     fn the_shared_bot_token_is_used_only_to_send_messages() {
-        let own = include_str!("telegram.rs");
-        let production = own.split("#[cfg(test)]").next().unwrap_or(own);
-        for (name, source) in SOURCES.iter().copied().chain([("telegram.rs", production)]) {
+        let sources = sources(&testdata::crate_dir().join("src"));
+        assert!(sources.iter().any(|(path, _)| path.ends_with("app.rs")));
+        for (path, source) in sources {
+            let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
             for call in POLLING_OWNER_ONLY {
-                assert!(!source.contains(call), "{name} must not use {call}");
+                assert!(
+                    !production.contains(call),
+                    "{} must not use {call}",
+                    path.display()
+                );
             }
         }
+    }
+
+    fn sources(dir: &Path) -> Vec<(PathBuf, String)> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).expect("source directory") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                found.extend(sources(&path));
+            } else {
+                let text = std::fs::read_to_string(&path).expect("source");
+                found.push((path, text));
+            }
+        }
+        found
     }
 
     #[tokio::test]

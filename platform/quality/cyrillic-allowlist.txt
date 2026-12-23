@@ -10,7 +10,6 @@ docs/OPERATIONS.md  doc quoting functional Russian (wake word, token name, spoke
 docs/PENDING.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
 docs/STATE.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
 docs/WAKE-WORD.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
-docs/audit/APP2.md  doc quoting functional Russian (voice phrases, button and message texts), glossed in English
 docs/audit/SRV1.md  doc quoting functional Russian (voice phrases, button and message texts), glossed in English
 docs/audit/STA4.md  doc quoting functional Russian (voice phrases, button and message texts), glossed in English
 packages/kotlin/core/src/test/kotlin/dev/proflyder/home/core/text/PlainTextFixtures.kt  tests over Russian plain-text rendering

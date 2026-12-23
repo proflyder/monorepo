@@ -66,6 +66,7 @@ pub trait LogQuerier: Send + Sync {
     fn query<'a>(
         &'a self,
         selector: &'a str,
+        contains: &'a str,
         since: Duration,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<LogLine>, String>>;
@@ -119,7 +120,11 @@ pub trait CheckRunner: Send + Sync {
     fn configured(&self) -> bool {
         true
     }
-    fn run_all<'a>(&'a self, services: &'a [Service]) -> BoxFuture<'a, Vec<CheckResult>>;
+    fn run_all<'a>(
+        &'a self,
+        services: &'a [Service],
+        deadline: tokio::time::Instant,
+    ) -> BoxFuture<'a, Vec<CheckResult>>;
 }
 
 pub trait ReportSender: Send + Sync {

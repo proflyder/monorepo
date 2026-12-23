@@ -377,9 +377,10 @@ pub fn chunk(title: &str, text: &str, limit: usize) -> Vec<String> {
     let title = title.trim();
     let mut full = String::new();
     if !title.is_empty() {
-        full.push_str("<b>");
-        full.push_str(&escape_html(title));
-        full.push_str("</b>");
+        let escaped = escape_html(title);
+        let bold = format!("<b>{escaped}</b>");
+        let fits = bold.chars().count() < limit;
+        full.push_str(if fits { &bold } else { &escaped });
     }
     let body = escape_html(text.trim_end_matches('\n'));
     if !body.is_empty() {
@@ -403,6 +404,12 @@ fn split(full: &str, limit: usize) -> Vec<String> {
             && index > 0
         {
             cut = index + 1;
+        }
+        if let Some(entity) = remaining[..cut].rfind('&')
+            && entity > 0
+            && !remaining[entity..cut].contains(';')
+        {
+            cut = entity;
         }
         let part = remaining[..cut].trim_end_matches(['\n', ' ']);
         if !part.is_empty() {
@@ -486,6 +493,39 @@ mod tests {
         }
         let joined = chunks.join("\n");
         assert_eq!(joined.matches("строка лога с текстом").count(), 40);
+    }
+
+    fn unescape(part: &str) -> String {
+        part.replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&#39;", "'")
+            .replace("&#34;", "\"")
+            .replace("&amp;", "&")
+    }
+
+    #[test]
+    fn chunk_never_cuts_an_entity() {
+        let line = "a&<\"'>".repeat(30);
+        for limit in 20..30 {
+            let parts = chunk("", &line, limit);
+            assert!(parts.iter().all(|part| part.chars().count() <= limit));
+            assert_eq!(
+                parts.iter().map(|part| unescape(part)).collect::<String>(),
+                line,
+                "limit {limit}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_title_longer_than_a_message_is_sent_without_tags() {
+        let title = "&".repeat(60);
+        let parts = chunk(&title, "body", 100);
+        assert!(parts.iter().all(|part| !part.contains("b>")), "{parts:?}");
+        assert_eq!(
+            parts.iter().map(|part| unescape(part)).collect::<String>(),
+            format!("{title}body")
+        );
     }
 
     #[test]

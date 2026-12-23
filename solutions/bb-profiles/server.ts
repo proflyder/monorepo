@@ -9,6 +9,8 @@ import {
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
+  allowedMachines,
+  chooseMachine,
   describePolicy,
   dispatchDecision,
   effectiveProviderEnv,
@@ -17,22 +19,22 @@ import {
   folderPickerError,
   KNOWN_PROVIDERS,
   MAX_CONTRIBUTED_ENV,
+  missingProfileDecision,
   parseHostHomes,
+  planAllowlistUpdate,
   planHostEnvSet,
   planHostEnvUnset,
-  planMachinesUpdate,
   planProfileRemoval,
   PROFILE_NAME,
   PROFILES_DIRNAME,
   profileEnv,
   profilePolicy as resolvePolicy,
-  validateMachineIds,
-} from "./lib/policy.js";
-
-export type ProfileEnv = Record<string, Record<string, string>>;
-export type Profiles = Record<string, ProfileEnv>;
-type EnvEntry = { name: string; value: string; source: string };
-export type HostEnv = Record<string, Record<string, ProfileEnv>>;
+  validateIds,
+  type Allowlists,
+  type HostEnv,
+  type Machine,
+  type Profiles,
+} from "./lib/policy.ts";
 
 const CHANGED = "profiles-changed";
 
@@ -82,8 +84,19 @@ export const rpcContract = defineRpcContract({
     output: z.object({ profiles: z.array(z.string()) }),
   },
   addProject: {
-    input: z.object({ name: z.string(), path: z.string(), profile: z.string() }),
+    input: z.object({
+      name: z.string(),
+      path: z.string(),
+      profile: z.string(),
+      hostId: z.string().optional(),
+    }),
     output: z.object({ projectId: z.string() }),
+  },
+  listMachines: {
+    input: z.object({ profile: z.string() }),
+    output: z.object({
+      machines: z.array(z.object({ id: z.string(), name: z.string() })),
+    }),
   },
   pickFolder: {
     input: z.null(),
@@ -143,6 +156,16 @@ export default async function plugin(bb: BbPluginApi) {
       type: "string",
       label: "Default profile",
       default: "work",
+      experimental_schema: {
+        "~standard": {
+          version: 1,
+          vendor: "profiles",
+          validate: (value) =>
+            typeof value === "string" && PROFILE_NAME.test(value)
+              ? { value }
+              : { issues: [{ message: "Expected a profile name: a-z, 0-9, '-' and '_'" }] },
+        },
+      },
     },
     hostHomes: {
       type: "string",
@@ -158,15 +181,15 @@ export default async function plugin(bb: BbPluginApi) {
   async function readProfiles(): Promise<Profiles> {
     return (await bb.storage.kv.get<Profiles>("profiles")) ?? defaultProfiles();
   }
-  async function readAllowed(): Promise<Record<string, string[] | null>> {
+  async function readAllowed(): Promise<Allowlists> {
     return (
-      (await bb.storage.kv.get<Record<string, string[] | null>>("allowed")) ?? {
+      (await bb.storage.kv.get<Allowlists>("allowed")) ?? {
         work: ["claude-code"],
       }
     );
   }
-  async function readMachines(): Promise<Record<string, string[] | null>> {
-    return (await bb.storage.kv.get<Record<string, string[] | null>>("machines")) ?? {};
+  async function readMachines(): Promise<Allowlists> {
+    return (await bb.storage.kv.get<Allowlists>("machines")) ?? {};
   }
   async function readHostEnv(): Promise<HostEnv> {
     return (await bb.storage.kv.get<HostEnv>("hostEnv")) ?? {};
@@ -178,7 +201,7 @@ export default async function plugin(bb: BbPluginApi) {
     } catch {
       return "\ncould not list machines; the host id was not verified";
     }
-    const error = validateMachineIds([hostId], known);
+    const error = validateIds([hostId], known, "machine");
     if (error !== null) refuse("not_found", error);
     return "";
   }
@@ -287,7 +310,7 @@ export default async function plugin(bb: BbPluginApi) {
       lastThreads:
         (await bb.storage.kv.get<Record<string, string>>("lastThreads")) ?? {},
     });
-    if (plan.error !== undefined) refuse("invalid", plan.error);
+    if (!plan.ok) refuse("invalid", plan.error);
     if (plan.active !== active) await bb.storage.kv.set("active", plan.active);
     await bb.storage.kv.set("profiles", plan.profiles);
     await bb.storage.kv.set("hostEnv", plan.hostEnv);
@@ -296,27 +319,28 @@ export default async function plugin(bb: BbPluginApi) {
     bb.realtime.publish(CHANGED, { profile: name, active: plan.active });
     return plan.active;
   }
+  async function machinesFor(profile: string): Promise<Machine[]> {
+    const { machines } = await policyFor(profile);
+    const hosts = await bb.sdk.hosts.list();
+    return allowedMachines(
+      hosts.map(({ id, name }) => ({ id, name })),
+      machines,
+    );
+  }
   async function addProject(
     name: string,
     path: string,
     profile: string,
+    requestedHost: string | undefined,
   ): Promise<string> {
     if (name.trim() === "" || path.trim() === "") {
       refuse("invalid", "Name and folder are required");
     }
-    if (!(profile in (await readProfiles()))) {
-      refuse("not_found", `No profile named "${profile}"`);
-    }
-    const existing = await bb.sdk.projects.list({ includePersonal: true });
-    const hostId = existing
-      .flatMap((project) => project.sources ?? [])
-      .find((source) => source.type === "local_path")?.hostId;
-    if (hostId === undefined) {
-      refuse("invalid", "No local host found; add a project with `bb project create` first");
-    }
+    const choice = chooseMachine(profile, await machinesFor(profile), requestedHost);
+    if (!choice.ok) refuse("invalid", choice.error);
     const project = await bb.sdk.projects.create({
       name: name.trim(),
-      source: { type: "local_path", hostId, path: path.trim() },
+      source: { type: "local_path", hostId: choice.hostId, path: path.trim() },
     });
     await assign(project.id, profile);
     return project.id;
@@ -349,7 +373,7 @@ export default async function plugin(bb: BbPluginApi) {
       const profile = (await readProfiles())[name] ?? {};
       const home = await profileHome(context.hostId);
       const hostProfile = (await readHostEnv())[name]?.[context.hostId];
-      const entries: EnvEntry[] = effectiveProviderEnv(
+      const entries = effectiveProviderEnv(
         profile,
         providerId,
         home,
@@ -370,6 +394,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
     const name = await profileFor(ctx.project.id);
+    if (!Object.hasOwn(await readProfiles(), name)) return missingProfileDecision(name);
     const policy = resolvePolicy(await readAllowed(), await readMachines(), name);
     return dispatchDecision({
       profile: name,
@@ -392,8 +417,11 @@ export default async function plugin(bb: BbPluginApi) {
         refuse("not_found", `No profile named "${name}"`);
       }
       await bb.storage.kv.set("active", name);
-      await applyHiddenProjects();
-      bb.realtime.publish(CHANGED, { active: name });
+      try {
+        await applyHiddenProjects();
+      } finally {
+        bb.realtime.publish(CHANGED, { active: name });
+      }
       return { active: name };
     },
     rememberThread: async ({ projectId, threadId }) => {
@@ -420,9 +448,10 @@ export default async function plugin(bb: BbPluginApi) {
     }),
     listProjects: async () => ({ projects: await projectRows() }),
     createProfile: async ({ name }) => ({ profiles: await createProfile(name) }),
-    addProject: async ({ name, path, profile }) => ({
-      projectId: await addProject(name, path, profile),
+    addProject: async ({ name, path, profile, hostId }) => ({
+      projectId: await addProject(name, path, profile, hostId),
     }),
+    listMachines: async ({ profile }) => ({ machines: await machinesFor(profile) }),
     pickFolder: async () => {
       try {
         return { path: await pickFolder() };
@@ -593,7 +622,7 @@ export default async function plugin(bb: BbPluginApi) {
               name,
               value,
             });
-            if (plan.error !== undefined) return { exitCode: 1, stderr: plan.error };
+            if (!plan.ok) return { exitCode: 1, stderr: plan.error };
             await bb.storage.kv.set("hostEnv", plan.hostEnv);
             return {
               exitCode: 0,
@@ -615,7 +644,7 @@ export default async function plugin(bb: BbPluginApi) {
               providerId,
               name,
             });
-            if (plan.error !== undefined) return { exitCode: 1, stderr: plan.error };
+            if (!plan.ok) return { exitCode: 1, stderr: plan.error };
             await bb.storage.kv.set("hostEnv", plan.hostEnv);
             return {
               exitCode: 0,
@@ -637,7 +666,7 @@ export default async function plugin(bb: BbPluginApi) {
             const hostProfile = (await readHostEnv())[profile]?.[hostId];
             const sections = (providerId === undefined ? [...providerIds] : [providerId]).map(
               (id) => {
-                const entries: EnvEntry[] = effectiveProviderEnv(profiles[profile], id, home, hostProfile);
+                const entries = effectiveProviderEnv(profiles[profile], id, home, hostProfile);
                 const lines = entries.map(
                   (entry, index) =>
                     `  ${entry.name}=${entry.value}  [${entry.source}]` +
@@ -664,41 +693,31 @@ export default async function plugin(bb: BbPluginApi) {
                 "Its files on disk and its provider/machine policy were kept.",
             };
           }
-          case "providers": {
-            if (args.length !== 2) break;
-            const [name, list] = args as [string, string];
-            if (!(name in (await readProfiles()))) {
-              return { exitCode: 1, stderr: `No profile "${name}"` };
-            }
-            const allowed = await readAllowed();
-            allowed[name] =
-              list === "all" ? null : list.split(",").map((id) => id.trim());
-            await bb.storage.kv.set("allowed", allowed);
-            return {
-              exitCode: 0,
-              stdout: `${name}: ${allowed[name]?.join(", ") ?? "all providers"}`,
-            };
-          }
+          case "providers":
           case "machines": {
             if (args.length !== 2) break;
-            const plan = await planMachinesUpdate({
-              args,
+            const [profile, list] = args as [string, string];
+            const isProviders = command === "providers";
+            const plan = await planAllowlistUpdate({
+              profile,
+              list,
+              noun: isProviders ? "provider" : "machine",
               profileNames: Object.keys(await readProfiles()),
-              machines: await readMachines(),
-              listHostIds: async () => {
-                const hosts = await bb.sdk.hosts.list();
-                return hosts.map((host) => host.id);
+              current: isProviders ? await readAllowed() : await readMachines(),
+              listKnown: async () => {
+                const known = isProviders
+                  ? await bb.sdk.providers.catalog()
+                  : await bb.sdk.hosts.list();
+                return known.map(({ id }) => id);
               },
             });
-            if (!plan.ok) {
-              return { exitCode: 1, stderr: plan.error };
-            }
-            await bb.storage.kv.set("machines", plan.machines);
-            bb.realtime.publish(CHANGED, { profile: args[0], machines: plan.value });
+            if (!plan.ok) return { exitCode: 1, stderr: plan.error };
+            await bb.storage.kv.set(isProviders ? "allowed" : "machines", plan.lists);
+            bb.realtime.publish(CHANGED, { profile, [command]: plan.value });
             return {
               exitCode: 0,
               stdout:
-                `${args[0]}: ${plan.value?.join(", ") ?? "all machines"}` +
+                `${profile}: ${plan.value?.join(", ") ?? `all ${command}`}` +
                 (plan.warning === null ? "" : `\n${plan.warning}`),
             };
           }

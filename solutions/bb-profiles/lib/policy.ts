@@ -1,3 +1,22 @@
+export type Env = Record<string, string>;
+export type ProfileEnv = Record<string, Env>;
+export type Profiles = Record<string, ProfileEnv>;
+export type HostEnv = Record<string, Record<string, ProfileEnv>>;
+export type Allowlists = Record<string, string[] | null>;
+export type EnvEntry = { name: string; value: string; source: string };
+export type Policy = { providers: string[] | null; machines: string[] | null };
+export type Machine = { id: string; name: string };
+type Refused = { ok: false; error: string };
+type HostEnvPlan = Refused | { ok: true; hostEnv: HostEnv };
+type HostEnvTarget = {
+  hostEnv: HostEnv;
+  profile: string;
+  hostId: string;
+  providerId: string;
+  name: string;
+};
+type Decision = { action: "proceed" } | { action: "reject"; message: string };
+
 export const PROFILE_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 export const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 export const KNOWN_PROVIDERS = [
@@ -11,11 +30,11 @@ export const PROFILES_DIRNAME = ".bb-profiles";
 export const MAX_CONTRIBUTED_ENV = 32;
 const HOST_ID = /^[^\s,]+$/;
 
-function trimSlash(value) {
+function trimSlash(value: string): string {
   return value.length > 1 && value.endsWith("/") ? value.slice(0, -1) : value;
 }
 
-export function profileEnv(name, home = "~") {
+export function profileEnv(name: string, home = "~") {
   const root = `${trimSlash(home)}/${PROFILES_DIRNAME}/${name}`;
   return {
     "claude-code": { CLAUDE_CONFIG_DIR: `${root}/claude` },
@@ -24,22 +43,27 @@ export function profileEnv(name, home = "~") {
   };
 }
 
-export function expandHome(value, home) {
-  if (home == null || home === "") return value;
+export function expandHome(value: string, home: string | undefined): string {
+  if (home === undefined || home === "") return value;
   const root = trimSlash(home);
   if (value === "~") return /^[A-Za-z]:$/.test(root) ? `${root}/` : root;
   if (value.startsWith("~/")) return `${root}${value.slice(1)}`;
   return value;
 }
 
-export function effectiveProviderEnv(profile, providerId, home, hostProfile) {
-  const layers = [
+export function effectiveProviderEnv(
+  profile: ProfileEnv | undefined,
+  providerId: string,
+  home: string | undefined,
+  hostProfile?: ProfileEnv,
+): EnvEntry[] {
+  const layers: [string, Env | undefined][] = [
     ["*", profile?.["*"]],
     [providerId, profile?.[providerId]],
     ["host *", hostProfile?.["*"]],
     [`host ${providerId}`, hostProfile?.[providerId]],
   ];
-  const merged = new Map();
+  const merged = new Map<string, EnvEntry>();
   for (const [source, vars] of layers) {
     for (const [name, value] of Object.entries(vars ?? {})) {
       merged.set(name, { name, value, source });
@@ -50,7 +74,12 @@ export function effectiveProviderEnv(profile, providerId, home, hostProfile) {
     .map((entry) => ({ ...entry, value: expandHome(entry.value, home) }));
 }
 
-export function resolveProviderEnv(profile, providerId, home, hostProfile) {
+export function resolveProviderEnv(
+  profile: ProfileEnv | undefined,
+  providerId: string,
+  home: string | undefined,
+  hostProfile?: ProfileEnv,
+): Env {
   return Object.fromEntries(
     effectiveProviderEnv(profile, providerId, home, hostProfile).map(
       ({ name, value }) => [name, value],
@@ -58,7 +87,15 @@ export function resolveProviderEnv(profile, providerId, home, hostProfile) {
   );
 }
 
-export function planHostEnvSet({ hostEnv, profiles, profile, hostId, providerId, name, value }) {
+export function planHostEnvSet({
+  hostEnv,
+  profiles,
+  profile,
+  hostId,
+  providerId,
+  name,
+  value,
+}: HostEnvTarget & { profiles: Profiles; value: string }): HostEnvPlan {
   if (!Object.hasOwn(profiles, profile)) {
     return { ok: false, error: `No profile "${profile}"` };
   }
@@ -78,18 +115,25 @@ export function planHostEnvSet({ hostEnv, profiles, profile, hostId, providerId,
   };
 }
 
-export function planHostEnvUnset({ hostEnv, profile, hostId, providerId, name }) {
+export function planHostEnvUnset({
+  hostEnv,
+  profile,
+  hostId,
+  providerId,
+  name,
+}: HostEnvTarget): HostEnvPlan {
   const vars = hostEnv[profile]?.[hostId]?.[providerId];
   if (vars === undefined || !Object.hasOwn(vars, name)) {
     return { ok: false, error: `${profile}@${hostId}/${providerId}: ${name} is not set` };
   }
   const next = structuredClone(hostEnv);
-  delete next[profile][hostId][providerId][name];
-  if (Object.keys(next[profile][hostId][providerId]).length === 0) {
-    delete next[profile][hostId][providerId];
-  }
-  if (Object.keys(next[profile][hostId]).length === 0) delete next[profile][hostId];
-  if (Object.keys(next[profile]).length === 0) delete next[profile];
+  const hosts = next[profile]!;
+  const providers = hosts[hostId]!;
+  const { [name]: _removed, ...rest } = vars;
+  providers[providerId] = rest;
+  if (Object.keys(rest).length === 0) delete providers[providerId];
+  if (Object.keys(providers).length === 0) delete hosts[hostId];
+  if (Object.keys(hosts).length === 0) delete next[profile];
   return { ok: true, hostEnv: next };
 }
 
@@ -101,7 +145,23 @@ export function planProfileRemoval({
   active,
   hostEnv,
   lastThreads,
-}) {
+}: {
+  name: string;
+  profiles: Profiles;
+  defaultProfile: string;
+  assignments: Record<string, string>;
+  active: string;
+  hostEnv: HostEnv;
+  lastThreads: Record<string, string>;
+}):
+  | Refused
+  | {
+      ok: true;
+      profiles: Profiles;
+      hostEnv: HostEnv;
+      lastThreads: Record<string, string>;
+      active: string;
+    } {
   if (!Object.hasOwn(profiles, name)) {
     return { ok: false, error: `No profile "${name}"` };
   }
@@ -135,7 +195,7 @@ export function planProfileRemoval({
   };
 }
 
-function normalizeHome(value) {
+function normalizeHome(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const home = value.trim();
   if (home.startsWith("/")) return trimSlash(home);
@@ -144,9 +204,9 @@ function normalizeHome(value) {
   return path.length === 3 ? path : trimSlash(path);
 }
 
-export function parseHostHomes(raw) {
+export function parseHostHomes(raw: unknown): Record<string, string> {
   if (typeof raw !== "string" || raw.trim() === "") return {};
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
@@ -155,7 +215,7 @@ export function parseHostHomes(raw) {
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     return {};
   }
-  const result = {};
+  const result: Record<string, string> = {};
   for (const [hostId, home] of Object.entries(parsed)) {
     const normalized = normalizeHome(home);
     if (HOST_ID.test(hostId) && normalized !== null) result[hostId] = normalized;
@@ -163,69 +223,120 @@ export function parseHostHomes(raw) {
   return result;
 }
 
-export function profilePolicy(allowed, machines, profile) {
+export function profilePolicy(
+  allowed: Allowlists,
+  machines: Allowlists,
+  profile: string,
+): Policy {
   return {
     providers: allowed[profile] ?? null,
     machines: machines[profile] ?? null,
   };
 }
 
-export function parseMachineList(input) {
+type Noun = "machine" | "provider";
+
+export function parseIdList(
+  input: string,
+  noun: Noun,
+): Refused | { ok: true; value: string[] | null } {
   const trimmed = input.trim();
   if (trimmed === "all") return { ok: true, value: null };
   const ids = [...new Set(trimmed.split(",").map((id) => id.trim()).filter(Boolean))];
   if (ids.length === 0) {
-    return { ok: false, error: "Give at least one host id, or `all` to remove the limit" };
+    return { ok: false, error: `Give at least one ${noun} id, or \`all\` to remove the limit` };
   }
   if (ids.includes("all")) {
-    return { ok: false, error: "Use either `all` or a host id list, not both" };
+    return { ok: false, error: `Use either \`all\` or a list of ${noun} ids, not both` };
   }
   for (const id of ids) {
-    if (!HOST_ID.test(id)) {
-      return { ok: false, error: `Invalid host id "${id}"` };
-    }
+    if (!HOST_ID.test(id)) return { ok: false, error: `Invalid ${noun} id "${id}"` };
   }
   return { ok: true, value: ids };
 }
 
-export function validateMachineIds(ids, knownHosts) {
-  if (knownHosts === null) return null;
-  const known = new Set(knownHosts);
-  const unknown = ids.filter((id) => !known.has(id));
+export function validateIds(ids: string[], known: string[], noun: Noun): string | null {
+  const unknown = ids.filter((id) => !known.includes(id));
   if (unknown.length === 0) return null;
-  const available = knownHosts.length === 0
-    ? "bb knows no machines"
-    : `known machines: ${knownHosts.join(", ")}`;
-  return `Unknown machine${unknown.length === 1 ? "" : "s"}: ${unknown.join(", ")} (${available})`;
+  const available =
+    known.length === 0 ? `bb knows no ${noun}s` : `known ${noun}s: ${known.join(", ")}`;
+  return `Unknown ${noun}${unknown.length === 1 ? "" : "s"}: ${unknown.join(", ")} (${available})`;
 }
 
-export async function planMachinesUpdate({ args, profileNames, machines, listHostIds }) {
-  if (args.length !== 2) {
-    return { ok: false, error: "Usage: bb profiles machines <profile> <hostId,...|all>" };
+export async function planAllowlistUpdate({
+  profile,
+  list,
+  noun,
+  profileNames,
+  current,
+  listKnown,
+}: {
+  profile: string;
+  list: string;
+  noun: Noun;
+  profileNames: string[];
+  current: Allowlists;
+  listKnown: () => Promise<string[]>;
+}): Promise<
+  | Refused
+  | { ok: true; lists: Allowlists; value: string[] | null; warning: string | null }
+> {
+  if (!profileNames.includes(profile)) {
+    return { ok: false, error: `No profile "${profile}"` };
   }
-  const [name, list] = args;
-  if (!profileNames.includes(name)) {
-    return { ok: false, error: `No profile "${name}"` };
-  }
-  const parsed = parseMachineList(list);
+  const parsed = parseIdList(list, noun);
   if (!parsed.ok) return parsed;
 
-  let warning = null;
+  let warning: string | null = null;
   if (parsed.value !== null) {
-    let knownHosts = null;
+    let known: string[] | null = null;
     try {
-      knownHosts = await listHostIds();
+      known = await listKnown();
     } catch {
-      warning = "could not list machines; host ids were not verified";
+      warning = `could not list ${noun}s; ${noun} ids were not verified`;
     }
-    const error = validateMachineIds(parsed.value, knownHosts);
+    const error = known === null ? null : validateIds(parsed.value, known, noun);
     if (error !== null) return { ok: false, error };
   }
   return {
     ok: true,
-    machines: { ...machines, [name]: parsed.value },
+    lists: { ...current, [profile]: parsed.value },
     value: parsed.value,
     warning,
+  };
+}
+
+export function allowedMachines(machines: Machine[], allowed: string[] | null): Machine[] {
+  return machines.filter(({ id }) => allowed === null || allowed.includes(id));
+}
+
+export function chooseMachine(
+  profile: string,
+  machines: Machine[],
+  requested: string | undefined,
+): Refused | { ok: true; hostId: string } {
+  if (requested !== undefined) {
+    return machines.some(({ id }) => id === requested)
+      ? { ok: true, hostId: requested }
+      : { ok: false, error: `Machine "${requested}" is not available to profile "${profile}"` };
+  }
+  const [only, ...others] = machines;
+  if (only === undefined) {
+    return { ok: false, error: `No machine is available to profile "${profile}"` };
+  }
+  if (others.length > 0) {
+    const names = machines.map(({ name }) => name).join(", ");
+    return { ok: false, error: `Choose a machine for the project: ${names}` };
+  }
+  return { ok: true, hostId: only.id };
+}
+
+export function missingProfileDecision(profile: string): Decision {
+  return {
+    action: "reject",
+    message:
+      `Profile "${profile}" does not exist, so its isolation and limits are unknown. ` +
+      "Fix the `defaultProfile` setting or assign the project with `bb profiles use`.",
   };
 }
 
@@ -235,7 +346,13 @@ export function dispatchDecision({
   hostId,
   allowedProviders,
   allowedMachines,
-}) {
+}: {
+  profile: string;
+  providerId: string;
+  hostId: string | null;
+  allowedProviders: string[] | null;
+  allowedMachines: string[] | null;
+}): Decision {
   if (allowedProviders !== null && !allowedProviders.includes(providerId)) {
     return {
       action: "reject",
@@ -268,18 +385,18 @@ export function dispatchDecision({
   return { action: "proceed" };
 }
 
-export function folderPickerAvailable(platform) {
+export function folderPickerAvailable(platform: string): boolean {
   return platform === "darwin";
 }
 
-export function folderPickerError() {
+export function folderPickerError(): string {
   return (
     "The folder picker is only available when the bb server runs on macOS " +
     "with a desktop session. Enter the absolute path on the provider machine manually."
   );
 }
 
-export function describePolicy(policy) {
+export function describePolicy(policy: Policy): string {
   const providers = policy.providers === null ? "all providers" : policy.providers.join(", ");
   const machines = policy.machines === null ? "all machines" : policy.machines.join(", ");
   return `providers: ${providers}\nmachines: ${machines}`;
