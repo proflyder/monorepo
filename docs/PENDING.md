@@ -198,8 +198,9 @@ Each stage is its own PR with its own checks; software facts are in
       and soft delete on a real OpenBao path.
 - [ ] **Android acceptance.** The other screens on a real device; then decide
       on an offline cache and a generic task UI.
-- [ ] **Recurring generic task schedules.** `EnqueueTask` is one-shot. Next: add
-      `SCHEDULE_KIND_TASK` and recurrence tests.
+- [ ] **Recurring generic tasks, live check.** Next: after the deploy migrates
+      the scheduler database to schema v12, create a `SCHEDULE_KIND_TASK`
+      schedule in a test queue and check that one occurrence is leased and acked.
 
 ### Infrastructure
 

@@ -28,7 +28,7 @@ impl SyncEntity {
         match kind {
             ScheduleKind::Alarm => Some(Self::Alarms),
             ScheduleKind::Reminder => Some(Self::Reminders),
-            ScheduleKind::Unspecified | ScheduleKind::Scenario => None,
+            ScheduleKind::Unspecified | ScheduleKind::Scenario | ScheduleKind::Task => None,
         }
     }
 }

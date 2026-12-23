@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::{AlarmFacade, EngineStatus, Service, VpnAccess, router};
-use crate::domain::{FixedClock, SyncChange, SyncEntity};
+use crate::domain::{FixedClock, Repeat, Schedule, ScheduleKind, SyncChange, SyncEntity};
 use crate::engine::{DEFAULT_PURGE_INTERVAL, Engine};
 use crate::store::{Config, Store};
 use crate::sync::{Announcement, MemorySync, ORIGIN_HEADER};
@@ -194,4 +194,60 @@ async fn a_member_can_only_enqueue_the_app_control_task() {
     )
     .await;
     assert_eq!(denied, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_member_cannot_touch_task_schedules() {
+    let fixture = fixture();
+    let task = Schedule {
+        kind: ScheduleKind::Task,
+        repeat: Repeat::Daily,
+        enabled: true,
+        task_type: "cleanup.run".to_owned(),
+        ..Schedule::default()
+    };
+    let id = fixture
+        .store
+        .create_schedule(&task, "", NOW)
+        .expect("create")
+        .id;
+    let create = json!({
+        "kind": "SCHEDULE_KIND_TASK",
+        "repeat": "REPEAT_KIND_DAILY",
+        "at": {"hour": 3},
+        "enabled": true,
+        "taskType": "home.control",
+        "queue": "control",
+    });
+    let requests = [
+        ("CreateSchedule", create),
+        ("ListSchedules", json!({"kind": "SCHEDULE_KIND_TASK"})),
+        ("GetSchedule", json!({"id": id})),
+        (
+            "UpdateSchedule",
+            json!({"schedule": {
+                "id": id,
+                "kind": "SCHEDULE_KIND_ALARM",
+                "repeat": "REPEAT_KIND_DAILY",
+            }}),
+        ),
+        ("SetScheduleEnabled", json!({"id": id, "enabled": false})),
+        ("SkipScheduleOccurrence", json!({"id": id})),
+        ("SnoozeSchedule", json!({"id": id})),
+        ("StopSchedule", json!({"id": id})),
+        ("DeleteSchedule", json!({"id": id})),
+    ];
+    for (method, body) in requests {
+        let status = call_status(&fixture.app, method, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method}");
+    }
+    let listed = call(
+        &fixture.app,
+        "ListSchedules",
+        json!({"includeDisabled": true}),
+        None,
+    )
+    .await;
+    assert!(listed.get("schedules").is_none());
+    assert!(fixture.store.get_schedule(&id).expect("kept").enabled);
 }

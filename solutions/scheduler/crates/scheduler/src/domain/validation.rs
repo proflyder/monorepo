@@ -221,7 +221,10 @@ pub fn validate_detail(detail: &str) -> Result<(), DomainError> {
 
 pub fn validate_schedule_kind(kind: ScheduleKind) -> Result<(), DomainError> {
     match kind {
-        ScheduleKind::Alarm | ScheduleKind::Reminder | ScheduleKind::Scenario => Ok(()),
+        ScheduleKind::Alarm
+        | ScheduleKind::Reminder
+        | ScheduleKind::Scenario
+        | ScheduleKind::Task => Ok(()),
         ScheduleKind::Unspecified => Err(DomainError::invalid("unsupported schedule kind")),
     }
 }
@@ -231,6 +234,29 @@ pub fn validate_reminder_repeat(kind: ScheduleKind, repeat: Repeat) -> Result<()
         return Err(DomainError::invalid("reminders must use REPEAT_KIND_ONCE"));
     }
     Ok(())
+}
+
+pub fn validate_task_schedule(
+    kind: ScheduleKind,
+    repeat: Repeat,
+    task_type: &str,
+    queue: &str,
+) -> Result<(), DomainError> {
+    if kind != ScheduleKind::Task {
+        if task_type.is_empty() && queue.is_empty() {
+            return Ok(());
+        }
+        return Err(DomainError::invalid(
+            "task_type and queue are only valid for SCHEDULE_KIND_TASK",
+        ));
+    }
+    if repeat == Repeat::Once {
+        return Err(DomainError::invalid(
+            "task schedules must recur; use EnqueueTask for a single run",
+        ));
+    }
+    validate_task_type(task_type)?;
+    validate_queue(queue)
 }
 
 #[must_use]

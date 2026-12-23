@@ -7,6 +7,8 @@ mod scenario;
 mod schedule;
 mod status;
 mod task;
+#[cfg(test)]
+mod task_schedule_tests;
 mod tick;
 mod timer;
 mod vpn;
@@ -36,7 +38,7 @@ pub use vpn::{VpnPeer, VpnPeerInput, VpnPool, is_wireguard_key as vpn_key_is_val
 
 use crate::domain::ScheduleKind as DomainScheduleKind;
 
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 
 pub const QUEUE_HOME: &str = "home";
 pub const QUEUE_TASKS: &str = "tasks";
@@ -223,6 +225,11 @@ const V8: &[&str] = &[
     "INSERT OR IGNORE INTO access_meta (id, revision, legacy_imported) VALUES (1, 0, 0)",
 ];
 
+const V12: &[&str] = &[
+    "ALTER TABLE schedules ADD COLUMN task_type TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE schedules ADD COLUMN queue TEXT NOT NULL DEFAULT ''",
+];
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -278,6 +285,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 11,
         description: "scheduler v11 push device names from application tokens",
         statements: V11,
+    },
+    Migration {
+        version: 12,
+        description: "scheduler v12 recurring generic tasks",
+        statements: V12,
     },
 ];
 
