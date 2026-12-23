@@ -10,7 +10,7 @@ use pulsar_dsp::level::{
     LEVEL_CHUNKS, LEVEL_SAMPLES, LevelHistory, level_db, pcm_mean_square, percentile_db,
 };
 use pulsar_dsp::{Ring, SpectrumAnalyzer, to_s16_scaled, to_s16_slice};
-use pulsar_model::{Capture as CaptureLayout, Preroll, PrerollRule};
+use pulsar_model::{Capture as CaptureLayout, Preroll};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{error, info, warn};
 
@@ -302,8 +302,7 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
         let level = self.level_hist.level().as_f32();
         let speech_end = self.level_hist.speech_end(self.frame);
         let endpoint_prior = endpoint_prior(&self.gain_hist, self.gain_filled);
-        let rule = self.preroll_rule("ricardo");
-        let n = preroll_chunks(rule, None).min(self.ring.chunks());
+        let n = self.preroll_chunks("ricardo").min(self.ring.chunks());
         let preroll = self.ring.tail(n);
         info!(
             "Ricardo wake word detected (probability {score:.3}); \
@@ -338,8 +337,9 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
         let level = self.level_hist.level().as_f32();
         let speech_end = self.level_hist.speech_end(self.frame);
         let endpoint_prior = endpoint_prior(&self.gain_hist, self.gain_filled);
-        let rule = self.preroll_rule(self.engine.wake_id());
-        let n = preroll_chunks(rule, self.first_stage_age).min(self.ring.chunks());
+        let n = self
+            .preroll_chunks(self.engine.wake_id())
+            .min(self.ring.chunks());
         let preroll = self.ring.tail(n);
         info!(
             "wake timing: first_stage={} speech_end={} preroll={}",
@@ -395,16 +395,12 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
         }
     }
 
-    fn preroll_rule(&self, stock_id: &str) -> Option<PrerollRule> {
-        if !self.preroll_on {
-            return None;
-        }
+    fn preroll_chunks(&self, stock_id: &str) -> usize {
         let id = if self.custom { "ricardo" } else { stock_id };
-        self.preroll?
-            .rules
-            .iter()
-            .find(|p| p.id == id)
-            .map(|p| p.rule)
+        self.preroll
+            .filter(|_| self.preroll_on)
+            .and_then(|p| p.rules.iter().find(|rule| rule.id == id))
+            .map_or(0, |rule| rule.chunks as usize)
     }
 
     fn reset_gain_window(&mut self) {
@@ -452,17 +448,6 @@ fn endpoint_prior(hist: &[f32; LEVEL_CHUNKS], filled: usize) -> Option<EndpointP
         noise_db: percentile_db(hist, 0.10).as_f32(),
         speech_db: level_db(hist).as_f32(),
     })
-}
-
-fn preroll_chunks(rule: Option<PrerollRule>, first_stage_age: Option<usize>) -> usize {
-    match (rule, first_stage_age) {
-        (None, _) => 0,
-        (Some(PrerollRule::Fixed(n)), _) => n as usize,
-        (Some(PrerollRule::FirstStage { offset, .. }), Some(a)) => {
-            (a as i64 + i64::from(offset)).max(0) as usize
-        }
-        (Some(PrerollRule::FirstStage { fallback, .. }), None) => fallback as usize,
-    }
 }
 
 struct Chunks(Option<usize>);
@@ -748,58 +733,41 @@ mod tests {
     }
 
     #[test]
-    fn switching_model_and_detector_drops_the_old_preroll_anchor() {
+    fn each_detector_takes_the_preroll_of_its_wake_word() {
         static RULES: &[WakePreroll] = &[
             WakePreroll {
                 id: "alisa",
-                rule: PrerollRule::FirstStage {
-                    offset: 0,
-                    fallback: 3,
-                },
+                chunks: 3,
             },
             WakePreroll {
                 id: "ricardo",
-                rule: PrerollRule::Fixed(8),
+                chunks: 8,
             },
         ];
         static PREROLL: Preroll = Preroll { rules: RULES };
 
-        let mut spotted = vec![
-            Spotted {
-                phrases: vec![],
-                stage: Stage::FirstStageHit,
-            },
-            Spotted::default(),
-            Spotted::default(),
-            Spotted::default(),
-            Spotted {
-                phrases: vec!["алиса".into()],
-                stage: Stage::None,
-            },
-            Spotted {
-                phrases: vec!["алиса".into()],
-                stage: Stage::None,
-            },
-        ];
         let (mut h, _log, _clock) = harness(
             ScriptedEngine::new(indexed_steps(40)),
-            std::mem::take(&mut spotted),
+            vec![
+                Spotted::default(),
+                Spotted::default(),
+                Spotted::default(),
+                Spotted {
+                    phrases: vec!["алиса".into()],
+                    stage: Stage::None,
+                },
+            ],
             miss_then_hit(32, 0.95),
             Some(&PREROLL),
             false,
         );
         let mut first = None;
-        for _ in 0..5 {
+        for _ in 0..4 {
             if let Some(w) = wake_of(&process(&mut h, 0)) {
                 first = Some(w);
             }
         }
-        assert_eq!(first.unwrap().1.len(), 4 * 512);
-
-        h.cmd
-            .send(FrontendCmd::SetModel(Some(PathBuf::from("/models/alisa"))))
-            .unwrap();
-        assert_eq!(wake_of(&process(&mut h, 0)).unwrap().1.len(), 3 * 512);
+        assert_eq!(first.unwrap().1.len(), 3 * 512);
 
         h.cmd.send(FrontendCmd::SetCustomWake(true)).unwrap();
         let mut custom = None;
@@ -809,18 +777,6 @@ mod tests {
             }
         }
         assert_eq!(custom.unwrap().1.len(), 8 * 512);
-    }
-
-    #[test]
-    fn preroll_length_per_rule() {
-        let first = |offset, fallback| Some(PrerollRule::FirstStage { offset, fallback });
-        assert_eq!(preroll_chunks(None, Some(5)), 0);
-        assert_eq!(preroll_chunks(Some(PrerollRule::Fixed(7)), None), 7);
-        assert_eq!(preroll_chunks(Some(PrerollRule::Fixed(7)), Some(2)), 7);
-        assert_eq!(preroll_chunks(first(3, 9), Some(4)), 7);
-        assert_eq!(preroll_chunks(first(-3, 9), Some(4)), 1);
-        assert_eq!(preroll_chunks(first(-3, 9), Some(2)), 0);
-        assert_eq!(preroll_chunks(first(-3, 9), None), 9);
     }
 
     #[test]
@@ -835,10 +791,7 @@ mod tests {
             FixedClock::new(),
             true,
         );
-        assert_eq!(
-            h.processing.preroll_rule("alisa"),
-            Some(PrerollRule::Fixed(8))
-        );
+        assert_eq!(h.processing.preroll_chunks("alisa"), 8);
         let h = harness_with(
             &midi.audio.capture,
             midi.wake_preroll.as_ref(),
@@ -848,10 +801,7 @@ mod tests {
             FixedClock::new(),
             false,
         );
-        assert_eq!(
-            h.processing.preroll_rule("alisa"),
-            Some(PrerollRule::Fixed(2))
-        );
+        assert_eq!(h.processing.preroll_chunks("alisa"), 2);
     }
 
     #[test]
@@ -874,7 +824,7 @@ mod tests {
             FixedClock::new(),
             true,
         );
-        let n = preroll_chunks(h.processing.preroll_rule("ricardo"), None);
+        let n = h.processing.preroll_chunks("ricardo");
         assert_eq!(n, 8);
         let preroll = ring.tail(n);
         assert_eq!(preroll.len(), n * FRAME);
@@ -896,7 +846,7 @@ mod tests {
             true,
         );
         h.processing.apply(FrontendCmd::SetPreroll(false));
-        assert_eq!(h.processing.preroll_rule("ricardo"), None);
+        assert_eq!(h.processing.preroll_chunks("ricardo"), 0);
         let mut ring = Ring::new(512, PREROLL_SAMPLES);
         ring.push_chunk(&[16384; 512]);
         assert!(ring.tail(0).is_empty());

@@ -292,7 +292,7 @@ unsaved until the next change or flush.
   `libtflite.so` with the Yandex FULL resolver, the model
   `/data/pulsar/wakewords/ru_ricardo_mww.tflite`. The Rust side (`src/ricardo.rs`) owns only an opaque
   handle; `frontend` feeds the detector the same cleaned chunk as the native spotter and takes the
-  pre-roll from the shared ring (for the id `ricardo`, `Fixed(8)`, 256 ms: the minimal front cut on
+  pre-roll from the shared ring (for the id `ricardo`, 8 chunks, 256 ms: the minimal front cut on
   which three real commands recognized exactly in the 2026-10-30 sweep on v27/Midi, n=3; empirical,
   not a guarantee for other commands). Without the model or `libtflite.so` the detector logs an error
   and gives no wake events; the rest of the front-end does not crash.
@@ -310,14 +310,14 @@ unsaved until the next change or flush.
   on by default; `FrontendHandle::set_preroll`, which off gives an empty `preroll`, the stream hold
   stays): the spotter confirms the word a few chunks after it ended. The library also describes a
   two-stage path (event 3 `1ST_STAGE_HIT`, the verifier waits for data, 5 is the confirmation, 6 the
-  rejection), which the `FirstStage` rule rests on. No model uses it now: both Lite 2 models and
-  "Yandex" on the Midi do not emit event 3 (only 2), while "Alisa" on the Midi has event 3 in the same
-  chunk as the confirmation 5 and counts nothing; all use `Fixed`. The processing thread holds a ring
+  rejection), but event 3 cannot set the length: both Lite 2 models and "Yandex" on the Midi do not
+  emit it (only 2), and "Alisa" on the Midi has it in the same chunk as the confirmation 5. It is only
+  logged. The processing thread holds a ring
   of the last 1.024 s of the stream HA gets, `VQE_OMNI` times the microphone gain (32 chunks of 32 ms, 64 of 16 ms on the Mini 3 and Mini)
   and puts into `FrontendEvent::Wake { preroll }` the audio from the word's end to the confirming
   chunk inclusive. The length is the rule from `Preroll` for the model id (the directory name, `alisa`
   / `yandex`) or for `ricardo` when the custom detector is active (its native directory stays `alisa`
-  as a fallback path): the chunks after the 1st stage plus an offset or a fixed number; an id without a
+  as a fallback path): a fixed number of chunks; an id without a
   rule gets an empty pre-roll (the Mini has no rules). The values are taken with an undershoot so the
   word itself does not reach STT (HA does not remove it from the text): on Lite 2 the shortest
   measurement over loud words, on the Midi all words are at the noise floor and the measurement does

@@ -4,9 +4,9 @@ use connectrpc::client::{CallOptions, ClientConfig};
 use connectrpc::{CodecFormat, ConnectError, Protocol};
 use home_proto::ReqwestTransport;
 use home_proto::v1::{
-    AnswerRequest, CallState, GetIceConfigResponse, HangupRequest, IntercomServiceClient,
-    RegisterEndpointRequest, SdpSignal, SdpType, SendSignalRequest, WatchEvent, WatchRequest,
-    send_signal_request, watch_event,
+    AnswerRequest, CallState, HangupRequest, IntercomServiceClient, RegisterEndpointRequest,
+    SdpSignal, SdpType, SendSignalRequest, WatchEvent, WatchRequest, send_signal_request,
+    watch_event,
 };
 use http::Uri;
 
@@ -149,15 +149,6 @@ impl Signaling {
             .await
             .map_err(|e| map_err(&e))?;
         Ok(())
-    }
-
-    pub async fn ice_config(&self) -> Result<GetIceConfigResponse, SignalError> {
-        let response = self
-            .client
-            .get_ice_config_with_options(Default::default(), self.unary.clone())
-            .await
-            .map_err(|e| map_err(&e))?;
-        Ok(response.into_owned())
     }
 }
 

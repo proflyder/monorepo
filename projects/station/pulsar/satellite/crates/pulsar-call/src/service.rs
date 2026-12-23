@@ -442,9 +442,6 @@ async fn session(
     let mut watch = ctx.signaling.watch().await?;
     *backoff = RECONNECT_MIN;
     debug!("call: signaling stream open");
-    if let Ok(ice) = ctx.signaling.ice_config().await {
-        debug!("call: {} ICE servers configured", ice.ice_servers.len());
-    }
     let mut machine = Machine::new();
     let mut media: Option<Media> = None;
     let mut ring_deadline: Option<Instant> = None;

@@ -7,10 +7,10 @@ use pulsar_model::Playback;
 use pulsar_playback::{Output, OutputTuning};
 use tracing::error;
 
-use crate::PlayerInitError;
 use crate::core::{Backend, Channel, Exec, GstState, Machine, Shared, Timer};
 use crate::gst::Call;
 use crate::gst::{self, Api, MainLoop, Pipeline};
+use crate::player::PlayerInitError;
 
 struct GstBackend {
     api: &'static Api,

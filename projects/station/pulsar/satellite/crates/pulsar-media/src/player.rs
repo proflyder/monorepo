@@ -60,12 +60,6 @@ pub fn spawn(playback: &'static Playback) -> (PlayerHandle, UnboundedReceiver<Pl
     }
 }
 
-pub fn try_spawn(
-    playback: &'static Playback,
-) -> Result<(PlayerHandle, UnboundedReceiver<PlayerEvent>), PlayerInitError> {
-    start(playback)
-}
-
 fn start(
     playback: &'static Playback,
 ) -> Result<(PlayerHandle, UnboundedReceiver<PlayerEvent>), PlayerInitError> {
