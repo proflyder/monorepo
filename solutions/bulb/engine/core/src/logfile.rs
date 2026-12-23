@@ -139,6 +139,13 @@ impl ChangeLog {
         self.last = Some(line.to_owned());
         true
     }
+
+    pub fn turn(&mut self, failure: Option<String>, recovered: &str) -> Option<String> {
+        let Some(line) = failure else {
+            return self.last.take().map(|_| recovered.to_owned());
+        };
+        self.fresh(&line).then_some(line)
+    }
 }
 
 #[cfg(test)]

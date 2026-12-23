@@ -155,18 +155,11 @@ impl Shared {
     }
 
     fn news(&self, result: &anyhow::Result<Snapshot>) -> Option<String> {
-        let failed = self.link().failed;
-        let mut failures = self.failures.lock().ok()?;
-        match result {
-            Err(e) => {
-                let line = format!("HUD poll: {e:#}");
-                failures.fresh(&line).then_some(line)
-            }
-            Ok(_) => {
-                *failures = ChangeLog::default();
-                failed.then(|| "HUD poll: recovered".to_owned())
-            }
-        }
+        let failure = result.as_ref().err().map(|e| format!("HUD poll: {e:#}"));
+        self.failures
+            .lock()
+            .ok()?
+            .turn(failure, "HUD poll: recovered")
     }
 
     pub fn record(&self, result: anyhow::Result<Snapshot>, at: f64) {
