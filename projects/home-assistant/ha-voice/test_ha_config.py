@@ -547,7 +547,6 @@ class AlarmMusicStateMachineTests(unittest.TestCase):
             self.assertNotIn(name, SCRIPTS)
         automation_ids = {a["id"] for a in AUTOMATIONS}
         self.assertNotIn("alarm_scheduler", automation_ids)
-        self.assertIn("schedule_alarm_create", SCRIPTS)
 
     def test_button_stop_uses_the_same_resume_path(self):
         automation = next(a for a in AUTOMATIONS if a["id"] == "alarm_button_stop")

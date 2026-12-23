@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import itertools
 import json
 import re
 import unittest
@@ -53,11 +52,6 @@ SENTENCES = yaml.safe_load(
 NOW = datetime(2026, 10, 29, 6, 0, 0, tzinfo=ZoneInfo("Asia/Almaty"))
 
 
-def ts_at(day_offset=0, hour=7, minute=30):
-    d = (NOW + timedelta(days=day_offset)).replace(hour=hour, minute=minute, second=0, microsecond=0)
-    return str(int(d.timestamp()))
-
-
 def _timestamp_custom(value, fmt="%Y-%m-%d", local=True, default=""):
     try:
         tz = NOW.tzinfo if local else None
@@ -66,18 +60,11 @@ def _timestamp_custom(value, fmt="%Y-%m-%d", local=True, default=""):
         return default
 
 
-def _timezone_custom(value, fmt="%Y-%m-%d", local=True, default=""):
-    return _timestamp_custom(value, fmt, local, default)
-
-
 def _from_json(value, default=None):
     try:
         return json.loads(value)
     except (TypeError, ValueError, json.JSONDecodeError):
         return default
-
-
-_RANDOM_COUNTER = itertools.count(1)
 
 
 def _bool_filter(value, default=False):
@@ -95,19 +82,12 @@ def _bool_filter(value, default=False):
     return bool(value)
 
 
-def _random_filter(sequence):
-    next(_RANDOM_COUNTER)
-    return next(_RANDOM_COUNTER)
-
-
 ENV = NativeEnvironment()
 ENV.filters.update(
     timestamp_custom=_timestamp_custom,
-    timezone_custom=_timezone_custom,
     to_json=lambda value: json.dumps(value, ensure_ascii=False, separators=(",", ":")),
     from_json=_from_json,
     bool=_bool_filter,
-    random=_random_filter,
     regex_replace=lambda value, find, repl="", ignorecase=False: re.sub(
         find, repl, str(value), flags=re.I if ignorecase else 0
     ),
@@ -156,14 +136,6 @@ def render_first_variables(script, marker: str, context: dict) -> dict:
     raise KeyError(marker)
 
 
-def render_result(script_name: str, result_name: str, context: dict):
-    for step in SCRIPTS[script_name]["sequence"]:
-        variables = step.get("variables") or {}
-        if result_name in variables:
-            return render(variables[result_name], context)
-    raise KeyError(result_name)
-
-
 def render_alarm_stop_result(context: dict):
     script = SCRIPTS["schedule_alarm_stop"]
     outcome = find_variable_template(script, "stop_outcome")
@@ -192,10 +164,6 @@ def services(value):
 
 def dump(value) -> str:
     return yaml.safe_dump(value, allow_unicode=True)
-
-
-def as_json(value):
-    return value if isinstance(value, dict) else json.loads(value)
 
 
 def find_variable_template(value, name: str, needle: str = ""):
@@ -315,258 +283,13 @@ class RestTransportTests(unittest.TestCase):
 
 
 class RequestContractTests(unittest.TestCase):
-    def _alarm_request(self, **fields):
-        context = {**BASE_CONTEXT, **fields}
-        context = render_first_variables(SCRIPTS["schedule_alarm_create"], "hour_num", context)
-        context = render_first_variables(SCRIPTS["schedule_alarm_create"], "create_request_json", context)
-        return as_json(context["create_request_json"])
-
-    def test_weekday_alarm_preserves_wall_time_timezone_and_repeat(self):
-        request = self._alarm_request(
-            hour="7", minute="30", period="", day="", repeat="По будням", name="Работа"
-        )
-        self.assertEqual(request["kind"], "SCHEDULE_KIND_ALARM")
-        self.assertEqual(request["repeat"], "REPEAT_KIND_WEEKDAYS")
-        self.assertEqual(request["timezone"], "Asia/Almaty")
-        self.assertEqual(request["at"], {"hour": 7, "minute": 30, "second": 0})
-        self.assertEqual(request["onceDate"], "")
-        self.assertEqual(request["label"], "Работа")
-        self.assertTrue(request["idempotencyKey"].startswith("ha:alarm:"))
-        self.assertIs(request["enabled"], True)
-
-    def test_daily_alarm_uses_daily_repeat(self):
-        request = self._alarm_request(
-            hour="6", minute="15", period="утра", day="", repeat="Каждый день", name=""
-        )
-        self.assertEqual(request["repeat"], "REPEAT_KIND_DAILY")
-        self.assertEqual(request["onceDate"], "")
-
-    def test_once_alarm_in_the_past_rolls_to_tomorrow(self):
-        request = self._alarm_request(
-            hour="5", minute="0", period="", day="", repeat="Однократно", name=""
-        )
-        self.assertEqual(request["repeat"], "REPEAT_KIND_ONCE")
-        self.assertEqual(request["onceDate"], "2026-10-30")
-
-    def test_once_alarm_tomorrow_keeps_requested_date(self):
-        request = self._alarm_request(
-            hour="7", minute="30", period="", day="завтра", repeat="Однократно", name=""
-        )
-        self.assertEqual(request["onceDate"], "2026-10-30")
-
-    def test_period_afternoon_converts_to_24_hour_clock(self):
-        request = self._alarm_request(
-            hour="8", minute="0", period="вечера", day="", repeat="Однократно", name=""
-        )
-        self.assertEqual(request["at"]["hour"], 20)
-
-    def test_reminder_is_once_only(self):
-        context = {**BASE_CONTEXT, "text": "проверить духовку", "hour": "9", "minute": "0", "period": "", "day": "завтра"}
-        context = render_first_variables(SCRIPTS["schedule_reminder_create"], "reminder_hour_num", context)
-        context = render_first_variables(SCRIPTS["schedule_reminder_create"], "reminder_request_json", context)
-        request = as_json(context["reminder_request_json"])
-        self.assertEqual(request["kind"], "SCHEDULE_KIND_REMINDER")
-        self.assertEqual(request["repeat"], "REPEAT_KIND_ONCE")
-        self.assertEqual(request["onceDate"], "2026-10-30")
-        self.assertEqual(request["label"], "проверить духовку")
-
-    def test_reminder_tomorrow_boundary_uses_tomorrow_date(self):
-        early = datetime(2026, 10, 29, 5, 0, 0, tzinfo=ZoneInfo("Asia/Almaty"))
-        context = {
-            **BASE_CONTEXT,
-            "text": "тестнапоминание проверить духовку",
-            "hour": "9",
-            "minute": "0",
-            "period": "",
-            "day": "завтра",
-            "now": lambda: early,
-        }
-        context = render_first_variables(SCRIPTS["schedule_reminder_create"], "reminder_hour_num", context)
-        context = render_first_variables(SCRIPTS["schedule_reminder_create"], "reminder_request_json", context)
-        request = as_json(context["reminder_request_json"])
-        self.assertEqual(request["onceDate"], "2026-10-30")
-        self.assertEqual(request["at"]["hour"], 9)
-
-    def test_timer_request_uses_int64_string_and_idempotency(self):
-        context = {
-            **BASE_CONTEXT,
-            "hours": "0",
-            "minutes": "10",
-            "seconds": "0",
-            "name": "пицца",
-        }
-        context = render_first_variables(SCRIPTS["schedule_timer_start"], "timer_total_seconds", context)
-        context = render_first_variables(SCRIPTS["schedule_timer_start"], "timer_request_json", context)
-        request = as_json(context["timer_request_json"])
-        self.assertEqual(request["label"], "пицца")
-        self.assertEqual(request["durationSeconds"], "600")
-        self.assertIsInstance(request["durationSeconds"], str)
-        self.assertTrue(request["idempotencyKey"].startswith("ha:timer:"))
-
-    def _key_template(self, script_name, field):
-        for step in SCRIPTS[script_name]["sequence"]:
-            variables = step.get("variables") or {}
-            if field in variables:
-                return variables[field]
-        raise KeyError(field)
-
-    def test_create_does_not_preempt_an_existing_ringing_alarm(self):
-        text = dump(SCRIPTS["schedule_alarm_create"])
-        self.assertNotIn("script.alarm_stop", text)
-        self.assertNotIn("script.schedule_alarm_stop", text)
 
     def test_no_template_uses_a_range_above_ha_sandbox_limit(self):
         for value in re.findall(r"range\(\s*0\s*,\s*(\d+)\s*\)", dump(SCRIPTS)):
             self.assertLessEqual(int(value), 100000)
 
-    def test_idempotency_fallback_is_unique_per_invocation(self):
-        cases = (
-            ("schedule_alarm_create", "alarm_idempotency_key", "ha:alarm:"),
-            ("schedule_timer_start", "timer_idempotency_key", "ha:timer:"),
-            ("schedule_reminder_create", "reminder_idempotency_key", "ha:reminder:"),
-        )
-        for script_name, field, prefix in cases:
-            with self.subTest(script=script_name):
-                template = self._key_template(script_name, field)
-                self.assertNotIn("context.id", template)
-                same_second = {**BASE_CONTEXT}
-                same_second.pop("context", None)
-                same_second["now"] = lambda: NOW
-                first = render(template, same_second)
-                second = render(template, same_second)
-                self.assertTrue(first.startswith(prefix))
-                self.assertTrue(second.startswith(prefix))
-                self.assertIn("20261029T060000000000", first)
-                self.assertNotEqual(first, second)
-
 
 class SpeechTruthTests(unittest.TestCase):
-    def _render_result(self, script_name, result_name, context):
-        for step in SCRIPTS[script_name]["sequence"]:
-            variables = step.get("variables") or {}
-            if result_name in variables:
-                return render(variables[result_name], context)
-        raise KeyError(result_name)
-
-    @staticmethod
-    def _ts(day_offset=0, hour=7, minute=30):
-        d = (NOW + timedelta(days=day_offset)).replace(hour=hour, minute=minute, second=0, microsecond=0)
-        return str(int(d.timestamp()))
-
-    def _created_speech(self, schedule, alarm_label="Работа"):
-        context = {
-            **BASE_CONTEXT,
-            "create_rpc": {"status": "ok", "code": "", "error_text": "", "data": {"schedule": schedule}},
-            "alarm_label": alarm_label,
-        }
-        context = render_variables(
-            SCRIPTS["schedule_alarm_create"], "created_due_hm", context
-        )
-        return render_result("schedule_alarm_create", "create_result", context)
-
-    def test_alarm_success_speech_reports_created_schedule(self):
-        schedule = {
-            "id": "s1",
-            "label": "Работа",
-            "nextDueUnix": ts_at(1, 7, 30),
-            "repeat": "REPEAT_KIND_WEEKDAYS",
-        }
-        result = self._created_speech(schedule)
-        self.assertIsInstance(result, dict)
-        self.assertEqual(result["status"], "ok")
-        self.assertIn("Готово.", result["text"])
-        self.assertIn("«Работа»", result["text"])
-        self.assertIn("07:30", result["text"])
-        self.assertIn("по будням", result["text"])
-        self.assertNotIn("29.10", result["text"])
-        self.assertNotIn("Будильник «", result["text"])
-        self.assertNotIn("Не удалось", result["text"])
-
-    def test_auto_label_is_not_repeated(self):
-        schedule = {
-            "id": "s2",
-            "label": "Будильник 10:52",
-            "nextDueUnix": ts_at(0, 10, 52),
-            "repeat": "REPEAT_KIND_ONCE",
-        }
-        text = self._created_speech(schedule, alarm_label="Будильник 10:52")["text"]
-        self.assertEqual(text, "Готово. Будильник на 10:52.")
-        self.assertNotIn("«", text)
-
-    def test_custom_label_starting_with_budilnik_is_preserved(self):
-        schedule = {
-            "id": "s3",
-            "label": "Будильник люкс",
-            "nextDueUnix": ts_at(0, 10, 52),
-            "repeat": "REPEAT_KIND_ONCE",
-        }
-        text = self._created_speech(schedule, alarm_label="Будильник люкс")["text"]
-        self.assertIn("«Будильник люкс»", text)
-
-    def test_tomorrow_and_far_dates_are_short_and_truthful(self):
-        tomorrow = (NOW.date() + timedelta(days=1)).strftime("%Y-%m-%d")
-        schedule = {
-            "id": "s4",
-            "label": "Будильник 09:00",
-            "nextDueUnix": ts_at(1, 9, 0),
-            "onceDate": tomorrow,
-            "repeat": "REPEAT_KIND_ONCE",
-        }
-        self.assertIn("завтра, 09:00", self._created_speech(schedule, "Будильник 09:00")["text"])
-        far = (NOW.date() + timedelta(days=2)).strftime("%Y-%m-%d")
-        schedule["onceDate"] = far
-        text = self._created_speech(schedule, "Будильник 09:00")["text"]
-        self.assertIn(f"{far[8:10]}.{far[5:7]}, 09:00", text)
-        self.assertNotIn("завтра", text)
-
-    def test_alarm_failure_speech_never_claims_success(self):
-        context = {
-            **BASE_CONTEXT,
-            "create_rpc": {
-                "status": "error",
-                "code": "unauthenticated",
-                "error_text": "Планировщик отклонил доступ.",
-                "data": {},
-            },
-            "alarm_label": "Работа",
-        }
-        result = render_result("schedule_alarm_create", "create_result", context)
-        self.assertEqual(result["status"], "error")
-        self.assertEqual(result["text"], "Планировщик отклонил доступ.")
-        self.assertNotIn("установлен", result["text"])
-
-    def test_empty_200_create_response_is_not_reported_as_success(self):
-        context = {
-            **BASE_CONTEXT,
-            "create_rpc": {"status": "ok", "code": "", "error_text": "", "data": {}},
-            "created_schedule": {},
-            "created_repeat_text": "",
-            "created_due_text": "",
-            "alarm_label": "Работа",
-        }
-        result = render_result("schedule_alarm_create", "create_result", context)
-        self.assertEqual(result["status"], "error")
-        self.assertIn("пустой ответ", result["text"])
-        self.assertNotIn("установлен", result["text"])
-
-    def test_timer_failure_speech_never_claims_timer_started(self):
-        context = {
-            **BASE_CONTEXT,
-            "timer_start_rpc": {
-                "status": "error",
-                "code": "unavailable",
-                "error_text": "Планировщик не отвечает.",
-                "data": {},
-            },
-            "created_timer": {},
-            "timer_label": "пицца",
-            "timer_duration": "600",
-            "timer_duration_text": "10 мин",
-        }
-        result = render_result("schedule_timer_start", "timer_result", context)
-        self.assertEqual(result["status"], "error")
-        self.assertNotIn("установлен", result["text"])
-
     def test_stop_and_snooze_use_scheduler_scripts(self):
         stop = dump(INTENTS["StationAlarmStop"])
         self.assertIn("script.schedule_alarm_stop", stop)
@@ -1041,166 +764,6 @@ class AlarmStopIdentityGuardTests(unittest.TestCase):
         self.assertEqual(rendered["stop_identity_reason"], "unknown_active_identity")
 
 
-class RelativeAlarmTemplateTests(unittest.TestCase):
-
-    @staticmethod
-    def _ha_value(value):
-        if isinstance(value, datetime):
-            return str(value)
-        return value
-
-    def _ha_variables(self, hours: float, minutes: float, now=None) -> dict:
-        now_value = now or NOW
-        context = {
-            "now": lambda: now_value,
-            "timedelta": timedelta,
-            "hours": hours,
-            "minutes": minutes,
-        }
-        rendered = dict(context)
-        step = SCRIPTS["schedule_alarm_create_relative"]["sequence"][0]
-        for name, value in step["variables"].items():
-            result = render(value, rendered) if isinstance(value, str) else value
-            rendered[name] = self._ha_value(result)
-        return rendered
-
-    def _service_step(self) -> dict:
-        return next(
-            step
-            for step in SCRIPTS["schedule_alarm_create_relative"]["sequence"]
-            if step.get("service") == "script.schedule_alarm_create"
-        )
-
-    def _service_data(self, variables: dict) -> dict:
-        data = self._service_step()["data"]
-        return {
-            key: render(data[key], variables)
-            for key in ("hour", "minute", "second", "day", "name")
-        }
-
-    def _guard_condition(self) -> str:
-        for step in SCRIPTS["schedule_alarm_create_relative"]["sequence"]:
-            if "if" not in step:
-                continue
-            for condition in step["if"]:
-                if condition.get("condition") == "template":
-                    return condition["value_template"]
-        raise AssertionError("relative alarm has no fail-closed guard")
-
-    def _is_rejected(self, variables: dict) -> bool:
-        return bool(render(self._guard_condition(), variables))
-
-    def _error_result(self, variables: dict) -> dict:
-        for step in SCRIPTS["schedule_alarm_create_relative"]["sequence"]:
-            if "if" not in step:
-                continue
-            for branch in step["if"]:
-                if branch.get("condition") != "template":
-                    continue
-                for then_step in step.get("then", []):
-                    value = (then_step.get("variables") or {}).get("relative_error")
-                    if value is not None:
-                        return render(value, variables)
-        raise AssertionError("relative alarm has no error result")
-
-    def test_variables_are_strings_not_datetimes(self) -> None:
-        variables = self._ha_variables(1, 30)
-        self.assertIsInstance(variables["relative_day"], str)
-        self.assertNotIn("relative_due", variables)
-        self.assertNotIn(".date()", json.dumps(
-            SCRIPTS["schedule_alarm_create_relative"], ensure_ascii=False
-        ))
-
-    def test_same_day_minutes(self) -> None:
-        data = self._service_data(self._ha_variables(1, 30))
-        self.assertEqual(
-            (int(data["hour"]), int(data["minute"]), int(data["second"]), data["day"]),
-            (7, 30, 0, ""),
-        )
-
-    def test_crossing_midnight_sets_tomorrow(self) -> None:
-        data = self._service_data(self._ha_variables(20, 0))
-        self.assertEqual(
-            (int(data["hour"]), int(data["minute"]), data["day"]), (2, 0, "завтра")
-        )
-
-    def test_zero_zero_is_an_error_not_a_one_minute_alarm(self) -> None:
-        variables = self._ha_variables(0, 0)
-        self.assertTrue(self._is_rejected(variables))
-        error = self._error_result(variables)
-        self.assertEqual(error["status"], "error")
-        self.assertEqual(error["text"], "Не понял, через сколько поставить будильник.")
-        self.assertEqual(error["label"], "")
-
-    def test_negative_or_fractional_minutes_are_rejected(self) -> None:
-        self.assertTrue(self._is_rejected(self._ha_variables(-1, 0)))
-        self.assertTrue(self._is_rejected(self._ha_variables(0, -5)))
-        self.assertTrue(self._is_rejected(self._ha_variables(0, 0.2)))
-        self.assertFalse(self._is_rejected(self._ha_variables(0, 1)))
-
-    def test_fractional_hours_become_minutes(self) -> None:
-        data = self._service_data(self._ha_variables(1.5, 0))
-        self.assertEqual(
-            (int(data["hour"]), int(data["minute"]), data["day"]), (7, 30, "")
-        )
-
-    def test_half_hour_is_thirty_minutes(self) -> None:
-        data = self._service_data(self._ha_variables(0, 30))
-        self.assertEqual((int(data["hour"]), int(data["minute"])), (6, 30))
-
-    def test_command_text_is_not_used_as_the_alarm_label(self) -> None:
-        for label in ("через час", "Будильник через час", "таймер на 5 минут"):
-            variables = self._ha_variables(1, 0)
-            variables.update(
-                {
-                    "name_text": label,
-                    "name_lower": label.lower(),
-                    "name_looks_like_command": True,
-                    "relative_label": "",
-                }
-            )
-            self.assertEqual(self._service_data(variables)["name"], "")
-        variables = self._ha_variables(1, 0)
-        variables.update(
-            {
-                "name_text": "Работа",
-                "name_lower": "работа",
-                "name_looks_like_command": False,
-                "relative_label": "Работа",
-            }
-        )
-        self.assertEqual(self._service_data(variables)["name"], "Работа")
-
-    def test_fields_teach_the_llm_tool_the_duration_semantics(self) -> None:
-        fields = SCRIPTS["schedule_alarm_create_relative"]["fields"]
-        for name in ("hours", "minutes", "name"):
-            self.assertIn(name, fields)
-            self.assertTrue(fields[name].get("description"), name)
-        self.assertIn("1.5", fields["hours"]["description"])
-        self.assertIn("greater than 0", fields["minutes"]["description"])
-        self.assertIn("Never pass the phrase", fields["name"]["description"])
-
-    def test_minimum_one_minute(self) -> None:
-        data = self._service_data(self._ha_variables(0, 1))
-        self.assertEqual((int(data["hour"]), int(data["minute"])), (6, 1))
-
-    def test_seconds_are_preserved(self) -> None:
-        now = NOW.replace(hour=12, minute=34, second=45)
-        data = self._service_data(self._ha_variables(0, 5, now=now))
-        self.assertEqual(
-            (int(data["hour"]), int(data["minute"]), int(data["second"]), data["day"]),
-            (12, 39, 45, ""),
-        )
-
-    def test_canonical_payload_uses_second(self) -> None:
-        payload = json.dumps(SCRIPTS["schedule_alarm_create"], ensure_ascii=False)
-        self.assertIn("'second': second_num | int", payload)
-
-    def test_second_field_is_owned_by_canonical_create(self) -> None:
-        create_fields = SCRIPTS["schedule_alarm_create"]["fields"]
-        self.assertIn("second", create_fields)
-        self.assertEqual(create_fields["second"].get("default"), 0)
-
 class MediaUrlReachabilityTests(unittest.TestCase):
 
     def test_local_media_uses_reachable_base(self) -> None:
@@ -1232,233 +795,8 @@ class MediaUrlReachabilityTests(unittest.TestCase):
         self.assertIn("initial: !secret station_base_url", inputs)
 
 
-class SchedulerVerificationTests(unittest.TestCase):
-    def test_update_speech_includes_repeat(self):
-        schedule = {
-            "id": "s1",
-            "label": "Работа",
-            "nextDueUnix": ts_at(0, 8, 45),
-            "repeat": "REPEAT_KIND_WEEKDAYS",
-        }
-        context = {
-            **BASE_CONTEXT,
-            "update_rpc": {
-                "status": "ok",
-                "code": "",
-                "error_text": "",
-                "data": {"schedule": schedule},
-            },
-        }
-        context = render_variables(
-            SCRIPTS["schedule_alarm_update"], "updated_due_hm", context
-        )
-        result = render_result("schedule_alarm_update", "update_result", context)
-        self.assertEqual(result["status"], "ok")
-        self.assertIn("08:45", result["text"])
-        self.assertIn("по будням", result["text"])
-        self.assertIn("Готово.", result["text"])
-
-    def test_disabled_alarm_stays_disabled_when_protojson_omits_enabled(self):
-        template = find_variable_template(
-            SCRIPTS["schedule_alarm_update"], "update_request_json"
-        )
-        self.assertIsNotNone(template)
-        disabled_schedule = {
-            "id": "s1",
-            "label": "Работа",
-            "kind": "SCHEDULE_KIND_ALARM",
-            "timezone": "Asia/Almaty",
-            "at": {"hour": 7, "minute": 30, "second": 0},
-            "repeat": "REPEAT_KIND_DAILY",
-            "weekdays": [],
-            "payloadJson": "{}",
-            "revision": "4",
-        }
-        request = as_json(
-            render(
-                template,
-                {
-                    **BASE_CONTEXT,
-                    "update_target": {"status": "ok", "schedule": disabled_schedule},
-                    "update_adjusted_hour": 8,
-                    "update_once_date": "2026-10-30",
-                    "minute": "45",
-                },
-            )
-        )
-        self.assertIs(request["schedule"]["enabled"], False)
-
-    def _set_all_result(self, total, matched_states, flag=True):
-        template = find_variable_template(
-            SCRIPTS["schedule_alarm_set_enabled"], "set_all_result", "Изменено"
-        )
-        self.assertIsNotNone(template)
-        rows = [{"id": f"s{i}"} for i in range(total)]
-        after = [
-            {"id": f"s{i}", "enabled": enabled}
-            for i, enabled in enumerate(matched_states)
-        ]
-        context = {
-            **BASE_CONTEXT,
-            "set_all_rows": rows,
-            "set_all_total": total,
-            "set_enabled_flag": flag,
-            "set_after_list": {"status": "ok", "schedules": after},
-        }
-        matched_template = find_variable_template(
-            SCRIPTS["schedule_alarm_set_enabled"], "set_all_matched"
-        )
-        context["set_all_matched"] = render(matched_template, context)
-        return render(template, context)
-
-    def test_enable_all_success_is_not_inverted(self):
-        result = self._set_all_result(2, [True, True], flag=True)
-        self.assertEqual(result["status"], "ok")
-        self.assertIn("Все будильники включены", result["text"])
-
-    def test_enable_all_total_failure_is_not_false_success(self):
-        result = self._set_all_result(2, [False, False], flag=True)
-        self.assertEqual(result["status"], "error")
-        self.assertIn("Изменено 0 из 2", result["text"])
-
-    def test_enable_all_partial_failure_reports_real_count(self):
-        result = self._set_all_result(3, [True, False, False], flag=True)
-        self.assertEqual(result["status"], "error")
-        self.assertIn("Изменено 1 из 3", result["text"])
-        self.assertIn("не удалось изменить 2", result["text"])
-
-    def test_disable_all_success_and_partial_failure(self):
-        success = self._set_all_result(2, [False, False], flag=False)
-        self.assertEqual(success["status"], "ok")
-        self.assertIn("Все будильники выключены", success["text"])
-        partial = self._set_all_result(2, [False, True], flag=False)
-        self.assertEqual(partial["status"], "error")
-        self.assertIn("Изменено 1 из 2", partial["text"])
-
-
-class ResolutionTests(unittest.TestCase):
-    def _resolve(self, query, schedules, kind="SCHEDULE_KIND_ALARM"):
-        context = {
-            **BASE_CONTEXT,
-            "query": query,
-            "kind": kind,
-            "include_disabled": True,
-            "resolve_list": {"status": "ok", "schedules": schedules, "code": "", "error_text": ""},
-        }
-        for step in SCRIPTS["scheduler_resolve_schedule"]["sequence"]:
-            variables = step.get("variables") or {}
-            for name, value in variables.items():
-                context[name] = render(value, context) if isinstance(value, str) else value
-        return context
-
-    def test_exact_label_wins(self):
-        context = self._resolve(
-            "Работа",
-            [
-                {"id": "s1", "label": "Работа", "nextDueUnix": "1761733200"},
-                {"id": "s2", "label": "Работа 2", "nextDueUnix": "1761736800"},
-            ],
-        )
-        self.assertEqual(context["resolve_status"], "ok")
-        self.assertEqual(context["resolve_result"]["schedule"]["id"], "s1")
-
-    def test_partial_label_with_multiple_matches_is_ambiguous(self):
-        context = self._resolve(
-            "работ",
-            [
-                {"id": "s1", "label": "Работа", "nextDueUnix": "1761733200"},
-                {"id": "s2", "label": "Работа 2", "nextDueUnix": "1761736800"},
-            ],
-        )
-        self.assertEqual(context["resolve_status"], "ambiguous")
-        self.assertEqual(context["resolve_result"]["count"], 2)
-
-    def test_empty_query_with_multiple_schedules_is_not_destructive(self):
-        context = self._resolve(
-            "",
-            [
-                {"id": "s1", "label": "Работа", "nextDueUnix": "1761733200"},
-                {"id": "s2", "label": "Спорт", "nextDueUnix": "1761736800"},
-            ],
-        )
-        self.assertEqual(context["resolve_status"], "ambiguous")
-
-    def test_time_query_matches_next_due_clock(self):
-        context = self._resolve(
-            "06:01",
-            [{"id": "s1", "label": "Работа", "nextDueUnix": "1761699660"}],
-        )
-        self.assertEqual(context["resolve_status"], "ok")
-        self.assertEqual(context["resolve_result"]["schedule"]["id"], "s1")
-
-    def test_no_match_is_not_guessed(self):
-        context = self._resolve("нет такого", [{"id": "s1", "label": "Работа", "nextDueUnix": "1761733200"}])
-        self.assertEqual(context["resolve_status"], "not_found")
-        self.assertEqual(context["resolve_result"]["schedule"], {})
-
-    def test_reminder_delete_single_and_ambiguous_resolution(self):
-        single = self._resolve(
-            "духов",
-            [{"id": "r1", "label": "проверить духовку", "nextDueUnix": "1761733200"}],
-            kind="SCHEDULE_KIND_REMINDER",
-        )
-        self.assertEqual(single["resolve_status"], "ok")
-        self.assertEqual(single["resolve_result"]["schedule"]["id"], "r1")
-        ambiguous = self._resolve(
-            "тест",
-            [
-                {"id": "r1", "label": "тестнапоминание один", "nextDueUnix": "1761733200"},
-                {"id": "r2", "label": "тестнапоминание два", "nextDueUnix": "1761736800"},
-            ],
-            kind="SCHEDULE_KIND_REMINDER",
-        )
-        self.assertEqual(ambiguous["resolve_status"], "ambiguous")
-        self.assertEqual(ambiguous["resolve_result"]["count"], 2)
-
-    def test_reminder_delete_all_result_and_partial_failure(self):
-        template = find_variable_template(
-            SCRIPTS["schedule_reminder_delete"], "reminder_delete_result", "Все напоминания"
-        )
-        self.assertIsNotNone(template)
-        success = render(
-            template,
-            {
-                **BASE_CONTEXT,
-                "reminder_delete_after": {"status": "ok", "schedules": []},
-                "reminder_delete_remaining": 0,
-            },
-        )
-        self.assertEqual(success["status"], "ok")
-        self.assertIn("Все напоминания удалены", success["text"])
-        partial = render(
-            template,
-            {
-                **BASE_CONTEXT,
-                "reminder_delete_after": {"status": "ok", "schedules": [{"id": "r1"}]},
-                "reminder_delete_remaining": 1,
-            },
-        )
-        self.assertEqual(partial["status"], "error")
-        self.assertIn("Не удалось удалить 1", partial["text"])
-
 class SingleWriterTests(unittest.TestCase):
-    CANONICAL = (
-        "schedule_alarm_create",
-        "schedule_alarm_status",
-        "schedule_alarm_set_enabled",
-        "schedule_alarm_delete",
-        "schedule_alarm_update",
-        "schedule_alarm_stop",
-        "schedule_alarm_snooze",
-        "schedule_timer_start",
-        "schedule_timer_status",
-        "schedule_timer_cancel",
-        "schedule_timer_pause",
-        "schedule_timer_resume",
-        "schedule_reminder_create",
-        "schedule_reminder_delete",
-        "schedule_reminder_status",
-    )
+    CANONICAL = ("schedule_alarm_stop", "schedule_alarm_snooze")
 
     def test_canonical_scripts_do_not_write_legacy_todo_or_timer_helpers(self):
         for name in self.CANONICAL:

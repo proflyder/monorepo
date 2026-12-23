@@ -6,13 +6,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 `CS` = `solutions/ha-config-sync/crates/ha-config-sync/src`. Home Assistant (HA) source was read at tag 2026.10.4;
 `docs/STATE.md` names 2026.11.0 as the running version.
 
-## VOI1-13. About 1,080 lines of schedule scripts have no caller
-
-- P2, dead-code, size M
-- Where: `HV/scripts.yaml:427`, `:1920`, `:1966`, `:2201-2740`, `:2866-3287`, `HV/README.md` ("remain for Android and sound")
-- Problem: Time phrases now go to the assistant and the mcp-gateway tools, but 18 scripts for creating, listing, changing and deleting alarms, timers and reminders remain, plus `alarm_announce`. They are a second implementation of the scheduler client that has to be tested, and they have their own faults: moving a one-shot alarm resets its date to today or tomorrow, and an auto label such as «Будильник 07:00» stays after a move to 08:00. The README says Android needs them, but the Android project does not mention any of them.
-- Fix: Delete the scripts, their tests, the deny-list patterns and the README sentence. Keep `scheduler_rpc`, `scheduler_list`, `scheduler_active_alarm`, `scheduler_confirm_ring_stopped`, and the stop and snooze scripts. M
-
 ## VOI1-15. A pending late answer is lost when voice-proxy restarts or gets one bad reply
 
 - P3, design, size M

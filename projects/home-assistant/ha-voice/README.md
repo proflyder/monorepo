@@ -350,8 +350,7 @@ Voice operations:
 - Create: the assistant through the mcp-gateway time tools (`alarm_set`,
   `timer_set`, `reminder_set`), which call `CreateSchedule`/`StartTimer` with
   `kind`, the IANA timezone from `MCP_TIMEZONE`, local `WallTime` and
-  `REPEAT_KIND_*`. The HA `schedule_*` scripts remain for Android and sound but
-  are hidden from the assistant (`deny_tools`).
+  `REPEAT_KIND_*`. HA has no scripts for this.
 - List, update, cancel, delete: `alarm_list`, `alarm_update`, `alarm_cancel`,
   `alarm_delete`, `timer_list`, `timer_cancel`.
 - Snooze: `SnoozeSchedule` (9 minutes); the scheduler sets STOP plus a delayed
