@@ -4,22 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths starting with `P/` are under `projects/station/pulsar/`, paths starting with `G/` are under `projects/station/ble-gateway/crates/ble-gateway/src/`.
 
-## STA3-02. BLE Wi-Fi recovery can advertise without a GATT service
-
-- P2, bug, size M
-- Where: `G/gatt.rs:390`, `G/gatt.rs:298`, `G/gatt.rs:317`
-- Problem: `export_gatt` stores `status = Some(...)` before `register_application(...).await?`. If BlueZ rejects or times out that call, the next `enable()` sees `Some`, skips the export, registers only the advertisement and sets `advertising = true`. The phone then finds the station but no Wi-Fi service, until something calls `disable()`. `disable()` does not repair the first failure either, because it returns early while `advertising` is false.
-- Evidence: confirmed by reading `enable`, `export_gatt`, `disable` and `unregister_gatt`; the failure was not reproduced on BlueZ. A `bluetoothd` restart probably gives a similar state, since `advertising` stays true and nothing registers again (`plausible`).
-- Fix: Store `status` only after registration succeeds, remove the exported objects on error, and reset the state when the `org.bluez` name owner changes. M
-
-## STA3-03. Four mute presses and the HA Bluetooth intents drive two Bluetooth managers
-
-- P2, design, size M
-- Where: `G/button.rs:188`, `G/bluetooth.rs:98`, `G/bluetooth.rs:216`, `G/gateway.rs:46`, `P/satellite/crates/pulsar-hw/src/input.rs:461`, `P/README.md:402`, `projects/home-assistant/ha-voice/intent_scripts.yaml:98`
-- Problem: Pulsar opens its two-minute pairing window on four quick mute presses, and the gateway toggles its own classic Bluetooth mode on the same gesture. The gateway starts `S53bluealsa-aplay`, the stock player Pulsar stops when it takes over Bluetooth output, and clears pairable and discoverable after 90 s, inside Pulsar's window. A second gesture makes the gateway disconnect every Bluetooth device. The HA intents "turn Bluetooth on/off" use the gateway path too.
-- Evidence: both handlers and their timings are confirmed in code. The conflict on the device is `plausible`: it needs a live check with both programs reading the button.
-- Fix: Make Pulsar the only owner of classic Bluetooth. Remove `ClassicBluetooth`, `Decision(4)` and `/bluetooth/*` from the gateway, and point the HA intents at the Pulsar switch. M
-
 ## STA3-08. The installer copies wake word models without their thresholds
 
 - P3, bug, size S

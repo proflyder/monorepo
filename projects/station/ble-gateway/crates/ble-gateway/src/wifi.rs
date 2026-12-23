@@ -256,10 +256,6 @@ impl WpaClient {
         self.expect_ok("SAVE_CONFIG").await
     }
 
-    pub async fn reconnect(&self) -> Result<(), WpaError> {
-        self.expect_ok("RECONNECT").await
-    }
-
     pub async fn test_wpa(&self) -> Result<String, WpaError> {
         let id = self.add_network().await?;
         let result = async {

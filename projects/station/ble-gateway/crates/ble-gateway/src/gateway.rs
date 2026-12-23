@@ -12,11 +12,10 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use zbus::Connection;
 
-use crate::bluetooth::{BlueZAdapter, ClassicBluetooth};
 use crate::cli::Config;
 use crate::control;
 use crate::credentials::Credentials;
-use crate::gatt::Ble;
+use crate::gatt::{Ble, BluezBus};
 use crate::status::Status;
 use crate::wifi::{WpaClient, validate_wifi};
 
@@ -28,7 +27,6 @@ pub struct Timings {
     pub wifi_poll_interval: Duration,
     pub wifi_post_connect_delay: Duration,
     pub manual_window: Duration,
-    pub bluetooth_window: Duration,
     pub hold_window: Duration,
     pub press_max: Duration,
     pub press_group: Duration,
@@ -43,7 +41,6 @@ impl Default for Timings {
             wifi_poll_interval: Duration::from_millis(500),
             wifi_post_connect_delay: Duration::from_secs(3),
             manual_window: Duration::from_secs(15 * 60),
-            bluetooth_window: Duration::from_secs(90),
             hold_window: Duration::from_secs(5),
             press_max: Duration::from_millis(400),
             press_group: Duration::from_millis(1500),
@@ -58,13 +55,11 @@ pub struct Gateway {
     token: Secret,
     pub(crate) credentials: Arc<Credentials>,
     pub(crate) ble: Ble,
-    pub(crate) bluetooth: Arc<ClassicBluetooth>,
     status_tx: watch::Sender<Status>,
     manual_until: Mutex<Option<Instant>>,
     disconnected_since: Mutex<Option<Instant>>,
     pub(crate) applying: AtomicBool,
     ble_lock: AsyncMutex<()>,
-    bluetooth_lock: AsyncMutex<()>,
     commit_lock: AsyncMutex<()>,
 }
 
@@ -75,7 +70,6 @@ impl Gateway {
         token: Secret,
         credentials: Arc<Credentials>,
         ble: Ble,
-        bluetooth: Arc<ClassicBluetooth>,
         wpa: WpaClient,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -85,13 +79,11 @@ impl Gateway {
             token,
             credentials,
             ble,
-            bluetooth,
             status_tx: watch::channel(Status::Idle).0,
             manual_until: Mutex::new(None),
             disconnected_since: Mutex::new(None),
             applying: AtomicBool::new(false),
             ble_lock: AsyncMutex::new(()),
-            bluetooth_lock: AsyncMutex::new(()),
             commit_lock: AsyncMutex::new(()),
         })
     }
@@ -103,27 +95,21 @@ impl Gateway {
     ) -> anyhow::Result<Arc<Self>> {
         let credentials = Arc::new(Credentials::default());
         let (commit, receiver) = mpsc::channel(8);
-        let ble = Ble::new(credentials.clone(), commit);
+        let connection = Connection::system().await.context("system D-Bus")?;
+        let ble = Ble::new(Arc::new(BluezBus::new(
+            connection.clone(),
+            credentials.clone(),
+            commit,
+        )));
         let wpa = WpaClient::new(&config.wpa_ctrl);
-        let adapter = Arc::new(BlueZAdapter::new());
-        let timings = Timings::default();
-        let bluetooth = Arc::new(ClassicBluetooth::new(
-            adapter.clone(),
-            wpa.clone(),
-            timings.bluetooth_window,
-        ));
         let gateway = Self::new(
             config.clone(),
-            timings,
+            Timings::default(),
             token,
             credentials,
             ble,
-            bluetooth,
             wpa,
         );
-        let connection = Connection::system().await.context("system D-Bus")?;
-        adapter.set_connection(connection.clone());
-        gateway.ble.set_connection(connection.clone());
         if let Err(error) = connection
             .request_name_with_flags(
                 "com.station.gateway",
@@ -201,6 +187,13 @@ impl Gateway {
         self.set_status(Status::Idle);
     }
 
+    async fn forget_ble_after_bluez_restart(&self) {
+        let _guard = self.ble_lock.lock().await;
+        if self.ble.forget_after_bluez_restart().await {
+            warn!("BlueZ restarted; BLE registration dropped");
+        }
+    }
+
     async fn set_manual(&self, open: bool) {
         match self.manual_until.lock() {
             Ok(mut until) => *until = open.then(|| Instant::now() + self.timings.manual_window),
@@ -225,21 +218,6 @@ impl Gateway {
 
     pub async fn toggle_manual(&self) {
         self.set_manual(!self.is_manual()).await;
-    }
-
-    pub async fn toggle_bluetooth(&self) {
-        let _guard = self.bluetooth_lock.lock().await;
-        self.bluetooth.toggle().await;
-    }
-
-    pub async fn enable_bluetooth(&self) {
-        let _guard = self.bluetooth_lock.lock().await;
-        self.bluetooth.enable().await;
-    }
-
-    pub async fn disable_bluetooth(&self) {
-        let _guard = self.bluetooth_lock.lock().await;
-        self.bluetooth.disable().await;
     }
 
     pub async fn handle_commit(self: &Arc<Self>, value: &[u8]) {
@@ -318,21 +296,16 @@ impl Gateway {
                 () = shutdown.cancelled() => return,
                 _ = ticker.tick() => {}
             }
+            self.forget_ble_after_bluez_restart().await;
             if !self.cfg.auto_wifi || self.applying.load(Ordering::SeqCst) {
                 continue;
             }
-            let state = self.wpa.state().await;
-            if state == "COMPLETED" {
-                match self.disconnected_since.lock() {
-                    Ok(mut since) => *since = None,
-                    Err(error) => warn!(%error, "disconnect timer lock poisoned"),
-                }
-                if self.ble.advertising() && !self.is_manual() {
-                    self.disable_ble().await;
-                }
-                continue;
-            }
+            let connected = self.wpa.state().await == "COMPLETED";
             let down = match self.disconnected_since.lock() {
+                Ok(mut since) if connected => {
+                    *since = None;
+                    false
+                }
                 Ok(mut since) => {
                     since.get_or_insert_with(Instant::now).elapsed()
                         >= self.timings.disconnect_threshold
@@ -342,9 +315,12 @@ impl Gateway {
                     false
                 }
             };
-            if down
+            let manual = self.is_manual();
+            if connected && !manual && self.ble.advertising() {
+                self.disable_ble().await;
+            }
+            if (down || manual)
                 && !self.ble.advertising()
-                && !self.is_manual()
                 && let Err(error) = self.enable_ble().await
             {
                 warn!(%error, "auto enable BLE");
@@ -571,11 +547,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn manual_window_toggles_ble_without_a_bus() {
+    async fn an_open_window_survives_a_bluez_restart() {
+        let context = TestGateway::new_auto("bluez-restart", Duration::from_millis(5), |_| {
+            "wpa_state=COMPLETED".to_string()
+        });
+        let gateway = context.gateway.clone();
+        gateway.open_manual().await;
+        assert_eq!(context.bluez.take_calls(), ["publish", "advertise"]);
+        context.bluez.restart();
+        let shutdown = CancellationToken::new();
+        let auto = tokio::spawn(gateway.clone().auto_loop(shutdown.clone()));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !context.bluez.calls().contains(&"advertise") {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("BLE not registered again");
+        assert_eq!(
+            context.bluez.take_calls(),
+            ["stop advertising", "withdraw", "publish", "advertise"]
+        );
+        shutdown.cancel();
+        auto.await.expect("auto loop");
+    }
+
+    #[tokio::test]
+    async fn manual_window_toggles_ble() {
         let context = TestGateway::new("manual", |_| "OK".to_string());
         let gateway = &context.gateway;
         gateway.open_manual().await;
         assert!(gateway.is_manual());
+        assert_eq!(gateway.status(), Status::Ready);
         gateway.close_manual().await;
         assert!(!gateway.is_manual());
         assert_eq!(gateway.status(), Status::Idle);

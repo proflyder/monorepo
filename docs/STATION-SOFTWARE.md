@@ -102,7 +102,7 @@ client, button, auto mode:
 [`projects/station/ble-gateway/README.md`](../projects/station/ble-gateway/README.md)).
 The egress guard allows the private LAN; public WAN and Yandex are closed. If
 the new network fails the gateway restores the previous profile; if Wi-Fi is
-lost after the Bluetooth window closes, the gateway stays as the emergency
+lost after the setup window closes, the gateway stays as the emergency
 channel. There is no QR/DPP provisioning. Network loss diagnostics:
 `projects/station/scripts/NETWORK-DIAGNOSTIC.md`.
 
