@@ -11,7 +11,6 @@ python3 -m pip install -r requirements-test.txt
 mise run test          # hermetic, no network or station; the gate
 mise run test <unit>   # one CI unit (list: mise run units)
 mise run test:bazel    # bazel test //...
-mise run coverage      # reports/TEST-COVERAGE.md, not in Git
 mise run test:e2e      # live HA/BLE, read-only; needs tokens
 mise run check         # pre-push: test + audit + Gitleaks
 ```

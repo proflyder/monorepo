@@ -18,13 +18,6 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Problem: `<<< "$x"` is consumed one character at a time, so the lexer then sees `<< "$x"` as a heredoc with the tag `$x` and swallows the rest of the file. In YAML `run:` blocks indentation is replaced by spaces, so an `<<EOF` terminator never matches. Comments after either construct pass pre-commit, pre-push and `ci-ok`.
 - Fix: S. Skip `<<<` as one token, strip the block indentation before matching terminators, add both cases to the tests, then remove the comments that appear.
 
-## CI1-19. `mise run coverage` crashes without a private nested checkout and prints fixed results
-
-- P3, bug, size S
-- Where: `platform/quality/report_coverage.py:37`, `platform/quality/report_coverage.py:151`, `platform/quality/coverage.sh:11`
-- Problem: The script reads `projects/station/resources/quasar-connect-bot/tests/test_pairing.py` unconditionally. That directory is not in Git, so a clean clone or worktree gets an error after the full test run; `run-tests.sh` skips the same suite when it is absent. The report also contains E2E results as constants ("3/3 passed", dated 2026-10-26) and percentages that are assigned weights, not measurements.
-- Fix: S. Guard the read and drop the fixed results. Deleting the task is reasonable if nobody reads the report.
-
 ## CI1-20. `home-deploy` is built and pushed to the same tag by every image job
 
 - P3, design, size S

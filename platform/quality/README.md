@@ -1,7 +1,7 @@
 # Repository checks
 
 Shared syntax and security checks, the publication audit, the no-comments rule
-(`no_comments.mjs`) and the `mise run test` / `mise run coverage` aggregators.
+(`no_comments.mjs`) and the `mise run test` aggregator.
 Component tests live next to their code, E2E inside projects. Commands and
 rules: [TESTING.md](../../docs/TESTING.md).
 
@@ -12,5 +12,4 @@ rules: [TESTING.md](../../docs/TESTING.md).
   Flux directories. Every namespaced resource in
   `projects/home/kubernetes/*/manifests` without `targetNamespace` must set
   `metadata.namespace`; fixtures are in `testdata/kustomize/`.
-- `coverage.sh` rebuilds `reports/TEST-COVERAGE.md` (not in Git).
 - Checks here and in `platform/ci/` are Node ESM without npm (`mise run test:ci`).
