@@ -139,14 +139,10 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
     if (unit.deployImages.length && unit.deployBuilder !== "bazel") {
       problems.push(`${prefix}: unknown deploy.builder '${unit.deployBuilder}'`);
     }
-    const attestImages = [...unit.deployImages];
-    if (!attestImages.includes("home-deploy")) {
-      attestImages.push("home-deploy");
-    }
-    if (attestImages.length > MAX_UNIT_IMAGES) {
+    if (unit.deployImages.length > MAX_UNIT_IMAGES) {
       problems.push(
-        `${prefix}: ${attestImages.length} attested images (including ` +
-          `home-deploy) exceed the ${MAX_UNIT_IMAGES} attestation steps in _unit-publish.yml`,
+        `${prefix}: ${unit.deployImages.length} images exceed the ` +
+          `${MAX_UNIT_IMAGES} attestation steps in _unit-publish.yml`,
       );
     }
     if (unit.rollbackKind) {

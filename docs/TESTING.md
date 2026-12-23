@@ -333,7 +333,8 @@ Traps in the CI scripts:
   `SHA256SUMS` holds names relative to that directory.
 - `build-images.sh` builds `home-deploy` for the same platform as the images to
   keep one Bazel analysis, and `push-image.sh` compares the pushed digest with
-  the built one.
+  the built one. The `home-deploy` image itself is published only by unit
+  `scheduler`.
 
 ### Required check and release
 

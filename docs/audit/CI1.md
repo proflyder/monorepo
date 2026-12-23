@@ -18,13 +18,6 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Problem: `<<< "$x"` is consumed one character at a time, so the lexer then sees `<< "$x"` as a heredoc with the tag `$x` and swallows the rest of the file. In YAML `run:` blocks indentation is replaced by spaces, so an `<<EOF` terminator never matches. Comments after either construct pass pre-commit, pre-push and `ci-ok`.
 - Fix: S. Skip `<<<` as one token, strip the block indentation before matching terminators, add both cases to the tests, then remove the comments that appear.
 
-## CI1-20. `home-deploy` is built and pushed to the same tag by every image job
-
-- P3, design, size S
-- Where: `platform/ci/build-images.sh:125`, `platform/ci/affected.mjs:2309`, `platform/ci/units.mjs:195`
-- Problem: Each job of the `images` matrix also builds `home-deploy` and pushes it to the same `1.0.<N>` tag. A merge that affects ten units does that ten times in parallel. The reason in the script, that deployment extracts the binary, no longer applies, because Flux does the deploy.
-- Fix: S. Publish it only from the `scheduler` unit, which already owns it, and make sure `platform/deploy-rs/**` selects that unit.
-
 ## CI1-22. VPN steps are copied between two workflows
 
 - P3, workaround, size M

@@ -57,8 +57,8 @@ the instance's pinned session «Колонка» ("Speaker").
 ## Images and CI
 
 Unit `voice-runtime` (`platform/ci/units.mjs`) builds the Bazel images
-`voice-proxy`, `health-exporter` and `home-deploy` (map
-`deploy.bazel_images`). `deploy-home` only pins verified digests. Flux
+`voice-proxy` and `health-exporter` (map `deploy.bazel_images`); the hook's
+`home-deploy` image comes from unit `scheduler`. `deploy-home` only pins verified digests. Flux
 (`HelmRelease/runtime`) upgrades the release; a post-upgrade hook checks
 Assist through `conversation.assistant` (`home-deploy assist-smoke`) and rolls
 back to the previous revision on failure. A build with no new digests does not

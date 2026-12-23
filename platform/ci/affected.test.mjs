@@ -843,13 +843,12 @@ test("deploy: a runtime chart change deploys the voice runtime with per-image pa
   const result = routeReal(["projects/home-assistant/deploy/chart/templates/voice-proxy.yaml"]);
   const entries = affected.deployEntries(result, config);
   assert.deepEqual(entries.map((entry) => entry.id), ["voice-runtime"]);
-  assert.equal(entries[0].images, "voice-proxy health-exporter home-deploy");
+  assert.equal(entries[0].images, "voice-proxy health-exporter");
   assert.equal(entries[0].builder, "bazel");
   assert.equal(entries[0].target_root, "");
   assert.deepEqual(JSON.parse(entries[0].bazel_images), {
     "voice-proxy": "//solutions/voice-proxy",
     "health-exporter": "//projects/home-assistant/deploy/health-exporter",
-    "home-deploy": "//projects/home/kubernetes/scheduler",
   });
 });
 
@@ -2481,6 +2480,16 @@ test("release: a missing base publishes every native unit and every image", asyn
     JSON.parse(outputs.deploy_units).map((entry) => entry.id),
     computed.config.units.filter((unit) => unit.deployImages.length).map((unit) => unit.id),
   );
+});
+
+test("real repo: home-deploy is published by one unit, which its sources select", () => {
+  const config = affected.loadConfig();
+  const publishers = config.units.filter((unit) =>
+    JSON.parse(affected.deployImageFields(unit).image_list).includes("home-deploy"),
+  );
+  assert.deepEqual(publishers.map((unit) => unit.id), ["scheduler"]);
+  const result = routeReal(["platform/deploy-rs/src/main.rs"]);
+  assert.ok(affected.deployEntries(result, config).some((entry) => entry.id === "scheduler"));
 });
 
 test("real repo: the shared image definitions build the scheduler and ha-bridge images", () => {

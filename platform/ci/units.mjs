@@ -911,9 +911,8 @@ export const config = {
         bazel_images: {
           "voice-proxy": "//solutions/voice-proxy",
           "health-exporter": "//projects/home-assistant/deploy/health-exporter",
-          "home-deploy": "//projects/home/kubernetes/scheduler",
         },
-        images: ["voice-proxy", "health-exporter", "home-deploy"],
+        images: ["voice-proxy", "health-exporter"],
         workloads: ["voice-proxy"],
         namespace: "home-assistant",
       },

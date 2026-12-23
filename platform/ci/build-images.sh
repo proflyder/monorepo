@@ -121,24 +121,3 @@ for image in "${image_list[@]}"; do
   fi
   build_bazel_image "$image" "${image_root#//}" "$image_root"
 done
-
-if [[ "$push" == "true" ]]; then
-  has_home_deploy=false
-  for image in "${image_list[@]}"; do
-    if [[ "$image" == "home-deploy" ]]; then
-      has_home_deploy=true
-    fi
-  done
-  if [[ "$has_home_deploy" == "false" ]]; then
-    target_root="//projects/home/kubernetes/scheduler"
-    package="${target_root#//}"
-    bazel build "${target_root}:home-deploy_image" \
-      --platforms=//platform/bazel:linux_amd64
-    layout="bazel-bin/${package}/home-deploy_image"
-    digest=$("$HOME_DEPLOY" oci digest "$layout")
-    repo="${REGISTRY}/home-deploy"
-    push_bazel_image home-deploy "${target_root}:home-deploy_push" "$digest" "$repo"
-  else
-    summary "- \`home-deploy\`: already built with the unit"
-  fi
-fi

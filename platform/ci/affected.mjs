@@ -2310,14 +2310,10 @@ export function deployImageFields(unit) {
       bazel_images: "{}",
     };
   }
-  const imageList = [...unit.deployImages];
-  if (!imageList.includes("home-deploy")) {
-    imageList.push("home-deploy");
-  }
   return {
     images: space(unit.deployImages),
-    image_list: JSON.stringify(imageList),
-    image_count: imageList.length,
+    image_list: JSON.stringify(unit.deployImages),
+    image_count: unit.deployImages.length,
     builder: unit.deployBuilder,
     target_root: unit.deployTargetRoot,
     bazel_images: JSON.stringify(unit.deployBazelImages),
