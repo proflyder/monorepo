@@ -11,6 +11,7 @@ Only current operational documents. History lives in Git. Secrets live only in
 | [`OPERATIONS.md`](OPERATIONS.md) | daily commands and rollbacks |
 | [`NETWORK.md`](NETWORK.md) | public LAN and port layout; real addresses in `secrets/NETWORK.md` |
 | [`PENDING.md`](PENDING.md) | open work, P1 to P3 |
+| [`AUDIT.md`](AUDIT.md) | open audit findings by module, with severity and order |
 
 ## Operations
 
@@ -48,7 +49,8 @@ Only current operational documents. History lives in Git. Secrets live only in
    runbooks, hardware facts, traps. No restating code.
 2. Facts go to `STATE.md`, open work to `PENDING.md`, commands to
    `OPERATIONS.md`, decisions to `DECISIONS.md`.
-3. No diaries, finished plans or one-off audits. Link to the owner of a fact
+3. No diaries, finished plans or one-off audits; open audit findings live in
+   `AUDIT.md` and `audit/` until they are fixed. Link to the owner of a fact
    instead of copying it.
 4. Public docs use example addresses `192.0.2.x`; real ones live in `secrets/`.
 5. Before publishing: `mise run test` and the private-data check in

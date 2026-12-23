@@ -128,10 +128,11 @@ service works is in its module README.
   `projects/station/pulsar/RICARDO.md`.
 - Local endpointing: key `local_endpointing=` in `state.conf`, on by default,
   survives update, rollback and reboot (`OPERATIONS.md`).
-- Wake word «Рикардо»: since 2026-12-18 model v32 (a stopgap ensemble of v28
-  and the v29 recipe in one tflite), cutoff 0.88, window 8, wake event recording
-  on; live acceptance of v32 not done. Pulsar CPU 39.4 % of one core versus
-  38.3 % with v28. Rollback: `projects/station/configs/wakeword-v28.json`.
+- Wake word «Рикардо»: since 2026-12-18 model v33 (one network distilled from
+  the v32 ensemble), cutoff 0.90, window 8, wake event recording on; live
+  acceptance and Pulsar CPU not done. Rollback:
+  `projects/station/configs/wakeword-personal.json` (v32), then
+  `wakeword-v28.json`.
   Details: `WAKE-WORD.md`.
 - BLE gateway `Station-Gateway` (`/data/quasar/ble-gateway`): version
   `0.2.0`, revision `12cbe297`, installed 2026-12-23. Update:
