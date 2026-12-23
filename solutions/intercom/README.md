@@ -75,6 +75,10 @@ RINGING --Answer(callee)--> CONNECTING --offer+answer--> ACTIVE
   `DECLINED`; in `CONNECTING`/`ACTIVE` it is `HANGUP`.
 - Any timeout ends the call as `ENDED/TIMEOUT`.
 - Losing an endpoint's last `Watch` ends its live call as `UNREACHABLE`.
+- An idle `Watch` gets an empty `WatchEvent` every 15 s; clients ignore it. It
+  makes TCP notice a client that vanished without closing the connection, so
+  the endpoint goes offline when the retransmissions give up (about 15 minutes
+  with Linux defaults), not at the call limit.
 - `ENDED` is kept 60 s (for `GetCall` or a late `Hangup`) and then dropped,
   releasing the idempotency key. A restart loses all state, on purpose: calls
   are ephemeral, so rollback is forward-only.
