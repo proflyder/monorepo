@@ -11,5 +11,6 @@ import org.junit.runners.Suite
     dev.proflyder.home.core.nav.PendingTransitionsTest::class,
     dev.proflyder.home.core.nav.TabRouteStackTest::class,
     dev.proflyder.home.core.text.PlainTextTest::class,
+    dev.proflyder.home.core.text.Utf8LimitTest::class,
 )
 class AllCoreTests
