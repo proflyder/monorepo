@@ -11,13 +11,6 @@ Paths are relative to `solutions/bulb/` unless they start with another top-level
 - Problem: probation counts starts, not failures. If the PC is rebooted, or the user signs out, before ten minutes of uptime on three runs in a row after an update, the next start restores the old exe and writes the version to `rejected.json`. That version is never installed again.
 - Fix: write a clean-exit mark on session end or an orderly stop and do not count that start. S
 
-## APP1-10. The scene runs in slow motion at low frame rates
-
-- P3, bug, size S
-- Where: `engine/core/src/feed.rs:209`, `engine/core/src/feed.rs:221`, `engine/core/src/config.rs:273`
-- Problem: `Clock::advance` runs at most 12 steps of 10 ms per frame and drops the rest, while the config accepts `fps` and `idle_fps` from 1. Below 9 fps time is lost: at 5 fps the scene runs at 60% speed. Below 4 fps the gap exceeds 0.25 s and only one step runs per frame. This breaks the "display rate never changes musical time" rule in `DESIGN.md`.
-- Fix: raise the minimum of both settings to 9, or derive the step limit from the configured rate. S
-
 ## APP1-11. Windows `install` does not remove the lock screen task when it is turned off
 
 - P3, bug, size S

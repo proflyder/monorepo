@@ -255,11 +255,11 @@ impl Engine {
         for input in self.inputs.drain(..) {
             self.feed.accept(input, now);
         }
-        if self.pacer.interval(0.).is_none() {
+        let Some(frame) = self.pacer.interval(self.quiet_for(now)) else {
             return;
-        }
+        };
         let mut clock = std::mem::take(&mut self.clock);
-        clock.advance(now, |at| self.step(at));
+        clock.advance(now, frame, |at| self.step(at));
         self.clock = clock;
     }
 
