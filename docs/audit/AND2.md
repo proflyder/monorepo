@@ -21,20 +21,6 @@ Nothing was built or run. "Confirmed" means confirmed by reading the whole path,
 - Evidence: confirmed by reading. Plausible addition: on a cold start from a push the saved selection may not be restored yet, because only the pager and assistant panel view models call `assistants.refresh()`; the back stack created for the link was not traced.
 - Fix: M. Make the instance part of the conversation identity: repository key, outbox key, request argument instead of an ambient header, and a segment in the push link. Cancel a repository's own scope when it is dropped. Migrate old outbox keys to the default instance.
 
-## AND2-06. The chat list misses changes that happen while its stream is reconnecting
-
-- P2, bug, size S
-- Where: `CHAT/data/ChatSessionsRepository.kt:154-167`
-- Problem: The list stream connects with a "live only" cursor, session events have no replay, and `connectEvents` refreshes only if the list was never loaded. A session created, renamed or deleted elsewhere during a gap stays wrong after the reconnect until some new message triggers a refresh or the user pulls to refresh.
-- Fix: S. Refresh the list on every reconnect.
-
-## AND2-12. The session stream stays open while the app is in the background
-
-- P2, performance, size S
-- Where: `CHAT/presentation/ChatViewModel.kt:135`, `CHAT/presentation/sessions/ChatSessionsViewModel.kt:76`, `CHAT/data/ChatSessionsRepository.kt:154-162`
-- Problem: Both view models collect the session flow in `viewModelScope`, so `WhileSubscribed` never stops it while the view model exists. In the background the app keeps the connection and, after each burst of messages, makes two list requests. The message timeline next to it already uses `whileObserved`.
-- Fix: S. Collect the session flow through `whileObserved`, together with AND2-06 so that returning refreshes the list.
-
 ## AND2-16. A link to an old message does not scroll to it and may cause a later jump
 
 - P3, bug, size S

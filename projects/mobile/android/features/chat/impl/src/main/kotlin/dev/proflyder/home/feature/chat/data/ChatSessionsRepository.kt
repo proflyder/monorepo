@@ -162,7 +162,7 @@ internal class LiveChatSessionsRepository(
     }
 
     private suspend fun connectEvents(): Flow<ChatEvent> {
-        if (!snapshotOf(currentInstance()).loaded) refresh()
+        refresh()
         return client.events(sessionId = null, after = ChatSessions.LIVE_ONLY_CURSOR)
     }
 

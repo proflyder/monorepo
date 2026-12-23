@@ -30,7 +30,6 @@ import dev.proflyder.home.feature.chat.data.ChatComponents
 import dev.proflyder.home.feature.chat.data.ChatMedia
 import dev.proflyder.home.feature.chat.data.ChatRepository
 import dev.proflyder.home.feature.chat.data.ChatTimeline
-import dev.proflyder.home.feature.chat.data.LIVE_STOP_MILLIS
 import dev.proflyder.home.feature.chat.data.LocalAttachment
 import dev.proflyder.home.feature.chat.data.MediaRef
 import dev.proflyder.home.feature.chat.data.Prepared
@@ -42,16 +41,11 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import java.time.ZoneId
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingCommand
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 
@@ -157,9 +151,9 @@ internal class ChatViewModel(
     val sessionId: String get() = sources.sessionId
 
     init {
-        whileObserved(::timelineState)
+        viewModelScope.whileObserved(mutableState.subscriptionCount, ::timelineState)
+        viewModelScope.whileObserved(mutableState.subscriptionCount) { sources.sessions.sessions.map(::onSessions) }
         recording.state.onEach(::onRecording).launchIn(viewModelScope)
-        sources.sessions.sessions.onEach(::onSessions).launchIn(viewModelScope)
     }
 
     override fun handle(intent: ChatIntent) {
@@ -283,14 +277,6 @@ internal class ChatViewModel(
         val removed = currentState.pending.firstOrNull { it.path == path } ?: return
         updateState { copy(pending = pending - removed) }
         launch { media.discard(removed) }
-    }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private fun whileObserved(source: () -> Flow<Unit>) {
-        SharingStarted.WhileSubscribed(LIVE_STOP_MILLIS).command(mutableState.subscriptionCount)
-            .distinctUntilChanged()
-            .flatMapLatest { command -> if (command == SharingCommand.START) source() else emptyFlow() }
-            .launchIn(viewModelScope)
     }
 
     private fun timelineState(): Flow<Unit> = combine(repository.timeline, player.playback, acting, requested, ::onTimeline)

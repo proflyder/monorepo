@@ -10,6 +10,7 @@ import dev.proflyder.home.feature.chat.ChatFixtures
 import dev.proflyder.home.feature.chat.data.AttachmentSource
 import dev.proflyder.home.feature.chat.data.ChatMedia
 import dev.proflyder.home.feature.chat.data.FakeChatClient
+import dev.proflyder.home.feature.chat.data.LIVE_STOP_MILLIS
 import dev.proflyder.home.feature.chat.data.LiveChatRepository
 import dev.proflyder.home.feature.chat.data.LiveChatSessionsRepository
 import dev.proflyder.home.feature.chat.data.MemoryOutboxStore
@@ -37,9 +38,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -82,10 +85,41 @@ class ChatViewModelsTest {
     ): ChatSessionsViewModel = ChatSessionsViewModel(
         repository,
         SessionActions(repository) { forgotten += it },
-        switch,
         search.query,
         ChatSessionsPage(archived, instance),
-    )
+    ).also { model -> backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect { } } }
+
+    @Test
+    fun theListStreamStopsWithTheScreenAndCatchesUpWhenItReturns() = runTest {
+        val repository = sessionsRepository()
+        val model = ChatSessionsViewModel(repository, SessionActions(repository) { }, search.query, ChatSessionsPage(false, null))
+        val closed = mutableListOf<Unit>()
+        client.events = flow<WireEvent> { awaitCancellation() }.onCompletion { closed += Unit }
+        val screen = backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        assertEquals(5, model.state.value.sessions.size)
+        screen.cancel()
+        advanceTimeBy(2 * LIVE_STOP_MILLIS + 1)
+        assertEquals(1, closed.size)
+        client.sessions.removeAll { it.id == "s_trip" }
+        backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        assertEquals(4, model.state.value.sessions.size)
+    }
+
+    @Test
+    fun aReconnectLoadsWhatTheStreamMissed() = runTest {
+        var connections = 0
+        client.events = flow {
+            if (connections++ > 0) awaitCancellation()
+            client.sessions.removeAll { it.id == "s_trip" }
+            throw java.io.IOException("dropped")
+        }
+        val model = listModel()
+        advanceTimeBy(5_000)
+        assertEquals(2, connections)
+        assertEquals(4, model.state.value.sessions.size)
+    }
 
     @Test
     fun eachAssistantPageKeepsItsOwnListAndLoadsWhenSelected() = runTest {

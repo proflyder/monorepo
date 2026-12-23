@@ -7,7 +7,6 @@ import dev.proflyder.home.core.model.ChatSession
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.navigation.destination
-import dev.proflyder.home.core.network.AssistantSwitch
 import dev.proflyder.home.core.operation.suspendRunCatching
 import dev.proflyder.home.core.presentation.StateViewModel
 import dev.proflyder.home.core.ui.SavedStateViewModelFactory
@@ -17,6 +16,7 @@ import dev.proflyder.home.feature.chat.data.ChatSessionsRepository
 import dev.proflyder.home.feature.chat.data.SessionAction
 import dev.proflyder.home.feature.chat.data.SessionActions
 import dev.proflyder.home.feature.chat.data.SessionsSnapshot
+import dev.proflyder.home.feature.chat.presentation.whileObserved
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
 import dev.zacsweers.metro.ContributesIntoMap
@@ -24,8 +24,6 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -64,7 +62,6 @@ internal data class ChatSessionsPage(val archived: Boolean, val instance: String
 internal class ChatSessionsViewModel(
     private val repository: ChatSessionsRepository,
     private val actions: SessionActions,
-    assistants: AssistantSwitch,
     query: Flow<String>,
     page: ChatSessionsPage,
 ) : StateViewModel<ChatSessionsUiState, ChatSessionsIntent, ChatSessionsEvent>(ChatSessionsUiState(archived = page.archived)) {
@@ -73,12 +70,7 @@ internal class ChatSessionsViewModel(
 
     init {
         query.onEach { updateState { copy(query = it) } }.launchIn(viewModelScope)
-        repository.sessionsOf(page.instance).onEach(::onSnapshot).launchIn(viewModelScope)
-        assistants.choice.map { it.selectedId == page.instance }
-            .distinctUntilChanged()
-            .filter { it }
-            .onEach { refresh() }
-            .launchIn(viewModelScope)
+        viewModelScope.whileObserved(mutableState.subscriptionCount) { repository.sessionsOf(page.instance).map(::onSnapshot) }
     }
 
     override fun handle(intent: ChatSessionsIntent) {
@@ -137,7 +129,6 @@ class ChatSessionsViewModelSource internal constructor(
     override fun create(savedState: SavedStateHandle): ViewModel = ChatSessionsViewModel(
         repository = components.sessions,
         actions = components.sessionActions,
-        assistants = components.assistants,
         query = components.search.query,
         page = ChatSessionsPage(
             archived = savedState.destination(ChatSessionsDestination)?.archived == true,
