@@ -29,7 +29,7 @@ class Usage(unittest.TestCase):
             with self.subTest(script=script):
                 result = run(["bash", str(HERE / script), "--help"])
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertTrue(result.stdout.startswith("Usage: "), result.stdout)
+                self.assertTrue(result.stdout.lower().startswith("usage: "), result.stdout)
                 self.assertNotIn("set -euo", result.stdout)
 
     def test_unknown_argument_is_a_usage_error(self):

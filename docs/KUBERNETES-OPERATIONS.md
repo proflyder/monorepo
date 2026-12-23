@@ -96,7 +96,8 @@ Unit `voice-runtime` (Bazel images `voice-proxy`, `health-exporter`,
    `ha-bridge-ha`.
 4. `remediation.strategy: rollback` restores the previous revision on failure.
 
-Rollback: revert the PR in `develop`. Emergency path: `mise run helm -- -n home-assistant rollback
+Rollback: revert the pins or the PR (plan: `mise run rollback
+voice-runtime`). Emergency path: `mise run helm -- -n home-assistant rollback
 runtime <revision>`.
 
 ## Observability

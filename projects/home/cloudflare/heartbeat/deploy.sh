@@ -16,14 +16,14 @@ die() {
 
 usage() {
   cat <<'EOF'
-Usage: deploy.sh [--secrets]
+usage: deploy.sh [--secrets]
 
-Deploys the heartbeat Worker with wrangler. Values come from
-secrets/home/heartbeat.env (HEARTBEAT_ENV_FILE) and
-secrets/home/cloudflare-workers.env (CLOUDFLARE_ENV_FILE).
+Deploys the heartbeat Worker, or with --secrets only updates its secrets
+(PING_TOKEN, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID).
 
-  --secrets   update the Worker secrets instead of deploying the code
-  -h, --help  show this text
+Environment files:
+  HEARTBEAT_ENV_FILE    default: secrets/home/heartbeat.env
+  CLOUDFLARE_ENV_FILE   default: secrets/home/cloudflare-workers.env
 EOF
 }
 

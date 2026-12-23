@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import datetime
 import hashlib
 import json
 import os
@@ -270,7 +271,7 @@ class Kube:
         self.run("rollout", "status", f"deployment/{name}", "--timeout=300s")
         return True
 
-    def restarted_since(self, name: str, since: str) -> bool:
+    def restarted_since(self, name: str, since: datetime.datetime) -> bool:
         result = self.run("get", f"deployment/{name}", "-o", "json", check=False)
         if result.returncode != 0:
             return False
@@ -279,7 +280,7 @@ class Kube:
             document.get("spec", {}).get("template", {}).get("metadata", {}).get("annotations")
             or {}
         )
-        restarted = str(annotations.get("kubectl.kubernetes.io/restartedAt", ""))
+        restarted = parse_stamp(annotations.get("kubectl.kubernetes.io/restartedAt"))
         status = document.get("status") or {}
         replicas = int(status.get("replicas", 0))
         settled = (
@@ -288,7 +289,7 @@ class Kube:
             and int(status.get("updatedReplicas", 0)) == replicas
             and int(status.get("readyReplicas", 0)) == replicas
         )
-        return bool(restarted) and restarted >= since and settled
+        return restarted is not None and restarted >= since and settled
 
     def scheduler_service_hash(self) -> str:
         result = self.run(
@@ -392,8 +393,16 @@ def service_expectations(values: dict) -> dict[str, dict[str, str]]:
     return expected
 
 
-def utc_now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+def utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+
+
+def parse_stamp(value: str | None) -> datetime.datetime | None:
+    try:
+        stamp = datetime.datetime.fromisoformat(value or "")
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo else None
 
 
 def require_clean(problems: list[str], stage: str) -> None:

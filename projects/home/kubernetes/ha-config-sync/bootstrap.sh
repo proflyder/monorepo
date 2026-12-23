@@ -13,15 +13,15 @@ OPENBAO_PATH="k8s/home-assistant/ha-config-sync"
 DRY_RUN=0
 usage() {
   cat <<'EOF'
-Usage: bootstrap.sh [--dry-run]
+usage: bootstrap.sh [--dry-run]
 
-Creates the SSH key of ha-config-sync in OpenBao if it is missing, pins the HAOS
-host key, installs the forced-command agent on HAOS and writes its
-authorized_keys line. Safe to run again. Needs the SSH config and host keys from
-`mise run secrets:pull`.
+Installs the ha-config-sync agent on HAOS: creates the SSH key and pins the host
+key in OpenBao when they are missing, copies the agent and restricts the key to it.
 
-  --dry-run   print the steps, change nothing
-  -h, --help  show this text
+  --dry-run  print the steps without changing HAOS or OpenBao
+
+HAOS_IP and NODE_LAN_IP default to the values in OpenBao.
+The SSH config and host keys come from `mise run secrets:pull`. Safe to run again.
 EOF
 }
 

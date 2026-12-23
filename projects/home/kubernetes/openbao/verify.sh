@@ -4,15 +4,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 
 usage() {
   cat <<'EOF'
-Usage: verify.sh [--kubernetes]
+usage: verify.sh [--kubernetes]
 
-Checks a deployed OpenBao: DNS, HTTPS, certificate, seal state, the human login
-and the live policies. Needs KUBECONFIG and HOME_DOMAIN (from
-secrets/home/ingress.env or INGRESS_PRIVATE_ENV). BAO_TOKEN, when set, reads the
-policies instead of the human login. Exit 1 when a check fails.
+Checks DNS, TLS, health and policies of the live OpenBao.
 
   --kubernetes  also run the Kubernetes auth probe Job in the cluster
-  -h, --help    show this text
+
+KUBECONFIG must point at a private admin kubeconfig. HOME_DOMAIN and NODE_IP come
+from the environment or from INGRESS_PRIVATE_ENV (default: secrets/home/ingress.env).
+BAO_TOKEN, when set, reads the policies instead of the human login. Exit 1 when a
+check fails.
 EOF
 }
 

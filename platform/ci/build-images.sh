@@ -68,11 +68,9 @@ mkdir -p "$(dirname "$pushed_file")"
 
 read -r -a image_list <<< "$images"
 
-# The release image must be byte-identical to the built image. `push-image.sh`
-# compares the digest the registry kept with the digest the build produced.
 push_bazel_image() {
   local image=$1 target=$2 digest=$3 repo=$4
-  platform/ci/push-image.sh bazel \
+  platform/ci/push-image.sh \
     --repository "$repo" \
     --target "$target" \
     --digest "$digest" \
@@ -100,8 +98,6 @@ build_bazel_image() {
   fi
 }
 
-# Build the deploy CLI once in the same Bazel server; digest/push targets use it.
-# Same platform as the unit checks and image targets: one analysis/server.
 bazel build //platform/deploy-rs:home-deploy \
   --platforms=//platform/bazel:linux_amd64
 HOME_DEPLOY="$PWD/bazel-bin/platform/deploy-rs/home-deploy"
@@ -125,27 +121,3 @@ for image in "${image_list[@]}"; do
   fi
   build_bazel_image "$image" "${image_root#//}" "$image_root"
 done
-
-# The deploy CLI image is a language-independent artifact: deploy-home extracts
-# its binary and never compiles the tool on a deployment runner. Publish it for
-# every affected deployable unit unless the unit already pushed it above.
-if [[ "$push" == "true" ]]; then
-  has_home_deploy=false
-  for image in "${image_list[@]}"; do
-    if [[ "$image" == "home-deploy" ]]; then
-      has_home_deploy=true
-    fi
-  done
-  if [[ "$has_home_deploy" == "false" ]]; then
-    target_root="//projects/home/kubernetes/scheduler"
-    package="${target_root#//}"
-    bazel build "${target_root}:home-deploy_image" \
-      --platforms=//platform/bazel:linux_amd64
-    layout="bazel-bin/${package}/home-deploy_image"
-    digest=$("$HOME_DEPLOY" oci digest "$layout")
-    repo="${REGISTRY}/home-deploy"
-    push_bazel_image home-deploy "${target_root}:home-deploy_push" "$digest" "$repo"
-  else
-    summary "- \`home-deploy\`: already built with the unit"
-  fi
-fi

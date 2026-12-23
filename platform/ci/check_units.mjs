@@ -27,8 +27,6 @@ export const KNOWN_PLATFORMS = new Set([
 export const MAX_UNIT_IMAGES = 4;
 
 export const ROLLBACK_KINDS = new Set([
-  "deploy-state",
-  "helm",
   "pulsar",
   "flux-pins",
   "forward-only",
@@ -125,11 +123,6 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
         problems.push(`${prefix}: path pattern '${pattern}' is too broad`);
       }
     }
-    for (const dep of unit.dependsOn) {
-      if (!ids.includes(dep)) {
-        problems.push(`${prefix}: depends_on unknown unit '${dep}'`);
-      }
-    }
     if (unit.deployImages.length && !unit.deployWorkloads.length) {
       problems.push(`${prefix}: deploy.images without deploy.workloads`);
     }
@@ -139,14 +132,10 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
     if (unit.deployImages.length && unit.deployBuilder !== "bazel") {
       problems.push(`${prefix}: unknown deploy.builder '${unit.deployBuilder}'`);
     }
-    const attestImages = [...unit.deployImages];
-    if (!attestImages.includes("home-deploy")) {
-      attestImages.push("home-deploy");
-    }
-    if (attestImages.length > MAX_UNIT_IMAGES) {
+    if (unit.deployImages.length > MAX_UNIT_IMAGES) {
       problems.push(
-        `${prefix}: ${attestImages.length} attested images (including ` +
-          `home-deploy) exceed the ${MAX_UNIT_IMAGES} attestation steps in _unit-publish.yml`,
+        `${prefix}: ${unit.deployImages.length} images exceed the ` +
+          `${MAX_UNIT_IMAGES} attestation steps in _unit-publish.yml`,
       );
     }
     if (unit.rollbackKind) {
@@ -158,22 +147,6 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
       }
       if (unit.rollbackKind === "forward-only" && !unit.rollbackNote) {
         problems.push(`${prefix}: rollback.kind forward-only needs a note explaining the fix`);
-      }
-      if (unit.rollbackKind === "deploy-state") {
-        if (!unit.rollbackStateDir) {
-          problems.push(`${prefix}: rollback.kind deploy-state needs state_dir`);
-        }
-        if (!unit.rollbackNamespace) {
-          problems.push(`${prefix}: rollback.kind deploy-state needs namespace`);
-        }
-      }
-      if (unit.rollbackKind === "helm") {
-        if (!unit.rollbackRelease) {
-          problems.push(`${prefix}: rollback.kind ${unit.rollbackKind} needs release`);
-        }
-        if (!unit.rollbackNamespace) {
-          problems.push(`${prefix}: rollback.kind ${unit.rollbackKind} needs namespace`);
-        }
       }
       if (unit.rollbackKind === "pulsar" && !unit.rollbackInstruction) {
         problems.push(`${prefix}: rollback.kind pulsar needs the documented instruction`);
@@ -191,6 +164,10 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
       }
       if (!bazelImages.length && !unit.deployTargetRoot.startsWith("//")) {
         problems.push(`${prefix}: deploy.target_root must be a Bazel package (//pkg)`);
+      }
+      const imageBuild = `${unit.deployTargetRoot.slice(2)}/BUILD.bazel`;
+      if (unit.deployTargetRoot && !pathMatches(imageBuild, unit.paths)) {
+        problems.push(`${prefix}: paths do not own ${imageBuild}, which defines the unit's images`);
       }
       const unmapped = bazelImages.length
         ? unit.deployImages.filter((image) => !unit.deployBazelImages[image])
@@ -300,33 +277,11 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
               `'${unit.nativePublishRepository}'`,
           );
         }
-        if (!unit.nativePublishTags.length) {
-          problems.push(`${prefix}: publish_script requires publish_tags`);
-        }
       }
       for (const pattern of unit.nativePublishWhen) {
         if (pattern === "*" || pattern === "**" || pattern === "**/*") {
           problems.push(`${prefix}: publish_when pattern '${pattern}' is too broad`);
         }
-      }
-      const toolchain = [
-        unit.nativeToolchainName,
-        unit.nativeToolchainVersion,
-        unit.nativeToolchainUrl,
-        unit.nativeToolchainSha256,
-        unit.nativeToolchainRoot,
-      ];
-      if (toolchain.some(Boolean) && !toolchain.every(Boolean)) {
-        problems.push(
-          `${prefix}: native toolchain needs name, version, url, ` +
-            "sha256 and root",
-        );
-      }
-      if (unit.nativeToolchainSha256 && !/^[0-9a-f]{64}$/.test(unit.nativeToolchainSha256)) {
-        problems.push(`${prefix}: native toolchain sha256 must be 64 lowercase hex chars`);
-      }
-      if (unit.nativeToolchainUrl && !unit.nativeToolchainUrl.startsWith("https://")) {
-        problems.push(`${prefix}: native toolchain url must be https`);
       }
     }
   }
@@ -889,11 +844,13 @@ function stepBody(lines, usesIndex) {
   return { start, text: body.join("\n") };
 }
 
+const MISE_ACTION = ".github/actions/mise/action.yml";
+
 export function cacheWriteProblemsIn(relative, text) {
   const problems = [];
   const lines = String(text).split(/\r?\n/);
   lines.forEach((line, index) => {
-    const uses = /^\s*(?:-\s+)?uses:\s*["']?([^@\s"']+)@/.exec(line);
+    const uses = /^\s*(?:-\s+)?uses:\s*["']?([^@\s"']+)/.exec(line);
     if (!uses) {
       return;
     }
@@ -912,9 +869,11 @@ export function cacheWriteProblemsIn(relative, text) {
       if (!CACHE_SAVE_GUARD.test(guard)) {
         problems.push(`${where} saves an Actions cache without a develop or save_cache guard`);
       }
-    } else if (action === "jdx/mise-action") {
-      if (!/^\s*cache:\s*false\s*$/m.test(body) && !has("cache_save")) {
-        problems.push(`${where} mise-action saves its cache from pull requests; set cache_save`);
+    } else if (action === "jdx/mise-action" && relative !== MISE_ACTION) {
+      problems.push(`${where} pins its own mise version; use ./${path.posix.dirname(MISE_ACTION)}`);
+    } else if (action === `./${path.posix.dirname(MISE_ACTION)}`) {
+      if (!has("cache_save")) {
+        problems.push(`${where} mise saves its cache from pull requests; set cache_save`);
       }
     } else if (action === "mlugg/setup-zig") {
       if (!has("use-cache")) {

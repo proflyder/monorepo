@@ -39,7 +39,7 @@ temporary 0600 files, passes their paths in the variables the script already
 reads (`INGRESS_PRIVATE_ENV`, `KUBECONFIG`, `OFFSITE_ENV_FILE`, ...) and deletes
 them when the command ends. A script gets only the values its profile lists;
 the shell stays clean. Tasks that need the cluster run inside
-`with-kube-tunnel.sh` (`127.0.0.1:16443` to the node). fnox calls the `vault`
+`with-kube-tunnel.sh` (a tunnel per call to the node). fnox calls the `vault`
 CLI, which is a shim over `bao`.
 
 A one-off command: `mise run secrets:exec -- -P <profile> exec -- <cmd>`. The
@@ -65,7 +65,7 @@ Revoking a machine: an admin in the OpenBao UI, Access, Tokens (or
 
 ## CI
 
-CI takes versions from the same `mise.toml` through `jdx/mise-action` (each job
+CI takes versions from the same `mise.toml` through `.github/actions/mise` (each job
 installs only its tools via `install_args`), checksums from `mise.lock`. Bazel
 comes from `bazel-contrib/setup-bazel` (own cache); Java, Android and Zig come
 from their official actions.

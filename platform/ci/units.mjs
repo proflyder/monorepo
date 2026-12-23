@@ -168,7 +168,6 @@ export const config = {
         checksums: "out/SHA256SUMS",
         publish_script: "solutions/code-index/publish-oci.sh",
         publish_repository: "ghcr.io/proflyder/code-index",
-        publish_tags: ["{version}", "sha-{commit12}"],
         publish_attest_glob: "code-index-*",
       },
     },
@@ -198,6 +197,7 @@ export const config = {
       paths: [
         "solutions/scheduler/**",
         "packages/proto/**",
+        "projects/home/kubernetes/scheduler/BUILD.bazel",
         "platform/deploy/**",
         "platform/deploy-rs/**",
       ],
@@ -211,8 +211,9 @@ export const config = {
       rollback: {
         kind: "flux-pins",
         note:
-          "Pin: SCHEDULER_IMAGE. After a schema migration the older binary needs " +
-          "the database copy from before it.",
+          "For a windowed drill suspend the Flux Kustomization `app-ha-executors`, " +
+          "then run deploy.sh. After a schema migration the older binary needs the " +
+          "database copy from before it.",
         source: "DECISIONS 54/55 and projects/home/kubernetes/flux/README.md",
       },
       bazel: {
@@ -256,7 +257,6 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        note: "Pin: WAKEGRANT_IMAGE.",
         source: "DECISIONS 54 and projects/home/kubernetes/flux/README.md",
       },
       bazel: {
@@ -291,7 +291,7 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        note: "Stateless. Pin: INTERCOM_IMAGE.",
+        note: "Stateless.",
         source: "DECISIONS 54 and projects/home/kubernetes/intercom/README.md",
       },
       bazel: {
@@ -332,7 +332,7 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        note: "Stateless. Pin: PHONE_PUSH_IMAGE.",
+        note: "Stateless.",
         source: "DECISIONS 54 and projects/home/kubernetes/phone-push/README.md",
       },
       bazel: {
@@ -372,7 +372,7 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        note: "Stateless. Pin: SECRETS_GATEWAY_IMAGE.",
+        note: "Stateless.",
         source: "DECISIONS 54 and projects/home/kubernetes/secrets-gateway/README.md",
       },
       bazel: {
@@ -426,7 +426,9 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        note: "Pin: CURRENCY_BOT_IMAGE. `cloudflared` is pinned in Git.",
+        note:
+          "`cloudflared` is pinned by a literal in versions.sh, so the same PR " +
+          "rolls it back.",
         source: "DECISIONS 54 and projects/home/kubernetes/currency-bot/README.md",
       },
       bazel: {
@@ -466,7 +468,8 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        note: "Pin: MCP_GATEWAY_IMAGE. The catalog comes from `develop`.",
+        note:
+          "The catalog also comes from Git, so it returns with the same commit.",
         source: "projects/home/kubernetes/mcp-gateway/README.md (Rollback)",
       },
       bazel: {
@@ -498,6 +501,7 @@ export const config = {
       paths: [
         "solutions/ha-bridge/**",
         "packages/proto/**",
+        "projects/home/kubernetes/scheduler/BUILD.bazel",
         "platform/deploy/**",
         "platform/deploy-rs/**",
       ],
@@ -510,7 +514,9 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        note: "Pins: HA_BRIDGE_IMAGE, HA_CONTROL_IMAGE, HA_SCENARIO_IMAGE.",
+        note:
+          "Modes are Git state too. For a drill suspend the Flux Kustomization " +
+          "`app-ha-executors`.",
         source: "DECISIONS 54 and projects/home/kubernetes/scheduler/README.md",
       },
       bazel: {
@@ -726,7 +732,6 @@ export const config = {
         checksums: "out/SHA256SUMS",
         publish_script: "solutions/bulb/engine/publish-oci.sh",
         publish_repository: "ghcr.io/proflyder/bulb-engine-windows",
-        publish_tags: ["{version}", "sha-{commit12}"],
         publish_attest_glob: "bulb-engine.exe",
       },
     },
@@ -799,8 +804,8 @@ export const config = {
       rollback: {
         kind: "flux-pins",
         note:
-          "Pin: HA_CONFIG_SYNC_IMAGE. The image carries the ha-voice file set; the " +
-          "agent and the SSH key on HAOS stay.",
+          "The image carries the ha-voice file set, so the previous set returns " +
+          "with it. The agent and the SSH key on HAOS stay as they are.",
         source: "projects/home/kubernetes/ha-config-sync/README.md (Rollback)",
       },
       bazel: {
@@ -889,9 +894,8 @@ export const config = {
         bazel_images: {
           "voice-proxy": "//solutions/voice-proxy",
           "health-exporter": "//projects/home-assistant/deploy/health-exporter",
-          "home-deploy": "//projects/home/kubernetes/scheduler",
         },
-        images: ["voice-proxy", "health-exporter", "home-deploy"],
+        images: ["voice-proxy", "health-exporter"],
         workloads: ["voice-proxy"],
         namespace: "home-assistant",
       },
@@ -899,8 +903,8 @@ export const config = {
         kind: "flux-pins",
         source: "docs/KUBERNETES-OPERATIONS.md (voice-proxy and health exporter autodeploy)",
         note:
-          "Flux: `HelmRelease/runtime` uses upgrade.remediation.strategy " +
-          "rollback (smoke hook failure included).",
+          "`HelmRelease/runtime` returns to the previous revision by itself when " +
+          "an upgrade or its smoke hook fails.",
       },
       python: {
         suites: ["projects/home-assistant/deploy"],
@@ -1242,8 +1246,8 @@ export const config = {
       rollback: {
         kind: "flux-pins",
         note:
-          "Pin: AGENT_HOST_IMAGE. The HelmRelease rolls back on a failed smoke " +
-          "hook. The PVC keeps sessions across rollbacks.",
+          "The HelmRelease returns to the previous revision by itself when its " +
+          "smoke hook fails. The PVC keeps sessions across rollbacks.",
         source: "projects/home/kubernetes/agent-host/README.md",
       },
       bazel: {
@@ -1287,7 +1291,6 @@ export const config = {
         checksums: "out/SHA256SUMS",
         publish_script: "solutions/windows-logon-provider/publish-oci.sh",
         publish_repository: "ghcr.io/proflyder/windows-logon-provider",
-        publish_tags: ["{version}", "sha-{commit12}"],
         publish_attest_glob: "HomeKompLogon.dll",
       },
     },
@@ -1305,7 +1308,6 @@ export const config = {
         workdir: "projects/station/pulsar",
         publish_script: "projects/station/pulsar/publish-oci.sh",
         publish_repository: "ghcr.io/proflyder/pulsar-firmware",
-        publish_tags: ["{version}", "latest"],
         publish_attest_glob: "*",
       },
       rollback: {

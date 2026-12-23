@@ -6,14 +6,14 @@ source "$ROOT/platform/deploy/resolve.sh"
 
 usage() {
   cat <<'EOF'
-Usage: deploy.sh [--skip-secrets]
+usage: deploy.sh [--skip-secrets]
 
-Waits for External Secrets Operator and ClusterSecretStore/openbao, then applies
-the ExternalSecrets of the application units and waits until each one is Ready.
-The operator itself belongs to Flux. Needs KUBECONFIG and kubectl.
+Waits for the External Secrets Operator and ClusterSecretStore/openbao, then
+applies the application ExternalSecrets and waits until they are Ready.
 
   --skip-secrets  only check the operator and the store
-  -h, --help      show this text
+
+KUBECONFIG must point at a private admin kubeconfig.
 EOF
 }
 

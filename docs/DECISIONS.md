@@ -272,7 +272,8 @@ decision changes, update this file and `STATE.md`.
     (`platform/ci/version.mjs`). The merge ref and the squash commit share the
     first parent, so the PR binary's version equals the release version, read
     from the `org.opencontainers.image.version` annotation. Any merged change to
-    the unit is a release. Only the unit's own paths (`publish_when`, else
+    the unit is a release. `_native-release.yml` counts from the unit's last
+    change (`--released`), so a rebuild keeps the published version. Only the unit's own paths (`publish_when`, else
     `paths`) trigger a release: shared inputs rebuild and test but do not
     publish, otherwise bytes would change without a version bump. PR CI checks
     that the computed version is not taken by different content.
@@ -528,7 +529,7 @@ decision changes, update this file and `STATE.md`.
     images without push and `_native.yml` publishes nothing. Push and
     attestation are the separate reusables `_unit-publish.yml` and
     `_native-publish.yml`, called only by `_deploy-home.yml` and
-    `deploy-services.yml`; publish jobs and the rebuild `select` run under
+    `deploy-services.yml` (the native one through `_native-release.yml`); publish jobs and the rebuild `select` run under
     `github.ref == 'refs/heads/develop'` (`publishPermissionProblems` in
     `ci:units`). The cost is a second build job on merge. The `bulb-engine` and
     logon provider updaters accept only files with SLSA provenance from

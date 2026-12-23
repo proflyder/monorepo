@@ -1,0 +1,26 @@
+name: mise
+description: Install the mise version used by every CI job, then the listed tools from mise.toml.
+
+inputs:
+  install:
+    description: "'false' installs only mise itself"
+    required: false
+    default: "true"
+  install_args:
+    description: Tools of mise.toml to install, separated by spaces
+    required: false
+    default: ""
+  cache_save:
+    description: "'true' lets this run write the mise cache; only develop may"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b
+      with:
+        version: 2026.11.4
+        install: ${{ inputs.install }}
+        install_args: ${{ inputs.install_args }}
+        cache: true
+        cache_save: ${{ inputs.cache_save }}

@@ -50,7 +50,6 @@ access is in `docs/SECRETS.md` ("Host access").
 
 ```bash
 mise run test      # hermetic
-mise run coverage  # reports/TEST-COVERAGE.md, not tracked
 mise run test:e2e  # live HA/BLE, needs tokens
 ```
 

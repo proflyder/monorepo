@@ -6,15 +6,15 @@ source "$ROOT/projects/home/kubernetes/versions.sh"
 
 usage() {
   cat <<'EOF'
-Usage: deploy.sh [--skip-dns]
+usage: deploy.sh [--skip-dns]
 
-Installs or upgrades OpenBao with Helm and sets the DNS record of its host. The
-steps are in projects/home/kubernetes/openbao/README.md. Needs KUBECONFIG,
-kubectl, helm and HOME_DOMAIN (from secrets/home/ingress.env or
-INGRESS_PRIVATE_ENV).
+Installs or upgrades OpenBao with its storage, ingress and DNS record.
 
-  --skip-dns  leave the Cloudflare DNS record alone
-  -h, --help  show this text
+  --skip-dns  leave the DNS record alone
+
+KUBECONFIG must point at a private admin kubeconfig. HOME_DOMAIN and NODE_IP come
+from the environment or from INGRESS_PRIVATE_ENV (default: secrets/home/ingress.env).
+Set OPENBAO_NODE_SSH on the first install.
 EOF
 }
 
