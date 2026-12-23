@@ -35,9 +35,7 @@ internal object UnsupportedDeviceSigner : SecretsDeviceSigner {
 @RequiresApi(Build.VERSION_CODES.P)
 internal class AndroidDeviceSigner(
     private val context: Context,
-    private val launcher: (FragmentActivity) -> BiometricLauncher = { activity ->
-        PlatformBiometricLauncher.create(context, activity)
-    },
+    private val launcher: (FragmentActivity) -> BiometricLauncher = ::PlatformBiometricLauncher,
 ) : SecretsDeviceSigner {
     private val keys = DeviceKeyStore(context)
     private val staging = StagingAliasState(context)

@@ -5,27 +5,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 Paths are relative to `projects/mobile/android/` unless they start at the
 repository root. `K` stands for `src/main/kotlin/dev/proflyder/home/feature`.
 
-## AND4-08. Biometric prompts crash on Android 9, and step-up also crashes on Android 10
-
-- P2, bug, size S
-- Where: `features/secrets/impl/K/secrets/presentation/BiometricSigning.kt:39`, `features/secrets/impl/K/secrets/presentation/DeviceAuth.kt:61`
-- Problem: Before API 30, `BiometricPrompt.Builder.build()` throws `IllegalArgumentException` when there is neither a negative button nor permission to use the device credential. The step-up prompt sets neither on API 28-29, so confirming a reveal or a change crashes the app. The unlock prompt has the same gap on API 28 and crashes when the Secrets screen opens. README and decision 71 promise step-up from Android 9.
-- Fix: set a negative button below API 30 where the device credential is not enabled, and test the builders with Robolectric on 28 and 29. S.
-
-## AND4-09. "Remove stored token" does nothing visible and does not remove the token
-
-- P2, bug, size S
-- Where: `features/connection/impl/K/connection/presentation/ConnectionViewModel.kt:88`, `features/connection/impl/K/connection/presentation/ConnectionFragment.kt:35`
-- Problem: The button only sets `clearTokenRequested`, which no view renders. The status still says "Token stored securely" and the token stays on the phone until the user also taps "Save and test connection" or pulls to refresh. A user who removes the token and leaves the screen believes it is gone; a user who pulls to refresh later deletes it unexpectedly.
-- Fix: ask for confirmation, call `saveToken(TokenUpdate.Clear)` at once and show a notice; drop the flag. S.
-
-## AND4-10. The update dialog closed with Back returns on the next state change or app start from background
-
-- P2, bug, size S
-- Where: `features/update/impl/K/update/presentation/UpdatePromptDialog.kt:16`, `features/update/impl/K/update/presentation/UpdatePromptContribution.kt:26`
-- Problem: The dialog is cancellable but has no cancel listener, so Back or a tap outside closes the window while `promptVisible` stays true. `repeatOnLifecycle(STARTED)` collects the state again each time the activity restarts and shows the dialog again. During a download, the next progress event reopens it immediately.
-- Fix: call `updates.dismissPrompt()` from `setOnCancelListener`. S.
-
 ## AND4-11. The update dialog keeps an old progress text under the final result
 
 - P3, bug, size S
@@ -92,15 +71,15 @@ repository root. `K` stands for `src/main/kotlin/dev/proflyder/home/feature`.
 ## AND4-20. Unused states and fields
 
 - P3, dead-code, size S
-- Where: `features/connection/impl/K/connection/presentation/ConnectionViewModel.kt:21`, `features/connection/impl/K/connection/presentation/ConnectionViewModel.kt:102`, `features/connection/impl/K/connection/presentation/ConnectionViewModel.kt:40`, `features/secrets/impl/K/secrets/presentation/SecretsCatalogViewModel.kt:34`, `features/vpn/impl/K/vpn/transport/openconnect/OpenConnectSettings.kt:15`
-- Problem: `persist` is always called with `testAfter = true`, so its other branch, `ConnectionNotice.SAVED` and the `connection_saved` strings are unreachable. `hasStoredToken` and `unlocking` are written but never read. `OpenConnectSettings.authentication` is parsed but never used. Lint misses the string because the unreachable branch still references it.
+- Where: `features/secrets/impl/K/secrets/presentation/SecretsCatalogViewModel.kt:34`, `features/vpn/impl/K/vpn/transport/openconnect/OpenConnectSettings.kt:15`
+- Problem: `unlocking` is written but never read. `OpenConnectSettings.authentication` is parsed but never used.
 - Fix: delete them. S.
 
 ## AND4-21. The riskiest code in the group has no behavioural tests
 
 - P3, tests, size M
-- Where: `features/connection/impl/BUILD.bazel`, `features/vpn/impl/src/test/kotlin/dev/proflyder/home/feature/vpn/AllVpnImplTests.kt`
-- Problem: `connection/impl` has no test target at all, although it saves and removes the bearer token. In VPN, `VpnCertificateStore` and `VpnStatusService` have no tests.
+- Where: `features/vpn/impl/src/test/kotlin/dev/proflyder/home/feature/vpn/AllVpnImplTests.kt`
+- Problem: in VPN, `VpnCertificateStore` and `VpnStatusService` have no tests.
 - Fix: add tests with an in-memory DataStore. M.
 
 ## AND4-22. The Android README contradicts the code in four places

@@ -70,7 +70,10 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   `deviceSigner()` returns `UnsupportedDeviceSigner` on API 26–27 and the
   `@RequiresApi(P)` `AndroidDeviceSigner` above it, which composes
   `DeviceKeyStore` (aliases, key generation, signing key) and
-  `BiometricSigning` (prompt and callback). `setInvalidatedByBiometricEnrollment`
+  `BiometricSigning` (prompt and callback). Before Android 11 the step-up
+  prompt accepts biometrics only and has a Cancel button; the unlock prompt on
+  Android 9 offers the screen lock through its second button
+  (`BiometricPrompts`). `setInvalidatedByBiometricEnrollment`
   does not invalidate keys that allow the device credential, so enrolling a new
   biometric may leave the key usable; `setUnlockedDeviceRequired(true)` is set
   and re-bind/revoke are explicit. A tapped value re-masks after 30 s; copying
