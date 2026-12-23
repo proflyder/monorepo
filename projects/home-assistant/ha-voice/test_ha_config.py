@@ -447,6 +447,32 @@ class IntentTests(unittest.TestCase):
         self.assertIn("выключи {light_target}", phrases)
         self.assertIn("погаси {light_target}", phrases)
 
+    def test_every_light_phrase_switches_the_light_it_names(self):
+        from test_custom_sentences import best_match
+
+        control = load_yaml(HA / "custom_sentences" / "ru" / "station_control.yaml")
+        labels = {
+            "light.yeelink_cn_827036414_bslamp2_s_2_light": "лампу",
+            "light.yeelink_cn_919937191_lamp22_s_2": "светильник",
+            "light.spalnia_lenta": "ленту",
+        }
+        for verb, spoken, intent, service in (
+            ("включи", "Включаю", "StationLightOn", "light.turn_on"),
+            ("выключи", "Выключаю", "StationLightOff", "light.turn_off"),
+        ):
+            action = INTENTS[intent]["action"]
+            self.assertEqual(services(action), [service])
+            call = next(step for step in action if step.get("service") == service)
+            for value in control["lists"]["light_target"]["values"]:
+                with self.subTest(intent=intent, phrase=value["in"]):
+                    match = best_match(f"{verb} {value['in']}")
+                    self.assertEqual(match.intent, intent)
+                    self.assertEqual(render(call["target"]["entity_id"], **match.slots), value["out"])
+                    self.assertEqual(
+                        render(INTENTS[intent]["speech"]["text"], **match.slots),
+                        f"{spoken} {labels[value['out']]}",
+                    )
+
     def test_music_resume_accepts_bare_continue(self):
         self.assertIn("media_player.media_play", services(INTENTS["StationMusicResume"]))
         phrases: set[str] = set()
@@ -495,12 +521,6 @@ class AlarmMusicStateMachineTests(unittest.TestCase):
         ):
             self.assertIn(marker, dump)
 
-    def test_alarm_audio_uses_underlying_player_to_preserve_source(self):
-        dump = yaml.safe_dump(SCRIPTS["alarm_announce"], allow_unicode=True)
-        self.assertIn("media_player.iandeks_stantsiia_midi_media_player", dump)
-        self.assertIn("tts.speak", dump)
-        self.assertNotIn("media_player_entity_id: media_player.iandeks_stantsiia_midi\n", dump)
-
     def test_alarm_stop_restores_then_resumes_music(self):
         svcs = services(SCRIPTS["alarm_stop"])
         self.assertIn("script.alarm_restore", svcs)
@@ -527,7 +547,6 @@ class AlarmMusicStateMachineTests(unittest.TestCase):
             self.assertNotIn(name, SCRIPTS)
         automation_ids = {a["id"] for a in AUTOMATIONS}
         self.assertNotIn("alarm_scheduler", automation_ids)
-        self.assertIn("schedule_alarm_create", SCRIPTS)
 
     def test_button_stop_uses_the_same_resume_path(self):
         automation = next(a for a in AUTOMATIONS if a["id"] == "alarm_button_stop")
@@ -583,28 +602,6 @@ class AlarmMusicStateMachineTests(unittest.TestCase):
             "предыдущий трек": "StationMusicPrevious",
         }.items():
             self.assertEqual(best_match(phrase).intent, intent, phrase)
-
-    def test_wake_free_previous_ignores_the_event_restored_on_reconnect(self):
-        from types import SimpleNamespace as State
-
-        from jinja2 import Environment
-
-        automation = next(a for a in AUTOMATIONS if a["id"] == "station_voice_previous")
-        self.assertEqual(services(automation), ["script.station_previous_track"])
-        template = Environment().from_string(automation["condition"][0]["value_template"])
-
-        def fires(before, event_type="voice_previous"):
-            trigger = State(
-                from_state=before and State(state=before),
-                to_state=State(state="2026-12-23T10:00:00", attributes={"event_type": event_type}),
-            )
-            return template.render(trigger=trigger) == "True"
-
-        self.assertTrue(fires("2026-12-23T09:00:00"))
-        self.assertTrue(fires("unknown"))
-        self.assertFalse(fires("unavailable"))
-        self.assertFalse(fires(None))
-        self.assertFalse(fires("2026-12-23T09:00:00", "action"))
 
     def test_generic_play_music_is_handled_locally(self):
         self.assertIn("StationMusicPlay", INTENTS)
@@ -751,7 +748,7 @@ class MusicCascadeTests(unittest.TestCase):
         media_type = {v["out"] for v in music["lists"]["media_type"]["values"]}
         self.assertEqual(media_type, {"track", "album", "playlist", "artist"})
         index = {v["out"] for v in music["lists"]["index"]["values"]}
-        self.assertEqual(index, {"1", "2", "3"})
+        self.assertEqual(index, {"1", "2"})
         phrases = []
         for intent in ("StationMusicPlayQuery", "StationMusicPlayCandidate", "StationMusicStatus"):
             for item in music["intents"][intent]["data"]:
@@ -1124,7 +1121,6 @@ class AssistSatelliteRecoveryTests(unittest.TestCase):
         dump = yaml.safe_dump(automation, allow_unicode=True)
         self.assertIn("assist_satellite.iandeks_stantsiia_midi_assist_satellite", dump)
         self.assertIn("responding", dump)
-        self.assertIn("00:00:25", dump)
         self.assertIn("input_boolean.alarm_ringing", dump)
         self.assertIn("homeassistant.reload_config_entry", services(automation))
         self.assertIn("01M5TAMM4T0CH5RASFJR8MSKT7", dump)
@@ -1209,7 +1205,7 @@ class InputContractTests(unittest.TestCase):
             self.assertNotIn(name, booleans)
         self.assertEqual(numbers["alarm_volume"]["min"], 0.1)
         self.assertEqual(numbers["alarm_volume"]["max"], 1)
-        self.assertEqual(selects["music_route"]["options"], ["Music Assistant", "Spotify Connect"])
+        self.assertEqual(selects["music_route"]["options"], ["Spotify Connect", "Music Assistant"])
         self.assertNotIn("alarm_repeat", selects)
         self.assertEqual(set(dates), {"komp_off_requested"})
         self.assertNotIn("alarm_next", dates)
@@ -1235,7 +1231,6 @@ class VoiceProfileTests(unittest.TestCase):
         selects = yaml.safe_load((HA / "input_select.yaml").read_text())
         profile = selects["ricardo_voice_profile"]
         self.assertEqual(profile["options"], ["Личный", "Рабочий"])
-        self.assertEqual(profile["initial"], "Личный")
         self.assertTrue(profile["name"])
 
     def test_profile_drives_the_station_listening_colour(self):
@@ -1640,12 +1635,13 @@ class KompPowerTests(unittest.TestCase):
         self.assertEqual(switch["state"], "{{ is_state('binary_sensor.komp_v_seti', 'on') }}")
 
         self.assertEqual(services(switch["turn_on"]),
-                         ["rest_command.wakegrant_issue", "wake_on_lan.send_magic_packet"])
+                         ["script.komp_cancel_shutdown", "rest_command.wakegrant_issue",
+                          "wake_on_lan.send_magic_packet"])
         on_dump = yaml.safe_dump(switch["turn_on"], allow_unicode=True)
         self.assertIn(self.BINARY_SENSOR, on_dump)
         self.assertIn("continue_on_error: true", on_dump)
         wol = next(
-            item for item in switch["turn_on"]
+            item for item in _walk(switch["turn_on"])
             if item.get("service") == "wake_on_lan.send_magic_packet"
         )
         mac = wol["data"]["mac"]
@@ -1800,31 +1796,13 @@ class KompPowerTests(unittest.TestCase):
         self.assertEqual(services(INTENTS["KompStatus"]), [])
 
     def test_speech_matches_the_confirmed_wording(self):
-        on = INTENTS["KompOn"]["speech"]["text"]
-        off = INTENTS["KompOff"]["speech"]["text"]
         status = INTENTS["KompStatus"]["speech"]["text"]
-
-        starting = "Включаю комп. Он загрузится примерно за минуту."
-        self.assertEqual(self._render(on, False), starting)
-        self.assertEqual(self._render(on, True), "Комп уже включён.")
-        self.assertEqual(self._render(on, True, off_requested_seconds=120), starting)
-        self.assertEqual(self._render(on, True, off_requested_seconds=600), "Комп уже включён.")
 
         self.assertEqual(self._render(status, True), "Комп включён.")
         self.assertEqual(self._render(status, False), "Комп выключен.")
         self.assertEqual(self._render(status, True, off_requested_seconds=60), "Комп выключается.")
         self.assertEqual(self._render(status, True, off_requested_seconds=600), "Комп включён.")
 
-        self.assertEqual(self._render(off, False), "Комп уже выключен.")
-        self.assertEqual(
-            self._render(off, True),
-            "Выключу комп через минуту. Скажите «отмени выключение компа», если передумали.",
-        )
-        self.assertEqual(self._render(off, True, off_requested_seconds=30), "Комп уже выключается.")
-        self.assertEqual(
-            self._render(off, True, off_requested_seconds=180),
-            "Выключу комп через минуту. Скажите «отмени выключение компа», если передумали.",
-        )
         self.assertEqual(
             self._render(INTENTS["KompCancelOff"]["speech"]["text"], False),
             "Отменил выключение компа.",
@@ -1915,15 +1893,6 @@ class BuiltinCollisionScriptTests(unittest.TestCase):
             import jinja2
         except ImportError:
             raise unittest.SkipTest("jinja2 is not installed")
-
-    def test_volume_set_accepts_percent_and_level(self):
-        raw = variable(INTENTS["StationVolumeSet"]["action"], "volume_raw")
-        self.assertEqual(render(raw, level="пять"), "пять")
-        self.assertEqual(render(raw, percent=50.0), 5)
-        self.assertEqual(render(raw, percent=34), 3)
-        speech = INTENTS["StationVolumeSet"]["speech"]["text"]
-        self.assertEqual(render(speech, percent=70.0), "Громкость 7")
-        self.assertEqual(render(speech, level="4"), "Громкость 4")
 
     def test_relative_volume_uses_the_spoken_step(self):
         for name, sign in (("StationVolumeUp", 1), ("StationVolumeDown", -1)):

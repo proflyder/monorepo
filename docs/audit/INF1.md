@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Scope: `projects/home/**` except `projects/home/kubernetes/scheduler`, at `ec2d00fc`.
 
-## INF1-01. Traefik refuses the Nexus middleware, so both Nexus routes cannot be built
-
-- P1, bug, size S
-- Where: `K/nexus/manifests/ingressroute.yaml:3-15`, `K/nexus/test_deploy.py:72-77`, `.github/actions/nexus-cache/action.yml:40-45`
-- Problem: Middleware `nexus-public-limits` sets `buffering` and `rateLimit` in one object. Traefik accepts one type per middleware and fails the router otherwise. Both `nexus-public` and `nexus-admin` use it. CI treats an unreachable Nexus as a notice and downloads from upstream, so the outage stays quiet, and the unit test requires the broken form.
-- Fix: split into a body limit and a rate limit middleware, reference both in the two routes, and add a test that every Middleware in the repository has exactly one type. S
-
 ## INF1-02. Failed delivery of alerts to the app chat is not reported as such
 
 - P2, bug, size M

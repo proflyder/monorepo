@@ -23,6 +23,8 @@ const MAX_MEDIA_BYTES: usize = 4 << 20;
 const MEDIA_PREFIX: &str = "/api/";
 const MAX_MESSAGE: usize = 200;
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
     Transient,
@@ -66,6 +68,15 @@ impl Error {
             Self::Decode { .. } | Self::Invalid { .. } | Self::Certificate { .. } => {
                 ErrorKind::Permanent
             }
+        }
+    }
+
+    #[must_use]
+    pub fn may_have_been_received(&self) -> bool {
+        match self {
+            Self::Transport { source, .. } => !source.is_connect() && !source.is_builder(),
+            Self::Decode { .. } | Self::WebSocket { .. } => true,
+            Self::Status { .. } | Self::Invalid { .. } | Self::Certificate { .. } => false,
         }
     }
 
@@ -132,6 +143,7 @@ impl Client {
         let ca_pem = ca_pem.map(<[u8]>::to_vec);
         let mut builder = reqwest::Client::builder()
             .timeout(timeout)
+            .connect_timeout(timeout.min(CONNECT_TIMEOUT))
             .redirect(reqwest::redirect::Policy::none());
         if let Some(ca_pem) = ca_pem.as_deref() {
             let certificates = reqwest::Certificate::from_pem_bundle(ca_pem)
