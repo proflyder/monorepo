@@ -14,7 +14,6 @@ pub const DEFAULT_UPSTREAM: &str = "http://127.0.0.1:8642";
 pub const DEFAULT_BIND: &str = "127.0.0.1";
 pub const DEFAULT_PORT: u16 = 8643;
 pub const DEFAULT_REASONING_EFFORT: &str = "low";
-pub const DEFAULT_PROFILE_ENTITY: &str = "input_select.ricardo_voice_profile";
 pub const DEFAULT_PROFILE_CACHE_MS: u64 = 2_000;
 pub const DEFAULT_HA_TIMEOUT: f64 = 3.0;
 pub const DEFAULT_GATEWAY_TIMEOUT: f64 = 5.0;
@@ -22,9 +21,6 @@ pub const DEFAULT_RESULT_TIMEOUT: f64 = 900.0;
 pub const DEFAULT_RESULT_RETRY: f64 = 2.0;
 pub const DEFAULT_RESULT_WAIT: u64 = 25;
 pub const DEFAULT_ANNOUNCE_MAX_CHARS: usize = 200;
-pub const DEFAULT_ANNOUNCE_SCRIPT: &str = "script.schedule_announce";
-pub const DEFAULT_SATELLITE: &str = "assist_satellite.iandeks_stantsiia_midi_assist_satellite";
-pub const DEFAULT_MEDIA_PLAYER: &str = "media_player.iandeks_stantsiia_midi_media_player";
 pub const DEFAULT_QUEUE_CONSUMER: &str = "voice-proxy-home";
 pub const DEFAULT_ANNOUNCE_TTL: i64 = 10_800;
 
@@ -61,12 +57,7 @@ pub struct Settings {
     pub gateway_token_file: String,
     #[arg(long, env = "VOICE_GATEWAY_TOKEN", default_value = "", hide = true)]
     pub gateway_token: String,
-    #[arg(
-        long,
-        env = "VOICE_PROFILE_ENTITY",
-        default_value = DEFAULT_PROFILE_ENTITY,
-        hide = true
-    )]
+    #[arg(long, env = "VOICE_PROFILE_ENTITY", default_value = "", hide = true)]
     pub profile_entity: String,
     #[arg(
         long,
@@ -117,26 +108,11 @@ pub struct Settings {
         hide = true
     )]
     pub announce_max_chars: usize,
-    #[arg(
-        long,
-        env = "VOICE_ANNOUNCE_SCRIPT",
-        default_value = DEFAULT_ANNOUNCE_SCRIPT,
-        hide = true
-    )]
+    #[arg(long, env = "VOICE_ANNOUNCE_SCRIPT", default_value = "", hide = true)]
     pub announce_script: String,
-    #[arg(
-        long,
-        env = "VOICE_SATELLITE",
-        default_value = DEFAULT_SATELLITE,
-        hide = true
-    )]
+    #[arg(long, env = "VOICE_SATELLITE", default_value = "", hide = true)]
     pub satellite: String,
-    #[arg(
-        long,
-        env = "VOICE_MEDIA_PLAYER",
-        default_value = DEFAULT_MEDIA_PLAYER,
-        hide = true
-    )]
+    #[arg(long, env = "VOICE_MEDIA_PLAYER", default_value = "", hide = true)]
     pub media_player: String,
     #[arg(long, env = "VOICE_SCHEDULER_URL", default_value = "", hide = true)]
     pub scheduler_url: String,
@@ -248,6 +224,8 @@ pub enum ConfigError {
     RoutesFile(String, String),
     #[error(transparent)]
     Routes(#[from] RouteTableError),
+    #[error("voice routing needs {0}")]
+    MissingEntity(&'static str),
 }
 
 impl Config {
@@ -302,6 +280,7 @@ impl Config {
             log_level,
         };
         let _ = config.listen()?;
+        config.require_entities()?;
         Ok(config)
     }
 
@@ -314,6 +293,21 @@ impl Config {
         format!("{host}:{}", self.port)
             .parse()
             .map_err(|_| ConfigError::Listen(self.bind.clone()))
+    }
+
+    fn require_entities(&self) -> Result<(), ConfigError> {
+        if !self.routing_enabled() {
+            return Ok(());
+        }
+        let missing = [
+            ("VOICE_PROFILE_ENTITY", &self.profile_entity),
+            ("VOICE_ANNOUNCE_SCRIPT", &self.announce_script),
+            ("VOICE_SATELLITE", &self.satellite),
+            ("VOICE_MEDIA_PLAYER", &self.media_player),
+        ]
+        .into_iter()
+        .find(|(_, value)| value.trim().is_empty());
+        missing.map_or(Ok(()), |(name, _)| Err(ConfigError::MissingEntity(name)))
     }
 
     #[must_use]
@@ -431,7 +425,7 @@ pub fn switched_off(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Config, DEFAULT_PORT, DEFAULT_SATELLITE, SecretSource, Settings, base_url, switched_off,
+        Config, ConfigError, DEFAULT_PORT, SecretSource, Settings, base_url, switched_off,
     };
     use clap::Parser as _;
 
@@ -443,7 +437,6 @@ mod tests {
     fn defaults_apply_to_an_empty_environment() {
         let settings = settings();
         assert_eq!(settings.port, DEFAULT_PORT);
-        assert_eq!(settings.satellite, DEFAULT_SATELLITE);
         assert_eq!(settings.queue, "1");
     }
 
@@ -501,6 +494,18 @@ mod tests {
         settings.ha_token = "ha".to_owned();
         settings.gateway_url = "http://gateway.local".to_owned();
         settings.gateway_token = "gateway".to_owned();
+        assert!(matches!(
+            Config::from_settings(settings.clone(), home_config::LogLevel::Info),
+            Err(ConfigError::MissingEntity("VOICE_PROFILE_ENTITY"))
+        ));
+        settings.profile_entity = "input_select.voice".to_owned();
+        settings.announce_script = "script.announce".to_owned();
+        settings.satellite = "assist_satellite.station".to_owned();
+        assert!(matches!(
+            Config::from_settings(settings.clone(), home_config::LogLevel::Info),
+            Err(ConfigError::MissingEntity("VOICE_MEDIA_PLAYER"))
+        ));
+        settings.media_player = "media_player.station".to_owned();
         settings.scheduler_url = "http://scheduler.local".to_owned();
         settings.scheduler_token = "scheduler".to_owned();
         let config =

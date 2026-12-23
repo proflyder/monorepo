@@ -8,6 +8,8 @@ import unittest
 import urllib.parse
 import urllib.request
 
+WORKLOADS = {"gigaam", "piper", "runtime-health-exporter", "voice-proxy", "whisper"}
+
 
 def get(url, headers=None):
     with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=20) as r:
@@ -22,9 +24,11 @@ def kubectl(*args):
 class KubernetesRuntime(unittest.TestCase):
     def test_all_workloads_ready_and_single_instance(self):
         data = kubectl("-n", "home-assistant", "get", "deployments")
-        self.assertEqual(len(data["items"]), 5)
-        for item in data["items"]:
-            with self.subTest(workload=item["metadata"]["name"]):
+        workloads = {item["metadata"]["name"]: item for item in data["items"]}
+        self.assertEqual(WORKLOADS - set(workloads), set())
+        for name in sorted(WORKLOADS):
+            item = workloads[name]
+            with self.subTest(workload=name):
                 self.assertEqual(item["spec"]["replicas"], 1)
                 self.assertEqual(item["status"].get("availableReplicas"), 1)
                 self.assertEqual(item["spec"]["strategy"]["type"], "Recreate")
@@ -51,7 +55,7 @@ class KubernetesRuntime(unittest.TestCase):
         })
         data = get(os.environ["PROMETHEUS_URL"].rstrip("/") + "/api/v1/query?" + query)
         values = data["data"]["result"]
-        self.assertEqual(len(values), 7)
+        self.assertEqual(len(values), 6)
         self.assertEqual({v['metric'].get('endpoint') for v in values},
                          {'ha', 'music_assistant', 'piper', 'whisper',
                           'gigaam', 'voice_proxy'})

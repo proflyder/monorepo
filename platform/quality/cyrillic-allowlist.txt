@@ -12,7 +12,6 @@ docs/STATE.md  doc quoting functional Russian (wake word, token name, spoken ref
 docs/WAKE-WORD.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
 docs/audit/SRV1.md  doc quoting functional Russian (voice phrases, button and message texts), glossed in English
 docs/audit/STA4.md  doc quoting functional Russian (voice phrases, button and message texts), glossed in English
-docs/audit/VOI1.md  doc quoting functional Russian (voice phrases, button and message texts), glossed in English
 packages/kotlin/core/src/test/kotlin/dev/proflyder/home/core/text/PlainTextFixtures.kt  tests over Russian plain-text rendering
 packages/rust/bb-targets/src/lib.rs  Russian voice grammar: case endings, aliases and tests over them
 packages/rust/bb-targets/src/spoken.rs  Russian voice grammar: case endings, aliases and tests over them
@@ -43,7 +42,6 @@ platform/mise-tasks/lib/ops.mjs  accepts a Russian yes/da confirmation at the CL
 projects/home-assistant/README.md  doc quoting functional Russian voice commands and UI labels, glossed in English
 projects/home-assistant/deploy/README.md  doc quoting functional Russian voice commands and UI labels, glossed in English
 projects/home-assistant/e2e/live_ha.py  live E2E checks driving the Russian voice pipeline
-projects/home-assistant/e2e/live_scheduler_voice.py  live E2E checks driving the Russian voice pipeline
 projects/home-assistant/e2e/wyoming_smoke.py  live E2E checks driving the Russian voice pipeline
 projects/home-assistant/ha-voice/README.md  doc quoting functional Russian voice commands and UI labels, glossed in English
 projects/home-assistant/ha-voice/automations.yaml  HA voice config: intent responses, entity names and dashboard labels shown/spoken in Russian
@@ -67,6 +65,7 @@ projects/home-assistant/ha-voice/templates.yaml  HA voice config: intent respons
 projects/home-assistant/ha-voice/test_custom_sentences.py  test fixtures asserting Russian HA voice behaviour
 projects/home-assistant/ha-voice/test_ha_config.py  test fixtures asserting Russian HA voice behaviour
 projects/home-assistant/ha-voice/test_scheduler_contract.py  test fixtures asserting Russian HA voice behaviour
+projects/home-assistant/ha-voice/test_script_behaviour.py  test fixtures asserting Russian HA voice behaviour
 projects/home-assistant/tools/tts-lab/README.md  doc quoting functional Russian voice commands and UI labels, glossed in English
 projects/home-assistant/tools/tts-lab/generate_samples.py  TTS model card and sample text the Russian voice produces
 projects/home-assistant/tts/puriso/MODEL_CARD.md  TTS model card and sample text the Russian voice produces

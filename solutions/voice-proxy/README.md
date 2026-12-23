@@ -34,7 +34,8 @@ boundary. The default bind is loopback.
   `platform/deploy-rs` and the live HA e2e) is forwarded with
   `x-agent-host-probe: ha-smoke`. agent-host then runs a real turn in a
   throwaway session instead of the pinned speaker session, so the smoke does
-  not land in the owner's voice history. Changing the smoke text means
+  not land in the owner's voice history. The phrase skips the voice router, so
+  agent mode cannot send it to the active bb thread either. Changing the smoke text means
   changing all three.
 * **Streaming.** Only `content` deltas and the `assistant` role are forwarded;
   the chunk fields `id`, `object`, `created`, `model` are whitelisted;
@@ -45,7 +46,8 @@ boundary. The default bind is loopback.
   HTTP response.
 * **Buffered.** `choices[].message.content` of a `200` reply is sanitised;
   everything else is relayed unchanged.
-* **Timeouts.** 180 s per upstream request. Responses are close-delimited
+* **Timeouts.** 180 s to the first byte and between two chunks of a stream; the
+  timer restarts with every chunk, so a slow stream has no total limit. Responses are close-delimited
   (`Connection: close`), and SSE frames are flushed one at a time so Piper can
   start on the first sentence.
 * **Client disconnect** cancels the upstream request context, so a closed HA
@@ -61,11 +63,16 @@ boundary. The default bind is loopback.
 ## Sanitising
 
 `sanitize_text` removes whole citation parentheses, unwraps Markdown links,
-deletes bare URLs, strips `#`/list prefixes and `*_` backtick `~` marks,
+deletes bare URLs, strips `#` and bullet prefixes, backtick and `~` marks, and
+`*`/`_` used as emphasis (a single mark inside `2*3` or `my_file` stays),
 drops empty parentheses and collapses whitespace. `StreamingSanitizer` releases
 complete sentences only at a boundary outside links/parentheses and followed by
 whitespace, holds the tail until the stream ends, and never speaks a truncated
 link or `http` fragment.
+
+A number at the start of a line is removed only when a neighbouring line has one
+too: "1945. The war ended" keeps the year. A stream releases sentence by
+sentence and cannot see the next line, so there a list may keep its numbers.
 
 Whitespace classes are written out explicitly (`[\p{Z} …]`) instead of `\s`,
 because RE2's `\s` is ASCII-only while the speech rules need the Unicode space
@@ -153,7 +160,15 @@ must point to a listed instance.
 A routed `bb` turn is polled in the background for up to
 `VOICE_RESULT_TIMEOUT` (900 s), with a `VOICE_RESULT_WAIT`
 (25 s) long-poll and a `VOICE_RESULT_RETRY` (2 s) pause after a gateway
-error. A timeout, a gateway error or a still-running turn speaks nothing.
+error, which includes a reply that does not match the contract. A timeout, a
+gateway error or a still-running turn speaks nothing.
+
+With the durable queue on, a waiting answer survives a restart. Next to the poll
+the proxy stores a `voice.result` task in queue `voice-results`, due in 60 s, with
+the thread, sequence, profile and deadline. When the task comes due, a process
+that still polls stores the next one; a process that does not know the turn takes
+over the poll; after the answer the task is just acked. An answer is resumed up
+to `VOICE_ANNOUNCE_TTL` after its deadline.
 
 An empty successful answer becomes «Готово.» (done); an explicitly `failed`
 turn becomes «Агент завершил работу с ошибкой.» (the agent failed). The text is sanitised and shortened
@@ -166,8 +181,12 @@ Announcement channel:
   `{message, chime:false}`;
 * a question calls
   `assist_satellite.start_conversation` on `VOICE_SATELLITE` with
-  `{start_message, preannounce:false}`, which speaks and then keeps listening;
-* if that call fails, the script is tried, so the answer is never lost.
+  `{start_message, preannounce:false}`, which speaks and then keeps listening.
+  HA answers only when the speech has ended, so this call has its own timeout of
+  60 s instead of `VOICE_HA_TIMEOUT`;
+* if HA refuses that call or cannot be reached, the script is tried. A timeout or
+  a dropped connection after the request was sent is an unknown outcome and
+  counts as spoken: a repeat would talk over the first playback.
 
 ## Durable announcement queue
 
@@ -185,10 +204,16 @@ consumer additionally needs routing.
 Those keys, the queue names and the idempotency key are a wire contract: a
 consumer built against this format can drain any producer's events. The golden
 test in `domain::queue_payload` pins the exact payload bytes and feeds them
-back to the consumer. When enqueueing fails the answer is announced directly.
+back to the consumer. A failed enqueue is repeated up to three times with the same
+key and payload, and `ALREADY_EXISTS` counts as stored. The answer is announced
+directly only when the scheduler refused the task or stayed unavailable. After a
+timeout the task may be stored, so nothing is spoken directly and the
+`voice.result` task tries again.
 
 **Consumer** (`voice-proxy-home`, lease 120 s, one event at a time):
 
+* one worker asks every 3 s; it reads the satellite first and the media player and
+  profile only while the satellite is idle;
 * leases only the current profile's queue and only when the satellite is
   `idle` and the media player is not `announcing` (unknown/unavailable is
   busy; music `playing` is fine);
@@ -197,9 +222,9 @@ back to the consumer. When enqueueing fails the answer is announced directly.
   without speaking;
 * an answer that waited more than 2 minutes is prefixed
   «Пока вас не было: » (while you were away);
-* after a successful announcement the consumer waits up to 10 s for the station
-  to report busy, then up to 180 s for it to become idle, and only then acks
-  `ACK_OUTCOME_DELIVERED` (detail `idle_timeout` if it never settled);
+* a successful announcement is acked `ACK_OUTCOME_DELIVERED` at once, so the lease
+  only has to cover the announcement call. The next lease waits: up to 10 s for
+  the station to report busy, then until it is idle again;
 * a failed announcement is **not** acked: the lease expires back to `PENDING`.
 
 ## Configuration
@@ -220,7 +245,7 @@ is **unset**, not when it is set to an empty string.
 | `VOICE_GATEWAY_URL` | — | mcp-gateway voice base URL (routing) |
 | `VOICE_GATEWAY_TOKEN_FILE` | — | Gateway token file |
 | `VOICE_GATEWAY_TOKEN` | — | Gateway token, inline fallback |
-| `VOICE_PROFILE_ENTITY` | `input_select.ricardo_voice_profile` | Profile `input_select` |
+| `VOICE_PROFILE_ENTITY` | — | Profile `input_select`, required for routing |
 | `VOICE_PROFILE_CACHE_MS` | `2000` | Successful-read cache TTL |
 | `VOICE_HA_TIMEOUT` | `3` | HA request timeout, seconds |
 | `VOICE_GATEWAY_TIMEOUT` | `5` | Gateway request timeout, seconds |
@@ -228,9 +253,9 @@ is **unset**, not when it is set to an empty string.
 | `VOICE_RESULT_RETRY` | `2` | Result retry pause, seconds |
 | `VOICE_RESULT_WAIT` | `25` | Result long-poll wait, seconds |
 | `VOICE_ANNOUNCE_MAX_CHARS` | `200` | Announcement truncation limit |
-| `VOICE_ANNOUNCE_SCRIPT` | `script.schedule_announce` | Statement announcement script |
-| `VOICE_SATELLITE` | `assist_satellite.iandeks_stantsiia_midi_assist_satellite` | Satellite entity |
-| `VOICE_MEDIA_PLAYER` | `media_player.iandeks_stantsiia_midi_media_player` | Media player idle gate |
+| `VOICE_ANNOUNCE_SCRIPT` | — | Statement announcement script, required for routing |
+| `VOICE_SATELLITE` | — | Satellite entity, required for routing |
+| `VOICE_MEDIA_PLAYER` | — | Media player idle gate, required for routing |
 | `VOICE_SCHEDULER_URL` | — | Scheduler base URL (durable queue) |
 | `VOICE_SCHEDULER_TOKEN_FILE` | — | Scheduler token file |
 | `VOICE_SCHEDULER_TOKEN` | — | Scheduler token, inline fallback |
@@ -271,10 +296,11 @@ cancel, profile, routing table, announce shaping, queue payload, clock);
 durable queue; `api` is the axum surface; `config` the env contract. Clock and
 token sources are injected, so the domain is deterministic in tests.
 `home-worker` owns the lease → handle → ack loop; the consumer supplies a
-`Gate` (profile + idle station) and a `Handler` (stale/empty/announce).
+`Queue` (idle station + profile) and a `Handler` (stale/empty/announce).
 
 The cancel phrases are the exact ones registered by the HA custom_sentences
-`StationCancel` intent; the guard must never become fuzzy matching.
+`StationCancel` intent; `test_voice_routing_contract.py` in
+`projects/home-assistant/deploy` compares the two lists. The guard must never become fuzzy matching.
 
 ## Tests
 

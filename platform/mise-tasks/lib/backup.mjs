@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   ROOT,
   TARGETS,
+  freshness,
   resolveTargets,
   validateTargets,
 } from "../../ops/backups.mjs";
@@ -33,6 +34,22 @@ export function actionCommand(action, options = {}) {
         action.ssh,
         action.shell,
       ],
+    };
+  }
+  if (action.kube) {
+    return {
+      command: path.join(root, "platform/workstation/fnox.sh"),
+      args: [
+        "-P",
+        "kube",
+        "exec",
+        "--",
+        path.join(root, "platform/workstation/with-kube-tunnel.sh"),
+        "bash",
+        "-c",
+        action.shell,
+      ],
+      cwd: root,
     };
   }
   return { command: "bash", args: ["-c", action.shell], cwd: root };
@@ -164,17 +181,17 @@ export function runStatus(argv, options = {}) {
       cwd: command.cwd,
     });
     const status = result.status ?? 1;
-    const detail = lastLine(result.stdout);
-    if (status === 0) {
-      counts.ok += 1;
-      stdout.write(`[ok]   ${target.id}${detail ? `: ${detail}` : ""}\n`);
-    } else {
+    if (status !== 0) {
       counts.fail += 1;
       const reason = lastLine(result.stderr) || lastLine(result.stdout);
       stdout.write(
         `[fail] ${target.id}${reason ? `: ${reason}` : ""}\n`,
       );
+      continue;
     }
+    const { ok, detail } = freshness(target.status, result.stdout, options.now);
+    counts[ok ? "ok" : "fail"] += 1;
+    stdout.write(`${ok ? "[ok]  " : "[fail]"} ${target.id}: ${detail}\n`);
   }
 
   if (parsed.dryRun) {
