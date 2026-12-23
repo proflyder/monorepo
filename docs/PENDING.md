@@ -79,10 +79,9 @@ improvements; P3 is acceptance and new work.
       `voice-proxy` before the answer; a finished agent answer may be announced
       twice if the HA call times out after it ran. Next: a request ID from HA
       to the chat store, if `voice_route` logs ever show a repeat.
-- [ ] **Ducking waits for arbitration.** With `nearest_answers` on, the speaker
-      shows listening during the 250 ms arbitration, but `want_duck` ignores it
-      (`controller/logic.rs`, `voice.rs`), so music ducks only after the claim
-      is won. Next: decide if ducking should start at the wake word, check live.
+- [ ] **Ducking at the wake word: live check.** With `nearest_answers` on, music
+      now ducks when the claim starts. Turn the setting on, say the wake word
+      over music and listen for the duck and the restore after a lost claim.
 - [ ] **`code-index doctor` prints the crate version.** It shows `0.1.0` while
       `code-index --version` shows the release. Next: use `VERSION` from
       `cli.rs` in `cli/checks.rs` with the next change of the tool.
@@ -108,9 +107,14 @@ improvements; P3 is acceptance and new work.
 - [ ] **Two-stage verifier.** Try a second stage over the wake word on
       confirmed false hits; compare FP/h and recall without worsening current
       acceptance.
-- [ ] **Wake-free commands.** «продолжи» ("continue") is not recognised by the
-      local spotter; «назад» ("back") fails because MA has no previous
-      transport. Next: extend the local set or fall back to HA.
+- [ ] **Wake-free commands: live check.** Pause music and say «продолжи»
+      ("continue"): the spotter now also runs while the speaker's music is
+      paused. Watch for false resumes from speech in the room, up to 2 hours
+      after a pause. Say «назад» ("back") on both the MA and Spotify Connect
+      routes. MA 2.10.8 and 2.10.9 sources offer `previous` over Sendspin, so
+      the old failure is unexplained. The log shows whether the command was
+      `sent` or `handed over to Home Assistant`; if it is `sent` and the track
+      stays, look at the MA log.
 - [ ] **Cancel in LISTENING/PROCESSING/SPEAKING.** Quiet API checks passed,
       including voice proxy v6 and free follow-up. Next: a voice check of a
       repeated wake during LISTENING/PROCESSING/SPEAKING and that «Рикардо,

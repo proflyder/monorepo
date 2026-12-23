@@ -340,12 +340,18 @@ pub fn media_state(announcing: bool, music: PlayState, sendspin_streaming: bool)
 
 pub fn want_duck(
     phase: Phase,
+    arbitrating: bool,
     announcing: bool,
     timer_ringing: bool,
     closing_earcon: bool,
     thinking_sound: bool,
 ) -> bool {
-    phase != Phase::Idle || announcing || timer_ringing || closing_earcon || thinking_sound
+    phase != Phase::Idle
+        || arbitrating
+        || announcing
+        || timer_ringing
+        || closing_earcon
+        || thinking_sound
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

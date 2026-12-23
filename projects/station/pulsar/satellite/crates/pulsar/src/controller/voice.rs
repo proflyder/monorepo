@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use pulsar_audio::endpoint::{EndpointPrior, EndpointRun, pcm_level_db};
-use pulsar_bt::BtAction;
+use pulsar_bt::{BtAction, Playback};
 use pulsar_core::{ClockShot, UiState, now_ms};
-use pulsar_esphome::{AnnounceRequest, VaEvent};
+use pulsar_esphome::{AnnounceRequest, EventId, VaEvent};
 use pulsar_media::{Channel, PlayState};
 use pulsar_sendspin::Transport;
 use tracing::{debug, info, warn};
@@ -110,7 +110,7 @@ impl Controller {
         let phrase = phrase.as_str();
         let rec = event_id.map(WakeRecord::new);
         if self.timers_ha.ringing() {
-            self.cancel_arbitration();
+            self.drop_claim();
             if self.arbitration_on() {
                 self.deps
                     .arbiter
@@ -118,7 +118,7 @@ impl Controller {
             }
             return self.stop_timer_ring();
         }
-        self.cancel_arbitration();
+        self.drop_claim();
         if !self.arbitration_on() || !self.deps.ha.voice_subscribed() {
             return self.answer_wake(phrase, &preroll, &[], endpoint_prior, rec);
         }
@@ -136,6 +136,7 @@ impl Controller {
             rec,
         );
         self.deps.frontend.set_streaming(true);
+        self.update_duck();
         self.update_ui();
     }
 
@@ -197,6 +198,7 @@ impl Controller {
                     level_db
                 );
                 self.wake.lost(now_ms());
+                self.update_duck();
                 self.update_ui();
             }
             Decision::Won {
@@ -217,6 +219,11 @@ impl Controller {
     }
 
     pub(super) fn cancel_arbitration(&mut self) {
+        self.drop_claim();
+        self.update_duck();
+    }
+
+    fn drop_claim(&mut self) {
         if !self.wake.is_claiming() {
             return;
         }
@@ -236,9 +243,10 @@ impl Controller {
         live: &[i16],
         endpoint_prior: Option<EndpointPrior>,
     ) {
-        self.cancel_arbitration();
+        self.drop_claim();
         self.timers.cancel(Tk::FollowupWait);
         if !self.deps.ha.voice_subscribed() {
+            self.update_duck();
             warn!("wake ignored: Home Assistant voice assistant not subscribed");
             self.show_ui(UiState::Error);
             self.timers.set(Tk::UiAfterNotSubscribed, 1500);
@@ -672,10 +680,11 @@ impl Controller {
             || self.session.announcing()
             || self.timers_ha.ringing()
             || self.session.is_speaking();
+        let paused = self.owns_music() || self.bluetooth_playback() == Some(Playback::Paused);
         let dialog = self.session.in_voice_request() || self.wake.is_claiming();
         self.deps
             .frontend
-            .set_commands(!self.mic_muted() && playing && !dialog);
+            .set_commands(!self.mic_muted() && !self.call_active && (playing || paused) && !dialog);
     }
 
     fn owns_music(&self) -> bool {
@@ -794,6 +803,10 @@ impl Controller {
                     .as_ref()
                     .is_some_and(|ss| ss.transport(t))
                 {
+                    self.deps.display.clock.play(shot);
+                } else if c == VoiceCommand::Prev {
+                    info!("'{word}' handed over to Home Assistant");
+                    self.deps.ha.fire_event(EventId::Button, "voice_previous");
                     self.deps.display.clock.play(shot);
                 } else {
                     info!("'{word}' ignored: no Sendspin queue to skip in");

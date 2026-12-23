@@ -570,7 +570,10 @@ class AlarmMusicStateMachineTests(unittest.TestCase):
 
     def test_next_and_previous_are_local_media_commands(self):
         self.assertIn("media_player.media_next_track", services(INTENTS["StationMusicNext"]))
-        self.assertIn("media_player.media_previous_track", services(INTENTS["StationMusicPrevious"]))
+        self.assertEqual(services(INTENTS["StationMusicPrevious"]), ["script.station_previous_track"])
+        previous = services(SCRIPTS["station_previous_track"])
+        self.assertIn("media_player.media_previous_track", previous)
+        self.assertIn("script.spotify_connect_previous", previous)
         from test_custom_sentences import best_match
 
         for phrase, intent in {
@@ -580,6 +583,28 @@ class AlarmMusicStateMachineTests(unittest.TestCase):
             "предыдущий трек": "StationMusicPrevious",
         }.items():
             self.assertEqual(best_match(phrase).intent, intent, phrase)
+
+    def test_wake_free_previous_ignores_the_event_restored_on_reconnect(self):
+        from types import SimpleNamespace as State
+
+        from jinja2 import Environment
+
+        automation = next(a for a in AUTOMATIONS if a["id"] == "station_voice_previous")
+        self.assertEqual(services(automation), ["script.station_previous_track"])
+        template = Environment().from_string(automation["condition"][0]["value_template"])
+
+        def fires(before, event_type="voice_previous"):
+            trigger = State(
+                from_state=before and State(state=before),
+                to_state=State(state="2026-12-23T10:00:00", attributes={"event_type": event_type}),
+            )
+            return template.render(trigger=trigger) == "True"
+
+        self.assertTrue(fires("2026-12-23T09:00:00"))
+        self.assertTrue(fires("unknown"))
+        self.assertFalse(fires("unavailable"))
+        self.assertFalse(fires(None))
+        self.assertFalse(fires("2026-12-23T09:00:00", "action"))
 
     def test_generic_play_music_is_handled_locally(self):
         self.assertIn("StationMusicPlay", INTENTS)

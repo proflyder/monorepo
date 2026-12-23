@@ -534,6 +534,7 @@ struct FakeSendspin {
     rec: Rc<Rec>,
     streaming: Rc<Cell<bool>>,
     connected: Rc<Cell<bool>>,
+    offers: Rc<Cell<bool>>,
 }
 
 impl Sendspin for FakeSendspin {
@@ -555,7 +556,7 @@ impl Sendspin for FakeSendspin {
 
     fn transport(&self, t: Transport) -> bool {
         self.rec.push(format!("sendspin.transport {t:?}"));
-        true
+        self.offers.get()
     }
 
     fn yield_to_local(&self) {
@@ -644,6 +645,8 @@ struct Fixture {
     dir: PathBuf,
     music: Rc<Cell<PlayState>>,
     streaming: Rc<Cell<bool>>,
+    connected: Rc<Cell<bool>>,
+    offers: Rc<Cell<bool>>,
     subscribed: Rc<Cell<bool>>,
     arb_ok: Rc<Cell<bool>>,
     call_phase: Rc<Cell<pulsar_call::CallPhase>>,
@@ -704,6 +707,7 @@ fn build_with(
     let music = Rc::new(Cell::new(PlayState::Idle));
     let streaming = Rc::new(Cell::new(false));
     let connected = Rc::new(Cell::new(false));
+    let offers = Rc::new(Cell::new(true));
     let subscribed = Rc::new(Cell::new(false));
     let arb_ok = Rc::new(Cell::new(false));
     let arb_next = Rc::new(Cell::new(0));
@@ -721,7 +725,8 @@ fn build_with(
             sendspin: Some(Box::new(FakeSendspin {
                 rec: rec.clone(),
                 streaming: streaming.clone(),
-                connected,
+                connected: connected.clone(),
+                offers: offers.clone(),
             })),
             radio,
             bluetooth: bluetooth.then(|| {
@@ -790,6 +795,8 @@ fn build_with(
         dir,
         music,
         streaming,
+        connected,
+        offers,
         subscribed,
         arb_ok,
         call_phase,
@@ -1343,6 +1350,162 @@ async fn claim_shows_listening_and_holds_the_command_spotter_during_music() {
     );
     assert!(
         !calls.contains(&"frontend.commands true".to_owned()),
+        "{calls:?}"
+    );
+}
+
+fn music_gains(calls: &[String]) -> Vec<&str> {
+    calls
+        .iter()
+        .filter_map(|c| c.strip_prefix("sendspin.gain "))
+        .collect()
+}
+
+fn claiming_over_music() -> (Fixture, String, String, ClaimToken) {
+    let mut f = controller();
+    with_arbitration(&mut f);
+    f.streaming.set(true);
+    let full = f.c.media.music_gain(f.c.st.volume, false).to_string();
+    f.calls();
+    f.c.on_wake("alice", -12.0, vec![0; 2], None, None);
+    let ducked = f.c.media.music_gain(f.c.st.volume, false).to_string();
+    assert_ne!(full, ducked);
+    assert_eq!(music_gains(&f.calls()), [ducked.as_str()]);
+    let id = f.c.wake.claim_id().unwrap();
+    (f, full, ducked, id)
+}
+
+#[tokio::test]
+async fn a_won_claim_keeps_the_music_ducked_until_the_dialog_ends() {
+    for peers in [0, 1] {
+        let (mut f, full, _, id) = claiming_over_music();
+        f.c.on_arbiter_decided(id, true, &claim("station-a", false, -12.0), peers);
+        assert!(f.c.session.is_listening());
+        assert!(music_gains(&f.calls()).is_empty());
+        f.c.finish_interaction();
+        assert_eq!(music_gains(&f.calls()), [full.as_str()]);
+    }
+}
+
+#[tokio::test]
+async fn a_lost_claim_restores_the_music() {
+    let (mut f, full, _, id) = claiming_over_music();
+    f.c.on_arbiter_decided(id, false, &claim("station-b", false, -10.0), 1);
+    assert_eq!(music_gains(&f.calls()), [full.as_str()]);
+}
+
+#[tokio::test]
+async fn a_claim_that_ends_without_a_dialog_restores_the_music() {
+    let (mut f, full, _, _) = claiming_over_music();
+    f.c.on_api(ApiEvent::Switch(SwitchId::Microphones, false));
+    assert_eq!(music_gains(&f.calls()), [full.as_str()]);
+
+    let (mut f, full, _, _) = claiming_over_music();
+    f.c.on_arbiter_event(None);
+    assert!(!f.c.wake.is_claiming());
+    let calls = f.calls();
+    assert_eq!(music_gains(&calls), [full.as_str()]);
+    assert!(calls.contains(&"leds.ui Idle".to_owned()), "{calls:?}");
+
+    let (mut f, full, _, id) = claiming_over_music();
+    f.subscribed.set(false);
+    f.c.on_arbiter_decided(id, true, &claim("station-a", false, -12.0), 0);
+    assert!(!f.c.session.is_listening());
+    assert_eq!(music_gains(&f.calls()), [full.as_str()]);
+}
+
+#[tokio::test]
+async fn a_repeated_wake_does_not_release_the_duck_between_claims() {
+    let (mut f, full, _, first) = claiming_over_music();
+    f.c.on_wake("alice", -10.0, vec![1; 2], None, None);
+    assert!(music_gains(&f.calls()).is_empty());
+    f.c.on_arbiter_decided(first, false, &claim("station-b", false, -5.0), 1);
+    assert!(music_gains(&f.calls()).is_empty(), "stale decision");
+    let second = f.c.wake.claim_id().unwrap();
+    f.c.on_arbiter_decided(second, false, &claim("station-b", false, -5.0), 1);
+    assert_eq!(music_gains(&f.calls()), [full.as_str()]);
+}
+
+#[tokio::test]
+async fn a_claim_during_a_duck_leaves_it_to_its_owner() {
+    let mut f = controller();
+    with_arbitration(&mut f);
+    f.streaming.set(true);
+    let seq = f.c.session.start_announce();
+    f.c.update_duck();
+    f.calls();
+    f.c.on_wake("alice", -12.0, vec![0; 2], None, None);
+    let id = f.c.wake.claim_id().unwrap();
+    f.c.on_arbiter_decided(id, false, &claim("station-b", true, -10.0), 1);
+    assert!(music_gains(&f.calls()).is_empty());
+    f.c.play_done(Pending::MediaAnnounce { seq }, true);
+    assert_eq!(music_gains(&f.calls()).len(), 1);
+}
+
+#[tokio::test]
+async fn without_nearest_answers_the_duck_starts_with_the_dialog() {
+    let mut f = controller();
+    f.subscribed.set(true);
+    f.arb_ok.set(true);
+    f.c.st.nearest_answers = false;
+    f.streaming.set(true);
+    f.calls();
+    f.c.on_wake("alice", -12.0, vec![0; 2], None, None);
+    let calls = f.calls();
+    assert!(!f.c.wake.is_claiming());
+    assert!(f.c.session.is_listening());
+    assert!(
+        !calls.iter().any(|c| c.starts_with("arbiter.")),
+        "{calls:?}"
+    );
+    assert_eq!(music_gains(&calls).len(), 1);
+}
+
+#[tokio::test]
+async fn resume_is_heard_while_own_music_is_paused() {
+    let last_commands = |calls: &[String]| {
+        calls
+            .iter()
+            .rev()
+            .find_map(|c| c.strip_prefix("frontend.commands ").map(str::to_owned))
+    };
+    let mut f = controller();
+    f.c.update_commands();
+    assert_eq!(last_commands(&f.calls()).as_deref(), Some("false"));
+    f.connected.set(true);
+    f.c.on_sendspin(pulsar_sendspin::SendspinEvent::Stream(false));
+    assert_eq!(last_commands(&f.calls()).as_deref(), Some("true"));
+    f.c.on_command("продолжи");
+    let calls = f.calls();
+    assert!(
+        calls.contains(&"sendspin.transport Play".to_owned()),
+        "{calls:?}"
+    );
+    f.c.call_active = true;
+    f.c.update_commands();
+    assert_eq!(last_commands(&f.calls()).as_deref(), Some("false"));
+}
+
+#[tokio::test]
+async fn a_refused_previous_is_handed_to_home_assistant() {
+    let handed = "fire_event Button 'voice_previous'".to_owned();
+    let mut f = controller();
+    f.streaming.set(true);
+    f.calls();
+    f.c.on_command("назад");
+    let calls = f.calls();
+    assert!(
+        calls.contains(&"sendspin.transport Previous".to_owned()),
+        "{calls:?}"
+    );
+    assert!(!calls.contains(&handed), "{calls:?}");
+    f.offers.set(false);
+    f.c.on_command("назад");
+    assert!(f.calls().contains(&handed));
+    f.c.on_command("дальше");
+    let calls = f.calls();
+    assert!(
+        !calls.iter().any(|c| c.starts_with("fire_event")),
         "{calls:?}"
     );
 }

@@ -98,7 +98,7 @@ Midi, Lite 2, Mini 2 and Mini 3. What the Mini has and lacks is in [Mini](#mini)
 | Action `led_show` | `esphome.<device>_led_show` (`effect`, `color`, `seconds`): briefly show an effect (or a solid color with an empty `effect`) in color `#RRGGBB` (empty means white) at full brightness over the lamp and light show; the speaker's transient cues (volume, assistant, timer, the brief microphone-switch cue) show over it; `seconds` ≤ 0 means 5 s, max 3600; empty `effect` and `color` clear the show |
 | Binary sensor "Hardware mic mute" | The hardware microphone switch on the case (none on the Mini): `on` means the microphones are off by the button. The latch cuts the microphone audio in hardware; software cannot turn them on. So after a button press only the button turns them back on, a hardware privacy guarantee; HA and the app show the reason |
 | Sensor "Illuminance" | Light sensor, lux |
-| Event "Button" | For automations: `volume_up`, `volume_down`, `action`, `action_long` (none on the Mini) |
+| Event "Button" | For automations: `volume_up`, `volume_down`, `action`, `action_long` (none on the Mini); `voice_previous` when "назад" was heard but Sendspin does not offer it |
 | Button "Restart" | Restart the daemon on the speaker |
 | Update "Firmware" | A new pulsar version from GHCR: "Install" in HA (see [Update from Home Assistant](#update-from-home-assistant)) |
 | Switch "Auto update" | Install new versions automatically (off by default) |
@@ -153,7 +153,8 @@ are. The "Clock on display" switch turns everything off except the Sendspin pair
 ### Local voice commands
 
 The command model listens while something is playing: music, an assistant answer, an announcement
-or a timer ring; in silence, without "Alisa", commands are not recognized. During a dialog with HA
+or a timer ring, and also while this speaker's music is paused, so "продолжи" works. In other
+silence, without "Alisa", commands are not recognized. During a dialog with HA
 the command spotter is off, so every word, including "стоп" and "хватит", goes to Home Assistant:
 "Рикардо, стоп" turns off an alarm ring and resumes music through HA (see [RICARDO.md](RICARDO.md)),
 rather than pausing locally. The "first 2.5 s after Alisa" window that opens any command upstream is
@@ -177,7 +178,7 @@ works like "Alisa, стоп" in the table below.
 | пауза | pause |
 | продолжи / играй | resume playback |
 | громче / тише | volume up / down one Alisa step (10%); from an intermediate volume, to the nearest step |
-| дальше / следующий, назад | next / previous track (the Bluetooth phone if it started the audio last, otherwise Sendspin) |
+| дальше / следующий, назад | next / previous track (the Bluetooth phone if it started the audio last, otherwise Sendspin; "назад" goes to HA if Sendspin refuses it) |
 
 ### Several speakers
 
@@ -186,7 +187,7 @@ peers how loudly it heard it and briefly waits for their replies. The speaker th
 loudest answers, usually the nearest; a speaker that is answering, reading an announcement or
 ringing a timer does not yield its turn. On the others the ring blinks and fades, with no sound, and
 "Alisa, громче" changes the volume only on the one that answered. The activation cue is delayed a
-fraction of a second by the wait; what is said right after "Alisa" is not lost.
+fraction of a second by the wait, but music ducks at once; what is said right after "Alisa" is not lost.
 
 With "Nearest station answers" off (or if the packets do not arrive: the access point drops
 broadcast traffic, or the speakers are on different subnets) the one whose request reaches HA first

@@ -108,3 +108,20 @@
     state: 'on'
   - service: script.schedule_alarm_stop
   mode: single
+- id: station_voice_previous
+  alias: 'Station: previous track handed over by the speaker'
+  description: The wake-free command "назад" arrives as a button event when Sendspin does not offer previous. A reconnect restores the last event, so transitions from unavailable are ignored.
+  trigger:
+  - platform: state
+    entity_id: event.iandeks_stantsiia_midi_button
+  condition:
+  - condition: template
+    value_template: >-
+      {{ trigger.from_state is not none
+         and trigger.from_state.state != 'unavailable'
+         and trigger.to_state is not none
+         and trigger.to_state.state != trigger.from_state.state
+         and trigger.to_state.attributes.event_type == 'voice_previous' }}
+  action:
+  - service: script.station_previous_track
+  mode: single

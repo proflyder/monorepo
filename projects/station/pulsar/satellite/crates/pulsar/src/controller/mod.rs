@@ -490,7 +490,11 @@ impl Controller {
                 best,
                 peers,
             }) => self.on_arbiter_decided(claim_id.into(), won, &best, peers),
-            None => self.rx.arbiter = None,
+            None => {
+                self.rx.arbiter = None;
+                self.cancel_arbitration();
+                self.update_ui();
+            }
         }
     }
 
