@@ -80,9 +80,9 @@ class Recorder:
         if not self.ssh_target or not self.credentials:
             raise RuntimeError("Не настроен SSH-доступ.")
         text = Path(self.credentials).read_text()
-        match = re.search(r"^\|\s*SSH-пароль\s*\|\s*`([^`]+)`\s*\|", text, re.M)
+        match = re.search(r"^\|\s*SSH password\s*\|\s*`([^`]+)`\s*\|", text, re.M)
         if not match:
-            raise RuntimeError("Не найдено поле SSH-пароль в приватном CREDENTIALS.md.")
+            raise RuntimeError("В файле credentials нет строки «SSH password».")
         user, host = self.ssh_target.rsplit("@", 1)
         client = paramiko.SSHClient()
         client.load_system_host_keys()
@@ -394,14 +394,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Record the speaker microphones from a local web console")
     parser.add_argument("--station", required=True, help="ADB serial/address, never persisted in source")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--ssh-target", required=True, help="SSH user@host")
     auth = parser.add_mutually_exclusive_group(required=True)
     auth.add_argument("--ssh-key", type=Path)
-    auth.add_argument("--credentials", type=Path, help="Private CREDENTIALS.md with SSH-пароль field")
+    auth.add_argument("--credentials", type=Path, help="Private file with an 'SSH password' table row")
     parser.add_argument("--ssh-port", type=int, default=22)
     parser.add_argument("--helper", type=Path, default=ROOT / "local-data/local-tools/voice-recorder-target/armv7-unknown-linux-gnueabihf/release/voicestream")
     parser.add_argument("--output", type=Path, default=ROOT / "local-data/voice-recorder/recordings")

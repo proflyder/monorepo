@@ -6,7 +6,7 @@ use pulsar_bt::{BtAction, BtHandle, BtState};
 use pulsar_clock::{ClockFace, ClockHandle, ClockMusicStyle};
 use pulsar_core::{ClockShot, MusicFrame, UiState};
 use pulsar_esphome::{
-    ApiHandle, BinarySensorId, EventId, LightState, MediaState, NumberId, SelectId, SensorId,
+    ApiHandle, BinarySensorId, ButtonEvent, LightState, MediaState, NumberId, SelectId, SensorId,
     SwitchId, TextId, TextSensorId, UpdateState,
 };
 use pulsar_hw::{CaseColor, Effect, InputHandle, LedsHandle, MusicStyle, Rgb, VoiceColor};
@@ -56,7 +56,7 @@ pub trait HaLink {
     fn publish_select(&self, id: SelectId, s: &str);
     fn publish_text_sensor(&self, id: TextSensorId, s: &str);
     fn publish_light(&self, st: &LightState);
-    fn fire_event(&self, id: EventId, event_type: &str);
+    fn fire_button(&self, event: ButtonEvent);
     fn publish_update(&self, st: &UpdateState);
 }
 
@@ -310,8 +310,8 @@ impl HaLink for ApiHandle {
         Self::publish_light(self, st);
     }
 
-    fn fire_event(&self, id: EventId, event_type: &str) {
-        Self::fire_event(self, id, event_type);
+    fn fire_button(&self, event: ButtonEvent) {
+        Self::fire_button(self, event);
     }
 
     fn publish_update(&self, st: &UpdateState) {

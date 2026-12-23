@@ -56,14 +56,29 @@ impl Client {
             operation: OP,
             source,
         })?;
-        if status != 200 {
+        let rejected = (400..500).contains(&status);
+        if status != 200 && !rejected {
             return Err(Error::Status {
                 operation: OP,
                 status,
             });
         }
-        let decoded: ApiResponse = decode(OP, &body, MAX_BODY_BYTES)?;
-        if decoded.status != "success" {
+        let decoded: ApiResponse = match decode(OP, &body, MAX_BODY_BYTES) {
+            Err(_) if rejected => {
+                return Err(Error::Status {
+                    operation: OP,
+                    status,
+                });
+            }
+            decoded => decoded?,
+        };
+        if rejected && decoded.error.is_empty() {
+            return Err(Error::Status {
+                operation: OP,
+                status,
+            });
+        }
+        if rejected || decoded.status != "success" {
             return Err(Error::Api {
                 operation: OP,
                 detail: format!("{} {}", decoded.error_type, decoded.error)
@@ -71,26 +86,49 @@ impl Client {
                     .to_owned(),
             });
         }
-        let mut samples = Vec::with_capacity(decoded.data.result.len());
-        for item in decoded.data.result {
-            if samples.len() >= limit {
-                break;
-            }
-            let raw = item
-                .value
-                .get(1)
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            let value = raw.parse::<f64>().unwrap_or(0.0);
-            samples.push(Sample {
-                labels: item.metric,
-                value,
-                raw,
-            });
-        }
-        Ok(samples)
+        series(OP, decoded.data)?
+            .into_iter()
+            .take(limit)
+            .map(|item| sample(OP, item))
+            .collect()
     }
+}
+
+fn series(operation: &'static str, data: ApiData) -> Result<Vec<RawSample>, Error> {
+    let decode = |source| Error::Decode { operation, source };
+    match data.result_type.as_str() {
+        "matrix" => Err(Error::Invalid {
+            operation,
+            detail: "a range vector has no single value; wrap it in a function such as rate() or last_over_time()",
+        }),
+        "string" => Err(Error::Invalid {
+            operation,
+            detail: "a string result is not supported",
+        }),
+        "scalar" => Ok(vec![RawSample {
+            metric: BTreeMap::new(),
+            value: serde_json::from_value(data.result).map_err(decode)?,
+        }]),
+        _ => serde_json::from_value(data.result).map_err(decode),
+    }
+}
+
+fn sample(operation: &'static str, item: RawSample) -> Result<Sample, Error> {
+    let raw = item
+        .value
+        .get(1)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let value = raw.parse::<f64>().map_err(|_| Error::Api {
+        operation,
+        detail: format!("sample value {raw:?} is not a number"),
+    })?;
+    Ok(Sample {
+        labels: item.metric,
+        value,
+        raw,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -105,10 +143,25 @@ struct ApiResponse {
     data: ApiData,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct ApiData {
-    #[serde(default)]
-    result: Vec<RawSample>,
+    #[serde(default, rename = "resultType")]
+    result_type: String,
+    #[serde(default = "no_result")]
+    result: serde_json::Value,
+}
+
+impl Default for ApiData {
+    fn default() -> Self {
+        Self {
+            result_type: String::new(),
+            result: no_result(),
+        }
+    }
+}
+
+fn no_result() -> serde_json::Value {
+    serde_json::Value::Array(Vec::new())
 }
 
 #[derive(Debug, Deserialize)]
@@ -184,7 +237,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unparsable_value_is_zero() {
+    async fn an_unparsable_value_is_an_error() {
         let app = Router::new().route(
             "/api/v1/query",
             get(|| async {
@@ -196,9 +249,67 @@ mod tests {
         );
         let base = serve(app).await;
         let client = Client::new(base, Duration::from_secs(5)).expect("client");
-        let samples = client.query("up", 10).await.expect("query");
-        assert_eq!(samples[0].value, 0.0);
-        assert_eq!(samples[0].raw, "NaN-ish");
+        let error = client.query("up", 10).await.expect_err("bad value");
+        assert!(error.to_string().contains("NaN-ish"), "{error}");
+    }
+
+    async fn answer(status: StatusCode, body: serde_json::Value) -> Result<Vec<Sample>, Error> {
+        let app = Router::new().route(
+            "/api/v1/query",
+            get(move || async move { (status, axum::Json(body)) }),
+        );
+        Client::new(serve(app).await, Duration::from_secs(5))
+            .expect("client")
+            .query("q", 10)
+            .await
+    }
+
+    #[tokio::test]
+    async fn result_types_are_told_apart() {
+        let matrix = answer(
+            StatusCode::OK,
+            serde_json::json!({"status": "success", "data": {"resultType": "matrix", "result": [
+                {"metric": {"job": "a"}, "values": [[1i64, "1"], [2i64, "1"]]}
+            ]}}),
+        )
+        .await
+        .expect_err("matrix");
+        assert!(matrix.to_string().contains("range vector"), "{matrix}");
+        let scalar = answer(
+            StatusCode::OK,
+            serde_json::json!({"status": "success", "data": {"resultType": "scalar", "result": [1i64, "42.5"]}}),
+        )
+        .await
+        .expect("scalar");
+        assert_eq!((scalar.len(), scalar[0].value), (1, 42.5));
+        let infinite = answer(
+            StatusCode::OK,
+            serde_json::json!({"status": "success", "data": {"resultType": "vector", "result": [
+                {"metric": {}, "value": [1i64, "+Inf"]}
+            ]}}),
+        )
+        .await
+        .expect("vector");
+        assert!(infinite[0].value.is_infinite());
+    }
+
+    #[tokio::test]
+    async fn a_rejected_query_carries_the_reason() {
+        let error = answer(
+            StatusCode::BAD_REQUEST,
+            serde_json::json!({"status": "error", "errorType": "bad_data", "error": "unexpected end of input"}),
+        )
+        .await
+        .expect_err("400");
+        assert!(
+            error.to_string().contains("unexpected end of input"),
+            "{error}"
+        );
+        assert_eq!(error.kind(), crate::ErrorKind::Permanent);
+        let bare = answer(StatusCode::NOT_FOUND, serde_json::json!({}))
+            .await
+            .expect_err("404");
+        assert!(bare.to_string().contains("HTTP 404"), "{bare}");
     }
 
     #[tokio::test]

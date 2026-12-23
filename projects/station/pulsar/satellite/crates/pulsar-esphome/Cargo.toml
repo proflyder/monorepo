@@ -11,7 +11,6 @@ home-actor = { path = "../../../../../../packages/rust/home-actor" }
 home-linux = { path = "../../../../../../packages/rust/home-linux" }
 
 getrandom = { workspace = true }
-libc = { workspace = true }
 prost = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
@@ -20,6 +19,7 @@ socket2 = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
+libc = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 snow = { workspace = true }
 

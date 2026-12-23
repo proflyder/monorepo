@@ -10,13 +10,13 @@
       "-s",
       "adb-1",
       "shell",
-      "[ -f /data/pulsar/pulsar ] \u0026\u0026 sha256sum /data/pulsar/pulsar\necho __rc=$?"
+      "[ -f /data/pulsar/pulsar ] && sha256sum /data/pulsar/pulsar\necho __rc=$?"
     ],
     [
       "-s",
       "adb-1",
       "push",
-      "\u003cROOT\u003e/satellite/build/aarch64/pulsar",
+      "<ROOT>/satellite/build/aarch64/pulsar",
       "/data/pulsar/pulsar.new"
     ],
     [
@@ -29,46 +29,46 @@
       "-s",
       "adb-1",
       "shell",
-      "[ -f /data/pulsar/supervise.sh ] \u0026\u0026 sha256sum /data/pulsar/supervise.sh\necho __rc=$?"
+      "[ -f /data/pulsar/supervise.sh ] && sha256sum /data/pulsar/supervise.sh\necho __rc=$?"
     ],
     [
       "-s",
       "adb-1",
       "push",
-      "\u003cROOT\u003e/satellite/deploy/boot.sh",
+      "<ROOT>/satellite/deploy/boot.sh",
       "/data/pulsar/boot.sh.new"
     ],
     [
       "-s",
       "adb-1",
       "push",
-      "\u003cROOT\u003e/satellite/deploy/supervise.sh",
+      "<ROOT>/satellite/deploy/supervise.sh",
       "/data/pulsar/supervise.sh.new"
     ],
     [
       "-s",
       "adb-1",
       "push",
-      "\u003cROOT\u003e/satellite/deploy/ctl.sh",
+      "<ROOT>/satellite/deploy/ctl.sh",
       "/data/pulsar/ctl.sh.new"
     ],
     [
       "-s",
       "adb-1",
       "shell",
-      "cd /data/pulsar \u0026\u0026 chmod 755 boot.sh.new supervise.sh.new ctl.sh.new \u0026\u0026\n     mv boot.sh.new boot.sh \u0026\u0026 mv supervise.sh.new supervise.sh \u0026\u0026 mv ctl.sh.new ctl.sh\necho __rc=$?"
+      "cd /data/pulsar && chmod 755 boot.sh.new supervise.sh.new ctl.sh.new &&\n     mv boot.sh.new boot.sh && mv supervise.sh.new supervise.sh && mv ctl.sh.new ctl.sh\necho __rc=$?"
     ],
     [
       "-s",
       "adb-1",
       "shell",
-      "cd /data/pulsar \u0026\u0026 chmod 755 pulsar.new \u0026\u0026\n       { [ ! -f pulsar ] || cp -p pulsar pulsar.prev; } \u0026\u0026\n       mv pulsar.new pulsar \u0026\u0026 sync\necho __rc=$?"
+      "cd /data/pulsar && chmod 755 pulsar.new &&\n       { [ ! -f pulsar ] || cp -p pulsar pulsar.prev; } &&\n       mv pulsar.new pulsar && sync\necho __rc=$?"
     ],
     [
       "-s",
       "adb-1",
       "shell",
-      "[ -f /data/pulsar/wakewords/ru_ricardo_mww.tflite ] \u0026\u0026 sha256sum /data/pulsar/wakewords/ru_ricardo_mww.tflite\necho __rc=$?"
+      "[ -f /data/pulsar/wakewords/ru_ricardo_mww.tflite ] && sha256sum /data/pulsar/wakewords/ru_ricardo_mww.tflite\necho __rc=$?"
     ],
     [
       "-s",
@@ -80,7 +80,7 @@
       "-s",
       "adb-1",
       "push",
-      "\u003cROOT\u003e/satellite/wakewords/ru_ricardo_mww.tflite",
+      "<ROOT>/satellite/wakewords/ru_ricardo_mww.tflite",
       "/data/pulsar/wakewords/ru_ricardo_mww.tflite.new"
     ],
     [
@@ -92,20 +92,33 @@
     [
       "-s",
       "adb-1",
-      "shell",
-      "chmod 644 /data/pulsar/wakewords/ru_ricardo_mww.tflite.new \u0026\u0026 mv /data/pulsar/wakewords/ru_ricardo_mww.tflite.new /data/pulsar/wakewords/ru_ricardo_mww.tflite \u0026\u0026 sync\necho __rc=$?"
+      "push",
+      "<ROOT>/satellite/wakewords/ru_ricardo_mww.json",
+      "/data/pulsar/wakewords/ru_ricardo_mww.json.new"
     ],
     [
       "-s",
       "adb-1",
       "shell",
-      "[ -f /data/pulsar/zigbee-coordinator.ybl ] \u0026\u0026 sha256sum /data/pulsar/zigbee-coordinator.ybl\necho __rc=$?"
+      "sha256sum /data/pulsar/wakewords/ru_ricardo_mww.json.new\necho __rc=$?"
+    ],
+    [
+      "-s",
+      "adb-1",
+      "shell",
+      "chmod 644 /data/pulsar/wakewords/ru_ricardo_mww.tflite.new && mv /data/pulsar/wakewords/ru_ricardo_mww.tflite.new /data/pulsar/wakewords/ru_ricardo_mww.tflite && chmod 644 /data/pulsar/wakewords/ru_ricardo_mww.json.new && mv /data/pulsar/wakewords/ru_ricardo_mww.json.new /data/pulsar/wakewords/ru_ricardo_mww.json && sync\necho __rc=$?"
+    ],
+    [
+      "-s",
+      "adb-1",
+      "shell",
+      "[ -f /data/pulsar/zigbee-coordinator.ybl ] && sha256sum /data/pulsar/zigbee-coordinator.ybl\necho __rc=$?"
     ],
     [
       "-s",
       "adb-1",
       "push",
-      "\u003cROOT\u003e/radio/out/zigbee-coordinator.ybl",
+      "<ROOT>/radio/out/zigbee-coordinator.ybl",
       "/data/pulsar/zigbee-coordinator.ybl.new"
     ],
     [
@@ -118,19 +131,19 @@
       "-s",
       "adb-1",
       "shell",
-      "cd /data/pulsar \u0026\u0026 mv zigbee-coordinator.ybl.new zigbee-coordinator.ybl \u0026\u0026 sync\necho __rc=$?"
+      "cd /data/pulsar && mv zigbee-coordinator.ybl.new zigbee-coordinator.ybl && sync\necho __rc=$?"
     ],
     [
       "-s",
       "adb-1",
       "shell",
-      "[ -f /data/pulsar/zigbee-router.ybl ] \u0026\u0026 sha256sum /data/pulsar/zigbee-router.ybl\necho __rc=$?"
+      "[ -f /data/pulsar/zigbee-router.ybl ] && sha256sum /data/pulsar/zigbee-router.ybl\necho __rc=$?"
     ],
     [
       "-s",
       "adb-1",
       "push",
-      "\u003cROOT\u003e/radio/out/zigbee-router.ybl",
+      "<ROOT>/radio/out/zigbee-router.ybl",
       "/data/pulsar/zigbee-router.ybl.new"
     ],
     [
@@ -143,7 +156,7 @@
       "-s",
       "adb-1",
       "shell",
-      "cd /data/pulsar \u0026\u0026 mv zigbee-router.ybl.new zigbee-router.ybl \u0026\u0026 sync\necho __rc=$?"
+      "cd /data/pulsar && mv zigbee-router.ybl.new zigbee-router.ybl && sync\necho __rc=$?"
     ],
     [
       "-s",
@@ -155,7 +168,7 @@
       "-s",
       "adb-1",
       "shell",
-      "[ -f /etc/init.d/S99zpulsar ] \u0026\u0026 sha256sum /etc/init.d/S99zpulsar\necho __rc=$?"
+      "[ -f /etc/init.d/S99zpulsar ] && sha256sum /etc/init.d/S99zpulsar\necho __rc=$?"
     ],
     [
       "-s",
@@ -173,7 +186,7 @@
       "-s",
       "adb-1",
       "shell",
-      "ls /dev/mapper 2\u003e/dev/null | cat\necho __rc=$?"
+      "ls /dev/mapper 2>/dev/null | cat\necho __rc=$?"
     ],
     [
       "-s",
@@ -185,7 +198,7 @@
       "-s",
       "adb-1",
       "push",
-      "\u003cTMP\u003e/pulsar-install/S99zpulsar",
+      "<TMP>/pulsar-install/S99zpulsar",
       "/data/pulsar/S99zpulsar.new"
     ],
     [
@@ -198,7 +211,7 @@
       "-s",
       "adb-1",
       "shell",
-      "( trap '' HUP INT\nT=/etc/init.d/.S99zpulsar.tmp\ncp /data/pulsar/S99zpulsar.new $T \u0026\u0026 chmod 755 $T \u0026\u0026 set -- $(sha256sum $T) \u0026\u0026 [ \"$1\" = 6b7c003daaddde8ac6ade8a0670eadffcf7d29efd5f497970ddc30f1864570f0 ] \u0026\u0026 mv $T /etc/init.d/S99zpulsar \u0026\u0026 sync\nrc=$?\nrm -f $T\nexit $rc )\necho __rc=$?"
+      "( trap '' HUP INT\nT=/etc/init.d/.S99zpulsar.tmp\ncp /data/pulsar/S99zpulsar.new $T && chmod 755 $T && set -- $(sha256sum $T) && [ \"$1\" = 6b7c003daaddde8ac6ade8a0670eadffcf7d29efd5f497970ddc30f1864570f0 ] && mv $T /etc/init.d/S99zpulsar && sync\nrc=$?\nrm -f $T\nexit $rc )\necho __rc=$?"
     ],
     [
       "-s",
@@ -223,13 +236,13 @@
       "adb-1",
       "pull",
       "/data/quasar/rootkeeper.sh",
-      "\u003cTMP\u003e/pulsar-install/rk"
+      "<TMP>/pulsar-install/rk"
     ],
     [
       "-s",
       "adb-1",
       "push",
-      "\u003cTMP\u003e/pulsar-install/rk.new",
+      "<TMP>/pulsar-install/rk.new",
       "/data/quasar/rootkeeper.sh.new"
     ],
     [
@@ -242,7 +255,7 @@
       "-s",
       "adb-1",
       "shell",
-      "cp -p /data/quasar/rootkeeper.sh /data/quasar/rootkeeper.sh.bak-20240101120000 \u0026\u0026 chmod 755 /data/quasar/rootkeeper.sh.new \u0026\u0026 mv /data/quasar/rootkeeper.sh.new /data/quasar/rootkeeper.sh \u0026\u0026 sync\necho __rc=$?"
+      "cp -p /data/quasar/rootkeeper.sh /data/quasar/rootkeeper.sh.bak-20240101120000 && chmod 755 /data/quasar/rootkeeper.sh.new && mv /data/quasar/rootkeeper.sh.new /data/quasar/rootkeeper.sh && sync\necho __rc=$?"
     ],
     [
       "-s",
@@ -262,6 +275,6 @@
   "note": "",
   "ok": true,
   "stderr": "",
-  "stdout": "== adb-1: daemon (aarch64)\nwake model ru_ricardo_mww.tflite copied\nrootfs: no dm-verity or device-mapper, /etc and /system/vendor/quasar on the root filesystem\nwrote /etc/init.d/S99zpulsar:\n  #!/bin/sh\n  # pulsar autostart, written by pulsar-install; remove to disable autostart.\n  [ \"$1\" = start ] || exit 0\n  [ -x /data/pulsar/boot.sh ] \u0026\u0026 /data/pulsar/boot.sh \u003c/dev/null \u003e/dev/null 2\u003e\u00261 \u0026\nremoved the old pulsar lines from /data/quasar/rootkeeper.sh, diff against /data/quasar/rootkeeper.sh.bak-20240101120000 on the device:\n  --- bak\n  +++ new\n  -[ -x /data/pulsar/boot.sh ] \u0026\u0026 /data/pulsar/boot.sh \u003c/dev/null \u003e/dev/null 2\u003e\u00261 \u0026\n  \n",
+  "stdout": "== adb-1: daemon (aarch64)\nwake model ru_ricardo_mww.tflite copied\nrootfs: no dm-verity or device-mapper, /etc and /system/vendor/quasar on the root filesystem\nwrote /etc/init.d/S99zpulsar:\n  #!/bin/sh\n  # pulsar autostart, written by pulsar-install; remove to disable autostart.\n  [ \"$1\" = start ] || exit 0\n  [ -x /data/pulsar/boot.sh ] && /data/pulsar/boot.sh </dev/null >/dev/null 2>&1 &\nremoved the old pulsar lines from /data/quasar/rootkeeper.sh, diff against /data/quasar/rootkeeper.sh.bak-20240101120000 on the device:\n  --- bak\n  +++ new\n  -[ -x /data/pulsar/boot.sh ] && /data/pulsar/boot.sh </dev/null >/dev/null 2>&1 &\n  \n",
   "sup_changed": true
 }

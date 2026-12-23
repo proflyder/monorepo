@@ -10,6 +10,7 @@ use esphome_proto::pb::msg;
 use esphome_proto::session::{Session, SessionConfig};
 use home_actor::Handle;
 use pulsar_core::Timers;
+use pulsar_core::net::accept_exhausted;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -41,13 +42,6 @@ const TIME_RESYNC: Duration = Duration::from_secs(6 * 3600);
 const TICK_MS: u64 = 5000;
 const KEY_RELOAD_MS: u64 = 100;
 const ACCEPT_RETRY_MS: u64 = 500;
-
-fn accept_exhausted(e: &io::Error) -> bool {
-    matches!(
-        e.raw_os_error(),
-        Some(libc::EMFILE | libc::ENFILE | libc::ENOBUFS | libc::ENOMEM)
-    )
-}
 
 pub struct Shared {
     pub connected: Cell<bool>,
@@ -321,7 +315,9 @@ impl Server {
                 self.accept_failing = false;
                 self.on_accept(transport, peer);
             }
-            Err(e) if !accept_exhausted(&e) => warn!("api: accept: {}", os_error_text(&e)),
+            Err(e) if !accept_exhausted(&e) => {
+                warn!("api: accept: {}", os_error_text(&e));
+            }
             Err(e) => {
                 if !self.accept_failing {
                     warn!("api: accept: {}", os_error_text(&e));

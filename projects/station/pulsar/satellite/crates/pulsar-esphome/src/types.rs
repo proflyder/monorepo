@@ -317,8 +317,8 @@ pub enum ApiEvent {
 }
 
 pub use esphome_proto::entity::{
-    ActionId, BinarySensorId, ButtonId, EventId, NumberId, SelectId, SensorId, SwitchId, TextId,
-    TextSensorId,
+    ActionId, BinarySensorId, ButtonEvent, ButtonId, EventId, NumberId, SelectId, SensorId,
+    SwitchId, TextId, TextSensorId,
 };
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
+use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -29,14 +30,14 @@ pub enum Decision {
     Invalid(String),
 }
 
-#[derive(Default)]
 struct Loaded {
     revision: String,
     text: String,
+    files: Result<u64, String>,
     loaded_at: Option<i64>,
     checked_at: Option<i64>,
     error: Option<String>,
-    rejected: Option<String>,
+    rejected: Option<(String, Result<u64, String>)>,
     restart_pending: Option<String>,
 }
 
@@ -53,6 +54,47 @@ pub fn revision(text: &str) -> String {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
+}
+
+fn prompt_files(config: &InstanceConfig, dir: &Path) -> Vec<PathBuf> {
+    let skills = config
+        .skills
+        .dir
+        .iter()
+        .flat_map(|skills| {
+            config
+                .skills
+                .enabled
+                .iter()
+                .map(|name| skills.join(name).join("SKILL.md"))
+        })
+        .filter(|path| path.exists());
+    std::iter::once(config.persona_file.clone())
+        .chain(config.context_files.iter().cloned())
+        .chain(config.channels.values().flat_map(|channel| {
+            channel
+                .prompt_file
+                .iter()
+                .chain(&channel.extra_prompt_files)
+                .cloned()
+        }))
+        .chain(config.bb_spawn.targets_file.clone())
+        .chain(skills)
+        .filter(|path| path.starts_with(dir))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn files_revision(config: &InstanceConfig, dir: &Path) -> Result<u64, String> {
+    let mut hasher = DefaultHasher::new();
+    for path in prompt_files(config, dir) {
+        path.hash(&mut hasher);
+        std::fs::read(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?
+            .hash(&mut hasher);
+    }
+    Ok(hasher.finish())
 }
 
 fn tree_without_watches(text: &str) -> Option<Value> {
@@ -124,6 +166,10 @@ pub fn decide(
     }
 }
 
+fn config_dir(path: &Path) -> &Path {
+    path.parent().unwrap_or_else(|| Path::new("/"))
+}
+
 impl ConfigReload {
     #[must_use]
     pub fn new(
@@ -134,15 +180,19 @@ impl ConfigReload {
     ) -> Arc<Self> {
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         let now = clock();
+        let files = files_revision(&host.config, config_dir(&path));
         Arc::new(Self {
             host,
             path,
             loaded: Mutex::new(Loaded {
                 revision: revision(&text),
                 text,
+                files,
                 loaded_at: Some(now),
                 checked_at: Some(now),
-                ..Loaded::default()
+                error: None,
+                rejected: None,
+                restart_pending: None,
             }),
             clock,
             restart,
@@ -152,7 +202,7 @@ impl ConfigReload {
     fn candidate(&self) -> Result<InstanceConfig, String> {
         let base = InstanceConfig::load(&self.path).map_err(|error| error.to_string())?;
         match &self.host.runtime {
-            Some(runtime) => runtime.with_overlay(&base),
+            Some(runtime) => runtime.candidate(base),
             None => Ok(base),
         }
     }
@@ -162,20 +212,30 @@ impl ConfigReload {
         let Ok(text) = std::fs::read_to_string(&self.path) else {
             return Decision::Unchanged;
         };
-        let old_text = {
+        let files = files_revision(&self.host.config, config_dir(&self.path));
+        let (old_text, old_files) = {
             let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
             loaded.checked_at = Some(now);
-            if loaded.text == text {
+            if loaded.text == text && loaded.files == files {
                 loaded.error = None;
                 loaded.rejected = None;
                 return Decision::Unchanged;
             }
-            if loaded.rejected.as_ref() == Some(&text) {
+            let seen = (text.clone(), files.clone());
+            if loaded.rejected.as_ref() == Some(&seen) {
                 return Decision::Unchanged;
             }
-            loaded.text.clone()
+            (loaded.text.clone(), loaded.files.clone())
         };
-        let decision = decide(&self.host.config, &old_text, &text, self.candidate());
+        let candidate = self.candidate();
+        let decision = if files == old_files {
+            decide(&self.host.config, &old_text, &text, candidate)
+        } else {
+            match files.clone().and(candidate) {
+                Ok(_) => Decision::Restart("prompt or skill files changed".into()),
+                Err(error) => Decision::Invalid(error),
+            }
+        };
         let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
         match &decision {
             Decision::Unchanged | Decision::Live { .. } => {
@@ -187,7 +247,7 @@ impl ConfigReload {
             }
             Decision::Invalid(error) => {
                 loaded.error = Some(error.clone());
-                loaded.rejected = Some(text);
+                loaded.rejected = Some((text, files));
             }
             Decision::Restart(reason) => {
                 loaded.error = None;

@@ -187,7 +187,7 @@ def table_text(table, recommendation):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Choose the probability threshold and window of a model")
     parser.add_argument("--model", required=True, type=Path)
     parser.add_argument("--positives", required=True, type=Path,
                         help="Directory with positive 16 kHz PCM16 recordings")

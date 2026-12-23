@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::base::{Base, BuiltinTokens};
 use crate::config::{InstanceConfig, SecretEnv, is_env_name};
 use crate::overlay::{self, OverlayState};
 use crate::runner::BoxFuture;
@@ -90,6 +91,7 @@ struct Pending {
 
 pub struct Runtime {
     base: InstanceConfig,
+    tokens: BuiltinTokens,
     workspace: Option<Arc<Workspace>>,
     overlay_path: PathBuf,
     state: OverlayState,
@@ -103,10 +105,14 @@ pub struct Runtime {
 
 impl Runtime {
     pub async fn start(
-        base: InstanceConfig,
+        prepared: Base,
         workspace: Option<Workspace>,
-        skipped_secrets: Vec<String>,
     ) -> (Arc<Self>, InstanceConfig) {
+        let Base {
+            config: base,
+            tokens,
+            skipped_secrets,
+        } = prepared;
         let workspace = workspace.map(Arc::new);
         let overlay_path = base
             .workspace
@@ -136,6 +142,7 @@ impl Runtime {
         }
         let runtime = Arc::new(Self {
             base,
+            tokens,
             workspace,
             overlay_path,
             applied: outcome.fingerprint,
@@ -152,16 +159,17 @@ impl Runtime {
         (runtime, outcome.config)
     }
 
-    pub fn with_overlay(&self, base: &InstanceConfig) -> Result<InstanceConfig, String> {
+    pub fn candidate(&self, config: InstanceConfig) -> Result<InstanceConfig, String> {
+        let base = Base::load(config, self.tokens.clone())?.config;
         let root = self
             .workspace
             .as_ref()
             .filter(|workspace| workspace.has_checkout())
             .map(|workspace| workspace.dir().to_path_buf());
         if root.is_none() {
-            return Ok(base.clone());
+            return Ok(base);
         }
-        let outcome = overlay::apply(base, root.as_deref(), &self.overlay_path);
+        let outcome = overlay::apply(&base, root.as_deref(), &self.overlay_path);
         match outcome.state {
             OverlayState::Invalid(error) => Err(error),
             _ => Ok(outcome.config),

@@ -6,8 +6,9 @@ use std::time::Duration;
 use agent_host::connectors::ConnectorHealth;
 use agent_host::fake::{FakeReply, FakeRunner};
 use agent_host::host::Host;
+use agent_host::login::{LoginState, LoginStatus};
 use agent_host::store::Store;
-use agent_host::{Event, InstanceConfig, TurnInput};
+use agent_host::{Event, FailureKind, InstanceConfig, TurnInput};
 use serde_json::Value;
 
 const SLACK: &str = "mcp__claude_ai_Slack__*";
@@ -138,4 +139,37 @@ async fn missing_tool_report_triggers_a_bounded_heal() {
         host.connectors.status()["groups"]["Slack"]["status"],
         "missing"
     );
+}
+
+#[tokio::test]
+async fn a_turn_without_connectors_is_cancelled_before_it_ends() {
+    let runner = FakeRunner::new();
+    let host = host(&runner, &[SLACK]);
+    runner.script(FakeReply::Open(vec![Event::ToolsReported {
+        tools: vec!["Read".into()],
+    }]));
+    runner.script(reply(&["Read", "mcp__claude_ai_Slack__read"], "fresh"));
+    let event = tokio::time::timeout(Duration::from_secs(5), run(&host, "w1", "watch"))
+        .await
+        .expect("the blind turn is cancelled");
+    assert!(matches!(event, Event::Completed { ref text, .. } if text == "fresh"));
+}
+
+#[tokio::test]
+async fn a_completed_turn_clears_the_login_requirement() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let credentials = dir.path().join("credentials.json");
+    std::fs::write(&credentials, "{}").expect("credentials");
+    let runner = FakeRunner::new();
+    let mut host = Arc::into_inner(host(&runner, &[])).expect("sole owner");
+    host.login = Arc::new(LoginState::with_file(Some(credentials)));
+    runner.script(FakeReply::Events(vec![Event::Failed {
+        kind: FailureKind::Auth,
+        message: "401 Unauthorized".into(),
+    }]));
+    run(&host, "a1", "app").await;
+    assert_eq!(host.login.status(), LoginStatus::Required);
+    runner.script(FakeReply::Text("fine".into()));
+    run(&host, "a2", "app").await;
+    assert_eq!(host.login.status(), LoginStatus::Ok);
 }

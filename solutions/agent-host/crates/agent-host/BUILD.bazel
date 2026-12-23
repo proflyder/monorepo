@@ -325,7 +325,10 @@ rust_test(
         "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
     },
     lint_config = ":workspace_lints",
-    deps = DEPS + [":agent_host"],
+    deps = DEPS + [
+        ":agent_host",
+        "@crates//:tempfile",
+    ],
 )
 
 rust_test(

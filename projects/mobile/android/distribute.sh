@@ -13,6 +13,23 @@ RELEASE_APK="$ROOT/bazel-bin/projects/mobile/android/app/app-release.apk"
 SIGN_SCRIPT="$ROOT/platform/android/sign-release.sh"
 SECRETS_ANDROID="$ROOT/secrets/android"
 
+usage() {
+  cat <<'EOF'
+usage: distribute.sh [--dry-run] [--ci] [--upload-only --release-info <release-info.json>]
+
+Builds and signs the release APK and uploads it to Firebase App Distribution.
+Run it as `mise run admin:android-distribute`.
+
+  --dry-run             build without uploading; signing is skipped when the
+                        signing material is absent
+  --ci                  take the release notes from the CI environment
+  --upload-only         upload the APK listed in the release metadata, no build
+  --release-info <path> release metadata, required by --upload-only
+
+HOME_TESTERS_GROUP sets the tester group (default: admins).
+EOF
+}
+
 DRY_RUN=0
 CI_MODE=0
 UPLOAD_ONLY=0
@@ -30,7 +47,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      usage
       exit 0
       ;;
     *)

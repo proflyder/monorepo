@@ -7,6 +7,10 @@ on:
         description: Unit id from platform/ci/units.mjs
         required: true
         type: string
+      version:
+        description: Version computed by the build that produced the artifact
+        required: true
+        type: string
       publish_repository:
         description: Full GHCR reference of the unit's OCI artifact (empty = no publication)
         required: false
@@ -29,6 +33,13 @@ on:
         required: false
         default: false
         type: boolean
+      only_missing:
+        description: >-
+          Succeed without publishing when the version is already in the
+          registry (a run that releases every unit).
+        required: false
+        default: false
+        type: boolean
     outputs:
       digest:
         description: The published artifact digest (empty when not published)
@@ -43,26 +54,8 @@ env:
   GIT_CONFIG_VALUE_0: main
 
 jobs:
-  version:
-    name: version / ${{ inputs.unit }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-
-      - name: Compute the release version
-        id: version
-        run: node platform/ci/version.mjs --unit "${{ inputs.unit }}" --github-output
-
   publish:
     name: publish / ${{ inputs.unit }}
-    needs: version
     if: >-
       github.ref == 'refs/heads/develop' &&
       inputs.publish_repository != '' &&
@@ -84,11 +77,10 @@ jobs:
           name: ${{ inputs.unit }}
           path: ${{ runner.temp }}/artifact
 
-      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b
+      - uses: ./.github/actions/mise
         with:
-          version: 2026.11.4
           install_args: "oras"
-          cache: true
+          cache_save: true
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
@@ -101,14 +93,20 @@ jobs:
         id: publish
         env:
           PUBLISH_SCRIPT: ${{ inputs.publish_script }}
-          VERSION: ${{ needs.version.outputs.version }}
+          PUBLISH_REPOSITORY: ${{ inputs.publish_repository }}
+          VERSION: ${{ inputs.version }}
           REPLACE: ${{ inputs.replace_artifact }}
+          ONLY_MISSING: ${{ inputs.only_missing }}
         run: |
           set -euo pipefail
           [[ -n "$PUBLISH_SCRIPT" ]] || {
             echo "unit ${{ inputs.unit }} has no publish_script" >&2
             exit 1
           }
+          if [[ "$ONLY_MISSING" == "true" ]] && oras manifest fetch "$PUBLISH_REPOSITORY:$VERSION" >/dev/null 2>&1; then
+            echo "$PUBLISH_REPOSITORY:$VERSION is already published"
+            exit 0
+          fi
           args=(--source-dir "$RUNNER_TEMP/artifact" --version "$VERSION")
           if [[ "$REPLACE" == "true" ]]; then
             args+=(--replace)
@@ -116,6 +114,7 @@ jobs:
           "$PUBLISH_SCRIPT" "${args[@]}"
 
       - name: Attest pushed artifact
+        if: steps.publish.outputs.digest != ''
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
           subject-name: ${{ steps.publish.outputs.repository }}
@@ -125,7 +124,7 @@ jobs:
           registry-password: ${{ github.token }}
 
       - name: Attest unit files
-        if: inputs.publish_attest_glob != ''
+        if: inputs.publish_attest_glob != '' && steps.publish.outputs.digest != ''
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
           subject-path: ${{ runner.temp }}/artifact/${{ inputs.publish_attest_glob }}
@@ -137,6 +136,6 @@ jobs:
             echo "### _native publish / ${{ inputs.unit }}"
             echo
             echo "- repository: \`${{ inputs.publish_repository }}\`"
-            echo "- version: \`${{ needs.version.outputs.version }}\`"
+            echo "- version: \`${{ inputs.version }}\`"
             echo "- digest: \`${{ steps.publish.outputs.digest }}\`"
           } >> "$GITHUB_STEP_SUMMARY"

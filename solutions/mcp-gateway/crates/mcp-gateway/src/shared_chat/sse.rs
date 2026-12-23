@@ -1,15 +1,16 @@
 #[derive(Debug, Default)]
 pub struct SseParser {
-    buffer: String,
+    buffer: Vec<u8>,
 }
 
 impl SseParser {
-    pub fn push(&mut self, chunk: &str) -> Vec<(String, String)> {
-        self.buffer.push_str(&chunk.replace("\r\n", "\n"));
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<(String, String)> {
+        self.buffer
+            .extend(chunk.iter().filter(|byte| **byte != b'\r'));
         let mut events = Vec::new();
-        while let Some(end) = self.buffer.find("\n\n") {
-            let block: String = self.buffer.drain(..end + 2).collect();
-            if let Some(event) = parse_block(&block) {
+        while let Some(end) = self.buffer.windows(2).position(|pair| pair == b"\n\n") {
+            let block: Vec<u8> = self.buffer.drain(..end + 2).collect();
+            if let Some(event) = parse_block(&String::from_utf8_lossy(&block)) {
                 events.push(event);
             }
         }
@@ -40,10 +41,10 @@ mod tests {
         let mut parser = SseParser::default();
         assert!(
             parser
-                .push("event: assistant.delta\ndata: {\"del")
+                .push(b"event: assistant.delta\ndata: {\"del")
                 .is_empty()
         );
-        let events = parser.push("ta\":\"x\"}\n\n: keepalive\n\nevent: done\r\ndata: {}\r\n\r\n");
+        let events = parser.push(b"ta\":\"x\"}\n\n: keepalive\n\nevent: done\r\ndata: {}\r\n\r\n");
         assert_eq!(
             events,
             vec![

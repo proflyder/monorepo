@@ -224,17 +224,49 @@ pub fn prepare(config: &InstanceConfig) -> Result<(), RunnerError> {
     ];
     for file in &config.cli_config_files {
         let path = config_dir.join(&file.path);
-        let mut current = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .filter(serde_json::Value::is_object)
-            .unwrap_or_else(|| serde_json::json!({}));
-        merge_json(&mut current, &substitute(&file.merge, &vars));
-        let bytes = serde_json::to_vec_pretty(&current).map_err(std::io::Error::other)?;
-        std::fs::write(&path, bytes)?;
-        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+        merge_settings(&path, &substitute(&file.merge, &vars))?;
     }
     Ok(())
+}
+
+fn merge_settings(path: &Path, patch: &serde_json::Value) -> Result<(), RunnerError> {
+    let current = match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .filter(serde_json::Value::is_object)
+            .ok_or_else(|| {
+                RunnerError::Config(format!("{} is not a JSON object", path.display()))
+            })?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(error) => return Err(error.into()),
+    };
+    let mut merged = current.clone();
+    merge_json(&mut merged, patch);
+    if merged == current && path.exists() {
+        return Ok(());
+    }
+    let bytes = serde_json::to_vec_pretty(&merged).map_err(std::io::Error::other)?;
+    replace_file(path, &bytes)?;
+    Ok(())
+}
+
+fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.tmp", std::process::id()));
+    let temporary = path.with_file_name(name);
+    std::fs::write(&temporary, bytes)?;
+    std::fs::set_permissions(
+        &temporary,
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )?;
+    std::fs::rename(&temporary, path)
+}
+
+pub fn write_changed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if std::fs::read(path).is_ok_and(|current| current == bytes) {
+        return Ok(());
+    }
+    replace_file(path, bytes)
 }
 
 fn substitute(value: &serde_json::Value, vars: &[(&str, String)]) -> serde_json::Value {
@@ -441,5 +473,25 @@ runner:
         assert!(check(&explicit).unwrap().full_access());
         let leaked = explicit.replace("HOME: /srv/agent/home", "HOME: /home/owner");
         assert!(check(&leaked).unwrap_err().contains("inside state_dir"));
+    }
+
+    #[test]
+    fn settings_are_merged_without_touching_an_equal_or_broken_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let patch = serde_json::json!({ "updates": false });
+        super::merge_settings(&path, &patch).unwrap();
+        let mixed = "{\"updates\":false,\"own\":1}";
+        std::fs::write(&path, mixed).unwrap();
+        super::merge_settings(&path, &patch).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), mixed);
+        super::merge_settings(&path, &serde_json::json!({ "updates": true })).unwrap();
+        let merged: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(merged, serde_json::json!({ "updates": true, "own": 1 }));
+        std::fs::write(&path, "{\"own\":").unwrap();
+        assert!(super::merge_settings(&path, &patch).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"own\":");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }

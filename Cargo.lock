@@ -4388,12 +4388,10 @@ dependencies = [
  "home-actor",
  "home-linux",
  "pulsar-core",
- "pulsar-mdns",
  "socket2",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -4481,7 +4479,7 @@ name = "pulsar-deconz"
 version = "0.0.0"
 dependencies = [
  "home-linux",
- "libc",
+ "pulsar-core",
  "pulsar-zbhci",
  "pulsar-zigbee",
  "socket2",
@@ -4596,6 +4594,7 @@ version = "0.0.0"
 dependencies = [
  "bulb",
  "libc",
+ "pulsar-core",
  "socket2",
  "tracing",
 ]
@@ -4717,7 +4716,6 @@ name = "pulsar-zigbee"
 version = "0.0.0"
 dependencies = [
  "home-linux",
- "libc",
  "pulsar-core",
  "pulsar-deconz",
  "pulsar-zbhci",

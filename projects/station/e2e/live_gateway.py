@@ -32,7 +32,7 @@ class GatewayTests(unittest.TestCase):
     def test_status_shape(self):
         code, data = request("/status")
         self.assertEqual(code, 200, data)
-        for key in ("status", "manual", "bluetooth", "wifi"):
+        for key in ("status", "manual", "wifi"):
             self.assertIn(key, data)
         self.assertIn(data["wifi"], {"COMPLETED", "DISCONNECTED", "SCANNING", "INACTIVE", "UNKNOWN"})
 
@@ -42,10 +42,6 @@ class GatewayTests(unittest.TestCase):
         code, _ = request("/gateway/on", method="GET")
         self.assertEqual(code, 405)
         code, _ = request("/gateway/off", method="GET")
-        self.assertEqual(code, 405)
-        code, _ = request("/bluetooth/on", method="GET")
-        self.assertEqual(code, 405)
-        code, _ = request("/bluetooth/off", method="GET")
         self.assertEqual(code, 405)
 
 

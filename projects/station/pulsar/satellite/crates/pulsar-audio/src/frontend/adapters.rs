@@ -26,6 +26,10 @@ impl Detector for RicardoDetector {
         let (hit, score) = self.0.feed(pcm)?;
         Ok(Detection { hit, score })
     }
+
+    fn reset(&mut self) -> Result<(), DetectorError> {
+        self.0.reset()
+    }
 }
 
 pub(super) struct RecordingStore {

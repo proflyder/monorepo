@@ -10,7 +10,7 @@ use zbus::{
     Connection, Message, MessageStream, ObjectPath, OwnedObjectPath, OwnedVariant, Variant,
 };
 
-use crate::Playback;
+use crate::{Playback, agent};
 
 const BLUEZ: &str = "org.bluez";
 const BLUEALSA: &str = "org.bluealsa";
@@ -649,6 +649,9 @@ impl Bus {
     }
 
     pub async fn visibility(&self, on: bool) -> zbus::Result<()> {
+        if on && let Err(error) = agent::ensure_running().await {
+            tracing::warn!(%error, "bluetooth: pairing agent");
+        }
         visibility(&self.conn, &self.owners.bluez.unique, on).await
     }
 

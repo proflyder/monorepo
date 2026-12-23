@@ -191,43 +191,6 @@ pub enum EntityKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EntityKindTag {
-    MediaPlayer,
-    Switch,
-    BinarySensor,
-    Sensor,
-    Number,
-    Light,
-    Event,
-    Button,
-    TextSensor,
-    Text,
-    Select,
-    Update,
-    Action,
-}
-
-impl EntityKind {
-    pub fn tag(self) -> EntityKindTag {
-        match self {
-            Self::MediaPlayer => EntityKindTag::MediaPlayer,
-            Self::Switch { .. } => EntityKindTag::Switch,
-            Self::BinarySensor { .. } => EntityKindTag::BinarySensor,
-            Self::Sensor { .. } => EntityKindTag::Sensor,
-            Self::Number { .. } => EntityKindTag::Number,
-            Self::Light => EntityKindTag::Light,
-            Self::Event { .. } => EntityKindTag::Event,
-            Self::Button { .. } => EntityKindTag::Button,
-            Self::TextSensor { .. } => EntityKindTag::TextSensor,
-            Self::Text { .. } => EntityKindTag::Text,
-            Self::Select { .. } => EntityKindTag::Select,
-            Self::Update => EntityKindTag::Update,
-            Self::Action { .. } => EntityKindTag::Action,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Capability {
     Always,
     Clock,
@@ -387,12 +350,33 @@ id_enum!(ActionId {
     Bluetooth = 4 => ACTION_BT,
 });
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonEvent {
+    Action,
+    ActionLong,
+    VolumeUp,
+    VolumeDown,
+    VoicePrevious,
+}
+
+impl ButtonEvent {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Action => "action",
+            Self::ActionLong => "action_long",
+            Self::VolumeUp => "volume_up",
+            Self::VolumeDown => "volume_down",
+            Self::VoicePrevious => "voice_previous",
+        }
+    }
+}
+
 const EVENT_TYPES: &[&str] = &[
-    "action",
-    "action_long",
-    "volume_up",
-    "volume_down",
-    "voice_previous",
+    ButtonEvent::Action.name(),
+    ButtonEvent::ActionLong.name(),
+    ButtonEvent::VolumeUp.name(),
+    ButtonEvent::VolumeDown.name(),
+    ButtonEvent::VoicePrevious.name(),
 ];
 const ACTION_CLOCK_TEXT_ARGS: &[(&str, u32)] =
     &[("text", SERVICE_ARG_STRING), ("seconds", SERVICE_ARG_INT)];

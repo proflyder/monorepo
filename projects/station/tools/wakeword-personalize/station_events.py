@@ -866,7 +866,7 @@ def cmd_calibrate(args):
 
 def main(argv=None):
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Collect, label and report the wake events recorded by the speaker")
     sub = parser.add_subparsers(dest="command", required=True)
 
     pull = sub.add_parser("collect", help="Pull new events into an immutable snapshot")

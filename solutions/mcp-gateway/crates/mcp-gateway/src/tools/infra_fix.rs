@@ -370,6 +370,3 @@ fn cancel(deps: &Deps) -> ToolOutcome {
         ),
     }
 }
-
-#[allow(dead_code)]
-fn _json(_: &Value) {}

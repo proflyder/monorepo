@@ -47,18 +47,19 @@ fn firmware_decisions() {
 #[derive(Clone)]
 enum Fw {
     Runs(u32),
+    Loses { replies: u32, version: u32 },
     Silent,
 }
 
 struct FakeRadio {
     radios: Rc<RefCell<Vec<(WireRadio, Fw)>>>,
     fws: Rc<RefCell<VecDeque<Fw>>>,
-    open_fails: bool,
+    open_fails: Rc<Cell<bool>>,
 }
 
 impl Radio for FakeRadio {
     fn open(&mut self, _: &RadioPaths) -> Result<Link, RadioError> {
-        if self.open_fails {
+        if self.open_fails.get() {
             return Err(RadioError::Open {
                 path: String::new(),
                 source: io::Error::from_raw_os_error(2),
@@ -111,6 +112,7 @@ struct Rig {
     flashed: Arc<Mutex<u32>>,
     gate: Gate,
     joined: Rc<Cell<bool>>,
+    open_fails: Rc<Cell<bool>>,
     initial: String,
     dir: Lines,
     rx: UnboundedReceiver<ZigbeeEvent>,
@@ -136,6 +138,17 @@ fn coord_state() -> Vec<u8> {
 
 impl Rig {
     fn spawn(mode: Mode, fws: &[Fw], failed_version: u32, open_fails: bool) -> Self {
+        Self::spawn_on(mode, fws, failed_version, open_fails, 0)
+    }
+
+    fn spawn_on(
+        mode: Mode,
+        fws: &[Fw],
+        failed_version: u32,
+        open_fails: bool,
+        deconz_port: u16,
+    ) -> Self {
+        let open_fails = Rc::new(Cell::new(open_fails));
         let dir = Lines::new();
         let router_image = dir.dir().join("zigbee-router.ybl");
         let coordinator_image = dir.dir().join("zigbee-coordinator.ybl");
@@ -149,7 +162,7 @@ impl Rig {
         let radio = FakeRadio {
             radios: radios.clone(),
             fws: fws_queue.clone(),
-            open_fails,
+            open_fails: open_fails.clone(),
         };
         let flasher = FakeFlasher {
             flashed: flashed.clone(),
@@ -159,7 +172,7 @@ impl Rig {
             lines: absent_lines(),
             coordinator_image,
             router_image,
-            deconz_port: 0,
+            deconz_port,
             failed_version,
         };
         let (handle, mut rx) = spawn_with(cfg, mode, Box::new(radio), Arc::new(flasher));
@@ -168,6 +181,7 @@ impl Rig {
         Self {
             gate,
             joined: Rc::new(Cell::new(false)),
+            open_fails,
             initial,
             radios,
             fws: fws_queue,
@@ -188,8 +202,17 @@ impl Rig {
                 continue;
             };
             while let Some((ty, _)) = radio.read_frame() {
-                let Fw::Runs(version) = *fw else {
-                    continue;
+                let version = match fw {
+                    Fw::Runs(version) => *version,
+                    Fw::Loses { replies, version } => {
+                        if *replies > 0 {
+                            *replies -= 1;
+                            radio.ack(ty, 0);
+                            continue;
+                        }
+                        *version
+                    }
+                    Fw::Silent => continue,
                 };
                 radio.ack(ty, 0);
                 match ty {
@@ -516,6 +539,61 @@ async fn shutdown_during_a_flash_does_not_wait_for_it() {
         assert_eq!(start.elapsed(), Duration::ZERO);
         *r.gate.0.lock().unwrap() = true;
         r.gate.1.notify_all();
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_firmware_reply_is_asked_for_again() {
+    local(async {
+        let lost = Fw::Loses {
+            replies: 2,
+            version: ROUTER_IMAGE,
+        };
+        let mut r = Rig::spawn(Mode::Router, &[lost], 0, false);
+        r.pump().await;
+        for _ in 0..2 {
+            assert_eq!(r.status(), "starting");
+            tokio::time::advance(Duration::from_millis(2500)).await;
+            r.pump().await;
+        }
+        assert_eq!(r.status(), "router: not in a network");
+        tokio::time::advance(Duration::from_secs(20)).await;
+        r.pump().await;
+        assert!(!r.handle.flashing());
+        assert_eq!(*r.flashed.lock().unwrap(), 0);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_radio_that_opens_later_is_used() {
+    local(async {
+        let mut r = Rig::spawn(Mode::Router, &[Fw::Runs(ROUTER_IMAGE)], 0, true);
+        r.pump().await;
+        tokio::time::advance(Duration::from_secs(60)).await;
+        r.pump().await;
+        assert_eq!(r.status(), "error: cannot open the radio");
+        r.open_fails.set(false);
+        tokio::time::advance(Duration::from_secs(60)).await;
+        r.pump().await;
+        assert_eq!(r.status(), "router: not in a network");
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deconz_port_that_frees_up_is_used() {
+    local(async {
+        let taken = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let mut r = Rig::spawn_on(Mode::Coordinator, &[Fw::Runs(COORD_IMAGE)], 0, false, port);
+        r.pump().await;
+        assert_eq!(r.status(), "error: cannot open the deCONZ port");
+        drop(taken);
+        tokio::time::advance(Duration::from_secs(60)).await;
+        r.pump().await;
+        assert!(r.status().starts_with("coordinator: "), "{}", r.status());
     })
     .await;
 }

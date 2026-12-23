@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
@@ -38,10 +38,9 @@ pub struct Host {
     pub threads: std::sync::OnceLock<Arc<crate::threads::Threads>>,
     pub bb: std::sync::OnceLock<Arc<crate::bb_tools::BbTools>>,
     pub connectors: Arc<ConnectorHealth>,
+    pub outcomes: crate::outcomes::Outcomes,
     active: Arc<Mutex<HashSet<String>>>,
     released: Arc<Notify>,
-    next_channel: Mutex<HashMap<String, String>>,
-    hidden_context: Mutex<HashMap<(String, String), String>>,
 }
 
 struct ActiveMark {
@@ -77,10 +76,9 @@ impl Host {
             alerts: std::sync::OnceLock::new(),
             threads: std::sync::OnceLock::new(),
             bb: std::sync::OnceLock::new(),
+            outcomes: crate::outcomes::Outcomes::default(),
             active: Arc::default(),
             released: Arc::default(),
-            next_channel: Mutex::default(),
-            hidden_context: Mutex::default(),
         }
     }
 
@@ -93,35 +91,6 @@ impl Host {
     pub fn busy_turns(&self) -> impl Fn() -> usize + Send + 'static {
         let active = Arc::clone(&self.active);
         move || active.lock().unwrap_or_else(PoisonError::into_inner).len()
-    }
-
-    pub fn stash_context(&self, session: &str, shown: &str, full: String) {
-        self.hidden_context
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert((session.to_owned(), shown.trim().to_owned()), full);
-    }
-
-    #[must_use]
-    pub fn take_context(&self, session: &str, shown: &str) -> Option<String> {
-        self.hidden_context
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&(session.to_owned(), shown.trim().to_owned()))
-    }
-
-    pub fn route_next_turn(&self, session: &str, channel: &str) {
-        self.next_channel
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(session.to_owned(), channel.to_owned());
-    }
-
-    fn take_next_channel(&self, session: &str) -> Option<String> {
-        self.next_channel
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(session)
     }
 
     #[must_use]
@@ -239,13 +208,10 @@ impl Host {
         &self,
         session: &str,
         channel: &str,
-        mut input: TurnInput,
+        input: TurnInput,
         user_content: &Value,
         wait: std::time::Duration,
     ) -> Result<mpsc::Receiver<Event>, HostError> {
-        if input.channel.is_none() {
-            input.channel = self.take_next_channel(session);
-        }
         let mark = self.reserve(session, wait).await?;
         if let Some(workspace) = self
             .runtime
@@ -336,6 +302,36 @@ impl Host {
         }
     }
 
+    pub fn delete_session(&self, session: &str) -> Result<bool, StoreError> {
+        let id = self.runner_session(session);
+        let deleted = self.store.delete(session)?;
+        if let Some(id) = id {
+            let runner = Arc::clone(&self.runner);
+            tokio::spawn(async move { runner.forget(id).await });
+        }
+        Ok(deleted)
+    }
+
+    pub fn expire_sessions(&self, pattern: &str, before: f64) {
+        let expired = self.store.inactive(pattern, before).unwrap_or_default();
+        for session in expired.iter().filter(|session| !self.is_active(session)) {
+            let _ = self.delete_session(session);
+        }
+    }
+
+    pub fn delete_generations(&self, session: &str, current: &str) {
+        let generations = self
+            .store
+            .inactive(&format!("{session}-g*"), f64::MAX)
+            .unwrap_or_default();
+        for old in std::iter::once(session.to_owned())
+            .chain(generations)
+            .filter(|old| old != current && !self.is_active(old))
+        {
+            let _ = self.delete_session(&old);
+        }
+    }
+
     pub async fn cancel(&self, session: &str) -> bool {
         let Some(id) = self.runner_session(session) else {
             return false;
@@ -393,6 +389,7 @@ impl Forward {
                 self.login.mcp_status(server, *status);
             }
             Event::Completed { text, usage } => {
+                self.login.turn_completed();
                 if let Some(usage) = usage {
                     let _ = crate::compaction::record_context(
                         &self.store,
@@ -436,7 +433,7 @@ impl Gate {
         let mut stream = stream;
         let mut healed = false;
         loop {
-            let labels = match self.probe(stream).await {
+            let labels = match self.probe(&forward, stream).await {
                 Probe::Pass(held, rest) => {
                     if healed {
                         eprintln!("agent-host: connector_healed channel={}", self.channel);
@@ -446,7 +443,6 @@ impl Gate {
                 }
                 Probe::Missing(labels) => labels,
             };
-            let _ = forward.runner.cancel(forward.id.clone()).await;
             let retry = !healed && self.health.try_heal();
             eprintln!(
                 "agent-host: connector_missing channel={} groups={} heal={retry}",
@@ -478,13 +474,14 @@ impl Gate {
         }
     }
 
-    async fn probe(&self, mut stream: TurnStream) -> Probe {
+    async fn probe(&self, forward: &Forward, mut stream: TurnStream) -> Probe {
         let mut held = Vec::new();
         while let Some(event) = stream.next().await {
             let terminal = event.is_terminal();
             if let Event::ToolsReported { tools } = &event {
                 let missing = self.health.missing(&self.channel, tools);
                 if !missing.is_empty() {
+                    let _ = forward.runner.cancel(forward.id.clone()).await;
                     drain(stream).await;
                     return Probe::Missing(missing);
                 }

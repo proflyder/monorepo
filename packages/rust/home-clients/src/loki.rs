@@ -39,6 +39,7 @@ impl Client {
     pub async fn query(
         &self,
         selector: &str,
+        contains: &str,
         since: Duration,
         limit: usize,
     ) -> Result<Vec<Line>, Error> {
@@ -64,7 +65,7 @@ impl Client {
             .http
             .get(format!("{}/loki/api/v1/query_range", self.base_url))
             .query(&[
-                ("query", selector.to_owned()),
+                ("query", filtered(selector, contains)),
                 ("start", start.to_string()),
                 ("end", end.to_string()),
                 ("limit", limit.to_string()),
@@ -118,6 +119,20 @@ impl Client {
         lines.truncate(limit);
         Ok(lines)
     }
+}
+
+fn filtered(selector: &str, contains: &str) -> String {
+    if contains.is_empty() {
+        return selector.to_owned();
+    }
+    let mut pattern = String::from("(?i)");
+    for symbol in contains.chars() {
+        if r"\.+*?()|[]{}^$".contains(symbol) {
+            pattern.push('\\');
+        }
+        pattern.push(symbol);
+    }
+    format!("{selector} |~ {}", serde_json::Value::String(pattern))
 }
 
 fn deserialize_timestamp<'de, D: serde::Deserializer<'de>>(
@@ -216,7 +231,7 @@ mod tests {
         let base = serve(app).await;
         let lines = Client::new(base, Duration::from_secs(5))
             .expect("client")
-            .query(r#"{namespace="home"}"#, Duration::from_secs(900), 50)
+            .query(r#"{namespace="home"}"#, "", Duration::from_secs(900), 50)
             .await
             .expect("query");
         assert_eq!(lines.len(), 2);
@@ -257,18 +272,27 @@ mod tests {
         let base = serve(app).await;
         let lines = Client::new(base, Duration::from_secs(5))
             .expect("client")
-            .query(r#"{a="b"}"#, Duration::from_secs(60), 1)
+            .query(r#"{a="b"}"#, "", Duration::from_secs(60), 1)
             .await
             .expect("query");
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].text, "b");
     }
 
+    #[test]
+    fn a_text_filter_is_a_quoted_case_insensitive_line_filter() {
+        assert_eq!(filtered(r#"{a="b"}"#, ""), r#"{a="b"}"#);
+        assert_eq!(
+            filtered(r#"{a="b"}"#, r#"Größe "x" [1.5]"#),
+            r#"{a="b"} |~ "(?i)Größe \"x\" \\[1\\.5\\]""#
+        );
+    }
+
     #[tokio::test]
     async fn errors_are_classified() {
         let client = Client::new("http://example", Duration::from_secs(1)).expect("client");
         let error = client
-            .query("", Duration::from_secs(60), 10)
+            .query("", "", Duration::from_secs(60), 10)
             .await
             .expect_err("empty selector");
         assert_eq!(error.kind(), crate::ErrorKind::Permanent);
@@ -282,7 +306,7 @@ mod tests {
         let base = serve(app).await;
         let error = Client::new(base, Duration::from_secs(1))
             .expect("client")
-            .query(r#"{a="b"}"#, Duration::from_secs(60), 10)
+            .query(r#"{a="b"}"#, "", Duration::from_secs(60), 10)
             .await
             .expect_err("API error");
         assert_eq!(error.kind(), crate::ErrorKind::Permanent);

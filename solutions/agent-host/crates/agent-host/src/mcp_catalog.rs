@@ -41,6 +41,14 @@ impl ToolCatalog {
         })
     }
 
+    fn last_known(&self, server: &str) -> Option<Vec<ToolInfo>> {
+        self.cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(server)
+            .map(|(_, tools)| tools.clone())
+    }
+
     fn cached(&self, server: &str) -> Option<Vec<ToolInfo>> {
         let cache = self
             .cache
@@ -94,9 +102,20 @@ impl ToolCatalog {
             token: token.as_deref(),
             headers: &headers,
         };
-        let tools = session.list().await?;
-        self.remember(server, &tools);
-        Ok(tools)
+        match session.list().await {
+            Ok(tools) => {
+                self.remember(server, &tools);
+                Ok(tools)
+            }
+            Err(error) => {
+                let known = self.last_known(server).ok_or_else(|| error.clone())?;
+                eprintln!(
+                    "{}",
+                    json!({ "event": "mcp_tools_stale", "server": server, "error": error })
+                );
+                Ok(known)
+            }
+        }
     }
 }
 

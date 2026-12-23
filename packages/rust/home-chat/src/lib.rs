@@ -32,8 +32,9 @@ use base64::Engine as _;
 use media::{Attachment, AttachmentKind, MediaStore};
 use model::{
     AUTO_TITLE_CHARS, CreateSession, DEFAULT_PAGE, Delta, ErrorBody, ErrorKey, Kind,
-    MAX_ATTACHMENTS, MAX_CLIENT_ID_CHARS, MAX_PAGE, MAX_TEXT_CHARS, MAX_TITLE_CHARS, Message, Page,
-    Role, SendRequest, SendResponse, Session, SessionList, SessionPatch, Status, Tool,
+    MAX_ATTACHMENTS, MAX_CLIENT_ID_CHARS, MAX_PAGE, MAX_TEXT_CHARS, MAX_TITLE_CHARS, Message,
+    MessageEvent, Page, Role, SendRequest, SendResponse, Session, SessionList, SessionPatch,
+    Status, Tool,
 };
 use serde_json::{Value, json};
 use store::{NewTurn, Scope, Store, StoreError, Update};
@@ -44,10 +45,10 @@ pub const PERSIST_EVERY: Duration = Duration::from_secs(2);
 pub const KEEPALIVE: Duration = Duration::from_secs(15);
 pub const SNAPSHOT_LIMIT: usize = 500;
 pub const QUOTE_FOR_MODEL_CHARS: usize = 1500;
-pub const PUSH_BODY_CHARS: usize = 300;
 pub const DEFAULT_ASSISTANT_TITLE: &str = "Рикардо";
 pub const APP_SESSION_PREFIX: &str = "app_";
 const EVENTS_CAPACITY: usize = 512;
+const UNUSED_MEDIA_MS: i64 = 24 * 60 * 60 * 1000;
 
 pub type Now = Arc<dyn Fn() -> i64 + Send + Sync>;
 pub type NewId = Arc<dyn Fn() -> String + Send + Sync>;
@@ -105,7 +106,7 @@ impl Default for Notify {
     fn default() -> Self {
         Self {
             assistant_title: DEFAULT_ASSISTANT_TITLE.to_owned(),
-            zone: jiff::tz::TimeZone::UTC,
+            zone: jiff::tz::TimeZone::system(),
         }
     }
 }
@@ -188,6 +189,7 @@ impl Chat {
             chat.store
                 .ensure_session(&session.id, &session.title, kind, (chat.now)())?;
         }
+        chat.remove_unused_media()?;
         let (pending, failed) = chat.store.recover((chat.now)())?;
         failed
             .into_iter()
@@ -205,6 +207,21 @@ impl Chat {
             }
         });
         Ok(chat)
+    }
+
+    fn remove_unused_media(&self) -> Result<(), StoreError> {
+        let Some(media) = &self.media else {
+            return Ok(());
+        };
+        let old = media.written_before((self.now)() - UNUSED_MEDIA_MS);
+        if old.is_empty() {
+            return Ok(());
+        }
+        let used = self.store.attachment_lists()?;
+        old.iter()
+            .filter(|id| !used.iter().any(|list| list.contains(id.as_str())))
+            .for_each(|id| media.remove(id));
+        Ok(())
     }
 
     fn lane_of(&self, reply_id: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -278,10 +295,7 @@ impl Chat {
             .store
             .insert_card(session, &(self.new_id)(), text, Some(card), (self.now)())
             .map_err(storage_key)?;
-        self.publish(Event::Message(Box::new(message.clone())));
-        if notify {
-            self.notify_posted(session, &preview::card_preview(card), &message);
-        }
+        self.publish_posted(session, &message, notify);
         Ok(message)
     }
 
@@ -317,10 +331,7 @@ impl Chat {
                 .set_suggestions(&posted.id, suggestions, (self.now)())
                 .map_err(storage_key)?,
         };
-        self.publish(Event::Message(Box::new(message.clone())));
-        if notify {
-            self.notify_posted(session, text, &message);
-        }
+        self.publish_posted(session, &message, notify);
         Ok(message)
     }
 
@@ -336,12 +347,14 @@ impl Chat {
     }
 
     pub fn post_notified(&self, session: &str, text: &str) -> Result<Message, ErrorKey> {
-        let message = self.post(session, text)?;
-        self.notify_posted(session, text, &message);
-        Ok(message)
+        self.post_suggested(session, text, &[], true)
     }
 
-    fn notify_posted(&self, session: &str, text: &str, message: &Message) {
+    fn publish_posted(&self, session: &str, message: &Message, notify: bool) {
+        if !notify {
+            self.publish(Event::Message(Box::new(message.clone())));
+            return;
+        }
         let title = self
             .store
             .session(session)
@@ -349,7 +362,7 @@ impl Chat {
             .flatten()
             .and_then(|stored| stored.title)
             .unwrap_or_else(|| self.notify.assistant_title.clone());
-        self.push_message(Module::Chat, &title, text, message);
+        self.publish_notified(Module::Chat, &title, message);
     }
 
     pub fn record(
@@ -386,7 +399,10 @@ impl Chat {
             reply_id: (self.new_id)(),
             now: (self.now)(),
         };
-        let (message, reply, created) = self.store.insert_turn(&turn).map_err(storage_key)?;
+        let (message, reply, created) = self
+            .store
+            .insert_external_turn(&turn)
+            .map_err(storage_key)?;
         if created {
             self.publish(Event::Message(Box::new(message.clone())));
             self.publish(Event::Message(Box::new(reply.clone())));
@@ -430,9 +446,10 @@ impl Chat {
             },
         };
         let reply = self.store.update(reply_id, &update).map_err(storage_key)?;
-        self.publish(Event::Message(Box::new(reply.clone())));
-        if let Some(answer) = update.text {
-            self.push_message(Module::Chat, &self.notify.assistant_title, answer, &reply);
+        if reply.status == Status::Done {
+            self.publish_notified(Module::Chat, &self.notify.assistant_title, &reply);
+        } else {
+            self.publish(Event::Message(Box::new(reply.clone())));
         }
         self.ensure_title(session);
         Ok(reply)
@@ -462,10 +479,9 @@ impl Chat {
         reply_id: &str,
         mut on_delta: impl FnMut(&str) + Send,
     ) -> Result<Message, ErrorKey> {
-        if events.is_empty()
-            && let Some(done) = self.settled(reply_id)?
-        {
-            return Ok(done);
+        let reply = self.message(reply_id)?;
+        if events.is_empty() && reply.status.is_final() {
+            return Ok(reply);
         }
         loop {
             match events.recv().await {
@@ -475,10 +491,14 @@ impl Chat {
                 {
                     return Ok(*message);
                 }
+                Ok(Event::SessionRemoved(session)) if session == reply.session_id => {
+                    return Err(ErrorKey::ChatInterrupted);
+                }
                 Ok(_) => {}
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    if let Some(done) = self.settled(reply_id)? {
-                        return Ok(done);
+                    let current = self.message(reply_id)?;
+                    if current.status.is_final() {
+                        return Ok(current);
                     }
                 }
                 Err(broadcast::error::RecvError::Closed) => {
@@ -486,15 +506,6 @@ impl Chat {
                 }
             }
         }
-    }
-
-    fn settled(&self, reply_id: &str) -> Result<Option<Message>, ErrorKey> {
-        let message = self
-            .store
-            .get(reply_id)
-            .map_err(storage_key)?
-            .ok_or(ErrorKey::ChatNotFound)?;
-        Ok(message.status.is_final().then_some(message))
     }
 
     pub fn running_in(&self, session: &str) -> Vec<String> {
@@ -534,6 +545,11 @@ impl Chat {
     #[must_use]
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
+    }
+
+    #[must_use]
+    pub fn listeners(&self) -> usize {
+        self.events.receiver_count()
     }
 
     pub fn send(&self, request: &SendRequest) -> Result<SendResponse, ErrorKey> {
@@ -701,11 +717,12 @@ impl Chat {
     }
 
     pub fn ingest(&self, webhook: &alerts::Webhook) -> usize {
+        let dropped = webhook.alerts.len().saturating_sub(alerts::MAX_ALERTS);
+        if dropped > 0 {
+            tracing::warn!(dropped, "chat: too many alerts in one group");
+        }
         webhook
-            .alerts
-            .iter()
-            .take(alerts::MAX_ALERTS)
-            .filter_map(alerts::WebhookAlert::card)
+            .cards()
             .filter(|card| self.ingest_card(card))
             .count()
     }
@@ -720,9 +737,10 @@ impl Chat {
             (self.now)(),
         ) {
             Ok((message, created)) => {
-                self.publish(Event::Message(Box::new(message.clone())));
                 if created && card.status == alerts::AlertStatus::Firing {
-                    self.push_alert(card, &message);
+                    self.publish_notified(Module::Alerts, &card.push_title(), &message);
+                } else {
+                    self.publish(Event::Message(Box::new(message)));
                 }
                 true
             }
@@ -733,31 +751,20 @@ impl Chat {
         }
     }
 
-    fn push_alert(&self, card: &alerts::AlertCard, message: &Message) {
-        let icon = if card.severity == "critical" {
-            "🔴"
-        } else {
-            "🟠"
-        };
-        let body = if card.summary.is_empty() {
-            card.name.clone()
-        } else {
-            card.summary.clone()
-        };
-        self.push_message(
-            Module::Alerts,
-            &format!("{icon} {}", card.name),
-            &body,
-            message,
-        );
+    fn publish_notified(&self, module: Module, title: &str, message: &Message) {
+        if let Err(error) = self.store.mark_notified(&message.id) {
+            tracing::warn!(%error, "chat: notification not stored");
+        }
+        self.publish(Event::Message(Box::new(message.clone())));
+        self.push_message(module, title, message);
     }
 
-    fn push_message(&self, module: Module, title: &str, body: &str, message: &Message) {
+    fn push_message(&self, module: Module, title: &str, message: &Message) {
         let Some(push) = self.push.clone() else {
             return;
         };
         let title = preview::plain_preview(title);
-        let body = store::truncate(&preview::plain_text(body), PUSH_BODY_CHARS);
+        let body = preview::push_body(message);
         if body.is_empty() {
             return;
         }
@@ -1129,14 +1136,17 @@ impl Chat {
                 {
                     tracing::warn!(%error, "chat: suggestions not stored");
                 }
-                self.update(reply_id, Some(&final_text), Status::Done, None);
-                if let Ok(Some(reply)) = self.store.get(reply_id) {
-                    self.push_message(
-                        Module::Chat,
-                        &self.notify.assistant_title,
-                        &final_text,
-                        &reply,
-                    );
+                let update = Update {
+                    text: Some(&final_text),
+                    status: Status::Done,
+                    error: None,
+                    now: (self.now)(),
+                };
+                match self.store.update(reply_id, &update) {
+                    Ok(reply) => {
+                        self.publish_notified(Module::Chat, &self.notify.assistant_title, &reply);
+                    }
+                    Err(error) => tracing::warn!(%error, "chat: update failed"),
                 }
                 self.ensure_title(&request.session_id);
             }
@@ -1337,7 +1347,12 @@ async fn alert_webhook(State(chat): State<Arc<Chat>>, body: axum::body::Bytes) -
                 &json!({"code": "chat_alert_invalid"}),
             )
         },
-        |webhook| json(StatusCode::OK, &json!({"accepted": chat.ingest(&webhook)})),
+        |webhook| match chat.ingest(&webhook) {
+            accepted if accepted == webhook.cards().count() => {
+                json(StatusCode::OK, &json!({"accepted": accepted}))
+            }
+            _ => error_response(ErrorKey::ChatStorageFailed),
+        },
     )
 }
 
@@ -1407,8 +1422,19 @@ struct SessionsQuery {
 async fn list_sessions(
     State(chat): State<Arc<Chat>>,
     Query(query): Query<SessionsQuery>,
+    principal: Option<Extension<Principal>>,
+    headers: HeaderMap,
 ) -> Response<Body> {
-    respond(chat.sessions(query.archived))
+    let alerts = alerts_allowed(principal.as_ref(), &headers);
+    respond(chat.sessions(query.archived).map(|list| {
+        SessionList {
+            sessions: list
+                .sessions
+                .into_iter()
+                .map(|session| session.visible_to(alerts))
+                .collect(),
+        }
+    }))
 }
 
 async fn create_session(State(chat): State<Arc<Chat>>, body: axum::body::Bytes) -> Response<Body> {
@@ -1426,11 +1452,19 @@ async fn create_session(State(chat): State<Arc<Chat>>, body: axum::body::Bytes) 
 async fn patch_session(
     State(chat): State<Arc<Chat>>,
     Path(id): Path<String>,
+    principal: Option<Extension<Principal>>,
+    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response<Body> {
+    let alerts = alerts_allowed(principal.as_ref(), &headers);
     serde_json::from_slice::<SessionPatch>(&body).map_or_else(
         |_| error_response(ErrorKey::ChatTitleInvalid),
-        |patch| respond(chat.patch_session(&id, &patch)),
+        |patch| {
+            respond(
+                chat.patch_session(&id, &patch)
+                    .map(|session| session.visible_to(alerts)),
+            )
+        },
     )
 }
 
@@ -1478,9 +1512,10 @@ async fn events(
     let initial = stream::iter(
         snapshot
             .into_iter()
-            .map(|message| Ok(message_event(&message))),
+            .map(|message| Ok(chat.message_event(message)))
+            .collect::<Vec<_>>(),
     );
-    Sse::new(initial.chain(live_events(receiver, filter)))
+    Sse::new(initial.chain(live_events(chat, receiver, filter)))
         .keep_alive(KeepAlive::new().interval(KEEPALIVE))
         .into_response()
 }
@@ -1509,39 +1544,56 @@ impl Filter {
 }
 
 fn live_events(
+    chat: Arc<Chat>,
     receiver: broadcast::Receiver<Event>,
     filter: Filter,
 ) -> impl Stream<Item = Result<SseEvent, Infallible>> {
-    stream::unfold((receiver, filter), |(mut receiver, filter)| async move {
-        loop {
-            let event = receiver.recv().await.ok()?;
-            if let Some(event) = filter
-                .admits(&event)
-                .then(|| sse_event(&event, filter.alerts))
-                .flatten()
-            {
-                return Some((Ok(event), (receiver, filter)));
+    stream::unfold(
+        (chat, receiver, filter),
+        |(chat, mut receiver, filter)| async move {
+            loop {
+                let event = receiver.recv().await.ok()?;
+                if let Some(event) = filter
+                    .admits(&event)
+                    .then(|| chat.sse_event(event, filter.alerts))
+                    .flatten()
+                {
+                    return Some((Ok(event), (chat, receiver, filter)));
+                }
             }
-        }
-    })
+        },
+    )
 }
 
-fn sse_event(event: &Event, alerts: bool) -> Option<SseEvent> {
-    match event {
-        Event::Message(message) if alerts || message.kind != Kind::Alert => {
-            Some(message_event(message))
+impl Chat {
+    fn sse_event(&self, event: Event, alerts: bool) -> Option<SseEvent> {
+        match event {
+            Event::Message(message) if alerts || message.kind != Kind::Alert => {
+                Some(self.message_event(*message))
+            }
+            Event::Message(_) => None,
+            Event::Delta(delta) => Some(json_event("delta", &delta)),
+            Event::Tool(tool) => Some(json_event("tool", &tool)),
+            Event::Session(session) => Some(json_event("session", &session.visible_to(alerts))),
+            Event::SessionRemoved(id) => Some(json_event("session_removed", &json!({"id": id}))),
+            Event::Header(header) => Some(json_event("header", &header)),
         }
-        Event::Message(_) => None,
-        Event::Delta(delta) => Some(json_event("delta", delta)),
-        Event::Tool(tool) => Some(json_event("tool", tool)),
-        Event::Session(session) => Some(json_event("session", session)),
-        Event::SessionRemoved(id) => Some(json_event("session_removed", &json!({"id": id}))),
-        Event::Header(header) => Some(json_event("header", header)),
     }
-}
 
-fn message_event(message: &Message) -> SseEvent {
-    json_event("message", message).id(message.version.to_string())
+    fn message_event(&self, message: Message) -> SseEvent {
+        let version = message.version.to_string();
+        let notify_version = self
+            .store
+            .notify_version(&message.id)
+            .inspect_err(|error| tracing::warn!(%error, "chat: notification not read"))
+            .ok()
+            .flatten();
+        let event = MessageEvent {
+            message,
+            notify_version,
+        };
+        json_event("message", &event).id(version)
+    }
 }
 
 fn json_event<T: Serialize>(name: &str, value: &T) -> SseEvent {

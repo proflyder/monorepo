@@ -707,7 +707,7 @@ LIVE_API_PORT = 6053
 
 
 async def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(description="Check the ESPHome API of a station")
     p.add_argument("--host", required=True)
     p.add_argument("--port", type=int, default=6053)
     p.add_argument("--psk", help="Noise key, base64 (omit for plaintext)")

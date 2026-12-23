@@ -54,7 +54,13 @@ on:
         required: false
         default: false
         type: boolean
-
+      released:
+        description: >-
+          Compute the version of the unit's last change on develop instead of
+          the next one. Release and rebuild callers set it.
+        required: false
+        default: false
+        type: boolean
     secrets:
       NEXUS_CI_PASSWORD:
         required: false
@@ -88,7 +94,14 @@ jobs:
 
       - name: Compute the release version
         id: version
-        run: node platform/ci/version.mjs --unit "${{ inputs.unit }}" --github-output
+        env:
+          UNIT: ${{ inputs.unit }}
+          RELEASED: ${{ inputs.released }}
+        run: |
+          set -euo pipefail
+          args=(--unit "$UNIT" --github-output)
+          if [[ "$RELEASED" == "true" ]]; then args+=(--released); fi
+          node platform/ci/version.mjs "${args[@]}"
 
   native:
     name: native / ${{ inputs.unit }}
@@ -117,16 +130,6 @@ jobs:
           key: bazel-repo-rust-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml') }}
           restore-prefix: bazel-repo-rust-${{ runner.os }}-
 
-      - name: Restore the Bazel disk cache
-        id: disk-cache
-        background: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/bazel-disk
-          key: bazel-logon-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml', 'platform/bazel/windows/**', 'platform/bazel/zig/**') }}
-          restore-keys: |
-            bazel-logon-${{ runner.os }}-
-
       - name: Wait for the toolchains and caches
         wait-all:
 
@@ -145,6 +148,7 @@ jobs:
         run: bash -eu -o pipefail -c "$BUILD_COMMAND"
 
       - name: Report the test and build results
+        if: always()
         env:
           STEPS: ${{ toJSON(steps) }}
           UNIT: ${{ inputs.unit }}
@@ -161,10 +165,6 @@ jobs:
         run: |
           set -euo pipefail
           read -r -a files <<< "$ARTIFACTS"
-          # `upload-artifact` preserves paths relative to the least common
-          # ancestor of the uploaded files (and flattens a single directory),
-          # so record names relative to that same directory. A consumer can
-          # then run `sha256sum -c SHA256SUMS` inside the unpacked artifact.
           common="$(dirname "${files[0]}")"
           for file in "${files[@]}"; do
             while [[ "$file" != "$common"/* && "$common" != "." ]]; do
@@ -262,16 +262,6 @@ jobs:
         with:
           host: ${{ vars.NEXUS_HOST }}
           password: ${{ secrets.NEXUS_CI_PASSWORD }}
-
-      - name: Restore the Bazel disk cache
-        id: disk-cache
-        background: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/bazel-disk
-          key: bazel-pulsar-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml') }}
-          restore-keys: |
-            bazel-pulsar-${{ runner.os }}-
 
       - name: Release verification prerequisites
         id: qemu
@@ -373,16 +363,6 @@ jobs:
           host: ${{ vars.NEXUS_HOST }}
           password: ${{ secrets.NEXUS_CI_PASSWORD }}
 
-      - name: Restore the Bazel disk cache
-        id: disk-cache
-        background: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/bazel-disk
-          key: bazel-installer-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'Cargo.lock', 'crate-universe.lock', 'rust-toolchain.toml', 'platform/bazel/windows/**', 'platform/bazel/zig/**') }}
-          restore-keys: |
-            bazel-installer-${{ runner.os }}-
-
       - name: Wait for the toolchains and caches
         wait-all:
 
@@ -416,6 +396,7 @@ jobs:
           build windows-amd64 .exe --platforms=//platform/bazel/windows:x86_64_windows
 
       - name: Report the test and build results
+        if: always()
         env:
           STEPS: ${{ toJSON(steps) }}
         run: >-

@@ -53,6 +53,7 @@ struct Scan {
     handle: u32,
     tsn: u8,
     mask: u32,
+    deadline: Instant,
 }
 
 enum Posted {
@@ -415,7 +416,12 @@ impl Coordinator {
             self.deliver_zdo(self.net.nwk, 0x8038, vec![tsn, ZDO_NOT_SUPPORTED]);
             return;
         }
-        self.scan = Some(Scan { handle, tsn, mask });
+        self.scan = Some(Scan {
+            handle,
+            tsn,
+            mask,
+            deadline: Instant::now() + CONFIRM_TIMEOUT,
+        });
         let mut p = Vec::new();
         put_le32(&mut p, mask);
         p.push(exponent);
@@ -594,6 +600,10 @@ impl Coordinator {
             });
             false
         });
+        if let Some(scan) = self.scan.take_if(|s| s.deadline <= now) {
+            warn!("zigbee: no energy scan result from the radio");
+            self.post_sent(scan.handle, STATUS_NO_ACK);
+        }
         self.sweeps += 1;
         if self.sweeps.is_multiple_of(STATE_EVERY_SWEEPS) && self.ready && self.scan.is_none() {
             self.link.send(NET_GET, &[], None);

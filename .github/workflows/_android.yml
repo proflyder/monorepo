@@ -86,11 +86,9 @@ jobs:
       - name: Set up mise
         id: mise
         background: true
-        uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b
+        uses: ./.github/actions/mise
         with:
-          version: 2026.11.4
           install_args: "node"
-          cache: true
           cache_save: ${{ github.ref == 'refs/heads/develop' }}
 
       - name: Restore the Bazel disk cache

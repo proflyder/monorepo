@@ -1,16 +1,15 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::net::UnixDatagram;
 use tokio::task::JoinHandle;
 
-use crate::bluetooth::{AdapterFuture, AdapterOps, ClassicBluetooth};
 use crate::cli::Config;
 use crate::credentials::Credentials;
 use crate::gateway::{Gateway, Timings};
-use crate::gatt::Ble;
+use crate::gatt::{Ble, Bluez, BluezFuture, Characteristic};
 use crate::wifi::WpaClient;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -70,68 +69,77 @@ where
 }
 
 #[derive(Default)]
-pub struct RecordingAdapter {
-    calls: Mutex<Vec<String>>,
+pub struct FakeBluez {
+    calls: Mutex<Vec<&'static str>>,
+    restarts: AtomicU64,
+    reject_service: AtomicBool,
+    reject_advertisement: AtomicBool,
 }
 
-impl RecordingAdapter {
-    #[must_use]
-    pub fn calls(&self) -> Vec<String> {
-        self.calls
-            .lock()
-            .map(|calls| calls.clone())
-            .unwrap_or_default()
+impl FakeBluez {
+    pub fn calls(&self) -> Vec<&'static str> {
+        self.calls.lock().expect("calls").clone()
     }
 
-    fn record(&self, call: impl Into<String>) {
-        if let Ok(mut calls) = self.calls.lock() {
-            calls.push(call.into());
-        }
+    pub fn take_calls(&self) -> Vec<&'static str> {
+        std::mem::take(&mut *self.calls.lock().expect("calls"))
+    }
+
+    pub fn restart(&self) {
+        self.restarts.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn reject_service(&self, reject: bool) {
+        self.reject_service.store(reject, Ordering::SeqCst);
+    }
+
+    pub fn reject_advertisement(&self, reject: bool) {
+        self.reject_advertisement.store(reject, Ordering::SeqCst);
+    }
+
+    fn record(&self, call: &'static str) {
+        self.calls.lock().expect("calls").push(call);
     }
 }
 
-impl AdapterOps for RecordingAdapter {
-    fn prepare_audio(&self) -> AdapterFuture<'_, ()> {
+impl Bluez for FakeBluez {
+    fn owner(&self) -> BluezFuture<'_, Option<String>> {
+        Box::pin(async move { Some(format!(":1.{}", self.restarts.load(Ordering::SeqCst))) })
+    }
+
+    fn publish_service(&self) -> BluezFuture<'_, anyhow::Result<Arc<Characteristic>>> {
         Box::pin(async move {
-            self.record("prepare");
+            self.record("publish");
+            anyhow::ensure!(!self.reject_service.load(Ordering::SeqCst), "rejected");
+            Ok(Characteristic::detached_status())
+        })
+    }
+
+    fn withdraw_service(&self) -> BluezFuture<'_, ()> {
+        Box::pin(async move { self.record("withdraw") })
+    }
+
+    fn advertise(&self) -> BluezFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.record("advertise");
+            anyhow::ensure!(
+                !self.reject_advertisement.load(Ordering::SeqCst),
+                "rejected"
+            );
             Ok(())
         })
     }
 
-    fn set_powered(&self, on: bool) -> AdapterFuture<'_, ()> {
-        Box::pin(async move {
-            self.record(format!("powered:{on}"));
-            Ok(())
-        })
-    }
-
-    fn set_pairable(&self, on: bool) -> AdapterFuture<'_, ()> {
-        Box::pin(async move {
-            self.record(format!("pairable:{on}"));
-            Ok(())
-        })
-    }
-
-    fn set_discoverable(&self, on: bool) -> AdapterFuture<'_, ()> {
-        Box::pin(async move {
-            self.record(format!("discoverable:{on}"));
-            Ok(())
-        })
-    }
-
-    fn disconnect_devices(&self) -> AdapterFuture<'_, ()> {
-        Box::pin(async move {
-            self.record("disconnect");
-            Ok(())
-        })
+    fn stop_advertising(&self) -> BluezFuture<'_, ()> {
+        Box::pin(async move { self.record("stop advertising") })
     }
 }
 
 pub struct TestGateway {
     pub gateway: Arc<Gateway>,
     pub dir: PathBuf,
+    pub bluez: Arc<FakeBluez>,
     wpa: FakeWpa,
-    _commits: tokio::sync::mpsc::Receiver<Vec<u8>>,
 }
 
 impl TestGateway {
@@ -183,28 +191,22 @@ impl TestGateway {
             ..Timings::default()
         };
         let credentials = Arc::new(Credentials::default());
-        let (commit_tx, commits) = tokio::sync::mpsc::channel(8);
-        let ble = Ble::new(credentials.clone(), commit_tx);
+        let bluez = Arc::new(FakeBluez::default());
+        let ble = Ble::new(bluez.clone());
         let client = WpaClient::new(wpa.path());
-        let bluetooth = Arc::new(ClassicBluetooth::new(
-            Arc::new(RecordingAdapter::default()),
-            client.clone(),
-            Duration::from_secs(90),
-        ));
         let gateway = Gateway::new(
             config,
             timings,
             home_secret::Secret::new("123456"),
             credentials,
             ble,
-            bluetooth,
             client,
         );
         Self {
             gateway,
             dir,
+            bluez,
             wpa,
-            _commits: commits,
         }
     }
 }

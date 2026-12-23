@@ -142,15 +142,31 @@ fn save_is_atomic_and_load_reads_it_back() {
     let t = TmpDir::new();
     let path = t.0.join("state.conf");
     let mut missing = Settings::default();
-    assert!(!missing.load(&path));
+    assert_eq!(missing.load(&path).unwrap_err().kind(), ErrorKind::NotFound);
     assert!(values().save(&path));
     assert!(!t.0.join("state.conf.tmp").exists());
     assert_eq!(std::fs::read(&path).unwrap(), golden("save_values.conf"));
     let mut s = Settings::default();
-    assert!(s.load(&path));
+    s.load(&path).unwrap();
     assert_eq!(s.update_attempt, "v1.2.3");
     assert!(!values().save(&t.0.join("no/state.conf")));
     assert!(!t.0.join("no").exists());
+}
+
+#[test]
+fn an_unreadable_file_is_set_aside_before_the_first_save() {
+    let t = TmpDir::new();
+    let path = t.0.join("state.conf");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("old"), "settings").unwrap();
+    let mut store = Store::load(path.clone());
+    assert!(store.write_now());
+    assert!(path.is_file());
+    assert!(t.0.join("state.conf.unread/old").exists());
+    std::fs::remove_file(&path).unwrap();
+    let mut first_start = Store::load(path.clone());
+    assert!(first_start.write_now());
+    assert!(path.is_file());
 }
 
 #[test]
