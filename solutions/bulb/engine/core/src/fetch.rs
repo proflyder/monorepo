@@ -1,4 +1,5 @@
 use crate::config::Config;
+use crate::geo::{Cached, Location};
 use crate::hud::data::Snapshot;
 use crate::hud::format::{Link, POLL_SECS};
 use std::fmt::Write;
@@ -67,33 +68,38 @@ pub fn query(config: &Config) -> String {
     )
 }
 
-fn loopback(host: &str) -> bool {
-    let host = host.split(':').next().unwrap_or(host);
-    matches!(host, "127.0.0.1" | "localhost" | "[")
-}
-
 #[must_use]
 pub fn endpoint(config: &Config) -> Option<String> {
     endpoint_at(config, None)
 }
 
+fn locates(config: &Config) -> bool {
+    needs_location(config) && wanted(config)
+}
+
+fn poll_endpoint(
+    config: &Config,
+    location: &mut Location,
+    now: f64,
+    locate: impl FnOnce(f64) -> Option<Cached>,
+) -> Option<String> {
+    let point = locates(config).then(|| location.at(now, locate)).flatten();
+    endpoint_at(config, point)
+}
+
 #[must_use]
 pub fn located_endpoint(config: &Config) -> Option<String> {
     let base = endpoint(config)?;
-    if !needs_location(config) || !wanted(config) {
+    if !locates(config) {
         return Some(base);
     }
-    endpoint_at(config, crate::geo::locate(unix_now()))
+    endpoint_at(config, crate::geo::locate(unix_now()).map(|c| c.point))
 }
 
 #[must_use]
 pub fn endpoint_at(config: &Config, auto: Option<crate::geo::Point>) -> Option<String> {
-    let base = config.server.url.trim().trim_end_matches('/');
-    let secure = base.strip_prefix("https://").is_some_and(|rest| {
-        !rest.is_empty() && !rest.contains(char::is_whitespace) && !rest.starts_with('/')
-    });
-    let local = base.strip_prefix("http://").is_some_and(loopback);
-    (secure || local).then(|| format!("{base}{PATH}{}", query_at(config, auto)))
+    crate::server::base(&config.server.url)
+        .map(|base| format!("{base}{PATH}{}", query_at(config, auto)))
 }
 
 #[must_use]
@@ -188,10 +194,21 @@ impl Poller {
             std::thread::Builder::new()
                 .name("bulb-hud".into())
                 .spawn(move || {
-                    let url = located_endpoint(&config).unwrap_or_default();
+                    let mut location = Location::default();
                     let agent = agent();
                     while !st.load(Ordering::Relaxed) {
-                        if !p.load(Ordering::Relaxed) {
+                        let running = !p.load(Ordering::Relaxed);
+                        let url = running
+                            .then(|| {
+                                poll_endpoint(
+                                    &config,
+                                    &mut location,
+                                    unix_now(),
+                                    crate::geo::locate,
+                                )
+                            })
+                            .flatten();
+                        if let Some(url) = url {
                             s.record(fetch_once(&agent, &url, &token), unix_now());
                         }
                         for _ in 0..POLL_SECS * 10 {
@@ -270,6 +287,32 @@ mod tests {
         let mut c = config("https://c.example", "Testgrad");
         c.weather.enabled = false;
         assert_eq!(endpoint(&c).unwrap(), "https://c.example/v1/system/hud");
+    }
+
+    #[test]
+    fn polling_picks_up_a_location_that_was_missing_at_start() {
+        let c = config("https://c.example", "");
+        let plain = "https://c.example/v1/system/hud";
+        let mut location = Location::default();
+        let found = |now| {
+            Some(Cached {
+                point: crate::geo::Point::new(44.85, 65.51)?,
+                at: now,
+                source: "ip".into(),
+            })
+        };
+        let mut url = |now, locate: fn(f64) -> Option<Cached>| {
+            poll_endpoint(&c, &mut location, now, locate).unwrap()
+        };
+        assert_eq!(url(1_000., |_| None), plain);
+        assert_eq!(url(1_010., |_| panic!("asked again at once")), plain);
+        assert_eq!(url(1_100., found), format!("{plain}?lat=44.85&lon=65.51"));
+
+        let named = config("https://c.example", "Testgrad");
+        let url = poll_endpoint(&named, &mut Location::default(), 1_000., |_| {
+            panic!("a configured place needs no lookup")
+        });
+        assert_eq!(url.unwrap(), format!("{plain}?city=Testgrad"));
     }
 
     #[test]

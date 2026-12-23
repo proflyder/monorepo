@@ -42,13 +42,6 @@ Paths are relative to `solutions/bulb/` unless they start with another top-level
 - Problem: `shaders/*.wgsl` is the source, and the GLSL in `android/src/main/assets/bulb/` is a committed copy. README tells to rebuild and copy it from `dist/`, but `build.cjs` generates only tide and ribbon, so following the instruction leaves `spill.vert` and `spill.frag` stale. No test compares the two, and a change in `shaders/**` does not trigger the `bulb-android` unit. A shader fix reaches the native engine while the phone keeps the old picture with green CI.
 - Fix: generate all three shaders in one Bazel rule with the pinned `naga` crate and use its output in the Android assets, or add a test that regenerates and compares. Add `solutions/bulb/shaders/**` to the unit paths. M
 
-## APP1-06. Weather location is looked up once at start and never retried
-
-- P2, bug, size S
-- Where: `engine/core/src/fetch.rs:191`, `engine/core/src/geo.rs:109`
-- Problem: the HUD thread builds its URL once. If the network is not up yet when the wallpaper starts at logon and the cache is older than a day, `locate` returns nothing and the engine asks for the HUD without coordinates until it restarts. The one-day cache also has no effect inside a running process: a laptop moved to another city keeps the old weather.
-- Fix: resolve the location inside the poll loop: again when it is missing, with a backoff, and once a day when it is known. Use an expired cache entry while the lookup fails. S
-
 ## APP1-07. An invalid shader in a hot-reloaded package can crash the engine instead of keeping the old version
 
 - P2, bug, size S
