@@ -18,13 +18,6 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Problem: `<<< "$x"` is consumed one character at a time, so the lexer then sees `<< "$x"` as a heredoc with the tag `$x` and swallows the rest of the file. In YAML `run:` blocks indentation is replaced by spaces, so an `<<EOF` terminator never matches. Comments after either construct pass pre-commit, pre-push and `ci-ok`.
 - Fix: S. Skip `<<<` as one token, strip the block indentation before matching terminators, add both cases to the tests, then remove the comments that appear.
 
-## CI1-17. A second `mise run kubectl` dies when the first one finishes
-
-- P3, bug, size S
-- Where: `platform/workstation/with-kube-tunnel.sh:21`
-- Problem: If port 16443 is already open, the script reuses the tunnel without owning it. The process that opened it closes it on exit. A long `kubectl logs -f` or `helm` started while a short command runs loses its connection when the short command ends.
-- Fix: S. Use a free local port per call with a matching `--server`, or an SSH ControlMaster with `ControlPersist` that no caller closes.
-
 ## CI1-18. `sign-release.sh --help` prints source code
 
 - P3, bug, size S

@@ -39,7 +39,7 @@ temporary 0600 files, passes their paths in the variables the script already
 reads (`INGRESS_PRIVATE_ENV`, `KUBECONFIG`, `OFFSITE_ENV_FILE`, ...) and deletes
 them when the command ends. A script gets only the values its profile lists;
 the shell stays clean. Tasks that need the cluster run inside
-`with-kube-tunnel.sh` (`127.0.0.1:16443` to the node). fnox calls the `vault`
+`with-kube-tunnel.sh` (a tunnel per call to the node). fnox calls the `vault`
 CLI, which is a shim over `bao`.
 
 A one-off command: `mise run secrets:exec -- -P <profile> exec -- <cmd>`. The

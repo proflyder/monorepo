@@ -21,7 +21,8 @@ To pull the latest images right away: `gh workflow run deploy-now.yml`
 (`-f unit=...`) or a POST to the Flux Receiver (`flux/README.md`).
 
 `with-kube-tunnel.sh` refuses to run without an explicit `KUBECONFIG` and checks
-that its server is `https://127.0.0.1:16443`, so bare `kubectl` and
+that its server is `https://127.0.0.1:16443` (the marker of the home kubeconfig;
+the tunnel itself uses a free port per call), so bare `kubectl` and
 `~/.kube/config` are never used. `--live` and `rollback --yes` take the admin
 kubeconfig from OpenBao through fnox (profile `kube`) and open the tunnel
 themselves. `rollback` exits non-zero for `forward-only` units and only prints
