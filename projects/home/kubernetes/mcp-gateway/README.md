@@ -33,14 +33,16 @@ Every Deployment/StatefulSet/DaemonSet in the cluster must be a catalog
 service or listed in `ignore_workloads`, otherwise the report flags it; the
 same invariant is checked statically by `KubernetesCatalogCoverageTests`
 (`platform/quality/test_static.py`, `mise run test:static`) for every
-manifest under `projects/home/kubernetes`.
+manifest under `projects/home/kubernetes`; `test_deploy.py` does the same for every
+HelmRelease.
 
 - ClusterRole `mcp-gateway-read`: `get/list` on pods, pods/log, events,
   services, workloads, replicasets, Flux kustomizations/helmreleases.
 - `mcp-gateway-restart` Roles: verb `patch` only, `resourceNames` equal to the
   restartable catalog workloads
   (`test_write_resource_names_equal_catalog_restartable_workloads`).
-- `kube-system`, `flux-system` read-only. The assistants have
+- `kube-system`, `flux-system` and the two `agent-host-*` namespaces are
+  read-only. The assistants have
   `automountServiceAccountToken: false`; cluster access goes only through this
   pod. The gateway never deletes, scales, execs or applies.
 

@@ -19,20 +19,6 @@ Scope: `projects/home/**` except `projects/home/kubernetes/scheduler`, at `ec2d0
 - Evidence: plausible: follows from the manifests and Flux's documented behaviour of `Revision`. The Helm history was not checked.
 - Fix: use `ChartVersion` and raise the chart version when the chart changes, or give the chart its own source with an ignore list. M
 
-## INF1-14. Prometheus Operator logs are always empty in the infra tools
-
-- P3, bug, size S
-- Where: `K/mcp-gateway/manifests/catalog.yaml:426-448`, `K/mcp-gateway/test_deploy.py:107`
-- Problem: The container is `kube-prometheus-stack`, but the Loki selector asks for `container="prometheus-operator"`. The log tool returns nothing for this service.
-- Fix: correct the selector and test that each selector's container is in `containers`. S
-
-## INF1-15. The infra catalog omits agent-host and describes an old setup
-
-- P3, docs, size S
-- Where: `K/mcp-gateway/manifests/catalog.yaml` (overview at the top; entries `alertmanager` and `cloudflared`), `K/mcp-gateway/test_deploy.py` (`KubernetesCatalogCoverageTests`)
-- Problem: Neither agent-host instance has an entry, so `infra_status` says nothing about them. The coverage test skips Helm charts and does not notice. The text the assistant reads is also old: the station has no metrics (a `station` scrape job exists at `K/observability/values/prometheus.yaml:88`), alerts go to Telegram (they go to the app chat), addresses come from `mcp-gateway.env`, and the tunnel serves the currency webhook (it serves Nexus and the Flux receiver).
-- Fix: add the two instances, extend the coverage test to Helm releases, and correct the texts. S
-
 ## INF1-19. Module READMEs describe behaviour that has changed
 
 - P3, docs, size S
