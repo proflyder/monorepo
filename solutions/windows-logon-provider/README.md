@@ -218,8 +218,8 @@ verified `HomeKompLogon.dll` and `staged.json` (`version`, `sha256`) into
 `C:\ProgramData\Home\KompLogon\staged` (Users have Modify only there). The
 SYSTEM task only reads that directory.
 `install.ps1` registers the task `HomeKompLogonApplyStaged` (SYSTEM,
-`AtStartup` with a 2-minute delay, up to 6 retries 10 minutes apart) that runs
-`apply-staged.ps1`:
+`AtStartup` with a 2-minute delay) that runs `apply-staged.ps1`. After a failure
+the script itself tries again up to 6 times, 10 minutes apart:
 
 0. The directory and both files must not be links. They are copied to
    `C:\ProgramData\Home\KompLogon\apply`, which only SYSTEM and administrators
@@ -241,8 +241,8 @@ SYSTEM task only reads that directory.
    rerunning `install.ps1`, so machines installed before this check refuse
    until then.
 6. The current DLL is renamed to `.old` (Windows allows renaming a loaded
-   module), the new one copied and its hash checked; on error the old one comes
-   back. The version goes to `installed.json`.
+   module), the new one copied and its hash checked; on error the copy is
+   deleted and the old one, if there was one, comes back. The version goes to `installed.json`.
 7. The `apply` directory is deleted; the staged files stay until `bulb-engine`
    replaces them with the next release. Log in
    `C:\ProgramData\Home\KompLogon\update.log`.
@@ -264,7 +264,7 @@ Manually: `bulb-engine update`, then reboot, or as administrator
 2026-11-03T21:44:12.400Z pid=912 tid=1204 grant result=granted purpose=logon grant_id=… ms=41 elapsed_ms=270
 2026-11-03T21:44:12.401Z pid=912 tid=1204 armed ok=1
 2026-11-03T21:44:12.520Z pid=912 tid=913 serialization elapsed_ms=3
-2026-11-03T21:44:13.900Z pid=912 tid=913 report_result status=success
+2026-11-03T21:44:13.900Z pid=912 tid=913 report_result status=0x0
 ```
 
 Events go through `tracing`, but the provider layer renders the line into a

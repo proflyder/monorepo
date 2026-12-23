@@ -126,9 +126,25 @@ class InstallScriptTests(unittest.TestCase):
             self.assertNotIn(broad, self.text, f"broad ACL grant: {broad}")
 
     def test_validates_inputs_before_writing_anything(self):
-        self.assertIn("$Machine -notmatch '^[a-z0-9-]{1,32}$'", self.text)
+        self.assertIn("$Machine -cnotmatch '^[a-z0-9-]{1,32}$'", self.text)
         self.assertIn("$ServiceUrl -notmatch", self.text)
-        self.assertLess(self.text.index("$Machine -notmatch"), self.text.index("Copy-Item"))
+        self.assertLess(self.text.index("$Machine -cnotmatch"), self.text.index("Copy-Item"))
+
+    def test_account_names_follow_the_rules_of_the_provider(self):
+        def accepted(variable: str, value: str) -> bool:
+            pattern = re.search(rf"\${variable} -notmatch '([^']+)'", self.text).group(1)
+            return re.match(pattern.replace(r"\z", r"\Z"), value) is not None
+
+        for value in ("jane", "Jane.Doe", "Стас"):
+            self.assertTrue(accepted("UserName", value), value)
+        for value in ("", "Jane Doe", "a\tb", "home\\jane", 'ja"ne', "jane@home", "jane\n"):
+            self.assertFalse(accepted("UserName", value), value)
+        for value in (".", "HOME", "home.example"):
+            self.assertTrue(accepted("Domain", value), value)
+        for value in ("", "my home", "a\\b", 'a"b'):
+            self.assertFalse(accepted("Domain", value), value)
+        for variable in ("UserName", "Domain"):
+            self.assertIn(f"UTF8.GetByteCount(${variable}) -gt 256", self.text)
 
 
 class UninstallScriptTests(unittest.TestCase):
@@ -322,7 +338,9 @@ class StagedUpdateTests(unittest.TestCase):
     def test_applier_restores_the_previous_dll(self):
         _, text = read_ps1("apply-staged.ps1")
         self.assertIn("Move-Item -LiteralPath $installed -Destination $old", text)
-        self.assertIn("Move-Item -LiteralPath $old -Destination $installed", text)
+        rollback = text.split("does not match its checksum\"", 1)[1].split("throw", 1)[0]
+        self.assertLess(rollback.index("Remove-Item -LiteralPath $installed"), rollback.index("Test-Path -LiteralPath $old"))
+        self.assertIn("Move-Item -LiteralPath $old -Destination $installed", rollback)
 
     def test_install_registers_the_startup_task_and_staging_acl(self):
         _, text = read_ps1("install.ps1")
@@ -332,13 +350,19 @@ class StagedUpdateTests(unittest.TestCase):
         self.assertIn("'*S-1-5-32-545:(OI)(CI)M'", text)
         self.assertIn("HomeKompLogonApplyStaged", read_ps1("uninstall.ps1")[1])
 
-    def test_applier_waits_for_the_network_and_the_task_retries(self):
+    def test_applier_waits_for_the_network_and_tries_again(self):
         _, text = read_ps1("apply-staged.ps1")
         self.assertIn("Wait-Registry", text)
         self.assertLess(text.index("    Wait-Registry"), text.index("Get-ReleaseChecksums -Tag $tag"))
         _, install = read_ps1("install.ps1")
         self.assertIn("$trigger.Delay = 'PT2M'", install)
-        self.assertIn("-RestartCount 6", install)
+        self.assertNotIn("-RestartCount", install)
+        self.assertIn("(New-TimeSpan -Hours 3)", install)
+        self.assertIn("[int]$Attempts = 7", text)
+        self.assertIn("[int]$AttemptSeconds = 600", text)
+        loop = text.split("for ($attempt = 1; ; $attempt++) {", 1)[1]
+        self.assertLess(loop.index("Install-Staged"), loop.index("Remove-WorkDir"))
+        self.assertLess(loop.index("exit 1"), loop.index("Start-Sleep -Seconds $AttemptSeconds"))
         self.assertIn("-Settings $settings", install)
 
     def test_applier_refuses_downgrades_before_touching_the_dll(self):

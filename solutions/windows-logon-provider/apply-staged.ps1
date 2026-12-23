@@ -7,7 +7,9 @@ param(
     [string]$WorkDir = 'C:\ProgramData\Home\KompLogon\apply',
     [string]$LogPath = 'C:\ProgramData\Home\KompLogon\update.log',
     [int]$NetworkWaitSeconds = 900,
-    [int]$RetrySeconds = 15
+    [int]$RetrySeconds = 15,
+    [int]$Attempts = 7,
+    [int]$AttemptSeconds = 600
 )
 
 Set-StrictMode -Version Latest
@@ -146,19 +148,7 @@ function Assert-Provenance {
     Write-Log "verified: $detail"
 }
 
-$installed = Join-Path $InstallDir $DllName
-$installedState = Join-Path $InstallDir $InstalledStateName
-$old = "$installed.old"
-if (Test-Path -LiteralPath $old) {
-    Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
-}
-
-$StateName = 'staged.json'
-if (-not (Test-Path -LiteralPath (Join-Path $StagingDir $StateName)) -or -not (Test-Path -LiteralPath (Join-Path $StagingDir $DllName))) {
-    exit 0
-}
-
-try {
+function Install-Staged {
     Copy-Staged -Names $StateName, $DllName
     $stateFile = Join-Path $WorkDir $StateName
     $staged = Join-Path $WorkDir $DllName
@@ -168,13 +158,13 @@ try {
         throw "staged version '$tag' is not a release tag"
     }
     if (Test-Installed -Tag $tag -Sha256 (Get-Sha256 -Path $staged)) {
-        exit 0
+        return
     }
     if (Test-Path -LiteralPath $installedState) {
         $current = [string](Get-Content -LiteralPath $installedState -Raw | ConvertFrom-Json).version
         if (Test-Downgrade -Staged $tag -Installed $current) {
             Write-Log "refusing to downgrade $current to $tag"
-            exit 0
+            return
         }
     }
     Wait-Registry
@@ -195,22 +185,46 @@ try {
         }
         try {
             Copy-Item -LiteralPath $staged -Destination $installed -Force
+            if ((Get-Sha256 -Path $installed) -ne $expected) {
+                throw "installed copy of $tag does not match its checksum"
+            }
         } catch {
+            if (Test-Path -LiteralPath $installed) {
+                Remove-Item -LiteralPath $installed -Force
+            }
             if (Test-Path -LiteralPath $old) {
                 Move-Item -LiteralPath $old -Destination $installed -Force
             }
             throw
         }
-        if ((Get-Sha256 -Path $installed) -ne $expected) {
-            Move-Item -LiteralPath $old -Destination $installed -Force
-            throw "installed copy of $tag does not match its checksum; previous DLL restored"
-        }
         Write-Log "installed $tag ($expected); takes effect on the next logon screen"
     }
     @{ version = $tag; sha256 = $expected } | ConvertTo-Json | Set-Content -LiteralPath $installedState -Encoding utf8
-} catch {
-    Write-Log "apply-staged failed: $($_.Exception.Message)"
-    exit 1
-} finally {
-    Remove-WorkDir
+}
+
+$installed = Join-Path $InstallDir $DllName
+$installedState = Join-Path $InstallDir $InstalledStateName
+$old = "$installed.old"
+if (Test-Path -LiteralPath $old) {
+    Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+}
+
+$StateName = 'staged.json'
+if (-not (Test-Path -LiteralPath (Join-Path $StagingDir $StateName)) -or -not (Test-Path -LiteralPath (Join-Path $StagingDir $DllName))) {
+    exit 0
+}
+
+for ($attempt = 1; ; $attempt++) {
+    try {
+        Install-Staged
+        exit 0
+    } catch {
+        Write-Log "apply-staged attempt $attempt of $Attempts failed: $($_.Exception.Message)"
+    } finally {
+        Remove-WorkDir
+    }
+    if ($attempt -ge $Attempts) {
+        exit 1
+    }
+    Start-Sleep -Seconds $AttemptSeconds
 }

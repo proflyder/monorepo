@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -91,6 +93,20 @@ class FetchScriptTests(unittest.TestCase):
         self.assertIn("shasum -a 256 -c --quiet SHA256SUMS", self.text)
         self.assertIn("gh attestation verify", self.text)
         self.assertIn('--owner "$owner"', self.text)
+
+    def test_a_missing_tool_is_only_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ran = root / "ran"
+            mise = root / "mise"
+            mise.write_text(f"#!/bin/sh\ntouch {ran}\n")
+            mise.chmod(0o755)
+            result = subprocess.run(
+                ["/bin/bash", str(FETCH), "1.0.0", str(root)],
+                env={"PATH": f"{root}:/usr/bin:/bin"}, capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("`mise install`", result.stderr)
+            self.assertFalse(ran.exists())
 
     def test_prints_the_resolved_digest(self):
         self.assertIn("oras resolve", self.text)
