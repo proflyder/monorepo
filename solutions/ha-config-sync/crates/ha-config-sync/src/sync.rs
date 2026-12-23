@@ -680,26 +680,6 @@ fn truncate(value: &str, limit: usize) -> String {
     value.chars().take(limit).collect()
 }
 
-#[must_use]
-pub fn describe_agent_error(error: &AgentError) -> &'static str {
-    match error {
-        AgentError::Transport(_) => "transport",
-        AgentError::Exit(_) => "exit",
-        AgentError::Protocol(_) => "protocol",
-        AgentError::EmptyBackup => "backup",
-    }
-}
-
-#[must_use]
-pub fn describe_ha_error(error: &HaError) -> &'static str {
-    match error {
-        HaError::Client(_) => "client",
-        HaError::Transport(_) => "transport",
-        HaError::Status(_) => "status",
-        HaError::Decode => "decode",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -1754,11 +1734,5 @@ files:
         assert!(!protocol::is_backup_id("20260101T000000Z/../x"));
         assert!(!protocol::is_backup_id(""));
         assert!(!protocol::is_backup_id("20260101T000000Z-"));
-    }
-
-    #[test]
-    fn error_descriptions_are_stable() {
-        assert_eq!(describe_agent_error(&AgentError::Exit(Some(1))), "exit");
-        assert_eq!(describe_ha_error(&HaError::Decode), "decode");
     }
 }

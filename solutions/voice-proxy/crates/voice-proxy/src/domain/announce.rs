@@ -1,6 +1,5 @@
 use super::sanitize::{announce_text, trim_space};
 
-pub const SPEECH_AGENTS_DOWN: &str = "Сервер агентов недоступен.";
 pub const SPEECH_TURN_FAILED: &str = "Агент завершил работу с ошибкой.";
 pub const SPEECH_DONE: &str = "Готово.";
 pub const STALE_PREFIX: &str = "Пока вас не было: ";

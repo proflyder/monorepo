@@ -2,11 +2,6 @@ use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-pub const PROFILE_PERSONAL: &str = "personal";
-pub const PROFILE_WORK: &str = "work";
-
-pub const MAX_TEXT_RUNES: usize = 2000;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
     Assistant,
@@ -163,8 +158,7 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        MAX_TEXT_RUNES, ResultRequest, ResultResponse, Route, StateResponse, UtteranceRequest,
-        UtteranceResponse,
+        ResultRequest, ResultResponse, Route, StateResponse, UtteranceRequest, UtteranceResponse,
     };
 
     fn round_trip<T>(value: &T) -> serde_json::Value
@@ -325,10 +319,5 @@ mod tests {
             serde_json::to_value(UtteranceResponse::unknown("mcp")).expect("serialize"),
             json!({"route": "mcp"})
         );
-    }
-
-    #[test]
-    fn speech_budget_matches_the_go_server() {
-        assert_eq!(MAX_TEXT_RUNES, 2000);
     }
 }

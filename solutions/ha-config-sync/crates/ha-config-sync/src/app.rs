@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Context as _;
 use axum::Router;
@@ -125,22 +124,5 @@ async fn shutdown_signal() {
     tokio::select! {
         () = ctrl_c => {}
         () = terminate => {}
-    }
-}
-
-pub const DEFAULT_INTERVAL: Duration = crate::config::DEFAULT_SYNC_INTERVAL;
-
-pub use crate::config::Mode as SyncMode;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::Mode;
-
-    #[test]
-    fn the_default_mode_is_apply() {
-        assert_eq!(Mode::Apply.as_str(), "apply");
-        assert_eq!(SyncMode::Observe.as_str(), "observe");
-        assert_eq!(DEFAULT_INTERVAL.as_secs(), 300);
     }
 }

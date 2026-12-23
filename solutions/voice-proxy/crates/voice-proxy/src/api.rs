@@ -91,20 +91,10 @@ impl Proxy {
             .with_state(Arc::clone(self))
     }
 
-    #[must_use]
-    pub fn upstream_base(&self) -> &str {
-        self.upstream.upstream.base()
-    }
-
     fn target(&self, profile: Option<Profile>) -> &Target {
         profile
             .and_then(|profile| self.targets.get(&profile))
             .unwrap_or(&self.upstream)
-    }
-
-    #[must_use]
-    pub fn cancel_count(&self) -> u64 {
-        self.cancel_count.load(Ordering::Relaxed)
     }
 }
 

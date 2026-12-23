@@ -6,14 +6,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 `CS` = `solutions/ha-config-sync/crates/ha-config-sync/src`. Home Assistant (HA) source was read at tag 2026.10.4;
 `docs/STATE.md` names 2026.11.0 as the running version.
 
-## VOI1-25. Dead code and leftovers
-
-- P3, dead-code, size S
-- Where: `VP/relay/sse.rs:57`, `VP/openai.rs:134-160`, `VP/domain/announce.rs:3`, `VP/api.rs:95-108`, `CS/sync.rs:589-610`, `CS/agent.rs:134`, `CS/app.rs:124-126`, `packages/rust/voice-contract/src/lib.rs:5-8`, `projects/home-assistant/deploy/health-exporter/crates/health-exporter/src/lib.rs:101-140`, `projects/home-assistant/scripts/verify.sh`
-- Problem: These items have no production user: `is_exhausted`, `ChatResponse`/`ResponseChoice`, a duplicate `SPEECH_AGENTS_DOWN`, `upstream_base`, the `cancel_count` getter, `describe_agent_error`, `describe_ha_error`, `expected_version`, `DEFAULT_INTERVAL`, `SyncMode`, and the deprecated `ricardo_endpoint_*` metrics. `mcp-gateway` keeps its own copies of the voice-contract constants. `verify.sh` inspects Docker containers from before the K3s move.
-- Evidence: confirmed by name search. The Rust names were searched in the scope crates, the metrics and the script in the whole repository. The network files in `configs/` and the driver patch also look unused, but may be host reference copies (plausible).
-- Fix: Delete them, and import the contract constants in `mcp-gateway`. S
-
 ## VOI1-27. Documentation that no longer matches the code
 
 - P3, docs, size S

@@ -6,7 +6,7 @@ use std::time::Duration;
 use base64::Engine as _;
 
 use crate::config::SshSettings;
-use crate::protocol::{self, AgentHash, DesiredFile, PROTOCOL_VERSION, Pending};
+use crate::protocol::{self, AgentHash, DesiredFile, Pending};
 
 pub const AGENT_TIMEOUT: Duration = Duration::from_secs(120);
 pub const AGENT_MAX_ANSWER_BYTES: usize = 1 << 20;
@@ -138,9 +138,4 @@ pub async fn activated(agent: &dyn Agent) -> Result<(), AgentError> {
 pub async fn prune(agent: &dyn Agent, keep: u32) -> Result<(), AgentError> {
     success(agent.call(&format!("prune {keep}"), b"").await?)?;
     Ok(())
-}
-
-#[must_use]
-pub const fn expected_version() -> u32 {
-    PROTOCOL_VERSION
 }
