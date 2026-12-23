@@ -2150,3 +2150,45 @@ async fn an_imported_attachment_needs_a_plain_id() {
 fn alert_times_use_the_system_zone_by_default() {
     assert_eq!(super::Notify::default().zone, jiff::tz::TimeZone::system());
 }
+
+#[tokio::test]
+async fn session_previews_follow_the_caller_grant() {
+    let chat = alerting_chat(
+        ScriptedTurns::with(vec![]),
+        Arc::new(RecordingPush::default()),
+    );
+    let alerts: Router = super::alerts_router(Arc::clone(&chat));
+    call(&alerts, "POST", "/v1/chat/alerts", Some(webhook("firing"))).await;
+    let app: Router = super::router(Arc::clone(&chat));
+    let (_, open) = call(&app, "GET", "/v1/chat/sessions", None).await;
+    assert_eq!(open["sessions"][0]["preview"]["kind"], "alert");
+
+    let limited = app.layer(axum::Extension(principal_with(&["chat"])));
+    let (_, listed) = call(&limited, "GET", "/v1/chat/sessions", None).await;
+    assert_eq!(listed["sessions"][0]["id"], DEFAULT_SESSION);
+    assert_eq!(listed["sessions"][0]["preview"], Value::Null);
+
+    let stream = Request::builder()
+        .uri("/v1/chat/events?after=1000")
+        .body(Body::empty())
+        .expect("request");
+    let mut events = limited
+        .clone()
+        .oneshot(stream)
+        .await
+        .expect("events")
+        .into_body();
+    let (_, patched) = call(
+        &limited,
+        "PATCH",
+        &format!("/v1/chat/sessions/{DEFAULT_SESSION}"),
+        Some(json!({"pinned": true})),
+    )
+    .await;
+    assert_eq!(patched["pinned"], true);
+    assert_eq!(patched["preview"], Value::Null);
+    let frame = events.frame().await.expect("frame").expect("data");
+    let text = String::from_utf8(frame.into_data().expect("bytes").to_vec()).expect("utf8");
+    assert!(text.starts_with("event: session\n"), "{text}");
+    assert!(!text.contains("preview"), "{text}");
+}

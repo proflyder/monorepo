@@ -1402,8 +1402,19 @@ struct SessionsQuery {
 async fn list_sessions(
     State(chat): State<Arc<Chat>>,
     Query(query): Query<SessionsQuery>,
+    principal: Option<Extension<Principal>>,
+    headers: HeaderMap,
 ) -> Response<Body> {
-    respond(chat.sessions(query.archived))
+    let alerts = alerts_allowed(principal.as_ref(), &headers);
+    respond(chat.sessions(query.archived).map(|list| {
+        SessionList {
+            sessions: list
+                .sessions
+                .into_iter()
+                .map(|session| session.visible_to(alerts))
+                .collect(),
+        }
+    }))
 }
 
 async fn create_session(State(chat): State<Arc<Chat>>, body: axum::body::Bytes) -> Response<Body> {
@@ -1421,11 +1432,19 @@ async fn create_session(State(chat): State<Arc<Chat>>, body: axum::body::Bytes) 
 async fn patch_session(
     State(chat): State<Arc<Chat>>,
     Path(id): Path<String>,
+    principal: Option<Extension<Principal>>,
+    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response<Body> {
+    let alerts = alerts_allowed(principal.as_ref(), &headers);
     serde_json::from_slice::<SessionPatch>(&body).map_or_else(
         |_| error_response(ErrorKey::ChatTitleInvalid),
-        |patch| respond(chat.patch_session(&id, &patch)),
+        |patch| {
+            respond(
+                chat.patch_session(&id, &patch)
+                    .map(|session| session.visible_to(alerts)),
+            )
+        },
     )
 }
 
@@ -1535,7 +1554,7 @@ impl Chat {
             Event::Message(_) => None,
             Event::Delta(delta) => Some(json_event("delta", &delta)),
             Event::Tool(tool) => Some(json_event("tool", &tool)),
-            Event::Session(session) => Some(json_event("session", &session)),
+            Event::Session(session) => Some(json_event("session", &session.visible_to(alerts))),
             Event::SessionRemoved(id) => Some(json_event("session_removed", &json!({"id": id}))),
             Event::Header(header) => Some(json_event("header", &header)),
         }

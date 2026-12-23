@@ -19,6 +19,8 @@ marked for the gateway relay and, when `Options::push` is set, also sent through
   each value once.
 - Versions come from `chat_version` and never go down, also after a chat is
   deleted: clients reconnect with the highest version they saw.
+- Module `alerts` applies to messages, events and session previews alike: a
+  session without a visible last message has no `preview`.
 - Alert times use `Notify::zone`; the default is the zone of the process (`TZ`).
 - Turn queue: one lane per session (`tokio::sync::Mutex`, FIFO). Turns of one
   session are sequential, turns of different sessions run in parallel.

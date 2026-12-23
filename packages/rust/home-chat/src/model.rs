@@ -322,6 +322,17 @@ pub struct Session {
     pub updated_at: i64,
 }
 
+impl Session {
+    #[must_use]
+    pub fn visible_to(mut self, alerts: bool) -> Self {
+        let is_alerts = self.kind == Some(SessionKind::Alerts);
+        self.preview = self
+            .preview
+            .filter(|preview| alerts || (!is_alerts && preview.kind != Kind::Alert));
+        self
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SessionKind {
