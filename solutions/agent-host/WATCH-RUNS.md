@@ -119,7 +119,9 @@ progress the tick pauses 5 s and retries, so a scheduled run is never lost.
   or `chat_interrupted` if the stream broke). Recording does not depend on the
   SSE client, so a disconnected client loses nothing.
 - Card button turns show the action label in history, while the item JSON
-  goes to the runner as hidden context (`Host::stash_context`).
+  goes to the runner as hidden context (`queued_turns` in the host store, keyed
+  by the message's client id and kept until the turn completes, so a retry or a
+  restart uses the same prompt and channel).
 
 ## App interactivity
 

@@ -225,6 +225,7 @@ pub struct WatchTurn {
     pub label: String,
     pub text: String,
     pub shown: Option<String>,
+    pub channel: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1598,13 +1599,12 @@ impl Watches {
                     return Some(Pressed::Notice(text::CLOSED_REPLY_TEXT.to_owned()));
                 }
                 self.save(&watch.id, &state);
-                self.host
-                    .route_next_turn(&watch.session(), &watch.reply_channel());
                 Some(Pressed::Turn(WatchTurn {
                     session: watch.session(),
                     label: text::SEND_LABEL_STARTED.to_owned(),
                     text: send_turn_text(&reply),
                     shown: Some(text::SEND_LABEL_STARTED.to_owned()),
+                    channel: Some(watch.reply_channel()),
                 }))
             }
             SKIP_ACTION => {
@@ -1743,9 +1743,6 @@ impl Watches {
         let (watch, item) = self.card(message)?;
         let action = watch.action(action)?;
         let channel = watch.action_channel(&action.id);
-        if channel != watch.channel_name() || !watch.has_own_session() {
-            self.host.route_next_turn(&watch.session(), &channel);
-        }
         let mut text = format!(
             "{}\n\n{}\n{}",
             action.prompt.trim(),
@@ -1761,16 +1758,13 @@ impl Watches {
             label: action.label.clone(),
             text,
             shown: Some(action.label.clone()),
+            channel: Some(channel),
         })
     }
 
     #[must_use]
     pub fn reply_turn(&self, message: i64, owner_text: &str) -> Option<WatchTurn> {
         let (watch, item) = self.card(message)?;
-        if !watch.has_own_session() {
-            self.host
-                .route_next_turn(&watch.session(), &watch.channel_name());
-        }
         Some(WatchTurn {
             session: watch.session(),
             label: String::new(),
@@ -1781,6 +1775,7 @@ impl Watches {
                 text::OWNER_HEADER
             ),
             shown: Some(owner_text.to_owned()),
+            channel: Some(watch.channel_name()),
         })
     }
 

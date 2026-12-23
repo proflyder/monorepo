@@ -627,6 +627,7 @@ impl Tracks {
                 track_context(track)
             ),
             shown: Some(label.to_owned()).filter(|label| !label.trim().is_empty()),
+            channel: None,
         }
     }
 
@@ -659,12 +660,12 @@ impl Tracks {
                 self.store
                     .set_reply_state(&track.id, ReplyState::Sent, now)
                     .ok()??;
-                self.host.route_next_turn(SESSION, REPLY_CHANNEL);
                 Some(Pressed::Turn(WatchTurn {
                     session: SESSION.to_owned(),
                     label: watch::text::SEND_LABEL_STARTED.to_owned(),
                     text: watch::send_turn_text(&reply),
                     shown: Some(watch::text::SEND_LABEL_STARTED.to_owned()),
+                    channel: Some(REPLY_CHANNEL.to_owned()),
                 }))
             }
             SKIP_ACTION => {

@@ -33,8 +33,15 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS queued_turns (
+    client_id TEXT PRIMARY KEY,
+    prompt TEXT NOT NULL,
+    channel TEXT,
+    created_at REAL NOT NULL
+);
 ";
 const PREVIEW_CHARS: usize = 80;
+const QUEUED_TURN_SECONDS: f64 = 30.0 * 24.0 * 3600.0;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -64,6 +71,12 @@ pub struct MessageRow {
     pub timestamp: f64,
     pub tool_name: Option<String>,
     pub finish_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueuedTurn {
+    pub prompt: String,
+    pub channel: Option<String>,
 }
 
 pub struct Store {
@@ -263,6 +276,46 @@ impl Store {
             .collect::<Result<Vec<_>, _>>()?;
         drop(connection);
         Ok(rows)
+    }
+
+    pub fn queue_turn(&self, client_id: &str, turn: &QueuedTurn) -> Result<(), StoreError> {
+        let stamp = now();
+        let connection = self.lock();
+        connection.execute(
+            "DELETE FROM queued_turns WHERE created_at < ?1",
+            params![stamp - QUEUED_TURN_SECONDS],
+        )?;
+        connection.execute(
+            "INSERT OR IGNORE INTO queued_turns (client_id, prompt, channel, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![client_id, turn.prompt, turn.channel, stamp],
+        )?;
+        drop(connection);
+        Ok(())
+    }
+
+    pub fn queued_turn(&self, client_id: &str) -> Result<Option<QueuedTurn>, StoreError> {
+        Ok(self
+            .lock()
+            .query_row(
+                "SELECT prompt, channel FROM queued_turns WHERE client_id = ?1",
+                params![client_id],
+                |row| {
+                    Ok(QueuedTurn {
+                        prompt: row.get(0)?,
+                        channel: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn forget_turn(&self, client_id: &str) -> Result<(), StoreError> {
+        self.lock().execute(
+            "DELETE FROM queued_turns WHERE client_id = ?1",
+            params![client_id],
+        )?;
+        Ok(())
     }
 
     pub fn set_handle(&self, id: &str, handle: &SessionHandle) -> Result<(), StoreError> {

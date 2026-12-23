@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use home_chat::Chat;
-use home_chat::model::{ErrorKey, Message, SendRequest, Session, Status};
+use home_chat::model::{ErrorKey, Message, SendRequest, SendResponse, Session, Status};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -782,15 +782,8 @@ impl TelegramBot {
                             })
                     });
                     if let Some(turn) = card_turn {
-                        let text = crate::cards::hide_context(&self.host, &turn);
-                        self.send_into(
-                            chat,
-                            message,
-                            turn.session,
-                            text,
-                            format!("tg-{chat}-{message}"),
-                        )
-                        .await;
+                        self.send_card_turn(chat, message, &turn, &format!("tg-{chat}-{message}"))
+                            .await;
                         return;
                     }
                     if let Some(reply) = crate::local_commands::run(&self.host.config, &text).await
@@ -975,15 +968,8 @@ impl TelegramBot {
             &[("label", &turn.label)],
         );
         let _ = self.client.answer_callback(callback, &started).await;
-        let text = crate::cards::hide_context(&self.host, &turn);
         let reply = self
-            .send_into(
-                chat,
-                message,
-                turn.session,
-                text,
-                format!("tg-action-{callback}"),
-            )
+            .send_card_turn(chat, message, &turn, &format!("tg-action-{callback}"))
             .await;
         if let Some(reply) = reply.filter(|_| action == crate::watch::SEND_ACTION) {
             actions.follow_send(pressing.key, reply);
@@ -1145,27 +1131,38 @@ impl TelegramBot {
             return;
         }
         let text = with_quote(text, quoted.filter(|_| self.options.quote_context));
-        self.send_into(chat, message, session, text, format!("tg-{chat}-{message}"))
+        let request = SendRequest {
+            client_id: format!("tg-{chat}-{message}"),
+            session_id: Some(session),
+            text,
+            reply_to: None,
+            attachments: Vec::new(),
+        };
+        self.send_into(chat, message, || self.chat.send(&request))
             .await;
+    }
+
+    async fn send_card_turn(
+        &self,
+        chat: i64,
+        message: i64,
+        turn: &crate::watch::WatchTurn,
+        client_id: &str,
+    ) -> Option<String> {
+        self.send_into(chat, message, || {
+            crate::cards::send_turn(&self.host, &self.chat, turn, client_id)
+        })
+        .await
     }
 
     async fn send_into(
         &self,
         chat: i64,
         message: i64,
-        session: String,
-        text: String,
-        client_id: String,
+        send: impl FnOnce() -> Result<SendResponse, ErrorKey> + Send,
     ) -> Option<String> {
         let events = self.chat.subscribe();
-        let request = SendRequest {
-            client_id,
-            session_id: Some(session),
-            text,
-            reply_to: None,
-            attachments: Vec::new(),
-        };
-        let reply_id = match self.chat.send(&request) {
+        let reply_id = match send() {
             Ok(sent) => sent.reply.id,
             Err(key) => {
                 self.say(chat, &chat_failure_text(key)).await;

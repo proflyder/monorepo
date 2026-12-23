@@ -528,6 +528,111 @@ async fn reply_send_from_the_app_runs_once_in_the_write_channel_and_updates_tele
     assert_eq!(harness.current(&card.id).version, version);
 }
 
+fn drafted_item(key: &str, draft: &str) -> Value {
+    let mut item = reply_item(key);
+    item["reply"]["draft"] = json!(draft);
+    item
+}
+
+fn session_message(session: &str, client_id: &str, text: &str) -> home_chat::model::SendRequest {
+    home_chat::model::SendRequest {
+        client_id: client_id.to_owned(),
+        session_id: Some(session.to_owned()),
+        text: text.to_owned(),
+        reply_to: None,
+        attachments: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn queued_sends_keep_their_own_draft_and_channel() {
+    let harness = Harness::start().await;
+    harness
+        .deliver(json!([
+            drafted_item("a", "First draft."),
+            drafted_item("b", "Second draft."),
+        ]))
+        .await;
+    let first = harness.card_message("watch-inbox", "Item a");
+    let second = harness.card_message("watch-inbox", "Item b");
+    let before = harness.runner.prompts().len();
+    let running = harness
+        .chat
+        .send(&session_message("watch-inbox", "c-hold", "hold"))
+        .unwrap();
+    harness.wait_prompts(before + 1).await;
+    harness
+        .chat
+        .send(&session_message(
+            "watch-inbox",
+            "c-ask",
+            "ordinary question",
+        ))
+        .unwrap();
+    harness.act(&first.id, "reply-send", None).await;
+    harness.api.push(press(
+        "tg-send",
+        harness.telegram_of(&second),
+        "watch:reply-send",
+    ));
+    eventually(|| harness.chat.running_in("watch-inbox").len() == 4).await;
+    harness.runner.script(FakeReply::Text("answer".to_owned()));
+    harness.script_sent();
+    harness.script_sent();
+    harness.chat.stop(&running.reply.id).unwrap();
+    harness.wait_prompts(before + 4).await;
+
+    assert_eq!(
+        harness.runner.channels()[before + 1..],
+        [
+            "watch-inbox",
+            "watch-inbox.action.reply",
+            "watch-inbox.action.reply"
+        ]
+    );
+    let prompts = harness.runner.prompts()[before + 1..].to_vec();
+    assert!(prompts[0].ends_with("ordinary question"));
+    assert!(prompts[1].contains("\"text\":\"First draft.\""));
+    assert!(prompts[2].contains("\"text\":\"Second draft.\""));
+    for card in [&first, &second] {
+        eventually(|| state(&harness.current(&card.id)).1.as_deref() == Some(text::SENT_NOTE))
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn retrying_a_failed_send_message_keeps_its_draft_and_channel() {
+    let harness = Harness::start().await;
+    harness.deliver(json!([reply_item("a")])).await;
+    let card = harness.card_message("watch-inbox", "Item a");
+    let before = harness.runner.prompts().len();
+    harness
+        .runner
+        .script(FakeReply::FailBeforeInit("overloaded".to_owned()));
+    harness.act(&card.id, "reply-send", None).await;
+    eventually(|| ids(&harness.current(&card.id)).contains(&"reply-send".to_owned())).await;
+    let failed = harness
+        .chat
+        .recent("watch-inbox", 50)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|message| message.status == home_chat::model::Status::Failed)
+        .unwrap();
+    harness.script_sent();
+    harness.chat.retry(&failed.id).unwrap();
+    harness.wait_prompts(before + 2).await;
+    harness.wait_channel("watch-inbox.action.reply").await;
+    assert!(
+        harness
+            .runner
+            .prompts()
+            .last()
+            .unwrap()
+            .contains("\"text\":\"Tomorrow.\"")
+    );
+}
+
 #[tokio::test]
 async fn reply_send_from_telegram_is_reflected_in_the_app() {
     let harness = Harness::start().await;

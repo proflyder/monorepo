@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use crate::config::InstanceConfig;
 use crate::host::{Host, HostError};
 use crate::runner::{Event, FailureKind, TurnInput};
-use crate::store::StoreError;
+use crate::store::{QueuedTurn, StoreError};
 
 pub const SPEAKER_SESSION: &str = "speaker";
 pub const ALERTS_SESSION: &str = "home-app";
@@ -100,6 +100,7 @@ pub struct HostTurns {
 struct Planned {
     host_session: String,
     channel: String,
+    turn_channel: Option<String>,
     text: String,
 }
 
@@ -127,7 +128,16 @@ impl HostTurns {
         let rendered = watches
             .as_ref()
             .is_some_and(|watches| watches.owner_of(turn.session).is_some());
-        let text = self.host.take_context(turn.session, &text).unwrap_or(text);
+        let Ok(queued) = self.queued(turn.session) else {
+            let _sent = sink
+                .send(TurnEvent::Failed(ErrorKey::ChatStorageFailed))
+                .await;
+            return;
+        };
+        let (client_id, text, turn_channel) = match queued {
+            Some((client_id, queued)) => (Some(client_id), queued.prompt, queued.channel),
+            None => (None, text, None),
+        };
         let text = match watches
             .as_ref()
             .and_then(|watches| watches.session_note(turn.session))
@@ -135,14 +145,55 @@ impl HostTurns {
             Some(note) => format!("{note}\n\n{text}"),
             None => text,
         };
-        let planned = self.plan(turn.session, text);
-        match self.start(&planned).await {
+        let planned = Planned {
+            turn_channel,
+            ..self.plan(turn.session, text)
+        };
+        let completed = match self.start(&planned).await {
             Ok(events) if rendered => forward_rendered(events, &sink).await,
             Ok(events) => forward(events, &sink).await,
             Err(key) => {
                 let _sent = sink.send(TurnEvent::Failed(key)).await;
+                false
+            }
+        };
+        if let Some(client_id) = client_id.filter(|_| completed) {
+            let _forgotten = self.host.store.forget_turn(&client_id);
+        }
+    }
+
+    fn queued(&self, session: &str) -> Result<Option<(String, QueuedTurn)>, ErrorKey> {
+        for reply_id in self
+            .history
+            .unfinished_in(session)
+            .map_err(storage_failed)?
+        {
+            let running = self
+                .history
+                .get(&reply_id)
+                .map_err(storage_failed)?
+                .is_some_and(|reply| reply.status == Status::Streaming);
+            if !running {
+                continue;
+            }
+            let Some(client_id) = self
+                .history
+                .request_of(&reply_id)
+                .map_err(storage_failed)?
+                .and_then(|request| request.client_id)
+            else {
+                continue;
+            };
+            if let Some(queued) = self
+                .host
+                .store
+                .queued_turn(&client_id)
+                .map_err(storage_failed)?
+            {
+                return Ok(Some((client_id, queued)));
             }
         }
+        Ok(None)
     }
 
     fn command(&self, text: &str) -> Option<String> {
@@ -165,6 +216,7 @@ impl HostTurns {
                     .get(session)
                     .unwrap_or(&self.routes.app_channel)
                     .clone(),
+                turn_channel: None,
                 text,
             },
         }
@@ -184,6 +236,7 @@ impl HostTurns {
         Planned {
             host_session: next.host_session(session),
             channel: route.channel.clone(),
+            turn_channel: None,
             text,
         }
     }
@@ -225,7 +278,10 @@ impl HostTurns {
         }
         let content = Value::String(planned.text.clone());
         for _ in 0..BUSY_ATTEMPTS {
-            let input = TurnInput::text(planned.text.clone());
+            let input = TurnInput {
+                channel: planned.turn_channel.clone(),
+                ..TurnInput::text(planned.text.clone())
+            };
             match self
                 .host
                 .turn(&planned.host_session, &planned.channel, input, &content)
@@ -409,18 +465,29 @@ fn content_text(message: &Value) -> String {
     }
 }
 
-async fn forward(mut events: mpsc::Receiver<Event>, sink: &mpsc::Sender<TurnEvent>) {
+fn storage_failed<E>(_: E) -> ErrorKey {
+    ErrorKey::ChatStorageFailed
+}
+
+async fn forward(mut events: mpsc::Receiver<Event>, sink: &mpsc::Sender<TurnEvent>) -> bool {
+    let mut completed = false;
     while let Some(event) = events.recv().await {
         let Some(mapped) = turn_event(event) else {
             continue;
         };
+        completed = matches!(mapped, TurnEvent::Completed(_));
         if sink.send(mapped).await.is_err() {
-            return;
+            return completed;
         }
     }
+    completed
 }
 
-async fn forward_rendered(mut events: mpsc::Receiver<Event>, sink: &mpsc::Sender<TurnEvent>) {
+async fn forward_rendered(
+    mut events: mpsc::Receiver<Event>,
+    sink: &mpsc::Sender<TurnEvent>,
+) -> bool {
+    let mut completed = false;
     while let Some(event) = events.recv().await {
         let mapped = match event {
             Event::Completed { text, .. } => {
@@ -432,10 +499,12 @@ async fn forward_rendered(mut events: mpsc::Receiver<Event>, sink: &mpsc::Sender
         let Some(mapped) = mapped else {
             continue;
         };
+        completed = matches!(mapped, TurnEvent::Completed(_));
         if sink.send(mapped).await.is_err() {
-            return;
+            return completed;
         }
     }
+    completed
 }
 
 fn turn_event(event: Event) -> Option<TurnEvent> {

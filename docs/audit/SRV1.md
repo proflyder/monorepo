@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Audited at `ec2d00fc`. Paths are relative to `solutions/agent-host/crates/agent-host/`
 
-## SRV1-01. Pressing Send on several cards posts the wrong draft and marks an unsent one as sent
-
-- P1, bug, size M
-- Where: `src/host.rs:98-125`, `src/host.rs:246-249`, `src/cards.rs:288-300`, `src/conversations.rs:130`, `src/watch/mod.rs:1592`, `src/tracks/mod.rs:655-669`
-- Problem: The hidden prompt of a button turn is stored under (session, button label), and its channel under the session only. While turn A runs, pressing Send on B and then C overwrites B's entry. B's turn then posts C's text, and C's turn gets only the label «Отправка ответа» in the ordinary channel. If the model answers "sent", B's card says «Ответ отправлен» although B never went out. An ordinary message already in the queue has a similar effect: it takes the channel of a later Send press, and the real send runs in the ordinary channel.
-- Fix: Carry the full prompt and the channel inside the queued turn, keyed by its client or reply id, and delete both side maps. This also covers a `Busy` retry and the app's "retry", which lose them today. Add a test with two presses queued behind a running turn. M
-
 ## SRV1-02. Owner actions made during a watch run are overwritten when the run ends
 
 - P2, bug, size M

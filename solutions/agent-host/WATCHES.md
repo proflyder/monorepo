@@ -143,7 +143,7 @@ first run after start is at least 30 s later. One run per watch at a time.
   Channel, phases, `write_tools`, state and run sessions stay the watch's own.
   Text typed in a shared session goes to its owner's channel, prefixed with a
   note about each watch writing there. Buttons and quote replies to a card go
-  to the watch channel through `route_next_turn`.
+  to the watch channel, which the queued turn carries (`WatchTurn.channel`).
 - At start, pinned sessions no longer in config (removed or redirected
   watches, removed `chat.speaker`, `chat.alerts`, `tracks`) are unpinned and
   archived with history; the app gets a `session` event with
@@ -342,7 +342,7 @@ both sides (`style` → `secondary`, `state` → `expired`).
   the send turn's answer: one starting with `sent` or the Russian
   `отправлен` ("sent") counts as sent; otherwise, or on a turn error, the
   reply reopens and send and edit return. Other buttons are untouched.
-- Routing and `write_tools` are the producer's (`route_next_turn`), so a
+- Routing and `write_tools` are the producer's (`WatchTurn.channel`), so a
   reply sent from the app uses the same `*.action.reply` channel.
 
 ## Code notes
@@ -355,8 +355,10 @@ both sides (`style` → `secondary`, `state` → `expired`).
   need their own channel.
 - `src/watch/schedule.rs` does intervals and cron without external crates
   (next minute searched up to a year ahead, zones through `jiff`).
-- A phase-specific button turn: `Host::route_next_turn` sets the channel of
-  the session's next turn and `TurnInput.channel` passes it to the runner.
+- A phase-specific button turn: `cards::send_turn` stores the prompt and the
+  channel under the message's client id, `HostTurns` finds them by the reply
+  that is streaming, and `TurnInput.channel` passes the channel to the runner.
+  Other messages of the session never see it.
   cli-stream uses that channel's settings for the cold process; cli-rpc
   ignores the field.
 - Watch tests run on the scripted `FakeRunner` (`FakeRunner::script`) with a

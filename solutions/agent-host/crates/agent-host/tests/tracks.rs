@@ -381,10 +381,7 @@ async fn a_proposed_track_reply_waits_for_the_send_button() {
         panic!("send starts a turn");
     };
     assert!(send.text.contains("\"text\":\"Tomorrow at ten.\""));
-    assert_eq!(
-        harness.run_in(tracks::SESSION, tracks::CHANNEL).await,
-        tracks::REPLY_CHANNEL
-    );
+    assert_eq!(send.channel.as_deref(), Some(tracks::REPLY_CHANNEL));
     assert!(matches!(
         harness.tracks.press(101, watch::SEND_ACTION),
         Some(Pressed::Notice(_))
@@ -769,20 +766,13 @@ async fn a_watch_delivers_into_the_tracks_session_and_chat_there_keeps_the_track
     let turn = harness.watches.action_turn(message, "explain").unwrap();
     assert_eq!(turn.session, tracks::SESSION);
     assert_eq!(
-        harness.run_in(tracks::SESSION, tracks::CHANNEL).await,
-        "watch-tracks-refresh",
+        turn.channel.as_deref(),
+        Some("watch-tracks-refresh"),
         "a card button runs in the watch channel"
     );
     let reply = harness.watches.reply_turn(message, "why?").unwrap();
     assert_eq!(reply.session, tracks::SESSION);
-    assert_eq!(
-        harness.run_in(tracks::SESSION, tracks::CHANNEL).await,
-        "watch-tracks-refresh"
-    );
-    assert_eq!(
-        harness.run_in(tracks::SESSION, tracks::CHANNEL).await,
-        tracks::CHANNEL
-    );
+    assert_eq!(reply.channel.as_deref(), Some("watch-tracks-refresh"));
 
     let reply = send(&harness.chat, tracks::SESSION, "c-2", "/run tracks-refresh");
     assert_eq!(

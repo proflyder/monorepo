@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
@@ -40,8 +40,6 @@ pub struct Host {
     pub connectors: Arc<ConnectorHealth>,
     active: Arc<Mutex<HashSet<String>>>,
     released: Arc<Notify>,
-    next_channel: Mutex<HashMap<String, String>>,
-    hidden_context: Mutex<HashMap<(String, String), String>>,
 }
 
 struct ActiveMark {
@@ -79,8 +77,6 @@ impl Host {
             bb: std::sync::OnceLock::new(),
             active: Arc::default(),
             released: Arc::default(),
-            next_channel: Mutex::default(),
-            hidden_context: Mutex::default(),
         }
     }
 
@@ -93,35 +89,6 @@ impl Host {
     pub fn busy_turns(&self) -> impl Fn() -> usize + Send + 'static {
         let active = Arc::clone(&self.active);
         move || active.lock().unwrap_or_else(PoisonError::into_inner).len()
-    }
-
-    pub fn stash_context(&self, session: &str, shown: &str, full: String) {
-        self.hidden_context
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert((session.to_owned(), shown.trim().to_owned()), full);
-    }
-
-    #[must_use]
-    pub fn take_context(&self, session: &str, shown: &str) -> Option<String> {
-        self.hidden_context
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&(session.to_owned(), shown.trim().to_owned()))
-    }
-
-    pub fn route_next_turn(&self, session: &str, channel: &str) {
-        self.next_channel
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(session.to_owned(), channel.to_owned());
-    }
-
-    fn take_next_channel(&self, session: &str) -> Option<String> {
-        self.next_channel
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(session)
     }
 
     #[must_use]
@@ -239,13 +206,10 @@ impl Host {
         &self,
         session: &str,
         channel: &str,
-        mut input: TurnInput,
+        input: TurnInput,
         user_content: &Value,
         wait: std::time::Duration,
     ) -> Result<mpsc::Receiver<Event>, HostError> {
-        if input.channel.is_none() {
-            input.channel = self.take_next_channel(session);
-        }
         let mark = self.reserve(session, wait).await?;
         if let Some(workspace) = self
             .runtime

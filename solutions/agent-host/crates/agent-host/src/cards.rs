@@ -3,10 +3,12 @@ use std::sync::Arc;
 use home_chat::Chat;
 use home_chat::model::{
     ActionStyle, Card as View, CardAction, CardLink, CardState, ErrorKey, Message, SendRequest,
+    SendResponse,
 };
 use serde_json::json;
 
 use crate::host::Host;
+use crate::store::QueuedTurn;
 use crate::telegram::fill;
 use crate::tracks::{self, Tracks};
 use crate::watch::{
@@ -284,19 +286,37 @@ pub async fn settle(
     Some(updated)
 }
 
-#[must_use]
-pub fn hide_context(host: &Host, turn: &WatchTurn) -> String {
-    turn.shown
+pub fn send_turn(
+    host: &Host,
+    chat: &Chat,
+    turn: &WatchTurn,
+    client_id: &str,
+) -> Result<SendResponse, ErrorKey> {
+    let shown = turn
+        .shown
         .as_deref()
         .map(str::trim)
         .filter(|shown| !shown.is_empty())
-        .map_or_else(
-            || turn.text.clone(),
-            |shown| {
-                host.stash_context(&turn.session, shown, turn.text.clone());
-                shown.to_owned()
-            },
-        )
+        .unwrap_or(&turn.text)
+        .to_owned();
+    let queued = QueuedTurn {
+        prompt: turn.text.clone(),
+        channel: turn.channel.clone(),
+    };
+    host.store
+        .queue_turn(client_id, &queued)
+        .map_err(|_| ErrorKey::ChatStorageFailed)?;
+    let sent = chat.send(&SendRequest {
+        client_id: client_id.to_owned(),
+        session_id: Some(turn.session.clone()),
+        text: shown,
+        reply_to: None,
+        attachments: Vec::new(),
+    });
+    if sent.is_err() {
+        let _forgotten = host.store.forget_turn(client_id);
+    }
+    sent
 }
 
 #[must_use]
@@ -611,18 +631,10 @@ impl Actions {
     }
 
     pub fn start_turn(&self, turn: &WatchTurn) -> Result<Message, ErrorKey> {
-        let text = hide_context(&self.host, turn);
-        self.chat
-            .send(&SendRequest {
-                client_id: format!(
-                    "{CLIENT_PREFIX}{}",
-                    home_chat::random_id().trim_start_matches("m_")
-                ),
-                session_id: Some(turn.session.clone()),
-                text,
-                reply_to: None,
-                attachments: Vec::new(),
-            })
-            .map(|sent| sent.reply)
+        let client_id = format!(
+            "{CLIENT_PREFIX}{}",
+            home_chat::random_id().trim_start_matches("m_")
+        );
+        send_turn(&self.host, &self.chat, turn, &client_id).map(|sent| sent.reply)
     }
 }

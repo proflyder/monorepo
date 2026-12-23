@@ -940,14 +940,17 @@ async fn each_phase_runs_in_its_tuned_channel() {
             "watch-inbox.followup".to_owned()
         ]
     );
-    assert!(harness.watches.action_turn(100, "draft").is_some());
+    let button = harness.watches.action_turn(100, "draft").unwrap();
     let _created = harness.host.store.create("watch-inbox", "test", None);
     let mut events = harness
         .host
         .turn(
             "watch-inbox",
             "watch-inbox",
-            agent_host::runner::TurnInput::text("draft"),
+            agent_host::runner::TurnInput {
+                channel: button.channel,
+                ..agent_host::runner::TurnInput::text("draft")
+            },
             &json!("draft"),
         )
         .await
@@ -1025,7 +1028,10 @@ async fn a_proposed_reply_is_sent_only_by_the_button_with_the_exact_draft() {
         .turn(
             "watch-inbox",
             "watch-inbox",
-            agent_host::runner::TurnInput::text(turn.text.clone()),
+            agent_host::runner::TurnInput {
+                channel: turn.channel.clone(),
+                ..agent_host::runner::TurnInput::text(turn.text.clone())
+            },
             &json!(turn.text),
         )
         .await
