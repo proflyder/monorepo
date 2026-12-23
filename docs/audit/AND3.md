@@ -18,13 +18,6 @@ Paths starting with `alarms/`, `reminders/`, `timers/`, `control/` or `system/` 
 - Problem: Success means only that the scheduler stored the task. If the executor is down, the switch shows the requested state, follow-up refreshes end after 12 s, and the next poll after the 15 s limit moves it back with no message.
 - Fix: When an expectation expires unmet, refresh once and emit a "device did not respond" event. M.
 
-## AND3-14. The voice profile chip hides failures
-
-- P3, bug, size S
-- Where: `control/impl/…/control/presentation/VoiceProfileToolbarChip.kt:51`, `control/impl/…/control/presentation/VoiceProfileToolbarChip.kt:45`
-- Problem: `switch` ignores the `Outcome` of `setWork`, so when the request fails the chip returns to its old state with no explanation. The chip also collects the profile while the activity is started, on every tab, although it is visible only on the control tab, so the 30 s catalog polling never stops while the app is open.
-- Fix: Show the failure through `Notices`, and collect the profile only while the control tab is selected. S.
-
 ## AND3-15. Volume and light sheets keep their own state
 
 - P3, design, size M
