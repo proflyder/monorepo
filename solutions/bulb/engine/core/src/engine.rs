@@ -619,11 +619,18 @@ impl Engine {
 
     pub fn set_paused(&mut self, paused: bool) {
         self.pacer.set_paused(paused);
-        self.clock.reset();
+        self.rest();
     }
 
     pub fn set_occluded(&mut self, occluded: bool) {
         self.pacer.set_occluded(occluded);
+        self.rest();
+    }
+
+    fn rest(&mut self) {
         self.clock.reset();
+        if let Some(media) = &self.media {
+            media.set_idle(self.pacer.stopped());
+        }
     }
 }

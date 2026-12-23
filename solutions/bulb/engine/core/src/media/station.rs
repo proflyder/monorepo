@@ -137,7 +137,7 @@ pub fn spawn(server: &str, token: &str, shared: Shared) {
                         }
                         cleared = false;
                         shared.set(now_playing(&view));
-                        std::thread::sleep(POLL);
+                        shared.rest(POLL);
                     }
                     Err(e) => {
                         let verdict = outage.fail(start.elapsed());
@@ -154,7 +154,7 @@ pub fn spawn(server: &str, token: &str, shared: Shared) {
                             shared.set(None);
                             cleared = true;
                         }
-                        std::thread::sleep(verdict.wait);
+                        shared.rest(verdict.wait);
                     }
                 }
             }

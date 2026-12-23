@@ -29,6 +29,11 @@ impl Pacer {
         }
     }
 
+    #[must_use]
+    pub const fn stopped(&self) -> bool {
+        self.paused || self.occluded
+    }
+
     pub fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
         self.last = None;
@@ -41,7 +46,7 @@ impl Pacer {
 
     #[must_use]
     pub fn mode(&self, quiet_for: f64) -> Mode {
-        if self.paused || self.occluded {
+        if self.stopped() {
             Mode::Paused
         } else if quiet_for >= self.idle_after {
             Mode::Idle

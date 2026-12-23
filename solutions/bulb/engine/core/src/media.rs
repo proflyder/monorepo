@@ -1,4 +1,5 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 pub mod apple;
 pub mod station;
@@ -255,19 +256,48 @@ pub fn project_sample(
     })
 }
 
+#[derive(Default)]
+struct Gate {
+    idle: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl Gate {
+    fn set(&self, idle: bool) {
+        if let Ok(mut now) = self.idle.lock() {
+            *now = idle;
+            self.changed.notify_all();
+        }
+    }
+
+    fn pass(&self) {
+        if let Ok(now) = self.idle.lock() {
+            drop(self.changed.wait_while(now, |idle| *idle));
+        }
+    }
+}
+
 #[derive(Clone, Default)]
-pub struct Shared(Arc<Mutex<Option<NowPlaying>>>);
+pub struct Shared {
+    value: Arc<Mutex<Option<NowPlaying>>>,
+    gate: Arc<Gate>,
+}
 
 impl Shared {
     pub fn set(&self, value: Option<NowPlaying>) {
-        if let Ok(mut slot) = self.0.lock() {
+        if let Ok(mut slot) = self.value.lock() {
             *slot = value.filter(NowPlaying::has_media);
         }
     }
 
     #[must_use]
     pub fn get(&self) -> Option<NowPlaying> {
-        self.0.lock().ok().and_then(|s| s.clone())
+        self.value.lock().ok().and_then(|s| s.clone())
+    }
+
+    pub fn rest(&self, wait: Duration) {
+        std::thread::sleep(wait);
+        self.gate.pass();
     }
 }
 
@@ -287,23 +317,33 @@ pub fn pick(candidates: impl IntoIterator<Item = Option<NowPlaying>>) -> Option<
 }
 
 #[derive(Clone, Default)]
-pub struct Sources(Vec<Shared>);
+pub struct Sources {
+    slots: Vec<Shared>,
+    gate: Arc<Gate>,
+}
 
 impl Sources {
     pub fn add(&mut self) -> Shared {
-        let shared = Shared::default();
-        self.0.push(shared.clone());
+        let shared = Shared {
+            gate: self.gate.clone(),
+            ..Shared::default()
+        };
+        self.slots.push(shared.clone());
         shared
+    }
+
+    pub fn set_idle(&self, idle: bool) {
+        self.gate.set(idle);
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.slots.is_empty()
     }
 
     #[must_use]
     pub fn get(&self) -> Option<NowPlaying> {
-        pick(self.0.iter().map(Shared::get))
+        pick(self.slots.iter().map(Shared::get))
     }
 }
 
@@ -377,7 +417,7 @@ pub mod gsmtc {
                         }
                         None => shared.set(None),
                     }
-                    std::thread::sleep(POLL);
+                    shared.rest(POLL);
                 }
             })
             .ok();
@@ -402,6 +442,21 @@ mod tests {
         let p = project_sample(5 * s, 105 * s, 15 * s, 0, 9 * s, true).unwrap();
         assert!((p.position - 10.).abs() < 1e-9);
         assert_eq!(project_sample(0, 0, 0, 0, 0, true), None);
+    }
+
+    #[test]
+    fn polls_wait_while_nothing_is_drawn() {
+        let mut sources = Sources::default();
+        let shared = sources.add();
+        sources.set_idle(true);
+        let (sent, polled) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            shared.rest(Duration::ZERO);
+            sent.send(()).ok();
+        });
+        assert!(polled.recv_timeout(Duration::from_millis(100)).is_err());
+        sources.set_idle(false);
+        assert!(polled.recv_timeout(Duration::from_secs(10)).is_ok());
     }
 
     #[test]

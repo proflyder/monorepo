@@ -18,13 +18,6 @@ Paths are relative to `solutions/bulb/` unless they start with another top-level
 - Problem: the symbol check lists 7 of the 13 `Java_app_bulb_Motion_*` functions, and the APK check does not look for `spill.vert` and `spill.frag`. A lost export or asset passes CI and fails when the Music screen opens.
 - Fix: take the list of names from `Motion.kt` native declarations and check every file in `assets/bulb`. S
 
-## APP1-18. The macOS media poll starts two to four processes every second
-
-- P3, performance, size M
-- Where: `engine/core/src/media/apple.rs:107`, `engine/core/src/media/apple.rs:122`
-- Problem: every second it runs `pgrep` for each of the two players and one `osascript` for each running player, also while the screen is locked or the display sleeps. On a laptop this is constant wake-ups and process starts for a one-line caption.
-- Fix: check running apps through `NSWorkspace`, run the script in process, and stop polling while the engine is paused. M
-
 ## APP1-19. `render.max_scale` is a setting that does nothing, and several functions have no production caller
 
 - P3, dead-code, size S
