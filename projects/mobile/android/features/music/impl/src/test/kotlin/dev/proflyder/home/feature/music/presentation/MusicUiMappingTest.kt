@@ -4,19 +4,27 @@ import dev.proflyder.home.core.model.ConnectCode
 import dev.proflyder.home.core.model.PlaybackStatus
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.StationPlayer
-import dev.proflyder.home.feature.music.Artwork
 import dev.proflyder.home.feature.music.MusicFakes
 import dev.proflyder.home.feature.music.PlayerState
 import dev.proflyder.home.feature.music.bulb.ArtworkLook
 import dev.proflyder.home.feature.music.bulb.ArtworkPixels
 import dev.proflyder.home.feature.music.bulb.BulbScene
+import dev.proflyder.home.feature.music.data.Cover
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class MusicUiMappingTest {
     private fun state(player: StationPlayer?, failure: RemoteFailure? = null) =
         PlayerState(loading = false, player = player, failure = failure, anchoredAtNanos = 0)
+
+    private fun shown(state: PlayerState, cover: Cover?, drag: UserDrag, nowNanos: Long) =
+        musicUiState(state, ArtworkLook(cover), drag, PlayerSheet.COLLAPSED, nowNanos)
 
     @Test
     fun everyPlayerStateHasOneMode() {
@@ -41,29 +49,29 @@ class MusicUiMappingTest {
     @Test
     fun bulbFollowsPlaybackVolumeAndCurrentArtwork() {
         val pixels = ArtworkPixels("a1", 1, intArrayOf(0))
-        val look = ArtworkLook(Artwork("a1", byteArrayOf(1)), pixels)
+        val look = ArtworkLook(MusicFakes.cover(), pixels)
         val playing = musicUiState(state(MusicFakes.playing), look, UserDrag(), PlayerSheet.EXPANDED, 0)
         assertEquals(BulbScene(true, 0.35f, "Midnight City|M83|Hurry Up, We're Dreaming", pixels), playing.bulb)
         assertEquals(PlayerSheet.EXPANDED, playing.sheet)
         val paused = musicUiState(state(MusicFakes.playing.copy(status = PlaybackStatus.PAUSED)), look, UserDrag(volume = 100), PlayerSheet.COLLAPSED, 0)
         assertEquals(false, paused.bulb.playing)
         assertEquals(1f, paused.bulb.loudness, 0f)
-        val stale = musicUiState(state(MusicFakes.playing), look.copy(artwork = Artwork("old", byteArrayOf(1))), UserDrag(), PlayerSheet.COLLAPSED, 0)
+        val stale = musicUiState(state(MusicFakes.playing), look.copy(cover = MusicFakes.cover("old")), UserDrag(), PlayerSheet.COLLAPSED, 0)
         assertNull(stale.bulb.artwork)
     }
 
     @Test
     fun progressAdvancesWhilePlayingAndFollowsTheDrag() {
         val playing = state(MusicFakes.playing)
-        assertEquals(65_000L, musicUiState(playing, null, UserDrag(), nowNanos = 3_000_000_000).progress.positionMs)
-        assertEquals(10_000L, musicUiState(playing, null, UserDrag(seekMs = 10_000), 3_000_000_000).progress.positionMs)
-        assertEquals(80, musicUiState(playing, null, UserDrag(volume = 80), 0).volume.level)
+        assertEquals(65_000L, shown(playing, null, UserDrag(), 3_000_000_000).progress.positionMs)
+        assertEquals(10_000L, shown(playing, null, UserDrag(seekMs = 10_000), 3_000_000_000).progress.positionMs)
+        assertEquals(80, shown(playing, null, UserDrag(volume = 80), 0).volume.level)
     }
 
     @Test
     fun staleArtworkIsNotShown() {
         val playing = state(MusicFakes.playing)
-        assertNull(musicUiState(playing, Artwork("old", byteArrayOf(1)), UserDrag(), 0).artwork)
-        assertEquals("a1", musicUiState(playing, Artwork("a1", byteArrayOf(1)), UserDrag(), 0).artwork?.version)
+        assertNull(shown(playing, MusicFakes.cover("old"), UserDrag(), 0).cover)
+        assertEquals("a1", shown(playing, MusicFakes.cover(), UserDrag(), 0).cover?.version)
     }
 }

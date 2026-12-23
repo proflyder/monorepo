@@ -8,11 +8,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import dev.proflyder.home.core.ui.NoticeKind
-import dev.proflyder.home.core.ui.Notices
 import dev.proflyder.home.core.navigation.OverlayContribution
 import dev.proflyder.home.core.ui.ViewModelFactoryProvider
-import dev.proflyder.home.core.ui.userMessage
 import dev.proflyder.home.feature.music.impl.databinding.ViewPlayerOverlayBinding
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoSet
@@ -54,7 +51,7 @@ class FullPlayerContribution : OverlayContribution {
     ) {
         val state = viewModel.state
         state.part(MusicUiState::track).onEach(view::renderTrack).launchIn(scope)
-        state.part(MusicUiState::artwork).onEach(view::renderArtwork).launchIn(scope)
+        state.part(MusicUiState::cover).onEach(view::renderCover).launchIn(scope)
         state.part(MusicUiState::transport).onEach(view::renderTransport).launchIn(scope)
         state.part(MusicUiState::progress).onEach(view::renderProgress).launchIn(scope)
         state.part(MusicUiState::volume).onEach(view::renderVolume).launchIn(scope)
@@ -65,7 +62,7 @@ class FullPlayerContribution : OverlayContribution {
 
     private fun onEvent(event: MusicEvent, binding: ViewPlayerOverlayBinding) {
         when (event) {
-            is MusicEvent.CommandFailed -> Notices.show(binding.root, event.failure.userMessage(binding.root.context), NoticeKind.Error, long = true)
+            is MusicEvent.CommandFailed -> binding.root.showCommandFailure(event.failure)
         }
     }
 

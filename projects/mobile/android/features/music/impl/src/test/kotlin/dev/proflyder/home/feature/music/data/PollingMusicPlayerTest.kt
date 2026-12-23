@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,8 +26,9 @@ class PollingMusicPlayerTest {
     private val client = FakePlayerClient()
     private val clock = FakeClock()
     private val foreground = MutableStateFlow(true)
+    private val allowed = MutableStateFlow(true)
 
-    private fun TestScope.player(): PollingMusicPlayer = PollingMusicPlayer(client, foreground, clock, backgroundScope)
+    private fun TestScope.player(): PollingMusicPlayer = PollingMusicPlayer(client, foreground, allowed, clock, backgroundScope)
 
     @Test
     fun pollingFollowsForegroundAndActivity() {
@@ -89,6 +91,35 @@ class PollingMusicPlayerTest {
         client.next = Outcome.Success(MusicFakes.paused)
         advanceTimeBy(1_600)
         assertEquals(PlaybackStatus.PAUSED, player.state.value.player?.status)
+    }
+
+    @Test
+    fun artworkThatFailedToLoadIsRetriedWhileTheTrackPlays() = runTest {
+        client.artworkFailures = 2
+        val player = player()
+        runCurrent()
+        assertNull(player.artwork.value)
+        advanceTimeBy(3_100)
+        assertEquals("a1", player.artwork.value?.version)
+        advanceTimeBy(60_000)
+        assertEquals(3, client.artworkLoads)
+    }
+
+    @Test
+    fun aPhoneWithoutTheHomeModuleDoesNotPoll() = runTest {
+        val player = player()
+        runCurrent()
+        assertTrue(player.state.value.active)
+        val loads = client.loads
+        allowed.value = false
+        advanceTimeBy(60_000)
+        player.refresh()
+        runCurrent()
+        assertEquals(loads, client.loads)
+        assertFalse(player.state.value.active)
+        allowed.value = true
+        runCurrent()
+        assertTrue(player.state.value.active)
     }
 
     @Test

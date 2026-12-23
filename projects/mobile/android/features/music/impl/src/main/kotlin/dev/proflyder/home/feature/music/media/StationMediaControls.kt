@@ -7,7 +7,7 @@ import dev.proflyder.home.core.runtime.IntentToken
 import dev.proflyder.home.core.runtime.MainDispatcher
 import dev.proflyder.home.core.ui.NotificationPermission
 import dev.proflyder.home.feature.music.MusicPlayer
-import dev.proflyder.home.feature.music.presentation.decodeArtwork
+import dev.proflyder.home.feature.music.data.Covers
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoSet
 import dev.zacsweers.metro.Inject
@@ -21,15 +21,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @SingleIn(AppScope::class)
 @ContributesIntoSet(AppScope::class, binding = binding<AppStartable>())
 @Inject
-class StationMediaControls(
+class StationMediaControls internal constructor(
     context: Context,
     private val player: MusicPlayer,
+    private val covers: Covers,
     permission: NotificationPermission,
     token: IntentToken,
     private val scope: CoroutineScope,
@@ -49,11 +49,9 @@ class StationMediaControls(
         owner.stop()
     }
 
-    private fun snapshots(): Flow<MediaSnapshot> = combine(player.state, decodedArtwork(), ::MediaSnapshot)
-        .distinctUntilChanged()
+    private fun snapshots(): Flow<MediaSnapshot> = combine(player.state, covers.current) { state, cover -> MediaSnapshot(state, cover?.image) }
+        .distinctUntilChanged(MediaSnapshot::covers)
         .flowOn(Dispatchers.Default)
-
-    private fun decodedArtwork() = player.artwork.map { artwork -> artwork?.let(::decodeArtwork) }
 
     private fun send(command: PlayerCommand) {
         scope.launch { player.send(command) }

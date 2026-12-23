@@ -1,7 +1,7 @@
 package dev.proflyder.home.feature.music.presentation
 
 import dev.proflyder.home.core.ui.applySystemBarsPadding
-import dev.proflyder.home.feature.music.Artwork
+import dev.proflyder.home.feature.music.data.Cover
 import dev.proflyder.home.feature.music.impl.databinding.ViewNowPlayingBinding
 import dev.proflyder.home.feature.music.impl.databinding.ViewPlayerOverlayBinding
 
@@ -33,7 +33,7 @@ internal class FullPlayerView(binding: ViewPlayerOverlayBinding) {
 
     fun render(state: MusicUiState) {
         renderTrack(state.track)
-        renderArtwork(state.artwork)
+        renderCover(state.cover)
         renderTransport(state.transport)
         renderProgress(state.progress)
         renderVolume(state.volume)
@@ -42,7 +42,7 @@ internal class FullPlayerView(binding: ViewPlayerOverlayBinding) {
 
     fun renderTrack(track: TrackUi) = part.renderTrack(track)
 
-    fun renderArtwork(artwork: Artwork?) = part.renderArtwork(artwork)
+    fun renderCover(cover: Cover?) = part.renderCover(cover)
 
     fun renderTransport(transport: TransportUi) = part.renderTransport(transport)
 

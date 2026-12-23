@@ -13,27 +13,6 @@ source root and package directories are left out; every file name is unique in t
 - Problem: the server does not replay events, and it ends a call when an endpoint's last watch stream closes. The client reconnects silently and never reads the call state, so after a short network drop while ringing it shows "Ringing" until the 60 s watchdog, although the server ended the call.
 - Fix: call `GetCall` for the current call id after each reconnect and apply the result. M
 
-## AND5-11. Artwork that failed to load once stays missing for the whole track
-
-- P3, bug, size S
-- Where: `A/features/music/impl PollingMusicPlayer.kt` (`artwork`, `loadArtwork`)
-- Problem: the artwork loads once per version, and a failure becomes null. One timeout leaves the player, mini player and media notification without a cover until the track changes.
-- Fix: retry with `Backoff` while the version is unchanged. S
-
-## AND5-12. A phone without the `home` module keeps polling the player
-
-- P3, bug, size S
-- Where: `A/features/music/impl PollingMusicPlayer.kt` (`init`), `A/core/access AppAccessSession.kt` (`moduleForbidden`)
-- Problem: the Music tab is gated by `AppModule.HOME`, but the poller is not. With a token that lacks the module the app requests `/v1/player` every 5 s in the foreground, gets 403, and each 403 also refreshes `/v1/me`.
-- Fix: include `access.state.allows(AppModule.HOME)` in the flow that selects the poll period. S
-
-## AND5-13. The media session and notification are rebuilt on every poll
-
-- P3, performance, size M
-- Where: `A/features/music/impl StationMediaControls.kt` (`snapshots`), `MediaSessionOwner.kt` (`renderOnMain`), `ArtworkView.kt:8`
-- Problem: each successful poll writes a new `anchoredAtNanos`, so `distinctUntilChanged()` never drops a snapshot. While a track plays, the app posts the notification and the metadata with the full bitmap every second. Separately, the mini player and full player decode the cover on the main thread, and each consumer decodes its own copy.
-- Fix: compare snapshots without the anchor and republish the position only when it drifts from the extrapolated value; decode once in the background and share the bitmap. M
-
 ## AND5-14. Every call leaves a WebRTC audio module unreleased
 
 - P3, bug, size S
@@ -41,13 +20,6 @@ source root and package directories are left out; every file name is unique in t
 - Problem: `buildPeerConnectionFactory` creates a `JavaAudioDeviceModule` and drops the reference. The creator owns it and must call `release()`; disposing the factory does not do that, so native memory grows with each call.
 - Evidence: plausible: the missing `release()` is confirmed, the size of the leak was not measured.
 - Fix: keep the module with the media object and release it after `factory.dispose()`. S
-
-## AND5-15. Mini player buttons fail silently
-
-- P3, bug, size S
-- Where: `A/features/music/impl MiniPlayerViewModel.kt` (`send`)
-- Problem: the result of `player.send` is ignored. When the command fails, the button switches optimistically and then switches back after the next poll, with no message.
-- Fix: emit the failure as an event and show the app's usual notice. S
 
 ## AND5-18. The ABI check passes for an APK with no native libraries
 

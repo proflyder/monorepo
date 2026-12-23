@@ -5,7 +5,6 @@ import dev.proflyder.home.core.model.PlaybackStatus
 import dev.proflyder.home.core.model.PlayerAction
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.StationPlayer
-import dev.proflyder.home.feature.music.Artwork
 import dev.proflyder.home.feature.music.PlayerState
 import dev.proflyder.home.feature.music.bulb.ArtworkLook
 import dev.proflyder.home.feature.music.bulb.BulbScene
@@ -25,12 +24,12 @@ internal fun musicUiState(
     val player = state.player
     val mode = modeOf(state)
     if (player == null || mode != MusicMode.PLAYING) return MusicUiState(mode = mode, failure = state.failure)
-    val current = look.takeIf { it.artwork?.version == player.artwork } ?: ArtworkLook()
+    val current = look.takeIf { it.cover?.version == player.artwork } ?: ArtworkLook()
     val volume = drag.volume ?: player.volume
     return MusicUiState(
         mode = mode,
         track = TrackUi(player.title, player.artist, player.album),
-        artwork = current.artwork,
+        cover = current.cover,
         transport = transportOf(player),
         progress = ProgressUi(
             positionMs = drag.seekMs ?: state.positionAt(nowNanos),
@@ -47,9 +46,6 @@ internal fun musicUiState(
         ),
     )
 }
-
-internal fun musicUiState(state: PlayerState, artwork: Artwork?, drag: UserDrag, nowNanos: Long): MusicUiState =
-    musicUiState(state, ArtworkLook(artwork), drag, PlayerSheet.COLLAPSED, nowNanos)
 
 internal fun modeOf(state: PlayerState): MusicMode {
     val player = state.player

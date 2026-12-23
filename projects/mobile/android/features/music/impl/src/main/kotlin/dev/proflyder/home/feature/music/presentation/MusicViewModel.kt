@@ -12,6 +12,7 @@ import dev.proflyder.home.feature.music.MusicPlayer
 import dev.proflyder.home.feature.music.PlayerState
 import dev.proflyder.home.core.network.MotionClient
 import dev.proflyder.home.feature.music.bulb.MotionFrames
+import dev.proflyder.home.feature.music.data.Covers
 import dev.proflyder.home.feature.music.data.StationMotionFeed
 import dev.proflyder.home.core.runtime.IoDispatcher
 import dev.proflyder.home.feature.music.bulb.ArtworkLooks
@@ -42,6 +43,7 @@ import kotlinx.coroutines.launch
 @Inject
 internal class MusicViewModel(
     private val player: MusicPlayer,
+    covers: Covers,
     private val clock: Clock,
     @IoDispatcher dispatcher: CoroutineDispatcher,
     motionClient: MotionClient,
@@ -54,7 +56,7 @@ internal class MusicViewModel(
     val motion = MotionFrames()
 
     init {
-        val look = player.artwork.mapLatest(looks::lookOf)
+        val look = covers.current.mapLatest(looks::lookOf)
         combine(player.state, look, drag, sheets.sheet, progressTicks()) { state, artwork, dragged, shown, _ ->
             musicUiState(state, artwork, dragged, shown, clock.elapsedNanos())
         }

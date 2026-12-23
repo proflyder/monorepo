@@ -17,7 +17,7 @@ import dev.proflyder.home.feature.music.impl.databinding.ViewMiniPlayerBinding
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoSet
 import dev.zacsweers.metro.Inject
-import dev.proflyder.home.feature.music.Artwork
+import dev.proflyder.home.feature.music.data.Cover
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.launchIn
@@ -43,8 +43,9 @@ class MiniPlayerContribution : BottomSlotContribution {
 
     private fun observe(scope: CoroutineScope, viewModel: MiniPlayerViewModel, binder: MiniPlayerBinder, navigator: Navigator) {
         navigator.chrome.map { it.tabId }.distinctUntilChanged().onEach { tabShown(viewModel, it) }.launchIn(scope)
-        viewModel.state.map { it.copy(artwork = null) }.distinctUntilChanged().onEach(binder::render).launchIn(scope)
-        viewModel.state.map { it.artwork }.distinctUntilChanged().onEach(binder::renderArtwork).launchIn(scope)
+        viewModel.state.map { it.copy(cover = null) }.distinctUntilChanged().onEach(binder::render).launchIn(scope)
+        viewModel.state.map { it.cover }.distinctUntilChanged().onEach(binder::renderCover).launchIn(scope)
+        viewModel.events.onEach(binder::onEvent).launchIn(scope)
     }
 
     private fun tabShown(viewModel: MiniPlayerViewModel, tabId: String) = viewModel.dispatch(MiniPlayerIntent.TabShown(tabId))
@@ -70,7 +71,11 @@ internal class MiniPlayerBinder(private val binding: ViewMiniPlayerBinding) {
         binding.miniNext.isEnabled = state.canNext
     }
 
-    fun renderArtwork(artwork: Artwork?) {
-        binding.miniArtwork.showArtwork(artwork)
+    fun onEvent(event: MiniPlayerEvent) = when (event) {
+        is MiniPlayerEvent.CommandFailed -> binding.root.showCommandFailure(event.failure)
+    }
+
+    fun renderCover(cover: Cover?) {
+        binding.miniArtwork.setImageBitmap(cover?.image)
     }
 }

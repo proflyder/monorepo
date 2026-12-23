@@ -9,6 +9,7 @@ import dev.proflyder.home.core.model.PlayerCommand
 import dev.proflyder.home.core.runtime.IntentToken
 import dev.proflyder.home.core.ui.NotificationPermission
 import dev.proflyder.home.feature.music.Artwork
+import dev.proflyder.home.feature.music.FakeCovers
 import dev.proflyder.home.feature.music.MusicFakes
 import dev.proflyder.home.feature.music.MusicPlayer
 import dev.proflyder.home.feature.music.PlayerState
@@ -101,6 +102,30 @@ class StationMediaControlsThreadTest {
     }
 
     @Test
+    fun aPollThatOnlyAdvancesThePositionRepublishesNothing() {
+        val player = FakeMusicPlayer(playing)
+        controls(player).start()
+        val first = checkNotNull(awaitNotification())
+
+        player.state.value = polled(afterSeconds = 1, positionMs = MusicFakes.playing.positionMs + 1_200)
+        assertFalse(awaitUntil(QUIET_ATTEMPTS) { posted() !== first })
+
+        player.state.value = polled(afterSeconds = 2, positionMs = 5_000)
+        assertTrue(awaitUntil { posted() !== first })
+    }
+
+    @Test
+    fun aLongTrackKeepsTheNotificationAlive() {
+        val old = MediaSnapshot(playing, null)
+        val step = MediaSnapshot.REPUBLISH_NANOS / NANOS
+        fun after(seconds: Long) = MediaSnapshot(polled(seconds, MusicFakes.playing.positionMs + seconds * 1_000), null)
+
+        assertTrue(step * 1_000 < PlayerNotification.STALE_AFTER_MS)
+        assertTrue(old.covers(after(60)))
+        assertFalse(old.covers(after(step)))
+    }
+
+    @Test
     fun ownerRenderFromThreadWithoutLooperRunsOnMain() {
         val owner = MediaSessionOwner(context, GrantedPermission, IntentToken(context), {})
 
@@ -132,7 +157,7 @@ class StationMediaControlsThreadTest {
     }
 
     private fun controls(player: MusicPlayer) =
-        StationMediaControls(context, player, GrantedPermission, IntentToken(context), scope, Dispatchers.Main.immediate)
+        StationMediaControls(context, player, FakeCovers(), GrantedPermission, IntentToken(context), scope, Dispatchers.Main.immediate)
 
     private fun onPlainThread(block: () -> Unit): Throwable? {
         var error: Throwable? = null
@@ -153,8 +178,11 @@ class StationMediaControlsThreadTest {
     private fun awaitCancelled(): Boolean =
         awaitUntil { shadowOf(manager).getNotification(PlayerNotification.NOTIFICATION_ID) == null }
 
-    private fun awaitUntil(condition: () -> Boolean): Boolean =
-        generateSequence { poll(condition) }.take(ATTEMPTS).any { it }
+    private fun polled(afterSeconds: Long, positionMs: Long) =
+        PlayerState(loading = false, player = MusicFakes.playing.copy(positionMs = positionMs), anchoredAtNanos = afterSeconds * NANOS)
+
+    private fun awaitUntil(attempts: Int = ATTEMPTS, condition: () -> Boolean): Boolean =
+        generateSequence { poll(condition) }.take(attempts).any { it }
 
     private fun poll(condition: () -> Boolean): Boolean {
         shadowOf(Looper.getMainLooper()).idle()
@@ -178,6 +206,8 @@ class StationMediaControlsThreadTest {
 
     private companion object {
         const val ATTEMPTS = 200
+        const val QUIET_ATTEMPTS = 30
+        const val NANOS = 1_000_000_000L
         const val POLL_MS = 10L
     }
 }

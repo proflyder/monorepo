@@ -98,11 +98,14 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
 
 - **Music**: the station `media_player` through ha-control `/v1/player*`
   (`features/music`). `HttpMusicPlayer` polls every 1 s in the foreground while
-  something plays, 5 s otherwise; in the background 5 s playing, 15 s paused, no
-  polling when idle. Commands apply optimistically and re-read after 400 ms. The
+  a track plays or is paused, 5 s otherwise; in the background 5 s
+  playing, 15 s paused, no polling when idle. Without access to the `home`
+  module nothing is polled and the player state is cleared. Commands apply optimistically and re-read after 400 ms. The
   position is extrapolated locally from `positionMs` normalised to server time.
   A slow poll is finished, not cancelled by the next tick, and a response
-  requested before the latest command is dropped.
+  requested before the latest command is dropped. Artwork that fails to load is
+  retried with a backoff of 1 s to 5 min while the track stays; `DecodedCovers`
+  decodes it once off the main thread and every consumer shares that bitmap.
   A paused track stays active: Music Assistant reports a paused Sendspin
   stream as `idle`/`on` with the title still loaded, and both ha-bridge and
   `PlayerClient` map that to `PAUSED`, so pause keeps the player, artwork and
@@ -113,7 +116,10 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   station volume while the session is active) and a `MediaStyle` notification
   when notifications are allowed. No foreground service: the session only
   mirrors server state; the notification times out after 10 minutes only while
-  playing (a paused notification has no timeout).
+  playing (a paused notification has no timeout). A poll that changes nothing
+  but the position republishes the session and notification only when the
+  position is more than 1 s off the extrapolated one, or after 5 minutes, which
+  keeps the notification of a long track from timing out.
 - **Music UI**: the **Music** tab is the Bulb Tide hero
   ([`solutions/bulb/android`](../../../solutions/bulb/android)) or the
   loading/not-configured/unavailable/idle/offline message. The shared mini
