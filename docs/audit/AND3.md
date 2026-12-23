@@ -11,13 +11,6 @@ Paths starting with `alarms/`, `reminders/`, `timers/`, `control/` or `system/` 
 - Problem: A new alarm opened at 23:30 defaults to 00:00 today, the "+60 min" button at 23:30 gives 00:30 today, and picking 07:00 at 22:00 stays on today. A new reminder defaults to 09:00 today, which is in the past for most of the day. Client validation compares only dates, so the server rejects the save and the user sees "The server rejected the request." with no hint about the date.
 - Fix: Make the helpers return a `LocalDateTime` and set the date with the time; move a past time to tomorrow unless the user picked the date; compare date and time in both validators and return `Field.DATE`. M.
 
-## AND3-03. Home alarm and reminder rows compute "now" only when data changes
-
-- P2, bug, size M
-- Where: `alarms/impl/…/alarms/presentation/UpcomingAlarmsViewModel.kt:81`, `alarms/impl/…/alarms/presentation/UpcomingAlarmsFragment.kt:42`, `control/impl/…/control/presentation/ControlScreenSources.kt:92`, `alarms/impl/…/alarms/presentation/AlarmAdapter.kt:127`
-- Problem: `nowUnix` is taken when the alarm list changes. If Home stays alive past midnight, an alarm for this morning still reads "tomorrow", and a missed push leaves an alarm "ringing" after its window ends. On the control hub the clock emits once unless a timer is running, so a reminder does not appear when it enters the 24 hour window. In the alarm list the minute tick redraws only the summary, so Snooze and Stop can stay after the window ends.
-- Fix: Derive rows from `combine(items, minute)` in both ViewModels and use a minute ticker in the hub when no timer runs; redraw the action buttons on the clock payload. M.
-
 ## AND3-05. A second action during a running request is dropped without a message
 
 - P2, bug, size M

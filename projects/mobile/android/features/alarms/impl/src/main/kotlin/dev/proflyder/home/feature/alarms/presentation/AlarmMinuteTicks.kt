@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 
 internal const val MILLIS_PER_MINUTE = 60_000L
-internal const val SECONDS_PER_MINUTE = 60L
 
 internal fun minuteTicks(wallMillis: () -> Long): Flow<Long> = flow {
     while (true) {

@@ -67,7 +67,12 @@ internal class AlarmsFragment :
         render(AlarmsUiState::rows, adapter::submitList)
         viewLifecycleOwner.renderSlice(viewModel.minute, { it }, adapter::tick)
         render(AlarmsUiState::selection) { selection -> renderSelection(selectionBars, selection) }
-        render(actions, AlarmActionsState::undo) { deleted -> undo.render(deleted?.let { getString(R.string.alarms_deleted) }) }
+        render(actions, AlarmActionsState::undo) { deleted -> undo.render(deleted?.let(::undoText)) }
+    }
+
+    private fun undoText(deleted: DeletedAlarm): String {
+        val failure = deleted.failure ?: return getString(R.string.alarms_deleted)
+        return getString(R.string.alarms_restore_failed, failure.userMessage(requireContext()))
     }
 
     override fun onBindingDestroyed() {

@@ -15,6 +15,7 @@ import dev.proflyder.home.feature.alarms.AlarmEditorDestination
 import dev.proflyder.home.feature.alarms.AlarmRepository
 import dev.proflyder.home.feature.alarms.UpcomingAlarmsSection
 import dev.proflyder.home.feature.alarms.di.AlarmsFeatureScope
+import dev.proflyder.home.feature.alarms.domain.RestoreAlarm
 import dev.proflyder.home.feature.alarms.domain.SnoozeAlarm
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
@@ -22,7 +23,11 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.ContributesIntoSet
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 
@@ -64,16 +69,19 @@ internal object UpcomingAlarmRules {
 internal class UpcomingAlarmsViewModel(
     private val repository: AlarmRepository,
     snoozeAlarm: SnoozeAlarm,
+    restoreAlarm: RestoreAlarm,
     private val clock: ServerClock,
-    wallMillis: () -> Long = System::currentTimeMillis,
+    private val wallMillis: () -> Long = System::currentTimeMillis,
 ) : StateViewModel<UpcomingAlarmsState, UpcomingAlarmsIntent, UpcomingAlarmsEvent>(UpcomingAlarmsState()) {
-    val minute: StateFlow<Long> = viewModelScope.minuteState(wallMillis)
-
-    private val actions = AlarmActions(repository, snoozeAlarm, viewModelScope, { emit(UpcomingAlarmsEvent.Action(it)) }, { })
+    private val actions = AlarmActions(repository, snoozeAlarm, restoreAlarm, viewModelScope, { emit(UpcomingAlarmsEvent.Action(it)) })
 
     init {
-        repository.items.onEach(::onAlarms).launchIn(viewModelScope)
+        combine(repository.items, minutesWhileVisible()) { alarms, _ -> alarms }.onEach(::onAlarms).launchIn(viewModelScope)
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun minutesWhileVisible(): Flow<Long> =
+        visibility.visible.flatMapLatest { visible -> if (visible) minuteTicks(wallMillis) else flowOf(0L) }
 
     override fun handle(intent: UpcomingAlarmsIntent) {
         when (intent) {
@@ -101,7 +109,7 @@ class UpcomingAlarmsViewModelSource internal constructor(
     private val scope: AlarmsFeatureScope,
     private val clock: ServerClock,
 ) : ViewModelSource {
-    override fun create(): ViewModel = scope.viewModel { UpcomingAlarmsViewModel(it.repository, it.snoozeAlarm, clock) }
+    override fun create(): ViewModel = scope.viewModel { UpcomingAlarmsViewModel(it.repository, it.snoozeAlarm, it.restoreAlarm, clock) }
 }
 
 @ContributesIntoSet(AppScope::class, binding = binding<ScreenSection>())
