@@ -1,18 +1,24 @@
 package dev.proflyder.home.feature.call.session
 
 import dev.proflyder.home.core.model.IntercomIceCandidate
+import dev.proflyder.home.core.model.IntercomIceServer
 import dev.proflyder.home.core.model.Outcome
-import dev.proflyder.home.core.presentation.LatestLauncher
-import kotlinx.coroutines.CoroutineScope
+import dev.proflyder.home.core.model.RemoteFailure
 
-internal class CallMediaLink(scope: CoroutineScope) {
-    private val events = LatestLauncher(scope)
+internal class CallMediaLink {
     private var media: CallMedia? = null
     private var offerSent = false
+    private var closed = false
 
-    fun attach(session: CallMedia, onEvent: suspend (CallMediaEvent) -> Unit) {
-        media = session
-        events.launch { session.events.collect(onEvent) }
+    suspend fun open(created: CallMedia, iceServers: List<IntercomIceServer>, muted: Boolean): Outcome<Unit> {
+        media = created
+        if (closed) {
+            close()
+            return Outcome.Failure(RemoteFailure.ProtocolFailure("the call is over"))
+        }
+        val prepared = created.prepare(iceServers)
+        created.setMuted(muted)
+        return prepared
     }
 
     suspend fun createOfferOnce(): Outcome<String>? {
@@ -32,9 +38,8 @@ internal class CallMediaLink(scope: CoroutineScope) {
     }
 
     fun close() {
-        events.cancel()
+        closed = true
         media?.close()
         media = null
-        offerSent = false
     }
 }

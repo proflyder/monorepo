@@ -3,8 +3,12 @@ package dev.proflyder.home.core.network
 import java.io.IOException
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellableContinuation
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.job
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -32,11 +36,16 @@ internal fun StreamRequest.toOkHttp(baseUrl: String): Request = Request.Builder(
     .build()
     .forInstance(instance)
 
-internal suspend fun <T> Call.readStream(decoder: StreamDecoder<T>, emit: suspend (T) -> Unit) {
-    val cancellation = currentCoroutineContext().job.invokeOnCompletion { cancel() }
+internal suspend fun <T> Call.readStream(decoder: StreamDecoder<T>, emit: suspend (T) -> Unit) = coroutineScope {
+    val watcher = cancelWithScope(this)
     runCatching { awaitStream().use { response -> decoder.decode(response.body.source(), emit) } }
-        .also { cancellation.dispose() }
+        .also { watcher.cancel() }
+        .onFailure { ensureActive() }
         .getOrThrow()
+}
+
+private fun Call.cancelWithScope(scope: CoroutineScope): Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+    suspendCancellableCoroutine<Nothing> { it.invokeOnCancellation { cancel() } }
 }
 
 private suspend fun Call.awaitStream(): Response = suspendCancellableCoroutine { continuation ->

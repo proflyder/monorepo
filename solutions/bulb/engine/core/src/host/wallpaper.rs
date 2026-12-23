@@ -1,6 +1,7 @@
-use super::plan::{self, ChangeLog, Monitor, Rect, Status};
+use super::plan::{self, Monitor, Rect, Status};
 use super::{DesktopHost, gpu};
 use crate::engine::{Engine, ViewId};
+use crate::logfile::ChangeLog;
 use crate::pacing::{Cadence, FrameMeter};
 use crate::render::{pick_format, surface_usage};
 use crate::stage::Viewport;
@@ -13,7 +14,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::monitor::MonitorHandle;
 use winit::window::{Window, WindowId, WindowLevel};
 
-const UNEXPECTED_EXIT: i32 = 75;
+pub const UNEXPECTED_EXIT: i32 = 75;
 const POLL: Duration = Duration::from_millis(1000);
 const FRAME_LOG_SECS: f64 = 60.;
 

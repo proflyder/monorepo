@@ -4,14 +4,14 @@ import android.content.Context
 import android.text.format.DateUtils
 import androidx.core.view.isVisible
 import com.google.android.material.button.MaterialButton
-import dev.proflyder.home.feature.music.Artwork
+import dev.proflyder.home.feature.music.data.Cover
 import dev.proflyder.home.feature.music.impl.R
 import dev.proflyder.home.feature.music.impl.databinding.ViewNowPlayingBinding
 
 internal interface PlayerPart {
     fun renderTrack(track: TrackUi)
 
-    fun renderArtwork(artwork: Artwork?)
+    fun renderCover(cover: Cover?)
 
     fun renderTransport(transport: TransportUi)
 
@@ -27,7 +27,7 @@ internal class NowPlayingView(private val binding: ViewNowPlayingBinding) : Play
         binding.fullArtist.isVisible = track.subtitle().isNotEmpty()
     }
 
-    override fun renderArtwork(artwork: Artwork?) = binding.fullArtwork.showArtwork(artwork)
+    override fun renderCover(cover: Cover?) = binding.fullArtwork.setImageBitmap(cover?.image)
 
     override fun renderTransport(transport: TransportUi) {
         binding.fullPlayPause.showPlayPause(transport)

@@ -22,7 +22,7 @@ import dev.proflyder.home.feature.vpn.VpnTraffic
 import dev.proflyder.home.feature.vpn.VpnRoute
 import dev.proflyder.home.feature.vpn.impl.R
 import dev.proflyder.home.feature.vpn.impl.databinding.FragmentVpnBinding
-import dev.proflyder.home.feature.vpn.isActive
+import dev.proflyder.home.feature.vpn.canDisconnect
 
 internal class VpnFragment :
     ScreenFragment<FragmentVpnBinding, VpnUiState, VpnIntent, VpnEvent>(FragmentVpnBinding.Companion::inflate) {
@@ -167,7 +167,7 @@ internal class VpnScreen(
     }
 
     private fun toggleText(connection: VpnConnection): Int = when {
-        connection.isActive || connection is VpnConnection.FallbackRequired -> R.string.vpn_disconnect
+        connection.canDisconnect -> R.string.vpn_disconnect
         else -> R.string.vpn_connect
     }
 

@@ -10,6 +10,7 @@ import dev.proflyder.home.feature.vpn.FakeSettings
 import dev.proflyder.home.feature.vpn.FakeSystemStarts
 import dev.proflyder.home.feature.vpn.FakeTransport
 import dev.proflyder.home.feature.vpn.HomeNetworkState
+import dev.proflyder.home.feature.vpn.VpnConnectProblem
 import dev.proflyder.home.feature.vpn.VpnConnection
 import dev.proflyder.home.feature.vpn.VpnSettings
 import dev.proflyder.home.feature.vpn.tunnel.ConnectOrigin
@@ -185,6 +186,17 @@ class AutoConnectCoordinatorTest {
         runCurrent()
         assertTrue(controller.commands.isEmpty())
         assertTrue(logger.entries.any { "source=SYSTEM_START action=NONE reason=AT_HOME" in it.message })
+    }
+
+    @Test
+    fun aConnectThatFailsAtOnceReopensTheRoute() = runTest {
+        controller.outcome = VpnConnection.Failed(VpnConnectProblem.NO_PROFILE)
+        val subject = coordinator(backgroundScope)
+        runCurrent()
+        subject.connectNow()
+        runCurrent()
+        assertEquals(listOf("connect"), controller.commands)
+        assertEquals(HomeRoute.READY, subject.route.value)
     }
 
     @Test

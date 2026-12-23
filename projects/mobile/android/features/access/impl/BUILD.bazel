@@ -12,9 +12,11 @@ metro_android_library(
     deps = [
         "//packages/kotlin/core",
         "//projects/mobile/android/core/access",
+        "//projects/mobile/android/core/data",
         "//projects/mobile/android/core/designsystem",
         "//projects/mobile/android/core/model",
         "//projects/mobile/android/core/navigation",
+        "//projects/mobile/android/core/network/api",
         "//projects/mobile/android/core/presentation",
         "//projects/mobile/android/core/runtime",
         "//projects/mobile/android/core/ui",
@@ -43,6 +45,7 @@ home_android_local_test(
     ],
     deps = [
         "//projects/mobile/android/core/access",
+        "//projects/mobile/android/core/data",
         "//projects/mobile/android/core/designsystem",
         "//projects/mobile/android/core/model",
         "//projects/mobile/android/core/navigation",

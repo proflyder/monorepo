@@ -49,6 +49,37 @@ impl Cached {
     }
 }
 
+pub const RETRY_SECS: f64 = 60.;
+pub const MAX_RETRY_SECS: f64 = 3_600.;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Location {
+    point: Option<Point>,
+    checked: f64,
+    due: f64,
+    misses: i32,
+}
+
+impl Location {
+    pub fn at(&mut self, now: f64, locate: impl FnOnce(f64) -> Option<Cached>) -> Option<Point> {
+        if (self.checked..self.due).contains(&now) {
+            return self.point;
+        }
+        self.checked = now;
+        let found = locate(now);
+        self.point = found.as_ref().map(|c| c.point).or(self.point);
+        self.due = if let Some(c) = found.filter(|c| c.fresh(now)) {
+            self.misses = 0;
+            c.at + MAX_AGE_SECS
+        } else {
+            let wait = RETRY_SECS * 2f64.powi(self.misses);
+            self.misses = self.misses.saturating_add(1);
+            now + wait.min(MAX_RETRY_SECS)
+        };
+        self.point
+    }
+}
+
 #[derive(Deserialize)]
 struct IpBody {
     success: Option<bool>,
@@ -106,32 +137,38 @@ fn from_ip() -> Option<Point> {
 }
 
 #[must_use]
-pub fn locate(now: f64) -> Option<Point> {
-    let path = cache_path();
-    if let Some(c) = path
-        .as_deref()
-        .and_then(read_cache)
-        .filter(|c| c.fresh(now))
-    {
+pub fn locate(now: f64) -> Option<Cached> {
+    locate_with(cache_path().as_deref(), now, || {
+        os::locate()
+            .map(|p| (p, os::NAME))
+            .or_else(|| from_ip().map(|p| (p, "ip")))
+    })
+}
+
+fn locate_with(
+    path: Option<&Path>,
+    now: f64,
+    look_up: impl FnOnce() -> Option<(Point, &'static str)>,
+) -> Option<Cached> {
+    let cached = path.and_then(read_cache);
+    if let Some(c) = cached.as_ref().filter(|c| c.fresh(now)) {
         crate::logfile::info(&format!("weather location from cache ({})", c.source));
-        return Some(c.point);
+        return cached;
     }
-    let (point, source) = match os::locate() {
-        Some(p) => (p, os::NAME),
-        None => (from_ip()?, "ip"),
+    let Some((point, source)) = look_up() else {
+        crate::logfile::info("weather location lookup failed; trying again later");
+        return cached;
     };
     crate::logfile::info(&format!("weather location from {source}"));
+    let found = Cached {
+        point,
+        at: now,
+        source: source.to_owned(),
+    };
     if let Some(path) = path {
-        write_cache(
-            &path,
-            &Cached {
-                point,
-                at: now,
-                source: source.to_owned(),
-            },
-        );
+        write_cache(path, &found);
     }
-    Some(point)
+    Some(found)
 }
 
 #[cfg(windows)]
@@ -291,5 +328,56 @@ mod tests {
         assert!(!c.fresh(1000. + MAX_AGE_SECS));
         assert!(!c.fresh(999.));
         assert_eq!(c.point.query(), "?lat=1.00&lon=2.00");
+    }
+
+    fn cached(lat: f64, at: f64) -> Cached {
+        Cached {
+            point: Point { lat, lon: 2. },
+            at,
+            source: "ip".into(),
+        }
+    }
+
+    #[test]
+    fn location_retries_with_backoff_and_refreshes_once_a_day() {
+        let quiet = |_: f64| -> Option<Cached> { panic!("lookup before it is due") };
+        let mut location = Location::default();
+        let mut now = 1_000_000.;
+        for wait in [60., 120., 240., 480., 960., 1_920., 3_600., 3_600.] {
+            assert_eq!(location.at(now, |_| None), None);
+            assert_eq!(location.at(now + wait - 1., quiet), None);
+            now += wait;
+        }
+        let first = location.at(now, |at| Some(cached(1., at)));
+        assert_eq!(first, Some(Point { lat: 1., lon: 2. }));
+        assert_eq!(location.at(now + MAX_AGE_SECS - 1., quiet), first);
+        now += MAX_AGE_SECS;
+        assert_eq!(location.at(now, |_| None), first);
+        assert_eq!(location.at(now + RETRY_SECS - 1., quiet), first);
+        let moved = location.at(now + RETRY_SECS, |at| Some(cached(3., at)));
+        assert_eq!(moved, Some(Point { lat: 3., lon: 2. }));
+    }
+
+    #[test]
+    fn location_is_checked_again_after_the_clock_moves_back() {
+        let mut location = Location::default();
+        location.at(2_000_000., |at| Some(cached(1., at)));
+        let moved = location.at(1_000_000., |at| Some(cached(3., at)));
+        assert_eq!(moved, Some(Point { lat: 3., lon: 2. }));
+    }
+
+    #[test]
+    fn expired_cache_is_used_while_the_lookup_fails() {
+        let dir = std::env::temp_dir().join(format!("bulb-geo-{}", std::process::id()));
+        let path = dir.join(CACHE_FILE);
+        let old = cached(1., 1_000.);
+        write_cache(&path, &old);
+        let later = 1_000. + 2. * MAX_AGE_SECS;
+        assert_eq!(locate_with(Some(&path), later, || None), Some(old));
+        let point = Point { lat: 3., lon: 2. };
+        let found = locate_with(Some(&path), later, || Some((point, "os"))).unwrap();
+        assert_eq!(found.point, point);
+        assert_eq!(read_cache(&path), Some(found));
+        std::fs::remove_dir_all(dir).ok();
     }
 }

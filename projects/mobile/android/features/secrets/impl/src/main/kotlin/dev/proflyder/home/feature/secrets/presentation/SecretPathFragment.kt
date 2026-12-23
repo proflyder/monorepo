@@ -14,25 +14,28 @@ import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.core.navigation.destination
 import dev.proflyder.home.core.presentation.screenViewModel
 import dev.proflyder.home.core.ui.SensitiveClipboard
+import dev.proflyder.home.core.ui.hideFromCapture
 import dev.proflyder.home.core.ui.setVisible
 import dev.proflyder.home.core.ui.setupPullToRefresh
 import dev.proflyder.home.core.ui.userMessage
 import dev.proflyder.home.feature.secrets.SecretsPathDestination
+import dev.proflyder.home.feature.secrets.data.SecretsUnlockSession
 import dev.proflyder.home.feature.secrets.impl.R
 import dev.proflyder.home.feature.secrets.impl.databinding.DialogSecretEditBinding
 import dev.proflyder.home.feature.secrets.impl.databinding.DialogSecretStepupBinding
 import dev.proflyder.home.feature.secrets.impl.databinding.FragmentSecretPathBinding
 import java.time.Instant
 import java.util.Date
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 
 internal class SecretPathFragment :
     SecretsScreenFragment<FragmentSecretPathBinding, SecretPathUiState, SecretPathIntent, SecretPathEvent>(
         FragmentSecretPathBinding.Companion::inflate,
     ) {
     override val viewModel: SecretPathViewModel by screenViewModel()
+
+    override val unlock: SecretsUnlockSession get() = viewModel.unlock
 
     private val route: SecretsPathDestination? by destination(SecretsPathDestination)
 
@@ -60,14 +63,13 @@ internal class SecretPathFragment :
     private var activeConfirm: SecretAction? = null
     private var stepUpBinding: DialogSecretStepupBinding? = null
     private var editBinding: DialogSecretEditBinding? = null
-    private var notice: Job? = null
 
     override fun onScreenCreate(savedInstanceState: Bundle?) {
         super.onScreenCreate(savedInstanceState)
         route?.path?.let { dispatch(SecretPathIntent.SetPath(it)) }
     }
 
-    override fun onViewReady(binding: FragmentSecretPathBinding, savedInstanceState: Bundle?) {
+    override fun onSecretsViewReady(binding: FragmentSecretPathBinding) {
         binding.secretPathList.adapter = adapter
         binding.secretPathList.addFullWidthRows()
         binding.secretPathRefresh.setupPullToRefresh(binding.secretPathList) {
@@ -77,6 +79,9 @@ internal class SecretPathFragment :
         render(::rows) { rows -> adapter.submitList(rows) }
         render({ it.dialog }) { dialog -> renderDialog(dialog) }
         render(::status, ::renderStatus)
+        clipboard.cleared
+            .onEach { showMessage(R.string.secrets_copied_cleared) }
+            .launchIn(viewLifecycleOwner.lifecycleScope)
     }
 
     private fun rows(state: SecretPathUiState): List<SecretPathRow> {
@@ -205,6 +210,7 @@ internal class SecretPathFragment :
                 dispatch(SecretPathIntent.EditSubmit)
             }
         }
+        dialog.hideFromCapture()
         dialog.show()
         activeDialog = dialog
         activeTag = DialogTag.EDIT
@@ -261,11 +267,6 @@ internal class SecretPathFragment :
 
     private fun copy(value: String) {
         clipboard.copy(value)
-        notice?.cancel()
-        notice = lifecycleScope.launch {
-            delay(CLIPBOARD_NOTICE_MILLIS)
-            showMessage(R.string.secrets_copied_cleared)
-        }
         showMessage(R.string.secrets_copied)
     }
 
@@ -284,14 +285,9 @@ internal class SecretPathFragment :
     }
 
     override fun onDestroy() {
-        notice?.cancel()
         signer.cancel()
         dismissDialog()
         super.onDestroy()
-    }
-
-    private companion object {
-        const val CLIPBOARD_NOTICE_MILLIS = 30_000L
     }
 }
 

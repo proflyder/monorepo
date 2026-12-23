@@ -28,18 +28,19 @@ import dev.proflyder.home.feature.settings.impl.databinding.FragmentNotification
 import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.TimeZone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
-import kotlinx.coroutines.launch
 import org.junit.After
-import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -173,6 +174,23 @@ class HistorySwipeTest {
         idle()
 
         assertEquals(Route.Link("chat/message/m_1"), model.state.value.rows.filterIsInstance<HistoryRow.Item>().single().target)
+    }
+
+    @Test
+    fun returningAfterATimeZoneChangeRegroupsTheDays() {
+        val noon = 1_800_014_400L * MILLIS_PER_SECOND
+        val previous = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        val model = model(FakeHistoryRepository(listOf(entry("a", noon, read = false), entry("b", noon - 11 * HOUR, read = false))))
+        idle()
+        assertEquals(1, model.state.value.rows.count { it !is HistoryRow.Item })
+
+        TimeZone.setDefault(TimeZone.getTimeZone("GMT-05:00"))
+        model.visibility.started()
+        idle()
+        TimeZone.setDefault(previous)
+
+        assertEquals(2, model.state.value.rows.count { it !is HistoryRow.Item })
     }
 
     @Test

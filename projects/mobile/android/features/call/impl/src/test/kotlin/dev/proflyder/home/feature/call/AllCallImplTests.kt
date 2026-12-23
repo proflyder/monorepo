@@ -1,5 +1,6 @@
 package dev.proflyder.home.feature.call
 
+import dev.proflyder.home.feature.call.audio.AndroidCallAudioControllerTest
 import dev.proflyder.home.feature.call.audio.AudioRoutesTest
 import dev.proflyder.home.feature.call.audio.CallAudioSessionTest
 import dev.proflyder.home.feature.call.presentation.CallActivityRotationTest
@@ -14,6 +15,7 @@ import org.junit.runners.Suite
     CallManagerTest::class,
     CallServiceTypesTest::class,
     AudioRoutesTest::class,
+    AndroidCallAudioControllerTest::class,
     CallAudioSessionTest::class,
     CallViewModelTest::class,
     CallActivityRotationTest::class,

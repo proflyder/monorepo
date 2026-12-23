@@ -8,7 +8,6 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.filterIsInstance
 
 interface AppEvent
 
@@ -17,8 +16,6 @@ interface AppEventBus {
 
     fun publish(event: AppEvent)
 }
-
-inline fun <reified T : AppEvent> AppEventBus.eventsOf(): Flow<T> = events.filterIsInstance<T>()
 
 @SingleIn(AppScope::class)
 @ContributesBinding(AppScope::class)

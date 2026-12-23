@@ -15,6 +15,7 @@ internal class UpdatePromptDialog(
     private val content = UpdatePromptContent(context, binding, updates)
     private val dialog = MaterialAlertDialogBuilder(context)
         .setView(binding.root)
+        .setOnCancelListener { updates.dismissPrompt() }
         .create()
 
     fun render(state: UpdateState) {

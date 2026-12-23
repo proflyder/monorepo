@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod glsl;
 pub mod layout;
 #[cfg(test)]
 mod parity;

@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use connectrpc::{
     ConnectError, RequestContext, Response, ServiceRequest, ServiceResult, ServiceStream,
@@ -9,8 +10,10 @@ use tokio::sync::broadcast;
 
 use crate::domain::{
     Call, CallState, EndReason, Endpoint, EndpointKind, ErrorKind, IceCandidate, Identity,
-    SdpSignal, SdpType, Signal,
+    SdpSignal, SdpType, Signal, WatchGuard,
 };
+
+const WATCH_HEARTBEAT: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 pub struct Api {
@@ -52,17 +55,40 @@ impl Api {
     }
 }
 
+fn watch_stream(
+    receiver: broadcast::Receiver<crate::domain::Event>,
+    guard: WatchGuard,
+    heartbeat: Duration,
+) -> impl futures_util::Stream<Item = Result<proto::WatchEvent, ConnectError>> + Send + use<> {
+    futures_util::stream::unfold((receiver, guard), move |(mut receiver, guard)| async move {
+        let item = match tokio::time::timeout(heartbeat, receiver.recv()).await {
+            Ok(Ok(event)) => Ok(event_to_proto(event)),
+            Ok(Err(broadcast::error::RecvError::Lagged(skipped))) => {
+                tracing::warn!(skipped, "watch subscriber lagged");
+                Err(ConnectError::unavailable(
+                    "watch stream lagged; reconnect and resynchronize",
+                ))
+            }
+            Ok(Err(broadcast::error::RecvError::Closed)) => return None,
+            Err(_elapsed) => Ok(proto::WatchEvent::default()),
+        };
+        Some((item, (receiver, guard)))
+    })
+}
+
 fn map_error(error: crate::domain::DomainError) -> ConnectError {
-    let text = super::text::error_text(error.kind, error.message);
-    let mapped = match error.kind {
-        ErrorKind::InvalidArgument => ConnectError::invalid_argument(error.message),
-        ErrorKind::NotFound => ConnectError::not_found(error.message),
-        ErrorKind::AlreadyExists => ConnectError::already_exists(error.message),
-        ErrorKind::FailedPrecondition => ConnectError::failed_precondition(error.message),
-        ErrorKind::PermissionDenied => ConnectError::permission_denied(error.message),
-        ErrorKind::Unavailable => ConnectError::unavailable(error.message),
+    let message = error.message();
+    let mapped = match error.kind() {
+        ErrorKind::InvalidArgument => ConnectError::invalid_argument(message),
+        ErrorKind::NotFound => ConnectError::not_found(message),
+        ErrorKind::AlreadyExists => ConnectError::already_exists(message),
+        ErrorKind::FailedPrecondition => ConnectError::failed_precondition(message),
+        ErrorKind::PermissionDenied => ConnectError::permission_denied(message),
+        ErrorKind::Unavailable => ConnectError::unavailable(message),
     };
-    mapped.with_detail(home_proto::error_detail(&text))
+    mapped.with_detail(home_proto::error_detail(&home_proto::localized(
+        error.key(),
+    )))
 }
 
 fn ok<T>(message: T) -> ServiceResult<T> {
@@ -251,23 +277,7 @@ impl IntercomService for Api {
             .inner
             .watch(&identity)
             .map_err(|error| self.map_error(error))?;
-        let stream =
-            futures_util::stream::unfold((receiver, guard), |(mut receiver, guard)| async move {
-                match receiver.recv().await {
-                    Ok(event) => Some((Ok(event_to_proto(event)), (receiver, guard))),
-                    Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                        tracing::warn!(skipped, "watch subscriber lagged");
-                        Some((
-                            Err(ConnectError::unavailable(
-                                "watch stream lagged; reconnect and resynchronize",
-                            )),
-                            (receiver, guard),
-                        ))
-                    }
-                    Err(broadcast::error::RecvError::Closed) => None,
-                }
-            });
-        Response::stream_ok(stream)
+        Response::stream_ok(watch_stream(receiver, guard, WATCH_HEARTBEAT))
     }
 
     async fn get_ice_config<'a>(
@@ -464,5 +474,43 @@ fn event_to_proto(event: crate::domain::Event) -> proto::WatchEvent {
     proto::WatchEvent {
         event: Some(event),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures_util::StreamExt as _;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn an_idle_watch_sends_empty_events() {
+        let endpoint = |id: &str| crate::config::EndpointConfig {
+            id: id.to_owned(),
+            display_name: id.to_owned(),
+            capabilities: Vec::new(),
+        };
+        let intercom = Arc::new(crate::domain::Intercom::new(
+            &endpoint("phone"),
+            &endpoint("station"),
+            crate::domain::Timeouts {
+                ring: Duration::from_secs(30),
+                connect: Duration::from_secs(20),
+                ended_retention: Duration::from_secs(60),
+                max_call: Duration::from_secs(3600),
+            },
+            Vec::new(),
+            Arc::new(crate::domain::SystemClock),
+        ));
+        let identity = Identity {
+            endpoint_id: "station".to_owned(),
+            kind: EndpointKind::Station,
+        };
+        let (receiver, guard) = intercom.watch(&identity).expect("watch");
+        let mut stream = std::pin::pin!(watch_stream(receiver, guard, Duration::from_millis(5)));
+        for _ in 0..2 {
+            let event = stream.next().await.expect("item").expect("event");
+            assert!(event.event.is_none());
+        }
     }
 }

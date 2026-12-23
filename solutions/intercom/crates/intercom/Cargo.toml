@@ -27,9 +27,9 @@ home-proto = { path = "../../../../packages/rust/home-proto" }
 home-runtime = { path = "../../../../packages/rust/home-runtime" }
 home-secret = { path = "../../../../packages/rust/home-secret" }
 home-telemetry = { path = "../../../../packages/rust/home-telemetry" }
+home-tls = { path = "../../../../packages/rust/home-tls" }
 http = { workspace = true }
 reqwest = { workspace = true }
-rustls = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }

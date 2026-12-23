@@ -43,6 +43,8 @@ enum Command {
         silent: bool,
         #[arg(long)]
         wallpaper: bool,
+        #[arg(long, hide = true)]
+        supervised: bool,
     },
     Snapshot {
         #[arg(long)]
@@ -92,6 +94,15 @@ fn config_path(path: Option<PathBuf>) -> anyhow::Result<PathBuf> {
 
 fn load(path: Option<PathBuf>) -> anyhow::Result<Config> {
     bulb_engine::registry().load(&config_path(path)?)
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+fn lock_task(path: &std::path::Path, no_lockscreen: bool) -> anyhow::Result<(u32, bool)> {
+    let config = bulb_engine::registry().load(path)?;
+    Ok((
+        config.lockscreen.minutes,
+        config.lockscreen.enabled && !no_lockscreen,
+    ))
 }
 
 fn station_source(config: &Config) -> Box<dyn AudioSource> {
@@ -202,6 +213,7 @@ fn main() -> std::process::ExitCode {
         seconds: None,
         silent: false,
         wallpaper: false,
+        supervised: false,
     });
     if !matches!(
         command,
@@ -227,7 +239,7 @@ fn main() -> std::process::ExitCode {
     });
     logfile::info(&format!(
         "start {} {}",
-        env!("CARGO_PKG_VERSION"),
+        update::running_version(),
         std::env::args().skip(1).collect::<Vec<_>>().join(" ")
     ));
     match dispatch(cli.config, command) {
@@ -326,12 +338,8 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
         #[cfg(any(windows, target_os = "macos"))]
         Command::Install { no_lockscreen } => {
             let path = config_path(config_arg)?;
-            let config = Config::load(&path).unwrap_or_default();
-            install::platform::install(
-                &path,
-                config.lockscreen.minutes,
-                config.lockscreen.enabled && !no_lockscreen,
-            )
+            let (minutes, lock_screen) = lock_task(&path, no_lockscreen)?;
+            install::platform::install(&path, minutes, lock_screen)
         }
         #[cfg(any(windows, target_os = "macos"))]
         Command::Uninstall => install::platform::uninstall(),
@@ -346,11 +354,16 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
             seconds,
             silent,
             wallpaper,
+            supervised,
         } => {
             let config = load(config_arg)?;
             platform::report_memory();
             if wallpaper && cfg!(windows) && config.update.enabled {
-                update::spawn_auto(config.update.hours, config.update.logon_provider);
+                update::spawn_auto(
+                    config.update.hours,
+                    config.update.logon_provider,
+                    update::Restart::new(supervised),
+                );
             }
             let poller = Poller::start(&config);
             let ask = if wallpaper {
@@ -397,5 +410,42 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
             drop(poller);
             result
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_refuses_a_broken_config_and_accepts_a_missing_one() {
+        let path = std::env::temp_dir().join(format!("bulb-install-{}.toml", std::process::id()));
+        std::fs::remove_file(&path).ok();
+        let defaults = Config::default().lockscreen;
+        assert_eq!(
+            lock_task(&path, false).unwrap(),
+            (defaults.minutes, defaults.enabled)
+        );
+        assert!(!lock_task(&path, true).unwrap().1);
+        std::fs::write(&path, "[lockscreen]\nminuts = 5\n").unwrap();
+        let broken = lock_task(&path, false);
+        std::fs::remove_file(&path).ok();
+        assert!(broken.is_err());
+    }
+
+    #[test]
+    fn the_scheduled_command_line_runs_a_supervised_wallpaper() {
+        let line = install::wallpaper_arguments(std::path::Path::new("engine.toml"));
+        let args = line.split(' ').map(|a| a.trim_matches('"'));
+        let cli = Cli::try_parse_from(std::iter::once("bulb-engine").chain(args)).unwrap();
+        assert_eq!(cli.config, Some(PathBuf::from("engine.toml")));
+        assert!(matches!(
+            cli.command,
+            Some(Command::Run {
+                wallpaper: true,
+                supervised: true,
+                ..
+            })
+        ));
     }
 }

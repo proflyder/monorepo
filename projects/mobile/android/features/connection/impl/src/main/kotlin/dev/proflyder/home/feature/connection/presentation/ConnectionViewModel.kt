@@ -1,7 +1,6 @@
 package dev.proflyder.home.feature.connection.presentation
 
 import androidx.lifecycle.ViewModel
-import dev.proflyder.home.core.config.ConnectionConfig
 import dev.proflyder.home.core.config.RemoteConnectionState
 import dev.proflyder.home.core.config.TokenStatus
 import dev.proflyder.home.core.model.Outcome
@@ -18,7 +17,7 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 
 internal enum class ConnectionNotice {
-    SAVED,
+    TOKEN_REMOVED,
     SAVED_AND_ONLINE,
     CONFIG_REFRESHED,
 }
@@ -26,18 +25,18 @@ internal enum class ConnectionNotice {
 internal sealed interface ConnectionIntent {
     data class EditToken(val value: String) : ConnectionIntent
     data object ClearToken : ConnectionIntent
+    data object ClearTokenConfirmed : ConnectionIntent
     data object Test : ConnectionIntent
     data object RefreshConfig : ConnectionIntent
 }
 
 internal sealed interface ConnectionEvent {
     data class Notice(val notice: ConnectionNotice) : ConnectionEvent
+    data object ConfirmClearToken : ConnectionEvent
 }
 
 internal data class ConnectionUiState(
     val tokenInput: String = "",
-    val clearTokenRequested: Boolean = false,
-    val hasStoredToken: Boolean = false,
     val tokenStatus: TokenStatus = TokenStatus.ABSENT,
     val remote: RemoteConnectionState = RemoteConnectionState.Unavailable,
     val refreshingConfig: Boolean = false,
@@ -65,28 +64,28 @@ internal class ConnectionViewModel(
                 updateState { copy(tokenStatus = tokenStatus) }
             }
         }
-        launch {
-            repository.config.collect { config ->
-                updateState { copy(hasStoredToken = config.hasToken) }
-            }
-        }
     }
 
     override fun handle(intent: ConnectionIntent) {
         when (intent) {
             is ConnectionIntent.EditToken -> setToken(intent.value)
-            ConnectionIntent.ClearToken -> requestClearToken()
-            ConnectionIntent.Test -> persist(testAfter = true)
+            ConnectionIntent.ClearToken -> emit(ConnectionEvent.ConfirmClearToken)
+            ConnectionIntent.ClearTokenConfirmed -> clearToken()
+            ConnectionIntent.Test -> saveAndTest()
             ConnectionIntent.RefreshConfig -> refreshConfig()
         }
     }
 
     private fun setToken(value: String) {
-        updateState { copy(tokenInput = value, clearTokenRequested = false, error = null, status = null) }
+        updateState { copy(tokenInput = value, error = null, status = null) }
     }
 
-    private fun requestClearToken() {
-        updateState { copy(tokenInput = "", clearTokenRequested = true) }
+    private fun clearToken() {
+        if (currentState.saving || currentState.testing) return
+        updateState { copy(saving = true, error = null, status = null) }
+        launch {
+            if (saved(TokenUpdate.Clear)) emit(ConnectionEvent.Notice(ConnectionNotice.TOKEN_REMOVED))
+        }
     }
 
     private fun refreshConfig() {
@@ -99,33 +98,19 @@ internal class ConnectionViewModel(
         }
     }
 
-    private fun persist(testAfter: Boolean) {
+    private fun saveAndTest() {
         val current = currentState
         if (current.saving || current.testing) return
-        updateState { copy(saving = true, testing = testAfter, error = null, status = null) }
-        launch { saveThenMaybeTest(current.tokenUpdate(), testAfter) }
-    }
-
-    private suspend fun saveThenMaybeTest(update: TokenUpdate, testAfter: Boolean) {
-        when (val saved = repository.saveToken(update)) {
-            is Outcome.Failure -> updateState { copy(saving = false, testing = false, error = saved.failure) }
-            is Outcome.Success -> {
-                applySaved(saved.value)
-                if (testAfter) applyTestResult(repository.testConnection())
-                if (!testAfter) emit(ConnectionEvent.Notice(ConnectionNotice.SAVED))
-            }
+        updateState { copy(saving = true, testing = true, error = null, status = null) }
+        launch {
+            if (saved(current.tokenUpdate())) applyTestResult(repository.testConnection())
         }
     }
 
-    private fun applySaved(config: ConnectionConfig) {
-        updateState {
-            copy(
-                tokenInput = "",
-                clearTokenRequested = false,
-                hasStoredToken = config.hasToken,
-                tokenStatus = repository.tokenStatus.value,
-                saving = false,
-            )
+    private suspend fun saved(update: TokenUpdate): Boolean = when (val saved = repository.saveToken(update)) {
+        is Outcome.Failure -> false.also { updateState { copy(saving = false, testing = false, error = saved.failure) } }
+        is Outcome.Success -> true.also {
+            updateState { copy(tokenInput = "", tokenStatus = repository.tokenStatus.value, saving = false) }
         }
     }
 
@@ -141,19 +126,14 @@ internal class ConnectionViewModel(
 }
 
 internal fun ConnectionUiState.tokenUpdate(): TokenUpdate = when {
-    clearTokenRequested -> TokenUpdate.Clear
     tokenInput.isNotBlank() -> TokenUpdate.Replace(tokenInput)
     else -> TokenUpdate.Keep
 }
 
-internal fun initialState(repository: ConnectionRepository): ConnectionUiState {
-    val config = repository.config.value
-    return ConnectionUiState(
-        hasStoredToken = config.hasToken,
-        tokenStatus = repository.tokenStatus.value,
-        remote = repository.remoteConfig.value,
-    )
-}
+internal fun initialState(repository: ConnectionRepository): ConnectionUiState = ConnectionUiState(
+    tokenStatus = repository.tokenStatus.value,
+    remote = repository.remoteConfig.value,
+)
 
 @ContributesIntoMap(AppScope::class, binding = binding<ViewModelSource>())
 @ClassKey(ConnectionViewModel::class)

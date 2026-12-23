@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 apk="$1"
+shift
 entries="$(unzip -Z1 "$apk")"
-for entry in lib/arm64-v8a/libbulb_bridge.so assets/bulb/tide.vert assets/bulb/tide.frag assets/bulb/ribbon.vert assets/bulb/ribbon.frag; do
+[[ $# -gt 0 ]] || {
+  echo "no shader files given" >&2
+  exit 1
+}
+for entry in lib/arm64-v8a/libbulb_bridge.so "${@/#*\/assets\//assets/}"; do
   grep -qx "$entry" <<<"$entries" || {
     echo "$apk lacks $entry" >&2
     exit 1

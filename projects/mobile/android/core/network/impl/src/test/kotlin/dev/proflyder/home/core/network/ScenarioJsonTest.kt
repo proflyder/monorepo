@@ -1,6 +1,5 @@
 package dev.proflyder.home.core.network
 
-import dev.proflyder.home.core.testing.TestFixtures
 import dev.proflyder.home.core.model.RepeatKind
 import dev.proflyder.home.core.model.Scenario
 import dev.proflyder.home.core.model.ScenarioCondition
@@ -8,7 +7,9 @@ import dev.proflyder.home.core.model.ScenarioStep
 import dev.proflyder.home.core.model.ScenarioTrigger
 import dev.proflyder.home.core.model.TimeTrigger
 import dev.proflyder.home.core.model.WallTime
+import dev.proflyder.home.core.testing.TestFixtures
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -71,7 +72,7 @@ class ScenarioJsonTest {
         assertEquals("Good evening", steps[1].jsonObject.getValue("speak").jsonObject["text"]!!.jsonPrimitive.content)
         assertEquals("120", steps[2].jsonObject.getValue("delay").jsonObject["seconds"]!!.jsonPrimitive.content)
 
-        val parsed = ScenarioJson.parseScenario(encoded)
+        val parsed = parseScenario(encoded)
         assertEquals(sample().copy(createdUnix = 0, updatedUnix = 0, nextDueUnix = 0), parsed)
         assertEquals("4", requestJson["expectedRevision"]!!.jsonPrimitive.content)
     }
@@ -91,7 +92,7 @@ class ScenarioJsonTest {
             UpdateScenarioRequestDto.serializer(),
             ScenarioJson.updateRequest(scenario, 1),
         ).jsonObject.getValue("scenario")
-        val parsed = ScenarioJson.parseScenario(encoded)
+        val parsed = parseScenario(encoded)
 
         assertTrue(parsed.hasUnsupportedParts)
         assertEquals(
@@ -135,7 +136,7 @@ class ScenarioJsonTest {
 
     @Test
     fun parseScenarioWithMissingListsIsEmpty() {
-        val parsed = ScenarioJson.parseScenario(
+        val parsed = parseScenario(
             Json.parseToJsonElement(TestFixtures.read("scenario_minimal.json")) as JsonObject,
         )
         assertTrue(parsed.triggers.isEmpty())
@@ -143,3 +144,6 @@ class ScenarioJsonTest {
         assertTrue(parsed.steps.isEmpty())
     }
 }
+
+private fun parseScenario(element: JsonElement): Scenario =
+    NetworkJson.decodeFromJsonElement(ScenarioDto.serializer(), element).toDomain()

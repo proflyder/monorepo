@@ -155,15 +155,108 @@ pub enum ErrorKind {
     Unavailable,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct DomainError {
-    pub kind: ErrorKind,
-    pub message: &'static str,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DomainError {
+    UnknownEndpoint,
+    EndpointKindMismatch,
+    CalleeRequired,
+    SameEndpoint,
+    IdempotencyConflict,
+    IdempotencyOtherCall,
+    UnknownCallee,
+    CalleeOffline,
+    Busy,
+    OnlyCalleeCanAnswer,
+    CallNotRinging,
+    UnknownCall,
+    NotParticipant,
+    CallEnded,
+    IceTooLarge,
+    OnlyCallerCanOffer,
+    OfferAlreadySent,
+    OnlyCalleeCanAnswerSdp,
+    AnswerBeforeAnswered,
+    AnswerAlreadySent,
+    SdpTooLarge,
 }
 
 impl DomainError {
-    fn new(kind: ErrorKind, message: &'static str) -> Self {
-        Self { kind, message }
+    #[must_use]
+    pub const fn kind(self) -> ErrorKind {
+        match self {
+            Self::UnknownEndpoint
+            | Self::EndpointKindMismatch
+            | Self::OnlyCalleeCanAnswer
+            | Self::NotParticipant
+            | Self::OnlyCallerCanOffer
+            | Self::OnlyCalleeCanAnswerSdp => ErrorKind::PermissionDenied,
+            Self::CalleeRequired | Self::SameEndpoint | Self::IceTooLarge | Self::SdpTooLarge => {
+                ErrorKind::InvalidArgument
+            }
+            Self::IdempotencyConflict | Self::IdempotencyOtherCall => ErrorKind::AlreadyExists,
+            Self::UnknownCallee | Self::UnknownCall => ErrorKind::NotFound,
+            Self::CalleeOffline => ErrorKind::Unavailable,
+            Self::Busy
+            | Self::CallNotRinging
+            | Self::CallEnded
+            | Self::OfferAlreadySent
+            | Self::AnswerBeforeAnswered
+            | Self::AnswerAlreadySent => ErrorKind::FailedPrecondition,
+        }
+    }
+
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::UnknownEndpoint => "unknown endpoint",
+            Self::EndpointKindMismatch => "endpoint kind does not match the token",
+            Self::CalleeRequired => "callee_endpoint_id is required",
+            Self::SameEndpoint => "caller and callee are the same endpoint",
+            Self::IdempotencyConflict => "idempotency conflict",
+            Self::IdempotencyOtherCall => "idempotency key belongs to another call",
+            Self::UnknownCallee => "unknown callee",
+            Self::CalleeOffline => "callee is offline",
+            Self::Busy => "busy",
+            Self::OnlyCalleeCanAnswer => "only the callee can answer",
+            Self::CallNotRinging => "call is not ringing",
+            Self::UnknownCall => "unknown call",
+            Self::NotParticipant => "not a participant of this call",
+            Self::CallEnded => "call has ended",
+            Self::IceTooLarge => "ICE candidate is too large",
+            Self::OnlyCallerCanOffer => "only the caller can send an offer",
+            Self::OfferAlreadySent => "offer already sent",
+            Self::OnlyCalleeCanAnswerSdp => "only the callee can send an answer",
+            Self::AnswerBeforeAnswered => "answer before the call was answered",
+            Self::AnswerAlreadySent => "answer already sent",
+            Self::SdpTooLarge => "SDP body is too large",
+        }
+    }
+
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::UnknownEndpoint => "intercom.error.unknown_endpoint",
+            Self::EndpointKindMismatch => "intercom.error.endpoint_kind_mismatch",
+            Self::CalleeRequired => "intercom.error.callee_required",
+            Self::SameEndpoint => "intercom.error.same_endpoint",
+            Self::IdempotencyConflict => "intercom.error.idempotency_conflict",
+            Self::IdempotencyOtherCall => "intercom.error.idempotency_other_call",
+            Self::UnknownCallee => "intercom.error.unknown_callee",
+            Self::CalleeOffline => "intercom.error.callee_offline",
+            Self::Busy => "intercom.error.busy",
+            Self::OnlyCalleeCanAnswer => "intercom.error.only_callee_can_answer",
+            Self::CallNotRinging => "intercom.error.call_not_ringing",
+            Self::UnknownCall => "intercom.error.unknown_call",
+            Self::NotParticipant => "intercom.error.not_participant",
+            Self::CallEnded => "intercom.error.call_ended",
+            Self::IceTooLarge => "intercom.error.ice_too_large",
+            Self::OnlyCallerCanOffer => "intercom.error.only_caller_can_offer",
+            Self::OfferAlreadySent => "intercom.error.offer_already_sent",
+            Self::OnlyCalleeCanAnswerSdp => "intercom.error.only_callee_can_answer_sdp",
+            Self::AnswerBeforeAnswered => "intercom.error.answer_before_answered",
+            Self::AnswerAlreadySent => "intercom.error.answer_already_sent",
+            Self::SdpTooLarge => "intercom.error.sdp_too_large",
+        }
     }
 }
 
@@ -320,12 +413,9 @@ impl Intercom {
         let state = inner
             .endpoints
             .get_mut(&identity.endpoint_id)
-            .ok_or_else(|| DomainError::new(ErrorKind::PermissionDenied, "unknown endpoint"))?;
+            .ok_or(DomainError::UnknownEndpoint)?;
         if state.info.kind != identity.kind {
-            return Err(DomainError::new(
-                ErrorKind::PermissionDenied,
-                "endpoint kind does not match the token",
-            ));
+            return Err(DomainError::EndpointKindMismatch);
         }
         if !display_name.trim().is_empty() {
             display_name.trim().clone_into(&mut state.info.display_name);
@@ -359,29 +449,21 @@ impl Intercom {
 
         let callee_id = callee_endpoint_id.trim();
         if callee_id.is_empty() {
-            return Err(DomainError::new(
-                ErrorKind::InvalidArgument,
-                "callee_endpoint_id is required",
-            ));
+            return Err(DomainError::CalleeRequired);
         }
         if callee_id == actor.endpoint_id {
-            return Err(DomainError::new(
-                ErrorKind::InvalidArgument,
-                "caller and callee are the same endpoint",
-            ));
+            return Err(DomainError::SameEndpoint);
         }
         let key = idempotency_key.trim();
         if !key.is_empty()
             && let Some(existing_id) = inner.idempotency.get(key).cloned()
         {
-            let existing = inner.calls.get(&existing_id).ok_or_else(|| {
-                DomainError::new(ErrorKind::AlreadyExists, "idempotency conflict")
-            })?;
+            let existing = inner
+                .calls
+                .get(&existing_id)
+                .ok_or(DomainError::IdempotencyConflict)?;
             if existing.callee_id != callee_id || existing.caller_id != actor.endpoint_id {
-                return Err(DomainError::new(
-                    ErrorKind::AlreadyExists,
-                    "idempotency key belongs to another call",
-                ));
+                return Err(DomainError::IdempotencyOtherCall);
             }
             return Ok(call_view(existing, &inner.endpoints));
         }
@@ -389,17 +471,14 @@ impl Intercom {
         let callee = inner
             .endpoints
             .get(callee_id)
-            .ok_or_else(|| DomainError::new(ErrorKind::NotFound, "unknown callee"))?;
+            .ok_or(DomainError::UnknownCallee)?;
         if !callee.info.online {
-            return Err(DomainError::new(
-                ErrorKind::Unavailable,
-                "callee is offline",
-            ));
+            return Err(DomainError::CalleeOffline);
         }
         if live_call_for(&inner, &actor.endpoint_id).is_some()
             || live_call_for(&inner, callee_id).is_some()
         {
-            return Err(DomainError::new(ErrorKind::FailedPrecondition, "busy"));
+            return Err(DomainError::Busy);
         }
 
         let record = CallRecord {
@@ -440,16 +519,10 @@ impl Intercom {
         let previous = {
             let record = live_call_mut(&mut inner, call_id)?;
             if record.callee_id != actor.endpoint_id {
-                return Err(DomainError::new(
-                    ErrorKind::PermissionDenied,
-                    "only the callee can answer",
-                ));
+                return Err(DomainError::OnlyCalleeCanAnswer);
             }
             if record.state != CallState::Ringing {
-                return Err(DomainError::new(
-                    ErrorKind::FailedPrecondition,
-                    "call is not ringing",
-                ));
+                return Err(DomainError::CallNotRinging);
             }
             let previous = record.state;
             record.state = CallState::Connecting;
@@ -473,15 +546,9 @@ impl Intercom {
     ) -> Result<Call, DomainError> {
         let now = self.now_unix();
         let mut inner = self.lock();
-        let record = inner
-            .calls
-            .get(call_id)
-            .ok_or_else(|| DomainError::new(ErrorKind::NotFound, "unknown call"))?;
+        let record = inner.calls.get(call_id).ok_or(DomainError::UnknownCall)?;
         if !is_participant(record, &actor.endpoint_id) {
-            return Err(DomainError::new(
-                ErrorKind::PermissionDenied,
-                "not a participant of this call",
-            ));
+            return Err(DomainError::NotParticipant);
         }
         if !record.state.is_live() {
             return Ok(call_view(record, &inner.endpoints));
@@ -511,15 +578,9 @@ impl Intercom {
 
     pub fn get_call(&self, actor: &Identity, call_id: &str) -> Result<Call, DomainError> {
         let inner = self.lock();
-        let record = inner
-            .calls
-            .get(call_id)
-            .ok_or_else(|| DomainError::new(ErrorKind::NotFound, "unknown call"))?;
+        let record = inner.calls.get(call_id).ok_or(DomainError::UnknownCall)?;
         if !is_participant(record, &actor.endpoint_id) {
-            return Err(DomainError::new(
-                ErrorKind::PermissionDenied,
-                "not a participant of this call",
-            ));
+            return Err(DomainError::NotParticipant);
         }
         Ok(call_view(record, &inner.endpoints))
     }
@@ -533,21 +594,12 @@ impl Intercom {
         let now = self.now_unix();
         let mut inner = self.lock();
         let previous_state = {
-            let record = inner
-                .calls
-                .get(call_id)
-                .ok_or_else(|| DomainError::new(ErrorKind::NotFound, "unknown call"))?;
+            let record = inner.calls.get(call_id).ok_or(DomainError::UnknownCall)?;
             if !is_participant(record, &actor.endpoint_id) {
-                return Err(DomainError::new(
-                    ErrorKind::PermissionDenied,
-                    "not a participant of this call",
-                ));
+                return Err(DomainError::NotParticipant);
             }
             if !record.state.is_live() {
-                return Err(DomainError::new(
-                    ErrorKind::FailedPrecondition,
-                    "call has ended",
-                ));
+                return Err(DomainError::CallEnded);
             }
             record.state
         };
@@ -564,10 +616,7 @@ impl Intercom {
         if let Signal::IceCandidate(candidate) = signal
             && (candidate.candidate.len() > 8 * 1024 || candidate.sdp_mid.len() > 256)
         {
-            return Err(DomainError::new(
-                ErrorKind::InvalidArgument,
-                "ICE candidate is too large",
-            ));
+            return Err(DomainError::IceTooLarge);
         }
         let became_active = match signal {
             Signal::Sdp(sdp) => {
@@ -612,12 +661,9 @@ impl Intercom {
         let state = inner
             .endpoints
             .get_mut(&identity.endpoint_id)
-            .ok_or_else(|| DomainError::new(ErrorKind::PermissionDenied, "unknown endpoint"))?;
+            .ok_or(DomainError::UnknownEndpoint)?;
         if state.info.kind != identity.kind {
-            return Err(DomainError::new(
-                ErrorKind::PermissionDenied,
-                "endpoint kind does not match the token",
-            ));
+            return Err(DomainError::EndpointKindMismatch);
         }
         let receiver = state.events.subscribe();
         state.online = state.online.saturating_add(1);
@@ -798,51 +844,30 @@ fn validate_sdp(
     actor: &Identity,
     sdp: &SdpSignal,
 ) -> Result<(), DomainError> {
-    let record = inner
-        .calls
-        .get(call_id)
-        .ok_or_else(|| DomainError::new(ErrorKind::NotFound, "unknown call"))?;
+    let record = inner.calls.get(call_id).ok_or(DomainError::UnknownCall)?;
     match sdp.kind {
         SdpType::Offer => {
             if record.caller_id != actor.endpoint_id {
-                return Err(DomainError::new(
-                    ErrorKind::PermissionDenied,
-                    "only the caller can send an offer",
-                ));
+                return Err(DomainError::OnlyCallerCanOffer);
             }
             if record.offer_seen {
-                return Err(DomainError::new(
-                    ErrorKind::FailedPrecondition,
-                    "offer already sent",
-                ));
+                return Err(DomainError::OfferAlreadySent);
             }
         }
         SdpType::Answer => {
             if record.callee_id != actor.endpoint_id {
-                return Err(DomainError::new(
-                    ErrorKind::PermissionDenied,
-                    "only the callee can send an answer",
-                ));
+                return Err(DomainError::OnlyCalleeCanAnswerSdp);
             }
             if record.state == CallState::Ringing {
-                return Err(DomainError::new(
-                    ErrorKind::FailedPrecondition,
-                    "answer before the call was answered",
-                ));
+                return Err(DomainError::AnswerBeforeAnswered);
             }
             if record.answer_seen {
-                return Err(DomainError::new(
-                    ErrorKind::FailedPrecondition,
-                    "answer already sent",
-                ));
+                return Err(DomainError::AnswerAlreadySent);
             }
         }
     }
     if sdp.sdp.len() > 256 * 1024 {
-        return Err(DomainError::new(
-            ErrorKind::InvalidArgument,
-            "SDP body is too large",
-        ));
+        return Err(DomainError::SdpTooLarge);
     }
     Ok(())
 }
@@ -912,12 +937,9 @@ fn live_call_mut<'a>(
     let record = inner
         .calls
         .get_mut(call_id)
-        .ok_or_else(|| DomainError::new(ErrorKind::NotFound, "unknown call"))?;
+        .ok_or(DomainError::UnknownCall)?;
     if !record.state.is_live() {
-        return Err(DomainError::new(
-            ErrorKind::FailedPrecondition,
-            "call has ended",
-        ));
+        return Err(DomainError::CallEnded);
     }
     Ok(record)
 }
@@ -1182,8 +1204,8 @@ mod tests {
             .intercom
             .start_call(&h.phone, "station", "")
             .expect_err("busy");
-        assert_eq!(error.kind, ErrorKind::FailedPrecondition);
-        assert_eq!(error.message, "busy");
+        assert_eq!(error.kind(), ErrorKind::FailedPrecondition);
+        assert_eq!(error.message(), "busy");
         h.intercom
             .hangup(&h.phone, &call.id, EndReason::Unspecified)
             .expect("hangup");
@@ -1227,19 +1249,19 @@ mod tests {
             .intercom
             .start_call(&h.phone, "phone", "")
             .expect_err("self call");
-        assert_eq!(error.kind, ErrorKind::InvalidArgument);
+        assert_eq!(error.kind(), ErrorKind::InvalidArgument);
 
         let error = h
             .intercom
             .start_call(&h.phone, "station", "")
             .expect_err("offline");
-        assert_eq!(error.kind, ErrorKind::Unavailable);
+        assert_eq!(error.kind(), ErrorKind::Unavailable);
 
         let error = h
             .intercom
             .start_call(&h.phone, "unknown", "")
             .expect_err("unknown");
-        assert_eq!(error.kind, ErrorKind::NotFound);
+        assert_eq!(error.kind(), ErrorKind::NotFound);
     }
 
     #[test]
@@ -1255,7 +1277,7 @@ mod tests {
             .intercom
             .answer(&h.phone, &call.id)
             .expect_err("caller answer");
-        assert_eq!(error.kind, ErrorKind::PermissionDenied);
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
 
         let error = h
             .intercom
@@ -1268,7 +1290,7 @@ mod tests {
                 }),
             )
             .expect_err("callee offer");
-        assert_eq!(error.kind, ErrorKind::PermissionDenied);
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
 
         let delivered = h
             .intercom
@@ -1376,7 +1398,7 @@ mod tests {
             .intercom
             .start_call(&h2.station, "phone", "k")
             .expect_err("conflict");
-        assert_eq!(error.kind, ErrorKind::AlreadyExists);
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
     }
 
     #[test]

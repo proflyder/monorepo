@@ -34,6 +34,7 @@ enum class VpnProfileProblem {
     LIMIT,
     UNAVAILABLE,
     SERVER,
+    KEY,
 }
 
 sealed interface VpnProfileState {
@@ -89,6 +90,9 @@ sealed interface VpnConnection {
 val VpnConnection.isActive: Boolean
     get() = this is VpnConnection.Connecting || this is VpnConnection.Connected
 
+val VpnConnection.canDisconnect: Boolean
+    get() = isActive || this is VpnConnection.FallbackRequired
+
 interface VpnSettingsStore {
     val settings: StateFlow<VpnSettings?>
 
@@ -109,6 +113,8 @@ interface VpnProfiles {
     val state: StateFlow<VpnProfileState>
 
     suspend fun ensure(): VpnProfile?
+
+    suspend fun refresh(): Boolean
 
     suspend fun reissue(): Boolean
 

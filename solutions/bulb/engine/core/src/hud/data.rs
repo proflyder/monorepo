@@ -27,7 +27,6 @@ pub struct Host {
     pub mem: Option<f64>,
     pub disk: Option<f64>,
     pub temp: Option<f64>,
-    pub uptime: Option<f64>,
     pub mem_used: Option<f64>,
     pub mem_total: Option<f64>,
     pub disk_used: Option<f64>,

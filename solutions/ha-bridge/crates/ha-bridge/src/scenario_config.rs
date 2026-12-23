@@ -5,13 +5,12 @@ use home_config::parse_go_duration;
 use home_secret::Token;
 use thiserror::Error;
 
+use crate::catalog::StationEntities;
 use crate::config::{base_url, bool_value, non_empty, token};
 
 pub const DEFAULT_QUEUE: &str = "scenario";
-pub const DEFAULT_TIMEZONE: &str = "Asia/Almaty";
 const DEFAULT_LEASE_SECONDS: i32 = 3600;
 const DEFAULT_BATCH_SIZE: i32 = 10;
-const DEFAULT_MAX_ATTEMPTS: i32 = 10;
 
 #[derive(Clone)]
 pub struct ScenarioConfig {
@@ -26,13 +25,13 @@ pub struct ScenarioConfig {
     pub execute: bool,
     pub batch_size: i32,
     pub lease_seconds: i32,
-    pub max_attempts: i32,
     pub poll_interval: Duration,
     pub max_backoff: Duration,
     pub ha_timeout: Duration,
     pub scheduler_timeout: Duration,
     pub catalog_ttl: Duration,
     pub timezone: String,
+    pub station: StationEntities,
     pub ledger_path: Option<PathBuf>,
 }
 
@@ -47,7 +46,6 @@ impl std::fmt::Debug for ScenarioConfig {
             .field("execute", &self.execute)
             .field("batch_size", &self.batch_size)
             .field("lease_seconds", &self.lease_seconds)
-            .field("max_attempts", &self.max_attempts)
             .field("poll_interval", &self.poll_interval)
             .field("max_backoff", &self.max_backoff)
             .field("ha_timeout", &self.ha_timeout)
@@ -80,6 +78,7 @@ impl ScenarioConfig {
             scenario_label: "scenario".to_owned(),
             profile_label: "voice_profile".to_owned(),
             exclude: Vec::new(),
+            station: self.station.clone(),
         }
     }
 
@@ -132,8 +131,10 @@ impl ScenarioConfig {
         let execute = bool_value(getenv, "SCENARIO_EXECUTE", false)
             .map_err(|error| scenario_error(&error))?;
 
-        let timezone =
-            non_empty(getenv("SCENARIO_TIMEZONE")).unwrap_or_else(|| DEFAULT_TIMEZONE.to_owned());
+        let timezone = non_empty(getenv("SCENARIO_TIMEZONE")).ok_or_else(|| {
+            ScenarioConfigError::Invalid("SCENARIO_TIMEZONE is required".to_owned())
+        })?;
+        let station = StationEntities::load(getenv).map_err(ScenarioConfigError::Invalid)?;
         if jiff::tz::TimeZone::get(&timezone).is_err() {
             return Err(ScenarioConfigError::Invalid(
                 "SCENARIO_TIMEZONE must be an IANA timezone".to_owned(),
@@ -169,11 +170,9 @@ impl ScenarioConfig {
 
         let mut batch_size = DEFAULT_BATCH_SIZE;
         let mut lease_seconds = DEFAULT_LEASE_SECONDS;
-        let mut max_attempts = DEFAULT_MAX_ATTEMPTS;
         for (target, name) in [
             (&mut batch_size, "SCENARIO_BATCH_SIZE"),
             (&mut lease_seconds, "SCENARIO_LEASE_SECONDS"),
-            (&mut max_attempts, "SCENARIO_MAX_ATTEMPTS"),
         ] {
             if let Some(raw) = non_empty(getenv(name)) {
                 let value = raw.parse::<i32>().map_err(|_| {
@@ -192,11 +191,6 @@ impl ScenarioConfig {
                 "SCENARIO_LEASE_SECONDS must be within 1..86400".to_owned(),
             ));
         }
-        if !(1..=1000).contains(&max_attempts) {
-            return Err(ScenarioConfigError::Invalid(
-                "SCENARIO_MAX_ATTEMPTS must be within 1..1000".to_owned(),
-            ));
-        }
 
         Ok(Self {
             ha_url,
@@ -210,13 +204,13 @@ impl ScenarioConfig {
             execute,
             batch_size,
             lease_seconds,
-            max_attempts,
             poll_interval,
             max_backoff,
             ha_timeout,
             scheduler_timeout,
             catalog_ttl,
             timezone,
+            station,
             ledger_path,
         })
     }
@@ -274,6 +268,7 @@ mod tests {
             ),
             ("SCHEDULER_SERVICE_TOKEN", "s"),
             ("SCENARIO_CONSUMER_ID", "ha-scenario-home"),
+            ("SCENARIO_TIMEZONE", "Asia/Almaty"),
         ]
     }
 
@@ -287,7 +282,6 @@ mod tests {
         assert_eq!(config.scheduler_url, "http://192.0.2.27:8098");
         assert_eq!(config.batch_size, 10);
         assert_eq!(config.lease_seconds, 3600);
-        assert_eq!(config.max_attempts, 10);
         assert_eq!(config.poll_interval, Duration::from_millis(500));
         assert_eq!(config.catalog_ttl, Duration::from_secs(3));
         assert_eq!(config.ledger_path, None);
@@ -304,6 +298,7 @@ mod tests {
             ("bad consumer", "SCENARIO_CONSUMER_ID", Some("a b")),
             ("bad execute", "SCENARIO_EXECUTE", Some("maybe")),
             ("bad timezone", "SCENARIO_TIMEZONE", Some("Mars/Olympus")),
+            ("no timezone", "SCENARIO_TIMEZONE", None),
             ("bad lease", "SCENARIO_LEASE_SECONDS", Some("0")),
             ("bad batch", "SCENARIO_BATCH_SIZE", Some("201")),
             ("creds in url", "HA_URL", Some("http://u:p@host")),
@@ -323,6 +318,7 @@ mod tests {
     fn execute_and_timezone_are_configurable() {
         let mut values = base();
         values.push(("SCENARIO_EXECUTE", "true"));
+        values.retain(|(key, _)| *key != "SCENARIO_TIMEZONE");
         values.push(("SCENARIO_TIMEZONE", "Europe/Berlin"));
         values.push(("SCENARIO_LEDGER_PATH", "/data/scenario-ledger.json"));
         let config = ScenarioConfig::load_from(&env(&values), &no_file).expect("load");

@@ -3,13 +3,18 @@ package dev.proflyder.home.core.access
 import dev.proflyder.home.core.config.ConnectionSettingsStore
 import dev.proflyder.home.core.data.SyncSignal
 import dev.proflyder.home.core.data.SyncSignals
+import dev.proflyder.home.core.model.AppAccess
 import dev.proflyder.home.core.model.Clock
 import dev.proflyder.home.core.model.Outcome
+import dev.proflyder.home.core.model.RemoteFailure
+import dev.proflyder.home.core.model.isAmbiguousRetryable
 import dev.proflyder.home.core.network.AccessApi
 import dev.proflyder.home.core.network.ModuleForbiddenSink
 import dev.proflyder.home.core.operation.suspendRunCatching
 import dev.proflyder.home.core.runtime.AppActivation
+import dev.proflyder.home.core.runtime.AppForeground
 import dev.proflyder.home.core.runtime.AppStartable
+import dev.proflyder.home.core.runtime.Backoff
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.ContributesIntoSet
@@ -21,12 +26,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -47,6 +54,7 @@ class AppAccessSession(
     private val settings: ConnectionSettingsStore,
     private val signals: SyncSignals,
     private val activation: AppActivation,
+    private val foreground: AppForeground,
     private val clock: Clock,
     private val scope: CoroutineScope,
 ) : AppAccessSource, AccessRefresher, AppStartable, ModuleForbiddenSink {
@@ -56,6 +64,10 @@ class AppAccessSession(
     private val lastForbiddenNanos = AtomicLong(NEVER)
     @Volatile
     private var job: Job? = null
+    @Volatile
+    private var retry: Job? = null
+    private val failures = AtomicLong(0)
+    private val backoff = Backoff()
 
     override val state: StateFlow<AppAccessState> = mutableState.asStateFlow()
 
@@ -68,6 +80,7 @@ class AppAccessSession(
 
     private fun observe() {
         observeTokenChanges()
+        observeEndpointChanges()
         refresh()
         signals.signals
             .filterIsInstance<SyncSignal.Stale>()
@@ -99,20 +112,64 @@ class AppAccessSession(
             .launchIn(scope)
     }
 
+    private fun observeEndpointChanges() {
+        settings.config
+            .map { it.endpoint }
+            .distinctUntilChanged()
+            .drop(1)
+            .onEach { onEndpointChanged() }
+            .launchIn(scope)
+    }
+
+    private fun onEndpointChanged() {
+        forgetRequests()
+        if (settings.config.value.bearerToken != null) refresh()
+    }
+
     private fun onTokenChanged(token: String?) {
+        forgetRequests()
+        mutableState.value = AppAccessState.Unknown
+        if (token != null) refresh()
+    }
+
+    private fun forgetRequests() {
         generation.incrementAndGet()
         lastForbiddenNanos.set(NEVER)
+        failures.set(0)
+        retry?.cancel()
         job?.cancel()
         job = null
         loading.set(false)
-        mutableState.value = AppAccessState.Unknown
-        if (token != null) refresh()
     }
 
     private suspend fun load(loadGeneration: Int) {
         val outcome = suspendRunCatching { api.me() }.getOrNull()
         if (loadGeneration != generation.get()) return
-        if (outcome is Outcome.Success) mutableState.value = AppAccessState.Ready(outcome.value)
+        when (outcome) {
+            is Outcome.Success -> loaded(outcome.value)
+            is Outcome.Failure -> failed(outcome.failure)
+            null -> retryLater()
+        }
+    }
+
+    private fun loaded(access: AppAccess) {
+        failures.set(0)
+        retry?.cancel()
+        mutableState.value = AppAccessState.Ready(access)
+    }
+
+    private fun failed(failure: RemoteFailure) {
+        if (failure.isAmbiguousRetryable()) retryLater()
+    }
+
+    private fun retryLater() {
+        if (mutableState.value != AppAccessState.Unknown) return
+        retry?.cancel()
+        retry = scope.launch {
+            delay(backoff.delayFor(failures.getAndIncrement()))
+            foreground.state.first { it.foreground }
+            refresh()
+        }
     }
 
     private companion object {

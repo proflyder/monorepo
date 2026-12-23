@@ -44,6 +44,7 @@ class MainActivity :
     private lateinit var binding: ActivityMainBinding
     private lateinit var tabs: BottomTabs
     private lateinit var chromeSizes: ChromeSizes
+    private lateinit var links: PendingLinks
 
     @Inject
     internal lateinit var features: FeatureRegistry
@@ -99,7 +100,8 @@ class MainActivity :
         attachContributions()
         onBackPressedDispatcher.addCallback(this) { if (!router.back()) finish() }
         overlayContributions.sortedBy { it.order }.forEach { it.attach(this, binding.overlaySlot) }
-        deepLinks.open(intent, router)
+        links = PendingLinks(deepLinks, access, router, lifecycleScope)
+        if (savedInstanceState == null) links.open(intent) else links.restore(savedInstanceState)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 combine(router.chrome, access.state, ::render).collect { }
@@ -131,11 +133,12 @@ class MainActivity :
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        deepLinks.open(intent, router)
+        links.open(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         router.onHostSaveState(outState)
+        links.save(outState)
         super.onSaveInstanceState(outState)
     }
 

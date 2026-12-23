@@ -10,6 +10,7 @@ pub mod health;
 pub mod limiter;
 pub mod openbao;
 pub mod path;
+pub mod revocation;
 pub mod stepup;
 
 pub use app::VERSION;

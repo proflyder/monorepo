@@ -62,7 +62,7 @@ class PagedListTest {
         val source = FakeSource(
             Outcome.Success(Page(first, "20")),
             Outcome.Success(Page(second, null)),
-            Outcome.Success(Page(listOf(Row("fresh")) + first.map { it.copy(read = true) }, null)),
+            Outcome.Success(Page(listOf(Row("fresh")) + first.map { it.copy(read = true) }, "20")),
         )
         val list = list(source)
         list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
@@ -78,6 +78,45 @@ class PagedListTest {
         assertEquals("fresh", items.first().key)
         assertTrue(items.first { it.key == "n-1" }.read)
         assertEquals("n-40", items.last().key)
+    }
+
+    @Test
+    fun aRefreshDuringAReloadRunsAfterItAndReplacesTheList() = runTest {
+        val source = FakeSource(
+            Outcome.Success(Page(rows("a", "b"), null)),
+            Outcome.Success(Page(rows("a", "b"), null)),
+            Outcome.Success(Page(emptyList(), null)),
+        )
+        val list = list(source)
+        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        advanceUntilIdle()
+
+        list.dispatch(PagingAction.Reload)
+        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Reload)
+        advanceUntilIdle()
+
+        assertEquals(3, source.requests.size)
+        assertTrue(list.state.value.isEmpty)
+        assertEquals(LoadState.End, list.state.value.refresh)
+    }
+
+    @Test
+    fun aReloadDuringLoadMoreRunsAfterIt() = runTest {
+        val source = FakeSource(
+            Outcome.Success(Page(rows("a"), "next")),
+            Outcome.Success(Page(rows("b"), null)),
+            Outcome.Success(Page(rows("fresh", "a"), "next")),
+        )
+        val list = list(source)
+        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        advanceUntilIdle()
+
+        list.dispatch(PagingAction.LoadMore)
+        list.dispatch(PagingAction.Reload)
+        advanceUntilIdle()
+
+        assertEquals(listOf("fresh", "a", "b"), list.state.value.items.map { it.key })
     }
 
     @Test

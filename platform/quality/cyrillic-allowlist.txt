@@ -147,7 +147,7 @@ projects/mobile/android/features/access/impl/src/main/res/layout/item_access_tok
 projects/mobile/android/features/access/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
 projects/mobile/android/features/access/impl/src/test/kotlin/dev/proflyder/home/feature/access/AccessFragmentTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/access/impl/src/test/kotlin/dev/proflyder/home/feature/access/AccessViewModelTest.kt  tests asserting Russian Android UI behaviour
-projects/mobile/android/features/access/impl/src/test/kotlin/dev/proflyder/home/feature/access/RemoteAccessRepositoryTest.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/access/impl/src/test/kotlin/dev/proflyder/home/feature/access/StoreAccessRepositoryTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/access/impl/src/test/kotlin/dev/proflyder/home/feature/access/presentation/AccessScreenshotTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/alarms/api/src/test/kotlin/dev/proflyder/home/feature/alarms/AlarmLabelTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/alarms/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
@@ -195,7 +195,7 @@ projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home
 projects/mobile/android/features/control/impl/src/test/resources/fixtures/control_speak_payload.json  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/music/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
 projects/mobile/android/features/push/impl/src/main/res/values-ru/strings.xml  Android UI strings shown to Russian users
-projects/mobile/android/features/push/impl/src/test/kotlin/dev/proflyder/home/feature/push/AllPushImplTests.kt  tests asserting Russian Android UI behaviour
+projects/mobile/android/features/push/impl/src/test/kotlin/dev/proflyder/home/feature/push/PushPayloadsTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/push/impl/src/test/kotlin/dev/proflyder/home/feature/push/PushChannelsTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/push/impl/src/test/kotlin/dev/proflyder/home/feature/push/PushFixtures.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/push/impl/src/test/kotlin/dev/proflyder/home/feature/push/PushRegistrationTests.kt  tests asserting Russian Android UI behaviour
@@ -328,7 +328,6 @@ solutions/currency-bot/crates/currency-bot/src/pipeline.rs  Telegram currency me
 solutions/currency-bot/testdata/contract/api_render.json  fixtures of the Russian Telegram currency message
 solutions/currency-bot/testdata/contract/api_trigger_success.json  fixtures of the Russian Telegram currency message
 solutions/currency-bot/testdata/vectors/format.json  fixtures of the Russian Telegram currency message
-solutions/ha-bridge/crates/ha-bridge/src/bridge.rs  HA entity/area names and spoken text in Russian
 solutions/ha-bridge/crates/ha-bridge/src/catalog/light.rs  HA entity/area names and spoken text in Russian
 solutions/ha-bridge/crates/ha-bridge/src/catalog/mod.rs  HA entity/area names and spoken text in Russian
 solutions/ha-bridge/crates/ha-bridge/src/catalog_api.rs  HA entity/area names and spoken text in Russian

@@ -68,23 +68,12 @@ class FindPhoneService : Service() {
     companion object {
         const val ACTION_START: String = "dev.proflyder.home.push.FIND_START"
         const val ACTION_STOP: String = "dev.proflyder.home.push.FIND_STOP"
-        const val ACTION_REFRESH: String = "dev.proflyder.home.push.FIND_REFRESH"
         const val EXTRA_REASON: String = "dev.proflyder.home.push.extra.REASON"
 
         fun startIntent(context: Context, reason: String): Intent =
             Intent(context, FindPhoneService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_REASON, reason)
-
-        fun refresh(context: Context, reason: String) {
-            runCatching {
-                context.startService(
-                    Intent(context, FindPhoneService::class.java)
-                        .setAction(ACTION_REFRESH)
-                        .putExtra(EXTRA_REASON, reason),
-                )
-            }
-        }
 
         fun stopIntent(context: Context): Intent =
             Intent(context, FindPhoneService::class.java).setAction(ACTION_STOP)

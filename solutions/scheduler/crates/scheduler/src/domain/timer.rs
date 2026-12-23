@@ -44,16 +44,6 @@ impl TimerState {
     pub fn lowercase_name(self) -> String {
         self.name().to_ascii_lowercase()
     }
-
-    #[must_use]
-    pub const fn is_active(self) -> bool {
-        matches!(self, Self::Running | Self::Paused)
-    }
-
-    #[must_use]
-    pub const fn is_finished(self) -> bool {
-        matches!(self, Self::Fired | Self::Cancelled)
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

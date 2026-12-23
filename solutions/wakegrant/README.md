@@ -41,11 +41,14 @@ the same purpose, and a new grant replaces the previous one only within
 
 On `/v1/claim`, omitting `purpose` keeps the v1 format byte for byte (logon).
 An explicit `purpose` appends it as the last MAC line, and `waitSeconds`
-(1..25) turns the claim into a long-poll for that purpose. At most 2 waits per
-machine may be outstanding; the next one gets `429`.
+(1..25) turns the claim into a long-poll for that purpose. The service holds one
+wait per `(machine, purpose)`: a newer one replaces the older, which gets
+`granted:false` at once.
 
-Challenge and claim are each limited to 60/min per machine and per source IP,
-answered as `429`; each long-poll claim counts once, so one wait per ~25 s fits easily.
+Challenge and claim are each limited to 60/min per source IP. Claims also have
+a budget of 60/min per machine, charged only after the MAC is verified. Over the
+limit the answer is `429`; each long-poll claim counts once, so one wait per
+~25 s fits easily.
 
 The service is transport-agnostic: run it behind HTTPS or a private network
 without protocol changes. It contains no project-specific endpoint or secret.
@@ -79,10 +82,10 @@ decode to exactly 32 bytes; otherwise the process refuses to start.
   orders it, so a forged request burns the nonce and replays always fail.
 - Concurrent claims for the same `(machine, purpose)` race on a single
   `UPDATE ... RETURNING` statement; exactly one wins.
-- Long-poll waiting is per `(machine, purpose)` and capped at 2 waits per
-  machine. A grant creation broadcasts to that queue after the SQLite commit;
-  the waiter re-reads the store, so a grant created between the first lookup
-  and registering cannot be missed. Server shutdown or client disconnect ends
+- Long-poll waiting is per `(machine, purpose)`. A provider that stops leaves its
+  request open, so the newest wait is the only one that may take a grant. The
+  waiter registers before it reads the store and a grant wakes it after the
+  SQLite commit, so a grant created in between is not missed. Server shutdown or client disconnect ends
   the wait with no MAC (fail-closed).
 - The request timeout is 40 s so the 25 s long-poll is never cut off.
 - Structured JSON logs contain only `machine`, `outcome` and `grantId`. Nonces,
@@ -103,7 +106,7 @@ bazel test //solutions/wakegrant/... //packages/rust/...
 Covered: both PROTOCOL.md test vectors and the golden HTTP fixtures in
 `testdata/contract/` (replayed by `home-contracttest`), the full issue →
 challenge → claim flow, purpose isolation, nonce replay and expiry, rate
-limiting, waiter cap and machines-file parsing.
+limiting, waiter replacement and machines-file parsing.
 
 Deployment lives in
 [`projects/home/kubernetes/wakegrant`](../../projects/home/kubernetes/wakegrant).

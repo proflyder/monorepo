@@ -1,7 +1,7 @@
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use home_ha::ErrorKind;
 use home_worker::{Event, Handler, Outcome, Source};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -9,6 +9,10 @@ use serde_json::{Map, Value};
 use crate::catalog::{self, Catalog, Params, ServiceCall};
 use crate::control_config::ControlConfig;
 use crate::discovery::CatalogSource;
+use crate::ha_call;
+use crate::json_store::{Clock, system_clock};
+
+const COMMAND_TTL_SECONDS: i64 = 120;
 
 pub trait ControlHa: Send + Sync {
     fn call_service(
@@ -48,6 +52,14 @@ pub struct Control<H: ControlHa> {
     config: Arc<ControlConfig>,
     catalog: Arc<dyn CatalogSource>,
     ha: Arc<H>,
+    clock: Clock,
+    latest: Mutex<HashMap<String, Latest>>,
+}
+
+#[derive(Debug)]
+struct Latest {
+    event_id: String,
+    due_unix: i64,
 }
 
 impl<H: ControlHa> std::fmt::Debug for Control<H> {
@@ -66,10 +78,45 @@ impl<H: ControlHa> Control<H> {
             config,
             catalog,
             ha,
+            clock: system_clock(),
+            latest: Mutex::new(HashMap::new()),
         }
     }
 
-    fn plan(&self, event: &Event, catalog: &Catalog) -> Result<(ServiceCall, String), PlanError> {
+    #[must_use]
+    pub fn with_clock(mut self, clock: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
+        self.clock = Arc::new(clock);
+        self
+    }
+
+    fn outdated(&self, event: &Event, command: &Command) -> Option<&'static str> {
+        let oldest = (self.clock)() - COMMAND_TTL_SECONDS;
+        if event.due_unix < oldest {
+            return Some("command expired");
+        }
+        if command.action == catalog::ACTION_SPEAK {
+            return None;
+        }
+        let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
+        latest.retain(|_, seen| seen.due_unix >= oldest);
+        if latest
+            .get(&command.entry)
+            .is_some_and(|seen| seen.event_id != event.id && seen.due_unix >= event.due_unix)
+            && event.attempts > 1
+        {
+            return Some("a newer command replaced this one");
+        }
+        latest.insert(
+            command.entry.clone(),
+            Latest {
+                event_id: event.id.clone(),
+                due_unix: event.due_unix,
+            },
+        );
+        None
+    }
+
+    fn command(&self, event: &Event) -> Result<Command, PlanError> {
         if !event.queue.is_empty() && event.queue != self.config.queue {
             return Err(PlanError::Queue {
                 actual: event.queue.clone(),
@@ -82,76 +129,42 @@ impl<H: ControlHa> Control<H> {
                 task_type: event.task_type.clone(),
             });
         }
-        let command: Command =
-            serde_json::from_str(&event.payload).map_err(|_| PlanError::Payload)?;
-        let entry = catalog
-            .lookup(&command.entry)
-            .ok_or_else(|| PlanError::Entry {
-                entry: detail(&command.entry),
-            })?;
-        let call = entry
-            .resolve(&command.action, &command.params)
-            .map_err(PlanError::Resolve)?;
-        Ok((call, entry.id.clone()))
+        serde_json::from_str(&event.payload).map_err(|_| PlanError::Payload)
     }
 
     async fn run_event(&self, event: &Event) -> Outcome {
-        let snapshot = match self.catalog.get().await {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                tracing::warn!(
-                    attempts = event.attempts,
-                    %error,
-                    "catalog unavailable; leaving event for retry"
-                );
-                if event.attempts >= self.config.max_attempts {
-                    return Outcome::Failed("home assistant unreachable repeatedly".to_owned());
-                }
-                return Outcome::Retry;
-            }
+        let command = match self.command(event) {
+            Ok(command) => command,
+            Err(error) => return rejected(&error),
         };
-        let (call, entry_id) = match self.plan(event, &snapshot.catalog) {
+        if let Some(reason) = self.outdated(event, &command) {
+            tracing::info!(reason, attempts = event.attempts, "control command skipped");
+            return Outcome::Skipped(reason.to_owned());
+        }
+        let Ok(snapshot) = self.catalog.get().await else {
+            return ha_call::unavailable(event, "home assistant unreachable");
+        };
+        let (call, entry_id) = match resolve(&command, &snapshot.catalog) {
             Ok(plan) => plan,
-            Err(error) => {
-                tracing::warn!(reason = %error, "control command rejected");
-                return Outcome::Failed(error.to_string());
+            Err(_) if !snapshot.states_ok => {
+                return ha_call::unavailable(event, "home assistant unreachable");
             }
+            Err(error) => return rejected(&error),
         };
 
         if let Err(error) = self
             .ha
-            .call_service(&call.domain, &call.service, &call.entity, call.data)
+            .call_service(&call.domain, &call.service, &call.entity, call.data.clone())
             .await
         {
-            let status = error_status(&error);
-            let permanent = error.kind() == ErrorKind::Permanent;
-            let detail = ha_error_detail(&error);
-            if permanent && !matches!(status, Some(401 | 403)) {
-                tracing::error!(%error, entry = %entry_id, "home assistant rejected the call");
+            if !call.is_repeatable() && ha_call::may_have_run(&error) {
+                tracing::error!(%error, entry = %entry_id, "home assistant did not confirm the call");
                 return Outcome::Failed(format!(
-                    "home assistant rejected the call: {}",
-                    sanitize_detail(&detail)
+                    "home assistant did not confirm the call: {}",
+                    ha_call::detail(&error)
                 ));
             }
-            if event.attempts >= self.config.max_attempts {
-                tracing::error!(
-                    %error,
-                    entry = %entry_id,
-                    attempts = event.attempts,
-                    "home assistant call kept failing; failing the event"
-                );
-                return Outcome::Failed(format!(
-                    "home assistant call failed repeatedly: {}",
-                    sanitize_detail(&detail)
-                ));
-            }
-            tracing::warn!(
-                %error,
-                entry = %entry_id,
-                attempts = event.attempts,
-                "home assistant call failed; leaving event for retry"
-            );
-            return Outcome::Retry;
+            return ha_call::failure(&error, event);
         }
         tracing::info!(
             entry = %entry_id,
@@ -160,6 +173,23 @@ impl<H: ControlHa> Control<H> {
         );
         Outcome::Delivered(format!("home assistant accepted {entry_id}"))
     }
+}
+
+fn resolve(command: &Command, catalog: &Catalog) -> Result<(ServiceCall, String), PlanError> {
+    let entry = catalog
+        .lookup(&command.entry)
+        .ok_or_else(|| PlanError::Entry {
+            entry: ha_call::sanitize(&command.entry),
+        })?;
+    let call = entry
+        .resolve(&command.action, &command.params)
+        .map_err(PlanError::Resolve)?;
+    Ok((call, entry.id.clone()))
+}
+
+fn rejected(error: &PlanError) -> Outcome {
+    tracing::warn!(reason = %error, "control command rejected");
+    Outcome::Failed(error.to_string())
 }
 
 impl<H: ControlHa> Handler for Control<H> {
@@ -208,45 +238,6 @@ fn source_label(source: Source) -> &'static str {
     }
 }
 
-fn error_status(error: &home_ha::Error) -> Option<u16> {
-    match error {
-        home_ha::Error::Status { status, .. } => Some(*status),
-        _ => None,
-    }
-}
-
-fn ha_error_detail(error: &home_ha::Error) -> String {
-    match error {
-        home_ha::Error::Status { op, status, .. } => format!("{op}: status={status}"),
-        home_ha::Error::Transport { op, .. } => format!("{op}: request failed"),
-        home_ha::Error::Decode { op } => format!("{op}: invalid response"),
-        home_ha::Error::Invalid { op, detail } => format!("{op}: {detail}"),
-        home_ha::Error::Certificate { op } => format!("{op}: unusable CA"),
-        home_ha::Error::WebSocket { op } => format!("{op}: websocket failed"),
-    }
-}
-
-fn detail(text: &str) -> String {
-    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    truncate_chars(&joined, 200)
-}
-
-fn sanitize_detail(text: &str) -> String {
-    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    truncate_chars(&joined, 200)
-}
-
-fn truncate_chars(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text.to_owned();
-    }
-    let end = text
-        .char_indices()
-        .nth(limit)
-        .map_or(text.len(), |(index, _)| index);
-    text[..end].to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -255,7 +246,7 @@ mod tests {
     use home_worker::{Action, Event, Handler, Outcome, Source as EventSource};
     use serde_json::{Map, Value};
 
-    use super::{Control, ControlHa, detail};
+    use super::{Control, ControlHa};
     use crate::catalog::{Catalog, Light, LightInput, Raw, Rules, build};
     use crate::control_config::ControlConfig;
     use crate::discovery::{CatalogSource, DiscoveryError, Snapshot};
@@ -268,6 +259,7 @@ mod tests {
     struct FakeHa {
         calls: Calls,
         status: Option<u16>,
+        failures: Mutex<std::collections::VecDeque<u16>>,
     }
 
     impl ControlHa for FakeHa {
@@ -284,7 +276,8 @@ mod tests {
                 entity.to_owned(),
                 data,
             ));
-            self.status.map_or(Ok(()), |status| {
+            let failure = self.failures.lock().expect("lock").pop_front();
+            failure.or(self.status).map_or(Ok(()), |status| {
                 Err(Error::Status {
                     op: "call service",
                     status,
@@ -330,7 +323,7 @@ mod tests {
                     ..Raw::default()
                 },
                 Raw {
-                    entity: crate::catalog::SPEAK_SCRIPT.to_owned(),
+                    entity: "script.speak_text".to_owned(),
                     state: "off".to_owned(),
                     name: "Speak text".to_owned(),
                     ..Raw::default()
@@ -365,6 +358,7 @@ mod tests {
                 scenario_label: "scenario".to_owned(),
                 profile_label: "voice_profile".to_owned(),
                 exclude: Vec::new(),
+                station: crate::catalog::test_station(),
             },
         )))
     }
@@ -376,7 +370,6 @@ mod tests {
                 "HA_TOKEN" => Some("ha-secret".to_owned()),
                 "SCHEDULER_ENDPOINT" => Some("http://scheduler.example:8098".to_owned()),
                 "SCHEDULER_SERVICE_TOKEN" => Some("scheduler-secret".to_owned()),
-                "CONTROL_TOKEN" => Some("control-secret".to_owned()),
                 "CONTROL_CONSUMER_ID" => Some("ha-control-home".to_owned()),
                 _ => None,
             },
@@ -396,6 +389,7 @@ mod tests {
             }),
             ha,
         )
+        .with_clock(|| 0)
     }
 
     fn task(id: &str, payload: &str) -> Event {
@@ -409,6 +403,7 @@ mod tests {
             action: Action::Fire,
             source: EventSource::Task,
             attempts: 1,
+            max_attempts: 10,
             due_unix: 0,
             occurrence_unix: 0,
             lease_until_unix: 0,
@@ -525,7 +520,7 @@ mod tests {
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].0, "script");
         assert_eq!(calls[0].1, "turn_on");
-        assert_eq!(calls[0].2, crate::catalog::SPEAK_SCRIPT);
+        assert_eq!(calls[0].2, "script.speak_text");
         assert_eq!(
             calls[0].3["variables"]["message"],
             Value::from("Добрый вечер.")
@@ -583,9 +578,13 @@ mod tests {
                 snapshot: Err(DiscoveryError::Unavailable),
             }),
             Arc::clone(&ha),
+        )
+        .with_clock(|| 0);
+        assert_eq!(
+            control.handle(&command("e", "turn_on", 0, 1)).await,
+            Outcome::Retry
         );
-        assert_eq!(control.handle(&task("e", "")).await, Outcome::Retry);
-        let mut event = task("e", "");
+        let mut event = command("e", "turn_on", 0, 1);
         event.attempts = 10;
         assert_eq!(
             control.handle(&event).await,
@@ -630,12 +629,108 @@ mod tests {
         );
     }
 
-    #[test]
-    fn detail_is_collapsed_and_truncated_by_characters() {
-        assert_eq!(detail("  a\n b  "), "a b");
-        let text = "ж".repeat(500);
-        let bounded = super::sanitize_detail(&text);
-        assert_eq!(bounded.chars().count(), 200);
-        assert!(bounded.chars().all(|character| character == 'ж'));
+    fn command(id: &str, action: &str, due_unix: i64, attempts: i32) -> Event {
+        Event {
+            due_unix,
+            attempts,
+            ..task(
+                id,
+                &format!(r#"{{"entry":"light.lamp","action":"{action}"}}"#),
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn an_old_command_expires() {
+        let ha = Arc::new(FakeHa::default());
+        let control = control(Arc::clone(&ha)).with_clock(|| 1_000);
+        assert_eq!(
+            control.handle(&command("ev_1", "turn_on", 879, 1)).await,
+            Outcome::Skipped("command expired".to_owned())
+        );
+        assert!(ha.calls.lock().expect("lock").is_empty());
+        assert!(matches!(
+            control.handle(&command("ev_2", "turn_on", 880, 1)).await,
+            Outcome::Delivered(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_retry_does_not_undo_a_newer_command() {
+        let ha = Arc::new(FakeHa::default());
+        ha.failures.lock().expect("lock").push_back(504);
+        let control = control(Arc::clone(&ha)).with_clock(|| 1_000);
+        assert_eq!(
+            control.handle(&command("ev_on", "turn_on", 1_000, 1)).await,
+            Outcome::Retry
+        );
+        assert!(matches!(
+            control
+                .handle(&command("ev_off", "turn_off", 1_000, 1))
+                .await,
+            Outcome::Delivered(_)
+        ));
+        assert_eq!(
+            control.handle(&command("ev_on", "turn_on", 1_000, 2)).await,
+            Outcome::Skipped("a newer command replaced this one".to_owned())
+        );
+        assert_eq!(ha.calls.lock().expect("lock").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_newest_command_is_retried() {
+        let ha = Arc::new(FakeHa::default());
+        ha.failures.lock().expect("lock").extend([504, 504]);
+        let control = control(Arc::clone(&ha)).with_clock(|| 1_000);
+        for attempts in [1, 2] {
+            assert_eq!(
+                control
+                    .handle(&command("ev_on", "turn_on", 1_000, attempts))
+                    .await,
+                Outcome::Retry
+            );
+        }
+        assert!(matches!(
+            control.handle(&command("ev_on", "turn_on", 1_000, 3)).await,
+            Outcome::Delivered(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_phrase_that_may_have_been_spoken_is_not_repeated() {
+        let speak = task(
+            "ev_1",
+            r#"{"entry":"action.station_speak","action":"speak","text":"hi"}"#,
+        );
+        for (status, repeats) in [(504, false), (503, true)] {
+            let ha = Arc::new(FakeHa {
+                status: Some(status),
+                ..FakeHa::default()
+            });
+            let outcome = control(ha).handle(&speak).await;
+            assert_eq!(outcome == Outcome::Retry, repeats, "{status}: {outcome:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_entry_missing_from_a_stale_catalog_is_retried() {
+        let control = Control::new(
+            Arc::new(config()),
+            Arc::new(FakeCatalog {
+                snapshot: Ok(Snapshot {
+                    catalog: Arc::new(Catalog::default()),
+                    states_ok: false,
+                }),
+            }),
+            Arc::new(FakeHa::default()),
+        )
+        .with_clock(|| 0);
+        let mut event = command("ev_1", "turn_on", 0, 1);
+        assert_eq!(control.handle(&event).await, Outcome::Retry);
+        event.attempts = 10;
+        assert_eq!(
+            control.handle(&event).await,
+            Outcome::Failed("home assistant unreachable repeatedly".to_owned())
+        );
     }
 }

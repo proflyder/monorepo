@@ -3,7 +3,6 @@ use super::{NowPlaying, Playback, TimelineSample};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Player {
     pub name: &'static str,
-    pub process: &'static str,
     pub bundle: &'static str,
     pub duration_unit: u32,
 }
@@ -11,13 +10,11 @@ pub struct Player {
 pub const PLAYERS: [Player; 2] = [
     Player {
         name: "Spotify",
-        process: "Spotify",
         bundle: "com.spotify.client",
         duration_unit: 1000,
     },
     Player {
         name: "Music",
-        process: "Music",
         bundle: "com.apple.Music",
         duration_unit: 1,
     },
@@ -97,20 +94,23 @@ pub fn parse(output: &str) -> Option<NowPlaying> {
 mod poll {
     use super::{NOT_AUTHORIZED, PLAYERS, Player, parse, script};
     use crate::media::{Shared, pick};
+    use objc2::rc::{Retained, autoreleasepool};
+    use objc2::{class, msg_send};
+    use objc2_foundation::{NSArray, NSString};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
-    const POLL: Duration = Duration::from_secs(1);
+    const POLL: Duration = Duration::from_secs(2);
     const DENIED_RETRY: Duration = Duration::from_secs(600);
 
     fn running(player: &Player) -> bool {
-        Command::new("/usr/bin/pgrep")
-            .args(["-xq", player.process])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
+        autoreleasepool(|_| {
+            let bundle = NSString::from_str(player.bundle);
+            let apps: Retained<NSArray> = unsafe {
+                msg_send![class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: &*bundle]
+            };
+            apps.count() > 0
+        })
     }
 
     enum Read {
@@ -167,10 +167,32 @@ mod poll {
                         }
                     }
                     shared.set(pick(found));
-                    std::thread::sleep(POLL);
+                    shared.rest(POLL);
                 }
             })
             .ok();
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn an_app_that_is_not_installed_is_not_running() {
+            assert!(!running(&Player {
+                bundle: "home.bulb.no-such-player",
+                ..PLAYERS[0]
+            }));
+        }
+
+        #[test]
+        #[ignore = "needs a desktop session"]
+        fn the_finder_is_running() {
+            assert!(running(&Player {
+                bundle: "com.apple.finder",
+                ..PLAYERS[0]
+            }));
+        }
     }
 }
 

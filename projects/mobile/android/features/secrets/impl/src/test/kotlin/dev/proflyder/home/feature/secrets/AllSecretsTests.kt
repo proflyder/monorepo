@@ -7,11 +7,12 @@ import org.junit.runners.Suite
 @Suite.SuiteClasses(
     SecretProblemTest::class,
     AndroidDeviceSignerTest::class,
+    BiometricPromptsTest::class,
     StagingAliasStateTest::class,
     SecretsCatalogViewModelTest::class,
     SecretPathViewModelTest::class,
     SecretsDeviceViewModelTest::class,
-    RemoteSecretsRepositoryTest::class,
+    StoreSecretsRepositoryTest::class,
     SecretsScreenSecureTest::class,
     SecretsScreenshotTest::class,
     SecretValueTextTest::class,

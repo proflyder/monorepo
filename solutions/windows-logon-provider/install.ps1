@@ -34,17 +34,17 @@ function Set-AclStrict {
     }
 }
 
-if ($Machine -notmatch '^[a-z0-9-]{1,32}$') {
+if ($Machine -cnotmatch '^[a-z0-9-]{1,32}$') {
     throw "Machine must match ^[a-z0-9-]{1,32}$"
 }
 if ($ServiceUrl -notmatch '^https?://[A-Za-z0-9._:\[\]-]+(/[^?#\s]*)?$') {
     throw "ServiceUrl must look like http://host:port (no userinfo, query or fragment)"
 }
-if ([string]::IsNullOrWhiteSpace($UserName) -or $UserName.Length -gt 256) {
-    throw 'UserName must be a non-empty account name'
+if ($UserName -notmatch '^[^\x00-\x20\x7F\\"@]+\z' -or [Text.Encoding]::UTF8.GetByteCount($UserName) -gt 256) {
+    throw 'UserName must be 1 to 256 bytes without whitespace, control characters, "\", "@" or quotes'
 }
-if ([string]::IsNullOrWhiteSpace($Domain) -or $Domain.Length -gt 256) {
-    throw 'Domain must be a non-empty domain or "."'
+if ($Domain -notmatch '^[^\x00-\x20\x7F\\"]+\z' -or [Text.Encoding]::UTF8.GetByteCount($Domain) -gt 256) {
+    throw 'Domain must be "." or 1 to 256 bytes without whitespace, control characters, "\" or quotes'
 }
 
 $sourceDll = Join-Path $SourceDir $DllName
@@ -82,6 +82,9 @@ Set-AclStrict -Path $DataDir -Arguments @(
 
 $StagingDir = Join-Path $DataDir 'staged'
 New-Item -ItemType Directory -Path $StagingDir -Force | Out-Null
+if ((Get-Item -LiteralPath $StagingDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "$StagingDir is a link; remove it and run install.ps1 again"
+}
 Set-AclStrict -Path $StagingDir -Arguments @(
     '/inheritance:r',
     '/grant:r', '*S-1-5-18:(OI)(CI)F',
@@ -95,7 +98,7 @@ $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfil
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $trigger.Delay = 'PT2M'
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -RunLevel Highest
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 6 -RestartInterval (New-TimeSpan -Minutes 10) -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 3)
 Register-ScheduledTask -TaskName 'HomeKompLogonApplyStaged' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 
 New-Item -Path $ConfigKey -Force | Out-Null

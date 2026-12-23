@@ -1,21 +1,11 @@
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
-use std::io::Write as _;
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-pub const MAX_RECEIPTS: usize = 20_000;
-pub const FILE_VERSION: i64 = 1;
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+pub use crate::json_store::LedgerError;
+use crate::json_store::{Clock, FILE_VERSION, JsonStore, Versioned, expire, system_clock};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Receipt {
@@ -63,25 +53,10 @@ struct FileFormat {
     active_alarm: Option<ActiveAlarm>,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum LedgerError {
-    #[error("ledger: read {path}: {source}")]
-    Read {
-        path: String,
-        source: std::io::Error,
-    },
-    #[error("ledger: {path} is corrupt: {detail}")]
-    Corrupt { path: String, detail: String },
-    #[error("ledger: {path} has unsupported version {version}")]
-    Unsupported { path: String, version: i64 },
-    #[error("ledger: empty event id")]
-    EmptyEventId,
-    #[error("ledger: empty active alarm source id")]
-    EmptyActiveSource,
-    #[error("ledger: encode: {0}")]
-    Encode(String),
-    #[error("ledger: {0}")]
-    Io(String),
+impl Versioned for FileFormat {
+    fn version(&self) -> i64 {
+        self.version
+    }
 }
 
 #[derive(Debug, Default)]
@@ -101,7 +76,7 @@ impl Inner {
 }
 
 pub struct Ledger {
-    path: Option<PathBuf>,
+    store: JsonStore,
     inner: Mutex<Inner>,
     clock: Clock,
 }
@@ -110,7 +85,7 @@ impl std::fmt::Debug for Ledger {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Ledger")
-            .field("path", &self.path)
+            .field("path", &self.store.path())
             .field(
                 "len",
                 &self.inner.lock().map_or(0, |inner| inner.receipts.len()),
@@ -129,37 +104,27 @@ impl Ledger {
         path: impl AsRef<Path>,
         clock: impl Fn() -> i64 + Send + Sync + 'static,
     ) -> Result<Self, LedgerError> {
-        let path = path.as_ref().to_path_buf();
-        let ledger = Self {
-            path: Some(path),
-            inner: Mutex::new(Inner::default()),
-            clock: Arc::new(clock),
-        };
+        let ledger = Self::with_store(Some(path.as_ref().to_path_buf()), Arc::new(clock));
         ledger.load()?;
         Ok(ledger)
     }
 
     #[must_use]
     pub fn memory() -> Self {
-        Self {
-            path: None,
-            inner: Mutex::new(Inner::default()),
-            clock: system_clock(),
-        }
+        Self::with_store(None, system_clock())
     }
 
     #[must_use]
     pub fn memory_with_clock(clock: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
-        Self {
-            path: None,
-            inner: Mutex::new(Inner::default()),
-            clock: Arc::new(clock),
-        }
+        Self::with_store(None, Arc::new(clock))
     }
 
-    #[must_use]
-    pub fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
+    fn with_store(path: Option<PathBuf>, clock: Clock) -> Self {
+        Self {
+            store: JsonStore::new(path),
+            inner: Mutex::new(Inner::default()),
+            clock,
+        }
     }
 
     #[must_use]
@@ -175,12 +140,9 @@ impl Ledger {
             return Err(LedgerError::EmptyEventId);
         }
         let receipt = self.stamp(receipt);
-        let mut inner = self.lock();
-        inner.receipts.insert(receipt.event_id.clone(), receipt);
-        trim(&mut inner);
-        let format = Inner::snapshot(&inner);
-        drop(inner);
-        self.persist_format(&format)
+        self.update(|inner| {
+            inner.receipts.insert(receipt.event_id.clone(), receipt);
+        })
     }
 
     #[must_use]
@@ -204,13 +166,10 @@ impl Ledger {
         if marker.since_unix == 0 {
             marker.since_unix = (self.clock.as_ref())();
         }
-        let mut inner = self.lock();
-        inner.receipts.insert(receipt.event_id.clone(), receipt);
-        inner.active = Some(marker);
-        trim(&mut inner);
-        let format = Inner::snapshot(&inner);
-        drop(inner);
-        self.persist_format(&format)
+        self.update(|inner| {
+            inner.receipts.insert(receipt.event_id.clone(), receipt);
+            inner.active = Some(marker);
+        })
     }
 
     pub fn record_stop(
@@ -222,33 +181,13 @@ impl Ledger {
             return Err(LedgerError::EmptyEventId);
         }
         let receipt = self.stamp(receipt);
-        let mut inner = self.lock();
-        inner.receipts.insert(receipt.event_id.clone(), receipt);
-        let cleared = inner
-            .active
-            .as_ref()
-            .is_some_and(|active| active.source_id == expect_source_id);
-        if cleared {
-            inner.active = None;
-        }
-        trim(&mut inner);
-        let format = Inner::snapshot(&inner);
-        drop(inner);
-        self.persist_format(&format)?;
-        Ok(cleared)
-    }
-
-    pub fn prune(&self) -> Result<(), LedgerError> {
-        if self.path.is_none() {
-            return Ok(());
-        }
-        let mut inner = self.lock();
-        if prune(&mut inner, (self.clock.as_ref())()) > 0 {
-            let format = Inner::snapshot(&inner);
-            drop(inner);
-            self.persist_format(&format)?;
-        }
-        Ok(())
+        self.update(|inner| {
+            inner.receipts.insert(receipt.event_id.clone(), receipt);
+            inner
+                .active
+                .take_if(|active| active.source_id == expect_source_id)
+                .is_some()
+        })
     }
 
     #[must_use]
@@ -277,145 +216,38 @@ impl Ledger {
         receipt
     }
 
-    fn load(&self) -> Result<(), LedgerError> {
-        let Some(path) = &self.path else {
-            return Ok(());
-        };
-        let data = match fs::read(path) {
-            Ok(data) => data,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(source) => {
-                return Err(LedgerError::Read {
-                    path: path.display().to_string(),
-                    source,
-                });
-            }
-        };
-        if data.is_empty() {
-            return Ok(());
-        }
-        let stored: FileFormat =
-            serde_json::from_slice(&data).map_err(|error| LedgerError::Corrupt {
-                path: path.display().to_string(),
-                detail: error.to_string(),
-            })?;
-        if stored.version != FILE_VERSION {
-            return Err(LedgerError::Unsupported {
-                path: path.display().to_string(),
-                version: stored.version,
-            });
-        }
+    fn update<T>(&self, change: impl FnOnce(&mut Inner) -> T) -> Result<T, LedgerError> {
         let mut inner = self.lock();
-        for (id, mut receipt) in stored.receipts {
-            if receipt.event_id.is_empty() {
-                receipt.event_id.clone_from(&id);
-            }
-            inner.receipts.insert(id, receipt);
-        }
-        if let Some(active) = stored.active_alarm
-            && !active.source_id.is_empty()
-        {
-            inner.active = Some(active);
-        }
-        if prune(&mut inner, (self.clock.as_ref())()) > 0 {
-            let format = Inner::snapshot(&inner);
-            drop(inner);
-            self.persist_format(&format)?;
-        }
-        Ok(())
+        let result = change(&mut inner);
+        expire(&mut inner.receipts, self.now_unix(), |receipt| {
+            receipt.completed_unix
+        });
+        self.store.save(&inner.snapshot())?;
+        drop(inner);
+        Ok(result)
     }
 
-    fn persist_format(&self, format: &FileFormat) -> Result<(), LedgerError> {
-        let Some(path) = &self.path else {
+    fn load(&self) -> Result<(), LedgerError> {
+        let Some(stored) = self.store.load::<FileFormat>()? else {
             return Ok(());
         };
-        let directory = path.parent().unwrap_or_else(|| Path::new("."));
-        fs::create_dir_all(directory)
-            .map_err(|error| LedgerError::Io(format!("create directory: {error}")))?;
-        let data =
-            serde_json::to_vec(format).map_err(|error| LedgerError::Encode(error.to_string()))?;
-
-        let (mut handle, name) = create_temp(directory)?;
-        handle
-            .write_all(&data)
-            .map_err(|error| LedgerError::Io(format!("write temp file: {error}")))?;
-        handle
-            .sync_all()
-            .map_err(|error| LedgerError::Io(format!("sync temp file: {error}")))?;
-        drop(handle);
-        fs::rename(&name, path).map_err(|error| {
-            let _ = fs::remove_file(&name);
-            LedgerError::Io(format!("replace {}: {error}", path.display()))
-        })?;
-        if let Ok(directory) = File::open(directory) {
-            let _ = directory.sync_all();
-        }
-        Ok(())
-    }
-}
-
-fn system_clock() -> Clock {
-    Arc::new(|| {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |duration| {
-                i64::try_from(duration.as_secs()).unwrap_or(i64::MAX)
-            })
-    })
-}
-
-fn prune(inner: &mut Inner, now_unix: i64) -> usize {
-    let cutoff =
-        now_unix.saturating_sub(i64::try_from(DEFAULT_RETENTION.as_secs()).unwrap_or(i64::MAX));
-    let before = inner.receipts.len();
-    inner
-        .receipts
-        .retain(|_, receipt| receipt.completed_unix >= cutoff);
-    before - inner.receipts.len()
-}
-
-fn trim(inner: &mut Inner) {
-    if inner.receipts.len() <= MAX_RECEIPTS {
-        return;
-    }
-    let mut order: Vec<(String, i64)> = inner
-        .receipts
-        .iter()
-        .map(|(id, receipt)| (id.clone(), receipt.completed_unix))
-        .collect();
-    order.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-    let remove = order.len() - MAX_RECEIPTS;
-    for (id, _) in order.into_iter().take(remove) {
-        inner.receipts.remove(&id);
-    }
-}
-
-fn create_temp(directory: &Path) -> Result<(File, PathBuf), LedgerError> {
-    for _ in 0..100 {
-        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_nanos());
-        let name = directory.join(format!(
-            ".ha-bridge-ledger-{}-{counter}-{nanos}.tmp",
-            std::process::id()
-        ));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&name)
-        {
-            Ok(file) => return Ok((file, name)),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(LedgerError::Io(format!("create temp file: {error}")));
+        let mut loaded = Inner {
+            receipts: stored.receipts,
+            active: stored
+                .active_alarm
+                .filter(|active| !active.source_id.is_empty()),
+        };
+        for (id, receipt) in &mut loaded.receipts {
+            if receipt.event_id.is_empty() {
+                receipt.event_id.clone_from(id);
             }
         }
+        expire(&mut loaded.receipts, self.now_unix(), |receipt| {
+            receipt.completed_unix
+        });
+        *self.lock() = loaded;
+        Ok(())
     }
-    Err(LedgerError::Io(
-        "create temp file: too many name collisions".to_owned(),
-    ))
 }
 
 #[cfg(test)]

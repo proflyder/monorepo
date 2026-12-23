@@ -103,18 +103,6 @@ fn area_of(op: &Op, fonts: &mut Fonts) -> Option<(Area, Rgba, &'static str)> {
             "border",
         )),
         Op::Disc { c, r, color } => Some((a(c.0 - r, c.1 - r, c.0 + r, c.1 + r), *color, "disc")),
-        Op::Line {
-            a: p, b: q, color, ..
-        } => Some((
-            a(
-                p.0.min(q.0),
-                p.1.min(q.1),
-                p.0.max(q.0) + 1.,
-                p.1.max(q.1) + 1.,
-            ),
-            *color,
-            "line",
-        )),
         Op::Path { segs, color, .. } => {
             let mut b = a(f32::MAX, f32::MAX, f32::MIN, f32::MIN);
             for s in segs {

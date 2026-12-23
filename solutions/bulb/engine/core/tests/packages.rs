@@ -6,8 +6,8 @@ use wallpaper_engine::fetch::Shared;
 use wallpaper_engine::hud::text::Fonts;
 use wallpaper_engine::snapshot::{self, Options};
 use wallpaper_engine::stage::Viewport;
-use wallpaper_engine::wallpaper::Registry;
 use wallpaper_engine::wallpaper::package::PackageWallpaper;
+use wallpaper_engine::wallpaper::{FrameContext, Registry, Signal, Wallpaper};
 use wgpu as w;
 
 const AURORA: &[(&str, &str)] = &[
@@ -71,6 +71,11 @@ fn gpu() -> Option<wallpaper_engine::host::gpu::Gpu> {
         wallpaper_engine::host::gpu::instance(),
         None,
     ))
+    .inspect_err(|e| {
+        let required = std::env::var_os("BULB_REQUIRE_GPU").is_some();
+        assert!(!required, "BULB_REQUIRE_GPU is set: {e:#}");
+        eprintln!("skipped: no GPU adapter");
+    })
     .ok()
 }
 
@@ -113,7 +118,6 @@ fn lit(rgba: &[u8]) -> usize {
 #[test]
 fn example_packages_render_deterministic_snapshots() {
     if gpu().is_none() {
-        eprintln!("skipped: no GPU adapter");
         return;
     }
     let scratch = Scratch::new("examples");
@@ -138,7 +142,6 @@ fn example_packages_render_deterministic_snapshots() {
 #[test]
 fn broken_packages_fall_back_to_the_default_wallpaper() {
     if gpu().is_none() {
-        eprintln!("skipped: no GPU adapter");
         return;
     }
     let scratch = Scratch::new("broken");
@@ -245,7 +248,6 @@ fn frames(engine: &mut Engine, gpu: &wallpaper_engine::host::gpu::Gpu, count: u3
 #[test]
 fn feedback_targets_accumulate_across_frames() {
     let Some(gpu) = gpu() else {
-        eprintln!("skipped: no GPU adapter");
         return;
     };
     let scratch = Scratch::new("feedback");
@@ -281,4 +283,104 @@ fn packages_reload_on_change_and_keep_the_last_good_version() {
     assert!(!wallpaper.reload_if_changed());
     assert_eq!(wallpaper.generation(), 1);
     assert!((wallpaper.package().params[1].1[0] - 0.5).abs() < 1e-6);
+}
+
+fn draw(wallpaper: &mut PackageWallpaper, slot: usize, gpu: &wallpaper_engine::host::gpu::Gpu) {
+    let signal = Signal::default();
+    let frame = FrameContext {
+        viewport: Viewport {
+            width: 64,
+            height: 36,
+            dpr: 1.,
+        },
+        now: 1.,
+        scene_time: 1.,
+        signal: &signal,
+        progress: None,
+    };
+    let view = gpu
+        .device
+        .create_texture(&w::TextureDescriptor {
+            label: Some("reload"),
+            size: w::Extent3d {
+                width: frame.viewport.width,
+                height: frame.viewport.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: w::TextureDimension::D2,
+            format: w::TextureFormat::Rgba8Unorm,
+            usage: w::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+        .create_view(&w::TextureViewDescriptor::default());
+    let scope = gpu.device.push_error_scope(w::ErrorFilter::Validation);
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&w::CommandEncoderDescriptor::default());
+    wallpaper.encode(slot, &gpu.queue, &mut encoder, &frame);
+    let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
+        label: Some("reload"),
+        color_attachments: &[Some(w::RenderPassColorAttachment {
+            view: &view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: w::Operations {
+                load: w::LoadOp::Clear(w::Color::BLACK),
+                store: w::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    wallpaper.render(slot, &gpu.queue, &mut pass, &frame);
+    drop(pass);
+    gpu.queue.submit([encoder.finish()]);
+    wallpaper.submitted(slot);
+    assert_eq!(
+        pollster::block_on(scope.pop()).map(|e| e.to_string()),
+        None,
+        "drawing after a reload"
+    );
+}
+
+#[test]
+fn a_version_the_gpu_rejects_leaves_the_previous_one_drawing() {
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let scratch = Scratch::new("rejected");
+    let dir = scratch.package("wallpaper", &[("wallpaper.toml", AURORA[0].1), AURORA[1]]);
+    let mut wallpaper = PackageWallpaper::load("wallpaper", &dir).unwrap();
+    let slot = wallpaper
+        .attach(&gpu.device, w::TextureFormat::Rgba8Unorm)
+        .unwrap();
+    draw(&mut wallpaper, slot, &gpu);
+    assert_eq!(wallpaper.package().passes.len(), 1);
+
+    let integers = "@fragment\nfn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4u {\n    return vec4u(vec3f(textureLoad(trail, vec2i(pos.xy), 0).rgb).xyzz);\n}\n";
+    scratch.package(
+        "wallpaper",
+        &[
+            ECHO[0],
+            ("trail.wgsl", ECHO[1].1),
+            ("screen.wgsl", integers),
+        ],
+    );
+    assert!(wallpaper.reload_if_changed());
+    assert_eq!(wallpaper.package().passes.len(), 2);
+    draw(&mut wallpaper, slot, &gpu);
+    assert_eq!(wallpaper.package().passes.len(), 1);
+    draw(&mut wallpaper, slot, &gpu);
+    assert!(!wallpaper.reload_if_changed());
+
+    scratch.package("wallpaper", &[("screen.wgsl", ECHO[2].1)]);
+    assert!(wallpaper.reload_if_changed());
+    draw(&mut wallpaper, slot, &gpu);
+    draw(&mut wallpaper, slot, &gpu);
+    assert_eq!(wallpaper.package().passes.len(), 2);
 }

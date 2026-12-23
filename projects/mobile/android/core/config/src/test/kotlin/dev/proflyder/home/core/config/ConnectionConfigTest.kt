@@ -1,7 +1,7 @@
 package dev.proflyder.home.core.config
 
-import dev.proflyder.home.core.endpoint.ServerEndpoint
 import dev.proflyder.home.core.endpoint.EndpointParseResult
+import dev.proflyder.home.core.endpoint.ServerEndpoint
 import dev.proflyder.home.core.model.Field
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
@@ -39,22 +39,6 @@ class ConnectionConfigTest {
         assertEquals(Field.TOKEN, field("tökén"))
         assertEquals(Field.TOKEN, field("x".repeat(ConnectionConfig.MAX_TOKEN_LENGTH + 1)))
         assertTrue(ConnectionConfig(endpoint = endpoint, bearerToken = "token-ok_123").validated() is Outcome.Success)
-    }
-
-    @Test
-    fun clearedTokenIsStorageValidButNotRequestReady() {
-        val cleared = ConnectionConfig(endpoint = endpoint, bearerToken = null)
-        assertTrue(cleared.validatedForStorage() is Outcome.Success)
-        assertEquals(
-            Field.TOKEN,
-            ((cleared.validated() as Outcome.Failure).failure as RemoteFailure.Validation).field,
-        )
-
-        val unsafe = ConnectionConfig(endpoint = endpoint, bearerToken = "bad\ntoken")
-        assertEquals(
-            Field.TOKEN,
-            ((unsafe.validatedForStorage() as Outcome.Failure).failure as RemoteFailure.Validation).field,
-        )
     }
 
     @Test

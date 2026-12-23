@@ -33,7 +33,4 @@ class IdempotentRequestKey<T>(
         pendingKey = null
         pendingPayload = null
     }
-
-    @Synchronized
-    fun pendingOrNull(): String? = pendingKey
 }

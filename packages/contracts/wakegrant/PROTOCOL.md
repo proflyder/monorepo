@@ -61,7 +61,7 @@ Errors: 401 bad token, 400 bad body/unknown machine/unknown purpose.
 Request `{"machine":"komp"}`. Response 200
 `{"nonce":"<b64 of 32 random bytes>","expiresIn":60}`.
 A nonce is single-use, bound to `machine`, valid 60 s. Unknown machine → 400.
-Rate limit: 60 challenges/min per machine and per source IP → 429.
+Rate limit: 60 challenges/min per source IP → 429.
 
 ## POST /v1/claim (machine)
 
@@ -88,8 +88,9 @@ Claim MAC message: `claim\n<machine>\n<nonce>\n<purpose>`.
 - `purpose` — `logon` or `unlock`; selects which grant may be consumed.
 - `waitSeconds` — optional long-poll, 1..25, **only with `purpose`**. If no
   grant of that purpose exists yet, the server holds the request until one is
-  issued or the wait elapses, then answers normally. At most 2 concurrent
-  waits per machine are allowed; a third wait is answered `429` (see below).
+  issued or the wait elapses, then answers normally. One wait per
+  `(machine, purpose)` is held: a newer authenticated wait replaces the older
+  one, which is answered `granted:false` at once.
 
 Server: verify nonce exists, unexpired, unused and bound to `machine`; mark it
 used; verify `mac` (constant time). Then atomically consume the newest grant
@@ -118,10 +119,13 @@ In the denied message the empty field between `0` and `purpose` is the absent
 The machine MUST verify the response `mac` with its own nonce (and purpose)
 before acting; an invalid or missing `mac` is treated as `granted:false`.
 Errors (no mac): 400 malformed/bad purpose/bad wait, 401 bad mac / bad or
-reused nonce, 429 rate limit or too many concurrent waits.
+reused nonce, 429 rate limit.
 
-Long-poll notes: a long-poll request counts once against the 60/min claim
-budget, so one wait every ~25 s stays well under it. A server restart or
+Rate limit: 60 claims/min per source IP, counted before the nonce, and 60/min
+per machine, counted only after the MAC is verified.
+
+Long-poll notes: a long-poll request counts once against both claim budgets, so
+one wait every ~25 s stays well under them. A server restart or
 client disconnect terminates the wait without a MAC (fail-closed).
 
 ## GET /healthz

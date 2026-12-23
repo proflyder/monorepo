@@ -630,6 +630,7 @@ mod tests {
             action: Action::Fire,
             source: Source::Task,
             attempts: 1,
+            max_attempts: 10,
             due_unix: 0,
             occurrence_unix: 0,
             lease_until_unix: 0,

@@ -39,7 +39,10 @@
     <string name="connection_events">Ожидают события: %1$d, в аренде: %2$d</string>
     <string name="connection_schedules">Включённых расписаний: %1$d, активных таймеров: %2$d</string>
     <string name="connection_scenario">Эта версия сервера не поддерживает выполнение сценариев.</string>
-    <string name="connection_saved">Токен сохранён</string>
+    <string name="connection_clear_token_title">Удалить токен?</string>
+    <string name="connection_clear_token_message">Приложение потеряет доступ к домашнему серверу, пока вы снова не введёте токен.</string>
+    <string name="connection_clear_token_confirm">Удалить</string>
+    <string name="connection_token_removed">Токен удалён</string>
     <string name="connection_saved_and_online">Токен сохранён; сервер доступен.</string>
     <string name="connection_server_owns">Расписания остаются на домашнем сервере. Этот экран управляет только состоянием сервера.</string>
     <string name="connection_notification_note">Уведомления напоминаний на телефоне в этой основе не реализованы.</string>

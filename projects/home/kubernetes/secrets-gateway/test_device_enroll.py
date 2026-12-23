@@ -29,22 +29,21 @@ class Code(unittest.TestCase):
 
 
 class Plan(unittest.TestCase):
-    def test_a_new_code_keeps_unrelated_fields_and_drops_the_device(self):
+    def test_a_new_code_keeps_the_enrolled_phone_and_a_pending_revocation(self):
         values = {
             "unrelated": "keep",
             "device_id": "old",
             "device_public_key": "old",
             "device_fingerprint": "old",
+            "device_revoke_device_id": "older",
+            "device_revoked_at": "900",
         }
         updated, code = device_enroll.plan(values, 1000, revoke=False)
         self.assertIsNotNone(code)
-        self.assertEqual(updated["unrelated"], "keep")
-        self.assertNotIn("device_revoke_device_id", updated)
+        self.assertEqual({key: updated[key] for key in values}, values)
         self.assertEqual(updated["enrollment_expires_at"], "1900")
         self.assertEqual(updated["enrollment_code_hash"],
                          device_enroll.hash_code(code))
-        self.assertNotIn("device_id", updated)
-        self.assertNotIn("device_public_key", updated)
 
     def test_a_second_code_replaces_the_previous_one(self):
         first, _ = device_enroll.plan({}, 1000, revoke=False)
@@ -61,6 +60,8 @@ class Plan(unittest.TestCase):
             "device_id": "old",
             "device_public_key": "old",
             "device_fingerprint": "old",
+            "device_security_level": "1",
+            "device_verified_boot": "verified",
             "enrollment_code_hash": "hash",
             "enrollment_expires_at": "1900",
         }

@@ -12,7 +12,6 @@ internal data class OpenConnectSettings(
     val url: String = "",
     val group: String = "",
     val splitGroup: String = "",
-    val authentication: List<String> = emptyList(),
 ) {
     fun group(route: VpnRoute): String = when {
         route == VpnRoute.HOME && splitGroup.isNotBlank() -> splitGroup

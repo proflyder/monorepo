@@ -10,8 +10,6 @@ class ServerClock(private val clock: Clock) {
     @Volatile
     private var synced: Boolean = false
 
-    val isSynced: Boolean get() = synced
-
     fun sync(serverNowUnix: Long) {
         if (serverNowUnix <= 0L) return
         anchorServerUnix = serverNowUnix
@@ -25,8 +23,6 @@ class ServerClock(private val clock: Clock) {
         val elapsedSinceSync = (elapsedNanosNow - anchorElapsedNanos).coerceAtLeast(0L)
         return anchorServerUnix + elapsedSinceSync / NANOS_PER_SECOND
     }
-
-    fun offsetSeconds(): Long = nowUnix() - clock.wallMillis() / 1000L
 
     fun remainingSeconds(timer: Timer): Long = when (timer.state) {
         TimerState.RUNNING -> (timer.dueUnix - nowUnix()).coerceAtLeast(0L)

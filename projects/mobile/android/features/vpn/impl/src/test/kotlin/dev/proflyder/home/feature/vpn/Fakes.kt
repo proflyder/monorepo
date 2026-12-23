@@ -16,6 +16,7 @@ import dev.proflyder.home.feature.vpn.tunnel.TunnelLauncher
 import dev.proflyder.home.feature.vpn.tunnel.VpnPermission
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,11 +46,20 @@ internal class FakeSettings(initial: VpnSettings? = VpnSettings()) : VpnSettings
 internal class FakeProfiles(profile: VpnProfile? = VpnSamples.profile) : VpnProfiles {
     override val state = MutableStateFlow(profile?.let(VpnProfileState::Ready) ?: VpnProfileState.Missing)
 
+    var refreshes = 0
+
     override suspend fun ensure(): VpnProfile? = state.value.knownProfile
+
+    override suspend fun refresh(): Boolean {
+        refreshes += 1
+        return true
+    }
 
     override suspend fun reissue(): Boolean = true
 
-    override suspend fun forget(): Boolean = true
+    var forgets = true
+
+    override suspend fun forget(): Boolean = forgets
 }
 
 internal class FakeEnvironment(initial: HomeNetworkState = HomeNetworkState.Unknown) : NetworkEnvironment {
@@ -95,6 +105,7 @@ internal class FakeSystemStarts : SystemVpnStarts {
 internal class FakeController : VpnController, TunnelLauncher {
     val commands = mutableListOf<String>()
     val origins = mutableListOf<ConnectOrigin>()
+    var outcome: VpnConnection = VpnConnection.Connecting(FakeTransport.info("primary"))
 
     override val connection = MutableStateFlow<VpnConnection>(VpnConnection.Disconnected)
 
@@ -107,7 +118,12 @@ internal class FakeController : VpnController, TunnelLauncher {
     override fun launch(origin: ConnectOrigin) {
         commands += "connect"
         origins += origin
-        connection.value = VpnConnection.Connecting(FakeTransport.info("primary"))
+        connection.value = outcome
+    }
+
+    override suspend fun launchAndSettle(origin: ConnectOrigin) {
+        launch(origin)
+        connection.first { it !is VpnConnection.Connecting }
     }
 
     override fun connectVia(transport: VpnProtocolId) {
@@ -140,6 +156,11 @@ internal class FakeTransport(
     private val current = MutableStateFlow<TransportStatus>(TransportStatus.Down)
     val requests = mutableListOf<TunnelRequest>()
     var downs = 0
+    var starting: CompletableDeferred<Unit>? = null
+
+    fun dropBySystem() {
+        current.value = TransportStatus.Down
+    }
 
     override val info = info(id, external)
 
@@ -152,6 +173,7 @@ internal class FakeTransport(
 
     override suspend fun up(request: TunnelRequest): Boolean {
         requests += request
+        starting?.await()
         current.value = when (handshake) {
             Handshake.ANSWERS -> TransportStatus.Up(verified = !info.external)
             Handshake.SILENT -> TransportStatus.Pending

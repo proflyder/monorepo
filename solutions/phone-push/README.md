@@ -6,6 +6,8 @@ and the FCM service account is this process's only secret.
 
 ```
 agent-host ──MCP── mcp-gateway ──phone_find / phone_notify──▶ phone-push
+scheduler ──sync───────────────────────────────────────────────▶ │
+secrets-gateway ──notify (audit)───────────────────────────────▶ │
                                                              │  GET /v1/push/devices
                                                              ▼
                                                         scheduler (token registry)
@@ -36,14 +38,22 @@ tokens are never returned or logged; responses carry only counters.
 | Method | Purpose |
 |---|---|
 | `POST /v1/push/find` `{reason?, deviceId?}` | high-priority data-only message: the app rings loudly (`USAGE_ALARM`, bypasses DND, full-screen intent) until the found button or 60 s |
-| `POST /v1/push/notify` `{title, body, deepLink?, data?, deviceId?, module?}` | plain notification (data-only): title, text, deep link and up to 8 `data` pairs (key up to 32, value up to 256 chars; reserved `type`, `title`, `body`, `notificationId`, `deepLink`); the app draws it in channel `home_notifications` in the theme colour |
+| `POST /v1/push/notify` `{title, body, deepLink?, data?, deviceId?, module?}` | plain notification (data-only): title, text, deep link and up to 8 `data` pairs (key up to 32, value up to 256 chars; reserved `type`, `title`, `body`, `notificationId`, `deepLink`, `module`); the app draws it in channel `home_notifications` in the theme colour |
+| `POST /v1/push/sync` `{entity, op, id?, originDeviceId?, targetDeviceId?}` | silent data-only message at normal priority: an entity changed, the app fetches it ([details](../../projects/home/kubernetes/phone-push/README.md)) |
 | `GET /v1/push/devices` | ids, names and platforms of registered phones, **no tokens**; the gateway matches names against them |
 | `GET /healthz`, `GET /readyz` | probes without a token |
 
 `deviceId` is the phone's stable identity from the app, not the FCM token.
 Without it the message goes to every phone; with it, to exactly one. Response:
-`{"sent": n, "failed": m, "devices": k}`. A dead token (`UNREGISTERED`) is
-removed from the registry.
+`{"sent": n, "failed": m, "unregistered": u, "devices": k}`. A dead token
+(`UNREGISTERED`) is removed from the registry and counted in `unregistered`.
+When the scheduler cannot list the phones, the answer is `502`, so an outage
+never looks like "no phone registered".
+
+Phones are served in parallel in a task of their own: a caller that times out
+does not cancel the delivery or its history rows. A send that FCM answers with
+`401`, `429` or `5xx` is repeated once; a send without any answer is not, as FCM
+may have delivered it.
 
 After a successful delivery the service writes a history row to the scheduler
 (`POST /v1/push/history`) per delivered `deviceId`. The row `id` is generated
@@ -61,9 +71,8 @@ recipients to devices whose token has that module and is passed in FCM `data`;
 the app hides `module=secrets` content from the lock screen
 (`VISIBILITY_SECRET`). phone-push passes it to `GET /v1/push/devices?module=`
 unchecked. The scheduler rejects an unknown id with `400`, and phone-push then
-answers `{sent:0,failed:0,devices:0}` and logs a `warn` "push registry
-unavailable … HTTP 400": the push goes to nobody (fail closed), not to
-everybody. There is no metric (phone-push has no metrics endpoint); alert on
+answers `502` and logs a `warn` "push registry unavailable … HTTP 400": the
+push goes to nobody (fail closed), not to everybody. There is no metric (phone-push has no metrics endpoint); alert on
 the log. Senders (mcp-gateway) take the id from the `Module` enum, not a
 string.
 
@@ -73,7 +82,7 @@ string.
 (`ring`), exchange for an access token at `oauth2.googleapis.com/token`,
 cached in memory until expiry minus a minute. Nothing is written to disk.
 
-Every message is **data-only** (`android.priority=high`), never with a
+Every message is **data-only**, never with a
 `notification` block. Otherwise, while the app is in the background, the FCM
 SDK draws the tray entry with the app icon and no colour instead of the app
 drawing it with the theme colour, channel and deep link. Text and extra pairs

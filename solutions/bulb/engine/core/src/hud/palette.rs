@@ -451,45 +451,6 @@ impl Adapt {
     }
 }
 
-#[must_use]
-pub fn simulate_deuteranopia(rgb: [f32; 3]) -> [f32; 3] {
-    let [r, g, b] = rgb.map(srgb_to_linear);
-    [
-        0.367_322 * r + 0.860_646 * g - 0.227_968 * b,
-        0.280_085 * r + 0.672_501 * g + 0.047_413_9 * b,
-        -0.011_820 * r + 0.042_940 * g + 0.968_881 * b,
-    ]
-    .map(|c| linear_to_srgb(c.clamp(0., 1.)))
-}
-
-#[must_use]
-pub fn simulate_protanopia(rgb: [f32; 3]) -> [f32; 3] {
-    let [r, g, b] = rgb.map(srgb_to_linear);
-    [
-        0.152_286 * r + 1.052_583 * g - 0.204_868 * b,
-        0.114_503 * r + 0.786_281 * g + 0.099_216 * b,
-        -0.003_882 * r - 0.048_116 * g + 1.051_998 * b,
-    ]
-    .map(|c| linear_to_srgb(c.clamp(0., 1.)))
-}
-
-#[must_use]
-pub fn oklab_distance(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let lab = |rgb: [f32; 3]| {
-        let [r, g, b] = rgb.map(srgb_to_linear);
-        let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_99 * b).cbrt();
-        let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
-        let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
-        [
-            0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
-            1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
-            0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
-        ]
-    };
-    let (p, q) = (lab(a), lab(b));
-    ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,6 +459,42 @@ mod tests {
     const SCHEMES: [Scheme; 3] = [Scheme::Orb, Scheme::Lilac, Scheme::Dual];
     const REFERENCE_DARK: [u8; 3] = [0x0b, 0x07, 0x16];
     const REFERENCE_PANEL: [u8; 3] = [0x2a, 0x1a, 0x55];
+
+    fn simulate_deuteranopia(rgb: [f32; 3]) -> [f32; 3] {
+        let [r, g, b] = rgb.map(srgb_to_linear);
+        [
+            0.367_322 * r + 0.860_646 * g - 0.227_968 * b,
+            0.280_085 * r + 0.672_501 * g + 0.047_413_9 * b,
+            -0.011_820 * r + 0.042_940 * g + 0.968_881 * b,
+        ]
+        .map(|c| linear_to_srgb(c.clamp(0., 1.)))
+    }
+
+    fn simulate_protanopia(rgb: [f32; 3]) -> [f32; 3] {
+        let [r, g, b] = rgb.map(srgb_to_linear);
+        [
+            0.152_286 * r + 1.052_583 * g - 0.204_868 * b,
+            0.114_503 * r + 0.786_281 * g + 0.099_216 * b,
+            -0.003_882 * r - 0.048_116 * g + 1.051_998 * b,
+        ]
+        .map(|c| linear_to_srgb(c.clamp(0., 1.)))
+    }
+
+    fn oklab_distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+        let lab = |rgb: [f32; 3]| {
+            let [r, g, b] = rgb.map(srgb_to_linear);
+            let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_99 * b).cbrt();
+            let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+            let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+            [
+                0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+                1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+                0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+            ]
+        };
+        let (p, q) = (lab(a), lab(b));
+        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
+    }
 
     fn reference(rgb: [u8; 3]) -> f32 {
         luminance(rgb.map(|c| f32::from(c) / 255.))

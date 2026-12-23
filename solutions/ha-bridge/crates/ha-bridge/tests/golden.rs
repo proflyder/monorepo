@@ -10,10 +10,14 @@ use serde_json::{Map, Value};
 use tempfile::tempdir;
 
 use ha_bridge::bridge::{Bridge, HaClient};
+use ha_bridge::catalog::StationEntities;
 use ha_bridge::catalog_api;
 use ha_bridge::config::Config;
 use ha_bridge::discovery::{CatalogSource, HomeAssistant, Provider};
 use ha_bridge::ledger::{ActiveAlarm, Ledger, Receipt};
+
+const VOLUME_PLAYER: &str = "media_player.iandeks_stantsiia_midi_media_player";
+const ANNOUNCE_VOLUME: &str = "number.spalnia_iandeks_stantsiia_midi_gromkost_obiavlenii";
 
 fn testdata_dir() -> PathBuf {
     let relative = Path::new("solutions/ha-bridge/testdata");
@@ -309,8 +313,11 @@ fn ledger_vectors_match_the_go_ledger() {
     );
 
     let retention = Duration::from_secs(u64::try_from(fixture.prune.retention_seconds).unwrap());
-    assert_eq!(retention, ha_bridge::ledger::DEFAULT_RETENTION);
-    assert_eq!(fixture.trim.max_receipts, ha_bridge::ledger::MAX_RECEIPTS);
+    assert_eq!(retention, ha_bridge::json_store::RETENTION);
+    assert_eq!(
+        fixture.trim.max_receipts,
+        ha_bridge::json_store::MAX_RECORDS
+    );
     let prune_path = directory.path().join("prune.json");
     let prune_file = serde_json::json!({
         "version": 1,
@@ -568,6 +575,7 @@ fn catalog_vectors_match_the_go_server() {
         scenario_label: fixture.rules.scenario_label.clone(),
         profile_label: fixture.rules.profile_label.clone(),
         exclude: fixture.rules.exclude.clone(),
+        station: StationEntities::default(),
     };
     let token = || {
         let snapshot = home_app_auth::AccessSnapshot {
@@ -746,6 +754,11 @@ fn volume_vectors_match_the_station_contract() {
         scenario_label: "scenario".to_owned(),
         profile_label: "voice_profile".to_owned(),
         exclude: Vec::new(),
+        station: StationEntities {
+            volume_player: Some(VOLUME_PLAYER.to_owned()),
+            announce_volume: Some(ANNOUNCE_VOLUME.to_owned()),
+            ..StationEntities::default()
+        },
     };
     for case in &fixture.cases {
         let raws: Vec<ha_bridge::catalog::Raw> = case

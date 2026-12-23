@@ -2,6 +2,7 @@ package dev.proflyder.home.feature.push
 
 import android.content.Context
 import dev.proflyder.home.core.data.SyncSignalSink
+import dev.proflyder.home.core.model.Clock
 import dev.proflyder.home.core.runtime.AppStartable
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoSet
@@ -19,6 +20,7 @@ class PushInbox internal constructor(
     private val notifications: PushNotifier,
     private val findPhone: FindPhoneController,
     private val sync: SyncSignalSink,
+    private val clock: Clock,
 ) : AppStartable {
     override fun start() {
         PushChannels.ensure(context)
@@ -33,16 +35,17 @@ class PushInbox internal constructor(
         registrar.unregister(token)
     }
 
-    internal fun received(message: PushMessage) {
+    internal fun received(message: PushMessage, sentAtMillis: Long) {
         PushChannels.ensure(context)
         when (message) {
-            is PushMessage.Find -> ring(message)
+            is PushMessage.Find -> ring(message, sentAtMillis)
             is PushMessage.Notify -> notify(message)
             is PushMessage.Sync -> sync.publish(message.signal)
         }
     }
 
-    private fun ring(message: PushMessage.Find) {
+    private fun ring(message: PushMessage.Find, sentAtMillis: Long) {
+        if (FindPhoneTiming.isExpired(sentAtMillis, clock.wallMillis())) return
         findPhone.start(message.reason)
     }
 

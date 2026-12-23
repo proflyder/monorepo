@@ -312,21 +312,6 @@ pub fn parent_fits(parent: Option<Rect>, monitor: Rect) -> bool {
     parent.is_some_and(|p| monitor.covered_by(&p))
 }
 
-#[derive(Debug, Default)]
-pub struct ChangeLog {
-    last: Option<String>,
-}
-
-impl ChangeLog {
-    pub fn fresh(&mut self, line: &str) -> bool {
-        if self.last.as_deref() == Some(line) {
-            return false;
-        }
-        self.last = Some(line.to_owned());
-        true
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,15 +425,6 @@ mod tests {
             rebuild_reason(false, true, false, true),
             Some(Rebuild::Wake)
         );
-    }
-
-    #[test]
-    fn same_line_is_logged_once() {
-        let mut log = ChangeLog::default();
-        assert!(log.fresh("wallpaper on 1 screen(s)"));
-        assert!(!log.fresh("wallpaper on 1 screen(s)"));
-        assert!(log.fresh("wallpaper on 2 screen(s)"));
-        assert!(log.fresh("wallpaper on 1 screen(s)"));
     }
 
     fn mon(x: i32, y: i32, w: u32, h: u32, scale: f64) -> Monitor {

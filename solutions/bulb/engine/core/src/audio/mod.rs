@@ -16,6 +16,9 @@ pub trait AudioSource: Send {
     fn status(&self) -> String {
         self.name().to_owned()
     }
+    fn alive(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Default)]

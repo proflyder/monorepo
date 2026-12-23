@@ -1,5 +1,8 @@
 package dev.proflyder.home.feature.music.data
 
+import dev.proflyder.home.core.access.AppAccessSource
+import dev.proflyder.home.core.access.allows
+import dev.proflyder.home.core.model.AppModule
 import dev.proflyder.home.core.model.Clock
 import dev.proflyder.home.core.network.PlayerClient
 import dev.proflyder.home.core.runtime.AppForeground
@@ -17,6 +20,13 @@ import kotlinx.coroutines.flow.map
 class HttpMusicPlayer(
     client: PlayerClient,
     foreground: AppForeground,
+    access: AppAccessSource,
     clock: Clock,
     scope: CoroutineScope,
-) : MusicPlayer by PollingMusicPlayer(client, foreground.state.map { it.foreground }, clock, scope)
+) : MusicPlayer by PollingMusicPlayer(
+    client = client,
+    foreground = foreground.state.map { it.foreground },
+    allowed = access.state.map { it.allows(AppModule.HOME) },
+    clock = clock,
+    scope = scope,
+)

@@ -2,8 +2,7 @@
 
 Owner-only secrets API for the app. Flux (`Kustomization/app-secrets-gateway`,
 image `SECRETS_GATEWAY_IMAGE` from pins). One Deployment in `home-assistant`,
-ClusterIP `:8096`; PVC `secrets-gateway-state` keeps used step-up nonces (for
-at most 60 seconds). The owner reaches it through Traefik at
+ClusterIP `:8096`, no state of its own. The owner reaches it through Traefik at
 `secrets.<HOME_DOMAIN>` (IngressRoute `secrets-gateway` in
 `../ingress/routes/routes.yaml`, middleware `home-allowlist`); it is closed
 outside LAN/VPN. In-cluster callers: Traefik, mcp-gateway (health check).
@@ -66,8 +65,8 @@ Prerequisites: `mise run secrets:login` (operator token on the workstation) and
    stores the public key and device id, and sends a push. Delete the file
    afterwards.
 
-   Creating a new code already removes the old device: until the new enrolment
-   succeeds no phone can confirm a step-up. Revoke without the phone:
+   The old key works until an enrollment with the new code succeeds; a code
+   that expires unused changes nothing. Revoke without the phone:
 
    ```bash
    mise run admin:secrets-device-enroll -- --revoke
@@ -75,8 +74,8 @@ Prerequisites: `mise run secrets:login` (operator token on the workstation) and
 
    Revocation deletes the key from OpenBao. The service reads it on every
    request, so new step-ups and reveals stop without a pod restart (open
-   5-minute sessions stop too). It leaves a marker in OpenBao that the service
-   polls at most every 30 seconds and then sends one "phone revoked" push.
+   5-minute sessions stop too). It leaves a marker in OpenBao; the service
+   looks for it every 30 seconds and sends one "phone revoked" push.
 
 ## Checks
 
@@ -114,5 +113,4 @@ whether a phone is enrolled.
   (port-forward); egress to OpenBao `:8200`, scheduler `:8098`, phone-push
   `:8095`, DNS `:53`. No internet.
 - Rollback: a revert commit in `develop`; emergency path with a pin
-  (`SECRETS_GATEWAY_IMAGE`): [`../flux/README.md`](../flux/README.md#rollback). The device key stays in OpenBao; PVC
-  `secrets-gateway-state` stays and Flux does not delete it.
+  (`SECRETS_GATEWAY_IMAGE`): [`../flux/README.md`](../flux/README.md#rollback). The device key stays in OpenBao.

@@ -89,18 +89,20 @@ fn run_case(binary: &Path, root: &Path, case: &Value) -> Result<(), String> {
         fs::remove_dir_all(&cwd).map_err(|error| format!("clean {name}: {error}"))?;
     }
     copy_dir(&source, &cwd)?;
+    let server = if cwd.join("http.json").is_file() {
+        Some(start_server(&cwd)?)
+    } else {
+        None
+    };
+    let server_url = server.as_ref().map_or("", |server| server.url.as_str());
     let argv: Vec<String> = case
         .get("argv")
         .and_then(Value::as_array)
         .ok_or_else(|| "case has no argv".to_string())?
         .iter()
-        .map(|value| value.as_str().unwrap_or_default().to_string())
+        .map(|value| value.as_str().unwrap_or_default())
+        .map(|value| value.replace("{server}", server_url))
         .collect();
-
-    let _server = match local_port(&argv) {
-        Some(port) if cwd.join("http.json").is_file() => Some(start_server(&cwd, port)?),
-        _ => None,
-    };
 
     let mut command = Command::new(binary);
     command.args(&argv).current_dir(&cwd);
@@ -153,22 +155,8 @@ fn run_case(binary: &Path, root: &Path, case: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn local_port(argv: &[String]) -> Option<u16> {
-    const PREFIX: &str = "http://127.0.0.1:";
-    for argument in argv {
-        let Some(position) = argument.find(PREFIX) else {
-            continue;
-        };
-        let rest = &argument[position + PREFIX.len()..];
-        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        if let Ok(port) = digits.parse() {
-            return Some(port);
-        }
-    }
-    None
-}
-
 struct Server {
+    url: String,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
@@ -182,7 +170,7 @@ impl Drop for Server {
     }
 }
 
-fn start_server(cwd: &Path, port: u16) -> Result<Server, String> {
+fn start_server(cwd: &Path) -> Result<Server, String> {
     let text = fs::read_to_string(cwd.join("http.json"))
         .map_err(|error| format!("read http.json: {error}"))?;
     let parsed: Value =
@@ -202,8 +190,11 @@ fn start_server(cwd: &Path, port: u16) -> Result<Server, String> {
             routes.insert(path.clone(), (status, body));
         }
     }
-    let listener = TcpListener::bind(("127.0.0.1", port))
+    let listener = TcpListener::bind(("127.0.0.1", 0))
         .map_err(|error| format!("bind preflight server: {error}"))?;
+    let address = listener
+        .local_addr()
+        .map_err(|error| format!("preflight server address: {error}"))?;
     listener
         .set_nonblocking(true)
         .map_err(|error| format!("preflight server: {error}"))?;
@@ -221,6 +212,7 @@ fn start_server(cwd: &Path, port: u16) -> Result<Server, String> {
         }
     });
     Ok(Server {
+        url: format!("http://{address}"),
         stop,
         handle: Some(handle),
     })

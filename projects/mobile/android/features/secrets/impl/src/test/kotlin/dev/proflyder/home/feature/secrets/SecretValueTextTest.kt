@@ -1,5 +1,6 @@
 package dev.proflyder.home.feature.secrets
 
+import dev.proflyder.home.core.testing.TestFixtures
 import dev.proflyder.home.feature.secrets.presentation.SecretPathRow
 import dev.proflyder.home.feature.secrets.presentation.SecretValueText
 import dev.proflyder.home.feature.secrets.presentation.keyRows
@@ -10,9 +11,9 @@ import org.junit.Test
 class SecretValueTextTest {
     @Test
     fun jsonPreviewsAsOneCompactLineAndExpandsFormatted() {
-        val raw = "{\n  \"user\": \"svc\",\n  \"ids\": [1, 2]\n}"
-        assertEquals("{\"user\":\"svc\",\"ids\":[1,2]}", SecretValueText.preview(raw))
-        assertEquals("{\n    \"user\": \"svc\",\n    \"ids\": [\n        1,\n        2\n    ]\n}", SecretValueText.full(raw))
+        val raw = TestFixtures.read("secret_value.json")
+        assertEquals(TestFixtures.read("secret_value_preview.json"), SecretValueText.preview(raw))
+        assertEquals(TestFixtures.read("secret_value_formatted.json"), SecretValueText.full(raw))
     }
 
     @Test

@@ -19,10 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 internal class CallTelecomBridge {
 
     private var connection: Connection? = null
-    private val mutableEndpoints = MutableStateFlow<List<Int>>(emptyList())
     private val mutableSelectedEndpoint = MutableStateFlow<Int?>(null)
-
-    val endpointTypes: StateFlow<List<Int>> = mutableEndpoints.asStateFlow()
 
     val selectedEndpointType: StateFlow<Int?> = mutableSelectedEndpoint.asStateFlow()
 
@@ -33,14 +30,9 @@ internal class CallTelecomBridge {
     fun detach(connection: Connection) {
         if (this.connection === connection) {
             this.connection = null
-            mutableEndpoints.value = emptyList()
+            lastEndpoints = emptyList()
             mutableSelectedEndpoint.value = null
         }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    fun onAvailableEndpoints(endpoints: List<CallEndpoint>) {
-        mutableEndpoints.value = endpoints.map { it.endpointType }
     }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
@@ -68,6 +60,5 @@ internal class CallTelecomBridge {
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     fun rememberEndpoints(endpoints: List<CallEndpoint>) {
         lastEndpoints = endpoints
-        onAvailableEndpoints(endpoints)
     }
 }

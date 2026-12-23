@@ -135,7 +135,16 @@ impl AwaitPermission {
         self.inner.is_some()
     }
 
+    fn drop_dead(&mut self, now: Instant) {
+        if let Some(dead) = self.inner.take_if(|s| !s.alive()) {
+            self.waiting = dead.status();
+            crate::logfile::info(&format!("{}; starting capture again", self.waiting));
+            self.checked = Some(now);
+        }
+    }
+
     pub fn drain_at(&mut self, now: Instant, out: &mut Vec<Input>) {
+        self.drop_dead(now);
         if self.inner.is_none()
             && self
                 .checked
@@ -278,6 +287,58 @@ mod tests {
         source.drain_at(t0 + Duration::from_secs(30), &mut out);
         assert_eq!(checks.load(Ordering::SeqCst), 2);
         assert_eq!(spawns.load(Ordering::SeqCst), 1);
+    }
+
+    struct Mortal(Arc<AtomicBool>);
+
+    impl AudioSource for Mortal {
+        fn name(&self) -> &'static str {
+            "mortal"
+        }
+
+        fn drain(&mut self, out: &mut Vec<Input>) {
+            out.push(Input::Level(-20.));
+        }
+
+        fn status(&self) -> String {
+            "display went away".into()
+        }
+
+        fn alive(&self) -> bool {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+
+    #[test]
+    fn a_dead_source_is_replaced_after_the_recheck_interval() {
+        let alive = Arc::new(AtomicBool::new(true));
+        let spawns = Arc::new(AtomicU32::new(0));
+        let (a, s) = (alive.clone(), spawns.clone());
+        let mut source = AwaitPermission::new(
+            || true,
+            move || {
+                s.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(Mortal(a.clone())) as Box<dyn AudioSource>)
+            },
+            Duration::from_secs(10),
+            "needs permission",
+        );
+        let t0 = Instant::now();
+        let mut out = Vec::new();
+        source.drain_at(t0, &mut out);
+        source.drain_at(t0 + Duration::from_secs(60), &mut out);
+        assert_eq!((spawns.load(Ordering::SeqCst), out.len()), (1, 2));
+
+        alive.store(false, Ordering::SeqCst);
+        source.drain_at(t0 + Duration::from_secs(61), &mut out);
+        assert!(!source.ready());
+        assert_eq!(source.status(), "display went away");
+        alive.store(true, Ordering::SeqCst);
+        source.drain_at(t0 + Duration::from_secs(70), &mut out);
+        assert_eq!((spawns.load(Ordering::SeqCst), out.len()), (1, 2));
+        source.drain_at(t0 + Duration::from_secs(71), &mut out);
+        assert_eq!((spawns.load(Ordering::SeqCst), out.len()), (2, 3));
+        assert_eq!(source.name(), "mortal");
     }
 
     #[test]

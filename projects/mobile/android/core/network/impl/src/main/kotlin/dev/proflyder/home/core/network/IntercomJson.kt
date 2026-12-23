@@ -12,26 +12,8 @@ import dev.proflyder.home.core.model.IntercomSdpSignal
 import dev.proflyder.home.core.model.IntercomSdpType
 import dev.proflyder.home.core.model.IntercomStatus
 import dev.proflyder.home.core.model.IntercomWatchEvent
-import kotlinx.serialization.json.JsonElement
 
 internal object IntercomJson {
-
-    fun parseEndpoint(element: JsonElement): IntercomEndpoint =
-        NetworkJson.decodeFromJsonElement(EndpointDto.serializer(), element).toDomain()
-
-    fun parseCall(element: JsonElement): IntercomCall =
-        NetworkJson.decodeFromJsonElement(CallDto.serializer(), element).toDomain()
-
-    fun parseWatchEvent(element: JsonElement): IntercomWatchEvent? =
-        NetworkJson.decodeFromJsonElement(WatchEventDto.serializer(), element).toDomain()
-
-    fun parseIceServers(element: JsonElement): List<IntercomIceServer> =
-        NetworkJson.decodeFromJsonElement(IceConfigResponseDto.serializer(), element)
-            .iceServers.map { it.toDomain() }
-
-    fun parseStatus(element: JsonElement): IntercomStatus =
-        NetworkJson.decodeFromJsonElement(IntercomStatusDto.serializer(), element).toDomain()
-
     fun registerEndpointRequest(displayName: String, capabilities: List<String>): RegisterEndpointRequestDto =
         RegisterEndpointRequestDto(EndpointInputDto(displayName = displayName, capabilities = capabilities))
 

@@ -59,7 +59,6 @@ class BulbTimelineTest {
         (0..ops.size).forEach { tick -> driven.advance(scene, START + tick * 10 * MILLI, ASPECT) }
         val expected = ops.map { line -> if (line == "g") "gap" else line.replaceFirst("f ", "controls ") }
         assertEquals(expected, recording.log.drop(2).map(::normalize))
-        assertEquals(ops.count { it.startsWith("f ") }.toLong(), driven.liveTicks)
     }
 
     private fun normalize(entry: String): String =

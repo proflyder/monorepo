@@ -48,12 +48,18 @@ internal class UpdatePromptContent(
             UpdatePhase.SIGNING_IN -> showIndeterminate(R.string.home_update_progress_signing_in)
             UpdatePhase.DOWNLOADING -> showDownload(state.progressPercent)
             UpdatePhase.INSTALLING -> showStatus(R.string.home_update_progress_downloaded)
-            else -> binding.updateProgress.isVisible = false
+            else -> hideProgress()
         }
+    }
+
+    private fun hideProgress() {
+        binding.updateProgress.isVisible = false
+        binding.updateStatus.isVisible = false
     }
 
     private fun showStatus(@StringRes status: Int) {
         binding.updateProgress.isVisible = false
+        binding.updateStatus.isVisible = true
         binding.updateStatus.setText(status)
     }
 
@@ -68,6 +74,7 @@ internal class UpdatePromptContent(
     private fun showIndeterminate(@StringRes status: Int) {
         binding.updateProgress.isVisible = true
         binding.updateProgress.isIndeterminate = true
+        binding.updateStatus.isVisible = true
         binding.updateStatus.setText(status)
     }
 
@@ -76,6 +83,7 @@ internal class UpdatePromptContent(
         progress.isVisible = true
         progress.isIndeterminate = percent == null
         progress.setProgressCompat(percent ?: 0, false)
+        binding.updateStatus.isVisible = true
         binding.updateStatus.text = downloadStatus(percent)
     }
 

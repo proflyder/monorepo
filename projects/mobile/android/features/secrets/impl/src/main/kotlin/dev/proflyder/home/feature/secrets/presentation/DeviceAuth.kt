@@ -4,7 +4,6 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
@@ -56,22 +55,12 @@ internal class DeviceAuth(private val activity: FragmentActivity) {
         return biometric && keyguard?.isDeviceSecure == true
     }
 
-    @Suppress("DEPRECATION")
     @RequiresApi(Build.VERSION_CODES.P)
     private fun biometric(credentials: (Intent) -> Unit) {
-        val builder = BiometricPrompt.Builder(activity)
-            .setTitle(activity.getString(R.string.secrets_biometric_title))
-            .setSubtitle(activity.getString(R.string.secrets_biometric_subtitle))
-        when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> builder.setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-            )
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> builder.setDeviceCredentialAllowed(true)
-        }
         val cancellation = CancellationSignal()
         signal = cancellation
-        builder.build().authenticate(
+        val decline = PromptDecline(activity.mainExecutor) { credentialsOrFail(credentials) }
+        unlockPrompt(activity, decline).authenticate(
             cancellation,
             activity.mainExecutor,
             object : BiometricPrompt.AuthenticationCallback() {

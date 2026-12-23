@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use time::OffsetDateTime;
 
-pub const CHALLENGE_LIMIT: u32 = 60;
+pub const REQUEST_LIMIT: u32 = 60;
 pub const RATE_WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy)]
@@ -31,8 +31,8 @@ impl RateLimiter {
     }
 
     #[must_use]
-    pub fn challenge() -> Self {
-        Self::new(CHALLENGE_LIMIT, RATE_WINDOW)
+    pub fn per_minute() -> Self {
+        Self::new(REQUEST_LIMIT, RATE_WINDOW)
     }
 
     pub fn allow(&self, key: &str, now: OffsetDateTime) -> bool {
@@ -75,11 +75,11 @@ mod tests {
     fn fixed_window_limits_each_key() {
         let limiter = RateLimiter::new(2, RATE_WINDOW);
         let now = datetime!(2026-11-03 12:00:00 UTC);
-        assert!(limiter.allow("challenge:machine:komp", now));
-        assert!(limiter.allow("challenge:machine:komp", now));
-        assert!(!limiter.allow("challenge:machine:komp", now));
-        assert!(limiter.allow("claim:machine:komp", now));
         assert!(limiter.allow("challenge:ip:192.0.2.1", now));
-        assert!(limiter.allow("challenge:machine:komp", now + RATE_WINDOW));
+        assert!(limiter.allow("challenge:ip:192.0.2.1", now));
+        assert!(!limiter.allow("challenge:ip:192.0.2.1", now));
+        assert!(limiter.allow("claim:machine:komp", now));
+        assert!(limiter.allow("challenge:ip:192.0.2.2", now));
+        assert!(limiter.allow("challenge:ip:192.0.2.1", now + RATE_WINDOW));
     }
 }

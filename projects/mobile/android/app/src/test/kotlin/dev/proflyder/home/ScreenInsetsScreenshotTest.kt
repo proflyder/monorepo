@@ -1,5 +1,7 @@
 package dev.proflyder.home
 
+import android.app.Activity
+import android.app.KeyguardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.ColorDrawable
@@ -9,7 +11,10 @@ import android.widget.ProgressBar
 import androidx.annotation.DimenRes
 import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.RecyclerView
+import dev.proflyder.home.core.designsystem.R as DesignR
 import dev.proflyder.home.core.designsystem.glass.GlassScreenHeader
+import dev.proflyder.home.feature.control.impl.R as ControlR
+import dev.proflyder.home.feature.settings.impl.R as SettingsR
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -20,9 +25,6 @@ import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import dev.proflyder.home.core.designsystem.R as DesignR
-import dev.proflyder.home.feature.control.impl.R as ControlR
-import dev.proflyder.home.feature.settings.impl.R as SettingsR
 
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = DARK)
@@ -68,13 +70,29 @@ class ScreenInsetsScreenshotTest(private val screen: InsetScreen) {
 
     private fun open(): MainActivity {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
         idle(activity)
         screen.open(activity)
         idle(activity)
+        confirmScreenLock(activity)
         settle(activity)
+        awaitContent(activity)
         screenView(activity).verticalList()?.let { seed(it, activity) }
         settle(activity)
         return activity
+    }
+
+    private fun awaitContent(activity: MainActivity) {
+        val deadline = System.nanoTime() + CONTENT_TIMEOUT_NANOS
+        while (contentTop(screenView(activity)) == Int.MAX_VALUE && System.nanoTime() < deadline) {
+            Thread.sleep(CONTENT_POLL_MILLIS)
+            settle(activity)
+        }
+    }
+
+    private fun confirmScreenLock(activity: MainActivity) {
+        val shadow = shadowOf(activity)
+        shadow.nextStartedActivityForResult?.let { shadow.receiveResult(it.intent, Activity.RESULT_OK, null) }
     }
 
     private fun seed(list: RecyclerView, activity: MainActivity) {
@@ -202,5 +220,7 @@ private const val LIGHT = "w411dp-h891dp-notnight-xxhdpi"
 private const val WIDTH_DP = 411
 private const val HEIGHT_DP = 891
 private const val SETTLE_PASSES = 3
+private const val CONTENT_TIMEOUT_NANOS = 10_000_000_000L
+private const val CONTENT_POLL_MILLIS = 20L
 private const val PNG_QUALITY = 100
 private val DAYS = listOf("Today", "Yesterday", "November 22", "November 21")

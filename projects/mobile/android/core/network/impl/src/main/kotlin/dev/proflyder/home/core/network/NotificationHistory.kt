@@ -50,12 +50,14 @@ internal data class ReadBodyDto(val id: String, val read: Boolean)
 internal data class IdBodyDto(val id: String)
 
 internal interface NotificationApi {
+    @Idempotent
     @retrofit2.http.GET("v1/push/history")
     suspend fun history(
         @retrofit2.http.Query("cursor") cursor: String?,
         @retrofit2.http.Query("limit") limit: Int,
     ): Outcome<HistoryPageDto>
 
+    @Idempotent
     @retrofit2.http.GET("v1/push/history/unread-count")
     suspend fun unread(): Outcome<UnreadResponseDto>
 

@@ -1,8 +1,6 @@
 package dev.proflyder.home.core.model
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ServerClockTest {
@@ -24,7 +22,6 @@ class ServerClockTest {
     fun wallClockFallbackIsUsedOnlyBeforeSync() {
         val time = FakeTime()
         val clock = ServerClock(time)
-        assertFalse(clock.isSynced)
         assertEquals(5_000L, clock.nowUnix())
         time.wallMillis += 30_000L
         assertEquals(5_030L, clock.nowUnix())
@@ -36,13 +33,10 @@ class ServerClockTest {
         val clock = ServerClock(time)
 
         clock.sync(5_090L)
-        assertTrue(clock.isSynced)
         assertEquals(5_090L, clock.nowUnix())
-        assertEquals(90L, clock.offsetSeconds())
 
         time.advanceSeconds(10)
         assertEquals(5_100L, clock.nowUnix())
-        assertEquals(90L, clock.offsetSeconds())
     }
 
     @Test
@@ -58,8 +52,6 @@ class ServerClockTest {
 
         time.wallMillis -= 7_200_000L
         assertEquals(before, clock.nowUnix())
-
-        assertEquals(before - time.wallMillis / 1000L, clock.offsetSeconds())
     }
 
     @Test
@@ -82,7 +74,6 @@ class ServerClockTest {
         val time = FakeTime()
         val clock = ServerClock(time)
         clock.sync(0L)
-        assertFalse(clock.isSynced)
         assertEquals(5_000L, clock.nowUnix())
     }
 

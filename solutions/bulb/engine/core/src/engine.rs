@@ -255,11 +255,11 @@ impl Engine {
         for input in self.inputs.drain(..) {
             self.feed.accept(input, now);
         }
-        if self.pacer.interval(0.).is_none() {
+        let Some(frame) = self.pacer.interval(self.quiet_for(now)) else {
             return;
-        }
+        };
         let mut clock = std::mem::take(&mut self.clock);
-        clock.advance(now, |at| self.step(at));
+        clock.advance(now, frame, |at| self.step(at));
         self.clock = clock;
     }
 
@@ -288,9 +288,9 @@ impl Engine {
         self.feed.live_ticks
     }
 
-    fn scene_time(&self, now: f64) -> f32 {
-        let fraction = self.clock.fraction(now);
-        ((self.ticks.max(1) - 1) as f32 + fraction) * 0.01
+    fn scene_time(&self, now: f64) -> f64 {
+        let fraction = f64::from(self.clock.fraction(now));
+        ((self.ticks.max(1) - 1) as f64 + fraction) * 0.01
     }
 
     #[must_use]
@@ -619,11 +619,18 @@ impl Engine {
 
     pub fn set_paused(&mut self, paused: bool) {
         self.pacer.set_paused(paused);
-        self.clock.reset();
+        self.rest();
     }
 
     pub fn set_occluded(&mut self, occluded: bool) {
         self.pacer.set_occluded(occluded);
+        self.rest();
+    }
+
+    fn rest(&mut self) {
         self.clock.reset();
+        if let Some(media) = &self.media {
+            media.set_idle(self.pacer.stopped());
+        }
     }
 }

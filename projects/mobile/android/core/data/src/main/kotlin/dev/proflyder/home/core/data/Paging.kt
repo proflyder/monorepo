@@ -5,9 +5,11 @@ import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -35,8 +37,6 @@ data class PagedState<T : Keyed>(
     val append: LoadState = LoadState.Idle,
 ) {
     val isEmpty: Boolean get() = items.isEmpty()
-
-    val isInitialLoading: Boolean get() = items.isEmpty() && refresh == LoadState.Loading
 
     val isRefreshing: Boolean get() = items.isNotEmpty() && refresh == LoadState.Loading
 
@@ -95,7 +95,7 @@ class PagingReducer(private val pageSize: Int = DEFAULT_PAGE_SIZE) {
     private fun <T : Keyed> loadMore(state: PagedState<T>, cursor: String?): PagingTransition<T> {
         if (state.refresh == LoadState.Loading) return PagingTransition(state)
         if (state.append == LoadState.Loading || state.append == LoadState.End) return PagingTransition(state)
-        if (state.items.isEmpty()) return PagingTransition(state)
+        if (state.items.isEmpty() || cursor == null) return PagingTransition(state)
         val next = state.copy(append = LoadState.Loading)
         return PagingTransition(next, PagingEffect.Load(PageRequest(cursor, pageSize), LoadMode.Append))
     }
@@ -112,7 +112,7 @@ class PagingReducer(private val pageSize: Int = DEFAULT_PAGE_SIZE) {
     private fun <T : Keyed> reset(state: PagedState<T>, page: Page<T>): PagedState<T> = state.copy(
         items = page.items.distinctBy(Keyed::key),
         refresh = page.endState(),
-        append = LoadState.Idle,
+        append = page.endState(),
     )
 
     private fun <T : Keyed> append(state: PagedState<T>, page: Page<T>): PagedState<T> = state.copy(
@@ -121,14 +121,11 @@ class PagingReducer(private val pageSize: Int = DEFAULT_PAGE_SIZE) {
     )
 
     private fun <T : Keyed> merge(state: PagedState<T>, page: Page<T>): PagedState<T> {
+        if (page.next == null) return reset(state, page)
         val incoming = page.items.distinctBy(Keyed::key)
         val keys = incoming.mapTo(HashSet(), Keyed::key)
         val older = state.items.filterNot { it.key in keys }
-        return state.copy(
-            items = incoming + older,
-            refresh = page.endState(),
-            append = if (page.next == null) LoadState.End else LoadState.Idle,
-        )
+        return state.copy(items = incoming + older, refresh = LoadState.Idle, append = LoadState.Idle)
     }
 
     private fun <T : Keyed> Page<T>.endState(): LoadState = if (next == null) LoadState.End else LoadState.Idle
@@ -154,15 +151,41 @@ class PagedList<T : Keyed>(
     private val hidden = LinkedHashMap<String, HiddenItem<T>>()
     private var next: String? = null
     private var job: Job? = null
+    private var queued: PagingAction? = null
 
     val state: StateFlow<PagedState<T>> = mutable.asStateFlow()
 
     fun dispatch(action: PagingAction) {
-        val transition = synchronized(lock) { reducer.start(mutable.value, action, next) }
-        mutable.value = transition.state
-        val effect = transition.effect ?: return
+        synchronized(lock) { dispatchLocked(action) }
+    }
+
+    private fun dispatchLocked(action: PagingAction) {
+        val effect = startLocked(action) ?: return
         job?.cancel()
-        job = scope.launch { mutex.withLock { load(effect) } }
+        job = scope.launch { mutex.withLock { loadUntilCurrent(effect) } }
+    }
+
+    private fun startLocked(action: PagingAction): PagingEffect.Load? {
+        val transition = reducer.start(mutable.value, action, next)
+        mutable.value = transition.state
+        val effect = transition.effect ?: return null.also { enqueueLocked(action) }
+        if (effect.mode != LoadMode.Append) queued = null
+        return effect
+    }
+
+    private fun enqueueLocked(action: PagingAction) {
+        if (action is PagingAction.Refresh || (action == PagingAction.Reload && queued == null)) queued = action
+    }
+
+    private suspend fun loadUntilCurrent(first: PagingEffect.Load) {
+        val current = currentCoroutineContext().job
+        generateSequence(first) { synchronized(lock) { nextQueuedLocked(current) } }.forEach { load(it) }
+    }
+
+    private fun nextQueuedLocked(current: Job): PagingEffect.Load? {
+        val action = queued?.takeIf { current.isActive } ?: return null
+        queued = null
+        return startLocked(action)
     }
 
     fun hide(key: String): Boolean = synchronized(lock) { hideLocked(key) }

@@ -8,6 +8,7 @@ import dev.proflyder.home.feature.music.bulb.MotionFramesTest
 import dev.proflyder.home.feature.music.data.StationMotionFeedTest
 import dev.proflyder.home.feature.music.presentation.MusicMotionWiringTest
 import dev.proflyder.home.feature.music.data.PlayerOptimismTest
+import dev.proflyder.home.feature.music.data.DecodedCoversTest
 import dev.proflyder.home.feature.music.data.PollingMusicPlayerTest
 import dev.proflyder.home.feature.music.media.StationMediaControlsThreadTest
 import dev.proflyder.home.feature.music.presentation.MiniPlayerStateTest
@@ -20,6 +21,7 @@ import org.junit.runners.Suite
 @Suite.SuiteClasses(
     PlayerOptimismTest::class,
     PollingMusicPlayerTest::class,
+    DecodedCoversTest::class,
     MusicUiMappingTest::class,
     MiniPlayerStateTest::class,
     MusicScreenshotTest::class,

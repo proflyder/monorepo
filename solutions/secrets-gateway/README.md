@@ -35,7 +35,7 @@ segments, non-ASCII and over-long paths are rejected.
 | `GET /v1/device` | `{enrolled, deviceId, enrolledAt}` |
 | `POST /v1/device/challenge` | one-time nonce for key attestation, 15 minutes |
 | `POST /v1/device/enroll` `{code,publicKey,attestationChallenge,attestationChain}` | one-time enroll code plus a P-256 public key; the old key stops working |
-| `POST /v1/step-up/challenge` `{action,path?,key?,version?,cas?}` | nonce bound to the token id, action, path/key/version and a 60 s expiry |
+| `POST /v1/step-up/challenge` `{action,path?,key?,version?,cas?,valueHash?}` | nonce bound to the token id, action, path/key/version and a 60 s expiry; `valueHash` (SHA-256 of the new value) is required for `update` |
 | `POST /v1/step-up` `{challenge,signature}` | checks an `action=session` signature and opens a 5-minute session; `Cache-Control: no-store` |
 | `GET /healthz`, `GET /readyz` | probes without a token; `readyz` checks snapshot freshness and OpenBao |
 
@@ -68,18 +68,23 @@ access. ESO does not sync it.
   Pinning is by the DER of the top certificate or by its signature with a
   pinned root's key; validity is not checked on the anchor but is on the leaf
   and intermediates. `attestationChallenge` must equal the issued nonce,
-  `securityLevel` must be TEE or StrongBox, and the leaf public key must be the
-  key being enrolled. Verified boot is required (`VERIFIED`,
+  both `attestationSecurityLevel` and `keyMintSecurityLevel` must be TEE or
+  StrongBox, and the leaf public key must be the key being enrolled. The
+  hardware-enforced list must show a key generated on the device (`origin`)
+  that needs user authentication (`userAuthType` present, no
+  `noAuthRequired`). Verified boot is required (`VERIFIED`,
   `deviceLocked=true`). A rejection logs the reason (`length`, `parse`,
-  `expired`, `link`, `authority`, `anchor`, `clock`), the chain length and
+  `expired`, `link`, `authority`, `anchor`, `clock` and so on), the chain length and
   each certificate's subject, issuer and notAfter.
 - **Challenge**: 32 random bytes; the `home-secrets-step-up/1` payload holds
   the id, `principal`, action, path, key, version, `cas`, the new value's hash
   (`valueSha256`, update only) and `expires`. The client signs the payload as
   is (`SHA256withECDSA`, DER); the server verifies ECDSA-P256 (`p256`) and
   matches the operation with the request. A signature cannot be reused for
-  another path, action or version, or after a restart: used nonces are written
-  to the PVC (`/state/step-up.json`) for 60 s before the response.
+  another path, action or version. Open challenges live only in memory and are
+  removed on first use, so none is valid twice or after a restart.
+  A token can hold 8 open challenges and the service 64; an unused one stops
+  counting after 60 s.
 - Reveal needs `X-Step-Up-Session` from exchanging an `action=session`
   signature at `POST /v1/step-up`. The session lives 5 minutes, is bound to
   `token_id` and the key fingerprint, and does not survive a restart.
@@ -95,8 +100,8 @@ access. ESO does not sync it.
   the audit log), `enrollment_conflict`, `rate_limited`.
 
 The public key is read from OpenBao on every challenge and session check, so
-`--revoke` takes effect at once. The service notices a revoke by polling
-OpenBao (at most every 30 s) and sends one push.
+`--revoke` takes effect at once. The service looks for a revocation
+marker in OpenBao every 30 s, with or without requests, and sends one push.
 
 ## Denylist
 
@@ -107,6 +112,7 @@ only for:
 - `openbao/*`: operator token, unseal and OpenBao internals;
 - `infra/vpn/client-ca`: the client CA private key;
 - `k8s/flux-system/*`: the GitOps deploy key and Flux internals;
+- `k8s/agent-host-work/*`, `k8s/agent-host-personal/*`: agent host credentials;
 - `k8s/home-assistant/scheduler-auth`: app tokens and the service token;
 - `k8s/home-assistant/secrets-gateway`: the old TOTP secret.
 
@@ -123,9 +129,11 @@ only on `secret/data/*`, which is a version soft delete, not destroy.
 
 ## Audit
 
-Every request logs `event=secrets.access` (`action`, `principal`, `path`,
+Every request to a secret, every enrollment and every step-up session or failure
+logs `event=secrets.access` (`action`, `principal`, `path`,
 `key`, `version`, `outcome`) without values; enrollment is
-`action=device_enroll`, revocation `action=device_revoke`. The push body type
+`action=device_enroll`, revocation `action=device_revoke` with principal
+`service`. Reading the device status and issuing a challenge leave no record. The push body type
 is built only from action and path, so a value cannot leak into it.
 
 Pushes to `phone-push` (`module=secrets`, owner devices only) are not sent for
@@ -145,7 +153,7 @@ Required: `SECRETS_GATEWAY_SCHEDULER_URL`, `SECRETS_GATEWAY_SERVICE_TOKEN_FILE`,
 `SECRETS_GATEWAY_PHONE_PUSH_URL`. Defaults worth knowing: OpenBao
 `http://openbao.openbao.svc:8200`, role `secrets-gateway`, SA token
 `/var/run/secrets/tokens/token` (projected with audience `secrets-gateway`),
-state `/state/step-up.json`, device path
+device path
 `k8s/home-assistant/secrets-gateway-device`, listen `0.0.0.0:8096`.
 
 ## Code notes
@@ -155,7 +163,6 @@ state `/state/step-up.json`, device path
   so kubelet rotation does not break it. A `403` clears the cache and retries
   login once. The mutex is held during login so parallel requests do not open
   several sessions.
-- Without its state file the service does not start.
 - `deny.json` and `catalog.json` come from the ConfigMap, so the solution
   embeds no project paths.
 - Handlers return `Result<Response, Rejection>` with `Rejection` holding a
@@ -163,6 +170,14 @@ state `/state/step-up.json`, device path
   `AuditScope` records action, principal, path and key once per request, and
   every refusal goes through `scope.reject(...)`, so audit and response always
   agree.
+- A change to OpenBao and its audit record run in a separate task that the
+  handler waits for (`scope.commit`, `detached`). A request timeout or a client
+  that leaves drops only the handler, so a change is never left unrecorded.
+- A lost `check-and-set` race rereads the metadata, so `currentVersion` in the
+  `409` is the version to retry with.
+- The attestation fixtures come from `tests/fixtures/attestation/generate.py`.
+- A revocation is recorded first and its marker cleared after. If clearing fails,
+  the next poll tries again without a second push.
 
 ## Build and tests
 

@@ -38,8 +38,6 @@ home-secret = { path = "../../../../packages/rust/home-secret" }
 home-telemetry = { path = "../../../../packages/rust/home-telemetry" }
 home-worker = { path = "../../../../packages/rust/home-worker" }
 jiff = { workspace = true }
-reqwest = { workspace = true }
-rustls = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

@@ -204,4 +204,14 @@ class AccessClientTest {
 
         assertEquals(RemoteFailure.Unauthorized, (client().me() as Outcome.Failure).failure)
     }
+
+    @Test
+    fun modulesTheAppDoesNotKnowAreReadAndSentBack() = runBlocking {
+        respond(200, "updated_unknown_module.json")
+
+        val updated = (client().updateToken("t-phone", "Phone", setOf(AppModule.HOME), setOf("garden")) as Outcome.Success).value
+
+        assertEquals(setOf("garden"), updated.unknownModules)
+        assertTrue(server.takeRequest().body.readUtf8().contains("\"modules\":[\"home\",\"garden\"]"))
+    }
 }

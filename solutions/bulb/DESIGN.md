@@ -49,7 +49,7 @@ Before decision 38 the phone and the Wallpaper Engine wallpaper behaved differen
 
 `Conditioner` (`src/pipeline.rs`) runs on every live frame:
 
-- AGC on features 0, 1, 2, 3, 6: envelope is the mean of the first four, target 0.3, gain 1–64, attack 0.117 and release 0.0247 per tick (the wallpaper v2 values 0.34 and 0.08 per WE frame, converted to 100 Hz). Below 2·10⁻⁴ the gain returns to 1 so silence is not inflated. Soft knee at 0.6. Station features already sit near the target, so their gain stays close to 1.
+- AGC on features 0, 1, 2, 3, 6: envelope is the mean of the first four, target 0.3, gain 1–64, attack 0.117 and release 0.0247 per tick (the wallpaper v2 values 0.34 and 0.08 per WE frame, converted to 100 Hz). A source with fewer frames (30 per second from local capture) gets the same speed: gain and beat floor move by the number of ticks since the previous frame, at most 4. Below 2·10⁻⁴ the gain returns to 1 so silence is not inflated. Soft knee at 0.6. Station features already sit near the target, so their gain stays close to 1.
 - Adaptive beat on low against a floating floor: `(low − floor)/(0.009 + 0.45·floor)` above 0.16, refractory 12 ticks. A source beat (from the station analyzer) is taken as is and also resets the refractory period, so there are no double beats. Adaptive accent on air or flux rise, refractory 15 ticks.
 - Size pulse `0.09·low + 0.19·pulse`, decay `exp(−6·0.01)` per tick, written to `data[11].x`. `tide.wgsl` divides the surface coordinate by `1 + 0.043·bass + 0.044·motion.x + size`, so the drop grows inside the same disc; the viewport stays fixed (decision 39).
 - Level for the response curve: absolute (`Analyzer::level`) for PCM hosts, otherwise `max(energy, 0.82·low)` after AGC times source gain.

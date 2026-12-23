@@ -268,6 +268,17 @@ impl Harness {
         }
         panic!("no message {expected:?}; seen {:?}", self.api.texts());
     }
+
+    async fn wait_message_session(&self, message: i64) -> String {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while tokio::time::Instant::now() < deadline {
+            if let Some(session) = self.store.message_session(message).unwrap() {
+                return session;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("message {message} is not linked to a session");
+    }
 }
 
 impl Drop for Harness {
@@ -915,7 +926,7 @@ async fn an_answer_that_cannot_be_edited_in_is_sent_as_a_new_message() {
     let sent = harness.api.calls("sendMessage");
     assert_eq!(sent.len(), 2, "{sent:?}");
     assert_eq!(sent[1]["text"], "new: hello");
-    assert!(harness.store.message_session(2).unwrap().is_some());
+    harness.wait_message_session(2).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -923,7 +934,7 @@ async fn a_quoted_reply_continues_the_chat_of_the_quoted_message() {
     let harness = Harness::start().await;
     harness.owner_text("first");
     harness.wait_text("new: first").await;
-    let session = harness.store.message_session(1).unwrap().unwrap();
+    let session = harness.wait_message_session(1).await;
     harness.owner_text("/new");
     harness.wait_text(NEW_TEXT).await;
     harness.message(json!({

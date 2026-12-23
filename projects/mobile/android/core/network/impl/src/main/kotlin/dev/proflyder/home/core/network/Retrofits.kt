@@ -112,6 +112,10 @@ internal interface IntercomApi {
     suspend fun sendSignal(@Body body: SendSignalRequestDto): Outcome<DeliveredResponseDto>
 
     @Idempotent
+    @POST("home.v1.IntercomService/GetCall")
+    suspend fun getCall(@Body body: CallRequestDto): Outcome<CallResponseDto>
+
+    @Idempotent
     @POST("home.v1.IntercomService/GetIceConfig")
     suspend fun getIceConfig(@Body body: EmptyBody): Outcome<IceConfigResponseDto>
 

@@ -39,7 +39,10 @@
     <string name="connection_events">Pending events %1$d, leased %2$d</string>
     <string name="connection_schedules">Enabled schedules %1$d, running timers %2$d</string>
     <string name="connection_scenario">Scenario execution is not implemented by this server version.</string>
-    <string name="connection_saved">Token saved</string>
+    <string name="connection_clear_token_title">Remove the token?</string>
+    <string name="connection_clear_token_message">The app loses access to the home server until you enter a token again.</string>
+    <string name="connection_clear_token_confirm">Remove</string>
+    <string name="connection_token_removed">Token removed</string>
     <string name="connection_saved_and_online">Token saved; server is online.</string>
     <string name="connection_server_owns">Schedules stay authoritative on the home server. This screen only manages server state.</string>
     <string name="connection_notification_note">Phone-side reminder notifications are not implemented in this foundation.</string>

@@ -26,6 +26,7 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -51,7 +52,11 @@ internal interface TunnelSwitch {
 }
 
 internal sealed interface VpnCommand {
-    data class Connect(val via: VpnProtocolId?, val origin: ConnectOrigin) : VpnCommand
+    data class Connect(
+        val via: VpnProtocolId?,
+        val origin: ConnectOrigin,
+        val settled: CompletableJob = Job(),
+    ) : VpnCommand
 
     data class Reconnect(val origin: ConnectOrigin) : VpnCommand
 
@@ -76,6 +81,7 @@ internal class ChainVpnController(
     private val commands = Channel<VpnCommand>(Channel.UNLIMITED)
     private var session: Job? = null
     private var active: ActiveTunnel? = null
+    private var settled: CompletableJob = Job()
 
     override val connection: StateFlow<VpnConnection> = state.asStateFlow()
 
@@ -96,6 +102,12 @@ internal class ChainVpnController(
 
     override fun launch(origin: ConnectOrigin) = send(VpnCommand.Connect(via = null, origin))
 
+    override suspend fun launchAndSettle(origin: ConnectOrigin) {
+        val command = VpnCommand.Connect(via = null, origin)
+        send(command)
+        command.settled.join()
+    }
+
     override fun connectVia(transport: VpnProtocolId) = send(VpnCommand.Connect(transport, ConnectOrigin.USER))
 
     override fun reconnect() = send(VpnCommand.Reconnect(ConnectOrigin.USER))
@@ -114,23 +126,32 @@ internal class ChainVpnController(
 
     private suspend fun perform(command: VpnCommand) {
         when (command) {
-            is VpnCommand.Connect -> connect(command.via, command.origin)
+            is VpnCommand.Connect -> connect(command)
             is VpnCommand.Reconnect -> restart(command.origin)
             VpnCommand.Disconnect -> stop()
         }
     }
 
-    private suspend fun connect(via: VpnProtocolId?, origin: ConnectOrigin) {
-        if (via == null && session?.isActive == true) return
+    private suspend fun connect(command: VpnCommand.Connect) {
+        if (command.via == null && session?.isActive == true) {
+            settled.invokeOnCompletion { command.settled.complete() }
+            return
+        }
         stop()
-        session = scope.launch { run(via, origin) }
+        begin(command)
+    }
+
+    private fun begin(command: VpnCommand.Connect) {
+        settled = command.settled
+        session = scope.launch { run(command.via, command.origin) }
+            .also { it.invokeOnCompletion { command.settled.complete() } }
     }
 
     private suspend fun restart(origin: ConnectOrigin) {
         val current = active ?: return
         val via = current.transport.info.id.takeIf { current.transport.info.external }
         stop()
-        session = scope.launch { run(via, origin) }
+        begin(VpnCommand.Connect(via, origin))
     }
 
     private suspend fun stop() {
@@ -161,12 +182,11 @@ internal class ChainVpnController(
     private suspend fun attempt(transport: VpnTransport, profile: VpnProfile, atHome: Boolean?): Attempt {
         state.value = VpnConnection.Connecting(transport.info)
         val request = request(transport, profile, atHome) ?: return Attempt.NEXT
-        val problem = blocker(transport) ?: tunnelProblem(transport, request)
+        val problem = blocker(transport) ?: start(transport, request)
         if (problem != null) {
             fail(problem)
             return Attempt.DONE
         }
-        active = ActiveTunnel(transport, request)
         val up = withTimeoutOrNull(transport.handshakeTimeout) { transport.status.first { it is TransportStatus.Up } }
         if (up == null) {
             giveUp(transport)
@@ -176,8 +196,12 @@ internal class ChainVpnController(
         return Attempt.DONE
     }
 
-    private suspend fun tunnelProblem(transport: VpnTransport, request: TunnelRequest): VpnConnectProblem? =
-        VpnConnectProblem.TUNNEL.takeUnless { transport.up(request) }
+    private suspend fun start(transport: VpnTransport, request: TunnelRequest): VpnConnectProblem? {
+        active = ActiveTunnel(transport, request)
+        if (transport.up(request)) return null
+        active = null
+        return VpnConnectProblem.TUNNEL
+    }
 
     private fun blocker(transport: VpnTransport): VpnConnectProblem? = when {
         !transport.installed() -> VpnConnectProblem.NO_CLIENT
@@ -206,9 +230,14 @@ internal class ChainVpnController(
         val since = clock.wallMillis()
         val follower = launch { followEnvironment(transport, request) }
         transport.status.takeWhile { it != TransportStatus.Down }.collect { status ->
-            if (status is TransportStatus.Up) state.value = VpnConnection.Connected(transport.info, since, status.verified)
+            if (status is TransportStatus.Up) connected(VpnConnection.Connected(transport.info, since, status.verified))
         }
         follower.cancel()
+    }
+
+    private fun connected(connection: VpnConnection.Connected) {
+        state.value = connection
+        settled.complete()
     }
 
     private suspend fun followEnvironment(transport: VpnTransport, request: TunnelRequest) {

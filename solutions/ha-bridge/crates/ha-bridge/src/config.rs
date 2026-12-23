@@ -12,8 +12,6 @@ const MIN_BATCH_SIZE: u32 = 1;
 const MAX_BATCH_SIZE: u32 = 200;
 const MIN_LEASE_SECONDS: u32 = 1;
 const MAX_LEASE_SECONDS: u32 = 3600;
-const MAX_ATTEMPTS_MIN: u32 = 1;
-const MAX_ATTEMPTS_MAX: u32 = 1000;
 
 const LEDGER_BUDGET: Duration = Duration::from_secs(1);
 const LEASE_CUSHION: Duration = Duration::from_secs(15);
@@ -33,7 +31,6 @@ pub struct Config {
     pub max_backoff: Duration,
     pub ha_timeout: Duration,
     pub scheduler_timeout: Duration,
-    pub max_attempts: i32,
     pub alarm_script: String,
     pub announce_script: String,
     pub stop_script: String,
@@ -57,7 +54,6 @@ impl std::fmt::Debug for Config {
             .field("max_backoff", &self.max_backoff)
             .field("ha_timeout", &self.ha_timeout)
             .field("scheduler_timeout", &self.scheduler_timeout)
-            .field("max_attempts", &self.max_attempts)
             .field("alarm_script", &self.alarm_script)
             .field("announce_script", &self.announce_script)
             .field("stop_script", &self.stop_script)
@@ -157,14 +153,6 @@ impl Config {
             MIN_LEASE_SECONDS,
             MAX_LEASE_SECONDS,
         )?;
-        let max_attempts = integer(
-            getenv,
-            "BRIDGE_MAX_ATTEMPTS",
-            10,
-            MAX_ATTEMPTS_MIN,
-            MAX_ATTEMPTS_MAX,
-        )?;
-
         let ha_timeout = duration_value(getenv, "BRIDGE_HA_TIMEOUT", Duration::from_secs(10))?;
         let scheduler_timeout =
             duration_value(getenv, "BRIDGE_SCHEDULER_TIMEOUT", Duration::from_secs(10))?;
@@ -203,7 +191,6 @@ impl Config {
             max_backoff,
             ha_timeout,
             scheduler_timeout,
-            max_attempts,
             alarm_script,
             announce_script,
             stop_script,
@@ -416,7 +403,6 @@ mod tests {
         assert_eq!(config.lease_seconds, 300);
         assert_eq!(config.poll_interval, Duration::from_secs(1));
         assert_eq!(config.max_backoff, Duration::from_secs(300));
-        assert_eq!(config.max_attempts, 10);
         assert_eq!(config.alarm_script, "alarm_start");
         assert_eq!(config.announce_script, "schedule_announce");
         assert_eq!(config.stop_script, "alarm_stop");

@@ -262,7 +262,7 @@ pub unsafe extern "C" fn bulb_sample(
         if tick > e.tick || e.tick - tick >= HISTORY as u64 {
             return RANGE;
         }
-        let state = e.history[tick as usize % HISTORY].sample(time_us as f32 * 1e-6, aspect);
+        let state = e.history[tick as usize % HISTORY].sample(time_us as f64 * 1e-6, aspect);
         unsafe { output.write(state) };
         0
     })

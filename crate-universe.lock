@@ -1,5 +1,5 @@
 {
-  "checksum": "234bf36bf2c5190af264e224fb1942e8b3b10eb65688444ab962c42b990c99e0",
+  "checksum": "995e0c39645c9365ca7daa943d041a176ee03702427328896aa2048ee60531a2",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -2787,6 +2787,12 @@
           {
             "id": "wgpu 31.0.1",
             "target": "wgpu"
+          }
+        ],
+        "deps_dev": [
+          {
+            "id": "naga 31.0.1",
+            "target": "naga"
           }
         ],
         "edition": "2024"
@@ -9566,14 +9572,6 @@
             "target": "jiff"
           },
           {
-            "id": "reqwest 0.13.5",
-            "target": "reqwest"
-          },
-          {
-            "id": "rustls 0.23.46",
-            "target": "rustls"
-          },
-          {
             "id": "serde 1.0.229",
             "target": "serde"
           },
@@ -10888,6 +10886,10 @@
             "target": "axum"
           },
           {
+            "id": "sha2 0.11.1",
+            "target": "sha2"
+          },
+          {
             "id": "tempfile 3.27.0",
             "target": "tempfile"
           },
@@ -11003,10 +11005,6 @@
           {
             "id": "tokio 1.54.1",
             "target": "tokio"
-          },
-          {
-            "id": "tracing 0.1.44",
-            "target": "tracing"
           }
         ],
         "edition": "2024"
@@ -11181,6 +11179,10 @@
             "target": "buffa"
           },
           {
+            "id": "futures-util 0.3.34",
+            "target": "futures_util"
+          },
+          {
             "id": "thiserror 2.0.21",
             "target": "thiserror"
           },
@@ -11191,6 +11193,10 @@
           {
             "id": "tokio-util 0.7.20",
             "target": "tokio_util"
+          },
+          {
+            "id": "tracing 0.1.44",
+            "target": "tracing"
           }
         ],
         "edition": "2024"
@@ -12518,10 +12524,6 @@
           {
             "id": "reqwest 0.13.5",
             "target": "reqwest"
-          },
-          {
-            "id": "rustls 0.23.46",
-            "target": "rustls"
           },
           {
             "id": "serde_json 1.0.154",
@@ -14961,6 +14963,7 @@
         "crate_features": {
           "common": [
             "default",
+            "glsl-out",
             "wgsl-in"
           ],
           "selects": {
@@ -19588,10 +19591,6 @@
           {
             "id": "tracing 0.1.44",
             "target": "tracing"
-          },
-          {
-            "id": "tracing-subscriber 0.3.23",
-            "target": "tracing_subscriber"
           }
         ],
         "edition": "2024"
@@ -19865,10 +19864,6 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "libc 0.2.191",
-            "target": "libc"
-          },
-          {
             "id": "socket2 0.6.5",
             "target": "socket2"
           },
@@ -19933,10 +19928,6 @@
             "target": "getrandom"
           },
           {
-            "id": "libc 0.2.191",
-            "target": "libc"
-          },
-          {
             "id": "prost 0.14.4",
             "target": "prost"
           },
@@ -19958,6 +19949,10 @@
           }
         ],
         "deps_dev": [
+          {
+            "id": "libc 0.2.191",
+            "target": "libc"
+          },
           {
             "id": "snow 0.10.0",
             "target": "snow"
@@ -20591,12 +20586,6 @@
           {
             "id": "tracing 0.1.44",
             "target": "tracing"
-          }
-        ],
-        "deps_dev": [
-          {
-            "id": "libc 0.2.191",
-            "target": "libc"
           }
         ],
         "edition": "2024"
@@ -23867,10 +23856,6 @@
           {
             "id": "rusqlite 0.41.1",
             "target": "rusqlite"
-          },
-          {
-            "id": "rustls 0.23.46",
-            "target": "rustls"
           },
           {
             "id": "serde 1.0.229",
@@ -36934,6 +36919,7 @@
     "zip 9.4.2"
   ],
   "direct_dev_deps": [
+    "naga 31.0.1",
     "serde_urlencoded 0.7.1"
   ],
   "workspace_members": {

@@ -1,6 +1,5 @@
 .tools/
 target/
-native/target/
 dist/
 *.log
 android/prebuilt/

@@ -2,38 +2,6 @@ load("//platform/android:defs.bzl", "home_android_lint", "home_detekt")
 
 package(default_visibility = ["//visibility:public"])
 
-DETEKT_TEST_TARGETS = [
-    "//projects/mobile/android/core/access:access_test",
-    "//projects/mobile/android/core/data:data_test",
-    "//projects/mobile/android/app:robolectric_test",
-    "//projects/mobile/android/core/config:config_test",
-    "//projects/mobile/android/core/designsystem:robolectric_test",
-    "//projects/mobile/android/core/launchericon/impl:robolectric_test",
-    "//projects/mobile/android/core/config:remote_connection_source_test",
-    "//projects/mobile/android/core/model:model_test",
-    "//projects/mobile/android/core/navigation:robolectric_test",
-    "//projects/mobile/android/core/network/impl:impl_test",
-    "//projects/mobile/android/core/settings:robolectric_test",
-    "//projects/mobile/android/core/theme:robolectric_test",
-    "//projects/mobile/android/core/ui:robolectric_test",
-    "//projects/mobile/android/features/access/impl:robolectric_test",
-    "//projects/mobile/android/features/alarms/api:api_test",
-    "//projects/mobile/android/features/alarms/impl:robolectric_test",
-    "//projects/mobile/android/features/call/impl:robolectric_test",
-    "//projects/mobile/android/features/chat/impl:robolectric_test",
-    "//projects/mobile/android/features/control/api:api_test",
-    "//projects/mobile/android/features/control/impl:robolectric_test",
-    "//projects/mobile/android/features/music/impl:robolectric_test",
-    "//projects/mobile/android/features/push/api:api_test",
-    "//projects/mobile/android/features/push/impl:robolectric_test",
-    "//projects/mobile/android/features/reminders/api:api_test",
-    "//projects/mobile/android/features/scenarios/api:api_test",
-    "//projects/mobile/android/features/scenarios/impl:robolectric_test",
-    "//projects/mobile/android/features/settings/impl:robolectric_test",
-    "//projects/mobile/android/features/system/impl:robolectric_test",
-    "//projects/mobile/android/features/update/impl:robolectric_test",
-]
-
 alias(
     name = "app",
     actual = "//projects/mobile/android/app:app",
@@ -44,13 +12,6 @@ home_android_lint(
     app_module = "//projects/mobile/android/app:app_lib",
     config = "//projects/mobile/android:lint.xml",
     deps = ["//projects/mobile/android/app:app_lib"],
-)
-
-home_detekt(
-    name = "detekt",
-    config = "//projects/mobile/android:detekt.yml",
-    deps = ["//projects/mobile/android/app:app_lib"] + DETEKT_TEST_TARGETS,
-    source_prefix = "projects/mobile/android/",
 )
 
 test_suite(
@@ -64,9 +25,9 @@ test_suite(
         "//platform/android/tools/google_services:google_services_test",
         "//platform/android/tools/lint_runner:lint_runner_test",
         "//projects/mobile/android/app:robolectric_test",
+        "//projects/mobile/android/core/access:access_test",
         "//projects/mobile/android/core/config:config_test",
         "//projects/mobile/android/core/config:remote_connection_source_test",
-        "//projects/mobile/android/core/access:access_test",
         "//projects/mobile/android/core/data:data_test",
         "//projects/mobile/android/core/designsystem:robolectric_test",
         "//projects/mobile/android/core/launchericon/impl:robolectric_test",
@@ -81,8 +42,10 @@ test_suite(
         "//projects/mobile/android/features/access/impl:robolectric_test",
         "//projects/mobile/android/features/alarms/api:api_test",
         "//projects/mobile/android/features/alarms/impl:robolectric_test",
+        "//projects/mobile/android/features/assistant/impl:robolectric_test",
         "//projects/mobile/android/features/call/impl:robolectric_test",
         "//projects/mobile/android/features/chat/impl:robolectric_test",
+        "//projects/mobile/android/features/connection/impl:robolectric_test",
         "//projects/mobile/android/features/control/api:api_test",
         "//projects/mobile/android/features/control/impl:robolectric_test",
         "//projects/mobile/android/features/music/impl:robolectric_test",
@@ -92,7 +55,6 @@ test_suite(
         "//projects/mobile/android/features/reminders/impl:robolectric_test",
         "//projects/mobile/android/features/scenarios/api:api_test",
         "//projects/mobile/android/features/scenarios/impl:robolectric_test",
-        "//projects/mobile/android/features/assistant/impl:robolectric_test",
         "//projects/mobile/android/features/secrets/impl:robolectric_test",
         "//projects/mobile/android/features/settings/impl:robolectric_test",
         "//projects/mobile/android/features/system/impl:robolectric_test",
@@ -101,6 +63,17 @@ test_suite(
         "//projects/mobile/android/features/update/impl:robolectric_test",
         "//projects/mobile/android/features/vpn/impl:robolectric_test",
     ],
+)
+
+home_detekt(
+    name = "detekt",
+    config = "//projects/mobile/android:detekt.yml",
+    deps = ["//projects/mobile/android/app:app_lib"] + [
+        test
+        for test in existing_rule("android_tests")["tests"]
+        if "//projects/mobile/android/" in test
+    ],
+    source_prefix = "projects/mobile/android/",
 )
 
 exports_files([

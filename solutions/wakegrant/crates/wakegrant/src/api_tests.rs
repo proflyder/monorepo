@@ -1,7 +1,10 @@
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, StatusCode};
 use home_secret::Token;
 use http_body_util::BodyExt as _;
@@ -13,7 +16,7 @@ use wakegrant_protocol::{claim_mac_message, hmac_sha256_b64};
 
 use crate::api::{Options, Service};
 use crate::config::Keys;
-use crate::domain::{Clock, MAX_TTL};
+use crate::domain::{Clock, MAX_TTL, REQUEST_LIMIT};
 use crate::store::Store;
 
 const NOW: OffsetDateTime = datetime!(2026-11-03 12:00:00 UTC);
@@ -27,6 +30,9 @@ impl Clock for TestClock {
         *self.0.lock().expect("clock")
     }
 }
+
+const PC: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10));
+const OTHER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 66));
 
 struct Harness {
     router: Router,
@@ -62,9 +68,21 @@ impl Harness {
         body: Option<Value>,
         bearer: Option<&str>,
     ) -> (StatusCode, Value) {
+        self.call_from(PC, method, path, body, bearer).await
+    }
+
+    async fn call_from(
+        &self,
+        peer: IpAddr,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        bearer: Option<&str>,
+    ) -> (StatusCode, Value) {
         let mut builder = Request::builder()
             .method(method)
             .uri(path)
+            .extension(ConnectInfo(SocketAddr::new(peer, 50_000)))
             .header("content-type", "application/json");
         if let Some(bearer) = bearer {
             builder = builder.header("authorization", format!("Bearer {bearer}"));
@@ -197,10 +215,10 @@ async fn long_poll_wakes_when_a_matching_grant_is_issued() {
         let harness = Arc::clone(&harness);
         tokio::spawn(async move { harness.claim(&nonce, Some("unlock"), Some(2)).await })
     };
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
     let grant = harness.issue(Some("unlock"), None).await;
 
-    let (status, claim) = tokio::time::timeout(std::time::Duration::from_secs(2), waiter)
+    let (status, claim) = tokio::time::timeout(Duration::from_secs(2), waiter)
         .await
         .expect("long-poll returns")
         .expect("task");
@@ -235,18 +253,96 @@ async fn validation_and_rate_limits_are_enforced() {
             .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "ttl {ttl}");
     }
-    for _ in 0..crate::domain::CHALLENGE_LIMIT {
-        assert!(harness.challenge().await.len() > 20);
+}
+
+#[tokio::test]
+async fn one_address_cannot_use_up_the_budget_of_the_machine() {
+    let harness = Harness::new();
+    let forged = json!({"machine": "komp", "nonce": "AAAA", "mac": "AAAA"});
+    for (path, body, allowed) in [
+        ("/v1/challenge", json!({"machine": "komp"}), StatusCode::OK),
+        ("/v1/claim", forged, StatusCode::UNAUTHORIZED),
+    ] {
+        for _ in 0..REQUEST_LIMIT {
+            let (status, _) = harness
+                .call_from(OTHER, Method::POST, path, Some(body.clone()), None)
+                .await;
+            assert_eq!(status, allowed, "{path}");
+        }
+        let (status, _) = harness
+            .call_from(OTHER, Method::POST, path, Some(body), None)
+            .await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{path}");
     }
-    let (status, _) = harness
-        .call(
+
+    harness.issue(Some("unlock"), None).await;
+    let (status, claim) = harness
+        .claim(&harness.challenge().await, Some("unlock"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(claim["granted"], true);
+}
+
+#[tokio::test]
+async fn authenticated_claims_are_limited_per_machine() {
+    let harness = Harness::new();
+    let mut nonces = Vec::new();
+    for _ in 0..REQUEST_LIMIT {
+        nonces.push(harness.challenge().await);
+    }
+    for nonce in &nonces {
+        let (status, _) = harness.claim(nonce, Some("unlock"), None).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (_, value) = harness
+        .call_from(
+            OTHER,
             Method::POST,
             "/v1/challenge",
             Some(json!({"machine": "komp"})),
             None,
         )
         .await;
+    let nonce = value["nonce"].as_str().expect("nonce");
+    let mac = hmac_sha256_b64(harness.key("komp"), &claim_mac_message("komp", nonce));
+    let (status, _) = harness
+        .call_from(
+            OTHER,
+            Method::POST,
+            "/v1/claim",
+            Some(json!({"machine": "komp", "nonce": nonce, "mac": mac})),
+            None,
+        )
+        .await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn a_newer_wait_takes_the_place_of_an_abandoned_one() {
+    let harness = Arc::new(Harness::new());
+    let wait = |nonce: String| {
+        let harness = Arc::clone(&harness);
+        tokio::spawn(async move { harness.claim(&nonce, Some("unlock"), Some(5)).await })
+    };
+    let abandoned = [
+        wait(harness.challenge().await),
+        wait(harness.challenge().await),
+    ];
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let current = wait(harness.challenge().await);
+
+    for older in abandoned {
+        let (status, claim) = tokio::time::timeout(Duration::from_secs(2), older)
+            .await
+            .expect("an older wait ends at once")
+            .expect("task");
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(claim["granted"], false);
+    }
+    let grant = harness.issue(Some("unlock"), None).await;
+    let (status, claim) = current.await.expect("task");
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(claim["grantId"], grant["grantId"]);
 }
 
 #[tokio::test]

@@ -17,12 +17,6 @@ interface AnalyticsBackend : AnalyticsTracker {
     val environments: Set<AppEnvironment>
 }
 
-object NoOpAnalyticsTracker : AnalyticsTracker {
-    override fun trackScreen(screen: String) = Unit
-
-    override fun track(event: AnalyticsEvent) = Unit
-}
-
 class CompositeAnalyticsTracker(
     backends: Collection<AnalyticsBackend>,
     environment: AppEnvironment,

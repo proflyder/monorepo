@@ -1,8 +1,10 @@
 use crate::config::Config;
+use crate::geo::{Cached, Location};
 use crate::hud::data::Snapshot;
 use crate::hud::format::{Link, POLL_SECS};
+use crate::logfile::ChangeLog;
 use std::fmt::Write;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -67,33 +69,38 @@ pub fn query(config: &Config) -> String {
     )
 }
 
-fn loopback(host: &str) -> bool {
-    let host = host.split(':').next().unwrap_or(host);
-    matches!(host, "127.0.0.1" | "localhost" | "[")
-}
-
 #[must_use]
 pub fn endpoint(config: &Config) -> Option<String> {
     endpoint_at(config, None)
 }
 
+fn locates(config: &Config) -> bool {
+    needs_location(config) && wanted(config)
+}
+
+fn poll_endpoint(
+    config: &Config,
+    location: &mut Location,
+    now: f64,
+    locate: impl FnOnce(f64) -> Option<Cached>,
+) -> Option<String> {
+    let point = locates(config).then(|| location.at(now, locate)).flatten();
+    endpoint_at(config, point)
+}
+
 #[must_use]
 pub fn located_endpoint(config: &Config) -> Option<String> {
     let base = endpoint(config)?;
-    if !needs_location(config) || !wanted(config) {
+    if !locates(config) {
         return Some(base);
     }
-    endpoint_at(config, crate::geo::locate(unix_now()))
+    endpoint_at(config, crate::geo::locate(unix_now()).map(|c| c.point))
 }
 
 #[must_use]
 pub fn endpoint_at(config: &Config, auto: Option<crate::geo::Point>) -> Option<String> {
-    let base = config.server.url.trim().trim_end_matches('/');
-    let secure = base.strip_prefix("https://").is_some_and(|rest| {
-        !rest.is_empty() && !rest.contains(char::is_whitespace) && !rest.starts_with('/')
-    });
-    let local = base.strip_prefix("http://").is_some_and(loopback);
-    (secure || local).then(|| format!("{base}{PATH}{}", query_at(config, auto)))
+    crate::server::base(&config.server.url)
+        .map(|base| format!("{base}{PATH}{}", query_at(config, auto)))
 }
 
 #[must_use]
@@ -127,7 +134,7 @@ pub fn agent() -> ureq::Agent {
 #[derive(Clone)]
 pub struct Shared {
     link: Arc<Mutex<Link>>,
-    generation: Arc<AtomicU64>,
+    failures: Arc<Mutex<ChangeLog>>,
 }
 
 impl Shared {
@@ -138,7 +145,7 @@ impl Shared {
                 configured,
                 ..Link::default()
             })),
-            generation: Arc::new(AtomicU64::new(0)),
+            failures: Arc::default(),
         }
     }
 
@@ -147,12 +154,18 @@ impl Shared {
         self.link.lock().map(|l| l.clone()).unwrap_or_default()
     }
 
-    #[must_use]
-    pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::Acquire)
+    fn news(&self, result: &anyhow::Result<Snapshot>) -> Option<String> {
+        let failure = result.as_ref().err().map(|e| format!("HUD poll: {e:#}"));
+        self.failures
+            .lock()
+            .ok()?
+            .turn(failure, "HUD poll: recovered")
     }
 
     pub fn record(&self, result: anyhow::Result<Snapshot>, at: f64) {
+        if let Some(line) = self.news(&result) {
+            crate::logfile::info(&line);
+        }
         if let Ok(mut link) = self.link.lock() {
             match result {
                 Ok(data) => {
@@ -163,14 +176,12 @@ impl Shared {
                 Err(_) => link.failed = true,
             }
         }
-        self.generation.fetch_add(1, Ordering::AcqRel);
     }
 }
 
 pub struct Poller {
     pub shared: Shared,
     stop: Arc<AtomicBool>,
-    paused: Arc<AtomicBool>,
 }
 
 impl Poller {
@@ -181,17 +192,18 @@ impl Poller {
         let configured = url.is_some() && !token.is_empty();
         let shared = Shared::new(configured);
         let stop = Arc::new(AtomicBool::new(false));
-        let paused = Arc::new(AtomicBool::new(false));
         if configured && wanted(config) {
-            let (s, st, p) = (shared.clone(), stop.clone(), paused.clone());
+            let (s, st) = (shared.clone(), stop.clone());
             let config = config.clone();
             std::thread::Builder::new()
                 .name("bulb-hud".into())
                 .spawn(move || {
-                    let url = located_endpoint(&config).unwrap_or_default();
+                    let mut location = Location::default();
                     let agent = agent();
                     while !st.load(Ordering::Relaxed) {
-                        if !p.load(Ordering::Relaxed) {
+                        let url =
+                            poll_endpoint(&config, &mut location, unix_now(), crate::geo::locate);
+                        if let Some(url) = url {
                             s.record(fetch_once(&agent, &url, &token), unix_now());
                         }
                         for _ in 0..POLL_SECS * 10 {
@@ -204,15 +216,7 @@ impl Poller {
                 })
                 .ok();
         }
-        Self {
-            shared,
-            stop,
-            paused,
-        }
-    }
-
-    pub fn set_paused(&self, paused: bool) {
-        self.paused.store(paused, Ordering::Relaxed);
+        Self { shared, stop }
     }
 }
 
@@ -273,6 +277,32 @@ mod tests {
     }
 
     #[test]
+    fn polling_picks_up_a_location_that_was_missing_at_start() {
+        let c = config("https://c.example", "");
+        let plain = "https://c.example/v1/system/hud";
+        let mut location = Location::default();
+        let found = |now| {
+            Some(Cached {
+                point: crate::geo::Point::new(44.85, 65.51)?,
+                at: now,
+                source: "ip".into(),
+            })
+        };
+        let mut url = |now, locate: fn(f64) -> Option<Cached>| {
+            poll_endpoint(&c, &mut location, now, locate).unwrap()
+        };
+        assert_eq!(url(1_000., |_| None), plain);
+        assert_eq!(url(1_010., |_| panic!("asked again at once")), plain);
+        assert_eq!(url(1_100., found), format!("{plain}?lat=44.85&lon=65.51"));
+
+        let named = config("https://c.example", "Testgrad");
+        let url = poll_endpoint(&named, &mut Location::default(), 1_000., |_| {
+            panic!("a configured place needs no lookup")
+        });
+        assert_eq!(url.unwrap(), format!("{plain}?city=Testgrad"));
+    }
+
+    #[test]
     fn fetches_with_bearer_and_records_link_state() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -303,9 +333,28 @@ mod tests {
         let link = shared.link();
         assert_eq!(link.ok_at, Some(5.));
         assert!(!link.failed);
-        assert_eq!(shared.generation(), 1);
         shared.record(Err(anyhow::anyhow!("x")), 6.);
         let link = shared.link();
         assert!(link.failed && link.data.is_some());
+    }
+
+    #[test]
+    fn a_failing_poll_is_reported_once_per_error_and_once_on_recovery() {
+        let shared = Shared::new(true);
+        let healthy = || Snapshot::parse(include_bytes!("../testdata/hud-healthy.json"));
+        let poll = |result: anyhow::Result<Snapshot>| {
+            let line = shared.news(&result);
+            shared.record(result, 1.);
+            line
+        };
+        assert_eq!(poll(healthy()), None);
+        let failure = |text: &'static str| Err(anyhow::anyhow!(text));
+        let first = shared.news(&failure("http status: 401"));
+        assert_eq!(first.as_deref(), Some("HUD poll: http status: 401"));
+        shared.record(failure("http status: 401"), 2.);
+        assert_eq!(poll(failure("http status: 401")), None);
+        assert!(poll(failure("timeout: global")).is_some());
+        assert_eq!(poll(healthy()).as_deref(), Some("HUD poll: recovered"));
+        assert_eq!(poll(healthy()), None);
     }
 }

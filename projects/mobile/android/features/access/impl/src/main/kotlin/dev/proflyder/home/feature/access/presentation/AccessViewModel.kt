@@ -7,9 +7,11 @@ import dev.proflyder.home.core.model.AppModule
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.presentation.StateViewModel
+import dev.proflyder.home.core.presentation.viewModel
 import dev.proflyder.home.core.ui.ViewModelSource
 import dev.proflyder.home.feature.access.AccessRepository
 import dev.proflyder.home.feature.access.AccessTokensState
+import dev.proflyder.home.feature.access.di.AccessFeatureScope
 import dev.proflyder.home.feature.access.impl.R
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
@@ -65,7 +67,6 @@ internal sealed interface AccessEvent {
     data class Failure(val failure: RemoteFailure) : AccessEvent
 }
 
-@Inject
 internal class AccessViewModel(
     private val repository: AccessRepository,
 ) : StateViewModel<AccessUiState, AccessIntent, AccessEvent>(AccessUiState()) {
@@ -180,7 +181,7 @@ internal fun editorErrorRes(failure: RemoteFailure): Int? = when {
 @ClassKey(AccessViewModel::class)
 @Inject
 class AccessViewModelSource internal constructor(
-    private val viewModel: () -> AccessViewModel,
+    private val scope: AccessFeatureScope,
 ) : ViewModelSource {
-    override fun create(): ViewModel = viewModel()
+    override fun create(): ViewModel = scope.viewModel { AccessViewModel(it.repository) }
 }

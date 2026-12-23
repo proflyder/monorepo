@@ -1,4 +1,5 @@
 pub mod clock;
+pub mod error_code;
 pub mod event;
 pub mod hash;
 pub mod id;
@@ -11,11 +12,11 @@ pub mod timer;
 pub mod validation;
 
 pub use clock::{Clock, FixedClock, SystemClock};
+pub use error_code::ErrorCode;
 pub use event::{
-    AckOutcome, Event, EventAction, EventState, Lease, SourceKind, default_queue,
-    default_task_type, expiry_stop_key, order_events, scenario_manual_key,
-    schedule_control_stop_key, schedule_trigger_key, task_dedupe_key, timer_control_stop_key,
-    timer_trigger_key,
+    AckOutcome, Event, EventAction, EventState, SourceKind, default_queue, default_task_type,
+    expiry_stop_key, scenario_manual_key, schedule_control_stop_key, schedule_trigger_key,
+    task_dedupe_key, timer_control_stop_key, timer_trigger_key,
 };
 pub use hash::{canonical_scenario, canonical_schedule, canonical_task, canonical_timer, sha1_hex};
 pub use id::{event_id, random_id, resource_id};

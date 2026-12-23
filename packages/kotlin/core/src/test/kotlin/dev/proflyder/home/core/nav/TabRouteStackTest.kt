@@ -43,15 +43,6 @@ class TabRouteStackTest {
     }
 
     @Test
-    fun resetTabDropsInnerRoutesWhenTabReselected() {
-        val stack = TabRouteStack("alarms", "alarms/list")
-        stack.push("alarms/editor/new")
-        stack.resetTab("alarms", "alarms/list")
-        assertEquals("alarms/list", stack.currentRoute())
-        assertEquals(listOf("alarms/list"), stack.currentStack())
-    }
-
-    @Test
     fun snapshotOnlyDescribesTheSelectedTab() {
         val stack = TabRouteStack("alarms", "alarms/list")
         stack.push("alarms/editor/existing")

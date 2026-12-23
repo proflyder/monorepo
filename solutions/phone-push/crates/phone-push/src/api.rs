@@ -8,9 +8,9 @@ use axum::{Json, Router};
 use home_secret::Token;
 use jiff::Timestamp;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use tokio::task::JoinSet;
 
-use crate::devices::Registry;
+use crate::devices::{Device, Registry};
 use crate::fcm::{self, Message, Sender};
 use crate::history::{self, HistoryClient, HistoryEntry};
 
@@ -149,6 +149,7 @@ impl<'a> Audience<'a> {
 pub struct Delivery {
     pub sent: usize,
     pub failed: usize,
+    pub unregistered: usize,
     pub devices: usize,
 }
 
@@ -179,68 +180,108 @@ struct DevicesBody {
     devices: Vec<DeviceView>,
 }
 
-pub async fn deliver(
-    message: &Message,
-    sender: &Sender,
-    registry: &Registry,
-    history: &HistoryClient,
-    now: i64,
-    audience: Audience<'_>,
-    module: Option<&str>,
-) -> Delivery {
-    let devices = match registry.list_for(module).await {
-        Ok(devices) => devices,
-        Err(error) => {
-            tracing::warn!(error = %error, "push registry unavailable");
-            return Delivery {
-                sent: 0,
-                failed: 0,
-                devices: 0,
-            };
+enum Outcome {
+    Sent {
+        device_id: String,
+        record_id: String,
+    },
+    Unregistered,
+    Failed,
+}
+
+async fn send_one(state: PushState, device: Device, message: Arc<Message>, now: i64) -> Outcome {
+    let record_id = uuid::Uuid::new_v4().to_string();
+    match state
+        .sender
+        .send(&device.token, &message, &record_id, now)
+        .await
+    {
+        Ok(()) => Outcome::Sent {
+            device_id: device.device_id,
+            record_id,
+        },
+        Err(fcm::Error::Unregistered) => {
+            if let Err(error) = state.registry.forget(&device.token).await {
+                tracing::warn!(error = %error, "could not forget an unregistered token");
+            }
+            Outcome::Unregistered
         }
+        Err(error) => {
+            tracing::warn!(error = %error, "push delivery failed");
+            Outcome::Failed
+        }
+    }
+}
+
+async fn fan_out(state: PushState, message: Message, devices: Vec<Device>, now: i64) -> Delivery {
+    let kind = message.kind();
+    let row = history_row(&message);
+    let message = Arc::new(message);
+    let mut delivery = Delivery {
+        sent: 0,
+        failed: 0,
+        unregistered: 0,
+        devices: devices.len(),
     };
-    let devices = select_devices(devices, audience);
-    let total = devices.len();
-    let mut sent = 0;
-    let mut failed = 0;
-    let row = history_row(message);
-    let mut records = Vec::new();
+    let mut sends = JoinSet::new();
     for device in devices {
-        let record_id = uuid::Uuid::new_v4().to_string();
-        match sender.send(&device.token, message, &record_id, now).await {
-            Ok(()) => {
-                sent += 1;
-                if row.is_some() {
-                    records.push((device.device_id, record_id));
-                }
+        sends.spawn(send_one(state.clone(), device, Arc::clone(&message), now));
+    }
+    let mut records = Vec::new();
+    while let Some(outcome) = sends.join_next().await {
+        match outcome {
+            Ok(Outcome::Sent {
+                device_id,
+                record_id,
+            }) => {
+                delivery.sent += 1;
+                records.push((device_id, record_id));
             }
-            Err(fcm::Error::Unregistered) => {
-                if let Err(error) = registry.forget(&device.token).await {
-                    tracing::warn!(error = %error, "could not forget an unregistered token");
-                }
-            }
+            Ok(Outcome::Unregistered) => delivery.unregistered += 1,
+            Ok(Outcome::Failed) => delivery.failed += 1,
             Err(error) => {
-                failed += 1;
-                tracing::warn!(error = %error, "push delivery failed");
+                tracing::error!(%error, "push delivery task failed");
+                delivery.failed += 1;
             }
         }
     }
     if let Some(row) = row {
-        remember_later(history, records, &row);
+        remember_later(&state.history, records, &row);
     }
     tracing::info!(
         event = "push.deliver",
-        kind = message.kind(),
-        devices = total,
-        sent,
-        failed,
+        kind,
+        devices = delivery.devices,
+        sent = delivery.sent,
+        failed = delivery.failed,
+        unregistered = delivery.unregistered,
         "push fan-out finished"
     );
-    Delivery {
-        sent,
-        failed,
-        devices: total,
+    delivery
+}
+
+async fn deliver(
+    state: &PushState,
+    message: Message,
+    audience: Audience<'_>,
+    module: Option<&str>,
+) -> Response {
+    let devices = match state.registry.list_for(module).await {
+        Ok(devices) => select_devices(devices, audience),
+        Err(failure) => return registry_unavailable(&failure),
+    };
+    match tokio::spawn(fan_out(state.clone(), message, devices, now())).await {
+        Ok(delivery) => Json(delivery).into_response(),
+        Err(failure) => {
+            tracing::error!(error = %failure, "push fan-out failed");
+            error(StatusCode::INTERNAL_SERVER_ERROR, "delivery failed")
+        }
     }
+}
+
+fn registry_unavailable(failure: &str) -> Response {
+    tracing::warn!(error = %failure, "push registry unavailable");
+    error(StatusCode::BAD_GATEWAY, "registry unavailable")
 }
 
 async fn find(
@@ -258,18 +299,13 @@ async fn find(
     let message = Message::Find {
         reason: reason.to_owned(),
     };
-    respond(
-        deliver(
-            &message,
-            &state.sender,
-            &state.registry,
-            &state.history,
-            now(),
-            Audience::only(body.device_id.as_deref()),
-            None,
-        )
-        .await,
+    deliver(
+        &state,
+        message,
+        Audience::only(body.device_id.as_deref()),
+        None,
     )
+    .await
 }
 
 async fn notify(
@@ -306,18 +342,13 @@ async fn notify(
         module: body.module.as_deref().map(str::to_owned),
         data,
     };
-    respond(
-        deliver(
-            &message,
-            &state.sender,
-            &state.registry,
-            &state.history,
-            now(),
-            Audience::only(body.device_id.as_deref()),
-            body.module.as_deref(),
-        )
-        .await,
+    deliver(
+        &state,
+        message,
+        Audience::only(body.device_id.as_deref()),
+        body.module.as_deref(),
     )
+    .await
 }
 
 async fn sync(
@@ -331,18 +362,7 @@ async fn sync(
     let Some(message) = sync_message(&body) else {
         return error(StatusCode::BAD_REQUEST, "unknown entity, op or id");
     };
-    respond(
-        deliver(
-            &message,
-            &state.sender,
-            &state.registry,
-            &state.history,
-            now(),
-            Audience::of_sync(&body),
-            None,
-        )
-        .await,
-    )
+    deliver(&state, message, Audience::of_sync(&body), None).await
 }
 
 fn notification_data(values: &BTreeMap<String, String>) -> Option<BTreeMap<String, String>> {
@@ -459,17 +479,11 @@ async fn devices(State(state): State<PushState>, headers: HeaderMap) -> Response
                 .collect(),
         })
         .into_response(),
-        Err(failure) => {
-            tracing::warn!(error = %failure, "push registry unavailable");
-            error(StatusCode::BAD_GATEWAY, "registry unavailable")
-        }
+        Err(failure) => registry_unavailable(&failure),
     }
 }
 
-fn select_devices(
-    devices: Vec<crate::devices::Device>,
-    audience: Audience<'_>,
-) -> Vec<crate::devices::Device> {
+fn select_devices(devices: Vec<Device>, audience: Audience<'_>) -> Vec<Device> {
     devices
         .into_iter()
         .filter(|device| match audience {
@@ -502,32 +516,39 @@ fn now() -> i64 {
     Timestamp::now().as_second()
 }
 
-fn respond(delivery: Delivery) -> Response {
-    Json(delivery).into_response()
-}
-
 fn error(status: StatusCode, message: &'static str) -> Response {
     (status, Json(ErrorBody { error: message })).into_response()
 }
 
-#[must_use]
-pub fn summary(detail: &Delivery) -> Value {
-    json!({"sent": detail.sent, "failed": detail.failed, "devices": detail.devices})
-}
-
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+
+    use tokio::sync::{Notify, mpsc};
 
     use super::*;
 
+    struct Gate {
+        release: Notify,
+        recorded: mpsc::UnboundedSender<()>,
+    }
+
+    async fn held_record(State(gate): State<Arc<Gate>>) -> StatusCode {
+        gate.release.notified().await;
+        gate.recorded.send(()).expect("receiver");
+        StatusCode::OK
+    }
+
     #[tokio::test]
     async fn history_writes_do_not_block_the_caller() {
-        let recorded = Arc::new(AtomicUsize::new(0));
+        let (recorded, mut writes) = mpsc::unbounded_channel();
+        let gate = Arc::new(Gate {
+            release: Notify::new(),
+            recorded,
+        });
         let app = Router::new()
-            .route(history::HISTORY_PATH, axum::routing::post(slow_record))
-            .with_state(Arc::clone(&recorded));
+            .route(history::HISTORY_PATH, axum::routing::post(held_record))
+            .with_state(Arc::clone(&gate));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind");
@@ -548,7 +569,6 @@ mod tests {
             deep_link: None,
         };
 
-        let started = Instant::now();
         remember_later(
             &client,
             vec![
@@ -557,16 +577,13 @@ mod tests {
             ],
             &row,
         );
-        assert!(started.elapsed() < Duration::from_millis(100));
 
-        tokio::time::sleep(Duration::from_millis(1_200)).await;
-        assert_eq!(recorded.load(Ordering::SeqCst), 2);
-    }
-
-    async fn slow_record(State(recorded): State<Arc<AtomicUsize>>) -> Json<Value> {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        recorded.fetch_add(1, Ordering::SeqCst);
-        Json(serde_json::json!({"entry": {"id": "n-1"}}))
+        assert!(writes.try_recv().is_err());
+        gate.release.notify_one();
+        gate.release.notify_one();
+        writes.recv().await.expect("first write");
+        gate.release.notify_one();
+        writes.recv().await.expect("second write");
     }
 
     #[test]
@@ -583,8 +600,8 @@ mod tests {
         assert!(authorized(&token, &headers));
     }
 
-    fn device(id: &str) -> crate::devices::Device {
-        crate::devices::Device {
+    fn device(id: &str) -> Device {
+        Device {
             device_id: id.to_owned(),
             token: format!("token-{id}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
             platform: "android".to_owned(),
@@ -726,16 +743,5 @@ mod tests {
             .map(|index| (format!("k{index}"), "v".to_owned()))
             .collect();
         assert!(notification_data(&too_many).is_none());
-    }
-
-    #[test]
-    fn the_summary_has_counts_only() {
-        let summary = summary(&Delivery {
-            sent: 1,
-            failed: 0,
-            devices: 1,
-        });
-        assert_eq!(summary["sent"], 1);
-        assert!(summary.get("token").is_none());
     }
 }

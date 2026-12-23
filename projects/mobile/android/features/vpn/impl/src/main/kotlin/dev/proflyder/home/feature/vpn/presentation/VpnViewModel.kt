@@ -15,7 +15,7 @@ import dev.proflyder.home.feature.vpn.VpnSettings
 import dev.proflyder.home.feature.vpn.VpnSettingsStore
 import dev.proflyder.home.feature.vpn.VpnTraffic
 import dev.proflyder.home.feature.vpn.connect.UserVpnCommands
-import dev.proflyder.home.feature.vpn.isActive
+import dev.proflyder.home.feature.vpn.canDisconnect
 import dev.proflyder.home.feature.vpn.tunnel.VpnPermission
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
@@ -116,7 +116,7 @@ internal class VpnViewModel(
     private fun toggle() {
         val request = permission.request()
         when {
-            currentState.connection.isActive -> commands.disconnect()
+            currentState.connection.canDisconnect -> commands.disconnect()
             request != null -> commands.wantUp().also { emit(VpnEvent.RequestPermission(request)) }
             else -> commands.connect()
         }

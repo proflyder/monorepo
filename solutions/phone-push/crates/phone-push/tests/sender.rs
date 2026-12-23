@@ -17,7 +17,7 @@ const PROJECT: &str = "home-test-project";
 struct FakeGoogle {
     token_requests: Arc<Mutex<Vec<String>>>,
     messages: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
-    fcm_status: Arc<Mutex<u16>>,
+    fcm_statuses: Arc<Mutex<Vec<u16>>>,
 }
 
 fn service_account_json() -> String {
@@ -56,11 +56,17 @@ async fn send(
             .to_owned(),
         parsed,
     ));
-    let status = *fake.fcm_status.lock().expect("lock");
-    let payload = if status == 200 {
-        r#"{"name":"projects/home-test-project/messages/1"}"#.to_owned()
-    } else {
-        r#"{"error":{"status":"NOT_FOUND","details":[{"errorCode":"UNREGISTERED"}]}}"#.to_owned()
+    let status = {
+        let mut statuses = fake.fcm_statuses.lock().expect("lock");
+        match statuses.len() {
+            1 => statuses[0],
+            _ => statuses.remove(0),
+        }
+    };
+    let payload = match status {
+        200 => r#"{"name":"projects/home-test-project/messages/1"}"#,
+        404 => r#"{"error":{"status":"NOT_FOUND","details":[{"errorCode":"UNREGISTERED"}]}}"#,
+        _ => r#"{"error":{"status":"INTERNAL"}}"#,
     };
     (StatusCode::from_u16(status).expect("status"), payload)
 }
@@ -70,9 +76,9 @@ struct Fixture {
     fake: FakeGoogle,
 }
 
-fn fixture(fcm_status: u16) -> Fixture {
+fn fixture(fcm_statuses: &[u16]) -> Fixture {
     let fake = FakeGoogle {
-        fcm_status: Arc::new(Mutex::new(fcm_status)),
+        fcm_statuses: Arc::new(Mutex::new(fcm_statuses.to_vec())),
         ..FakeGoogle::default()
     };
     let app = Router::new()
@@ -113,7 +119,7 @@ fn block_on<T>(future: impl Future<Output = T>) -> T {
 
 #[test]
 fn a_find_message_is_sent_through_oauth_and_reuses_the_cached_token() {
-    let Fixture { sender, fake } = fixture(200);
+    let Fixture { sender, fake } = fixture(&[200]);
     let message = Message::Find {
         reason: "где телефон".to_owned(),
     };
@@ -138,7 +144,7 @@ fn a_find_message_is_sent_through_oauth_and_reuses_the_cached_token() {
 
 #[test]
 fn a_notification_is_sent_data_only_with_text_and_deep_link() {
-    let Fixture { sender, fake } = fixture(200);
+    let Fixture { sender, fake } = fixture(&[200]);
     let message = Message::Notification {
         title: "Дом".to_owned(),
         body: "Дверь открыта".to_owned(),
@@ -164,13 +170,48 @@ fn a_notification_is_sent_data_only_with_text_and_deep_link() {
 
 #[test]
 fn an_unregistered_token_is_reported_so_the_caller_can_forget_it() {
-    let Fixture { sender, .. } = fixture(404);
+    let Fixture { sender, .. } = fixture(&[404]);
     let message = Message::Find {
         reason: String::new(),
     };
     let error = block_on(sender.send("device-token", &message, "entry-1", 1_700_000_000))
         .expect_err("dead token");
     assert!(matches!(error, Error::Unregistered), "{error}");
+}
+
+#[test]
+fn a_temporary_failure_is_retried_once() {
+    for (first, token_requests) in [(429, 1), (500, 1), (503, 1), (401, 2)] {
+        let Fixture { sender, fake } = fixture(&[first, 200]);
+        let message = Message::Find {
+            reason: String::new(),
+        };
+        block_on(sender.send("device-token", &message, "entry-1", 1_700_000_000)).expect("retried");
+        let messages = fake.messages.lock().expect("lock").clone();
+        assert_eq!(messages.len(), 2, "HTTP {first}");
+        assert_eq!(
+            messages[0].1["message"]["data"]["notificationId"],
+            messages[1].1["message"]["data"]["notificationId"],
+        );
+        assert_eq!(
+            fake.token_requests.lock().expect("lock").len(),
+            token_requests,
+            "HTTP {first}"
+        );
+    }
+}
+
+#[test]
+fn a_lasting_or_final_failure_is_reported() {
+    for (status, attempts) in [(503, 2), (400, 1)] {
+        let Fixture { sender, fake } = fixture(&[status]);
+        let message = Message::Find {
+            reason: String::new(),
+        };
+        block_on(sender.send("device-token", &message, "entry-1", 1_700_000_000))
+            .expect_err("failure");
+        assert_eq!(fake.messages.lock().expect("lock").len(), attempts);
+    }
 }
 
 #[test]

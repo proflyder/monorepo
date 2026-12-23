@@ -21,12 +21,14 @@ internal class VpnProfileActions(
         false -> null
     }
 
-    suspend fun forget(): VpnNotice? {
+    suspend fun forget(): VpnNotice? = when (profiles.forget()) {
+        true -> VpnNotice.FORGOTTEN.also { clearPhone() }
+        false -> null
+    }
+
+    private suspend fun clearPhone() {
         commands.disconnect()
-        return when (profiles.forget()) {
-            true -> VpnNotice.FORGOTTEN.also { certificates.clear() }
-            false -> null
-        }
+        certificates.clear()
     }
 
     suspend fun importCertificate(uri: Uri, password: String): VpnNotice =

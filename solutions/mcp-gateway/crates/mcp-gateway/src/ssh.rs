@@ -65,7 +65,6 @@ impl SshRunner {
                 command: COMMAND.to_owned(),
                 timeout: options.timeout,
                 max_answer_bytes: Some(MAX_ANSWER_BYTES),
-                max_stderr_bytes: None,
             }),
         }
     }

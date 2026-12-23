@@ -8,6 +8,8 @@ internal enum class ConnectOrigin(val reportsFailure: Boolean) {
 
 internal interface TunnelLauncher {
     fun launch(origin: ConnectOrigin)
+
+    suspend fun launchAndSettle(origin: ConnectOrigin)
 }
 
 internal object ConnectGate {

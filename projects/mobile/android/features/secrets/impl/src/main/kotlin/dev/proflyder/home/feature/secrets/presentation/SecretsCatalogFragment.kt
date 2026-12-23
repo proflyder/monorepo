@@ -1,10 +1,6 @@
 package dev.proflyder.home.feature.secrets.presentation
 
-import android.content.Intent
-import android.os.Bundle
 import androidx.recyclerview.widget.ConcatAdapter
-import androidx.activity.result.ActivityResultLauncher
-import androidx.activity.result.contract.ActivityResultContracts
 import dev.proflyder.home.core.designsystem.list.ListHeaderSpacer
 import dev.proflyder.home.core.designsystem.list.addFullWidthRows
 import dev.proflyder.home.core.navigation.Navigator
@@ -19,6 +15,7 @@ import dev.proflyder.home.core.ui.setupPullToRefresh
 import dev.proflyder.home.core.ui.userMessage
 import dev.proflyder.home.feature.secrets.SecretsDeviceDestination
 import dev.proflyder.home.feature.secrets.SecretsPathDestination
+import dev.proflyder.home.feature.secrets.data.SecretsUnlockSession
 import dev.proflyder.home.feature.secrets.impl.R
 import dev.proflyder.home.feature.secrets.impl.databinding.FragmentSecretsCatalogBinding
 
@@ -35,7 +32,7 @@ internal class SecretsCatalogFragment :
         )
     }
 
-    private val deviceAuth by lazy { DeviceAuth(requireActivity()) }
+    override val unlock: SecretsUnlockSession get() = viewModel.unlock
 
     private val deviceMenuAction = object : ToolbarAction {
         override val itemId: Int = R.id.secrets_device_action
@@ -51,27 +48,25 @@ internal class SecretsCatalogFragment :
     private val screenActions: ScreenActionSink?
         get() = (activity as? NavigatorHost)?.navigator as? ScreenActionSink
 
-    private val credentials: ActivityResultLauncher<Intent> =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            dispatch(SecretsCatalogIntent.AuthenticationFinished(result.resultCode == android.app.Activity.RESULT_OK))
-        }
-
-    override fun onViewReady(binding: FragmentSecretsCatalogBinding, savedInstanceState: Bundle?) {
+    override fun onSecretsViewReady(binding: FragmentSecretsCatalogBinding) {
         binding.secretsCatalogList.adapter = ConcatAdapter(ListHeaderSpacer.leading(binding.secretsCatalogList, binding.secretsCatalogHeader), adapter)
         binding.secretsCatalogList.addFullWidthRows()
         binding.secretsCatalogRefresh.setupPullToRefresh(binding.secretsCatalogList) {
             dispatch(SecretsCatalogIntent.Refresh)
         }
         binding.secretsCatalogRetry.setOnClickListener { dispatch(SecretsCatalogIntent.Refresh) }
-        binding.secretsCatalogUnlock.setOnClickListener { dispatch(SecretsCatalogIntent.RequestAccess) }
+        binding.secretsCatalogUnlock.setOnClickListener { requestUnlock() }
         val search = bindText(binding.secretsCatalogSearch) { SecretsCatalogIntent.Query(it) }
         render({ it.query }) { search.render(it) }
         render(::rows) { adapter.submitList(it) }
         render(::menuActions) { screenActions?.publishScreenActions(this, it) }
         render(::status) { renderStatus(it) }
         dispatch(SecretsCatalogIntent.RefreshDevice)
-        if (viewModel.state.value.locked) dispatch(SecretsCatalogIntent.RequestAccess)
     }
+
+    override fun renderUnlocked(unlocked: Boolean) = Unit
+
+    override fun onUnlockDenied() = Unit
 
     private fun rows(state: SecretsCatalogUiState): List<SecretsCatalogRow> =
         if (state.locked) emptyList() else catalogRows(state.groups, state.deviceNotEnrolled)
@@ -101,7 +96,6 @@ internal class SecretsCatalogFragment :
 
     override fun onEvent(event: SecretsCatalogEvent) {
         when (event) {
-            SecretsCatalogEvent.RequestAuthentication -> authenticate()
             is SecretsCatalogEvent.OpenPath ->
                 navigate(Route.Screen(SecretsPathDestination(event.path)))
             SecretsCatalogEvent.OpenDevice ->
@@ -109,28 +103,9 @@ internal class SecretsCatalogFragment :
         }
     }
 
-    private fun authenticate() {
-        deviceAuth.authenticate(
-            credentials = ::launchCredentials,
-            result = { granted ->
-                dispatch(SecretsCatalogIntent.AuthenticationFinished(granted))
-            },
-        )
-    }
-
-    private fun launchCredentials(intent: Intent) {
-        runCatching { credentials.launch(intent) }
-            .onFailure { dispatch(SecretsCatalogIntent.AuthenticationFinished(false)) }
-    }
-
     override fun onBindingDestroyed() {
         screenActions?.clearScreenActions(this)
         super.onBindingDestroyed()
-    }
-
-    override fun onDestroy() {
-        deviceAuth.cancel()
-        super.onDestroy()
     }
 }
 

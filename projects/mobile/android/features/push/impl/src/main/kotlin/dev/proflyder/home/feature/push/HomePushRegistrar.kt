@@ -6,15 +6,20 @@ import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.operation.suspendRunCatching
 import dev.proflyder.home.core.runtime.AppActivation
+import dev.proflyder.home.core.runtime.AppForeground
 import dev.proflyder.home.core.runtime.AppStartable
 import dev.proflyder.home.core.runtime.AppVersion
+import dev.proflyder.home.core.runtime.Backoff
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.ContributesIntoSet
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import dev.zacsweers.metro.binding
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -22,8 +27,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -41,6 +47,7 @@ class HomePushRegistrar(
     private val version: AppVersion,
     private val clock: Clock,
     private val activation: AppActivation,
+    private val foreground: AppForeground,
     private val scope: CoroutineScope,
 ) : PushRegistrar, AppStartable {
     private val inFlight = InFlight()
@@ -54,7 +61,7 @@ class HomePushRegistrar(
         scope.launch {
             store.load()
             activation.awaitActive()
-            wanted().collectLatest { register(it, force = false) }
+            combine(wanted(), returns()) { request, _ -> request }.collectLatest(::keepRegistered)
         }
     }
 
@@ -71,13 +78,26 @@ class HomePushRegistrar(
         scope.launch { inFlight.run { suspendRunCatching { publisher.unregister(token) } } }
     }
 
-    private fun wanted(): Flow<PushRegistrationRequest> = combine(
-        tokens.token.filterNotNull(),
+    private fun wanted(): Flow<PushRegistrationRequest?> = combine(
+        tokens.token,
         settings.config.map(PushRegistrationPolicy::serverOf),
         ::request,
-    )
-        .filterNotNull()
+    ).distinctUntilChanged()
+
+    private fun returns(): Flow<Long> = foreground.state
+        .filter { it.foreground }
+        .map { it.sinceElapsedNanos }
+        .onStart { if (!foreground.state.value.foreground) emit(NOT_RETURNED) }
         .distinctUntilChanged()
+
+    private suspend fun keepRegistered(request: PushRegistrationRequest?) {
+        if (request == null) return
+        var attempt = 0L
+        while (register(request, force = false) != PushRegistrationResult.Done) {
+            delay(RETRY.delayFor(attempt))
+            attempt += 1
+        }
+    }
 
     private fun request(token: String?, server: String?): PushRegistrationRequest? {
         if (token.isNullOrBlank() || server == null) return null
@@ -106,4 +126,9 @@ class HomePushRegistrar(
 
     private fun unexpected(failure: Throwable): Outcome<Unit> =
         Outcome.Failure(RemoteFailure.ProtocolFailure(failure.javaClass.simpleName))
+
+    private companion object {
+        const val NOT_RETURNED = -1L
+        val RETRY = Backoff(initial = 5.seconds, max = 10.minutes)
+    }
 }

@@ -33,7 +33,7 @@ if (Get-ScheduledTask -TaskName 'HomeKompLogonApplyStaged' -ErrorAction Silently
     Unregister-ScheduledTask -TaskName 'HomeKompLogonApplyStaged' -Confirm:$false
     Write-Output 'Removed task HomeKompLogonApplyStaged'
 }
-foreach ($leftover in @((Join-Path $InstallDir 'apply-staged.ps1'), (Join-Path $InstallDir 'bulb-engine.exe'), (Join-Path $DataDir 'staged'))) {
+foreach ($leftover in @((Join-Path $InstallDir 'apply-staged.ps1'), (Join-Path $InstallDir 'bulb-engine.exe'), (Join-Path $DataDir 'staged'), (Join-Path $DataDir 'apply'))) {
     if (Test-Path -LiteralPath $leftover) {
         Remove-Item -LiteralPath $leftover -Recurse -Force -ErrorAction SilentlyContinue
     }

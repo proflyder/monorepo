@@ -1,15 +1,16 @@
 use std::collections::BTreeMap;
-use std::sync::Mutex;
 use std::time::Duration;
 
 use ring::rand::SystemRandom;
 use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 use serde::Serialize;
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
 
 pub const FIND_TYPE: &str = "phone_find";
 pub const NOTIFY_TYPE: &str = "phone_notify";
 pub const SYNC_TYPE: &str = "sync";
+const RETRY_DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -19,6 +20,8 @@ pub enum Error {
     OAuth(String),
     #[error("fcm: {0}")]
     Request(String),
+    #[error("fcm rejected the access token")]
+    AccessTokenRejected,
     #[error("fcm rejected the token")]
     Unregistered,
     #[error("fcm unavailable: HTTP {0}")]
@@ -256,6 +259,21 @@ impl Sender {
         record_id: &str,
         now: i64,
     ) -> Result<(), Error> {
+        match self.attempt(token, message, record_id, now).await {
+            Err(Error::AccessTokenRejected) => {}
+            Err(Error::Unavailable(_)) => tokio::time::sleep(RETRY_DELAY).await,
+            outcome => return outcome,
+        }
+        self.attempt(token, message, record_id, now).await
+    }
+
+    async fn attempt(
+        &self,
+        token: &str,
+        message: &Message,
+        record_id: &str,
+        now: i64,
+    ) -> Result<(), Error> {
         let access = self.access_token(now).await?;
         let url = format!(
             "{}/v1/projects/{}/messages:send",
@@ -266,12 +284,12 @@ impl Sender {
         let response = self
             .http
             .post(url)
-            .bearer_auth(access)
+            .bearer_auth(&access)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(payload)
             .send()
             .await
-            .map_err(|_| Error::Unavailable(0))?;
+            .map_err(|_| Error::Request("no answer".to_owned()))?;
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
         if status.is_success() {
@@ -282,8 +300,8 @@ impl Sender {
         }
         let code = status.as_u16();
         if code == 401 {
-            self.clear_cache();
-            return Err(Error::OAuth("access token rejected".to_owned()));
+            self.forget_access_token(&access).await;
+            return Err(Error::AccessTokenRejected);
         }
         if code >= 500 || code == 429 {
             return Err(Error::Unavailable(code));
@@ -292,8 +310,9 @@ impl Sender {
     }
 
     async fn access_token(&self, now: i64) -> Result<String, Error> {
-        if let Some(cached) = self.cached_token(now) {
-            return Ok(cached);
+        let mut cache = self.cache.lock().await;
+        if let Some(cached) = cache.as_ref().filter(|cached| cached.expires_at - 60 > now) {
+            return Ok(cached.value.clone());
         }
         let assertion = self.account.assertion(&self.token_url, now)?;
         let response = self
@@ -326,38 +345,22 @@ impl Sender {
             .get("expires_in")
             .and_then(Value::as_i64)
             .unwrap_or(3600);
-        self.store_token(&value, now + expires_in);
+        *cache = Some(CachedToken {
+            value: value.clone(),
+            expires_at: now + expires_in,
+        });
+        drop(cache);
         Ok(value)
     }
 
-    fn cached_token(&self, now: i64) -> Option<String> {
-        let cache = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cache
+    async fn forget_access_token(&self, rejected: &str) {
+        let mut cache = self.cache.lock().await;
+        if cache
             .as_ref()
-            .filter(|cached| cached.expires_at - 60 > now)
-            .map(|cached| cached.value.clone())
-    }
-
-    fn store_token(&self, value: &str, expires_at: i64) {
-        let mut cache = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *cache = Some(CachedToken {
-            value: value.to_owned(),
-            expires_at,
-        });
-    }
-
-    fn clear_cache(&self) {
-        let mut cache = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *cache = None;
+            .is_some_and(|cached| cached.value == rejected)
+        {
+            *cache = None;
+        }
     }
 }
 

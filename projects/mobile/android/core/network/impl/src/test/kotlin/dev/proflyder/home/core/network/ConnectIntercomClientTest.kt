@@ -1,6 +1,5 @@
 package dev.proflyder.home.core.network
 
-import dev.proflyder.home.core.testing.TestFixtures
 import dev.proflyder.home.core.config.ConnectionConfig
 import dev.proflyder.home.core.config.ConnectionSettingsStore
 import dev.proflyder.home.core.config.TokenStatus
@@ -14,6 +13,7 @@ import dev.proflyder.home.core.model.IntercomSdpType
 import dev.proflyder.home.core.model.IntercomWatchEvent
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
+import dev.proflyder.home.core.testing.TestFixtures
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.take
@@ -168,6 +168,36 @@ class ConnectIntercomClientTest {
     }
 
     @Test
+    fun aFailedStreamEndReconnectsAndReportsTheMissedCallChange() = runBlocking {
+        server.enqueue(watchResponse(frame("intercom_state_changed.json"), frame("intercom_stream_lagged.json", END_STREAM)))
+        server.enqueue(watchResponse())
+        server.enqueue(MockResponse().setBody(TestFixtures.read("intercom_call_active.json")))
+
+        val events = withTimeout(10_000) { client().watch().take(2).toList() }
+
+        val missed = events[1] as IntercomWatchEvent.CallChanged
+        assertEquals(IntercomCallState.ACTIVE, missed.call.state)
+        assertEquals(IntercomCallState.CONNECTING, missed.previousState)
+        repeat(2) { assertEquals("/home.v1.IntercomService/Watch", server.takeRequest().path) }
+        assertEquals("/home.v1.IntercomService/GetCall", server.takeRequest().path)
+    }
+
+    @Test
+    fun aRefusedTokenEndsTheWatchWithoutRetries() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(403))
+
+        assertEquals(emptyList<IntercomWatchEvent>(), withTimeout(5_000) { client().watch().toList() })
+        assertEquals(1, server.requestCount)
+    }
+
+    private fun frame(fixture: String, flags: Int = 0): ByteArray =
+        ConnectFrames.encode(TestFixtures.read(fixture)).also { it[0] = flags.toByte() }
+
+    private fun watchResponse(vararg frames: ByteArray): MockResponse = MockResponse()
+        .setHeader("Content-Type", "application/connect+json")
+        .setBody(Buffer().apply { frames.forEach(::write) })
+
+    @Test
     fun missingTokenFailsBeforeAnyRequest() = runBlocking {
         store = FakeIntercomSettingsStore(
             ConnectionConfig(
@@ -181,6 +211,10 @@ class ConnectIntercomClientTest {
         )
         assertEquals(0, server.requestCount)
         assertFalse(store.config.value.hasToken)
+    }
+
+    private companion object {
+        const val END_STREAM = 0x02
     }
 
     private class FakeIntercomSettingsStore(initial: ConnectionConfig) : ConnectionSettingsStore {

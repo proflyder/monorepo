@@ -150,24 +150,6 @@ impl Canvas<'_> {
                     }
                 }
             }
-            Op::Line {
-                a,
-                b,
-                width,
-                color: c,
-            } => {
-                let mut pb = PathBuilder::new();
-                pb.move_to(a.0, a.1);
-                pb.line_to(b.0, b.1);
-                if let Some(path) = pb.finish() {
-                    let stroke = Stroke {
-                        width: *width,
-                        ..Stroke::default()
-                    };
-                    self.pix
-                        .stroke_path(&path, &solid(pick(*c)), &stroke, self.tx(), None);
-                }
-            }
             Op::Disc { c, r, color: col } => {
                 if let Some(path) = PathBuilder::from_circle(c.0, c.1, *r) {
                     self.pix.fill_path(

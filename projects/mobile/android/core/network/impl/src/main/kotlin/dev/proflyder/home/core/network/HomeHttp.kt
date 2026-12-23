@@ -26,18 +26,19 @@ class HomeHttp(
     private val baseClient: OkHttpClient,
     private val settings: ConnectionSettingsStore,
     @NetworkInspection private val inspection: Set<Interceptor>,
-    private val gate: RouteGate,
+    gate: RouteGate,
     private val version: AppVersion,
     private val scope: CoroutineScope,
     @IoDispatcher private val io: CoroutineDispatcher,
-    private val identity: DeviceIdentity,
+    identity: DeviceIdentity,
     private val forbidden: () -> Set<ModuleForbiddenSink>,
     private val assistant: SelectedAssistant,
 ) {
-    private val origin by lazy { DeviceOriginInterceptor(identity) }
+    private val origin = DeviceOriginInterceptor(identity)
+    private val route = IdentifiedRouteGate(gate, origin)
     private val userAgent by lazy { "home-android/${version.name}" }
     private val clients = ConcurrentHashMap<Triple<Target, Boolean, Boolean>, OkHttpClient>()
-    private val callAdapters by lazy { OutcomeCallAdapterFactory(gate, scope, forbidden) }
+    private val callAdapters by lazy { OutcomeCallAdapterFactory(route, scope, forbidden) }
     private val converters by lazy {
         BoundedResponseConverterFactory(NetworkJson.asConverterFactory(JSON_MEDIA_TYPE), JSON_MEDIA_TYPE)
     }
@@ -51,7 +52,7 @@ class HomeHttp(
         .create(api.java)
 
     internal fun <T> stream(target: Target, request: StreamRequest, decoder: StreamDecoder<T>): Flow<T> = flow {
-        gate.await()
+        route.await()
         val call = client(target, streaming = true, inspected = true).newCall(request.toOkHttp(PLACEHOLDER_BASE_URL))
         call.readStream(decoder) { emit(it) }
     }.flowOn(io)
@@ -62,7 +63,7 @@ class HomeHttp(
     private fun buildClient(target: Target, streaming: Boolean, inspected: Boolean): OkHttpClient = baseClient.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
-        .retryOnConnectionFailure(!streaming)
+        .retryOnConnectionFailure(false)
         .addInterceptor(ConnectionInterceptor(settings, target, userAgent, streaming))
         .addInterceptor(TimeZoneInterceptor())
         .addInterceptor(AssistantInstanceInterceptor { assistant.id.value })

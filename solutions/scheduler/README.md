@@ -81,9 +81,9 @@ The active occurrence is stored on the schedule (`active_occurrence_unix`,
   `FIRE` (same occurrence, `snooze_seq+1`);
 - `StopSchedule` queues an immediate `STOP` and cancels pending triggers;
 - `SkipScheduleOccurrence` moves a recurring schedule to the next occurrence
-  without disabling it: the pending `FIRE` of the skipped occurrence becomes
-  `SKIPPED` (`detail=skipped`) and the active occurrence closes; one-shot and
-  disabled schedules are rejected;
+  without disabling it; a ring that has already started is not touched (use
+  `StopSchedule`). One-shot and disabled schedules are rejected;
+- `CancelTimer` on a fired timer cancels its undelivered `FIRE`;
 - a second `Stop` in the same window is idempotent (same STOP event);
 - `Snooze` after `Stop` is `FAILED_PRECONDITION`;
 - snoozing again during a snooze wait is allowed;
@@ -91,8 +91,9 @@ The active occurrence is stored on the schedule (`active_occurrence_unix`,
   (ringing or pending snooze) close it with a durable STOP
   (`detail=rule_changed`) carrying the old label/payload and cancel that
   occurrence's pending `FIRE`; a `Stop` right after the edit is idempotent;
-- `SetScheduleEnabled(false)` does not close the window: STOP comes when
-  `RingWindow` ends;
+- `SetScheduleEnabled(false)` cancels a pending snooze and closes its
+  occurrence. While the alarm is ringing it does not close the window: STOP
+  comes when `RingWindow` ends;
 - snooze and stop never shift the recurrence.
 
 `DueEvent.action`: `FIRE` starts an occurrence, `STOP` stops the sound.
@@ -117,6 +118,9 @@ lifecycle, so expiry closes the ring, not just the state:
 - The window and snooze clear and the revision grows.
 - Reminders and timers get no global STOP (they have no safe shared stop);
   their pending `FIRE` is cancelled too.
+- For a scenario the window limits only the start. A `FIRE` nobody has leased is
+  skipped; a leased one is left to its executor, so a long run keeps its
+  outcome and an expired lease is delivered again.
 - `StopSchedule` within `RingWindow` after expiry is idempotent (replays the
   same STOP); `SnoozeSchedule` stays `FAILED_PRECONDITION`.
 - The expired occurrence's STOP never touches the next occurrence of the same
@@ -146,7 +150,9 @@ payload `{"scenario_id":"…","trigger_index":n}`, reusing tick, DST, missed
 grace, dedupe and the outbox. The event goes to queue `scenario` with
 `task_type=scenario.fire`. Update, delete and enable rebuild these rows in the
 same transaction as the definition: the active occurrence closes as with
-`rule_changed` and pending FIREs are cancelled. A disabled scenario keeps its
+`rule_changed`, a run that is still leased gets a STOP, and pending FIREs are
+cancelled. A one-shot trigger that has already passed stays in the definition
+and never fires again; only a new or changed one-shot date must be in the future. A disabled scenario keeps its
 rows with `enabled=0` and `next_due=0`; deleting the scenario deletes them.
 `RunScenario` queues a manual event (`{"scenario_id":…,"trigger":"manual"}`)
 on the same queue; a non-empty `idempotency_key` returns the same event.
@@ -167,7 +173,11 @@ with `kind=SCENARIO` is `INVALID_ARGUMENT`.
   repeated tick, redelivery and restart return the same id.
 - `ListDueEvents` leases events (`lease_seconds`, default 60) and bumps
   `attempts`; an expired lease returns to `PENDING`, and after
-  `SCHEDULER_EVENT_MAX_ATTEMPTS` the event is `FAILED`.
+  `SCHEDULER_EVENT_MAX_ATTEMPTS` the event is `FAILED`. Every leased event
+  carries this limit as `max_attempts`, so executors need no limit of their own.
+- `ReleaseEvent` gives a leased event back early: it returns to `PENDING` after
+  `retry_after_seconds`. `not_started` also gives back the attempt, for events an
+  executor leased but never touched.
 - The first `AckEvent` needs `LEASED`, the exact `consumer_id` and an unexpired
   lease; an invalid ack does not count as a consumer heartbeat. Terminal
   replays are idempotent.
@@ -182,8 +192,9 @@ with `kind=SCENARIO` is `INVALID_ARGUMENT`.
   failure.
 - `GetStatus` shows the server clock, backlog, known queues, consumer liveness,
   `ready` and the last tick error. It never claims the sound was heard.
-- `SCHEDULER_EVENT_RETENTION_SECONDS` purges only terminal events and old
-  idempotency keys.
+- `SCHEDULER_EVENT_RETENTION_SECONDS` purges terminal events, old
+  idempotency keys, deleted schedules and finished timers. Revoked app tokens
+  stay: the row stops the seed file from bringing the token back.
 
 ### Recurring generic tasks
 
@@ -249,7 +260,7 @@ The device name is the name of the app token the phone registered with:
 registration takes it from the token and ignores `deviceName` in the body, and
 reads substitute the active token's current name, so renaming a token shows up
 at once. Rows without an active token keep the stored name. The phone reads
-its own name from `GET /v1/access/me`.
+its own name from `GET /v1/me`.
 
 ### Notification history (`/v1/push/history`)
 
@@ -383,7 +394,7 @@ SCHEDULER_EVENT_RETENTION_SECONDS=2592000
 SCHEDULER_MAX_TIMERS=64
 SCHEDULER_MAX_TIMER_SECONDS=604800
 SCHEDULER_MAX_PAYLOAD_BYTES=16384
-SCHEDULER_EVENT_MAX_ATTEMPTS=5
+SCHEDULER_EVENT_MAX_ATTEMPTS=10
 SCHEDULER_TICK_MS=1000
 SCHEDULER_CONSUMERS=ha-bridge,android       (optional allowlist)
 SCENARIO_EXECUTION=false

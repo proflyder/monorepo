@@ -14,9 +14,9 @@ import com.google.android.material.color.MaterialColors
 import dev.proflyder.home.core.model.ConnectCode
 import dev.proflyder.home.core.model.PlaybackStatus
 import dev.proflyder.home.core.model.RemoteFailure
-import dev.proflyder.home.feature.music.Artwork
 import dev.proflyder.home.feature.music.MusicFakes
 import dev.proflyder.home.feature.music.PlayerState
+import dev.proflyder.home.feature.music.bulb.ArtworkLook
 import dev.proflyder.home.feature.music.bulb.MotionFrames
 import dev.proflyder.home.feature.music.bulb.SampledArtworkLooks
 import dev.proflyder.home.feature.music.bulb.bulbHeroIn
@@ -41,7 +41,7 @@ import dev.proflyder.home.core.designsystem.R as DesignR
 @Config(sdk = [35], qualifiers = "ru-w411dp-h891dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MusicScreenshotTest {
-    private val artwork = Artwork("a1", MusicFakes.artworkBytes())
+    private val cover = MusicFakes.cover()
     private val playing = PlayerState(loading = false, player = MusicFakes.playing)
     private val paused = PlayerState(loading = false, player = MusicFakes.paused)
 
@@ -105,20 +105,18 @@ class MusicScreenshotTest {
     fun pausedFullPlayerDark() = scaffold("music-paused-full-dark", playing(PlayerSheet.EXPANDED, paused), MUSIC_TAB, paused)
 
     private fun playing(sheet: PlayerSheet, source: PlayerState = playing): MusicUiState {
-        val look = runBlocking { SampledArtworkLooks(Dispatchers.Unconfined).lookOf(artwork) }
+        val look = runBlocking { SampledArtworkLooks(Dispatchers.Unconfined).lookOf(cover) }
         return musicUiState(source, look, UserDrag(), sheet, 0)
     }
 
-    private fun notConfigured() = musicUiState(
-        PlayerState(loading = false, failure = RemoteFailure.Server(HTTP_NOT_FOUND, ConnectCode.UNKNOWN, "404 page not found")),
-        null,
-        UserDrag(),
-        0,
-    )
+    private fun notConfigured() =
+        withoutCover(PlayerState(loading = false, failure = RemoteFailure.Server(HTTP_NOT_FOUND, ConnectCode.UNKNOWN, "404 page not found")))
 
-    private fun idle() = musicUiState(PlayerState(loading = false, player = MusicFakes.idle), null, UserDrag(), 0)
+    private fun idle() = withoutCover(PlayerState(loading = false, player = MusicFakes.idle))
 
-    private fun offline() = musicUiState(playing.copy(failure = RemoteFailure.Offline("no route")), null, UserDrag(), 0)
+    private fun offline() = withoutCover(playing.copy(failure = RemoteFailure.Offline("no route")))
+
+    private fun withoutCover(state: PlayerState) = musicUiState(state, ArtworkLook(), UserDrag(), PlayerSheet.COLLAPSED, 0)
 
     private fun themed() = ContextThemeWrapper(RuntimeEnvironment.getApplication(), DesignR.style.Base_Theme_Home)
 
@@ -145,10 +143,10 @@ class MusicScreenshotTest {
         val screen = fragment(state)
         val content: View = if (onMusic) screen.root else FrameLayout(context)
         val mini = ViewMiniPlayerBinding.inflate(LayoutInflater.from(context))
-        val miniState = miniPlayerUiState(source, artwork, tab, state.sheet)
+        val miniState = miniPlayerUiState(source, cover, tab, state.sheet)
         MiniPlayerBinder(mini).apply {
             render(miniState)
-            renderArtwork(miniState.artwork)
+            renderCover(miniState.cover)
         }
         val nav = BottomNavigationView(context).apply {
             repeat(NAV_ITEMS) { menu.add(0, it, it, R.string.music_title).setIcon(R.drawable.music_ic_note) }
@@ -198,10 +196,10 @@ class MusicScreenshotTest {
 
     private fun mini(name: String) {
         val binding = ViewMiniPlayerBinding.inflate(LayoutInflater.from(themed()))
-        val state = miniPlayerUiState(playing, artwork, "control")
+        val state = miniPlayerUiState(playing, cover, "control")
         MiniPlayerBinder(binding).apply {
             render(state)
-            renderArtwork(state.artwork)
+            renderCover(state.cover)
         }
         surface(binding.root)
         save(name, binding.root, MINI_HEIGHT_DP)

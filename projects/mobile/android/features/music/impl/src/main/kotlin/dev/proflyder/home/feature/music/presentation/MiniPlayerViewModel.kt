@@ -5,9 +5,11 @@ import androidx.lifecycle.viewModelScope
 import dev.proflyder.home.core.model.PlaybackStatus
 import dev.proflyder.home.core.model.PlayerAction
 import dev.proflyder.home.core.model.PlayerCommand
+import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.presentation.StateViewModel
 import dev.proflyder.home.core.ui.ViewModelSource
-import dev.proflyder.home.feature.music.Artwork
+import dev.proflyder.home.feature.music.data.Cover
+import dev.proflyder.home.feature.music.data.Covers
 import dev.proflyder.home.feature.music.MusicFeatureEntry
 import dev.proflyder.home.feature.music.MusicPlayer
 import dev.proflyder.home.feature.music.PlayerState
@@ -28,7 +30,7 @@ internal data class MiniPlayerUiState(
     val artist: String = "",
     val playing: Boolean = false,
     val canNext: Boolean = false,
-    val artwork: Artwork? = null,
+    val cover: Cover? = null,
 )
 
 internal sealed interface MiniPlayerIntent {
@@ -38,17 +40,20 @@ internal sealed interface MiniPlayerIntent {
     data object Next : MiniPlayerIntent
 }
 
-internal sealed interface MiniPlayerEvent
+internal sealed interface MiniPlayerEvent {
+    data class CommandFailed(val failure: RemoteFailure) : MiniPlayerEvent
+}
 
 @Inject
 internal class MiniPlayerViewModel(
     private val player: MusicPlayer,
+    covers: Covers,
     private val sheets: PlayerSheetState,
 ) : StateViewModel<MiniPlayerUiState, MiniPlayerIntent, MiniPlayerEvent>(MiniPlayerUiState()) {
     private val tab = MutableStateFlow("")
 
     init {
-        combine(player.state, player.artwork, tab, sheets.sheet, ::miniPlayerUiState)
+        combine(player.state, covers.current, tab, sheets.sheet, ::miniPlayerUiState)
             .onEach { next -> updateState { next } }
             .launchIn(viewModelScope)
     }
@@ -63,13 +68,13 @@ internal class MiniPlayerViewModel(
     }
 
     private fun send(command: PlayerCommand) {
-        viewModelScope.launch { player.send(command) }
+        viewModelScope.launch { player.send(command).failureOrNull()?.let { emit(MiniPlayerEvent.CommandFailed(it)) } }
     }
 }
 
 internal fun miniPlayerUiState(
     state: PlayerState,
-    artwork: Artwork?,
+    cover: Cover?,
     tabId: String,
     sheet: PlayerSheet = PlayerSheet.COLLAPSED,
 ): MiniPlayerUiState {
@@ -80,7 +85,7 @@ internal fun miniPlayerUiState(
         artist = player.artist.ifEmpty { player.album },
         playing = player.status == PlaybackStatus.PLAYING,
         canNext = PlayerAction.NEXT in player.actions,
-        artwork = artwork?.takeIf { it.version == player.artwork },
+        cover = cover?.takeIf { it.version == player.artwork },
     )
 }
 

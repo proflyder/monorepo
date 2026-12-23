@@ -8,7 +8,7 @@ import org.junit.runners.Suite
 @Suite.SuiteClasses(
     AccessViewModelTest::class,
     AccessFragmentTest::class,
-    RemoteAccessRepositoryTest::class,
+    StoreAccessRepositoryTest::class,
     AccessScreenshotTest::class,
 )
 class AllAccessTests

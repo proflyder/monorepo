@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+symbols="$(sed -nE 's/.*external fun ([A-Za-z]+)\(.*/\1/p' "$1" | grep -vx external)"
+[[ -n "$symbols" ]] || {
+  echo "$1 declares no native functions" >&2
+  exit 1
+}
+
 machine() {
   od -An -tu2 -j18 -N2 "$1" | tr -d ' '
 }
@@ -15,14 +21,14 @@ expect_library() {
     echo "$library: e_machine $(machine "$library"), expected $expected_machine" >&2
     exit 1
   }
-  for symbol in create gainNative closeNative resetNative pushNative controlsNative sampleNative; do
-    grep -q "Java_app_bulb_Motion_${symbol}" "$library" || {
+  for symbol in $symbols; do
+    grep -qE "Java_app_bulb_Motion_${symbol}([^A-Za-z0-9_]|$)" "$library" || {
       echo "$library does not export Java_app_bulb_Motion_${symbol}" >&2
       exit 1
     }
   done
 }
 
-expect_library "$1" 183
-expect_library "$2" 62
+expect_library "$2" 183
+expect_library "$3" 62
 echo "JNI bridge OK for arm64-v8a and x86_64"

@@ -1,12 +1,12 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use home_ha::ErrorKind;
 use home_worker::{Action, Event, Handler, Outcome, Source};
 use serde_json::{Map, Value};
 
 use crate::config::Config;
 use crate::domain::{self, PlanError, PlannedAction, Scripts};
+use crate::ha_call;
 use crate::ledger::{ActiveAlarm, Ledger, Receipt};
 
 pub trait HaClient: Send + Sync {
@@ -196,74 +196,13 @@ impl<H: HaClient> Handler for Bridge<H> {
 
         let script = plan.script.clone();
         if let Err(error) = self.ha.call_script(&script, plan.variables).await {
-            let status = error_status(&error);
-            let permanent = error.kind() == ErrorKind::Permanent;
-            let detail = ha_error_detail(&error);
-            if permanent && !matches!(status, Some(401 | 403)) {
-                tracing::error!(%error, "home assistant rejected the call; failing the event");
-                return Outcome::Failed(format!(
-                    "home assistant rejected the call: {}",
-                    sanitize_detail(&detail)
-                ));
-            }
-            if event.attempts >= self.config.max_attempts {
-                tracing::error!(
-                    %error,
-                    attempts = event.attempts,
-                    max_attempts = self.config.max_attempts,
-                    "home assistant call kept failing; failing the event after the attempt limit"
-                );
-                return Outcome::Failed(format!(
-                    "home assistant call failed repeatedly: {}",
-                    sanitize_detail(&detail)
-                ));
-            }
-            tracing::warn!(
-                %error,
-                attempts = event.attempts,
-                "home assistant call failed; leaving event unacknowledged for retry"
-            );
-            return Outcome::Retry;
+            return ha_call::failure(&error, event);
         }
 
         self.record_receipt(event, &script);
         tracing::info!(script, "home assistant accepted the call");
         Outcome::Delivered(format!("home assistant accepted {script}"))
     }
-}
-
-fn error_status(error: &home_ha::Error) -> Option<u16> {
-    match error {
-        home_ha::Error::Status { status, .. } => Some(*status),
-        _ => None,
-    }
-}
-
-fn ha_error_detail(error: &home_ha::Error) -> String {
-    match error {
-        home_ha::Error::Status { op, status, .. } => format!("{op}: status={status}"),
-        home_ha::Error::Transport { op, .. } => format!("{op}: request failed"),
-        home_ha::Error::Decode { op } => format!("{op}: invalid response"),
-        home_ha::Error::Invalid { op, detail } => format!("{op}: {detail}"),
-        home_ha::Error::Certificate { op } => format!("{op}: unusable CA"),
-        home_ha::Error::WebSocket { op } => format!("{op}: websocket failed"),
-    }
-}
-
-fn sanitize_detail(text: &str) -> String {
-    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    truncate_bytes(&joined, 300)
-}
-
-fn truncate_bytes(text: &str, limit: usize) -> String {
-    if text.len() <= limit {
-        return text.to_owned();
-    }
-    let mut end = limit;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
 }
 
 #[cfg(test)]
@@ -274,7 +213,7 @@ mod tests {
     use home_worker::{Action, Event, Handler, Outcome, Source};
     use serde_json::{Map, Value, json};
 
-    use super::{Bridge, HaClient, sanitize_detail};
+    use super::{Bridge, HaClient};
     use crate::config::Config;
     use crate::ledger::Ledger;
 
@@ -335,6 +274,7 @@ mod tests {
             action,
             source: Source::Alarm,
             attempts,
+            max_attempts: 10,
             due_unix: 1700000060,
             occurrence_unix: 1700000000,
             lease_until_unix: 0,
@@ -388,7 +328,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bridge_max_attempts_keeps_the_go_behaviour() {
+    async fn the_last_attempt_keeps_the_home_assistant_error() {
         let ha = Arc::new(FakeHa {
             status: Some(401),
             ..FakeHa::default()
@@ -404,14 +344,5 @@ mod tests {
                 "home assistant call failed repeatedly: call script: status=401".to_owned()
             )
         );
-    }
-
-    #[test]
-    fn detail_is_collapsed_and_safely_truncated() {
-        assert_eq!(sanitize_detail("  a\n b  "), "a b");
-        let text = "ж".repeat(200);
-        let truncated = sanitize_detail(&text);
-        assert!(truncated.len() <= 300);
-        assert!(truncated.chars().all(|character| character == 'ж'));
     }
 }

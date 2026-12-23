@@ -123,6 +123,7 @@ message DueEvent {
   string queue = 17;
   int64 acked_unix = 18;
   LocalizedText detail_text = 19;
+  int32 max_attempts = 20;
 }
 
 message CreateScheduleRequest {
@@ -287,6 +288,16 @@ message AckEventResponse {
   DueEvent event = 1;
 }
 
+message ReleaseEventRequest {
+  string event_id = 1;
+  string consumer_id = 2;
+  int32 retry_after_seconds = 3;
+  bool not_started = 4;
+}
+message ReleaseEventResponse {
+  DueEvent event = 1;
+}
+
 message GetStatusRequest {}
 message GetStatusResponse {
   string version = 1;
@@ -341,6 +352,7 @@ service SchedulerService {
 
   rpc ListDueEvents(ListDueEventsRequest) returns (ListDueEventsResponse);
   rpc AckEvent(AckEventRequest) returns (AckEventResponse);
+  rpc ReleaseEvent(ReleaseEventRequest) returns (ReleaseEventResponse);
   rpc EnqueueTask(EnqueueTaskRequest) returns (EnqueueTaskResponse);
   rpc CancelTask(CancelTaskRequest) returns (CancelTaskResponse);
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);

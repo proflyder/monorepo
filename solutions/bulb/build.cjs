@@ -3,7 +3,7 @@ const read=p=>fs.readFileSync(p,'utf8'), b64=p=>fs.readFileSync(p).toString('bas
 const run=(program,args)=>execFileSync(program,args,{stdio:'inherit'})
 fs.mkdirSync('dist',{recursive:true})
 run('cargo',['build','--locked','--target','wasm32-unknown-unknown','--release'])
-for(const name of ['tide','ribbon'])for(const [file,entry] of [['frag','fs_main'],['vert','vs_main']]){
+for(const name of ['tide','ribbon','spill'])for(const [file,entry] of [['frag','fs_main'],['vert','vs_main']]){
  run('naga',['--profile','es300','--entry-point',name==='tide'&&file==='vert'?'vs_disc':entry,'--keep-coordinate-space','shaders/'+name+'.wgsl','dist/'+name+'.'+file])
 }
 const assets={

@@ -164,7 +164,9 @@ ghcr.io/proflyder/windows-logon-provider:sha-<12 hex of the commit>
 Artifact type `application/vnd.<owner>.windows-logon-provider.v1`; files
 `HomeKompLogon.dll`, `cp-selftest.exe`, `SHA256SUMS`. A `<version>` tag is
 content-immutable: republishing with the same `SHA256SUMS` is a no-op, with a
-different one an error. Provenance attestations cover the artifact digest
+different one an error. With `--tag` (the pull request build)
+`publish-oci.sh` publishes that single tag and no release tags; it pushes from
+the artifact directory so the layer names have no path. Provenance attestations cover the artifact digest
 (`push-to-registry`) and the DLL file.
 
 The operator fetches by version or (preferred) digest; `oras` and an
@@ -213,14 +215,19 @@ stay.
 New releases apply at the next boot; LogonUI holds the DLL, so there is no hot
 swap. `bulb-engine` with `[update] logon_provider = true` (user) drops a
 verified `HomeKompLogon.dll` and `staged.json` (`version`, `sha256`) into
-`C:\ProgramData\Home\KompLogon\staged` (Users have Modify only there).
+`C:\ProgramData\Home\KompLogon\staged` (Users have Modify only there). The
+SYSTEM task only reads that directory.
 `install.ps1` registers the task `HomeKompLogonApplyStaged` (SYSTEM,
-`AtStartup` with a 2-minute delay, up to 6 retries 10 minutes apart) that runs
-`apply-staged.ps1`:
+`AtStartup` with a 2-minute delay) that runs `apply-staged.ps1`. After a failure
+the script itself tries again up to 6 times, 10 minutes apart:
 
+0. The directory and both files must not be links. They are copied to
+   `C:\ProgramData\Home\KompLogon\apply`, which only SYSTEM and administrators
+   can open, and every later step uses those copies. If `installed.json` and the
+   installed DLL already match the staged release, the task stops here.
 1. The tag in `staged.json` must be `X.Y.Z`.
 2. If `installed.json` next to the DLL has a higher version, it is a
-   downgrade: the staged files are deleted and the DLL stays.
+   downgrade: it is logged and the DLL stays.
 3. It waits up to 15 minutes for GHCR (the network comes up late after boot).
 4. It rereads `SHA256SUMS` of that tag from GHCR over HTTPS and checks the
    blob digest against the manifest; the staged DLL must match both it and
@@ -234,9 +241,14 @@ verified `HomeKompLogon.dll` and `staged.json` (`version`, `sha256`) into
    rerunning `install.ps1`, so machines installed before this check refuse
    until then.
 6. The current DLL is renamed to `.old` (Windows allows renaming a loaded
-   module), the new one copied and its hash checked; on error the old one comes
-   back. The version goes to `installed.json`.
-7. The staged files are deleted; log in `C:\ProgramData\Home\KompLogon\update.log`.
+   module), the new one copied and its hash checked; on error the copy is
+   deleted and the old one, if there was one, comes back. The version goes to `installed.json`.
+7. The `apply` directory is deleted; the staged files stay until `bulb-engine`
+   replaces them with the next release. Log in
+   `C:\ProgramData\Home\KompLogon\update.log`.
+
+`install.ps1` copies `apply-staged.ps1` too, so a change to the script reaches a
+PC only when `install.ps1` is run again.
 
 Manually: `bulb-engine update`, then reboot, or as administrator
 `Start-ScheduledTask HomeKompLogonApplyStaged` and sign out.
@@ -252,7 +264,7 @@ Manually: `bulb-engine update`, then reboot, or as administrator
 2026-11-03T21:44:12.400Z pid=912 tid=1204 grant result=granted purpose=logon grant_id=… ms=41 elapsed_ms=270
 2026-11-03T21:44:12.401Z pid=912 tid=1204 armed ok=1
 2026-11-03T21:44:12.520Z pid=912 tid=913 serialization elapsed_ms=3
-2026-11-03T21:44:13.900Z pid=912 tid=913 report_result status=success
+2026-11-03T21:44:13.900Z pid=912 tid=913 report_result status=0x0
 ```
 
 Events go through `tracing`, but the provider layer renders the line into a
@@ -265,12 +277,13 @@ every value is stripped of control characters.
 ## Limits
 
 - `logon` polls every 2 s: up to about 45 challenge/claim pairs in 90 s, within
-  the service limit of 60/min per machine and per IP. On `429` or `5xx` it
+  the service limits of 60/min. On `429` or `5xx` it
   backs off 4 s and continues.
 - `unlock` holds 25 s long-polls (2 or 3 challenges a minute) while the
   provider lives. If the provider stops mid-request, the request thread runs at
   most the 35 s receive timeout, arms nothing and keeps the DLL pinned until
-  it ends.
+  it ends. The service gives the grant to the newest wait, so a new provider
+  instance is not held up by that request.
 - `SetUsageScenario` never blocks logon: `CPUS_LOGON` without the user's
   session needs uptime under 10 minutes; `CPUS_UNLOCK_WORKSTATION` without one
   does nothing.

@@ -194,11 +194,6 @@ impl Feed {
         };
         now - last
     }
-
-    #[must_use]
-    pub fn buffered(&self) -> usize {
-        self.queue.len()
-    }
 }
 
 pub struct Clock {
@@ -207,6 +202,7 @@ pub struct Clock {
 }
 
 pub const MAX_CATCH_UP: u32 = 12;
+pub const MAX_GAP: f64 = 0.25;
 
 impl Default for Clock {
     fn default() -> Self {
@@ -218,13 +214,14 @@ impl Default for Clock {
 }
 
 impl Clock {
-    pub fn advance(&mut self, now: f64, mut step: impl FnMut(f64)) -> u32 {
+    pub fn advance(&mut self, now: f64, frame: f64, mut step: impl FnMut(f64)) -> u32 {
+        let catch_up = MAX_CATCH_UP.max((1.5 * frame / STEP_SECS).ceil() as u32);
         let mut next = match self.next {
-            Some(n) if now - n <= 0.25 => n,
+            Some(n) if now - n <= MAX_GAP.max(2. * frame) => n,
             _ => now,
         };
         let mut steps = 0;
-        while next <= now && steps < MAX_CATCH_UP {
+        while next <= now && steps < catch_up {
             step(next);
             self.last_step = now;
             next += STEP_SECS;
@@ -287,9 +284,9 @@ mod tests {
         for _ in 0..=LIMIT {
             feed.accept(Input::Features([0.1; CONTROLS]), 0.);
         }
-        assert_eq!(feed.buffered(), PREFILL);
+        assert_eq!(feed.queue.len(), PREFILL);
         feed.accept(Input::Reset, 0.);
-        assert_eq!(feed.buffered(), 0);
+        assert_eq!(feed.queue.len(), 0);
         assert!(!drive(&mut feed, &mut scene(), 0.));
     }
 
@@ -404,10 +401,23 @@ mod tests {
     fn fixed_step_clock_catches_up_at_most_twelve() {
         let mut c = Clock::default();
         let mut n = 0;
-        assert_eq!(c.advance(1., |_| n += 1), 1);
-        assert_eq!(c.advance(1.2, |_| n += 1), 12);
-        assert_eq!(c.advance(5., |_| n += 1), 1);
+        assert_eq!(c.advance(1., 0.03, |_| n += 1), 1);
+        assert_eq!(c.advance(1.2, 0.03, |_| n += 1), 12);
+        assert_eq!(c.advance(5., 0.03, |_| n += 1), 1);
         assert_eq!(n, 14);
+    }
+
+    #[test]
+    fn low_frame_rates_keep_musical_time() {
+        for fps in [1, 2, 5, 8, 10, 30, 60] {
+            let frame = 1. / f64::from(fps);
+            let mut clock = Clock::default();
+            let mut steps = 0;
+            for i in 0..=10 * fps {
+                clock.advance(1. + f64::from(i) * frame, frame, |_| steps += 1);
+            }
+            assert!((998..=1002).contains(&steps), "{fps} fps: {steps} steps");
+        }
     }
 
     #[test]

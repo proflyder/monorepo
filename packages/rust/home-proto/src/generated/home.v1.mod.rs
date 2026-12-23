@@ -84,6 +84,8 @@ pub mod __buffa {
         reg.register_json_any(super::__CANCEL_TASK_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__ACK_EVENT_REQUEST_JSON_ANY);
         reg.register_json_any(super::__ACK_EVENT_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__RELEASE_EVENT_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__RELEASE_EVENT_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__GET_STATUS_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GET_STATUS_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__QUEUE_INFO_JSON_ANY);
@@ -331,6 +333,14 @@ pub use self::__buffa::view::AckEventRequestOwnedView;
 pub use self::__buffa::view::AckEventResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::AckEventResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ReleaseEventRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::ReleaseEventRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ReleaseEventResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::ReleaseEventResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::GetStatusRequestView;
 #[doc(inline)]

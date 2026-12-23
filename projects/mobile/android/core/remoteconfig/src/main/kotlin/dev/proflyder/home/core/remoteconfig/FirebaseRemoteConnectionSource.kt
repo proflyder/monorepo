@@ -56,12 +56,14 @@ class FirebaseRemoteConnectionSource(
 
     override fun start() {
         if (!available) return
+        scope.launch { load() }
+    }
+
+    private suspend fun load() {
         publishCached()
-        scope.launch {
-            activation.awaitActive()
-            remoteConfig.addOnConfigUpdateListener(UpdateListener())
-            fetch(force = false)
-        }
+        activation.awaitActive()
+        remoteConfig.addOnConfigUpdateListener(UpdateListener())
+        fetch(force = false)
     }
 
     override suspend fun refresh() {

@@ -3,10 +3,11 @@ package dev.proflyder.home.core.runtime
 import java.io.IOException
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -28,22 +29,14 @@ class BackoffTest {
     }
 
     @Test
-    fun retryWaitsTheBackoffBetweenAttempts() = runTest {
-        var attempts = 0
-        val value = flow {
-            attempts += 1
-            if (attempts < 3) throw IOException("down")
-            emit(attempts)
-        }.retryWithBackoff(backoff).first()
-        assertEquals(3, value)
-        assertEquals(3_000L, currentTime)
-    }
-
-    @Test(expected = IllegalStateException::class)
-    fun failuresThatShouldNotRetryAreRethrown() = runTest {
-        flow<Int> { throw IllegalStateException("fatal") }
-            .retryWithBackoff(backoff) { it is IOException }
-            .first()
+    fun aBreakAfterAReceivedValueStartsTheBackoffAgain() = runTest {
+        val startedAt = mutableListOf<Long>()
+        flow {
+            startedAt += currentTime
+            if (startedAt.size == 4) emit(Unit)
+            throw IOException("dropped")
+        }.reconnecting(backoff) { startedAt.size < 5 }.catch { }.toList()
+        assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L, 8_000L), startedAt)
     }
 
     @Test

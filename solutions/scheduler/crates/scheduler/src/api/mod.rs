@@ -6,6 +6,7 @@ mod error;
 mod notifications;
 pub mod push;
 mod service;
+mod store_call;
 #[cfg(test)]
 mod sync_tests;
 mod text;

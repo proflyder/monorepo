@@ -5,7 +5,6 @@ use connectrpc::{
 };
 use home_app_auth::{Forbidden, Module, Principal};
 use home_proto::v1 as proto;
-use home_sqlite::SqliteError;
 use proto::ScenarioService;
 use proto::SchedulerService;
 
@@ -211,10 +210,8 @@ impl Service {
         T: Send + 'static,
         F: FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
     {
-        let store = Arc::clone(&self.store);
-        tokio::task::spawn_blocking(move || call(&store))
+        super::store_call::store_call(Arc::clone(&self.store), call)
             .await
-            .map_err(|_| ConnectError::from(StoreError::Sqlite(SqliteError::Panicked)))?
             .map_err(ConnectError::from)
     }
 }
@@ -560,8 +557,15 @@ impl SchedulerService for Service {
                 store.list_due_events(&consumer, lease_seconds, limit, &queue, now)
             })
             .await?;
+        let max_attempts = i32::try_from(self.store.config().max_attempts).unwrap_or(i32::MAX);
         response(proto::ListDueEventsResponse {
-            events: events.iter().map(event_to_proto).collect(),
+            events: events
+                .iter()
+                .map(|event| proto::DueEvent {
+                    max_attempts,
+                    ..event_to_proto(event)
+                })
+                .collect(),
             ..proto::ListDueEventsResponse::default()
         })
     }
@@ -583,6 +587,29 @@ impl SchedulerService for Service {
         response(proto::AckEventResponse {
             event: event_to_proto(&event).into(),
             ..proto::AckEventResponse::default()
+        })
+    }
+
+    async fn release_event<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, proto::ReleaseEventRequest>,
+    ) -> ServiceResult<impl connectrpc::Encodable<proto::ReleaseEventResponse> + Send + use<'a>>
+    {
+        self.check_consumer(request.consumer_id)?;
+        let event_id = request.event_id.to_owned();
+        let consumer = request.consumer_id.to_owned();
+        let retry_after = request.retry_after_seconds;
+        let not_started = request.not_started;
+        let now = self.now_unix();
+        let event = self
+            .store_call(move |store| {
+                store.release_event(&event_id, &consumer, retry_after, not_started, now)
+            })
+            .await?;
+        response(proto::ReleaseEventResponse {
+            event: event_to_proto(&event).into(),
+            ..proto::ReleaseEventResponse::default()
         })
     }
 

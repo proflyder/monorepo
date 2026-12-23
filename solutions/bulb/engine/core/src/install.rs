@@ -42,10 +42,14 @@ pub fn xml_escape(s: &str) -> String {
     out
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Trigger {
-    Logon,
-    LogonEvery { minutes: u32 },
+pub const WALLPAPER_MINUTES: u32 = 1;
+
+#[must_use]
+pub fn wallpaper_arguments(config: &Path) -> String {
+    format!(
+        "--config \"{}\" run --wallpaper --supervised",
+        config.display()
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +58,7 @@ pub struct Task<'a> {
     pub author: &'a str,
     pub exe: &'a Path,
     pub args: &'a str,
-    pub trigger: Trigger,
+    pub minutes: u32,
     pub description: &'a str,
     pub time_limit: &'a str,
 }
@@ -63,29 +67,17 @@ pub struct Task<'a> {
 pub fn task_xml(t: &Task) -> String {
     let user = xml_escape(t.user);
     let author = xml_escape(t.author);
-    let repetition = match t.trigger {
-        Trigger::Logon => String::new(),
-        Trigger::LogonEvery { minutes } => format!(
-            "<Repetition><Interval>PT{}M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>",
-            minutes.clamp(1, 1440)
-        ),
-    };
-    let restart = match t.trigger {
-        Trigger::Logon => {
-            "<RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>"
-        }
-        Trigger::LogonEvery { .. } => "",
-    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
 <RegistrationInfo><Author>{author}</Author><Description>{desc}</Description></RegistrationInfo>
-<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId>{repetition}</LogonTrigger></Triggers>
-<Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun><ExecutionTimeLimit>{limit}</ExecutionTimeLimit><Priority>7</Priority>{restart}</Settings>
+<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId><Repetition><Interval>PT{minutes}M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition></LogonTrigger></Triggers>
+<Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun><ExecutionTimeLimit>{limit}</ExecutionTimeLimit><Priority>7</Priority></Settings>
 <Actions Context="Author"><Exec><Command>{exe}</Command><Arguments>{args}</Arguments></Exec></Actions>
 </Task>
 "#,
+        minutes = t.minutes.clamp(1, 1440),
         desc = xml_escape(t.description),
         limit = xml_escape(t.time_limit),
         exe = xml_escape(&t.exe.to_string_lossy()),
@@ -214,6 +206,15 @@ pub fn bundled_saver(exe: &Path) -> Option<PathBuf> {
 #[must_use]
 pub fn installed_saver(home: &Path) -> PathBuf {
     home.join("Library/Screen Savers").join(SAVER_BUNDLE)
+}
+
+pub fn uninstall_result(left: &[String]) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        left.is_empty(),
+        "uninstall left something behind:\n{}",
+        left.join("\n")
+    );
+    Ok(())
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -429,6 +430,37 @@ pub mod platform {
         result
     }
 
+    fn remove_task(name: &str) -> anyhow::Result<()> {
+        let known = std::process::Command::new("schtasks.exe")
+            .args(["/Query", "/TN", name])
+            .output()?
+            .status
+            .success();
+        if !known {
+            return Ok(());
+        }
+        run(
+            "schtasks.exe",
+            &[
+                OsStr::new("/Delete"),
+                OsStr::new("/F"),
+                OsStr::new("/TN"),
+                OsStr::new(name),
+            ],
+        )
+    }
+
+    fn remove_folder(dir: &Path) -> std::io::Result<()> {
+        retry(
+            RENAME_ATTEMPTS,
+            RENAME_PAUSE,
+            || match std::fs::remove_dir_all(dir) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                other => other,
+            },
+        )
+    }
+
     pub fn install(config: &Path, lock_minutes: u32, lock_screen: bool) -> anyhow::Result<()> {
         let dir = install_dir()?;
         std::fs::create_dir_all(&dir)?;
@@ -446,22 +478,20 @@ pub mod platform {
         migrate_config(config)?;
         let account = account()?;
         let user = task_user(account.sid.as_deref(), &account.name);
-        let config_arg = format!("--config \"{}\"", config.display());
-        let wall_args = format!("{config_arg} run --wallpaper");
         register(
             WALLPAPER_TASK,
             &task_xml(&Task {
                 user,
                 author: &account.name,
                 exe: &exe,
-                args: &wall_args,
-                trigger: Trigger::Logon,
+                args: &wallpaper_arguments(config),
+                minutes: WALLPAPER_MINUTES,
                 description: "Bulb wallpaper behind the desktop icons",
                 time_limit: "PT0S",
             }),
         )?;
         if lock_screen {
-            let lock_args = format!("{config_arg} lockscreen --once");
+            let lock_args = format!("--config \"{}\" lockscreen --once", config.display());
             register(
                 LOCKSCREEN_TASK,
                 &task_xml(&Task {
@@ -469,13 +499,13 @@ pub mod platform {
                     author: &account.name,
                     exe: &exe,
                     args: &lock_args,
-                    trigger: Trigger::LogonEvery {
-                        minutes: lock_minutes,
-                    },
+                    minutes: lock_minutes,
                     description: "Bulb lock screen snapshot",
                     time_limit: "PT5M",
                 }),
             )?;
+        } else {
+            remove_task(LOCKSCREEN_TASK)?;
         }
         run(
             "schtasks.exe",
@@ -490,28 +520,22 @@ pub mod platform {
     }
 
     pub fn uninstall() -> anyhow::Result<()> {
-        for name in [WALLPAPER_TASK, LOCKSCREEN_TASK] {
-            run(
-                "schtasks.exe",
-                &[OsStr::new("/End"), OsStr::new("/TN"), OsStr::new(name)],
-            )
-            .ok();
-            run(
-                "schtasks.exe",
-                &[
-                    OsStr::new("/Delete"),
-                    OsStr::new("/F"),
-                    OsStr::new("/TN"),
-                    OsStr::new(name),
-                ],
-            )
-            .ok();
-        }
         let dir = install_dir()?;
         let current = std::env::current_exe()?;
-        if !current.starts_with(&dir) {
-            std::fs::remove_dir_all(&dir).ok();
+        let mut left: Vec<String> = [WALLPAPER_TASK, LOCKSCREEN_TASK]
+            .iter()
+            .filter_map(|name| Some(format!("task {name}: {:#}", remove_task(name).err()?)))
+            .collect();
+        stop_installed(&dir.join("bulb-engine.exe"));
+        if current.starts_with(&dir) {
+            left.push(format!(
+                "{}: this program runs from it, delete the folder by hand",
+                dir.display()
+            ));
+        } else if let Err(e) = remove_folder(&dir) {
+            left.push(format!("{}: {e}", dir.display()));
         }
+        uninstall_result(&left)?;
         crate::logfile::say("uninstalled; the config stays in place");
         Ok(())
     }
@@ -734,6 +758,14 @@ mod tests {
     }
 
     #[test]
+    fn uninstall_fails_when_something_stays() {
+        assert!(uninstall_result(&[]).is_ok());
+        let left = ["Bulb: access denied".to_owned()];
+        let error = uninstall_result(&left).unwrap_err().to_string();
+        assert!(error.contains("Bulb: access denied"));
+    }
+
+    #[test]
     fn kickstart_targets_the_user_agent() {
         assert_eq!(kickstart_target("501"), "gui/501/home.bulb.engine");
         assert!(
@@ -780,28 +812,29 @@ mod tests {
     }
 
     #[test]
-    fn wallpaper_task_runs_at_logon_with_restart() {
+    fn wallpaper_task_starts_at_logon_and_comes_back_within_a_minute() {
         let xml = task_xml(&Task {
             user: "S-1-5-21-1-2-3-1001",
             author: "PC\\user",
             exe: Path::new("C:\\Users\\user\\AppData\\Local\\Programs\\Bulb\\bulb-engine.exe"),
-            args: "--config \"C:\\a b\\engine.toml\" run --wallpaper",
-            trigger: Trigger::Logon,
+            args: &wallpaper_arguments(Path::new("C:\\a b\\engine.toml")),
+            minutes: WALLPAPER_MINUTES,
             description: "d",
             time_limit: "PT0S",
         });
         assert!(xml.contains(
-            "<LogonTrigger><Enabled>true</Enabled><UserId>S-1-5-21-1-2-3-1001</UserId></LogonTrigger>"
+            "<LogonTrigger><Enabled>true</Enabled><UserId>S-1-5-21-1-2-3-1001</UserId><Repetition><Interval>PT1M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition></LogonTrigger>"
         ));
         assert!(xml.contains("<Author>PC\\user</Author>"));
         assert!(xml.contains("<Principal id=\"Author\"><UserId>S-1-5-21-1-2-3-1001</UserId>"));
         assert!(xml.contains(
-            "<LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel>"
+            "<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>"
         ));
-        assert!(xml.contains("<RestartOnFailure>"));
+        assert!(xml.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"));
         assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
-        assert!(xml.contains("--config &quot;C:\\a b\\engine.toml&quot; run --wallpaper"));
-        assert!(!xml.contains("<Repetition>"));
+        assert!(
+            xml.contains("--config &quot;C:\\a b\\engine.toml&quot; run --wallpaper --supervised")
+        );
     }
 
     #[test]
@@ -811,12 +844,11 @@ mod tests {
             author: "u",
             exe: Path::new("x.exe"),
             args: "lockscreen --once",
-            trigger: Trigger::LogonEvery { minutes: 0 },
+            minutes: 0,
             description: "d",
             time_limit: "PT5M",
         });
         assert!(xml.contains("<Repetition><Interval>PT1M</Interval>"));
-        assert!(!xml.contains("<RestartOnFailure>"));
     }
 
     #[test]

@@ -6,8 +6,10 @@ import dev.proflyder.home.core.model.MotionPacket
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.PlaybackStatus
 import dev.proflyder.home.core.model.PlayerCommand
+import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.feature.music.Artwork
 import dev.proflyder.home.feature.music.FakeClock
+import dev.proflyder.home.feature.music.FakeCovers
 import dev.proflyder.home.feature.music.FakeMotionClient
 import dev.proflyder.home.feature.music.MusicFakes
 import dev.proflyder.home.feature.music.MusicPlayer
@@ -16,9 +18,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -45,7 +50,7 @@ class MusicMotionWiringTest {
 
     @Test
     fun stationFramesReachTheBulbOnlyWhileTheHeroIsShown() {
-        val viewModel = MusicViewModel(player, FakeClock(), Dispatchers.Unconfined, client, sheets)
+        val viewModel = MusicViewModel(player, FakeCovers(), FakeClock(), Dispatchers.Unconfined, client, sheets)
         idle()
         assertEquals(0, client.opened)
         viewModel.dispatch(MusicIntent.HeroShown(true))
@@ -60,7 +65,7 @@ class MusicMotionWiringTest {
     @Test
     fun thePausedPlayerDoesNotStream() {
         player.state.value = PlayerState(loading = false, player = MusicFakes.playing.copy(status = PlaybackStatus.PAUSED))
-        val viewModel = MusicViewModel(player, FakeClock(), Dispatchers.Unconfined, client, sheets)
+        val viewModel = MusicViewModel(player, FakeCovers(), FakeClock(), Dispatchers.Unconfined, client, sheets)
         viewModel.dispatch(MusicIntent.HeroShown(true))
         idle()
         assertEquals(0, client.opened)
@@ -68,8 +73,8 @@ class MusicMotionWiringTest {
 
     @Test
     fun theMiniPlayerAndTheScreenShareTheSheet() {
-        val viewModel = MusicViewModel(player, FakeClock(), Dispatchers.Unconfined, client, sheets)
-        val mini = MiniPlayerViewModel(player, sheets)
+        val viewModel = MusicViewModel(player, FakeCovers(), FakeClock(), Dispatchers.Unconfined, client, sheets)
+        val mini = MiniPlayerViewModel(player, FakeCovers(), sheets)
         mini.dispatch(MiniPlayerIntent.TabShown("music"))
         mini.dispatch(MiniPlayerIntent.Open)
         idle()
@@ -82,7 +87,7 @@ class MusicMotionWiringTest {
 
     @Test
     fun tappingTheMiniPlayerOnAnotherTabOnlyExpandsTheOverlay() {
-        val mini = MiniPlayerViewModel(player, sheets)
+        val mini = MiniPlayerViewModel(player, FakeCovers(), sheets)
         mini.dispatch(MiniPlayerIntent.TabShown("home"))
         mini.dispatch(MiniPlayerIntent.Open)
         idle()
@@ -91,8 +96,18 @@ class MusicMotionWiringTest {
     }
 
     @Test
+    fun aFailedMiniPlayerCommandIsReported() {
+        val mini = MiniPlayerViewModel(player, FakeCovers(), sheets)
+        player.sendResult = Outcome.Failure(RemoteFailure.Timeout)
+        mini.dispatch(MiniPlayerIntent.Next)
+        idle()
+        val event = runBlocking { withTimeoutOrNull(EVENT_TIMEOUT_MS) { mini.events.first() } }
+        assertEquals(MiniPlayerEvent.CommandFailed(RemoteFailure.Timeout), event)
+    }
+
+    @Test
     fun stoppingPlaybackCollapsesAnExpandedOverlay() {
-        val viewModel = MusicViewModel(player, FakeClock(), Dispatchers.Unconfined, client, sheets)
+        val viewModel = MusicViewModel(player, FakeCovers(), FakeClock(), Dispatchers.Unconfined, client, sheets)
         viewModel.dispatch(MusicIntent.Expand)
         idle()
         assertEquals(PlayerSheet.EXPANDED, sheets.sheet.value)
@@ -108,12 +123,15 @@ class MusicMotionWiringTest {
         override val state = MutableStateFlow(initial)
         override val artwork: StateFlow<Artwork?> = MutableStateFlow(null)
 
+        var sendResult: Outcome<Unit> = Outcome.Success(Unit)
+
         override fun refresh() = Unit
 
-        override suspend fun send(command: PlayerCommand): Outcome<Unit> = Outcome.Success(Unit)
+        override suspend fun send(command: PlayerCommand): Outcome<Unit> = sendResult
     }
 
     private companion object {
         const val FRAMES = 12
+        const val EVENT_TIMEOUT_MS = 1_000L
     }
 }
