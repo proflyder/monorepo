@@ -250,6 +250,48 @@ class NoteDeleteTests(unittest.TestCase):
         self.assertEqual(self.delete("молоко", "Купить молоко", "Молоко")[1], ["uid-1"])
 
 
+class TimeRouteTests(unittest.TestCase):
+    INTENT_SLOTS = {
+        "StationTimeRouteAlarm": ({"command": "поставь"}, "поставь будильник"),
+        "StationTimeRouteTimer": ({"command": "поставь"}, "поставь таймер"),
+        "StationTimeRouteReminder": ({"command": "создай"}, "создай напоминание"),
+        "StationTimeRouteWake": ({"time_phrase": "утром"}, "разбуди меня утром"),
+        "StationTimeRouteRemind": ({"time_phrase": "позвонить"}, "напомни мне позвонить"),
+    }
+
+    def ask(self, intent: str, slots: dict, speech: str, asks: bool, satellite: str) -> tuple[str, Home]:
+        home = Home(SCRIPTS, {SATELLITE: satellite})
+        home.background = True
+        home.responses["conversation.process"] = {
+            "response": {"speech": {"plain": {"speech": speech}}},
+            "conversation_id": "c1",
+            "continue_conversation": asks,
+        }
+        return home.intent(INTENTS[intent], slots), home
+
+    def test_a_question_reopens_the_microphone(self):
+        for intent, (slots, text) in self.INTENT_SLOTS.items():
+            with self.subTest(intent=intent):
+                spoken, home = self.ask(intent, slots, "На какое время?", True, "processing")
+                self.assertEqual(spoken, "")
+                calls = dict(home.calls)
+                self.assertEqual(calls["conversation.process"]["text"], text)
+                question = calls["assist_satellite.start_conversation"]
+                self.assertEqual(question["entity_id"], SATELLITE)
+                self.assertEqual(question["start_message"], "На какое время?")
+                self.assertIn(text, question["extra_system_prompt"])
+
+    def test_a_statement_is_spoken_by_the_intent(self):
+        spoken, home = self.ask("StationTimeRouteAlarm", {"command": "поставь"}, "Готово.", False, "processing")
+        self.assertEqual(spoken, "Готово.")
+        self.assertNotIn("assist_satellite.start_conversation", home.services())
+
+    def test_a_text_request_never_makes_the_station_speak(self):
+        spoken, home = self.ask("StationTimeRouteAlarm", {"command": "поставь"}, "На какое время?", True, "idle")
+        self.assertEqual(spoken, "На какое время?")
+        self.assertNotIn("assist_satellite.start_conversation", home.services())
+
+
 class WatchdogTests(unittest.TestCase):
     def test_the_watchdog_outlasts_the_longest_allowed_speech(self):
         trigger = automation("assist_satellite_responding_watchdog")["trigger"][0]

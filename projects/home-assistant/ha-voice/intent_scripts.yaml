@@ -257,22 +257,16 @@ StationMusicRouteMA:
 StationTimeRouteAlarm:
   speech: &time_route_speech
     text: >-
-      {% set result = action_response if action_response is mapping else {} %}
-      {% set response = result.get('response', result) if result is mapping else {} %}
-      {% set speech = response.get('speech', {}) if response is mapping else {} %}
-      {% set plain = speech.get('plain', {}) if speech is mapping else {} %}
-      {{ plain.get('speech') if plain is mapping and plain.get('speech') else 'Не удалось передать запрос агенту.' }}
+      {{ action_response.text if action_response is mapping else 'Не удалось передать запрос агенту.' }}
   action:
     - variables:
         route_text: "{{ command | default('') }} будильник {{ time_phrase | default('') }}"
-    - service: conversation.process
+    - service: script.assistant_time_route
       data:
-        agent_id: conversation.assistant
-        language: ru
-        text: "{{ route_text | trim }}"
-      response_variable: assistant_time_reply
+        text: "{{ route_text }}"
+      response_variable: time_route
     - stop: "station_time_route"
-      response_variable: assistant_time_reply
+      response_variable: time_route
 
 StationTimeRouteTimer:
   speech: *time_route_speech
@@ -280,56 +274,48 @@ StationTimeRouteTimer:
     - variables:
         route_text: >-
           {% if form | default('') == 'adjust' %}{{ command | default('') }} {{ time_phrase | default('') }} к таймеру {{ timer_target | default('') }}{% else %}{{ command | default('') }} таймер {{ time_phrase | default('') }}{% endif %}
-    - service: conversation.process
+    - service: script.assistant_time_route
       data:
-        agent_id: conversation.assistant
-        language: ru
-        text: "{{ route_text | trim }}"
-      response_variable: assistant_time_reply
+        text: "{{ route_text }}"
+      response_variable: time_route
     - stop: "station_time_route"
-      response_variable: assistant_time_reply
+      response_variable: time_route
 
 StationTimeRouteReminder:
   speech: *time_route_speech
   action:
     - variables:
         route_text: "{{ command | default('') }} напоминание {{ time_phrase | default('') }}"
-    - service: conversation.process
+    - service: script.assistant_time_route
       data:
-        agent_id: conversation.assistant
-        language: ru
-        text: "{{ route_text | trim }}"
-      response_variable: assistant_time_reply
+        text: "{{ route_text }}"
+      response_variable: time_route
     - stop: "station_time_route"
-      response_variable: assistant_time_reply
+      response_variable: time_route
 
 StationTimeRouteWake:
   speech: *time_route_speech
   action:
     - variables:
         route_text: "разбуди меня {{ time_phrase | default('') }}"
-    - service: conversation.process
+    - service: script.assistant_time_route
       data:
-        agent_id: conversation.assistant
-        language: ru
-        text: "{{ route_text | trim }}"
-      response_variable: assistant_time_reply
+        text: "{{ route_text }}"
+      response_variable: time_route
     - stop: "station_time_route"
-      response_variable: assistant_time_reply
+      response_variable: time_route
 
 StationTimeRouteRemind:
   speech: *time_route_speech
   action:
     - variables:
         route_text: "напомни мне {{ time_phrase | default('') }}"
-    - service: conversation.process
+    - service: script.assistant_time_route
       data:
-        agent_id: conversation.assistant
-        language: ru
-        text: "{{ route_text | trim }}"
-      response_variable: assistant_time_reply
+        text: "{{ route_text }}"
+      response_variable: time_route
     - stop: "station_time_route"
-      response_variable: assistant_time_reply
+      response_variable: time_route
 
 StationMusicPlayQuery:
   speech:

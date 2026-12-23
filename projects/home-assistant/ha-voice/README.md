@@ -36,6 +36,13 @@ mcp-gateway tools: first `time_now`, then `alarm_set` / `timer_set` /
 commands (stop, snooze) stay local, so they work when the assistant or the
 network is down.
 
+A local intent cannot keep the microphone open. When the assistant answers such
+a phrase with a question, `script.assistant_time_route` returns an empty text
+(no TTS) and `script.assistant_follow_up` asks the question through
+`assist_satellite.start_conversation`. It does so only while the satellite is
+`processing`, so a `conversation.process` call over HTTP never makes the station
+speak.
+
 The voice profile changes only free speech (personal or work instance); local
 household commands work in both. There is no auto-revert; HA restores the last
 value after a restart, and the first start is «Личный» (personal). The station

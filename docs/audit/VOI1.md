@@ -13,14 +13,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 - Problem: Time phrases now go to the assistant and the mcp-gateway tools, but 18 scripts for creating, listing, changing and deleting alarms, timers and reminders remain, plus `alarm_announce`. They are a second implementation of the scheduler client that has to be tested, and they have their own faults: moving a one-shot alarm resets its date to today or tomorrow, and an auto label such as «Будильник 07:00» stays after a move to 08:00. The README says Android needs them, but the Android project does not mention any of them.
 - Fix: Delete the scripts, their tests, the deny-list patterns and the README sentence. Keep `scheduler_rpc`, `scheduler_list`, `scheduler_active_alarm`, `scheduler_confirm_ring_stopped`, and the stop and snooze scripts. M
 
-## VOI1-14. An alarm or timer question from the assistant does not reopen the microphone
-
-- P2, design, size M
-- Where: `HV/intent_scripts.yaml` (`StationTimeRoute*`)
-- Problem: These intents call `conversation.process` and speak only the reply text. The `continue_conversation` flag is not passed on, so for «поставь будильник» the assistant can ask «На какое время?» and the speaker stops listening. No conversation id is passed either.
-- Evidence: plausible. The HA default agent source has no `continue_conversation` handling, so a local intent cannot set it. A live turn would show whether the station keeps listening for another reason.
-- Fix: When the reply asks to continue, start the follow-up with `assist_satellite.start_conversation`, or send these phrases to the assistant outside the local intent path. M
-
 ## VOI1-15. A pending late answer is lost when voice-proxy restarts or gets one bad reply
 
 - P3, design, size M
