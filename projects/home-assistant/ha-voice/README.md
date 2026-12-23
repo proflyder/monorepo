@@ -123,7 +123,7 @@ Left to built-ins:
 - The token is `/data/quasar/ble-gateway/control-token` (0600) on the station
   and `station_control_bearer` (the full `Bearer ...`) in HA `secrets.yaml`.
 - The Bluetooth phrases switch Pulsar's "Bluetooth speaker" entity
-  (`switch.iandeks_stantsiia_midi_bluetooth_speaker`). It stays on until it is
+  (`switch.spalnia_iandeks_stantsiia_midi_bluetooth_speaker`). It stays on until it is
   switched off; a new phone can pair for two minutes. Discoverable Bluetooth can
   knock out Wi-Fi/HA on the combo chip. `Station-Gateway` stays the emergency
   channel. Gateway on/off controls a manual 15-minute BLE window.

@@ -788,7 +788,7 @@ class MediaUrlReachabilityTests(unittest.TestCase):
             body = re.split(r"(?m)^\w", body, maxsplit=1)[0]
             self.assertIn(f"service: switch.{service}", body)
             self.assertIn(
-                "entity_id: switch.iandeks_stantsiia_midi_bluetooth_speaker", body
+                "entity_id: switch.spalnia_iandeks_stantsiia_midi_bluetooth_speaker", body
             )
         rest = (HA / "rest_commands.yaml").read_text(encoding="utf-8")
         self.assertNotIn("/bluetooth/", rest)
