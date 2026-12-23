@@ -25,14 +25,6 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Problem: Each job of the `images` matrix also builds `home-deploy` and pushes it to the same `1.0.<N>` tag. A merge that affects ten units does that ten times in parallel. The reason in the script, that deployment extracts the binary, no longer applies, because Flux does the deploy.
 - Fix: S. Publish it only from the `scheduler` unit, which already owns it, and make sure `platform/deploy-rs/**` selects that unit.
 
-## CI1-21. Token rotation compares a local-time stamp with a UTC one as text
-
-- P3, bug, size S
-- Where: `platform/workstation/app_tokens.py:291`, `platform/workstation/app_tokens.py:395`
-- Problem: `kubectl rollout restart` writes `restartedAt` in the local time zone with an offset, while `utc_now` gives `...Z`, and the two are compared as strings. West of UTC a correct restart looks older than the rotation, so `--rotate-service` fails at `verify` and leaves the previous token accepted. East of UTC the check passes even for a restart made hours earlier.
-- Evidence: plausible. The comparison is confirmed by reading; the format written by `kubectl` is from knowledge of its source and was not checked on the pinned version.
-- Fix: S. Parse both values into aware datetimes.
-
 ## CI1-22. VPN steps are copied between two workflows
 
 - P3, workaround, size M
