@@ -3,6 +3,7 @@ package dev.proflyder.home.feature.secrets
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.SecretOperation
+import dev.proflyder.home.feature.secrets.data.SecretsUnlockSession
 import dev.proflyder.home.feature.secrets.presentation.SecretAction
 import dev.proflyder.home.feature.secrets.presentation.SecretActionKind
 import dev.proflyder.home.feature.secrets.presentation.SecretDialog
@@ -36,7 +37,7 @@ class SecretPathViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     private fun viewModel(repository: FakeSecretsRepository): SecretPathViewModel {
-        val viewModel = SecretPathViewModel(repository)
+        val viewModel = SecretPathViewModel(repository, unlockedSession())
         viewModel.dispatch(SecretPathIntent.SetPath(FakeSecretsRepository.PATH))
         return viewModel
     }
@@ -233,5 +234,19 @@ class SecretPathViewModelTest {
 
         val dialog = viewModel.state.value.dialog as SecretDialog.StepUp
         assertEquals(SecretProblem.DeviceUnavailable, dialog.problem)
+    }
+
+    @Test
+    fun theMetadataIsNotRequestedUntilTheSecretsAreUnlocked() = runTest(dispatcher.scheduler) {
+        val unlock = SecretsUnlockSession()
+        val viewModel = SecretPathViewModel(FakeSecretsRepository(), unlock)
+        viewModel.dispatch(SecretPathIntent.SetPath(FakeSecretsRepository.PATH))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.metadata)
+
+        unlock.unlock()
+        advanceUntilIdle()
+
+        assertEquals(FakeSecretsRepository.PATH, viewModel.state.value.metadata?.path)
     }
 }

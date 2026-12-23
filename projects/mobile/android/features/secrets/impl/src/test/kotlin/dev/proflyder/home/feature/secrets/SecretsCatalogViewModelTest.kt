@@ -34,12 +34,12 @@ class SecretsCatalogViewModelTest {
         assertTrue(viewModel.state.value.locked)
         assertEquals(0, repository.refreshes)
 
-        viewModel.dispatch(SecretsCatalogIntent.AuthenticationFinished(false))
-        assertTrue(viewModel.state.value.locked)
+        viewModel.dispatch(SecretsCatalogIntent.Refresh)
         assertEquals(0, repository.refreshes)
 
-        viewModel.dispatch(SecretsCatalogIntent.AuthenticationFinished(true))
+        unlock.unlock()
         assertFalse(viewModel.state.value.locked)
+        assertTrue(viewModel.state.value.deviceNotEnrolled)
         assertEquals(1, repository.refreshes)
     }
 
@@ -77,10 +77,6 @@ class SecretsCatalogViewModelTest {
         )
         val viewModel = SecretsCatalogViewModel(repository, SecretsUnlockSession().apply { unlock() })
 
-        assertFalse(viewModel.state.value.deviceNotEnrolled)
-        assertFalse(viewModel.state.value.deviceEnrolled)
-
-        viewModel.dispatch(SecretsCatalogIntent.RefreshDevice)
         assertTrue(viewModel.state.value.deviceNotEnrolled)
         assertFalse(viewModel.state.value.deviceEnrolled)
 

@@ -12,7 +12,6 @@ import org.junit.runners.Suite
     PillSegmentsBinderTest::class,
     ItemDiffTest::class,
     ListAdapterAnimationTest::class,
-    ListRefresherTest::class,
     EditorDraftSessionTest::class,
     BindersTest::class,
     ScreenInfrastructureTest::class,

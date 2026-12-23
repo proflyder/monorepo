@@ -1,15 +1,12 @@
 package dev.proflyder.home.feature.secrets.presentation
 
 import android.content.Context
-import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.UserNotAuthenticatedException
 import androidx.annotation.RequiresApi
-import androidx.fragment.app.FragmentActivity
-import dev.proflyder.home.feature.secrets.impl.R
 import java.security.Signature
 import java.util.concurrent.Executor
 
@@ -23,31 +20,17 @@ internal interface BiometricLauncher {
 }
 
 @RequiresApi(Build.VERSION_CODES.P)
-internal class PlatformBiometricLauncher(
-    private val prompt: BiometricPrompt,
-) : BiometricLauncher {
+internal class PlatformBiometricLauncher(private val context: Context) : BiometricLauncher {
     override fun authenticate(
         crypto: BiometricPrompt.CryptoObject,
         cancellation: CancellationSignal,
         executor: Executor,
         callback: BiometricPrompt.AuthenticationCallback,
     ) {
-        prompt.authenticate(crypto, cancellation, executor, callback)
-    }
-
-    companion object {
-        fun create(context: Context, activity: FragmentActivity): PlatformBiometricLauncher {
-            val builder = BiometricPrompt.Builder(activity)
-                .setTitle(context.getString(R.string.secrets_stepup_title))
-                .setSubtitle(context.getString(R.string.secrets_stepup_message))
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                builder.setAllowedAuthenticators(
-                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                        BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-                )
-            }
-            return PlatformBiometricLauncher(builder.build())
+        val decline = PromptDecline(executor) {
+            callback.onAuthenticationError(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, "")
         }
+        stepUpPrompt(context, decline).authenticate(crypto, cancellation, executor, callback)
     }
 }
 

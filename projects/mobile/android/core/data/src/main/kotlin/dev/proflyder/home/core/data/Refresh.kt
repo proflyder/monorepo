@@ -15,17 +15,15 @@ data class ListLoadState(
     val refreshing: Boolean = true,
     val failure: RemoteFailure? = null,
 ) {
-    fun after(step: LoadStep<*>): ListLoadState = when (step) {
+    fun after(step: LoadStep): ListLoadState = when (step) {
         is LoadStep.Started -> copy(refreshing = refreshing || step.mode == RefreshMode.HARD, failure = null)
-        is LoadStep.Loaded -> ListLoadState(refreshing = false)
+        LoadStep.Loaded -> ListLoadState(refreshing = false)
         is LoadStep.Failed -> ListLoadState(refreshing = false, failure = step.failure)
     }
 }
 
-sealed interface LoadStep<out T> {
-    data class Started(val mode: RefreshMode) : LoadStep<Nothing>
-    data class Loaded<T>(val value: T) : LoadStep<T>
-    data class Failed(val failure: RemoteFailure) : LoadStep<Nothing>
+sealed interface LoadStep {
+    data class Started(val mode: RefreshMode) : LoadStep
+    data object Loaded : LoadStep
+    data class Failed(val failure: RemoteFailure) : LoadStep
 }
-
-fun <T> LoadStep<T>.valueOr(current: T): T = (this as? LoadStep.Loaded<T>)?.value ?: current

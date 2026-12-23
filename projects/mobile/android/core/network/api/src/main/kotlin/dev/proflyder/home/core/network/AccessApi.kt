@@ -13,7 +13,12 @@ interface AccessApi {
 
     suspend fun createToken(name: String, modules: Set<AppModule>): Outcome<CreatedAccessToken>
 
-    suspend fun updateToken(id: String, name: String?, modules: Set<AppModule>?): Outcome<AccessToken>
+    suspend fun updateToken(
+        id: String,
+        name: String?,
+        modules: Set<AppModule>?,
+        unknownModules: Set<String> = emptySet(),
+    ): Outcome<AccessToken>
 
     suspend fun revokeToken(id: String): Outcome<Unit>
 }

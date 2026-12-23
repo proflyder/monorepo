@@ -8,8 +8,11 @@ import dev.proflyder.home.core.model.SecretMetadata
 import dev.proflyder.home.core.model.StepUpChallenge
 import dev.proflyder.home.core.model.StepUpOperation
 import dev.proflyder.home.core.presentation.StateViewModel
+import dev.proflyder.home.core.presentation.viewModel
 import dev.proflyder.home.core.ui.ViewModelSource
 import dev.proflyder.home.feature.secrets.SecretsRepository
+import dev.proflyder.home.feature.secrets.data.SecretsUnlockSession
+import dev.proflyder.home.feature.secrets.di.SecretsFeatureScope
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
 import dev.zacsweers.metro.ContributesIntoMap
@@ -88,9 +91,9 @@ internal sealed interface SecretPathEvent {
     data object Deleted : SecretPathEvent
 }
 
-@Inject
 internal class SecretPathViewModel(
     private val repository: SecretsRepository,
+    val unlock: SecretsUnlockSession,
 ) : StateViewModel<SecretPathUiState, SecretPathIntent, SecretPathEvent>(SecretPathUiState()) {
     private var mask: Job? = null
     private var signing: PendingSignature? = null
@@ -144,6 +147,7 @@ internal class SecretPathViewModel(
         if (path.isBlank()) return
         updateState { copy(loading = true, failure = null) }
         launch {
+            unlock.awaitUnlocked()
             when (val result = repository.metadata(path)) {
                 is Outcome.Success -> updateState {
                     copy(
@@ -414,7 +418,8 @@ internal fun sha256Hex(value: String): String =
 @ClassKey(SecretPathViewModel::class)
 @Inject
 class SecretPathViewModelSource internal constructor(
-    private val viewModel: () -> SecretPathViewModel,
+    private val scope: SecretsFeatureScope,
+    private val unlock: SecretsUnlockSession,
 ) : ViewModelSource {
-    override fun create(): ViewModel = viewModel()
+    override fun create(): ViewModel = scope.viewModel { SecretPathViewModel(it.repository, unlock) }
 }

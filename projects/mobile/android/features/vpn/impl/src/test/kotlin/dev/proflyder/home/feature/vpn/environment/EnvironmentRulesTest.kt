@@ -4,8 +4,9 @@ import java.net.InetAddress
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,14 +26,10 @@ class EnvironmentRulesTest {
 
     @Test
     fun settleLetsTheFirstChangeThroughAndCollapsesAFlappingBurst() = runTest {
-        val changes = flow {
-            emit("wifi")
-            delay(100)
-            emit("mobile")
-            delay(100)
-            emit("wifi-2")
-            delay(2_000)
-            emit("home")
+        val pauses = listOf("wifi" to 100L, "mobile" to 100L, "wifi-2" to 2_000L, "home" to 0L)
+        val changes = pauses.asFlow().transform { (network, pause) ->
+            emit(network)
+            delay(pause)
         }
         assertEquals(listOf("wifi", "wifi-2", "home"), changes.settle(1_500.milliseconds).toList())
     }

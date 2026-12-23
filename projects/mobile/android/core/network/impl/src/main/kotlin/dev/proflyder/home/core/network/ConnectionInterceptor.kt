@@ -43,7 +43,7 @@ internal class ConnectionInterceptor(
 
     private fun Request.routedTo(base: HttpUrl, token: String): Request {
         val routed = base.newBuilder()
-            .addPathSegments(url.encodedPath.removePrefix("/"))
+            .addEncodedPathSegments(url.encodedPath.removePrefix("/"))
             .encodedQuery(url.encodedQuery)
             .build()
         return newBuilder()

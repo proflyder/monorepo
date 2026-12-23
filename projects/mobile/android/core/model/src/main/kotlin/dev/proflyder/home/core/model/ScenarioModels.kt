@@ -85,7 +85,6 @@ object ScenarioLimits {
     const val MAX_TRIGGERS = 8
     const val MAX_CONDITIONS = 8
     const val MAX_STEPS = 32
-    const val MAX_SPEAK_CHARS = 500
     const val MIN_DELAY_SECONDS = 1
     const val MAX_DELAY_SECONDS = 3600
     const val MAX_ENTITY_ID_BYTES = 255

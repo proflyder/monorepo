@@ -6,6 +6,10 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 
+fun Refreshable.refreshWhenStale(signals: SyncSignals, scope: CoroutineScope, enabled: () -> Boolean = { true }) {
+    signals.signals.filter { it is SyncSignal.Stale && enabled() }.onEach { refresh(RefreshMode.SOFT) }.launchIn(scope)
+}
+
 typealias FetchOne<V> = suspend (String) -> Outcome<V>
 
 class EntitySync<V : Any>(

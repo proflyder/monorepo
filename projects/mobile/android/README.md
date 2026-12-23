@@ -28,21 +28,26 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   shown only with more than one instance. The choice lives in
   `SelectedAssistant`, survives restarts (`AssistantSelectionStore`, DataStore)
   and an OkHttp interceptor sends it as `X-Assistant-Instance` on
-  `/v1/assistant/*` and on requests that name no instance. The sessions
-  repository caches one snapshot per instance; a page loads when its instance
-  becomes selected. An open conversation keeps the instance it was opened from:
-  its route, event stream and outbox are keyed by instance and session,
-  so switching the pills never redirects a message.
+  `/v1/assistant/*` and on requests that name no instance. A caller that belongs
+  to one instance whatever is selected takes its `ChatClient` from
+  `ChatClients.forInstance(id)`; an explicit instance on a request always wins
+  over the selection. The sessions repository caches one snapshot per instance;
+  a page loads when its instance becomes selected. An open conversation keeps
+  the instance it was opened from: its route, event stream and outbox are keyed
+  by instance and session, so switching the pills never redirects a message.
 - Chat list pull-to-refresh: the spinner follows an explicit `refreshing`
   state that clears when the refresh job completes for any reason (success,
   failure, exception, cancellation); a failed pull shows a snackbar.
 - Top app bar: **Call** (audio call to the station) and **Settings** (overlay
   over the current tab): Connection, Phone notifications and find, VPN home,
-  Notification history, Appearance; debug builds also show **Design system**.
+  Scenarios, Appearance, System; debug builds also show **Design system**.
+  Notification history opens only from the bell.
 - Access follows the token: the app reads `GET /v1/me` on start, when the
   bearer token changes, on the Access screen's pull-to-refresh, after a
   `SyncSignal.Stale` foreground return (the 5-minute staleness window) and at
-  most once per 3 seconds after a `403 module_forbidden`. It hides tabs,
+  most once per 3 seconds after a `403 module_forbidden`, and when the server
+  address changes. While nothing is known yet, a transient failure is retried
+  with a growing delay (up to 30 s) in the foreground. It hides tabs,
   settings rows, quick tiles, toolbar actions and the action menu whose module
   the token lacks. Besides the HTTP body `{"error":"module_forbidden"}` that
   refresh also accepts the Connect `home.v1.ModuleForbidden` detail, and the
@@ -50,13 +55,17 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
 - **System → Access** (only with the `admin` module) lists named application
   tokens with their modules, creates a named token with module switches
   (the plaintext value is shown once with Copy), renames tokens, toggles
-  modules and revokes them with confirmation. The owner token is immutable;
+  modules and revokes them with confirmation. The owner token can only be
+  renamed. Modules this app version does not know stay on a token when it is
+  edited. The screen sets `FLAG_SECURE` because it shows new tokens;
   `400`, `409` and `429` have dedicated localized messages.
 - **System → Secrets** (owner with the `secrets` module) opens the
   `secrets-gateway` catalog: paths grouped by the first segment with their
   descriptions and a local search. The path screen shows versions and key
   names with masked values. A device biometric or credential unlocks the
-  module once per process. A non-exportable P-256 key in Android Keystore
+  module once per process; `SecretsScreenFragment` asks for it on whichever
+  secrets screen opens first, keeps the content hidden until then, and the view
+  models request nothing before it. A non-exportable P-256 key in Android Keystore
   (StrongBox when available) signs every step-up challenge behind a per-use
   biometric or device credential; a reveal session lasts 5 minutes, while
   update, rollback and soft delete sign that exact operation. The key is bound
@@ -69,15 +78,24 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   `deviceSigner()` returns `UnsupportedDeviceSigner` on API 26–27 and the
   `@RequiresApi(P)` `AndroidDeviceSigner` above it, which composes
   `DeviceKeyStore` (aliases, key generation, signing key) and
-  `BiometricSigning` (prompt and callback). `setInvalidatedByBiometricEnrollment`
+  `BiometricSigning` (prompt and callback). Before Android 11 the step-up
+  prompt accepts biometrics only and has a Cancel button; the unlock prompt on
+  Android 9 offers the screen lock through its second button
+  (`BiometricPrompts`). `setInvalidatedByBiometricEnrollment`
   does not invalidate keys that allow the device credential, so enrolling a new
   biometric may leave the key usable; `setUnlockedDeviceRequired(true)` is set
   and re-bind/revoke are explicit. A tapped value re-masks after 30 s; copying
   goes through the shared `core/ui` `SensitiveClipboard` (also used for a newly
   created access token), which marks the clip sensitive and clears it after
-  30 s. `SensitiveClipboard.forProcess` runs the clear on the process
-  lifecycle scope, so leaving or recreating the screen does not cancel it. Every secrets screen
-  sets `FLAG_SECURE`, secrets notifications use `VISIBILITY_SECRET` so paths
+  30 s, or when the app next comes to the foreground if the phone slept through
+  that moment. `SensitiveClipboard.forProcess` runs the clear on the process
+  lifecycle scope, so leaving or recreating the screen does not cancel it.
+  Android hides the clipboard from an app without focus, so when the clip
+  cannot be read it is cleared anyway: something the user copied elsewhere in
+  those 30 s may go with it. A clip that is readable and different is kept. Every secrets screen
+  sets `FLAG_SECURE` through the `core/ui` `SecureScreen`, and a dialog that
+  shows or takes a secret calls `hideFromCapture()`, because a dialog has its own
+  window. Secrets notifications use `VISIBILITY_SECRET` so paths
   stay off the lock screen, the client is excluded from network inspection and
   values are never cached on disk.
 - **System → Assistant** (owner with the `chat` module) is the read-only
@@ -243,10 +261,9 @@ bazelisk test  --config=android //projects/mobile/android:detekt
 adb install -r bazel-bin/projects/mobile/android/app/app.apk
 ```
 
-- **Android Lint** is not part of `android_tests`, but CI runs it
-  together with detekt in the `android / android-app-lint` job. The APK with its
-  checks (`android-app`) and the tests (`android-app-tests`) are separate jobs,
-  so one failure does not hide the others. Lint uses
+- CI runs the APK, the tests and Lint as three units; the split and the reasons
+  are in `docs/TESTING.md` and decision 66 in `docs/DECISIONS.md`.
+- **Android Lint** is not part of `android_tests`. It uses
   the SDK `cmdline-tools;23.0` Lint CLI (`@android_lint_sdk`, a symlink of
   `ANDROID_HOME` whose jars are action inputs) with partial analysis: one
   cacheable `AndroidLintAnalyze` action per module (`--analyze-only` over that
@@ -263,9 +280,10 @@ adb install -r bazel-bin/projects/mobile/android/app/app.apk
   generated `app/res/values/google_services.xml`: CI lints the app with the
   real `google-services.json` (same job as the release APK), and the Firebase
   SDK reads those strings by name at runtime, so Lint cannot see their use.
-- **detekt** (`android / android-app-lint`, same Bazel call): `detekt.yml` plus the first-party
+- **detekt**: `detekt.yml` plus the first-party
   `home-rules` plug-in in `platform/android/detekt-rules`. There is no
-  baseline; every finding fails.
+  baseline; every finding fails. It takes the module tests from the
+  `android_tests` suite, so a test added there is checked too.
 
   | Rule | Enforces |
   | --- | --- |
@@ -383,8 +401,8 @@ Firebase App Distribution (tester group `admins`, or `HOME_TESTERS_GROUP`).
   `develop`, optional release notes) calls the same `_android.yml` and
   `_android-release.yml` with OpenBao role `android-release`.
 - **Local**: `mise run admin:android-distribute -- --dry-run`, then without
-  `--dry-run`. Firebase auth: an existing `npx firebase-tools login` (version: `distribute.sh`)
-  or `GOOGLE_APPLICATION_CREDENTIALS`.
+  `--dry-run`. Firebase auth: an existing `firebase-tools` login (the pinned
+  version is in `distribute.sh`) or `GOOGLE_APPLICATION_CREDENTIALS`.
 - **Versions**: uploads use `versionCode` = UTC epoch seconds from
   `platform/ci/android_version_code.mjs` (see [Data across reinstalls](#data-across-reinstalls)) and `versionName` = `0.1.0-<shortsha>`; ordinary builds
   keep 1 / 0.1.0. Both are `--define home_version_code/home_version_name`,
@@ -448,7 +466,7 @@ downloaded track library: music is the station's player, streamed state only.
 |---|---|---|---|---|---|
 | Server endpoints, timeouts | Firebase Remote Config cache | none | no | no | fetched again on start |
 | Access token | DataStore `home_prefs` `bearer_token_ciphertext` | AES-GCM, Keystore `dev.proflyder.home.connection.token.v1` | ciphertext rides in the file, the key does not; swept on start | no | enter it again in Connection |
-| WireGuard private key, cached VPN profile | `vpn_wireguard_private_key`, `vpn_profile` | Keystore `dev.proflyder.home.vpn.secrets.v1` | swept on start | no | new key pair and profile registered with the server automatically on the next connect |
+| WireGuard key pair, cached VPN profile | `vpn_wireguard_private_key`, `vpn_wireguard_public_key`, `vpn_profile` | Keystore `dev.proflyder.home.vpn.secrets.v1` | swept on start | no | new key pair and profile registered with the server automatically on the next connect |
 | OpenConnect client certificate | `vpn_ocserv_p12`, `vpn_certificate_name` | same Keystore key | swept on start | no | import the `.p12` again |
 | Secrets step-up key | Android Keystore P-256 (StrongBox), aliases in `home_secrets_device` SharedPreferences | non-exportable | never | no | Bind again with a one-time code |
 | Internal intent token | `home_internal_intent` SharedPreferences | none | no | no | regenerated |
@@ -591,9 +609,9 @@ or a request. The last loaded values stay usable when a fetch fails.
 The one bearer token (scheduler, control, intercom, push and VPN
 registration) is entered on the phone and stored only as ciphertext under a
 non-exportable Keystore AES-256/GCM key in the app DataStore. If decryption
-fails the token must be re-entered; there is no plaintext fallback. Backup and
-device transfer carry only the ciphertext, which another install cannot decrypt
-([Data across reinstalls](#data-across-reinstalls)); tokens never go into URLs, `SavedState`,
+fails the token must be re-entered; there is no plaintext fallback. Backup
+and device transfer carry only the ciphertext; the key stays on the phone (see
+[Data across reinstalls](#data-across-reinstalls)). Tokens never go into URLs, `SavedState`,
 arguments or logs, and diagnostics redact `Authorization`.
 
 ## Architecture
@@ -628,7 +646,8 @@ its source and its own actions.
 2. The data source implements `PagedSource<T>` (`core/data`) and returns
    `Page<T>(items, next)`; `PagedList` owns the only
    `StateFlow<PagedState<T>>`. `PagingReducer` is pure: `Refresh`, `Reload`
-   (merge the first page into the loaded tail), `LoadMore`, `Retry`; transitions
+   (merge the first page into the loaded tail; a page without a cursor is the
+   whole list and replaces it), `LoadMore`, `Retry`; transitions
    and `LoadState` are tested without coroutines.
 3. The repository implements `PagedSource`, owns `PagedList`, and exposes domain
    commands. Mutations are `ListEdit.Update` / `Remove` / `UpdateAll` committed
@@ -679,8 +698,13 @@ badges are selectors in `render`.
 - Features and `app` depend on `core/network/api`; `app` links
   `core/network/impl` so Metro sees its contributions. `HomeHttp` is the only
   Retrofit/OkHttp factory: redirects off (a bearer never follows a
-  `Location`), only `@Idempotent` calls are retried, streams (chat SSE,
+  `Location`), only `@Idempotent` calls are retried (OkHttp's own connection retry is off,
+  because it would repeat a command the server has already read), streams (chat SSE,
   intercom `Watch`) have no read timeout and no inspection interceptors.
+  A dropped stream reconnects with `Backoff`, whose delay starts over once the
+  stream delivers a value. After a reconnect the intercom watch reads the call
+  again, because an event may have been lost, and it ends when the server refuses
+  the token.
   A DNS or connection-establishment failure is retried for about 2 s
   (three attempts) before it becomes `RemoteFailure.Offline`, so a lookup that
   fails right after resume or a network switch does not flash "offline".
@@ -689,6 +713,9 @@ badges are selectors in `render`.
   A retry of an `@Idempotent` call waits for the gate again, and reopening
   the gate after a tunnel switch evicts the OkHttp connection pool
   (`ConnectionHealth`), so a refresh right after VPN up/down succeeds.
+- The VPN profile request (`@OutsideTunnel`) skips the VPN condition of the
+  gate: connecting may need that profile first. While a connect command runs,
+  other requests wait until it settles (connected, failed or skipped).
 - VPN auto-connect yields to the user: a manual on/off (toolbar, tile, VPN
   screen, notification) is stored in `UserVpnIntent` (one `StateFlow`, bound
   to the physical networks it was made on). While it holds, the policy does
@@ -796,6 +823,11 @@ badges are selectors in `render`.
   `OptionsResult`/`WheelResult` keys. `AppEventBus` carries only signals
   between features that share no repository; "data changed" events are not
   used.
+- Time and date pickers: a screen creates a `TimePickerHost` or
+  `DatePickerHost` (`core/ui`) in `onScreenCreate` with its own tag. The host
+  finds a picker the fragment manager restored after a recreation and listens
+  to it again; a picker opened with the one-shot `showTimePicker` /
+  `showDatePicker` loses its result there.
 - Scenario form dialogs edit a form that is part of the editor state (draft,
   validation, process death), so they share the host editor's ViewModel through
   `hostScreenViewModels()` instead of returning a result.
@@ -833,10 +865,12 @@ badges are selectors in `render`.
   mutation goes through the repository and updates the store from the server
   answer (`commit`); toggles and deletes are `optimistic` and roll back on
   failure; a background sync merges and keeps local writes made while it was in
-  flight. Lists, editors and the home screen subscribe to the store; an editor
+  flight. A list that has no sync pushes of its own calls
+  `refreshWhenStale`. A refresh requested during a running fetch (store or paged list) is
+  remembered and runs once more when that fetch ends. Lists, editors and the home screen subscribe to the store; an editor
   closes itself when its entity disappears. `LatestLauncher` makes the last
   request win.
-- Long server lists use the reusable paging stack; see [Paged lists](#paged-lists) above.
+- Long server lists use the reusable paging stack; see [Paged lists](#paged-lists).
   Notification history is owned by the scheduler and fetched this way; the app
   has no local history copy. A one-shot startup cleanup removes the obsolete
   `push_notification_history` key left by earlier versions.
@@ -985,6 +1019,18 @@ navigate by route string, not by an impl destination.
   optimisation. `apk_runtime_closure` lists `RecordTag` as optional; nothing
   may touch `Statistics`. `TransportProtocolsTest` breaks if the private
   members are renamed.
+- **VPN key and profile.** A WireGuard key is saved together with its profile,
+  in one DataStore write and only after the server has accepted it, so a failed
+  reissue leaves the old pair working. A new key is generated only when none is
+  stored or the stored one is permanently unreadable. The cached profile is
+  registered again with the same key when the app is in the foreground and the
+  server is in reach (home network or a connected VPN), at most once an hour;
+  the running tunnel takes the changes on its next start. For 35 s after a new
+  key is registered the handshake timeout grows by the remaining time, because
+  `wg-peer-sync` copies peers to the VPN server every 30 s.
+- **VPN stopped by Android.** Turning the VPN off in system settings or
+  starting another VPN app ends the tunnel through `HomeTunnel.onStateChange`;
+  the app shows "Disconnected" and auto-connect decides again.
 - **VPN routing.** The home router does not hairpin UDP, so at home WireGuard
   uses `peer.lanEndpoint`. Home detection needs no location permission: the
   scheduler host must resolve to a private address on a non-VPN network and
@@ -1072,11 +1118,9 @@ icon; that is a system choice and the app does not work around it.
 
 `NotificationBellContribution` (settings feature) adds a bell to the toolbar
 end slot on every tab; it opens the notification history (`settings/history`),
-which is no longer listed in Settings. Every received notification is stored
-unread (`NotificationHistoryEntry.read`); tapping an entry or "Mark all read"
-marks it read, and the bell badge shows the unread count (capped at `99+`).
-Entries saved before read state existed decode as read, so an upgrade does not
-light the badge with old history.
+which is not listed in Settings. The history and its read state live in the
+scheduler (decision 67); tapping an entry or "Mark all read" marks it read, and
+the bell badge shows the unread count (capped at `99+`).
 
 The history row and the system notification share `NotificationTargets`
 (`core/navigation`): the stored `deepLink` is normalized (`home://` optional)

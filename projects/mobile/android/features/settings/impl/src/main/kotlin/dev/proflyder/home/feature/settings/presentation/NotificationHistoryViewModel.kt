@@ -58,10 +58,11 @@ internal class NotificationHistoryViewModel(
     repository::remove,
     derive = { pages, pendingRemoval ->
         val state = access.state.value
+        val zone = ZoneId.systemDefault()
         NotificationHistoryUiState(
             pages = pages,
             pendingRemoval = pendingRemoval,
-            rows = HistoryRows.of(pages.items, historyToday(clock, historyZone), historyZone) { entry ->
+            rows = HistoryRows.of(pages.items, historyToday(clock, zone), zone) { entry ->
                 targets.of(entry.deepLink)?.routeWhenAllowed(state)
             },
             hasUnread = pages.items.any { !it.read },
@@ -70,6 +71,7 @@ internal class NotificationHistoryViewModel(
 ) {
     init {
         launch { access.state.collect { rederive() } }
+        launch { visibility.shown.collect { rederive() } }
     }
 
     override fun pagingFailure(failure: RemoteFailure): HistoryEvent = HistoryEvent.Failure(failure)
@@ -123,8 +125,6 @@ class NotificationHistoryViewModelSource internal constructor(
     override fun create(): ViewModel =
         history.viewModel { NotificationHistoryViewModel(it, targets, access, clock, appScope) }
 }
-
-private val historyZone: ZoneId = ZoneId.systemDefault()
 
 private fun historyToday(clock: Clock, zone: ZoneId): LocalDate =
     Instant.ofEpochMilli(clock.wallMillis()).atZone(zone).toLocalDate()

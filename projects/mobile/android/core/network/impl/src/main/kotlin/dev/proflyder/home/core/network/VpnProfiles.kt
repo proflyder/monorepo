@@ -27,6 +27,7 @@ internal data class VpnProfileResponseDto(val profile: JsonObject)
 internal data class VpnRemovedResponseDto(val removed: Boolean = false)
 
 internal interface VpnApi {
+    @OutsideTunnel
     @retrofit2.http.POST("v1/vpn/profile")
     suspend fun register(@retrofit2.http.Body body: VpnProfileBody): Outcome<VpnProfileResponseDto>
 

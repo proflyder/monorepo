@@ -1,17 +1,15 @@
 package dev.proflyder.home.feature.secrets
 
-import dev.proflyder.home.core.model.DeviceAttestationChallenge
 import dev.proflyder.home.core.model.DeviceEnrollment
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
-import dev.proflyder.home.feature.secrets.presentation.DeviceKeyMaterial
+import dev.proflyder.home.feature.secrets.data.SecretsUnlockSession
 import dev.proflyder.home.feature.secrets.presentation.SecretProblem
-import dev.proflyder.home.feature.secrets.presentation.SecretsDeviceEvent
 import dev.proflyder.home.feature.secrets.presentation.SecretsDeviceIntent
+import dev.proflyder.home.feature.secrets.presentation.SecretsDeviceSigner
 import dev.proflyder.home.feature.secrets.presentation.SecretsDeviceViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -34,14 +32,37 @@ class SecretsDeviceViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
+    private val signer = FakeSecretsDeviceSigner()
+
+    private fun viewModel(
+        repository: FakeSecretsRepository,
+        signer: SecretsDeviceSigner = this.signer,
+        unlock: SecretsUnlockSession = unlockedSession(),
+    ) = SecretsDeviceViewModel(repository, unlock, signer, dispatcher)
+
     @Test
-    fun theScreenReportsTheDeviceAndAsksForAnAttestationKey() = runTest(dispatcher.scheduler) {
+    fun nothingIsRequestedUntilTheSecretsAreUnlocked() = runTest(dispatcher.scheduler) {
         val repository = FakeSecretsRepository()
-        val viewModel = SecretsDeviceViewModel(repository)
+        val unlock = SecretsUnlockSession()
+        val viewModel = viewModel(repository, unlock = unlock)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.loading)
+        assertEquals(0, repository.deviceChallenges)
+
+        unlock.unlock()
         advanceUntilIdle()
 
-        val event = viewModel.screenEvents.next.first()
-        assertEquals(SecretsDeviceEvent.CreateKey("attestation-challenge"), event.event)
+        assertTrue(viewModel.state.value.keyReady)
+    }
+
+    @Test
+    fun anUnboundDeviceGetsAnAttestationKeyWithoutTheScreen() = runTest(dispatcher.scheduler) {
+        val repository = FakeSecretsRepository()
+        val viewModel = viewModel(repository)
+        advanceUntilIdle()
+
+        assertEquals(listOf("attestation-challenge"), signer.created)
+        assertTrue(viewModel.state.value.keyReady)
         assertFalse(viewModel.state.value.enrolled)
     }
 
@@ -49,7 +70,7 @@ class SecretsDeviceViewModelTest {
     fun anEnrolledDeviceKeepsItsIdentifier() = runTest(dispatcher.scheduler) {
         val repository = FakeSecretsRepository()
         repository.deviceResult = Outcome.Success(DeviceEnrollment(true, "device-7", 10))
-        val viewModel = SecretsDeviceViewModel(repository)
+        val viewModel = viewModel(repository)
         advanceUntilIdle()
 
         assertTrue(viewModel.state.value.enrolled)
@@ -61,7 +82,7 @@ class SecretsDeviceViewModelTest {
     fun anEnrolledDeviceDoesNotRegenerateTheKeyWhenTheScreenOpens() = runTest(dispatcher.scheduler) {
         val repository = FakeSecretsRepository()
         repository.deviceResult = Outcome.Success(DeviceEnrollment(true, "device-7", 10))
-        val viewModel = SecretsDeviceViewModel(repository)
+        val viewModel = viewModel(repository)
         advanceUntilIdle()
 
         assertEquals(0, repository.deviceChallenges)
@@ -70,14 +91,13 @@ class SecretsDeviceViewModelTest {
     }
 
     @Test
-    fun anEnrolledDeviceAsksToReconcileTheStagedKey() = runTest(dispatcher.scheduler) {
+    fun anEnrolledDeviceReconcilesTheStagedKey() = runTest(dispatcher.scheduler) {
         val repository = FakeSecretsRepository()
         repository.deviceResult = Outcome.Success(DeviceEnrollment(true, "device-7", 10, "public-key"))
-        val viewModel = SecretsDeviceViewModel(repository)
+        val viewModel = viewModel(repository)
         advanceUntilIdle()
 
-        val event = viewModel.screenEvents.next.first()
-        assertEquals(SecretsDeviceEvent.ReconcileKey("public-key"), event.event)
+        assertEquals(listOf<String?>("public-key"), signer.reconciled)
         assertEquals(0, repository.deviceChallenges)
     }
 
@@ -85,7 +105,7 @@ class SecretsDeviceViewModelTest {
     fun rebindingStartsOnlyAfterAnExplicitIntent() = runTest(dispatcher.scheduler) {
         val repository = FakeSecretsRepository()
         repository.deviceResult = Outcome.Success(DeviceEnrollment(true, "device-7", 10))
-        val viewModel = SecretsDeviceViewModel(repository)
+        val viewModel = viewModel(repository)
         advanceUntilIdle()
         assertEquals(0, repository.deviceChallenges)
 
@@ -94,27 +114,27 @@ class SecretsDeviceViewModelTest {
 
         assertEquals(1, repository.deviceChallenges)
         assertTrue(viewModel.state.value.rebinding)
-        val event = viewModel.screenEvents.next.first()
-        assertEquals(SecretsDeviceEvent.CreateKey("attestation-challenge"), event.event)
+        assertEquals(listOf("attestation-challenge"), signer.created)
+        assertTrue(viewModel.state.value.keyReady)
     }
 
     @Test
     fun bindingAnEnrolledKeySendsTheNormalizedCodeAndMaterial() = runTest(dispatcher.scheduler) {
         val repository = FakeSecretsRepository()
-        val viewModel = SecretsDeviceViewModel(repository)
+        val viewModel = viewModel(repository)
         advanceUntilIdle()
-        viewModel.dispatch(SecretsDeviceIntent.KeyReady(DeviceKeyMaterial("public-key", listOf("cert1", "cert2"))))
         viewModel.dispatch(SecretsDeviceIntent.Code(" ab-cd 12 "))
         viewModel.dispatch(SecretsDeviceIntent.Bind)
         advanceUntilIdle()
 
         assertEquals(
-            listOf(listOf("ABCD12", "public-key", "attestation-challenge", "2")),
+            listOf(listOf("ABCD12", "public-key", "attestation-challenge", "1")),
             repository.enrollments,
         )
         assertTrue(viewModel.state.value.enrolled)
         assertEquals("device-1", viewModel.state.value.deviceId)
         assertEquals("", viewModel.state.value.code)
+        assertEquals(1, signer.promotions)
     }
 
     @Test
@@ -123,9 +143,8 @@ class SecretsDeviceViewModelTest {
         repository.enrollResult = Outcome.Failure(
             RemoteFailure.Server(403, dev.proflyder.home.core.model.ConnectCode.UNKNOWN, "enrollment_invalid", "enrollment_invalid"),
         )
-        val viewModel = SecretsDeviceViewModel(repository)
+        val viewModel = viewModel(repository)
         advanceUntilIdle()
-        viewModel.dispatch(SecretsDeviceIntent.KeyReady(DeviceKeyMaterial("public-key", listOf("cert"))))
         viewModel.dispatch(SecretsDeviceIntent.Code("ABCD12"))
         viewModel.dispatch(SecretsDeviceIntent.Bind)
         advanceUntilIdle()
@@ -138,11 +157,8 @@ class SecretsDeviceViewModelTest {
     @Test
     fun anUnsupportedPhoneCannotBind() = runTest(dispatcher.scheduler) {
         val repository = FakeSecretsRepository()
-        val viewModel = SecretsDeviceViewModel(repository)
+        val viewModel = viewModel(repository, FakeSecretsDeviceSigner(supported = false))
         advanceUntilIdle()
-        viewModel.dispatch(
-            SecretsDeviceIntent.KeyFailed(dev.proflyder.home.feature.secrets.presentation.DeviceSignatureFailure.UNSUPPORTED),
-        )
         viewModel.dispatch(SecretsDeviceIntent.Code("ABCD12"))
         viewModel.dispatch(SecretsDeviceIntent.Bind)
         advanceUntilIdle()
@@ -158,7 +174,7 @@ class SecretsDeviceViewModelTest {
         repository.deviceChallengeResult = Outcome.Failure(
             RemoteFailure.Server(503, dev.proflyder.home.core.model.ConnectCode.UNKNOWN, "device_unavailable", "device_unavailable"),
         )
-        val viewModel = SecretsDeviceViewModel(repository)
+        val viewModel = viewModel(repository)
         advanceUntilIdle()
 
         assertEquals(SecretProblem.DeviceUnavailable, viewModel.state.value.problem)

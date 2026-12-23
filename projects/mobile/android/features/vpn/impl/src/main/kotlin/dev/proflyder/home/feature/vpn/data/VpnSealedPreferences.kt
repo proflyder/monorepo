@@ -13,7 +13,7 @@ import dev.zacsweers.metro.binding
 internal class VpnSealedPreferences(box: VpnSecretBox) : SealedPreferences {
     override val cipher: TokenCipher = box.cipher
     override val entries: List<SealedEntry> = listOf(
-        SealedEntry(VpnKeyVault.KEY_PRIVATE, setOf(RemoteVpnProfiles.KEY_PROFILE)),
+        SealedEntry(VpnKeyVault.KEY_PRIVATE, setOf(RemoteVpnProfiles.KEY_PROFILE, VpnKeyVault.KEY_PUBLIC)),
         SealedEntry(VpnCertificateStore.KEY_P12, setOf(DataStoreVpnSettingsStore.KEY_CERTIFICATE)),
     )
 }

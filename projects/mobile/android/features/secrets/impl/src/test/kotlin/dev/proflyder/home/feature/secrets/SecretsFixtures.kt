@@ -13,6 +13,7 @@ import dev.proflyder.home.core.model.SecretValue
 import dev.proflyder.home.core.model.SecretVersionRef
 import dev.proflyder.home.core.model.StepUpChallenge
 import dev.proflyder.home.core.model.StepUpOperation
+import dev.proflyder.home.feature.secrets.data.SecretsUnlockSession
 import dev.proflyder.home.feature.secrets.presentation.DeviceKeyMaterial
 import dev.proflyder.home.feature.secrets.presentation.DeviceKeyResult
 import dev.proflyder.home.feature.secrets.presentation.DeviceSignatureResult
@@ -159,10 +160,16 @@ internal class FakeSecretsDeviceSigner(
 ) : SecretsDeviceSigner {
     var cancellationRequested = false
     var requestedPayload: String? = null
+    val created = mutableListOf<String>()
+    val reconciled = mutableListOf<String?>()
+    var promotions = 0
 
     override fun isSupported(): Boolean = supported
 
-    override fun createEnrollmentKey(attestationChallenge: String): DeviceKeyResult = creation
+    override fun createEnrollmentKey(attestationChallenge: String): DeviceKeyResult {
+        created += attestationChallenge
+        return creation
+    }
 
     override fun requestSignature(
         activity: androidx.fragment.app.FragmentActivity,
@@ -172,11 +179,15 @@ internal class FakeSecretsDeviceSigner(
         requestedPayload = payload
     }
 
-    override fun promoteEnrollmentKey() = Unit
+    override fun promoteEnrollmentKey() {
+        promotions++
+    }
 
     override fun discardEnrollmentKey() = Unit
 
-    override fun reconcileEnrollmentKey(serverPublicKey: String?) = Unit
+    override fun reconcileEnrollmentKey(serverPublicKey: String?) {
+        reconciled += serverPublicKey
+    }
 
     override fun cancel() {
         cancellationRequested = true
@@ -194,3 +205,5 @@ internal class FakeClock(private var nanos: Long = 0) : Clock {
 }
 
 internal fun forbiddenFailure(): RemoteFailure = RemoteFailure.Server(403, dev.proflyder.home.core.model.ConnectCode.UNKNOWN, "forbidden", "path_forbidden")
+
+internal fun unlockedSession(): SecretsUnlockSession = SecretsUnlockSession().apply { unlock() }

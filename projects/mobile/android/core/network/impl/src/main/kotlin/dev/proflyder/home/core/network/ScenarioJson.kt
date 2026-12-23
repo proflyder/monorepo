@@ -42,9 +42,6 @@ internal object ScenarioJson {
             expectedRevision = expectedRevision,
         )
 
-    fun parseScenario(element: JsonElement): Scenario =
-        NetworkJson.decodeFromJsonElement(ScenarioDto.serializer(), element).toDomain()
-
     fun parseTrigger(element: JsonElement): ScenarioTrigger {
         val obj = element.jsonObject
         return when {

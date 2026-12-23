@@ -8,5 +8,6 @@ import org.junit.runners.Suite
     UndecryptableDataSweeperTest::class,
     PortablePreferencesTest::class,
     CipherFailuresTest::class,
+    StoredTokenSourceTest::class,
 )
 class SettingsTestSuite

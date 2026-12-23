@@ -164,5 +164,6 @@ class ScreenLifecycleTest {
     object OtherTitle : ResultKey<String>(String.serializer())
 }
 
+@Suppress("UNUSED_PARAMETER")
 private fun inflateProbe(inflater: LayoutInflater, parent: ViewGroup?, attach: Boolean): ScreenLifecycleTest.ProbeBinding =
     ScreenLifecycleTest.ProbeBinding(FrameLayout(inflater.context))

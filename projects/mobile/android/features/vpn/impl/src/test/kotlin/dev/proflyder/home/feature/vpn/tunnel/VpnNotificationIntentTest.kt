@@ -18,10 +18,10 @@ class VpnNotificationIntentTest {
 
         val intent = VpnNotifications.decorate(context, android.content.Intent())
 
-        assertEquals(VpnDestinationRoute.ROUTE, intent?.getStringExtra(PushIntents.EXTRA_DEEP_LINK))
+        assertEquals(VpnDestinationRoute.ROUTE, intent.getStringExtra(PushIntents.EXTRA_DEEP_LINK))
         assertEquals(
             IntentToken(context).current(),
-            intent?.getStringExtra(PushIntents.EXTRA_DEEP_LINK_TOKEN),
+            intent.getStringExtra(PushIntents.EXTRA_DEEP_LINK_TOKEN),
         )
     }
 }

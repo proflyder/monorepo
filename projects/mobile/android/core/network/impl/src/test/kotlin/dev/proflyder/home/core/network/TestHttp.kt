@@ -20,6 +20,7 @@ internal fun testHttp(
     gate: RouteGate = OpenRouteGate,
     forbidden: () -> Set<ModuleForbiddenSink> = { emptySet() },
     assistant: SelectedAssistant = SelectedAssistant(),
+    identity: DeviceIdentity = TestIdentity,
 ): HomeHttp = HomeHttp(
     baseClient = baseClient,
     settings = settings,
@@ -28,7 +29,7 @@ internal fun testHttp(
     version = TestVersion,
     scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     io = Dispatchers.IO,
-    identity = TestIdentity,
+    identity = identity,
     forbidden = forbidden,
     assistant = assistant,
 )

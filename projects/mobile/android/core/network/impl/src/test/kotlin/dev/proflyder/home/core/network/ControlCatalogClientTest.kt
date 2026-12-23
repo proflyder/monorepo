@@ -1,6 +1,5 @@
 package dev.proflyder.home.core.network
 
-import dev.proflyder.home.core.testing.TestFixtures
 import dev.proflyder.home.core.config.ConnectionConfig
 import dev.proflyder.home.core.config.ConnectionSettingsStore
 import dev.proflyder.home.core.config.TokenStatus
@@ -13,6 +12,7 @@ import dev.proflyder.home.core.model.Field
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.PowerState
 import dev.proflyder.home.core.model.RemoteFailure
+import dev.proflyder.home.core.testing.TestFixtures
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
@@ -160,12 +160,9 @@ class ControlCatalogClientTest {
     }
 
     @Test
-    fun parsesOptionalDeviceGroupingWithSafeDefaults() {
-        val catalog = parseControlCatalog(
-            kotlinx.serialization.json.Json.parseToJsonElement(
-                TestFixtures.read("catalog_grouped.json"),
-            ),
-        )
+    fun parsesOptionalDeviceGroupingWithSafeDefaults() = runBlocking {
+        server.enqueue(MockResponse().setBody(TestFixtures.read("catalog_grouped.json")))
+        val catalog = (client().fetch() as Outcome.Success).value
         val (lamp, night, legacy) = catalog.entries
         assertEquals("dev.lamp", lamp.deviceId)
         assertEquals("Ceiling lamp", lamp.device)
@@ -178,12 +175,9 @@ class ControlCatalogClientTest {
     }
 
     @Test
-    fun parsesLightCapabilities() {
-        val catalog = parseControlCatalog(
-            kotlinx.serialization.json.Json.parseToJsonElement(
-                TestFixtures.read("catalog_light_strip.json"),
-            ),
-        )
+    fun parsesLightCapabilities() = runBlocking {
+        server.enqueue(MockResponse().setBody(TestFixtures.read("catalog_light_strip.json")))
+        val catalog = (client().fetch() as Outcome.Success).value
         val strip = catalog.entries[0].light!!
         assertTrue(strip.brightness && strip.colorTemp && !strip.color)
         assertEquals(2700, strip.minKelvin)
@@ -193,12 +187,9 @@ class ControlCatalogClientTest {
     }
 
     @Test
-    fun parsesVolumeEntries() {
-        val catalog = parseControlCatalog(
-            kotlinx.serialization.json.Json.parseToJsonElement(
-                TestFixtures.read("catalog_volume.json"),
-            ),
-        )
+    fun parsesVolumeEntries() = runBlocking {
+        server.enqueue(MockResponse().setBody(TestFixtures.read("catalog_volume.json")))
+        val catalog = (client().fetch() as Outcome.Success).value
         val (station, announce) = catalog.entries
         assertEquals(ControlKind.VOLUME, station.kind)
         assertTrue(station.isVolume)

@@ -2,8 +2,6 @@
 <resources>
     <attr name="homePopupSurface" format="color|reference" />
     <attr name="homePopupStroke" format="color|reference" />
-    <attr name="homePopupStrokeWidth" format="dimension|reference" />
-    <attr name="homePopupCornerRadius" format="dimension|reference" />
     <attr name="homePopupElevation" format="dimension|reference" />
     <attr name="homePopupItemTextColor" format="color|reference" />
     <attr name="homePopupItemIconTint" format="color|reference" />
@@ -29,8 +27,6 @@
 
         <item name="homePopupSurface">?attr/colorSurfaceContainerHighest</item>
         <item name="homePopupStroke">@color/ds_popup_stroke</item>
-        <item name="homePopupStrokeWidth">@dimen/ds_popup_stroke_width</item>
-        <item name="homePopupCornerRadius">@dimen/ds_radius_xl</item>
         <item name="homePopupElevation">@dimen/ds_popup_elevation</item>
         <item name="homePopupItemTextColor">?attr/colorOnSurface</item>
         <item name="homePopupItemIconTint">?attr/colorPrimary</item>

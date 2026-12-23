@@ -2,6 +2,7 @@ package dev.proflyder.home.feature.connection.presentation
 
 import dev.proflyder.home.core.presentation.bindText
 import android.os.Bundle
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.proflyder.home.core.config.RemoteConnectionState
 import dev.proflyder.home.core.config.TokenStatus
 import dev.proflyder.home.core.model.Field
@@ -42,11 +43,23 @@ internal class ConnectionFragment :
     override fun onEvent(event: ConnectionEvent) {
         when (event) {
             is ConnectionEvent.Notice -> showMessage(noticeText(event.notice))
+            ConnectionEvent.ConfirmClearToken -> confirmClearToken()
         }
     }
 
+    private fun confirmClearToken() {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.connection_clear_token_title)
+            .setMessage(R.string.connection_clear_token_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.connection_clear_token_confirm) { _, _ ->
+                dispatch(ConnectionIntent.ClearTokenConfirmed)
+            }
+            .show()
+    }
+
     private fun noticeText(notice: ConnectionNotice): Int = when (notice) {
-        ConnectionNotice.SAVED -> R.string.connection_saved
+        ConnectionNotice.TOKEN_REMOVED -> R.string.connection_token_removed
         ConnectionNotice.SAVED_AND_ONLINE -> R.string.connection_saved_and_online
         ConnectionNotice.CONFIG_REFRESHED -> R.string.connection_remote_refreshed
     }

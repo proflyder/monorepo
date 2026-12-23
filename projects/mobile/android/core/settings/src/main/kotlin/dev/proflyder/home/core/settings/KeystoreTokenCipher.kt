@@ -56,14 +56,6 @@ class KeystoreTokenCipher(
         return String(cipher.doFinal(ciphertext), Charsets.UTF_8)
     }
 
-    fun deleteKey() {
-        runCatching {
-            if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
-        }.onFailure { failure ->
-            if (failure !is Exception) throw failure
-        }
-    }
-
     private fun getOrCreateKey(): SecretKey {
         (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
 

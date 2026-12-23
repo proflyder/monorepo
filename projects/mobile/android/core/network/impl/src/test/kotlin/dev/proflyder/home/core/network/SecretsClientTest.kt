@@ -67,6 +67,15 @@ class SecretsClientTest {
     }
 
     @Test
+    fun aPathWithReservedCharactersIsEncodedOnce() = runBlocking {
+        respond(200, "meta.json")
+
+        client().metadata("infra/me@home+lab")
+
+        assertEquals("/v1/secrets/meta/infra/me%40home%2Blab", server.takeRequest().path)
+    }
+
+    @Test
     fun metadataExposesVersionsAndKeyNamesWithoutValues() = runBlocking {
         respond(200, "meta.json")
 

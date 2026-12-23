@@ -3,6 +3,8 @@ package dev.proflyder.home.feature.access
 import android.content.ClipboardManager
 import android.content.DialogInterface
 import android.os.Looper
+import android.view.Window
+import android.view.WindowManager
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.FragmentActivity
 import dev.proflyder.home.core.model.AccessToken
@@ -146,7 +148,8 @@ class AccessFragmentTest {
 
     @Test
     fun aCreatedTokenIsShownOnceAndCopiedFromTheDialog() {
-        show()
+        val (activity, _) = show()
+        assertTrue(activity.window.secure)
         viewModel.dispatch(AccessIntent.New)
         viewModel.dispatch(AccessIntent.EditorName("Планшет"))
         viewModel.dispatch(AccessIntent.EditorSave)
@@ -154,6 +157,7 @@ class AccessFragmentTest {
 
         val created = dialog()
         assertTrue(created.isShowing)
+        assertTrue(checkNotNull(created.window).secure)
         val token = checkNotNull(created.findViewById<android.widget.TextView>(R.id.access_created_token))
         assertEquals(ONE_TIME_TOKEN, token.text.toString())
         checkNotNull(created.findViewById<android.view.View>(R.id.access_created_copy)).performClick()
@@ -184,6 +188,9 @@ class AccessFragmentTest {
         assertEquals(phone.id, repository.revoked)
         assertFalse(confirm.isShowing)
     }
+
+    private val Window.secure: Boolean
+        get() = attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
 
     private companion object {
         const val ONE_TIME_TOKEN = "home_0123456789abcdef0123456789abcdef"

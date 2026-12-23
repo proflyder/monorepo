@@ -2,9 +2,11 @@ package dev.proflyder.home.feature.vpn.data
 
 import dev.proflyder.home.core.model.DeviceIdentity
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.wireguard.crypto.KeyPair
 import dev.proflyder.home.core.config.ConnectionSettingsStore
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.VpnProfile
@@ -43,12 +45,25 @@ internal class RemoteVpnProfiles(
     override val state: StateFlow<VpnProfileState> = mutableState.asStateFlow()
 
     private suspend fun restore() {
-        val stored = StoredVpnProfile.decode(read())
+        val saved = suspendRunCatching { dataStore.data.first() }.getOrNull()
+        val stored = StoredVpnProfile.decode(saved?.get(KEY_PROFILE))?.takeIf { registered(saved?.get(VpnKeyVault.KEY_PUBLIC)) }
         mutableState.value = stored?.let(VpnProfileState::Ready) ?: VpnProfileState.Missing
+    }
+
+    private suspend fun registered(publicKey: String?): Boolean = when (val key = keys.stored()) {
+        is StoredKey.Ready -> publicKey == null || publicKey == key.pair.publicKey.toBase64()
+        StoredKey.Absent -> false
+        StoredKey.Unavailable -> true
     }
 
     override suspend fun ensure(): VpnProfile? = locked {
         current() ?: request(rotate = false) ?: mutableState.value.knownProfile
+    }
+
+    override suspend fun refresh(): Boolean = locked {
+        val outcome = attempt(rotate = false)
+        if (outcome is Registration.Done) mutableState.value = VpnProfileState.Ready(outcome.profile)
+        outcome is Registration.Done
     }
 
     override suspend fun reissue(): Boolean = locked { request(rotate = true) != null }
@@ -72,22 +87,43 @@ internal class RemoteVpnProfiles(
     }
 
     private suspend fun request(rotate: Boolean): VpnProfile? {
-        val config = connection.config.value
-        if (!config.isConfigured || !config.hasToken) return fail(VpnProfileProblem.NOT_CONFIGURED)
         val previous = mutableState.value.knownProfile
         mutableState.value = VpnProfileState.Loading
-        val pair = if (rotate) keys.rotate() else keys.keyPair()
-        val outcome = api.register(identity.deviceId(), pair.publicKey.toBase64(), identity.defaultName())
-        return when (outcome) {
-            is Outcome.Success -> saved(outcome.value)
-            is Outcome.Failure -> fail(VpnProblems.of(outcome.failure), previous)
+        return when (val outcome = attempt(rotate)) {
+            is Registration.Done -> outcome.profile.also { mutableState.value = VpnProfileState.Ready(it) }
+            is Registration.Failed -> fail(outcome.problem, previous)
         }
     }
 
-    private suspend fun saved(profile: VpnProfile): VpnProfile {
-        suspendRunCatching { dataStore.edit { it[KEY_PROFILE] = StoredVpnProfile.encode(profile) } }
-        mutableState.value = VpnProfileState.Ready(profile)
-        return profile
+    private suspend fun attempt(rotate: Boolean): Registration {
+        val config = connection.config.value
+        if (!config.isConfigured || !config.hasToken) return Registration.Failed(VpnProfileProblem.NOT_CONFIGURED)
+        return register(if (rotate) StoredKey.Absent else keys.stored())
+    }
+
+    private suspend fun register(stored: StoredKey): Registration {
+        val pair = when (stored) {
+            is StoredKey.Ready -> stored.pair
+            StoredKey.Absent -> KeyPair()
+            StoredKey.Unavailable -> return Registration.Failed(VpnProfileProblem.KEY)
+        }
+        val key = keys.seal(pair) ?: return Registration.Failed(VpnProfileProblem.KEY)
+        return when (val outcome = api.register(identity.deviceId(), key.publicKey, identity.defaultName())) {
+            is Outcome.Success -> save(outcome.value, key, fresh = stored == StoredKey.Absent)
+            is Outcome.Failure -> Registration.Failed(VpnProblems.of(outcome.failure))
+        }
+    }
+
+    private suspend fun save(profile: VpnProfile, key: SealedKey, fresh: Boolean): Registration {
+        val saved = suspendRunCatching { dataStore.edit { it.write(profile, key) } }
+        if (saved.isFailure && fresh) return Registration.Failed(VpnProfileProblem.KEY)
+        if (fresh) keys.newKeyRegistered()
+        return Registration.Done(profile)
+    }
+
+    private fun MutablePreferences.write(profile: VpnProfile, key: SealedKey) {
+        key.writeTo(this)
+        this[KEY_PROFILE] = StoredVpnProfile.encode(profile)
     }
 
     private fun fail(problem: VpnProfileProblem, profile: VpnProfile? = mutableState.value.knownProfile): VpnProfile? {
@@ -96,12 +132,19 @@ internal class RemoteVpnProfiles(
     }
 
     private suspend fun clearLocal() {
-        suspendRunCatching { dataStore.edit { it.remove(KEY_PROFILE) } }
-        keys.clear()
+        suspendRunCatching { dataStore.edit { it.forgetProfile() } }
         mutableState.value = VpnProfileState.Missing
     }
 
-    private suspend fun read(): String? = suspendRunCatching { dataStore.data.first()[KEY_PROFILE] }.getOrNull()
+    private fun MutablePreferences.forgetProfile() {
+        listOf(KEY_PROFILE, VpnKeyVault.KEY_PRIVATE, VpnKeyVault.KEY_PUBLIC).forEach { remove(it) }
+    }
+
+    private sealed interface Registration {
+        class Done(val profile: VpnProfile) : Registration
+
+        class Failed(val problem: VpnProfileProblem) : Registration
+    }
 
     internal companion object {
         val KEY_PROFILE = stringPreferencesKey("vpn_profile")

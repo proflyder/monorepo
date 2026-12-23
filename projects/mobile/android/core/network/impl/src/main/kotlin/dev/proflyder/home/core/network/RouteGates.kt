@@ -25,9 +25,14 @@ class ConditionRouteGate(
 ) : RouteGate {
     private val timeout: Duration = ROUTE_WAIT
     private val ready: Flow<Boolean> = routeReady(conditions)
+    private val readyOutsideTunnel: Flow<Boolean> = routeReady(conditions.filterNot { it.tunnel }.toSet())
 
-    override suspend fun await() {
-        withTimeoutOrNull(timeout) { ready.first { it } }
+    override suspend fun await() = awaitTrue(ready)
+
+    override suspend fun awaitOutsideTunnel() = awaitTrue(readyOutsideTunnel)
+
+    private suspend fun awaitTrue(open: Flow<Boolean>) {
+        withTimeoutOrNull(timeout) { open.first { it } }
     }
 
     companion object {

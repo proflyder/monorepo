@@ -36,8 +36,13 @@ internal class OutcomeCallAdapterFactory(
         val bodyType = getParameterUpperBound(0, outcomeType as ParameterizedType)
         val retry = if (annotations.any { it is Idempotent }) CallRetry.Idempotent else CallRetry.Once
         val detailed = annotations.any { it is DetailedServerErrors }
-        return OutcomeCallAdapter<Any>(bodyType, OutcomeExecutor(gate, retry, scope, forbiddenSinks, detailed))
+        val route = if (annotations.any { it is OutsideTunnel }) OutsideTunnelGate(gate) else gate
+        return OutcomeCallAdapter<Any>(bodyType, OutcomeExecutor(route, retry, scope, forbiddenSinks, detailed))
     }
+}
+
+private class OutsideTunnelGate(private val gate: RouteGate) : RouteGate {
+    override suspend fun await() = gate.awaitOutsideTunnel()
 }
 
 private class OutcomeCallAdapter<T>(

@@ -5,7 +5,6 @@ import dev.proflyder.home.core.runtime.AppForeground
 import dev.proflyder.home.core.runtime.AppStartable
 import dev.proflyder.home.feature.vpn.HomeNetworkState
 import dev.proflyder.home.feature.vpn.NetworkEnvironment
-import dev.proflyder.home.feature.vpn.VpnConnection
 import dev.proflyder.home.feature.vpn.VpnController
 import dev.proflyder.home.feature.vpn.VpnProfiles
 import dev.proflyder.home.feature.vpn.VpnSettings
@@ -31,9 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -126,8 +123,7 @@ internal class AutoConnectCoordinator(
 
     private suspend fun connectAndWait(origin: ConnectOrigin) {
         mutableRoute.value = HomeRoute.CONNECTING
-        launcher.launch(origin)
-        withTimeoutOrNull(ROUTE_WAIT) { controller.connection.dropWhile { it !is VpnConnection.Connecting }.first(::settled) }
+        withTimeoutOrNull(ROUTE_WAIT) { launcher.launchAndSettle(origin) }
         mutableRoute.value = HomeRoute.READY
     }
 
@@ -140,8 +136,6 @@ internal class AutoConnectCoordinator(
         controller.disconnect()
         mutableRoute.value = HomeRoute.READY
     }
-
-    private fun settled(connection: VpnConnection): Boolean = connection !is VpnConnection.Connecting
 
     private fun input(foreground: Boolean, environment: HomeNetworkState): AutoConnectInput {
         val current = settings.settings.value ?: VpnSettings()

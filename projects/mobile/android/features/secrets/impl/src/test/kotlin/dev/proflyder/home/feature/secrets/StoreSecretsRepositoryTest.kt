@@ -1,5 +1,8 @@
 package dev.proflyder.home.feature.secrets
 
+import dev.proflyder.home.core.data.FeatureLifetime
+import dev.proflyder.home.core.data.SyncSignal
+import dev.proflyder.home.core.data.SyncSignals
 import dev.proflyder.home.core.model.DeviceAttestationChallenge
 import dev.proflyder.home.core.model.DeviceEnrollment
 import dev.proflyder.home.core.model.Outcome
@@ -13,8 +16,11 @@ import dev.proflyder.home.core.model.StepUpChallenge
 import dev.proflyder.home.core.model.StepUpOperation
 import dev.proflyder.home.core.model.StepUpSession
 import dev.proflyder.home.core.network.SecretsApi
-import dev.proflyder.home.feature.secrets.data.RemoteSecretsRepository
+import dev.proflyder.home.feature.secrets.data.SecretsUnlockSession
+import dev.proflyder.home.feature.secrets.data.StoreSecretsRepository
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -25,12 +31,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class RemoteSecretsRepositoryTest {
+class StoreSecretsRepositoryTest {
     private class FakeApi : SecretsApi {
         var reveals = 0
+        var catalogs = 0
         var lastChallenge: SecretOperation? = null
 
-        override suspend fun catalog(): Outcome<SecretCatalog> = Outcome.Success(SecretCatalog(emptyList(), false))
+        override suspend fun catalog(): Outcome<SecretCatalog> {
+            catalogs++
+            return Outcome.Success(SecretCatalog(listOf(FakeSecretsRepository.entry("k8s/test")), true))
+        }
 
         override suspend fun metadata(path: String): Outcome<SecretMetadata> =
             Outcome.Success(FakeSecretsRepository.metadata())
@@ -92,10 +102,44 @@ class RemoteSecretsRepositoryTest {
         ): Outcome<Unit> = Outcome.Success(Unit)
     }
 
+    private class FakeSignals : SyncSignals {
+        override val signals = MutableSharedFlow<SyncSignal>(extraBufferCapacity = 1)
+    }
+
+    private val syncSignals = FakeSignals()
+    private val unlock = SecretsUnlockSession()
+
+    private fun repository(api: SecretsApi, scope: CoroutineScope) = StoreSecretsRepository(
+        api,
+        dev.proflyder.home.feature.secrets.data.StepUpSession(FakeClock(), scope),
+        unlock,
+        FeatureLifetime(scope),
+        syncSignals,
+    )
+
+    @Test
+    fun aStaleReturnReloadsTheCatalogOnlyWhenUnlocked() = runTest {
+        val api = FakeApi()
+        val repository = repository(api, backgroundScope)
+        runCurrent()
+
+        syncSignals.signals.emit(SyncSignal.Stale)
+        runCurrent()
+        assertEquals(0, api.catalogs)
+
+        unlock.unlock()
+        syncSignals.signals.emit(SyncSignal.Stale)
+        runCurrent()
+
+        assertEquals(1, api.catalogs)
+        assertEquals(listOf("k8s/test"), repository.catalog.value.entries.map { it.path })
+        assertTrue(repository.catalog.value.truncated)
+    }
+
     @Test
     fun theRevealSessionExpiresAfterFiveMinutes() = runTest {
         val api = FakeApi()
-        val repository = RemoteSecretsRepository(api, FakeClock(), TestScope(testScheduler))
+        val repository = repository(api, TestScope(testScheduler))
 
         repository.stepUp("challenge-1", "signature-1")
         assertTrue(repository.stepUpActive.value)
@@ -112,7 +156,7 @@ class RemoteSecretsRepositoryTest {
     @Test
     fun aSessionAllowsRepeatedRevealsWithinItsWindow() = runTest {
         val api = FakeApi()
-        val repository = RemoteSecretsRepository(api, FakeClock(), TestScope(testScheduler))
+        val repository = repository(api, TestScope(testScheduler))
         repository.stepUp("challenge-1", "signature-1")
 
         assertTrue(repository.reveal(FakeSecretsRepository.PATH, "token", 3) is Outcome.Success)
@@ -123,7 +167,7 @@ class RemoteSecretsRepositoryTest {
     @Test
     fun theDeviceEndpointsAreExposedDirectly() = runTest {
         val api = FakeApi()
-        val repository = RemoteSecretsRepository(api, FakeClock(), TestScope(testScheduler))
+        val repository = repository(api, TestScope(testScheduler))
 
         assertTrue(repository.device() is Outcome.Success)
         assertTrue(repository.deviceChallenge() is Outcome.Success)

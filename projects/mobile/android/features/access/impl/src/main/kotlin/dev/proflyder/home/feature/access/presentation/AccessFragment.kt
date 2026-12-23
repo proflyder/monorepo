@@ -13,8 +13,10 @@ import dev.proflyder.home.core.presentation.ScreenFragment
 import dev.proflyder.home.core.presentation.TextBinder
 import dev.proflyder.home.core.presentation.bindText
 import dev.proflyder.home.core.presentation.screenViewModel
+import dev.proflyder.home.core.ui.SecureScreen
 import dev.proflyder.home.core.ui.SensitiveClipboard
 import dev.proflyder.home.core.ui.StateDialogSlot
+import dev.proflyder.home.core.ui.hideFromCapture
 import dev.proflyder.home.core.ui.setVisible
 import dev.proflyder.home.core.ui.setupPullToRefresh
 import dev.proflyder.home.core.ui.userMessage
@@ -36,6 +38,10 @@ internal class AccessFragment :
     private var createdDialog: AlertDialog? = null
     private val clipboard by lazy {
         SensitiveClipboard.forProcess(requireContext(), getString(R.string.access_title))
+    }
+
+    override fun onScreenCreate(savedInstanceState: Bundle?) {
+        lifecycle.addObserver(SecureScreen(requireActivity().window))
     }
 
     override fun onViewReady(binding: FragmentAccessBinding, savedInstanceState: Bundle?) {
@@ -167,7 +173,9 @@ internal class AccessFragment :
             .setView(views.root)
             .setPositiveButton(R.string.access_created_done) { _, _ -> dispatch(AccessIntent.CreatedDismiss) }
             .setCancelable(false)
-            .show()
+            .create()
+            .also { it.hideFromCapture() }
+            .also { it.show() }
     }
 
     private fun copyToken(created: CreatedAccessState) {

@@ -156,14 +156,17 @@ internal data class SecretUpdateBody(val key: String, val value: String, val cas
 internal data class SecretRollbackBody(val version: Long, val cas: Long)
 
 internal interface SecretsHttpApi {
+    @Idempotent
     @DetailedServerErrors
     @GET("v1/secrets")
     suspend fun catalog(): Outcome<SecretCatalogDto>
 
+    @Idempotent
     @DetailedServerErrors
     @GET("v1/secrets/meta/{path}")
     suspend fun metadata(@Path(value = "path", encoded = true) path: String): Outcome<SecretMetadataDto>
 
+    @Idempotent
     @DetailedServerErrors
     @GET("v1/device")
     suspend fun device(): Outcome<SecretDeviceDto>

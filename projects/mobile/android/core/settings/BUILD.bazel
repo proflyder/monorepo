@@ -31,6 +31,8 @@ home_android_local_test(
     ],
     deps = [
         "//packages/kotlin/core",
+        "//projects/mobile/android/core/config",
+        "//projects/mobile/android/core/model",
         "@maven//:androidx_datastore_datastore_preferences",
         "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_android",
         "@maven//:junit_junit",
