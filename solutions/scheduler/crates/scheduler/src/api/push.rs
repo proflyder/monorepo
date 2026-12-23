@@ -307,7 +307,7 @@ mod tests {
             store: Arc::clone(&store),
             auth: Arc::new(AccessAuth::new(
                 cache.clone(),
-                home_secret::Token::new("service-token"),
+                home_secret::Secret::new("service-token"),
             )),
             cache,
         };

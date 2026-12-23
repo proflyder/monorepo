@@ -1,7 +1,7 @@
 use pulsar_clock::ClockMusicStyle;
 use pulsar_core::now_ms;
 use pulsar_esphome::{
-    ActionId, ApiEvent, BinarySensorId, ButtonId, EventId, LightState, NumberId, SelectId,
+    ActionId, ApiEvent, BinarySensorId, ButtonEvent, ButtonId, LightState, NumberId, SelectId,
     SensorId, SwitchId, TextId, TextSensorId, UpdateCommand, UpdateState,
 };
 use pulsar_hw::{Button, CaseColor, InputEvent, MusicStyle, Press, VoiceColor};
@@ -639,14 +639,11 @@ impl Controller {
                 let _ = self.persist_now();
             }
             InputEvent::Button(Button::Action, p) => {
-                self.deps.ha.fire_event(
-                    EventId::Button,
-                    if p == Press::Long {
-                        "action_long"
-                    } else {
-                        "action"
-                    },
-                );
+                self.deps.ha.fire_button(if p == Press::Long {
+                    ButtonEvent::ActionLong
+                } else {
+                    ButtonEvent::Action
+                });
                 if p == Press::Long {
                     return;
                 }
@@ -665,10 +662,11 @@ impl Controller {
             }
             InputEvent::Button(b, _) => {
                 let up = b == Button::VolumeUp;
-                self.deps.ha.fire_event(
-                    EventId::Button,
-                    if up { "volume_up" } else { "volume_down" },
-                );
+                self.deps.ha.fire_button(if up {
+                    ButtonEvent::VolumeUp
+                } else {
+                    ButtonEvent::VolumeDown
+                });
                 self.set_volume(
                     pulsar_core::volume::step_level(&self.model.volume, self.st.volume, up),
                     true,
@@ -734,9 +732,9 @@ impl Controller {
             .map_or("", |r| r.version().as_str())
     }
 
-    fn idle_for_update(&self) -> bool {
+    pub(super) fn idle_for_update(&self) -> bool {
         logic::idle_for_update(
-            self.session.phase(),
+            self.phase(),
             self.session.announcing(),
             self.timers_ha.ringing(),
             self.deps.player.state(Channel::Music),
@@ -789,6 +787,7 @@ impl Controller {
             self.install_failed();
             return;
         }
+        self.replaced_attempt = previous;
         self.entity.update_installing = true;
         self.deps.display.clock.set_updating(true);
         self.entity.update_progress = 0.0;
@@ -851,7 +850,7 @@ impl Controller {
                     Err(err) => {
                         error!("update to {version} failed: {err}");
                         if !err.fatal() {
-                            self.st.update_attempt.clear();
+                            self.st.update_attempt = std::mem::take(&mut self.replaced_attempt);
                             let _ = self.persist_now();
                         }
                         self.install_failed();

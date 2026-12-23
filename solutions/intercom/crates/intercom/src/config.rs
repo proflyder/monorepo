@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use home_config::parse_duration_seconds;
-use home_secret::{LoadError, Secret, Token};
+use home_config::{ConfigError as SecretError, parse_duration_seconds, secret_from};
+use home_secret::Secret;
 use thiserror::Error;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8099";
@@ -54,8 +54,8 @@ pub struct Config {
     pub phone: EndpointConfig,
     pub station: EndpointConfig,
     pub access_url: String,
-    pub service_token: Token,
-    pub station_token: Token,
+    pub service_token: Secret,
+    pub station_token: Secret,
     pub ring_timeout: Duration,
     pub connect_timeout: Duration,
     pub ended_retention: Duration,
@@ -252,27 +252,19 @@ fn endpoint_id(value: &str, key: &str) -> Result<String, ConfigError> {
 fn load_service_token(
     getenv: &dyn Fn(&str) -> Option<String>,
     read_file: &dyn Fn(&str) -> std::io::Result<Vec<u8>>,
-) -> Result<Token, ConfigError> {
-    let problem = match home_secret::load("INTERCOM_SERVICE_TOKEN", getenv, read_file) {
-        Ok(Some(token)) => return Ok(token),
-        Ok(None) => " is required",
-        Err(LoadError::Empty) => " is empty",
-        Err(LoadError::Read(_)) => ": cannot read file",
-    };
-    Err(ConfigError::Invalid(format!(
-        "INTERCOM_SERVICE_TOKEN_FILE{problem}"
-    )))
+) -> Result<Secret, ConfigError> {
+    secret_from("INTERCOM_SERVICE_TOKEN", getenv, read_file)
+        .map_err(|error| ConfigError::Invalid(error.to_string()))
 }
 
 fn load_station_token(
     getenv: &dyn Fn(&str) -> Option<String>,
     read_file: &dyn Fn(&str) -> std::io::Result<Vec<u8>>,
-) -> Result<Token, ConfigError> {
-    match home_secret::load("INTERCOM_STATION_TOKEN", getenv, read_file) {
-        Ok(Some(token)) => Ok(token),
-        Ok(None) | Err(LoadError::Empty) => Err(ConfigError::StationTokenRequired),
-        Err(LoadError::Read(_)) => Err(ConfigError::StationTokenFile),
-    }
+) -> Result<Secret, ConfigError> {
+    secret_from("INTERCOM_STATION_TOKEN", getenv, read_file).map_err(|error| match error {
+        SecretError::SecretFile { .. } => ConfigError::StationTokenFile,
+        _ => ConfigError::StationTokenRequired,
+    })
 }
 
 fn first(getenv: &dyn Fn(&str) -> Option<String>, keys: &[&str]) -> Option<String> {

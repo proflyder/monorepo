@@ -1,5 +1,3 @@
-mod probe;
-
 use axum::Json;
 use axum::Router;
 use axum::extract::Request;
@@ -15,8 +13,6 @@ use tokio_util::sync::CancellationToken;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::timeout::TimeoutLayer;
 use tracing::debug;
-
-pub use probe::{check_health, healthcheck, loopback_url};
 
 #[allow(clippy::unused_async)]
 pub async fn healthz() -> impl IntoResponse {

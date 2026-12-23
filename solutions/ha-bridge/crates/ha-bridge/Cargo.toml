@@ -31,6 +31,7 @@ home-app-auth = { path = "../../../../packages/rust/home-app-auth" }
 home-config = { path = "../../../../packages/rust/home-config" }
 home-ha = { path = "../../../../packages/rust/home-ha" }
 home-http = { path = "../../../../packages/rust/home-http" }
+home-probe = { path = "../../../../packages/rust/home-probe" }
 home-proto = { path = "../../../../packages/rust/home-proto" }
 home-runtime = { path = "../../../../packages/rust/home-runtime" }
 home-secret = { path = "../../../../packages/rust/home-secret" }

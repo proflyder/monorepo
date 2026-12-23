@@ -95,6 +95,7 @@ while IFS= read -r line; do
       printf '{"id":%s,"result":{"rateLimits":{"primary":{"usedPercent":12,"windowDurationMins":300},"secondary":{"usedPercent":40,"windowDurationMins":10080}}}}\n' "$id"
       ;;
     *'"method":"turn/interrupt"'*)
+      log "$line"
       printf '{"id":%s,"result":{}}\n' "$id"
       printf '{"method":"turn/completed","params":{"turn":{"id":"turn-%s","status":"interrupted"}}}\n' "$turns"
       resumed=resumed
@@ -102,9 +103,12 @@ while IFS= read -r line; do
     *'"method":"turn/start"'*)
       log "$line"
       turns=$((turns + 1))
+      case "$line" in
+        *late*) sleep 0.4 ;;
+      esac
       printf '{"id":%s,"result":{"turn":{"id":"turn-%s"}}}\n' "$id" "$turns"
       case "$line" in
-        *hold*)
+        *hold* | *late*)
           ;;
         *approval*)
           printf '{"id":"srv-1","method":"item/commandExecution/requestApproval","params":{"command":"ls"}}\n'

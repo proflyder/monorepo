@@ -66,6 +66,7 @@ dependencies = [
  "forced-ssh",
  "futures",
  "home-chat",
+ "home-secret",
  "home-tls",
  "http-body-util",
  "jiff 0.2.41",
@@ -1206,6 +1207,7 @@ dependencies = [
  "home-config",
  "home-contracttest",
  "home-http",
+ "home-probe",
  "home-runtime",
  "home-secret",
  "home-sqlite",
@@ -2044,6 +2046,7 @@ dependencies = [
  "home-contracttest",
  "home-ha",
  "home-http",
+ "home-probe",
  "home-proto",
  "home-runtime",
  "home-secret",
@@ -2304,6 +2307,7 @@ dependencies = [
  "clap",
  "flate2",
  "hex",
+ "home-config",
  "regex",
  "serde",
  "serde-saphyr",
@@ -2338,8 +2342,6 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "home-secret",
- "home-tls",
- "reqwest",
  "serde_json",
  "tokio",
  "tokio-util",
@@ -2354,6 +2356,16 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "rustix 1.1.6",
+ "tokio",
+]
+
+[[package]]
+name = "home-probe"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "home-tls",
+ "reqwest",
  "tokio",
 ]
 
@@ -2424,7 +2436,6 @@ name = "home-telemetry"
 version = "0.1.0"
 dependencies = [
  "time",
- "tokio",
  "tracing",
  "tracing-subscriber",
 ]
@@ -2758,6 +2769,7 @@ dependencies = [
  "home-app-auth",
  "home-config",
  "home-http",
+ "home-probe",
  "home-proto",
  "home-runtime",
  "home-secret",
@@ -3161,6 +3173,7 @@ dependencies = [
  "home-config",
  "home-contracttest",
  "home-http",
+ "home-probe",
  "home-runtime",
  "home-secret",
  "home-telegram",
@@ -4040,6 +4053,7 @@ dependencies = [
  "base64 0.23.1",
  "home-config",
  "home-http",
+ "home-probe",
  "home-runtime",
  "home-secret",
  "home-telemetry",
@@ -4390,12 +4404,10 @@ dependencies = [
  "home-actor",
  "home-linux",
  "pulsar-core",
- "pulsar-mdns",
  "socket2",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -4483,7 +4495,7 @@ name = "pulsar-deconz"
 version = "0.0.0"
 dependencies = [
  "home-linux",
- "libc",
+ "pulsar-core",
  "pulsar-zbhci",
  "pulsar-zigbee",
  "socket2",
@@ -4598,6 +4610,7 @@ version = "0.0.0"
 dependencies = [
  "bulb",
  "libc",
+ "pulsar-core",
  "socket2",
  "tracing",
 ]
@@ -4719,7 +4732,6 @@ name = "pulsar-zigbee"
 version = "0.0.0"
 dependencies = [
  "home-linux",
- "libc",
  "pulsar-core",
  "pulsar-deconz",
  "pulsar-zbhci",
@@ -5410,6 +5422,7 @@ dependencies = [
  "home-config",
  "home-contracttest",
  "home-http",
+ "home-probe",
  "home-proto",
  "home-runtime",
  "home-secret",
@@ -5524,6 +5537,7 @@ dependencies = [
  "home-app-auth",
  "home-config",
  "home-http",
+ "home-probe",
  "home-runtime",
  "home-secret",
  "home-telemetry",
@@ -7058,6 +7072,7 @@ dependencies = [
  "home-config",
  "home-contracttest",
  "home-http",
+ "home-probe",
  "home-runtime",
  "home-secret",
  "home-sqlite",

@@ -51,8 +51,15 @@ async fn attempt(client: &reqwest::Client, options: &SmokeOptions) -> Result<Out
     let status = response.status().as_u16();
     let body: Value =
         serde_json::from_str(&response.text().await.unwrap_or_default()).unwrap_or(Value::Null);
-    if body["agent_failure"]["kind"] == "rate_limited" {
-        return Ok(Outcome::Degraded(PROVIDER_QUOTA));
+    match body["agent_failure"]["kind"].as_str() {
+        Some("rate_limited") => return Ok(Outcome::Degraded(PROVIDER_QUOTA)),
+        Some(kind) => {
+            let message = body["agent_failure"]["message"]
+                .as_str()
+                .unwrap_or_default();
+            return Err(format!("completion: agent failure: {kind}: {message}"));
+        }
+        None => {}
     }
     if status != 200 {
         return Err(format!("completion: HTTP {status}"));
@@ -64,9 +71,6 @@ async fn attempt(client: &reqwest::Client, options: &SmokeOptions) -> Result<Out
         .to_owned();
     if reply.is_empty() {
         return Err("completion: empty reply".to_owned());
-    }
-    if reply.starts_with("The agent ") {
-        return Err(format!("completion: agent failure: {reply}"));
     }
     Ok(Outcome::Reply(reply))
 }

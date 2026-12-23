@@ -22,6 +22,7 @@ import dev.proflyder.home.feature.access.AccessRoutes
 import dev.proflyder.home.feature.assistant.AssistantPanelRoutes
 import dev.proflyder.home.feature.secrets.SecretsRoutes
 import dev.proflyder.home.feature.system.SystemHealthDestination
+import dev.proflyder.home.feature.system.SystemState
 import dev.proflyder.home.feature.system.impl.R
 import java.util.Date
 import kotlin.math.roundToInt
@@ -29,28 +30,35 @@ import kotlin.math.roundToInt
 internal class SystemRows(private val context: Context) {
     private val separator get() = context.getString(R.string.system_separator)
 
-    fun overview(snapshot: SystemSnapshot, links: SystemLinks = SystemLinks()): List<SystemRow> = buildList {
-        add(healthEntry(snapshot))
+    fun overview(state: SystemState, links: SystemLinks = SystemLinks()): List<SystemRow> = buildList {
+        if (state.error != null || !state.snapshot.isEmpty) add(healthEntry(state.snapshot.summary))
         if (links.access) add(accessCard())
         if (links.secrets) add(secretsCard())
         if (links.assistant) add(assistantCard())
     }
 
-    fun health(snapshot: SystemSnapshot): List<SystemRow> = buildList {
-        add(status(snapshot))
-        addAll(alerts(snapshot))
-        add(hostCard(snapshot.hosts))
-        add(guestsCard(snapshot.hosts))
-        add(clusterCard(snapshot.cluster))
-        add(devicesCard(snapshot.devices))
+    fun health(snapshot: SystemSnapshot): List<SystemRow> {
+        if (snapshot.isEmpty) return emptyList()
+        return listOf(status(snapshot.summary)) + alerts(snapshot.summary) + cards(snapshot)
     }
 
-    private fun healthEntry(snapshot: SystemSnapshot): SystemRow.Link = SystemRow.Link(
+    private fun cards(snapshot: SystemSnapshot): List<SystemRow> = listOf(
+        snapshot.hosts?.let(::hostCard) ?: missingCard(SystemSection.HOST, R.string.system_card_host),
+        snapshot.hosts?.let(::guestsCard) ?: missingCard(SystemSection.GUESTS, R.string.system_card_guests),
+        snapshot.cluster?.let(::clusterCard) ?: missingCard(SystemSection.CLUSTER, R.string.system_card_cluster),
+        snapshot.devices?.let(::devicesCard) ?: missingCard(SystemSection.DEVICES, R.string.system_card_devices),
+    )
+
+    private fun missingCard(section: SystemSection, title: Int): SystemRow.Card =
+        SystemRow.Card(section, HealthLevel.UNKNOWN, context.getString(title), context.getString(R.string.system_not_loaded))
+
+    private fun healthEntry(summary: SystemSummary?): SystemRow.Link = SystemRow.Link(
         key = "health",
         title = context.getString(R.string.system_health_title),
-        subtitle = join(context.getString(statusTitle(snapshot.summary.status)), alertsText(snapshot.summary)),
+        subtitle = summary?.let { join(context.getString(statusTitle(it.status)), alertsText(it)) }
+            ?: context.getString(R.string.system_not_loaded),
         route = Route.Screen(SystemHealthDestination),
-        level = snapshot.summary.status,
+        level = summary?.status ?: HealthLevel.UNKNOWN,
     )
 
     private fun assistantCard(): SystemRow.Link = SystemRow.Link(
@@ -75,14 +83,18 @@ internal class SystemRows(private val context: Context) {
     )
 
     fun detail(section: SystemSection, snapshot: SystemSnapshot): List<SystemRow> = when (section) {
-        SystemSection.HOST -> hostDetail(snapshot.hosts)
-        SystemSection.GUESTS -> guestsDetail(snapshot.hosts)
-        SystemSection.CLUSTER -> clusterDetail(snapshot.cluster)
-        SystemSection.DEVICES -> devicesDetail(snapshot.devices)
-    }
+        SystemSection.HOST -> snapshot.hosts?.let(::hostDetail)
+        SystemSection.GUESTS -> snapshot.hosts?.let(::guestsDetail)
+        SystemSection.CLUSTER -> snapshot.cluster?.let(::clusterDetail)
+        SystemSection.DEVICES -> snapshot.devices?.let(::devicesDetail)
+    }.orEmpty()
 
-    private fun status(snapshot: SystemSnapshot): SystemRow.Status {
-        val summary = snapshot.summary
+    private fun status(summary: SystemSummary?): SystemRow.Status {
+        summary ?: return SystemRow.Status(
+            HealthLevel.UNKNOWN,
+            context.getString(R.string.system_status_unknown),
+            context.getString(R.string.system_not_loaded),
+        )
         val time = DateFormat.getTimeFormat(context).format(Date(summary.generatedAtUnix * MILLIS))
         val subtitle = join(alertsText(summary), context.getString(R.string.system_updated_at, time))
         return SystemRow.Status(summary.status, context.getString(statusTitle(summary.status)), subtitle)
@@ -100,8 +112,8 @@ internal class SystemRows(private val context: Context) {
         else -> context.resources.getQuantityString(R.plurals.system_alert_count, summary.alerts.size, summary.alerts.size)
     }
 
-    private fun alerts(snapshot: SystemSnapshot): List<SystemRow> =
-        snapshot.summary.alerts.mapIndexed { index, alert -> alertRow(index, alert) }
+    private fun alerts(summary: SystemSummary?): List<SystemRow> =
+        summary?.alerts.orEmpty().mapIndexed { index, alert -> alertRow(index, alert) }
 
     private fun alertRow(index: Int, alert: SystemAlert): SystemRow.Item {
         val since = alert.startedAtUnix?.let { context.getString(R.string.system_since, dateTime(it)) }

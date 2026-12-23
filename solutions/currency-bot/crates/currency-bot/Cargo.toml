@@ -19,6 +19,7 @@ anyhow = { workspace = true }
 axum = { workspace = true }
 home-config = { path = "../../../../packages/rust/home-config" }
 home-http = { path = "../../../../packages/rust/home-http" }
+home-probe = { path = "../../../../packages/rust/home-probe" }
 home-runtime = { path = "../../../../packages/rust/home-runtime" }
 home-secret = { path = "../../../../packages/rust/home-secret" }
 home-sqlite = { path = "../../../../packages/rust/home-sqlite" }

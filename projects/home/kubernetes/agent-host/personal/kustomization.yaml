@@ -9,6 +9,8 @@ configMapGenerator:
     files:
       - values.yaml
     options:
+      labels:
+        reconcile.fluxcd.io/watch: Enabled
       disableNameSuffixHash: true
   - name: agent-host-personal-instance
     namespace: agent-host-personal

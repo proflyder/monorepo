@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use home_config::parse_go_duration;
-use home_secret::{LoadError, Token};
+use home_config::{ConfigError as SecretError, parse_go_duration, secret_from};
+use home_secret::Token;
 use thiserror::Error;
 
 pub const QUEUE_HOME: &str = "home";
@@ -232,10 +232,12 @@ pub(crate) fn token(
     read_file: &dyn Fn(&str) -> std::io::Result<Vec<u8>>,
     name: &'static str,
 ) -> Result<Option<Token>, ConfigError> {
-    home_secret::load(name, getenv, read_file).map_err(|error| match error {
-        LoadError::Read(_) => ConfigError::TokenFile { name },
-        LoadError::Empty => ConfigError::EmptyTokenFile { name },
-    })
+    match secret_from(name, getenv, read_file) {
+        Ok(secret) => Ok(Some(Token::new(secret.expose()))),
+        Err(SecretError::Missing { .. }) => Ok(None),
+        Err(SecretError::EmptySecret { .. }) => Err(ConfigError::EmptyTokenFile { name }),
+        Err(_) => Err(ConfigError::TokenFile { name }),
+    }
 }
 
 pub(crate) fn base_url(

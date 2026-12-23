@@ -9,8 +9,6 @@ publish.workspace = true
 [dependencies]
 axum = { workspace = true }
 home-secret = { path = "../home-secret" }
-home-tls = { path = "../home-tls" }
-reqwest = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }

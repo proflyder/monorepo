@@ -368,7 +368,7 @@ mod tests {
         };
         let auth = AccessAuth::new(
             home_app_auth::AccessCache::new(snapshot),
-            home_secret::Token::new(SYNC_TOKEN),
+            home_secret::Secret::new(SYNC_TOKEN),
         );
         let state = VpnState {
             store,

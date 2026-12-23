@@ -5,12 +5,13 @@ use axum::Router;
 use home_contracttest::{Options as ContractOptions, run};
 use home_secret::Token;
 use jiff::Timestamp;
+use tokio_util::sync::CancellationToken;
 
-use crate::api::{AlwaysReady, ApiState, NeverReady, StoreReadiness, api_router};
+use crate::api::{ApiState, Readiness, StoreReadiness, api_router};
 use crate::domain::clock::FixedClock;
 use crate::domain::model::{ExchangeRate, Rates, Record};
 use crate::metrics::Metrics;
-use crate::pipeline::{BoxFuture, MessageSender, Pipeline, RatesSource};
+use crate::pipeline::{BoxFuture, MessageSender, Pipeline, RatesSource, SendError};
 use crate::store::Store;
 use crate::testdata;
 
@@ -34,7 +35,7 @@ struct FakeSender {
 }
 
 impl MessageSender for FakeSender {
-    fn send<'a>(&'a self, chat_id: &'a str, text: &'a str) -> BoxFuture<'a, Result<(), String>> {
+    fn send<'a>(&'a self, chat_id: &'a str, text: &'a str) -> BoxFuture<'a, Result<(), SendError>> {
         Box::pin(async move {
             self.sent
                 .lock()
@@ -42,6 +43,14 @@ impl MessageSender for FakeSender {
                 .push((chat_id.to_owned(), text.to_owned()));
             Ok(())
         })
+    }
+}
+
+struct FixedReadiness(Result<(), String>);
+
+impl Readiness for FixedReadiness {
+    fn check(&self) -> BoxFuture<'static, Result<(), String>> {
+        Box::pin(std::future::ready(self.0.clone()))
     }
 }
 
@@ -94,37 +103,28 @@ fn filter_records() -> Vec<Record> {
 
 fn new_router(scenario: &str) -> Router {
     let store = Arc::new(Store::open_in_memory().expect("contract store"));
-    match scenario {
-        "api_history_shape" => {
-            for record in contract_records() {
-                store.save_record(&record).expect("seed");
+    let seeds = match scenario {
+        "api_history_shape" => contract_records(),
+        "api_history_filters" => filter_records(),
+        "api_latest" => vec![Record {
+            timestamp: "2026-10-31T12:00:00Z".parse().expect("time"),
+            rates: rate(509.8, 512.4, 6.21, 6.35),
+        }],
+        "api_delete_history" => (0..3)
+            .map(|offset| Record {
+                timestamp: Timestamp::from_second(1_793_448_000 + offset).expect("time"),
+                rates: rate(500.0, 501.0, 5.0, 5.1),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current().block_on(async {
+            for record in seeds {
+                store.save_record(&record).await.expect("seed");
             }
-        }
-        "api_history_filters" => {
-            for record in filter_records() {
-                store.save_record(&record).expect("seed");
-            }
-        }
-        "api_latest" => {
-            store
-                .save_record(&Record {
-                    timestamp: "2026-10-31T12:00:00Z".parse().expect("time"),
-                    rates: rate(509.8, 512.4, 6.21, 6.35),
-                })
-                .expect("seed");
-        }
-        "api_delete_history" => {
-            for offset in 0..3 {
-                store
-                    .save_record(&Record {
-                        timestamp: Timestamp::from_second(1_793_448_000 + offset).expect("time"),
-                        rates: rate(500.0, 501.0, 5.0, 5.1),
-                    })
-                    .expect("seed");
-            }
-        }
-        _ => {}
-    }
+        });
+    });
 
     let source: Result<Rates, String> = if scenario == "api_trigger_failure" {
         Err("parse exploded".to_owned())
@@ -145,11 +145,12 @@ fn new_router(scenario: &str) -> Router {
         sender: Arc::clone(&sender_trait),
         metrics: Arc::clone(&metrics),
         clock: Arc::clone(&clock),
+        stop: CancellationToken::new(),
     });
-    let readiness: Arc<dyn crate::api::Readiness> = if scenario == "api_ready_unavailable" {
-        Arc::new(NeverReady)
+    let readiness: Arc<dyn Readiness> = if scenario == "api_ready_unavailable" {
+        Arc::new(FixedReadiness(Err("database is unavailable".to_owned())))
     } else if scenario == "api_health" {
-        Arc::new(AlwaysReady)
+        Arc::new(FixedReadiness(Ok(())))
     } else {
         Arc::new(StoreReadiness::new(Arc::clone(&store)))
     };
@@ -176,5 +177,5 @@ async fn contract_fixtures() {
     let count = run(dir, new_router, ContractOptions::default())
         .await
         .expect("all currency-bot contract fixtures pass");
-    assert_eq!(count, 12);
+    assert_eq!(count, 13);
 }

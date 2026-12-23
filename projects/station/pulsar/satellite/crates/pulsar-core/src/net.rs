@@ -1,3 +1,4 @@
+use std::io;
 use std::net::Ipv4Addr;
 
 use crate::sys;
@@ -6,6 +7,13 @@ pub struct Iface {
     pub name: String,
     pub index: u32,
     pub addr: Ipv4Addr,
+}
+
+pub fn accept_exhausted(e: &io::Error) -> bool {
+    matches!(
+        e.raw_os_error(),
+        Some(libc::EMFILE | libc::ENFILE | libc::ENOBUFS | libc::ENOMEM)
+    )
 }
 
 pub fn best_interface() -> Option<Iface> {

@@ -91,30 +91,6 @@ impl PartialEq for Token {
 
 impl Eq for Token {}
 
-#[derive(Debug)]
-pub enum LoadError {
-    Read(io::Error),
-    Empty,
-}
-
-pub fn load(
-    name: &str,
-    getenv: &dyn Fn(&str) -> Option<String>,
-    read_file: &dyn Fn(&str) -> io::Result<Vec<u8>>,
-) -> Result<Option<Token>, LoadError> {
-    let trimmed = |raw: &str| {
-        let value = raw.trim();
-        (!value.is_empty()).then(|| value.to_owned())
-    };
-    let Some(path) = getenv(&format!("{name}_FILE")).as_deref().and_then(trimmed) else {
-        return Ok(getenv(name).as_deref().and_then(trimmed).map(Token::new));
-    };
-    let content = read_file(&path).map_err(LoadError::Read)?;
-    trimmed(&String::from_utf8_lossy(&content))
-        .map(|value| Some(Token::new(value)))
-        .ok_or(LoadError::Empty)
-}
-
 #[cfg(unix)]
 pub fn load_or_create<G>(path: &Path, generate: G) -> io::Result<Secret>
 where
@@ -348,43 +324,6 @@ mod tests {
         assert_ne!(before, after, "the old file was truncated in place");
         assert_eq!(fs::read_dir(&dir).expect("list").count(), 1);
         let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_secret_file_wins_over_the_variable() {
-        let env = |file: bool| {
-            move |key: &str| match key {
-                "TOKEN" => Some("direct".to_owned()),
-                "TOKEN_FILE" if file => Some("/run/token".to_owned()),
-                _ => None,
-            }
-        };
-        let value = |file, content: &'static [u8]| {
-            load("TOKEN", &env(file), &move |_| Ok(content.to_vec()))
-                .map(|token| token.map(|token| token.expose().to_owned()))
-        };
-        assert_eq!(
-            value(true, b" file \n").expect("file").as_deref(),
-            Some("file")
-        );
-        assert_eq!(
-            value(false, b"").expect("direct").as_deref(),
-            Some("direct")
-        );
-        assert!(matches!(value(true, b" \n"), Err(LoadError::Empty)));
-        assert!(matches!(
-            load(
-                "TOKEN",
-                &env(true),
-                &|_| Err(io::ErrorKind::NotFound.into())
-            ),
-            Err(LoadError::Read(_))
-        ));
-        assert!(
-            load("TOKEN", &|_| None, &|_| Ok(Vec::new()))
-                .expect("unset")
-                .is_none()
-        );
     }
 
     #[test]

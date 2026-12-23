@@ -10,6 +10,8 @@ DEPS = [
     "@crates//:zeroize",
 ]
 
+exports_files(["tests/golden/selftest_raw.txt"])
+
 rust_library(
     name = "esphome_proto",
     srcs = glob(["src/**/*.rs"]),

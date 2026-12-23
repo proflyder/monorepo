@@ -10,6 +10,17 @@ improvements; P3 is acceptance and new work.
       verifies that new scripts and rest commands appear. After the next merge
       that adds a script, check that it works without a manual `script.reload`.
 
+- [ ] **Remove the unused station deploy access.** `station-updater` replaced it
+      (decision 77). Owner, in this order: check that the HA token in
+      `ci/deploy-station` differs from the one in
+      `k8s/home-assistant/station-updater` (else issue a new one first); revoke
+      the certificate `ci-pulsar` with `vpncerts.py revoke … --pve …`; delete the
+      OpenBao role `deploy-station`, policy `ci-station` and path
+      `ci/deploy-station`; delete the GitHub Environment `Station` and
+      `infra/ci/github-environment`, `infra/vpn/clients/ci-pulsar`. Then remove
+      the role and policy from `openbao/configure.py` and the rows from
+      `SECRETS.md` and `SECURITY.md`.
+
 ## P2: infrastructure checks and improvements
 
 - [ ] **`pulsar-motion:stream_test` was flaky on CI.**
@@ -24,6 +35,14 @@ improvements; P3 is acceptance and new work.
 - [ ] **Built-in HA intents: live check.** #587 closed the Russian collisions for
       music, volume and timers in the templates. Say a few of those phrases to
       the speaker and check that our intents answer.
+- [ ] **Voice path leftovers.**
+      - `script.reload` from `ha-config-sync` during a ring stops `alarm_loop`,
+        and the alarm goes silent. The alarm guard should cover script reloads,
+        not only restarts.
+      - If the announce script call times out, the phrase can be spoken twice.
+      - HA does not report `announcing` for this player, so the idle check on
+        that state never matches.
+      - List item numbers in a streamed answer can be spoken.
 - [ ] **agent-host-personal: refused egress to `*.oaiusercontent.com`.** The log
       shows one burst at the start of a CLI session: seven regional hosts, all
       refused in the same millisecond. Turns succeed, so the allowlist stays
@@ -79,7 +98,8 @@ improvements; P3 is acceptance and new work.
 - [ ] **Acceptance of `v0.5.1020` (upstream `v0.6.2`).** Check the HA switches
       "Wake sound" and "Clock colon blink" (keys 42/43) and, live, «Рикардо,
       стоп» in a wake word dialogue (goes to HA) and from the button (cancels
-      locally). Rollback: `pulsar.prev` plus `ctl.sh reload`.
+      locally). Later releases are installed, so `pulsar.prev` is not the build
+      before this change; the rollback is a revert in `develop`.
 - [ ] **Pre-roll 256 ms.** The current build uses `PrerollRule::Fixed(8)`;
       the baseline was n=3 and the first syllable may be clipped. Next: a live
       check of «Рикардо, отмена», «который час», «сколько времени» and other

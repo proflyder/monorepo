@@ -10,13 +10,11 @@ home-actor = { path = "../../../../../../packages/rust/home-actor" }
 home-linux = { path = "../../../../../../packages/rust/home-linux" }
 
 pulsar-core = { path = "../pulsar-core" }
-pulsar-mdns = { path = "../pulsar-mdns" }
 
 socket2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

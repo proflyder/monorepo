@@ -19,15 +19,20 @@ deployment is described in
   - `buy` = highest five (best rate when you sell currency).
   The Telegram labels are **deliberately inverted** relative to the model:
   «Покупка» (purchase) prints `sell`, «Продажа» (sale) prints `buy`, as the
-  channel has always shown them. Every assistant tool keeps that mapping.
+  channel has always shown them. The alert lines and every assistant tool use
+  the same mapping.
   A non-2xx response or a body larger than 10 MiB fails the job instead of
   being parsed. A non-positive or non-finite rate is skipped by the threshold
   check, so a broken historical row cannot produce a `+Inf` alert.
 - **Alerts only.** The scheduled job does **not** broadcast rates. It sends a
-  message only when at least one threshold fires.
+  message only when at least one threshold fires. A failed fetch or a transient
+  Telegram error is retried after 10 and 60 seconds; manual requests are not
+  retried. If Telegram accepted a message but the answer was lost, the retry can
+  send it twice.
 - **Thresholds** are evaluated in this order: HOUR, DAY, WEEK, MONTH. Each
-  period compares against the newest stored record that is **at least** that
-  old (not the record closest to the cutoff).
+  period compares against the newest stored record that is at least that old,
+  with a tolerance of five minutes: a record gets the time when its fetch ended,
+  and that moment differs from hour to hour.
 
   | Period | Lookback | Warning | Critical | Re-alert band |
   |---|---|---|---|---|
@@ -50,7 +55,7 @@ deployment is described in
 - **Shared bot token.** The assistant long-polls the same bot, so this service
   must never call `setWebhook`, `deleteWebhook` or `getUpdates`: a webhook would
   silently stop the assistant's polling. `telegram::tests` fails the build if
-  any production source names those methods, and checks that a send hits only
+  any production code in `src` names those methods, and checks that a send hits only
   `sendMessage`.
 - **Time zone.** Schedules run in `TZ` (default `UTC`, any IANA zone).
 - **Manual trigger asymmetry (kept intentionally).** `POST /api/trigger`
@@ -99,7 +104,7 @@ There is no `.env` loader and no secret has a default. The retired
 | `GET` | `/api/history` | Bearer | Full history or a filtered range. |
 | `GET` | `/api/latest` | Bearer | Newest stored snapshot (`404` when empty). |
 | `DELETE` | `/api/history` | Bearer | Deletes all history (not `sent_alerts`). |
-| `POST` | `/api/trigger` | Bearer | Runs the pipeline in-process, always sends; `html` is the sent message. |
+| `POST` | `/api/trigger` | Bearer | Runs the pipeline in-process, always sends; `html` is the sent message. The optional JSON field `chatId` replaces the default chat; an invalid body gets `400`. |
 | `GET` | `/api/render` | Bearer | Fresh rates rendered as the channel message (`html`), nothing sent or stored. |
 
 Auth is `Authorization: Bearer <API_TOKEN>` with a constant-time comparison.
@@ -126,7 +131,7 @@ return `502 EXTERNAL_SERVICE_ERROR` with
 | Metric | Type | Labels |
 |---|---|---|
 | `currency_bot_rate` | gauge | `pair` (`USD_TO_KZT`, `RUB_TO_KZT`), `type` (`BUY`, `SELL`) |
-| `currency_bot_job_runs_total` | counter | `job` (`hourly`, `trigger`, `cleanup`) |
+| `currency_bot_job_runs_total` | counter | `job` (`hourly`, `trigger`, `render`, `cleanup`) |
 | `currency_bot_job_failures_total` | counter | `job` |
 | `currency_bot_parse_duration_seconds` | histogram | `job` |
 | `currency_bot_telegram_send_failures_total` | counter | — |

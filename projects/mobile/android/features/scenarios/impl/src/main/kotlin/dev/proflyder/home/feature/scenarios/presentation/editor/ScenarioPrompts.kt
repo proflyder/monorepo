@@ -2,9 +2,10 @@ package dev.proflyder.home.feature.scenarios.presentation.editor
 
 import dev.proflyder.home.core.model.ControlEntry
 import dev.proflyder.home.core.model.RemoteFailure
+import dev.proflyder.home.core.model.ScenarioStep
 
 internal sealed interface EntryPurpose {
-    data class Step(val target: EditTarget, val initialAction: String? = null, val paramsJson: String = "{}") : EntryPurpose
+    data class Step(val target: EditTarget, val origin: ScenarioStep.Catalog? = null) : EntryPurpose
 
     data object NewCondition : EntryPurpose
 

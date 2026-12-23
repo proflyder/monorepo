@@ -15,8 +15,17 @@ OpenBao OIDC, Environment `Station` approval); DECISIONS 77.
   waits for `installed_version == tag`, watches 90 s of stability and writes
   the motion allow list. It never downgrades.
 - Rollback is the station's own `supervise.sh` (`pulsar.prev`). When the
-  station rolls back or stays unavailable after an install, the version is
-  marked failed and not retried until the HA button is pressed.
+  station rolls back, does not take the version or stays unavailable after an
+  install, the version is marked failed and not retried until the HA button is
+  pressed. A later successful install removes failed versions that are not newer.
+- Only what Home Assistant reports about the station counts as a failure. If HA
+  itself does not answer, does not offer the tag or does not take the motion
+  allow list, the outcome is `unfinished` and the next tick goes on: with the
+  stability watch and the allow list when the version is already installed, with
+  a new install otherwise.
+- The last press of the HA button is learned from the first real timestamp after
+  a start; `unknown` and `unavailable` are ignored. The very first press of a new
+  button therefore only sets the baseline.
 - While the update entity is `unavailable` or `unknown` the tick is skipped
   (`station-unavailable`); nothing is installed or marked failed.
 - The failed set lives in `ConfigMap/station-updater-state` (key `failed`,
@@ -53,7 +62,8 @@ Inbound traffic: only `monitoring` to the metrics port 9120.
 `station_updater_install_failed_total`, `station_updater_installed_total`,
 `station_updater_failed_versions`, `station_updater_failed_version{tag}`,
 `station_updater_station_unavailable`, `station_updater_last_outcome{outcome}`.
-Alert `StationFirmwareInstallFailed` fires while the failed set is not empty.
+Alert `StationFirmwareInstallFailed` fires while the failed set is not empty,
+`StationFirmwareInstallUnfinished` after 30 minutes of `unfinished`.
 
 ## Notes to the code
 

@@ -7,6 +7,7 @@ data class AssistantDirectory(val defaultId: String, val instances: List<Assista
 data class AssistantChoice(
     val instances: List<AssistantInstance> = emptyList(),
     val selectedId: String? = null,
+    val defaultId: String? = null,
 ) {
     val switchable: Boolean get() = instances.size > 1
 

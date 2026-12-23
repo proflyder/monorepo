@@ -76,7 +76,7 @@ class Client:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description="Read the state and network parameters of a deCONZ server")
     ap.add_argument("--host", required=True)
     ap.add_argument("--port", type=int, required=True)
     args = ap.parse_args()

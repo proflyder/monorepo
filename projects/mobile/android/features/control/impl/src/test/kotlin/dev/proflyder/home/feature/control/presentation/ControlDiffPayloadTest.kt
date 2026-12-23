@@ -52,7 +52,6 @@ class ControlDiffPayloadTest {
     fun eachItemKindHasItsOwnViewType() {
         val items = listOf(
             ControlItem.Header("room:Office", "Office"),
-            ControlItem.Scenario(entry().copy(kind = ControlKind.SCENARIO), busy = false),
             device(),
             ControlItem.Hub(emptyList(), emptyMap(), 0),
             ControlItem.Filters(emptyList(), ControlFilter.All),

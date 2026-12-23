@@ -27,6 +27,7 @@ spec:
             absent(home_vzdump_last_backup_timestamp_seconds{vmid="100"})
             or absent(home_vzdump_last_backup_timestamp_seconds{vmid="101"})
             or absent(home_vzdump_last_backup_timestamp_seconds{vmid="102"})
+            or absent(home_vzdump_last_backup_timestamp_seconds{vmid="103"})
           for: 1h
           labels:
             severity: warning

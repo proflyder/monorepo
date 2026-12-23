@@ -10,7 +10,6 @@ import dev.proflyder.home.core.testing.ScheduleFixtures.schedule
 import dev.proflyder.home.feature.alarms.impl.databinding.FragmentAlarmsUpcomingBinding
 import dev.proflyder.home.feature.alarms.impl.databinding.ItemAlarmsUpcomingBinding
 import java.io.File
-import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
@@ -42,12 +41,18 @@ class UpcomingAlarmsScreenshotTest {
         val rows = listOf(binding.alarmsUpcomingFirst, binding.alarmsUpcomingSecond, binding.alarmsUpcomingThird)
             .map { UpcomingAlarmRow(ItemAlarmsUpcomingBinding.bind(it), texts) { } }
         val alarms = listOf(
-            UpcomingAlarm(schedule("ring", hour = 21, label = "Подъём").copy(activeOccurrenceUnix = now - 30), ringing = true),
-            UpcomingAlarm(schedule("work", hour = 7, label = "Работа", repeat = RepeatKind.WEEKDAYS).copy(nextDueUnix = now + 36_000), ringing = false),
+            UpcomingAlarm(schedule("ring", hour = 21, label = "Подъём").copy(activeOccurrenceUnix = now - 30), AlarmPhase.RINGING),
+            UpcomingAlarm(schedule("work", hour = 7, label = "Работа", repeat = RepeatKind.WEEKDAYS).copy(nextDueUnix = now + 36_000), AlarmPhase.IDLE),
+            UpcomingAlarm(
+                schedule("nap", hour = 21, label = "Сон").copy(activeOccurrenceUnix = now - 60, activeUntilUnix = now + 900, snoozeUntilUnix = now + 540),
+                AlarmPhase.SNOOZED,
+            ),
         )
         binding.root.visibility = View.VISIBLE
-        rows.forEachIndexed { index, row -> row.bind(alarms.getOrNull(index), now, Instant.ofEpochSecond(now)) }
-        assertEquals(View.GONE, binding.alarmsUpcomingThird.visibility)
+        rows.forEachIndexed { index, row -> row.bind(alarms.getOrNull(index), now) }
+        val snoozed = ItemAlarmsUpcomingBinding.bind(binding.alarmsUpcomingThird)
+        assertEquals("сегодня 21:09 · Сон", snoozed.alarmsUpcomingTitle.text.toString())
+        assertEquals("Отложен", snoozed.alarmsUpcomingDetail.text.toString())
         val ringing = ItemAlarmsUpcomingBinding.bind(binding.alarmsUpcomingFirst)
         assertTrue(ringing.alarmsUpcomingTitle.text.endsWith("Подъём"))
         assertEquals("Звонит", ringing.alarmsUpcomingDetail.text.toString())
@@ -58,7 +63,7 @@ class UpcomingAlarmsScreenshotTest {
             com.google.android.material.color.MaterialColors.getColor(next.root, androidx.appcompat.R.attr.colorPrimary),
             next.alarmsUpcomingDetail.currentTextColor,
         )
-        savePng(binding.root, name, 411, 200)
+        savePng(binding.root, name, 411, 290)
         assertNotNull(binding.alarmsUpcomingFirst.foreground)
     }
 

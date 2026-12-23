@@ -18,6 +18,7 @@ class ReminderEditorDraftCodecTest {
             enabled = false,
         )
         assertEquals(draft, ReminderEditorDraftCodec.fromMap(ReminderEditorDraftCodec.toMap(draft)))
+        assertEquals(true, ReminderEditorDraftCodec.fromMap(ReminderEditorDraftCodec.toMap(draft) - "reminder_date_picked")?.datePicked)
     }
 
     @Test

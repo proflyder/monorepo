@@ -72,7 +72,6 @@ internal data class ChatTimeline(
         }
         return copy(
             messages = replaced.sortedBy { it.seq },
-            cursor = maxOf(cursor, message.version),
             tools = if (message.isAnswering()) tools else tools - message.id,
         ).dropDelivered()
     }
@@ -80,7 +79,7 @@ internal data class ChatTimeline(
     fun accept(sent: ChatSent): ChatTimeline = upsert(sent.message).upsert(sent.reply)
 
     fun apply(event: ChatEvent): ChatTimeline = when (event) {
-        is ChatEvent.Upsert -> upsert(event.message)
+        is ChatEvent.Upsert -> upsert(event.message).copy(cursor = maxOf(cursor, event.message.version))
         is ChatEvent.Delta -> appendDelta(event)
         is ChatEvent.Tool -> withTool(event)
         is ChatEvent.HeaderChanged -> copy(header = event.header)

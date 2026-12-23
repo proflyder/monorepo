@@ -112,5 +112,5 @@ whether a phone is enrolled.
 - NetworkPolicy: ingress from Traefik, mcp-gateway and the node
   (port-forward); egress to OpenBao `:8200`, scheduler `:8098`, phone-push
   `:8095`, DNS `:53`. No internet.
-- Rollback: revert the `SECRETS_GATEWAY_IMAGE` pins commit or `flux suspend`
-  `app-secrets-gateway`. The device key stays in OpenBao.
+- Rollback: a revert commit in `develop`; emergency path with a pin
+  (`SECRETS_GATEWAY_IMAGE`): [`../flux/README.md`](../flux/README.md#rollback). The device key stays in OpenBao.

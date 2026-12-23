@@ -39,7 +39,7 @@
           "new_rate": 483.84
         }
       ],
-      "text": "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>487.20</code> ₸\n💸 Продажа: <code>485.50</code> ₸\n\n🇷🇺 <b>RUB → KZT</b>\n💵 Покупка: <code>4.92</code> ₸\n💸 Продажа: <code>4.85</code> ₸\n\n━━━━━━━━\n⚠️ <b>ПРЕДУПРЕЖДЕНИЯ</b>\n\n📈 🇺🇸 <b>USD → KZT</b> (продажа) вырос на <code>0.80%</code> за час\n   <code>480.00</code> ₸ → <code>483.84</code> ₸\n\n"
+      "text": "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>487.20</code> ₸\n💸 Продажа: <code>485.50</code> ₸\n\n🇷🇺 <b>RUB → KZT</b>\n💵 Покупка: <code>4.92</code> ₸\n💸 Продажа: <code>4.85</code> ₸\n\n━━━━━━━━\n⚠️ <b>ПРЕДУПРЕЖДЕНИЯ</b>\n\n📈 🇺🇸 <b>USD → KZT</b> (покупка) вырос на <code>0.80%</code> за час\n   <code>480.00</code> ₸ → <code>483.84</code> ₸\n\n"
     },
     {
       "name": "buy_label_inverted",
@@ -65,7 +65,7 @@
           "new_rate": 485.76
         }
       ],
-      "text": "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>487.20</code> ₸\n💸 Продажа: <code>485.50</code> ₸\n\n🇷🇺 <b>RUB → KZT</b>\n💵 Покупка: <code>4.92</code> ₸\n💸 Продажа: <code>4.85</code> ₸\n\n━━━━━━━━\n⚠️ <b>ПРЕДУПРЕЖДЕНИЯ</b>\n\n📈 🇺🇸 <b>USD → KZT</b> (покупка) вырос на <code>1.20%</code> за сутки\n   <code>480.00</code> ₸ → <code>485.76</code> ₸\n\n"
+      "text": "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>487.20</code> ₸\n💸 Продажа: <code>485.50</code> ₸\n\n🇷🇺 <b>RUB → KZT</b>\n💵 Покупка: <code>4.92</code> ₸\n💸 Продажа: <code>4.85</code> ₸\n\n━━━━━━━━\n⚠️ <b>ПРЕДУПРЕЖДЕНИЯ</b>\n\n📈 🇺🇸 <b>USD → KZT</b> (продажа) вырос на <code>1.20%</code> за сутки\n   <code>480.00</code> ₸ → <code>485.76</code> ₸\n\n"
     },
     {
       "name": "critical_down",
@@ -91,7 +91,7 @@
           "new_rate": 487.5
         }
       ],
-      "text": "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>487.20</code> ₸\n💸 Продажа: <code>485.50</code> ₸\n\n🇷🇺 <b>RUB → KZT</b>\n💵 Покупка: <code>4.92</code> ₸\n💸 Продажа: <code>4.85</code> ₸\n\n━━━━━━━━\n🚨 <b>КРИТИЧЕСКИЕ ИЗМЕНЕНИЯ</b>\n\n📉 🇺🇸 <b>USD → KZT</b> (продажа) упал на <code>2.50%</code> за сутки\n   <code>500.00</code> ₸ → <code>487.50</code> ₸\n\n"
+      "text": "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>487.20</code> ₸\n💸 Продажа: <code>485.50</code> ₸\n\n🇷🇺 <b>RUB → KZT</b>\n💵 Покупка: <code>4.92</code> ₸\n💸 Продажа: <code>4.85</code> ₸\n\n━━━━━━━━\n🚨 <b>КРИТИЧЕСКИЕ ИЗМЕНЕНИЯ</b>\n\n📉 🇺🇸 <b>USD → KZT</b> (покупка) упал на <code>2.50%</code> за сутки\n   <code>500.00</code> ₸ → <code>487.50</code> ₸\n\n"
     },
     {
       "name": "warnings_before_critical",
@@ -127,7 +127,7 @@
           "new_rate": 483.84
         }
       ],
-      "text": "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>487.20</code> ₸\n💸 Продажа: <code>485.50</code> ₸\n\n🇷🇺 <b>RUB → KZT</b>\n💵 Покупка: <code>4.92</code> ₸\n💸 Продажа: <code>4.85</code> ₸\n\n━━━━━━━━\n⚠️ <b>ПРЕДУПРЕЖДЕНИЯ</b>\n\n📈 🇺🇸 <b>USD → KZT</b> (продажа) вырос на <code>0.80%</code> за час\n   <code>480.00</code> ₸ → <code>483.84</code> ₸\n\n\n━━━━━━━━\n🚨 <b>КРИТИЧЕСКИЕ ИЗМЕНЕНИЯ</b>\n\n📉 🇺🇸 <b>USD → KZT</b> (продажа) упал на <code>2.50%</code> за сутки\n   <code>500.00</code> ₸ → <code>487.50</code> ₸\n\n"
+      "text": "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>487.20</code> ₸\n💸 Продажа: <code>485.50</code> ₸\n\n🇷🇺 <b>RUB → KZT</b>\n💵 Покупка: <code>4.92</code> ₸\n💸 Продажа: <code>4.85</code> ₸\n\n━━━━━━━━\n⚠️ <b>ПРЕДУПРЕЖДЕНИЯ</b>\n\n📈 🇺🇸 <b>USD → KZT</b> (покупка) вырос на <code>0.80%</code> за час\n   <code>480.00</code> ₸ → <code>483.84</code> ₸\n\n\n━━━━━━━━\n🚨 <b>КРИТИЧЕСКИЕ ИЗМЕНЕНИЯ</b>\n\n📉 🇺🇸 <b>USD → KZT</b> (покупка) упал на <code>2.50%</code> за сутки\n   <code>500.00</code> ₸ → <code>487.50</code> ₸\n\n"
     },
     {
       "name": "all_periods",
@@ -183,7 +183,7 @@
           "new_rate": 5.155
         }
       ],
-      "text": "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>487.20</code> ₸\n💸 Продажа: <code>485.50</code> ₸\n\n🇷🇺 <b>RUB → KZT</b>\n💵 Покупка: <code>4.92</code> ₸\n💸 Продажа: <code>4.85</code> ₸\n\n━━━━━━━━\n⚠️ <b>ПРЕДУПРЕЖДЕНИЯ</b>\n\n📈 🇺🇸 <b>USD → KZT</b> (продажа) вырос на <code>0.80%</code> за час\n   <code>480.00</code> ₸ → <code>483.84</code> ₸\n\n📈 🇺🇸 <b>USD → KZT</b> (продажа) вырос на <code>1.20%</code> за сутки\n   <code>480.00</code> ₸ → <code>485.76</code> ₸\n\n📉 🇷🇺 <b>RUB → KZT</b> (покупка) упал на <code>2.10%</code> за неделю\n   <code>5.00</code> ₸ → <code>4.89</code> ₸\n\n📈 🇷🇺 <b>RUB → KZT</b> (продажа) вырос на <code>3.10%</code> за месяц\n   <code>5.00</code> ₸ → <code>5.16</code> ₸\n\n"
+      "text": "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>487.20</code> ₸\n💸 Продажа: <code>485.50</code> ₸\n\n🇷🇺 <b>RUB → KZT</b>\n💵 Покупка: <code>4.92</code> ₸\n💸 Продажа: <code>4.85</code> ₸\n\n━━━━━━━━\n⚠️ <b>ПРЕДУПРЕЖДЕНИЯ</b>\n\n📈 🇺🇸 <b>USD → KZT</b> (покупка) вырос на <code>0.80%</code> за час\n   <code>480.00</code> ₸ → <code>483.84</code> ₸\n\n📈 🇺🇸 <b>USD → KZT</b> (покупка) вырос на <code>1.20%</code> за сутки\n   <code>480.00</code> ₸ → <code>485.76</code> ₸\n\n📉 🇷🇺 <b>RUB → KZT</b> (продажа) упал на <code>2.10%</code> за неделю\n   <code>5.00</code> ₸ → <code>4.89</code> ₸\n\n📈 🇷🇺 <b>RUB → KZT</b> (покупка) вырос на <code>3.10%</code> за месяц\n   <code>5.00</code> ₸ → <code>5.16</code> ₸\n\n"
     },
     {
       "name": "x5_rates_and_change",
@@ -219,7 +219,7 @@
           "new_rate": 2.595
         }
       ],
-      "text": "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>2.67</code> ₸\n💸 Продажа: <code>1.00</code> ₸\n\n🇷🇺 <b>RUB → KZT</b>\n💵 Покупка: <code>480.00</code> ₸\n💸 Продажа: <code>0.12</code> ₸\n\n━━━━━━━━\n⚠️ <b>ПРЕДУПРЕЖДЕНИЯ</b>\n\n📈 🇺🇸 <b>USD → KZT</b> (продажа) вырос на <code>0.81%</code> за час\n   <code>1.00</code> ₸ → <code>1.01</code> ₸\n\n\n━━━━━━━━\n🚨 <b>КРИТИЧЕСКИЕ ИЗМЕНЕНИЯ</b>\n\n📉 🇷🇺 <b>RUB → KZT</b> (покупка) упал на <code>2.67%</code> за месяц\n   <code>2.67</code> ₸ → <code>2.60</code> ₸\n\n"
+      "text": "💱 <b>Курсы валют на kurs.kz</b>\n\n🇺🇸 <b>USD → KZT</b>\n💵 Покупка: <code>2.67</code> ₸\n💸 Продажа: <code>1.00</code> ₸\n\n🇷🇺 <b>RUB → KZT</b>\n💵 Покупка: <code>480.00</code> ₸\n💸 Продажа: <code>0.12</code> ₸\n\n━━━━━━━━\n⚠️ <b>ПРЕДУПРЕЖДЕНИЯ</b>\n\n📈 🇺🇸 <b>USD → KZT</b> (покупка) вырос на <code>0.81%</code> за час\n   <code>1.00</code> ₸ → <code>1.01</code> ₸\n\n\n━━━━━━━━\n🚨 <b>КРИТИЧЕСКИЕ ИЗМЕНЕНИЯ</b>\n\n📉 🇷🇺 <b>RUB → KZT</b> (продажа) упал на <code>2.67%</code> за месяц\n   <code>2.67</code> ₸ → <code>2.60</code> ₸\n\n"
     }
   ]
 }

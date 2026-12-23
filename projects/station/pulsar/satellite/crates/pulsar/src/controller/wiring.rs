@@ -50,7 +50,6 @@ fn playback_spec(model: &DeviceProfile) -> pulsar_alsa::PlaybackSpec {
         pcm: playback.pcm,
         gates: pulsar_alsa::OutputGates {
             amp_enable_paths: playback.amp_enable_paths,
-            spk_mute_ctl: playback.spk_mute_ctl,
         },
     }
 }
@@ -526,7 +525,12 @@ pub struct Wired {
 pub async fn wire(model: &'static DeviceProfile, state_path: PathBuf) -> Result<Wired, StartError> {
     let mut boot = Boot::load(model, state_path)?;
     pulsar_metrics::init(VERSION, model.identity.model_name);
-    pulsar_metrics::start_http(boot.ports.metrics);
+    let motion_access = pulsar_motion::SharedAccess::new(super::motion_access_choice(
+        std::env::var(pulsar_motion::ALLOW_ENV).ok().as_deref(),
+        &boot.store.motion_allow,
+    ));
+    let metrics_access = motion_access.clone();
+    pulsar_metrics::start_http(boot.ports.metrics, move |peer| metrics_access.permits(peer));
     let lux_rx = boot.open_sensor();
     let api_listener = pulsar_esphome::bind(boot.ports.api).map_err(StartError::Api)?;
     let bt_probe = boot.probe_bluetooth().await;
@@ -539,10 +543,6 @@ pub async fn wire(model: &'static DeviceProfile, state_path: PathBuf) -> Result<
     let (input, input_rx) = boot.start_input();
     let (frontend, frontend_rx) = boot.start_frontend();
     let (call, call_rx) = start_call(model);
-    let motion_access = pulsar_motion::SharedAccess::new(super::motion_access_choice(
-        std::env::var(pulsar_motion::ALLOW_ENV).ok().as_deref(),
-        &boot.store.motion_allow,
-    ));
     let sendspin = boot.start_sendspin(&motion_access);
     let mdns = boot.advertise(&api, sendspin.is_some());
     let radio = boot.start_radio(&updater, mdns.as_ref());

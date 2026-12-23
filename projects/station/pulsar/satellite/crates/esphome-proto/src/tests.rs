@@ -545,10 +545,14 @@ fn table_keys_are_unique_and_cover_1_to_49_except_retired_48() {
 
 #[test]
 fn typed_ids_map_to_table_entries() {
-    fn check<T: Copy>(ids: &[T], key: impl Fn(T) -> EntityKey, tag: EntityKindTag) {
+    fn check<T: Copy>(
+        ids: &[T],
+        key: impl Fn(T) -> EntityKey,
+        is_kind: impl Fn(EntityKind) -> bool,
+    ) {
         for &id in ids {
             let def = find(key(id)).unwrap_or_else(|| panic!("нет записи для {:?}", key(id)));
-            assert_eq!(def.kind.tag(), tag, "ключ {:?}", key(id));
+            assert!(is_kind(def.kind), "ключ {:?}", key(id));
         }
     }
     check(
@@ -567,18 +571,14 @@ fn typed_ids_map_to_table_entries() {
             SwitchId::Bluetooth,
         ],
         SwitchId::key,
-        EntityKindTag::Switch,
+        |k| matches!(k, EntityKind::Switch { .. }),
     );
-    check(
-        &[SensorId::Illuminance],
-        SensorId::key,
-        EntityKindTag::Sensor,
-    );
-    check(
-        &[BinarySensorId::HwMicMute],
-        BinarySensorId::key,
-        EntityKindTag::BinarySensor,
-    );
+    check(&[SensorId::Illuminance], SensorId::key, |k| {
+        matches!(k, EntityKind::Sensor { .. })
+    });
+    check(&[BinarySensorId::HwMicMute], BinarySensorId::key, |k| {
+        matches!(k, EntityKind::BinarySensor { .. })
+    });
     check(
         &[
             NumberId::ClockBrightness,
@@ -589,9 +589,11 @@ fn typed_ids_map_to_table_entries() {
             NumberId::MicGain,
         ],
         NumberId::key,
-        EntityKindTag::Number,
+        |k| matches!(k, EntityKind::Number { .. }),
     );
-    check(&[TextId::ClockText], TextId::key, EntityKindTag::Text);
+    check(&[TextId::ClockText], TextId::key, |k| {
+        matches!(k, EntityKind::Text { .. })
+    });
     check(
         &[
             SelectId::ClockFace,
@@ -602,7 +604,7 @@ fn typed_ids_map_to_table_entries() {
             SelectId::VoiceColor,
         ],
         SelectId::key,
-        EntityKindTag::Select,
+        |k| matches!(k, EntityKind::Select { .. }),
     );
     check(
         &[
@@ -612,13 +614,15 @@ fn typed_ids_map_to_table_entries() {
             ButtonId::WakeMissed,
         ],
         ButtonId::key,
-        EntityKindTag::Button,
+        |k| matches!(k, EntityKind::Button { .. }),
     );
-    check(&[EventId::Button], EventId::key, EntityKindTag::Event);
+    check(&[EventId::Button], EventId::key, |k| {
+        matches!(k, EntityKind::Event { .. })
+    });
     check(
         &[TextSensorId::Zigbee, TextSensorId::Bluetooth],
         TextSensorId::key,
-        EntityKindTag::TextSensor,
+        |k| matches!(k, EntityKind::TextSensor { .. }),
     );
     check(
         &[
@@ -628,7 +632,7 @@ fn typed_ids_map_to_table_entries() {
             ActionId::Bluetooth,
         ],
         ActionId::key,
-        EntityKindTag::Action,
+        |k| matches!(k, EntityKind::Action { .. }),
     );
     let mut keys = vec![
         SwitchId::Microphones.key(),
@@ -685,8 +689,8 @@ fn replay_order_covers_every_replayable_entity() {
     assert_eq!(before, replay.len(), "REPLAY_ORDER повторяет ключи");
     for def in ENTITIES {
         if !matches!(
-            def.kind.tag(),
-            EntityKindTag::Event | EntityKindTag::Button | EntityKindTag::Action
+            def.kind,
+            EntityKind::Event { .. } | EntityKind::Button { .. } | EntityKind::Action { .. }
         ) {
             assert!(
                 REPLAY_ORDER.contains(&def.key),
@@ -776,7 +780,6 @@ fn noise_handshake_and_data() {
     assert_eq!(bodies.len(), 2);
     assert_eq!(bodies[0], format!("\x01{NAME}\0{MAC}\0").as_bytes());
 
-    assert!(s.handshake_done());
     client.finish(&bodies[1]).unwrap();
 
     let mut scratch = Vec::new();

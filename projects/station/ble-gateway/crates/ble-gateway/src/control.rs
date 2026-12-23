@@ -16,7 +16,6 @@ use crate::gateway::Gateway;
 
 #[derive(Serialize)]
 struct StatusBody {
-    bluetooth: bool,
     manual: bool,
     status: String,
     wifi: String,
@@ -27,8 +26,6 @@ pub fn router(gateway: Arc<Gateway>, token: Token) -> Router {
         .route("/status", get(status_response))
         .route("/gateway/on", post(gateway_on))
         .route("/gateway/off", post(gateway_off))
-        .route("/bluetooth/on", post(bluetooth_on))
-        .route("/bluetooth/off", post(bluetooth_off))
         .with_state(gateway);
     home_http::with_bearer(router, token)
 }
@@ -60,12 +57,9 @@ macro_rules! action {
 }
 action!(gateway_on, open_manual);
 action!(gateway_off, close_manual);
-action!(bluetooth_on, enable_bluetooth);
-action!(bluetooth_off, disable_bluetooth);
 
 async fn status_response(State(gateway): State<Arc<Gateway>>) -> Json<StatusBody> {
     Json(StatusBody {
-        bluetooth: gateway.bluetooth.is_on(),
         manual: gateway.is_manual(),
         status: gateway.status().to_string(),
         wifi: gateway.wpa.state().await,
@@ -150,7 +144,6 @@ mod tests {
         );
         let body = status.split("\r\n\r\n").nth(1).expect("body");
         let json: serde_json::Value = serde_json::from_str(body).expect("JSON status");
-        assert_eq!(json["bluetooth"], false);
         assert_eq!(json["manual"], false);
         assert_eq!(json["status"], "IDLE");
         assert_eq!(json["wifi"], "COMPLETED");
@@ -167,28 +160,8 @@ mod tests {
         let gateway_off = request(address, "POST", "/gateway/off", Some(&auth)).await;
         assert!(gateway_off.contains("\"manual\":false"), "{gateway_off}");
 
-        assert!(
-            request(address, "GET", "/bluetooth/on", Some(&auth))
-                .await
-                .starts_with("HTTP/1.1 405")
-        );
-        assert!(
-            request(address, "GET", "/bluetooth/off", Some(&auth))
-                .await
-                .starts_with("HTTP/1.1 405")
-        );
         let missing = request(address, "GET", "/nope", Some(&auth)).await;
         assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
-        shutdown.cancel();
-    }
-
-    #[tokio::test]
-    async fn bluetooth_routes_are_idempotent_when_already_in_that_state() {
-        let (_context, address, shutdown) = start("http-bluetooth").await;
-        let auth = format!("Bearer {TOKEN}");
-        let off = request(address, "POST", "/bluetooth/off", Some(&auth)).await;
-        assert!(off.starts_with("HTTP/1.1 200"), "{off}");
-        assert!(off.contains("\"bluetooth\":false"), "{off}");
         shutdown.cancel();
     }
 }

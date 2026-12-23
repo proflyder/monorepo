@@ -72,11 +72,14 @@ class ChatItemsTest {
         assertEquals(ChatLink(ChatRoute.LEGACY_SESSION_ID, "m_7"), ChatRoute.parse("chat/message/m_7"))
         assertEquals(ChatLink("s_1", "m_7"), ChatRoute.parse("chat/session/s_1/message/m_7"))
         assertEquals(ChatLink("s_1", null), ChatRoute.parse("chat/session/s_1"))
+        assertEquals(ChatLink("s_1", "m_7", "work"), ChatRoute.parse("chat/session/s_1/message/m_7?instance=work"))
+        assertEquals(ChatLink("s_1", null, "work"), ChatRoute.parse(ChatRoute.session("s_1", "work")))
         assertEquals(null, ChatRoute.parse("chat"))
-        assertTrue(ChatRoute.isChat("chat/message/m_7"))
-        ChatFocus.request("m_7")
-        assertEquals("m_7", ChatFocus.take())
-        assertEquals(null, ChatFocus.take())
+        ChatFocus.request(ChatLink("s_1", "m_7"))
+        assertEquals(null, ChatFocus.peek("s_2"))
+        assertEquals("m_7", ChatFocus.peek("s_1"))
+        ChatFocus.clear()
+        assertEquals(null, ChatFocus.peek("s_1"))
     }
 
     @Test

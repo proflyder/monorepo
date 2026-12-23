@@ -67,6 +67,21 @@ class OptimisticDeviceStateTest {
         assertFalse(state.isPending(station.id))
     }
 
+    @Test
+    fun anAdjustOfALampThatIsOnIsMetOnlyByTheNewLight() {
+        val controls = LightControls(brightness = true, colorTemp = true, color = true, brightnessPct = 10, kelvin = 2700, hue = 2, saturation = 80)
+        val on = lamp.copy(power = PowerState.ON, light = controls)
+        fun met(adjust: LightAdjust, light: LightControls): Boolean =
+            Expectation(power = PowerState.ON, adjust = adjust).satisfiedBy(on.copy(light = light))
+        assertFalse(met(LightAdjust(brightnessPct = 70), controls))
+        assertTrue(met(LightAdjust(brightnessPct = 70), controls.copy(brightnessPct = 69)))
+        assertFalse(met(LightAdjust(kelvin = 4000), controls))
+        assertTrue(met(LightAdjust(kelvin = 4000), controls.copy(kelvin = 4032)))
+        assertFalse(met(LightAdjust(hue = 120, saturation = 80), controls))
+        assertTrue(met(LightAdjust(hue = 359, saturation = 80), controls))
+        assertTrue(met(LightAdjust(hue = 200, saturation = 0), controls.copy(saturation = 0)))
+    }
+
     private companion object {
         const val NANOS_PER_MILLI = 1_000_000L
         const val TTL_NANOS = 15_000L * NANOS_PER_MILLI

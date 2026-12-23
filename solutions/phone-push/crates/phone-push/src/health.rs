@@ -18,7 +18,13 @@ async fn health() -> Json<Value> {
 }
 
 pub async fn run_healthcheck() -> ExitCode {
-    home_http::healthcheck(Config::load().map(|config| config.listen)).await
+    home_probe::exit_code(check().await)
+}
+
+async fn check() -> Result<(), String> {
+    let config = Config::load().map_err(|error| format!("configuration: {error}"))?;
+    let url = home_probe::loopback_url(&config.listen)?;
+    home_probe::probe(&format!("{url}/healthz"), home_probe::TIMEOUT).await
 }
 
 #[cfg(test)]

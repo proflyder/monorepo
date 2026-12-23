@@ -4,6 +4,7 @@ import dev.proflyder.home.core.presentation.bindSwitch
 import dev.proflyder.home.core.presentation.bindText
 import dev.proflyder.home.core.designsystem.R as DesignR
 import android.os.Bundle
+import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.presentation.ScreenFragment
 import dev.proflyder.home.core.presentation.EditorStatus
 import dev.proflyder.home.core.ui.injectedViewModels
@@ -37,14 +38,18 @@ internal class ReminderEditorFragment :
         render({ it.hour to it.minute }) { (hour, minute) -> binding.reminderEditorTime.text = ReminderFormat.timeLabel(hour, minute) }
         render(ReminderEditorUiState::editing) { binding.reminderEditorDelete.setVisible(it) }
         render(ReminderEditorUiState::status, ::renderStatus)
+        render({ it.status.error to it.conflict }) { (failure, conflict) -> renderError(failure, conflict) }
     }
 
     private fun renderStatus(status: EditorStatus) = with(binding) {
         reminderEditorSave.isEnabled = status.idle
         reminderEditorDelete.isEnabled = status.idle
         reminderEditorProgress.setVisible(status.busy)
-        reminderEditorError.setVisible(status.error != null)
-        reminderEditorError.text = status.error?.userMessage(requireContext())
+    }
+
+    private fun renderError(failure: RemoteFailure?, conflict: Boolean) = with(binding) {
+        reminderEditorError.setVisible(failure != null)
+        reminderEditorError.text = if (conflict) getString(R.string.reminders_editor_conflict) else failure?.userMessage(requireContext())
     }
 
     override fun onEvent(event: ReminderEditorEvent) {

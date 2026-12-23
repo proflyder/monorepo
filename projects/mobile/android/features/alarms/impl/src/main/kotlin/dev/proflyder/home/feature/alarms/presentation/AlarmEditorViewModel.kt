@@ -14,10 +14,13 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.take
 import dev.proflyder.home.core.config.ConnectionSettingsStore
 import dev.proflyder.home.core.model.Outcome
+import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.RepeatKind
 import dev.proflyder.home.core.model.Schedule
 import dev.proflyder.home.core.model.ScheduleKind
 import dev.proflyder.home.core.model.WallTime
+import dev.proflyder.home.core.model.isNotFound
+import dev.proflyder.home.core.model.isRevisionConflict
 import dev.proflyder.home.core.presentation.EditorDraftCodec
 import dev.proflyder.home.core.presentation.EditorDraftSession
 import dev.proflyder.home.core.presentation.EditorStatus
@@ -41,22 +44,26 @@ import dev.zacsweers.metro.ClassKey
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
+import dev.proflyder.home.feature.alarms.nextAlarmDate
 import dev.proflyder.home.feature.alarms.nextTrigger
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.LocalDateTime
+import java.time.LocalTime
 
 internal data class AlarmEditorUiState(
     val existing: Schedule? = null,
     val label: String = "",
-    val hour: Int = defaultAlarmTime(LocalDateTime.now()).hour,
-    val minute: Int = defaultAlarmTime(LocalDateTime.now()).minute,
+    val hour: Int,
+    val minute: Int,
     val repeat: RepeatKind = RepeatKind.ONCE,
     val weekdays: Set<Int> = emptySet(),
     val enabled: Boolean = true,
-    val onceDate: LocalDate? = LocalDate.now(),
+    val onceDate: LocalDate? = null,
+    val datePicked: Boolean = false,
     val status: EditorStatus = EditorStatus(),
+    val conflict: Boolean = false,
     val editing: Boolean = false,
 )
 
@@ -97,26 +104,27 @@ internal class AlarmEditorViewModel(
     private val saveAlarm: SaveAlarm,
     private val session: AlarmDraftSession,
     private val defaultLabel: String,
-    alarmId: String?,
+    private val alarmId: String?,
+    private val rearm: Boolean = false,
     private val now: () -> Instant = Instant::now,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) : StateViewModel<AlarmEditorUiState, AlarmEditorIntent, AlarmEditorEvent>(
-    session.restored?.toUiState() ?: AlarmEditorUiState(editing = alarmId != null),
+    session.restored?.toUiState() ?: newAlarm(LocalDateTime.ofInstant(now(), zone())).copy(editing = alarmId != null),
 ) {
     init {
         session.restored?.takeIf { it.existingId == null }?.let { session.adoptRestoredCreate(it.toAlarmDraft()) }
         session.pendingCompletion?.let { emit(AlarmEditorEvent.Completed(noticeFor(it, created = null), countdown())) }
-        start(alarmId)
+        start()
     }
 
     override fun handle(intent: AlarmEditorIntent) {
         when (intent) {
             is AlarmEditorIntent.SetLabel -> edit { copy(label = intent.value) }
-            is AlarmEditorIntent.SetTime -> edit { copy(hour = intent.hour, minute = intent.minute) }
-            is AlarmEditorIntent.QuickOffset -> edit { withQuickOffset(LocalDateTime.now(), intent.minutes) }
-            is AlarmEditorIntent.SetRepeat -> edit { withRepeat(intent.repeat, intent.days) }
+            is AlarmEditorIntent.SetTime -> edit { withTime(localNow(), intent.hour, intent.minute) }
+            is AlarmEditorIntent.QuickOffset -> edit { withQuickOffset(localNow(), intent.minutes) }
+            is AlarmEditorIntent.SetRepeat -> edit { withRepeat(localNow(), intent.repeat, intent.days) }
             is AlarmEditorIntent.SetEnabled -> edit { copy(enabled = intent.value) }
-            is AlarmEditorIntent.SetDate -> edit { copy(onceDate = intent.value) }
+            is AlarmEditorIntent.SetDate -> edit { copy(onceDate = intent.value, datePicked = true) }
             AlarmEditorIntent.Save -> save()
             AlarmEditorIntent.CompletionShown -> {
                 session.consumeCompletion()
@@ -130,17 +138,38 @@ internal class AlarmEditorViewModel(
         val state = currentState
         when (intent) {
             AlarmEditorIntent.PickTime -> emit(AlarmEditorEvent.PickTime(state.hour, state.minute))
-            AlarmEditorIntent.PickDate -> emit(AlarmEditorEvent.PickDate(state.onceDate ?: LocalDate.now()))
+            AlarmEditorIntent.PickDate -> emit(AlarmEditorEvent.PickDate(state.onceDate ?: localNow().toLocalDate()))
             AlarmEditorIntent.PickRepeat -> emit(AlarmEditorEvent.PickRepeat(state.repeat, state.weekdays))
             else -> Unit
         }
     }
 
-    private fun start(alarmId: String?) {
-        if (session.restored != null) return
-        if (alarmId == null) return session.persist(currentState.toEditorDraft())
-        closeWhenRemoved(alarmId)
-        repository[alarmId]?.let(::loaded) ?: fetch(alarmId)
+    private fun localNow(): LocalDateTime = LocalDateTime.ofInstant(now(), zone())
+
+    private fun start() {
+        val restored = session.restored
+        val id = alarmId ?: restored?.existingId
+        when {
+            id == null -> session.persist(currentState.toEditorDraft())
+            session.pendingCompletion == null -> follow(id, restored != null)
+        }
+    }
+
+    private fun follow(id: String, restored: Boolean) {
+        closeWhenRemoved(id)
+        val known = repository[id]
+        when {
+            restored && known == null -> confirmExists(id)
+            restored -> Unit
+            known != null -> loaded(known)
+            else -> fetch(id)
+        }
+    }
+
+    private fun confirmExists(id: String) {
+        launch {
+            if (repository.load(id).failureOrNull()?.isNotFound() == true) emit(AlarmEditorEvent.OpenRoute(Route.Back))
+        }
     }
 
     private fun fetch(alarmId: String) {
@@ -163,7 +192,7 @@ internal class AlarmEditorViewModel(
     }
 
     private fun loaded(alarm: Schedule) {
-        updateState { alarm.toUiState() }
+        updateState { alarm.toUiState().let { if (rearm) it.rearmed(localNow()) else it } }
         session.persist(currentState.toEditorDraft())
     }
 
@@ -176,15 +205,28 @@ internal class AlarmEditorViewModel(
         val current = currentState
         if (current.status.saving) return
         val draft = current.toAlarmDraft()
-        updateState { copy(status = status.savingStarted()) }
+        updateState { copy(status = status.savingStarted(), conflict = false) }
         launch { submit(current.existing, draft) }
     }
 
     private suspend fun submit(existing: Schedule?, draft: AlarmDraft) {
-        val result = session.submit(draft.takeIf { existing == null }) { key -> saveAlarm(existing, draft, key, defaultLabel) }
+        val result = session.submit(draft.takeIf { existing == null }) { key ->
+            saveAlarm(existing, draft, key, defaultLabel, localNow())
+        }
+        val conflict = result.failureOrNull()?.takeIf { it.isRevisionConflict() }
+        if (conflict != null && existing != null) return adoptLatest(existing.id, conflict)
         val created = (result as? Outcome.Success)?.value?.id?.takeIf { existing == null }
         if (result is Outcome.Success) updateState { copy(existing = result.value) }
         finish(result, AlarmEditorCompletion.SAVED, created)
+    }
+
+    private suspend fun adoptLatest(id: String, conflict: RemoteFailure) {
+        val latest = repository.load(id)
+        if (latest.failureOrNull()?.isNotFound() == true) emit(AlarmEditorEvent.OpenRoute(Route.Back))
+        updateState {
+            copy(existing = latest.getOrNull() ?: existing, status = status.settled(conflict), conflict = latest is Outcome.Success)
+        }
+        session.persist(currentState.toEditorDraft())
     }
 
     private fun finish(result: Outcome<*>, completion: AlarmEditorCompletion, created: String? = null) {
@@ -215,16 +257,19 @@ class AlarmEditorViewModelSource internal constructor(
     private val settings: ConnectionSettingsStore,
     private val context: Context,
 ) : SavedStateViewModelFactory {
-    override fun create(savedState: SavedStateHandle): ViewModel = scope.viewModel { graph -> build(graph, savedState) }
+    override fun create(savedState: SavedStateHandle): ViewModel = scope.viewModel { graph ->
+        build(graph, savedState, savedState.destination(AlarmEditorDestination))
+    }
 
-    private fun build(graph: AlarmsGraph, savedState: SavedStateHandle) = AlarmEditorViewModel(
+    private fun build(graph: AlarmsGraph, savedState: SavedStateHandle, destination: AlarmEditorDestination?) = AlarmEditorViewModel(
         repository = graph.repository,
         saveAlarm = graph.saveAlarm,
         session = EditorDraftSession(savedState, KEY_PREFIX, AlarmDraftCodec, AlarmEditorCompletion.entries) {
             settings.config.value.endpoint?.baseUrl().orEmpty()
         },
         defaultLabel = context.getString(R.string.alarms_label_default),
-        alarmId = savedState.destination(AlarmEditorDestination)?.alarmId,
+        alarmId = destination?.alarmId,
+        rearm = destination?.rearm == true,
     )
 
     private companion object {
@@ -232,12 +277,26 @@ class AlarmEditorViewModelSource internal constructor(
     }
 }
 
-internal fun AlarmEditorUiState.withQuickOffset(now: LocalDateTime, offsetMinutes: Int): AlarmEditorUiState {
-    val time = quickOffsetTime(now, offsetMinutes)
-    return copy(hour = time.hour, minute = time.minute)
+internal fun newAlarm(now: LocalDateTime): AlarmEditorUiState {
+    val start = defaultAlarmTime(now)
+    return AlarmEditorUiState(hour = start.hour, minute = start.minute, onceDate = start.toLocalDate())
 }
 
-internal fun AlarmEditorUiState.withRepeat(repeat: RepeatKind, days: Set<Int>): AlarmEditorUiState {
+internal fun AlarmEditorUiState.withTime(now: LocalDateTime, hour: Int, minute: Int): AlarmEditorUiState {
+    val next = nextAlarmDate(now, LocalTime.of(hour, minute))
+    return copy(hour = hour, minute = minute, onceDate = if (repeat == RepeatKind.ONCE && !datePicked) next else onceDate)
+}
+
+internal fun AlarmEditorUiState.rearmed(now: LocalDateTime): AlarmEditorUiState =
+    copy(enabled = true, onceDate = nextAlarmDate(now, LocalTime.of(hour, minute)), datePicked = false)
+
+internal fun AlarmEditorUiState.withQuickOffset(now: LocalDateTime, offsetMinutes: Int): AlarmEditorUiState {
+    val start = quickOffsetTime(now, offsetMinutes)
+    val timed = copy(hour = start.hour, minute = start.minute)
+    return if (repeat == RepeatKind.ONCE) timed.copy(onceDate = start.toLocalDate(), datePicked = false) else timed
+}
+
+internal fun AlarmEditorUiState.withRepeat(now: LocalDateTime, repeat: RepeatKind, days: Set<Int>): AlarmEditorUiState {
     val normalized = if (repeat == RepeatKind.CUSTOM) AlarmRepeatRules.presetFor(days) else repeat
     val chosenDays = when (normalized) {
         RepeatKind.CUSTOM -> days
@@ -246,7 +305,8 @@ internal fun AlarmEditorUiState.withRepeat(repeat: RepeatKind, days: Set<Int>): 
     return copy(
         repeat = normalized,
         weekdays = chosenDays,
-        onceDate = if (normalized == RepeatKind.ONCE) onceDate ?: LocalDate.now() else null,
+        onceDate = if (normalized == RepeatKind.ONCE) onceDate ?: nextAlarmDate(now, LocalTime.of(hour, minute)) else null,
+        datePicked = datePicked && normalized == RepeatKind.ONCE && onceDate != null,
     )
 }
 
@@ -270,6 +330,7 @@ internal fun AlarmEditorUiState.toEditorDraft(): AlarmEditorDraft = AlarmEditorD
     weekdays = weekdays.sorted(),
     enabled = enabled,
     onceDate = onceDate,
+    datePicked = datePicked,
 )
 
 internal fun AlarmEditorDraft.toAlarmDraft(): AlarmDraft = toUiState().toAlarmDraft()
@@ -283,6 +344,7 @@ internal fun Schedule.toUiState(): AlarmEditorUiState = AlarmEditorUiState(
     weekdays = weekdays.toSet(),
     enabled = enabled,
     onceDate = if (repeat == RepeatKind.ONCE) runCatching { LocalDate.parse(onceDate) }.getOrNull() else null,
+    datePicked = repeat == RepeatKind.ONCE,
     editing = true,
 )
 
@@ -295,6 +357,7 @@ internal fun AlarmEditorDraft.toUiState(): AlarmEditorUiState = AlarmEditorUiSta
     weekdays = weekdays.toSet(),
     enabled = enabled,
     onceDate = onceDate,
+    datePicked = datePicked,
     editing = existingId != null,
 )
 

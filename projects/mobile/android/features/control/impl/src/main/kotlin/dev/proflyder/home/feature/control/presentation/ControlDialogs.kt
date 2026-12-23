@@ -29,6 +29,11 @@ internal class ControlDialogs(
         ).also { it.show() }
     }
 
+    fun render(entries: List<ControlEntry>) {
+        lightSheet?.render(entries)
+        volumeSheet?.render(entries)
+    }
+
     fun openSpeak(entry: ControlEntry) {
         speakDialog?.dismiss()
         speakDialog = SpeakDialog(context()) { command(DeviceCommand.Speak(entry, it)) }.also { it.show() }

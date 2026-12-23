@@ -22,7 +22,7 @@ service works is in its module README.
 | Guest | Resources | OS | Address | Role |
 |---|---|---|---|---|
 | VM `100 haos` | 2 vCPU / 4 GiB / 32 GiB | HAOS `18.4`, HA Core `2026.11.0` | `.28` | the only HA runtime |
-| VM `101 lab-k3s` | 8 vCPU / 12 GiB / 200 GiB | Ubuntu 24.04, K3s | `.27` | apps, startup order 1 |
+| VM `101 lab-k3s` | 8 vCPU / 12 GiB / 200 GiB | Ubuntu 24.04, K3s | `.27` | apps, startup order 2 |
 | CT `102 vpn` | 1 vCPU / 512 MiB / 4 GiB | Debian 13, unprivileged | `.29` | ocserv + WireGuard |
 | CT `103 bb` | 2 vCPU / 2 GiB / 16 GiB | Debian 13, unprivileged | `.30` | bb server, onboot `order=3` |
 
@@ -100,7 +100,7 @@ service works is in its module README.
 - A merge into `develop` runs `deploy-home`: job `images` builds and publishes
   `1.0.<N>` tags, Flux image automation commits digests to `deploy/home-apps`,
   Flux applies workloads from `develop`. CI has no inbound access to K3s;
-  rollback is a revert of the pins commit or `flux suspend`.
+  rollback is a revert commit in `develop`.
 - Images live in GHCR by digest (`ghcr.io/proflyder/<name>@sha256:…`), built by
   Bazel `rules_oci`/`rules_rust` (static musl, distroless).
 - CI computes native unit versions (Pulsar, logon provider;

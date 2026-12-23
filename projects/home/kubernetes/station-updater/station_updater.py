@@ -34,6 +34,10 @@ class UpdateError(Exception):
     pass
 
 
+class StationFailure(UpdateError):
+    pass
+
+
 def log(event: str, **fields) -> None:
     record = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "event": event, **fields}
     print(json.dumps(record, sort_keys=True), flush=True)
@@ -312,6 +316,7 @@ class Updater:
     clock: object = time.monotonic
     sleep: object = time.sleep
     failed: set[str] = field(default_factory=set)
+    unfinished: str | None = None
     button_seen: str | None = None
     metrics: Metrics = field(default_factory=Metrics)
 
@@ -374,12 +379,21 @@ class Updater:
             log("install-call-restarting", error=str(error))
 
     def wait_installed(self, tag: str) -> None:
+        seen = (None, None)
+
         def check():
+            nonlocal seen
+            seen = (None, None)
             state = self.ha.state(self.settings.entity)
             seen = (entity_state(state), installed_version(state))
             return seen[0] != "unavailable" and seen[1] == tag, seen
 
-        self._wait(self.settings.install_timeout, check, f"station did not report {tag} installed")
+        try:
+            self._wait(self.settings.install_timeout, check, f"station did not report {tag} installed")
+        except UpdateError as error:
+            if seen[0] == "unavailable" or seen[1] is not None:
+                raise StationFailure(str(error)) from None
+            raise
 
     def watch_stability(self, tag: str) -> None:
         deadline = self.clock() + self.settings.stability
@@ -389,19 +403,24 @@ class Updater:
             try:
                 state = self.ha.state(self.settings.entity)
             except UpdateError:
-                state = {"state": "unavailable"}
+                if now >= deadline:
+                    raise
+                unavailable_since = None
+                self.sleep(min(self.settings.poll / 6, deadline - now))
+                continue
             if entity_state(state) == "unavailable":
                 unavailable_since = now if unavailable_since is None else unavailable_since
             else:
                 unavailable_since = None
                 current = installed_version(state)
                 if current is not None and current != tag:
-                    raise UpdateError(f"station rolled back to {current} after installing {tag}")
+                    raise StationFailure(f"station rolled back to {current} after installing {tag}")
             if unavailable_since is not None and now - unavailable_since > self.settings.unavailable_tolerance:
-                raise UpdateError(f"station stayed unavailable after installing {tag}")
-            if now >= deadline:
+                raise StationFailure(f"station stayed unavailable after installing {tag}")
+            if now >= deadline and unavailable_since is None:
                 return
-            self.sleep(min(self.settings.poll / 6, max(0.0, deadline - now)))
+            self.sleep(self.settings.poll / 6 if now >= deadline
+                       else min(self.settings.poll / 6, deadline - now))
 
     def apply_motion_allow(self) -> None:
         entity = pick_motion_entity(self.ha.device_entities(self.settings.entity))
@@ -420,15 +439,19 @@ class Updater:
 
         self._wait(self.settings.motion_timeout, check, f"{entity} did not take the motion allow list")
 
-    def install(self, tag: str, before: str | None) -> bool:
-        log("install-start", tag=tag, installed=before)
+    def install(self, tag: str, before: str | None) -> str:
+        resumed = self.unfinished == tag and before == tag
+        log("install-resume" if resumed else "install-start", tag=tag, installed=before)
+        self.unfinished = tag
         try:
-            self.wait_offer(tag)
-            self.start_install()
-            self.wait_installed(tag)
+            if not resumed:
+                self.wait_offer(tag)
+                self.start_install()
+                self.wait_installed(tag)
             self.watch_stability(tag)
             self.apply_motion_allow()
-        except UpdateError as error:
+        except StationFailure as error:
+            self.unfinished = None
             self.failed.add(tag)
             self.metrics.count("install_failed_total")
             self.save_failed()
@@ -438,10 +461,21 @@ class Updater:
                 after = None
             log("install-failed", tag=tag, error=str(error), installed=after,
                 rolled_back=after is not None and after != tag)
-            return False
+            return "failed"
+        except UpdateError as error:
+            log("install-unfinished", tag=tag, error=str(error))
+            return "unfinished"
+        self.unfinished = None
         self.metrics.count("installed_total")
+        self.forget_older_failures(tag)
         log("install-done", tag=tag, previous=before)
-        return True
+        return "installed"
+
+    def forget_older_failures(self, tag: str) -> None:
+        newer = {item for item in self.failed if parse_version(item) > parse_version(tag)}
+        if newer != self.failed:
+            self.failed = newer
+            self.save_failed()
 
     def check_button(self, now_iso: str) -> bool:
         if not self.settings.button:
@@ -451,10 +485,10 @@ class Updater:
         except UpdateError as error:
             log("button-unreadable", error=str(error))
             return False
+        if pressed in OFFLINE_STATES or pressed == self.button_seen:
+            return False
         if self.button_seen is None:
             self.button_seen = pressed
-            return False
-        if pressed == self.button_seen or pressed in ("unknown", "unavailable"):
             return False
         self.button_seen = pressed
         self.failed.clear()
@@ -476,8 +510,8 @@ class Updater:
             return "station-unavailable"
         installed = installed_version(state)
         action = decide(desired, installed, self.failed)
-        if action == "install":
-            return "installed" if self.install(desired, installed) else "failed"
+        if action == "install" or (action == "up-to-date" and self.unfinished == desired):
+            return self.install(desired, installed)
         return action
 
     def run(self) -> None:

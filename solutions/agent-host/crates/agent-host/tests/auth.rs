@@ -25,7 +25,8 @@ fn stream_config(state: &Path, program: &Path) -> InstanceConfig {
 instance: work
 state_dir: {state}
 cli:
-  args: [[\"--strict-mcp\", \"--mcp-config\", \"{{mcp_config}}\"], [\"--model\", \"{{model}}\"], [\"--instance\", \"{{instance}}\"]]
+  args: [[\"--strict-mcp\", \"--mcp-config\", \"{{mcp_config}}\"], [\"--model\", \"{{model}}\"], [\"--instance\", \"{{instance}}\"], [\"--allow\", \"{{allowed_tools}}\"], [\"--disallow\", \"{{denied_tools}}\"], [\"--system-file\", \"{{system_prompt_file}}\"]]
+mcp_env_dir: {state}/mcp-env
 persona_file: persona.md
 mcp_servers:
   home:
@@ -54,6 +55,7 @@ runner:
     credentials_file: {state}/cli/creds.json
   process:
     program: {program}
+    default_deny_tools: [shell]
     env_passthrough: [HOME_TOKEN]
     env:
       HOME: {state}/home
@@ -70,9 +72,16 @@ runner:
 async fn cli_runs_the_agent_with_the_turn_environment_and_channel_mcp_config() {
     let dir = tempfile::tempdir().unwrap();
     let state = std::fs::canonicalize(dir.path()).unwrap();
-    let config = stream_config(
+    let mut config = stream_config(
         &state,
         &script("FAKE_INTERACTIVE_CLI", "fake-interactive-cli.sh"),
+    );
+    std::fs::create_dir_all(state.join("mcp-env")).unwrap();
+    std::fs::write(state.join("mcp-env/TRACKER_TOKEN"), "tracker-secret").unwrap();
+    assert!(
+        agent_host::base::load_secrets(&mut config)
+            .unwrap()
+            .is_empty()
     );
     let output = agent_host::cli::command(&config, None, Some("screen-256color"))
         .await
@@ -96,7 +105,13 @@ async fn cli_runs_the_agent_with_the_turn_environment_and_channel_mcp_config() {
             "--mcp-config",
             mcp_config.to_str().unwrap(),
             "--instance",
-            "work"
+            "work",
+            "--allow",
+            "mcp__home__*",
+            "--disallow",
+            "shell",
+            "--system-file",
+            state.join("prompts/app.md").to_str().unwrap()
         ]
     );
     for expected in [
@@ -104,6 +119,7 @@ async fn cli_runs_the_agent_with_the_turn_environment_and_channel_mcp_config() {
         format!("env:CLI_CONFIG={}/cli", state.display()),
         "env:HTTPS_PROXY=http://127.0.0.1:3128".to_owned(),
         "env:TERM=screen-256color".to_owned(),
+        "env:TRACKER_TOKEN=tracker-secret".to_owned(),
     ] {
         assert!(lines.contains(&expected.as_str()), "{expected} in {text}");
     }
@@ -117,6 +133,13 @@ async fn cli_runs_the_agent_with_the_turn_environment_and_channel_mcp_config() {
     assert_eq!(
         written["mcpServers"]["home"]["headers"]["Authorization"],
         "Bearer ${HOME_TOKEN}"
+    );
+    let login = agent_host::process::login_command(config.process().unwrap(), &[], &state);
+    assert!(
+        login
+            .as_std()
+            .get_envs()
+            .all(|(name, _)| name != "TRACKER_TOKEN")
     );
 }
 
@@ -140,6 +163,12 @@ async fn cli_rejects_an_unknown_channel_and_bypass_arguments() {
         program = program.display(),
     );
     assert!(InstanceConfig::parse(&bypass, &instance_dir()).is_err());
+    let unknown = bypass.replace("--dangerously-skip-permissions", "{denied_tool}");
+    let error = InstanceConfig::parse(&unknown, &instance_dir()).unwrap_err();
+    assert!(
+        error.to_string().contains("unknown variable {denied_tool}"),
+        "{error}"
+    );
 }
 
 async fn collect_until_prompt(

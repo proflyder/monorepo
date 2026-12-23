@@ -5,7 +5,7 @@ import org.junit.runners.Suite
 
 @RunWith(Suite::class)
 @Suite.SuiteClasses(
-    AlarmCardModeTest::class,
+    AlarmPhaseTest::class,
     AlarmSelectionActionsTest::class,
     AlarmSelectionAnimationTest::class,
     AlarmEditorDefaultsTest::class,

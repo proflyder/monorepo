@@ -728,7 +728,7 @@ mod tests {
         let cache = home_app_auth::AccessCache::new(snapshot);
         let auth = Arc::new(AccessAuth::new(
             cache,
-            home_secret::Token::new("service-token"),
+            home_secret::Secret::new("service-token"),
         ));
         let state = NotificationState {
             store,

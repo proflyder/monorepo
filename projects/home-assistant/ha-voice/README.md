@@ -119,13 +119,14 @@ Left to built-ins:
 ## Station control
 
 - HTTP control on the station at `0.0.0.0:8099`, `Authorization: Bearer
-  <control-token>`; endpoints `GET /status`, `POST /gateway/on|off`,
-  `POST /bluetooth/on|off`.
+  <control-token>`; endpoints `GET /status`, `POST /gateway/on|off`.
 - The token is `/data/quasar/ble-gateway/control-token` (0600) on the station
   and `station_control_bearer` (the full `Bearer ...`) in HA `secrets.yaml`.
-- Bluetooth on enables the A2DP receiver for 90 seconds; discoverable
-  Bluetooth can knock out Wi-Fi/HA on the combo chip. `Station-Gateway` stays
-  the emergency channel. Gateway on/off controls a manual 15-minute BLE window.
+- The Bluetooth phrases switch Pulsar's "Bluetooth speaker" entity
+  (`switch.spalnia_iandeks_stantsiia_midi_bluetooth_speaker`). It stays on until it is
+  switched off; a new phone can pair for two minutes. Discoverable Bluetooth can
+  knock out Wi-Fi/HA on the combo chip. `Station-Gateway` stays the emergency
+  channel. Gateway on/off controls a manual 15-minute BLE window.
 
 Fill the secret without printing the token:
 

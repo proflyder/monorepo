@@ -41,6 +41,7 @@ pub const NAMES: &[&str] = &[
     "pulsar_wake_labels_total",
     "pulsar_wake_score",
     "pulsar_wake_threshold",
+    "pulsar_wake_detector_failed",
     "pulsar_wake_model_info",
 ];
 

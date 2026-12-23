@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 data class ControlCatalogState(
     val configured: Boolean = true,
     val loading: Boolean = true,
+    val refreshing: Boolean = false,
     val catalog: ControlCatalog? = null,
     val failure: RemoteFailure? = null,
 ) {
@@ -22,6 +23,8 @@ data class ControlCatalogState(
 
 interface ControlRepository {
     val catalog: StateFlow<ControlCatalogState>
+
+    val unanswered: Flow<ControlEntry>
 
     fun refresh()
 

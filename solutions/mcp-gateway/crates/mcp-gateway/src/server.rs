@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
@@ -11,9 +10,10 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, Request, Response, StatusCode, header};
 use axum::middleware::{self, Next};
-use axum::response::IntoResponse;
 use axum::routing::{any, any_service, get};
+use futures::stream::{self, StreamExt as _};
 use home_app_auth::{AccessClient, Module};
+use home_secret::Token;
 use http_body_util::BodyExt as _;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -58,7 +58,7 @@ pub struct ChatAlerts {
 
 #[derive(Clone)]
 struct Auth {
-    token: String,
+    token: Token,
     realm: &'static str,
 }
 
@@ -77,7 +77,7 @@ pub fn router(options: Options) -> Router {
         .route("/mcp", any_service(McpService { inner: service }))
         .route_layer(middleware::from_fn_with_state(
             Auth {
-                token: options.auth_token,
+                token: Token::new(options.auth_token),
                 realm: MCP_REALM,
             },
             require_bearer,
@@ -100,7 +100,7 @@ pub fn router(options: Options) -> Router {
             .unwrap_or_else(|| Router::new().route("/v1/voice/{*rest}", any(voice_stub)));
         let voice = voice.route_layer(middleware::from_fn_with_state(
             Auth {
-                token,
+                token: Token::new(token),
                 realm: VOICE_REALM,
             },
             require_bearer,
@@ -112,7 +112,7 @@ pub fn router(options: Options) -> Router {
         let alerts = crate::shared_chat::proxy::alerts_router(proxy).route_layer(
             middleware::from_fn_with_state(
                 Auth {
-                    token,
+                    token: Token::new(token),
                     realm: ALERTS_REALM,
                 },
                 require_bearer,
@@ -279,7 +279,7 @@ async fn require_bearer(
         .and_then(|value| value.strip_prefix("Bearer "))
         .map(str::trim)
         .unwrap_or_default();
-    if presented.is_empty() || !constant_time_eq(presented, &auth.token) {
+    if presented.is_empty() || !auth.token.ct_eq(presented) {
         tracing::warn!(
             path = %request.uri().path(),
             realm = auth.realm,
@@ -296,19 +296,6 @@ async fn require_bearer(
             .expect("valid response");
     }
     next.run(request).await
-}
-
-fn constant_time_eq(left: &str, right: &str) -> bool {
-    let left = left.as_bytes();
-    let right = right.as_bytes();
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut difference = 0u8;
-    for (a, b) in left.iter().zip(right) {
-        difference |= a ^ b;
-    }
-    difference == 0
 }
 
 async fn observe(
@@ -365,18 +352,24 @@ async fn log_server_error(
         return response;
     }
     let (parts, body) = response.into_parts();
-    let bytes = axum::body::to_bytes(body, MAX_ERROR_BODY)
-        .await
-        .unwrap_or_default();
+    let mut rest = body.into_data_stream();
+    let mut read = Vec::new();
+    let mut logged = Vec::new();
+    while logged.len() < MAX_ERROR_BODY
+        && let Some(chunk) = rest.next().await
+    {
+        logged.extend_from_slice(chunk.as_deref().unwrap_or_default());
+        read.push(chunk);
+    }
     tracing::warn!(
         event = "http_request",
         http_path = route,
         http_status = status,
         duration_ms,
-        reason = error_reason(&bytes).as_str(),
+        reason = error_reason(&logged).as_str(),
         "http request"
     );
-    Response::from_parts(parts, Body::from(bytes))
+    Response::from_parts(parts, Body::from_stream(stream::iter(read).chain(rest)))
 }
 
 fn error_reason(body: &[u8]) -> String {
@@ -605,12 +598,6 @@ fn sse_response(body: String) -> Response<Body> {
         .expect("valid response")
 }
 
-#[allow(dead_code)]
-fn _unused(_: &BTreeMap<String, String>) {}
-
-#[allow(dead_code)]
-fn _into_response(_: impl IntoResponse) {}
-
 #[cfg(test)]
 mod compat_tests {
     use super::explicit_event_message;
@@ -660,5 +647,24 @@ mod tests {
             .await
             .expect("body");
         assert_eq!(&body[..], b"Wrong number of path arguments");
+    }
+
+    #[tokio::test]
+    async fn a_long_server_error_is_passed_on_whole() {
+        let text = "x".repeat(MAX_ERROR_BODY * 3);
+        let response = Response::builder()
+            .status(StatusCode::BAD_GATEWAY)
+            .header(header::CONTENT_LENGTH, text.len())
+            .body(Body::from(text.clone()))
+            .expect("response");
+        let logged = log_server_error(response, "/v1/chat/*", 502, 0).await;
+        assert_eq!(
+            logged.headers()[header::CONTENT_LENGTH],
+            text.len().to_string()
+        );
+        let body = axum::body::to_bytes(logged.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        assert_eq!(body, text);
     }
 }

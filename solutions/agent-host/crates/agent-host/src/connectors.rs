@@ -23,13 +23,6 @@ impl Group {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Verdict {
-    Unchecked,
-    Present,
-    Missing,
-}
-
 #[derive(Default)]
 struct GroupState {
     ok: Option<bool>,

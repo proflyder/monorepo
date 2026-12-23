@@ -6,10 +6,12 @@ import dev.proflyder.home.feature.alarms.AlarmEditorDestination
 import dev.proflyder.home.feature.alarms.impl.R
 import androidx.lifecycle.SavedStateHandle
 import dev.proflyder.home.core.model.RemoteFailure
+import dev.proflyder.home.core.model.RepeatKind
 import dev.proflyder.home.core.presentation.EditorDraftSession
 import dev.proflyder.home.core.testing.ScheduleFixtures.schedule
 import dev.proflyder.home.feature.alarms.AlarmEditorCompletion
 import dev.proflyder.home.feature.alarms.domain.SaveAlarm
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -34,12 +36,13 @@ class AlarmEditorViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun viewModel(state: SavedStateHandle, alarmId: String? = null) = AlarmEditorViewModel(
+    private fun viewModel(state: SavedStateHandle, alarmId: String? = null, rearm: Boolean = false) = AlarmEditorViewModel(
         repository = repository,
         saveAlarm = SaveAlarm(repository),
         session = EditorDraftSession(state, "alarm", AlarmDraftCodec, AlarmEditorCompletion.entries) { "https://home" },
         defaultLabel = "Alarm",
         alarmId = alarmId,
+        rearm = rearm,
         now = { NOW },
         zone = { ZONE },
     )
@@ -86,6 +89,57 @@ class AlarmEditorViewModelTest {
         val viewModel = viewModel(SavedStateHandle(), alarmId = "a1")
         repository.delete("a1")
         assertEquals(AlarmEditorEvent.OpenRoute(Route.Back), viewModel.events.first())
+    }
+
+    @Test
+    fun aRestoredEditorClosesWhenItsAlarmIsDeletedElsewhere() = runTest {
+        val restored = viewModel(restoredState(), alarmId = "a1")
+        assertEquals("Run", restored.state.value.label)
+        repository.delete("a1")
+        assertEquals(AlarmEditorEvent.OpenRoute(Route.Back), restored.events.first())
+    }
+
+    @Test
+    fun aRestoredEditorClosesWhenItsAlarmWasDeletedWhileTheProcessWasDead() = runTest {
+        val saved = restoredState()
+        repository.delete("a1")
+        assertEquals(AlarmEditorEvent.OpenRoute(Route.Back), viewModel(saved, alarmId = "a1").events.first())
+    }
+
+    @Test
+    fun aPassedTimeIsScheduledForTomorrow() {
+        val viewModel = viewModel(SavedStateHandle())
+        viewModel.dispatch(AlarmEditorIntent.SetTime(hour = 7, minute = 0))
+        assertEquals(LocalDate.of(2026, 11, 27), viewModel.state.value.onceDate)
+        viewModel.dispatch(AlarmEditorIntent.Save)
+        assertEquals(null, viewModel.state.value.status.error)
+    }
+
+    @Test
+    fun aRevisionConflictKeepsTheEditsAndTheNextSaveSucceeds() = runTest {
+        val viewModel = viewModel(SavedStateHandle(), alarmId = "a1")
+        viewModel.dispatch(AlarmEditorIntent.SetLabel("Run"))
+        remote.alarms = remote.alarms.map { it.copy(label = "Elsewhere", revision = it.revision + 1) }
+        viewModel.dispatch(AlarmEditorIntent.Save)
+        assertTrue(viewModel.state.value.conflict)
+        assertEquals("Run", viewModel.state.value.label)
+        viewModel.dispatch(AlarmEditorIntent.Save)
+        assertTrue(viewModel.events.first() is AlarmEditorEvent.Completed)
+        assertEquals("Run", repository["a1"]?.label)
+    }
+
+    @Test
+    fun rearmingAPastAlarmProposesTheNextDate() {
+        remote.alarms = listOf(schedule("old", hour = 7, repeat = RepeatKind.ONCE, onceDate = "2026-11-20").copy(enabled = false))
+        val state = viewModel(SavedStateHandle(), alarmId = "old", rearm = true).state.value
+        assertTrue(state.enabled)
+        assertEquals(LocalDate.of(2026, 11, 27), state.onceDate)
+    }
+
+    private fun restoredState(): SavedStateHandle {
+        val saved = SavedStateHandle()
+        viewModel(saved, alarmId = "a1").dispatch(AlarmEditorIntent.SetLabel("Run"))
+        return SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) })
     }
 
     @Test

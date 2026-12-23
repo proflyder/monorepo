@@ -12,7 +12,10 @@ import java.time.ZoneId
 import java.util.Date
 
 @StringRes
-internal fun chatErrorText(key: String?): Int = when (key) {
+internal fun chatErrorText(key: String?): Int = knownChatError(key) ?: R.string.chat_error_generic
+
+@StringRes
+internal fun knownChatError(key: String?): Int? = when (key) {
     "chat_text_empty" -> R.string.chat_error_chat_text_empty
     "chat_text_too_long" -> R.string.chat_error_chat_text_too_long
     "chat_client_id_invalid" -> R.string.chat_error_chat_client_id_invalid
@@ -28,7 +31,20 @@ internal fun chatErrorText(key: String?): Int = when (key) {
     "chat_session_not_found" -> R.string.chat_error_chat_session_not_found
     "chat_title_invalid" -> R.string.chat_error_chat_title_invalid
     "chat_not_stoppable" -> R.string.chat_error_chat_not_stoppable
-    else -> R.string.chat_error_generic
+    "chat_attachment_too_large" -> R.string.chat_error_chat_attachment_too_large
+    "chat_attachment_unsupported" -> R.string.chat_error_chat_attachment_unsupported
+    "chat_attachment_not_found" -> R.string.chat_error_chat_attachment_not_found
+    "chat_attachment_missing" -> R.string.chat_error_chat_attachment_missing
+    "chat_attachment_unreadable" -> R.string.chat_error_chat_attachment_unreadable
+    "chat_too_many_attachments" -> R.string.chat_error_chat_too_many_attachments
+    "chat_voice_format" -> R.string.chat_error_chat_voice_format
+    "chat_voice_playback" -> R.string.chat_error_chat_voice_playback
+    "chat_stt_failed" -> R.string.chat_error_chat_stt_failed
+    "chat_session_protected" -> R.string.chat_error_chat_session_protected
+    "chat_card_not_found" -> R.string.chat_error_chat_card_not_found
+    "chat_action_unknown" -> R.string.chat_error_chat_action_unknown
+    "chat_action_failed" -> R.string.chat_error_chat_action_failed
+    else -> null
 }
 
 @StringRes

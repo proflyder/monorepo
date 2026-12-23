@@ -2,7 +2,7 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use ble_gateway::cli::Config;
-use ble_gateway::gateway::{Gateway, normalize_token};
+use ble_gateway::gateway::{Gateway, TOKEN_DIGITS, normalize_token};
 use ble_gateway::wifi::WpaClient;
 use clap::Parser;
 use home_runtime::{Supervisor, shutdown_signal};
@@ -58,7 +58,7 @@ fn main() -> ExitCode {
 
 async fn run(config: Config) -> anyhow::Result<()> {
     let token = home_secret::load_or_create_with(&config.token_file, normalize_token, || {
-        home_secret::numeric(6)
+        home_secret::numeric(TOKEN_DIGITS)
     })
     .with_context(|| format!("token file {}", config.token_file.display()))?;
     info!(path = %config.token_file.display(), "device token ready");

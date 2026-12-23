@@ -12,6 +12,7 @@ DEPS = [
     "//packages/rust/bb-targets:bb_targets",
     "//packages/rust/forced-ssh:forced_ssh",
     "//packages/rust/home-chat:home_chat",
+    "//packages/rust/home-secret:home_secret",
     "//packages/rust/home-tls:home_tls",
     "@crates//:futures",
     "@crates//:jiff",
@@ -325,7 +326,10 @@ rust_test(
         "INSTANCE_DIR": "solutions/agent-host/crates/agent-host/testdata/instance",
     },
     lint_config = ":workspace_lints",
-    deps = DEPS + [":agent_host"],
+    deps = DEPS + [
+        ":agent_host",
+        "@crates//:tempfile",
+    ],
 )
 
 rust_test(

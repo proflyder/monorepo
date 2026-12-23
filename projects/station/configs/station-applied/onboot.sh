@@ -54,7 +54,7 @@ if [ "$1" = "start" ]; then
 
     touch /data/quasar/initialized
     rm /bkupgrade/uImage*
+    [ -x /data/quasar/rootkeeper.sh ] && /data/quasar/rootkeeper.sh >/dev/null 2>&1 &
 elif [ "$1" = "stop" ]; then
     pkill quasar_launcher2
 fi
-[ -x /data/quasar/rootkeeper.sh ] && /data/quasar/rootkeeper.sh >/dev/null 2>&1 &

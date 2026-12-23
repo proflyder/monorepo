@@ -106,7 +106,7 @@ pub fn router(source: Arc<dyn CatalogSource>, access: Arc<AccessClient>) -> Rout
 pub fn health_router(is_alive: impl Fn() -> bool + Clone + Send + Sync + 'static) -> Router {
     let healthz = move || {
         let status = if is_alive() {
-            StatusCode::NO_CONTENT
+            StatusCode::OK
         } else {
             StatusCode::SERVICE_UNAVAILABLE
         };
@@ -312,7 +312,7 @@ mod tests {
         use tower::ServiceExt as _;
 
         for (alive, status) in [
-            (true, StatusCode::NO_CONTENT),
+            (true, StatusCode::OK),
             (false, StatusCode::SERVICE_UNAVAILABLE),
         ] {
             let request = axum::http::Request::get("/healthz")

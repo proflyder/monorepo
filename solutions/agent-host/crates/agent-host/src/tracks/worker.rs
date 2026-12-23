@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::PoisonError;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -23,11 +24,6 @@ pub const ACTIONS: [&str; 6] = [
     WORKER_CANCEL_ACTION,
     WORKER_ANSWER_ACTION,
     WORKER_STOP_ACTION,
-];
-pub const WORKER_CHOICES: [&str; 3] = [
-    WORKER_START_ACTION,
-    WORKER_COMMENT_ACTION,
-    WORKER_CANCEL_ACTION,
 ];
 pub const TEXT_ACTIONS: [&str; 2] = [WORKER_COMMENT_ACTION, WORKER_ANSWER_ACTION];
 const NOTES_SHOWN: usize = 10;
@@ -205,6 +201,10 @@ fn result_text(result: &Value) -> String {
         .to_owned()
 }
 
+fn worker_key(press: &str) -> String {
+    format!("track-worker-{press}")
+}
+
 fn is_gone(error: &str) -> bool {
     error.starts_with("thread_not_found") || error.contains("not found")
 }
@@ -237,7 +237,12 @@ impl Tracks {
         if self.host.config.bb.is_none() {
             return Vec::new();
         }
+        let closed = track.status == TrackStatus::Done;
         match self.store.active_worker(&track.id) {
+            Some(worker) if closed && worker.state != WorkerState::Starting => {
+                vec![button(WORKER_STOP_ACTION, text::WORKER_STOP_LABEL)]
+            }
+            None if closed => Vec::new(),
             Some(worker) if worker.state != WorkerState::Starting => running_buttons(worker.state),
             Some(_) => Vec::new(),
             None => vec![worker_button()],
@@ -317,7 +322,17 @@ impl Tracks {
         }
     }
 
+    fn is_closed(&self, track_id: &str) -> bool {
+        self.store
+            .get(track_id)
+            .is_ok_and(|track| track.status == TrackStatus::Done)
+    }
+
     fn change_track(&self, track_id: &str, change: TrackChange) -> Option<Track> {
+        if self.is_closed(track_id) {
+            self.note_track(track_id, change.note);
+            return self.store.get(track_id).ok();
+        }
         let request = Upsert {
             id: Some(track_id.to_owned()),
             status: Some(change.status),
@@ -406,7 +421,7 @@ impl Tracks {
                 &target,
                 &super::title::worker_title(track, comment),
                 &prompt,
-                &format!("track-worker-{press}"),
+                &worker_key(press),
             )
             .await?;
         started["threadId"]
@@ -485,13 +500,46 @@ impl Tracks {
             .as_ref()
             .map(|bb| bb.worker_compaction.clone())
             .unwrap_or_default();
-        let mut changed = 0;
+        let mut changed = self.settle_interrupted(&tools).await;
         for worker in self.store.watched_workers().unwrap_or_default() {
             if self.watch_worker(&tools, worker, &compaction).await {
                 changed += 1;
             }
         }
         changed
+    }
+
+    async fn settle_interrupted(&self, tools: &BbTools) -> usize {
+        let interrupted = self
+            .interrupted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut settled = 0;
+        for worker in interrupted {
+            let Ok(thread) = tools.spawned_thread(&worker_key(&worker.press)).await else {
+                continue;
+            };
+            if self
+                .store
+                .finish_worker(&worker.press, thread.as_deref())
+                .is_err()
+            {
+                continue;
+            }
+            self.interrupted
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|left| left.press != worker.press);
+            let note = thread.map_or_else(
+                || text::WORKER_INTERRUPTED_TEXT.to_owned(),
+                |thread| fill(text::WORKER_STARTED_TEXT, &[("thread", &thread)]),
+            );
+            self.note_track(&worker.track, note);
+            self.reshow(&worker.track).await;
+            settled += 1;
+        }
+        settled
     }
 
     async fn watch_worker(
@@ -514,40 +562,46 @@ impl Tracks {
             Err(_) => return false,
         };
         let idle = result["status"] == "idle";
-        let change = match result["status"].as_str().unwrap_or_default() {
-            "waiting_input" if worker.state != WorkerState::Blocked => {
-                worker.state = WorkerState::Blocked;
-                Some(TrackChange {
-                    status: TrackStatus::WaitingMe,
-                    next_step: text::WORKER_BLOCKED_NEXT.to_owned(),
-                    note: text::WORKER_BLOCKED_NEXT.to_owned(),
-                })
-            }
-            "running" if worker.state == WorkerState::Blocked => {
-                worker.state = WorkerState::Running;
-                let _saved = self.store.update_worker(&worker);
-                None
-            }
-            "failed" => {
-                worker.state = WorkerState::Failed;
-                let reason = one_line(
-                    result["speech"]
-                        .as_str()
-                        .or_else(|| result["text"].as_str())
-                        .unwrap_or("error"),
-                );
-                Some(failed_change(&reason))
-            }
-            "idle" => match result["completedSeq"].as_i64() {
-                Some(seq) if seq > worker.handled => {
-                    worker.handled = seq;
-                    parse_report(&result_text(&result))
-                        .map(|report| report_change(&mut worker, report))
+        let change =
+            match result["status"].as_str().unwrap_or_default() {
+                "waiting_input" if worker.state != WorkerState::Blocked => {
+                    worker.state = WorkerState::Blocked;
+                    Some(TrackChange {
+                        status: TrackStatus::WaitingMe,
+                        next_step: text::WORKER_BLOCKED_NEXT.to_owned(),
+                        note: text::WORKER_BLOCKED_NEXT.to_owned(),
+                    })
                 }
+                "running" if worker.state == WorkerState::Blocked => {
+                    worker.state = WorkerState::Running;
+                    let _saved = self.store.update_worker(&worker);
+                    None
+                }
+                "failed" => {
+                    worker.state = WorkerState::Failed;
+                    let reason = one_line(
+                        result["speech"]
+                            .as_str()
+                            .or_else(|| result["text"].as_str())
+                            .unwrap_or("error"),
+                    );
+                    Some(failed_change(&reason))
+                }
+                "idle" => match result["completedSeq"].as_i64() {
+                    Some(seq) if seq > worker.handled => {
+                        worker.handled = seq;
+                        let report = parse_report(&result_text(&result));
+                        if report.is_none() {
+                            worker.state = WorkerState::Done;
+                        }
+                        Some(report.map_or_else(silent_change, |report| {
+                            report_change(&mut worker, report)
+                        }))
+                    }
+                    _ => None,
+                },
                 _ => None,
-            },
-            _ => None,
-        };
+            };
         let Some(change) = change else {
             if idle && compaction.enabled && worker.state != WorkerState::Blocked {
                 let _compacted = tools
@@ -558,6 +612,10 @@ impl Tracks {
         };
         let _saved = self.store.update_worker(&worker);
         self.change_track(&worker.track, change);
+        let waiting = matches!(worker.state, WorkerState::Asking | WorkerState::Blocked);
+        if self.is_closed(&worker.track) && !waiting {
+            return false;
+        }
         self.reshow(&worker.track).await
     }
 
@@ -578,6 +636,14 @@ impl Tracks {
                 self.watch_workers().await;
             }
         });
+    }
+}
+
+fn silent_change() -> TrackChange {
+    TrackChange {
+        status: TrackStatus::WaitingMe,
+        next_step: text::WORKER_SILENT_NEXT.to_owned(),
+        note: text::WORKER_SILENT_NOTE.to_owned(),
     }
 }
 

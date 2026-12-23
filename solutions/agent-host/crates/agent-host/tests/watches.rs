@@ -9,7 +9,7 @@ use agent_host::host::Host;
 use agent_host::runner::{BoxFuture, Event, FailureKind};
 use agent_host::store::Store;
 use agent_host::telegram::{BotOptions, TelegramBot, TelegramClient, TelegramDelivery};
-use agent_host::watch::{Card, Delivery, RunError, Watches, text};
+use agent_host::watch::{self, Card, Delivery, RunError, Watches, text};
 use agent_host::{InstanceConfig, Runner};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -672,7 +672,7 @@ async fn delivery_with(api: &Arc<FakeApi>) -> TelegramDelivery {
 }
 
 fn digest_card(summary: &str) -> Card {
-    let item: agent_host::watch::Item = serde_json::from_value(json!({
+    let item: watch::Item = serde_json::from_value(json!({
         "key": "rm",
         "title": "Release <train> & builds",
         "verdict": "Needs review",
@@ -686,7 +686,7 @@ fn digest_card(summary: &str) -> Card {
     Card {
         watch: "digest".to_owned(),
         key: "rm".to_owned(),
-        text: agent_host::watch::card_text(&item, None),
+        text: watch::card_text(&item, None),
         actions: vec![("draft".to_owned(), "Draft a reply".to_owned())],
         reply_to: Some(7),
         view: home_chat::model::Card::default(),
@@ -825,6 +825,40 @@ async fn cache_entries_live_until_they_expire() {
     assert!(harness.watches.state("inbox").cache.is_empty());
 }
 
+#[test]
+fn a_long_summary_is_shortened_and_the_draft_stays_whole() {
+    let draft = "d".repeat(1000);
+    let mut long = item("a", "new");
+    long["summary"] = json!("s".repeat(5000));
+    long["reply"] = json!({ "target": "thread 42", "draft": draft });
+    let long: watch::Item = serde_json::from_value(long).unwrap();
+    let shown = watch::card_text(&long, None);
+    assert!(shown.contains(&draft));
+    assert!(shown.contains("https://example.org/item"));
+    assert!(shown.chars().count() <= 3800, "{}", shown.chars().count());
+}
+
+#[tokio::test]
+async fn items_over_the_limit_come_with_the_next_run() {
+    let harness = Harness::start();
+    harness.reply(&json!({ "items": [], "cursor": "old" }));
+    harness.watches.run_now("inbox").await.unwrap();
+    let items: Vec<Value> = (0..60).map(|n| item(&format!("k{n}"), "new")).collect();
+    let report = json!({ "items": items, "cursor": "fresh" });
+    harness.reply(&report);
+    let cut = harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(cut.delivered, 50);
+    assert_eq!(cut.failures.len(), 1);
+    harness.reply(&report);
+    let rest = harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(state_of(&harness.last_prompt())["cursor"], "old");
+    assert_eq!(rest.delivered, 10);
+    assert!(rest.failures.is_empty());
+    harness.reply(&json!({ "items": [] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(state_of(&harness.last_prompt())["cursor"], "fresh");
+}
+
 #[tokio::test]
 async fn the_cursor_round_trips() {
     let harness = Harness::start();
@@ -940,14 +974,17 @@ async fn each_phase_runs_in_its_tuned_channel() {
             "watch-inbox.followup".to_owned()
         ]
     );
-    assert!(harness.watches.action_turn(100, "draft").is_some());
+    let button = harness.watches.action_turn(100, "draft").unwrap();
     let _created = harness.host.store.create("watch-inbox", "test", None);
     let mut events = harness
         .host
         .turn(
             "watch-inbox",
             "watch-inbox",
-            agent_host::runner::TurnInput::text("draft"),
+            agent_host::runner::TurnInput {
+                channel: button.channel,
+                ..agent_host::runner::TurnInput::text("draft")
+            },
             &json!("draft"),
         )
         .await
@@ -1025,7 +1062,10 @@ async fn a_proposed_reply_is_sent_only_by_the_button_with_the_exact_draft() {
         .turn(
             "watch-inbox",
             "watch-inbox",
-            agent_host::runner::TurnInput::text(turn.text.clone()),
+            agent_host::runner::TurnInput {
+                channel: turn.channel.clone(),
+                ..agent_host::runner::TurnInput::text(turn.text.clone())
+            },
             &json!(turn.text),
         )
         .await

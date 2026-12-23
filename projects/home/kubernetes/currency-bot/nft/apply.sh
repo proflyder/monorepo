@@ -9,10 +9,27 @@ PRIVATE_ENV=${PRIVATE_ENV:-"$ROOT/secrets/home/currency-bot.env"}
 NFT_BIN=${NFT_BIN:-/usr/sbin/nft}
 TARGET=/etc/home-currency-bot-nodeport.nft
 
+usage() {
+  cat <<'EOF'
+Usage: apply.sh [--env FILE]
+
+Installs the currency-bot NodePort filter on the K3s node and the systemd unit
+that loads it at boot. Run it on the node as root.
+
+  --env FILE  private values (default secrets/home/currency-bot.env,
+              or PRIVATE_ENV)
+  -h, --help  show this text
+EOF
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --env) PRIVATE_ENV=$2; shift ;;
-    -h|--help) sed -n '2,/^set -euo pipefail/p' "$0"; exit 0 ;;
+    --env)
+      [[ $# -ge 2 ]] || { echo "--env needs a file" >&2; exit 2; }
+      PRIVATE_ENV=$2
+      shift
+      ;;
+    -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -33,7 +50,7 @@ else
   "$NFT_BIN" -f "$TARGET"
 fi
 "$NFT_BIN" list table inet home_currency_bot >/dev/null
-install -m 0644 "$DIR/home-currency-bot-firewall.service" /etc/systemd/system/home-currency-bot-firewall.service
+install -m 0644 "$DIR/currency-bot-firewall.service" /etc/systemd/system/home-currency-bot-firewall.service
 systemctl daemon-reload
 systemctl enable home-currency-bot-firewall.service >/dev/null
 echo "currency-bot NodePort filter installed from $TARGET (persistent via home-currency-bot-firewall.service)"

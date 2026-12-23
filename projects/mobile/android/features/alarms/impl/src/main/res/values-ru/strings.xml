@@ -48,11 +48,14 @@
     <string name="alarms_day_sun">Вс</string>
     <string name="alarms_today">сегодня %1$s</string>
     <string name="alarms_tomorrow">завтра %1$s</string>
+    <string name="alarms_editor_conflict">Будильник изменился, пока вы его редактировали. Ваши правки сохранены: нажмите «Сохранить» ещё раз, чтобы применить их.</string>
     <string name="alarms_saved">Будильник сохранён</string>
     <string name="alarms_deleted">Будильник удалён</string>
+    <string name="alarms_restore_failed">Будильник не восстановлен. %1$s</string>
     <string name="alarms_upcoming_today">сегодня</string>
     <string name="alarms_upcoming_tomorrow">завтра</string>
     <string name="alarms_upcoming_ringing">Звонит</string>
+    <string name="alarms_upcoming_snoozed">Отложен</string>
     <string name="alarms_upcoming_subtitle">%1$s · %2$s</string>
     <string name="alarms_select_all">Выбрать все</string>
     <string name="alarms_select_none">Снять</string>

@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use home_config::parse_duration_seconds;
-use home_secret::{LoadError, Token};
+use home_config::{ConfigError as SecretError, parse_duration_seconds, secret_from};
+use home_secret::Secret;
 use thiserror::Error;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8098";
@@ -20,9 +20,9 @@ pub const DEFAULT_TICK_INTERVAL: Duration = Duration::from_secs(1);
 pub struct Config {
     pub db_path: PathBuf,
     pub listen: String,
-    pub token: Token,
-    pub service_token: Token,
-    pub service_token_previous: Option<Token>,
+    pub token: Secret,
+    pub service_token: Secret,
+    pub service_token_previous: Option<Secret>,
     pub access_seed_file: Option<PathBuf>,
     pub missed_grace: Duration,
     pub ring_window: Duration,
@@ -238,33 +238,35 @@ impl Config {
 fn load_token(
     getenv: &dyn Fn(&str) -> Option<String>,
     read_file: &dyn Fn(&str) -> std::io::Result<Vec<u8>>,
-) -> Result<Token, ConfigError> {
-    match home_secret::load("SCHEDULER_TOKEN", getenv, read_file) {
-        Ok(Some(token)) => Ok(token),
-        Ok(None) | Err(LoadError::Empty) => Err(ConfigError::TokenRequired),
-        Err(LoadError::Read(_)) => Err(ConfigError::TokenFile),
-    }
+) -> Result<Secret, ConfigError> {
+    secret_from("SCHEDULER_TOKEN", getenv, read_file).map_err(|error| match error {
+        SecretError::SecretFile { .. } => ConfigError::TokenFile,
+        _ => ConfigError::TokenRequired,
+    })
 }
 
 fn load_service_token(
     getenv: &dyn Fn(&str) -> Option<String>,
     read_file: &dyn Fn(&str) -> std::io::Result<Vec<u8>>,
-) -> Result<Token, ConfigError> {
-    home_secret::load("SCHEDULER_SERVICE_TOKEN", getenv, read_file)
-        .ok()
-        .flatten()
-        .ok_or(ConfigError::ServiceToken)
+) -> Result<Secret, ConfigError> {
+    secret_from("SCHEDULER_SERVICE_TOKEN", getenv, read_file).map_err(|_| ConfigError::ServiceToken)
 }
 
 fn load_previous_service_token(
     getenv: &dyn Fn(&str) -> Option<String>,
     read_file: &dyn Fn(&str) -> std::io::Result<Vec<u8>>,
-) -> Result<Option<Token>, ConfigError> {
-    match home_secret::load("SCHEDULER_SERVICE_TOKEN_PREVIOUS", getenv, read_file) {
-        Ok(token) => Ok(token),
-        Err(LoadError::Empty) => Ok(None),
-        Err(LoadError::Read(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(LoadError::Read(_)) => Err(ConfigError::ServiceToken),
+) -> Result<Option<Secret>, ConfigError> {
+    match secret_from("SCHEDULER_SERVICE_TOKEN_PREVIOUS", getenv, read_file) {
+        Ok(token) => Ok(Some(token)),
+        Err(
+            SecretError::Missing { .. }
+            | SecretError::EmptySecret { .. }
+            | SecretError::SecretFile {
+                kind: std::io::ErrorKind::NotFound,
+                ..
+            },
+        ) => Ok(None),
+        Err(_) => Err(ConfigError::ServiceToken),
     }
 }
 
@@ -435,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn a_token_file_wins_over_the_variable() {
+    fn token_file_wins_over_the_environment() {
         let config = Config::load_from(
             &env(&[
                 ("SCHEDULER_TOKEN", "direct"),

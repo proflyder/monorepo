@@ -1,12 +1,15 @@
 use std::process::ExitCode;
-use std::time::Duration;
 
 use crate::config::Config;
 
-const TIMEOUT: Duration = Duration::from_secs(4);
-
 pub async fn run_healthcheck() -> ExitCode {
-    home_http::healthcheck(Config::load().map(|config| config.listen)).await
+    home_probe::exit_code(check().await)
+}
+
+async fn check() -> Result<(), String> {
+    let config = Config::load().map_err(|error| format!("configuration: {error}"))?;
+    let url = home_probe::loopback_url(&config.listen)?;
+    home_probe::probe(&format!("{url}/healthz"), home_probe::TIMEOUT).await
 }
 
 pub async fn run_status() -> ExitCode {
@@ -17,14 +20,14 @@ pub async fn run_status() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let address = match home_http::loopback_url(&config.listen) {
-        Ok(address) => address,
+    let url = match home_probe::loopback_url(&config.listen) {
+        Ok(url) => url,
         Err(error) => {
             eprintln!("status: {error}");
             return ExitCode::FAILURE;
         }
     };
-    match status_body(&address, config.station_token.expose()).await {
+    match status_body(&url, config.station_token.expose()).await {
         Ok(body) => {
             print!("{body}");
             ExitCode::SUCCESS
@@ -63,7 +66,7 @@ async fn status_body(base_url: &str, token: &str) -> Result<String, String> {
 fn client() -> Result<reqwest::Client, String> {
     home_tls::install_crypto_provider();
     reqwest::Client::builder()
-        .timeout(TIMEOUT)
+        .timeout(home_probe::TIMEOUT)
         .build()
         .map_err(|error| format!("http client: {error}"))
 }

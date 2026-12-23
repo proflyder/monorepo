@@ -40,8 +40,8 @@ before deploy (`mise run admin:service-token-init`).
 
 ## Rollback
 
-Revert the pins commit (optionally `flux suspend kustomization/app-ha-executors`
-first). Never `kubectl rollout undo`. Rolling the binary back after a schema
+A revert commit in `develop`; emergency path with a pin:
+[`../flux/README.md`](../flux/README.md#rollback). Rolling the binary back after a schema
 migration needs a database restore from a pre-migration copy (the older binary
 rejects the newer schema).
 

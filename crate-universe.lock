@@ -1,5 +1,5 @@
 {
-  "checksum": "127df9e01b646144ec341fb3fa386c82c0bf51714b56f9ec1b9d90db2fc92890",
+  "checksum": "234bf36bf2c5190af264e224fb1942e8b3b10eb65688444ab962c42b990c99e0",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -10809,6 +10809,43 @@
       ],
       "version": "0.1.0"
     },
+    "home-probe 0.1.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "reqwest 0.13.5",
+            "target": "reqwest"
+          }
+        ],
+        "deps_dev": [
+          {
+            "id": "axum 0.8.9",
+            "target": "axum"
+          },
+          {
+            "id": "tokio 1.54.1",
+            "target": "tokio"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "home_probe",
+      "license": "AGPL-3.0-only",
+      "license_ids": [
+        "AGPL-3.0"
+      ],
+      "name": "home-probe",
+      "repository": null,
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "home_probe",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.0"
+    },
     "home-proto 0.1.0": {
       "common_attrs": {
         "deps": [
@@ -11058,12 +11095,6 @@
           {
             "id": "tracing-subscriber 0.3.23",
             "target": "tracing_subscriber"
-          }
-        ],
-        "deps_dev": [
-          {
-            "id": "tokio 1.54.1",
-            "target": "tokio"
           }
         ],
         "edition": "2024"
@@ -31097,16 +31128,8 @@
             "target": "getrandom"
           },
           {
-            "id": "reqwest 0.13.5",
-            "target": "reqwest"
-          },
-          {
             "id": "rusqlite 0.41.1",
             "target": "rusqlite"
-          },
-          {
-            "id": "rustls 0.23.46",
-            "target": "rustls"
           },
           {
             "id": "serde 1.0.229",
@@ -36932,13 +36955,14 @@
     "home-actor 0.1.0": "packages/rust/home-actor",
     "home-app-auth 0.1.0": "packages/rust/home-app-auth",
     "home-chat 0.1.0": "packages/rust/home-chat",
-    "home-clients 0.1.0": "packages/rust/home-clients",
+    "home-clients 0.1.0": "solutions/mcp-gateway/crates/home-clients",
     "home-config 0.1.0": "packages/rust/home-config",
     "home-contracttest 0.1.0": "packages/rust/home-contracttest",
     "home-deploy 0.1.0": "platform/deploy-rs",
     "home-ha 0.1.0": "packages/rust/home-ha",
     "home-http 0.1.0": "packages/rust/home-http",
     "home-linux 0.1.0": "packages/rust/home-linux",
+    "home-probe 0.1.0": "packages/rust/home-probe",
     "home-proto 0.1.0": "packages/rust/home-proto",
     "home-runtime 0.1.0": "packages/rust/home-runtime",
     "home-secret 0.1.0": "packages/rust/home-secret",

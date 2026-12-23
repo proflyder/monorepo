@@ -62,7 +62,7 @@ internal class ChatSessionsFragment :
         }
     }
 
-    private fun open(sessionId: String) = navigate(Route.Screen(ChatConversationDestination(sessionId)))
+    private fun open(sessionId: String) = navigate(Route.Screen(ChatConversationDestination(sessionId, viewModel.instance)))
 
     private fun renderStatus(status: ListStatus) = with(binding) {
         chatSessionsProgress.setVisible(status.loading)

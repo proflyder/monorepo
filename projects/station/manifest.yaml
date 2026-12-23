@@ -284,6 +284,10 @@ components:
       - device: /etc/chrony.conf
         repo: projects/station/configs/station-applied/chrony.conf
         compare: sha256
+      - device: /data/quasar/chrony.conf
+        repo: projects/station/configs/station-applied/chrony.conf
+        compare: sha256
+        note: yandex-block.sh copies it over the stock /etc/chrony.conf
 
   - id: ota-fortress
     title: OTA/rootfs fortress
@@ -297,11 +301,11 @@ components:
     device_root: /system/vendor/quasar
     startup: >
       onboot.sh is called by the firmware; the applier/wrapper replace the stock
-      paths. The originals — *.orig and /data/opt/backup/.
+      paths. The originals — *.orig next to them.
     update: manual-rootfs
     owner: >
-      /system/vendor/quasar/*.orig and /data/opt/backup/* — the originals for
-      rollback; /data/quasar — the autostart route/state.
+      /system/vendor/quasar/*.orig — the originals for rollback;
+      /data/quasar — the autostart route/state.
     recovery: true
     criticality: high
     files:

@@ -43,10 +43,13 @@ fn key(pair: &str, period: &str, rate_type: &str) -> AlertKey {
     )
 }
 
-fn seeded(vectors: &Value) -> Store {
+async fn seeded(vectors: &Value) -> Store {
     let store = Store::open_in_memory().expect("store");
     for input in vectors["records"].as_array().expect("records") {
-        store.save_record(&record(input)).expect("save record");
+        store
+            .save_record(&record(input))
+            .await
+            .expect("save record");
     }
     for input in vectors["sent_alerts"].as_array().expect("sent_alerts") {
         let alert = SentAlert {
@@ -60,9 +63,8 @@ fn seeded(vectors: &Value) -> Store {
                 .expect("direction"),
             rate_at_alert: input["rate_at_alert"].as_f64().expect("rate_at_alert"),
             change_percent: input["change_percent"].as_f64().expect("change_percent"),
-            sent_at: None,
         };
-        store.record_sent_alert(&alert).expect("sent alert");
+        store.record_sent_alert(&alert).await.expect("sent alert");
     }
     store
 }
@@ -74,14 +76,16 @@ fn timestamps(records: &[Record]) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn store_vectors() {
+#[tokio::test]
+async fn store_vectors() {
     let vectors = read_json("store.json");
 
-    let store = seeded(&vectors);
+    let store = seeded(&vectors).await;
     for case in vectors["record_before"].as_array().expect("record_before") {
         let name = case["name"].as_str().expect("name");
-        let result = store.record_before(timestamp(case["cutoff"].as_str().expect("cutoff")));
+        let result = store
+            .record_before(timestamp(case["cutoff"].as_str().expect("cutoff")))
+            .await;
         if case["found"].as_bool().expect("found") {
             let record = result.unwrap_or_else(|error| panic!("{name}: {error}"));
             assert_eq!(
@@ -101,6 +105,7 @@ fn store_vectors() {
                 timestamp(case["from"].as_str().expect("from")),
                 timestamp(case["to"].as_str().expect("to")),
             )
+            .await
             .expect("range");
         let want: Vec<String> = case["timestamps"]
             .as_array()
@@ -111,13 +116,13 @@ fn store_vectors() {
         assert_eq!(timestamps(&records), want, "{name}");
     }
 
-    let latest = store.latest_record().expect("latest");
+    let latest = store.latest_record().await.expect("latest");
     assert_eq!(
         rfc3339_nano(latest.timestamp),
         vectors["latest"].as_str().expect("latest")
     );
 
-    let cleanup_store = seeded(&vectors);
+    let cleanup_store = seeded(&vectors).await;
     let cleanup = &vectors["cleanup"];
     let retention = std::time::Duration::from_secs_f64(
         cleanup["retention_hours"]
@@ -127,12 +132,13 @@ fn store_vectors() {
     );
     let removed = cleanup_store
         .clean_old_records(retention, timestamp(cleanup["now"].as_str().expect("now")))
+        .await
         .expect("cleanup");
     assert_eq!(
         removed,
         usize::try_from(cleanup["removed"].as_u64().expect("removed")).expect("count")
     );
-    let remaining = cleanup_store.all_records().expect("remaining");
+    let remaining = cleanup_store.all_records().await.expect("remaining");
     let want: Vec<String> = cleanup["remaining"]
         .as_array()
         .expect("remaining")
@@ -141,13 +147,13 @@ fn store_vectors() {
         .collect();
     assert_eq!(timestamps(&remaining), want);
 
-    let delete_store = seeded(&vectors);
+    let delete_store = seeded(&vectors).await;
     assert_eq!(
-        delete_store.delete_all().expect("delete"),
+        delete_store.delete_all().await.expect("delete"),
         usize::try_from(vectors["delete_count"].as_u64().expect("delete_count")).expect("count")
     );
 
-    let sent_store = seeded(&vectors);
+    let sent_store = seeded(&vectors).await;
     let sent_key = key("USD_TO_KZT", "HOUR", "SELL");
     let upsert = &vectors["sent_upsert"];
     sent_store
@@ -157,29 +163,28 @@ fn store_vectors() {
             direction: Direction::Up,
             rate_at_alert: upsert["rate"].as_f64().expect("rate"),
             change_percent: 1.2,
-            sent_at: None,
         })
+        .await
         .expect("upsert");
-    let got = sent_store
-        .get_sent_alert(&sent_key)
-        .expect("get")
-        .expect("row");
+    let sent = sent_store.sent_alerts().await.expect("sent");
+    let got = &sent[&sent_key];
     assert_eq!(got.level.as_str(), upsert["level"].as_str().expect("level"));
     assert_eq!(got.rate_at_alert, upsert["rate"].as_f64().expect("rate"));
     assert_eq!(
-        sent_store.count_sent_alerts().expect("count"),
+        sent_store.count_sent_alerts().await.expect("count"),
         usize::try_from(upsert["count"].as_u64().expect("count")).expect("count")
     );
-    sent_store.clear_sent_alert(&sent_key).expect("clear");
-    assert!(sent_store.get_sent_alert(&sent_key).expect("get").is_none());
+    sent_store.clear_sent_alert(&sent_key).await.expect("clear");
+    let sent = sent_store.sent_alerts().await.expect("sent");
+    assert!(!sent.contains_key(&sent_key));
     assert!(upsert["cleared"].as_bool().expect("cleared"));
     let other = key("RUB_TO_KZT", "DAY", "BUY");
-    assert!(sent_store.get_sent_alert(&other).expect("get").is_some());
+    assert!(sent.contains_key(&other));
     assert!(upsert["other_survives"].as_bool().expect("other_survives"));
 }
 
-#[test]
-fn a_go_schema_v1_database_opens_in_place() {
+#[tokio::test]
+async fn a_schema_v1_database_opens_in_place() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("currency-bot.db");
     let schema = std::fs::read_to_string(testdata::dir().join("store").join("schema_v1.sql"))
@@ -187,13 +192,13 @@ fn a_go_schema_v1_database_opens_in_place() {
 
     {
         let connection = rusqlite::Connection::open(&path).expect("create");
-        connection.execute_batch(&schema).expect("apply Go schema");
+        connection.execute_batch(&schema).expect("apply schema");
     }
 
-    let store = Store::open(&path).expect("open Go database");
-    assert_eq!(store.count_records().expect("records"), 3);
-    assert_eq!(store.count_sent_alerts().expect("sent"), 2);
-    let records = store.all_records().expect("all");
+    let store = Store::open(&path).expect("open database");
+    assert_eq!(store.count_records().await.expect("records"), 3);
+    assert_eq!(store.count_sent_alerts().await.expect("sent"), 2);
+    let records = store.all_records().await.expect("all");
     assert_eq!(records[0].timestamp.as_millisecond(), 1_793_448_000_000);
     assert_eq!(records[0].rates.usd_to_kzt.buy, 500.1);
     let version = store
@@ -202,6 +207,7 @@ fn a_go_schema_v1_database_opens_in_place() {
                 row.get::<_, i64>(0)
             })
         })
+        .await
         .expect("version");
     assert_eq!(version, super::SCHEMA_VERSION);
 
@@ -219,8 +225,9 @@ fn a_go_schema_v1_database_opens_in_place() {
                 },
             },
         })
+        .await
         .expect("save");
-    assert_eq!(store.count_records().expect("records"), 4);
+    assert_eq!(store.count_records().await.expect("records"), 4);
     store.shutdown().expect("shutdown");
 
     let connection = rusqlite::Connection::open(&path).expect("reopen");

@@ -17,9 +17,9 @@ FLUX_SETTINGS = {"NEXUS_HOST", "NEXUS_PUBLIC_HOST", "NODE_LAN_IP", "HOME_DOMAIN"
                  "LAN_CIDR", "HAOS_ADDRESS", "PVE_NODE_TARGET"}
 APP_SETTINGS = {"BB_CT_IP", "BB_PROJECT_ENGLISH_NOTES",
                 "BB_PROJECT_STATION_LAB", "CONTROL_NODE_PORT", "CURRENCY_BOT_NODE_PORT",
-                "CURRENCY_WEBHOOK_URL", "HAOS_IP", "HA_URL", "INTERCOM_NODE_PORT", "LAN_CIDR",
-                "NODE_LAN_IP", "PVE_IP", "ROLLOUT_ID", "SCHEDULER_NODE_PORT", "STATION_IP",
-                "VPN_CT_IP", "WAKE_GRANT_NODE_PORT", "CLOUDFLARED_IMAGE", "WAKE_GRANT_IMAGE"}
+                "HAOS_IP", "HA_URL", "INTERCOM_NODE_PORT", "LAN_CIDR",
+                "NODE_LAN_IP", "PVE_IP", "SCHEDULER_NODE_PORT", "STATION_IP",
+                "VPN_CT_IP", "WAKE_GRANT_NODE_PORT"}
 PINNED_SETTINGS = {"BUILD_ID"}
 PLATFORM = {"platform-external-secrets", "platform-cert-manager",
             "platform-traefik", "platform-routes"}
@@ -27,7 +27,7 @@ PLATFORM = {"platform-external-secrets", "platform-cert-manager",
 
 def kustomize(path):
     result = subprocess.run(
-        ["kubectl", "kustomize", str(path)],
+        ["kubectl", "kustomize", "--load-restrictor=LoadRestrictionsNone", str(path)],
         check=True,
         capture_output=True,
         text=True,
@@ -52,76 +52,16 @@ def version(name):
 
 DISABLED = "kustomize.toolkit.fluxcd.io/substitute"
 VARIABLE = re.compile(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[=-][^}]*)?\}")
-LISTS = ("resources", "bases", "components", "crds")
-PATCH_KEYS = ("patches", "patchesStrategicMerge", "patchesJson6902")
 
 
-def kustomization_file(directory):
-    for name in ("kustomization.yaml", "kustomization.yml", "Kustomization"):
-        candidate = directory / name
-        if candidate.exists():
-            return candidate
-    return None
+def substituted(docs):
+    return "\n".join(
+        json.dumps(doc) for doc in docs
+        if (doc["metadata"].get("annotations") or {}).get(DISABLED) != "disabled")
 
 
-def generator_files(entries):
-    for entry in entries or []:
-        for item in entry.get("files", []) + entry.get("envs", []):
-            yield item.split("=", 1)[-1]
-
-
-def patch_files(spec):
-    for key in PATCH_KEYS:
-        for item in spec.get(key) or []:
-            path = item if isinstance(item, str) else item.get("path")
-            if path:
-                yield path
-
-
-def substituted_inputs(directory, seen=None):
-    seen = set() if seen is None else seen
-    directory = directory.resolve()
-    if directory in seen:
-        return []
-    seen.add(directory)
-    manifest = kustomization_file(directory)
-    if manifest is None:
-        return sorted(path for path in directory.rglob("*") if path.suffix in (".yaml", ".yml", ".json"))
-    spec = yaml.safe_load(manifest.read_text()) or {}
-    files = []
-    for key in LISTS:
-        for item in spec.get(key) or []:
-            if "://" in item:
-                continue
-            target = (directory / item).resolve()
-            files += substituted_inputs(target, seen) if target.is_dir() else [target]
-    files += [(directory / path).resolve() for path in patch_files(spec)]
-    disabled = (spec.get("generatorOptions") or {}).get("annotations", {}).get(DISABLED) == "disabled"
-    if not disabled:
-        for key in ("configMapGenerator", "secretGenerator"):
-            files += [(directory / path).resolve() for path in generator_files(spec.get(key))]
-    return files
-
-
-def enabled_text(path):
-    if path.suffix not in (".yaml", ".yml"):
-        return path.read_text()
-    parts = re.split(r"(?m)^---\s*$", path.read_text())
-    kept = []
-    for part in parts:
-        try:
-            doc = yaml.safe_load(part)
-        except yaml.YAMLError:
-            kept.append(part)
-            continue
-        annotations = ((doc or {}).get("metadata") or {}).get("annotations") or {} if isinstance(doc, dict) else {}
-        if annotations.get(DISABLED) != "disabled":
-            kept.append(part)
-    return "\n".join(kept)
-
-
-def required_variables(path):
-    return {match.group(1) for match in VARIABLE.finditer(enabled_text(path)) if not match.group(2)}
+def required_variables(text):
+    return {match.group(1) for match in VARIABLE.finditer(text) if not match.group(2)}
 
 
 def flux_kustomizations(cluster):
@@ -175,14 +115,13 @@ class PostBuildVariables(unittest.TestCase):
         for kustomization in flux_kustomizations(HERE):
             spec = kustomization["spec"]
             provided = provided_variables(spec, image_keys)
-            for path in substituted_inputs(ROOT / spec["path"]):
-                with self.subTest(kustomization=kustomization["metadata"]["name"], file=str(path.relative_to(ROOT))):
-                    self.assertTrue(path.exists())
-                    self.assertEqual(required_variables(path) - provided, set())
+            with self.subTest(kustomization=kustomization["metadata"]["name"]):
+                rendered = substituted(kustomize(ROOT / spec["path"]))
+                self.assertEqual(required_variables(rendered) - provided, set())
 
     def test_an_unknown_literal_is_caught_and_escapes_or_defaults_are_not(self):
         sample = HERE / "testdata/substitution/catalog.json"
-        self.assertEqual(required_variables(sample), {"KEY"})
+        self.assertEqual(required_variables(sample.read_text()), {"KEY"})
 
 
 class Toolkit(unittest.TestCase):
@@ -598,7 +537,7 @@ class Substitution(unittest.TestCase):
 
     def placeholders(self, path):
         rendered = subprocess.run(
-            ["kubectl", "kustomize", str(path)],
+            ["kubectl", "kustomize", "--load-restrictor=LoadRestrictionsNone", str(path)],
             check=True, capture_output=True, text=True,
         ).stdout
         return set(re.findall(r"\$\{([A-Z_]+)\}", rendered))

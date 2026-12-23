@@ -22,10 +22,11 @@ base64 = { workspace = true }
 futures = { workspace = true }
 home-app-auth = { path = "../../../../packages/rust/home-app-auth" }
 home-chat = { path = "../../../../packages/rust/home-chat" }
-home-clients = { path = "../../../../packages/rust/home-clients" }
+home-clients = { path = "../home-clients" }
 home-config = { path = "../../../../packages/rust/home-config" }
 forced-ssh = { path = "../../../../packages/rust/forced-ssh" }
 home-http = { path = "../../../../packages/rust/home-http" }
+home-probe = { path = "../../../../packages/rust/home-probe" }
 home-runtime = { path = "../../../../packages/rust/home-runtime" }
 home-secret = { path = "../../../../packages/rust/home-secret" }
 home-telegram = { path = "../../../../packages/rust/home-telegram" }

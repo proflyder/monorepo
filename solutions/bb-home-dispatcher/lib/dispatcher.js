@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { allows, requireProfile } from "./clients.js";
 import { DispatchError } from "./errors.js";
 import {
@@ -38,13 +40,17 @@ const SPAWN_INSTRUCTION =
 const TAIL_CHARS = 2000;
 const DEFAULT_COMPACT_AFTER_TURNS = 30;
 const DEFAULT_COMPACT_AT_CONTEXT_PERCENT = 70;
-const DEFAULT_DISPATCHER_REMINDER =
+export const DEFAULT_DISPATCHER_REMINDER =
   "Напоминание: ты голосовой агент; отвечай коротко по-русски " +
   "и заканчивай строкой 🔊 с 1–2 фразами для озвучивания. " +
   VOICE_ANSWER_RULE;
 const MODEL_CACHE_MS = 60 * 1000;
 const COMPACTION_PENDING_TIMEOUT_MS = 15 * 60 * 1000;
 const COMPACTION_COOLDOWN_MS = 10 * 60 * 1000;
+const THREAD_PAGE = 200;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const IDEMPOTENCY_KEEP_MS = 7 * DAY_MS;
+const HASH_PREFIX = "sha256:";
 
 export function createDispatcher({
   getSdk,
@@ -133,6 +139,7 @@ export function createDispatcher({
                 typeof state.pending.reason === "string"
                   ? state.pending.reason
                   : "unknown",
+              reminded: state.pending.reminded === true,
             }
           : null,
     };
@@ -163,8 +170,9 @@ export function createDispatcher({
       if (Array.isArray(rows) && rows.length > 0) {
         state.pending = null;
         state.turns = 0;
-        state.pendingReminder = settings.dispatcherReminder !== "";
-        state.lastCompactionAt = now();
+        state.pendingReminder =
+          settings.dispatcherReminder !== "" && !pending.reminded;
+        state.lastCompactionAt = rows[0].createdAt ?? now();
         state.lastCompactionStatus = "completed";
         state.lastCompactionReason = pending.reason;
         await writeCompactState(threadId, state);
@@ -201,11 +209,19 @@ export function createDispatcher({
     return !(await hasPendingInteraction(thread.id));
   }
 
+  function inCooldown(state) {
+    return (
+      state.lastCompactionAt !== null &&
+      now() - state.lastCompactionAt < COMPACTION_COOLDOWN_MS
+    );
+  }
+
   function reminderOnce(state, settings, compactFirst) {
     if (settings.dispatcherReminder === "") {
       return { text: "", used: state.pendingReminder };
     }
-    if (!compactFirst && !state.pendingReminder) {
+    const afterPending = state.pending !== null && !state.pending.reminded;
+    if (!compactFirst && !afterPending && !state.pendingReminder) {
       return { text: "", used: false };
     }
     return { text: settings.dispatcherReminder, used: true };
@@ -545,9 +561,25 @@ export function createDispatcher({
     };
   }
 
+  async function listThreads(query) {
+    const found = new Map();
+    for (let offset = 0; ; offset += THREAD_PAGE) {
+      const rows = await sdk().threads.list({
+        ...query,
+        includeHidden: true,
+        limit: THREAD_PAGE,
+        offset,
+      });
+      const page = Array.isArray(rows) ? rows : [];
+      const before = found.size;
+      for (const row of page) found.set(row.id, row);
+      if (page.length < THREAD_PAGE || found.size === before) break;
+    }
+    return [...found.values()];
+  }
+
   async function stopChildren(threadId) {
-    const rows = await sdk().threads.list({ includeHidden: true, limit: 200 });
-    const children = (Array.isArray(rows) ? rows : []).filter(
+    const children = (await listThreads({ archived: false })).filter(
       (row) =>
         !row.deletedAt &&
         (row.parentThreadId === threadId || row.lifecycleOwnerThreadId === threadId),
@@ -566,6 +598,13 @@ export function createDispatcher({
   }
 
   async function compactThread(params) {
+    const settings = await readCompactionSettings();
+    return withLock(`thread:${params.threadId}`, () =>
+      compactLocked(params, settings),
+    );
+  }
+
+  async function compactLocked(params, settings) {
     const thread = await getThread(params.threadId);
     const result = (compacted, reason, percent = null) => ({
       threadId: params.threadId,
@@ -575,16 +614,35 @@ export function createDispatcher({
       speech: compacted ? "Сжимаю контекст." : "Сжатие не нужно.",
     });
     if (thread.deletedAt || thread.archivedAt) return result(false, "gone");
+    const state = await refreshCompactionState(
+      params.threadId,
+      await readCompactState(params.threadId),
+      settings,
+    );
+    if (state.pending !== null) return result(false, "pending");
     if (!(await idleForCompaction(thread))) return result(false, "busy");
+    if (inCooldown(state)) return result(false, "cooldown");
     const percent = await contextPercent(params.threadId);
     if (percent === null) return result(false, "no_usage");
     if (percent < params.atContextPercent) return result(false, "below_threshold", percent);
+    let afterSeq;
     try {
+      afterSeq = await lastEventSeq(params.threadId);
       await sdk().threads.compact({ threadId: params.threadId });
     } catch (cause) {
       log.warn(`compact refused for ${params.threadId}: ${messageOf(cause)}`);
       return result(false, "refused", percent);
     }
+    const requestedAt = now();
+    await afterDelivery(`compaction state of ${params.threadId}`, () =>
+      writeCompactState(params.threadId, {
+        ...state,
+        pending: { afterSeq, requestedAt, reason: "context", reminded: false },
+        lastCompactionAt: requestedAt,
+        lastCompactionReason: "context",
+        lastCompactionStatus: "requested",
+      }),
+    );
     log.info(`compact ${params.threadId} at ${Math.round(percent)}%`);
     return result(true, "requested", percent);
   }
@@ -646,7 +704,7 @@ export function createDispatcher({
   async function status(params, scope = null) {
     if (params.profile !== null) requireProfile(scope, params.profile);
     const [threads, projects, hosts] = await Promise.all([
-      sdk().threads.list({ includeHidden: true, limit: 200 }),
+      listThreads({ archived: false }),
       readProjects().catch(() => []),
       readHosts().catch(() => []),
     ]);
@@ -658,7 +716,8 @@ export function createDispatcher({
           row.profile,
         ]),
       );
-    } catch {
+    } catch (cause) {
+      if (scope !== null || params.profile !== null) throw cause;
     }
     const hostMap = new Map(hosts.map((host) => [host.id, host]));
     const projectMap = new Map(projects.map((project) => [project.id, project]));
@@ -669,7 +728,7 @@ export function createDispatcher({
       (params.profile === null || profileMap.get(thread.projectId) === params.profile);
     const isRecent = (thread) =>
       recentSince === null || isBusy(thread) || (thread.updatedAt ?? 0) >= recentSince;
-    const rows = (Array.isArray(threads) ? threads : [])
+    const rows = threads
       .filter((thread) => !thread.archivedAt && !thread.deletedAt)
       .filter(inProfile)
       .filter(isRecent)
@@ -677,8 +736,7 @@ export function createDispatcher({
       .slice(0, params.limit);
 
     const compactionSettings = await readCompactionSettings();
-    const result = [];
-    for (const thread of rows) {
+    const describe = async (thread) => {
       const project = projectMap.get(thread.projectId);
       const hostId =
         thread.environmentHostId ?? (project ? sourceOf(project)?.hostId : null);
@@ -691,7 +749,7 @@ export function createDispatcher({
           Math.floor((now() - (started ?? thread.createdAt ?? now())) / 1000),
         );
       }
-      result.push({
+      return {
         threadId: thread.id,
         title: thread.title ?? thread.titleFallback ?? null,
         projectId: thread.projectId,
@@ -709,8 +767,9 @@ export function createDispatcher({
         runtimeSeconds: runningSeconds,
         updatedAt: thread.updatedAt ?? null,
         compact: compactSummary(await readCompactState(thread.id)),
-      });
-    }
+      };
+    };
+    const result = await Promise.all(rows.map(describe));
     const running = result.filter((row) => ACTIVE_STATUSES.has(row.status)).length;
     return {
       threads: result,
@@ -831,26 +890,43 @@ export function createDispatcher({
   }
 
   async function countActiveThreads() {
-    let offset = 0;
-    let active = 0;
-    for (;;) {
-      const rows = await sdk().threads.list({
-        originPluginId: pluginId,
-        includeHidden: true,
-        limit: 200,
-        offset,
-      });
-      const page = Array.isArray(rows) ? rows : [];
-      active += page.filter((row) => ACTIVE_STATUSES.has(row.status)).length;
-      if (page.length < 200 || offset >= 800) break;
-      offset += 200;
+    const threads = await listThreads({ originPluginId: pluginId });
+    return threads.filter((row) => ACTIVE_STATUSES.has(row.status)).length;
+  }
+
+  async function findSpawned(idempotencyKey) {
+    const read = sdk().threads.experimental_listPluginMetadata;
+    if (typeof read !== "function") return null;
+    try {
+      const ids = (await listThreads({ originPluginId: pluginId })).map((row) => row.id);
+      for (let start = 0; start < ids.length; start += THREAD_PAGE) {
+        const { threads } = await sdk().threads.experimental_listPluginMetadata({
+          pluginId,
+          threadIds: ids.slice(start, start + THREAD_PAGE),
+        });
+        const found = threads.find(
+          (row) => row.metadata?.idempotencyKey === idempotencyKey,
+        );
+        if (found !== undefined) return found;
+      }
+    } catch (cause) {
+      log.warn(`thread metadata unavailable: ${messageOf(cause)}`);
     }
-    return active;
+    return null;
+  }
+
+  async function afterDelivery(what, run) {
+    try {
+      await run();
+    } catch (cause) {
+      log.error(`could not save ${what}: ${messageOf(cause)}`);
+    }
   }
 
   async function spawn(params, scope = null) {
     const fingerprint = fingerprintOf("spawn", params);
-    return withLock(`spawn:${params.idempotencyKey}`, async () => {
+    sweepRecords();
+    return withLock("spawn", async () => {
       const settings = await readSettings();
       const existing = await readIdempotent(
         params.idempotencyKey,
@@ -858,6 +934,12 @@ export function createDispatcher({
       );
       if (existing !== null) {
         return idempotentSpawnResult(existing);
+      }
+      const spawned = await findSpawned(params.idempotencyKey);
+      if (spawned !== null) {
+        const { fingerprint: known = fingerprint, projectId, profile } = spawned.metadata;
+        requireSameRequest(known, fingerprint);
+        return idempotentSpawnResult({ threadId: spawned.threadId, projectId, profile });
       }
       const target = await validateSpawn(params, scope);
       let thread;
@@ -875,6 +957,7 @@ export function createDispatcher({
           pluginMetadata: {
             dispatcher: pluginId,
             idempotencyKey: params.idempotencyKey,
+            fingerprint,
             profile: params.profile,
             projectId: params.projectId,
             ...(scope === null ? {} : { client: scope.client }),
@@ -891,23 +974,27 @@ export function createDispatcher({
           "bb не вернул идентификатор треда.",
         );
       }
-      await kv.set(`thread:${threadId}`, {
-        threadId,
-        title: params.title,
-        projectId: params.projectId,
-        profile: params.profile,
-        createdAt: now(),
-        idempotencyKey: params.idempotencyKey,
-        ...(scope === null ? {} : { client: scope.client }),
-      });
-      await writeIdempotent(params.idempotencyKey, {
-        method: "spawn",
-        fingerprint,
-        threadId,
-        projectId: params.projectId,
-        profile: params.profile,
-        createdAt: now(),
-      });
+      await afterDelivery(`thread record of ${threadId}`, () =>
+        kv.set(`thread:${threadId}`, {
+          threadId,
+          title: params.title,
+          projectId: params.projectId,
+          profile: params.profile,
+          createdAt: now(),
+          idempotencyKey: params.idempotencyKey,
+          ...(scope === null ? {} : { client: scope.client }),
+        }),
+      );
+      await afterDelivery(`idempotency record of ${threadId}`, () =>
+        writeIdempotent(params.idempotencyKey, {
+          method: "spawn",
+          fingerprint,
+          threadId,
+          projectId: params.projectId,
+          profile: params.profile,
+          createdAt: now(),
+        }),
+      );
       log.info(
         `spawn ${threadId} project=${params.projectId} profile=${params.profile}`,
       );
@@ -930,6 +1017,7 @@ export function createDispatcher({
   async function send(params) {
     const settings = await readSettings();
     const fingerprint = fingerprintOf("send", params);
+    sweepRecords();
     return withLock(`send:${params.idempotencyKey}`, async () => {
       const existing = await readIdempotent(
         params.idempotencyKey,
@@ -957,81 +1045,32 @@ export function createDispatcher({
           "Писать можно только в треды диспетчера.",
         );
       }
-      const state = await readCompactState(params.threadId);
-      await refreshCompactionState(params.threadId, state, settings);
-
-      const idle = await idleForCompaction(thread);
-      const recentlyCompacted =
-        state.lastCompactionAt !== null &&
-        now() - state.lastCompactionAt < COMPACTION_COOLDOWN_MS;
-      let compactFirst = false;
-      let compactTrigger = null;
-      if (idle && state.pending === null && !recentlyCompacted) {
-        const percent = await contextPercent(params.threadId);
-        if (percent !== null) {
-          if (percent >= settings.compactAtContextPercent) {
-            compactFirst = true;
-            compactTrigger = "context";
-          }
-        } else if (state.turns >= settings.compactAfterTurns) {
-          compactFirst = true;
-          compactTrigger = "turns";
-        }
-      }
-
-      const mode = state.pending === null ? "auto" : "queue";
-      const reminder = reminderOnce(state, settings, compactFirst);
-      const text = appendReminder(params.text, reminder.text);
-
-      const afterSeq = await lastEventSeq(params.threadId);
-      let response;
-      try {
-        response = await sdk().threads.send({
-          threadId: params.threadId,
-          mode,
-          ...(compactFirst ? { compactFirst: true } : {}),
-          input: [{ type: "text", text, mentions: [] }],
-        });
-      } catch (cause) {
-        log.error(`send failed for ${params.threadId}: ${messageOf(cause)}`);
-        throw new DispatchError("send_failed", "Не удалось отправить сообщение.");
-      }
-
-      state.turns += 1;
-      if (reminder.used) state.pendingReminder = false;
-      if (compactFirst) {
-        state.turns = 0;
-        state.pendingReminder = false;
-        state.pending = null;
-        state.lastCompactionAt = now();
-        state.lastCompactionReason = compactTrigger;
-        state.lastCompactionStatus = "requested";
-      }
-      await writeCompactState(params.threadId, state);
-
-      const request = await waitForTurnRequest(params.threadId, afterSeq);
-      const result = {
-        threadId: params.threadId,
-        afterSeq,
-        requestSeq: request?.seq ?? null,
-        requestId: request?.data?.requestId ?? null,
-        delivery: response?.delivery ?? "sent",
-        compactFirst,
-        compactTrigger,
-        ...(reminder.used ? { reminder: true } : {}),
-        ref: `thread:${params.threadId}`,
-        speech: "Передал агенту.",
-      };
-      await writeIdempotent(params.idempotencyKey, {
-        method: "send",
-        fingerprint,
-        threadId: params.threadId,
-        afterSeq: result.afterSeq,
-        requestSeq: result.requestSeq,
-        requestId: result.requestId,
-        delivery: result.delivery,
-        createdAt: now(),
-      });
+      const record = (result) =>
+        afterDelivery(`idempotency record of ${params.threadId}`, () =>
+          writeIdempotent(params.idempotencyKey, {
+            method: "send",
+            fingerprint,
+            threadId: params.threadId,
+            afterSeq: result.afterSeq,
+            requestSeq: result.requestSeq,
+            requestId: result.requestId,
+            delivery: result.delivery,
+            createdAt: now(),
+          }),
+        );
+      const delivered = await withLock(`thread:${params.threadId}`, () =>
+        deliver(params, thread, settings, record),
+      );
+      const request = await waitForTurnRequest(params.threadId, delivered.afterSeq);
+      const result =
+        request === null
+          ? delivered
+          : {
+              ...delivered,
+              requestSeq: request.seq,
+              requestId: request.data?.requestId ?? null,
+            };
+      if (request !== null) await record(result);
       log.info(
         `send ${params.threadId} seq=${result.afterSeq} request=${result.requestId ?? "pending"}`,
       );
@@ -1039,17 +1078,91 @@ export function createDispatcher({
     });
   }
 
+  async function deliver(params, thread, settings, record) {
+    const state = await refreshCompactionState(
+      params.threadId,
+      await readCompactState(params.threadId),
+      settings,
+    );
+    let compactTrigger = null;
+    if (
+      state.pending === null &&
+      !inCooldown(state) &&
+      (await idleForCompaction(thread))
+    ) {
+      const percent = await contextPercent(params.threadId);
+      if (percent === null) {
+        if (state.turns >= settings.compactAfterTurns) compactTrigger = "turns";
+      } else if (percent >= settings.compactAtContextPercent) {
+        compactTrigger = "context";
+      }
+    }
+    const compactFirst = compactTrigger !== null;
+    const reminder = reminderOnce(state, settings, compactFirst);
+
+    let afterSeq;
+    let response;
+    try {
+      afterSeq = await lastEventSeq(params.threadId);
+      response = await sdk().threads.send({
+        threadId: params.threadId,
+        mode: state.pending === null ? "auto" : "queue",
+        ...(compactFirst ? { compactFirst: true } : {}),
+        input: [
+          {
+            type: "text",
+            text: appendReminder(params.text, reminder.text),
+            mentions: [],
+          },
+        ],
+      });
+    } catch (cause) {
+      log.error(`send failed for ${params.threadId}: ${messageOf(cause)}`);
+      throw new DispatchError("send_failed", "Не удалось отправить сообщение.");
+    }
+
+    const result = {
+      threadId: params.threadId,
+      afterSeq,
+      requestSeq: null,
+      requestId: null,
+      delivery: response?.delivery ?? "sent",
+      compactFirst,
+      compactTrigger,
+      ...(reminder.used ? { reminder: true } : {}),
+      ref: `thread:${params.threadId}`,
+      speech: "Передал агенту.",
+    };
+    await record(result);
+
+    state.turns += 1;
+    if (reminder.used) {
+      state.pendingReminder = false;
+      if (state.pending !== null) state.pending.reminded = true;
+    }
+    if (compactFirst) {
+      state.turns = 0;
+      state.lastCompactionAt = now();
+      state.lastCompactionReason = compactTrigger;
+      state.lastCompactionStatus = "requested";
+    }
+    await afterDelivery(`compaction state of ${params.threadId}`, () =>
+      writeCompactState(params.threadId, state),
+    );
+    return result;
+  }
+
   async function waitForTurnRequest(threadId, afterSeq) {
     const deadline = now() + sendWaitMs;
     for (;;) {
-      const rows = await sdk().threads.events.list({
-        threadId,
-        afterSeq: String(afterSeq),
-        order: "asc",
-        limit: "20",
-        types: ["client/turn/requested"],
-      });
-      if (Array.isArray(rows) && rows.length > 0) return rows[0];
+      try {
+        const request = await firstEvent(threadId, afterSeq, [
+          "client/turn/requested",
+        ]);
+        if (request !== undefined) return request;
+      } catch (cause) {
+        log.warn(`turn request of ${threadId} not seen: ${messageOf(cause)}`);
+      }
       if (now() >= deadline) return null;
       await delay(100);
     }
@@ -1189,16 +1302,12 @@ export function createDispatcher({
   }
 
   async function lastEventSeq(threadId) {
-    try {
-      const rows = await sdk().threads.events.list({
-        threadId,
-        order: "desc",
-        limit: "1",
-      });
-      return Array.isArray(rows) && rows.length > 0 ? rows[0].seq : 0;
-    } catch {
-      return 0;
-    }
+    const rows = await sdk().threads.events.list({
+      threadId,
+      order: "desc",
+      limit: "1",
+    });
+    return Array.isArray(rows) && rows.length > 0 ? rows[0].seq : 0;
   }
 
   async function hasPendingInteraction(threadId) {
@@ -1263,13 +1372,55 @@ export function createDispatcher({
   async function readIdempotent(key, fingerprint) {
     const stored = await kv.get(`idem:${key}`);
     if (stored === undefined || stored === null) return null;
-    if (stored.fingerprint !== fingerprint) {
-      throw new DispatchError(
-        "idempotency_conflict",
-        "Ключ идемпотентности уже использован с другими параметрами.",
-      );
-    }
+    requireSameRequest(hashed(stored.fingerprint), fingerprint);
     return stored;
+  }
+
+  function requireSameRequest(known, fingerprint) {
+    if (known === fingerprint) return;
+    throw new DispatchError(
+      "idempotency_conflict",
+      "Ключ идемпотентности уже использован с другими параметрами.",
+    );
+  }
+
+  let sweptAt = null;
+  function sweepRecords() {
+    if (sweptAt !== null && now() - sweptAt < DAY_MS) return;
+    sweptAt = now();
+    void Promise.all([sweepIdempotency(), sweepThreads()]).catch((cause) =>
+      log.warn(`record cleanup failed: ${messageOf(cause)}`),
+    );
+  }
+
+  async function sweepIdempotency() {
+    for (const key of await kv.list("idem:")) {
+      const record = await kv.get(key);
+      if (now() - (record?.createdAt ?? 0) > IDEMPOTENCY_KEEP_MS) {
+        await kv.delete(key);
+      }
+    }
+  }
+
+  async function sweepThreads() {
+    const keys = [...(await kv.list("thread:")), ...(await kv.list("compact:"))];
+    const idOf = (key) => key.slice(key.indexOf(":") + 1);
+    const ids = [...new Set(keys.map(idOf))];
+    const gone = new Set();
+    for (const threadId of ids) {
+      if (await isDeleted(threadId)) gone.add(threadId);
+    }
+    for (const key of keys) {
+      if (gone.has(idOf(key))) await kv.delete(key);
+    }
+  }
+
+  async function isDeleted(threadId) {
+    try {
+      return Boolean((await sdk().threads.get({ threadId })).deletedAt);
+    } catch (cause) {
+      return cause?.status === 404 || cause?.code === "thread_not_found";
+    }
   }
 
   async function writeIdempotent(key, value) {
@@ -1358,8 +1509,8 @@ export function cleanMarkdown(text) {
     .replace(/^#{1,6}\s+/gmu, "")
     .replace(/^>\s?/gmu, "")
     .replace(/^\s*[-*+]\s+/gmu, "")
-    .replace(/(\*\*|__)(.*?)\1/gu, "$2")
-    .replace(/(\*|_)(.*?)\1/gu, "$2")
+    .replace(/(\*\*|\*)(.*?)\1/gu, "$2")
+    .replace(/(?<![\p{L}\p{N}_])(__|_)(?=\S)(.*?\S)\1(?![\p{L}\p{N}_])/gu, "$2")
     .replace(/\s+/gu, " ")
     .trim();
 }
@@ -1386,7 +1537,13 @@ function normalizePermissionMode(value) {
 }
 
 function fingerprintOf(method, params) {
-  return `${method}:${JSON.stringify(params)}`;
+  return hashed(`${method}:${JSON.stringify(params)}`);
+}
+
+function hashed(value) {
+  const text = String(value);
+  if (text.startsWith(HASH_PREFIX)) return text;
+  return HASH_PREFIX + createHash("sha256").update(text).digest("hex");
 }
 
 function isPlainObject(value) {

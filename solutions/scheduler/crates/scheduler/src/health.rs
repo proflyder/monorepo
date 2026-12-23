@@ -1,32 +1,17 @@
 use std::process::ExitCode;
-use std::time::Duration;
 
 use crate::config::Config;
-
-const TIMEOUT: Duration = Duration::from_secs(4);
 
 const GET_STATUS_PATH: &str = "/home.v1.SchedulerService/GetStatus";
 
 pub async fn run_healthcheck() -> ExitCode {
-    let config = match Config::load() {
-        Ok(config) => config,
-        Err(error) => {
-            eprintln!("healthcheck: configuration: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let address = match home_http::loopback_url(&config.listen) {
-        Ok(address) => address,
-        Err(error) => {
-            eprintln!("healthcheck: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    if let Err(error) = check_ready(&address, config.service_token.expose()).await {
-        eprintln!("healthcheck: {error}");
-        return ExitCode::FAILURE;
-    }
-    ExitCode::SUCCESS
+    home_probe::exit_code(check().await)
+}
+
+async fn check() -> Result<(), String> {
+    let config = Config::load().map_err(|error| format!("configuration: {error}"))?;
+    let url = home_probe::loopback_url(&config.listen)?;
+    check_ready(&url, config.service_token.expose()).await
 }
 
 pub async fn run_status() -> ExitCode {
@@ -37,14 +22,14 @@ pub async fn run_status() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let address = match home_http::loopback_url(&config.listen) {
-        Ok(address) => address,
+    let url = match home_probe::loopback_url(&config.listen) {
+        Ok(url) => url,
         Err(error) => {
             eprintln!("status: {error}");
             return ExitCode::FAILURE;
         }
     };
-    match get_status_body(&address, config.service_token.expose()).await {
+    match get_status_body(&url, config.service_token.expose()).await {
         Ok(body) => {
             print!("{body}");
             ExitCode::SUCCESS
@@ -98,7 +83,7 @@ pub async fn check_ready(base_url: &str, token: &str) -> Result<(), String> {
 fn client() -> Result<reqwest::Client, String> {
     home_tls::install_crypto_provider();
     reqwest::Client::builder()
-        .timeout(TIMEOUT)
+        .timeout(home_probe::TIMEOUT)
         .build()
         .map_err(|error| format!("http client: {error}"))
 }

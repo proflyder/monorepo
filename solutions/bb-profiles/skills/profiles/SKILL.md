@@ -21,6 +21,7 @@ The default profile is `work` and uses the normal ~/.claude and ~/.codex.
 - `bb profiles machines <profile> <hostId,...|all>` — restrict execution machines
 
 `message.dispatch` rejects a message when the thread's provider or machine is
-outside the project profile's allowlist. `all` (null) means no restriction.
+outside the project profile's allowlist, or when the default profile does not
+exist. `all` (null) means no restriction.
 New profiles store `~/.bb-profiles/...` paths; on a split server/provider setup
 the `hostHomes` plugin setting maps each host id to that machine's home.

@@ -72,6 +72,9 @@ impl Fake {
             "/data/pulsar/wakewords/ru_ricardo_mww.tflite.new" => {
                 self.root.join("satellite/wakewords/ru_ricardo_mww.tflite")
             }
+            "/data/pulsar/wakewords/ru_ricardo_mww.json.new" => {
+                self.root.join("satellite/wakewords/ru_ricardo_mww.json")
+            }
             "/data/pulsar/zigbee-coordinator.ybl.new" => {
                 self.root.join("radio/out/zigbee-coordinator.ybl")
             }
@@ -202,6 +205,7 @@ fn make_root(dir: &Path) -> PathBuf {
     w(sat.join("deploy/ctl.sh"), "#!/bin/sh\nctl\n");
     w(sat.join("deploy/asound.conf"), "pcm.dmix {}\n");
     w(sat.join("wakewords/ru_ricardo_mww.tflite"), "wake model\n");
+    w(sat.join("wakewords/ru_ricardo_mww.json"), "{}\n");
     w(
         root.join("radio/out/zigbee-coordinator.ybl"),
         "coordinator\n",
@@ -336,6 +340,23 @@ fn deploy_with_ssh_matches_go_golden() {
     );
     assert_eq!(note, g["note"].as_str().unwrap());
     assert_eq!(lost, g["lost"].as_bool().unwrap());
+}
+
+#[test]
+fn a_wake_model_without_its_manifest_stops_the_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = make_root(dir.path());
+    std::fs::remove_file(root.join("satellite/wakewords/ru_ricardo_mww.json")).unwrap();
+    let mut fake = Fake::new(&root, false, "#!/bin/sh\n");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let mut ui = Ui {
+        out: &mut out,
+        err: &mut err,
+    };
+    assert!(!deploy_wake_models(&mut fake, &root, "adb-1", &mut ui));
+    assert!(fake.calls.is_empty());
+    let err = String::from_utf8(err).unwrap();
+    assert!(err.contains("ru_ricardo_mww.json"), "{err}");
 }
 
 fn run_boot(fake: &mut Fake) -> (String, bool, bool, String) {
@@ -593,4 +614,27 @@ fn probe_names_and_skips_unsupported_device() {
         String::from_utf8(out).unwrap(),
         "  192.0.2.11:5555: unknown Yandex device (station) — not supported yet, skipped\n"
     );
+}
+
+fn repo_with_version_script(script: &str) -> tempfile::TempDir {
+    let repo = tempfile::tempdir().unwrap();
+    let ci = repo.path().join("platform/ci");
+    std::fs::create_dir_all(&ci).unwrap();
+    std::fs::write(ci.join("version.mjs"), script).unwrap();
+    repo
+}
+
+#[test]
+fn a_source_build_takes_the_full_version_from_the_release_script() {
+    let repo = repo_with_version_script("[ \"$*\" = '--unit pulsar' ] && echo v0.6.74\n");
+    assert_eq!(source_version("sh", repo.path()), Ok("v0.6.74".to_string()));
+}
+
+#[test]
+fn a_source_build_stops_without_a_version() {
+    let failed = repo_with_version_script("echo 'shallow clone' >&2; exit 1\n");
+    assert!(source_version("sh", failed.path()).is_err_and(|e| e.contains("shallow clone")));
+    let silent = repo_with_version_script("exit 0\n");
+    assert!(source_version("sh", silent.path()).is_err());
+    assert!(source_version("no-such-node", silent.path()).is_err());
 }

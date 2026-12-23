@@ -59,6 +59,6 @@ mise run secrets:clean
 - `/srv/k3s` is the VM's local disk (data dir `/srv/k3s/runtime`). PVCs use
   `local-retain` or a static local PV with Retain. Nothing is replicated.
 - API, kubelet and node metrics are closed to the plain LAN
-  (`management-firewall/`). Reach them through `mise run kubectl` (SSH tunnel)
-  or the VPN.
+  (`management-firewall/`) and to VPN clients, which arrive with the address of
+  the VPN container. Reach them through `mise run kubectl` (SSH tunnel).
 - Never run two Helm operations on one release at the same time.

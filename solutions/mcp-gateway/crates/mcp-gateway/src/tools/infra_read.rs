@@ -3,13 +3,17 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::future::FutureExt as _;
+use futures::stream::{self, StreamExt as _};
+use tokio::time::Instant;
+
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    Annotations, BoxFuture, Deps, LogLine, Sample, ToolGroup, ToolOutcome, ToolSpec, empty_schema,
-    failure, required_string, respond,
+    Annotations, BoxFuture, Deps, ToolGroup, ToolOutcome, ToolSpec, empty_schema, failure,
+    required_string, respond,
 };
 use crate::domain::alert::AlertDetail;
 use crate::domain::catalog::{self, Catalog, Service};
@@ -141,6 +145,9 @@ impl ToolGroup for ReadGroup {
         })
     }
 }
+
+const PARALLEL: usize = 8;
+const GREP_SCAN_LINES: usize = 5000;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -351,137 +358,39 @@ async fn infra_status(deps: &Deps) -> ToolOutcome {
         external_checks: Vec::new(),
         ..StatusDetail::default()
     };
+    let deadline = Instant::now() + deps.status_timeout;
+    let calls: Vec<_> = catalog
+        .services
+        .iter()
+        .map(|service| service_status(deps, service, deadline).boxed())
+        .collect();
+    let (alerts, checks, services, restarts) = tokio::join!(
+        active_alerts(deps, 20, deadline),
+        external_checks(deps, catalog, deadline),
+        stream::iter(calls).buffered(PARALLEL).collect::<Vec<_>>(),
+        recent_restarts(deps, catalog, now, deadline),
+    );
     let mut errors = Vec::new();
-
-    match deps.alerts() {
-        Some(alerts) => match alerts.active(20).await {
-            Ok(active) => {
-                let mut items = Vec::new();
-                let mut ignored = Vec::new();
-                for alert in active {
-                    let item = alert::compact_alert(&alert);
-                    if catalog.ignores_alert(&item.name) {
-                        ignored.push(item);
-                    } else {
-                        items.push(item);
-                    }
-                }
-                detail.alerts = items;
-                detail.ignored_alerts = ignored;
-            }
-            Err(error) => errors.push(format!("алерты: {error}")),
-        },
-        None => errors.push("алерты: Alertmanager не настроен".to_owned()),
+    match alerts {
+        Ok(active) => {
+            (detail.ignored_alerts, detail.alerts) = active
+                .iter()
+                .map(alert::compact_alert)
+                .partition(|item| catalog.ignores_alert(&item.name));
+        }
+        Err(error) => errors.push(format!("алерты: {error}")),
     }
-
-    if let Some(checks) = deps.checks() {
-        detail.external_checks = checks.run_all(&catalog.services).await;
-    }
-
+    detail.external_checks = checks;
     if deps.prom().is_none() && status::has_status_signals(catalog) {
         errors.push("сигналы: Prometheus не настроен".to_owned());
     }
-
-    for service in &catalog.services {
-        for signal in service.signals.iter().filter(|signal| signal.status) {
-            let mut finding = SignalDetail {
-                service: service.id.clone(),
-                meaning: signal.meaning.clone(),
-                promql: signal.promql.clone(),
-                ..SignalDetail::default()
-            };
-            match deps.prom() {
-                None => "Prometheus не настроен".clone_into(&mut finding.error),
-                Some(prom) => match prom.query(&signal.promql, 5).await {
-                    Ok(samples) => {
-                        if let Some(sample) = samples.first() {
-                            finding.firing = true;
-                            finding.value = sample.value;
-                        }
-                    }
-                    Err(error) => {
-                        error.clone_into(&mut finding.error);
-                        errors.push(format!("сигнал {}: {error}", service.id));
-                    }
-                },
-            }
-            detail.signals.push(finding);
-        }
-        if service.kind != catalog::SERVICE_K8S {
-            continue;
-        }
-        let mut item = WorkloadDetail {
-            service: service.id.clone(),
-            namespace: service.namespace.clone(),
-            kind: service.workload.kind.clone(),
-            name: service.workload.name.clone(),
-            ..WorkloadDetail::default()
-        };
-        match deps.kube() {
-            None => {
-                "Kubernetes API не настроен".clone_into(&mut item.error);
-                errors.push("кластер: Kubernetes API не настроен".to_owned());
-            }
-            Some(kube) => {
-                match kube
-                    .get_workload(
-                        &service.namespace,
-                        &service.workload.kind,
-                        &service.workload.name,
-                    )
-                    .await
-                {
-                    Ok(workload) => {
-                        item.desired = workload.desired;
-                        item.ready = workload.ready;
-                        item.available = workload.available;
-                        item.healthy = workload.available_ok();
-                    }
-                    Err(error) => {
-                        error.clone_into(&mut item.error);
-                        errors.push(format!("нагрузка {}: {error}", service.id));
-                    }
-                }
-            }
-        }
-        detail.workloads.push(item);
+    for service in services {
+        detail.signals.extend(service.signals);
+        detail.workloads.extend(service.workload);
+        errors.extend(service.errors);
     }
-
-    if let Some(kube) = deps.kube() {
-        let namespaces = status::namespaces_of(catalog);
-        let cutoff = now.as_second() - 3600;
-        for namespace in namespaces {
-            let labels = BTreeMap::new();
-            match kube.list_pods(&namespace, &labels).await {
-                Ok(pods) => {
-                    for pod in pods {
-                        for container in pod.containers {
-                            let reason = if container.waiting_reason.contains("CrashLoopBackOff") {
-                                container.waiting_reason.clone()
-                            } else if container.restart_count > 0
-                                && container
-                                    .last_terminated_at
-                                    .is_some_and(|at| at.unix_timestamp() > cutoff)
-                            {
-                                "перезапуск за последний час".to_owned()
-                            } else {
-                                continue;
-                            };
-                            detail.restarts.push(PodDetail {
-                                namespace: namespace.clone(),
-                                pod: pod.name.clone(),
-                                container: container.name.clone(),
-                                reason,
-                                restarts: container.restart_count,
-                                ..PodDetail::default()
-                            });
-                        }
-                    }
-                }
-                Err(error) => errors.push(format!("поды {namespace}: {error}")),
-            }
-        }
-    }
+    detail.restarts = restarts.0;
+    errors.extend(restarts.1);
 
     detail
         .alerts
@@ -507,6 +416,171 @@ async fn infra_status(deps: &Deps) -> ToolOutcome {
     detail.partial = !detail.errors.is_empty();
     detail.verdict = status::status_verdict(&detail, &issues);
     respond(detail.verdict.clone(), Some(&detail))
+}
+
+async fn within<T>(
+    deadline: Instant,
+    call: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    tokio::time::timeout_at(deadline, call)
+        .await
+        .unwrap_or_else(|_| Err("timeout".to_owned()))
+}
+
+async fn active_alerts(
+    deps: &Deps,
+    limit: usize,
+    deadline: Instant,
+) -> Result<Vec<alert::Alert>, String> {
+    match deps.alerts() {
+        Some(alerts) => within(deadline, alerts.active(limit)).await,
+        None => Err("Alertmanager не настроен".to_owned()),
+    }
+}
+
+async fn external_checks(deps: &Deps, catalog: &Catalog, deadline: Instant) -> Vec<CheckResult> {
+    match deps.checks() {
+        Some(checks) => checks.run_all(&catalog.services, deadline).await,
+        None => Vec::new(),
+    }
+}
+
+#[derive(Default)]
+struct ServiceStatus {
+    signals: Vec<SignalDetail>,
+    workload: Option<WorkloadDetail>,
+    errors: Vec<String>,
+}
+
+async fn service_status(deps: &Deps, service: &Service, deadline: Instant) -> ServiceStatus {
+    let mut status = ServiceStatus::default();
+    for signal in service.signals.iter().filter(|signal| signal.status) {
+        let mut finding = SignalDetail {
+            service: service.id.clone(),
+            meaning: signal.meaning.clone(),
+            promql: signal.promql.clone(),
+            ..SignalDetail::default()
+        };
+        match deps.prom() {
+            None => "Prometheus не настроен".clone_into(&mut finding.error),
+            Some(prom) => match within(deadline, prom.query(&signal.promql, 5)).await {
+                Ok(samples) => {
+                    if let Some(sample) = samples.first() {
+                        finding.firing = true;
+                        finding.value = sample.value;
+                    }
+                }
+                Err(error) => {
+                    status
+                        .errors
+                        .push(format!("сигнал {}: {error}", service.id));
+                    finding.error = error;
+                }
+            },
+        }
+        status.signals.push(finding);
+    }
+    if service.kind == catalog::SERVICE_K8S {
+        let (workload, error) = workload_status(deps, service, deadline).await;
+        status.workload = Some(workload);
+        status.errors.extend(error);
+    }
+    status
+}
+
+async fn workload_status(
+    deps: &Deps,
+    service: &Service,
+    deadline: Instant,
+) -> (WorkloadDetail, Option<String>) {
+    let mut item = WorkloadDetail {
+        service: service.id.clone(),
+        namespace: service.namespace.clone(),
+        kind: service.workload.kind.clone(),
+        name: service.workload.name.clone(),
+        ..WorkloadDetail::default()
+    };
+    let Some(kube) = deps.kube() else {
+        "Kubernetes API не настроен".clone_into(&mut item.error);
+        return (item, Some("кластер: Kubernetes API не настроен".to_owned()));
+    };
+    let call = kube.get_workload(
+        &service.namespace,
+        &service.workload.kind,
+        &service.workload.name,
+    );
+    match within(deadline, call).await {
+        Ok(workload) => {
+            item.desired = workload.desired;
+            item.ready = workload.ready;
+            item.available = workload.available;
+            item.healthy = workload.available_ok();
+            (item, None)
+        }
+        Err(error) => {
+            let line = format!("нагрузка {}: {error}", service.id);
+            item.error = error;
+            (item, Some(line))
+        }
+    }
+}
+
+async fn recent_restarts(
+    deps: &Deps,
+    catalog: &Catalog,
+    now: Timestamp,
+    deadline: Instant,
+) -> (Vec<PodDetail>, Vec<String>) {
+    let Some(kube) = deps.kube() else {
+        return (Vec::new(), Vec::new());
+    };
+    let cutoff = now.as_second() - 3600;
+    let labels = BTreeMap::new();
+    let namespaces = status::namespaces_of(catalog);
+    let calls: Vec<_> = namespaces
+        .iter()
+        .map(|namespace| within(deadline, kube.list_pods(namespace, &labels)).boxed())
+        .collect();
+    let lists: Vec<_> = stream::iter(calls).buffered(PARALLEL).collect().await;
+    let mut restarts = Vec::new();
+    let mut errors = Vec::new();
+    for (namespace, pods) in namespaces.iter().zip(lists) {
+        match pods {
+            Ok(pods) => restarts.extend(
+                pods.iter()
+                    .flat_map(|pod| pod_restarts(namespace, pod, cutoff)),
+            ),
+            Err(error) => errors.push(format!("поды {namespace}: {error}")),
+        }
+    }
+    (restarts, errors)
+}
+
+fn pod_restarts(namespace: &str, pod: &kubernetes::Pod, cutoff: i64) -> Vec<PodDetail> {
+    pod.containers
+        .iter()
+        .filter_map(|container| {
+            let recent = container.restart_count > 0
+                && container
+                    .last_terminated_at
+                    .is_some_and(|at| at.unix_timestamp() > cutoff);
+            let reason = if container.waiting_reason.contains("CrashLoopBackOff") {
+                container.waiting_reason.clone()
+            } else if recent {
+                "перезапуск за последний час".to_owned()
+            } else {
+                return None;
+            };
+            Some(PodDetail {
+                namespace: namespace.to_owned(),
+                pod: pod.name.clone(),
+                container: container.name.clone(),
+                reason,
+                restarts: container.restart_count,
+                ..PodDetail::default()
+            })
+        })
+        .collect()
 }
 
 async fn infra_service(deps: &Deps, arguments: &Value) -> ToolOutcome {
@@ -843,7 +917,10 @@ async fn infra_logs(deps: &Deps, arguments: &Value) -> ToolOutcome {
                 return failure("Loki не настроен, логи недоступны.", Some(&detail));
             };
             catalog::LOGS_LOKI.clone_into(&mut detail.source);
-            let lines = match loki.query(&service.logs.selector, since, limit).await {
+            let lines = match loki
+                .query(&service.logs.selector, &grep, since, limit)
+                .await
+            {
                 Ok(lines) => lines,
                 Err(error) => {
                     return failure(
@@ -854,9 +931,6 @@ async fn infra_logs(deps: &Deps, arguments: &Value) -> ToolOutcome {
             };
             let mut body = String::new();
             for line in lines {
-                if !grep.is_empty() && !line.text.to_lowercase().contains(&grep) {
-                    continue;
-                }
                 body.push_str(&line.text);
                 body.push('\n');
                 detail.lines += 1;
@@ -887,6 +961,7 @@ async fn infra_logs(deps: &Deps, arguments: &Value) -> ToolOutcome {
         }
     };
 
+    let scan_limited = detail.truncated;
     let mut redacted = redact::text(&text);
     let cap = deps.log_byte_cap.load(std::sync::atomic::Ordering::Relaxed);
     if redacted.len() > cap {
@@ -902,14 +977,18 @@ async fn infra_logs(deps: &Deps, arguments: &Value) -> ToolOutcome {
             trimmed.matches('\n').count() + 1
         };
     }
-    respond(
-        format!(
-            "Логи {display} за {}: {} строк.",
-            human_duration(since),
-            detail.lines
-        ),
-        Some(&detail),
-    )
+    let mut speech = format!(
+        "Логи {display} за {}: {} строк.",
+        human_duration(since),
+        detail.lines
+    );
+    if scan_limited {
+        let _ = write!(
+            speech,
+            " Просмотрены только последние {GREP_SCAN_LINES} строк каждого контейнера."
+        );
+    }
+    respond(speech, Some(&detail))
 }
 
 async fn pod_logs(
@@ -948,44 +1027,57 @@ async fn pod_logs(
     }
     let mut pods = kube.list_pods(&service.namespace, &selector).await?;
     pods.truncate(3);
-    let mut body = String::new();
-    let mut lines = 0usize;
-    for pod in &pods {
-        for container in &containers {
-            if lines >= limit {
-                break;
-            }
-            let Ok(log) = kube
-                .pod_logs(&service.namespace, &pod.name, container, limit, since)
-                .await
-            else {
-                continue;
-            };
-            let mut header = format!("== {}", pod.name);
-            if !container.is_empty() {
-                let _ = write!(header, "/{container}");
-            }
-            header.push_str(" ==");
-            body.push_str(&header);
-            body.push('\n');
-            for line in log.trim_end_matches('\n').split('\n') {
-                if line.is_empty() {
-                    continue;
-                }
-                if !grep.is_empty() && !line.to_lowercase().contains(grep) {
-                    continue;
-                }
-                body.push_str(line);
-                body.push('\n');
-                lines += 1;
-                if lines >= limit {
-                    break;
-                }
-            }
-        }
-    }
     if pods.is_empty() {
         return Err(format!("no pods found for {}", service.workload.name));
+    }
+    let tail = if grep.is_empty() {
+        limit
+    } else {
+        GREP_SCAN_LINES
+    };
+    let mut body = String::new();
+    let mut lines = 0usize;
+    let mut read = 0usize;
+    let mut failed = None;
+    let sources: Vec<_> = pods
+        .iter()
+        .flat_map(|pod| containers.iter().map(move |container| (pod, container)))
+        .collect();
+    for (pod, container) in sources {
+        if lines >= limit {
+            break;
+        }
+        let mut header = format!("== {}", pod.name);
+        if !container.is_empty() {
+            let _ = write!(header, "/{container}");
+        }
+        let _ = writeln!(body, "{header} ==");
+        let log = match kube
+            .pod_logs(&service.namespace, &pod.name, container, tail, since)
+            .await
+        {
+            Ok(log) => log,
+            Err(error) => {
+                let _ = writeln!(body, "лог не прочитан: {error}");
+                failed.get_or_insert(error);
+                continue;
+            }
+        };
+        read += 1;
+        detail.truncated |= !grep.is_empty() && log.lines().count() >= tail;
+        let found: Vec<&str> = log
+            .lines()
+            .filter(|line| !line.is_empty() && line.to_lowercase().contains(grep))
+            .collect();
+        let newest = &found[found.len().saturating_sub(limit - lines)..];
+        lines += newest.len();
+        for line in newest {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    if let (0, Some(error)) = (read, failed) {
+        return Err(error);
     }
     detail.lines = lines;
     Ok(body)
@@ -1059,27 +1151,27 @@ async fn infra_report(deps: &Deps, arguments: &Value) -> ToolOutcome {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let now = deps.now();
-    let mut errors = Vec::new();
-    let mut alerts = Vec::new();
-    if let Some(lister) = deps.alerts() {
-        match lister.active(100).await {
-            Ok(active) => alerts = active,
-            Err(error) => errors.push(format!("алерты: {error}")),
-        }
-    } else {
-        errors.push("алерты: Alertmanager не настроен".to_owned());
-    }
-
-    let (workloads, flux, checks) = tokio::join!(
-        fetch_workloads(deps),
-        fetch_flux(deps),
-        run_catalog_checks(deps, catalog)
+    let deadline = Instant::now() + deps.report_timeout;
+    let calls: Vec<_> = catalog
+        .services
+        .iter()
+        .map(|service| collect_service_probe(deps, service, deadline).boxed())
+        .collect();
+    let (alerts, workloads, flux, checks, mut probes) = tokio::join!(
+        active_alerts(deps, 100, deadline),
+        fetch_workloads(deps, deadline),
+        fetch_flux(deps, deadline),
+        run_catalog_checks(deps, catalog, deadline),
+        stream::iter(calls).buffered(PARALLEL).collect::<Vec<_>>(),
     );
-
-    let mut probes = Vec::with_capacity(catalog.services.len());
-    for service in &catalog.services {
-        probes.push(collect_service_probe(deps, service, &checks).await);
+    for (service, probe) in catalog.services.iter().zip(&mut probes) {
+        attach_checks(service, checks.as_ref(), probe);
     }
+    let mut errors = Vec::new();
+    let alerts = alerts.unwrap_or_else(|error| {
+        errors.push(format!("алерты: {error}"));
+        Vec::new()
+    });
 
     let input = ReportInput {
         catalog,
@@ -1099,9 +1191,12 @@ async fn infra_report(deps: &Deps, arguments: &Value) -> ToolOutcome {
 
 type ChecksByService = Option<HashMap<String, Vec<CheckResult>>>;
 
-async fn fetch_workloads(deps: &Deps) -> Option<Result<Vec<report::WorkloadRef>, String>> {
+async fn fetch_workloads(
+    deps: &Deps,
+    deadline: Instant,
+) -> Option<Result<Vec<report::WorkloadRef>, String>> {
     let kube = deps.kube()?;
-    Some(kube.list_workloads().await.map(|items| {
+    Some(within(deadline, kube.list_workloads()).await.map(|items| {
         items
             .into_iter()
             .map(|workload| report::WorkloadRef {
@@ -1113,9 +1208,12 @@ async fn fetch_workloads(deps: &Deps) -> Option<Result<Vec<report::WorkloadRef>,
     }))
 }
 
-async fn fetch_flux(deps: &Deps) -> Option<Result<Vec<report::FluxResource>, String>> {
+async fn fetch_flux(
+    deps: &Deps,
+    deadline: Instant,
+) -> Option<Result<Vec<report::FluxResource>, String>> {
     let kube = deps.kube()?;
-    Some(kube.list_flux().await.map(|items| {
+    Some(within(deadline, kube.list_flux()).await.map(|items| {
         items
             .into_iter()
             .map(|resource| report::FluxResource {
@@ -1135,7 +1233,7 @@ async fn fetch_flux(deps: &Deps) -> Option<Result<Vec<report::FluxResource>, Str
     }))
 }
 
-async fn run_catalog_checks(deps: &Deps, catalog: &Catalog) -> ChecksByService {
+async fn run_catalog_checks(deps: &Deps, catalog: &Catalog, deadline: Instant) -> ChecksByService {
     let checks = deps.checks()?;
     if catalog
         .services
@@ -1145,7 +1243,7 @@ async fn run_catalog_checks(deps: &Deps, catalog: &Catalog) -> ChecksByService {
         return None;
     }
     let mut by_service: HashMap<String, Vec<CheckResult>> = HashMap::new();
-    for result in checks.run_all(&catalog.services).await {
+    for result in checks.run_all(&catalog.services, deadline).await {
         by_service
             .entry(result.service.clone())
             .or_default()
@@ -1154,28 +1252,23 @@ async fn run_catalog_checks(deps: &Deps, catalog: &Catalog) -> ChecksByService {
     Some(by_service)
 }
 
-async fn collect_service_probe(
-    deps: &Deps,
-    service: &Service,
-    checks: &ChecksByService,
-) -> ServiceProbe {
+async fn collect_service_probe(deps: &Deps, service: &Service, deadline: Instant) -> ServiceProbe {
     let mut probe = ServiceProbe::default();
     if service.kind == catalog::SERVICE_K8S {
         match deps.kube() {
             None => probe.workload = None,
             Some(kube) => {
-                match kube
-                    .get_workload(
-                        &service.namespace,
-                        &service.workload.kind,
-                        &service.workload.name,
-                    )
-                    .await
-                {
+                let call = kube.get_workload(
+                    &service.namespace,
+                    &service.workload.kind,
+                    &service.workload.name,
+                );
+                match within(deadline, call).await {
                     Ok(workload) => {
                         let selector = workload.selector.clone();
                         probe.workload = Some(Ok(workload_state(workload)));
-                        match kube.list_pods(&service.namespace, &selector).await {
+                        match within(deadline, kube.list_pods(&service.namespace, &selector)).await
+                        {
                             Ok(pods) => {
                                 probe.pods = Some(Ok(pods.into_iter().map(pod_state).collect()));
                             }
@@ -1187,10 +1280,17 @@ async fn collect_service_probe(
             }
         }
     }
+    probe
+}
+
+fn attach_checks(
+    service: &Service,
+    checks: Option<&HashMap<String, Vec<CheckResult>>>,
+    probe: &mut ServiceProbe,
+) {
     if !service.checks.is_empty() {
         probe.checks_configured = true;
         probe.checks = checks
-            .as_ref()
             .and_then(|by_service| by_service.get(&service.id))
             .cloned()
             .unwrap_or_else(|| {
@@ -1209,7 +1309,6 @@ async fn collect_service_probe(
                     .collect()
             });
     }
-    probe
 }
 
 fn workload_state(workload: kubernetes::Workload) -> WorkloadState {
@@ -1304,6 +1403,3 @@ fn truncate_utf8(text: &str, limit: usize) -> String {
     }
     text[..cut].to_owned()
 }
-
-#[allow(dead_code)]
-fn _types(_: &Sample, _: &LogLine) {}
