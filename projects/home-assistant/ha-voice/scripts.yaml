@@ -178,6 +178,48 @@ komp_unlock:
           target:
             entity_id: binary_sensor.komp_razblokirovan
 
+komp_light:
+  alias: "Комп: подсветка корпуса"
+  icon: mdi:led-strip-variant
+  description: >-
+    Switch the case lighting of the running PC through the restricted SSH
+    wrapper, then refresh the lighting sensor. Returns result: ok, failed or
+    offline. The PC reads the state back, so ok means the lighting changed.
+  mode: queued
+  fields:
+    power:
+      description: "on or off"
+      required: true
+      selector:
+        select:
+          options: ["on", "off"]
+  sequence:
+    - if:
+        - condition: template
+          value_template: >-
+            {{ is_state('binary_sensor.komp_v_seti', 'on')
+               and states('input_text.komp_ssh_target')
+                   not in ['', 'unknown', 'unavailable'] }}
+      then:
+        - service: "shell_command.komp_light_{{ 'on' if power == 'on' else 'off' }}"
+          continue_on_error: true
+          response_variable: komp_light_reply
+        - service: homeassistant.update_entity
+          target:
+            entity_id: binary_sensor.komp_podsvetka
+        - variables:
+            komp_light_result: >-
+              {{ {'result': 'ok' if komp_light_reply is defined
+                                    and komp_light_reply is mapping
+                                    and komp_light_reply.get('returncode') == 0
+                            else 'failed'} }}
+        - stop: "komp_light"
+          response_variable: komp_light_result
+    - variables:
+        komp_light_result: "{{ {'result': 'offline'} }}"
+    - stop: "komp_light_offline"
+      response_variable: komp_light_result
+
 wake_false_alarm:
   alias: "Рикардо: ложное срабатывание"
   icon: mdi:ear-hearing-off

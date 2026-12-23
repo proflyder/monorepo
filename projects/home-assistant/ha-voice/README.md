@@ -25,7 +25,7 @@ assistant or the internet:
 | Alarm stop/snooze | «стоп», «отложи будильник» | local `StationAlarmStop` / `StationAlarmSnooze` |
 | Time | «поставь будильник …», «поставь таймер …», «напомни …» | `StationTimeRoute*` forwards to the assistant |
 | Notes | «запомни …», «покажи заметки» | `todo.notes` |
-| Komp PC | «включи комп», «заблокируй комп», «комп включён» | `Komp*` intents, see below |
+| Komp PC | «включи комп», «заблокируй комп», «комп включён», «включи подсветку компа» | `Komp*` intents, see below |
 | Cancel | «отмена», «отмени», «передумал» | local `StationCancel`, silent |
 
 HA never parses time. `StationTimeRoute*` (`custom_sentences/ru/station_time.yaml`)
@@ -249,6 +249,12 @@ script.komp_lock            → sensor on and SSH target set → shell_command.k
                             → after 3 s update binary_sensor.komp_razblokirovan
 script.komp_unlock          → sensor on → rest_command.wakegrant_issue_unlock
 button.komp_lock / komp_unlock → the scripts above
+binary_sensor.komp_podsvetka
+                            command_line SSH light-status, every 60 s, only when the PC is up
+switch.komp_light           case lighting; unavailable when the PC is off or the state is unknown
+script.komp_light           → sensor on → shell_command.komp_light_on / _off
+                            → update binary_sensor.komp_podsvetka
+                            returns ok | failed | offline
 ```
 
 ```text
@@ -260,6 +266,8 @@ KompOff     shutdown requested < 2 min ago → "already shutting down", no secon
 KompUnlock  sensor on → script.komp_unlock; sensor off → "off", no grant, no WoL
 KompLock    sensor on → script.komp_lock; sensor off → "off", no SSH
 KompStatus  sensor on and shutdown requested < 5 min ago → "shutting down"
+KompLightOn / KompLightOff → script.komp_light, speaks its result
+KompLightStatus            → speaks the lighting sensor
 ```
 
 Ping stays `on` for 1 to 2 minutes after `shutdown /s /t 60`, so the sensor
@@ -299,12 +307,18 @@ starts the task `\Home\KompLock` (created by
 `projects/home/windows-pc/install-lock-task.ps1`) instead of calling
 `LockWorkStation` directly.
 
+A PC without the `light-*` words or without the helper answers with an error,
+so the sensor becomes `unknown` and `switch.komp_light` unavailable. Nothing else
+depends on it, so HA and the PC can be updated in either order.
+
 `switch.komp` is a plain switch without role labels. The ha-control catalog
 takes every visible switch and button
 (`solutions/ha-bridge/crates/ha-bridge/src/catalog/`), so komp shows up on the
 app's Home tab as a normal on/off. `button.komp_lock`/`button.komp_unlock`
 have no registry device, so the app groups them with `switch.komp` by the
-shared `komp` entity_id prefix. The template entities set `default_entity_id`
+shared `komp` entity_id prefix. `CONTROL_TOGGLES` publishes `switch.komp_light`
+as `toggle.komp_light` next to the lock, in the room of `switch.komp` and hidden
+while the PC is off. The template entities set `default_entity_id`
 because the Cyrillic name gives no stable slug.
 
 ## Alarms, timers, reminders, notes

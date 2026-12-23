@@ -53,6 +53,24 @@
       turn_off:
         - service: script.komp_shutdown
 
+- switch:
+    - name: "Подсветка компа"
+      unique_id: komp_light
+      default_entity_id: switch.komp_light
+      icon: mdi:led-strip-variant
+      state: "{{ is_state('binary_sensor.komp_podsvetka', 'on') }}"
+      availability: >-
+        {{ is_state('binary_sensor.komp_v_seti', 'on')
+           and states('binary_sensor.komp_podsvetka') in ['on', 'off'] }}
+      turn_on:
+        - service: script.komp_light
+          data:
+            power: "on"
+      turn_off:
+        - service: script.komp_light
+          data:
+            power: "off"
+
 - button:
     - name: "Заблокировать"
       unique_id: komp_lock
