@@ -26,9 +26,12 @@ use secrets_gateway::deny::Deny;
 use secrets_gateway::device::{self, DeviceStore};
 use secrets_gateway::health;
 use secrets_gateway::openbao::OpenBao;
-use secrets_gateway::stepup::StepUp;
+use secrets_gateway::stepup::{
+    CHALLENGE_TTL_SECONDS, Failure, MAX_CHALLENGES_PER_PRINCIPAL, Operation, StepUp,
+};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::time::Instant;
 use tower::ServiceExt;
 
 const OWNER_TOKEN: &str = "owner-token";
@@ -610,6 +613,7 @@ fn push_router(state: PushState) -> Router {
 struct Harness {
     app: Router,
     openbao: OpenBaoState,
+    stepup: Arc<StepUp>,
     pushes: UnboundedReceiver<Value>,
     _token_file: tempfile::NamedTempFile,
 }
@@ -705,13 +709,14 @@ async fn harness_with_challenge(challenge: Option<String>) -> Harness {
     ));
     let push = PushClient::new(&push_url, Token::new(SERVICE_TOKEN), Duration::from_secs(5))
         .expect("push");
+    let stepup = Arc::new(StepUp::new(Arc::clone(&device)));
     let state = GatewayState {
         access: AccessClient::fixed(snapshot),
         openbao,
         catalog: Arc::new(catalog),
         deny: Arc::new(deny),
-        device: Arc::clone(&device),
-        stepup: Arc::new(StepUp::new(device)),
+        device,
+        stepup: Arc::clone(&stepup),
         audit: Arc::new(Auditor::new(push)),
         max_list_entries: 50,
     };
@@ -719,6 +724,7 @@ async fn harness_with_challenge(challenge: Option<String>) -> Harness {
     Harness {
         app,
         openbao: openbao_state,
+        stepup,
         pushes,
         _token_file: token_file,
     }
@@ -1407,6 +1413,35 @@ async fn reveal_needs_a_device_signed_session_and_disables_caching() {
     assert_eq!(push["data"]["path"], "k8s/test");
     assert_eq!(push["deepLink"], "home://secrets/path/k8s%2Ftest");
     assert!(!push.to_string().contains(SECRET_VALUE));
+}
+
+#[tokio::test]
+async fn abandoned_challenges_stop_counting_when_they_expire() {
+    let harness = harness().await;
+    for _ in 0..MAX_CHALLENGES_PER_PRINCIPAL {
+        issue(&harness.app, OWNER_TOKEN, json!({"action": "session"})).await;
+    }
+    let started = Instant::now();
+    let blocked = harness
+        .stepup
+        .issue("owner", Operation::session(), unix_now(), started)
+        .await;
+    assert_eq!(
+        blocked.err(),
+        Some(Failure::RateLimited {
+            retry_after: CHALLENGE_TTL_SECONDS
+        })
+    );
+    let later = harness
+        .stepup
+        .issue(
+            "owner",
+            Operation::session(),
+            unix_now() + CHALLENGE_TTL_SECONDS,
+            started + Duration::from_secs(CHALLENGE_TTL_SECONDS),
+        )
+        .await;
+    assert_eq!(later.err(), None);
 }
 
 #[tokio::test(start_paused = true)]

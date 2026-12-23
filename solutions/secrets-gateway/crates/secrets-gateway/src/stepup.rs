@@ -182,6 +182,7 @@ impl StepUp {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         challenges.consumed.retain(|_, expires| *expires > now_unix);
+        challenges.entries.retain(|_, item| item.expires_at > now);
         let per_principal = challenges
             .entries
             .values()

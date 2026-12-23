@@ -80,6 +80,8 @@ access. ESO does not sync it.
   matches the operation with the request. A signature cannot be reused for
   another path, action or version, or after a restart: used nonces are written
   to the PVC (`/state/step-up.json`) for 60 s before the response.
+  A token can hold 8 open challenges and the service 64; an unused one stops
+  counting after 60 s.
 - Reveal needs `X-Step-Up-Session` from exchanging an `action=session`
   signature at `POST /v1/step-up`. The session lives 5 minutes, is bound to
   `token_id` and the key fingerprint, and does not survive a restart.

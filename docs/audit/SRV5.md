@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Path prefixes used below: `SG` = `solutions/secrets-gateway/crates/secrets-gateway/src`, `WG` = `solutions/wakegrant/crates/wakegrant/src`, `PP` = `solutions/phone-push/crates/phone-push/src`, `LP` = `solutions/windows-logon-provider`.
 
-## SRV5-01. Eight abandoned step-up challenges block reveal, update, rollback and delete until the pod restarts
-
-- P1, bug, size S
-- Where: `SG/stepup.rs:184`, `SG/stepup.rs:190`, `SG/stepup.rs:342`, `projects/mobile/android/features/secrets/impl/src/main/kotlin/dev/proflyder/home/feature/secrets/presentation/SecretPathViewModel.kt:277`
-- Problem: `issue` prunes expired `consumed` nonces but never expired `entries`; an entry leaves only when it is used. The app requests a challenge before it shows the biometric prompt, so every cancelled prompt leaves one behind. After 8 for one token (64 in total) every new challenge gets 429 with `retryAfter: 60`, and waiting does not help.
-- Fix: S. Add `challenges.entries.retain(|_, item| item.expires_at > now)` before the count and keep the test.
-
 ## SRV5-02. A timeout or disconnect after the OpenBao write loses the audit line and the push
 
 - P2, bug, size M
