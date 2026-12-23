@@ -39,11 +39,16 @@ internal class ControlFragment :
         val dial = SpeedDialOverlay(binding.controlRoot, binding.controlQuickFab, ::dispatch).also { speedDial = it }
         binding.controlList.addOnScrollListener(FabOnScroll())
         addBackCallback(dialBack)
-        wirePullToRefresh(binding) { dispatch(ControlIntent.Refresh) }
+        wirePullToRefresh(binding, ::refresh)
         binding.controlRetry.setOnClickListener { dispatch(ControlIntent.Refresh) }
         binding.controlOpenConnection.setOnClickListener { dispatch(ControlIntent.OpenConnection) }
         render(::controlListInputOf, list::render)
         render({ it.speedDial to it.layout.dialOpen }) { (items, open) -> renderDial(dial, items, open) }
+    }
+
+    private fun refresh() {
+        dispatch(ControlIntent.Refresh)
+        refreshSections()
     }
 
     private fun renderDial(dial: SpeedDialOverlay, items: List<SpeedDialItem>, open: Boolean) {

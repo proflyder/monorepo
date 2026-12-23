@@ -3,6 +3,7 @@ package dev.proflyder.home.feature.alarms.presentation
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.proflyder.home.core.data.RefreshMode
 import dev.proflyder.home.core.model.Schedule
 import dev.proflyder.home.core.model.ScreenSectionKey
 import dev.proflyder.home.core.model.ServerClock
@@ -47,6 +48,7 @@ internal data class UpcomingAlarmsState(
 )
 
 internal sealed interface UpcomingAlarmsIntent {
+    data object Refresh : UpcomingAlarmsIntent
     data class Open(val id: String) : UpcomingAlarmsIntent
     data class Act(val action: AlarmActionIntent) : UpcomingAlarmsIntent
 }
@@ -85,6 +87,7 @@ internal class UpcomingAlarmsViewModel(
 
     override fun handle(intent: UpcomingAlarmsIntent) {
         when (intent) {
+            UpcomingAlarmsIntent.Refresh -> repository.refresh(RefreshMode.SOFT)
             is UpcomingAlarmsIntent.Open -> open(intent.id)
             is UpcomingAlarmsIntent.Act -> actions.handle(intent.action)
         }

@@ -25,13 +25,6 @@ Paths starting with `alarms/`, `reminders/`, `timers/`, `control/` or `system/` 
 - Problem: Every 30 s poll sets `loading = true`, and both screens bind the pull-to-refresh spinner to it. In control the spinner can also appear for each of up to eight follow-up refreshes after a command. On the system screens each failed poll also shows a new failure notice, so an unreachable gateway produces one every 30 s.
 - Fix: Mark refreshes requested by the user separately, and drive the spinner and the notice only from those. S.
 
-## AND3-11. Pull-to-refresh on Home does not reload alarms
-
-- P3, bug, size M
-- Where: `control/impl/…/control/presentation/ControlScreenSources.kt:56`
-- Problem: `refreshHub` reloads timers, reminders and scenarios. The alarm rows are a hosted section with no refresh intent, so after a missed push the pull gesture leaves a stale alarm on the same screen.
-- Fix: Pass the host's refresh to hosted sections through the `ScreenSection` contract. M.
-
 ## AND3-12. A past one-shot item cannot be re-enabled, or edited while disabled
 
 - P3, bug, size S

@@ -35,6 +35,8 @@ internal class UpcomingAlarmsFragment :
         render({ it }) { state -> renderRows(rows, state) }
     }
 
+    override fun onHostRefresh() = dispatch(UpcomingAlarmsIntent.Refresh)
+
     private fun renderRows(rows: List<UpcomingAlarmRow>, state: UpcomingAlarmsState) {
         binding.root.setVisible(state.alarms.isNotEmpty())
         rows.forEachIndexed { index, row -> row.bind(state.alarms.getOrNull(index), state.nowUnix) }
