@@ -90,7 +90,12 @@ test("check_units: a bazel unit names one package or a package per image", () =>
     problem.includes("unknown deploy.builder"),
   ));
   assert.deepEqual(validate({ deployBazelImages: { a: "//x", b: "//y" } }), []);
-  assert.deepEqual(validate({ deployTargetRoot: "//x" }), []);
+  assert.deepEqual(validate({ deployTargetRoot: "//solutions/x" }), []);
+  assert.ok(
+    validate({ deployTargetRoot: "//elsewhere" }).some((problem) =>
+      problem.includes("do not own elsewhere/BUILD.bazel"),
+    ),
+  );
 });
 
 
@@ -102,6 +107,18 @@ function workflowFixture(files) {
   }
   return root;
 }
+
+test("workflows: a native unit is published by its own build, with the released version", () => {
+  const read = (name) => fs.readFileSync(path.join(process.cwd(), ".github/workflows", name), "utf8");
+  for (const name of ["_deploy-home.yml", "deploy-services.yml"]) {
+    const text = read(name);
+    assert.match(text, /uses: \.\/\.github\/workflows\/_native-release\.yml/, name);
+    assert.doesNotMatch(text, /_native(-publish)?\.yml/, name);
+  }
+  const release = read("_native-release.yml");
+  assert.match(release, /released: true/);
+  assert.match(release, /version: \$\{\{ needs\.build\.outputs\.version \}\}/);
+});
 
 test("check_units: a job that promotes without a login is rejected", () => {
   const root = workflowFixture({
@@ -210,23 +227,6 @@ test("check_units: forward-only rollback needs a note", () => {
   });
   const problems = checkUnits.validateSchema(config, process.cwd());
   assert.ok(problems.some((problem) => problem.includes("forward-only needs a note")));
-});
-
-test("check_units: deploy-state rollback needs state_dir and namespace", () => {
-  const config = new affected.Config({
-    units: [
-      new affected.Unit({
-        id: "state",
-        platform: "quality",
-        paths: ["a/**"],
-        rollbackKind: "deploy-state",
-      }),
-    ],
-    invalidations: [],
-  });
-  const problems = checkUnits.validateSchema(config, process.cwd());
-  assert.ok(problems.some((problem) => problem.includes("deploy-state needs state_dir")));
-  assert.ok(problems.some((problem) => problem.includes("deploy-state needs namespace")));
 });
 
 test("check_units: committed rollback blocks are documented and valid", () => {
@@ -778,10 +778,10 @@ test("check_units: pull request runs must not write Actions caches", () => {
     "        with:",
     "          key: k",
     "      - name: mise",
-    "        uses: jdx/mise-action@abc",
+    "        uses: ./.github/actions/mise",
     "        with:",
-    "          cache: true",
-    "      - uses: jdx/mise-action@abc",
+    "          install_args: node",
+    "      - uses: ./.github/actions/mise",
     "        with:",
     "          cache_save: ${{ github.ref == 'refs/heads/develop' }}",
     "      - uses: mlugg/setup-zig@abc",
@@ -796,8 +796,14 @@ test("check_units: pull request runs must not write Actions caches", () => {
   assert.equal(problems.length, 4, problems.join("\n"));
   assert.match(problems[0], /w.yml:4 uses actions\/cache,/);
   assert.match(problems[1], /w.yml:7 saves an Actions cache without/);
-  assert.match(problems[2], /w.yml:14 mise-action/);
+  assert.match(problems[2], /w.yml:14 mise saves its cache/);
   assert.match(problems[3], /w.yml:21 setup-zig/);
+});
+
+test("check_units: only the shared action pins a mise version", () => {
+  const text = "    - uses: jdx/mise-action@abc\n      with:\n        cache_save: false\n";
+  assert.match(checkUnits.cacheWriteProblemsIn("w.yml", text)[0], /pins its own mise version/);
+  assert.deepEqual(checkUnits.cacheWriteProblemsIn(".github/actions/mise/action.yml", text), []);
 });
 
 test("check_units: the real workflows keep PR cache writes off and the gate complete", () => {

@@ -101,7 +101,6 @@ export function nativeEntry(unit) {
     artifacts: unit.nativeArtifacts.join(" "),
     checksums: unit.nativeChecksums,
     publish_repository: unit.nativePublishRepository,
-    publish_tags: unit.nativePublishTags.join(" "),
     publish_script: unit.nativePublishScript,
     publish_attest_glob: unit.nativePublishAttestGlob,
   };

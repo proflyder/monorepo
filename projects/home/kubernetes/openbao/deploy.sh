@@ -4,18 +4,32 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 # shellcheck disable=SC1091
 source "$ROOT/projects/home/kubernetes/versions.sh"
 
-: "${KUBECONFIG:?Set KUBECONFIG to a private admin kubeconfig}"
-command -v helm >/dev/null || { echo "helm is required" >&2; exit 1; }
-command -v kubectl >/dev/null || { echo "kubectl is required" >&2; exit 1; }
+usage() {
+  cat <<'EOF'
+usage: deploy.sh [--skip-dns]
+
+Installs or upgrades OpenBao with its storage, ingress and DNS record.
+
+  --skip-dns  leave the DNS record alone
+
+KUBECONFIG must point at a private admin kubeconfig. HOME_DOMAIN and NODE_IP come
+from the environment or from INGRESS_PRIVATE_ENV (default: secrets/home/ingress.env).
+Set OPENBAO_NODE_SSH on the first install.
+EOF
+}
 
 SKIP_DNS=0
 for arg in "$@"; do
   case "$arg" in
     --skip-dns) SKIP_DNS=1 ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
+
+: "${KUBECONFIG:?Set KUBECONFIG to a private admin kubeconfig}"
+command -v helm >/dev/null || { echo "helm is required" >&2; exit 1; }
+command -v kubectl >/dev/null || { echo "kubectl is required" >&2; exit 1; }
 
 PRIVATE_ENV="${INGRESS_PRIVATE_ENV:-$ROOT/secrets/home/ingress.env}"
 if [[ -f "$PRIVATE_ENV" ]]; then
