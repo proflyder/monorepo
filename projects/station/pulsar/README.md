@@ -98,7 +98,7 @@ Midi, Lite 2, Mini 2 and Mini 3. What the Mini has and lacks is in [Mini](#mini)
 | Action `led_show` | `esphome.<device>_led_show` (`effect`, `color`, `seconds`): briefly show an effect (or a solid color with an empty `effect`) in color `#RRGGBB` (empty means white) at full brightness over the lamp and light show; the speaker's transient cues (volume, assistant, timer, the brief microphone-switch cue) show over it; `seconds` ≤ 0 means 5 s, max 3600; empty `effect` and `color` clear the show |
 | Binary sensor "Hardware mic mute" | The hardware microphone switch on the case (none on the Mini): `on` means the microphones are off by the button. The latch cuts the microphone audio in hardware; software cannot turn them on. So after a button press only the button turns them back on, a hardware privacy guarantee; HA and the app show the reason |
 | Sensor "Illuminance" | Light sensor, lux |
-| Event "Button" | For automations: `volume_up`, `volume_down`, `action`, `action_long` (none on the Mini) |
+| Event "Button" | For automations: `volume_up`, `volume_down`, `action`, `action_long` (none on the Mini); `voice_previous` when "назад" was heard but Sendspin does not offer it |
 | Button "Restart" | Restart the daemon on the speaker |
 | Update "Firmware" | A new pulsar version from GHCR: "Install" in HA (see [Update from Home Assistant](#update-from-home-assistant)) |
 | Switch "Auto update" | Install new versions automatically (off by default) |
@@ -153,15 +153,17 @@ are. The "Clock on display" switch turns everything off except the Sendspin pair
 ### Local voice commands
 
 The command model listens while something is playing: music, an assistant answer, an announcement
-or a timer ring; in silence, without "Alisa", commands are not recognized. During a dialog with HA
+or a timer ring. For 10 minutes after a pause (this speaker's music or the Bluetooth phone) it also
+listens, but only "продолжи" and "играй" work. In other silence, without "Alisa", commands are not
+recognized. During a dialog with HA
 the command spotter is off, so every word, including "стоп" and "хватит", goes to Home Assistant:
 "Рикардо, стоп" turns off an alarm ring and resumes music through HA (see [RICARDO.md](RICARDO.md)),
 rather than pausing locally. The "first 2.5 s after Alisa" window that opens any command upstream is
 absent in the fork: upstream does not disable the spotter during a dialog, the fork does. If HA has
 already recognized a request and started it, what is done is not rolled back. Without "Alisa" the
 speakers do not agree who runs a command, so each runs only its own: "стоп" and "хватит" everywhere;
-"громче" and "тише" if the speaker is sounding (music, answer, announcement, timer) or its music is
-paused; "пауза", "продолжи", "дальше", "назад" only for its own music. Paused music (or music
+"громче" and "тише" if the speaker is sounding (music, answer, announcement, timer); "пауза",
+"продолжи", "дальше", "назад" only for its own music. Paused music (or music
 stopped in Music Assistant) stays this speaker's for 2 hours. (The command words are functional
 Russian recognized by the firmware model.)
 
@@ -177,7 +179,7 @@ works like "Alisa, стоп" in the table below.
 | пауза | pause |
 | продолжи / играй | resume playback |
 | громче / тише | volume up / down one Alisa step (10%); from an intermediate volume, to the nearest step |
-| дальше / следующий, назад | next / previous track (the Bluetooth phone if it started the audio last, otherwise Sendspin) |
+| дальше / следующий, назад | next / previous track (the Bluetooth phone if it started the audio last, otherwise Sendspin; "назад" goes to HA if Sendspin refuses it) |
 
 ### Several speakers
 
@@ -186,7 +188,7 @@ peers how loudly it heard it and briefly waits for their replies. The speaker th
 loudest answers, usually the nearest; a speaker that is answering, reading an announcement or
 ringing a timer does not yield its turn. On the others the ring blinks and fades, with no sound, and
 "Alisa, громче" changes the volume only on the one that answered. The activation cue is delayed a
-fraction of a second by the wait; what is said right after "Alisa" is not lost.
+fraction of a second by the wait, but music ducks at once; what is said right after "Alisa" is not lost.
 
 With "Nearest station answers" off (or if the packets do not arrive: the access point drops
 broadcast traffic, or the speakers are on different subnets) the one whose request reaches HA first
@@ -715,7 +717,18 @@ Exported (all names prefixed `pulsar_`):
 - **Assistant:** `pulsar_assistant_requests_total{result="ok|error|timeout"}`, histograms
   `pulsar_assistant_wake_to_stt_seconds` (wake → STT start) and
   `pulsar_assistant_wake_to_answer_seconds` (wake → TTS playback start; the answer's own length is
-  excluded, the count stops before the player starts, one sample per run).
+  excluded, the count stops before the player starts, one sample per run), and
+  `pulsar_assistant_stage_seconds{stage="stt|intent|tts"}`, the same wait split by stage:
+  - `stt`: end of the phrase → recognized text. The end is the station's own endpoint or HA's
+    STT_VAD_END, whichever is first. Without either (a recognizer that decides the end itself) the
+    stage is skipped.
+  - `intent`: INTENT_START → the answer can start (streaming begins, or TTS_END).
+  - `tts`: that moment → the first audio is ready for the output. HA sends TTS_START and TTS_END
+    before synthesis, so their difference says nothing about TTS.
+
+  Stages cover runs with and without a wake word and are recorded only after the run completes; an
+  error, a cancel, a replaced run or a failed playback records nothing. An empty answer leaves only
+  `stt`.
 - **Audio:** `pulsar_playback_started_total`/`_finished_total{kind,result}`,
   `pulsar_alsa_xruns_total`, `pulsar_mute{kind="hw|sw"}`, `pulsar_volume_ratio`.
 - **Calls:** `pulsar_call_active`, `pulsar_call_incoming_total`, `pulsar_call_ended_total`, the
@@ -1009,6 +1022,9 @@ is" and anything `--version`/`--help` prints are not here; read the code and the
 - `satellite/crates/pulsar/src/controller/mod.rs` — The controller owns its state and every service handle; the services report through channels, which `run` serves one event at a time (no re-entrant hooks as in C++).
   - Updates: releases of this fork on GHCR, never upstream. The first check waits for the network after boot; auto_update stays off by default, so a custom binary is not replaced silently.
   - Wake→TTS-start latency, once per wake run. `None` for a run opened without a wake word and for every TTS start after the first; playback time is deliberately excluded.
+- `satellite/crates/pulsar/src/controller/stages.rs` — Stage times of one run.
+  - STT_VAD_END counts only after STT_VAD_START: a recognizer that ends the phrase itself sends it alone, after the result, and the stage would read as zero.
+  - The station's own end can come before RUN_START, so RUN_START clears the times only when a previous run already got further.
 - `satellite/crates/pulsar/src/controller/tests.rs`
   - The first latency sample is taken when playback starts; later TTS starts in the same run (a follow-up answer) must not add another.
 - `satellite/crates/pulsar/src/controller/voice.rs`

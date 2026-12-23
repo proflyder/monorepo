@@ -1,17 +1,18 @@
 use std::collections::HashMap;
 
 use pulsar_audio::endpoint::{EndpointPrior, EndpointRun, pcm_level_db};
-use pulsar_bt::BtAction;
+use pulsar_bt::{BtAction, Playback};
 use pulsar_core::{ClockShot, UiState, now_ms};
-use pulsar_esphome::{AnnounceRequest, VaEvent};
-use pulsar_media::{Channel, PlayState};
+use pulsar_esphome::{AnnounceRequest, EventId, VaEvent};
+use pulsar_media::{Channel, PlayId, PlayState};
 use pulsar_sendspin::Transport;
 use tracing::{debug, info, warn};
 
 use super::earcons;
 use super::logic::{self, Phase, VoiceCommand};
+use super::stages::StageClock;
 use super::wake::{ClaimToken, Decision};
-use super::{Controller, Pending, RunMetric, Tk, WakeRecord};
+use super::{Controller, Pending, RESUME_LISTEN_MS, RunMetric, Tk, WakeRecord};
 
 impl Controller {
     fn arbitration_on(&self) -> bool {
@@ -110,7 +111,7 @@ impl Controller {
         let phrase = phrase.as_str();
         let rec = event_id.map(WakeRecord::new);
         if self.timers_ha.ringing() {
-            self.cancel_arbitration();
+            self.drop_claim();
             if self.arbitration_on() {
                 self.deps
                     .arbiter
@@ -118,7 +119,7 @@ impl Controller {
             }
             return self.stop_timer_ring();
         }
-        self.cancel_arbitration();
+        self.drop_claim();
         if !self.arbitration_on() || !self.deps.ha.voice_subscribed() {
             return self.answer_wake(phrase, &preroll, &[], endpoint_prior, rec);
         }
@@ -136,6 +137,7 @@ impl Controller {
             rec,
         );
         self.deps.frontend.set_streaming(true);
+        self.update_duck();
         self.update_ui();
     }
 
@@ -197,6 +199,7 @@ impl Controller {
                     level_db
                 );
                 self.wake.lost(now_ms());
+                self.update_duck();
                 self.update_ui();
             }
             Decision::Won {
@@ -217,6 +220,11 @@ impl Controller {
     }
 
     pub(super) fn cancel_arbitration(&mut self) {
+        self.drop_claim();
+        self.update_duck();
+    }
+
+    fn drop_claim(&mut self) {
         if !self.wake.is_claiming() {
             return;
         }
@@ -236,9 +244,10 @@ impl Controller {
         live: &[i16],
         endpoint_prior: Option<EndpointPrior>,
     ) {
-        self.cancel_arbitration();
+        self.drop_claim();
         self.timers.cancel(Tk::FollowupWait);
         if !self.deps.ha.voice_subscribed() {
+            self.update_duck();
             warn!("wake ignored: Home Assistant voice assistant not subscribed");
             self.show_ui(UiState::Error);
             self.timers.set(Tk::UiAfterNotSubscribed, 1500);
@@ -268,6 +277,7 @@ impl Controller {
             started_ms: started,
             wake: !phrase.is_empty(),
             answer_started: false,
+            stages: Some(StageClock::default()),
         });
         self.run_result = None;
         self.update_duck();
@@ -326,6 +336,7 @@ impl Controller {
             );
         }
         self.deps.ha.voice_send_audio_end();
+        self.with_stages(StageClock::phrase_ended);
         self.stop_streaming();
         self.arm_watchdog();
         self.update_ui();
@@ -364,6 +375,7 @@ impl Controller {
             debug!("voice event {code}: dialog already ended, ignored");
             return;
         }
+        self.with_stages(|stages, now| stages.on_event(ev, now));
         self.session.followup_on_event(
             ev,
             data.get("continue_conversation").is_some_and(|v| v == "1"),
@@ -390,6 +402,7 @@ impl Controller {
                 self.stop_thinking_sound();
                 self.stop_streaming();
                 if !self.session.tts_played() {
+                    self.record_stages();
                     self.finish_interaction();
                 }
             }
@@ -452,6 +465,7 @@ impl Controller {
     }
 
     fn on_voice_error(&mut self, data: &HashMap<String, String>) {
+        let _ = self.take_stages();
         self.stop_thinking_sound();
         let code = get(data, "code");
         if code == "duplicate_wake_up_detected" {
@@ -483,12 +497,16 @@ impl Controller {
         };
         self.thinking_yields_to_answer();
         self.observe_answer_start();
+        self.with_stages(StageClock::answer_ready);
         self.update_ui();
         self.play_announce(vec![url], Pending::Tts { dialog });
     }
 
     fn tts_finished(&mut self, ok: bool) {
         self.send_tts_report(ok);
+        if ok {
+            self.record_stages();
+        }
         let followup = self.session.followup();
         if followup.should_continue(
             ok,
@@ -578,6 +596,32 @@ impl Controller {
         }
     }
 
+    fn with_stages(&mut self, update: impl FnOnce(&mut StageClock, i64)) {
+        if let Some(stages) = self.run_metric.as_mut().and_then(|run| run.stages.as_mut()) {
+            update(stages, now_ms());
+        }
+    }
+
+    fn take_stages(&mut self) -> Option<StageClock> {
+        self.run_metric.as_mut()?.stages.take()
+    }
+
+    fn record_stages(&mut self) {
+        if let Some(stages) = self.take_stages() {
+            for (stage, seconds) in stages.finished() {
+                (self.observe_stage)(stage, seconds);
+            }
+        }
+    }
+
+    pub(super) fn on_announce_started(&mut self, id: PlayId) {
+        if let Some(Pending::Tts { dialog }) = self.pending.get(&id)
+            && *dialog == self.session.current_id()
+        {
+            self.with_stages(StageClock::playback_started);
+        }
+    }
+
     fn count_current_run(&mut self) {
         let result = self
             .run_result
@@ -663,19 +707,36 @@ impl Controller {
         self.publish_media();
     }
 
-    pub(super) fn update_commands(&self) {
-        let playing = matches!(
+    pub(super) fn update_commands(&mut self) {
+        let music = self.music_playing();
+        let paused = self.owns_music() || self.bluetooth_playback() == Some(Playback::Paused);
+        if music {
+            self.music_was_playing = true;
+            self.timers.cancel(Tk::ResumeWindow);
+        } else if paused && self.music_was_playing {
+            self.music_was_playing = false;
+            self.timers.set(Tk::ResumeWindow, RESUME_LISTEN_MS);
+        }
+        let resumable = paused && self.timers.is_set(Tk::ResumeWindow);
+        let dialog = self.session.in_voice_request() || self.wake.is_claiming();
+        self.deps.frontend.set_commands(
+            !self.mic_muted()
+                && !self.call_active
+                && !dialog
+                && (music || self.sounding() || resumable),
+        );
+    }
+
+    fn music_playing(&self) -> bool {
+        matches!(
             self.deps.player.state(Channel::Music),
             PlayState::Playing | PlayState::Loading
         ) || self.sendspin_streaming()
             || self.bluetooth_playing()
-            || self.session.announcing()
-            || self.timers_ha.ringing()
-            || self.session.is_speaking();
-        let dialog = self.session.in_voice_request() || self.wake.is_claiming();
-        self.deps
-            .frontend
-            .set_commands(!self.mic_muted() && playing && !dialog);
+    }
+
+    fn sounding(&self) -> bool {
+        self.session.is_speaking() || self.session.announcing() || self.timers_ha.ringing()
     }
 
     fn owns_music(&self) -> bool {
@@ -741,8 +802,12 @@ impl Controller {
             );
             return;
         }
-        let sounding =
-            self.session.is_speaking() || self.session.announcing() || self.timers_ha.ringing();
+        let sounding = self.sounding();
+        let resumes = c == VoiceCommand::Resume && self.timers.is_set(Tk::ResumeWindow);
+        if !sounding && !self.music_playing() && !resumes {
+            debug!("voice command '{word}' ignored: nothing is playing");
+            return;
+        }
         let local_music = self.owns_music();
         let bluetooth_action = match c {
             VoiceCommand::Pause => Some(BtAction::Pause),
@@ -794,6 +859,10 @@ impl Controller {
                     .as_ref()
                     .is_some_and(|ss| ss.transport(t))
                 {
+                    self.deps.display.clock.play(shot);
+                } else if c == VoiceCommand::Prev {
+                    info!("'{word}' handed over to Home Assistant");
+                    self.deps.ha.fire_event(EventId::Button, "voice_previous");
                     self.deps.display.clock.play(shot);
                 } else {
                     info!("'{word}' ignored: no Sendspin queue to skip in");

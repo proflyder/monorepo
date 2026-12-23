@@ -16,6 +16,7 @@ pub const NAMES: &[&str] = &[
     "pulsar_assistant_requests_total",
     "pulsar_assistant_wake_to_stt_seconds",
     "pulsar_assistant_wake_to_answer_seconds",
+    "pulsar_assistant_stage_seconds",
     "pulsar_playback_started_total",
     "pulsar_playback_finished_total",
     "pulsar_alsa_xruns_total",

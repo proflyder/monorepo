@@ -69,6 +69,7 @@ pub struct PlayId(pub u64);
 pub enum PlayerEvent {
     State(Channel, PlayState),
     MusicStarted { id: PlayId, order: u64 },
+    AnnounceStarted { id: PlayId },
     Done { id: PlayId, ok: bool },
 }
 
@@ -634,9 +635,11 @@ impl Machine {
         match ev {
             OutEvent::Started(_) => {
                 c.reached_playing = true;
+                let id = c.item;
                 if c.want_play {
                     self.set_state(ch, PlayState::Playing);
                 }
+                self.shared.send(PlayerEvent::AnnounceStarted { id });
             }
             OutEvent::PlayedOut(_) => {
                 c.out_gen = 0;
@@ -804,7 +807,7 @@ mod tests {
 
     use Channel::{Announce, Music};
     use PlayState::{Error as Failed, Idle, Loading, Paused, Playing};
-    use PlayerEvent::{Done, MusicStarted, State};
+    use PlayerEvent::{AnnounceStarted, Done, MusicStarted, State};
 
     fn unescape(s: &str) -> String {
         let mut out = String::new();
@@ -1250,7 +1253,11 @@ mod tests {
         assert_eq!(r.calls(), ["ch1 Null", "out end"]);
         assert_eq!(
             r.events(),
-            [State(Announce, Loading), State(Announce, Playing)]
+            [
+                State(Announce, Loading),
+                State(Announce, Playing),
+                AnnounceStarted { id }
+            ]
         );
         r.out(OutEvent::PlayedOut(1));
         assert_eq!(
@@ -1302,7 +1309,10 @@ mod tests {
         assert!(r.calls().is_empty());
         assert!(r.events().is_empty());
         r.out(OutEvent::Started(2));
-        assert_eq!(r.events(), [State(Announce, Playing)]);
+        assert_eq!(
+            r.events(),
+            [State(Announce, Playing), AnnounceStarted { id: b }]
+        );
         r.out(OutEvent::Failed(2));
         assert_eq!(
             r.events(),

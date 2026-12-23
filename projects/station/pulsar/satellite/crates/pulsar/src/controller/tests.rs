@@ -534,6 +534,7 @@ struct FakeSendspin {
     rec: Rc<Rec>,
     streaming: Rc<Cell<bool>>,
     connected: Rc<Cell<bool>>,
+    offers: Rc<Cell<bool>>,
 }
 
 impl Sendspin for FakeSendspin {
@@ -555,7 +556,7 @@ impl Sendspin for FakeSendspin {
 
     fn transport(&self, t: Transport) -> bool {
         self.rec.push(format!("sendspin.transport {t:?}"));
-        true
+        self.offers.get()
     }
 
     fn yield_to_local(&self) {
@@ -644,6 +645,8 @@ struct Fixture {
     dir: PathBuf,
     music: Rc<Cell<PlayState>>,
     streaming: Rc<Cell<bool>>,
+    connected: Rc<Cell<bool>>,
+    offers: Rc<Cell<bool>>,
     subscribed: Rc<Cell<bool>>,
     arb_ok: Rc<Cell<bool>>,
     call_phase: Rc<Cell<pulsar_call::CallPhase>>,
@@ -704,6 +707,7 @@ fn build_with(
     let music = Rc::new(Cell::new(PlayState::Idle));
     let streaming = Rc::new(Cell::new(false));
     let connected = Rc::new(Cell::new(false));
+    let offers = Rc::new(Cell::new(true));
     let subscribed = Rc::new(Cell::new(false));
     let arb_ok = Rc::new(Cell::new(false));
     let arb_next = Rc::new(Cell::new(0));
@@ -721,7 +725,8 @@ fn build_with(
             sendspin: Some(Box::new(FakeSendspin {
                 rec: rec.clone(),
                 streaming: streaming.clone(),
-                connected,
+                connected: connected.clone(),
+                offers: offers.clone(),
             })),
             radio,
             bluetooth: bluetooth.then(|| {
@@ -790,6 +795,8 @@ fn build_with(
         dir,
         music,
         streaming,
+        connected,
+        offers,
         subscribed,
         arb_ok,
         call_phase,
@@ -1347,6 +1354,270 @@ async fn claim_shows_listening_and_holds_the_command_spotter_during_music() {
     );
 }
 
+fn music_gains(calls: &[String]) -> Vec<&str> {
+    calls
+        .iter()
+        .filter_map(|c| c.strip_prefix("sendspin.gain "))
+        .collect()
+}
+
+fn claiming_over_music() -> (Fixture, String, String, ClaimToken) {
+    let mut f = controller();
+    with_arbitration(&mut f);
+    f.streaming.set(true);
+    let full = f.c.media.music_gain(f.c.st.volume, false).to_string();
+    f.calls();
+    f.c.on_wake("alice", -12.0, vec![0; 2], None, None);
+    let ducked = f.c.media.music_gain(f.c.st.volume, false).to_string();
+    assert_ne!(full, ducked);
+    assert_eq!(music_gains(&f.calls()), [ducked.as_str()]);
+    let id = f.c.wake.claim_id().unwrap();
+    (f, full, ducked, id)
+}
+
+#[tokio::test]
+async fn a_won_claim_keeps_the_music_ducked_until_the_dialog_ends() {
+    for peers in [0, 1] {
+        let (mut f, full, _, id) = claiming_over_music();
+        f.c.on_arbiter_decided(id, true, &claim("station-a", false, -12.0), peers);
+        assert!(f.c.session.is_listening());
+        assert!(music_gains(&f.calls()).is_empty());
+        f.c.finish_interaction();
+        assert_eq!(music_gains(&f.calls()), [full.as_str()]);
+    }
+}
+
+#[tokio::test]
+async fn a_lost_claim_restores_the_music() {
+    let (mut f, full, _, id) = claiming_over_music();
+    f.c.on_arbiter_decided(id, false, &claim("station-b", false, -10.0), 1);
+    assert_eq!(music_gains(&f.calls()), [full.as_str()]);
+}
+
+#[tokio::test]
+async fn a_claim_that_ends_without_a_dialog_restores_the_music() {
+    let (mut f, full, _, _) = claiming_over_music();
+    f.c.on_api(ApiEvent::Switch(SwitchId::Microphones, false));
+    assert_eq!(music_gains(&f.calls()), [full.as_str()]);
+
+    let (mut f, full, _, _) = claiming_over_music();
+    f.c.on_arbiter_event(None);
+    assert!(!f.c.wake.is_claiming());
+    let calls = f.calls();
+    assert_eq!(music_gains(&calls), [full.as_str()]);
+    assert!(calls.contains(&"leds.ui Idle".to_owned()), "{calls:?}");
+
+    let (mut f, full, _, id) = claiming_over_music();
+    f.subscribed.set(false);
+    f.c.on_arbiter_decided(id, true, &claim("station-a", false, -12.0), 0);
+    assert!(!f.c.session.is_listening());
+    assert_eq!(music_gains(&f.calls()), [full.as_str()]);
+}
+
+#[tokio::test]
+async fn a_repeated_wake_does_not_release_the_duck_between_claims() {
+    let (mut f, full, _, first) = claiming_over_music();
+    f.c.on_wake("alice", -10.0, vec![1; 2], None, None);
+    assert!(music_gains(&f.calls()).is_empty());
+    f.c.on_arbiter_decided(first, false, &claim("station-b", false, -5.0), 1);
+    assert!(music_gains(&f.calls()).is_empty(), "stale decision");
+    let second = f.c.wake.claim_id().unwrap();
+    f.c.on_arbiter_decided(second, false, &claim("station-b", false, -5.0), 1);
+    assert_eq!(music_gains(&f.calls()), [full.as_str()]);
+}
+
+#[tokio::test]
+async fn a_claim_during_a_duck_leaves_it_to_its_owner() {
+    let mut f = controller();
+    with_arbitration(&mut f);
+    f.streaming.set(true);
+    let seq = f.c.session.start_announce();
+    f.c.update_duck();
+    f.calls();
+    f.c.on_wake("alice", -12.0, vec![0; 2], None, None);
+    let id = f.c.wake.claim_id().unwrap();
+    f.c.on_arbiter_decided(id, false, &claim("station-b", true, -10.0), 1);
+    assert!(music_gains(&f.calls()).is_empty());
+    f.c.play_done(Pending::MediaAnnounce { seq }, true);
+    assert_eq!(music_gains(&f.calls()).len(), 1);
+}
+
+#[tokio::test]
+async fn without_nearest_answers_the_duck_starts_with_the_dialog() {
+    let mut f = controller();
+    f.subscribed.set(true);
+    f.arb_ok.set(true);
+    f.c.st.nearest_answers = false;
+    f.streaming.set(true);
+    f.calls();
+    f.c.on_wake("alice", -12.0, vec![0; 2], None, None);
+    let calls = f.calls();
+    assert!(!f.c.wake.is_claiming());
+    assert!(f.c.session.is_listening());
+    assert!(
+        !calls.iter().any(|c| c.starts_with("arbiter.")),
+        "{calls:?}"
+    );
+    assert_eq!(music_gains(&calls).len(), 1);
+}
+
+fn spotter(f: &Fixture) -> Option<bool> {
+    f.calls()
+        .iter()
+        .rev()
+        .find_map(|c| c.strip_prefix("frontend.commands ")?.parse().ok())
+}
+
+fn play_then_pause(f: &mut Fixture) {
+    f.connected.set(true);
+    f.streaming.set(true);
+    f.c.on_sendspin(pulsar_sendspin::SendspinEvent::Stream(true));
+    f.streaming.set(false);
+    f.c.on_sendspin(pulsar_sendspin::SendspinEvent::Stream(false));
+}
+
+async fn resume_window_closes_within(f: &mut Fixture, seconds: u64) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+    let mut closed = false;
+    while let Ok(key) = tokio::time::timeout_at(deadline, f.c.timers.next()).await {
+        if key == Tk::ResumeWindow {
+            f.c.on_timer(key);
+            closed = true;
+        }
+    }
+    closed
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_resume_is_accepted_while_the_music_is_paused() {
+    let mut f = controller();
+    f.c.update_commands();
+    assert_eq!(spotter(&f), Some(false));
+    play_then_pause(&mut f);
+    assert_eq!(spotter(&f), Some(true));
+    for word in [
+        "дальше",
+        "следующий",
+        "назад",
+        "громче",
+        "тише",
+        "пауза",
+        "стоп",
+        "хватит",
+    ] {
+        f.c.on_command(word);
+        assert_eq!(f.calls(), Vec::<String>::new(), "{word}");
+    }
+    for word in ["продолжи", "играй"] {
+        f.c.on_command(word);
+        assert_eq!(f.calls(), ["sendspin.transport Play"], "{word}");
+    }
+    f.c.call_active = true;
+    f.c.update_commands();
+    assert_eq!(spotter(&f), Some(false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_spotter_switches_off_ten_minutes_after_the_pause() {
+    let mut f = controller();
+    play_then_pause(&mut f);
+    assert!(!resume_window_closes_within(&mut f, 9 * 60).await);
+    f.c.publish_media();
+    let seq = f.c.session.start_announce();
+    f.c.publish_media();
+    f.c.play_done(Pending::MediaAnnounce { seq }, true);
+    assert_eq!(spotter(&f), Some(true));
+    assert!(resume_window_closes_within(&mut f, 61).await);
+    assert_eq!(spotter(&f), Some(false));
+    f.c.publish_media();
+    assert_eq!(spotter(&f), Some(false), "an update does not reopen it");
+    f.c.on_command("продолжи");
+    assert_eq!(f.calls(), Vec::<String>::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_pause_restarts_the_resume_window() {
+    let mut f = controller();
+    play_then_pause(&mut f);
+    assert!(!resume_window_closes_within(&mut f, 9 * 60).await);
+    play_then_pause(&mut f);
+    assert!(!resume_window_closes_within(&mut f, 9 * 60).await);
+    f.c.publish_media();
+    assert_eq!(spotter(&f), Some(true));
+    assert!(resume_window_closes_within(&mut f, super::RESUME_LISTEN_MS / 1000 + 1).await);
+    assert_eq!(spotter(&f), Some(false));
+    play_then_pause(&mut f);
+    assert_eq!(spotter(&f), Some(true));
+}
+
+#[tokio::test(start_paused = true)]
+async fn playback_keeps_every_command_without_a_time_limit() {
+    let mut f = controller();
+    play_then_pause(&mut f);
+    f.streaming.set(true);
+    f.c.on_sendspin(pulsar_sendspin::SendspinEvent::Stream(true));
+    assert!(!f.c.timers.is_set(Tk::ResumeWindow));
+    assert!(!resume_window_closes_within(&mut f, 3600).await);
+    f.c.publish_media();
+    assert_eq!(spotter(&f), Some(true));
+    f.c.on_command("дальше");
+    assert!(f.calls().contains(&"sendspin.transport Next".to_owned()));
+    f.c.on_command("громче");
+    assert!(f.calls().iter().any(|c| c.starts_with("mixer.volume")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_paused_phone_has_the_same_resume_window() {
+    let mut f = controller_with_bluetooth();
+    let changed = || BtEvent::Changed {
+        connection: Some(1),
+    };
+    {
+        let mut st = f.bt.borrow_mut();
+        st.enabled = true;
+        st.connection = Some(1);
+        st.admitted = true;
+        st.starts = pulsar_core::audio_start_order();
+        st.playback = Some(Playback::Playing);
+    }
+    f.c.on_bluetooth(changed());
+    f.bt.borrow_mut().playback = Some(Playback::Paused);
+    f.c.on_bluetooth(changed());
+    assert_eq!(spotter(&f), Some(true));
+    f.c.on_command("дальше");
+    assert_eq!(f.calls(), Vec::<String>::new());
+    f.c.on_command("продолжи");
+    assert_eq!(f.calls(), ["bt.avr Play"]);
+    assert!(resume_window_closes_within(&mut f, super::RESUME_LISTEN_MS / 1000 + 1).await);
+    assert_eq!(spotter(&f), Some(false));
+    f.c.on_command("продолжи");
+    assert_eq!(f.calls(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_refused_previous_is_handed_to_home_assistant() {
+    let handed = "fire_event Button 'voice_previous'".to_owned();
+    let mut f = controller();
+    f.streaming.set(true);
+    f.calls();
+    f.c.on_command("назад");
+    let calls = f.calls();
+    assert!(
+        calls.contains(&"sendspin.transport Previous".to_owned()),
+        "{calls:?}"
+    );
+    assert!(!calls.contains(&handed), "{calls:?}");
+    f.offers.set(false);
+    f.c.on_command("назад");
+    assert!(f.calls().contains(&handed));
+    f.c.on_command("дальше");
+    let calls = f.calls();
+    assert!(
+        !calls.iter().any(|c| c.starts_with("fire_event")),
+        "{calls:?}"
+    );
+}
+
 #[tokio::test]
 async fn local_endpoint_end_is_reported_through_the_frontend_path() {
     let mut f = controller();
@@ -1778,6 +2049,7 @@ fn answer_latency_is_once_per_wake_run_and_excludes_playback() {
         started_ms: 1_000,
         wake: true,
         answer_started: false,
+        stages: None,
     };
     assert_eq!(wake.answer_latency(3_500), Some(2.5));
     assert_eq!(wake.answer_latency(20_000), None);
@@ -1785,6 +2057,7 @@ fn answer_latency_is_once_per_wake_run_and_excludes_playback() {
         started_ms: 1_000,
         wake: false,
         answer_started: false,
+        stages: None,
     };
     assert_eq!(button.answer_latency(1_500), None);
 }
@@ -1810,6 +2083,227 @@ async fn wake_to_answer_is_sampled_at_tts_start() {
         "sample is taken when TTS playback starts"
     );
     assert_eq!(run.started_ms, started);
+}
+
+thread_local! {
+    static STAGES: RefCell<Vec<pulsar_metrics::AssistantStage>> = const { RefCell::new(Vec::new()) };
+}
+
+fn recorded_stages() -> Vec<pulsar_metrics::AssistantStage> {
+    STAGES.take()
+}
+
+fn staged_controller() -> Fixture {
+    let mut f = controller();
+    f.subscribed.set(true);
+    f.c.observe_stage = |stage, _| STAGES.with_borrow_mut(|stages| stages.push(stage));
+    f
+}
+
+fn events(f: &mut Fixture, list: &[VaEvent]) {
+    for ev in list {
+        f.c.on_voice_event(*ev, &va(&[("url", "/a.mp3")]));
+    }
+}
+
+fn answer_id(f: &Fixture) -> PlayId {
+    *f.c.pending
+        .iter()
+        .find(|(_, p)| matches!(p, Pending::Tts { .. }))
+        .expect("answer playback")
+        .0
+}
+
+fn play_answer(f: &mut Fixture, ok: bool) {
+    let id = answer_id(f);
+    f.c.on_player(pulsar_media::PlayerEvent::AnnounceStarted { id });
+    f.c.on_player(pulsar_media::PlayerEvent::Done { id, ok });
+}
+
+const HEARD_BY_HA: [VaEvent; 7] = [
+    VaEvent::RunStart,
+    VaEvent::SttStart,
+    VaEvent::SttVadStart,
+    VaEvent::SttVadEnd,
+    VaEvent::SttEnd,
+    VaEvent::IntentStart,
+    VaEvent::IntentEnd,
+];
+const ANSWERED: [VaEvent; 3] = [VaEvent::TtsStart, VaEvent::TtsEnd, VaEvent::RunEnd];
+
+#[tokio::test]
+async fn stages_are_recorded_when_the_answer_has_played() {
+    use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    assert_eq!(recorded_stages(), []);
+    play_answer(&mut f, true);
+    assert_eq!(recorded_stages(), [Stt, Intent, Tts]);
+}
+
+#[tokio::test]
+async fn stages_count_a_phrase_ended_by_the_station() {
+    use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
+    let mut f = staged_controller();
+    f.c.local_endpointing = true;
+    let prior = pulsar_audio::endpoint::EndpointPrior {
+        noise_db: -60.0,
+        speech_db: -20.0,
+    };
+    f.c.start_pipeline("", false, &[], &[], Some(prior));
+    events(&mut f, &[VaEvent::RunStart, VaEvent::SttStart]);
+    for level in [10_000; 6].into_iter().chain([0; 31]) {
+        f.c.on_frontend(pulsar_audio::FrontendEvent::Audio(vec![level; 512]));
+    }
+    assert!(f.calls().contains(&"ha.audio_end".to_owned()));
+    events(
+        &mut f,
+        &[VaEvent::SttEnd, VaEvent::IntentStart, VaEvent::IntentEnd],
+    );
+    events(&mut f, &ANSWERED);
+    play_answer(&mut f, true);
+    assert_eq!(recorded_stages(), [Stt, Intent, Tts]);
+}
+
+#[tokio::test]
+async fn stages_skip_stt_when_the_recognizer_ends_the_phrase() {
+    use pulsar_metrics::AssistantStage::{Intent, Tts};
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(
+        &mut f,
+        &[
+            VaEvent::RunStart,
+            VaEvent::SttStart,
+            VaEvent::SttVadEnd,
+            VaEvent::SttEnd,
+            VaEvent::IntentStart,
+            VaEvent::IntentEnd,
+        ],
+    );
+    events(&mut f, &ANSWERED);
+    play_answer(&mut f, true);
+    assert_eq!(recorded_stages(), [Intent, Tts]);
+}
+
+#[tokio::test]
+async fn stages_without_an_answer_keep_only_stt() {
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &[VaEvent::RunEnd]);
+    assert_eq!(recorded_stages(), [pulsar_metrics::AssistantStage::Stt]);
+}
+
+#[tokio::test]
+async fn stages_of_failed_runs_are_dropped() {
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    f.c.on_voice_event(VaEvent::Error, &va(&[("code", "tts-failed")]));
+    events(&mut f, &[VaEvent::RunEnd]);
+    assert_eq!(recorded_stages(), []);
+
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    f.c.on_timer(Tk::Watchdog);
+    assert_eq!(recorded_stages(), []);
+
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    play_answer(&mut f, false);
+    assert_eq!(recorded_stages(), []);
+}
+
+#[tokio::test]
+async fn stages_of_cancelled_runs_are_dropped() {
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    f.c.action_button();
+    assert_eq!(f.c.session.phase(), super::logic::Phase::Idle);
+    assert_eq!(recorded_stages(), []);
+
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    f.c.action_button();
+    assert_eq!(recorded_stages(), []);
+}
+
+#[tokio::test]
+async fn stages_of_a_replaced_run_do_not_leak_into_the_next_one() {
+    use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    let replaced = answer_id(&f);
+    f.c.on_wake("alice", -12.0, vec![7; 4], None, None);
+    f.c.on_player(pulsar_media::PlayerEvent::AnnounceStarted { id: replaced });
+    f.c.on_player(pulsar_media::PlayerEvent::Done {
+        id: replaced,
+        ok: false,
+    });
+    assert_eq!(recorded_stages(), []);
+    let fresh = f.c.run_metric.expect("new run").stages;
+    assert_eq!(fresh, Some(super::stages::StageClock::default()));
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    play_answer(&mut f, true);
+    assert_eq!(recorded_stages(), [Stt, Intent, Tts]);
+}
+
+#[tokio::test]
+async fn stages_of_a_streamed_answer_end_the_intent_at_its_first_words() {
+    use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA[..6]);
+    f.c.on_voice_event(
+        VaEvent::IntentProgress,
+        &va(&[("tts_start_streaming", "1")]),
+    );
+    let id = answer_id(&f);
+    f.c.on_player(pulsar_media::PlayerEvent::AnnounceStarted { id });
+    let streamed = f.c.run_metric.expect("run").stages;
+    std::thread::sleep(Duration::from_millis(5));
+    events(&mut f, &ANSWERED[..2]);
+    assert_eq!(f.c.run_metric.expect("run").stages, streamed);
+    events(&mut f, &[VaEvent::IntentEnd, VaEvent::RunEnd]);
+    f.c.on_player(pulsar_media::PlayerEvent::Done { id, ok: true });
+    assert_eq!(recorded_stages(), [Stt, Intent, Tts]);
+}
+
+#[tokio::test]
+async fn stages_are_recorded_for_every_turn_of_a_conversation() {
+    use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA[..6]);
+    f.c.on_voice_event(VaEvent::IntentEnd, &va(&[("continue_conversation", "1")]));
+    events(&mut f, &ANSWERED);
+    play_answer(&mut f, true);
+    assert_eq!(recorded_stages(), [Stt, Intent, Tts]);
+    assert!(f.c.session.is_listening());
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    play_answer(&mut f, true);
+    assert_eq!(recorded_stages(), [Stt, Intent, Tts]);
+}
+
+#[tokio::test]
+async fn an_earcon_start_is_not_the_answer_start() {
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    let before = f.c.run_metric.expect("run").stages;
+    f.c.on_player(pulsar_media::PlayerEvent::AnnounceStarted { id: PlayId(999) });
+    assert_eq!(f.c.run_metric.expect("run").stages, before);
 }
 
 #[tokio::test]

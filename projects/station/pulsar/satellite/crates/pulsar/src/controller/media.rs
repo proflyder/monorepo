@@ -101,6 +101,7 @@ impl Controller {
     pub(super) fn update_duck(&mut self) {
         let want = logic::want_duck(
             self.phase(),
+            self.wake.is_claiming(),
             self.session.announcing(),
             self.timers_ha.ringing(),
             self.session.closing_earcon(),
@@ -189,7 +190,7 @@ impl Controller {
         );
     }
 
-    pub(super) fn publish_media(&self) {
+    pub(super) fn publish_media(&mut self) {
         let s = logic::media_state(
             self.session.announcing(),
             self.deps.player.state(Channel::Music),

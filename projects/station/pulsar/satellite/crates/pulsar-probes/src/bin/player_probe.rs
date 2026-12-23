@@ -188,6 +188,7 @@ impl Probe {
                 );
                 return Step::Continue;
             }
+            PlayerEvent::AnnounceStarted { .. } => return Step::Continue,
             PlayerEvent::Done { id, ok } => (Some(id), u8::from(ok)),
         };
         if id == self.music_id {

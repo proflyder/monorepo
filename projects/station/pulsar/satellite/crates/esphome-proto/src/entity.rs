@@ -387,7 +387,13 @@ id_enum!(ActionId {
     Bluetooth = 4 => ACTION_BT,
 });
 
-const EVENT_TYPES: &[&str] = &["action", "action_long", "volume_up", "volume_down"];
+const EVENT_TYPES: &[&str] = &[
+    "action",
+    "action_long",
+    "volume_up",
+    "volume_down",
+    "voice_previous",
+];
 const ACTION_CLOCK_TEXT_ARGS: &[(&str, u32)] =
     &[("text", SERVICE_ARG_STRING), ("seconds", SERVICE_ARG_INT)];
 const ACTION_CLOCK_FACE_ARGS: &[(&str, u32)] =

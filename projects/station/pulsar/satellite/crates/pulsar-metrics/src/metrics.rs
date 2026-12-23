@@ -152,6 +152,25 @@ impl PipelineResult {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssistantStage {
+    Stt,
+    Intent,
+    Tts,
+}
+
+impl AssistantStage {
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Self::Stt => 0,
+            Self::Intent => 1,
+            Self::Tts => 2,
+        }
+    }
+
+    pub(crate) const LABELS: [&'static str; 3] = ["stt", "intent", "tts"];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaybackKind {
     Tts,
     Announce,
@@ -184,6 +203,7 @@ pub struct Metrics {
     pub(crate) pipeline: [Counter; 3],
     pub(crate) wake_to_stt: Histogram,
     pub(crate) wake_to_answer: Histogram,
+    pub(crate) stages: [Histogram; 3],
     pub(crate) playback_started: [Counter; 5],
     pub(crate) playback_finished: [[Counter; 2]; 5],
     pub(crate) alsa_xruns: Counter,
@@ -219,6 +239,7 @@ impl Metrics {
             pipeline: [const { Counter::new() }; 3],
             wake_to_stt: Histogram::new(&ASSISTANT_BOUNDS),
             wake_to_answer: Histogram::new(&ASSISTANT_BOUNDS),
+            stages: [const { Histogram::new(&ASSISTANT_BOUNDS) }; 3],
             playback_started: [const { Counter::new() }; 5],
             playback_finished: [
                 [const { Counter::new() }; 2],
@@ -276,6 +297,10 @@ impl Metrics {
 
     pub fn observe_wake_to_answer(&self, seconds: f64) {
         self.wake_to_answer.observe(seconds);
+    }
+
+    pub fn observe_stage(&self, stage: AssistantStage, seconds: f64) {
+        self.stages[stage.index()].observe(seconds);
     }
 
     pub fn playback_started(&self, kind: PlaybackKind) {

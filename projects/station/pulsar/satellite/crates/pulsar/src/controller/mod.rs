@@ -6,6 +6,7 @@ mod logic;
 mod media;
 mod ports;
 mod session;
+mod stages;
 mod thinking;
 mod timers;
 mod voice;
@@ -45,6 +46,7 @@ const WAKE_EVENTS_DIR: &str = "wake-events";
 
 const LISTEN_TIMEOUT_MS: u64 = 30_000;
 const PROCESS_TIMEOUT_MS: u64 = 120_000;
+const RESUME_LISTEN_MS: u64 = 10 * 60_000;
 const UPDATE_FIRST_CHECK_MS: u64 = 60_000;
 const UPDATE_CHECK_PERIOD_MS: u64 = 6 * 3_600_000;
 const UPDATE_IDLE_RETRY_MS: u64 = 10 * 60_000;
@@ -65,6 +67,7 @@ enum Tk {
     UiAfterError,
     Watchdog,
     FollowupWait,
+    ResumeWindow,
     ThinkingCue,
     TimerTick,
     RingTick,
@@ -199,6 +202,7 @@ struct RunMetric {
     started_ms: i64,
     wake: bool,
     answer_started: bool,
+    stages: Option<stages::StageClock>,
 }
 
 impl RunMetric {
@@ -238,10 +242,12 @@ pub struct Controller {
     install_version: String,
     sendspin_pairing_prompt: bool,
     run_metric: Option<RunMetric>,
+    observe_stage: fn(pulsar_metrics::AssistantStage, f64),
     run_result: Option<pulsar_metrics::PipelineResult>,
     call_started_ms: i64,
     call_active: bool,
     call_paused_music: bool,
+    music_was_playing: bool,
     audio_start: u64,
     bt_starts: u64,
     bt_connection: Option<u64>,
@@ -349,8 +355,10 @@ impl Controller {
             session: Session::default(),
             wake: Arbitration::default(),
             run_metric: None,
+            observe_stage: pulsar_metrics::observe_stage,
             run_result: None,
             call_started_ms: 0,
+            music_was_playing: false,
             hw_mic_muted,
             local_endpointing,
             motion_access,
@@ -490,7 +498,11 @@ impl Controller {
                 best,
                 peers,
             }) => self.on_arbiter_decided(claim_id.into(), won, &best, peers),
-            None => self.rx.arbiter = None,
+            None => {
+                self.rx.arbiter = None;
+                self.cancel_arbitration();
+                self.update_ui();
+            }
         }
     }
 
@@ -571,6 +583,10 @@ impl Controller {
                 info!("follow-up: no speech started, conversation ends");
                 self.finish_interaction();
             }
+            Tk::ResumeWindow => {
+                info!("paused music: resume by voice now needs the wake word");
+                self.update_commands();
+            }
             Tk::ThinkingCue => self.play_thinking_cue(),
             Tk::TimerTick => self.show_timers(),
             Tk::RingTick => self.ring_timer(),
@@ -589,6 +605,7 @@ impl Controller {
                 self.local_music_takes_audio(order);
                 self.publish_media();
             }
+            PlayerEvent::AnnounceStarted { id } => self.on_announce_started(id),
             PlayerEvent::State(ch, s) => {
                 if ch == Channel::Music {
                     self.session.on_music_state(s, now_ms());

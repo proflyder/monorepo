@@ -79,10 +79,10 @@ improvements; P3 is acceptance and new work.
       `voice-proxy` before the answer; a finished agent answer may be announced
       twice if the HA call times out after it ran. Next: a request ID from HA
       to the chat store, if `voice_route` logs ever show a repeat.
-- [ ] **Ducking waits for arbitration.** With `nearest_answers` on, the speaker
-      shows listening during the 250 ms arbitration, but `want_duck` ignores it
-      (`controller/logic.rs`, `voice.rs`), so music ducks only after the claim
-      is won. Next: decide if ducking should start at the wake word, check live.
+- [ ] **Ducking at the wake word: live check.** With `nearest_answers` on, music
+      now ducks when the claim starts. The setting is on on the home speaker: say
+      the wake word over music and listen for the duck. The restore after a lost
+      claim needs a second speaker.
 - [ ] **Acceptance of `v0.5.1020` (upstream `v0.6.2`).** Check the HA switches
       "Wake sound" and "Clock colon blink" (keys 42/43) and, live, «Рикардо,
       стоп» in a wake word dialogue (goes to HA) and from the button (cancels
@@ -105,9 +105,14 @@ improvements; P3 is acceptance and new work.
 - [ ] **Two-stage verifier.** Try a second stage over the wake word on
       confirmed false hits; compare FP/h and recall without worsening current
       acceptance.
-- [ ] **Wake-free commands.** «продолжи» ("continue") is not recognised by the
-      local spotter; «назад» ("back") fails because MA has no previous
-      transport. Next: extend the local set or fall back to HA.
+- [ ] **Wake-free commands: live check.** Pause music and say «продолжи»
+      ("continue"): the spotter now also runs while the speaker's music is
+      paused, for 10 minutes. Watch for false resumes from speech in the room
+      in that time, and check that «продолжи» does nothing after it. Say «назад» ("back") on both the MA and Spotify Connect
+      routes. MA 2.10.8 and 2.10.9 sources offer `previous` over Sendspin, so
+      the old failure is unexplained. The log shows whether the command was
+      `sent` or `handed over to Home Assistant`; if it is `sent` and the track
+      stays, look at the MA log.
 - [ ] **Cancel in LISTENING/PROCESSING/SPEAKING.** Quiet API checks passed,
       including voice proxy v6 and free follow-up. Next: a voice check of a
       repeated wake during LISTENING/PROCESSING/SPEAKING and that «Рикардо,
@@ -210,8 +215,10 @@ Each stage is its own PR with its own checks; software facts are in
       cycle fixes it. Next: collect read-only diagnostics
       (`projects/station/scripts/NETWORK-DIAGNOSTIC.md`); do not change the
       firmware without them.
-- [ ] **Voice pipeline latency instrumentation.** Wake to answer before TTS
-      start is measured (#301); there is no STT/intent/TTS breakdown yet.
+- [ ] **Voice stage latency: live check.** Pulsar exports
+      `pulsar_assistant_stage_seconds` by STT, intent and TTS. Next: after the
+      release reaches the speaker, ask one question and check that all three
+      stages appear in Prometheus and on the "Колонка — Pulsar" dashboard.
 - [ ] **Secure Boot PK `DO NOT TRUST - AMI Test PK`.** Decide only with
       physical access and a plan.
 - [ ] **Midi factory/recovery image and raw dump.** Agree on a read-only dump
