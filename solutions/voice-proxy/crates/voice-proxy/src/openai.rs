@@ -130,36 +130,6 @@ pub fn value_to_i64(value: Option<&Value>) -> Option<i64> {
     value.as_f64().map(|number| number as i64)
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct ChatResponse {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub object: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<Value>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub choices: Vec<ResponseChoice>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub usage: Option<Value>,
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct ResponseChoice {
-    #[serde(default)]
-    pub index: Option<Value>,
-    #[serde(default)]
-    pub message: Option<Message>,
-    #[serde(default)]
-    pub finish_reason: Option<Value>,
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
 #[must_use]
 pub fn error_body(message: &str) -> Vec<u8> {
     serde_json::to_vec(&json!({

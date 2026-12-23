@@ -26,8 +26,8 @@ Pinned Prometheus/Grafana, Loki and Alloy values:
 7d/12GB on a 20Gi PVC; Loki 7d on a 20Gi PVC with the Compactor on. That is
 not a hard disk quota; watch free space.
 
-Alloy collects CRI logs of `kube-system`, `monitoring` and `currency-bot`,
-except its own pod. Redaction strips Bearer, `token=`, `password=`,
+Alloy collects CRI logs of `kube-system`, `monitoring`, `currency-bot` and
+`openbao`, except its own pod. Redaction strips Bearer, `token=`, `password=`,
 `api_key=` and Telegram bot tokens (`<digits>:<35 chars>`);
 `projects/home-assistant/deploy/test_charts.py::AlloyPrivacy` checks the
 contract. Speech text, assistant requests and answers and private HA data are

@@ -53,6 +53,11 @@ The task is idempotent. It installs the agent as
 `ha-config-sync` line in `/root/.ssh/authorized_keys` (owner lines kept). It
 prints verification commands and never prints secret values.
 
+Run it again after a change of `solutions/ha-config-sync/agent/ha-config-agent.sh`,
+once the new image is running: the service accepts the previous agent, but an
+old service does not accept a new one. `ha_config_sync_agent_info` shows the
+installed protocol.
+
 After merging and Flux convergence:
 
 ```bash
