@@ -7,9 +7,9 @@ Paths are relative to `solutions/bulb/` unless they start with another top-level
 ## APP1-15. Three Bazel tests never run in CI, and GPU tests pass without testing anything
 
 - P3, tests, size M
-- Where: `platform/ci/units.mjs:703`, `engine/core/BUILD.bazel:86`, `engine/core/BUILD.bazel:95`, `engine/BUILD.bazel:121`, `engine/tests/snapshot.rs:35`, `engine/core/tests/packages.rs:116`
-- Problem: `ring_test`, `probe_test` and `hud_contrast_test` are not in the `bulb-engine` unit, and its only build target is the binary, so the shared PR job does not pick them up either. Tests that need a GPU print "skipped: no GPU adapter" and return success, and CI installs no software Vulkan driver. Package rendering, reload and snapshots are therefore green in CI without running.
-- Fix: add the targets to the unit, install a software Vulkan driver in that job, and make a missing adapter a failure when a CI variable is set. M
+- Where: `platform/ci/units.mjs`, `engine/core/BUILD.bazel`, `engine/BUILD.bazel`
+- Problem: `ring_test`, `probe_test`, `hud_contrast_test` and `command_test` are not in the `bulb-engine` unit, and its only build target is the binary, so the shared PR job does not pick them up either. CI installs no software Vulkan driver, so tests that need a GPU print "skipped: no GPU adapter" and pass.
+- Fix: add the targets to the unit, install a software Vulkan driver in that job, and run it with `--test_env=BULB_REQUIRE_GPU=1`, which turns a missing adapter into a failure. The tests already read the variable; what is left is in `platform/ci`. S
 
 ## APP1-16. The Android native test covers part of the JNI exports, and the asset test misses the spill shader
 

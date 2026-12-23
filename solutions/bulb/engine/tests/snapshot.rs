@@ -9,9 +9,15 @@ use bulb_engine::stage::Viewport;
 
 const ALERTS: &str = include_str!("../core/testdata/hud-alerts.json");
 
-fn gpu_available() -> bool {
+fn gpu() -> Option<bulb_engine::host::gpu::Gpu> {
     let instance = bulb_engine::host::gpu::instance();
-    pollster::block_on(bulb_engine::host::gpu::open(instance, None)).is_ok()
+    pollster::block_on(bulb_engine::host::gpu::open(instance, None))
+        .inspect_err(|e| {
+            let required = std::env::var_os("BULB_REQUIRE_GPU").is_some();
+            assert!(!required, "BULB_REQUIRE_GPU is set: {e:#}");
+            eprintln!("skipped: no GPU adapter");
+        })
+        .ok()
 }
 
 fn mean(rgba: &[u8], width: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> [f64; 3] {
@@ -31,8 +37,7 @@ fn mean(rgba: &[u8], width: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> [f64; 3]
 
 #[test]
 fn renders_offscreen_when_an_adapter_exists() {
-    if !gpu_available() {
-        eprintln!("skipped: no GPU adapter");
+    if gpu().is_none() {
         return;
     }
     let shared = Shared::new(true);
@@ -94,11 +99,7 @@ fn renders_offscreen_when_an_adapter_exists() {
 
 #[test]
 fn rebuild_keeps_every_layer() {
-    let Ok(gpu) = pollster::block_on(bulb_engine::host::gpu::open(
-        bulb_engine::host::gpu::instance(),
-        None,
-    )) else {
-        eprintln!("skipped: no GPU adapter");
+    let Some(gpu) = gpu() else {
         return;
     };
     let shared = Shared::new(true);
@@ -136,11 +137,7 @@ fn rebuild_keeps_every_layer() {
 
 #[test]
 fn lock_snapshot_keeps_weather_without_the_clock() {
-    let Ok(gpu) = pollster::block_on(bulb_engine::host::gpu::open(
-        bulb_engine::host::gpu::instance(),
-        None,
-    )) else {
-        eprintln!("skipped: no GPU adapter");
+    let Some(gpu) = gpu() else {
         return;
     };
     let shared = Shared::new(true);
@@ -183,8 +180,7 @@ fn shader_config(file: Option<std::path::PathBuf>) -> Config {
 
 #[test]
 fn shader_wallpaper_renders_and_falls_back_on_bad_wgsl() {
-    if !gpu_available() {
-        eprintln!("skipped: no GPU adapter");
+    if gpu().is_none() {
         return;
     }
     let opts = Options {

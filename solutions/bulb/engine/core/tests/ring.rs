@@ -15,6 +15,11 @@ fn gpu() -> Option<wallpaper_engine::host::gpu::Gpu> {
         wallpaper_engine::host::gpu::instance(),
         None,
     ))
+    .inspect_err(|e| {
+        let required = std::env::var_os("BULB_REQUIRE_GPU").is_some();
+        assert!(!required, "BULB_REQUIRE_GPU is set: {e:#}");
+        eprintln!("skipped: no GPU adapter");
+    })
     .ok()
 }
 
@@ -55,7 +60,6 @@ fn read(gpu: &wallpaper_engine::host::gpu::Gpu, texture: &w::Texture) -> [u8; 4]
 #[test]
 fn every_frame_sees_its_own_uniform() {
     let Some(gpu) = gpu() else {
-        eprintln!("skipped: no GPU adapter");
         return;
     };
     let device = &gpu.device;

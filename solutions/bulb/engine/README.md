@@ -216,6 +216,7 @@ Track title sits at 68% of the height and the artist in caps at 75%, hidden when
 - `pictures.rs` is the pure logic of macOS desktop pictures (names, rotation, refresh schedule, originals); `host/mac_pictures.rs` is the AppKit part. Rendering runs on a separate thread on the wallpaper's device; the picture is set on the main thread on the next poll.
 - `saver.rs` registers `BulbSaverView` with `ClassBuilder`; `saver/lib.rs` calls it from `__DATA,__mod_init_func` so the class exists before `NSBundle` looks up `NSPrincipalClass`.
 - Building `Bulb.app` does not need the Android NDK: `//platform/android:ndk.bzl` creates `@androidndk` only when `ANDROID_NDK_HOME` is set.
+- GPU tests skip themselves without an adapter; with `BULB_REQUIRE_GPU` set they fail instead.
 - macOS memory (M3 Pro, one 3456×2234 screen at 30 fps): footprint about 235 MB, down from 365 MB. About 110 MB is driver graphics pools that appear when rendering into a window drawable, independent of size. Another 90 MB stays while frames contain any blit or compute (`queue.write_buffer`, `copy_*`, dispatch). Therefore:
   - per-frame uniforms go through `render::ring::Uniform`: three `UNIFORM | MAP_WRITE` slots written while mapped (`MAPPABLE_PRIMARY_BUFFERS`; Metal memory is shared). DX12 and Vulkan keep one buffer and `write_buffer`;
   - the HUD probe reads every 0.25 s only while luminance leaves the hysteresis band (`Adapt::holds`), otherwise every 8 s. As a drawable copy it kept the pool alive (342 MB on two screens); a render-pass read has no blit (258 MB);

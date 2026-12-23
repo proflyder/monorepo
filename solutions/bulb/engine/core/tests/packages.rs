@@ -71,6 +71,11 @@ fn gpu() -> Option<wallpaper_engine::host::gpu::Gpu> {
         wallpaper_engine::host::gpu::instance(),
         None,
     ))
+    .inspect_err(|e| {
+        let required = std::env::var_os("BULB_REQUIRE_GPU").is_some();
+        assert!(!required, "BULB_REQUIRE_GPU is set: {e:#}");
+        eprintln!("skipped: no GPU adapter");
+    })
     .ok()
 }
 
@@ -113,7 +118,6 @@ fn lit(rgba: &[u8]) -> usize {
 #[test]
 fn example_packages_render_deterministic_snapshots() {
     if gpu().is_none() {
-        eprintln!("skipped: no GPU adapter");
         return;
     }
     let scratch = Scratch::new("examples");
@@ -138,7 +142,6 @@ fn example_packages_render_deterministic_snapshots() {
 #[test]
 fn broken_packages_fall_back_to_the_default_wallpaper() {
     if gpu().is_none() {
-        eprintln!("skipped: no GPU adapter");
         return;
     }
     let scratch = Scratch::new("broken");
@@ -245,7 +248,6 @@ fn frames(engine: &mut Engine, gpu: &wallpaper_engine::host::gpu::Gpu, count: u3
 #[test]
 fn feedback_targets_accumulate_across_frames() {
     let Some(gpu) = gpu() else {
-        eprintln!("skipped: no GPU adapter");
         return;
     };
     let scratch = Scratch::new("feedback");
@@ -349,7 +351,6 @@ fn draw(wallpaper: &mut PackageWallpaper, slot: usize, gpu: &wallpaper_engine::h
 #[test]
 fn a_version_the_gpu_rejects_leaves_the_previous_one_drawing() {
     let Some(gpu) = gpu() else {
-        eprintln!("skipped: no GPU adapter");
         return;
     };
     let scratch = Scratch::new("rejected");
