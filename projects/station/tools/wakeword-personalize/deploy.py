@@ -32,7 +32,7 @@ def payload(profile, root=ROOT):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description="Deploy or roll back a wake word model on the speaker without changing the firmware")
     p.add_argument("--profile", type=Path, default=ROOT / "projects/station/configs/wakeword-personal.json")
     p.add_argument("--connection", type=Path, default=ROOT / "local-data/voice-recorder/connection.json")
     p.add_argument("--ha-url", required=True)

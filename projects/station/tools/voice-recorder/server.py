@@ -394,7 +394,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Record the speaker microphones from a local web console")
     parser.add_argument("--station", required=True, help="ADB serial/address, never persisted in source")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--adb", default="adb")
