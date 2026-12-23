@@ -123,7 +123,7 @@ impl Input {
         }
         let (scene, tick, at) = *self.state.lock().unwrap();
         Ok(scene.sample(
-            (tick as f32 * 0.01 - 0.01 + at.elapsed().as_secs_f32().min(0.01)).max(0.),
+            (f64::from(tick) * 0.01 - 0.01 + at.elapsed().as_secs_f64().min(0.01)).max(0.),
             aspect,
         ))
     }

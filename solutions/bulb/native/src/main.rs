@@ -151,7 +151,7 @@ impl App {
                     }
                     track.sample(t, aspect)
                 } else {
-                    bulb::study(l.start.elapsed().as_secs_f32() % 12., aspect)
+                    bulb::study(l.start.elapsed().as_secs_f64() % 12., aspect)
                 };
                 l.window.pre_present_notify();
                 l.render.render(&uniforms)?;

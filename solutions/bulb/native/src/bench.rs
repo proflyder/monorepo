@@ -51,7 +51,7 @@ impl Renderer {
             });
             let view = target.create_view(&Default::default());
             for i in 0..COUNT {
-                let values = bulb::study((i % 120) as f32 / 10., 16. / 9.);
+                let values = bulb::study((i % 120) as f64 / 10., 16. / 9.);
                 let mut enc = device.create_command_encoder(&Default::default());
                 self.draw_scene(
                     &values,

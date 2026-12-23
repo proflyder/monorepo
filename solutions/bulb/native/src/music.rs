@@ -129,17 +129,17 @@ impl Track {
         self.stream = Some(stream);
         Ok(())
     }
-    pub fn time(&self) -> f32 {
+    pub fn time(&self) -> f64 {
         let origin = self.offset.load(Ordering::Relaxed);
         if origin == i64::MAX {
             return 0.;
         }
-        ((self.start.elapsed().as_micros() as i64 - origin).max(0) as f64 * 1e-6) as f32
+        (self.start.elapsed().as_micros() as i64 - origin).max(0) as f64 * 1e-6
     }
-    pub fn ended(&self, t: f32) -> bool {
-        t > self.frames.len() as f32 / self.rate as f32 + 1.5
+    pub fn ended(&self, t: f64) -> bool {
+        t > self.frames.len() as f64 / f64::from(self.rate) + 1.5
     }
-    pub fn sample(&mut self, t: f32, aspect: f32) -> [f32; 64] {
+    pub fn sample(&mut self, t: f64, aspect: f32) -> [f32; 64] {
         let hop = self.rate as usize / 100;
         let end = ((t * 100.).ceil() as usize * hop).max(self.analyzed);
         if end.saturating_sub(self.analyzed) > self.rate as usize {
@@ -156,7 +156,7 @@ impl Track {
         }
         self.analyzed = end;
         self.scene.sample(
-            (t - self.epoch_start as f32 / self.rate as f32).max(0.),
+            (t - self.epoch_start as f64 / f64::from(self.rate)).max(0.),
             aspect,
         )
     }
@@ -193,7 +193,7 @@ mod tests {
         let mut b = Track::load(&path)?;
         std::fs::remove_file(path)?;
         for tick in 0..76 {
-            a.sample(tick as f32 * 0.01, 1.);
+            a.sample(f64::from(tick) * 0.01, 1.);
         }
         let v = b.sample(0.75, 1.);
         assert_eq!(a.sample(0.75, 1.), v);
