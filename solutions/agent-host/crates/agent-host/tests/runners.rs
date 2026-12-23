@@ -1,11 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use agent_host::cli_rpc::CliRpcRunner;
 use agent_host::cli_stream::CliStreamRunner;
 use agent_host::config::RunnerConfig;
 use agent_host::contract::{self, Fixture};
+use agent_host::mcp_catalog::ToolCatalog;
 use agent_host::{Event, FailureKind, InstanceConfig, Runner, SessionSpec, TurnInput};
 
 fn testdata() -> PathBuf {
@@ -484,40 +486,50 @@ async fn cli_rpc_translates_config_and_declines_unlisted_tools() {
 }
 
 async fn tool_server(tools: &'static [&'static str]) -> String {
+    switched_tool_server(tools, Arc::new(AtomicBool::new(true))).await
+}
+
+async fn switched_tool_server(tools: &'static [&'static str], up: Arc<AtomicBool>) -> String {
     use axum::http::{HeaderMap, StatusCode};
     use axum::response::IntoResponse;
-    let handler = move |headers: HeaderMap, body: String| async move {
-        let request: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-        let session_kept = request["method"] == "initialize"
-            || headers
-                .get("mcp-session-id")
-                .and_then(|value| value.to_str().ok())
-                == Some("s1");
-        if !session_kept {
-            return StatusCode::BAD_REQUEST.into_response();
-        }
-        let id = request["id"].clone();
-        let result = match request["method"].as_str() {
-            Some("initialize") => {
-                serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {}})
+    let handler = move |headers: HeaderMap, body: String| {
+        let up = Arc::clone(&up);
+        async move {
+            if !up.load(Ordering::SeqCst) {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
             }
-            Some("tools/list") => serde_json::json!({
-                "tools": tools.iter().map(|name| serde_json::json!({
-                    "name": name,
-                    "inputSchema": { "type": "object", "properties": { "area": { "type": "string" } } },
-                })).collect::<Vec<_>>()
-            }),
-            _ => return StatusCode::ACCEPTED.into_response(),
-        };
-        let reply = serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result});
-        (
-            [
-                ("mcp-session-id", "s1"),
-                ("content-type", "text/event-stream"),
-            ],
-            format!("event: message\ndata: {reply}\n\n"),
-        )
-            .into_response()
+            let request: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+            let session_kept = request["method"] == "initialize"
+                || headers
+                    .get("mcp-session-id")
+                    .and_then(|value| value.to_str().ok())
+                    == Some("s1");
+            if !session_kept {
+                return StatusCode::BAD_REQUEST.into_response();
+            }
+            let id = request["id"].clone();
+            let result = match request["method"].as_str() {
+                Some("initialize") => {
+                    serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {}})
+                }
+                Some("tools/list") => serde_json::json!({
+                    "tools": tools.iter().map(|name| serde_json::json!({
+                        "name": name,
+                        "inputSchema": { "type": "object", "properties": { "area": { "type": "string" } } },
+                    })).collect::<Vec<_>>()
+                }),
+                _ => return StatusCode::ACCEPTED.into_response(),
+            };
+            let reply = serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result});
+            (
+                [
+                    ("mcp-session-id", "s1"),
+                    ("content-type", "text/event-stream"),
+                ],
+                format!("event: message\ndata: {reply}\n\n"),
+            )
+                .into_response()
+        }
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -1087,4 +1099,162 @@ fn inline_skills_land_in_the_prompt_and_the_link_points_at_an_empty_directory() 
     let link = std::fs::canonicalize(setup.root.join("state/agent/skills")).expect("link");
     assert_eq!(std::fs::read_dir(link).expect("dir").count(), 0);
     let _again = stream_runner(&config);
+}
+
+fn partial_home(setup: &Setup, url: String) -> InstanceConfig {
+    let mut config = setup.rpc("", "warm");
+    let home = config.mcp_servers.get_mut("home").expect("home");
+    home.url = url;
+    home.token_env = None;
+    config
+        .channels
+        .get_mut("voice")
+        .expect("voice")
+        .deny_tools
+        .push("mcp__home__Station*".into());
+    config
+}
+
+fn completed(events: &[Event], expected: &str) {
+    assert!(
+        matches!(events.last(), Some(Event::Completed { text, .. }) if text == expected),
+        "{events:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_rpc_reopens_a_process_started_without_a_tool_list() {
+    let up = Arc::new(AtomicBool::new(false));
+    let url = switched_tool_server(&["GetLiveContext"], Arc::clone(&up)).await;
+    let setup = Setup::new();
+    let runner = rpc_runner(&partial_home(&setup, url));
+    let handle = runner
+        .start(SessionSpec::new("recovering", "voice"))
+        .await
+        .expect("start");
+    completed(&turn(runner.as_ref(), &handle.id, "one").await, "new: ok");
+    up.store(true, Ordering::SeqCst);
+    completed(
+        &turn(runner.as_ref(), &handle.id, "two").await,
+        "resumed: ok",
+    );
+    turn(runner.as_ref(), &handle.id, "three").await;
+    let log = setup.log_text();
+    let spawns: Vec<&str> = log
+        .lines()
+        .filter(|line| line.starts_with("spawn "))
+        .collect();
+    assert_eq!(spawns.len(), 2, "{log}");
+    assert!(spawns[0].contains("--tool-server-tools home=[]"), "{log}");
+    assert!(
+        spawns[1].contains("--tool-server-tools home=[\"GetLiveContext\"]"),
+        "{log}"
+    );
+    runner.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tool_catalog_keeps_the_last_known_list_while_a_server_is_down() {
+    let up = Arc::new(AtomicBool::new(true));
+    let url = switched_tool_server(&["GetLiveContext"], Arc::clone(&up)).await;
+    let setup = Setup::new();
+    let config = partial_home(&setup, url);
+    let secrets = config.process().expect("process").secret_env.clone();
+    let catalog = ToolCatalog::new(Duration::ZERO).expect("catalog");
+    let server = &config.mcp_servers["home"];
+    let first = catalog.tools("home", server, &secrets).await.expect("list");
+    up.store(false, Ordering::SeqCst);
+    let second = catalog.tools("home", server, &secrets).await.expect("list");
+    assert_eq!(first, ["GetLiveContext"]);
+    assert_eq!(second, ["GetLiveContext"]);
+    assert!(catalog.tools("other", server, &secrets).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_rpc_replaces_a_warm_process_that_died_while_idle() {
+    let setup = Setup::new();
+    let runner = rpc_runner(&setup.rpc("", "warm"));
+    let handle = runner
+        .start(SessionSpec::new("died", "chat"))
+        .await
+        .expect("start");
+    turn(runner.as_ref(), &handle.id, "one").await;
+    let native = runner
+        .session(&handle.id)
+        .and_then(|session| session.native_id)
+        .expect("native id");
+    let pid = native.strip_prefix("thread-").expect("pid");
+    let killed = std::process::Command::new("kill")
+        .args(["-9", pid])
+        .status()
+        .expect("kill runs");
+    assert!(killed.success());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    completed(
+        &turn(runner.as_ref(), &handle.id, "two").await,
+        "resumed: ok",
+    );
+    runner.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_rpc_interrupts_a_turn_cancelled_before_it_was_acknowledged() {
+    let setup = Setup::new();
+    let runner = rpc_runner(&setup.rpc("", "warm"));
+    let handle = runner
+        .start(SessionSpec::new("late", "chat"))
+        .await
+        .expect("start");
+    let stream = runner
+        .turn(handle.id.clone(), TurnInput::text("late"))
+        .await
+        .expect("turn");
+    for _ in 0..200 {
+        if setup.log_text().contains("turn/start") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    runner.cancel(handle.id.clone()).await.expect("cancel");
+    let events = tokio::time::timeout(Duration::from_secs(20), stream.collect())
+        .await
+        .expect("turn ends");
+    assert!(
+        matches!(
+            events.last(),
+            Some(Event::Failed {
+                kind: FailureKind::Cancelled,
+                ..
+            })
+        ),
+        "{events:?}"
+    );
+    let interrupt = setup
+        .log_text()
+        .lines()
+        .find(|line| line.contains("turn/interrupt"))
+        .map(str::to_owned)
+        .expect("interrupt");
+    assert!(interrupt.contains("\"turnId\":\"turn-1\""), "{interrupt}");
+    completed(
+        &turn(runner.as_ref(), &handle.id, "next").await,
+        "resumed: ok",
+    );
+    runner.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_stream_records_the_context_of_the_last_step() {
+    let setup = Setup::new();
+    let runner = stream_runner(&setup.stream("", "cold"));
+    let events = one_turn(runner.as_ref(), "steps", "chat", "steps").await;
+    let Some(Event::Completed {
+        usage: Some(usage), ..
+    }) = events.last()
+    else {
+        panic!("{events:?}")
+    };
+    assert_eq!(usage.context_tokens(), 31_020);
+    assert_eq!(usage.cache_read_tokens, 61_000);
+    runner.shutdown().await;
 }

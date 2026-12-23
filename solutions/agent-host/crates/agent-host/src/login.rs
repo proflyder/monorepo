@@ -93,6 +93,14 @@ impl LoginState {
         self.alert_once(CLI_ALERT_KEY, AuthAlert::Cli);
     }
 
+    pub fn turn_completed(&self) {
+        *self
+            .failed_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        self.rearm(CLI_ALERT_KEY);
+    }
+
     pub fn mcp_status(&self, server: &str, status: McpAuth) {
         self.mcp
             .lock()
@@ -163,7 +171,7 @@ impl LoginFlow {
         };
         crate::isolation::prepare(config)?;
         let args = process::expand(groups, &interactive_vars(config));
-        let mut command = process::interactive_command(process_config, &args, &config.state_dir);
+        let mut command = process::login_command(process_config, &args, &config.state_dir);
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

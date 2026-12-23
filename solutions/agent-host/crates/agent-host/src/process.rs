@@ -31,6 +31,22 @@ pub fn expand(groups: &[Vec<String>], vars: &BTreeMap<&str, String>) -> Vec<Stri
     out
 }
 
+#[must_use]
+pub fn variables(template: &str) -> Vec<String> {
+    template
+        .split('{')
+        .skip(1)
+        .filter_map(|rest| rest.split_once('}'))
+        .map(|(key, _)| key)
+        .filter(|key| is_variable(key))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn is_variable(key: &str) -> bool {
+    !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+}
+
 fn substitute(template: &str, vars: &BTreeMap<&str, String>) -> Option<String> {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
@@ -39,9 +55,8 @@ fn substitute(template: &str, vars: &BTreeMap<&str, String>) -> Option<String> {
             break;
         };
         let key = &rest[start + 1..start + len];
-        let valid_key = !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_');
         out.push_str(&rest[..start]);
-        if valid_key {
+        if is_variable(key) {
             let value = vars
                 .get(key)
                 .filter(|value| !value.is_empty() || ALWAYS_RENDERED.contains(&key))?;
@@ -57,27 +72,13 @@ fn substitute(template: &str, vars: &BTreeMap<&str, String>) -> Option<String> {
 
 #[must_use]
 pub fn command(process: &ProcessConfig, args: &[String], default_dir: &Path) -> Command {
-    let mut command = Command::new(&process.program);
+    let mut command = interactive_command(process, args, default_dir);
     command
-        .args(args)
-        .env_clear()
-        .current_dir(process.working_dir.as_deref().unwrap_or(default_dir))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .process_group(0);
-    for name in &process.env_passthrough {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
-    }
-    for (name, value) in &process.env {
-        command.env(name, value);
-    }
-    for (name, value) in &process.secret_env.0 {
-        command.env(name, value);
-    }
     command
 }
 
@@ -87,6 +88,13 @@ pub fn interactive_command(
     args: &[String],
     default_dir: &Path,
 ) -> Command {
+    let mut command = login_command(process, args, default_dir);
+    command.envs(&process.secret_env.0);
+    command
+}
+
+#[must_use]
+pub fn login_command(process: &ProcessConfig, args: &[String], default_dir: &Path) -> Command {
     let mut command = Command::new(&process.program);
     command
         .args(args)
@@ -97,9 +105,7 @@ pub fn interactive_command(
             command.env(name, value);
         }
     }
-    for (name, value) in &process.env {
-        command.env(name, value);
-    }
+    command.envs(&process.env);
     command
 }
 
@@ -162,29 +168,40 @@ pub async fn stop(child: &mut Child, grace: Duration) {
     }
 }
 
+const RATE_LIMIT_PHRASES: [&str; 5] = [
+    "rate limit",
+    "rate_limit",
+    "usage limit",
+    "too many requests",
+    "quota",
+];
+const AUTH_PHRASES: [&str; 11] = [
+    "authentication",
+    "failed to authenticate",
+    "not authenticated",
+    "unauthorized",
+    "api key",
+    "run /login",
+    "run login",
+    "not logged in",
+    "invalid credentials",
+    "expired token",
+    "token has expired",
+];
+
+fn has_status(message: &str, status: &str) -> bool {
+    message
+        .split(|character: char| !(character.is_alphanumeric() || matches!(character, '-' | '_')))
+        .any(|word| word == status)
+}
+
 #[must_use]
 pub fn classify(message: &str) -> FailureKind {
     let lower = message.to_lowercase();
-    let any = |needles: &[&str]| needles.iter().any(|needle| lower.contains(needle));
-    if any(&[
-        "rate limit",
-        "rate_limit",
-        "usage limit",
-        "429",
-        "too many requests",
-        "quota",
-    ]) {
+    let any = |phrases: &[&str]| phrases.iter().any(|phrase| lower.contains(phrase));
+    if any(&RATE_LIMIT_PHRASES) || has_status(&lower, "429") {
         FailureKind::RateLimited
-    } else if any(&[
-        "authenticat",
-        "unauthorized",
-        "401",
-        "403",
-        "api key",
-        "login",
-        "credential",
-        "expired token",
-    ]) {
+    } else if any(&AUTH_PHRASES) || has_status(&lower, "401") {
         FailureKind::Auth
     } else {
         FailureKind::Agent
@@ -197,6 +214,7 @@ pub struct AgentProcess {
     pub lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
     pub stderr: StderrTail,
     pub last_used: tokio::time::Instant,
+    pub reusable: bool,
 }
 
 impl AgentProcess {
@@ -212,6 +230,7 @@ impl AgentProcess {
             lines: BufReader::new(stdout).lines(),
             stderr,
             last_used: tokio::time::Instant::now(),
+            reusable: true,
         })
     }
 
@@ -303,7 +322,12 @@ impl WarmPool {
     }
 
     pub async fn take(&self, id: &crate::runner::SessionId) -> Option<AgentProcess> {
-        self.processes.lock().await.remove(id)
+        let mut process = self.processes.lock().await.remove(id)?;
+        if matches!(process.child.try_wait(), Ok(None)) {
+            return Some(process);
+        }
+        process.stop(self.grace).await;
+        None
     }
 
     pub async fn put(&self, id: crate::runner::SessionId, mut process: AgentProcess) {
@@ -400,6 +424,15 @@ mod tests {
             classify("Invalid API key, please run /login"),
             FailureKind::Auth
         );
-        assert_eq!(classify("reached max turns"), FailureKind::Agent);
+        for message in [
+            "reached max turns",
+            "request req_401ab-403 failed",
+            "upstream answered 403",
+            "cannot open the login page of the site",
+            "no credential helper configured",
+        ] {
+            assert_eq!(classify(message), FailureKind::Agent, "{message}");
+        }
+        assert_eq!(classify("API Error: 401 status"), FailureKind::Auth);
     }
 }

@@ -898,6 +898,7 @@ impl InstanceConfig {
         self.write_tools.check().map_err(RunnerError::Config)?;
         crate::tracks::validate(self).map_err(RunnerError::Config)?;
         crate::local_commands::validate(self).map_err(RunnerError::Config)?;
+        crate::cli::check_args(self)?;
         self.check_arguments()?;
         crate::isolation::validate(self)
     }

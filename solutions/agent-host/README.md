@@ -112,8 +112,10 @@ isolation is not ensured:
   `{server_tools}`, the exact allowed tool list. This CLI does not route MCP
   calls through approval. Exact names and `mcp__<server>__*` without deny pass
   as is; for a partial pattern or a per-server deny the shell asks the server
-  `tools/list` (cached 5 min) and passes the exact list. An unreachable server
-  gets an empty list and is closed.
+  `tools/list` (cached 5 min) and passes the exact list. If the server
+  does not answer, the last known list is used. Without one the server is
+  closed, and the process is not kept after the turn, so the next turn asks
+  again.
 
 Verified live on 2026-11-28: with the guarantee flags and an empty built-in
 set the stream-json CLI had no file search or web, and an MCP tool outside the
@@ -155,7 +157,10 @@ failing every MCP call. Feature and file names live only in config.
   waiting for it made a cold turn take 5.5 s instead of about 2.3 s.
 - Warm (`process: warm`): one long-lived process per session (stream-json
   input), stopped after `idle_timeout_ms`; after cancel, timeout or crash the
-  next turn starts a new process with resume.
+  next turn starts a new process with resume. So does a turn that finds its
+  idle process dead, in cli-rpc too.
+- The context size for compaction is the usage of the last main-loop message;
+  `result.usage` sums every model call of the turn and is only used for cost.
 - MCP: `state_dir/mcp/<channel>.json` with the channel's servers only; the
   token is written as `${TOKEN_ENV}` and the CLI substitutes it.
 - `permission_denials` in `result` become `ToolDenied`.
@@ -182,6 +187,8 @@ checked against the schema the CLI itself emits
   set; MCP elicitation is accepted only for the channel's servers;
   `item/tool/requestUserInput` gets empty answers; anything else `-32601`.
 - Cancel is `turn/interrupt`, then the process stops after `cancel_grace_ms`.
+  A cancel that arrives before the `turn/start` response waits for the turn id,
+  so the turn is always interrupted; notifications of another turn are skipped.
 
 ### Prompt changes in live sessions
 
@@ -435,9 +442,13 @@ CLI stores and refreshes its account and the shell never reads it.
   same env, settings dir and working dir as turns, attached to the user's
   terminal. The browserless flow prints a link and takes a code back.
 - `serve` and `login` set `umask 077`.
+- `cli_config_files` merges keys into a settings file the CLI also writes. The
+  file is replaced by a rename and only when a key differs; a file that is not
+  a JSON object is an error, never overwritten.
 - `LoginState` is `required` when the credentials file is missing or a turn
   failed with `auth` after its last change, `ok` otherwise, `unknown` without
-  a `login` block. `/health` shows it, smoke skips the turn on `required`, and
+  a `login` block. A completed turn clears the failure. The kind of a failure
+  comes from the CLI's own error field; the message text is a fallback. `/health` shows it, smoke skips the turn on `required`, and
   Telegram tells the owner.
 - Concurrent token refresh is serialised by the CLI itself (a lock file in
   the settings dir, seen in CLI 2.1.326); the shell adds nothing. Recheck when
@@ -445,8 +456,12 @@ CLI stores and refreshes its account and the shell never reads it.
 
 `agent-host cli --config <instance.yaml> [--channel <name>]` starts the
 interactive CLI with the turn environment, the channel's MCP servers and
-policy, and the workspace as working dir. Its `cli.args` pass the same
-`forbidden_arg_patterns` check.
+policy, `mcp_env_dir` secrets included, and the workspace as working dir. Its
+`cli.args` pass the same `forbidden_arg_patterns` check and may use
+`{instance}`, `{channel}`, `{state_dir}`, `{model}`, `{reasoning}`,
+`{allowed_tools}`, `{denied_tools}`, `{builtin_tools}`,
+`{system_prompt_file}` and, on cli-stream, `{mcp_config}`; an unknown name is a
+config error. `agent-host login` gets no MCP secrets.
 
 ### Login from Telegram and notifications
 
