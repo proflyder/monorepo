@@ -42,6 +42,20 @@ fi
 remote_ssh() { "${SSH_CMD[@]}" "$NODE_SSH" "$@"; }
 remote_scp() { "${SCP_CMD[@]}" "$@"; }
 
+usage() {
+  cat <<'USAGE'
+Usage: deploy.sh [options]
+  --skip-build        use already built or pre-resolved images
+  --only GROUPS       comma list of scheduler, ha-bridge, ha-control, ha-scenario
+  --shadow            switch ha-bridge to dry run at 0 replicas
+  --execute           run the cutover preflight, then start ha-bridge
+  --control-catalog   ha-control serves the catalog and executes nothing
+  --control-execute   ha-control executes commands (refused if its queue is not empty)
+Without a mode option the current modes and replica counts are kept.
+Environment and drills: README.md next to this script.
+USAGE
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --skip-build) BUILD=false ;;
@@ -51,7 +65,7 @@ while [[ $# -gt 0 ]]; do
     --control-execute) CONTROL_MODE=execute ;;
     --only) ONLY=$2; shift ;;
     --only=*) ONLY=${1#*=} ;;
-    -h|--help) sed -n '2,/^set -euo pipefail/p' "$0"; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift

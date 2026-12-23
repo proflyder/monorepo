@@ -117,13 +117,6 @@ Base: `develop` at `ec2d00fc`. Short paths: `sched/` = `solutions/scheduler/crat
 - Evidence: plausible. The code has no liveness check, but this was not reproduced; the proxy's keepalive probably covers clients behind it, leaving direct connections.
 - Fix: Send a periodic heartbeat on `Watch` and close streams whose send fails. M.
 
-## SRV2-23. READMEs and script help describe things that do not exist
-
-- P3, docs, size S
-- Where: `solutions/scheduler/README.md:252`, `solutions/ha-bridge/README.md:129`, `solutions/intercom/README.md:105`, `k8s/README.md:32`, `k8s/deploy.sh`, `k8s/nft/apply.sh`
-- Problem: The scheduler README gives `GET /v1/access/me`; the route is `/v1/me`. The ha-bridge and intercom READMEs refer to `--help`, but those binaries ignore it and start the service. The k8s README says Flux keeps `ConfigMap/scheduler-preflight`, but its file is not in `kustomization.yaml`. `--help` in the two scripts prints only `set -euo pipefail`, because it prints header comments that were removed.
-- Fix: Correct the READMEs, delete the empty ConfigMap, and print help from a heredoc. S.
-
 ## SRV2-24. CI does not check that generated protobuf code matches the proto files
 
 - P3, tests, size S
