@@ -61,11 +61,16 @@ boundary. The default bind is loopback.
 ## Sanitising
 
 `sanitize_text` removes whole citation parentheses, unwraps Markdown links,
-deletes bare URLs, strips `#`/list prefixes and `*_` backtick `~` marks,
+deletes bare URLs, strips `#` and bullet prefixes, backtick and `~` marks, and
+`*`/`_` used as emphasis (a single mark inside `2*3` or `my_file` stays),
 drops empty parentheses and collapses whitespace. `StreamingSanitizer` releases
 complete sentences only at a boundary outside links/parentheses and followed by
 whitespace, holds the tail until the stream ends, and never speaks a truncated
 link or `http` fragment.
+
+A number at the start of a line is removed only when a neighbouring line has one
+too: "1945. The war ended" keeps the year. A stream releases sentence by
+sentence and cannot see the next line, so there a list may keep its numbers.
 
 Whitespace classes are written out explicitly (`[\p{Z} …]`) instead of `\s`,
 because RE2's `\s` is ASCII-only while the speech rules need the Unicode space
@@ -166,8 +171,12 @@ Announcement channel:
   `{message, chime:false}`;
 * a question calls
   `assist_satellite.start_conversation` on `VOICE_SATELLITE` with
-  `{start_message, preannounce:false}`, which speaks and then keeps listening;
-* if that call fails, the script is tried, so the answer is never lost.
+  `{start_message, preannounce:false}`, which speaks and then keeps listening.
+  HA answers only when the speech has ended, so this call has its own timeout of
+  60 s instead of `VOICE_HA_TIMEOUT`;
+* if HA refuses that call or cannot be reached, the script is tried. A timeout or
+  a dropped connection after the request was sent is an unknown outcome and
+  counts as spoken: a repeat would talk over the first playback.
 
 ## Durable announcement queue
 
@@ -197,9 +206,9 @@ back to the consumer. When enqueueing fails the answer is announced directly.
   without speaking;
 * an answer that waited more than 2 minutes is prefixed
   «Пока вас не было: » (while you were away);
-* after a successful announcement the consumer waits up to 10 s for the station
-  to report busy, then up to 180 s for it to become idle, and only then acks
-  `ACK_OUTCOME_DELIVERED` (detail `idle_timeout` if it never settled);
+* a successful announcement is acked `ACK_OUTCOME_DELIVERED` at once, so the lease
+  only has to cover the announcement call. The next lease waits: up to 10 s for
+  the station to report busy, then until it is idle again;
 * a failed announcement is **not** acked: the lease expires back to `PENDING`.
 
 ## Configuration

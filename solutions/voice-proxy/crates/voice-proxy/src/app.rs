@@ -14,7 +14,8 @@ use crate::domain::profile::Profile;
 use crate::relay::{DEFAULT_TIMEOUT, Upstream};
 use crate::services::{
     AnnouncementHandler, Gateway, HaAccess, HaAnnouncer, Producer, ProfileReader, Results,
-    ResultsOptions, SchedulerAccess, SchedulerQueue, StationGate, VoiceRouter, lease_request,
+    ResultsOptions, SchedulerAccess, SchedulerQueue, Station, StationGate, VoiceRouter,
+    lease_request,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -99,23 +100,20 @@ pub async fn run() -> anyhow::Result<()> {
         if config.queue_enabled_and_routed()
             && let Some(access) = &scheduler
         {
+            let station = Arc::new(Station::new(
+                Arc::clone(&profile_reader),
+                &config.satellite,
+                &config.media_player,
+            ));
             for profile in [Profile::Work, Profile::Personal] {
                 let queue = SchedulerQueue::new(Arc::clone(access));
                 let handler = AnnouncementHandler::new(
                     Arc::clone(&announcer),
-                    Arc::clone(&profile_reader),
-                    &config.satellite,
-                    &config.media_player,
+                    Arc::clone(&station),
                     config.announce_ttl,
                     Arc::clone(&clock),
-                    WORKER_POLL,
                 );
-                let gate = StationGate::new(
-                    Arc::clone(&profile_reader),
-                    &config.satellite,
-                    &config.media_player,
-                    profile,
-                );
+                let gate = StationGate::new(Arc::clone(&station), profile);
                 let worker = Worker::new(
                     queue,
                     handler,

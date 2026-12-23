@@ -34,27 +34,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 - Problem: The watchdog reloads the ESPHome config entry after 25 s in `responding`. HA holds the satellite in `responding` for the whole announcement, and `speak_text` accepts up to 500 characters, about 35 s of Russian speech. A long but healthy announcement ends with the integration reloaded in the middle.
 - Fix: Raise the threshold above the longest allowed speech, or trigger only when the station media player is not announcing. S
 
-## VOI1-07. A late answer that ends with a question is spoken twice
-
-- P2, bug, size S
-- Where: `VP/services/ha.rs:182-217`, `VP/config.rs:19`
-- Problem: A question goes through `assist_satellite.start_conversation`, which returns only after the speech has finished. The HA timeout is 3 s and the chart does not change it. Synthesis plus speech usually takes longer, so the call counts as failed and the same text is sent again through `script.schedule_announce`, over the first playback or the open microphone.
-- Fix: Give this call its own timeout (60 s or more), and use the script only after a definite failure, not after a timeout. S
-
-## VOI1-08. The announcement lease is shorter than the time the handler may take
-
-- P2, bug, size S
-- Where: `VP/services/queue.rs:17-20`, `VP/services/queue.rs:257-304`, `solutions/scheduler/crates/scheduler/src/store/event.rs:364`
-- Problem: An event is leased for 120 s, but after speaking the handler waits up to 180 s for the station to become idle before it acknowledges. If the station stays busy or unavailable for more than two minutes, the scheduler rejects the acknowledgement and delivers the event again, up to five attempts. The `idle_timeout` outcome can never be recorded.
-- Fix: Acknowledge right after the announcement and wait for idle before the next lease, or make the idle timeout clearly shorter than the lease. S
-
-## VOI1-09. The sanitiser deletes a number at the start of a sentence
-
-- P2, bug, size S
-- Where: `VP/domain/sanitize.rs:63-67`
-- Problem: Any line that starts with digits and a period is treated as a list item. The answer «1945. Война закончилась в мае.» is spoken without the year, and «7. Столько будет...» without the result. Separately, all `*` characters are removed, so "2*3=6" becomes "23=6".
-- Fix: Strip a numeric prefix only when the text has at least two consecutive numbered lines, and strip `*`/`_` only as paired marks at word boundaries. S
-
 ## VOI1-10. «Выключи комп» never offers to cancel, and «включи комп» does not stop a pending shutdown
 
 - P2, bug, size S
