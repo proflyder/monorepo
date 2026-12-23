@@ -34,13 +34,6 @@ source root and package directories are left out; every file name is unique in t
 - Problem: the find message is sent without `android.ttl`, so FCM may store it for its default of four weeks, and the payload has no send time. A phone that was off or offline when the request was made rings at full alarm volume hours later. The client's `isExpired` and `remainingMillis` look like a guard, but production code never calls them.
 - Fix: send `"ttl": "60s"` for find messages, or include the send time and check it on receipt. Remove the two helpers if they stay unused. S
 
-## AND5-07. Music state freezes when `/v1/player` takes longer than a second
-
-- P2, bug, size S
-- Where: `A/features/music/impl PollingMusicPlayer.kt` (`init`, `ticksEvery`)
-- Problem: `merge(ticks, requests).mapLatest { load() }` cancels the running request on every tick. In the foreground with a playing or paused track the tick is 1 s, so on a slow mobile or VPN link each request is cancelled before it finishes. The track, volume and position stop updating, and no failure is recorded, so the player never shows that it is offline.
-- Fix: collect sequentially with `conflate()` instead of `mapLatest`; add a test with a 1.5 s response. S
-
 ## AND5-10. The app does not resynchronise a call after the watch stream reconnects
 
 - P3, bug, size M

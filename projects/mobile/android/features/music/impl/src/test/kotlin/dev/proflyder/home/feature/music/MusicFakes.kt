@@ -9,6 +9,8 @@ import dev.proflyder.home.core.model.PlayerCommand
 import dev.proflyder.home.core.model.StationPlayer
 import dev.proflyder.home.core.network.MotionClient
 import dev.proflyder.home.core.network.PlayerClient
+import kotlin.time.Duration
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
@@ -37,11 +39,14 @@ internal object MusicFakes {
 internal class FakePlayerClient(var next: Outcome<StationPlayer> = Outcome.Success(MusicFakes.playing)) : PlayerClient {
     val sent = mutableListOf<PlayerCommand>()
     var loads = 0
+    var latency: Duration = Duration.ZERO
     var sendResult: Outcome<Unit> = Outcome.Success(Unit)
 
     override suspend fun state(): Outcome<StationPlayer> {
         loads += 1
-        return next
+        val answer = next
+        delay(latency)
+        return answer
     }
 
     override suspend fun send(command: PlayerCommand): Outcome<Unit> {

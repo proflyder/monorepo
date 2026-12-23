@@ -7,6 +7,7 @@ import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.feature.music.FakeClock
 import dev.proflyder.home.feature.music.FakePlayerClient
 import dev.proflyder.home.feature.music.MusicFakes
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,6 +67,28 @@ class PollingMusicPlayerTest {
         player.send(PlayerCommand.PlayPause)
         assertEquals(PlaybackStatus.PAUSED, player.state.value.player?.status)
         assertEquals(listOf<PlayerCommand>(PlayerCommand.PlayPause), client.sent)
+    }
+
+    @Test
+    fun aResponseSlowerThanThePollPeriodStillUpdatesThePlayer() = runTest {
+        val player = player()
+        runCurrent()
+        client.latency = 1_500.milliseconds
+        client.next = Outcome.Success(MusicFakes.playing.copy(title = "Next track"))
+        advanceTimeBy(5_000)
+        assertEquals("Next track", player.state.value.player?.title)
+    }
+
+    @Test
+    fun aResponseOlderThanACommandDoesNotUndoIt() = runTest {
+        val player = player()
+        runCurrent()
+        client.latency = 1_500.milliseconds
+        advanceTimeBy(1_100)
+        player.send(PlayerCommand.PlayPause)
+        client.next = Outcome.Success(MusicFakes.paused)
+        advanceTimeBy(1_600)
+        assertEquals(PlaybackStatus.PAUSED, player.state.value.player?.status)
     }
 
     @Test

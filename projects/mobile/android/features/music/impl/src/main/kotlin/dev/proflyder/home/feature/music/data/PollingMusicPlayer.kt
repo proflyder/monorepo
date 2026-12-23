@@ -10,6 +10,7 @@ import dev.proflyder.home.core.runtime.tickerFlow
 import dev.proflyder.home.feature.music.Artwork
 import dev.proflyder.home.feature.music.MusicPlayer
 import dev.proflyder.home.feature.music.PlayerState
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -64,6 +67,7 @@ internal class PollingMusicPlayer(
     private val policy: MusicPollPolicy = MusicPollPolicy(),
 ) : MusicPlayer {
     private val current = MutableStateFlow(PlayerState())
+    private val commands = AtomicInteger()
     private val requests = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     override val state: StateFlow<PlayerState> = current.asStateFlow()
@@ -78,7 +82,7 @@ internal class PollingMusicPlayer(
         val ticks = combine(foreground.distinctUntilChanged(), current.map(::activityOf).distinctUntilChanged()) { visible, activity ->
             policy.period(visible, activity)
         }.distinctUntilChanged().flatMapLatest(::ticksEvery)
-        merge(ticks, requests).mapLatest { load() }.launchIn(scope)
+        merge(ticks, requests).conflate().onEach { load() }.launchIn(scope)
     }
 
     override fun refresh() {
@@ -86,6 +90,7 @@ internal class PollingMusicPlayer(
     }
 
     override suspend fun send(command: PlayerCommand): Outcome<Unit> {
+        commands.incrementAndGet()
         expect(command)
         val result = client.send(command)
         scope.launch { settleAfter(result) }
@@ -108,7 +113,9 @@ internal class PollingMusicPlayer(
     private fun ticksEvery(period: Duration?): Flow<Unit> = period?.let(::tickerFlow) ?: emptyFlow()
 
     private suspend fun load() {
+        val seen = commands.get()
         val result = client.state()
+        if (commands.get() != seen) return
         val now = clock.elapsedNanos()
         current.update { it.applied(result, now) }
     }
