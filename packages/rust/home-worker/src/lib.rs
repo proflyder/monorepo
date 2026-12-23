@@ -1,5 +1,4 @@
 use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -170,10 +169,6 @@ impl<T: Handler + ?Sized> Handler for Arc<T> {
     }
 }
 
-pub trait Gate: Send + Sync {
-    fn ready(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>>;
-}
-
 #[derive(Debug, Clone)]
 pub struct WorkerConfig {
     pub lease: LeaseRequest,
@@ -201,7 +196,6 @@ impl Default for WorkerConfig {
 pub struct Worker<Q, H> {
     queue: Q,
     handler: H,
-    gate: Option<Box<dyn Gate>>,
     heartbeat: Option<Heartbeat>,
     config: WorkerConfig,
 }
@@ -216,16 +210,9 @@ where
         Self {
             queue,
             handler,
-            gate: None,
             heartbeat: None,
             config,
         }
-    }
-
-    #[must_use]
-    pub fn with_gate(mut self, gate: impl Gate + 'static) -> Self {
-        self.gate = Some(Box::new(gate));
-        self
     }
 
     #[must_use]
@@ -271,19 +258,6 @@ where
                 return;
             }
             self.beat();
-
-            if let Some(gate) = &self.gate {
-                let ready = tokio::select! {
-                    ready = gate.ready() => ready,
-                    () = cancel.cancelled() => return,
-                };
-                if !ready {
-                    if !wait(self.config.poll_interval, cancel).await {
-                        return;
-                    }
-                    continue;
-                }
-            }
 
             let mut events = match tokio::select! {
                 result = self.queue.lease(self.config.lease.clone()) => result,
@@ -461,7 +435,6 @@ async fn wait(delay: Duration, cancel: &CancellationToken) -> bool {
 mod tests {
     use std::collections::VecDeque;
     use std::future::Future;
-    use std::pin::Pin;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -469,8 +442,8 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     use super::{
-        Ack, AckOutcome, Action, Event, Gate, Handler, LeaseRequest, Outcome, Queue, QueueError,
-        Release, Source, Worker, WorkerConfig, backoff,
+        Ack, AckOutcome, Action, Event, Handler, LeaseRequest, Outcome, Queue, QueueError, Release,
+        Source, Worker, WorkerConfig, backoff,
     };
 
     #[derive(Default)]
@@ -593,22 +566,6 @@ mod tests {
 
         fn order(&self, events: &mut Vec<Event>) {
             events.reverse();
-        }
-    }
-
-    struct ClosedGate;
-
-    impl Gate for ClosedGate {
-        fn ready(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
-            Box::pin(std::future::ready(false))
-        }
-    }
-
-    struct OpenGate;
-
-    impl Gate for OpenGate {
-        fn ready(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
-            Box::pin(std::future::ready(true))
         }
     }
 
@@ -850,38 +807,6 @@ mod tests {
             })
             .collect();
         assert_eq!(delays, [2, 2, 4, 256, 300, 300]);
-    }
-
-    #[tokio::test]
-    async fn a_closed_gate_never_leases() {
-        let queue = FakeQueue::with(vec![Ok(vec![event("ev_1")])]);
-        let handler = FakeHandler::with(vec![Outcome::Delivered(String::new())]);
-        let worker = Worker::new(queue.clone(), handler, config()).with_gate(ClosedGate);
-        let cancel = CancellationToken::new();
-        let run = tokio::spawn({
-            let cancel = cancel.clone();
-            async move { worker.run(cancel).await }
-        });
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        cancel.cancel();
-        run.await.expect("join");
-        assert_eq!(queue.lease_calls(), 0);
-        assert_eq!(queue.ack_count(), 0);
-    }
-
-    #[tokio::test]
-    async fn an_open_gate_leases_normally() {
-        let queue = FakeQueue::with(vec![Ok(vec![event("ev_1")])]);
-        let handler = FakeHandler::with(vec![Outcome::Delivered(String::new())]);
-        let worker = Worker::new(queue.clone(), handler, config()).with_gate(OpenGate);
-        let cancel = CancellationToken::new();
-        let run = tokio::spawn({
-            let cancel = cancel.clone();
-            async move { worker.run(cancel).await }
-        });
-        wait_for(|| queue.ack_count() == 1).await;
-        cancel.cancel();
-        run.await.expect("join");
     }
 
     #[tokio::test]
