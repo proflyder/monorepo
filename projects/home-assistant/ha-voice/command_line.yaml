@@ -25,3 +25,20 @@
     payload_on: "unlocked"
     payload_off: "locked"
     scan_interval: 30
+
+- binary_sensor:
+    name: "Комп подсветка"
+    unique_id: komp_light_state
+    icon: mdi:led-strip-variant
+    command: >-
+      sh -c "{% if is_state('binary_sensor.komp_v_seti', 'on') %}ssh
+      -i /config/.ssh/komp_ed25519 -o BatchMode=yes -o ConnectTimeout=5
+      -o UserKnownHostsFile=/config/.ssh/komp_known_hosts
+      -o StrictHostKeyChecking=accept-new
+      {{ states('input_text.komp_ssh_target') }} light-status || echo
+      failed{% else %}echo offline{% endif %}"
+    availability: >-
+      {{ is_state('binary_sensor.komp_v_seti', 'on') }}
+    payload_on: "on"
+    payload_off: "off"
+    scan_interval: 60

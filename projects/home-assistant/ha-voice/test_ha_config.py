@@ -1600,7 +1600,7 @@ class KompPowerTests(unittest.TestCase):
 
     def test_lock_binary_sensor_polls_ssh_only_while_the_pc_is_online(self):
         sensors = self._command_line_sensors()
-        self.assertEqual(set(sensors), {"komp_online", "komp_unlocked"})
+        self.assertEqual(set(sensors), {"komp_online", "komp_unlocked", "komp_light_state"})
         sensor = sensors["komp_unlocked"]
         self.assertEqual(sensor["name"], "Комп разблокирован")
         self.assertEqual(sensor["device_class"], "lock")
@@ -1620,6 +1620,38 @@ class KompPowerTests(unittest.TestCase):
         self.assertNotIn("@", command)
         self.assertTrue(command.startswith('sh -c "{% if '))
         self.assertTrue(command.endswith('status{% else %}echo offline{% endif %}"'))
+
+    def test_light_sensor_polls_ssh_only_while_the_pc_is_online(self):
+        sensor = self._command_line_sensors()["komp_light_state"]
+        self.assertEqual(sensor["name"], "Комп подсветка")
+        self.assertEqual((sensor["payload_on"], sensor["payload_off"]), ("on", "off"))
+        self.assertEqual(sensor["scan_interval"], 60)
+        self.assertEqual(
+            self._squash(sensor["availability"]), "{{ is_state('binary_sensor.komp_v_seti', 'on') }}"
+        )
+        command = self._squash(sensor["command"])
+        self.assertTrue(command.startswith("sh -c \"{% if is_state('binary_sensor.komp_v_seti', 'on') %}ssh "))
+        self.assertTrue(
+            command.endswith(
+                "{{ states('input_text.komp_ssh_target') }} light-status || echo failed"
+                '{% else %}echo offline{% endif %}"'
+            )
+        )
+
+    def test_light_switch_is_unavailable_without_a_known_state(self):
+        templates = load_yaml(HA / "templates.yaml")
+        switch = next(
+            item for group in templates for item in group.get("switch", []) if item["unique_id"] == "komp_light"
+        )
+        self.assertEqual(switch["default_entity_id"], "switch.komp_light")
+        self.assertEqual(switch["state"], "{{ is_state('binary_sensor.komp_podsvetka', 'on') }}")
+        self.assertEqual(
+            self._squash(switch["availability"]),
+            "{{ is_state('binary_sensor.komp_v_seti', 'on')"
+            " and states('binary_sensor.komp_podsvetka') in ['on', 'off'] }}",
+        )
+        for action, power in (("turn_on", "on"), ("turn_off", "off")):
+            self.assertEqual(switch[action], [{"service": "script.komp_light", "data": {"power": power}}])
 
     def test_off_request_helper_is_a_date_time(self):
         helpers = load_yaml(HA / "input_datetime.yaml")
@@ -1680,6 +1712,8 @@ class KompPowerTests(unittest.TestCase):
             ("komp_shutdown", "shutdown"),
             ("komp_cancel_shutdown", "cancel"),
             ("komp_lock", "lock"),
+            ("komp_light_on", "light-on"),
+            ("komp_light_off", "light-off"),
         ):
             with self.subTest(command=name):
                 command = self._squash(commands[name])
@@ -1844,7 +1878,10 @@ class KompPowerTests(unittest.TestCase):
         )
         self.assertEqual(
             set(sentences),
-            {"KompOn", "KompOff", "KompCancelOff", "KompUnlock", "KompLock", "KompStatus"},
+            {
+                "KompOn", "KompOff", "KompCancelOff", "KompUnlock", "KompLock", "KompStatus",
+                "KompLightOn", "KompLightOff", "KompLightStatus",
+            },
         )
 
         others: dict[str, str] = {}

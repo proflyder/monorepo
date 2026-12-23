@@ -125,6 +125,14 @@ pub struct VisibleWhen {
     pub state: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OnWhen {
+    On,
+    #[default]
+    Off,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToggleRule {
@@ -135,6 +143,8 @@ pub struct ToggleRule {
     #[serde(default)]
     pub icon: String,
     pub state: String,
+    #[serde(default)]
+    pub on_when: OnWhen,
     pub on: String,
     pub off: String,
     #[serde(default)]
@@ -809,9 +819,9 @@ fn toggle_entry(raws: &[Raw], rule: &ToggleRule) -> Option<Entry> {
         .as_ref()
         .and_then(|condition| raws.iter().find(|raw| raw.entity == condition.entry));
     let state = state_raw.state.trim().to_lowercase();
-    let tile_state = match state.as_str() {
-        "on" => "off",
-        "off" => "on",
+    let tile_state = match (rule.on_when, state.as_str()) {
+        (OnWhen::On, "on") | (OnWhen::Off, "off") => "on",
+        (OnWhen::On, "off") | (OnWhen::Off, "on") => "off",
         _ => "",
     };
     let room = first_text(&[
@@ -1222,6 +1232,7 @@ mod tests {
             title_key: String::new(),
             icon: String::new(),
             state: "binary_sensor.komp_razblokirovan".to_owned(),
+            on_when: OnWhen::Off,
             on: "button.komp_lock".to_owned(),
             off: "button.komp_unlock".to_owned(),
             room: String::new(),
@@ -1324,6 +1335,46 @@ mod tests {
             .expect("toggle");
         assert!(!toggle.available);
         assert_eq!(toggle.state, "");
+    }
+
+    #[test]
+    fn a_toggle_over_one_switch_follows_it_and_replaces_it() {
+        let rule = ToggleRule {
+            id: "toggle.komp_light".to_owned(),
+            state: "switch.komp_light".to_owned(),
+            on_when: OnWhen::On,
+            on: "switch.komp_light".to_owned(),
+            off: "switch.komp_light".to_owned(),
+            ..lock_toggle()
+        };
+        for (state, tile, available) in [
+            ("on", "on", true),
+            ("off", "off", true),
+            ("unavailable", "", false),
+        ] {
+            let mut raws = lock_raws("on");
+            raws.push(Raw {
+                entity: "switch.komp_light".to_owned(),
+                state: state.to_owned(),
+                name: "Подсветка компа".to_owned(),
+                ..Raw::default()
+            });
+            let entries = build_with_toggles(&raws, &rules(), std::slice::from_ref(&rule));
+            assert!(!ids(&entries).contains(&"switch.komp_light"));
+            let toggle = entries
+                .iter()
+                .find(|entry| entry.id == "toggle.komp_light")
+                .expect("toggle");
+            assert_eq!(toggle.state, tile);
+            assert_eq!(toggle.available, available);
+            assert_eq!(toggle.room, "Кабинет");
+            for action in [ACTION_TURN_ON, ACTION_TURN_OFF] {
+                let call = toggle.resolve(action, &Params::default()).expect("call");
+                assert_eq!(call.domain, "switch");
+                assert_eq!(call.service, action);
+                assert_eq!(call.entity, "switch.komp_light");
+            }
+        }
     }
 
     #[test]

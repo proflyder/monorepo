@@ -164,8 +164,8 @@ service works is in its module README.
   git workspace. Deploy and manual steps:
   `projects/home/kubernetes/agent-host/README.md`.
 - MA plus the Spotify Connect device on the speaker.
-- Windows PC: WoL, shutdown/lock through an SSH forced command, logon with a
-  `wakegrant` pass through `solutions/windows-logon-provider`. The PC runs logon
+- Windows PC: WoL, shutdown/lock/case lighting through an SSH forced command,
+  logon with a `wakegrant` pass through `solutions/windows-logon-provider`. The PC runs logon
   provider `1.3.15`; release `1.4.62` in GHCR is not installed yet
   (`PENDING.md`). Setup: `projects/home/windows-pc/README.md`.
 

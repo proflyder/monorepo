@@ -184,13 +184,16 @@ Rules, not lists:
 | `speak` action | synthetic entry `action.station_speak` (`kind: "action"`), present only while HA has the script from `HA_SPEAK_SCRIPT`; device and room from the `assist_satellite` entity |
 | icon, area, name | display only; never decide what is shown |
 | `CONTROL_EXCLUDE=glob,glob` | entity id masks, e.g. `switch.*_child_lock` |
-| `CONTROL_TOGGLES` | JSON array of synthetic binary items: `state` (an on/off sensor), `on`/`off` (buttons or switches), optional `visibleWhen: {entry, state}` |
+| `CONTROL_TOGGLES` | JSON array of synthetic binary items: `state` (an on/off sensor), `on`/`off` (buttons or switches), optional `onWhen` (the `state` value in which the item is on, default `off`), optional `visibleWhen: {entry, state}` |
 
 `CONTROL_TOGGLES` replaces a pair of buttons with one `switch` entry with
 `turn_on`/`turn_off`. For example `toggle.komp_lock` follows
 `binary_sensor.komp_razblokirovan` (on = unlocked, so the lock tile is on when
 it is `off`) and presses `button.komp_lock`/`button.komp_unlock`; the original
-buttons disappear from the catalog. `visibleWhen` makes the client hide the
+buttons disappear from the catalog. `toggle.komp_light` wraps the single
+`switch.komp_light` with `onWhen: "on"`: a plain switch without a registry device
+would land in no room and, with the PC off, in the unavailable section.
+`visibleWhen` makes the client hide the
 item until the named entry is in the given state.
 
 The client groups buttons and other entities without a registry device

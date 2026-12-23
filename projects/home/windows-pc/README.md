@@ -5,6 +5,8 @@ Voice and app control for the wired Windows desktop "komp" (alias "my komp"):
 - power on: Wake-on-LAN magic packet;
 - power off: `shutdown /s /t 60` over restricted SSH, cancellable;
 - lock: runs the scheduled task `\Home\KompLock` over the same SSH;
+- case lighting on/off: the global switch of the motherboard lighting
+  controller, over the same SSH (below);
 - unlock: a one-time `wakegrant` grant (logon provider, below);
 - state: ICMP ping from Home Assistant and, for a running PC, the screen lock
   state from the SSH word `status`.
@@ -74,7 +76,8 @@ from="192.0.2.28",restrict,command="powershell.exe -NoProfile -ExecutionPolicy B
 - `from="192.0.2.28"` is the HA address (placeholder); the key fails from any
   other address.
 - `command=` is a forced command: the client can run only `komp-power.ps1`,
-  which accepts only `shutdown`, `cancel`, `lock` and `status`.
+  which accepts only `shutdown`, `cancel`, `lock`, `status`, `light-on`,
+  `light-off` and `light-status`.
 - `restrict` disables port/agent/X11 forwarding and the pty.
 - `AAAA...` is the public key (`/config/.ssh/komp_ed25519.pub` in HA).
 
@@ -124,6 +127,47 @@ session (session 0) cannot produce a false `locked`. `LogonUI.exe` also shows
 up briefly on a UAC prompt; a 30 s poll usually misses that blip. The command
 prints exactly `locked` or `unlocked` and always exits 0.
 
+## Case lighting
+
+`komp-power.ps1 light-on`, `light-off` and `light-status` print the resulting
+state, exactly `on` or `off`. A missing controller, a bad or late reply, or a
+state that did not change gives a non-zero exit code and a message on stderr.
+
+Install the helper **once** from an elevated PowerShell. Put
+`install-light.ps1` in your own profile directory, not in
+`C:\ProgramData\Home`, where other users can create files:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File $HOME\install-light.ps1
+```
+
+It compiles `C:\Program Files\Home\KompLight\komp-light.exe`, leaves the
+directory to Administrators and SYSTEM only, and reads the current state as a
+self-test. Rerunning it replaces the helper. HA polls every minute, so
+compiling on each call would cost CPU time in games. `komp-power.ps1` refuses to
+start the helper if anyone else owns it or can write to it.
+
+### Lighting protocol
+
+The controller is USB HID `0DB0:0076`, usage page `FF00`, usage 1, with 64-byte
+interrupt reports. The instance part of its device path changes, so the helper
+finds it by these ids. It needs no driver and no MSI Center, and works from the
+SSH session.
+
+| Command | Bytes (the rest are zero) |
+|---|---|
+| read the state | `01 BA` |
+| set the state | `01 BB 00 00 00 00 XX` |
+| reply to both | `01 5A 00 00 00 00 XX` |
+
+`XX` is 1 for on and 0 for off. This is the controller's global switch: it
+leaves effects, colours and fans alone, so switching back on restores the
+effect that was set before. Send this device nothing else: no other command
+has been tested on it.
+
+A named mutex serialises calls, because every open handle receives the replies
+to all of them and a poll could otherwise be read as the answer to a change.
+
 ## Key and known_hosts in HA
 
 In HA, Terminal & SSH add-on:
@@ -155,13 +199,14 @@ text. `komp_ssh_target` reaches `shell_command` through
 ## Checks
 
 From the Terminal & SSH add-on: `ping -c 1 -W 1 <host>`, then `shutdown`
-(power off in 60 s), `cancel`, `lock`, `status` one by one:
+(power off in 60 s), `cancel`, `lock`, `status` and the `light-*` words one by
+one:
 
 ```bash
 ssh -i /config/.ssh/komp_ed25519 \
   -o BatchMode=yes -o ConnectTimeout=5 \
   -o UserKnownHostsFile=/config/.ssh/komp_known_hosts \
-  -o StrictHostKeyChecking=accept-new <user>@<host> <shutdown|cancel|lock|status>
+  -o StrictHostKeyChecking=accept-new <user>@<host> <word>
 ```
 
 From HA, Developer Tools, Actions:
@@ -171,11 +216,13 @@ From HA, Developer Tools, Actions:
 - `shell_command.komp_lock`: lock the screen;
 - `script.komp_lock` / `script.komp_unlock`: lock and unlock after checking the
   PC is online (buttons `button.komp_lock`/`button.komp_unlock`);
+- `switch.komp_light`: case lighting, unavailable while the PC is off;
 - `wake_on_lan.send_magic_packet` with `mac`: power on;
 - `switch.komp`: on/off like any switch;
 - voice (Russian phrases from `custom_sentences/ru/station_komp.yaml`):
   «включи комп» (turn on), «выключи комп» (turn off), «отмени выключение
   компа» (cancel shutdown), «заблокируй комп» (lock), «разблокируй комп»
-  (unlock), «комп включён» (is it on).
+  (unlock), «комп включён» (is it on), «включи подсветку компа» / «выключи
+  подсветку компа» (case lighting), «горит подсветка компа» (is it lit).
 
 Any other SSH command must fail with exit code 1.

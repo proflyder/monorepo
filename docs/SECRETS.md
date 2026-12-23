@@ -139,7 +139,7 @@ blindly: Windows OpenSSH drops connections after a few failed attempts.
 |---|---|---|
 | PVE, K3s, HAOS | `ssh -F ~/.ssh/home-lab/config pve\|k3s\|haos` | `infra/ssh/proxmox-admin` |
 | Windows PC | `ssh -i ~/.ssh/home-lab/dev_ed25519 -o UserKnownHostsFile=~/.ssh/home-lab/known_hosts_komp <user>@<komp-ip>`; key `komp-dev-mac`, admin, no forced command; PowerShell via `-EncodedCommand` | `infra/ssh/komp#dev_ed25519` |
-| Windows PC from HA | only `shutdown`/`cancel`/`lock` (forced command) | `infra/ssh/komp#komp_ed25519` |
+| Windows PC from HA | only the words `komp-power.ps1` allows (forced command) | `infra/ssh/komp#komp_ed25519` |
 | Station | `ssh -i ~/.ssh/home-lab/station_ed25519 root@<station-ip>` | `infra/ssh/station` |
 | WSL on the PC | `~/.ssh/home-lab/wsl_ed25519` | `infra/ssh/wsl` |
 

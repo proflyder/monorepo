@@ -597,3 +597,55 @@ KompStatus:
       Комп выключен.
       {% endif %}
   action: []
+
+KompLightOn:
+  speech:
+    text: >-
+      {% set result = action_response.get('result') if action_response is mapping else 'failed' %}
+      {% if result == 'ok' %}
+      Включил подсветку компа.
+      {% elif result == 'offline' %}
+      Комп выключен.
+      {% else %}
+      Не удалось включить подсветку компа.
+      {% endif %}
+  action:
+    - service: script.komp_light
+      data:
+        power: "on"
+      response_variable: komp_light_result
+    - stop: "komp_light_on"
+      response_variable: komp_light_result
+
+KompLightOff:
+  speech:
+    text: >-
+      {% set result = action_response.get('result') if action_response is mapping else 'failed' %}
+      {% if result == 'ok' %}
+      Выключил подсветку компа.
+      {% elif result == 'offline' %}
+      Комп выключен.
+      {% else %}
+      Не удалось выключить подсветку компа.
+      {% endif %}
+  action:
+    - service: script.komp_light
+      data:
+        power: "off"
+      response_variable: komp_light_result
+    - stop: "komp_light_off"
+      response_variable: komp_light_result
+
+KompLightStatus:
+  speech:
+    text: >-
+      {% if not is_state('binary_sensor.komp_v_seti', 'on') %}
+      Комп выключен.
+      {% elif is_state('binary_sensor.komp_podsvetka', 'on') %}
+      Подсветка компа включена.
+      {% elif is_state('binary_sensor.komp_podsvetka', 'off') %}
+      Подсветка компа выключена.
+      {% else %}
+      Не удалось узнать состояние подсветки компа.
+      {% endif %}
+  action: []

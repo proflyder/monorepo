@@ -354,6 +354,7 @@ pub fn split_host_port(listen: &str) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::OnWhen;
 
     fn env<'a>(values: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |key| {
@@ -506,6 +507,7 @@ mod tests {
         let config = ControlConfig::load_from(&env(&values), &no_file).expect("load");
         assert_eq!(config.toggles().len(), 1);
         assert_eq!(config.toggles()[0].on, "button.komp_lock");
+        assert_eq!(config.toggles()[0].on_when, OnWhen::Off);
         assert_eq!(
             config.toggles()[0]
                 .visible_when
@@ -513,6 +515,14 @@ mod tests {
                 .map(|condition| condition.state.as_str()),
             Some("on")
         );
+
+        let mut direct = base();
+        direct.push((
+            "CONTROL_TOGGLES",
+            r#"[{"id":"toggle.komp_light","title":"Подсветка","state":"switch.komp_light","onWhen":"on","on":"switch.komp_light","off":"switch.komp_light"}]"#,
+        ));
+        let config = ControlConfig::load_from(&env(&direct), &no_file).expect("load");
+        assert_eq!(config.toggles()[0].on_when, OnWhen::On);
 
         let mut broken = base();
         broken.push((
