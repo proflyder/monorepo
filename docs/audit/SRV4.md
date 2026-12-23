@@ -11,13 +11,6 @@ Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/sr
 - Problem: agent-host passes `push: None`, and the gateway relay sends every push.
 - Fix: delete the field, the trait and the adapter together with the argument in agent-host. S.
 
-## SRV4-18. A server error with a body over the logging cap is returned broken
-
-- P3, bug, size S
-- Where: `gw/server.rs:351` (`log_server_error`)
-- Problem: The body of a 5xx answer is read up to `MAX_ERROR_BODY` for the log. A larger body becomes empty, while the original headers stay, including a proxied `Content-Length`. The client gets an empty or invalid response and the log has no reason.
-- Fix: log a prefix and pass the full body on, or drop `Content-Length` and return a short JSON error. S.
-
 ## SRV4-19. Placeholder functions and unused code
 
 - P3, dead-code, size S
