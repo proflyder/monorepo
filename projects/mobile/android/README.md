@@ -37,7 +37,8 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   failure, exception, cancellation); a failed pull shows a snackbar.
 - Top app bar: **Call** (audio call to the station) and **Settings** (overlay
   over the current tab): Connection, Phone notifications and find, VPN home,
-  Notification history, Appearance; debug builds also show **Design system**.
+  Scenarios, Appearance, System; debug builds also show **Design system**.
+  Notification history opens only from the bell.
 - Access follows the token: the app reads `GET /v1/me` on start, when the
   bearer token changes, on the Access screen's pull-to-refresh, after a
   `SyncSignal.Stale` foreground return (the 5-minute staleness window) and at
@@ -51,13 +52,17 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
 - **System → Access** (only with the `admin` module) lists named application
   tokens with their modules, creates a named token with module switches
   (the plaintext value is shown once with Copy), renames tokens, toggles
-  modules and revokes them with confirmation. The owner token is immutable;
+  modules and revokes them with confirmation. The owner token can only be
+  renamed. Modules this app version does not know stay on a token when it is
+  edited. The screen sets `FLAG_SECURE` because it shows new tokens;
   `400`, `409` and `429` have dedicated localized messages.
 - **System → Secrets** (owner with the `secrets` module) opens the
   `secrets-gateway` catalog: paths grouped by the first segment with their
   descriptions and a local search. The path screen shows versions and key
   names with masked values. A device biometric or credential unlocks the
-  module once per process. A non-exportable P-256 key in Android Keystore
+  module once per process; `SecretsScreenFragment` asks for it on whichever
+  secrets screen opens first, keeps the content hidden until then, and the view
+  models request nothing before it. A non-exportable P-256 key in Android Keystore
   (StrongBox when available) signs every step-up challenge behind a per-use
   biometric or device credential; a reveal session lasts 5 minutes, while
   update, rollback and soft delete sign that exact operation. The key is bound
@@ -85,7 +90,9 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   Android hides the clipboard from an app without focus, so when the clip
   cannot be read it is cleared anyway: something the user copied elsewhere in
   those 30 s may go with it. A clip that is readable and different is kept. Every secrets screen
-  sets `FLAG_SECURE`, secrets notifications use `VISIBILITY_SECRET` so paths
+  sets `FLAG_SECURE` through the `core/ui` `SecureScreen`, and a dialog that
+  shows or takes a secret calls `hideFromCapture()`, because a dialog has its own
+  window. Secrets notifications use `VISIBILITY_SECRET` so paths
   stay off the lock screen, the client is excluded from network inspection and
   values are never cached on disk.
 - **System → Assistant** (owner with the `chat` module) is the read-only
@@ -109,7 +116,7 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
 
 - **Music**: the station `media_player` through ha-control `/v1/player*`
   (`features/music`). `HttpMusicPlayer` polls every 1 s in the foreground while
-  something plays, 5 s otherwise; in the background 5 s playing, 15 s paused, no
+  something plays or is paused, 5 s otherwise; in the background 5 s playing, 15 s paused, no
   polling when idle. Commands apply optimistically and re-read after 400 ms. The
   position is extrapolated locally from `positionMs` normalised to server time.
   A paused track stays active: Music Assistant reports a paused Sendspin
@@ -243,11 +250,9 @@ bazelisk test  --config=android //projects/mobile/android:detekt
 adb install -r bazel-bin/projects/mobile/android/app/app.apk
 ```
 
-- **Android Lint** is not part of `android_tests`, but CI runs it in the
-  same `android / android-app` job and the same `bazel test --keep_going`
-  call as the APK, the tests and detekt, so compilation happens once and a
-  finding does not hide test results: the job summary lists every failing
-  test, Lint and detekt target together. It uses
+- CI runs the APK, the tests and Lint as three units; the split and the reasons
+  are in `docs/TESTING.md` and decision 66 in `docs/DECISIONS.md`.
+- **Android Lint** is not part of `android_tests`. It uses
   the SDK `cmdline-tools;23.0` Lint CLI (`@android_lint_sdk`, a symlink of
   `ANDROID_HOME` whose jars are action inputs) with partial analysis: one
   cacheable `AndroidLintAnalyze` action per module (`--analyze-only` over that
@@ -264,9 +269,10 @@ adb install -r bazel-bin/projects/mobile/android/app/app.apk
   generated `app/res/values/google_services.xml`: CI lints the app with the
   real `google-services.json` (same job as the release APK), and the Firebase
   SDK reads those strings by name at runtime, so Lint cannot see their use.
-- **detekt** (`android / android-app`, same Bazel call): `detekt.yml` plus the first-party
+- **detekt**: `detekt.yml` plus the first-party
   `home-rules` plug-in in `platform/android/detekt-rules`. There is no
-  baseline; every finding fails.
+  baseline; every finding fails. It reads the tests from the same `MODULE_TESTS`
+  list in `BUILD.bazel` as `android_tests`, so a new module test joins both.
 
   | Rule | Enforces |
   | --- | --- |
@@ -384,8 +390,8 @@ Firebase App Distribution (tester group `admins`, or `HOME_TESTERS_GROUP`).
   `develop`, optional release notes) calls the same `_android.yml` and
   `_android-release.yml` with OpenBao role `android-release`.
 - **Local**: `mise run admin:android-distribute -- --dry-run`, then without
-  `--dry-run`. Firebase auth: an existing `npx firebase-tools@15.34.2 login`
-  or `GOOGLE_APPLICATION_CREDENTIALS`.
+  `--dry-run`. Firebase auth: an existing `firebase-tools` login (the pinned
+  version is in `distribute.sh`) or `GOOGLE_APPLICATION_CREDENTIALS`.
 - **Versions**: uploads use `versionCode` = UTC epoch seconds from
   `platform/ci/android_version_code.mjs` (see [Data across reinstalls](#data-across-reinstalls)) and `versionName` = `0.1.0-<shortsha>`; ordinary builds
   keep 1 / 0.1.0. Both are `--define home_version_code/home_version_name`,
@@ -592,8 +598,9 @@ or a request. The last loaded values stay usable when a fetch fails.
 The one bearer token (scheduler, control, intercom, push and VPN
 registration) is entered on the phone and stored only as ciphertext under a
 non-exportable Keystore AES-256/GCM key in the app DataStore. If decryption
-fails the token must be re-entered; there is no plaintext fallback. Backup and
-device transfer are disabled; tokens never go into URLs, `SavedState`,
+fails the token must be re-entered; there is no plaintext fallback. Backup
+and device transfer carry only the ciphertext; the key stays on the phone (see
+[Data across reinstalls](#data-across-reinstalls)). Tokens never go into URLs, `SavedState`,
 arguments or logs, and diagnostics redact `Authorization`.
 
 ## Architecture
@@ -628,7 +635,8 @@ its source and its own actions.
 2. The data source implements `PagedSource<T>` (`core/data`) and returns
    `Page<T>(items, next)`; `PagedList` owns the only
    `StateFlow<PagedState<T>>`. `PagingReducer` is pure: `Refresh`, `Reload`
-   (merge the first page into the loaded tail), `LoadMore`, `Retry`; transitions
+   (merge the first page into the loaded tail; a page without a cursor is the
+   whole list and replaces it), `LoadMore`, `Retry`; transitions
    and `LoadState` are tested without coroutines.
 3. The repository implements `PagedSource`, owns `PagedList`, and exposes domain
    commands. Mutations are `ListEdit.Update` / `Remove` / `UpdateAll` committed
@@ -682,6 +690,10 @@ badges are selectors in `render`.
   `Location`), only `@Idempotent` calls are retried (OkHttp's own connection retry is off,
   because it would repeat a command the server has already read), streams (chat SSE,
   intercom `Watch`) have no read timeout and no inspection interceptors.
+  A dropped stream reconnects with `Backoff`, whose delay starts over once the
+  stream delivers a value. After a reconnect the intercom watch reads the call
+  again, because an event may have been lost, and it ends when the server refuses
+  the token.
   A DNS or connection-establishment failure is retried for about 2 s
   (three attempts) before it becomes `RemoteFailure.Offline`, so a lookup that
   fails right after resume or a network switch does not flash "offline".
@@ -840,11 +852,12 @@ badges are selectors in `render`.
   mutation goes through the repository and updates the store from the server
   answer (`commit`); toggles and deletes are `optimistic` and roll back on
   failure; a background sync merges and keeps local writes made while it was in
-  flight. A refresh requested during a running fetch (store or paged list) is
+  flight. A list that has no sync pushes of its own calls
+  `refreshWhenStale`. A refresh requested during a running fetch (store or paged list) is
   remembered and runs once more when that fetch ends. Lists, editors and the home screen subscribe to the store; an editor
   closes itself when its entity disappears. `LatestLauncher` makes the last
   request win.
-- Long server lists use the reusable paging stack; see `Paged lists` below.
+- Long server lists use the reusable paging stack; see [Paged lists](#paged-lists).
   Notification history is owned by the scheduler and fetched this way; the app
   has no local history copy. A one-shot startup cleanup removes the obsolete
   `push_notification_history` key left by earlier versions.
@@ -1070,11 +1083,9 @@ icon; that is a system choice and the app does not work around it.
 
 `NotificationBellContribution` (settings feature) adds a bell to the toolbar
 end slot on every tab; it opens the notification history (`settings/history`),
-which is no longer listed in Settings. Every received notification is stored
-unread (`NotificationHistoryEntry.read`); tapping an entry or "Mark all read"
-marks it read, and the bell badge shows the unread count (capped at `99+`).
-Entries saved before read state existed decode as read, so an upgrade does not
-light the badge with old history.
+which is not listed in Settings. The history and its read state live in the
+scheduler (decision 67); tapping an entry or "Mark all read" marks it read, and
+the bell badge shows the unread count (capped at `99+`).
 
 The history row and the system notification share `NotificationTargets`
 (`core/navigation`): the stored `deepLink` is normalized (`home://` optional)
