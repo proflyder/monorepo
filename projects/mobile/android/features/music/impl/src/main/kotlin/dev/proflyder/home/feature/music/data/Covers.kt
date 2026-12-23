@@ -6,7 +6,6 @@ import dev.proflyder.home.core.runtime.IoDispatcher
 import dev.proflyder.home.feature.music.Artwork
 import dev.proflyder.home.feature.music.MusicPlayer
 import dev.zacsweers.metro.AppScope
-import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.CoroutineDispatcher
@@ -24,7 +23,6 @@ internal interface Covers {
 }
 
 @SingleIn(AppScope::class)
-@ContributesBinding(AppScope::class)
 @Inject
 internal class DecodedCovers(
     player: MusicPlayer,
