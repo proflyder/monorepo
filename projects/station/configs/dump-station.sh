@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ADB="${ADB:-${HOME}/Library/Android/sdk/platform-tools/adb}"
-SERIAL="${SERIAL:-192.168.1.50:5555}"
+: "${SERIAL:?Set SERIAL to the ADB address of the station, for example 192.0.2.13:5555}"
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${OUT:-${ROOT}/dump}"
 
@@ -10,18 +10,18 @@ mkdir -p "${OUT}"/{rootfs,mtd,meta}
 
 fetch_text() {
   local command="$1" destination="$2"
-  "${ADB}" shell "${command}" 2>/dev/null | tr -d '\r' > "${destination}"
+  "${ADB}" -s "${SERIAL}" shell "${command}" 2>/dev/null | tr -d '\r' > "${destination}"
 }
 
 fetch_b64() {
   local command="$1"
-  "${ADB}" shell "${command} | base64" 2>/dev/null | tr -d '\r\n' | base64 -D
+  "${ADB}" -s "${SERIAL}" shell "${command} | base64" 2>/dev/null | tr -d '\r\n' | base64 -D
 }
 
 echo "== connect =="
 "${ADB}" connect "${SERIAL}" >/dev/null
-"${ADB}" wait-for-device
-"${ADB}" shell id
+"${ADB}" -s "${SERIAL}" wait-for-device
+"${ADB}" -s "${SERIAL}" shell id
 
 echo "== meta =="
 fetch_text 'cat /proc/mtd' "${OUT}/meta/proc_mtd.txt"
@@ -39,7 +39,7 @@ fetch_text 'ip addr' "${OUT}/meta/ip_addr.txt" || true
 fetch_text 'ip route' "${OUT}/meta/ip_route.txt" || true
 fetch_text '/usr/sbin/mtdinfo -a' "${OUT}/meta/mtdinfo.txt" || true
 fetch_text 'find / -xdev -print' "${OUT}/meta/find_root.txt" || true
-if "${ADB}" shell 'test -f /proc/config.gz' >/dev/null 2>&1; then
+if "${ADB}" -s "${SERIAL}" shell 'test -f /proc/config.gz' >/dev/null 2>&1; then
   fetch_b64 'cat /proc/config.gz' > "${OUT}/meta/config.gz" || true
   if [[ -s "${OUT}/meta/config.gz" ]]; then
     gzip -dc "${OUT}/meta/config.gz" > "${OUT}/meta/kernel_config.txt" 2>/dev/null || true

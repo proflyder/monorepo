@@ -207,7 +207,7 @@ update".
 
 ```bash
 /data/quasar/ble-gateway/stop.sh
-# remove the hooks from /data/quasar/onboot.sh and /data/quasar/rootkeeper.sh
+# remove the gateway lines from /data/quasar/rootkeeper.sh
 rm -rf /data/quasar/ble-gateway
 ```
 

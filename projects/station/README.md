@@ -42,7 +42,8 @@ Procedure: `docs/OPERATIONS.md` and the "Releases and deploy" section of
   the guard if nobody confirms it within 180 s. Tests:
   `scripts/test_egress_guard.py`.
 - `scripts/restore-ota-fortress.sh` rolls the fortress back (reboots).
-- `scripts/station-pairing-sound.py` generates the pairing sound code locally.
+- `scripts/test_station_boot.py` runs the boot, keeper and repair scripts in a
+  temporary tree.
 
 ## Network loss diagnostics
 

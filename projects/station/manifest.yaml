@@ -284,6 +284,10 @@ components:
       - device: /etc/chrony.conf
         repo: projects/station/configs/station-applied/chrony.conf
         compare: sha256
+      - device: /data/quasar/chrony.conf
+        repo: projects/station/configs/station-applied/chrony.conf
+        compare: sha256
+        note: yandex-block.sh copies it over the stock /etc/chrony.conf
 
   - id: ota-fortress
     title: OTA/rootfs fortress

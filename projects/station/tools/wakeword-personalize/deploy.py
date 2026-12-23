@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 import uuid
 
 ROOT = Path(__file__).resolve().parents[4]
+RECORDER_LOCK = "/tmp/voice-recorder.lock"
 ENTITIES = ["assist_satellite.iandeks_stantsiia_midi_assist_satellite", "media_player.iandeks_stantsiia_midi"]
 
 
@@ -54,7 +55,7 @@ def main():
     before_states = {e: state(e) for e in ENTITIES}
     if any(s in {"unavailable", "unknown"} for s in before_states.values()) or before_states[ENTITIES[1]] == "playing" or before_states[ENTITIES[0]] != "idle":
         raise RuntimeError("HA/MA must be healthy and idle before deployment")
-    before = remote("test ! -d /tmp/ricardo-voice-recorder.lock && test -f /data/pulsar/enabled && pidof pulsar >/dev/null && "
+    before = remote(f"test ! -d {RECORDER_LOCK} && test -f /data/pulsar/enabled && pidof pulsar >/dev/null && "
                     "sha256sum /data/pulsar/pulsar /data/pulsar/wakewords/ru_ricardo_mww.tflite").decode().splitlines()
     ident = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
     journal = ROOT / "local-data/model-deployments" / ident
@@ -72,7 +73,7 @@ def main():
         remote("umask 077; cat > " + stage + "/model.tflite", model)
         remote("umask 077; cat > " + stage + "/model.json", manifest)
         command = f"""set -eu
-test ! -d /tmp/ricardo-voice-recorder.lock
+test ! -d {RECORDER_LOCK}
 test "$(sha256sum {stage}/model.tflite | cut -d ' ' -f1)" = {profile['model_sha256']}
 mkdir {backup}
 chmod 700 {backup}
@@ -111,7 +112,7 @@ mv /data/pulsar/wakewords/ru_ricardo_mww.json.new /data/pulsar/wakewords/ru_rica
         print("Deployed:", profile["registry_version"], "HA and MA available; binary unchanged.")
     except Exception:
         if switched:
-            remote(f"set -e; test -s {backup}/ru_ricardo_mww.tflite; test -s {backup}/ru_ricardo_mww.json; "
+            remote(f"set -e; test -d {backup} || exit 0; test -s {backup}/ru_ricardo_mww.tflite; test -s {backup}/ru_ricardo_mww.json; "
                    f"cp {backup}/ru_ricardo_mww.tflite /data/pulsar/wakewords/ru_ricardo_mww.tflite.rollback; "
                    f"cp {backup}/ru_ricardo_mww.json /data/pulsar/wakewords/ru_ricardo_mww.json.rollback; "
                    "mv /data/pulsar/wakewords/ru_ricardo_mww.tflite.rollback /data/pulsar/wakewords/ru_ricardo_mww.tflite; "

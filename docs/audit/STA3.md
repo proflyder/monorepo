@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths starting with `P/` are under `projects/station/pulsar/`, paths starting with `G/` are under `projects/station/ble-gateway/crates/ble-gateway/src/`.
 
-## STA3-09. Model deploy checks a recorder lock that nobody creates
-
-- P3, bug, size S
-- Where: `projects/station/tools/wakeword-personalize/deploy.py:57`, `projects/station/tools/wakeword-personalize/deploy.py:75`, `projects/station/tools/voice-recorder/session.sh:8`
-- Problem: `deploy.py` tests `/tmp/ricardo-voice-recorder.lock`; the recorder creates `/tmp/voice-recorder.lock`. The first check is partly covered by `pidof pulsar`, which fails while the recorder keeps Pulsar stopped. The second check has no such cover: a recording that starts between them is not seen, and the deploy replaces the model and runs `ctl.sh reload` during the recording.
-- Fix: Use the recorder's path in both places and cover it with a test that reads the path from `session.sh`. S
-
 ## STA3-12. Release documentation describes a pipeline that no longer exists
 
 - P3, docs, size M
@@ -18,44 +11,10 @@ Paths starting with `P/` are under `projects/station/pulsar/`, paths starting wi
 - Problem: These files say a PR publishes `tree-<hash>`, a merge promotes that digest without building, and a `Station` approval deploys it. Under decisions 77 and 79 the merge builds and publishes, and `station-updater` installs without approval. `_station-deploy.yml` does not exist. `crash-decode` sends the reader to a release asset, but `.debug` files are workflow artifacts.
 - Fix: Keep one description in `docs/OPERATIONS.md` and link to it from the others. M
 
-## STA3-14. Tool READMEs give instructions that do not work
-
-- P3, docs, size S
-- Where: `projects/station/tools/voice-recorder/README.md:59`, `projects/station/tools/voice-recorder/server.py:83`, `projects/station/tools/wakeword-personalize/README.md:321`, `projects/station/tools/wakeword-personalize/README.md:324`, `docs/WAKE-WORD.md:40`, `projects/station/tools/wakeword-personalize/deploy.py:60`, `projects/station/ble-gateway/README.md:199`, `projects/station/ble-gateway/README.md:213`
-- Problem: The recorder README asks for a table row labelled `SSH password`, but the parser accepts only the Russian label, so the password fallback always fails. The wake word README says local endpointing must be re-enabled after a deploy, but the `local_endpointing=` key survives it, and it names a log directory the script does not use. The gateway README links to a section with another title and names `onboot.sh` in `/data/quasar`; the file is in `/system/vendor/quasar`.
-- Fix: Correct the statements; rename the recorder field to an English label in both places. S
-
-## STA3-16. Leftover files and duplicated deploy logic
+## STA3-16. The HA update logic exists twice
 
 - P3, dead-code, size M
-- Where: `P/satellite/deploy/dist.sh`, `P/tools/ha_firmware_deploy.py`, `projects/home/kubernetes/station-updater/station_updater.py`
-- Problem: `dist.sh` has no caller or mention anywhere in the repository. `ha_firmware_deploy.py` (about 490 lines) implements the same HA install, wait and allow-list logic as `station_updater.py`. It is documented as the manual fallback, so every change to the update contract has to be made twice.
-- Fix: Delete `dist.sh`. Give `station_updater.py` a one-shot mode and delete the second implementation. M
-
-## STA3-17. The pairing sound script and its test can never run from a clean checkout
-
-- P3, tests, size S
-- Where: `projects/station/scripts/station-pairing-sound.py:9`, `projects/station/scripts/test_station_pairing_sound.py:13`, `platform/quality/run-tests.sh:45`, `resources/README.md:20`
-- Problem: The script imports `pairing` from `projects/station/resources/quasar-connect-bot`, while `resources/README.md` places that checkout in the root `resources/`. Following the README gives an import error. In CI the checkout is absent, so the test is always skipped and the station README still offers the script as usable.
-- Fix: Use the root `resources/` path everywhere, and generate the sound from code in the repository, or delete the script and test. S
-
-## STA3-18. Boot and restart scripts can leave a recovery service down or start it twice
-
-- P3, bug, size S
-- Where: `projects/station/ble-gateway/station/start.sh:12`, `projects/station/ble-gateway/station/start.sh:23`, `projects/station/configs/station-applied/onboot.sh:60`
-- Problem: `start.sh` exits if any process has the PID from the PID file. If the gateway died and its PID was reused, the keeper's restart does nothing for as long as that process lives. The log is rotated only at start, and the `.out` file never. The keeper line in `onboot.sh` is outside the `if`, so `onboot.sh stop` starts another keeper, which has no lock.
-- Fix: Drop the PID file check and rely on the `pidof` check below it, rotate both files from the keeper, move the keeper line into the `start` branch. S
-
-## STA3-19. `yandex-block.sh` writes a `chrony.conf` that the audit reports as drift
-
-- P3, design, size S
-- Where: `projects/station/configs/station-applied/yandex-block.sh:60`, `projects/station/configs/station-applied/chrony.conf:1`, `projects/station/manifest.yaml:270`
-- Problem: The script embeds its own copy of the file with an extra comment line. When it repairs the stock configuration, the result differs from the reference file, and `station-audit` shows a drift that is not real.
-- Fix: Keep one copy on the device and let the script copy it, as it already does for `launch.json`. S
-
-## STA3-21. `dump-station.sh` targets a real-looking LAN address by default
-
-- P3, bug, size S
-- Where: `projects/station/configs/dump-station.sh:5`
-- Problem: The default serial is a real-looking private address, while the other station scripts default to TEST-NET. Run without `SERIAL`, it can connect to an unrelated host. Its `adb` calls carry no `-s`, so the script fails or uses the wrong device when more than one is attached.
-- Fix: Require the address, and pass `-s "$SERIAL"` in every call. S
+- Where: `P/tools/ha_firmware_deploy.py`, `projects/home/kubernetes/station-updater/station_updater.py`
+- Problem: `ha_firmware_deploy.py` (about 490 lines) implements the same HA install, wait and allow-list logic as `station_updater.py`. It is documented as the manual fallback, so every change to the update contract has to be made twice.
+- Fix: Give `station_updater.py` a one-shot mode and delete the second implementation. M
+- Open because: the one-shot mode belongs to the home cluster unit, and the fallback cannot be deleted before it exists.
