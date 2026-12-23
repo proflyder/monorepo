@@ -25,13 +25,6 @@ Base: `develop` at `db64ffd4`. Short paths are relative to
 - Problem: `Store::delete` removes the session row but leaves up to three `compaction.*.<session>` settings, which adds rows for each watch run and smoke probe. `SessionTable` has no removal, so those entries stay in memory until restart. Old `speaker-g<N>` sessions, `chat_*` completion sessions and the CLI session files on the volume are kept forever. The compaction sweep then lists all of these sessions every 15 minutes, may spend a model call on a speaker generation that will never be used again, and retries failed compactions with no backoff.
 - Fix: Delete the settings with the session, add `Runner::forget`, delete the previous speaker generation after a successful rotation, and give completion sessions an age limit. M.
 
-## SRV3-13. Dead code and settings that do nothing
-
-- P3, dead-code, size S
-- Where: `src/connectors.rs:27`, `src/config.rs:27`, `src/config.rs:502`, `src/config.rs:1024`, `src/main.rs:234`, `src/conversations.rs:227`, `README.md:336`
-- Problem: `connectors::Verdict` and `InstanceConfig::channel()` have no users. `bb_profile` is set in three configs but only a test reads it. `reply_budget_ms` is validated and never applied, though README presents it as part of the speaker's voice channel. `agent-host turn --resume` passes `native_id: None`, so on cli-rpc it starts a new thread. `HostTurns::start` repeats `Host::turn` up to 600 times on `Busy`, although that call already waits for the whole turn timeout.
-- Fix: Delete the first four with their config lines, or implement the budget. Reject `--resume` for cli-rpc. Replace the retry loop with one call. S.
-
 ## SRV3-14. README states three invariants the code does not keep
 
 - P3, docs, size S

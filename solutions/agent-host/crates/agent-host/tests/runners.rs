@@ -85,7 +85,6 @@ channels:
     toolsets: [home]
     mcp_servers: [home]
     process: warm
-    reply_budget_ms: 6000
 {runner}
       FAKE_CLI_LOG: {log}
       HOME: {state}/home
@@ -679,7 +678,6 @@ fn example_configs_are_valid() {
             }
         }
         if variable == "PERSONAL_INSTANCE_CONFIG" {
-            assert_eq!(config.bb_profile.as_deref(), Some("personal"));
             let voice = &config.channels["voice"];
             assert!(voice.toolsets.iter().any(|name| name == "bb-threads"));
             let deny = config
