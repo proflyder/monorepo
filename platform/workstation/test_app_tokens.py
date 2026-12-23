@@ -1,4 +1,5 @@
 import base64
+import datetime
 import io
 import json
 import pathlib
@@ -66,6 +67,7 @@ class FakeCluster:
         self.restarts = []
         self.restarted_at = {}
         self.stuck = set()
+        self.stamp = "9999-01-01T00:00:00Z"
         self.commands = []
 
     def snapshot(self, name):
@@ -126,7 +128,7 @@ class FakeCluster:
             name = args[2].split("/", 1)[1]
             self.restarts.append(name)
             if name not in self.stuck:
-                self.restarted_at[name] = "9999-01-01T00:00:00Z"
+                self.restarted_at[name] = self.stamp
             if name == app_tokens.SCHEDULER:
                 self.loaded = self.secrets["scheduler-auth"]["service_token"]
             return done()
@@ -238,6 +240,25 @@ class BootstrapTests(unittest.TestCase):
                 self.run_bootstrap(bao, cluster, rotate_service=True)
             self.assertIn("was not restarted", str(error.exception))
             self.assertEqual(bao.values["service_token_previous"], "service-1", case)
+
+    def test_restart_stamps_are_compared_across_time_zones(self):
+        def local(hours, ago):
+            zone = datetime.timezone(datetime.timedelta(hours=hours))
+            now = datetime.datetime.now(zone) - datetime.timedelta(hours=ago)
+            return now.replace(microsecond=0).isoformat()
+
+        for stamp, accepted in ((local(-8, -0.5), True), (local(5, -0.5), True), (local(5, 2), False)):
+            bao = FakeBao(initial_values())
+            cluster = FakeCluster(bao)
+            cluster.stamp = stamp
+            if accepted:
+                self.run_bootstrap(bao, cluster, rotate_service=True)
+                self.assertEqual(bao.values["service_token_previous"], "", stamp)
+                continue
+            with self.assertRaises(SystemExit) as error:
+                self.run_bootstrap(bao, cluster, rotate_service=True)
+            self.assertIn("was not restarted", str(error.exception))
+            self.assertEqual(bao.values["service_token_previous"], "service-1", stamp)
 
     def test_an_interrupted_rotation_is_finished_without_a_second_rotation(self):
         values = initial_values()

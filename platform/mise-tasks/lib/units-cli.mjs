@@ -185,6 +185,33 @@ function testFiles(root, directories, suffix) {
   return files;
 }
 
+function staticGateCommand(root) {
+  return {
+    command: "python3",
+    args: ["-m", "unittest", "discover", "-s", "platform/quality", "-p", "test_static.py", "-v"],
+    cwd: root,
+  };
+}
+
+function nodeTestsCommand(root) {
+  const files = testFiles(
+    root,
+    ["platform/ci", "platform/quality", "platform/mise-tasks/lib"],
+    ".test.mjs",
+  );
+  return { command: "node", args: ["--test", ...files], cwd: root };
+}
+
+export function hermeticCommands(list, root = ROOT) {
+  return [
+    ...list
+      .filter((unit) => ["python", "js"].includes(unit.platform))
+      .flatMap((unit) => testCommands(unit, root)),
+    nodeTestsCommand(root),
+    staticGateCommand(root),
+  ];
+}
+
 export function testCommands(unit, root = ROOT) {
   if (unit === null) {
     return [
@@ -286,51 +313,13 @@ export function testCommands(unit, root = ROOT) {
       ];
     }
     case "quality": {
-      const nodeTests = [
-        ...testFiles(root, ["platform/ci"], ".test.mjs"),
-        ...testFiles(root, ["platform/quality"], ".test.mjs"),
-        ...testFiles(root, ["platform/mise-tasks/lib"], ".test.mjs"),
-      ];
       return [
         { command: "node", args: ["platform/quality/audit_repository.mjs"], cwd: root },
-        {
-          command: "python3",
-          args: ["-m", "unittest", "discover", "-s", "platform/quality", "-p", "test_static.py", "-v"],
-          cwd: root,
-        },
+        staticGateCommand(root),
         { command: "node", args: ["platform/ci/check_units.mjs"], cwd: root },
-        { command: "node", args: ["--test", ...nodeTests], cwd: root },
-        {
-          command: "shellcheck",
-          args: [
-            "-S",
-            "error",
-            ...[
-              "platform/mise-tasks/*.sh",
-              "platform/mise-tasks/*/*.sh",
-              "platform/quality/*.sh",
-              "platform/ci/*.sh",
-              "platform/deploy/*.sh",
-              "projects/home/kubernetes/scheduler/*.sh",
-              "projects/home/kubernetes/scheduler/nft/*.sh",
-              "projects/home/kubernetes/currency-bot/nft/*.sh",
-              "projects/station/scripts/*.sh",
-              "solutions/code-index/*.sh",
-              "solutions/windows-logon-provider/*.sh",
-              "platform/workstation/env.sh",
-              "platform/workstation/run.sh",
-              "platform/workstation/bin/bazel",
-            ],
-          ],
-          shell: true,
-          cwd: root,
-        },
-        {
-          command: "actionlint",
-          args: ["-color", ".github/workflows/*.yml"],
-          shell: true,
-          cwd: root,
-        },
+        nodeTestsCommand(root),
+        { command: "platform/mise-tasks/lint/shell.sh", args: [], cwd: root },
+        { command: "platform/mise-tasks/lint/actions.sh", args: [], cwd: root },
         {
           command: "gitleaks",
           args: ["dir", ".", "--redact=100", "--no-banner", "--config=.gitleaks.toml"],
@@ -515,6 +504,7 @@ const USAGE = `Usage: units-cli.mjs <command>
   ids            print unit ids, one per line (completion)
   build [unit]   bazel build //..., or one unit's Bazel targets
   test [unit]    hermetic suite or one unit's CI test commands
+  hermetic       tests of every Python and JS unit plus the platform tests
   ci <unit>      one keep-going Bazel call: the unit's tests plus its build
                  targets (tests under build patterns are built, not run)
   ci-union <unit...>
@@ -548,6 +538,8 @@ export function main(argv = process.argv.slice(2)) {
         const unit = rest.length ? findUnit(units(), rest[0]) : null;
         return runCommands(testCommands(unit), { keepGoing: true });
       }
+      case "hermetic":
+        return runCommands(hermeticCommands(units()), { keepGoing: true });
       case "ci": {
         if (!rest.length) {
           throw new Error("ci needs a unit id");

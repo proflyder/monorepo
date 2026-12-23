@@ -13,7 +13,6 @@ import {
   parseRollback,
   parseStatus,
   resolveDeployUnits,
-  rollbackCommand,
   rollbackPlanLines,
   runDeploy,
   runRollback,
@@ -41,7 +40,12 @@ function fakeSpawn(responses = {}) {
   const spawn = (command, args, options = {}) => {
     calls.push({ command, args, options });
     const key = args.slice(0, 2).join(" ");
-    const answer = responses[key] ?? { status: 0, stdout: "", stderr: "" };
+    const response = responses[key];
+    const answer = Array.isArray(response)
+      ? response.length > 1
+        ? response.shift()
+        : response[0]
+      : (response ?? {});
     return { status: 0, stdout: "", stderr: "", ...answer };
   };
   spawn.calls = calls;
@@ -56,16 +60,6 @@ const forwardOnlyUnit = {
   title: "fixture forward-only",
   rollbackKind: "forward-only",
   rollbackNote: "fixture (test only)",
-};
-const deployStateUnit = {
-  id: "fixture-service",
-  title: "fixture service",
-  rollbackKind: "deploy-state",
-  rollbackStateDir: "secrets/local/rendered/fixture/state",
-  rollbackNamespace: "home-assistant",
-  rollbackSource: "fixture (test only)",
-  deployWorkloads: ["fixture"],
-  deployNamespace: "home-assistant",
 };
 
 test("ops: deploy targets are the deploy units plus pulsar only", () => {
@@ -89,8 +83,8 @@ test("ops: resolveDeployUnits expands all", () => {
 });
 
 test("ops: resolveDeployUnits rejects unknown, non-dispatchable and `all` mixed", () => {
-  assert.throws(() => resolveDeployUnits(realUnits, ["nope"]), /not a deploy-home dispatch target/);
-  assert.throws(() => resolveDeployUnits(realUnits, ["logon-provider"]), /not a deploy-home dispatch target/);
+  assert.throws(() => resolveDeployUnits(realUnits, ["nope"]), /not a deployable unit/);
+  assert.throws(() => resolveDeployUnits(realUnits, ["logon-provider"]), /not a deployable unit/);
   assert.throws(() => resolveDeployUnits(realUnits, ["all", "scheduler"]), /cannot be combined/);
   assert.throws(() => resolveDeployUnits(realUnits, []), /at least one unit/);
 });
@@ -137,18 +131,20 @@ test("ops: deploy --dry-run prints the command and never dispatches", async () =
 
 test("ops: deploy --yes dispatches and resolves the run id", async () => {
   const spawn = fakeSpawn({
-    "run list": {
-      status: 0,
-      stdout: JSON.stringify([
-        { databaseId: 42, status: "queued", conclusion: null, url: "https://example.invalid/42" },
-      ]),
-    },
+    "run list": [
+      { stdout: "[]" },
+      {
+        stdout: JSON.stringify([
+          { databaseId: 42, status: "queued", conclusion: null, url: "https://example.invalid/42" },
+        ]),
+      },
+    ],
   });
   const stdout = buffer();
   const code = await runDeploy(["scheduler", "--yes"], { spawn, stdout, stderr: buffer() });
   assert.equal(code, 0);
-  assert.equal(spawn.calls[0].command, "gh");
-  assert.deepEqual(spawn.calls[0].args.slice(0, 3), [
+  assert.equal(spawn.calls[1].command, "gh");
+  assert.deepEqual(spawn.calls[1].args.slice(0, 3), [
     "workflow",
     "run",
     "deploy-now.yml",
@@ -170,13 +166,21 @@ test("ops: deploy without --yes and a non-interactive confirm does not dispatch"
   assert.ok(stderr.text().includes("not confirmed"));
 });
 
-test("ops: deploy --watch watches the found run", async () => {
+test("ops: deploy --watch waits for the dispatched run, not the previous one", async () => {
+  const previous = {
+    stdout: JSON.stringify([{ databaseId: 6, status: "completed", conclusion: "success" }]),
+  };
   const spawn = fakeSpawn({
-    "run list": { status: 0, stdout: JSON.stringify([{ databaseId: 7, status: "in_progress" }]) },
-    "run watch": { status: 0 },
+    "run list": [
+      previous,
+      previous,
+      { status: 1, stderr: "HTTP 502" },
+      { stdout: JSON.stringify([{ databaseId: 7, status: "in_progress" }]) },
+    ],
   });
   const code = await runDeploy(["scheduler", "--yes", "--watch"], {
     spawn,
+    sleep: async () => {},
     stdout: buffer(),
     stderr: buffer(),
   });
@@ -184,19 +188,27 @@ test("ops: deploy --watch watches the found run", async () => {
   assert.deepEqual(spawn.calls.at(-1).args, ["run", "watch", "7", "--exit-status"]);
 });
 
+test("ops: deploy fails when the dispatched run never appears", async () => {
+  const spawn = fakeSpawn({
+    "run list": { stdout: JSON.stringify([{ databaseId: 6, status: "completed", conclusion: "success" }]) },
+  });
+  const stderr = buffer();
+  const code = await runDeploy(["scheduler", "--yes", "--watch"], {
+    spawn,
+    sleep: async () => {},
+    stdout: buffer(),
+    stderr,
+  });
+  assert.equal(code, 1);
+  assert.match(stderr.text(), /could not find the dispatched run/);
+  assert.ok(!spawn.calls.some((call) => call.args[1] === "watch"));
+});
+
 test("ops: every unit with a rollback kind has the fields its kind needs", () => {
-  const kinds = new Set(["deploy-state", "helm", "pulsar", "flux-pins", "forward-only"]);
+  const kinds = new Set(["pulsar", "flux-pins", "forward-only"]);
   for (const unit of loadConfig().units.filter((candidate) => candidate.rollbackKind)) {
     assert.ok(kinds.has(unit.rollbackKind), `${unit.id}: ${unit.rollbackKind}`);
     assert.ok(unit.rollbackSource, `${unit.id}: source`);
-    if (unit.rollbackKind === "deploy-state") {
-      assert.ok(unit.rollbackStateDir, `${unit.id}: state_dir`);
-      assert.ok(unit.rollbackNamespace, `${unit.id}: namespace`);
-    }
-    if (unit.rollbackKind === "helm") {
-      assert.ok(unit.rollbackRelease, `${unit.id}: release`);
-      assert.ok(unit.rollbackNamespace, `${unit.id}: namespace`);
-    }
     if (unit.rollbackKind === "forward-only") {
       assert.ok(unit.rollbackNote, `${unit.id}: note`);
     }
@@ -206,119 +218,42 @@ test("ops: every unit with a rollback kind has the fields its kind needs", () =>
   }
 });
 
-test("ops: rollback plan for a deploy-state unit carries state dir and source", () => {
-  const text = rollbackPlanLines(deployStateUnit).join("\n");
-  assert.ok(text.includes("kind: deploy-state"));
-  assert.ok(text.includes("state: secrets/local/rendered/fixture/state"));
-  assert.ok(text.includes("in namespace home-assistant"));
-  assert.ok(text.includes("fixture (test only)"));
-  assert.ok(text.includes("home_deploy state rollback"));
-});
-
-test("ops: the voice runtime rolls back by reverting its pins and never runs helm", () => {
-  const unit = realUnits.find((candidate) => candidate.id === "voice-runtime");
-  const text = rollbackPlanLines(unit).join("\n");
-  assert.ok(text.includes("kind: flux-pins"));
-  assert.ok(text.includes("revert the pins commit"));
-  assert.equal(rollbackCommand(unit), null);
-});
-
-test("ops: pulsar rollback prints the on-device instruction and never executes", async () => {
-  const spawn = fakeSpawn();
+test("ops: pulsar rollback prints the on-device instruction", () => {
   const stdout = buffer();
-  const code = await runRollback(["pulsar", "--yes"], { spawn, stdout, stderr: buffer() });
-  assert.equal(code, 0);
-  assert.equal(spawn.calls.length, 0);
+  assert.equal(runRollback(["pulsar"], { stdout, stderr: buffer() }), 0);
   assert.ok(stdout.text().includes("pulsar.prev"));
-  assert.ok(stdout.text().includes("nothing was executed"));
+  assert.ok(stdout.text().includes("never automatically"));
 });
 
-test("ops: forward-only units exit non-zero without executing", async () => {
-  const spawn = fakeSpawn();
+test("ops: forward-only units exit non-zero", () => {
   const stderr = buffer();
-  const code = await runRollback(["fixture-forward", "--yes"], {
-    spawn,
-    stdout: buffer(),
-    stderr,
-    units: [forwardOnlyUnit],
-  });
+  const code = runRollback(["fixture-forward"], { stdout: buffer(), stderr, units: [forwardOnlyUnit] });
   assert.equal(code, 1);
-  assert.equal(spawn.calls.length, 0);
   assert.ok(stderr.text().includes("forward-only"));
 });
 
-test("ops: flux-pins rollback prints the pins revert and never executes", async () => {
-  const spawn = fakeSpawn();
-  const stdout = buffer();
-  const code = await runRollback(["wakegrant", "--yes"], {
-    spawn,
-    stdout,
-    stderr: buffer(),
-  });
-  assert.equal(code, 0);
-  assert.equal(spawn.calls.length, 0);
-  assert.ok(stdout.text().includes("deploy/home-apps"));
-  assert.ok(stdout.text().includes("nothing was executed"));
+test("ops: a service rolls back with a revert in develop, the pins only in an emergency", () => {
+  for (const unit of realUnits.filter((candidate) => candidate.deployImages.length > 0)) {
+    const stdout = buffer();
+    assert.equal(runRollback([unit.id], { stdout, stderr: buffer() }), 0);
+    assert.match(stdout.text(), /action: revert the commit in `develop` with a PR/);
+    assert.match(stdout.text(), /emergency: projects\/home\/kubernetes\/flux\/README\.md/);
+    assert.match(stdout.text(), /suspend image automation first/);
+    assert.doesNotMatch(unit.rollbackNote, /revert|deploy\/home-apps|helm rollback/i, unit.id);
+  }
 });
 
-test("ops: rollback --dry-run prints the command without executing", async () => {
-  const spawn = fakeSpawn();
-  const stdout = buffer();
-  const code = await runRollback(["fixture-service", "--dry-run"], {
-    units: [deployStateUnit],
-    spawn,
-    stdout,
-    stderr: buffer(),
-  });
-  assert.equal(code, 0);
-  assert.equal(spawn.calls.length, 0);
-  assert.ok(stdout.text().includes("dry-run: nothing executed"));
-});
-
-test("ops: rollback --yes executes the documented deploy-state command", async () => {
-  const spawn = fakeSpawn();
-  const code = await runRollback(["fixture-service", "--yes"], {
-    units: [deployStateUnit],
-    spawn,
-    stdout: buffer(),
-    stderr: buffer(),
-  });
-  assert.equal(code, 0);
-  assert.equal(spawn.calls.length, 1);
-  assert.equal(spawn.calls[0].command, "bash");
-  assert.ok(spawn.calls[0].args[1].includes("home_deploy state rollback"));
-  assert.ok(spawn.calls[0].args[1].includes('--namespace "home-assistant"'));
-});
-
-test("ops: rollback needs --yes to execute", async () => {
-  const spawn = fakeSpawn();
+test("ops: rollback rejects unknown units", () => {
   const stderr = buffer();
-  const code = await runRollback(["fixture-service"], {
-    units: [deployStateUnit],
-    spawn,
-    stdout: buffer(),
-    stderr,
-  });
-  assert.equal(code, 1);
-  assert.equal(spawn.calls.length, 0);
-  assert.ok(stderr.text().includes("--yes"));
-});
-
-test("ops: rollback rejects unknown units", async () => {
-  const stderr = buffer();
-  const code = await runRollback(["nope"], { spawn: fakeSpawn(), stdout: buffer(), stderr });
+  const code = runRollback(["nope"], { stdout: buffer(), stderr });
   assert.equal(code, 2);
   assert.ok(stderr.text().includes("unknown unit"));
 });
 
 test("ops: parseRollback rejects extra units and unknown flags", () => {
-  assert.deepEqual(parseRollback(["pulsar", "--dry-run"]), {
-    unit: "pulsar",
-    yes: false,
-    dryRun: true,
-  });
+  assert.equal(parseRollback(["pulsar"]), "pulsar");
   assert.throws(() => parseRollback(["a", "b"]), /exactly one unit/);
-  assert.throws(() => parseRollback(["--nope"]), /unknown flag/);
+  assert.throws(() => parseRollback(["pulsar", "--yes"]), /unknown flag/);
 });
 
 test("ops: status parses --live and --limit", () => {

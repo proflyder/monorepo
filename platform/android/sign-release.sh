@@ -2,7 +2,22 @@
 set -euo pipefail
 
 usage() {
-  sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  cat <<'EOF'
+usage: sign-release.sh <in.apk> <out.apk>
+
+Aligns and signs an APK with the release key and checks the signer.
+
+Required environment:
+  SIGNING_KEYSTORE              path of the keystore
+  SIGNING_CERT_SHA256           expected signer certificate digest (hex)
+  SIGNING_STORE_PASSWORD_FILE   file with the keystore password
+                                (or SIGNING_STORE_PASSWORD)
+Optional environment:
+  SIGNING_KEY_PASSWORD_FILE     file with the key password (or
+                                SIGNING_KEY_PASSWORD); default: the keystore password
+  SIGNING_KEY_ALIAS             needed when the keystore holds several entries
+  ANDROID_BUILD_TOOLS           default: $ANDROID_HOME/build-tools/36.0.0
+EOF
 }
 
 die() {

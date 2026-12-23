@@ -1,0 +1,104 @@
+name: _native-release
+
+on:
+  workflow_call:
+    inputs:
+      unit:
+        description: Unit id from platform/ci/units.mjs
+        required: true
+        type: string
+      kind:
+        description: Unit kind from platform/ci/units.mjs (script or pulsar)
+        required: false
+        default: script
+        type: string
+      workdir:
+        description: Directory (relative to the repository root) that owns the scripts
+        required: true
+        type: string
+      build:
+        description: Build command (script kind)
+        required: false
+        default: ""
+        type: string
+      test:
+        description: Host-test command (script kind)
+        required: false
+        default: ""
+        type: string
+      artifacts:
+        description: Space separated artifact paths (script kind)
+        required: false
+        default: ""
+        type: string
+      checksums:
+        description: Checksums file over the artifacts (script kind)
+        required: false
+        default: ""
+        type: string
+      publish_repository:
+        description: Full GHCR reference of the OCI artifact
+        required: false
+        default: ""
+        type: string
+      publish_script:
+        description: Unit publish entrypoint (relative to the repository root)
+        required: false
+        default: ""
+        type: string
+      publish_attest_glob:
+        description: Artifact file or glob to attest
+        required: false
+        default: ""
+        type: string
+      replace_artifact:
+        description: Replace an already published version with the rebuilt bytes
+        required: false
+        default: false
+        type: boolean
+      only_missing:
+        description: Do not publish a version that the registry already has
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      NEXUS_CI_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/_native.yml
+    with:
+      unit: ${{ inputs.unit }}
+      kind: ${{ inputs.kind }}
+      workdir: ${{ inputs.workdir }}
+      build: ${{ inputs.build }}
+      test: ${{ inputs.test }}
+      artifacts: ${{ inputs.artifacts }}
+      checksums: ${{ inputs.checksums }}
+      released: true
+      save_cache: true
+    secrets:
+      NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}
+
+  publish:
+    needs: build
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/_native-publish.yml
+    with:
+      unit: ${{ inputs.unit }}
+      version: ${{ needs.build.outputs.version }}
+      publish_repository: ${{ inputs.publish_repository }}
+      publish_script: ${{ inputs.publish_script }}
+      publish_attest_glob: ${{ inputs.publish_attest_glob }}
+      replace_artifact: ${{ inputs.replace_artifact }}
+      only_missing: ${{ inputs.only_missing }}
