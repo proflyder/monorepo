@@ -53,13 +53,6 @@ Scope: `projects/home/**` except `projects/home/kubernetes/scheduler`, at `ec2d0
 - Problem: `bootstrap()` runs when either `init.json` or `seal.key` is on disk and replaces the whole item. With only `seal.key` present, the recovery keys and the init JSON disappear from the copy. The README promises that missing files leave the item alone.
 - Fix: keep the existing value of every field whose source file is missing. S
 
-## INF1-08. Changes to assistant prompts do not reach the running assistant
-
-- P2, bug, size M
-- Where: `K/agent-host/personal/kustomization.yaml:13-26`, `K/agent-host/work/kustomization.yaml:12-19`, `K/agent-host/chart/templates/deployment.yaml:22-27`, `solutions/agent-host/crates/agent-host/src/reload.rs:161-170`, `solutions/agent-host/crates/agent-host/src/cli_stream/mod.rs:58`
-- Problem: The persona, context and channel prompts are read once at start. `ConfigReload` compares only `agent.yaml`. The ConfigMap name has no hash and the pod template has no checksum, so a merge that changes only a prompt file is reported as deployed while the old text stays in use until an unrelated restart.
-- Fix: include the prompt and skill files in the revision that `ConfigReload` compares and restart when idle. M
-
 ## INF1-09. App and Telegram prompts contradict the persona on alarms and timers
 
 - P2, bug, size S

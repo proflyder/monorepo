@@ -1102,3 +1102,34 @@ async fn one_problem_in_other_words_is_reported_once() {
     assert_eq!(escalations.len(), 2, "{escalations:?}");
     assert!(escalations[1].contains("no answer from mail"));
 }
+
+#[tokio::test]
+async fn a_changed_prompt_file_restarts_only_with_a_valid_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("agent.yaml");
+    let prompt = dir.path().join("app.md");
+    let text =
+        config_text(dir.path(), &SHAPE).replace("  app: {}\n", "  app:\n    prompt_file: app.md\n");
+    std::fs::write(&prompt, "Old prompt.").unwrap();
+    std::fs::write(&path, &text).unwrap();
+    let host = Arc::new(Host::new(
+        Arc::new(InstanceConfig::load(&path).unwrap()),
+        FakeRunner::new() as Arc<dyn Runner>,
+        Arc::new(Store::in_memory().unwrap()),
+    ));
+    let reload = ConfigReload::new(
+        host,
+        path.clone(),
+        Arc::new(|| START),
+        CancellationToken::new(),
+    );
+    assert!(matches!(reload.check(), Decision::Unchanged));
+    std::fs::write(&prompt, "New prompt.").unwrap();
+    std::fs::write(&path, "instance: [broken").unwrap();
+    assert!(matches!(reload.check(), Decision::Invalid(_)));
+    assert!(matches!(reload.check(), Decision::Unchanged));
+    std::fs::write(&path, &text).unwrap();
+    assert!(matches!(reload.check(), Decision::Restart(_)));
+    std::fs::remove_file(&prompt).unwrap();
+    assert!(matches!(reload.check(), Decision::Invalid(_)));
+}

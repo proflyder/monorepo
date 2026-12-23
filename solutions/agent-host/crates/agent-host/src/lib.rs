@@ -1,5 +1,6 @@
 pub mod alert_relay;
 pub mod api;
+pub mod base;
 pub mod bb_tools;
 pub mod cards;
 pub mod cli;
@@ -70,11 +71,7 @@ fn env_value(name: &str) -> anyhow::Result<String> {
 }
 
 pub fn interactive_config(mut base: InstanceConfig) -> anyhow::Result<InstanceConfig> {
-    if let Some(dir) = base.mcp_env_dir.clone() {
-        let files = runtime::read_secret_dir(&dir)
-            .map_err(|error| anyhow::anyhow!("mcp_env_dir {}: {error}", dir.display()))?;
-        runtime::add_secret_env(&mut base, files);
-    }
+    base::load_secrets(&mut base).map_err(|error| anyhow::anyhow!(error))?;
     base.validate()?;
     let Some(workspace) = &base.workspace else {
         return Ok(base);
@@ -95,38 +92,20 @@ pub fn interactive_config(mut base: InstanceConfig) -> anyhow::Result<InstanceCo
 pub struct Prepared {
     pub config: InstanceConfig,
     pub runtime: Arc<runtime::Runtime>,
-    pub bb_token: Option<String>,
-    pub tracks_token: Option<String>,
-    pub watches_token: Option<String>,
+    pub tokens: base::BuiltinTokens,
     pub config_source: Option<std::path::PathBuf>,
 }
 
-pub async fn prepare(mut base: InstanceConfig) -> anyhow::Result<Prepared> {
-    let mut skipped = Vec::new();
-    if let Some(dir) = base.mcp_env_dir.clone() {
-        let files = runtime::read_secret_dir(&dir)
-            .map_err(|error| anyhow::anyhow!("mcp_env_dir {}: {error}", dir.display()))?;
-        skipped = runtime::add_secret_env(&mut base, files);
-        if !skipped.is_empty() {
-            eprintln!(
-                "agent-host: secret keys not passed to the CLI: {}",
-                skipped.join(", ")
-            );
-        }
+pub async fn prepare(config: InstanceConfig) -> anyhow::Result<Prepared> {
+    let prepared = base::Base::load(config, base::BuiltinTokens::default())
+        .map_err(|error| anyhow::anyhow!(error))?;
+    if !prepared.skipped_secrets.is_empty() {
+        eprintln!(
+            "agent-host: secret keys not passed to the CLI: {}",
+            prepared.skipped_secrets.join(", ")
+        );
     }
-    let bb_token = base.bb.as_ref().map(|_| bb_tools::new_token());
-    if let Some(token) = &bb_token {
-        bb_tools::register(&mut base, token);
-    }
-    let tracks_token = base.tracks.as_ref().map(|_| bb_tools::new_token());
-    if let Some(token) = &tracks_token {
-        tracks::register(&mut base, token);
-    }
-    let watches_token = watch::mcp::enabled(&base).then(bb_tools::new_token);
-    if let Some(token) = &watches_token {
-        watch::mcp::register(&mut base, token);
-    }
-    base.validate()?;
+    let base = &prepared.config;
     if let Some(process) = base.process() {
         helpers::verify(process, &base.state_dir)
             .await
@@ -139,16 +118,15 @@ pub async fn prepare(mut base: InstanceConfig) -> anyhow::Result<Prepared> {
         .transpose()
         .map_err(|error| anyhow::anyhow!("workspace: {error}"))?;
     let config_source = base.source.clone();
-    let (runtime, config) = runtime::Runtime::start(base, workspace, skipped).await;
+    let tokens = prepared.tokens.clone();
+    let (runtime, config) = runtime::Runtime::start(prepared, workspace).await;
     for skill in config.missing_skills() {
         eprintln!("agent-host: warning: enabled skill {skill} has no SKILL.md and is unavailable");
     }
     Ok(Prepared {
         config,
         runtime,
-        bb_token,
-        tracks_token,
-        watches_token,
+        tokens,
         config_source,
     })
 }
@@ -191,9 +169,7 @@ pub async fn serve(
     let Prepared {
         config,
         runtime,
-        bb_token,
-        tracks_token,
-        watches_token,
+        tokens,
         config_source,
     } = prepare(config).await?;
     let api = config
@@ -218,7 +194,7 @@ pub async fn serve(
         ));
     }
     let mut spawner = None;
-    if let (Some(bb), Some(token)) = (config.bb.clone(), bb_token) {
+    if let (Some(bb), Some(token)) = (config.bb.clone(), tokens.bb) {
         let bridge = bb_tools::SshBridge::from_env(&bb).map_err(|error| anyhow::anyhow!(error))?;
         let tools =
             bb_tools::BbTools::with_lock(Arc::new(bridge), bb.defaults.clone(), bb.locked, token)
@@ -253,13 +229,13 @@ pub async fn serve(
     } else {
         let watches =
             watch::Watches::start(Arc::clone(&host), Arc::clone(&chat), watch::system_clock())?;
-        if let Some(token) = watches_token {
+        if let Some(token) = tokens.watches {
             watches.set_tool_token(token);
         }
         let _first = host.watches.set(Arc::clone(&watches));
         Some(watches)
     };
-    let tracks = match (&config.tracks, tracks_token) {
+    let tracks = match (&config.tracks, tokens.tracks) {
         (Some(settings), Some(token)) => {
             let tracks = tracks::Tracks::start(
                 Arc::clone(&host),

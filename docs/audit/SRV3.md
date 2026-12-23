@@ -18,13 +18,6 @@ Base: `develop` at `db64ffd4`. Short paths are relative to
 - Problem: If cancel arrives after `turn/start` is written but before its response, the code returns `cancelled` without `turn/interrupt` and puts the process back into the warm pool. The turn goes on unseen, with its tool calls. `open()` does not watch the cancel token either, so a cancel during a cold start reaches an unbiased `select!` that may still send `turn/start`. `TurnTracker` never compares turn ids, so output of the old turn is taken as the answer to the next one.
 - Fix: Check cancel before `turn/start`. Once the line is written, wait for the turn id and interrupt it, or stop the process instead of pooling it. Ignore notifications with another turn id. S.
 
-## SRV3-03. Config reload rejects every change when the workspace overlay uses a secret from `mcp_env_dir`
-
-- P2, bug, size M
-- Where: `src/reload.rs:152`, `src/runtime.rs:155`, `src/overlay.rs:183`, `src/lib.rs:104`
-- Problem: At start `prepare` adds the `mcp_env_dir` secrets and the built-in servers to the base config before the overlay is merged. `ConfigReload::candidate` loads the file without these steps, so an overlay MCP server with a `${NAME}` header fails with "references NAME, which the instance secret does not provide". The decision is `Invalid`: the new config is neither swapped live nor applied by a restart. The ConfigMap has no name hash, so nothing else restarts the pod and the old config stays until someone does.
-- Fix: Use one function for "load, add secrets, register built-in servers" in both `prepare` and `candidate`, with the tokens of the running process. Test reload with an overlay that needs a secret. M.
-
 ## SRV3-04. cli-rpc: an MCP server that is down for a moment stays closed for the life of the warm process
 
 - P2, bug, size S
