@@ -256,6 +256,8 @@ fn tick_schedule(
                     occurrence_unix: occurrence,
                     label: schedule.label.clone(),
                     payload_json: schedule.payload_json.clone(),
+                    task_type: schedule.task_type.clone(),
+                    queue: schedule.queue.clone(),
                     state: EventState::Skipped,
                     detail: missed_grace_detail(late_seconds),
                     created_unix: now_unix,
@@ -285,6 +287,8 @@ fn tick_schedule(
                     occurrence_unix: occurrence,
                     label: schedule.label.clone(),
                     payload_json: schedule.payload_json.clone(),
+                    task_type: schedule.task_type.clone(),
+                    queue: schedule.queue.clone(),
                     state: EventState::Pending,
                     created_unix: now_unix,
                     ..EventInsert::default()
@@ -326,6 +330,11 @@ fn advance_schedule(
 ) -> Result<(), StoreError> {
     let (enabled, next) = if exhausted { (false, 0) } else { (true, next) };
     if fired {
+        let (active_occurrence, active_until) = if schedule.kind == ScheduleKind::Task {
+            (0, 0)
+        } else {
+            (schedule.next_due_unix, now_unix.saturating_add(ring_window))
+        };
         tx.execute(
             "UPDATE schedules SET next_due_unix=?, enabled=?,
                 last_fired_unix=?, active_occurrence_unix=?, active_until_unix=?,
@@ -334,8 +343,8 @@ fn advance_schedule(
                 next,
                 bool_to_int(enabled),
                 schedule.next_due_unix,
-                schedule.next_due_unix,
-                now_unix.saturating_add(ring_window),
+                active_occurrence,
+                active_until,
                 now_unix,
                 schedule.id,
             ],

@@ -216,7 +216,7 @@ fn materialize_schedules(
         let id = schedule_id(&scenario.id, index);
         let rule = time.rule();
         tx.execute(
-            &format!("INSERT INTO schedules ({SCHEDULE_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+            &format!("INSERT INTO schedules ({SCHEDULE_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
             params![
                 id,
                 kind_code(crate::domain::ScheduleKind::Scenario),
@@ -239,6 +239,8 @@ fn materialize_schedules(
                 0_i64,
                 0_i64,
                 0_i64,
+                "",
+                "",
             ],
         )?;
     }

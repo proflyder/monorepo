@@ -81,9 +81,9 @@ bodies are never logged.
 
 ## Semantics clients must know
 
-- Time: a rule is stored as local wall time plus an IANA zone. In a
-  spring-forward gap the occurrence is skipped; in a fall-back overlap the
-  earlier UTC instant wins. `next_due_unix` is UTC epoch seconds.
+- Time: a rule is stored in UTC and converted from and to the request's
+  `Time-Zone`. A recurring schedule keeps its UTC time over a DST change, so its
+  local time moves by the offset. `next_due_unix` is UTC epoch seconds.
 - Missed grace: 600 s by default. An older occurrence emits an explicit
   `SKIPPED` event, then the schedule jumps to the next occurrence after `now`
   (coalescing, no avalanche).
@@ -115,7 +115,8 @@ bodies are never logged.
 - Queues: alarm/reminder/timer conveniences go to `home` with
   `task_type=alarm.fire|reminder.fire|timer.fire` (`.stop` for control).
   Generic `EnqueueTask` goes to `tasks` (default) or the named queue
-  (`home.control` to `control`). An executor leases only its own queue;
+  (`home.control` to `control`), and so does each occurrence of a
+  `SCHEDULE_KIND_TASK` schedule. An executor leases only its own queue;
   `queue=""` means admin/all. Scenario events are isolated in the `scenario`
   queue (`scenario.fire`/`scenario.stop`), never reach `home`, and only
   `ha-scenario` leases them.
@@ -132,7 +133,7 @@ bodies are never logged.
 | `ALREADY_EXISTS` | idempotency key with another payload |
 | `ABORTED` | revision conflict |
 | `FAILED_PRECONDITION` | snooze/stop outside the ringing window, cancel of a leased task, ack without an active lease, wrong consumer |
-| `PERMISSION_DENIED` | consumer outside the allowlist |
+| `PERMISSION_DENIED` | consumer outside the allowlist, task schedule with a non-owner app token |
 | `RESOURCE_EXHAUSTED` | active timer limit reached |
 | `UNAUTHENTICATED` | missing or wrong bearer |
 | `INTERNAL` | internal error, no details to the client |
@@ -165,8 +166,8 @@ canonical schema for descriptor tooling and other languages.
 ## Not implemented
 
 - Streaming `WatchEvents` in the scheduler (intercom has its own `Watch`).
-- Recurring generic tasks (`SCHEDULE_KIND_TASK`) and event-trigger rules; the
-  generic queue is one-shot (`EnqueueTask`).
+- Event-trigger rules for generic tasks: they run once (`EnqueueTask`) or on a
+  recurrence (`SCHEDULE_KIND_TASK`).
 - Event triggers for scenarios (definitions support only manual and time).
 - A `scheduler.*` group in `mcp-gateway`.
 - Kafka or another external broker. SQLite inbox/outbox is enough for one

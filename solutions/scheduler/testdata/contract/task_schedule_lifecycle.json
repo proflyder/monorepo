@@ -1,0 +1,135 @@
+{
+  "name": "task_schedule_lifecycle",
+  "description": "A SCHEDULE_KIND_TASK schedule carries taskType and queue, is hidden from ListSchedules without a kind, and each occurrence is a SOURCE_KIND_TASK event leased from its queue; the schedule itself opens no ringing window.",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/home.v1.SchedulerService/CreateSchedule",
+        "headers": {
+          "Authorization": "Bearer contract-service-token",
+          "Content-Type": "application/json",
+          "Time-Zone": "UTC"
+        },
+        "body": {
+          "label": "nightly",
+          "kind": "SCHEDULE_KIND_TASK",
+          "at": {"hour": 7, "minute": 30},
+          "repeat": "REPEAT_KIND_DAILY",
+          "enabled": true,
+          "taskType": "cleanup.run",
+          "queue": "maintenance",
+          "idempotencyKey": "nightly-1"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {"Content-Type": "application/json"},
+        "body": {
+          "schedule": {
+            "at": {"hour": 7, "minute": 30},
+            "createdUnix": "1767268800",
+            "enabled": true,
+            "id": "{{id}}",
+            "kind": "SCHEDULE_KIND_TASK",
+            "label": "nightly",
+            "nextDueUnix": "1767339000",
+            "payloadJson": "{}",
+            "queue": "maintenance",
+            "repeat": "REPEAT_KIND_DAILY",
+            "revision": "1",
+            "taskType": "cleanup.run",
+            "updatedUnix": "1767268800"
+          }
+        }
+      },
+      "capture": {"id": "schedule.id"}
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/home.v1.SchedulerService/ListSchedules",
+        "headers": {
+          "Authorization": "Bearer contract-service-token",
+          "Content-Type": "application/json",
+          "Time-Zone": "UTC"
+        },
+        "body": {"includeDisabled": true}
+      },
+      "response": {
+        "status": 200,
+        "headers": {"Content-Type": "application/json"},
+        "body": {}
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/home.v1.SchedulerService/ListDueEvents",
+        "headers": {
+          "Authorization": "Bearer contract-service-token",
+          "Content-Type": "application/json"
+        },
+        "body": {"consumerId": "worker-1", "queue": "maintenance"}
+      },
+      "response": {
+        "status": 200,
+        "headers": {"Content-Type": "application/json"},
+        "body": {
+          "events": [
+            {
+              "action": "EVENT_ACTION_FIRE",
+              "attempts": 1,
+              "createdUnix": "1767339000",
+              "dueUnix": "1767339000",
+              "id": "<uuid>",
+              "label": "nightly",
+              "leaseUntilUnix": "1767339060",
+              "occurrenceUnix": "1767339000",
+              "payloadJson": "{}",
+              "queue": "maintenance",
+              "sourceId": "{{id}}",
+              "sourceKind": "SOURCE_KIND_TASK",
+              "state": "EVENT_STATE_LEASED",
+              "taskType": "cleanup.run"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/home.v1.SchedulerService/GetSchedule",
+        "headers": {
+          "Authorization": "Bearer contract-service-token",
+          "Content-Type": "application/json",
+          "Time-Zone": "UTC"
+        },
+        "body": {"id": "{{id}}"}
+      },
+      "response": {
+        "status": 200,
+        "headers": {"Content-Type": "application/json"},
+        "body": {
+          "schedule": {
+            "at": {"hour": 7, "minute": 30},
+            "createdUnix": "1767268800",
+            "enabled": true,
+            "id": "{{id}}",
+            "kind": "SCHEDULE_KIND_TASK",
+            "label": "nightly",
+            "lastFiredUnix": "1767339000",
+            "nextDueUnix": "1767425400",
+            "payloadJson": "{}",
+            "queue": "maintenance",
+            "repeat": "REPEAT_KIND_DAILY",
+            "revision": "2",
+            "taskType": "cleanup.run",
+            "updatedUnix": "1767339000"
+          }
+        }
+      }
+    }
+  ]
+}

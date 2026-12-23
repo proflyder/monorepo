@@ -130,6 +130,31 @@ pub fn skip_fire_events(
     now_unix: i64,
     detail: &str,
 ) -> Result<(), StoreError> {
+    skip_events(tx, source_id, occurrence, now_unix, detail, true)
+}
+
+pub fn skip_pending_fire_events(
+    tx: &Transaction<'_>,
+    source_id: &str,
+    now_unix: i64,
+    detail: &str,
+) -> Result<(), StoreError> {
+    skip_events(tx, source_id, 0, now_unix, detail, false)
+}
+
+fn skip_events(
+    tx: &Transaction<'_>,
+    source_id: &str,
+    occurrence: i64,
+    now_unix: i64,
+    detail: &str,
+    include_leased: bool,
+) -> Result<(), StoreError> {
+    let leased = if include_leased {
+        EventState::Leased
+    } else {
+        EventState::Pending
+    };
     let mut query = String::from(
         "UPDATE events SET state=?, lease_owner='', lease_until_unix=0,
             acked_unix=?, ack_outcome=?, detail=?
@@ -143,7 +168,7 @@ pub fn skip_fire_events(
         Box::new(source_id.to_owned()),
         Box::new(i64::from(EventAction::Fire.code())),
         Box::new(i64::from(EventState::Pending.code())),
-        Box::new(i64::from(EventState::Leased.code())),
+        Box::new(i64::from(leased.code())),
     ];
     if occurrence > 0 {
         query.push_str(" AND occurrence_unix=?");

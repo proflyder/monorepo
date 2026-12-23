@@ -11,6 +11,7 @@ pub enum ScheduleKind {
     Alarm = 1,
     Reminder = 2,
     Scenario = 3,
+    Task = 4,
 }
 
 impl ScheduleKind {
@@ -26,6 +27,7 @@ impl ScheduleKind {
             1 => Some(Self::Alarm),
             2 => Some(Self::Reminder),
             3 => Some(Self::Scenario),
+            4 => Some(Self::Task),
             _ => None,
         }
     }
@@ -36,6 +38,7 @@ impl ScheduleKind {
             Self::Alarm => SourceKind::Alarm,
             Self::Reminder => SourceKind::Reminder,
             Self::Scenario => SourceKind::Scenario,
+            Self::Task => SourceKind::Task,
             Self::Unspecified => SourceKind::Unspecified,
         }
     }
@@ -62,6 +65,8 @@ pub struct Schedule {
     pub snooze_count: i64,
     pub active_occurrence_unix: i64,
     pub active_until_unix: i64,
+    pub task_type: String,
+    pub queue: String,
 }
 
 impl Schedule {
@@ -96,7 +101,7 @@ impl Schedule {
 
     #[must_use]
     pub fn canonical(&self) -> String {
-        canonical_schedule(
+        let canonical = canonical_schedule(
             &self.label,
             self.kind,
             self.once_unix,
@@ -105,6 +110,11 @@ impl Schedule {
             &self.weekdays,
             self.enabled,
             &self.payload_json,
-        )
+        );
+        if self.kind == ScheduleKind::Task {
+            format!("{canonical}|{}|{}", self.task_type, self.queue)
+        } else {
+            canonical
+        }
     }
 }
