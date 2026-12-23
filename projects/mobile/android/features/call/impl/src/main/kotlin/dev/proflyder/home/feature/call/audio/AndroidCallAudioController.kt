@@ -63,19 +63,41 @@ internal class AndroidCallAudioController(
     }
 
     override fun stop() {
-        if (!observing) return
+        if (observing) stopObserving()
+        if (mutableState.value == CallAudioRouteState()) return
+        audioManager?.let(::clearRoute)
+        mutableState.value = CallAudioRouteState()
+    }
+
+    private fun stopObserving() {
         observing = false
         telecomJob?.cancel()
         telecomJob = null
         audioManager?.unregisterAudioDeviceCallback(deviceCallback)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            audioManager?.clearCommunicationDevice()
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager?.isSpeakerphoneOn = false
-        }
         audioManager?.mode = previousMode ?: AudioManager.MODE_NORMAL
         previousMode = null
+    }
+
+    private fun clearRoute(manager: AudioManager) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            manager.clearCommunicationDevice()
+        } else {
+            routeBeforeAndroid12(manager, CallAudioRoute.EARPIECE)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun routeBeforeAndroid12(manager: AudioManager, route: CallAudioRoute) {
+        if (route == CallAudioRoute.BLUETOOTH) {
+            manager.startBluetoothSco()
+            manager.isBluetoothScoOn = true
+            return
+        }
+        if (mutableState.value.selected == CallAudioRoute.BLUETOOTH) {
+            manager.isBluetoothScoOn = false
+            manager.stopBluetoothSco()
+        }
+        manager.isSpeakerphoneOn = route == CallAudioRoute.SPEAKER
     }
 
     override fun refresh() {
@@ -129,15 +151,7 @@ internal class AndroidCallAudioController(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             manager.setCommunicationDevice(target)
         } else {
-            @Suppress("DEPRECATION")
-            when (route) {
-                CallAudioRoute.SPEAKER -> manager.isSpeakerphoneOn = true
-                CallAudioRoute.EARPIECE, CallAudioRoute.WIRED_HEADSET -> manager.isSpeakerphoneOn = false
-                CallAudioRoute.BLUETOOTH -> {
-                    manager.startBluetoothSco()
-                    manager.isBluetoothScoOn = true
-                }
-            }
+            routeBeforeAndroid12(manager, route)
         }
         mutableState.value = mutableState.value.copy(selected = route)
     }

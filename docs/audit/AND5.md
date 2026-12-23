@@ -6,13 +6,6 @@ Audited at `ec2d00fc`. Paths are shortened: `A/` is `projects/mobile/android/`, 
 `packages/kotlin/core/src/main/kotlin/dev/proflyder/home/core/`. For Kotlin files under `A/` the
 source root and package directories are left out; every file name is unique in the module.
 
-## AND5-01. Hanging up and closing the call screen while the call is dialing still rings the station
-
-- P2, bug, size M
-- Where: `A/features/call/impl CallManager.kt:78-93`, `CallManager.kt:115`, `CallManager.kt:238`, `CallViewModel.kt` (`open`, `hangupOrClose`)
-- Problem: `dial()` notices a hangup only by checking `phase == ENDED`. If the user hangs up and then taps Close (or Call again) before `listEndpoints`, `registerEndpoint` and `startCall` have returned, `dismissEnded()` resets the phase to `IDLE`, so `dial()` goes on, starts the call on the server and sets the state to `RINGING`. The watch stream was already cancelled by the hangup, so this call never connects: the phone shows a live call and runs the microphone service until the 60 s watchdog or another hangup. A redial waits on the mutex, then `startSession()` sees a live call and returns, so the user gets the same dead call.
-- Fix: keep the dial job and cancel it on hangup, sending `hangup` for a call id that arrives late; or give each session a generation number and compare it after every suspension. Extend the test with `dismissEnded()` before the gate opens. M
-
 ## AND5-02. Tapping a Secrets notification on a cold start opens the app without opening the secret
 
 - P2, bug, size M
@@ -54,21 +47,6 @@ source root and package directories are left out; every file name is unique in t
 - Where: `A/features/music/impl PollingMusicPlayer.kt` (`init`, `ticksEvery`)
 - Problem: `merge(ticks, requests).mapLatest { load() }` cancels the running request on every tick. In the foreground with a playing or paused track the tick is 1 s, so on a slow mobile or VPN link each request is cancelled before it finishes. The track, volume and position stop updating, and no failure is recorded, so the player never shows that it is offline.
 - Fix: collect sequentially with `conflate()` instead of `mapLatest`; add a test with a 1.5 s response. S
-
-## AND5-08. The audio route of one call leaks into the next
-
-- P2, bug, size S
-- Where: `A/features/call/impl AndroidCallAudioController.kt` (`stop`, `refresh`, `applyThroughAudioManager`)
-- Problem: `stop()` clears the system route but leaves `selected` unchanged. On Android 13 and older, or when Telecom refused the call, a call made after one on the speaker shows "Speaker" while the sound comes from the earpiece, and the proximity lock stays off because it depends on `selected`. On API 26-30 `startBluetoothSco()` is also never followed by `stopBluetoothSco()`, neither on a route change nor at the end of the call.
-- Fix: reset the state to the default in `stop()`, and stop SCO when leaving the Bluetooth route and in `stop()`. S
-
-## AND5-09. Closing WebRTC media races with signalling on another thread
-
-- P2, bug, size M
-- Where: `A/features/call/impl CallManager.kt:63-67`, `CallManager.kt:249-269`, `CallMediaLink.kt:34`, `WebRtcCallMedia.kt` (`close`, `setRemoteAnswer`, `addRemoteCandidate`)
-- Problem: watch events run under the mutex on the app scope (`Dispatchers.Default`), but `hangup()`, the watchdog and media failures call `media.close()` without it. A hangup while an offer, answer or candidate is being applied can dispose the native `PeerConnection` after the other thread has read the reference. That can fail with an exception or a native crash.
-- Evidence: plausible. The unsynchronised access is confirmed, and `media` and `peerConnection` are plain fields; no crash was reproduced.
-- Fix: run every state change of the session under the mutex, or on a single-threaded dispatcher. The fix for AND5-01 can include this. M
 
 ## AND5-10. The app does not resynchronise a call after the watch stream reconnects
 

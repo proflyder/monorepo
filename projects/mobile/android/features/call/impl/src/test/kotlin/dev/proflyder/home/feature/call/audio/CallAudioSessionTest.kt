@@ -13,6 +13,21 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class CallAudioSessionTest {
     @Test
+    fun anUnansweredCallReleasesTheRouteChosenWhileRinging() = runTest {
+        val controller = FakeCallController(CallSnapshot(phase = CallPhase.RINGING))
+        val audio = FakeCallAudio()
+        CallAudioSession(controller, audio, backgroundScope).start()
+        runCurrent()
+        assertEquals(0, audio.stops)
+
+        controller.mutableState.value = CallSnapshot(phase = CallPhase.ENDED)
+        runCurrent()
+
+        assertEquals(0, audio.starts)
+        assertEquals(1, audio.stops)
+    }
+
+    @Test
     fun audioRouteFollowsTheActivePhaseOnly() = runTest {
         val controller = FakeCallController()
         val audio = FakeCallAudio()
