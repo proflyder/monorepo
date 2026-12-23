@@ -27,7 +27,6 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
 | `home-worker` | lease, handle, ack loop with backoff over `home-proto` |
 | `home-ha` | Home Assistant REST client, `Transient`/`Permanent` errors |
 | `home-chat` | app chat as a library ([README](home-chat/README.md)) |
-| `home-clients` | read-only Prometheus, Alertmanager, Loki |
 | `home-telegram` | Telegram `sendMessage` with escaping and 4096-char splitting |
 | `home-tls` | system CA bundle for `reqwest` (decision 45) |
 | `forced-ssh` | one-exec SSH client for a forced command with pinned `known_hosts` |

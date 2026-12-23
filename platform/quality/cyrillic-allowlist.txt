@@ -28,7 +28,7 @@ packages/rust/home-chat/src/testdata/contract/page.json  chat contract fixtures 
 packages/rust/home-chat/src/testdata/contract/send.json  chat contract fixtures with Russian content
 packages/rust/home-chat/src/testdata/contract/voice.json  chat contract fixtures with Russian content
 packages/rust/home-chat/src/tests.rs  tests over Russian chat/markdown rendering
-packages/rust/home-clients/src/alertmanager.rs  tests with Russian alert summaries
+solutions/mcp-gateway/crates/home-clients/src/alertmanager.rs  tests with Russian alert summaries
 packages/rust/home-ha/src/lib.rs  HA entity names and spoken confirmation in Russian
 packages/rust/home-proto/src/scheduler.rs  test with a multibyte Cyrillic string
 packages/rust/home-telegram/src/lib.rs  tests over Russian Telegram HTML escaping
