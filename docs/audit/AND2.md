@@ -21,20 +21,6 @@ Nothing was built or run. "Confirmed" means confirmed by reading the whole path,
 - Evidence: confirmed by reading. Plausible addition: on a cold start from a push the saved selection may not be restored yet, because only the pager and assistant panel view models call `assistants.refresh()`; the back stack created for the link was not traced.
 - Fix: M. Make the instance part of the conversation identity: repository key, outbox key, request argument instead of an ambient header, and a segment in the push link. Cancel a repository's own scope when it is dropped. Migrate old outbox keys to the default instance.
 
-## AND2-03. "Reload" after a scenario conflict loads the same stale scenario
-
-- P2, bug, size S
-- Where: `SCEN/presentation/editor/ScenarioEditorViewModel.kt:138-160`, `SCEN/domain/ScenarioUseCases.kt:12-17`
-- Problem: On a revision conflict the editor offers to reload. `reload()` calls `LoadScenario`, which returns the entry from the local store whenever it exists and never asks the server. A failed update does not refresh the store, so the editor drops the user's edits, adopts the old revision again, and the next save conflicts again until a sync push or a list refresh arrives.
-- Fix: S. Call `repository.load(id)` directly on reload and keep the cached read for the first open. Add the test.
-
-## AND2-04. Editing a scenario step erases parameters the editor does not know
-
-- P2, bug, size M
-- Where: `SCEN/data/CatalogStepParams.kt:25-40`, `SCEN/presentation/editor/ScenarioPromptFlow.kt:107-115`, `solutions/ha-bridge/crates/ha-bridge/src/catalog/volume.rs:18-19`
-- Problem: Light parameters are decoded without `hue` and `saturation`, so opening a colour step and saving it removes the colour, although `ScenarioFormat.kt:168-171` shows it in the list. Every step that is neither speak nor light is written with `{}`. The volume entry offers `set`, so a volume step made in the app has no level and ha-bridge rejects it with `VolumeError::Missing`; editing a volume step created elsewhere removes its level.
-- Fix: M. Keep unknown JSON keys when merging form values, add a level form for volume `set`, and hide actions that need parameters the editor cannot ask for.
-
 ## AND2-05. A REST response moves the event cursor past updates the stream has not delivered
 
 - P2, bug, size S

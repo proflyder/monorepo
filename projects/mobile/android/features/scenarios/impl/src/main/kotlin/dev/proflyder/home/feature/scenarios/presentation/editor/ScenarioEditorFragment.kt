@@ -25,6 +25,7 @@ import dev.proflyder.home.feature.scenarios.presentation.dialog.ScenarioFormDial
 import dev.proflyder.home.feature.scenarios.presentation.dialog.SpeakFormDialog
 import dev.proflyder.home.feature.scenarios.presentation.dialog.TimeTriggerFormDialog
 import dev.proflyder.home.feature.scenarios.presentation.dialog.TimeWindowFormDialog
+import dev.proflyder.home.feature.scenarios.presentation.dialog.VolumeFormDialog
 import dev.proflyder.home.feature.scenarios.presentation.dialog.showText
 
 internal class ScenarioEditorFragment : ScreenFragment<
@@ -113,6 +114,7 @@ internal class ScenarioEditorFragment : ScreenFragment<
         is TimeTriggerForm -> TimeTriggerFormDialog()
         is TimeWindowForm -> TimeWindowFormDialog()
         is LightForm -> LightFormDialog()
+        is VolumeForm -> VolumeFormDialog()
     }
 
     private fun renderPrompt(prompt: ScenarioPrompt?, catalog: CatalogState) {

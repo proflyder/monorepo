@@ -86,7 +86,7 @@ internal class ScenarioPromptFlow(
 
     private fun editStep(target: EditTarget, step: ScenarioStep) = when (step) {
         is ScenarioStep.Catalog -> prompt(
-            ScenarioPrompt.PickEntry(EntryPurpose.Step(target, step.action, step.paramsJson), step.entryId),
+            ScenarioPrompt.PickEntry(EntryPurpose.Step(target, step), step.entryId),
         )
         is ScenarioStep.Speak -> open(SpeakForm(target, step.text))
         is ScenarioStep.Delay -> open(DelayForm.of(target, step.seconds))
@@ -94,25 +94,34 @@ internal class ScenarioPromptFlow(
     }
 
     private fun chooseAction(entry: ControlEntry, purpose: EntryPurpose.Step) {
-        val actions = entry.actions.map { it.wire }.sorted()
+        val actions = entry.editableActions()
         when (actions.size) {
             0 -> host.notify(ScenarioEditorEvent.Error(R.string.scenarios_entry_has_no_actions))
             1 -> proceed(entry, actions.single(), purpose)
             else -> prompt(
-                ScenarioPrompt.ChooseAction(entry, actions.sortedByDescending { it == purpose.initialAction }, purpose),
+                ScenarioPrompt.ChooseAction(entry, actions.sortedByDescending { it == purpose.origin?.action }, purpose),
             )
         }
     }
 
     private fun proceed(entry: ControlEntry, action: String, purpose: EntryPurpose.Step) {
-        val catalog = CatalogAction(entry.id, action)
-        val light = LightForm.of(purpose.target, entry, action, purpose.paramsJson).takeIf { action in LightForm.LIGHT_ACTIONS }
-        when {
-            action == ACTION_SPEAK -> open(SpeakForm(purpose.target, CatalogStepParams.speakText(purpose.paramsJson), catalog))
-            light != null -> open(light)
-            else -> host.editDraft { it.withStep(purpose.target, ScenarioStep.Catalog(entry.id, action, CatalogStepParams.EMPTY)) }
+        val saved = purpose.origin?.paramsJson.orEmpty()
+        val unchanged = purpose.origin?.entryId == entry.id && purpose.origin.action == action
+        val catalog = CatalogAction(entry.id, action, if (unchanged) saved else CatalogStepParams.EMPTY)
+        val form = when (action) {
+            ACTION_SPEAK -> SpeakForm(purpose.target, CatalogStepParams.speakText(saved), catalog)
+            in LightForm.LIGHT_ACTIONS -> LightForm.of(purpose.target, entry, catalog, saved) ?: volumeForm(purpose.target, entry, catalog, saved)
+            else -> null
         }
+        if (form == null) host.editDraft { it.withStep(purpose.target, catalog.step(catalog.baseParams)) } else open(form)
     }
+
+    private fun volumeForm(target: EditTarget, entry: ControlEntry, catalog: CatalogAction, saved: String): VolumeForm? =
+        VolumeForm.of(target, entry, catalog, saved).takeIf { catalog.action == ACTION_SET }
+
+    private fun ControlEntry.editableActions(): List<String> = actions.map { it.wire }
+        .filter { it != ACTION_SET || light != null || volume != null }
+        .sorted()
 
     private fun timeTriggerForm(target: EditTarget, initial: TimeTrigger?): TimeTriggerForm {
         val zoneId = runCatching { ZoneId.of(initial?.timezone.orEmpty()) }.getOrDefault(zone())
@@ -132,6 +141,7 @@ internal class ScenarioPromptFlow(
 
     companion object {
         const val ACTION_SPEAK = "speak"
+        private const val ACTION_SET = "set"
         private val DEFAULT_TRIGGER_TIME = WallTime(7, 30)
     }
 }

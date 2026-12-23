@@ -13,6 +13,7 @@ import dev.proflyder.home.core.presentation.RouteNotice
 import dev.proflyder.home.core.presentation.StateViewModel
 import dev.proflyder.home.core.ui.SavedStateViewModelFactory
 import dev.proflyder.home.feature.scenarios.ScenarioEditorDestination
+import dev.proflyder.home.feature.scenarios.ScenarioRepository
 import dev.proflyder.home.feature.scenarios.ScenarioValidation
 import dev.proflyder.home.feature.scenarios.domain.DeleteScenario
 import dev.proflyder.home.feature.scenarios.domain.LoadScenario
@@ -30,6 +31,7 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 
 internal class ScenarioEditorViewModel(
+    private val repository: ScenarioRepository,
     private val loadScenario: LoadScenario,
     private val loadCatalog: LoadScenarioCatalog,
     private val deleteScenario: DeleteScenario,
@@ -48,7 +50,7 @@ internal class ScenarioEditorViewModel(
         val scenarioId = saved.scenarioId
         when {
             restored != null -> restore(restored)
-            scenarioId != null -> load(scenarioId)
+            scenarioId != null -> load { loadScenario(scenarioId) }
             else -> saved.draft = currentState.draft
         }
     }
@@ -135,14 +137,14 @@ internal class ScenarioEditorViewModel(
         }
     }
 
-    private fun load(id: String) {
+    private fun load(request: suspend () -> Outcome<Scenario>) {
         updateState { copy(loading = true, error = null, prompt = null) }
-        loads.launch { onLoaded(loadScenario(id)) }
+        loads.launch { onLoaded(request()) }
     }
 
     private fun reload() {
         val id = currentState.existing?.id ?: currentState.draft.existingId ?: return
-        load(id)
+        load { repository.load(id) }
     }
 
     private fun onLoaded(result: Outcome<Scenario>) {
@@ -220,6 +222,6 @@ class ScenarioEditorViewModelSource internal constructor(
     private fun build(graph: ScenariosGraph, handle: SavedStateHandle): ScenarioEditorViewModel {
         val saved = SavedEditorState(handle)
         val session = ScenarioSaveSession(graph.saveScenario, settings, saved)
-        return ScenarioEditorViewModel(graph.loadScenario, loadCatalog, graph.deleteScenario, saved, session)
+        return ScenarioEditorViewModel(graph.repository, graph.loadScenario, loadCatalog, graph.deleteScenario, saved, session)
     }
 }
