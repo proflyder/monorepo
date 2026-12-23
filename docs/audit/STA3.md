@@ -18,13 +18,6 @@ Paths starting with `P/` are under `projects/station/pulsar/`, paths starting wi
 - Problem: `deploy.py` tests `/tmp/ricardo-voice-recorder.lock`; the recorder creates `/tmp/voice-recorder.lock`. The first check is partly covered by `pidof pulsar`, which fails while the recorder keeps Pulsar stopped. The second check has no such cover: a recording that starts between them is not seen, and the deploy replaces the model and runs `ctl.sh reload` during the recording.
 - Fix: Use the recorder's path in both places and cover it with a test that reads the path from `session.sh`. S
 
-## STA3-10. A failed Wi-Fi configuration leaves the other saved networks disabled
-
-- P3, bug, size S
-- Where: `G/wifi.rs:330`, `G/wifi.rs:344`, `G/wifi.rs:394`
-- Problem: `rollback` calls `SELECT_NETWORK` for the old network, which disables all others in `wpa_supplicant`. The timeout path then calls `re_enable(&prior)`; the configure-error path does not. After, say, a rejected PSK, the station will not fall back to its other known networks until `wpa_supplicant` reloads its configuration.
-- Fix: Move `re_enable` into `rollback` and test both paths. S
-
 ## STA3-12. Release documentation describes a pipeline that no longer exists
 
 - P3, docs, size M
