@@ -18,13 +18,6 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Problem: `<<< "$x"` is consumed one character at a time, so the lexer then sees `<< "$x"` as a heredoc with the tag `$x` and swallows the rest of the file. In YAML `run:` blocks indentation is replaced by spaces, so an `<<EOF` terminator never matches. Comments after either construct pass pre-commit, pre-push and `ci-ok`.
 - Fix: S. Skip `<<<` as one token, strip the block indentation before matching terminators, add both cases to the tests, then remove the comments that appear.
 
-## CI1-25. Two mise versions are pinned across the workflows
-
-- P3, design, size S
-- Where: `.github/workflows/_ci.yml:212`, `.github/workflows/_deploy-home.yml:32`, `.github/workflows/_quality.yml:41`, `.github/workflows/_android.yml:91`
-- Problem: Six places pin 2026.11.3 and five pin 2026.11.4. A tool can resolve differently between jobs of one run, and every update has to touch eleven lines.
-- Fix: S. Wrap `mise-action` in a composite action that holds the version.
-
 ## CI1-26. GHCR cleanup may delete provenance of images that are kept
 
 - P3, bug, size S

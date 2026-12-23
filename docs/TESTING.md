@@ -311,7 +311,7 @@ deletes older entries of the same key family (`bazel-android-<os>-shared-`,
 `bazel-rust-<os>-warm-`, `bazel-repo-android-<os>-`, `bazel-repo-rust-<os>-`)
 through `.github/actions/cache-prune` and logs the deleted list. In workflows
 that PR CI calls, `actions/cache` is forbidden (only `actions/cache/restore` and
-`actions/cache/save` with `if:` on `save_cache` or `develop`); `jdx/mise-action`
+`actions/cache/save` with `if:` on `save_cache` or `develop`); `.github/actions/mise`
 sets `cache_save`, `mlugg/setup-zig` `use-cache`, `setup-bazel` `cache-save`.
 `_deploy-home.yml`, `_unit-publish.yml` and `_native-publish.yml` run only from
 `develop` and are exempt. One exception cannot be turned off: on a miss
@@ -364,7 +364,8 @@ mise run test:ci
 ```
 
 `affected.sh` only reads Git and the Bazel loading graph. CI tool versions come
-from `mise.toml`/`mise.lock` through `jdx/mise-action`; jobs that use
+from `mise.toml`/`mise.lock` through `.github/actions/mise`, the only place that
+pins the mise version (`mise run ci:units` rejects another one); jobs that use
 `mise run` set `MISE_TASK_RUN_AUTO_INSTALL=false`.
 
 ## Publication audit

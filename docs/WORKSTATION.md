@@ -65,7 +65,7 @@ Revoking a machine: an admin in the OpenBao UI, Access, Tokens (or
 
 ## CI
 
-CI takes versions from the same `mise.toml` through `jdx/mise-action` (each job
+CI takes versions from the same `mise.toml` through `.github/actions/mise` (each job
 installs only its tools via `install_args`), checksums from `mise.lock`. Bazel
 comes from `bazel-contrib/setup-bazel` (own cache); Java, Android and Zig come
 from their official actions.

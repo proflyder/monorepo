@@ -844,11 +844,13 @@ function stepBody(lines, usesIndex) {
   return { start, text: body.join("\n") };
 }
 
+const MISE_ACTION = ".github/actions/mise/action.yml";
+
 export function cacheWriteProblemsIn(relative, text) {
   const problems = [];
   const lines = String(text).split(/\r?\n/);
   lines.forEach((line, index) => {
-    const uses = /^\s*(?:-\s+)?uses:\s*["']?([^@\s"']+)@/.exec(line);
+    const uses = /^\s*(?:-\s+)?uses:\s*["']?([^@\s"']+)/.exec(line);
     if (!uses) {
       return;
     }
@@ -867,9 +869,11 @@ export function cacheWriteProblemsIn(relative, text) {
       if (!CACHE_SAVE_GUARD.test(guard)) {
         problems.push(`${where} saves an Actions cache without a develop or save_cache guard`);
       }
-    } else if (action === "jdx/mise-action") {
-      if (!/^\s*cache:\s*false\s*$/m.test(body) && !has("cache_save")) {
-        problems.push(`${where} mise-action saves its cache from pull requests; set cache_save`);
+    } else if (action === "jdx/mise-action" && relative !== MISE_ACTION) {
+      problems.push(`${where} pins its own mise version; use ./${path.posix.dirname(MISE_ACTION)}`);
+    } else if (action === `./${path.posix.dirname(MISE_ACTION)}`) {
+      if (!has("cache_save")) {
+        problems.push(`${where} mise saves its cache from pull requests; set cache_save`);
       }
     } else if (action === "mlugg/setup-zig") {
       if (!has("use-cache")) {

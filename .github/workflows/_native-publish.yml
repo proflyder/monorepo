@@ -77,11 +77,10 @@ jobs:
           name: ${{ inputs.unit }}
           path: ${{ runner.temp }}/artifact
 
-      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b
+      - uses: ./.github/actions/mise
         with:
-          version: 2026.11.4
           install_args: "oras"
-          cache: true
+          cache_save: true
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550

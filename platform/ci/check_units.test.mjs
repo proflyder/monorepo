@@ -778,10 +778,10 @@ test("check_units: pull request runs must not write Actions caches", () => {
     "        with:",
     "          key: k",
     "      - name: mise",
-    "        uses: jdx/mise-action@abc",
+    "        uses: ./.github/actions/mise",
     "        with:",
-    "          cache: true",
-    "      - uses: jdx/mise-action@abc",
+    "          install_args: node",
+    "      - uses: ./.github/actions/mise",
     "        with:",
     "          cache_save: ${{ github.ref == 'refs/heads/develop' }}",
     "      - uses: mlugg/setup-zig@abc",
@@ -796,8 +796,14 @@ test("check_units: pull request runs must not write Actions caches", () => {
   assert.equal(problems.length, 4, problems.join("\n"));
   assert.match(problems[0], /w.yml:4 uses actions\/cache,/);
   assert.match(problems[1], /w.yml:7 saves an Actions cache without/);
-  assert.match(problems[2], /w.yml:14 mise-action/);
+  assert.match(problems[2], /w.yml:14 mise saves its cache/);
   assert.match(problems[3], /w.yml:21 setup-zig/);
+});
+
+test("check_units: only the shared action pins a mise version", () => {
+  const text = "    - uses: jdx/mise-action@abc\n      with:\n        cache_save: false\n";
+  assert.match(checkUnits.cacheWriteProblemsIn("w.yml", text)[0], /pins its own mise version/);
+  assert.deepEqual(checkUnits.cacheWriteProblemsIn(".github/actions/mise/action.yml", text), []);
 });
 
 test("check_units: the real workflows keep PR cache writes off and the gate complete", () => {
