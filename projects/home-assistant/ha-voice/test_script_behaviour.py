@@ -147,6 +147,15 @@ class AlarmRingTests(unittest.TestCase):
                 self.assertFalse(fires("2026-12-23T09:00:00", "other"))
 
 
+class RestoredHelperTests(unittest.TestCase):
+    def test_choices_of_the_owner_survive_a_restart(self):
+        selects = load_yaml(HA / "input_select.yaml")
+        for name, first in (("ricardo_voice_profile", "Личный"), ("music_route", "Spotify Connect")):
+            self.assertNotIn("initial", selects[name])
+            self.assertEqual(selects[name]["options"][0], first)
+        self.assertNotIn("initial", load_yaml(HA / "input_number.yaml")["alarm_volume"])
+
+
 class WatchdogTests(unittest.TestCase):
     def test_the_watchdog_outlasts_the_longest_allowed_speech(self):
         trigger = automation("assist_satellite_responding_watchdog")["trigger"][0]

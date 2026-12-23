@@ -13,13 +13,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 - Problem: HA runs the action before it renders the speech. `KompOff` has just written `komp_off_requested`, so the answer is always «Комп уже выключается.» and the cancel hint is never spoken. `KompOn` within the 60 s delay only sends Wake-on-LAN to a PC that is still running; the scheduled shutdown goes ahead and the PC stays off, although the speech says it is being switched on. The README says that "turn off" then "turn on" turns the PC back on.
 - Fix: Return the result from the action and use `action_response` in the speech. In `switch.komp.turn_on`, call `script.komp_cancel_shutdown` when a shutdown was requested less than 60 s ago. S
 
-## VOI1-11. The voice profile and music route are reset by every HA restart
-
-- P2, bug, size S
-- Where: `HV/input_select.yaml`, `HV/input_number.yaml`, `HV/README.md` (Routing), `HV/schedules_dashboard.yaml` («Голос» view)
-- Problem: `initial: «Личный»` makes HA skip state restore. After a restart in the work profile, free speech goes to the personal instance until someone notices. The README and the dashboard both say the value is restored. `music_route` and `alarm_volume` are reset for the same reason, so an alarm volume changed in HA does not survive a restart.
-- Fix: Remove `initial` from `ricardo_voice_profile`, `music_route` and `alarm_volume`. The first start already takes the first option for selects; set the alarm volume once by hand. S
-
 ## VOI1-12. «Удали заметку» deletes every match and reports success even when nothing matched
 
 - P2, bug, size S

@@ -1206,7 +1206,7 @@ class InputContractTests(unittest.TestCase):
             self.assertNotIn(name, booleans)
         self.assertEqual(numbers["alarm_volume"]["min"], 0.1)
         self.assertEqual(numbers["alarm_volume"]["max"], 1)
-        self.assertEqual(selects["music_route"]["options"], ["Music Assistant", "Spotify Connect"])
+        self.assertEqual(selects["music_route"]["options"], ["Spotify Connect", "Music Assistant"])
         self.assertNotIn("alarm_repeat", selects)
         self.assertEqual(set(dates), {"komp_off_requested"})
         self.assertNotIn("alarm_next", dates)
@@ -1232,7 +1232,6 @@ class VoiceProfileTests(unittest.TestCase):
         selects = yaml.safe_load((HA / "input_select.yaml").read_text())
         profile = selects["ricardo_voice_profile"]
         self.assertEqual(profile["options"], ["Личный", "Рабочий"])
-        self.assertEqual(profile["initial"], "Личный")
         self.assertTrue(profile["name"])
 
     def test_profile_drives_the_station_listening_colour(self):

@@ -384,9 +384,11 @@ Limits:
 ## HA configuration
 
 `input_text.scheduler_endpoint`, `currency_bot_endpoint`, `wakegrant_endpoint`
-and `komp_ssh_target` take `initial: !secret …`, not literals: `input_text`
-is not a restore entity and would fall back to the TEST-NET placeholder after a
-restart. Endpoints are LAN base URLs of the NodePorts without a path or
+and `komp_ssh_target` take `initial: !secret …`, not literals. HA restores a
+helper only when it has no `initial`, so state that must survive a restart (voice
+profile, music route, alarm volume, ring state) must not have one. On a new HA a
+select starts with its first option and a number with its minimum: set the alarm
+volume once. Endpoints are LAN base URLs of the NodePorts without a path or
 trailing slash (scheduler `30098`, wakegrant `30130`). Tokens come only from
 `!secret` bearers, never from speech, templates or docs.
 
