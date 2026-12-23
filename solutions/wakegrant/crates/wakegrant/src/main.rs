@@ -1,4 +1,4 @@
-use anyhow::Context as _;
+use std::process::ExitCode;
 
 fn is_healthcheck() -> bool {
     std::env::args()
@@ -7,15 +7,11 @@ fn is_healthcheck() -> bool {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> anyhow::Result<ExitCode> {
     if is_healthcheck() {
-        return healthcheck().await;
+        let listen = wakegrant::config::Config::load().map(|config| config.listen.to_string());
+        return Ok(home_http::healthcheck(listen).await);
     }
-    wakegrant::app::run().await
-}
-
-async fn healthcheck() -> anyhow::Result<()> {
-    let config = wakegrant::config::Config::load().context("healthcheck: configuration")?;
-    wakegrant::health::probe(&config.healthcheck_url()).await?;
-    Ok(())
+    wakegrant::app::run().await?;
+    Ok(ExitCode::SUCCESS)
 }

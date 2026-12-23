@@ -17,8 +17,8 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tracing::{info, warn};
 use wakegrant_protocol::{
-    Purpose as WirePurpose, claim_mac_message, claim_mac_message_for_purpose, constant_time_equal,
-    grant_mac_message, grant_mac_message_for_purpose, hmac_sha256_b64, is_valid_machine,
+    claim_mac_message, claim_mac_message_for_purpose, constant_time_equal, grant_mac_message,
+    grant_mac_message_for_purpose, hmac_sha256_b64, is_valid_machine,
 };
 
 use crate::config::Keys;
@@ -219,18 +219,11 @@ fn decode<T: DeserializeOwned>(body: &Bytes) -> Option<T> {
     serde_json::from_slice(body).ok()
 }
 
-fn wire_purpose(purpose: Purpose) -> WirePurpose {
-    match purpose {
-        Purpose::Logon => WirePurpose::Logon,
-        Purpose::Unlock => WirePurpose::Unlock,
-    }
-}
-
 fn parse_purpose(value: Option<&str>) -> Result<(Purpose, bool), ()> {
     value.map_or(Ok((Purpose::Logon, false)), |text| {
         Purpose::parse(text)
             .map(|purpose| (purpose, true))
-            .map_err(|_| ())
+            .ok_or(())
     })
 }
 
@@ -353,7 +346,7 @@ async fn handle_claim(
         return error(StatusCode::UNAUTHORIZED);
     }
     let message = if purpose_aware {
-        claim_mac_message_for_purpose(&request.machine, &request.nonce, wire_purpose(purpose))
+        claim_mac_message_for_purpose(&request.machine, &request.nonce, purpose)
     } else {
         claim_mac_message(&request.machine, &request.nonce)
     };
@@ -423,14 +416,14 @@ async fn handle_claim(
 fn granted_mac(machine: &str, nonce: &str, grant_id: &str, purpose: Purpose, key: &[u8]) -> String {
     hmac_sha256_b64(
         key,
-        &grant_mac_message_for_purpose(machine, nonce, true, grant_id, wire_purpose(purpose)),
+        &grant_mac_message_for_purpose(machine, nonce, true, grant_id, purpose),
     )
 }
 
 fn denied_mac(machine: &str, nonce: &str, purpose: Purpose, key: &[u8]) -> String {
     hmac_sha256_b64(
         key,
-        &grant_mac_message_for_purpose(machine, nonce, false, "", wire_purpose(purpose)),
+        &grant_mac_message_for_purpose(machine, nonce, false, "", purpose),
     )
 }
 

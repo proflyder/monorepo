@@ -1,4 +1,3 @@
-use std::net::SocketAddr;
 use std::time::Duration;
 
 use home_config::parse_duration_seconds;
@@ -201,26 +200,6 @@ impl Config {
         }
         Ok(())
     }
-
-    pub fn healthcheck_address(&self) -> Result<SocketAddr, String> {
-        healthcheck_address(&self.listen)
-    }
-}
-
-pub fn healthcheck_address(listen: &str) -> Result<SocketAddr, String> {
-    let Some((host, port)) = listen.rsplit_once(':') else {
-        return Err(format!("invalid listen address: {listen}"));
-    };
-    if port.parse::<u16>().is_err() {
-        return Err(format!("invalid listen address: {listen}"));
-    }
-    let host = match host.trim() {
-        "" | "0.0.0.0" | "[::]" | "::" => "127.0.0.1".to_owned(),
-        other => other.to_owned(),
-    };
-    format!("{host}:{port}")
-        .parse()
-        .map_err(|_| format!("invalid listen address: {listen}"))
 }
 
 fn ice_config(
@@ -469,22 +448,5 @@ mod tests {
         )
         .expect_err("invalid id");
         assert!(error.to_string().contains("INTERCOM_PHONE_ENDPOINT_ID"));
-    }
-
-    #[test]
-    fn healthcheck_address_uses_loopback() {
-        for (input, want) in [
-            ("127.0.0.1:8099", "127.0.0.1:8099"),
-            ("0.0.0.0:8099", "127.0.0.1:8099"),
-            (":8099", "127.0.0.1:8099"),
-            ("[::]:8099", "127.0.0.1:8099"),
-        ] {
-            assert_eq!(
-                healthcheck_address(input).expect(input).to_string(),
-                want,
-                "{input}"
-            );
-        }
-        assert!(healthcheck_address("not-an-address").is_err());
     }
 }

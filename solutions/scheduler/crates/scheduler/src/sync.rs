@@ -72,7 +72,7 @@ impl std::fmt::Debug for PushSync {
 
 impl PushSync {
     pub fn new(base_url: &str, token: Token) -> Result<Self, String> {
-        let _already_installed = rustls::crypto::ring::default_provider().install_default();
+        home_tls::install_crypto_provider();
         let client = reqwest::Client::builder()
             .timeout(TIMEOUT)
             .build()

@@ -15,16 +15,14 @@ pub async fn run_healthcheck() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let address = match config.healthcheck_address() {
+    let address = match home_http::loopback_url(&config.listen) {
         Ok(address) => address,
         Err(error) => {
             eprintln!("healthcheck: {error}");
             return ExitCode::FAILURE;
         }
     };
-    if let Err(error) =
-        check_ready(&format!("http://{address}"), config.service_token.expose()).await
-    {
+    if let Err(error) = check_ready(&address, config.service_token.expose()).await {
         eprintln!("healthcheck: {error}");
         return ExitCode::FAILURE;
     }
@@ -39,14 +37,14 @@ pub async fn run_status() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let address = match config.healthcheck_address() {
+    let address = match home_http::loopback_url(&config.listen) {
         Ok(address) => address,
         Err(error) => {
             eprintln!("status: {error}");
             return ExitCode::FAILURE;
         }
     };
-    match get_status_body(&format!("http://{address}"), config.service_token.expose()).await {
+    match get_status_body(&address, config.service_token.expose()).await {
         Ok(body) => {
             print!("{body}");
             ExitCode::SUCCESS
@@ -98,7 +96,7 @@ pub async fn check_ready(base_url: &str, token: &str) -> Result<(), String> {
 }
 
 fn client() -> Result<reqwest::Client, String> {
-    let _already_installed = rustls::crypto::ring::default_provider().install_default();
+    home_tls::install_crypto_provider();
     reqwest::Client::builder()
         .timeout(TIMEOUT)
         .build()

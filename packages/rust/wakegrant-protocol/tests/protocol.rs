@@ -1,12 +1,26 @@
 use std::fmt::Write as _;
 
 use wakegrant_protocol::{
-    ClaimOutcome, Purpose, b64_decode, b64_encode, challenge_request_json, claim_mac_message,
-    claim_mac_message_for_purpose, claim_request_json, claim_request_json_for_purpose,
+    ClaimOutcome, ClaimResult, Purpose, b64_decode, b64_encode, challenge_request_json,
+    claim_mac_message, claim_mac_message_for_purpose, claim_request_json_for_purpose,
     constant_time_equal, grant_mac_message, grant_mac_message_for_purpose, hmac_sha256_b64,
-    parse_challenge_response, parse_secret_json, verify_claim_response,
-    verify_claim_response_for_purpose,
+    parse_challenge_response, parse_secret_json, verify_claim_response_for_purpose,
 };
+
+fn verify_logon(body: &str, key: &[u8], machine: &str, nonce: &str) -> ClaimResult {
+    verify_claim_response_for_purpose(body, key, machine, nonce, Purpose::Logon)
+}
+
+fn logon_mac(vector: &TestVector, granted: bool, grant_id: &str) -> String {
+    let message = grant_mac_message_for_purpose(
+        vector.machine,
+        vector.nonce,
+        granted,
+        grant_id,
+        Purpose::Logon,
+    );
+    hmac_sha256_b64(&vector.key, &message)
+}
 
 fn byte_range(first: u8, last: u8) -> Vec<u8> {
     (first..=last).collect()
@@ -78,8 +92,9 @@ fn protocol_vectors() {
         "I6ClmYKmmfO6wodeKXOobAtJj/SgQ7C/ieNumDYrj1Y="
     );
 
-    let granted_mac = "UAADAs7pUxn/EN42woIH5K0qrH2YB+bd1SYZVKP//FI=";
-    let granted = verify_claim_response(
+    let denied_mac = logon_mac(&vector, false, "");
+    let granted_mac = &logon_mac(&vector, true, vector.grant_id);
+    let granted = verify_logon(
         &make_claim_body(true, vector.grant_id, granted_mac),
         &vector.key,
         vector.machine,
@@ -88,8 +103,8 @@ fn protocol_vectors() {
     assert_eq!(granted.outcome, ClaimOutcome::Granted);
     assert_eq!(granted.grant_id, vector.grant_id);
 
-    let denied = verify_claim_response(
-        &make_claim_body(false, "", "I6ClmYKmmfO6wodeKXOobAtJj/SgQ7C/ieNumDYrj1Y="),
+    let denied = verify_logon(
+        &make_claim_body(false, "", &denied_mac),
         &vector.key,
         vector.machine,
         vector.nonce,
@@ -98,12 +113,8 @@ fn protocol_vectors() {
     assert!(denied.grant_id.is_empty());
 
     assert_eq!(
-        verify_claim_response(
-            &make_claim_body(
-                true,
-                vector.grant_id,
-                "I6ClmYKmmfO6wodeKXOobAtJj/SgQ7C/ieNumDYrj1Y="
-            ),
+        verify_logon(
+            &make_claim_body(true, vector.grant_id, &denied_mac),
             &vector.key,
             vector.machine,
             vector.nonce,
@@ -113,7 +124,7 @@ fn protocol_vectors() {
     );
 
     assert_eq!(
-        verify_claim_response(
+        verify_logon(
             &make_claim_body(false, "", granted_mac),
             &vector.key,
             vector.machine,
@@ -124,7 +135,7 @@ fn protocol_vectors() {
     );
 
     assert_eq!(
-        verify_claim_response(
+        verify_logon(
             &make_claim_body(true, vector.grant_id, granted_mac),
             &vector.key,
             vector.machine,
@@ -134,7 +145,7 @@ fn protocol_vectors() {
         ClaimOutcome::InvalidMac
     );
     assert_eq!(
-        verify_claim_response(
+        verify_logon(
             &make_claim_body(true, vector.grant_id, granted_mac),
             &vector.key,
             "other",
@@ -146,7 +157,7 @@ fn protocol_vectors() {
     let mut other_key = vector.key.clone();
     other_key[0] ^= 0x01;
     assert_eq!(
-        verify_claim_response(
+        verify_logon(
             &make_claim_body(true, vector.grant_id, granted_mac),
             &other_key,
             vector.machine,
@@ -156,7 +167,7 @@ fn protocol_vectors() {
         ClaimOutcome::InvalidMac
     );
     assert_eq!(
-        verify_claim_response(
+        verify_logon(
             &make_claim_body(true, "00000000-0000-4000-8000-000000000002", granted_mac),
             &vector.key,
             vector.machine,
@@ -417,7 +428,7 @@ fn claim_parsing_rejections() {
         ),
     ];
     for (body, expected) in cases {
-        let result = verify_claim_response(&body, &vector.key, vector.machine, vector.nonce);
+        let result = verify_logon(&body, &vector.key, vector.machine, vector.nonce);
         assert_eq!(result.outcome, expected, "body: {body}");
         assert!(!result.detail.is_empty());
     }
@@ -426,10 +437,6 @@ fn claim_parsing_rejections() {
 #[test]
 fn request_bodies() {
     assert_eq!(challenge_request_json("komp"), "{\"machine\":\"komp\"}");
-    let claim = claim_request_json("komp", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=");
-    assert!(claim.contains("\"machine\":\"komp\""));
-    assert!(claim.contains("\"nonce\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\""));
-    assert!(claim.contains("\"mac\":\"\""));
 }
 
 #[test]
@@ -476,8 +483,8 @@ fn response_unknown_fields_are_ignored() {
     assert_eq!(challenge.nonce, vector.nonce);
     assert_eq!(challenge.expires_in, 60);
 
-    let granted_mac = "UAADAs7pUxn/EN42woIH5K0qrH2YB+bd1SYZVKP//FI=";
-    let claim = verify_claim_response(
+    let granted_mac = &logon_mac(&vector, true, vector.grant_id);
+    let claim = verify_logon(
         &format!(
             "{{\"granted\":true,\"grantId\":\"{}\",\"mac\":\"{granted_mac}\",\"extra\":1,\"serverVersion\":\"x\"}}",
             vector.grant_id

@@ -2,7 +2,6 @@ mod clock;
 mod grant;
 mod limiter;
 mod nonce;
-mod purpose;
 mod waiter;
 
 pub use clock::{Clock, SystemClock};
@@ -12,5 +11,5 @@ pub use grant::{
 };
 pub use limiter::{RATE_WINDOW, REQUEST_LIMIT, RateLimiter};
 pub use nonce::{NONCE_TTL, NonceStore};
-pub use purpose::{Purpose, PurposeError};
 pub use waiter::{Waiter, Waiters};
+pub use wakegrant_protocol::Purpose;

@@ -18,7 +18,7 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
 | `home-linux` | errno text without `(os error N)`, sysfs, the station kernel ABI (fb, i2c, evdev, tty) over `rustix` |
 | `home-secret` | `Secret`/`Token` (zeroize, no value in `Debug`, constant-time compare); file tokens are unix only; `load` reads `NAME_FILE` or `NAME`, and a set file wins |
 | `home-app-auth` | app module catalogue, sha256 token snapshot ([README](home-app-auth/README.md)) |
-| `home-http` | axum bearer auth, `healthz`, limits, graceful `serve` |
+| `home-http` | axum bearer auth, `healthz` and its `-healthcheck` probe, limits, graceful `serve` |
 | `home-config` | `clap` + env: secret from `NAME_FILE`/`NAME`, value bounds |
 | `home-sqlite` | `rusqlite` behind a single-writer thread, WAL, migrations via `schema_meta` |
 | `home-contracttest` | golden fixture runner for HTTP contracts ([README](home-contracttest/README.md)) |

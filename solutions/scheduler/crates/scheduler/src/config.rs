@@ -1,4 +1,3 @@
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -234,26 +233,6 @@ impl Config {
         }
         Ok(())
     }
-
-    pub fn healthcheck_address(&self) -> Result<SocketAddr, String> {
-        healthcheck_address(&self.listen)
-    }
-}
-
-pub fn healthcheck_address(listen: &str) -> Result<SocketAddr, String> {
-    let Some((host, port)) = listen.rsplit_once(':') else {
-        return Err(format!("invalid listen address: {listen}"));
-    };
-    if port.parse::<u16>().is_err() {
-        return Err(format!("invalid listen address: {listen}"));
-    }
-    let host = match host.trim() {
-        "" | "0.0.0.0" | "[::]" | "::" => "127.0.0.1".to_owned(),
-        other => other.to_owned(),
-    };
-    format!("{host}:{port}")
-        .parse()
-        .map_err(|_| format!("invalid listen address: {listen}"))
 }
 
 fn load_token(
@@ -546,22 +525,5 @@ mod tests {
                 "accepted {values:?}"
             );
         }
-    }
-
-    #[test]
-    fn healthcheck_address_uses_loopback() {
-        for (input, want) in [
-            ("127.0.0.1:8098", "127.0.0.1:8098"),
-            ("0.0.0.0:8098", "127.0.0.1:8098"),
-            (":8098", "127.0.0.1:8098"),
-            ("[::]:8098", "127.0.0.1:8098"),
-        ] {
-            assert_eq!(
-                healthcheck_address(input).expect(input).to_string(),
-                want,
-                "{input}"
-            );
-        }
-        assert!(healthcheck_address("not-an-address").is_err());
     }
 }
