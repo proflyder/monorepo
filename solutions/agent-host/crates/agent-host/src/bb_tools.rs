@@ -45,7 +45,6 @@ impl SshBridge {
                 command: "bb-dispatch".to_owned(),
                 timeout: Some(Duration::from_secs(config.timeout_s)),
                 max_answer_bytes: Some(1 << 20),
-                max_stderr_bytes: None,
             }),
         })
     }

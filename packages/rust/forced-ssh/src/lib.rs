@@ -15,7 +15,6 @@ use sha1::Sha1;
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
 pub const DEFAULT_MAX_ANSWER_BYTES: usize = 1 << 20;
-pub const DEFAULT_MAX_STDERR_BYTES: usize = 4 << 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorClass {
@@ -111,7 +110,6 @@ pub struct Options {
     pub command: String,
     pub timeout: Option<Duration>,
     pub max_answer_bytes: Option<usize>,
-    pub max_stderr_bytes: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -216,19 +214,11 @@ impl SshRunner {
             .options
             .max_answer_bytes
             .unwrap_or(DEFAULT_MAX_ANSWER_BYTES);
-        let max_stderr = self
-            .options
-            .max_stderr_bytes
-            .unwrap_or(DEFAULT_MAX_STDERR_BYTES);
         let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
         let mut exit_code = None;
         while let Some(message) = channel.wait().await {
             match message {
                 ChannelMsg::Data { data } => extend_limited(&mut stdout, &data, max_answer),
-                ChannelMsg::ExtendedData { data, ext: 1 } => {
-                    extend_limited(&mut stderr, &data, max_stderr);
-                }
                 ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
                 ChannelMsg::Close => break,
                 _ => {}
@@ -237,7 +227,6 @@ impl SshRunner {
         let _ = session
             .disconnect(Disconnect::ByApplication, "", "English")
             .await;
-        drop(stderr);
         Ok(Answer { stdout, exit_code })
     }
 }
@@ -774,7 +763,6 @@ mod tests {
             command: command.to_owned(),
             timeout: Some(timeout),
             max_answer_bytes: None,
-            max_stderr_bytes: None,
         }
     }
 
@@ -832,7 +820,6 @@ mod tests {
             command: "agent".to_owned(),
             timeout: Some(Duration::from_secs(5)),
             max_answer_bytes: None,
-            max_stderr_bytes: None,
         });
         let error = runner.run(b"{}").await.expect_err("host key mismatch");
         assert_eq!(error.class(), ErrorClass::HostKey);
