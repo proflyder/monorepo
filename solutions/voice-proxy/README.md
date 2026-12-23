@@ -46,7 +46,8 @@ boundary. The default bind is loopback.
   HTTP response.
 * **Buffered.** `choices[].message.content` of a `200` reply is sanitised;
   everything else is relayed unchanged.
-* **Timeouts.** 180 s per upstream request. Responses are close-delimited
+* **Timeouts.** 180 s to the first byte and between two chunks of a stream; the
+  timer restarts with every chunk, so a slow stream has no total limit. Responses are close-delimited
   (`Connection: close`), and SSE frames are flushed one at a time so Piper can
   start on the first sentence.
 * **Client disconnect** cancels the upstream request context, so a closed HA
