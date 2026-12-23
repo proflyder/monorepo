@@ -32,13 +32,6 @@ Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/sr
 - Problem: Cancelling or deleting all alarms, or cancelling all timers, says everything was done if at least one call succeeded. If two of three alarms fail, the owner hears that all are off and one still rings.
 - Fix: compare the count with the total and name the ones left. S.
 
-## SRV4-15. Telegram reports can be cut inside an HTML entity
-
-- P3, bug, size S
-- Where: `packages/rust/home-telegram/src/lib.rs:397` (`split`)
-- Problem: Text is escaped first and split later. When a single line is longer than the limit, the cut can land inside `&amp;`. The parts then contain broken HTML, so the message shows debris or Telegram refuses it, and the rest of the report is not sent.
-- Fix: split the raw text and escape each part, counting escaped length. S.
-
 ## SRV4-18. A server error with a body over the logging cap is returned broken
 
 - P3, bug, size S
