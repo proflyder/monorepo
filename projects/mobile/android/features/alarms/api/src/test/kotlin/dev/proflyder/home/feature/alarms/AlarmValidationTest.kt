@@ -78,10 +78,6 @@ class AlarmValidationTest {
     }
 
     @Test
-    fun rejectsUnknownTimezone() {
-    }
-
-    @Test
     fun aOneShotTimeThatPassedTodayIsRejectedOnlyWhileEnabled() {
         val past = draft(repeat = RepeatKind.ONCE, onceDate = now.toLocalDate(), hour = 14, minute = 20)
         assertEquals(Field.DATE, fieldOf(past))
