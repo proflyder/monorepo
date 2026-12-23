@@ -91,10 +91,12 @@ sh_test(
     size = "small",
     srcs = ["test/jni_test.sh"],
     args = [
+        "$(rootpath src/main/java/app/bulb/Motion.kt)",
         "$(rootpath :jni_arm64_copy)",
         "$(rootpath :jni_x86_64_copy)",
     ],
     data = [
+        "src/main/java/app/bulb/Motion.kt",
         ":jni_arm64_copy",
         ":jni_x86_64_copy",
     ],
@@ -111,6 +113,12 @@ sh_test(
     name = "apk_test",
     size = "small",
     srcs = ["test/apk_test.sh"],
-    args = ["$(location :fixture_apk.apk)"],
-    data = [":fixture_apk.apk"],
+    args = [
+        "$(rootpath :fixture_apk.apk)",
+        "$(rootpaths :glsl)",
+    ],
+    data = [
+        ":fixture_apk.apk",
+        ":glsl",
+    ],
 )
