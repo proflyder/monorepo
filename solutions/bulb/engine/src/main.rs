@@ -96,6 +96,15 @@ fn load(path: Option<PathBuf>) -> anyhow::Result<Config> {
     bulb_engine::registry().load(&config_path(path)?)
 }
 
+#[cfg(any(windows, target_os = "macos", test))]
+fn lock_task(path: &std::path::Path, no_lockscreen: bool) -> anyhow::Result<(u32, bool)> {
+    let config = bulb_engine::registry().load(path)?;
+    Ok((
+        config.lockscreen.minutes,
+        config.lockscreen.enabled && !no_lockscreen,
+    ))
+}
+
 fn station_source(config: &Config) -> Box<dyn AudioSource> {
     station::target(&config.audio.station, &config.server.url, config.token()).map_or_else(
         || Box::new(Silent) as Box<dyn AudioSource>,
@@ -329,12 +338,8 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
         #[cfg(any(windows, target_os = "macos"))]
         Command::Install { no_lockscreen } => {
             let path = config_path(config_arg)?;
-            let config = Config::load(&path).unwrap_or_default();
-            install::platform::install(
-                &path,
-                config.lockscreen.minutes,
-                config.lockscreen.enabled && !no_lockscreen,
-            )
+            let (minutes, lock_screen) = lock_task(&path, no_lockscreen)?;
+            install::platform::install(&path, minutes, lock_screen)
         }
         #[cfg(any(windows, target_os = "macos"))]
         Command::Uninstall => install::platform::uninstall(),
@@ -411,6 +416,22 @@ fn dispatch(config_arg: Option<PathBuf>, command: Command) -> anyhow::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_refuses_a_broken_config_and_accepts_a_missing_one() {
+        let path = std::env::temp_dir().join(format!("bulb-install-{}.toml", std::process::id()));
+        std::fs::remove_file(&path).ok();
+        let defaults = Config::default().lockscreen;
+        assert_eq!(
+            lock_task(&path, false).unwrap(),
+            (defaults.minutes, defaults.enabled)
+        );
+        assert!(!lock_task(&path, true).unwrap().1);
+        std::fs::write(&path, "[lockscreen]\nminuts = 5\n").unwrap();
+        let broken = lock_task(&path, false);
+        std::fs::remove_file(&path).ok();
+        assert!(broken.is_err());
+    }
 
     #[test]
     fn the_scheduled_command_line_runs_a_supervised_wallpaper() {

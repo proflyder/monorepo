@@ -208,6 +208,15 @@ pub fn installed_saver(home: &Path) -> PathBuf {
     home.join("Library/Screen Savers").join(SAVER_BUNDLE)
 }
 
+pub fn uninstall_result(left: &[String]) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        left.is_empty(),
+        "uninstall left something behind:\n{}",
+        left.join("\n")
+    );
+    Ok(())
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 fn run(cmd: &str, args: &[&std::ffi::OsStr]) -> anyhow::Result<()> {
     let out = std::process::Command::new(cmd).args(args).output()?;
@@ -421,6 +430,37 @@ pub mod platform {
         result
     }
 
+    fn remove_task(name: &str) -> anyhow::Result<()> {
+        let known = std::process::Command::new("schtasks.exe")
+            .args(["/Query", "/TN", name])
+            .output()?
+            .status
+            .success();
+        if !known {
+            return Ok(());
+        }
+        run(
+            "schtasks.exe",
+            &[
+                OsStr::new("/Delete"),
+                OsStr::new("/F"),
+                OsStr::new("/TN"),
+                OsStr::new(name),
+            ],
+        )
+    }
+
+    fn remove_folder(dir: &Path) -> std::io::Result<()> {
+        retry(
+            RENAME_ATTEMPTS,
+            RENAME_PAUSE,
+            || match std::fs::remove_dir_all(dir) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                other => other,
+            },
+        )
+    }
+
     pub fn install(config: &Path, lock_minutes: u32, lock_screen: bool) -> anyhow::Result<()> {
         let dir = install_dir()?;
         std::fs::create_dir_all(&dir)?;
@@ -464,6 +504,8 @@ pub mod platform {
                     time_limit: "PT5M",
                 }),
             )?;
+        } else {
+            remove_task(LOCKSCREEN_TASK)?;
         }
         run(
             "schtasks.exe",
@@ -478,28 +520,22 @@ pub mod platform {
     }
 
     pub fn uninstall() -> anyhow::Result<()> {
-        for name in [WALLPAPER_TASK, LOCKSCREEN_TASK] {
-            run(
-                "schtasks.exe",
-                &[OsStr::new("/End"), OsStr::new("/TN"), OsStr::new(name)],
-            )
-            .ok();
-            run(
-                "schtasks.exe",
-                &[
-                    OsStr::new("/Delete"),
-                    OsStr::new("/F"),
-                    OsStr::new("/TN"),
-                    OsStr::new(name),
-                ],
-            )
-            .ok();
-        }
         let dir = install_dir()?;
         let current = std::env::current_exe()?;
-        if !current.starts_with(&dir) {
-            std::fs::remove_dir_all(&dir).ok();
+        let mut left: Vec<String> = [WALLPAPER_TASK, LOCKSCREEN_TASK]
+            .iter()
+            .filter_map(|name| Some(format!("task {name}: {:#}", remove_task(name).err()?)))
+            .collect();
+        stop_installed(&dir.join("bulb-engine.exe"));
+        if current.starts_with(&dir) {
+            left.push(format!(
+                "{}: this program runs from it, delete the folder by hand",
+                dir.display()
+            ));
+        } else if let Err(e) = remove_folder(&dir) {
+            left.push(format!("{}: {e}", dir.display()));
         }
+        uninstall_result(&left)?;
         crate::logfile::say("uninstalled; the config stays in place");
         Ok(())
     }
@@ -719,6 +755,14 @@ mod tests {
             Some(PathBuf::from("/Applications/Bulb.app"))
         );
         assert_eq!(app_bundle(Path::new("/usr/local/bin/bulb-engine")), None);
+    }
+
+    #[test]
+    fn uninstall_fails_when_something_stays() {
+        assert!(uninstall_result(&[]).is_ok());
+        let left = ["Bulb: access denied".to_owned()];
+        let error = uninstall_result(&left).unwrap_err().to_string();
+        assert!(error.contains("Bulb: access denied"));
     }
 
     #[test]

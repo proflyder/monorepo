@@ -4,27 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths are relative to `solutions/bulb/` unless they start with another top-level directory.
 
-## APP1-11. Windows `install` does not remove the lock screen task when it is turned off
-
-- P3, bug, size S
-- Where: `engine/core/src/install.rs:463`, `engine/src/main.rs:144`
-- Problem: with `lockscreen.enabled = false` or `--no-lockscreen`, `install` skips registering the task but leaves one from an earlier install. `lock_once` does not look at `lockscreen.enabled`, so the old task keeps replacing the lock screen image.
-- Fix: delete the task in the `else` branch. S
-
-## APP1-12. `install` ignores a broken config and reports success
-
-- P3, bug, size S
-- Where: `engine/src/main.rs:329`
-- Problem: `Config::load(&path).unwrap_or_default()` hides a parse error. With a typo in `engine.toml` (unknown keys are errors) the tasks are registered from default values. The wallpaper then fails on the same file at every start, and the task retries each minute.
-- Fix: use defaults only when the file does not exist and return any other error. S
-
-## APP1-13. Windows `uninstall` can leave the program on disk and still say "uninstalled"
-
-- P3, bug, size S
-- Where: `engine/core/src/install.rs:492`
-- Problem: it sends `/End` and deletes the folder at once, without `stop_installed`, which waits for the processes and kills leftovers. A running exe cannot be deleted, and the error is dropped by `.ok()`. After a self-update the process is no longer the one the task started, so `/End` may not stop it. When run from the installed exe, the only copy most users have, deletion is skipped without a message.
-- Fix: call `stop_installed`, report what could not be removed, and tell the user to delete the folder when running from it. S
-
 ## APP1-14. HUD connection errors are never written to the log
 
 - P3, bug, size S
