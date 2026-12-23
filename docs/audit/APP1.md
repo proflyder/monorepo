@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths are relative to `solutions/bulb/` unless they start with another top-level directory.
 
-## APP1-09. A healthy release can be rolled back and rejected forever after three short runs
-
-- P3, bug, size S
-- Where: `engine/core/src/update.rs:16`, `engine/core/src/update.rs:178`, `engine/core/src/update.rs:605`
-- Problem: probation counts starts, not failures. If the PC is rebooted, or the user signs out, before ten minutes of uptime on three runs in a row after an update, the next start restores the old exe and writes the version to `rejected.json`. That version is never installed again.
-- Fix: write a clean-exit mark on session end or an orderly stop and do not count that start. S
-
 ## APP1-11. Windows `install` does not remove the lock screen task when it is turned off
 
 - P3, bug, size S

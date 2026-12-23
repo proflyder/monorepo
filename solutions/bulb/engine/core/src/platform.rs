@@ -28,6 +28,39 @@ pub fn attach_console() {
 pub const fn attach_console() {}
 
 #[cfg(windows)]
+#[must_use]
+pub fn logon_session() -> Option<u64> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{
+        GetTokenInformation, TOKEN_QUERY, TOKEN_STATISTICS, TokenStatistics,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut token = HANDLE::default();
+    let mut stats = TOKEN_STATISTICS::default();
+    let mut size = size_of::<TOKEN_STATISTICS>() as u32;
+    unsafe {
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token).ok()?;
+        let got = GetTokenInformation(
+            token,
+            TokenStatistics,
+            Some((&raw mut stats).cast()),
+            size,
+            &raw mut size,
+        );
+        CloseHandle(token).ok();
+        got.ok()?;
+    }
+    let id = stats.AuthenticationId;
+    Some(u64::from(id.HighPart.cast_unsigned()) << 32 | u64::from(id.LowPart))
+}
+
+#[cfg(not(windows))]
+#[must_use]
+pub const fn logon_session() -> Option<u64> {
+    None
+}
+
+#[cfg(windows)]
 pub fn system_audio(_: crate::audio::permission::Ask) -> Result<Box<dyn AudioSource>, String> {
     Ok(Box::new(crate::audio::wasapi::LoopbackSource::spawn()))
 }

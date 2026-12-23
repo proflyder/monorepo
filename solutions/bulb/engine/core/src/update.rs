@@ -141,6 +141,8 @@ pub struct Probation {
     pub version: String,
     pub previous: Option<Installed>,
     pub starts: u32,
+    #[serde(default)]
+    pub session: Option<u64>,
 }
 
 #[must_use]
@@ -170,12 +172,16 @@ pub enum RunStart {
     RolledBack(String),
 }
 
-pub fn begin_run(target: &Path) -> anyhow::Result<RunStart> {
+pub fn begin_run(target: &Path, session: Option<u64>) -> anyhow::Result<RunStart> {
     std::fs::remove_file(bad_path(target)).ok();
     let Some(mut probation) = read_probation(target) else {
         std::fs::remove_file(old_path(target)).ok();
         return Ok(RunStart::Stable);
     };
+    if probation.session != session {
+        probation.session = session;
+        probation.starts = 0;
+    }
     probation.starts += 1;
     if probation.starts <= MAX_PROBATION_STARTS || !old_path(target).exists() {
         std::fs::write(
@@ -281,6 +287,7 @@ pub fn swap(target: &Path, bytes: &[u8], installed: &Installed) -> anyhow::Resul
             version: installed.version.clone(),
             previous,
             starts: 0,
+            session: None,
         };
         std::fs::write(
             probation_path(target),
@@ -608,7 +615,7 @@ pub fn spawn_auto(hours: u32, logon_provider: bool, how: Restart) {
     let Ok(target) = std::env::current_exe() else {
         return;
     };
-    match begin_run(&target) {
+    match begin_run(&target, crate::platform::logon_session()) {
         Ok(RunStart::RolledBack(version)) => {
             crate::logfile::error(&format!(
                 "engine {version} did not stay up; rolled back to the previous binary"
@@ -660,6 +667,8 @@ pub fn spawn_auto(hours: u32, logon_provider: bool, how: Restart) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SESSION: Option<u64> = Some(7);
 
     fn tags(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
@@ -838,18 +847,38 @@ mod tests {
             Some(previous.clone())
         );
         for start in 1..=MAX_PROBATION_STARTS {
-            assert_eq!(begin_run(&target).unwrap(), RunStart::Probation(start));
+            assert_eq!(begin_run(&target, SESSION).unwrap(), RunStart::Probation(start));
         }
         assert_eq!(
-            begin_run(&target).unwrap(),
+            begin_run(&target, SESSION).unwrap(),
             RunStart::RolledBack("0.1.7".to_owned())
         );
         assert_eq!(std::fs::read(&target).unwrap(), b"good");
         assert_eq!(read_installed(&target), Some(previous));
         assert_eq!(read_rejected(&target).as_deref(), Some("0.1.7"));
         assert!(read_probation(&target).is_none());
-        assert_eq!(begin_run(&target).unwrap(), RunStart::Stable);
+        assert_eq!(begin_run(&target, SESSION).unwrap(), RunStart::Stable);
         assert!(!bad_path(&target).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn short_runs_in_separate_logon_sessions_are_not_a_crash_loop() {
+        let (dir, target) = scratch("sessions");
+        record(&target, "0.1.6", b"good");
+        let next = Installed {
+            version: "0.1.7".to_owned(),
+            sha256: sha256_hex(b"fine"),
+        };
+        swap(&target, b"fine", &next).unwrap();
+        for session in 1..=2 * u64::from(MAX_PROBATION_STARTS) {
+            assert_eq!(
+                begin_run(&target, Some(session)).unwrap(),
+                RunStart::Probation(1)
+            );
+        }
+        assert_eq!(std::fs::read(&target).unwrap(), b"fine");
+        assert_eq!(read_rejected(&target), None);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -862,11 +891,11 @@ mod tests {
             sha256: sha256_hex(b"fine"),
         };
         swap(&target, b"fine", &next).unwrap();
-        assert_eq!(begin_run(&target).unwrap(), RunStart::Probation(1));
+        assert_eq!(begin_run(&target, SESSION).unwrap(), RunStart::Probation(1));
         assert!(old_path(&target).exists());
         confirm_healthy(&target);
         assert!(!old_path(&target).exists());
-        assert_eq!(begin_run(&target).unwrap(), RunStart::Stable);
+        assert_eq!(begin_run(&target, SESSION).unwrap(), RunStart::Stable);
         assert_eq!(std::fs::read(&target).unwrap(), b"fine");
         std::fs::remove_dir_all(&dir).ok();
     }
