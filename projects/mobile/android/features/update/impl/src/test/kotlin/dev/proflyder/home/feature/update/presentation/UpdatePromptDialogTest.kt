@@ -1,18 +1,24 @@
 package dev.proflyder.home.feature.update.presentation
 
 import android.os.Looper
+import android.view.LayoutInflater
+import android.view.View
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.view.ContextThemeWrapper
 import dev.proflyder.home.feature.update.AvailableUpdate
 import dev.proflyder.home.feature.update.UpdateCenter
 import dev.proflyder.home.feature.update.UpdatePhase
 import dev.proflyder.home.feature.update.UpdateState
+import dev.proflyder.home.feature.update.impl.databinding.DialogUpdatePromptBinding
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
@@ -59,5 +65,22 @@ class UpdatePromptDialogTest {
         dialog.render(center.state.value)
 
         assertFalse(shown.isShowing)
+    }
+
+    @Test
+    fun aFinalStateHidesTheEarlierProgressText() {
+        val center = FakeCenter()
+        val context = ContextThemeWrapper(
+            RuntimeEnvironment.getApplication(),
+            com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar,
+        )
+        val binding = DialogUpdatePromptBinding.inflate(LayoutInflater.from(context))
+        val content = UpdatePromptContent(context, binding, center)
+        content.render(center.state.value)
+        assertEquals(View.VISIBLE, binding.updateStatus.visibility)
+
+        content.render(center.state.value.copy(phase = UpdatePhase.UP_TO_DATE))
+
+        assertEquals(View.GONE, binding.updateStatus.visibility)
     }
 }
