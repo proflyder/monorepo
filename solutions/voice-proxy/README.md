@@ -34,7 +34,8 @@ boundary. The default bind is loopback.
   `platform/deploy-rs` and the live HA e2e) is forwarded with
   `x-agent-host-probe: ha-smoke`. agent-host then runs a real turn in a
   throwaway session instead of the pinned speaker session, so the smoke does
-  not land in the owner's voice history. Changing the smoke text means
+  not land in the owner's voice history. The phrase skips the voice router, so
+  agent mode cannot send it to the active bb thread either. Changing the smoke text means
   changing all three.
 * **Streaming.** Only `content` deltas and the `assistant` role are forwarded;
   the chunk fields `id`, `object`, `created`, `model` are whitelisted;
@@ -297,7 +298,8 @@ token sources are injected, so the domain is deterministic in tests.
 `Queue` (idle station + profile) and a `Handler` (stale/empty/announce).
 
 The cancel phrases are the exact ones registered by the HA custom_sentences
-`StationCancel` intent; the guard must never become fuzzy matching.
+`StationCancel` intent; `test_voice_routing_contract.py` in
+`projects/home-assistant/deploy` compares the two lists. The guard must never become fuzzy matching.
 
 ## Tests
 

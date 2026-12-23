@@ -6,20 +6,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 `CS` = `solutions/ha-config-sync/crates/ha-config-sync/src`. Home Assistant (HA) source was read at tag 2026.10.4;
 `docs/STATE.md` names 2026.11.0 as the running version.
 
-## VOI1-17. The deploy smoke phrase can reach the owner's active bb thread
-
-- P3, bug, size S
-- Where: `VP/api.rs:192-217`, `solutions/mcp-gateway/crates/mcp-gateway/src/voice.rs:335-353`
-- Problem: The probe flag only adds an upstream header. Before that, the phrase is routed like any other. With agent mode on in the personal profile, a deploy sends the smoke text to the active thread and the speaker later announces the reply. The README promises that the smoke does not reach the owner's voice history.
-- Fix: Skip `router.route()` for a probe and use the default target; add a test with a router. S
-
-## VOI1-18. «Забей» and «проехали» do not cancel a follow-up
-
-- P3, bug, size S
-- Where: `VP/domain/cancel.rs:5-15`, `HV/custom_sentences/ru/station_control.yaml` (`StationCancel`)
-- Problem: HA knows 11 cancel phrases and voice-proxy 9. In a follow-up HA bypasses local intents, so these two go to the assistant as a normal request.
-- Fix: Add both phrases, and a test that compares the proxy list with the YAML. S
-
 ## VOI1-20. The HAOS agent leaves staging directories and can name the wrong file
 
 - P3, bug, size S
