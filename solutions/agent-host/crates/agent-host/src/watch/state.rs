@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const MAX_SEEN: usize = 5000;
 const MAX_REMEMBERED: usize = 300;
@@ -100,6 +101,8 @@ pub struct Item {
 pub struct Problem {
     #[serde(default, deserialize_with = "text_field")]
     pub kind: String,
+    #[serde(default, deserialize_with = "text_field")]
+    pub source: String,
     #[serde(default, deserialize_with = "text_field")]
     pub detail: String,
 }
@@ -251,15 +254,15 @@ impl WatchState {
             .or_else(|| self.last_run.max(self.last_tick))
     }
 
-    #[must_use]
-    pub fn load(path: &Path) -> Self {
-        std::fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    fn load(path: &Path) -> std::io::Result<Self> {
+        match std::fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error),
+        }
     }
 
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+    fn save(&self, path: &Path) -> std::io::Result<()> {
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
         let temporary = path.with_extension("json.tmp");
         std::fs::write(&temporary, bytes)?;
@@ -311,6 +314,14 @@ impl WatchState {
         }
     }
 
+    pub fn update(&mut self, item: Item, card: Option<i64>) {
+        let reply = self
+            .items
+            .get(&item.key)
+            .map_or_else(|| item.reply.clone(), |shown| shown.reply.clone());
+        self.remember(Item { reply, ..item }, card);
+    }
+
     pub fn remember(&mut self, item: Item, card: Option<i64>) {
         let key = item.key.clone();
         if let Some(card) = card {
@@ -338,6 +349,106 @@ impl WatchState {
             self.cards.retain(|_, key| *key != oldest);
             self.edits.retain(|_, card| !forgotten.contains(card));
         }
+    }
+}
+
+#[derive(Default)]
+struct Stored {
+    state: WatchState,
+    damage: Option<String>,
+    save_error: Option<String>,
+}
+
+impl Stored {
+    fn take_fault(&mut self) -> Option<StateFault> {
+        self.damage
+            .take()
+            .map(StateFault::Damaged)
+            .or_else(|| self.save_error.clone().map(StateFault::Unsaved))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StateFault {
+    Damaged(String),
+    Unsaved(String),
+}
+
+pub struct StateFiles {
+    dir: PathBuf,
+    files: Mutex<BTreeMap<String, Stored>>,
+}
+
+impl StateFiles {
+    #[must_use]
+    pub const fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            files: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    fn path(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{id}.json"))
+    }
+
+    fn open(&self, id: &str) -> Stored {
+        let path = self.path(id);
+        match WatchState::load(&path) {
+            Ok(state) => Stored {
+                state,
+                ..Stored::default()
+            },
+            Err(error) => {
+                let moved = std::fs::rename(&path, path.with_extension("json.damaged"));
+                eprintln!(
+                    "{}",
+                    json!({ "event": "watch_state_damaged", "watch": id, "error": error.to_string(), "kept": moved.is_ok() })
+                );
+                Stored {
+                    damage: Some(error.to_string()),
+                    ..Stored::default()
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn get(&self, id: &str) -> WatchState {
+        self.files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(id.to_owned())
+            .or_insert_with(|| self.open(id))
+            .state
+            .clone()
+    }
+
+    pub fn change<T>(&self, id: &str, change: impl FnOnce(&mut WatchState) -> T) -> T {
+        let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        let stored = files.entry(id.to_owned()).or_insert_with(|| self.open(id));
+        let before = stored.state.clone();
+        let result = change(&mut stored.state);
+        if stored.state != before || stored.save_error.is_some() {
+            let saved = stored.state.save(&self.path(id));
+            stored.save_error = saved.err().map(|error| error.to_string());
+            if let Some(error) = &stored.save_error {
+                eprintln!(
+                    "{}",
+                    json!({ "event": "watch_state_not_saved", "watch": id, "error": error })
+                );
+            }
+        }
+        drop(files);
+        result
+    }
+
+    pub fn take_fault(&self, id: &str) -> Option<StateFault> {
+        self.files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(id)
+            .and_then(Stored::take_fault)
     }
 }
 

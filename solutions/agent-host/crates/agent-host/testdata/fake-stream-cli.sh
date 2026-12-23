@@ -99,6 +99,16 @@ emit_turn() {
       return 0
       ;;
   esac
+  case "$prompt" in
+    *steps*)
+      printf '{"type":"assistant","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":30000},"content":[{"type":"tool_use","id":"t1","name":"mcp__home__state"}]}}\n'
+      printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false}]}}\n'
+      printf '{"type":"assistant","message":{"usage":{"input_tokens":20,"cache_read_input_tokens":31000},"content":[{"type":"text","text":"done"}]}}\n'
+      printf '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"%s","usage":{"input_tokens":30,"output_tokens":5,"cache_read_input_tokens":61000}}\n' "$session"
+      resumed=resumed
+      return 0
+      ;;
+  esac
   denials='[]'
   case "$prompt" in
     *forbidden*) denials='[{"tool_name":"shell"}]' ;;

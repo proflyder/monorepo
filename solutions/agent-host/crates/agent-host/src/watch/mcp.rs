@@ -12,7 +12,6 @@ use crate::config::{InstanceConfig, McpServer};
 pub const SERVER: &str = "watches";
 pub const TOKEN_ENV: &str = "AGENT_HOST_WATCHES_MCP_TOKEN";
 pub const TOOL_PATTERN: &str = "mcp__watches__*";
-pub const RUN_TOOL: &str = "mcp__watches__watch_run";
 pub const PATH: &str = "/mcp/watches";
 
 #[must_use]

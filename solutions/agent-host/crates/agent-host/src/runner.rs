@@ -188,12 +188,17 @@ pub struct Usage {
     pub duration_ms: Option<u64>,
     pub context_window: Option<std::num::NonZeroU64>,
     pub model: Option<Box<str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<std::num::NonZeroU64>,
 }
 
 impl Usage {
     #[must_use]
     pub fn context_tokens(&self) -> u64 {
-        self.input_tokens + self.cache_read_tokens + self.cache_write_tokens
+        self.context.map_or(
+            self.input_tokens + self.cache_read_tokens + self.cache_write_tokens,
+            std::num::NonZeroU64::get,
+        )
     }
 }
 
@@ -207,6 +212,19 @@ pub enum FailureKind {
     Timeout,
     Cancelled,
     Protocol,
+}
+
+impl FailureKind {
+    #[must_use]
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::RateLimited => "Лимит ассистента исчерпан, попробуйте позже.",
+            Self::Auth => "Ассистенту нужен вход в аккаунт.",
+            Self::Timeout => "Ассистент не ответил вовремя.",
+            Self::Cancelled => "Запрос отменён.",
+            Self::Agent | Self::Crash | Self::Protocol => "Ассистент не смог ответить.",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -345,6 +363,8 @@ pub trait Runner: Send + Sync {
             Err(RunnerError::UnknownCommand(COMPACT_COMMAND.to_owned()))
         })
     }
+
+    fn forget(&self, id: SessionId) -> BoxFuture<'_, ()>;
 
     fn shutdown(&self) -> BoxFuture<'_, ()>;
 

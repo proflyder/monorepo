@@ -73,6 +73,11 @@ impl WriteTools {
             .collect()
     }
 
+    #[must_use]
+    pub fn is_write(&self, tool: &str) -> bool {
+        self.deny.iter().any(|pattern| matches(pattern, tool))
+    }
+
     pub fn check(&self) -> Result<(), String> {
         if self
             .deny

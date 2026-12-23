@@ -403,6 +403,19 @@ impl BbTools {
             .await
     }
 
+    pub async fn spawned_thread(&self, idempotency_key: &str) -> Result<Option<String>, String> {
+        let result = self
+            .plugin("status", json!({ "limit": STATUS_LIMIT }))
+            .await?;
+        Ok(result["threads"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["idempotencyKey"] == idempotency_key)
+            .and_then(|row| row["threadId"].as_str())
+            .map(str::to_owned))
+    }
+
     pub async fn send(
         &self,
         thread: &str,

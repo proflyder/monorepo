@@ -21,8 +21,7 @@ use serde_json::{Value, json};
 use crate::config::ApiConfig;
 use crate::host::Host;
 
-pub use completions::failure_text;
-pub use speaker::{PROBE_HEADER, failure_text as chat_failure_text};
+pub use speaker::PROBE_HEADER;
 
 pub const PLATFORM: &str = "agent-host";
 const BODY_LIMIT: usize = 12 * 1024 * 1024;

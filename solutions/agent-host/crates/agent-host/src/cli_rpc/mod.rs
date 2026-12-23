@@ -251,9 +251,12 @@ fn render_value(value: &Value, vars: &BTreeMap<&'static str, String>) -> Option<
     }
 }
 
+struct ToolsUnknown;
+
 enum Failure {
     Event(Event),
     Lost(Event),
+    Unsent(Event),
 }
 
 impl Shared {
@@ -276,7 +279,7 @@ impl Shared {
         let id = self.id();
         let line = json!({ "id": id, "method": method, "params": params }).to_string();
         if let Err(error) = agent.write_line(&line).await {
-            return Err(Failure::Lost(Event::failed(
+            return Err(Failure::Unsent(Event::failed(
                 FailureKind::Crash,
                 format!("cannot write {method}: {error}"),
             )));
@@ -312,40 +315,59 @@ impl Shared {
         }
     }
 
-    async fn server_tools(&self, channel: &RpcChannel, server: &RpcServer) -> Option<Vec<String>> {
-        match &server.tools {
+    async fn server_tools(
+        &self,
+        channel: &RpcChannel,
+        server: &RpcServer,
+    ) -> Result<Option<Vec<String>>, ToolsUnknown> {
+        Ok(match &server.tools {
             ServerTools::All => None,
             ServerTools::Exact(names) => Some(names.clone()),
-            ServerTools::Discover => Some(self.discover(channel, server).await),
-        }
+            ServerTools::Discover => Some(self.discover(channel, server).await?),
+        })
     }
 
-    async fn discover(&self, channel: &RpcChannel, server: &RpcServer) -> Vec<String> {
+    async fn discover(
+        &self,
+        channel: &RpcChannel,
+        server: &RpcServer,
+    ) -> Result<Vec<String>, ToolsUnknown> {
         match self
             .catalog
             .tools(&server.name, &server.definition, &self.process.secret_env)
             .await
         {
-            Ok(names) => policy::allowed_discovered(&channel.policy, &server.name, &names),
+            Ok(names) => Ok(policy::allowed_discovered(
+                &channel.policy,
+                &server.name,
+                &names,
+            )),
             Err(error) => {
                 eprintln!(
                     "{}",
                     json!({ "event": "mcp_tools_unavailable", "server": server.name, "error": error })
                 );
-                Vec::new()
+                Err(ToolsUnknown)
             }
         }
     }
 
-    async fn args(&self, channel: &RpcChannel) -> Vec<String> {
+    async fn args(&self, channel: &RpcChannel) -> (Vec<String>, bool) {
         let mut args = channel.args.clone();
+        let mut complete = true;
         for server in &channel.servers {
-            let tools = self.server_tools(channel, server).await;
+            let tools = self
+                .server_tools(channel, server)
+                .await
+                .unwrap_or_else(|ToolsUnknown| {
+                    complete = false;
+                    Some(Vec::new())
+                });
             let mut vars = server.vars.clone();
             vars.insert("server_tools", policy::server_tools_value(tools.as_deref()));
             args.extend(process::expand(&self.mcp_server_args, &vars));
         }
-        args
+        (args, complete)
     }
 
     async fn prompt_vars(&self, channel: &RpcChannel) -> BTreeMap<&'static str, String> {
@@ -411,7 +433,7 @@ impl Shared {
         deadline: tokio::time::Instant,
     ) -> Result<AgentProcess, Event> {
         let vars = self.prompt_vars(channel).await;
-        let args = self.args(channel).await;
+        let (args, complete) = self.args(channel).await;
         let command = process::command(&self.process, &args, &self.state_dir);
         let mut agent = AgentProcess::spawn(command).map_err(|error| {
             Event::failed(
@@ -419,6 +441,7 @@ impl Shared {
                 format!("cannot start agent process: {error}"),
             )
         })?;
+        agent.reusable = complete;
         let outcome = self
             .handshake(&mut agent, channel, &vars, guard, deadline)
             .await;
@@ -428,7 +451,7 @@ impl Shared {
                 agent.stop(self.grace()).await;
                 Err(event)
             }
-            Err(Failure::Lost(event)) => {
+            Err(Failure::Lost(event) | Failure::Unsent(event)) => {
                 let stderr = agent.stderr.clone();
                 agent.stop(self.grace()).await;
                 let tail = stderr.final_text(self.grace()).await;
@@ -497,6 +520,45 @@ impl Shared {
         Ok(())
     }
 
+    fn turn_params(
+        &self,
+        channel: &RpcChannel,
+        id: &SessionId,
+        thread: &str,
+        input: &TurnInput,
+    ) -> Value {
+        let mut params = render_params(&self.turn_params, &channel.vars);
+        params.extend(render_params(&channel.turn_params, &channel.vars));
+        params.insert("threadId".into(), Value::String(thread.to_owned()));
+        if let Some(model) = self.model_override(id) {
+            params.insert("model".into(), Value::String(model));
+        }
+        params.insert(
+            "input".into(),
+            json!([{ "type": "text", "text": input.render() }]),
+        );
+        Value::Object(params)
+    }
+
+    async fn start_turn(
+        &self,
+        agent: &mut AgentProcess,
+        channel: &RpcChannel,
+        params: Value,
+        cancel: &tokio_util::sync::CancellationToken,
+        deadline: tokio::time::Instant,
+    ) -> Result<String, Failure> {
+        let started = self.request(agent, channel, "turn/start", params, deadline);
+        tokio::pin!(started);
+        let result = tokio::select! {
+            result = &mut started => result?,
+            () = cancel.cancelled() => tokio::time::timeout(self.grace(), started)
+                .await
+                .map_err(|_| Failure::Lost(cancelled()))??,
+        };
+        Ok(result["turn"]["id"].as_str().unwrap_or_default().to_owned())
+    }
+
     async fn turn(
         &self,
         channel: &RpcChannel,
@@ -507,37 +569,42 @@ impl Shared {
         let id = guard.handle.id.clone();
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(self.process.turn_timeout_ms);
-        let mut agent = match self.pool.take(&id).await {
-            Some(agent) => agent,
-            None => match self.open(channel, guard, deadline).await {
-                Ok(agent) => agent,
-                Err(event) => return event,
-            },
-        };
-        let thread = guard.handle.native_id.clone().unwrap_or_default();
-        let mut params = render_params(&self.turn_params, &channel.vars);
-        params.extend(render_params(&channel.turn_params, &channel.vars));
-        params.insert("threadId".into(), Value::String(thread.clone()));
-        if let Some(model) = self.model_override(&id) {
-            params.insert("model".into(), Value::String(model));
-        }
-        params.insert(
-            "input".into(),
-            json!([{ "type": "text", "text": input.render() }]),
-        );
-        let started = tokio::select! {
-            () = guard.cancel.cancelled() => Err(Failure::Event(Event::failed(FailureKind::Cancelled, "turn cancelled"))),
-            started = self.request(&mut agent, channel, "turn/start", Value::Object(params), deadline) => started,
-        };
-        let turn_id = match started {
-            Ok(result) => result["turn"]["id"].as_str().unwrap_or_default().to_owned(),
-            Err(Failure::Event(event)) => {
+        let cancel = guard.cancel.clone();
+        let mut pooled = self.pool.take(&id).await;
+        let (mut agent, thread, turn_id) = loop {
+            let reused = pooled.is_some();
+            let mut agent = if let Some(agent) = pooled.take() {
+                agent
+            } else {
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => return cancelled(),
+                    opened = self.open(channel, guard, deadline) => match opened {
+                        Ok(agent) => agent,
+                        Err(event) => return event,
+                    },
+                }
+            };
+            if cancel.is_cancelled() {
                 self.release(channel, id, agent).await;
-                return event;
+                return cancelled();
             }
-            Err(Failure::Lost(event)) => {
-                agent.stop(self.grace()).await;
-                return event;
+            let thread = guard.handle.native_id.clone().unwrap_or_default();
+            let params = self.turn_params(channel, &id, &thread, input);
+            match self
+                .start_turn(&mut agent, channel, params, &cancel, deadline)
+                .await
+            {
+                Ok(turn_id) => break (agent, thread, turn_id),
+                Err(Failure::Event(event)) => {
+                    self.release(channel, id, agent).await;
+                    return event;
+                }
+                Err(Failure::Unsent(_)) if reused => agent.stop(self.grace()).await,
+                Err(Failure::Lost(event) | Failure::Unsent(event)) => {
+                    agent.stop(self.grace()).await;
+                    return event;
+                }
             }
         };
         let mut tracker = TurnTracker::for_model(self.known_model(&id));
@@ -552,7 +619,7 @@ impl Shared {
                 }
                 () = sleep_until_some(interrupt_deadline) => {
                     agent.stop(self.grace()).await;
-                    return Event::failed(FailureKind::Cancelled, "turn cancelled");
+                    return cancelled();
                 }
                 () = tokio::time::sleep_until(deadline) => {
                     agent.stop(self.grace()).await;
@@ -565,7 +632,7 @@ impl Shared {
             };
             let incoming = protocol::parse(&line);
             if let Incoming::Notification { params, .. } = &incoming
-                && !protocol::belongs_to(params, &thread)
+                && !(protocol::belongs_to(params, &thread) && protocol::of_turn(params, &turn_id))
             {
                 continue;
             }
@@ -585,9 +652,7 @@ impl Shared {
             for event in tracker.feed(&incoming) {
                 if event.is_terminal() {
                     let event = match event {
-                        Event::Failed { .. } if interrupt_deadline.is_some() => {
-                            Event::failed(FailureKind::Cancelled, "turn cancelled")
-                        }
+                        Event::Failed { .. } if interrupt_deadline.is_some() => cancelled(),
                         other => other,
                     };
                     self.release(channel, id, agent).await;
@@ -627,31 +692,36 @@ impl Shared {
         let id = guard.handle.id.clone();
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(self.process.turn_timeout_ms);
-        let mut agent = match self.pool.take(&id).await {
-            Some(agent) => agent,
-            None => self
-                .open(channel, guard, deadline)
-                .await
-                .map_err(event_text)?,
-        };
-        let thread = guard.handle.native_id.clone().unwrap_or_default();
-        let outcome = match name {
-            "compact" => self.compact(&mut agent, channel, &thread, deadline).await,
-            "model" => self.model(&mut agent, channel, &id, args, deadline).await,
-            _ => self.status(&mut agent, channel, &id, deadline).await,
-        };
-        match outcome {
-            Ok(text) => {
-                self.release(channel, id, agent).await;
-                Ok(text)
-            }
-            Err(Failure::Event(event)) => {
-                self.release(channel, id, agent).await;
-                Err(event_text(event))
-            }
-            Err(Failure::Lost(event)) => {
-                agent.stop(self.grace()).await;
-                Err(event_text(event))
+        let mut pooled = self.pool.take(&id).await;
+        loop {
+            let reused = pooled.is_some();
+            let mut agent = match pooled.take() {
+                Some(agent) => agent,
+                None => self
+                    .open(channel, guard, deadline)
+                    .await
+                    .map_err(event_text)?,
+            };
+            let thread = guard.handle.native_id.clone().unwrap_or_default();
+            let outcome = match name {
+                "compact" => self.compact(&mut agent, channel, &thread, deadline).await,
+                "model" => self.model(&mut agent, channel, &id, args, deadline).await,
+                _ => self.status(&mut agent, channel, &id, deadline).await,
+            };
+            match outcome {
+                Ok(text) => {
+                    self.release(channel, id, agent).await;
+                    return Ok(text);
+                }
+                Err(Failure::Event(event)) => {
+                    self.release(channel, id, agent).await;
+                    return Err(event_text(event));
+                }
+                Err(Failure::Unsent(_)) if reused => agent.stop(self.grace()).await,
+                Err(Failure::Lost(event) | Failure::Unsent(event)) => {
+                    agent.stop(self.grace()).await;
+                    return Err(event_text(event));
+                }
             }
         }
     }
@@ -764,10 +834,14 @@ impl Shared {
 
     async fn release(&self, channel: &RpcChannel, id: SessionId, agent: AgentProcess) {
         match channel.mode {
-            ProcessMode::Warm => self.pool.put(id, agent).await,
-            ProcessMode::Cold => agent.stop(self.grace()).await,
+            ProcessMode::Warm if agent.reusable => self.pool.put(id, agent).await,
+            ProcessMode::Warm | ProcessMode::Cold => agent.stop(self.grace()).await,
         }
     }
+}
+
+fn cancelled() -> Event {
+    Event::failed(FailureKind::Cancelled, "turn cancelled")
 }
 
 fn event_text(event: Event) -> String {
@@ -897,6 +971,13 @@ impl Runner for CliRpcRunner {
 
     fn cancel(&self, id: SessionId) -> BoxFuture<'_, Result<bool, RunnerError>> {
         Box::pin(async move { self.sessions.cancel(&id) })
+    }
+
+    fn forget(&self, id: SessionId) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.sessions.forget(&id);
+            self.shared.pool.discard(&id).await;
+        })
     }
 
     fn shutdown(&self) -> BoxFuture<'_, ()> {

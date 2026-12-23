@@ -24,13 +24,16 @@ Example configs: `config.example.yaml` (work instance, cli-stream) and
 The `Runner` trait (`src/runner.rs`) has `capabilities`, `start`, `resume`,
 `session`, `turn`, `cancel`, `commands`, `command`, `shutdown`. Invariants:
 
-- Exactly one terminal event per turn (`Completed` or `Failed{kind}`); the
-  sum of `TextDelta`s equals the final text. Failure kinds: `rate_limited`,
+- Exactly one terminal event per turn (`Completed` or `Failed{kind}`). The
+  final text is the last agent message. `TextDelta`s carry every message of the
+  turn, so with text before a tool call their sum is longer. Failure kinds: `rate_limited`,
   `auth`, `agent`, `crash`, `timeout`, `cancelled`, `protocol`. No automatic
   retries.
 - A second turn on the same session waits for the first one and for its CLI
   process to exit (up to `turn_timeout_ms` + `cancel_grace_ms`), then `Busy`.
 - `command` occupies the session like a turn.
+- `forget` drops what the runner keeps for a deleted session: the table entry
+  and the warm process. A session with a turn in flight goes when the turn ends.
 - `generation` supports rotation: a new session of the same conversation is
   `generation + 1`.
 - `TurnInput.quoted` (e.g. a Telegram alert) is rendered at the start of the
@@ -112,8 +115,10 @@ isolation is not ensured:
   `{server_tools}`, the exact allowed tool list. This CLI does not route MCP
   calls through approval. Exact names and `mcp__<server>__*` without deny pass
   as is; for a partial pattern or a per-server deny the shell asks the server
-  `tools/list` (cached 5 min) and passes the exact list. An unreachable server
-  gets an empty list and is closed.
+  `tools/list` (cached 5 min) and passes the exact list. If the server
+  does not answer, the last known list is used. Without one the server is
+  closed, and the process is not kept after the turn, so the next turn asks
+  again.
 
 Verified live on 2026-11-28: with the guarantee flags and an empty built-in
 set the stream-json CLI had no file search or web, and an MCP tool outside the
@@ -155,7 +160,10 @@ failing every MCP call. Feature and file names live only in config.
   waiting for it made a cold turn take 5.5 s instead of about 2.3 s.
 - Warm (`process: warm`): one long-lived process per session (stream-json
   input), stopped after `idle_timeout_ms`; after cancel, timeout or crash the
-  next turn starts a new process with resume.
+  next turn starts a new process with resume. So does a turn that finds its
+  idle process dead, in cli-rpc too.
+- The context size for compaction is the usage of the last main-loop message;
+  `result.usage` sums every model call of the turn and is only used for cost.
 - MCP: `state_dir/mcp/<channel>.json` with the channel's servers only; the
   token is written as `${TOKEN_ENV}` and the CLI substitutes it.
 - `permission_denials` in `result` become `ToolDenied`.
@@ -182,6 +190,8 @@ checked against the schema the CLI itself emits
   set; MCP elicitation is accepted only for the channel's servers;
   `item/tool/requestUserInput` gets empty answers; anything else `-32601`.
 - Cancel is `turn/interrupt`, then the process stops after `cancel_grace_ms`.
+  A cancel that arrives before the `turn/start` response waits for the turn id,
+  so the turn is always interrupted; notifications of another turn are skipped.
 
 ### Prompt changes in live sessions
 
@@ -267,8 +277,13 @@ whole history. The shell keeps a continuation key (UUIDv5 of the history plus
 the last answer); a request with the same history continues the same session
 and warm process, and only the new message goes to the CLI. Otherwise a new
 session starts and prior messages go into the first turn as text. Completion
-sessions are listed with `source=api_server`. A turn error is returned as the
-answer text; the non-stream response also carries `agent_failure.kind`.
+sessions are listed with `source=api_server` and deleted after 30 days without
+a turn. A turn error is returned as the answer text; the non-stream response
+also carries `agent_failure: {kind, message}`. Owner-facing failure texts have
+one table, `FailureKind::text`, used by completions, the speaker, the app
+stream and Telegram. The shared chat stores only an error key, so the kind of
+the last 64 turns, with the state of their write tool, is kept in memory
+(`src/outcomes.rs`).
 
 `system_message` in `chat/stream` is ignored: the channel prompt comes from
 config. Images in messages are not passed yet.
@@ -319,7 +334,13 @@ a Telegram channel; without it agent-host sends no alerts to Telegram.
 - Formatting, splitting and plain-text fallback as for watch cards. No
   buttons; the runbook is a link.
 - Channel unavailable: the head goes to the owner plus one error message,
-  repeated only after the error clears and comes back (flag in SQLite).
+  repeated only after a post to the channel succeeds and it fails again (flag
+  in SQLite). The channel is checked again before a new head, at most once a
+  minute.
+- An update counts as delivered when the head edit or the comment succeeds.
+  At start, after lost events and every minute the relay compares the last 50
+  alerts of the past 24 h with what was delivered and sends what is missing.
+  An alert that fired and was resolved before any delivery is not sent.
 - Fingerprint → head and post → copy mappings live in SQLite on the PVC.
   Changing `telegram_chat` applies on config reload without restart.
 - Code: `src/alert_relay.rs`, `src/threads.rs`; tests: `tests/alert_chat.rs`.
@@ -333,7 +354,8 @@ start and deleted like any other. All voice of the instance
 (`POST /v1/chat/completions` from voice-proxy and HA) is written into it: only
 the last user message goes into the turn, the caller's `system` and history
 are ignored (prompt and tools come from `chat.speaker.channel`, default
-`api.completions_channel`, with its warm process and `reply_budget_ms`).
+`api.completions_channel`, with its warm process). A failure after the first
+words is spoken as one more sentence.
 Writing to this session from the app or Telegram uses the same voice channel.
 
 Long history stays out of the voice turn: after `context_turns` turns the
@@ -341,7 +363,10 @@ next one opens a new CLI session (generation + 1, key `speaker-g<N>`) and its
 first message is a short recap of the last `context_turns` exchanges, each
 line cut to 300 chars. The recap is built without a model call to save the
 answer budget. The CLI session therefore always holds between `context_turns`
-and `2 × context_turns` exchanges; the full history stays in the chat.
+and `2 × context_turns` exchanges; the full history stays in the chat. A CLI
+session that was never established, for example because the first turn after a
+rotation failed, gets the recap again. The previous generation is deleted after
+the first completed turn of the new one.
 
 A request with the `x-agent-host-probe` header (smoke) bypasses the speaker
 session: a real turn on `api.completions_channel` in a separate `chat_*`
@@ -360,14 +385,27 @@ Block `telegram`: `token_env`, `owner_id_env` (exactly one numeric id),
   the server; `/chats` lists chats as buttons, `/new` creates one (visible in
   the app at once), `/cancel` stops the current answer. Messages sent during a
   turn queue up.
+- Every bot message with an answer or a `/run` summary is linked to its chat
+  for 90 days (`bot_messages`). A quoted reply to it and its suggestion
+  buttons continue that chat; the active chat does not change. Text without a
+  quote goes to the active chat.
 - The answer starts as `…` and is edited as deltas arrive (at most every
   `edit_interval_ms`); long answers split at 4000 chars.
+  If the last edit fails twice, the answer is sent as new messages.
+- On a 429 the client waits `retry_after` and tries again, up to three times;
+  a wait over 30 s counts as a failure.
+- `/sync`, local commands and worker buttons run beside the poll loop, so
+  other messages are answered meanwhile. A second `/sync` is refused while one
+  is running.
+- While a turn runs, typing is sent again every 4 s and pending text is shown,
+  also during a long tool call.
 - Voice, audio and video notes get a polite refusal.
 - The bot registers its menu at start: `deleteMyCommands` for `default`,
   `all_private_chats`, `all_group_chats` (removes menus left by earlier token
-  owners), then `setMyCommands`. Order: `/new`, `/chats`, `/cancel` (plus
-  `/run`, `/watch`, `/sync` when watches and tracks exist), runner commands,
-  then channel skills from `skills.commands`. Bot API errors are logged and
+  owners), then `setMyCommands`. Order: `/new`, `/chats`, `/cancel`,
+  `/login` (plus `/run`, `/watch`, `/sync` when watches and tracks exist),
+  runner commands, then channel skills from `skills.commands`. `/help` lists
+  the same menu. Bot API errors are logged and
   the bot keeps running.
 - A runner command runs through `command` in the active chat; skill commands
   and other `/...` go into the turn as text.
@@ -419,9 +457,13 @@ CLI stores and refreshes its account and the shell never reads it.
   same env, settings dir and working dir as turns, attached to the user's
   terminal. The browserless flow prints a link and takes a code back.
 - `serve` and `login` set `umask 077`.
+- `cli_config_files` merges keys into a settings file the CLI also writes. The
+  file is replaced by a rename and only when a key differs; a file that is not
+  a JSON object is an error, never overwritten.
 - `LoginState` is `required` when the credentials file is missing or a turn
   failed with `auth` after its last change, `ok` otherwise, `unknown` without
-  a `login` block. `/health` shows it, smoke skips the turn on `required`, and
+  a `login` block. A completed turn clears the failure. The kind of a failure
+  comes from the CLI's own error field; the message text is a fallback. `/health` shows it, smoke skips the turn on `required`, and
   Telegram tells the owner.
 - Concurrent token refresh is serialised by the CLI itself (a lock file in
   the settings dir, seen in CLI 2.1.326); the shell adds nothing. Recheck when
@@ -429,8 +471,12 @@ CLI stores and refreshes its account and the shell never reads it.
 
 `agent-host cli --config <instance.yaml> [--channel <name>]` starts the
 interactive CLI with the turn environment, the channel's MCP servers and
-policy, and the workspace as working dir. Its `cli.args` pass the same
-`forbidden_arg_patterns` check.
+policy, `mcp_env_dir` secrets included, and the workspace as working dir. Its
+`cli.args` pass the same `forbidden_arg_patterns` check and may use
+`{instance}`, `{channel}`, `{state_dir}`, `{model}`, `{reasoning}`,
+`{allowed_tools}`, `{denied_tools}`, `{builtin_tools}`,
+`{system_prompt_file}` and, on cli-stream, `{mcp_config}`; an unknown name is a
+config error. `agent-host login` gets no MCP secrets.
 
 ### Login from Telegram and notifications
 
@@ -590,7 +636,9 @@ no turn running, idle for at least `idle`, whose last turn context
 window. Compaction uses the runner's own mechanism (`Runner::compact`) and
 only for established sessions; nothing is written to the store or channels.
 The context counter is reset after compaction, so a session compacts again
-only after new turns. `/health` has a `compaction` block.
+only after new turns. A session whose compaction failed is tried again after
+2, 4, 8 … intervals, at most a day apart (`postponed`). Deleting a session
+deletes its counters. `/health` has a `compaction` block.
 
 The window is never guessed. Sources in order:
 
@@ -760,7 +808,8 @@ tracks:
 - **`github`** closes tracks by PR state without a model. Before each `/sync`
   and each scheduled `refresh_watch` run, open tracks with a
   `github:owner/repo#N` source are checked over REST (at most 4 in parallel,
-  15 s timeout, no retries): merged → closed with a note; closed unmerged →
+  15 s timeout, no retries). A track with several PRs closes only when each of
+  them is finished: merged → closed with a note; closed unmerged →
   closed; a `waiting_me` track with an `owner_login` review that is
   `APPROVED` or `CHANGES_REQUESTED` (any time) or `COMMENTED` on the current
   head → closed as "review left". It never reopens tracks. A 404 (an issue,
@@ -799,7 +848,10 @@ worker's console (`src/tracks/worker.rs`).
 - One root worker per track: each press creates a `track_workers` row
   (`offered`); start claims it atomically (`starting`) and refuses while the
   track has an active worker. The plugin idempotency key is
-  `track-worker-<press>`, so a double press spawns one thread.
+  `track-worker-<press>`, so a double press spawns one thread. A launch cut by
+  a restart is settled on the next monitor tick: `status` of the plugin is
+  searched for that key; without a match the launch is marked failed and the
+  track asks the owner to check bb for a stray thread.
 - While active, the button becomes stop (`stop` with `children: true`).
 - Children: the prompt lets the root spawn children for very large tasks with
   a command built from config
@@ -821,7 +873,11 @@ worker's console (`src/tracks/worker.rs`).
   track is `in_progress` again. `waiting_input` (the worker waits for a bb
   confirmation) asks the owner to confirm in bb.
 - Done, review, failed or a deleted thread add a note, set `waiting_me` and
-  stop tracking; the worker button returns.
+  stop tracking; the worker button returns. An empty answer counts as finished
+  without a report.
+- Closing a track does not stop its worker: the card keeps only the stop
+  button. Later reports add notes and never change the status of a closed
+  track.
 - On each poll of an idle tracked root agent-host calls the plugin's
   `compact` with `bb.worker_compaction.context_percent`; the plugin checks
   idleness, pending interactions and the context measurement. Only roots
@@ -836,8 +892,8 @@ workspace needs git), the static agent-host binary, and the CLI agent at
 `MODULE.bazel` (`http_file agent_cli_linux_amd64` with `sha256`). User 65532.
 
 `agent-host smoke --url <api> --key-env <VAR>`: `GET /health` and a short
-chat completion, retried within `--retry-window-s`. An agent error text
-counts as failure. With `login: required` the turn is skipped and smoke
+chat completion, retried within `--retry-window-s`. A reply with
+`agent_failure` counts as failure. With `login: required` the turn is skipped and smoke
 passes with a warning. A provider rate limit (`agent_failure.kind:
 rate_limited`) passes at once as `smoke_degraded` (`reason: provider_quota`).
 Auth errors, a CLI crash, an empty answer and an unreachable `/health` fail.
@@ -853,8 +909,9 @@ native.
   reach the CLI.
 - The process runs in its own group (`process_group(0)`) and cancel signals
   go to the whole group: the CLI starts MCP subprocesses.
-- `TurnGuard` clears the active-turn flag on `Drop`, before the terminal
-  event is sent, so the client can start the next turn at once.
+- `TurnGuard` clears the active-turn flag on `Drop`. cli-rpc drops it before
+  the terminal event is sent. cli-stream sends the event first and drops it
+  when the process has exited, so the next turn waits for that exit.
 - A session is `established` once the CLI sent `init` or `result`
   (cli-stream) or returned a thread id (cli-rpc). New vs resume depends on it,
   so a failed first turn without `init` is retried as new.
@@ -864,8 +921,9 @@ native.
   already in use". Only an `established` handle is resumed; a deleted store
   row (watch runs delete theirs) means a new id. The deterministic
   `SessionId::derive` is only for `agent-host turn`.
-- A client disconnecting from SSE cancels the turn; the history is still
-  written to the end of the turn.
+- A client that disconnects from `/v1/chat/completions` cancels the turn. For
+  `/api/sessions/{id}/chat/stream` and the speaker session the turn goes on, and
+  its answer is written to the history.
 - `main` checks `AGENT_HOST_ASKPASS` before parsing args: as askpass the
   binary is called by git with the prompt text instead of a subcommand.
 - The built-in `bb` and `tracks` servers are marked `builtin` (not readable

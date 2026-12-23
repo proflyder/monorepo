@@ -302,6 +302,11 @@ release.
 - `test_chart.py` renders the chart with `helm template` and checks the Flux
   base and overlays file by file; `//solutions/agent-host/crates/agent-host:runner_tests`
   validates `work/instance/agent.yaml`.
+- Flux upgrades a release when the chart version, the image or the values
+  change, not on every commit (`reconcileStrategy: ChartVersion`). A chart edit
+  needs a new `version` and content hash in `chart/Chart.yaml`;
+  `test_chart.py` fails without them and prints the hash. The
+  `reconcile.fluxcd.io/watch` label makes Flux apply a values change at once.
 - A new instance needs an overlay directory next to `work/`, a Flux
   Kustomization with `AGENT_HOST_INSTANCE=<name>`, the name in
   `ISOLATED_AGENT_HOST_INSTANCES` (`openbao/configure.py`), an exclusion in

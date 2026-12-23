@@ -24,8 +24,6 @@ pub struct InstanceConfig {
     #[serde(default)]
     pub context_files: Vec<PathBuf>,
     #[serde(default)]
-    pub bb_profile: Option<String>,
-    #[serde(default)]
     pub skills: Skills,
     #[serde(default)]
     pub mcp_servers: BTreeMap<String, McpServer>,
@@ -499,8 +497,6 @@ pub struct Channel {
     #[serde(default)]
     pub process: ProcessMode,
     #[serde(default)]
-    pub reply_budget_ms: Option<u64>,
-    #[serde(default)]
     pub quote_context: bool,
     #[serde(default)]
     pub builtin_tools: Vec<String>,
@@ -766,11 +762,6 @@ impl InstanceConfig {
                     return invalid(format!("channel {name}: skill {skill} is not enabled"));
                 }
             }
-            if channel.reply_budget_ms.is_some() && channel.process != ProcessMode::Warm {
-                return invalid(format!(
-                    "channel {name}: reply_budget_ms needs process: warm"
-                ));
-            }
         }
         for (skill, description) in &self.skills.commands {
             if !self.skills.enabled.contains(skill) {
@@ -898,6 +889,7 @@ impl InstanceConfig {
         self.write_tools.check().map_err(RunnerError::Config)?;
         crate::tracks::validate(self).map_err(RunnerError::Config)?;
         crate::local_commands::validate(self).map_err(RunnerError::Config)?;
+        crate::cli::check_args(self)?;
         self.check_arguments()?;
         crate::isolation::validate(self)
     }
@@ -1019,12 +1011,6 @@ impl InstanceConfig {
             RunnerConfig::CliStream(runner) => Some((&mut runner.process, &mut runner.guarantees)),
             RunnerConfig::CliRpc(runner) => Some((&mut runner.process, &mut runner.guarantees)),
         }
-    }
-
-    pub fn channel(&self, name: &str) -> Result<&Channel, RunnerError> {
-        self.channels
-            .get(name)
-            .ok_or_else(|| RunnerError::UnknownChannel(name.to_owned()))
     }
 }
 
@@ -1410,17 +1396,6 @@ runner:
   guarantees: { config_dir_env: CFG }
 ";
         assert!(InstanceConfig::parse(text, Path::new("/")).is_err());
-    }
-
-    #[test]
-    fn reply_budget_requires_a_warm_process() {
-        let text = MINIMAL.replace("chat: {}", "voice: { reply_budget_ms: 4000 }");
-        assert!(InstanceConfig::parse(&text, Path::new("/")).is_err());
-        let text = MINIMAL.replace(
-            "chat: {}",
-            "voice: { reply_budget_ms: 4000, process: warm }",
-        );
-        assert!(InstanceConfig::parse(&text, Path::new("/")).is_ok());
     }
 
     #[test]

@@ -170,7 +170,7 @@ pub async fn delete(State(state): State<Shared>, Path(id): Path<String>) -> Resp
             "session_active_turn",
         );
     }
-    match state.host.store.delete(&id) {
+    match state.host.delete_session(&id) {
         Ok(true) => {
             Json(json!({ "object": "assistant.session.deleted", "id": id, "deleted": true }))
                 .into_response()
@@ -421,7 +421,7 @@ pub async fn chat_stream(
                     } else {
                         vec![frames.next(
                             "run.failed",
-                            json!({ "message_id": message_id, "error": super::completions::failure_text(kind, &message), "kind": kind }),
+                            json!({ "message_id": message_id, "error": kind.text(), "detail": message, "kind": kind }),
                         )]
                     }
                 }

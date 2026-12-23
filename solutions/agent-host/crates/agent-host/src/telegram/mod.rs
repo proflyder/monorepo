@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use home_chat::Chat;
-use home_chat::model::{ErrorKey, Message, SendRequest, Session, Status};
+use home_chat::model::{ErrorKey, Message, SendRequest, SendResponse, Session};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -13,11 +13,13 @@ use tokio_util::sync::CancellationToken;
 
 pub use client::{TelegramClient, TelegramError};
 
-use crate::api::chat_failure_text;
+use crate::FailureKind;
 use crate::cards::Pressing;
+use crate::conversations::{key_failure, settled};
 use crate::host::Host;
 use crate::login::{AuthAlert, FlowOutput, LoginFlow};
 use crate::runner::QuotedMessage;
+use crate::store::Store;
 use crate::watch::Pressed;
 
 const OFFSET_KEY: &str = "telegram.offset";
@@ -27,11 +29,12 @@ pub const SUGGESTION_PREFIX: &str = "say:";
 const CALLBACK_DATA_BYTES: usize = 64;
 const ACTIONS_PER_ROW: usize = 2;
 const RETRY_DELAY: Duration = Duration::from_secs(5);
+const FINAL_RETRY_DELAY: Duration = Duration::from_secs(1);
 const TYPING_INTERVAL: Duration = Duration::from_secs(4);
 const CHOICES_SHOWN: usize = 20;
 const QUOTE_CHARS: usize = 1500;
 
-pub const HELP_TEXT: &str = "Send a message to talk to the assistant.\n/chats lists the chats shared with the app and switches the active one.\n/new starts a new chat.\n/cancel stops the current answer.\n/login signs the CLI in, /login <server> signs an MCP server in.";
+pub const HELP_TEXT: &str = "Напишите сообщение, чтобы поговорить с ассистентом.";
 pub const VOICE_TEXT: &str = "Voice messages are not supported yet. Please send text.";
 pub const UNSUPPORTED_TEXT: &str = "Only text messages are supported for now.";
 pub const NEW_TEXT: &str = "Started a new chat.";
@@ -95,6 +98,14 @@ pub fn menu_commands(
         }
     }
     menu
+}
+
+#[must_use]
+pub fn help_text(menu: &[(String, String)]) -> String {
+    menu.iter()
+        .fold(HELP_TEXT.to_owned(), |text, (name, description)| {
+            format!("{text}\n/{name} — {description}")
+        })
 }
 
 #[must_use]
@@ -395,7 +406,7 @@ impl crate::watch::Delivery for TelegramDelivery {
         message: i64,
         text: &'a str,
         view: &'a home_chat::model::Card,
-    ) -> crate::runner::BoxFuture<'a, ()> {
+    ) -> crate::runner::BoxFuture<'a, bool> {
         self.update_in(self.owner, message, text, view)
     }
 
@@ -417,7 +428,7 @@ impl crate::watch::Delivery for TelegramDelivery {
         message: i64,
         text: &'a str,
         view: &'a home_chat::model::Card,
-    ) -> crate::runner::BoxFuture<'a, ()> {
+    ) -> crate::runner::BoxFuture<'a, bool> {
         Box::pin(async move {
             let keyboard = action_keyboard(&crate::cards::pairs_of(view));
             let shown = crate::cards::telegram_text(text, view);
@@ -426,12 +437,13 @@ impl crate::watch::Delivery for TelegramDelivery {
                 [part] => self.client.edit_rich(chat, message, part, &keyboard).await,
                 _ => self.client.edit_keyboard(chat, message, &keyboard).await,
             };
-            if let Err(error) = edited {
+            if let Err(error) = &edited {
                 eprintln!(
                     "{}",
                     json!({ "event": "card_not_updated", "message": message, "error": error.to_string() })
                 );
             }
+            edited.is_ok()
         })
     }
 
@@ -670,7 +682,7 @@ impl TelegramBot {
         bot.poll(shutdown).await;
     }
 
-    async fn poll(&self, shutdown: CancellationToken) {
+    async fn poll(self: Arc<Self>, shutdown: CancellationToken) {
         tokio::select! {
             () = shutdown.cancelled() => return,
             () = self.register_commands() => {}
@@ -725,7 +737,7 @@ impl TelegramBot {
         }
     }
 
-    async fn handle(&self, inbound: Inbound) {
+    async fn handle(self: &Arc<Self>, inbound: Inbound) {
         match inbound {
             Inbound::Ignore => {}
             Inbound::LeaveChat(chat) => {
@@ -740,6 +752,15 @@ impl TelegramBot {
                 callback,
                 session,
             } => self.choose(chat, &callback, &session).await,
+            Inbound::Action {
+                chat,
+                callback,
+                message,
+                action,
+            } if crate::tracks::worker::ACTIONS.contains(&action.as_str()) => {
+                let bot = Arc::clone(self);
+                tokio::spawn(async move { bot.act(chat, &callback, message, &action).await });
+            }
             Inbound::Action {
                 chat,
                 callback,
@@ -760,53 +781,73 @@ impl TelegramBot {
                 reply_to,
             } => match self.login_flow() {
                 Some(flow) if flow.answer(&text).await => self.say(chat, LOGIN_ANSWER_TEXT).await,
-                _ => {
-                    if let Some(card) = reply_to
-                        && self.worker_comment(chat, card, &text).await
-                    {
-                        return;
-                    }
-                    if let Some(card) = reply_to
-                        && self.replace_draft(card, &text).await
-                    {
-                        return;
-                    }
-                    let card_turn = reply_to.and_then(|card| {
-                        self.tracks
-                            .as_ref()
-                            .and_then(|tracks| tracks.reply_turn(card, &text))
-                            .or_else(|| {
-                                self.watches
-                                    .as_ref()
-                                    .and_then(|watches| watches.reply_turn(card, &text))
-                            })
-                    });
-                    if let Some(turn) = card_turn {
-                        let text = crate::cards::hide_context(&self.host, &turn);
-                        self.send_into(
-                            chat,
-                            message,
-                            turn.session,
-                            text,
-                            format!("tg-{chat}-{message}"),
-                        )
-                        .await;
-                        return;
-                    }
-                    if let Some(reply) = crate::local_commands::run(&self.host.config, &text).await
-                    {
-                        self.say_local(chat, &reply).await;
-                        return;
-                    }
-                    self.start_turn(chat, message, text, quoted).await;
-                }
+                _ => self.text(chat, message, text, quoted, reply_to).await,
             },
         }
     }
 
+    async fn text(
+        self: &Arc<Self>,
+        chat: i64,
+        message: i64,
+        text: String,
+        quoted: Option<QuotedMessage>,
+        reply_to: Option<i64>,
+    ) {
+        if let Some((card, action)) = reply_to.and_then(|prompt| {
+            self.tracks
+                .as_ref()
+                .and_then(|tracks| tracks.take_worker_prompt(prompt))
+        }) {
+            let bot = Arc::clone(self);
+            tokio::spawn(async move { bot.worker_comment(chat, card, &action, &text).await });
+            return;
+        }
+        if let Some(card) = reply_to
+            && self.replace_draft(card, &text).await
+        {
+            return;
+        }
+        let card_turn = reply_to.and_then(|card| {
+            self.tracks
+                .as_ref()
+                .and_then(|tracks| tracks.reply_turn(card, &text))
+                .or_else(|| {
+                    self.watches
+                        .as_ref()
+                        .and_then(|watches| watches.reply_turn(card, &text))
+                })
+        });
+        if let Some(turn) = card_turn {
+            self.send_card_turn(chat, message, &turn, &format!("tg-{chat}-{message}"))
+                .await;
+            return;
+        }
+        if crate::local_commands::find(&self.host.config, &text).is_some() {
+            let bot = Arc::clone(self);
+            tokio::spawn(async move {
+                if let Some(reply) = crate::local_commands::run(&bot.host.config, &text).await {
+                    bot.say_local(chat, &reply).await;
+                }
+            });
+            return;
+        }
+        let session = reply_to.and_then(|message| self.session_of(message));
+        self.start_turn(chat, message, text, quoted, session).await;
+    }
+
+    fn session_of(&self, message: i64) -> Option<String> {
+        self.host
+            .store
+            .message_session(message)
+            .ok()
+            .flatten()
+            .filter(|session| self.chat.session(session).is_ok())
+    }
+
     async fn command(&self, chat: i64, command: &Command) {
         match command {
-            Command::Help => self.say(chat, HELP_TEXT).await,
+            Command::Help => self.say(chat, &help_text(&self.options.commands)).await,
             Command::New => self.start_new(chat).await,
             Command::Chats => self.list(chat).await,
             Command::Cancel => self.cancel(chat).await,
@@ -823,32 +864,26 @@ impl TelegramBot {
             .client
             .edit_keyboard(chat, message, &Value::Array(Vec::new()))
             .await;
-        match text.strip_prefix('/').and_then(command_of) {
-            Some(command) => self.command(chat, &command).await,
-            None => self.start_turn(chat, message, text, None).await,
+        if let Some(command) = text.strip_prefix('/').and_then(command_of) {
+            self.command(chat, &command).await;
+        } else {
+            let session = self.session_of(message);
+            self.start_turn(chat, message, text, None, session).await;
         }
     }
 
     async fn sync(&self, chat: i64) {
         match &self.tracks {
-            Some(tracks) => {
-                tracks.sync().await;
-            }
+            Some(tracks) if tracks.start_sync() => {}
+            Some(_) => self.say(chat, crate::tracks::text::SYNC_BUSY_TEXT).await,
             None => self.say(chat, crate::tracks::text::NONE_TEXT).await,
         }
     }
 
-    async fn worker_comment(&self, chat: i64, prompt: i64, text: &str) -> bool {
-        let Some((card, action)) = self
-            .tracks
-            .as_ref()
-            .and_then(|tracks| tracks.take_worker_prompt(prompt))
-        else {
-            return false;
-        };
+    async fn worker_comment(&self, chat: i64, card: i64, action: &str, text: &str) {
         let pressing = self
             .card_actions()
-            .press(crate::cards::Target::Telegram(card), &action, Some(text))
+            .press(crate::cards::Target::Telegram(card), action, Some(text))
             .await;
         let notice = match pressing {
             Ok(Pressing {
@@ -867,7 +902,6 @@ impl TelegramBot {
             Err(_) => crate::watch::text::ACTION_GONE_TEXT.to_owned(),
         };
         let _ = self.client.send_message(chat, &notice, Some(card)).await;
-        true
     }
 
     async fn replace_draft(&self, message: i64, text: &str) -> bool {
@@ -975,15 +1009,8 @@ impl TelegramBot {
             &[("label", &turn.label)],
         );
         let _ = self.client.answer_callback(callback, &started).await;
-        let text = crate::cards::hide_context(&self.host, &turn);
         let reply = self
-            .send_into(
-                chat,
-                message,
-                turn.session,
-                text,
-                format!("tg-action-{callback}"),
-            )
+            .send_card_turn(chat, message, &turn, &format!("tg-action-{callback}"))
             .await;
         if let Some(reply) = reply.filter(|_| action == crate::watch::SEND_ACTION) {
             actions.follow_send(pressing.key, reply);
@@ -995,10 +1022,14 @@ impl TelegramBot {
             return self.say(chat, crate::watch::text::NONE_TEXT).await;
         };
         let client = Arc::clone(&self.client);
+        let store = Arc::clone(&self.host.store);
+        let session = watches.delivery_session(id);
         let keyboard = suggestion_keyboard(&crate::watch::summary_suggestions(id));
         let reply = watches.run_command(Some(id).filter(|id| !id.is_empty()), move |summary| {
             Box::pin(async move {
-                let _ = client.send_choices(chat, &summary, &keyboard).await;
+                if let Ok(message) = client.send_choices(chat, &summary, &keyboard).await {
+                    link_message(&store, message, &session);
+                }
             })
         });
         self.say(chat, &reply).await;
@@ -1062,7 +1093,7 @@ impl TelegramBot {
                 self.activate(chat, &created.id);
                 self.say(chat, NEW_TEXT).await;
             }
-            Err(key) => self.say(chat, &chat_failure_text(key)).await,
+            Err(key) => self.say(chat, key_failure(key).text()).await,
         }
     }
 
@@ -1109,6 +1140,7 @@ impl TelegramBot {
         message: i64,
         text: String,
         quoted: Option<QuotedMessage>,
+        target: Option<String>,
     ) {
         if self.host.login.status() == crate::login::LoginStatus::Required {
             let _ = self
@@ -1119,7 +1151,7 @@ impl TelegramBot {
         }
         let session = match self.active_or_new(chat) {
             Ok(session) => session,
-            Err(key) => return self.say(chat, &chat_failure_text(key)).await,
+            Err(key) => return self.say(chat, key_failure(key).text()).await,
         };
         if let Some((name, args)) = split_command(&text).filter(|(name, _)| {
             self.options
@@ -1144,37 +1176,50 @@ impl TelegramBot {
             });
             return;
         }
+        let session = target.unwrap_or(session);
         let text = with_quote(text, quoted.filter(|_| self.options.quote_context));
-        self.send_into(chat, message, session, text, format!("tg-{chat}-{message}"))
+        let request = SendRequest {
+            client_id: format!("tg-{chat}-{message}"),
+            session_id: Some(session),
+            text,
+            reply_to: None,
+            attachments: Vec::new(),
+        };
+        self.send_into(chat, message, || self.chat.send(&request))
             .await;
+    }
+
+    async fn send_card_turn(
+        &self,
+        chat: i64,
+        message: i64,
+        turn: &crate::watch::WatchTurn,
+        client_id: &str,
+    ) -> Option<String> {
+        self.send_into(chat, message, || {
+            crate::cards::send_turn(&self.host, &self.chat, turn, client_id)
+        })
+        .await
     }
 
     async fn send_into(
         &self,
         chat: i64,
         message: i64,
-        session: String,
-        text: String,
-        client_id: String,
+        send: impl FnOnce() -> Result<SendResponse, ErrorKey> + Send,
     ) -> Option<String> {
         let events = self.chat.subscribe();
-        let request = SendRequest {
-            client_id,
-            session_id: Some(session),
-            text,
-            reply_to: None,
-            attachments: Vec::new(),
-        };
-        let reply_id = match self.chat.send(&request) {
-            Ok(sent) => sent.reply.id,
+        let reply = match send() {
+            Ok(sent) => sent.reply,
             Err(key) => {
-                self.say(chat, &chat_failure_text(key)).await;
+                self.say(chat, key_failure(key).text()).await;
                 return None;
             }
         };
         let (updates, received) = mpsc::unbounded_channel();
         let follower = Arc::clone(&self.chat);
-        let followed = reply_id.clone();
+        let followed = reply.id.clone();
+        let host = Arc::clone(&self.host);
         tokio::spawn(async move {
             let deltas = updates.clone();
             let reply = follower
@@ -1182,12 +1227,18 @@ impl TelegramBot {
                     let _sent = deltas.send(Update::Delta(delta.to_owned()));
                 })
                 .await;
-            let _sent = updates.send(Update::Final(Box::new(reply)));
+            let _sent = updates.send(Update::Final(Box::new(settled(&host, reply))));
         });
-        let client = Arc::clone(&self.client);
-        let interval = self.options.edit_interval;
-        tokio::spawn(stream_reply(client, chat, message, received, interval));
-        Some(reply_id)
+        let shown = Reply {
+            client: Arc::clone(&self.client),
+            store: Arc::clone(&self.host.store),
+            session: reply.session_id,
+            chat,
+            reply_to: message,
+            sent: Vec::new(),
+        };
+        tokio::spawn(stream_reply(shown, received, self.options.edit_interval));
+        Some(reply.id)
     }
 }
 
@@ -1286,87 +1337,140 @@ async fn send_parts(client: &TelegramClient, chat: i64, text: &str) {
 
 enum Update {
     Delta(String),
-    Final(Box<Result<Message, ErrorKey>>),
+    Final(Box<Result<Message, FailureKind>>),
 }
 
-fn final_text(reply: Result<Message, ErrorKey>, buffer: &str) -> String {
+fn final_text(reply: Result<Message, FailureKind>, buffer: &str) -> String {
     let failure = match reply {
-        Ok(message) if message.status == Status::Done && message.text.trim().is_empty() => {
+        Ok(message) if message.text.trim().is_empty() => {
             return EMPTY_TEXT.to_owned();
         }
-        Ok(message) if message.status == Status::Done => return message.text,
-        Ok(message) => chat_failure_text(message.error.unwrap_or(ErrorKey::ChatUpstreamFailed)),
-        Err(key) => chat_failure_text(key),
+        Ok(message) => return message.text,
+        Err(kind) => kind.text(),
     };
     if buffer.trim().is_empty() {
-        return failure;
+        return failure.to_owned();
     }
     format!("{buffer}\n\n{failure}")
 }
 
+fn link_message(store: &Store, message: i64, session: &str) {
+    if let Err(error) = store.link_message(message, session) {
+        eprintln!(
+            "{}",
+            json!({ "event": "bot_message_not_linked", "message": message, "error": error.to_string() })
+        );
+    }
+}
+
 struct Reply {
     client: Arc<TelegramClient>,
+    store: Arc<Store>,
+    session: String,
     chat: i64,
     reply_to: i64,
     sent: Vec<(i64, String)>,
 }
 
 impl Reply {
-    async fn render(&mut self, text: &str) {
-        let parts = text::split(text, text::MESSAGE_LIMIT);
-        for (index, part) in parts.iter().enumerate() {
+    async fn send(&self, part: &str) -> Option<i64> {
+        let reply_to = self
+            .sent
+            .is_empty()
+            .then_some(self.reply_to)
+            .filter(|id| *id > 0);
+        let sent = self.client.send_message(self.chat, part, reply_to).await;
+        let id = sent
+            .inspect_err(|error| {
+                eprintln!(
+                    "{}",
+                    json!({ "event": "telegram_reply_not_sent", "error": error.to_string() })
+                );
+            })
+            .ok()?;
+        link_message(&self.store, id, &self.session);
+        Some(id)
+    }
+
+    async fn render(&mut self, text: &str) -> bool {
+        let mut complete = true;
+        for (index, part) in text::split(text, text::MESSAGE_LIMIT)
+            .into_iter()
+            .enumerate()
+        {
             let part = if part.is_empty() {
-                text::PLACEHOLDER
+                text::PLACEHOLDER.to_owned()
             } else {
-                part.as_str()
+                part
             };
-            if let Some((id, shown)) = self.sent.get_mut(index) {
-                if shown != part && self.client.edit_message(self.chat, *id, part).await.is_ok() {
-                    part.clone_into(shown);
+            let Some((id, shown)) = self.sent.get_mut(index) else {
+                match self.send(&part).await {
+                    Some(id) => self.sent.push((id, part)),
+                    None => return false,
                 }
                 continue;
+            };
+            if *shown == part {
+                continue;
             }
-            let reply_to = self
-                .sent
-                .is_empty()
-                .then_some(self.reply_to)
-                .filter(|id| *id > 0);
-            if let Ok(id) = self.client.send_message(self.chat, part, reply_to).await {
-                self.sent.push((id, part.to_owned()));
+            if self
+                .client
+                .edit_message(self.chat, *id, &part)
+                .await
+                .is_ok()
+            {
+                *shown = part;
+            } else {
+                complete = false;
             }
         }
+        complete
+    }
+
+    async fn finish(&mut self, text: &str) {
+        if self.render(text).await {
+            return;
+        }
+        tokio::time::sleep(FINAL_RETRY_DELAY).await;
+        if self.render(text).await {
+            return;
+        }
+        self.sent.clear();
+        self.render(text).await;
     }
 }
 
 async fn stream_reply(
-    client: Arc<TelegramClient>,
-    chat: i64,
-    reply_to: i64,
+    mut reply: Reply,
     mut updates: mpsc::UnboundedReceiver<Update>,
     interval: Duration,
 ) {
+    let client = Arc::clone(&reply.client);
+    let chat = reply.chat;
     let _ = client.send_typing(chat).await;
-    let mut reply = Reply {
-        client: Arc::clone(&client),
-        chat,
-        reply_to,
-        sent: Vec::new(),
-    };
     reply.render(text::PLACEHOLDER).await;
     let mut buffer = String::new();
     let mut last_edit = Instant::now();
-    let mut last_typing = Instant::now();
+    let mut typing = tokio::time::interval_at(Instant::now() + TYPING_INTERVAL, TYPING_INTERVAL);
+    typing.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let shown = loop {
-        match updates.recv().await {
+        let update = tokio::select! {
+            update = updates.recv() => update,
+            _ = typing.tick() => {
+                let _ = client.send_typing(chat).await;
+                if !buffer.is_empty() {
+                    reply.render(&buffer).await;
+                    last_edit = Instant::now();
+                }
+                continue;
+            }
+        };
+        match update {
             Some(Update::Delta(delta)) => {
                 buffer.push_str(&delta);
                 if last_edit.elapsed() >= interval {
                     reply.render(&buffer).await;
                     last_edit = Instant::now();
-                }
-                if last_typing.elapsed() >= TYPING_INTERVAL {
-                    let _ = client.send_typing(chat).await;
-                    last_typing = Instant::now();
                 }
             }
             Some(Update::Final(outcome)) => {
@@ -1379,14 +1483,14 @@ async fn stream_reply(
             }
             None => {
                 break (
-                    final_text(Err(ErrorKey::ChatInterrupted), &buffer),
+                    final_text(Err(FailureKind::Agent), &buffer),
                     Value::Array(Vec::new()),
                 );
             }
         }
     };
     let (shown, keyboard) = shown;
-    reply.render(&shown).await;
+    reply.finish(&shown).await;
     if let Some((last, _)) = reply
         .sent
         .last()
