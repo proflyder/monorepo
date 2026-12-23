@@ -43,6 +43,8 @@ pub const KIND_TOOL_MISSING: &str = "нет инструмента";
 pub const KIND_OTHER: &str = "проблема";
 pub const STATE_DAMAGED_TEXT: &str = "файл состояния не прочитан и отложен рядом с расширением .damaged: {error}. Наблюдение начато заново, старые элементы могут прийти ещё раз.";
 pub const STATE_UNSAVED_TEXT: &str = "состояние не сохраняется на диск: {error}";
+pub const ITEMS_CUT_TEXT: &str =
+    "новых элементов больше {limit}, остальные придут со следующим запуском";
 pub const KIND_DELIVERY: &str = "чат Telegram недоступен, карточки идут владельцу";
 
 pub const REPLY_LABEL: &str = "**Ответ** в {target}:";
@@ -63,10 +65,10 @@ pub const SEND_RULE: &str = "The owner pressed Send. Post the text below to the 
 pub const SEND_LABEL_STARTED: &str = "Отправка ответа";
 pub const SENDING_NOTE: &str = "Отправка ответа…";
 pub const SENT_NOTE: &str = "Ответ отправлен";
-pub const SEND_FAILED_NOTE: &str = "Не удалось отправить: {reason}";
-pub const NO_ANSWER_REASON: &str = "нет ответа";
 pub const SEND_UNKNOWN_NOTE: &str =
     "Неизвестно, ушёл ли ответ. Проверьте тред, прежде чем отвечать снова.";
+pub const SEND_FAILED_NOTE: &str = "Не удалось отправить: {reason}";
+pub const NO_ANSWER_REASON: &str = "нет ответа";
 pub const RUN_NOW_LABEL: &str = "Запустить сейчас";
 pub const MORE_LABEL: &str = "Показать ещё";
 pub const MORE_REQUEST: &str = "Покажи ещё";

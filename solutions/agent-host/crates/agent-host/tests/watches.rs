@@ -9,7 +9,7 @@ use agent_host::host::Host;
 use agent_host::runner::{BoxFuture, Event, FailureKind};
 use agent_host::store::Store;
 use agent_host::telegram::{BotOptions, TelegramBot, TelegramClient, TelegramDelivery};
-use agent_host::watch::{Card, Delivery, RunError, Watches, text};
+use agent_host::watch::{self, Card, Delivery, RunError, Watches, text};
 use agent_host::{InstanceConfig, Runner};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -823,6 +823,40 @@ async fn cache_entries_live_until_they_expire() {
     harness.watches.run_now("inbox").await.unwrap();
     assert!(state_of(&harness.last_prompt()).get("cache").is_none());
     assert!(harness.watches.state("inbox").cache.is_empty());
+}
+
+#[test]
+fn a_long_summary_is_shortened_and_the_draft_stays_whole() {
+    let draft = "d".repeat(1000);
+    let mut long = item("a", "new");
+    long["summary"] = json!("s".repeat(5000));
+    long["reply"] = json!({ "target": "thread 42", "draft": draft });
+    let long: watch::Item = serde_json::from_value(long).unwrap();
+    let shown = watch::card_text(&long, None);
+    assert!(shown.contains(&draft));
+    assert!(shown.contains("https://example.org/item"));
+    assert!(shown.chars().count() <= 3800, "{}", shown.chars().count());
+}
+
+#[tokio::test]
+async fn items_over_the_limit_come_with_the_next_run() {
+    let harness = Harness::start();
+    harness.reply(&json!({ "items": [], "cursor": "old" }));
+    harness.watches.run_now("inbox").await.unwrap();
+    let items: Vec<Value> = (0..60).map(|n| item(&format!("k{n}"), "new")).collect();
+    let report = json!({ "items": items, "cursor": "fresh" });
+    harness.reply(&report);
+    let cut = harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(cut.delivered, 50);
+    assert_eq!(cut.failures.len(), 1);
+    harness.reply(&report);
+    let rest = harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(state_of(&harness.last_prompt())["cursor"], "old");
+    assert_eq!(rest.delivered, 10);
+    assert!(rest.failures.is_empty());
+    harness.reply(&json!({ "items": [] }));
+    harness.watches.run_now("inbox").await.unwrap();
+    assert_eq!(state_of(&harness.last_prompt())["cursor"], "fresh");
 }
 
 #[tokio::test]

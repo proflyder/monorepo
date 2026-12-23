@@ -429,10 +429,7 @@ pub fn card_text(item: &Item, mark: Option<&str>) -> String {
     if !item.verdict.trim().is_empty() {
         lines.push(item.verdict.trim().to_owned());
     }
-    if !item.summary.trim().is_empty() {
-        lines.push(String::new());
-        lines.push(item.summary.trim().to_owned());
-    }
+    let body_at = lines.len();
     if let Some(links) = links_line(&item.links) {
         lines.push(String::new());
         lines.push(links);
@@ -441,7 +438,14 @@ pub fn card_text(item: &Item, mark: Option<&str>) -> String {
         lines.push(String::new());
         lines.push(reply_text(reply));
     }
-    home_chat::store::truncate(&lines.join("\n"), CARD_CHARS)
+    let summary = item.summary.trim();
+    let rest = lines.join("\n").chars().count();
+    let room = CARD_CHARS.saturating_sub(rest + 3);
+    if !summary.is_empty() && room > 0 {
+        let summary = home_chat::store::truncate(summary, room);
+        lines.splice(body_at..body_at, [String::new(), summary]);
+    }
+    lines.join("\n")
 }
 
 #[must_use]
@@ -1180,15 +1184,28 @@ impl Watches {
             self.publish_header(id, false);
             return outcome;
         };
+        let mut cut = false;
         if let Some(report) = &report {
-            self.apply(watch, report, now, &mut outcome).await;
+            cut = self.apply(watch, report, now, &mut outcome).await;
+        }
+        if cut {
+            failures.push(Failure::new(
+                FailureCode::Other,
+                "items",
+                &fill(text::ITEMS_CUT_TEXT, &[("limit", &MAX_ITEMS.to_string())]),
+            ));
         }
         failures.extend(self.route_failure(watch));
         failures.extend(self.state_failure(id));
         let escalated = self.escalate(watch, &failures).await;
+        let cursor = self.state(id).cursor;
         outcome.pending = self.states.change(id, |state| {
             if let Some(report) = &report {
                 Self::keep_hints(watch, state, report, now, phase);
+                if cut {
+                    state.cursor.clone_from(&cursor);
+                    state.sleep_until = None;
+                }
             }
             if let Some(followup) = &watch.followup {
                 for key in &due {
@@ -1419,16 +1436,25 @@ impl Watches {
         report: &Report,
         now: i64,
         outcome: &mut RunOutcome,
-    ) {
+    ) -> bool {
+        let state = self.state(&watch.id);
         let mut reported = BTreeSet::new();
-        for item in report.items.iter().take(MAX_ITEMS) {
+        let mut cut = false;
+        for item in &report.items {
             let item = Item {
                 key: item.key.trim().to_owned(),
                 ..item.clone()
             };
-            if !item.key.is_empty() && reported.insert(item.key.clone()) {
-                self.apply_item(watch, item, now, outcome).await;
+            let settled = state.has_seen(&item.key) && !state.pending.contains_key(&item.key);
+            if item.key.is_empty() || settled || reported.contains(&item.key) {
+                continue;
             }
+            if reported.len() == MAX_ITEMS {
+                cut = true;
+                break;
+            }
+            reported.insert(item.key.clone());
+            self.apply_item(watch, item, now, outcome).await;
         }
         let notes = report.notes.trim();
         let notes = (!notes.is_empty()).then(|| home_chat::store::truncate(notes, DETAIL_CHARS));
@@ -1440,6 +1466,7 @@ impl Watches {
         }
         self.states
             .change(&watch.id, |state| state.last_notes = notes);
+        cut
     }
 
     async fn apply_item(

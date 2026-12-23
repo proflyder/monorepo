@@ -116,6 +116,9 @@ surrounding text is parsed from the first `{` to the last `}`.
 ### Items
 
 - Dedup by `key`: a seen key is never delivered again, even if returned.
+- One run delivers at most 50 new or pending items. If the report has more, the
+  run records a failure and keeps the old `cursor`, so the rest come with the
+  next run.
 - `pending`: delivered once and tracked; next check at `followup_due`, else
   after `followup.after`. When the runner returns it as `done`, a short "done"
   card replies to the original. Buttons and quotes work on every card of the
@@ -181,7 +184,7 @@ a section break.
 - `_` and `*` inside a word (`snake_case`, `2*3`) stay text; unclosed markup
   and non-`http(s)` links are shown as is.
 - A card is: bold title, `verdict`, `summary`, then one links line built from
-  `links`. Non-`http(s)` links render as "label: address".
+  `links`. Over 3800 chars only the summary is shortened, never the draft. Non-`http(s)` links render as "label: address".
 - Telegram: `parse_mode=HTML` with escaping, link previews off. On a Bot API
   400 `can't parse entities` the same message is resent as plain text. Over
   4096 chars it splits by sections, then lines; an entity is never cut.

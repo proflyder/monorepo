@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Audited at `ec2d00fc`. Paths are relative to `solutions/agent-host/crates/agent-host/`
 
-## SRV1-13. Telegram can offer Send for a draft that is only partly shown
-
-- P3, bug, size S
-- Where: `src/watch/mod.rs:38`, `src/watch/mod.rs:395-419`
-- Problem: Card text is cut at 3800 characters with the draft last. After a long summary the draft is cut or missing, but Send posts all of it. The app shows the full draft.
-- Fix: Shorten the summary instead, or let the card split. S
-
 ## SRV1-14. A track with two pull requests closes when the first one merges
 
 - P3, bug, size S
@@ -24,13 +17,6 @@ Audited at `ec2d00fc`. Paths are relative to `solutions/agent-host/crates/agent-
 - Where: `src/tracks/worker.rs:320-338`, `src/tracks/worker.rs:541-560`
 - Problem: Closing a track does not stop its worker, and the worker's next report sets the track back to an open status. Separately, a worker that goes idle with an empty answer yields no change, so its card shows it as running forever.
 - Fix: Do not change the status of a closed track, and offer to stop its worker. Treat an empty idle answer as "finished without a report". S
-
-## SRV1-16. Items after the fiftieth are lost silently
-
-- P3, bug, size S
-- Where: `src/watch/mod.rs:37`, `src/watch/mod.rs:1402`
-- Problem: Extra items in a report are dropped without a log line, but the cursor still moves on, so the next run does not return them.
-- Fix: Keep the old cursor when a report is cut, and record a failure. S
 
 ## SRV1-17. Long Telegram answers can be split in the middle of a word
 
