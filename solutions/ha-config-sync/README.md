@@ -145,7 +145,8 @@ as `*` stays literal and is rejected by validation. `apply` writes into
 `backups/<UTC timestamp>/` with `files/` (previous copies), `paths` (everything
 touched) and `absent` (paths that did not exist). Files move into the config
 directory with `mv` on the same filesystem; a failed move restores the backup it
-just made before returning an error. `restore <id>` validates the id format,
+just made before returning an error. `staging/` is removed when the call
+ends, whatever the outcome. `restore <id>` validates the id format,
 restores the copied files and removes the ones recorded as absent. Calls are
 serialised with `flock` (a `mkdir` fallback is used on development hosts
 without it). A failure prints `ERROR <reason>` on stderr and exits non-zero.

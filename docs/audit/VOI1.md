@@ -6,13 +6,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 `CS` = `solutions/ha-config-sync/crates/ha-config-sync/src`. Home Assistant (HA) source was read at tag 2026.10.4;
 `docs/STATE.md` names 2026.11.0 as the running version.
 
-## VOI1-20. The HAOS agent leaves staging directories and can name the wrong file
-
-- P3, bug, size S
-- Where: `solutions/ha-config-sync/agent/ha-config-agent.sh:112-206`
-- Problem: Every `fail` in `apply_files` exits without removing `staging/apply.*`, and prune handles only backups. When a move fails, `restore_backup` reuses the variables `work` and `path`, so the message "move failed for ..." does not name the file that failed.
-- Fix: Remove the work directory in an EXIT trap together with the lock, and save the path before the restore. S
-
 ## VOI1-21. Volume by percent is rounded to tens and never goes below 10%
 
 - P3, bug, size S

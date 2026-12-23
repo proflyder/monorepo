@@ -245,6 +245,53 @@ fn a_sha256_mismatch_is_rejected_before_any_write() {
 
 #[cfg(unix)]
 #[test]
+fn a_rejected_delivery_leaves_no_staging_files() {
+    let fixture = Fixture::new();
+    fixture.ensure_root();
+    let mut stdin = apply_line("automations.yaml", b"[]\n");
+    stdin.push_str("scripts.yaml broken\n");
+    let output = fixture.run_with("apply", stdin.as_bytes(), &[], None);
+    assert!(!output.status.success());
+    assert!(!fixture.state().join("staging").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_move_names_the_file_that_failed() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let fixture = Fixture::new();
+    fixture.write("automations.yaml", b"old\n");
+    fixture.write("custom_sentences/ru/light.yaml", b"old\n");
+    let locked = fixture.root().join("custom_sentences/ru");
+    let mode = |mode| {
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    let stdin = [
+        apply_line("automations.yaml", b"new\n"),
+        apply_line("custom_sentences/ru/light.yaml", b"new\n"),
+        apply_line("scripts.yaml", b"new\n"),
+    ]
+    .concat();
+    mode(0o555);
+    let output = fixture.run_with("apply", stdin.as_bytes(), &[], None);
+    mode(0o755);
+    let error = String::from_utf8_lossy(&output.stderr).into_owned();
+    if output.status.success() {
+        return;
+    }
+    assert!(
+        error.contains("move failed for custom_sentences/ru/light.yaml"),
+        "{error}"
+    );
+    assert_eq!(
+        fixture.read("automations.yaml").as_deref(),
+        Some(&b"old\n"[..])
+    );
+    assert!(!fixture.state().join("staging").exists());
+}
+
+#[test]
 fn escaping_paths_and_symlinks_are_rejected() {
     let fixture = Fixture::new();
     fixture.ensure_root();

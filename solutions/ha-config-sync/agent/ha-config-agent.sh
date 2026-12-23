@@ -92,6 +92,13 @@ $1
 EOF
 }
 
+cleanup() {
+  rm -rf "$STAGING"
+  if [ -d "$LOCK.d" ]; then
+    rmdir "$LOCK.d" 2>/dev/null || true
+  fi
+}
+
 acquire_lock() {
   mkdir -p "$STATE"
   if command -v flock >/dev/null 2>&1; then
@@ -107,7 +114,6 @@ acquire_lock() {
     fi
     sleep 1
   done
-  trap 'rmdir "$LOCK.d" 2>/dev/null || true' EXIT HUP INT TERM
 }
 
 record_pending() {
@@ -196,11 +202,11 @@ apply_files() {
     target=$ROOT/$path
     mkdir -p "$(dirname "$target")"
     if ! mv "$work/files/$path" "$target"; then
+      unmoved=$path
       restore_backup "$candidate" || true
-      fail "move failed for $path"
+      fail "move failed for $unmoved"
     fi
   done <"$work/paths"
-  rm -rf "$work"
   printf '%s\n' "$candidate"
 }
 
@@ -233,7 +239,6 @@ restore_backup() {
   else
     rm -f "$PENDING"
   fi
-  rm -rf "$work"
 }
 
 prune_backups() {
@@ -283,6 +288,8 @@ fi
 
 check_source
 acquire_lock
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 case "$verb" in
   version)
