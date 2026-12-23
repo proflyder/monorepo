@@ -18,13 +18,6 @@ Paths starting with `alarms/`, `reminders/`, `timers/`, `control/` or `system/` 
 - Problem: Success means only that the scheduler stored the task. If the executor is down, the switch shows the requested state, follow-up refreshes end after 12 s, and the next poll after the 15 s limit moves it back with no message.
 - Fix: When an expectation expires unmet, refresh once and emit a "device did not respond" event. M.
 
-## AND3-15. Volume and light sheets keep their own state
-
-- P3, design, size M
-- Where: `control/impl/…/control/presentation/VolumeSheet.kt:64`, `control/impl/…/control/presentation/VolumeSheet.kt:108`
-- Problem: The volume sheet flips `muted` and `level` locally and never receives the result, so after a failed command it shows the wrong state until closed. Holding a hardware volume key sends one durable scheduler task for each key repeat.
-- Fix: Bind the sheets to the catalog entry with its expected state, and send the volume after a short debounce. M.
-
 ## AND3-16. The control hub ticks every second while Home is hidden
 
 - P3, performance, size S
