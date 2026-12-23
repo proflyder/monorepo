@@ -175,3 +175,4 @@ ONLY="ha-bridge,ha-control,ha-scenario" PATH="$TMP/bin:$PATH" "$DIR/deploy.sh" >
 unset DEPLOY_NO_BUILD SCHEDULER_IMAGE HA_BRIDGE_IMAGE HA_CONTROL_IMAGE HA_SCENARIO_IMAGE PREFLIGHT_IMAGE
 
 echo "deploy control regression: ok"
+bash "$DIR/test_backup.sh"

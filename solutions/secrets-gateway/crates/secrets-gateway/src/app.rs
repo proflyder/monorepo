@@ -31,6 +31,8 @@ pub async fn run() -> anyhow::Result<()> {
         .init()
         .context("telemetry")?;
 
+    let supervisor = Supervisor::new();
+    let cancel = supervisor.token();
     let catalog =
         Arc::new(Catalog::load(Path::new(&config.catalog_file)).map_err(anyhow::Error::msg)?);
     let deny = Arc::new(Deny::load(Path::new(&config.deny_file)).map_err(anyhow::Error::msg)?);
@@ -49,10 +51,7 @@ pub async fn run() -> anyhow::Result<()> {
         .map_err(anyhow::Error::msg)?,
     );
     let device = Arc::new(DeviceStore::new(Arc::clone(&openbao), &config.device_path));
-    let stepup = Arc::new(
-        StepUp::with_state(Arc::clone(&device), Path::new(&config.state_file))
-            .map_err(|error| anyhow::anyhow!("step-up: {error}"))?,
-    );
+    let stepup = Arc::new(StepUp::new(Arc::clone(&device)));
     let push = PushClient::new(
         &config.phone_push_url,
         config.phone_push_token.clone(),
@@ -60,6 +59,9 @@ pub async fn run() -> anyhow::Result<()> {
     )
     .map_err(anyhow::Error::msg)?;
     let audit = Arc::new(Auditor::new(push));
+
+    let revocations =
+        crate::revocation::watch(Arc::clone(&device), Arc::clone(&audit), cancel.clone());
 
     let state = GatewayState {
         access: Arc::clone(&access),
@@ -87,8 +89,7 @@ pub async fn run() -> anyhow::Result<()> {
         "secrets-gateway listening"
     );
 
-    let supervisor = Supervisor::new();
-    let cancel = supervisor.token();
+    supervisor.spawn("revocations", revocations);
     supervisor.spawn("access", Arc::clone(&access).run(cancel.clone()));
     let server = home_http::serve(listener, router, cancel.clone());
     tokio::pin!(server);

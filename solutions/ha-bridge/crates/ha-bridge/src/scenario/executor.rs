@@ -4,8 +4,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use home_ha::ErrorKind;
-use home_worker::{Action, Event, Outcome, Source};
+use home_worker::{Action, Event, Handler, Outcome, Source};
 use jiff::Zoned;
 use jiff::tz::TimeZone;
 use serde::Deserialize;
@@ -14,6 +13,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::catalog::{self, Catalog, Params, ServiceCall};
 use crate::discovery::CatalogSource;
+use crate::ha_call;
+use crate::json_store::{Clock, system_clock};
 use crate::scenario::ledger::{ScenarioLedger, Start};
 use crate::scenario::{Condition, Definition, Step};
 use crate::scenario_config::ScenarioConfig;
@@ -92,8 +93,6 @@ impl ScenarioSource for home_proto::ScenarioClient {
     }
 }
 
-type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
-
 pub struct Executor<H: ScenarioHa> {
     config: Arc<ScenarioConfig>,
     scenarios: Arc<dyn ScenarioSource>,
@@ -132,10 +131,7 @@ impl<H: ScenarioHa> Executor<H> {
             catalog,
             ha,
             ledger,
-            clock: Arc::new(|| {
-                let now = jiff::Timestamp::now();
-                now.as_second()
-            }),
+            clock: system_clock(),
             running: Mutex::new(HashMap::new()),
         }
     }
@@ -247,7 +243,7 @@ impl<H: ScenarioHa> Executor<H> {
                     transient = error.transient,
                     "scenario definition is unavailable"
                 );
-                if error.transient && event.attempts < self.config.max_attempts {
+                if error.transient && !event.is_last_attempt() {
                     return Outcome::Retry;
                 }
                 return Outcome::Failed("scenario service unavailable".to_owned());
@@ -273,15 +269,7 @@ impl<H: ScenarioHa> Executor<H> {
                 return Outcome::Skipped("condition not met".to_owned());
             }
             Err(ConditionError::Unavailable) => {
-                tracing::warn!(
-                    scenario = %payload.scenario_id,
-                    attempts = event.attempts,
-                    "home assistant is unavailable; leaving scenario for retry"
-                );
-                if event.attempts < self.config.max_attempts {
-                    return Outcome::Retry;
-                }
-                return Outcome::Failed("home assistant unreachable repeatedly".to_owned());
+                return ha_call::unavailable(event, "home assistant unreachable");
             }
         }
 
@@ -308,7 +296,7 @@ impl<H: ScenarioHa> Executor<H> {
             }
             Err(error) => {
                 tracing::error!(%error, scenario = %payload.scenario_id, "scenario ledger failed");
-                if event.attempts < self.config.max_attempts {
+                if !event.is_last_attempt() {
                     return Outcome::Retry;
                 }
                 return Outcome::Failed("scenario ledger unavailable".to_owned());
@@ -348,7 +336,7 @@ impl<H: ScenarioHa> Executor<H> {
             };
             let actual = match self.ha.state(entity_id).await {
                 Ok(state) => state,
-                Err(error) if error_status(&error) == Some(404) => return Ok(false),
+                Err(error) if ha_call::status(&error) == Some(404) => return Ok(false),
                 Err(error) => {
                     tracing::warn!(
                         entity = %entity_id,
@@ -378,20 +366,8 @@ impl<H: ScenarioHa> Executor<H> {
             return Ok(None);
         }
         match self.catalog.get().await {
-            Ok(snapshot) => Ok(Some(snapshot.catalog)),
-            Err(error) => {
-                tracing::warn!(
-                    attempts = event.attempts,
-                    %error,
-                    "catalog unavailable; leaving scenario for retry"
-                );
-                if event.attempts >= self.config.max_attempts {
-                    return Err(Outcome::Failed(
-                        "home assistant unreachable repeatedly".to_owned(),
-                    ));
-                }
-                Err(Outcome::Retry)
-            }
+            Ok(snapshot) if snapshot.states_ok => Ok(Some(snapshot.catalog)),
+            _ => Err(ha_call::unavailable(event, "home assistant unreachable")),
         }
     }
 
@@ -458,13 +434,13 @@ impl<H: ScenarioHa> Executor<H> {
         let entry = catalog.lookup(entry_id).ok_or_else(|| {
             format!(
                 "entry {:?} is not in the catalog",
-                sanitize_detail(entry_id)
+                ha_call::sanitize(entry_id)
             )
         })?;
         let params = parse_params(params_json)?;
         let call = entry
             .resolve(action, &params)
-            .map_err(|error| sanitize_detail(&format!("action {action:?}: {error}")))?;
+            .map_err(|error| ha_call::sanitize(&format!("action {action:?}: {error}")))?;
         self.call_service(&call, entry_id).await
     }
 
@@ -479,7 +455,7 @@ impl<H: ScenarioHa> Executor<H> {
         };
         let call = entry
             .resolve(catalog::ACTION_SPEAK, &params)
-            .map_err(|error| sanitize_detail(&error.to_string()))?;
+            .map_err(|error| ha_call::sanitize(&error.to_string()))?;
         self.call_service(&call, catalog::SPEAK_ENTRY_ID).await
     }
 
@@ -489,20 +465,12 @@ impl<H: ScenarioHa> Executor<H> {
             .call_service(&call.domain, &call.service, &call.entity, call.data.clone())
             .await
         {
-            let status = error_status(&error);
-            let detail = ha_error_detail(&error);
-            if error.kind() == ErrorKind::Permanent && !matches!(status, Some(401 | 403)) {
-                return Err(format!(
-                    "home assistant rejected {}: {}",
-                    sanitize_detail(entry_id),
-                    sanitize_detail(&detail)
-                ));
+            let detail = ha_call::detail(&error);
+            let entry = ha_call::sanitize(entry_id);
+            if ha_call::is_rejection(&error) {
+                return Err(format!("home assistant rejected {entry}: {detail}"));
             }
-            return Err(format!(
-                "home assistant call for {} failed: {}",
-                sanitize_detail(entry_id),
-                sanitize_detail(&detail)
-            ));
+            return Err(format!("home assistant call for {entry} failed: {detail}"));
         }
         tracing::info!(
             entry = %entry_id,
@@ -514,6 +482,16 @@ impl<H: ScenarioHa> Executor<H> {
 
     fn lock_running(&self) -> std::sync::MutexGuard<'_, HashMap<String, CancellationToken>> {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl<H: ScenarioHa> Handler for Executor<H> {
+    fn handle(&self, event: &Event) -> impl Future<Output = Outcome> + Send {
+        Self::handle(self, event)
+    }
+
+    fn concurrent(&self, event: &Event) -> bool {
+        event.action == Action::Fire
     }
 }
 
@@ -574,36 +552,6 @@ fn source_label(source: Source) -> &'static str {
         Source::Unspecified => "",
         Source::Other(_) => "unknown",
     }
-}
-
-fn error_status(error: &home_ha::Error) -> Option<u16> {
-    match error {
-        home_ha::Error::Status { status, .. } => Some(*status),
-        _ => None,
-    }
-}
-
-fn ha_error_detail(error: &home_ha::Error) -> String {
-    match error {
-        home_ha::Error::Status { op, status, .. } => format!("{op}: status={status}"),
-        home_ha::Error::Transport { op, .. } => format!("{op}: request failed"),
-        home_ha::Error::Decode { op } => format!("{op}: invalid response"),
-        home_ha::Error::Invalid { op, detail } => format!("{op}: {detail}"),
-        home_ha::Error::Certificate { op } => format!("{op}: unusable CA"),
-        home_ha::Error::WebSocket { op } => format!("{op}: websocket failed"),
-    }
-}
-
-fn sanitize_detail(text: &str) -> String {
-    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if joined.chars().count() <= 200 {
-        return joined;
-    }
-    let end = joined
-        .char_indices()
-        .nth(200)
-        .map_or(joined.len(), |(index, _)| index);
-    joined[..end].to_owned()
 }
 
 #[cfg(test)]
@@ -732,7 +680,7 @@ mod tests {
                     ..Raw::default()
                 },
                 Raw {
-                    entity: crate::catalog::SPEAK_SCRIPT.to_owned(),
+                    entity: "script.speak_text".to_owned(),
                     state: "off".to_owned(),
                     name: "Speak text".to_owned(),
                     ..Raw::default()
@@ -750,6 +698,7 @@ mod tests {
                 scenario_label: "scenario".to_owned(),
                 profile_label: "voice_profile".to_owned(),
                 exclude: Vec::new(),
+                station: crate::catalog::test_station(),
             },
         )))
     }
@@ -761,6 +710,7 @@ mod tests {
                 "HA_TOKEN" => Some("ha-secret".to_owned()),
                 "SCHEDULER_ENDPOINT" => Some("http://scheduler.example:8098".to_owned()),
                 "SCHEDULER_SERVICE_TOKEN" => Some("scheduler-secret".to_owned()),
+                "SCENARIO_TIMEZONE" => Some("Asia/Almaty".to_owned()),
                 "SCENARIO_CONSUMER_ID" => Some("ha-scenario-home".to_owned()),
                 _ => None,
             },
@@ -806,6 +756,7 @@ mod tests {
             action: home_worker::Action::Fire,
             source: EventSource::Scenario,
             attempts: 1,
+            max_attempts: 10,
             due_unix: 0,
             occurrence_unix: 0,
             lease_until_unix: 0,
@@ -877,7 +828,7 @@ mod tests {
         assert_eq!(calls[0].0, "scene");
         assert_eq!(calls[0].1, "turn_on");
         assert_eq!(calls[1].0, "script");
-        assert_eq!(calls[1].2, crate::catalog::SPEAK_SCRIPT);
+        assert_eq!(calls[1].2, "script.speak_text");
         assert_eq!(
             calls[1].3["variables"]["message"],
             Value::from("Добрый вечер.")
@@ -1226,6 +1177,25 @@ mod tests {
             executor.handle(&fire("ev_1", &timed("sc_1"))).await,
             Outcome::Retry
         );
+    }
+
+    #[tokio::test]
+    async fn a_stale_catalog_retries_before_the_first_step() {
+        let ha = Arc::new(FakeHa::default());
+        let executor = make_executor(
+            Ok(Some(base(vec![catalog_step("scene.focus", "run", "")]))),
+            Ok(Snapshot {
+                catalog: catalog(),
+                states_ok: false,
+            }),
+            Arc::clone(&ha),
+        );
+        assert_eq!(
+            executor.handle(&fire("ev_1", &timed("sc_1"))).await,
+            Outcome::Retry
+        );
+        assert!(ha.calls.lock().expect("lock").is_empty());
+        assert!(executor.ledger.is_empty());
     }
 
     #[tokio::test]

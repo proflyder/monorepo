@@ -1,6 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use home_ha::{Entity, Error, RegistryEntity};
@@ -71,7 +71,18 @@ pub struct Provider<H: HomeAssistant> {
     rules: Rules,
     toggles: Vec<ToggleRule>,
     ttl: Duration,
-    last: Mutex<Option<(Arc<Catalog>, Instant)>>,
+    cache: tokio::sync::Mutex<Cache>,
+}
+
+#[derive(Default)]
+struct Cache {
+    known: Option<Arc<Catalog>>,
+    answer: Option<(Result<Snapshot, DiscoveryError>, Instant)>,
+}
+
+struct Discovered {
+    entries: Vec<catalog::Entry>,
+    complete: bool,
 }
 
 impl<H: HomeAssistant> std::fmt::Debug for Provider<H> {
@@ -93,59 +104,41 @@ impl<H: HomeAssistant> Provider<H> {
             rules,
             toggles,
             ttl,
-            last: Mutex::new(None),
+            cache: tokio::sync::Mutex::new(Cache::default()),
         }
     }
 
-    async fn discover(&self) -> Result<Vec<catalog::Entry>, DiscoveryError> {
-        let entities = self
-            .ha
-            .entities()
-            .await
-            .map_err(|_error| DiscoveryError::Unavailable)?;
-
-        let rooms = self.rooms().await.unwrap_or_else(|| {
-            tracing::warn!("could not read areas; rooms will be empty");
-            Vec::new()
-        });
-        let hidden = self.hidden().await.unwrap_or_else(|| {
-            tracing::warn!("could not read hidden flags; hidden entities will not be filtered");
-            Vec::new()
-        });
-        let devices = self.devices().await.unwrap_or_else(|| {
-            tracing::warn!("could not read device metadata; device ids and names stay empty");
-            Vec::new()
-        });
-        let registry = match self.ha.entity_registry().await {
-            Ok(entries) => Some(entries),
-            Err(error) => {
+    async fn discover(&self) -> Result<Discovered, DiscoveryError> {
+        let (entities, rooms, hidden, devices, registry, scenarios, profiles) = tokio::join!(
+            self.ha.entities(),
+            self.rooms(),
+            self.hidden(),
+            self.devices(),
+            self.ha.entity_registry(),
+            self.label_entities(&self.rules.scenario_label),
+            self.label_entities(&self.rules.profile_label),
+        );
+        let entities = entities.map_err(|_error| DiscoveryError::Unavailable)?;
+        let complete = hidden.is_some() && scenarios.is_some() && profiles.is_some();
+        if !complete {
+            tracing::warn!("could not read hidden flags or labels; the catalog is incomplete");
+        }
+        if rooms.is_none() || devices.is_none() {
+            tracing::warn!("could not read areas or devices; rooms or device names stay empty");
+        }
+        let rooms = rooms.unwrap_or_default();
+        let hidden = hidden.unwrap_or_default();
+        let devices = devices.unwrap_or_default();
+        let scenarios = scenarios.unwrap_or_default();
+        let profiles = profiles.unwrap_or_default();
+        let registry = registry
+            .inspect_err(|error| {
                 tracing::warn!(
                     %error,
                     "could not read the entity registry; entity roles stay unknown"
                 );
-                None
-            }
-        };
-        let scenarios = self
-            .label_entities(&self.rules.scenario_label)
-            .await
-            .unwrap_or_else(|| {
-                tracing::warn!(
-                    label = %self.rules.scenario_label,
-                    "could not read the scenario label; no scripts will be exposed"
-                );
-                Vec::new()
-            });
-        let profiles = self
-            .label_entities(&self.rules.profile_label)
-            .await
-            .unwrap_or_else(|| {
-                tracing::warn!(
-                    label = %self.rules.profile_label,
-                    "could not read the profile label; the profile switch stays a normal device"
-                );
-                Vec::new()
-            });
+            })
+            .ok();
 
         let raws = entities
             .iter()
@@ -198,11 +191,10 @@ impl<H: HomeAssistant> Provider<H> {
                 }
             })
             .collect::<Vec<_>>();
-        Ok(catalog::build_with_toggles(
-            &raws,
-            &self.rules,
-            &self.toggles,
-        ))
+        Ok(Discovered {
+            entries: catalog::build_with_toggles(&raws, &self.rules, &self.toggles),
+            complete,
+        })
     }
 
     async fn rooms(&self) -> Option<Vec<(String, String)>> {
@@ -288,39 +280,40 @@ impl<H: HomeAssistant> CatalogSource for Provider<H> {
 
 impl<H: HomeAssistant> Provider<H> {
     async fn get_cached(&self) -> Result<Snapshot, DiscoveryError> {
-        let previous = {
-            let last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some((catalog, expires)) = last.as_ref()
-                && Instant::now() < *expires
-            {
-                return Ok(Snapshot {
-                    catalog: Arc::clone(catalog),
-                    states_ok: true,
-                });
-            }
-            last.as_ref().map(|(catalog, _)| Arc::clone(catalog))
-        };
-        match self.discover().await {
-            Ok(entries) => {
-                let catalog = Arc::new(Catalog::new(entries));
-                *self.last.lock().unwrap_or_else(PoisonError::into_inner) =
-                    Some((Arc::clone(&catalog), Instant::now() + self.ttl));
-                Ok(Snapshot {
-                    catalog,
-                    states_ok: true,
-                })
-            }
-            Err(_error) => {
-                let Some(catalog) = previous else {
-                    return Err(DiscoveryError::Unavailable);
-                };
-                tracing::warn!("home assistant discovery failed; serving the last known catalog");
-                Ok(Snapshot {
-                    catalog: Arc::new(catalog.mark_unavailable()),
-                    states_ok: false,
-                })
-            }
+        let mut cache = self.cache.lock().await;
+        if let Some((answer, expires)) = &cache.answer
+            && Instant::now() < *expires
+        {
+            return answer.clone();
         }
+        let answer = self.refresh(&mut cache.known).await;
+        cache.answer = Some((answer.clone(), Instant::now() + self.ttl));
+        drop(cache);
+        answer
+    }
+
+    async fn refresh(&self, known: &mut Option<Arc<Catalog>>) -> Result<Snapshot, DiscoveryError> {
+        let discovered = self.discover().await;
+        if let Ok(discovered) = discovered
+            && (discovered.complete || known.is_none())
+        {
+            let catalog = Arc::new(Catalog::new(discovered.entries));
+            if discovered.complete {
+                *known = Some(Arc::clone(&catalog));
+            }
+            return Ok(Snapshot {
+                catalog,
+                states_ok: discovered.complete,
+            });
+        }
+        let Some(catalog) = known else {
+            return Err(DiscoveryError::Unavailable);
+        };
+        tracing::warn!("home assistant discovery failed; serving the last known catalog");
+        Ok(Snapshot {
+            catalog: Arc::new(catalog.mark_unavailable()),
+            states_ok: false,
+        })
     }
 }
 
@@ -403,6 +396,7 @@ mod tests {
             scenario_label: "scenario".to_owned(),
             profile_label: "voice_profile".to_owned(),
             exclude: Vec::new(),
+            station: catalog::test_station(),
         }
     }
 
@@ -448,6 +442,61 @@ mod tests {
                 entity_category: category.map(str::to_owned),
             })
             .collect()
+    }
+
+    #[derive(Default)]
+    struct Flaky {
+        labels_down: std::sync::atomic::AtomicBool,
+        reads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl HomeAssistant for Flaky {
+        async fn entities(&self) -> Result<Vec<Entity>, Error> {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            Ok(vec![entity("script.evening", "Evening")])
+        }
+
+        async fn render_template(&self, template: &str) -> Result<String, Error> {
+            if !template.contains("label_entities('scenario')") {
+                return Ok(String::new());
+            }
+            if self.labels_down.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(Error::Decode {
+                    op: "render template",
+                });
+            }
+            Ok("script.evening".to_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_label_query_keeps_the_known_scripts() {
+        let ha = Arc::new(Flaky::default());
+        let provider = Provider::new(Arc::clone(&ha), rules(), Vec::new(), Duration::ZERO);
+        let live = provider.get().await.expect("live");
+        assert!(live.states_ok);
+        assert!(live.catalog.lookup("script.evening").is_some());
+
+        ha.labels_down
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let stale = provider.get().await.expect("stale");
+        assert!(!stale.states_ok);
+        assert!(stale.catalog.lookup("script.evening").is_some());
+    }
+
+    #[tokio::test]
+    async fn parallel_requests_share_one_discovery() {
+        let ha = Arc::new(Flaky::default());
+        let provider = Provider::new(
+            Arc::clone(&ha),
+            rules(),
+            Vec::new(),
+            Duration::from_secs(60),
+        );
+        let (first, second, third) = tokio::join!(provider.get(), provider.get(), provider.get());
+        assert!(first.is_ok() && second.is_ok() && third.is_ok());
+        assert_eq!(ha.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     const DEVICE_ROWS: &str = "light.lamp|dev-1|Светильник\n\

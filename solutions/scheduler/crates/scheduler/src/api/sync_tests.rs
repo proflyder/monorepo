@@ -48,7 +48,7 @@ fn fixture() -> Fixture {
     let cache = home_app_auth::AccessCache::new(snapshot);
     let auth = Arc::new(super::AccessAuth::new(
         cache.clone(),
-        home_secret::Token::new("service-test-token"),
+        home_secret::Secret::new("service-test-token"),
     ));
     let app = router(
         service.clone(),

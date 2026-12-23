@@ -64,17 +64,10 @@ spec:
           secret:
             secretName: scheduler-auth
             defaultMode: 0440
+            items:
+              - key: token
+                path: token
         - name: ha-token
           secret:
             secretName: ha-bridge-ha
             defaultMode: 0440
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: scheduler-preflight
-  namespace: home-assistant
-  labels:
-    app.kubernetes.io/name: scheduler-preflight
-    app.kubernetes.io/part-of: home
-data: {}

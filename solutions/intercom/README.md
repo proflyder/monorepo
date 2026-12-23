@@ -75,6 +75,10 @@ RINGING --Answer(callee)--> CONNECTING --offer+answer--> ACTIVE
   `DECLINED`; in `CONNECTING`/`ACTIVE` it is `HANGUP`.
 - Any timeout ends the call as `ENDED/TIMEOUT`.
 - Losing an endpoint's last `Watch` ends its live call as `UNREACHABLE`.
+- An idle `Watch` gets an empty `WatchEvent` every 15 s; clients ignore it. It
+  makes TCP notice a client that vanished without closing the connection, so
+  the endpoint goes offline when the retransmissions give up (about 15 minutes
+  with Linux defaults), not at the call limit.
 - `ENDED` is kept 60 s (for `GetCall` or a late `Hangup`) and then dropped,
   releasing the idempotency key. A restart loses all state, on purpose: calls
   are ephemeral, so rollback is forward-only.
@@ -90,7 +94,7 @@ RINGING --Answer(callee)--> CONNECTING --offer+answer--> ACTIVE
 - The endpoint identity **comes from the token**; `id`/`kind` in requests are
   ignored, and `WatchRequest.endpoint_id` must equal the identity.
 - A non-participant gets `PERMISSION_DENIED`.
-- Tokens come from `*_TOKEN` or `*_TOKEN_FILE` and never appear in logs or
+- Tokens come from `*_TOKEN_FILE` (it wins) or `*_TOKEN` and never appear in logs or
   errors; SDP bodies are not logged (only direction and size).
 
 ## Configuration
@@ -102,7 +106,8 @@ Required: `INTERCOM_ACCESS_URL` (scheduler `/v1/access/snapshot`),
 `INTERCOM_ENDED_RETENTION_SECONDS` (60). ICE: `INTERCOM_STUN_URLS`, and
 `INTERCOM_TURN_URLS` + `INTERCOM_TURN_USERNAME` + `INTERCOM_TURN_CREDENTIAL`
 together. Endpoint ids, names and capabilities have defaults (`phone`,
-`station`, `audio`); `--help` lists the rest.
+`station`, `audio`); the full list is in
+`crates/intercom/src/config.rs`.
 
 An empty ICE config means host candidates for LAN/VPN. Adding TURN later
 changes neither the contract nor the clients.

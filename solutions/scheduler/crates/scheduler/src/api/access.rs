@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::auth::{AccessAuth, error_response};
+use super::store_call::store_call;
 use crate::domain::{SyncChange, SyncEntity};
 use crate::store::{AccessToken, Store, StoreError};
 use crate::sync::{Announcement, SyncSink};
@@ -150,10 +151,9 @@ fn announce(state: &AccessState, id: &str, deleted: bool) {
     });
 }
 
-fn reload(state: &AccessState) -> Result<(), Box<Response>> {
-    let snapshot = state
-        .store
-        .access_snapshot()
+async fn reload(state: &AccessState) -> Result<(), Box<Response>> {
+    let snapshot = store_call(Arc::clone(&state.store), Store::access_snapshot)
+        .await
         .map_err(|error| Box::new(store_error(error)))?;
     state.cache.replace(snapshot);
     Ok(())
@@ -196,7 +196,7 @@ pub async fn list(State(state): State<AccessState>, headers: HeaderMap) -> Respo
     {
         return forbidden(error);
     }
-    match state.store.access_list() {
+    match store_call(Arc::clone(&state.store), Store::access_list).await {
         Ok(tokens) => {
             let tokens: Vec<TokenView> = tokens.into_iter().map(TokenView::from).collect();
             Json(json!({"tokens": tokens})).into_response()
@@ -236,14 +236,15 @@ pub async fn create(
     let id = uuid::Uuid::new_v4().simple().to_string();
     let digest = home_app_auth::sha256_hex(&token);
     let now = super::now_unix();
-    let created = match state
-        .store
-        .access_create(&id, &body.name, &digest, &modules, now)
+    let created = match store_call(Arc::clone(&state.store), move |store| {
+        store.access_create(&id, &body.name, &digest, &modules, now)
+    })
+    .await
     {
         Ok(token) => token,
         Err(error) => return store_error(error),
     };
-    if let Err(response) = reload(&state) {
+    if let Err(response) = reload(&state).await {
         return *response;
     }
     announce(&state, &created.id, false);
@@ -281,7 +282,12 @@ pub async fn update(
         },
         None => None,
     };
-    let target = match state.store.access_token(&id) {
+    let target_id = id.clone();
+    let target = match store_call(Arc::clone(&state.store), move |store| {
+        store.access_token(&target_id)
+    })
+    .await
+    {
         Ok(target) => target,
         Err(error) => return store_error(error),
     };
@@ -291,16 +297,20 @@ pub async fn update(
     {
         return forbidden(Forbidden::Module(Module::Secrets));
     }
-    let updated = match state.store.access_update(
-        &id,
-        body.name.as_deref(),
-        modules.as_ref(),
-        super::now_unix(),
-    ) {
+    let updated = match store_call(Arc::clone(&state.store), move |store| {
+        store.access_update(
+            &id,
+            body.name.as_deref(),
+            modules.as_ref(),
+            super::now_unix(),
+        )
+    })
+    .await
+    {
         Ok(token) => token,
         Err(error) => return store_error(error),
     };
-    if let Err(response) = reload(&state) {
+    if let Err(response) = reload(&state).await {
         return *response;
     }
     announce(&state, &updated.id, false);
@@ -323,14 +333,17 @@ pub async fn revoke(
     {
         return forbidden(error);
     }
-    let token = match state.store.access_token(&id) {
+    let token = match store_call(Arc::clone(&state.store), move |store| {
+        let token = store.access_token(&id)?;
+        store.access_revoke(&id, super::now_unix())?;
+        Ok(token)
+    })
+    .await
+    {
         Ok(token) => token,
         Err(error) => return store_error(error),
     };
-    if let Err(error) = state.store.access_revoke(&id, super::now_unix()) {
-        return store_error(error);
-    }
-    if let Err(response) = reload(&state) {
+    if let Err(response) = reload(&state).await {
         return *response;
     }
     announce(&state, &token.id, true);
@@ -348,7 +361,7 @@ pub async fn snapshot(State(state): State<AccessState>, headers: HeaderMap) -> R
             Forbidden::Unauthenticated
         });
     }
-    match state.store.access_snapshot() {
+    match store_call(Arc::clone(&state.store), Store::access_snapshot).await {
         Ok(snapshot) => Json(snapshot).into_response(),
         Err(error) => store_error(error),
     }
@@ -399,7 +412,7 @@ mod tests {
         let cache = AccessCache::new(snapshot);
         let auth = Arc::new(AccessAuth::new(
             cache.clone(),
-            home_secret::Token::new("service-token"),
+            home_secret::Secret::new("service-token"),
         ));
         AccessState {
             store,
@@ -596,7 +609,10 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        for index in state.store.access_list().expect("list").len()
+        for index in store_call(Arc::clone(&state.store), Store::access_list)
+            .await
+            .expect("list")
+            .len()
             ..usize::try_from(crate::store::MAX_APP_TOKENS).expect("limit")
         {
             state

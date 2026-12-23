@@ -54,7 +54,6 @@ pub(super) async fn open_session(
             &principal.id,
             &body.challenge,
             &body.signature,
-            now_unix(),
             Instant::now(),
         )
         .await

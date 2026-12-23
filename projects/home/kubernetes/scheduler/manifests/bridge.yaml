@@ -85,7 +85,7 @@ spec:
             failureThreshold: 3
           livenessProbe:
             exec:
-              command: ["/usr/local/bin/ha-bridge", "-healthcheck"]
+              command: ["/usr/local/bin/ha-bridge", "-healthcheck", "-local"]
             initialDelaySeconds: 30
             periodSeconds: 60
             timeoutSeconds: 8
@@ -120,6 +120,9 @@ spec:
           secret:
             secretName: scheduler-auth
             defaultMode: 0440
+            items:
+              - key: service_token
+                path: service_token
         - name: ha-token
           secret:
             secretName: ha-bridge-ha

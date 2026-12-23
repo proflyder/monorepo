@@ -5,6 +5,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use axum::{Json, Router};
@@ -22,13 +23,18 @@ use secrets_gateway::api::{
 use secrets_gateway::attestation::{Attestation, Error as AttestationError, Roots};
 use secrets_gateway::audit::{Auditor, PushClient};
 use secrets_gateway::catalog::Catalog;
+use secrets_gateway::config::DEFAULT_DEVICE_PATH;
 use secrets_gateway::deny::Deny;
 use secrets_gateway::device::{self, DeviceStore};
 use secrets_gateway::health;
 use secrets_gateway::openbao::OpenBao;
-use secrets_gateway::stepup::StepUp;
+use secrets_gateway::revocation;
+use secrets_gateway::stepup::{
+    CHALLENGE_TTL_SECONDS, Failure, MAX_CHALLENGES_PER_PRINCIPAL, Operation, StepUp,
+};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::time::Instant;
 use tower::ServiceExt;
 
 const OWNER_TOKEN: &str = "owner-token";
@@ -43,6 +49,13 @@ const ATTESTATION_INTERMEDIATE: &str = include_str!("fixtures/attestation/inter.
 const ATTESTATION_LEAF_ONE: &str = include_str!("fixtures/attestation/leaf1.pem");
 const ATTESTATION_LEAF_TWO: &str = include_str!("fixtures/attestation/leaf2.pem");
 const ATTESTATION_LEAF_SOFTWARE: &str = include_str!("fixtures/attestation/leaf-software.pem");
+const ATTESTATION_LEAF_SOFTWARE_KEYMINT: &str =
+    include_str!("fixtures/attestation/leaf-software-keymint.pem");
+const ATTESTATION_LEAF_NO_USER_AUTH: &str =
+    include_str!("fixtures/attestation/leaf-no-user-auth.pem");
+const ATTESTATION_LEAF_AUTH_NOT_REQUIRED: &str =
+    include_str!("fixtures/attestation/leaf-auth-not-required.pem");
+const ATTESTATION_LEAF_IMPORTED: &str = include_str!("fixtures/attestation/leaf-imported.pem");
 const ATTESTATION_LEAF_UNVERIFIED: &str = include_str!("fixtures/attestation/leaf-unverified.pem");
 const ATTESTATION_LEAF_UNLOCKED: &str = include_str!("fixtures/attestation/leaf-unlocked.pem");
 const ATTESTATION_LEAF_NO_TRUST: &str = include_str!("fixtures/attestation/leaf-no-rot.pem");
@@ -179,6 +192,8 @@ struct FakeOpenBao {
     deleted: BTreeSet<u64>,
     requests: Vec<(String, String)>,
     reject_write: bool,
+    reject_device_writes: bool,
+    slow_writes: bool,
     policy: Policy,
     device: BTreeMap<String, String>,
     device_version: u64,
@@ -208,6 +223,8 @@ impl OpenBaoState {
                 deleted: BTreeSet::new(),
                 requests: Vec::new(),
                 reject_write: false,
+                reject_device_writes: false,
+                slow_writes: false,
                 policy: Policy::parse(POLICY),
                 device: BTreeMap::new(),
                 device_version: 0,
@@ -297,6 +314,18 @@ impl OpenBaoState {
 
     fn mark_deleted(&self, version: u64) {
         self.inner.lock().expect("lock").deleted.insert(version);
+    }
+
+    fn reject_device_writes(&self, reject: bool) {
+        self.inner.lock().expect("lock").reject_device_writes = reject;
+    }
+
+    fn slow_writes(&self) {
+        self.inner.lock().expect("lock").slow_writes = true;
+    }
+
+    fn writes_are_slow(&self) -> bool {
+        self.inner.lock().expect("lock").slow_writes
     }
 
     fn reject_next_write(&self) {
@@ -414,7 +443,7 @@ async fn data_get(
     if !state.allow(&Method::GET, &full) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if path == device::DEVICE_PATH {
+    if path == DEFAULT_DEVICE_PATH {
         let inner = state.inner.lock().expect("lock");
         if inner.device_version == 0 {
             return StatusCode::NOT_FOUND.into_response();
@@ -459,12 +488,15 @@ async fn data_write(
     if !state.allow(&Method::POST, &full) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if path == device::DEVICE_PATH {
+    if path == DEFAULT_DEVICE_PATH {
         let mut inner = state.inner.lock().expect("lock");
         let cas = body
             .get("options")
             .and_then(|options| options.get("cas"))
             .and_then(Value::as_u64);
+        if inner.reject_device_writes {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
         if let Some(cas) = cas
             && cas != inner.device_version
         {
@@ -498,6 +530,9 @@ async fn data_write(
     let mut inner = state.inner.lock().expect("lock");
     if inner.reject_write {
         inner.reject_write = false;
+        inner.current += 1;
+        let version = inner.current;
+        inner.versions.insert(version, BTreeMap::new());
         return (
             StatusCode::BAD_REQUEST,
             r#"{"errors":["check-and-set parameter did not match the current version"]}"#,
@@ -561,6 +596,19 @@ async fn destroy(State(state): State<OpenBaoState>, Path(path): Path<String>) ->
     StatusCode::NO_CONTENT.into_response()
 }
 
+async fn slow_answer(
+    State(state): State<OpenBaoState>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let read = request.method() == Method::GET;
+    let response = next.run(request).await;
+    if !read && state.writes_are_slow() {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    response
+}
+
 fn openbao_router(state: OpenBaoState) -> Router {
     Router::new()
         .route("/v1/auth/kubernetes/login", post(login))
@@ -572,6 +620,7 @@ fn openbao_router(state: OpenBaoState) -> Router {
             get(data_get).post(data_write).delete(data_delete),
         )
         .route("/v1/secret/destroy/{*path}", any(destroy))
+        .layer(from_fn_with_state(state.clone(), slow_answer))
         .with_state(state)
 }
 
@@ -610,6 +659,9 @@ fn push_router(state: PushState) -> Router {
 struct Harness {
     app: Router,
     openbao: OpenBaoState,
+    device: Arc<DeviceStore>,
+    audit: Arc<Auditor>,
+    stepup: Arc<StepUp>,
     pushes: UnboundedReceiver<Value>,
     _token_file: tempfile::NamedTempFile,
 }
@@ -623,6 +675,14 @@ async fn serve(app: Router) -> String {
         let _ = axum::serve(listener, app).await;
     });
     format!("http://{address}")
+}
+
+impl Harness {
+    async fn announce_revocation(&self) {
+        revocation::announce(&self.device, &self.audit)
+            .await
+            .expect("revocation check");
+    }
 }
 
 async fn harness() -> Harness {
@@ -699,26 +759,31 @@ async fn harness_with_challenge(challenge: Option<String>) -> Harness {
     );
     let device = Arc::new(DeviceStore::with_roots(
         Arc::clone(&openbao),
-        device::DEVICE_PATH,
+        DEFAULT_DEVICE_PATH,
         test_roots(),
         challenge,
     ));
     let push = PushClient::new(&push_url, Token::new(SERVICE_TOKEN), Duration::from_secs(5))
         .expect("push");
+    let stepup = Arc::new(StepUp::new(Arc::clone(&device)));
+    let audit = Arc::new(Auditor::new(push));
     let state = GatewayState {
         access: AccessClient::fixed(snapshot),
         openbao,
         catalog: Arc::new(catalog),
         deny: Arc::new(deny),
         device: Arc::clone(&device),
-        stepup: Arc::new(StepUp::new(device)),
-        audit: Arc::new(Auditor::new(push)),
+        stepup: Arc::clone(&stepup),
+        audit: Arc::clone(&audit),
         max_list_entries: 50,
     };
     let app = api::router(state.clone()).merge(health::router(state));
     Harness {
         app,
         openbao: openbao_state,
+        device,
+        audit,
+        stepup,
         pushes,
         _token_file: token_file,
     }
@@ -959,6 +1024,23 @@ fn the_negative_attestation_fixtures_are_rejected() {
     assert_eq!(
         verify_fixture(ATTESTATION_LEAF_UNLOCKED, now),
         Err(AttestationError::VerifiedBoot)
+    );
+    assert_eq!(
+        verify_fixture(ATTESTATION_LEAF_SOFTWARE_KEYMINT, now),
+        Err(AttestationError::SecurityLevel)
+    );
+    for leaf in [
+        ATTESTATION_LEAF_NO_USER_AUTH,
+        ATTESTATION_LEAF_AUTH_NOT_REQUIRED,
+    ] {
+        assert_eq!(
+            verify_fixture(leaf, now),
+            Err(AttestationError::UserAuthentication)
+        );
+    }
+    assert_eq!(
+        verify_fixture(ATTESTATION_LEAF_IMPORTED, now),
+        Err(AttestationError::Origin)
     );
     assert!(verify_fixture(ATTESTATION_LEAF_NO_TRUST, now).is_err());
     assert!(verify_fixture(ATTESTATION_LEAF_MALFORMED, now).is_err());
@@ -1409,6 +1491,35 @@ async fn reveal_needs_a_device_signed_session_and_disables_caching() {
     assert!(!push.to_string().contains(SECRET_VALUE));
 }
 
+#[tokio::test]
+async fn abandoned_challenges_stop_counting_when_they_expire() {
+    let harness = harness().await;
+    for _ in 0..MAX_CHALLENGES_PER_PRINCIPAL {
+        issue(&harness.app, OWNER_TOKEN, json!({"action": "session"})).await;
+    }
+    let started = Instant::now();
+    let blocked = harness
+        .stepup
+        .issue("owner", Operation::session(), unix_now(), started)
+        .await;
+    assert_eq!(
+        blocked.err(),
+        Some(Failure::RateLimited {
+            retry_after: CHALLENGE_TTL_SECONDS
+        })
+    );
+    let later = harness
+        .stepup
+        .issue(
+            "owner",
+            Operation::session(),
+            unix_now() + CHALLENGE_TTL_SECONDS,
+            started + Duration::from_secs(CHALLENGE_TTL_SECONDS),
+        )
+        .await;
+    assert_eq!(later.err(), None);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_step_up_session_expires_after_five_minutes() {
     let harness = harness().await;
@@ -1659,7 +1770,8 @@ async fn an_openbao_cas_race_is_reported_as_conflict() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"], "conflict");
-    assert_eq!(harness.openbao.current(), 2);
+    assert_eq!(body["currentVersion"], 3);
+    assert_eq!(harness.openbao.current(), 3);
 }
 
 #[tokio::test]
@@ -1747,7 +1859,7 @@ async fn the_device_state_path_is_hidden_and_forbidden() {
     assert!(
         !entries
             .iter()
-            .any(|entry| entry["path"] == device::DEVICE_PATH)
+            .any(|entry| entry["path"] == DEFAULT_DEVICE_PATH)
     );
     let (status, _, body) = call(
         &harness.app,
@@ -2312,16 +2424,7 @@ fn unix_now() -> u64 {
 async fn a_revoked_device_is_announced_once() {
     let mut harness = harness().await;
     harness.openbao.revoke_device();
-    let (status, _, body) = call(
-        &harness.app,
-        Method::GET,
-        "/v1/secrets",
-        Some(OWNER_TOKEN),
-        &[],
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    harness.announce_revocation().await;
     let received = pushes(&mut harness.pushes).await;
     assert_eq!(received.len(), 1, "{received:?}");
     assert_eq!(received[0]["data"]["entity"], "secrets");
@@ -2340,17 +2443,116 @@ async fn a_revoked_device_is_announced_once() {
             .contains_key("device_revoke_device_id")
     );
 
-    let (status, _, _) = call(
-        &harness.app,
-        Method::GET,
-        "/v1/secrets",
-        Some(OWNER_TOKEN),
-        &[],
-        None,
+    harness.announce_revocation().await;
+    assert!(pushes(&mut harness.pushes).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_revocation_is_announced_once_even_if_its_marker_stays() {
+    let mut harness = harness().await;
+    harness.openbao.revoke_device();
+    harness.openbao.reject_device_writes(true);
+    harness.announce_revocation().await;
+    assert_eq!(pushes(&mut harness.pushes).await.len(), 1);
+
+    harness.openbao.reject_device_writes(false);
+    harness.announce_revocation().await;
+    assert!(pushes(&mut harness.pushes).await.is_empty());
+    assert!(
+        !harness
+            .openbao
+            .device()
+            .contains_key("device_revoke_device_id")
+    );
+}
+
+async fn assert_recorded_after_disconnect(
+    mut harness: Harness,
+    request: (Method, &str, Vec<(&str, &str)>, Option<Value>),
+    done: fn(&OpenBaoState) -> bool,
+    label: &str,
+) {
+    harness.openbao.slow_writes();
+    let (method, uri, headers, body) = request;
+    {
+        let request = call(&harness.app, method, uri, Some(OWNER_TOKEN), &headers, body);
+        let written = async {
+            while !done(&harness.openbao) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::select! {
+            _ = request => panic!("{uri} answered before the client left"),
+            () = written => {}
+        }
+    }
+    let push = tokio::time::timeout(Duration::from_secs(5), harness.pushes.recv())
+        .await
+        .expect("a push after the client left")
+        .expect("push");
+    let text = push["body"].as_str().unwrap_or_default();
+    assert!(text.starts_with(label), "{text}");
+}
+
+#[tokio::test]
+async fn a_change_is_recorded_when_the_client_leaves_before_the_answer() {
+    for (operation, method, uri, body, label) in [
+        (
+            json!({"action": "update", "path": "k8s/test", "key": "password", "cas": 2, "valueHash": value_hash("rotated")}),
+            Method::POST,
+            "/v1/secrets/update/k8s/test",
+            Some(json!({"key": "password", "value": "rotated", "cas": 2})),
+            "Обновление секрета: ",
+        ),
+        (
+            json!({"action": "rollback", "path": "k8s/test", "version": 1, "cas": 2}),
+            Method::POST,
+            "/v1/secrets/rollback/k8s/test",
+            Some(json!({"version": 1, "cas": 2})),
+            "Откат секрета: ",
+        ),
+        (
+            json!({"action": "delete", "path": "k8s/test", "version": 2, "cas": 2}),
+            Method::DELETE,
+            "/v1/secrets/k8s/test?cas=2&version=2",
+            None,
+            "Удаление последней версии: ",
+        ),
+    ] {
+        let harness = harness().await;
+        let (challenge, signature) = mutation(&harness, operation).await;
+        let headers = signed_headers(&challenge, &signature).to_vec();
+        assert_recorded_after_disconnect(
+            harness,
+            (method, uri, headers, body),
+            |openbao| openbao.current() == 3 || openbao.deleted(2),
+            label,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn an_enrollment_is_recorded_when_the_client_leaves_before_the_answer() {
+    let harness = harness().await;
+    harness.openbao.clear_device();
+    harness
+        .openbao
+        .set_enrollment(&enrollment_hash("ABCD2345EFGH"), unix_now() + 900);
+    let nonce = attestation(&harness.app, OWNER_TOKEN).await;
+    let body = json!({
+        "code": "ABCD2345EFGH",
+        "publicKey": public_key(&other_signing_key()),
+        "attestationChallenge": nonce,
+        "attestationChain": attestation_chain(ATTESTATION_LEAF_TWO),
+    });
+    assert_recorded_after_disconnect(
+        harness,
+        (Method::POST, "/v1/device/enroll", Vec::new(), Some(body)),
+        |openbao| openbao.device().contains_key("device_public_key"),
+        "Привязка телефона",
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(pushes(&mut harness.pushes).await.is_empty());
 }
 
 #[tokio::test]

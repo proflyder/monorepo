@@ -50,18 +50,13 @@ pub struct Event<'a> {
 
 #[derive(Clone)]
 pub struct Auditor {
-    push: Option<PushClient>,
+    push: PushClient,
 }
 
 impl Auditor {
     #[must_use]
-    pub fn disabled() -> Self {
-        Self { push: None }
-    }
-
-    #[must_use]
     pub fn new(push: PushClient) -> Self {
-        Self { push: Some(push) }
+        Self { push }
     }
 
     pub fn record(&self, event: &Event<'_>) {
@@ -79,9 +74,7 @@ impl Auditor {
         if !should_push(event) {
             return;
         }
-        let Some(push) = self.push.clone() else {
-            return;
-        };
+        let push = self.push.clone();
         let body = push_body(event);
         tokio::spawn(async move {
             if let Err(error) = push.notify(&body).await {
@@ -167,12 +160,7 @@ fn outcome_label(outcome: &str) -> &'static str {
         "device_not_enrolled" => " — телефон не привязан",
         "device_unavailable" => " — устройство недоступно",
         "enrollment_invalid" => " отклонена",
-        "enrollment_closed" => " — код привязки не выдан",
-        "enrollment_expired" => " — код привязки истёк",
         "enrollment_conflict" => " — привязка изменилась",
-        "attestation_challenge_invalid" => " — неверный challenge аттестации",
-        "attestation_invalid" => " — неверная цепочка аттестации",
-        "public_key_invalid" => " — неверный публичный ключ",
         "rate_limited" => " — слишком много попыток",
         "conflict" => " — конфликт версий",
         "path_forbidden" => " — путь запрещён",

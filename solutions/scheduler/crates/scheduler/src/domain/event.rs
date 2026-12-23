@@ -1,5 +1,3 @@
-use std::cmp::Ordering;
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[repr(i32)]
 pub enum SourceKind {
@@ -141,12 +139,6 @@ impl AckOutcome {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Lease {
-    pub owner: String,
-    pub until_unix: i64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Event {
     pub id: String,
     pub dedupe_key: String,
@@ -248,15 +240,4 @@ pub fn task_dedupe_key(task_id: &str) -> String {
 #[must_use]
 pub fn scenario_manual_key(scenario_id: &str, run_id: &str) -> String {
     format!("scenario:manual:{scenario_id}:{run_id}")
-}
-
-pub fn order_events(events: &mut [Event]) {
-    events.sort_by(compare_events);
-}
-
-#[must_use]
-pub fn compare_events(left: &Event, right: &Event) -> Ordering {
-    left.due_unix
-        .cmp(&right.due_unix)
-        .then_with(|| left.id.as_bytes().cmp(right.id.as_bytes()))
 }

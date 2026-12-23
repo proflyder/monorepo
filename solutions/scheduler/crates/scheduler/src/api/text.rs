@@ -32,128 +32,15 @@ pub fn error_text(error: &StoreError) -> LocalizedText {
         StoreError::ConsumerDenied => localized("scheduler.error.consumer_denied"),
         StoreError::Sqlite(_) => localized("scheduler.error.internal"),
         StoreError::Domain(domain) => {
-            let detail = domain.detail();
-            detail_key(detail).unwrap_or_else(|| localized(kind_key(domain.kind())))
+            let Some(code) = domain.code() else {
+                return localized(kind_key(domain.kind()));
+            };
+            match code.argument() {
+                Some((name, value)) => localized_with(code.key(), [(name, value)]),
+                None => localized(code.key()),
+            }
         }
     }
-}
-
-fn detail_key(detail: &str) -> Option<LocalizedText> {
-    let text = match detail {
-        "id is required" => localized("scheduler.error.id_required"),
-        "event_id is required" => localized("scheduler.error.event_id_required"),
-        "label is required" => localized("scheduler.error.label_required"),
-        "duration_seconds must be positive" => localized("scheduler.error.duration_positive"),
-        "schedule is not ringing" => localized("scheduler.error.schedule_not_ringing"),
-        "event is not leased" => localized("scheduler.error.event_not_leased"),
-        "lease has expired" => localized("scheduler.error.lease_expired"),
-        "idempotency key already exists" => localized("scheduler.error.idempotency_key_exists"),
-        "idempotency key reused with a different request" => {
-            localized("scheduler.error.idempotency_key_reused")
-        }
-        "idempotent timer no longer exists" => {
-            localized("scheduler.error.idempotent_timer_missing")
-        }
-        "idempotent schedule no longer exists" => {
-            localized("scheduler.error.idempotent_schedule_missing")
-        }
-        "schedule has no upcoming occurrence" => {
-            localized("scheduler.error.no_upcoming_occurrence")
-        }
-        "unsupported schedule kind" => localized("scheduler.error.unsupported_schedule_kind"),
-        "reminders must use REPEAT_KIND_ONCE" => localized("scheduler.error.reminder_repeat"),
-        "task schedules must recur; use EnqueueTask for a single run" => {
-            localized("scheduler.error.task_repeat")
-        }
-        "task_type and queue are only valid for SCHEDULE_KIND_TASK" => {
-            localized("scheduler.error.task_fields")
-        }
-        "schedule kind cannot change to or from SCHEDULE_KIND_TASK" => {
-            localized("scheduler.error.task_kind_fixed")
-        }
-        "payload_json must be valid JSON" => localized("scheduler.error.invalid_json"),
-        "scenario body is not serializable" => {
-            localized("scheduler.error.scenario_not_serializable")
-        }
-        "empty dedupe key" => localized("scheduler.error.empty_dedupe_key"),
-        "limit must be 1..200" => localized("scheduler.error.limit_range"),
-        "snooze minutes must be 0..1440" => localized("scheduler.error.snooze_range"),
-        "alarm not found" => localized("scheduler.error.alarm_not_found"),
-        "event is leased by another consumer" => localized("scheduler.error.event_leased_by_other"),
-        "only task events can be cancelled; use StopSchedule" => {
-            localized("scheduler.error.task_cancel_only")
-        }
-        "task is already leased by an executor" => localized("scheduler.error.task_leased"),
-        _ => return detail_key_with_args(detail),
-    };
-    Some(text)
-}
-
-fn detail_key_with_args(detail: &str) -> Option<LocalizedText> {
-    if let Some(value) = detail.strip_prefix("label exceeds ") {
-        return Some(localized_with(
-            "scheduler.error.label_too_long",
-            [("limit", bytes(value))],
-        ));
-    }
-    if let Some(value) = detail.strip_prefix("idempotency key exceeds ") {
-        return Some(localized_with(
-            "scheduler.error.idempotency_key_too_long",
-            [("limit", bytes(value))],
-        ));
-    }
-    if let Some(value) = detail.strip_prefix("payload exceeds ") {
-        return Some(localized_with(
-            "scheduler.error.payload_too_large",
-            [("limit", bytes(value))],
-        ));
-    }
-    if let Some(value) = detail.strip_prefix("detail exceeds ") {
-        return Some(localized_with(
-            "scheduler.error.detail_too_long",
-            [("limit", bytes(value))],
-        ));
-    }
-    if let Some(value) = detail.strip_prefix("duration exceeds ") {
-        return Some(localized_with(
-            "scheduler.error.duration_too_long",
-            [("limit", value.to_owned())],
-        ));
-    }
-    if let Some(value) = detail.strip_prefix("run_at_unix is more than ") {
-        let limit = value.strip_suffix(" ahead").unwrap_or(value);
-        return Some(localized_with(
-            "scheduler.error.run_at_too_far",
-            [("limit", limit.to_owned())],
-        ));
-    }
-    if let Some(value) = detail.strip_prefix("at most ") {
-        let limit = value.strip_suffix(" active timers").unwrap_or(value);
-        return Some(localized_with(
-            "scheduler.error.timer_limit",
-            [("limit", limit.to_owned())],
-        ));
-    }
-    if let Some(owner) = detail.strip_prefix("managed by scenario ") {
-        return Some(localized_with(
-            "scheduler.error.scenario_managed",
-            [("scenario", owner.to_owned())],
-        ));
-    }
-    if detail.starts_with("invalid schedule rule: ") {
-        return Some(localized("scheduler.error.invalid_schedule_rule"));
-    }
-    if let Some(state) = detail.strip_prefix("timer is ") {
-        return Some(localized_with(
-            "scheduler.error.timer_not_active",
-            [("state", state.to_owned())],
-        ));
-    }
-    None
-}
-
-fn bytes(value: &str) -> String {
-    value.strip_suffix(" bytes").unwrap_or(value).to_owned()
 }
 
 #[must_use]
@@ -196,18 +83,22 @@ pub fn tick_error_text(error: &str) -> LocalizedText {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::DomainError;
+    use crate::domain::ErrorCode;
 
     #[test]
-    fn known_details_get_specific_keys_and_dynamic_bounds_keep_arguments() {
-        let not_ringing = error_text(&StoreError::precondition("schedule is not ringing"));
+    fn error_codes_get_specific_keys_and_bounds_become_arguments() {
+        let not_ringing = error_text(&StoreError::from(ErrorCode::NotRinging));
         assert_eq!(not_ringing.key, "scheduler.error.schedule_not_ringing");
 
-        let too_long = error_text(&StoreError::invalid("label exceeds 200 bytes"));
+        let too_long = error_text(&StoreError::from(ErrorCode::LabelTooLong(200)));
         assert_eq!(too_long.key, "scheduler.error.label_too_long");
         assert_eq!(too_long.args["limit"], "200");
 
-        let timer_limit = StoreError::limit("at most 64 active timers");
+        let timer_limit = StoreError::from(ErrorCode::TimerLimit(64));
+        assert_eq!(
+            timer_limit.to_string(),
+            "limit exceeded: at most 64 active timers"
+        );
         let text = error_text(&timer_limit);
         assert_eq!(text.key, "scheduler.error.timer_limit");
         assert_eq!(text.args["limit"], "64");

@@ -331,6 +331,7 @@ impl Store {
         })
     }
 
+    #[cfg(test)]
     pub fn list_push_devices(&self) -> Result<Vec<PushDevice>, StoreError> {
         self.call(|connection| {
             let mut statement = connection.prepare(&format!(

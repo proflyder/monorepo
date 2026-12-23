@@ -94,12 +94,15 @@ leases `tasks` (`BRIDGE_QUEUE=tasks` is rejected at start), and a task event in
 - **At least once.** `ACK_OUTCOME_DELIVERED` only after a 2xx from HA. The ACK
   does not clear the active occurrence; STOP/snooze stay available while the
   window is open.
-- Transient errors (network, timeout, 5xx, 429, 408) are not acked: the lease
-  expires and the event comes again.
+- Transient errors (network, timeout, 5xx, 429, 408) hand the event back with
+  `ReleaseEvent` and a delay of `2^attempts` seconds, at most 300 s, so a short
+  HA failure delays an alarm by seconds. If the release fails too, the event
+  comes back when the lease expires.
 - Structural HA 4xx (400/404/405/409/422) give `ACK_OUTCOME_FAILED` with a
   short detail; retrying will not help until config changes.
-- 401/403 retry up to `BRIDGE_MAX_ATTEMPTS`, then `ACK_OUTCOME_FAILED`, so a
-  wrong token does not loop forever.
+- The scheduler owns the attempt limit and sends it with every lease
+  (`max_attempts`). On the last attempt a transient error, 401/403 included,
+  is acked `ACK_OUTCOME_FAILED` with the HA error, so history shows the cause.
 - The local receipt ledger (`BRIDGE_LEDGER_PATH`) reduces duplicates: a
   redelivered event already in the ledger is acked without calling HA. The same
   file atomically stores `activeAlarm`. Writes are atomic (`temp` + `fsync` +
@@ -126,7 +129,8 @@ mode), `BRIDGE_CONSUMER_ID` (`[A-Za-z0-9._-]{1,64}`). A `_FILE` wins over the
 inline value; token values are never logged. `BRIDGE_EXECUTE=true` enables
 lease/execute/ack; the default is a dry run that only calls `GetStatus` and,
 with a token, `GET /api/`. Optional: `BRIDGE_LEDGER_PATH`, `HA_CA_FILE`,
-`SCHEDULER_CA_FILE`, script names, batch size, timeouts; see `--help`.
+`SCHEDULER_CA_FILE`, script names, batch size, timeouts: names and
+defaults are in `crates/ha-bridge/src/config.rs`.
 
 `BRIDGE_LEASE_SECONDS` (default 300) is checked at start: it must exceed
 `batch_size × (HA timeout + scheduler timeout + 1s) + 15s`, otherwise the
@@ -136,8 +140,18 @@ TLS verification is always on. URLs with `user:pass@` are rejected and
 redirects are off (`redirect::Policy::none()`), so the bearer never goes to
 another host and a 3xx is an error.
 
-`SIGINT`/`SIGTERM` stop leasing; interrupted events are not acked and come
-back when the lease expires.
+`SIGINT`/`SIGTERM` stop leasing. The event being handled finishes; the rest of
+the batch is released without using up an attempt.
+
+### Health
+
+`-healthcheck` asks the scheduler for an authenticated `GetStatus` and is the
+readiness check. `-healthcheck -local` only checks that the worker loop of this
+pod is alive and is the liveness check, so a scheduler outage does not restart
+executors. The worker touches `/tmp/<binary>.heartbeat` on every loop and while
+a handler runs; `ha-bridge` has no port, so it is a file. `ha-control` reports
+the same heartbeat as `503` on `/healthz`. If the worker task ends without a stop
+signal, the process exits with an error.
 
 ## ha-control: device and scenario catalog for the phone
 
@@ -167,7 +181,7 @@ Rules, not lists:
 | `switch` with the profile label | kind `profile`: the assistant profile selector, always first |
 | `scene` | all (a scene is a user preset by definition); hidden/exclude apply |
 | `script` | **only with the scenario role label**: HA label id `scenario` (`CONTROL_SCENARIO_LABEL`) |
-| `speak` action | synthetic entry `action.station_speak` (`kind: "action"`), present only while HA has `script.speak_text`; device and room from the `assist_satellite` entity |
+| `speak` action | synthetic entry `action.station_speak` (`kind: "action"`), present only while HA has the script from `HA_SPEAK_SCRIPT`; device and room from the `assist_satellite` entity |
 | icon, area, name | display only; never decide what is shown |
 | `CONTROL_EXCLUDE=glob,glob` | entity id masks, e.g. `switch.*_child_lock` |
 | `CONTROL_TOGGLES` | JSON array of synthetic binary items: `state` (an on/off sensor), `on`/`off` (buttons or switches), optional `visibleWhen: {entry, state}` |
@@ -239,9 +253,12 @@ for `https`), bounded by the client timeout. On error the catalog has no roles
 
 Failures: if HA is unreachable, the last known catalog is served with
 `statesOk=false` and every entry `available=false`; with no catalog yet,
-`502`. If the scenario label cannot be read (old HA without labels), scripts
-are hidden (**fail closed**) while devices and scenes work. Areas and hidden
-are best effort. An unreadable profile label only loses the role.
+`502`. If a label or the hidden flags cannot be read, the last complete catalog
+is served the same way; without one, the entries that could be read are served
+with `statesOk=false` and scripts stay hidden (**fail closed**). Rooms, device
+names and roles are best effort. Both executors treat `statesOk=false` as "try
+again", not as "unknown entry". Parallel requests share one discovery, and its
+HA calls run at the same time.
 
 ### The speak action
 
@@ -249,17 +266,16 @@ are best effort. An unreadable profile label only loses the role.
 `{"entry":"action.station_speak","action":"speak","text":"..."}`. The text is
 required, trimmed, 1 to 500 chars, no control chars; otherwise
 `ACK_OUTCOME_FAILED` with a detail that omits the text. The executor calls
-`script.turn_on` for `script.speak_text` with `variables: {message: <text>}`.
+`script.turn_on` for `HA_SPEAK_SCRIPT` with `variables: {message: <text>}`.
 The text is user data: it never reaches logs, detail, ledger or reports.
 Volume is not passed yet; unknown payload fields are ignored.
 
 ### Speaker volume
 
 Two synthetic `kind: "volume"` entries control the Pulsar speaker. Their
-entities are fixed in the catalog code
-(`media_player.iandeks_stantsiia_midi_media_player` and
-`number.spalnia_iandeks_stantsiia_midi_gromkost_obiavlenii`), so a payload
-cannot choose another entity or service.
+entities come from `HA_VOLUME_ENTITY` (a `media_player`) and
+`HA_ANNOUNCE_VOLUME_ENTITY` (a `number`), so a payload cannot choose another
+entity or service. An unset variable leaves the entry out.
 
 | Entry | `state` | Actions | HA call |
 | --- | --- | --- | --- |
@@ -299,13 +315,21 @@ is in it **now**: an id outside the rules (e.g. `script.alarm_stop`) gets
 script/scene; `turn_on`/`turn_off` for light, switch and profile; `speak` only
 for `action.station_speak`. Service and entity never come from the payload.
 There is deliberately no `toggle`: at-least-once delivery must not flip twice.
-If HA is down at execution time the event stays unacked and returns (up to 10
-attempts, fixed). The scheduler knows nothing about the catalog; it only holds
-queue `control` (`home` and `tasks` are forbidden to this executor).
+If HA is down at execution time the event is released and tried again shortly.
+The scheduler knows nothing about the catalog; it only holds queue `control`
+(`home` and `tasks` are forbidden to this executor).
+
+A command is only useful while the user still expects it:
+
+- it expires 120 s after it was queued (`ACK_OUTCOME_SKIPPED`);
+- it is skipped when a newer command for the same entry has already been
+  handled; spoken phrases are exempt, each one is separate;
+- scripts and buttons are not repeated after a failure that may have reached
+  HA (timeout, 500): the event ends `ACK_OUTCOME_FAILED`.
 
 The phone sees only "queued" (the app rereads device state after about 1.5 s).
-There is no dedupe ledger, so a redelivery can repeat a `turn_on` or a
-scenario.
+There is no dedupe ledger, so a crash between the HA call and the ack can repeat
+a `turn_on` or a scenario.
 
 ### API
 
@@ -323,11 +347,10 @@ LAN/VPN). Requests time out after 30 s; title and room are cut by chars, not
 bytes.
 
 Config mirrors ha-bridge (`HA_*`, `SCHEDULER_*`) plus `CONTROL_CONSUMER_ID`
-(required), `CONTROL_TOKEN[_FILE]` (required, a legacy bearer; `/v1/catalog`
-authorises by app token), `CONTROL_EXECUTE` (default `false`: catalog only),
+(required), `HA_SPEAK_SCRIPT`, `HA_VOLUME_ENTITY`, `HA_ANNOUNCE_VOLUME_ENTITY`,
+`CONTROL_EXECUTE` (default `false`: catalog only),
 `CONTROL_QUEUE` (`control`), the labels, `CONTROL_EXCLUDE`, `CONTROL_TOGGLES`,
-`CONTROL_PLAYER_ENTITY` and `CONTROL_MOTION_ADDRESS`. The old `CONTROL_LABEL`
-is rejected at start.
+`CONTROL_PLAYER_ENTITY` and `CONTROL_MOTION_ADDRESS`.
 
 ### Station player
 
@@ -375,8 +398,8 @@ for `delay`.
    trigger on a disabled scenario → SKIPPED "scenario is disabled"; a manual
    run of a disabled scenario is allowed.
 2. Conditions: `entity_state` compares `/api/states` exactly; `time_window`
-   uses the first time trigger's timezone, otherwise `SCENARIO_TIMEZONE` (a built-in
-   default zone when unset), supports windows across midnight and `weekdays` (ISO; for
+   uses the first time trigger's timezone, otherwise `SCENARIO_TIMEZONE` (required),
+   supports windows across midnight and `weekdays` (ISO; for
    a window across midnight the day is the one the window started on). Not met
    → SKIPPED "condition not met".
 3. Steps in order: `catalog` resolves entry/action/`params_json` against the
@@ -388,8 +411,8 @@ for `delay`.
    `step N: <short reason>` (no speak text). Once steps start there is no
    retry.
 
-Retries (no ack, lease expires) happen only before the first step: scheduler,
-HA, catalog or conditions unavailable, capped by `SCENARIO_MAX_ATTEMPTS`.
+Retries (the event is released) happen only before the first step: scheduler,
+HA, catalog or conditions unavailable, up to the scheduler's attempt limit.
 
 `SCENARIO_LEDGER_PATH` stores `started`/`completed` per `event_id` (JSON v1,
 atomic writes, 30 days / 20,000 entries, no step parameters or text).
@@ -400,8 +423,7 @@ ledger is in memory only.
 
 `SCENARIO_LEASE_SECONDS` defaults to 3600: a run longer than the lease cannot
 ack (an ack after expiry is rejected), so keep the sum of `delay` steps inside
-it. `-healthcheck` is shared with `ha-bridge`: an authenticated
-`GetStatus.ready`.
+it. Health checks work as in `ha-bridge`.
 
 ## Tests
 

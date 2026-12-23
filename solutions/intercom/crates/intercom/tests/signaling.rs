@@ -58,7 +58,7 @@ async fn spawn() -> Server {
     let auth = TokenAuth::new(
         access,
         &phone.id,
-        home_secret::Token::new(STATION),
+        home_secret::Secret::new(STATION),
         &station.id,
     );
     let api = Api::new(intercom, "test");

@@ -270,6 +270,7 @@ impl Store {
         })
     }
 
+    #[cfg(test)]
     pub fn vpn_peer(&self, device_id: &str) -> Result<Option<VpnPeer>, StoreError> {
         let device_id = device_id.trim().to_owned();
         self.call(move |connection| {

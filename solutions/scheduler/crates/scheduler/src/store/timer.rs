@@ -1,11 +1,13 @@
 use rusqlite::{Row, Transaction, params};
 
+use super::idempotency_lookup;
+use crate::domain::ErrorCode;
 use crate::domain::{
     EventAction, EventState, SourceKind, Timer, TimerState, canonical_timer, hash::sha1_hex,
     resource_id, validate_duration, validate_id, validate_idempotency_key, validate_label,
 };
 
-use super::event::{EventInsert, insert_event};
+use super::event::{EventInsert, insert_event, skip_fire_events};
 use super::{Store, StoreError};
 
 pub const TIMER_COLS: &str = "id, label, duration_seconds, remaining_seconds, due_unix,
@@ -34,21 +36,6 @@ fn get_timer_tx(tx: &Transaction<'_>, id: &str) -> Result<Timer, StoreError> {
     ) {
         Ok(timer) => Ok(timer),
         Err(rusqlite::Error::QueryReturnedNoRows) => Err(StoreError::NotFound),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn idempotency_lookup(
-    tx: &Transaction<'_>,
-    key: &str,
-) -> Result<Option<(String, String, String)>, StoreError> {
-    match tx.query_row(
-        "SELECT resource_kind, resource_id, request_hash FROM idempotency WHERE key = ?",
-        params![key],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    ) {
-        Ok(value) => Ok(Some(value)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
@@ -86,17 +73,11 @@ impl Store {
                 && let Some((kind, resource_id, existing_hash)) = idempotency_lookup(tx, &key)?
             {
                     if kind != "timer" || existing_hash != hash {
-                        return Err(StoreError::domain(
-                            crate::domain::ErrorKind::Idempotency,
-                            "idempotency key reused with a different request",
-                        ));
+                        return Err(StoreError::from(ErrorCode::IdempotencyKeyReused));
                     }
                     let timer = get_timer_tx(tx, &resource_id).map_err(|error| {
                         if matches!(error, StoreError::NotFound) {
-                            StoreError::domain(
-                                crate::domain::ErrorKind::Idempotency,
-                                "idempotent timer no longer exists",
-                            )
+                            StoreError::from(ErrorCode::IdempotentTimerMissing)
                         } else {
                             error
                         }
@@ -112,9 +93,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if active >= max_timers {
-                return Err(StoreError::limit(format!(
-                    "at most {max_timers} active timers"
-                )));
+                return Err(StoreError::from(ErrorCode::TimerLimit(max_timers)));
             }
             tx.execute(
                 &format!("INSERT INTO timers ({TIMER_COLS}) VALUES (?,?,?,?,?,?,?,?,?)"),
@@ -136,10 +115,7 @@ impl Store {
                     params![key, "timer", row.id, hash, now_unix],
                 )
                 .map_err(|_| {
-                    StoreError::domain(
-                        crate::domain::ErrorKind::Idempotency,
-                        "idempotency key already exists",
-                    )
+                    StoreError::from(ErrorCode::IdempotencyKeyExists)
                 })?;
             }
             Ok(row)
@@ -184,9 +160,8 @@ impl Store {
                 TimerState::Paused => return Ok(timer),
                 TimerState::Running => {}
                 other => {
-                    return Err(StoreError::precondition(format!(
-                        "timer is {}",
-                        other.lowercase_name()
+                    return Err(StoreError::from(ErrorCode::TimerNotActive(
+                        other.lowercase_name(),
                     )));
                 }
             }
@@ -219,9 +194,8 @@ impl Store {
                 TimerState::Running => return Ok(timer),
                 TimerState::Paused => {}
                 other => {
-                    return Err(StoreError::precondition(format!(
-                        "timer is {}",
-                        other.lowercase_name()
+                    return Err(StoreError::from(ErrorCode::TimerNotActive(
+                        other.lowercase_name(),
                     )));
                 }
             }
@@ -252,6 +226,7 @@ impl Store {
             match timer.state {
                 TimerState::Cancelled => return Ok(timer),
                 TimerState::Fired => {
+                    skip_fire_events(tx, &timer.id, 0, now_unix, "cancelled")?;
                     insert_event(
                         tx,
                         EventInsert {
@@ -275,9 +250,8 @@ impl Store {
                 }
                 TimerState::Running | TimerState::Paused => {}
                 other => {
-                    return Err(StoreError::precondition(format!(
-                        "timer is {}",
-                        other.lowercase_name()
+                    return Err(StoreError::from(ErrorCode::TimerNotActive(
+                        other.lowercase_name(),
                     )));
                 }
             }
@@ -298,5 +272,47 @@ impl Store {
             )?;
             Ok(timer)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::AckOutcome;
+    use crate::store::Config;
+
+    const BASE: i64 = 1_767_268_800;
+
+    #[test]
+    fn cancelling_a_fired_timer_drops_its_undelivered_announcement() {
+        for leased in [false, true] {
+            let store = Store::open_in_memory(Config::default()).expect("store");
+            let timer = store.start_timer("tea", 60, "", BASE).expect("start");
+            let fired = BASE + 60;
+            store.tick(fired).expect("tick");
+            let mut fire = None;
+            if leased {
+                fire = store
+                    .list_due_events("ha-bridge", 60, 10, "home", fired)
+                    .expect("lease")
+                    .pop();
+                assert!(fire.is_some());
+            }
+            store.cancel_timer(&timer.id, fired + 1).expect("cancel");
+
+            let later = store
+                .list_due_events("ha-bridge", 60, 10, "home", fired + 120)
+                .expect("lease after cancel");
+            assert!(
+                later.iter().all(|event| event.action == EventAction::Stop),
+                "leased={leased}: {later:?}"
+            );
+            if let Some(fire) = fire {
+                let acked = store
+                    .ack_event(&fire.id, "ha-bridge", AckOutcome::Delivered, "", fired + 2)
+                    .expect("a late ack is accepted");
+                assert_eq!(acked.state, EventState::Skipped);
+            }
+        }
     }
 }

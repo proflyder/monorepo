@@ -8,7 +8,7 @@ use http::Uri;
 use crate::transport::ReqwestTransport;
 use crate::v1::{
     AckEventRequest, AckOutcome, DueEvent, EnqueueTaskRequest, GetStatusRequest, GetStatusResponse,
-    ListDueEventsRequest, SchedulerServiceClient,
+    ListDueEventsRequest, ReleaseEventRequest, SchedulerServiceClient,
 };
 
 const MAX_ACK_DETAIL: usize = 1024;
@@ -40,11 +40,6 @@ impl SchedulerError {
                     | ErrorCode::Unknown
             ),
         }
-    }
-
-    #[must_use]
-    pub fn is_permanent(&self) -> bool {
-        !self.is_transient()
     }
 }
 
@@ -140,6 +135,22 @@ impl SchedulerClient {
             .await
             .map_err(|error| self.map_error(&error))?;
         Ok(response.into_owned().events)
+    }
+
+    pub async fn release_event(
+        &self,
+        request: ReleaseEventRequest,
+    ) -> Result<DueEvent, SchedulerError> {
+        let response = self
+            .inner
+            .release_event(request)
+            .await
+            .map_err(|error| self.map_error(&error))?;
+        Ok(response
+            .into_owned()
+            .event
+            .into_option()
+            .unwrap_or_default())
     }
 
     pub async fn ack_event(
@@ -258,7 +269,7 @@ mod tests {
             json!({"event": event_json()})
         } else if path.ends_with("/ListDueEvents") {
             json!({"events": [event_json()]})
-        } else if path.ends_with("/AckEvent") {
+        } else if path.ends_with("/AckEvent") || path.ends_with("/ReleaseEvent") {
             json!({"event": event_json()})
         } else if path.ends_with("/GetStatus") {
             json!({"version": "test", "nowUnix": "1730000000", "ready": true})
@@ -392,7 +403,7 @@ mod tests {
         .expect("client");
         let error = client.get_status().await.expect_err("401");
         assert!(matches!(error, SchedulerError::Rpc { .. }));
-        assert!(error.is_permanent());
+        assert!(!error.is_transient());
         assert!(!error.to_string().contains("sched-token"));
     }
 
@@ -433,7 +444,7 @@ mod tests {
         )
         .expect_err("bad CA");
         assert!(matches!(error, SchedulerError::Certificate));
-        assert!(error.is_permanent());
+        assert!(!error.is_transient());
         let error = SchedulerClient::new_with_ca_file(
             "http://127.0.0.1:1",
             Token::new("sched-token"),

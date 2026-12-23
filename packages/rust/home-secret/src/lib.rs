@@ -105,9 +105,14 @@ where
     R: FnOnce(&str) -> Option<String>,
     G: FnOnce() -> io::Result<Secret>,
 {
-    if let Ok(raw) = fs::read_to_string(path)
-        && let Some(value) = normalize(raw.trim())
-        && !value.is_empty()
+    let stored = match fs::read(path) {
+        Ok(raw) => String::from_utf8(raw).ok(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    if let Some(value) = stored
+        .and_then(|raw| normalize(raw.trim()))
+        .filter(|value| !value.is_empty())
     {
         ensure_private_directory(path)?;
         tighten_permissions(path)?;
@@ -149,16 +154,29 @@ pub fn hex(bytes: usize) -> io::Result<Secret> {
 
 #[cfg(unix)]
 fn write_secret(path: &Path, secret: &Secret) -> io::Result<()> {
+    let directory = directory_of(path);
+    let mut suffix = [0u8; 8];
+    getrandom::fill(&mut suffix)
+        .map_err(|error| io::Error::other(format!("getrandom: {error}")))?;
+    let temporary = directory.join(format!(".secret-{}.tmp", hex::encode(suffix)));
+    let written = write_private(&temporary, secret).and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written?;
+    fs::File::open(&directory)?.sync_all()
+}
+
+#[cfg(unix)]
+fn write_private(path: &Path, secret: &Secret) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(path)?;
     file.write_all(secret.as_bytes())?;
     file.write_all(b"\n")?;
-    file.sync_all()?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+    file.sync_all()
 }
 
 #[cfg(unix)]
@@ -277,6 +295,34 @@ mod tests {
         )
         .expect("regenerate");
         assert_eq!(secret.expose().len(), 6);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_kept() {
+        let dir = temp_dir("unreadable");
+        let path = dir.join("token");
+        fs::create_dir(&path).expect("a directory cannot be read as a file");
+        let mut generated = false;
+        load_or_create(&path, || {
+            generated = true;
+            numeric(6)
+        })
+        .expect_err("the read error is returned");
+        assert!(!generated);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_secret_replaces_the_file_as_a_whole() {
+        let dir = temp_dir("replace");
+        let path = dir.join("token");
+        fs::write(&path, "").expect("write");
+        let before = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&path).expect("stat"));
+        load_or_create(&path, || numeric(6)).expect("create");
+        let after = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&path).expect("stat"));
+        assert_ne!(before, after, "the old file was truncated in place");
+        assert_eq!(fs::read_dir(&dir).expect("list").count(), 1);
         let _ = fs::remove_dir_all(dir);
     }
 

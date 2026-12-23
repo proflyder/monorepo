@@ -1,8 +1,6 @@
 use serde::Deserialize;
 
-use crate::auth::{
-    constant_time_equal, grant_mac_message, grant_mac_message_for_purpose, hmac_sha256_b64,
-};
+use crate::auth::{constant_time_equal, grant_mac_message_for_purpose, hmac_sha256_b64};
 use crate::purpose::Purpose;
 use crate::wire::{self, present};
 use crate::{Error, b64_decode};
@@ -76,28 +74,12 @@ impl ClaimResult {
     }
 }
 
-pub fn verify_claim_response(body: &str, key: &[u8], machine: &str, nonce: &str) -> ClaimResult {
-    verify_claim_response_with(body, key, |granted, grant_id| {
-        grant_mac_message(machine, nonce, granted, grant_id)
-    })
-}
-
 pub fn verify_claim_response_for_purpose(
     body: &str,
     key: &[u8],
     machine: &str,
     nonce: &str,
     purpose: Purpose,
-) -> ClaimResult {
-    verify_claim_response_with(body, key, |granted, grant_id| {
-        grant_mac_message_for_purpose(machine, nonce, granted, grant_id, purpose)
-    })
-}
-
-fn verify_claim_response_with(
-    body: &str,
-    key: &[u8],
-    mac_message: impl Fn(bool, &str) -> String,
 ) -> ClaimResult {
     let claim: ClaimWire = match wire::parse(body) {
         Ok(claim) => claim,
@@ -126,7 +108,8 @@ fn verify_claim_response_with(
         _ => return ClaimResult::fail(ClaimOutcome::InvalidMac, "mac is not 32 base64 bytes"),
     };
 
-    let expected = hmac_sha256_b64(key, &mac_message(claim.granted, &grant_id));
+    let message = grant_mac_message_for_purpose(machine, nonce, claim.granted, &grant_id, purpose);
+    let expected = hmac_sha256_b64(key, &message);
     let Ok(expected) = b64_decode(&expected) else {
         return ClaimResult::fail(ClaimOutcome::InvalidMac, "local mac encoding failed");
     };

@@ -13,17 +13,15 @@ pub const MAX_WAIT_SECONDS: u32 = 25;
 pub enum TtlError {
     #[error("ttlSeconds must be between {min} and {max} seconds")]
     OutOfRange { min: u64, max: u64 },
-    #[error("ttlSeconds must not exceed the operator maximum")]
-    AboveOperatorMaximum,
 }
 
 pub fn validate_ttl(requested: Option<i64>, operator_max: Duration) -> Result<Duration, TtlError> {
+    let max = MAX_TTL.min(operator_max);
     let ttl = match requested {
-        None => DEFAULT_TTL,
+        None => DEFAULT_TTL.min(max),
         Some(seconds) if seconds < 0 => Duration::ZERO,
         Some(seconds) => Duration::from_secs(seconds as u64),
     };
-    let max = MAX_TTL.min(operator_max);
     if ttl < MIN_TTL || ttl > max {
         return Err(TtlError::OutOfRange {
             min: MIN_TTL.as_secs(),
@@ -64,6 +62,8 @@ mod tests {
     #[test]
     fn ttl_defaults_and_bounds() {
         assert_eq!(validate_ttl(None, MAX_TTL).expect("default"), DEFAULT_TTL);
+        let low_max = Duration::from_secs(60);
+        assert_eq!(validate_ttl(None, low_max).expect("capped"), low_max);
         assert_eq!(validate_ttl(Some(30), MAX_TTL).expect("minimum"), MIN_TTL);
         assert_eq!(validate_ttl(Some(600), MAX_TTL).expect("maximum"), MAX_TTL);
         for invalid in [Some(29), Some(601), Some(0), Some(-1)] {

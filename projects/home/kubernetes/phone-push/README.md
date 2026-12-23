@@ -3,8 +3,9 @@
 FCM delivery to the owner's phone (find my phone, notifications). Flux
 (`Kustomization/app-phone-push`, image `PHONE_PUSH_IMAGE` from pins). One
 stateless Deployment in `home-assistant`, ClusterIP `:8095`, not published
-outside. Callers: `mcp-gateway` (find, notifications) and the scheduler (silent
-sync pushes on entity changes, `POST /v1/push/sync`).
+outside. Callers: `mcp-gateway` (find, notifications), `secrets-gateway` (audit
+pushes) and the scheduler (silent sync pushes on entity changes,
+`POST /v1/push/sync`).
 
 ## Owner setup (once)
 
@@ -50,15 +51,15 @@ curl -fsS -X POST "$PHONE_PUSH_URL/v1/push/find" \
   -d '{"reason":"check"}'
 ```
 
-Expected `{"sent":1,"failed":0,"devices":1}`. `sent: 0, devices: 0` means the
-phone has not registered yet: open the app's notifications and find-phone
+Expected `{"sent":1,"failed":0,"unregistered":0,"devices":1}`. `sent: 0,
+devices: 0` means the phone has not registered yet: open the app's notifications and find-phone
 screen and refresh the registration.
 
 ## Sync pushes
 
 `POST /v1/push/sync` with `{"entity","op","id","originDeviceId"}` sends a
 data-only FCM message without a notification: `{type:"sync", entity, op, id}`.
-`entity` is `alarms|reminders|timers|scenarios|notifications`, `op` is
+`entity` is `alarms|reminders|timers|scenarios|notifications|access`, `op` is
 `upsert|delete`. The entity content never goes into the push; the app fetches
 it. Optional `targetDeviceId` addresses exactly one phone (the scheduler uses
 it to update a notification history for its owner); if it equals

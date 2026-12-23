@@ -85,6 +85,7 @@
               "id": "<uuid>",
               "label": "nightly",
               "leaseUntilUnix": "1767339060",
+              "maxAttempts": 2,
               "occurrenceUnix": "1767339000",
               "payloadJson": "{}",
               "queue": "maintenance",

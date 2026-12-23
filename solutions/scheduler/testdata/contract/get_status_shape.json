@@ -139,6 +139,7 @@
               "dueUnix": "1767268800",
               "id": "<uuid>",
               "leaseUntilUnix": "1767268860",
+              "maxAttempts": 2,
               "payloadJson": "{}",
               "queue": "tasks",
               "sourceId": "<uuid>",

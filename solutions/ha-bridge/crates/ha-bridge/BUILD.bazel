@@ -21,8 +21,6 @@ LIB_DEPS = [
     "@crates//:futures-util",
     "@crates//:socket2",
     "@crates//:jiff",
-    "@crates//:reqwest",
-    "@crates//:rustls",
     "@crates//:serde",
     "@crates//:serde_json",
     "@crates//:thiserror",

@@ -6,9 +6,11 @@ package(default_visibility = ["//visibility:public"])
 DEPS = [
     "@crates//:backon",
     "@crates//:buffa",
+    "@crates//:futures-util",
     "@crates//:thiserror",
     "@crates//:tokio",
     "@crates//:tokio-util",
+    "@crates//:tracing",
     "//packages/rust/home-proto:home_proto",
 ]
 

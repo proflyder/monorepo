@@ -19,7 +19,7 @@ use std::sync::{Mutex, PoisonError};
 use home_sqlite::{Db, Migration, SqliteError};
 use rusqlite::{Connection, Transaction};
 
-use crate::domain::{DomainError, ErrorKind};
+use crate::domain::{DomainError, ErrorCode, ErrorKind};
 
 pub use crate::domain::{
     AckOutcome, Event, EventAction, EventState, Scenario, ScenarioCondition, ScenarioDefinition,
@@ -315,7 +315,7 @@ impl Default for Config {
             max_timers: 64,
             max_timer_duration: 7 * 24 * 60 * 60,
             max_payload_bytes: 16 * 1024,
-            max_attempts: 5,
+            max_attempts: 10,
             default_snooze_minutes: 9,
             event_retention: 30 * 24 * 60 * 60,
             consumer_liveness: 90,
@@ -390,6 +390,21 @@ pub enum StoreError {
     Sqlite(SqliteError),
 }
 
+fn idempotency_lookup(
+    tx: &Transaction<'_>,
+    key: &str,
+) -> Result<Option<(String, String, String)>, StoreError> {
+    match tx.query_row(
+        "SELECT resource_kind, resource_id, request_hash FROM idempotency WHERE key = ?",
+        rusqlite::params![key],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ) {
+        Ok(value) => Ok(Some(value)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 impl StoreError {
     pub fn invalid(detail: impl Into<String>) -> Self {
         Self::Domain(DomainError::invalid(detail))
@@ -430,6 +445,12 @@ impl fmt::Display for StoreError {
 }
 
 impl std::error::Error for StoreError {}
+
+impl From<ErrorCode> for StoreError {
+    fn from(code: ErrorCode) -> Self {
+        Self::Domain(DomainError::from(code))
+    }
+}
 
 impl From<DomainError> for StoreError {
     fn from(error: DomainError) -> Self {

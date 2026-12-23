@@ -1,6 +1,7 @@
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
+use crate::domain::ErrorCode;
 use crate::domain::rule::{Repeat, Rule, RuleError, WallTime, parse_iso_date};
 use crate::domain::validation::DomainError;
 
@@ -238,11 +239,11 @@ impl Scenario {
         max_body_bytes: usize,
     ) -> Result<(), DomainError> {
         if definition.label.trim().is_empty() {
-            return Err(DomainError::invalid("label is required"));
+            return Err(DomainError::from(ErrorCode::LabelRequired));
         }
         if definition.label.len() > MAX_SCENARIO_LABEL_BYTES {
-            return Err(DomainError::invalid(format!(
-                "label exceeds {MAX_SCENARIO_LABEL_BYTES} bytes"
+            return Err(DomainError::from(ErrorCode::LabelTooLong(
+                MAX_SCENARIO_LABEL_BYTES,
             )));
         }
         if definition.description.len() > MAX_SCENARIO_DESCRIPTION_BYTES {
@@ -277,7 +278,7 @@ impl Scenario {
             validate_step(step)?;
         }
         let body = serde_json::to_string(definition)
-            .map_err(|_| DomainError::invalid("scenario body is not serializable"))?;
+            .map_err(|_| DomainError::from(ErrorCode::ScenarioNotSerializable))?;
         if body.len() > max_body_bytes {
             return Err(DomainError::invalid(format!(
                 "scenario body exceeds {max_body_bytes} bytes"
@@ -288,7 +289,7 @@ impl Scenario {
 
     pub fn body_json(&self) -> Result<String, DomainError> {
         serde_json::to_string(&self.definition())
-            .map_err(|_| DomainError::invalid("scenario body is not serializable"))
+            .map_err(|_| DomainError::from(ErrorCode::ScenarioNotSerializable))
     }
 }
 

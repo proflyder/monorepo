@@ -2,10 +2,6 @@ use serde_json::{Map, Value};
 
 use super::Params;
 
-pub const VOLUME_MEDIA_PLAYER: &str = "media_player.iandeks_stantsiia_midi_media_player";
-pub const VOLUME_ANNOUNCE_NUMBER: &str =
-    "number.spalnia_iandeks_stantsiia_midi_gromkost_obiavlenii";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Volume {
     pub level: i32,

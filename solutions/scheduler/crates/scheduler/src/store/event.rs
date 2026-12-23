@@ -1,5 +1,6 @@
 use rusqlite::{Row, Transaction, params};
 
+use crate::domain::ErrorCode;
 use crate::domain::{
     AckOutcome, Event, EventAction, EventState, SourceKind, default_queue, default_task_type,
     event_id, validate_detail, validate_event_id, validate_queue,
@@ -83,7 +84,7 @@ fn select_event(tx: &Transaction<'_>, id: &str) -> Result<EventRow, StoreError> 
 
 pub fn insert_event(tx: &Transaction<'_>, mut input: EventInsert) -> Result<Event, StoreError> {
     if input.dedupe_key.is_empty() {
-        return Err(StoreError::invalid("empty dedupe key"));
+        return Err(StoreError::from(ErrorCode::EmptyDedupeKey));
     }
     if input.queue.is_empty() {
         default_queue(input.source_kind).clone_into(&mut input.queue);
@@ -142,7 +143,7 @@ pub fn skip_pending_fire_events(
     skip_events(tx, source_id, 0, now_unix, detail, false)
 }
 
-fn skip_events(
+pub fn skip_events(
     tx: &Transaction<'_>,
     source_id: &str,
     occurrence: i64,
@@ -247,6 +248,19 @@ fn validate_consumer(consumer_id: &str) -> Result<(), StoreError> {
     Ok(())
 }
 
+fn require_active_lease(row: &EventRow, consumer: &str, now_unix: i64) -> Result<(), StoreError> {
+    if row.event.state != EventState::Leased {
+        return Err(StoreError::from(ErrorCode::NotLeased));
+    }
+    if row.lease_owner != consumer {
+        return Err(StoreError::from(ErrorCode::LeasedByOther));
+    }
+    if row.event.lease_until_unix <= now_unix {
+        return Err(StoreError::from(ErrorCode::LeaseExpired));
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn list_due_events(
         &self,
@@ -273,7 +287,7 @@ impl Store {
         let limit = if limit == 0 {
             50
         } else if !(0..=200).contains(&limit) {
-            return Err(StoreError::invalid("limit must be 1..200"));
+            return Err(StoreError::from(ErrorCode::LimitRange));
         } else {
             limit
         };
@@ -325,6 +339,45 @@ impl Store {
         })
     }
 
+    pub fn release_event(
+        &self,
+        event_id: &str,
+        consumer_id: &str,
+        retry_after_seconds: i32,
+        not_started: bool,
+        now_unix: i64,
+    ) -> Result<Event, StoreError> {
+        validate_event_id(event_id)?;
+        validate_consumer(consumer_id)?;
+        let max_lease = self.config().max_lease;
+        let retry_after = i64::from(retry_after_seconds);
+        if !(0..=max_lease).contains(&retry_after) {
+            return Err(StoreError::invalid(format!(
+                "retry_after_seconds must be 0..{max_lease}"
+            )));
+        }
+        let event_id = event_id.to_owned();
+        let consumer = consumer_id.to_owned();
+        self.with_tx(move |tx| {
+            let row = select_event(tx, &event_id)?;
+            if row.event.state.is_terminal() {
+                return Ok(row.event);
+            }
+            require_active_lease(&row, &consumer, now_unix)?;
+            touch_consumer(tx, &consumer, now_unix, false)?;
+            tx.execute(
+                "UPDATE events SET lease_until_unix=MIN(lease_until_unix, ?),
+                    attempts=MAX(attempts - ?, 0) WHERE id=?",
+                params![
+                    now_unix.saturating_add(retry_after),
+                    i64::from(not_started),
+                    event_id,
+                ],
+            )?;
+            Ok(select_event(tx, &event_id)?.event)
+        })
+    }
+
     pub fn ack_event(
         &self,
         event_id: &str,
@@ -348,22 +401,12 @@ impl Store {
         let consumer = consumer_id.to_owned();
         let detail = detail.to_owned();
         self.with_tx(move |tx| {
-            let row = select_event(tx, &event_id)?;
-            let event = row.event;
-            if event.state.is_terminal() {
-                return Ok(event);
+            let event = select_event(tx, &event_id)?;
+            if event.event.state.is_terminal() {
+                return Ok(event.event);
             }
-            if event.state != EventState::Leased {
-                return Err(StoreError::precondition("event is not leased"));
-            }
-            if row.lease_owner != consumer {
-                return Err(StoreError::precondition(
-                    "event is leased by another consumer",
-                ));
-            }
-            if event.lease_until_unix <= now_unix {
-                return Err(StoreError::precondition("lease has expired"));
-            }
+            require_active_lease(&event, &consumer, now_unix)?;
+            let event = event.event;
             touch_consumer(tx, &consumer, now_unix, true)?;
             let detail = if detail.is_empty() {
                 event.detail
@@ -384,5 +427,80 @@ impl Store {
             )?;
             Ok(select_event(tx, &event_id)?.event)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Config;
+
+    const BASE: i64 = 1_767_268_800;
+
+    fn leased(store: &Store, now: i64) -> Vec<Event> {
+        store
+            .list_due_events("ha-bridge", 300, 10, "home", now)
+            .expect("lease")
+    }
+
+    fn with_two_fired_timers() -> Store {
+        let store = Store::open_in_memory(Config::default()).expect("store");
+        for label in ["tea", "eggs"] {
+            store.start_timer(label, 60, "", BASE).expect("start");
+        }
+        store.tick(BASE + 60).expect("tick");
+        store
+    }
+
+    #[test]
+    fn a_released_event_comes_back_after_the_retry_delay() {
+        let store = with_two_fired_timers();
+        let now = BASE + 60;
+        let event = leased(&store, now).remove(0);
+        store
+            .release_event(&event.id, "ha-bridge", 2, false, now)
+            .expect("release");
+        assert!(leased(&store, now + 1).is_empty());
+        let again = leased(&store, now + 2);
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].id, event.id);
+        assert_eq!(again[0].attempts, 2);
+    }
+
+    #[test]
+    fn an_event_that_was_not_started_keeps_its_attempts() {
+        let store = with_two_fired_timers();
+        let now = BASE + 60;
+        for event in leased(&store, now) {
+            store
+                .release_event(&event.id, "ha-bridge", 0, true, now)
+                .expect("release");
+        }
+        let again = leased(&store, now);
+        assert_eq!(again.len(), 2);
+        assert!(again.iter().all(|event| event.attempts == 1), "{again:?}");
+    }
+
+    #[test]
+    fn only_the_lease_owner_can_release() {
+        let store = with_two_fired_timers();
+        let now = BASE + 60;
+        let event = leased(&store, now).remove(0);
+        for (consumer, at, delay) in [
+            ("other", now, 0),
+            ("ha-bridge", now + 300, 0),
+            ("ha-bridge", now, -1),
+        ] {
+            assert!(
+                store
+                    .release_event(&event.id, consumer, delay, false, at)
+                    .is_err(),
+                "{consumer} {at} {delay}"
+            );
+        }
+        let released = store
+            .release_event(&event.id, "ha-bridge", 3600, false, now)
+            .expect("release");
+        assert_eq!(released.lease_until_unix, now + 300);
     }
 }

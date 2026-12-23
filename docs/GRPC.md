@@ -111,7 +111,8 @@ bodies are never logged.
 - Outbox: `ListDueEvents` leases events (`lease_seconds`); an expired lease
   comes back with the same id; after the attempt limit the event is `FAILED`.
   The first `AckEvent` needs `LEASED`, the exact `consumer_id` and an unexpired
-  lease.
+  lease. `ReleaseEvent` has the same conditions and returns the event early;
+  a leased event carries the limit as `max_attempts`.
 - Queues: alarm/reminder/timer conveniences go to `home` with
   `task_type=alarm.fire|reminder.fire|timer.fire` (`.stop` for control).
   Generic `EnqueueTask` goes to `tasks` (default) or the named queue
@@ -143,7 +144,9 @@ bodies are never logged.
 Rust stubs (`connectrpc-build` + `buffa`) are committed in
 `packages/rust/home-proto/src/generated`, so `cargo`/`bazel build` need no
 protoc. Regenerate with `mise exec -- packages/rust/home-proto/generate.sh`
-(protoc from `mise.toml`); `--check` verifies. Android uses typed
+(protoc from `mise.toml`); `--check` verifies. The script records the hashes
+of the proto files, and a `home-proto` test fails when a proto file changes
+without regeneration. Android uses typed
 kotlinx.serialization DTOs (`WireDtos.kt` in
 `projects/mobile/android/core/network/impl`) over Retrofit Connect JSON
 clients. `packages/proto/home/v1/BUILD.bazel` keeps the `proto_library` as the

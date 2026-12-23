@@ -9,10 +9,18 @@ PRIVATE_ENV=${PRIVATE_ENV:-"$ROOT/secrets/home/scheduler.env"}
 NFT_BIN=${NFT_BIN:-/usr/sbin/nft}
 TARGET=/etc/home-scheduler-nodeport.nft
 
+usage() {
+  cat <<'USAGE'
+Usage: apply.sh [--env FILE]
+Renders, checks and installs the scheduler NodePort filter. Run as root on the node.
+  --env FILE   private values (default: PRIVATE_ENV or secrets/home/scheduler.env)
+USAGE
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --env) PRIVATE_ENV=$2; shift ;;
-    -h|--help) sed -n '2,/^set -euo pipefail/p' "$0"; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift

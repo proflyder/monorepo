@@ -38,6 +38,7 @@ spec:
       annotations:
         proflyder.dev/rollout: ${ROLLOUT_ID}
     spec:
+      automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
@@ -129,6 +130,7 @@ metadata:
     app.kubernetes.io/part-of: home
 spec:
   type: NodePort
+  externalTrafficPolicy: Local
   selector:
     app.kubernetes.io/name: wakegrant
   ports:

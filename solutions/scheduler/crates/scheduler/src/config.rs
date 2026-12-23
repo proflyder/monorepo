@@ -13,7 +13,7 @@ pub const DEFAULT_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub const DEFAULT_MAX_TIMERS: i64 = 64;
 pub const DEFAULT_MAX_TIMER_DURATION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub const DEFAULT_MAX_PAYLOAD_BYTES: usize = 16 * 1024;
-pub const DEFAULT_MAX_ATTEMPTS: i64 = 5;
+pub const DEFAULT_MAX_ATTEMPTS: i64 = 10;
 pub const DEFAULT_TICK_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]

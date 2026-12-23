@@ -8,13 +8,6 @@ struct Challenge<'a> {
 }
 
 #[derive(Serialize)]
-struct Claim<'a> {
-    machine: &'a str,
-    nonce: &'a str,
-    mac: &'a str,
-}
-
-#[derive(Serialize)]
 struct PurposeClaim<'a> {
     machine: &'a str,
     nonce: &'a str,
@@ -30,14 +23,6 @@ fn to_json(value: &impl Serialize) -> String {
 
 pub fn challenge_request_json(machine: &str) -> String {
     to_json(&Challenge { machine })
-}
-
-pub fn claim_request_json(machine: &str, nonce: &str) -> String {
-    to_json(&Claim {
-        machine,
-        nonce,
-        mac: "",
-    })
 }
 
 pub fn claim_request_json_for_purpose(

@@ -1,36 +1,11 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use home_proto::{SchedulerClient, SchedulerError};
-
 use crate::config::Config;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-pub fn scheduler_client(
-    config: &Config,
-    timeout: Duration,
-) -> Result<SchedulerClient, SchedulerError> {
-    config.scheduler_ca_file.as_ref().map_or_else(
-        || {
-            SchedulerClient::new(
-                &config.scheduler_url,
-                config.scheduler_token.clone(),
-                timeout,
-            )
-        },
-        |path| {
-            SchedulerClient::new_with_ca_file(
-                &config.scheduler_url,
-                config.scheduler_token.clone(),
-                timeout,
-                path,
-            )
-        },
-    )
-}
-
-pub async fn run_healthcheck() -> ExitCode {
+pub async fn run_healthcheck(local: bool) -> ExitCode {
     let config = match Config::load() {
         Ok(config) => config,
         Err(error) => {
@@ -38,6 +13,9 @@ pub async fn run_healthcheck() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if local {
+        return crate::lifecycle::local_check(crate::app::NAME, config.max_backoff);
+    }
     probe(
         &config.scheduler_url,
         &config.scheduler_token,
@@ -53,11 +31,7 @@ pub async fn probe(
     ca_file: Option<&std::path::Path>,
     timeout: Duration,
 ) -> ExitCode {
-    let client = ca_file.map_or_else(
-        || SchedulerClient::new(endpoint, token.clone(), timeout),
-        |path| SchedulerClient::new_with_ca_file(endpoint, token.clone(), timeout, path),
-    );
-    let client = match client {
+    let client = match crate::clients::scheduler(endpoint, token, timeout, ca_file) {
         Ok(client) => client,
         Err(error) => {
             eprintln!("healthcheck: scheduler client: {error}");

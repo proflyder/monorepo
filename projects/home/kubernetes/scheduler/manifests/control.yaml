@@ -40,6 +40,12 @@ spec:
               value: ${HA_URL}
             - name: HA_TOKEN_FILE
               value: /run/secrets/ha/token
+            - name: HA_SPEAK_SCRIPT
+              value: script.speak_text
+            - name: HA_VOLUME_ENTITY
+              value: media_player.iandeks_stantsiia_midi_media_player
+            - name: HA_ANNOUNCE_VOLUME_ENTITY
+              value: number.spalnia_iandeks_stantsiia_midi_gromkost_obiavlenii
             - name: SCHEDULER_ENDPOINT
               value: http://scheduler.home-assistant.svc.cluster.local:8098
             - name: SCHEDULER_SERVICE_TOKEN_FILE
@@ -109,6 +115,11 @@ spec:
           secret:
             secretName: scheduler-auth
             defaultMode: 0440
+            items:
+              - key: service_token
+                path: service_token
+              - key: token
+                path: token
         - name: ha-token
           secret:
             secretName: ha-bridge-ha

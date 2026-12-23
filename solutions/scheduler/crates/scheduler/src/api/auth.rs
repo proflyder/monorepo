@@ -3,7 +3,7 @@ use connectrpc::interceptor::{
 };
 use connectrpc::{ConnectError, Interceptor, Next, async_trait};
 use home_app_auth::{AccessCache, Forbidden, Module, Principal, bearer};
-use home_secret::Token;
+use home_secret::Secret;
 use http::StatusCode;
 use http::header::AUTHORIZATION;
 use sha2::{Digest, Sha256};
@@ -43,25 +43,11 @@ impl BearerAuth {
     }
 }
 
-#[async_trait]
-impl Interceptor for BearerAuth {
-    async fn intercept_unary(
-        &self,
-        request: UnaryRequest,
-        next: Next<'_>,
-    ) -> Result<UnaryResponse, ConnectError> {
-        if !self.matches(request.ctx.header(AUTHORIZATION)) {
-            return Err(ConnectError::unauthenticated("unauthenticated"));
-        }
-        next.run(request).await
-    }
-}
-
 #[derive(Clone)]
 pub struct AccessAuth {
     cache: AccessCache,
-    service: Token,
-    previous_service: Option<Token>,
+    service: Secret,
+    previous_service: Option<Secret>,
 }
 
 impl std::fmt::Debug for AccessAuth {
@@ -71,7 +57,7 @@ impl std::fmt::Debug for AccessAuth {
 }
 
 impl AccessAuth {
-    pub fn new(cache: AccessCache, service: Token) -> Self {
+    pub fn new(cache: AccessCache, service: Secret) -> Self {
         Self {
             cache,
             service,
@@ -80,7 +66,7 @@ impl AccessAuth {
     }
 
     #[must_use]
-    pub fn with_previous(mut self, previous: Option<Token>) -> Self {
+    pub fn with_previous(mut self, previous: Option<Secret>) -> Self {
         self.previous_service = previous;
         self
     }
@@ -101,7 +87,7 @@ impl AccessAuth {
                     .collect(),
             }],
         };
-        Self::new(AccessCache::new(snapshot), Token::new(token))
+        Self::new(AccessCache::new(snapshot), Secret::new(token))
     }
 
     pub fn service_authorized(&self, header: Option<&http::HeaderValue>) -> bool {
@@ -167,6 +153,7 @@ const RPC_MODULES: &[(&str, Option<Module>)] = &[
     ("home.v1.SchedulerService/GetStatus", Some(Module::Base)),
     ("home.v1.SchedulerService/ListDueEvents", None),
     ("home.v1.SchedulerService/AckEvent", None),
+    ("home.v1.SchedulerService/ReleaseEvent", None),
     ("home.v1.SchedulerService/EnqueueTask", Some(Module::Home)),
     ("home.v1.SchedulerService/CancelTask", Some(Module::Home)),
     (
@@ -410,7 +397,7 @@ mod tests {
                 modules: modules.ids().into_iter().map(str::to_owned).collect(),
             }],
         };
-        AccessAuth::new(AccessCache::new(snapshot), Token::new("service-token"))
+        AccessAuth::new(AccessCache::new(snapshot), Secret::new("service-token"))
     }
 
     fn header(value: &str) -> HeaderValue {
@@ -421,10 +408,10 @@ mod tests {
     fn a_previous_service_token_is_accepted_only_when_configured() {
         let cache = AccessCache::default();
         let old = Some(&header("Bearer old-service"));
-        let rolling = AccessAuth::new(cache.clone(), Token::new("new-service"))
-            .with_previous(Some(Token::new("old-service")));
+        let rolling = AccessAuth::new(cache.clone(), Secret::new("new-service"))
+            .with_previous(Some(Secret::new("old-service")));
         assert!(rolling.service_authorized(old));
-        let finalized = AccessAuth::new(cache, Token::new("new-service"));
+        let finalized = AccessAuth::new(cache, Secret::new("new-service"));
         assert!(!finalized.service_authorized(old));
         assert!(!finalized.service_authorized(Some(&header("Bearer app-token"))));
     }
@@ -475,10 +462,12 @@ mod tests {
             method_module("/home.v1.SchedulerService/ListDueEvents"),
             Some(None)
         );
-        assert_eq!(
-            method_module("/home.v1.SchedulerService/AckEvent"),
-            Some(None)
-        );
+        for method in ["AckEvent", "ReleaseEvent"] {
+            assert_eq!(
+                method_module(&format!("/home.v1.SchedulerService/{method}")),
+                Some(None)
+            );
+        }
         assert_eq!(
             method_module("/home.v1.SchedulerService/GetStatus"),
             Some(Some(home_app_auth::Module::Base))

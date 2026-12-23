@@ -18,9 +18,9 @@ pub use base64::{b64_decode, b64_encode};
 pub use error::Error;
 pub use machine::{MACHINE_MAX_LEN, is_valid_machine};
 pub use purpose::Purpose;
-pub use request::{challenge_request_json, claim_request_json, claim_request_json_for_purpose};
+pub use request::{challenge_request_json, claim_request_json_for_purpose};
 pub use response::{
-    ChallengeResponse, ClaimOutcome, ClaimResult, parse_challenge_response, verify_claim_response,
+    ChallengeResponse, ClaimOutcome, ClaimResult, parse_challenge_response,
     verify_claim_response_for_purpose,
 };
 pub use secret::{MachineSecret, parse_secret_json};

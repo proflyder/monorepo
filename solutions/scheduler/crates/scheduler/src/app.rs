@@ -48,16 +48,8 @@ pub async fn run() -> anyhow::Result<()> {
     let vpn_access = vpn_access(&config);
     let cache = access_cache(&config, &store)?;
     let auth = Arc::new(
-        api::AccessAuth::new(
-            cache.clone(),
-            home_secret::Token::new(config.service_token.expose()),
-        )
-        .with_previous(
-            config
-                .service_token_previous
-                .as_ref()
-                .map(|token| home_secret::Token::new(token.expose())),
-        ),
+        api::AccessAuth::new(cache.clone(), config.service_token.clone())
+            .with_previous(config.service_token_previous.clone()),
     );
     let router = api::router(
         service.clone(),
@@ -98,8 +90,15 @@ pub async fn run() -> anyhow::Result<()> {
                 tokio::select! {
                     () = access_cancel.cancelled() => break,
                     _ = tick.tick() => {
-                        if let Ok(snapshot) = access_store.access_snapshot() {
-                            access_cache.replace(snapshot);
+                        let store = Arc::clone(&access_store);
+                        match tokio::task::spawn_blocking(move || store.access_snapshot()).await {
+                            Ok(Ok(snapshot)) => access_cache.replace(snapshot),
+                            Ok(Err(error)) => {
+                                tracing::error!(%error, "could not reload application tokens");
+                            }
+                            Err(error) => {
+                                tracing::error!(%error, "application token reload panicked");
+                            }
                         }
                     }
                 }
@@ -364,7 +363,7 @@ mod tests {
         assert_eq!(store.ring_window, 900);
         assert_eq!(store.max_timers, 64);
         assert_eq!(store.max_payload_bytes, 16 * 1024);
-        assert_eq!(store.max_attempts, 5);
+        assert_eq!(store.max_attempts, 10);
         assert_eq!(store.event_retention, 30 * 24 * 60 * 60);
         assert_eq!(store.consumer_liveness, 90);
         assert_eq!(store.max_lease, 60 * 60);

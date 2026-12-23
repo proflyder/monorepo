@@ -1,5 +1,6 @@
 mod audit_scope;
 mod catalog;
+mod detached;
 mod device;
 mod guard;
 mod reply;
@@ -13,7 +14,6 @@ use std::sync::Arc;
 use axum::Router;
 use axum::routing::{delete, get, post};
 use home_app_auth::AccessClient;
-use serde_json::{Value, json};
 
 use crate::audit::Auditor;
 use crate::catalog::Catalog;
@@ -69,33 +69,4 @@ pub fn router(state: GatewayState) -> Router {
         .route("/v1/device/challenge", post(device::challenge))
         .route("/v1/device/enroll", post(device::enroll))
         .with_state(state)
-}
-
-#[must_use]
-pub fn route_summary() -> Value {
-    json!({
-        "list": "GET /v1/secrets",
-        "metadata": "GET /v1/secrets/meta/{path}",
-        "reveal": "POST /v1/secrets/reveal/{path}",
-        "update": "POST /v1/secrets/update/{path}",
-        "rollback": "POST /v1/secrets/rollback/{path}",
-        "delete": "DELETE /v1/secrets/{path}",
-        "device": "GET /v1/device",
-        "deviceChallenge": "POST /v1/device/challenge",
-        "deviceEnroll": "POST /v1/device/enroll",
-        "stepUpChallenge": "POST /v1/step-up/challenge",
-        "stepUp": "POST /v1/step-up",
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn route_summary_lists_no_destroy_endpoint() {
-        let summary = route_summary().to_string();
-        assert!(summary.contains("reveal"));
-        assert!(!summary.contains("destroy"));
-    }
 }

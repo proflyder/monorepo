@@ -70,6 +70,7 @@ CARGO_TARGET_DIR="$scratch/target" GEN_OUT="$out" PROTOC="$protoc" \
 
 perl -0pi -e 's/include!\(concat!\(env!\("OUT_DIR"\), "\/home\.v1\.mod\.rs"\)\);/include!("home.v1.mod.rs");/' "$out/mod.rs"
 perl -0pi -e 's/^pub mod home/#[rustfmt::skip]\n#[allow(clippy::all, clippy::pedantic, clippy::nursery)]\npub mod home/m' "$out/mod.rs"
+(cd "$scratch/proto" && shasum -a 256 -- *.proto) > "$out/sources.sha256"
 
 if [[ "$mode" == "--check" ]]; then
   if ! diff -r "$generated" "$out" >/dev/null; then

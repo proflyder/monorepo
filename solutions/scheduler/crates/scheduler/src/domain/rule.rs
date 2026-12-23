@@ -198,10 +198,6 @@ impl Rule {
         )))
     }
 
-    pub fn next_inclusive(&self, from_unix: i64) -> Result<Option<i64>, RuleError> {
-        self.next(from_unix.saturating_sub(1))
-    }
-
     fn matches_date(&self, date: Date) -> bool {
         let weekday = date.weekday().to_monday_one_offset();
         match self.repeat {

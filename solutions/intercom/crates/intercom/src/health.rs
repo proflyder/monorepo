@@ -64,7 +64,7 @@ async fn status_body(base_url: &str, token: &str) -> Result<String, String> {
 }
 
 fn client() -> Result<reqwest::Client, String> {
-    let _already_installed = rustls::crypto::ring::default_provider().install_default();
+    home_tls::install_crypto_provider();
     reqwest::Client::builder()
         .timeout(home_probe::TIMEOUT)
         .build()

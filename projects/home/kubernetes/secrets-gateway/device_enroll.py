@@ -24,6 +24,8 @@ DEVICE_FIELDS = (
     "device_enrolled_at",
     "device_attestation_sha256",
     "device_fingerprint",
+    "device_security_level",
+    "device_verified_boot",
 )
 REVOKE_FIELDS = ("device_revoke_device_id", "device_revoked_at")
 DEFAULT_OUT = ROOT / "secrets" / "local" / "secrets-gateway" / "device-enroll.txt"
@@ -62,23 +64,24 @@ def generate_code() -> str:
     return base32_encode(secrets.token_bytes(CODE_BYTES))
 
 
-def without_credentials(values: dict[str, str]) -> dict[str, str]:
-    removed = set(DEVICE_FIELDS) | set(REVOKE_FIELDS) | {CODE_FIELD, EXPIRES_FIELD}
+def without_device(values: dict[str, str]) -> dict[str, str]:
+    removed = {*DEVICE_FIELDS, *REVOKE_FIELDS, CODE_FIELD, EXPIRES_FIELD}
     return {key: value for key, value in values.items() if key not in removed}
 
 
 def plan(values: dict[str, str], now: int, revoke: bool) -> tuple[dict[str, str], str | None]:
-    previous_device = values.get("device_id")
-    updated = without_credentials(values)
     if revoke:
-        if previous_device:
-            updated["device_revoke_device_id"] = previous_device
+        updated = without_device(values)
+        if values.get("device_id"):
+            updated["device_revoke_device_id"] = values["device_id"]
             updated["device_revoked_at"] = str(now)
         return updated, None
     code = generate_code()
-    updated[CODE_FIELD] = hash_code(code)
-    updated[EXPIRES_FIELD] = str(now + TTL_SECONDS)
-    return updated, code
+    return {
+        **values,
+        CODE_FIELD: hash_code(code),
+        EXPIRES_FIELD: str(now + TTL_SECONDS),
+    }, code
 
 
 def write_private(path: pathlib.Path, text: str) -> None:
@@ -119,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
              {"data": updated, "options": {"cas": version}})
     if code is None:
         print(f"secret/{PATH}: device and pending enrollment removed; "
-              "the gateway announces the revocation on its next request")
+              "the gateway announces the revocation within 30 seconds")
         return 0
     write_private(pathlib.Path(args.out), code + "\n")
     print(f"secret/{PATH}: enrollment code is in {args.out} (0600, expires in "

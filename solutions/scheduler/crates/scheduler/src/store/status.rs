@@ -113,6 +113,18 @@ impl Store {
                 ],
             )?;
             tx.execute(
+                "DELETE FROM schedules WHERE deleted_unix > 0 AND deleted_unix < ?",
+                params![cutoff],
+            )?;
+            tx.execute(
+                "DELETE FROM timers WHERE state IN (?, ?) AND updated_unix < ?",
+                params![
+                    i64::from(TimerState::Fired.code()),
+                    i64::from(TimerState::Cancelled.code()),
+                    cutoff,
+                ],
+            )?;
+            tx.execute(
                 "DELETE FROM idempotency WHERE created_unix < ?",
                 params![cutoff],
             )?;
@@ -126,5 +138,46 @@ fn count(connection: &rusqlite::Connection, query: &str) -> Result<i32, StoreErr
     Ok(i32::try_from(value).unwrap_or(i32::MAX))
 }
 
-const _: i32 = EventState::Pending.code();
-const _: i32 = TimerState::Running.code();
+#[cfg(test)]
+mod tests {
+    use crate::domain::{Repeat, Schedule, ScheduleKind};
+    use crate::store::{Config, Store};
+
+    const NOW: i64 = 1_800_000_000;
+
+    #[test]
+    fn purge_removes_deleted_schedules_and_finished_timers_after_retention() {
+        let store = Store::open_in_memory(Config::default()).expect("store");
+        let alarm = Schedule {
+            label: "wake up".to_owned(),
+            kind: ScheduleKind::Alarm,
+            repeat: Repeat::Daily,
+            enabled: true,
+            ..Schedule::default()
+        };
+        let deleted = store.create_schedule(&alarm, "", NOW).expect("create");
+        store.create_schedule(&alarm, "", NOW).expect("create");
+        store.delete_schedule(&deleted.id, NOW).expect("delete");
+        let cancelled = store.start_timer("tea", 60, "", NOW).expect("timer");
+        store.cancel_timer(&cancelled.id, NOW).expect("cancel");
+        store.start_timer("soup", 3_600, "", NOW).expect("timer");
+        let rows = || {
+            store
+                .read(|connection| {
+                    let count = |table: &str| {
+                        connection.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                            row.get::<_, i64>(0)
+                        })
+                    };
+                    Ok((count("schedules")?, count("timers")?))
+                })
+                .expect("count")
+        };
+
+        let retention = store.config().event_retention;
+        store.purge(NOW + retention).expect("purge");
+        assert_eq!(rows(), (2, 2));
+        store.purge(NOW + retention + 1).expect("purge");
+        assert_eq!(rows(), (1, 1));
+    }
+}

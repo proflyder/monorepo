@@ -1,3 +1,7 @@
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -7,7 +11,7 @@ use tokio::time::Instant;
 
 use super::audit_scope::AuditScope;
 use super::guard::{authorized, require_mutation, resolve};
-use super::reply::{Rejection, Reply, conflict, error, no_store};
+use super::reply::{Rejection, Reply, conflict, error, no_store, openbao_error};
 use super::request::{DeleteQuery, RevealBody, RollbackBody, UpdateBody};
 use super::validate::{audit_key, header_value, sha256_hex, valid_key};
 use super::{GatewayState, MAX_VALUE_BYTES, STEP_UP_SESSION_HEADER};
@@ -137,14 +141,13 @@ pub(super) async fn update(
         Err(failure) => return Err(scope.openbao(cas, failure)),
     };
     data.insert(body.key.clone(), body.value);
-    let version = match state.openbao.write(&path, &data, body.cas).await {
+    let written = scope
+        .commit(cas, None, write(&state, &path, data, body.cas))
+        .await;
+    let version = match written {
         Ok(version) => version,
-        Err(openbao::Error::Conflict) => {
-            return Err(scope.reject(Some(current), "conflict", conflict(current)));
-        }
-        Err(failure) => return Err(scope.openbao(cas, failure)),
+        Err(failure) => return Err(change_error(&state, &path, failure, current).await),
     };
-    scope.record(Some(version), "ok");
     Ok(no_store(
         json!({"path": path, "version": version, "key": body.key}),
     ))
@@ -182,21 +185,27 @@ pub(super) async fn rollback(
     if !source.is_available() {
         return Err(scope.reject(source_version, "version_unavailable", version_unavailable()));
     }
-    let stale = || scope.reject(source_version, "conflict", conflict(meta.current_version));
     if meta.current_version != body.cas {
-        return Err(stale());
+        return Err(scope.reject(source_version, "conflict", conflict(meta.current_version)));
     }
     let secret = state
         .openbao
         .read(&path, source_version)
         .await
         .map_err(fail)?;
-    let version = match state.openbao.write(&path, &secret.data, body.cas).await {
+    let written = scope
+        .commit(
+            source_version,
+            Some("rollback"),
+            write(&state, &path, secret.data, body.cas),
+        )
+        .await;
+    let version = match written {
         Ok(version) => version,
-        Err(openbao::Error::Conflict) => return Err(stale()),
-        Err(failure) => return Err(fail(failure)),
+        Err(failure) => {
+            return Err(change_error(&state, &path, failure, meta.current_version).await);
+        }
     };
-    scope.record_detail(Some(version), "ok", Some("rollback"));
     Ok(no_store(json!({
         "path": path,
         "fromVersion": body.version,
@@ -242,17 +251,49 @@ pub(super) async fn delete_latest(
     if fresh != current {
         return Err(scope.reject(Some(fresh), "conflict", conflict(fresh)));
     }
-    state
-        .openbao
-        .delete_latest(&path)
-        .await
-        .map_err(|failure| scope.openbao(Some(current), failure))?;
-    scope.record(Some(current), "ok");
+    let openbao = Arc::clone(&state.openbao);
+    let target = path.clone();
+    let deleted = scope
+        .commit(Some(current), None, async move {
+            openbao.delete_latest(&target).await.map(|()| current)
+        })
+        .await;
+    if let Err(failure) = deleted {
+        return Err(change_error(&state, &path, failure, current).await);
+    }
     Ok(no_store(json!({
         "path": path,
         "deleted": true,
         "version": current,
     })))
+}
+
+fn write(
+    state: &GatewayState,
+    path: &str,
+    data: BTreeMap<String, String>,
+    cas: u64,
+) -> impl Future<Output = Result<u64, openbao::Error>> + Send + 'static {
+    let openbao = Arc::clone(&state.openbao);
+    let path = path.to_owned();
+    async move { openbao.write(&path, &data, cas).await }
+}
+
+async fn change_error(
+    state: &GatewayState,
+    path: &str,
+    failure: openbao::Error,
+    seen: u64,
+) -> Rejection {
+    if !matches!(failure, openbao::Error::Conflict) {
+        return openbao_error(failure).into();
+    }
+    let current = state
+        .openbao
+        .metadata(path)
+        .await
+        .map_or(seen, |meta| meta.current_version);
+    conflict(current).into()
 }
 
 async fn current_metadata(

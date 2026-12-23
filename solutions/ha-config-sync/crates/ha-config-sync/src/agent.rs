@@ -52,7 +52,6 @@ impl SshAgent {
                 command: "version".to_owned(),
                 timeout: Some(AGENT_TIMEOUT),
                 max_answer_bytes: Some(AGENT_MAX_ANSWER_BYTES),
-                max_stderr_bytes: None,
             }),
         }
     }

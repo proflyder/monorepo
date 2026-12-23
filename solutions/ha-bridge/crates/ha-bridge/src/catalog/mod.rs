@@ -47,7 +47,6 @@ pub const ACTION_UNMUTE: &str = "unmute";
 pub const TASK_TYPE: &str = "home.control";
 
 pub const SPEAK_ENTRY_ID: &str = "action.station_speak";
-pub const SPEAK_SCRIPT: &str = "script.speak_text";
 const SPEAK_SATELLITE_DOMAIN: &str = "assist_satellite";
 pub const SPEAK_MAX_TEXT: usize = 500;
 
@@ -87,10 +86,37 @@ pub struct Raw {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StationEntities {
+    pub speak_script: Option<String>,
+    pub volume_player: Option<String>,
+    pub announce_volume: Option<String>,
+}
+
+impl StationEntities {
+    pub fn load(getenv: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let entity = |name: &str, domain: &str| {
+            let Some(entity) = crate::config::non_empty(getenv(name)) else {
+                return Ok(None);
+            };
+            if !valid_entity(&entity) || domain_of(&entity) != domain {
+                return Err(format!("{name} must be a {domain} entity id"));
+            }
+            Ok(Some(entity))
+        };
+        Ok(Self {
+            speak_script: entity("HA_SPEAK_SCRIPT", "script")?,
+            volume_player: entity("HA_VOLUME_ENTITY", "media_player")?,
+            announce_volume: entity("HA_ANNOUNCE_VOLUME_ENTITY", "number")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rules {
     pub scenario_label: String,
     pub profile_label: String,
     pub exclude: Vec<String>,
+    pub station: StationEntities,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -225,6 +251,13 @@ impl Catalog {
     }
 }
 
+impl ServiceCall {
+    #[must_use]
+    pub fn is_repeatable(&self) -> bool {
+        !matches!(self.domain.as_str(), "script" | "button")
+    }
+}
+
 impl Entry {
     #[must_use]
     pub fn actions(&self) -> Vec<&'static str> {
@@ -330,7 +363,7 @@ impl Entry {
                 Ok(ServiceCall {
                     domain: "script".to_owned(),
                     service: ACTION_TURN_ON.to_owned(),
-                    entity: SPEAK_SCRIPT.to_owned(),
+                    entity: self.entity.clone(),
                     data,
                 })
             }
@@ -346,13 +379,13 @@ impl Entry {
                     true => Ok(ServiceCall {
                         domain: "number".to_owned(),
                         service: "set_value".to_owned(),
-                        entity: volume::VOLUME_ANNOUNCE_NUMBER.to_owned(),
+                        entity: self.entity.clone(),
                         data: volume::value_data(level),
                     }),
                     false => Ok(ServiceCall {
                         domain: "media_player".to_owned(),
                         service: "volume_set".to_owned(),
-                        entity: volume::VOLUME_MEDIA_PLAYER.to_owned(),
+                        entity: self.entity.clone(),
                         data: Volume::set_data(level),
                     }),
                 }
@@ -372,7 +405,7 @@ impl Entry {
                 Ok(ServiceCall {
                     domain: "media_player".to_owned(),
                     service: "volume_mute".to_owned(),
-                    entity: volume::VOLUME_MEDIA_PLAYER.to_owned(),
+                    entity: self.entity.clone(),
                     data: Volume::mute_data(action == ACTION_MUTE),
                 })
             }
@@ -587,10 +620,10 @@ pub fn build_with_toggles(raws: &[Raw], rules: &Rules, toggles: &[ToggleRule]) -
         entries.push(entry);
     }
 
-    if let Some(entry) = speak_entry(raws) {
+    if let Some(entry) = speak_entry(raws, &rules.station) {
         entries.push(entry);
     }
-    entries.extend(volume_entries(raws));
+    entries.extend(volume_entries(raws, &rules.station));
     entries.extend(active.iter().filter_map(|rule| toggle_entry(raws, rule)));
 
     entries.sort_by(|a, b| {
@@ -616,13 +649,14 @@ fn rank(kind: Kind) -> u8 {
     }
 }
 
-fn volume_entries(raws: &[Raw]) -> Vec<Entry> {
-    let player = raws.iter().find(|raw| {
-        raw.entity == volume::VOLUME_MEDIA_PLAYER && !raw.hidden && valid_entity(&raw.entity)
-    });
-    let announce = raws.iter().find(|raw| {
-        raw.entity == volume::VOLUME_ANNOUNCE_NUMBER && !raw.hidden && valid_entity(&raw.entity)
-    });
+fn visible<'a>(raws: &'a [Raw], entity: Option<&str>) -> Option<&'a Raw> {
+    let entity = entity?;
+    raws.iter().find(|raw| raw.entity == entity && !raw.hidden)
+}
+
+fn volume_entries(raws: &[Raw], station: &StationEntities) -> Vec<Entry> {
+    let player = visible(raws, station.volume_player.as_deref());
+    let announce = visible(raws, station.announce_volume.as_deref());
     if player.is_none() && announce.is_none() {
         return Vec::new();
     }
@@ -726,10 +760,8 @@ const SPEAK_TITLE: &str = "Speak on the station";
 pub const SPEAK_TITLE_KEY: &str = "catalog.action.speak_title";
 const SPEAK_ICON: &str = "message-text";
 
-fn speak_entry(raws: &[Raw]) -> Option<Entry> {
-    let script = raws
-        .iter()
-        .find(|raw| raw.entity == SPEAK_SCRIPT && !raw.hidden)?;
+fn speak_entry(raws: &[Raw], station: &StationEntities) -> Option<Entry> {
+    let script = visible(raws, station.speak_script.as_deref())?;
     let anchor = raws
         .iter()
         .find(|raw| domain_of(&raw.entity) == SPEAK_SATELLITE_DOMAIN && valid_entity(&raw.entity));
@@ -743,7 +775,7 @@ fn speak_entry(raws: &[Raw]) -> Option<Entry> {
         detail_key: String::new(),
         room: anchor.map_or_else(String::new, |raw| truncate_chars(raw.room.trim(), MAX_TEXT)),
         icon: SPEAK_ICON.to_owned(),
-        entity: SPEAK_SCRIPT.to_owned(),
+        entity: script.entity.clone(),
         state: String::new(),
         available: !state.is_empty() && state != "unavailable" && state != "unknown",
         device_id: anchor.map_or_else(String::new, |raw| {
@@ -1158,6 +1190,15 @@ fn class_char(pattern: &[char], index: usize) -> Result<(char, usize), ()> {
 }
 
 #[cfg(test)]
+pub(crate) fn test_station() -> StationEntities {
+    StationEntities {
+        speak_script: Some("script.speak_text".to_owned()),
+        volume_player: Some("media_player.station".to_owned()),
+        announce_volume: Some("number.station_announce".to_owned()),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1166,6 +1207,7 @@ mod tests {
             scenario_label: "scenario".to_owned(),
             profile_label: "voice_profile".to_owned(),
             exclude: vec!["switch.*_child_lock".to_owned()],
+            station: test_station(),
         }
     }
 
@@ -1848,7 +1890,7 @@ mod tests {
     fn speak_raws(script_state: &str) -> Vec<Raw> {
         vec![
             Raw {
-                entity: SPEAK_SCRIPT.to_owned(),
+                entity: "script.speak_text".to_owned(),
                 state: script_state.to_owned(),
                 name: "Speak text".to_owned(),
                 ..Raw::default()
@@ -1881,11 +1923,11 @@ mod tests {
         assert_eq!(speak.device, "Яндекс Станция Миди");
         assert_eq!(speak.room, "Гостиная");
         assert!(speak.available);
-        assert!(!entries.iter().any(|entry| entry.id == SPEAK_SCRIPT));
+        assert!(!entries.iter().any(|entry| entry.id == "script.speak_text"));
 
         let without: Vec<Raw> = speak_raws("off")
             .into_iter()
-            .filter(|raw| raw.entity != SPEAK_SCRIPT)
+            .filter(|raw| raw.entity != "script.speak_text")
             .collect();
         assert!(
             !build(&without, &rules())
@@ -1894,7 +1936,10 @@ mod tests {
         );
 
         let mut hidden = speak_raws("off");
-        if let Some(raw) = hidden.iter_mut().find(|raw| raw.entity == SPEAK_SCRIPT) {
+        if let Some(raw) = hidden
+            .iter_mut()
+            .find(|raw| raw.entity == "script.speak_text")
+        {
             raw.hidden = true;
         }
         assert!(
@@ -1951,7 +1996,7 @@ mod tests {
                 call.service.as_str(),
                 call.entity.as_str()
             ),
-            ("script", "turn_on", SPEAK_SCRIPT)
+            ("script", "turn_on", "script.speak_text")
         );
         assert_eq!(
             call.data["variables"]["message"],
@@ -2034,6 +2079,7 @@ mod tests {
                 scenario_label: "ok".to_owned(),
                 profile_label: "voice_profile".to_owned(),
                 exclude: vec!["[".to_owned()],
+                station: test_station(),
             },
         ] {
             assert!(invalid.validate().is_err(), "accepted {invalid:?}");

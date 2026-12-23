@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - wakegrant.yaml
   - external-secrets.yaml
+  - network-policies.yaml
 patches:
   - target:
       kind: PersistentVolumeClaim

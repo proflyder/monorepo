@@ -3,21 +3,24 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use home_app_auth::AccessClient;
-use home_runtime::{Supervisor, shutdown_signal};
+use home_runtime::Supervisor;
 use home_telemetry::TelemetryBuilder;
-use home_worker::{LeaseRequest, SchedulerQueue, Worker, WorkerConfig};
+use home_worker::{Heartbeat, LeaseRequest, SchedulerQueue, Worker, WorkerConfig};
 use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::catalog_api;
+use crate::clients::{self, presence};
 use crate::control::Control;
 use crate::control_config::ControlConfig;
 use crate::discovery::{CatalogSource, Provider};
+use crate::lifecycle;
 use crate::player;
 
+pub const NAME: &str = "ha-control";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub async fn run() -> anyhow::Result<()> {
@@ -32,7 +35,12 @@ pub async fn run() -> anyhow::Result<()> {
     let config = Arc::new(config);
     log_configuration(&config);
 
-    let ha = build_ha(&config)?;
+    let ha = clients::home_assistant(
+        &config.ha_url,
+        &config.ha_token,
+        config.ha_timeout,
+        config.ha_ca_file.as_deref(),
+    )?;
     let provider = Arc::new(Provider::new(
         Arc::clone(&ha),
         config.rules(),
@@ -55,7 +63,12 @@ pub async fn run() -> anyhow::Result<()> {
             .merge(player::motion_router(
                 access.clone(),
                 config.motion_address.clone(),
-            )),
+            ))
+            .merge(catalog_api::health_router({
+                let execute = config.execute;
+                let max_backoff = config.max_backoff;
+                move || !execute || lifecycle::worker_is_alive(NAME, max_backoff)
+            })),
         REQUEST_TIMEOUT,
     );
 
@@ -83,8 +96,16 @@ pub async fn run() -> anyhow::Result<()> {
         });
     }
 
-    if config.execute {
-        let scheduler = scheduler_client(&config).context("scheduler client")?;
+    let ended = if config.execute {
+        let scheduler = clients::scheduler(
+            &config.scheduler_url,
+            &config.scheduler_token,
+            config.scheduler_timeout,
+            config.scheduler_ca_file.as_deref(),
+        )
+        .context("scheduler client")?;
+        let heartbeat = Heartbeat::new(lifecycle::heartbeat_path(NAME));
+        heartbeat.beat();
         let control = Control::new(Arc::clone(&config), Arc::clone(&source), Arc::clone(&ha));
         let worker = Worker::new(
             SchedulerQueue::new(scheduler),
@@ -100,71 +121,33 @@ pub async fn run() -> anyhow::Result<()> {
                 retry_min: config.poll_interval,
                 retry_max: config.max_backoff,
             },
-        );
+        )
+        .with_heartbeat(heartbeat);
         let worker_cancel = cancel.clone();
-        supervisor.spawn("control-executor", async move {
-            worker.run(worker_cancel).await;
-        });
         info!(queue = %config.queue, "control executor starting");
+        lifecycle::spawn_worker(&supervisor, "control-executor", async move {
+            worker.run(worker_cancel).await;
+        })
     } else {
         warn!("CONTROL_EXECUTE is not true: serving the catalog only; commands are not executed");
-    }
+        CancellationToken::new()
+    };
 
     let server = home_http::serve(listener, router, cancel.clone());
     tokio::pin!(server);
-    let serve_result = tokio::select! {
-        result = &mut server => result,
-        () = shutdown_signal() => {
-            info!("shutdown requested");
+    let (stopped, served) = tokio::select! {
+        served = &mut server => (Ok(()), served),
+        stopped = lifecycle::until_shutdown(&ended) => {
             cancel.cancel();
-            server.await
+            (stopped, server.await)
         }
     };
 
     cancel.cancel();
-    let unfinished = supervisor.shutdown(SHUTDOWN_TIMEOUT).await;
-    if !unfinished.is_empty() {
-        warn!(
-            ?unfinished,
-            "tasks did not stop before the shutdown timeout"
-        );
-    }
-    serve_result.context("serve catalog")?;
+    lifecycle::stop(&supervisor).await;
+    served.context("serve catalog")?;
     info!("ha-control stopped");
-    Ok(())
-}
-
-fn build_ha(config: &ControlConfig) -> anyhow::Result<Arc<home_ha::Client>> {
-    let token = config.ha_token.clone();
-    let client = match &config.ha_ca_file {
-        Some(path) => {
-            home_ha::Client::new_with_ca_file(&config.ha_url, token, config.ha_timeout, path)
-        }
-        None => home_ha::Client::new(&config.ha_url, token, config.ha_timeout),
-    };
-    Ok(Arc::new(client.context("Home Assistant client")?))
-}
-
-fn scheduler_client(
-    config: &ControlConfig,
-) -> Result<home_proto::SchedulerClient, home_proto::SchedulerError> {
-    config.scheduler_ca_file.as_ref().map_or_else(
-        || {
-            home_proto::SchedulerClient::new(
-                &config.scheduler_url,
-                config.scheduler_token.clone(),
-                config.scheduler_timeout,
-            )
-        },
-        |path| {
-            home_proto::SchedulerClient::new_with_ca_file(
-                &config.scheduler_url,
-                config.scheduler_token.clone(),
-                config.scheduler_timeout,
-                path,
-            )
-        },
-    )
+    stopped
 }
 
 fn log_configuration(config: &ControlConfig) {
@@ -180,20 +163,10 @@ fn log_configuration(config: &ControlConfig) {
         max_backoff = ?config.max_backoff,
         batch_size = config.batch_size,
         lease_seconds = config.lease_seconds,
-        max_attempts = config.max_attempts,
-        control_token = presence(&config.control_token),
         scheduler_token = presence(&config.scheduler_token),
         ha_token = presence(&config.ha_token),
         "ha-control configuration"
     );
-}
-
-fn presence(token: &home_secret::Token) -> &'static str {
-    if token.expose().is_empty() {
-        "unset"
-    } else {
-        "set"
-    }
 }
 
 #[cfg(test)]

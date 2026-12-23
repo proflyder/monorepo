@@ -47,6 +47,23 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("${WAKEGRANT_IMAGE}", text)
         self.assertIn("kustomize.toolkit.fluxcd.io/prune", text)
 
+    def test_the_service_sees_the_client_address(self):
+        service = next(d for d in load_docs(MANIFEST) if d["kind"] == "Service")
+        self.assertEqual(service["spec"]["externalTrafficPolicy"], "Local")
+
+    def test_the_pod_has_no_api_token_and_takes_only_lan_traffic(self):
+        deployment = next(d for d in load_docs(MANIFEST) if d["kind"] == "Deployment")
+        self.assertIs(deployment["spec"]["template"]["spec"]["automountServiceAccountToken"], False)
+        self.assertIn("network-policies.yaml", yaml.safe_load(KUSTOMIZATION.read_text())["resources"])
+        policy, = load_docs(HERE / "manifests" / "network-policies.yaml")
+        self.assertEqual(policy["spec"]["podSelector"],
+                         deployment["spec"]["selector"])
+        self.assertEqual(policy["spec"]["policyTypes"], ["Ingress", "Egress"])
+        self.assertEqual(policy["spec"]["egress"], [])
+        rule, = policy["spec"]["ingress"]
+        self.assertEqual([peer["ipBlock"]["cidr"] for peer in rule["from"]],
+                         ["${NODE_LAN_IP}/32", "${LAN_CIDR}"])
+
     def test_no_deploy_script_or_private_env_is_left(self):
         self.assertFalse(DEPLOY.exists())
         self.assertFalse(ENV_EXAMPLE.exists())

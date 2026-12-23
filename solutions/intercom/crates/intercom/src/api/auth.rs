@@ -4,7 +4,7 @@ use connectrpc::interceptor::{
 };
 use connectrpc::{ConnectError, async_trait};
 use home_app_auth::{AccessClient, Module};
-use home_secret::Token;
+use home_secret::Secret;
 use http::header::AUTHORIZATION;
 use std::sync::Arc;
 
@@ -24,7 +24,7 @@ fn module_forbidden() -> ConnectError {
 pub struct TokenAuth {
     access: Arc<AccessClient>,
     phone_id: String,
-    station_token: Token,
+    station_token: Secret,
     station_id: String,
 }
 
@@ -42,7 +42,7 @@ impl TokenAuth {
     pub fn new(
         access: Arc<AccessClient>,
         phone_id: &str,
-        station_token: Token,
+        station_token: Secret,
         station_id: &str,
     ) -> Self {
         Self {

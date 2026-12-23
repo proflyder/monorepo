@@ -54,22 +54,8 @@ impl Catalog {
         Ok(Self { entries })
     }
 
-    pub fn get(&self, path: &str) -> Option<&Entry> {
-        self.entries.get(path)
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = (&String, &Entry)> {
         self.entries.iter()
-    }
-
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
     }
 }
 
@@ -82,11 +68,10 @@ mod tests {
         let catalog =
             Catalog::parse(r#"{"paths":{"k8s/test":{"purpose":"probe","consumer":"tests"}}}"#)
                 .expect("catalog");
-        assert_eq!(catalog.get("k8s/test").expect("entry").purpose, "probe");
-        assert_eq!(
-            catalog.get("k8s/test").expect("entry").consumer.as_deref(),
-            Some("tests")
-        );
+        let (path, entry) = catalog.iter().next().expect("entry");
+        assert_eq!(path, "k8s/test");
+        assert_eq!(entry.purpose, "probe");
+        assert_eq!(entry.consumer.as_deref(), Some("tests"));
         assert!(Catalog::parse("not-json").is_err());
     }
 }
