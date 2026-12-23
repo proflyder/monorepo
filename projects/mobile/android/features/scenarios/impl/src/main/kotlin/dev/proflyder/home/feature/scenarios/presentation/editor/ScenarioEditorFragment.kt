@@ -92,7 +92,10 @@ internal class ScenarioEditorFragment : ScreenFragment<
 
     override fun onEvent(event: ScenarioEditorEvent) {
         when (event) {
-            is ScenarioEditorEvent.Finished -> showNotice(event.notice)
+            is ScenarioEditorEvent.Finished -> {
+                showNotice(event.notice)
+                dispatch(ScenarioEditorIntent.CompletionShown)
+            }
             is ScenarioEditorEvent.OpenRoute -> navigate(event.route)
             is ScenarioEditorEvent.Error -> showError(event.message)
         }

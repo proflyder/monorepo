@@ -51,6 +51,7 @@ internal sealed interface ScenarioEditorIntent {
     data object CommitForm : ScenarioEditorIntent
     data object CancelForm : ScenarioEditorIntent
     data object ReloadCatalog : ScenarioEditorIntent
+    data object CompletionShown : ScenarioEditorIntent
     data object Save : ScenarioEditorIntent
     data object RequestDelete : ScenarioEditorIntent
     data object ConfirmDelete : ScenarioEditorIntent

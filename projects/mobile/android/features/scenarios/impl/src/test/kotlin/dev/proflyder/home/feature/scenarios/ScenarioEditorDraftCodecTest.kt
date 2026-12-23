@@ -44,7 +44,7 @@ class ScenarioEditorDraftCodecTest {
 
     @Test
     fun roundTripsEveryOneofAndUnknownPart() {
-        val restored = ScenarioEditorDraftCodec.fromMap(ScenarioEditorDraftCodec.toMap(draft()))
+        val restored = ScenarioEditorDraftCodec.decode(ScenarioEditorDraftCodec.encode(draft()))
         assertEquals(draft(), restored)
     }
 
@@ -72,8 +72,8 @@ class ScenarioEditorDraftCodecTest {
 
     @Test
     fun absentOrGarbageDraftIsNull() {
-        assertNull(ScenarioEditorDraftCodec.fromMap(emptyMap()))
-        assertNull(ScenarioEditorDraftCodec.fromMap(mapOf("scenario_draft" to "{not json")))
+        assertNull(ScenarioEditorDraftCodec.decode(emptyMap()))
+        assertNull(ScenarioEditorDraftCodec.decode(mapOf("scenario_draft" to "{not json")))
     }
 
     @Test

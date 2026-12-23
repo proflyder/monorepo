@@ -9,16 +9,18 @@ import dev.proflyder.home.core.model.Field
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.Scenario
+import dev.proflyder.home.core.model.ScenarioDraft
+import dev.proflyder.home.core.navigation.destination
+import dev.proflyder.home.core.network.ControlCatalogClient
+import dev.proflyder.home.core.presentation.EditorDraftSession
 import dev.proflyder.home.core.presentation.RouteNotice
 import dev.proflyder.home.core.presentation.StateViewModel
 import dev.proflyder.home.core.ui.SavedStateViewModelFactory
 import dev.proflyder.home.feature.scenarios.ScenarioEditorDestination
 import dev.proflyder.home.feature.scenarios.ScenarioRepository
 import dev.proflyder.home.feature.scenarios.ScenarioValidation
-import dev.proflyder.home.feature.scenarios.domain.DeleteScenario
 import dev.proflyder.home.feature.scenarios.domain.LoadScenario
-import dev.proflyder.home.feature.scenarios.domain.LoadScenarioCatalog
-import dev.proflyder.home.feature.scenarios.domain.ScenarioSaveSession
+import dev.proflyder.home.feature.scenarios.domain.SaveScenario
 import dev.proflyder.home.feature.scenarios.impl.R
 import dev.proflyder.home.feature.scenarios.isScenarioConflict
 import dev.proflyder.home.core.presentation.viewModel
@@ -33,10 +35,10 @@ import dev.zacsweers.metro.binding
 internal class ScenarioEditorViewModel(
     private val repository: ScenarioRepository,
     private val loadScenario: LoadScenario,
-    private val loadCatalog: LoadScenarioCatalog,
-    private val deleteScenario: DeleteScenario,
-    private val saved: SavedEditorState,
-    private val session: ScenarioSaveSession,
+    private val saveScenario: SaveScenario,
+    private val catalogClient: ControlCatalogClient,
+    private val session: ScenarioDraftSession,
+    scenarioId: String?,
 ) : StateViewModel<ScenarioEditorUiState, ScenarioEditorIntent, ScenarioEditorEvent>(ScenarioEditorUiState()),
     EditorStateHost {
     private val prompts = ScenarioPromptFlow(this)
@@ -46,12 +48,12 @@ internal class ScenarioEditorViewModel(
 
     init {
         refreshCatalog()
-        val restored = saved.draft
-        val scenarioId = saved.scenarioId
+        val restored = session.restored
+        session.pendingCompletion?.let { announce(it) }
         when {
             restored != null -> restore(restored)
             scenarioId != null -> load { loadScenario(scenarioId) }
-            else -> saved.draft = currentState.draft
+            else -> session.persist(currentState.draft)
         }
     }
 
@@ -60,9 +62,8 @@ internal class ScenarioEditorViewModel(
     override fun notify(event: ScenarioEditorEvent) = emit(event)
 
     override fun editDraft(transform: (ScenarioEditorDraft) -> ScenarioEditorDraft) {
-        session.invalidate()
         updateState { copy(draft = transform(draft), error = null, prompt = prompt.takeUnless { it == ScenarioPrompt.Conflict }) }
-        saved.draft = currentState.draft
+        session.edited(currentState.draft)
     }
 
     override fun handle(intent: ScenarioEditorIntent) {
@@ -105,6 +106,10 @@ internal class ScenarioEditorViewModel(
             ScenarioEditorIntent.RequestDelete -> prompts.prompt(ScenarioPrompt.ConfirmDelete)
             ScenarioEditorIntent.ConfirmDelete -> delete()
             ScenarioEditorIntent.Reload -> reload()
+            ScenarioEditorIntent.CompletionShown -> {
+                session.consumeCompletion()
+                emit(ScenarioEditorEvent.OpenRoute(Route.Back))
+            }
             else -> Unit
         }
     }
@@ -124,14 +129,14 @@ internal class ScenarioEditorViewModel(
 
     private fun restore(draft: ScenarioEditorDraft) {
         updateState { copy(existing = draft.restoredExisting(), draft = draft) }
-        if (draft.existingId == null) session.restore(draft.toScenarioDraft())
+        if (draft.existingId == null) session.adoptRestoredCreate(draft.toScenarioDraft())
     }
 
     private fun refreshCatalog() {
         if (currentState.catalog.loading) return
         updateState { copy(catalog = catalog.copy(loading = true, error = null)) }
         launch {
-            val result = loadCatalog()
+            val result = catalogClient.fetch()
             updateState { copy(catalog = catalog.loadedFrom(result)) }
             closeEmptyPicker()
         }
@@ -158,7 +163,7 @@ internal class ScenarioEditorViewModel(
         updateState {
             copy(loading = false, saving = false, existing = scenario, draft = ScenarioEditorDraftCodec.fromScenario(scenario), error = null, loadFailed = false)
         }
-        saved.draft = currentState.draft
+        session.persist(currentState.draft)
     }
 
     private fun save() {
@@ -168,8 +173,11 @@ internal class ScenarioEditorViewModel(
         val problem = if (state.hasUnsupportedParts) RemoteFailure.Validation(Field.UNSUPPORTED) else ScenarioValidation.validate(payload)
         if (problem != null) return updateState { copy(error = problem) }
         updateState { copy(saving = true, error = null, prompt = null) }
-        launch { onSaved(session.save(state.existing ?: state.draft.restoredExisting(), payload)) }
+        launch { onSaved(submit(state.existing ?: state.draft.restoredExisting(), payload)) }
     }
+
+    private suspend fun submit(existing: Scenario?, payload: ScenarioDraft): Outcome<Scenario> =
+        session.submit(payload.takeIf { existing == null }) { key -> saveScenario(existing, payload, key) }
 
     private fun onSaved(result: Outcome<Scenario>) {
         when (result) {
@@ -185,8 +193,8 @@ internal class ScenarioEditorViewModel(
         if (currentState.saving) return
         updateState { copy(saving = true, error = null, prompt = null) }
         launch {
-            when (val result = deleteScenario(existing.id)) {
-                is Outcome.Success -> finish(RouteNotice(R.string.scenarios_deleted)).also { updateState { copy(saving = false) } }
+            when (val result = repository.delete(existing.id)) {
+                is Outcome.Success -> finish(ScenarioEditorCompletion.DELETED).also { updateState { copy(saving = false) } }
                 is Outcome.Failure -> updateState { copy(saving = false, error = result.failure) }
             }
         }
@@ -194,15 +202,25 @@ internal class ScenarioEditorViewModel(
 
     private fun saved(scenario: Scenario, created: Boolean) {
         adopt(scenario)
-        val open = Route.Screen(ScenarioEditorDestination(scenario.id)).takeIf { created }
-        finish(RouteNotice(R.string.scenarios_saved, open))
+        finish(ScenarioEditorCompletion.SAVED, scenario.id.takeIf { created })
     }
 
-    private fun finish(message: RouteNotice) {
-        emit(ScenarioEditorEvent.Finished(message))
-        emit(ScenarioEditorEvent.OpenRoute(Route.Back))
+    private fun finish(completion: ScenarioEditorCompletion, created: String? = null) {
+        session.complete(completion)
+        announce(completion, created)
+    }
+
+    private fun announce(completion: ScenarioEditorCompletion, created: String? = null) {
+        val open = created?.let { Route.Screen(ScenarioEditorDestination(it)) }
+        val text = if (completion == ScenarioEditorCompletion.SAVED) R.string.scenarios_saved else R.string.scenarios_deleted
+        emit(ScenarioEditorEvent.Finished(RouteNotice(text, open)))
     }
 }
+
+internal fun scenarioDraftSession(savedState: SavedStateHandle, settings: ConnectionSettingsStore): ScenarioDraftSession =
+    EditorDraftSession(savedState, "scenario", ScenarioEditorDraftCodec, ScenarioEditorCompletion.entries) {
+        settings.config.value.endpoint?.baseUrl().orEmpty()
+    }
 
 internal fun CatalogState.loadedFrom(result: Outcome<ControlCatalog>): CatalogState = when (result) {
     is Outcome.Success -> CatalogState(entries = result.value.entries)
@@ -214,14 +232,17 @@ internal fun CatalogState.loadedFrom(result: Outcome<ControlCatalog>): CatalogSt
 @Inject
 class ScenarioEditorViewModelSource internal constructor(
     private val scope: ScenariosFeatureScope,
-    private val loadCatalog: LoadScenarioCatalog,
+    private val catalogClient: ControlCatalogClient,
     private val settings: ConnectionSettingsStore,
 ) : SavedStateViewModelFactory {
     override fun create(savedState: SavedStateHandle): ViewModel = scope.viewModel { graph -> build(graph, savedState) }
 
-    private fun build(graph: ScenariosGraph, handle: SavedStateHandle): ScenarioEditorViewModel {
-        val saved = SavedEditorState(handle)
-        val session = ScenarioSaveSession(graph.saveScenario, settings, saved)
-        return ScenarioEditorViewModel(graph.repository, graph.loadScenario, loadCatalog, graph.deleteScenario, saved, session)
-    }
+    private fun build(graph: ScenariosGraph, savedState: SavedStateHandle) = ScenarioEditorViewModel(
+        repository = graph.repository,
+        loadScenario = graph.loadScenario,
+        saveScenario = graph.saveScenario,
+        catalogClient = catalogClient,
+        session = scenarioDraftSession(savedState, settings),
+        scenarioId = savedState.destination(ScenarioEditorDestination)?.scenarioId,
+    )
 }

@@ -14,9 +14,7 @@ import dev.proflyder.home.core.model.Scenario
 import dev.proflyder.home.core.model.ScenarioDraft
 import dev.proflyder.home.core.network.ControlCatalogClient
 import dev.proflyder.home.core.testing.TestFixtures
-import dev.proflyder.home.feature.scenarios.domain.DeleteScenario
 import dev.proflyder.home.feature.scenarios.domain.LoadScenario
-import dev.proflyder.home.feature.scenarios.domain.LoadScenarioCatalog
 import dev.proflyder.home.feature.scenarios.domain.SaveScenario
 import dev.proflyder.home.core.designsystem.LightParamsEdit
 import dev.proflyder.home.core.designsystem.apply
@@ -29,12 +27,11 @@ import dev.proflyder.home.core.model.ScenarioStep
 import dev.proflyder.home.core.model.VolumeControls
 import dev.proflyder.home.feature.scenarios.data.ScenarioRemote
 import dev.proflyder.home.feature.scenarios.data.CatalogStepParams
-import dev.proflyder.home.feature.scenarios.domain.ScenarioSaveSession
 import dev.proflyder.home.feature.scenarios.presentation.editor.DelayForm
 import dev.proflyder.home.feature.scenarios.presentation.editor.DraftSection
 import dev.proflyder.home.feature.scenarios.presentation.editor.EditorForm
 import dev.proflyder.home.feature.scenarios.presentation.editor.LightForm
-import dev.proflyder.home.feature.scenarios.presentation.editor.SavedEditorState
+import dev.proflyder.home.feature.scenarios.presentation.editor.scenarioDraftSession
 import dev.proflyder.home.feature.scenarios.presentation.editor.ScenarioEditorIntent
 import dev.proflyder.home.feature.scenarios.presentation.editor.ScenarioEditorViewModel
 import dev.proflyder.home.feature.scenarios.presentation.editor.ScenarioPrompt
@@ -256,6 +253,24 @@ class ScenarioEditorViewModelTest {
         assertEquals("Night", second.state.value.draft.label)
     }
 
+    @Test
+    fun aTimedOutCreateIsRetriedWithTheSameKeyAfterRestore() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val saved = SavedStateHandle()
+        val remote = FakeScenarioRemote(0).apply { createFailure = RemoteFailure.Timeout }
+        val first = viewModel(catalogDelayMillis = 0, scenarioDelayMillis = 0, handle = saved, scenarioId = null, remote = remote)
+        first.dispatch(ScenarioEditorIntent.SetLabel("Night"))
+        first.dispatch(ScenarioEditorIntent.Save)
+        advanceUntilIdle()
+        remote.createFailure = null
+        val copy = SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) })
+        viewModel(catalogDelayMillis = 0, scenarioDelayMillis = 0, handle = copy, scenarioId = null, remote = remote)
+            .dispatch(ScenarioEditorIntent.Save)
+        advanceUntilIdle()
+        assertEquals(2, remote.createKeys.size)
+        assertEquals(1, remote.createKeys.toSet().size)
+    }
+
     private fun viewModel(
         catalogDelayMillis: Long,
         scenarioDelayMillis: Long,
@@ -267,27 +282,30 @@ class ScenarioEditorViewModelTest {
     ): ScenarioEditorViewModel {
         scenarioId?.let { handle[RouteArgs.KEY] = RouteArgs(ScenarioEditorDestination(it).route) }
         val repository = remote.store(Dispatchers.Main)
-        val saved = SavedEditorState(handle)
         return ScenarioEditorViewModel(
             repository = repository,
             loadScenario = LoadScenario(repository),
-            loadCatalog = LoadScenarioCatalog(FakeCatalogClient(catalogDelayMillis, catalogFailure, entry)),
-            deleteScenario = DeleteScenario(repository),
-            saved = saved,
-            session = ScenarioSaveSession(SaveScenario(repository), FakeSettings(), saved),
+            saveScenario = SaveScenario(repository),
+            catalogClient = FakeCatalogClient(catalogDelayMillis, catalogFailure, entry),
+            session = scenarioDraftSession(handle, FakeSettings()),
+            scenarioId = scenarioId,
         )
     }
 
     private class FakeScenarioRemote(private val delayMillis: Long) : ScenarioRemote {
         var current = scenario()
+        var createFailure: RemoteFailure? = null
+        val createKeys = mutableListOf<String>()
 
         override suspend fun list(): Outcome<List<Scenario>> = Outcome.Success(listOf(current))
         override suspend fun get(id: String): Outcome<Scenario> {
             if (delayMillis > 0) delay(delayMillis)
             return Outcome.Success(current)
         }
-        override suspend fun create(draft: ScenarioDraft, idempotencyKey: String): Outcome<Scenario> =
-            Outcome.Success(scenario())
+        override suspend fun create(draft: ScenarioDraft, idempotencyKey: String): Outcome<Scenario> {
+            createKeys += idempotencyKey
+            return createFailure?.let { Outcome.Failure(it) } ?: Outcome.Success(scenario())
+        }
         override suspend fun update(existing: Scenario, draft: ScenarioDraft): Outcome<Scenario> =
             Outcome.Success(scenario())
         override suspend fun setEnabled(id: String, enabled: Boolean): Outcome<Scenario> =
