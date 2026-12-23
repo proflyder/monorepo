@@ -104,9 +104,6 @@ Code notes:
 ## ha-control and ha-scenario notes
 
 - Each executor mounts only the `scheduler-auth` keys it reads.
-- `CONTROL_TOKEN_FILE` and the `token` key in `control.yaml` are read only by
-  `ha-control` images older than the current one; remove them once the new image
-  is pinned.
 - This home's speaker entities are set in `control.yaml` and `scenario.yaml`
   (`HA_SPEAK_SCRIPT`, `HA_VOLUME_ENTITY`, `HA_ANNOUNCE_VOLUME_ENTITY`).
 - A script is listed only with the HA label `scenario`

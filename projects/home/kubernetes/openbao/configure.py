@@ -103,7 +103,6 @@ def agent_host_instance_roles() -> dict:
 
 
 GITHUB_ISSUER = "https://token.actions.githubusercontent.com"
-GITHUB_STATION_ENVIRONMENT = "Station"
 GITHUB_ANDROID_ENVIRONMENT = "Android"
 GITHUB_ANDROID_REF = "refs/pull/*/merge"
 GITHUB_ANDROID_WORKFLOW = ".github/workflows/_android-release.yml"
@@ -151,16 +150,6 @@ path "secret/data/ci/android-distribute" {
   capabilities = ["read"]
 }
 path "secret/metadata/ci/android-distribute" {
-  capabilities = ["read"]
-}
-"""
-
-STATION_POLICY = """\
-# The station (firmware) deploy reads exactly its own CI entry.
-path "secret/data/ci/deploy-station" {
-  capabilities = ["read"]
-}
-path "secret/metadata/ci/deploy-station" {
   capabilities = ["read"]
 }
 """
@@ -314,12 +303,10 @@ def ensure_auth(bao: Bao, path: str, body: dict) -> bool:
     return True
 
 
-def policies(station_repository: str | None) -> dict[str, str]:
-    station = {"ci-station": STATION_POLICY} if station_repository else {}
+def policies() -> dict[str, str]:
     return {
         "admin": ADMIN_POLICY,
         "ci-android": CI_ANDROID_POLICY,
-        **station,
         "k8s-read": K8S_POLICY,
         "backup": BACKUP_POLICY,
         "secrets-gateway": SECRETS_GATEWAY_POLICY,
@@ -380,8 +367,7 @@ def ensure_userpass(bao: Bao, user: str) -> None:
     print(f"user: {user} created (password in {password_file})")
 
 
-def ensure_github(bao: Bao, audience: str, repository: str,
-                  station_repository: str | None = None) -> None:
+def ensure_github(bao: Bao, audience: str, repository: str) -> None:
     created = ensure_auth(bao, "github", {"type": "jwt"})
     print("auth: jwt (github) " + ("enabled" if created else "already enabled"))
     bao.expect("POST", "/v1/auth/github/config",
@@ -450,22 +436,6 @@ def ensure_github(bao: Bao, audience: str, repository: str,
         "clock_skew": 60,
     })
     print(f"role: auth/github/role/android-cleanup (audience %s)" % audience)
-    if not station_repository:
-        return
-    bao.expect("POST", "/v1/auth/github/role/deploy-station", {
-        "role_type": "jwt",
-        "user_claim": "job_workflow_ref",
-        "bound_audiences": [audience],
-        "bound_claims": {
-            "repository": station_repository,
-            "environment": GITHUB_STATION_ENVIRONMENT,
-        },
-        "token_policies": ["ci-station"],
-        "token_ttl": "10m",
-        "token_max_ttl": "15m",
-        "clock_skew": 60,
-    })
-    print("role: auth/github/role/deploy-station (audience %s)" % audience)
 
 
 def ensure_kubernetes(bao: Bao) -> None:
@@ -583,11 +553,6 @@ def main() -> None:
                         help="GitHub owner/name for the OIDC role claim")
     parser.add_argument("--audience", default=os.environ.get("OPENBAO_AUDIENCE"),
                         help="GitHub OIDC audience; defaults to --addr")
-    parser.add_argument("--station-repository",
-                        default=os.environ.get("OPENBAO_STATION_REPOSITORY"),
-                        help="GitHub owner/name of the station repository; "
-                             "enables the deploy-station role and ci-station "
-                             "policy (also OPENBAO_STATION_REPOSITORY)")
     parser.add_argument("--enforce-totp", action="store_true",
                         help="enforce TOTP for userpass (only after enrolment)")
     parser.add_argument("--check-policies", action="store_true",
@@ -596,10 +561,9 @@ def main() -> None:
     args = parser.parse_args()
     if not args.addr or not args.token:
         sys.exit("--addr and BAO_TOKEN (or --token) are required")
-    station_repository = (args.station_repository or "").strip() or None
     if args.check_policies:
         bao = Bao(args.addr, args.token, args.resolve_ip)
-        sys.exit(0 if check_policies(bao, policies(station_repository)) else 1)
+        sys.exit(0 if check_policies(bao, policies()) else 1)
     if not args.user:
         sys.exit("--user (or OPENBAO_USER) is required for the human login")
     if not args.repository:
@@ -615,12 +579,10 @@ def main() -> None:
 
     ensure_kv(bao)
     ensure_audit(bao)
-    for name, policy in policies(station_repository).items():
+    for name, policy in policies().items():
         ensure_policy(bao, name, policy)
     ensure_userpass(bao, args.user)
-    ensure_github(bao, audience, args.repository, station_repository)
-    if not station_repository:
-        print("station: no --station-repository, deploy-station role skipped")
+    ensure_github(bao, audience, args.repository)
     ensure_kubernetes(bao)
     ensure_secret(bao, "ci/test", {"probe": "ok-ci",
                                    "purpose": "policy probe, non-secret"})

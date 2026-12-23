@@ -90,9 +90,10 @@ the IP for a while.
 
 ## Client certificates
 
-CA: RSA 4096, 10 years. The CA key lives only on the workstation in
-`secrets/home/vpn/client-ca/`; the CT has only `client-ca.pem` and
-`client-ca.crl`. Client certificate: RSA 2048, 2 years, clientAuth,
+CA: RSA 4096, 10 years. The CA directory is stored in OpenBao as an archive
+(`infra/vpn/client-ca`); `secrets/home/vpn/client-ca/` is its working copy.
+`issue` and `revoke` change the directory, so write it back to OpenBao
+afterwards. The CT has only `client-ca.pem` and `client-ca.crl`. Client certificate: RSA 2048, 2 years, clientAuth,
 CN = user, OU = groups. In ocserv 1.3 a certificate works only as the primary
 method (`auth = "certificate"`); password + TOTP is `enable-auth` for clients
 without one.

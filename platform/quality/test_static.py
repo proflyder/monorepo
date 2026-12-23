@@ -492,9 +492,6 @@ ENV_CONTRACT = {
         {"PUSH_SCHEDULER_SERVICE_TOKEN_FILE"},
     ),
 }
-ENV_KEPT_FOR_PINNED_IMAGE = {
-    "projects/home/kubernetes/scheduler/manifests/control.yaml": {"CONTROL_TOKEN_FILE"},
-}
 SHARED_ENV_SOURCES = ("packages/rust",)
 LEGACY_TOKEN_ENV = {
     "SCHEDULER_TOKEN_FILE": {"scheduler.yaml"},
@@ -529,8 +526,7 @@ class ServiceEnvContractTests(unittest.TestCase):
     def test_every_manifest_variable_is_read_by_the_service(self):
         for manifest, (source, _) in ENV_CONTRACT.items():
             unknown = manifest_env(manifest) - env_names_read_by(source)
-            kept = ENV_KEPT_FOR_PINNED_IMAGE.get(manifest, set())
-            self.assertEqual(unknown, kept, f"{manifest} sets variables nobody reads")
+            self.assertEqual(unknown, set(), f"{manifest} sets variables nobody reads")
 
     def test_token_variables_the_service_requires_are_set(self):
         for manifest, (source, required) in ENV_CONTRACT.items():

@@ -50,8 +50,6 @@ spec:
               value: http://scheduler.home-assistant.svc.cluster.local:8098
             - name: SCHEDULER_SERVICE_TOKEN_FILE
               value: /run/secrets/scheduler/service_token
-            - name: CONTROL_TOKEN_FILE
-              value: /run/secrets/scheduler/token
             - name: CONTROL_CONSUMER_ID
               value: ha-control-home
             - name: CONTROL_QUEUE
@@ -118,8 +116,6 @@ spec:
             items:
               - key: service_token
                 path: service_token
-              - key: token
-                path: token
         - name: ha-token
           secret:
             secretName: ha-bridge-ha
