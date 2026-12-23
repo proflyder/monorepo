@@ -176,7 +176,11 @@ Commands from the host. Every one is acknowledged; the last column is what follo
 - Endpoint: at most 32 clusters in total; the same endpoint number replaces the earlier descriptor.
 - APS data `mode`: 1 is a group (`destination` = `group u16`), 2 a short address (`address u16,
   endpoint u8`), 3 an IEEE address (`address [8], endpoint u8`). At most 16 requests are in flight; a
-  request without a confirm frees its place after 60 s.
+  request without a confirm frees its place after 60 s. An energy scan without a result ends with an
+  error after the same time.
+- Pulsar repeats the version request every 2.5 s and rewrites the radio only after 10 s without an
+  answer. The router repeats its network info request every 5 s. A tty or a deCONZ port that cannot be
+  opened is tried again every 60 s.
 
 Messages from the radio:
 

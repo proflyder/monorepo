@@ -660,3 +660,37 @@ async fn scan_holds_other_frames_for_the_computed_time() {
     r.advance(1).await;
     assert!(r.rec.out.ends_with("send 0a03 01\n"), "{}", r.rec.out);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_scan_result_ends_the_scan_with_an_error() {
+    let (mut link, radio) = link_pair(&absent_lines());
+    assert_eq!(link.next().await, LinkEvent::Boot);
+    let mut r = Run {
+        c: Coordinator::new(link),
+        radio,
+        rec: Rec::default(),
+        acks: VecDeque::new(),
+        quiet: false,
+    };
+    r.c.start(&mut r.rec);
+    r.settle().await;
+    r.inject(0x8A00, &state(2, 0, 15, 0x1A62, EXT, IEEE, 0, 0, 0, 0, 0))
+        .await;
+    r.send(7, zdo(0, 0x0038, &[0x80, 0x00, 0x08, 0x00, 0x00, 0x00]), 0)
+        .await;
+    r.rec.out.clear();
+    for _ in 0..13 {
+        r.advance(5000).await;
+    }
+    assert!(r.c.scan.is_none());
+    assert_eq!(
+        r.rec.out.lines().filter(|l| l.starts_with("sent")).count(),
+        1,
+        "{}",
+        r.rec.out
+    );
+    r.rec.out.clear();
+    r.send(8, zdo(0, 0x0038, &[0x81, 0x00, 0x08, 0x00, 0x00, 0x00]), 0)
+        .await;
+    assert!(r.rec.out.contains("send 0a06"), "{}", r.rec.out);
+}

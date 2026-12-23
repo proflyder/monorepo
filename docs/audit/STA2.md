@@ -4,29 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Audited at `origin/develop` = `ec2d00fc`. Paths starting with `crates/` are under `projects/station/pulsar/satellite/`; `docs/`, `README.md` and `radio/` without a prefix are under `projects/station/pulsar/`.
 
-The Zigbee runtime is switched off in this fork (`FEATURES.zigbee = false`, `crates/pulsar/src/controller/wiring.rs:35`). The three Zigbee bugs (STA2-03, 04, 05) therefore cannot occur on the live speaker today. They are rated P3 for that reason and should be fixed before the flag is turned on.
-
-## STA2-03. One lost energy-scan reply blocks Zigbee scans and state polling until the radio restarts
-
-- P3, bug, size S
-- Where: `crates/pulsar-zbhci/src/link.rs:297`, `crates/pulsar-zigbee/src/coordinator.rs:413`, `crates/pulsar-zigbee/src/coordinator.rs:598`
-- Problem: If the radio acknowledges the scan but its 0x8A06 reply is lost or corrupt, the hold timer only logs a warning and releases the send queue. `Coordinator.scan` stays set, so the client never gets a confirm, every later scan is refused, and `sweep` stops polling the network state.
-- Fix: Emit a link event when the hold expires, keep accepting a late reply for a bounded time, then clear `scan` and confirm it with an error. Add a test without a reply. S.
-
-## STA2-04. The Zigbee router and the firmware check each depend on one request whose reply is never retried
-
-- P3, bug, size S
-- Where: `crates/pulsar-zigbee/src/router.rs:146`, `crates/pulsar-zigbee/src/service.rs:422`, `crates/pulsar-zigbee/src/service.rs:588`
-- Problem: After a boot the router sends the network-info request once. If the 0x8045 reply is corrupt or lost, `ready` stays false and `join`/`leave` are ignored until an unsolicited "joined" message or another boot. `APP_INFO_REQ` is also sent once per boot; if its reply is lost, the 10 s timer goes straight to `flash()` and rewrites a radio that is healthy.
-- Fix: Repeat both requests on a timer until the reply arrives, and flash only after several unanswered identification requests. S.
-
-## STA2-05. Most Zigbee start failures are never retried
-
-- P3, bug, size S
-- Where: `crates/pulsar-zigbee/src/service.rs:412`, `crates/pulsar-zigbee/src/service.rs:479`, `crates/pulsar-zigbee/src/service.rs:589`
-- Problem: The 60 s retry is armed only when the radio did not identify itself. If the tty cannot be opened (at start, after a flash, or on the retry itself) or the deCONZ port is taken, the service enters `Failed` and stays there until Pulsar restarts, even if the cause is gone a second later.
-- Fix: Arm the retry in `fail()` for I/O causes and keep only "the radio does not take this firmware" final. S.
-
 ## STA2-10. Four golden files of `pulsar-esphome` are read by nothing, and a fifth is a diverging copy
 
 - P3, dead-code, size S
