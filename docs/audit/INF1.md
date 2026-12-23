@@ -46,27 +46,12 @@ Scope: `projects/home/**` except `projects/home/kubernetes/scheduler`, at `ec2d0
 - Problem: `bootstrap()` runs when either `init.json` or `seal.key` is on disk and replaces the whole item. With only `seal.key` present, the recovery keys and the init JSON disappear from the copy. The README promises that missing files leave the item alone.
 - Fix: keep the existing value of every field whose source file is missing. S
 
-## INF1-08. Changes to assistant prompts do not reach the running assistant
-
-- P2, bug, size M
-- Where: `K/agent-host/personal/kustomization.yaml:13-26`, `K/agent-host/work/kustomization.yaml:12-19`, `K/agent-host/chart/templates/deployment.yaml:22-27`, `solutions/agent-host/crates/agent-host/src/reload.rs:161-170`, `solutions/agent-host/crates/agent-host/src/cli_stream/mod.rs:58`
-- Problem: The persona, context and channel prompts are read once at start. `ConfigReload` compares only `agent.yaml`. The ConfigMap name has no hash and the pod template has no checksum, so a merge that changes only a prompt file is reported as deployed while the old text stays in use until an unrelated restart.
-- Fix: include the prompt and skill files in the revision that `ConfigReload` compares and restart when idle. M
-
 ## INF1-09. App and Telegram prompts contradict the persona on alarms and timers
 
 - P2, bug, size S
 - Where: `K/agent-host/personal/instance/prompts/app.md:9`, `K/agent-host/personal/instance/prompts/telegram.md:9`, `K/agent-host/personal/instance/persona.md:3`, `K/agent-host/personal/instance/agent.yaml:83-96`, `:133`, `:140`
 - Problem: Both channel prompts end with "do not touch alarms and timers through MCP". The persona tells the model to set them only through the `infra` MCP tools, and both channels get the `time` toolset. The host joins the texts into one prompt, so the model may refuse a request it has the tools for.
 - Fix: delete the sentence from both files. S
-
-## INF1-10. Every merge to develop upgrades both agent-host releases and runs a model turn
-
-- P2, design, size M
-- Where: `K/agent-host/flux/base/helmrelease.yaml:15`, `:27-35`, `K/agent-host/chart/templates/smoke-hook.yaml`
-- Problem: `reconcileStrategy: Revision` on the monorepo GitRepository makes a new chart version for every commit, including changes unrelated to agent-host. Each one is a Helm upgrade for both instances with a post-upgrade smoke that asks for a chat completion. An unrelated merge can therefore end in a rollback when the smoke fails.
-- Evidence: plausible: follows from the manifests and Flux's documented behaviour of `Revision`. The Helm history was not checked.
-- Fix: use `ChartVersion` and raise the chart version when the chart changes, or give the chart its own source with an ignore list. M
 
 ## INF1-11. The offsite backup leaves staging data and a restic lock after a kill
 

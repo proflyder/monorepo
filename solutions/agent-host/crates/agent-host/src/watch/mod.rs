@@ -5,7 +5,6 @@ mod state;
 pub mod text;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -22,6 +21,7 @@ pub use config::{
     check_connectors, derive_channel, install_channels, validate,
 };
 pub use state::{Item, ItemStatus, Link, Reply, Report, WatchState};
+use state::{StateFault, StateFiles};
 
 use crate::host::{Host, HostError};
 use crate::runner::{BoxFuture, Event, FailureKind, McpAuth, TurnInput};
@@ -115,6 +115,17 @@ enum Trigger {
     Scheduled,
 }
 
+impl Trigger {
+    fn mark(self, state: &mut WatchState, now: i64) {
+        if self == Self::Scheduled {
+            state.last_tick = Some(now);
+            state.last_scheduled = Some(now);
+        } else if state.last_scheduled.is_none() {
+            state.last_scheduled = state.schedule_anchor();
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Poll,
@@ -148,8 +159,8 @@ pub trait Delivery: Send + Sync {
         _message: i64,
         _text: &'a str,
         _view: &'a home_chat::model::Card,
-    ) -> BoxFuture<'a, ()> {
-        Box::pin(async {})
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async { true })
     }
 
     fn update_in<'a>(
@@ -158,8 +169,8 @@ pub trait Delivery: Send + Sync {
         _message: i64,
         _text: &'a str,
         _view: &'a home_chat::model::Card,
-    ) -> BoxFuture<'a, ()> {
-        Box::pin(async {})
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async { true })
     }
 
     fn check<'a>(&'a self, _chat: &'a ChatRef) -> BoxFuture<'a, Result<i64, String>> {
@@ -225,6 +236,7 @@ pub struct WatchTurn {
     pub label: String,
     pub text: String,
     pub shown: Option<String>,
+    pub channel: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -252,7 +264,7 @@ pub struct Watches {
     chat: Arc<Chat>,
     configs: RwLock<Vec<WatchConfig>>,
     reloaded: tokio::sync::Notify,
-    dir: PathBuf,
+    states: StateFiles,
     clock: Clock,
     delivery: Mutex<Option<Arc<dyn Delivery>>>,
     routes: Mutex<HashMap<String, ChatStatus>>,
@@ -338,6 +350,20 @@ fn due_followups(watch: &WatchConfig, state: &WatchState, now: i64) -> Vec<Strin
         .collect()
 }
 
+fn followup_due(watch: &WatchConfig, item: &Item, now: i64) -> i64 {
+    item.followup_due
+        .as_deref()
+        .and_then(|due| due.parse::<jiff::Timestamp>().ok())
+        .map(jiff::Timestamp::as_millisecond)
+        .or_else(|| {
+            watch
+                .followup
+                .as_ref()
+                .map(|followup| now.saturating_add(followup.after.millis()))
+        })
+        .unwrap_or(now)
+}
+
 fn next_wake(watch: &WatchConfig, state: &WatchState, now: i64) -> i64 {
     let last = state.schedule_anchor();
     let scheduled = watch.schedule.next(last, now, &watch.zone());
@@ -403,10 +429,7 @@ pub fn card_text(item: &Item, mark: Option<&str>) -> String {
     if !item.verdict.trim().is_empty() {
         lines.push(item.verdict.trim().to_owned());
     }
-    if !item.summary.trim().is_empty() {
-        lines.push(String::new());
-        lines.push(item.summary.trim().to_owned());
-    }
+    let body_at = lines.len();
     if let Some(links) = links_line(&item.links) {
         lines.push(String::new());
         lines.push(links);
@@ -415,7 +438,14 @@ pub fn card_text(item: &Item, mark: Option<&str>) -> String {
         lines.push(String::new());
         lines.push(reply_text(reply));
     }
-    home_chat::store::truncate(&lines.join("\n"), CARD_CHARS)
+    let summary = item.summary.trim();
+    let rest = lines.join("\n").chars().count();
+    let room = CARD_CHARS.saturating_sub(rest + 3);
+    if !summary.is_empty() && room > 0 {
+        let summary = home_chat::store::truncate(summary, room);
+        lines.splice(body_at..body_at, [String::new(), summary]);
+    }
+    lines.join("\n")
 }
 
 #[must_use]
@@ -600,7 +630,7 @@ impl Watches {
             chat,
             configs: RwLock::new(configs),
             reloaded: tokio::sync::Notify::new(),
-            dir,
+            states: StateFiles::new(dir),
             clock,
             delivery: Mutex::new(None),
             routes: Mutex::default(),
@@ -641,7 +671,8 @@ impl Watches {
         }
     }
 
-    fn delivery_session(&self, id: &str) -> String {
+    #[must_use]
+    pub fn delivery_session(&self, id: &str) -> String {
         self.config(id)
             .map_or_else(|| format!("{SESSION_PREFIX}{id}"), |watch| watch.session())
     }
@@ -884,22 +915,24 @@ impl Watches {
         ))
     }
 
-    fn path(&self, id: &str) -> PathBuf {
-        self.dir.join(format!("{id}.json"))
-    }
-
     #[must_use]
     pub fn state(&self, id: &str) -> WatchState {
-        WatchState::load(&self.path(id))
+        self.states.get(id)
     }
 
-    fn save(&self, id: &str, state: &WatchState) {
-        if let Err(error) = state.save(&self.path(id)) {
-            eprintln!(
-                "{}",
-                json!({ "event": "watch_state_not_saved", "watch": id, "error": error.to_string() })
-            );
-        }
+    fn state_failure(&self, id: &str) -> Option<Failure> {
+        self.states.take_fault(id).map(|fault| match fault {
+            StateFault::Damaged(error) => Failure::new(
+                FailureCode::Other,
+                "state-damaged",
+                &fill(text::STATE_DAMAGED_TEXT, &[("error", &error)]),
+            ),
+            StateFault::Unsaved(error) => Failure::new(
+                FailureCode::Other,
+                "state-unsaved",
+                &fill(text::STATE_UNSAVED_TEXT, &[("error", &error)]),
+            ),
+        })
     }
 
     fn begin(&self, id: &str) -> Option<Running> {
@@ -1106,29 +1139,25 @@ impl Watches {
         {
             tracks.resolve_github().await;
         }
-        let watch = watch.clone();
-        let mut state = self.state(id);
         let now = (self.clock)();
         let mut outcome = RunOutcome::default();
-        state.drop_expired(now);
-        self.expire_stale(&watch, &mut state, now, &mut outcome)
-            .await;
-        let due = due_followups(&watch, &state, now);
+        self.expire_stale(watch, now, &mut outcome).await;
+        let state = self.states.change(id, |state| {
+            state.drop_expired(now);
+            state.clone()
+        });
+        let due = due_followups(watch, &state, now);
         let phase = if trigger == Trigger::Scheduled && state.sleeping(now) {
             Phase::Followup
         } else {
             Phase::Poll
         };
-        if trigger == Trigger::Scheduled {
-            state.last_tick = Some(now);
-            state.last_scheduled = Some(now);
-        } else if state.last_scheduled.is_none() {
-            state.last_scheduled = state.schedule_anchor();
-        }
         if phase == Phase::Followup && due.is_empty() {
             outcome.skipped = true;
-            outcome.pending = state.pending.len();
-            self.save(id, &state);
+            outcome.pending = self.states.change(id, |state| {
+                trigger.mark(state, now);
+                state.pending.len()
+            });
             self.publish_header(id, false);
             return outcome;
         }
@@ -1136,48 +1165,68 @@ impl Watches {
             Phase::Poll => watch.poll_channel(),
             Phase::Followup => watch.followup_channel(),
         };
-        if watch.telegram_chat.is_some() && self.route(&watch).is_none() {
-            self.check_target(&watch).await;
+        if watch.telegram_chat.is_some() && self.route(watch).is_none() {
+            self.check_target(watch).await;
         }
-        let prompt = Self::prompt(&watch, &state, &due, now, phase);
-        let Some((report, mut failures)) = self.ask(&watch, state.runs, &channel, prompt).await
+        let prompt = Self::prompt(watch, &state, &due, now, phase);
+        let Some((report, mut failures)) = self.ask(watch, state.runs, &channel, prompt).await
         else {
-            state.last_notes = Some(text::SESSION_BUSY_NOTE.to_owned());
             eprintln!(
                 "{}",
                 json!({ "event": "watch_run_skipped_busy", "watch": watch.id })
             );
             outcome.skipped = true;
-            outcome.pending = state.pending.len();
-            self.save(id, &state);
+            outcome.pending = self.states.change(id, |state| {
+                trigger.mark(state, now);
+                state.last_notes = Some(text::SESSION_BUSY_NOTE.to_owned());
+                state.pending.len()
+            });
             self.publish_header(id, false);
             return outcome;
         };
-        if let Some(report) = report {
-            Self::keep_hints(&watch, &mut state, &report, now, phase);
-            self.apply(&watch, &mut state, report, now, &mut outcome)
-                .await;
+        let cut = match &report {
+            Some(report) => self.apply(watch, report, now, &mut outcome).await,
+            None => false,
+        };
+        if cut {
+            failures.push(Failure::new(
+                FailureCode::Other,
+                "items",
+                &fill(text::ITEMS_CUT_TEXT, &[("limit", &MAX_ITEMS.to_string())]),
+            ));
         }
-        if let Some(followup) = &watch.followup {
-            for key in &due {
-                if let Some(pending) = state.pending.get_mut(key)
-                    && pending.next_check <= now
-                {
-                    pending.next_check = now.saturating_add(followup.after.millis());
+        failures.extend(self.route_failure(watch));
+        failures.extend(self.state_failure(id));
+        let escalated = self.escalate(watch, &failures).await;
+        let cursor = self.state(id).cursor;
+        outcome.pending = self.states.change(id, |state| {
+            if let Some(report) = &report {
+                Self::keep_hints(watch, state, report, now, phase);
+                if cut {
+                    state.cursor.clone_from(&cursor);
+                    state.sleep_until = None;
                 }
             }
-        }
-        failures.extend(self.route_failure(&watch));
-        self.escalate(&watch, &mut state, &failures).await;
-        state.runs += 1;
-        state.last_run = Some(now);
-        state.last_error = failures.first().map(failure_line);
-        if failures.is_empty() {
-            state.last_success = Some(now);
-        }
-        outcome.pending = state.pending.len();
+            if let Some(followup) = &watch.followup {
+                for key in &due {
+                    if let Some(pending) = state.pending.get_mut(key)
+                        && pending.next_check <= now
+                    {
+                        pending.next_check = now.saturating_add(followup.after.millis());
+                    }
+                }
+            }
+            trigger.mark(state, now);
+            state.escalated = escalated;
+            state.runs += 1;
+            state.last_run = Some(now);
+            state.last_error = failures.first().map(failure_line);
+            if failures.is_empty() {
+                state.last_success = Some(now);
+            }
+            state.pending.len()
+        });
         outcome.failures = failures;
-        self.save(id, &state);
         self.publish_header(id, false);
         outcome
     }
@@ -1279,7 +1328,7 @@ impl Watches {
             Ok(events) => events,
             Err(HostError::Busy(_)) => return None,
             Err(error) => {
-                let _removed = self.host.store.delete(&session);
+                let _removed = self.host.delete_session(&session);
                 return Some((
                     None,
                     vec![Failure::new(
@@ -1342,7 +1391,7 @@ impl Watches {
                 &format!("{}s", limit.as_secs()),
             ));
         }
-        let _removed = self.host.store.delete(&session);
+        let _removed = self.host.delete_session(&session);
         let Some(reply) = reply else {
             return Some((None, failures));
         };
@@ -1356,7 +1405,7 @@ impl Watches {
                 "tool_missing" => FailureCode::ToolMissing,
                 _ => FailureCode::Other,
             };
-            let subject = home_chat::store::truncate(problem.detail.trim(), 80);
+            let subject = problem.source.trim().to_lowercase();
             Failure::new(code, &subject, &problem.detail)
         }));
         let signal = failures
@@ -1384,110 +1433,146 @@ impl Watches {
     async fn apply(
         &self,
         watch: &WatchConfig,
-        state: &mut WatchState,
-        report: Report,
+        report: &Report,
+        now: i64,
+        outcome: &mut RunOutcome,
+    ) -> bool {
+        let state = self.state(&watch.id);
+        let mut reported = BTreeSet::new();
+        let mut cut = false;
+        for item in &report.items {
+            let item = Item {
+                key: item.key.trim().to_owned(),
+                ..item.clone()
+            };
+            let settled = state.has_seen(&item.key) && !state.pending.contains_key(&item.key);
+            if item.key.is_empty() || settled || reported.contains(&item.key) {
+                continue;
+            }
+            if reported.len() == MAX_ITEMS {
+                cut = true;
+                break;
+            }
+            reported.insert(item.key.clone());
+            self.apply_item(watch, item, now, outcome).await;
+        }
+        let notes = report.notes.trim();
+        let notes = (!notes.is_empty()).then(|| home_chat::store::truncate(notes, DETAIL_CHARS));
+        if let Some(notes) = &notes {
+            eprintln!(
+                "{}",
+                json!({ "event": "watch_notes", "watch": watch.id, "notes": notes })
+            );
+        }
+        self.states
+            .change(&watch.id, |state| state.last_notes = notes);
+        cut
+    }
+
+    async fn apply_item(
+        &self,
+        watch: &WatchConfig,
+        item: Item,
         now: i64,
         outcome: &mut RunOutcome,
     ) {
-        let followup_after = watch.followup.as_ref().map(|followup| followup.after);
-        let due_of = |item: &Item| {
-            item.followup_due
-                .as_deref()
-                .and_then(|due| due.parse::<jiff::Timestamp>().ok())
-                .map(jiff::Timestamp::as_millisecond)
-                .or_else(|| followup_after.map(|after| now.saturating_add(after.millis())))
-                .unwrap_or(now)
-        };
-        let mut reported = BTreeSet::new();
-        for mut item in report.items.into_iter().take(MAX_ITEMS) {
-            item.key = item.key.trim().to_owned();
-            if item.key.is_empty() || !reported.insert(item.key.clone()) {
-                continue;
-            }
-            if let Some(mut pending) = state.pending.get(&item.key).cloned() {
-                if item.status == ItemStatus::Done {
-                    self.deliver(watch, &item, Some(text::DONE_MARK), pending.card)
-                        .await;
-                    self.close_card(pending.card, CardState::Done, text::DONE_MARK)
-                        .await;
-                    state.pending.remove(&item.key);
-                    state.remember(item, None);
-                    outcome.updated += 1;
-                } else {
-                    let changed = state.items.get(&item.key).is_none_or(|before| {
-                        before.verdict != item.verdict || before.summary != item.summary
-                    });
-                    if watch.telegram_threads && changed {
-                        self.deliver(watch, &item, Some(text::UPDATED_MARK), pending.card)
-                            .await;
-                    }
-                    pending.next_check = due_of(&item);
-                    state.pending.insert(item.key.clone(), pending);
-                    state.remember(item, None);
-                }
-                continue;
-            }
-            if state.has_seen(&item.key) {
-                continue;
-            }
-            if let Some(tracks) = self.host.tracks.get()
-                && tracks.absorb(&watch.session_title, &item).await
-            {
+        let state = self.state(&watch.id);
+        if let Some(pending) = state.pending.get(&item.key) {
+            let before = state.items.get(&item.key);
+            self.apply_pending(watch, item, before, pending.card, now, outcome)
+                .await;
+            return;
+        }
+        if state.has_seen(&item.key) {
+            return;
+        }
+        if let Some(tracks) = self.host.tracks.get()
+            && tracks.absorb(&watch.session_title, &item).await
+        {
+            self.states.change(&watch.id, |state| {
                 state.mark_seen(&item.key);
                 state.remember(item, None);
-                outcome.updated += 1;
-                continue;
-            }
-            let card = self.deliver(watch, &item, None, None).await;
+            });
+            outcome.updated += 1;
+            return;
+        }
+        let card = self.deliver(watch, &item, None, None).await;
+        self.states.change(&watch.id, |state| {
             state.mark_seen(&item.key);
             if item.status == ItemStatus::Pending {
                 state.pending.insert(
                     item.key.clone(),
                     state::Pending {
                         since: now,
-                        next_check: due_of(&item),
+                        next_check: followup_due(watch, &item, now),
                         card,
                     },
                 );
             }
             state.remember(item, card);
-            outcome.delivered += 1;
-        }
-        let notes = report.notes.trim();
-        state.last_notes =
-            (!notes.is_empty()).then(|| home_chat::store::truncate(notes, DETAIL_CHARS));
-        if let Some(notes) = &state.last_notes {
-            eprintln!(
-                "{}",
-                json!({ "event": "watch_notes", "watch": watch.id, "notes": notes })
-            );
-        }
+        });
+        outcome.delivered += 1;
     }
 
-    async fn expire_stale(
+    async fn apply_pending(
         &self,
         watch: &WatchConfig,
-        state: &mut WatchState,
+        item: Item,
+        before: Option<&Item>,
+        head: Option<i64>,
         now: i64,
         outcome: &mut RunOutcome,
     ) {
+        if item.status == ItemStatus::Done {
+            let card = self
+                .deliver(watch, &item, Some(text::DONE_MARK), head)
+                .await;
+            self.close_card(head, CardState::Done, text::DONE_MARK)
+                .await;
+            self.states.change(&watch.id, |state| {
+                state.pending.remove(&item.key);
+                state.update(item, card);
+            });
+            outcome.updated += 1;
+            return;
+        }
+        let changed = before
+            .is_none_or(|before| before.verdict != item.verdict || before.summary != item.summary);
+        let card = if watch.telegram_threads && changed {
+            self.deliver(watch, &item, Some(text::UPDATED_MARK), head)
+                .await
+        } else {
+            None
+        };
+        self.states.change(&watch.id, |state| {
+            if let Some(pending) = state.pending.get_mut(&item.key) {
+                pending.next_check = followup_due(watch, &item, now);
+            }
+            state.update(item, card);
+        });
+    }
+
+    async fn expire_stale(&self, watch: &WatchConfig, now: i64, outcome: &mut RunOutcome) {
         let limit = watch.stale_after.millis();
-        let stale: Vec<(String, state::Pending)> = state
+        let state = self.state(&watch.id);
+        let stale = state
             .pending
             .iter()
-            .filter(|(_, pending)| now.saturating_sub(pending.since) >= limit)
-            .map(|(key, pending)| (key.clone(), pending.clone()))
-            .collect();
+            .filter(|(_, pending)| now.saturating_sub(pending.since) >= limit);
         for (key, pending) in stale {
-            let item = state.items.get(&key).cloned().unwrap_or_else(|| Item {
+            let item = state.items.get(key).cloned().unwrap_or_else(|| Item {
                 key: key.clone(),
                 ..Item::default()
             });
-            self.deliver(watch, &item, Some(text::STALE_MARK), pending.card)
+            let card = self
+                .deliver(watch, &item, Some(text::STALE_MARK), pending.card)
                 .await;
             self.close_card(pending.card, CardState::Expired, text::STALE_MARK)
                 .await;
-            state.pending.remove(&key);
+            self.states.change(&watch.id, |state| {
+                state.pending.remove(key);
+                state.update(item, card);
+            });
             outcome.stale += 1;
         }
     }
@@ -1577,117 +1662,109 @@ impl Watches {
         published.key
     }
 
-    fn card_state(&self, message: i64) -> Option<(WatchConfig, WatchState, String)> {
-        self.configs().into_iter().find_map(|watch| {
+    fn on_card<T>(
+        &self,
+        message: i64,
+        change: impl FnOnce(&WatchConfig, &mut WatchState, &str) -> T,
+    ) -> Option<T> {
+        let message = message.to_string();
+        let (watch, key) = self.configs().into_iter().find_map(|watch| {
             let state = self.state(&watch.id);
-            let key = state.cards.get(&message.to_string())?.clone();
-            state
-                .items
-                .contains_key(&key)
-                .then(|| (watch.clone(), state, key))
-        })
+            let key = state.cards.get(&message)?.clone();
+            state.items.contains_key(&key).then_some((watch, key))
+        })?;
+        Some(
+            self.states
+                .change(&watch.id, |state| change(&watch, state, &key)),
+        )
     }
 
     #[must_use]
     pub fn press(&self, message: i64, action: &str) -> Option<Pressed> {
+        let closed = || Pressed::Notice(text::CLOSED_REPLY_TEXT.to_owned());
         match action {
-            SEND_ACTION => {
-                let (watch, mut state, key) = self.card_state(message)?;
-                let reply = state.items.get(&key)?.reply.clone()?;
-                if !state.closed_replies.insert(key) {
-                    return Some(Pressed::Notice(text::CLOSED_REPLY_TEXT.to_owned()));
+            SEND_ACTION => self.on_card(message, |watch, state, key| {
+                let reply = state.items.get(key)?.reply.clone()?;
+                if !state.closed_replies.insert(key.to_owned()) {
+                    return Some(closed());
                 }
-                self.save(&watch.id, &state);
-                self.host
-                    .route_next_turn(&watch.session(), &watch.reply_channel());
                 Some(Pressed::Turn(WatchTurn {
                     session: watch.session(),
                     label: text::SEND_LABEL_STARTED.to_owned(),
                     text: send_turn_text(&reply),
                     shown: Some(text::SEND_LABEL_STARTED.to_owned()),
+                    channel: Some(watch.reply_channel()),
                 }))
-            }
-            SKIP_ACTION => {
-                let (watch, mut state, key) = self.card_state(message)?;
-                state.items.get(&key)?.reply.as_ref()?;
-                let fresh = state.closed_replies.insert(key);
-                self.save(&watch.id, &state);
-                Some(Pressed::Notice(
-                    if fresh {
-                        text::SKIPPED_TEXT
-                    } else {
-                        text::CLOSED_REPLY_TEXT
-                    }
-                    .to_owned(),
-                ))
-            }
-            EDIT_ACTION => {
-                let (_, state, key) = self.card_state(message)?;
-                state.items.get(&key)?.reply.as_ref()?;
-                Some(if state.closed_replies.contains(&key) {
-                    Pressed::Notice(text::CLOSED_REPLY_TEXT.to_owned())
-                } else {
-                    Pressed::Edit
-                })
-            }
+            })?,
+            SKIP_ACTION => self.on_card(message, |_, state, key| {
+                state.items.get(key)?.reply.as_ref()?;
+                if !state.closed_replies.insert(key.to_owned()) {
+                    return Some(closed());
+                }
+                Some(Pressed::Notice(text::SKIPPED_TEXT.to_owned()))
+            })?,
+            EDIT_ACTION => self.on_card(message, |_, state, key| {
+                state.items.get(key)?.reply.as_ref()?;
+                if state.closed_replies.contains(key) {
+                    return Some(closed());
+                }
+                Some(Pressed::Edit)
+            })?,
             _ => self.action_turn(message, action).map(Pressed::Turn),
         }
     }
 
     pub fn reopen_reply(&self, key: i64) -> bool {
-        let Some((watch, mut state, item_key)) = self.card_state(key) else {
-            return false;
-        };
-        state.closed_replies.remove(&item_key);
-        self.save(&watch.id, &state);
-        true
+        self.on_card(key, |_, state, item| state.closed_replies.remove(item))
+            .is_some()
     }
 
     pub fn begin_edit(&self, card: i64, prompt: i64) -> bool {
-        let Some((watch, mut state, _)) = self.card_state(card) else {
-            return false;
-        };
-        let card = card.to_string();
-        state.edits.insert(card.clone(), card.clone());
-        state.edits.insert(prompt.to_string(), card);
-        self.save(&watch.id, &state);
-        true
+        self.on_card(card, |_, state, _| {
+            let card = card.to_string();
+            state.edits.insert(card.clone(), card.clone());
+            state.edits.insert(prompt.to_string(), card);
+        })
+        .is_some()
     }
 
     pub async fn replace_draft(&self, message: i64, draft: &str) -> bool {
-        let found = self.configs().into_iter().find_map(|watch| {
-            let state = self.state(&watch.id);
-            let card = state.edits.get(&message.to_string())?.clone();
-            Some((watch, state, card))
-        });
-        let Some((watch, mut state, card)) = found else {
-            return false;
-        };
-        state.edits.retain(|_, target| *target != card);
-        self.save(&watch.id, &state);
-        match card.parse() {
-            Ok(key) => self.edit_draft(key, draft).await,
-            Err(_) => false,
+        let message = message.to_string();
+        let found = self
+            .configs()
+            .iter()
+            .find(|watch| self.state(&watch.id).edits.contains_key(&message))
+            .and_then(|watch| {
+                self.states.change(&watch.id, |state| {
+                    let card = state.edits.get(&message)?.clone();
+                    state.edits.retain(|_, target| *target != card);
+                    card.parse().ok()
+                })
+            });
+        match found {
+            Some(card) => self.edit_draft(card, draft).await,
+            None => false,
         }
     }
 
     pub async fn edit_draft(&self, key: i64, draft: &str) -> bool {
-        let Some((watch, mut state, item_key)) = self.card_state(key) else {
+        let edited = self.on_card(key, |watch, state, item_key| {
+            if state.closed_replies.contains(item_key) {
+                return None;
+            }
+            let item = state.items.get_mut(item_key)?;
+            draft.trim().clone_into(&mut item.reply.as_mut()?.draft);
+            Some((watch.clone(), item.clone()))
+        });
+        let Some((watch, item)) = edited.flatten() else {
             return false;
         };
-        if state.closed_replies.contains(&item_key) {
-            return false;
-        }
-        let Some(mut item) = state.items.get(&item_key).cloned() else {
-            return false;
-        };
-        let Some(reply) = item.reply.as_mut() else {
-            return false;
-        };
-        draft.trim().clone_into(&mut reply.draft);
         let shown = self.deliver(&watch, &item, None, Some(key)).await;
-        state.remember(item, shown);
-        self.save(&watch.id, &state);
+        if let Some(shown) = shown {
+            self.states.change(&watch.id, |state| {
+                state.cards.insert(shown.to_string(), item.key);
+            });
+        }
         crate::cards::settle(&self.host, &self.chat, self.delivery(), key, |view| {
             view.without(&crate::cards::REPLY_ACTIONS)
                 .noted(text::DRAFT_UPDATED_MARK)
@@ -1696,7 +1773,8 @@ impl Watches {
         true
     }
 
-    async fn escalate(&self, watch: &WatchConfig, state: &mut WatchState, failures: &[Failure]) {
+    async fn escalate(&self, watch: &WatchConfig, failures: &[Failure]) -> BTreeSet<String> {
+        let state = self.state(&watch.id);
         let current: BTreeSet<String> = failures
             .iter()
             .map(|failure| failure.signature.clone())
@@ -1725,7 +1803,7 @@ impl Watches {
                 delivery.escalate(&message).await;
             }
         }
-        state.escalated = current;
+        current
     }
 
     #[must_use]
@@ -1743,9 +1821,6 @@ impl Watches {
         let (watch, item) = self.card(message)?;
         let action = watch.action(action)?;
         let channel = watch.action_channel(&action.id);
-        if channel != watch.channel_name() || !watch.has_own_session() {
-            self.host.route_next_turn(&watch.session(), &channel);
-        }
         let mut text = format!(
             "{}\n\n{}\n{}",
             action.prompt.trim(),
@@ -1761,16 +1836,13 @@ impl Watches {
             label: action.label.clone(),
             text,
             shown: Some(action.label.clone()),
+            channel: Some(channel),
         })
     }
 
     #[must_use]
     pub fn reply_turn(&self, message: i64, owner_text: &str) -> Option<WatchTurn> {
         let (watch, item) = self.card(message)?;
-        if !watch.has_own_session() {
-            self.host
-                .route_next_turn(&watch.session(), &watch.channel_name());
-        }
         Some(WatchTurn {
             session: watch.session(),
             label: String::new(),
@@ -1781,6 +1853,7 @@ impl Watches {
                 text::OWNER_HEADER
             ),
             shown: Some(owner_text.to_owned()),
+            channel: Some(watch.channel_name()),
         })
     }
 

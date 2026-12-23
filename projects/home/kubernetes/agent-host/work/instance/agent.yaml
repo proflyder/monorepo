@@ -38,6 +38,8 @@ cli_config_files:
 cli:
   args:
     - ["--strict-mcp-config", "--mcp-config", "{mcp_config}"]
+    - ["--allowedTools", "{allowed_tools}"]
+    - ["--disallowedTools", "{denied_tools}"]
     - ["--model", "{model}"]
 runner:
   kind: cli-stream

@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::Duration;
 
 use home_chat::Chat;
 use home_chat::alerts::AlertStatus;
@@ -14,10 +16,14 @@ use crate::telegram::fill;
 use crate::threads::{ThreadMode, Threads};
 use crate::watch::{Card, ChatRef, ChatStatus, Delivery, text};
 
+const FIRING: &str = "firing";
 const SENT_OF: &str = "alert.telegram.";
 const HEAD_OF: &str = "alert.head.";
 const WARNED_KEY: &str = "alert.telegram.warned";
 const CARD_SOURCE: &str = "alerts";
+const RETRY: Duration = Duration::from_secs(60);
+const RECONCILED_ALERTS: usize = 50;
+const RECONCILE_MILLIS: i64 = 24 * 3_600_000;
 const RUNBOOK_LABEL: &str = "Runbook";
 pub const RESOLVED_TEXT: &str = "✅ Решено";
 pub const REOPENED_TEXT: &str = "🔁 Снова горит";
@@ -32,6 +38,8 @@ struct Head {
     message: i64,
     status: String,
     severity: String,
+    #[serde(default)]
+    version: i64,
 }
 
 fn alert_state(message: &Message) -> (String, String) {
@@ -39,7 +47,7 @@ fn alert_state(message: &Message) -> (String, String) {
         || (String::new(), String::new()),
         |alert| {
             let status = match alert.status {
-                AlertStatus::Firing => "firing",
+                AlertStatus::Firing => FIRING,
                 AlertStatus::Resolved => "resolved",
             };
             (status.to_owned(), alert.severity.clone())
@@ -88,7 +96,8 @@ pub struct AlertRelay {
     delivery: Arc<dyn Delivery>,
     owner: i64,
     target: RwLock<Option<ChatRef>>,
-    status: Mutex<Option<ChatStatus>>,
+    status: Mutex<Option<(ChatStatus, tokio::time::Instant)>>,
+    retry: Duration,
     handled: signal::Sender<u64>,
     threads: Option<Arc<Threads>>,
 }
@@ -125,6 +134,18 @@ impl AlertRelay {
         target: Option<ChatRef>,
         threads: Option<Arc<Threads>>,
     ) -> Arc<Self> {
+        Self::with_retry(store, delivery, owner, target, threads, RETRY)
+    }
+
+    #[must_use]
+    pub fn with_retry(
+        store: Arc<Store>,
+        delivery: Arc<dyn Delivery>,
+        owner: i64,
+        target: Option<ChatRef>,
+        threads: Option<Arc<Threads>>,
+        retry: Duration,
+    ) -> Arc<Self> {
         let (handled, _) = signal::channel(0);
         Arc::new(Self {
             store,
@@ -132,6 +153,7 @@ impl AlertRelay {
             owner,
             target: RwLock::new(target),
             status: Mutex::new(None),
+            retry,
             handled,
             threads,
         })
@@ -149,7 +171,7 @@ impl AlertRelay {
         let label = target.as_ref().map(ChatRef::label);
         *self.target.write().unwrap_or_else(PoisonError::into_inner) = target;
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
-        if status.as_ref().map(|status| status.chat.clone()) != label {
+        if status.as_ref().map(|(status, _)| status.chat.clone()) != label {
             *status = None;
         }
     }
@@ -175,12 +197,16 @@ impl AlertRelay {
         json!({ "telegram_chat": telegram_chat, "threads": threads })
     }
 
-    fn current(&self, target: &ChatRef) -> Option<ChatStatus> {
+    fn checked(&self, target: &ChatRef) -> Option<(ChatStatus, tokio::time::Instant)> {
         self.status
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .filter(|status| status.chat == target.label())
+            .filter(|(status, _)| status.chat == target.label())
+    }
+
+    fn current(&self, target: &ChatRef) -> Option<ChatStatus> {
+        self.checked(target).map(|(status, _)| status)
     }
 
     fn set_status(&self, status: ChatStatus) {
@@ -190,7 +216,8 @@ impl AlertRelay {
                 json!({ "event": "alert_chat_unavailable", "chat": status.chat, "error": status.error })
             );
         }
-        *self.status.lock().unwrap_or_else(PoisonError::into_inner) = Some(status);
+        *self.status.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((status, tokio::time::Instant::now()));
     }
 
     pub async fn check(&self) -> Option<i64> {
@@ -210,11 +237,8 @@ impl AlertRelay {
             },
         };
         let usable = status.usable();
-        if let Some(chat) = usable {
-            self.clear_warning();
-            if let Some(threads) = &self.threads {
-                threads.link(chat).await;
-            }
+        if let (Some(chat), Some(threads)) = (usable, &self.threads) {
+            threads.link(chat).await;
         }
         if self.target().map(|now| now.label()) == Some(target.label()) {
             self.set_status(status);
@@ -223,9 +247,9 @@ impl AlertRelay {
     }
 
     async fn route(&self, target: &ChatRef) -> Option<i64> {
-        match self.current(target) {
-            Some(status) => status.usable(),
-            None => self.check().await,
+        match self.checked(target) {
+            Some((status, at)) if status.ok || at.elapsed() < self.retry => status.usable(),
+            _ => self.check().await,
         }
     }
 
@@ -370,12 +394,16 @@ impl AlertRelay {
         }
         let (status, severity) = alert_state(message);
         if let Some(head) = self.head(&head_key(message)) {
+            if head.version > message.version {
+                return Delivered::Skipped;
+            }
             let shown = format!(
                 "{}\n{}",
                 telegram_text(message),
                 fill(LAST_UPDATE_TEXT, &[("at", &stamp(message.updated_at))])
             );
-            self.delivery
+            let edited = self
+                .delivery
                 .update_in(head.chat, head.message, &shown, &View::default())
                 .await;
             let transition = transition_text((&head.status, &head.severity), (&status, &severity));
@@ -385,11 +413,15 @@ impl AlertRelay {
                 telegram_text(message)
             );
             let mode = self.comment(&head, &note).await;
+            if !edited && mode.is_none() {
+                return Delivered::Failed;
+            }
             self.remember(
                 message,
                 &Head {
                     status,
                     severity,
+                    version: message.version,
                     ..head
                 },
             );
@@ -405,6 +437,7 @@ impl AlertRelay {
                 message: posted,
                 status,
                 severity,
+                version: message.version,
             },
         );
         if chat == self.owner {
@@ -414,19 +447,56 @@ impl AlertRelay {
         }
     }
 
-    pub fn spawn(self: &Arc<Self>, chat: &Chat, shutdown: CancellationToken) {
+    pub async fn reconcile(&self, chat: &Chat) {
+        let page = match chat.page_for(Some(ALERTS_SESSION), None, Some(RECONCILED_ALERTS), true) {
+            Ok(page) => page,
+            Err(key) => {
+                eprintln!(
+                    "{}",
+                    json!({ "event": "alerts_not_reconciled", "error": key.as_str() })
+                );
+                return;
+            }
+        };
+        let since = home_chat::system_now().saturating_sub(RECONCILE_MILLIS);
+        let mut latest: BTreeMap<String, Message> = BTreeMap::new();
+        for message in page.messages {
+            let key = head_key(&message);
+            if latest
+                .get(&key)
+                .is_none_or(|known| known.version < message.version)
+            {
+                latest.insert(key, message);
+            }
+        }
+        for (key, message) in latest {
+            let known = self.head(&key).is_some() || alert_state(&message).0 == FIRING;
+            if message.updated_at >= since && known {
+                let _delivered = self.deliver(&message).await;
+            }
+        }
+    }
+
+    pub fn spawn(self: &Arc<Self>, chat: &Arc<Chat>, shutdown: CancellationToken) {
         let events = chat.subscribe();
-        tokio::spawn(Arc::clone(self).run(events, shutdown));
+        tokio::spawn(Arc::clone(self).run(Arc::clone(chat), events, shutdown));
     }
 
     async fn run(
         self: Arc<Self>,
+        chat: Arc<Chat>,
         mut events: broadcast::Receiver<home_chat::Event>,
         shutdown: CancellationToken,
     ) {
+        let mut retry = tokio::time::interval(self.retry);
+        retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             let event = tokio::select! {
                 () = shutdown.cancelled() => return,
+                _ = retry.tick() => {
+                    self.reconcile(&chat).await;
+                    continue;
+                }
                 event = events.recv() => event,
             };
             match event {
@@ -439,6 +509,7 @@ impl AlertRelay {
                         "{}",
                         json!({ "event": "alert_events_lagged", "skipped": skipped })
                     );
+                    self.reconcile(&chat).await;
                     continue;
                 }
                 Err(broadcast::error::RecvError::Closed) => return,

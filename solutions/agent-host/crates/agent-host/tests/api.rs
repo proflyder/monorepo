@@ -708,6 +708,6 @@ async fn non_stream_completion_reports_failure_kind() {
     assert_eq!(reply["agent_failure"]["kind"], "rate_limited");
     assert_eq!(
         reply["choices"][0]["message"]["content"],
-        "The agent usage limit is reached; try again later."
+        FailureKind::RateLimited.text()
     );
 }

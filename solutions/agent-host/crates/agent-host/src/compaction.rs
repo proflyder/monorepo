@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -21,6 +22,9 @@ const TOKENS_KEY: &str = "compaction.context";
 const WINDOW_KEY: &str = "compaction.window";
 const MODEL_KEY: &str = "compaction.model";
 const MODEL_WINDOW_KEY: &str = "compaction.model_window";
+pub const SESSION_KEYS: [&str; 3] = [TOKENS_KEY, WINDOW_KEY, MODEL_KEY];
+const MAX_RETRY_S: f64 = 24.0 * 3600.0;
+const MAX_DOUBLINGS: i32 = 16;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
@@ -182,6 +186,7 @@ pub enum Decision {
     WindowUnknown,
     BelowThreshold,
     WouldCompact,
+    Postponed,
     Compacted,
     NotEstablished,
     Failed,
@@ -216,6 +221,13 @@ pub struct Compactor {
     config: CompactionConfig,
     files: Option<SessionFiles>,
     status: Mutex<Status>,
+    retries: Mutex<BTreeMap<String, Retry>>,
+}
+
+#[derive(Clone, Copy)]
+struct Retry {
+    failures: i32,
+    not_before: f64,
 }
 
 impl Compactor {
@@ -233,6 +245,7 @@ impl Compactor {
             config,
             files,
             status: Mutex::default(),
+            retries: Mutex::default(),
         })
     }
 
@@ -336,10 +349,12 @@ impl Compactor {
         } else if tokens.is_none() {
             Decision::NoUsage
         } else if let Some(used) = used {
-            if used > self.config.threshold {
-                Decision::WouldCompact
-            } else {
+            if used <= self.config.threshold {
                 Decision::BelowThreshold
+            } else if self.postponed(&row.id, now) {
+                Decision::Postponed
+            } else {
+                Decision::WouldCompact
             }
         } else {
             Decision::WindowUnknown
@@ -358,7 +373,10 @@ impl Compactor {
     pub async fn run(&self, now: f64, dry_run: bool) -> Vec<Assessment> {
         self.backfill();
         let mut assessments = Vec::new();
-        for row in self.sessions() {
+        let rows = self.sessions();
+        self.retries()
+            .retain(|session, _| rows.iter().any(|row| row.id == *session));
+        for row in rows {
             let mut assessment = self.assess(&row, now);
             if assessment.decision == Decision::WindowUnknown {
                 eprintln!(
@@ -385,6 +403,7 @@ impl Compactor {
         match self.host.compact(&session).await {
             Ok(true) => {
                 assessment.decision = Decision::Compacted;
+                self.retries().remove(&session);
                 eprintln!(
                     "agent-host: compacted idle session {session} at {} of {} context tokens",
                     assessment.tokens.unwrap_or_default(),
@@ -399,6 +418,7 @@ impl Compactor {
             Err(error) => {
                 eprintln!("agent-host: compaction of session {session} failed: {error}");
                 assessment.decision = Decision::Failed;
+                self.postpone(&session, now);
                 assessment.error = Some(error.to_string());
                 let mut status = self.lock();
                 status.failed += 1;
@@ -413,6 +433,31 @@ impl Compactor {
             .iter()
             .filter(|assessment| assessment.decision == Decision::Compacted)
             .count()
+    }
+
+    fn retries(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Retry>> {
+        self.retries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn postponed(&self, session: &str, now: f64) -> bool {
+        self.retries()
+            .get(session)
+            .is_some_and(|retry| now < retry.not_before)
+    }
+
+    fn postpone(&self, session: &str, now: f64) {
+        let failures = self
+            .retries()
+            .get(session)
+            .map_or(1, |retry| (retry.failures + 1).min(MAX_DOUBLINGS));
+        let delay = (self.config.interval.0 as f64 * 2f64.powi(failures)).min(MAX_RETRY_S);
+        self.retries().insert(
+            session.to_owned(),
+            Retry {
+                failures,
+                not_before: now + delay,
+            },
+        );
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Status> {

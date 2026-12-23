@@ -4,20 +4,22 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use home_chat::Chat;
-use home_chat::model::{ErrorKey, Message, SendRequest, Status};
+use home_chat::model::{ErrorKey, Message, SendRequest};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::completions::chunk;
 use super::{error, sse};
-use crate::conversations::SPEAKER_SESSION;
+use crate::conversations::{SPEAKER_SESSION, settled};
+use crate::host::Host;
 
 pub const PROBE_HEADER: &str = "x-agent-host-probe";
 
 enum Spoken {
     Delta(String),
     Final(String),
+    Failure(&'static str),
 }
 
 pub struct Completion {
@@ -27,6 +29,7 @@ pub struct Completion {
 }
 
 pub async fn speak(
+    host: Arc<Host>,
     chat: Arc<Chat>,
     completion: Completion,
     text: String,
@@ -52,7 +55,7 @@ pub async fn speak(
                 let _sent = deltas.send(Spoken::Delta(delta.to_owned()));
             })
             .await;
-        let _sent = updates.send(Spoken::Final(spoken_text(reply)));
+        let _sent = updates.send(spoken(&host, reply));
     });
     if stream {
         return streamed(completion, received);
@@ -63,8 +66,10 @@ pub async fn speak(
 async fn whole(completion: Completion, mut received: mpsc::UnboundedReceiver<Spoken>) -> Response {
     let mut text = String::new();
     while let Some(update) = received.recv().await {
-        if let Spoken::Final(final_text) = update {
-            text = final_text;
+        match update {
+            Spoken::Delta(_) => {}
+            Spoken::Final(answer) => text = answer,
+            Spoken::Failure(failure) => failure.clone_into(&mut text),
         }
     }
     Json(json!({
@@ -111,6 +116,8 @@ fn streamed(completion: Completion, mut received: mpsc::UnboundedReceiver<Spoken
                     .strip_prefix(streamed.as_str())
                     .unwrap_or_default()
                     .to_owned(),
+                Spoken::Failure(text) if streamed.is_empty() => text.to_owned(),
+                Spoken::Failure(text) => format!("\n{text}"),
             };
             if !content.is_empty()
                 && frames
@@ -127,19 +134,9 @@ fn streamed(completion: Completion, mut received: mpsc::UnboundedReceiver<Spoken
     sse::response(receiver)
 }
 
-fn spoken_text(reply: Result<Message, ErrorKey>) -> String {
-    match reply {
-        Ok(message) if message.status == Status::Done => crate::markup::to_plain(&message.text),
-        Ok(message) => failure_text(message.error.unwrap_or(ErrorKey::ChatUpstreamFailed)),
-        Err(key) => failure_text(key),
-    }
-}
-
-#[must_use]
-pub fn failure_text(key: ErrorKey) -> String {
-    match key {
-        ErrorKey::ChatStopped => "The request was cancelled.".to_owned(),
-        ErrorKey::ChatUpstreamUnavailable => "The agent did not answer in time.".to_owned(),
-        other => format!("The agent failed: {}", other.as_str()),
+fn spoken(host: &Host, reply: Result<Message, ErrorKey>) -> Spoken {
+    match settled(host, reply) {
+        Ok(message) => Spoken::Final(crate::markup::to_plain(&message.text)),
+        Err(kind) => Spoken::Failure(kind.text()),
     }
 }

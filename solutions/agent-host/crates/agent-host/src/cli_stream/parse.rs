@@ -3,9 +3,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::process::classify;
-#[cfg(test)]
-use crate::runner::FailureKind;
-use crate::runner::{Event, McpAuth, Usage};
+use crate::runner::{Event, FailureKind, McpAuth, Usage};
 
 #[derive(Default)]
 pub struct StreamParser {
@@ -13,6 +11,8 @@ pub struct StreamParser {
     pub native_session: Option<String>,
     saw_partial_text: bool,
     tools: HashMap<String, String>,
+    context: Option<std::num::NonZeroU64>,
+    failure: Option<FailureKind>,
 }
 
 impl StreamParser {
@@ -46,7 +46,7 @@ impl StreamParser {
             Some("user") => self.tool_results(&value),
             Some("result") => {
                 self.initialized = true;
-                result(&value)
+                self.result(&value)
             }
             _ => Vec::new(),
         }
@@ -70,6 +70,10 @@ impl StreamParser {
 
     fn assistant(&mut self, value: &Value) -> Vec<Event> {
         let mut events = Vec::new();
+        if value["parent_tool_use_id"].is_null() {
+            self.context = context_tokens(&value["message"]["usage"]).or(self.context);
+            self.failure = value["error"].as_str().and_then(reported_failure);
+        }
         for block in content(value) {
             match block["type"].as_str() {
                 Some("text") if !self.saw_partial_text => {
@@ -102,6 +106,44 @@ impl StreamParser {
             })
             .collect()
     }
+
+    fn result(&mut self, value: &Value) -> Vec<Event> {
+        let mut events: Vec<Event> = value["permission_denials"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|denial| denial["tool_name"].as_str())
+            .map(|name| Event::ToolDenied {
+                name: name.to_owned(),
+            })
+            .collect();
+        let text = value["result"].as_str().unwrap_or_default().to_owned();
+        let subtype = value["subtype"].as_str().unwrap_or("success");
+        let is_error = value["is_error"].as_bool().unwrap_or(false) || subtype != "success";
+        if is_error {
+            let message = if text.is_empty() {
+                value["errors"]
+                    .as_array()
+                    .and_then(|errors| errors.first())
+                    .and_then(Value::as_str)
+                    .unwrap_or(subtype)
+                    .to_owned()
+            } else {
+                text
+            };
+            let kind = self.failure.unwrap_or_else(|| classify(&message));
+            events.push(Event::failed(kind, message));
+        } else {
+            events.push(Event::Completed {
+                text,
+                usage: Some(Usage {
+                    context: self.context,
+                    ..usage(value)
+                }),
+            });
+        }
+        events
+    }
 }
 
 fn content(value: &Value) -> impl Iterator<Item = &Value> {
@@ -112,39 +154,22 @@ fn content(value: &Value) -> impl Iterator<Item = &Value> {
         .flatten()
 }
 
-fn result(value: &Value) -> Vec<Event> {
-    let mut events: Vec<Event> = value["permission_denials"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|denial| denial["tool_name"].as_str())
-        .map(|name| Event::ToolDenied {
-            name: name.to_owned(),
-        })
-        .collect();
-    let text = value["result"].as_str().unwrap_or_default().to_owned();
-    let subtype = value["subtype"].as_str().unwrap_or("success");
-    let is_error = value["is_error"].as_bool().unwrap_or(false) || subtype != "success";
-    if is_error {
-        let message = if text.is_empty() {
-            value["errors"]
-                .as_array()
-                .and_then(|errors| errors.first())
-                .and_then(Value::as_str)
-                .unwrap_or(subtype)
-                .to_owned()
-        } else {
-            text
-        };
-        let kind = classify(&message);
-        events.push(Event::failed(kind, message));
-    } else {
-        events.push(Event::Completed {
-            text,
-            usage: Some(usage(value)),
-        });
+fn context_tokens(usage: &Value) -> Option<std::num::NonZeroU64> {
+    let counters = [
+        "input_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+    ];
+    std::num::NonZeroU64::new(counters.iter().filter_map(|key| usage[*key].as_u64()).sum())
+}
+
+fn reported_failure(error: &str) -> Option<FailureKind> {
+    match error {
+        "authentication_failed" => Some(FailureKind::Auth),
+        "rate_limit" => Some(FailureKind::RateLimited),
+        "billing_error" | "invalid_request" | "server_error" => Some(FailureKind::Agent),
+        _ => None,
     }
-    events
 }
 
 fn usage(value: &Value) -> Usage {
@@ -162,6 +187,7 @@ fn usage(value: &Value) -> Usage {
             .and_then(|(_, counters)| counters["contextWindow"].as_u64())
             .and_then(std::num::NonZeroU64::new),
         model: main_model.map(|(name, _)| name.as_str().into()),
+        context: None,
     }
 }
 
@@ -227,6 +253,43 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_context_is_the_last_main_loop_request() {
+        let (_, events) = feed_all(concat!(
+            "{\"type\":\"assistant\",\"parent_tool_use_id\":null,\"message\":{\"content\":[],\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":30000}}}\n",
+            "{\"type\":\"assistant\",\"parent_tool_use_id\":\"t1\",\"message\":{\"content\":[],\"usage\":{\"input_tokens\":7}}}\n",
+            "{\"type\":\"assistant\",\"message\":{\"content\":[],\"usage\":{\"input_tokens\":20,\"cache_read_input_tokens\":30500}}}\n",
+            "{\"type\":\"assistant\",\"parent_tool_use_id\":\"t1\",\"message\":{\"content\":[],\"usage\":{\"input_tokens\":7}}}\n",
+            "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"ok\",\"usage\":{\"input_tokens\":37,\"cache_read_input_tokens\":60500}}\n",
+        ));
+        let Some(Event::Completed {
+            usage: Some(usage), ..
+        }) = events.last()
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!(usage.context_tokens(), 30_520);
+        assert_eq!(usage.cache_read_tokens, 60_500);
+    }
+
+    #[test]
+    fn the_reported_error_wins_over_the_text() {
+        let failed = |error: &str, text: &str| {
+            let (_, events) = feed_all(&format!(
+                "{{\"type\":\"assistant\",\"error\":\"{error}\",\"message\":{{\"content\":[]}}}}\n{{\"type\":\"result\",\"is_error\":true,\"result\":\"{text}\"}}\n"
+            ));
+            events.last().cloned()
+        };
+        assert_eq!(
+            failed("server_error", "API key 401"),
+            Some(Event::failed(FailureKind::Agent, "API key 401"))
+        );
+        assert_eq!(
+            failed("authentication_failed", "no"),
+            Some(Event::failed(FailureKind::Auth, "no"))
+        );
+    }
+
     fn feed_all(lines: &str) -> (StreamParser, Vec<Event>) {
         let mut parser = StreamParser::default();
         let events = lines.lines().flat_map(|line| parser.feed(line)).collect();
@@ -276,6 +339,7 @@ mod tests {
                         duration_ms: Some(12),
                         context_window: std::num::NonZeroU64::new(400_000),
                         model: Some("main-model".into()),
+                        context: None,
                     }),
                 },
             ]
