@@ -39,13 +39,6 @@ Base: `develop` at `db64ffd4`. Short paths are relative to
 - Problem: `classify` marks a failure as `Auth` if its text contains `401`, `403`, `login` or `credential` anywhere, including a stderr tail or a request id. `auth_failed` then makes `status()` return `required` until the credentials file gets a newer mtime. A later successful turn does not clear it. Meanwhile Telegram answers every message with the login text and starts no turn, and the smoke test skips its turn and passes. A single temporary 401 or 403 from the provider has the same effect.
 - Fix: Clear `failed_at` on a completed turn. Take auth and rate limit from the structured error fields of each CLI, and match whole status codes in the text fallback. M.
 
-## SRV3-07. cli-stream records the tokens of the whole turn as the context size
-
-- P2, bug, size S
-- Where: `src/cli_stream/parse.rs:150`, `src/runner.rs:195`, `src/host.rs:397`, `src/compaction.rs:325`
-- Problem: `context_tokens` adds up `result.usage`, which covers every model call of the turn. A turn with 20 tool steps on a 30k context is stored as about 600k tokens. The compactor treats this as the last context, so after 15 idle minutes it compacts sessions far below the 30% threshold: extra model calls and lost detail in the conversation. Compaction is on by default, and work does not change it. `backfill` does not correct the value, because it skips sessions that already have tokens and a window.
-- Fix: Keep the `usage` of the last main-loop assistant message and store that as the context; leave `result.usage` for cost. Add a fake CLI turn with two steps. S.
-
 ## SRV3-08. `agent-host cli` does not get the MCP secrets and drops the channel policy silently
 
 - P2, bug, size M

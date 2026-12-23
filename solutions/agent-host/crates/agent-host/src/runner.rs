@@ -188,12 +188,15 @@ pub struct Usage {
     pub duration_ms: Option<u64>,
     pub context_window: Option<std::num::NonZeroU64>,
     pub model: Option<Box<str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
 }
 
 impl Usage {
     #[must_use]
     pub fn context_tokens(&self) -> u64 {
-        self.input_tokens + self.cache_read_tokens + self.cache_write_tokens
+        self.context
+            .unwrap_or(self.input_tokens + self.cache_read_tokens + self.cache_write_tokens)
     }
 }
 
