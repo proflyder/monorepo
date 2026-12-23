@@ -24,6 +24,9 @@ marked for the gateway relay and, when `Options::push` is set, also sent through
 - Alert times use `Notify::zone`; the default is the zone of the process (`TZ`).
 - Turn queue: one lane per session (`tokio::sync::Mutex`, FIFO). Turns of one
   session are sequential, turns of different sessions run in parallel.
+- `begin_external` mirrors a turn that another component runs, so its reply
+  starts as `streaming`. After a restart it is marked interrupted, while a
+  `pending` reply is queued and run.
 - Stopping a turn calls `TurnApi::cancel` and waits for it while holding the
   lane; otherwise a cancel from the stopped turn could hit the next one.
 - A `kind = speaker` session comes from `Options::speaker`; it is always

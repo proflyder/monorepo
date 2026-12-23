@@ -32,13 +32,6 @@ Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/sr
 - Problem: Cancelling or deleting all alarms, or cancelling all timers, says everything was done if at least one call succeeded. If two of three alarms fail, the owner hears that all are off and one still rings.
 - Fix: compare the count with the total and name the ones left. S.
 
-## SRV4-12. An interrupted API turn is run again after a restart
-
-- P3, bug, size S
-- Where: `packages/rust/home-chat/src/lib.rs` (`begin_external`, `start`), `store.rs:646`, `solutions/agent-host/crates/agent-host/src/api/sessions.rs:229`
-- Problem: `begin_external` stores a `pending` reply for a turn that another component is already running. After a restart, `recover` returns every pending reply and `start` queues it as a normal turn. If agent-host stops during `POST /api/sessions/{id}/chat/stream`, the question is executed a second time, including any action.
-- Fix: store external replies as `streaming`, so recovery marks them interrupted. S.
-
 ## SRV4-13. Any `[[` in an answer stops live text and cuts it on stop or failure
 
 - P3, bug, size S

@@ -240,7 +240,14 @@ impl Store {
     }
 
     pub fn insert_turn(&self, turn: &NewTurn<'_>) -> Result<(Message, Message, bool), StoreError> {
-        self.with(|connection| insert_turn(connection, turn))
+        self.with(|connection| insert_turn(connection, turn, Status::Pending))
+    }
+
+    pub fn insert_external_turn(
+        &self,
+        turn: &NewTurn<'_>,
+    ) -> Result<(Message, Message, bool), StoreError> {
+        self.with(|connection| insert_turn(connection, turn, Status::Streaming))
     }
 
     pub fn get(&self, id: &str) -> Result<Option<Message>, StoreError> {
@@ -797,6 +804,7 @@ fn read_preview(row: &Row<'_>, role: &str) -> rusqlite::Result<Preview> {
 fn insert_turn(
     connection: &mut Connection,
     turn: &NewTurn<'_>,
+    reply_status: Status,
 ) -> Result<(Message, Message, bool), StoreError> {
     let transaction = connection.transaction()?;
     let existing: Option<String> = transaction
@@ -848,13 +856,14 @@ fn insert_turn(
     transaction.execute(
         "INSERT INTO chat_messages (id, version, client_id, role, kind, text, reply_to, \
          request_id, status, error, created_at, updated_at, session_id) \
-         VALUES (?1, ?2, NULL, 'assistant', 'text', '', NULL, ?3, 'pending', NULL, ?4, ?4, ?5)",
+         VALUES (?1, ?2, NULL, 'assistant', 'text', '', NULL, ?3, ?6, NULL, ?4, ?4, ?5)",
         params![
             turn.reply_id,
             reply_version,
             turn.user_id,
             turn.now,
-            turn.session_id
+            turn.session_id,
+            reply_status.as_str()
         ],
     )?;
     let user = fetch(&transaction, &turn.user_id)?.ok_or(StoreError::NotFound)?;

@@ -382,7 +382,10 @@ impl Chat {
             reply_id: (self.new_id)(),
             now: (self.now)(),
         };
-        let (message, reply, created) = self.store.insert_turn(&turn).map_err(storage_key)?;
+        let (message, reply, created) = self
+            .store
+            .insert_external_turn(&turn)
+            .map_err(storage_key)?;
         if created {
             self.publish(Event::Message(Box::new(message.clone())));
             self.publish(Event::Message(Box::new(reply.clone())));

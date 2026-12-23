@@ -2192,3 +2192,20 @@ async fn session_previews_follow_the_caller_grant() {
     assert!(text.starts_with("event: session\n"), "{text}");
     assert!(!text.contains("preview"), "{text}");
 }
+
+#[tokio::test]
+async fn an_interrupted_api_turn_is_not_run_again_after_a_restart() {
+    let store = Arc::new(Store::in_memory().expect("store"));
+    let before = chat_with(Arc::clone(&store), ScriptedTurns::with(vec![]));
+    let (_, reply, _) = before
+        .begin_external(DEFAULT_SESSION, "api-1", "включи свет")
+        .expect("turn");
+    let turns = ScriptedTurns::with(vec![vec![TurnEvent::Completed("ok".to_owned())]]);
+    let after = chat_with(store, Arc::clone(&turns));
+    let stored = settled(&after, &reply.id).await;
+    assert_eq!(
+        (stored.status, stored.error),
+        (Status::Failed, Some(ErrorKey::ChatInterrupted))
+    );
+    assert!(turns.seen.lock().expect("seen").is_empty());
+}
