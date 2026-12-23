@@ -2,14 +2,6 @@
 
 Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` or `db64ffd4`; line numbers move, check them first.
 
-## DOC1-01. The documented app rollback is undone by image automation within about 10 minutes
-
-- P2, docs, size S
-- Where: `platform/ci/units.mjs:211`, `platform/mise-tasks/lib/ops.mjs:356`
-- Problem: `mise run rollback <unit>` tells the operator to revert the pins commit in `deploy/home-apps`. `ImageUpdateAutomation/home-app-pins` writes the newest tag back within 10 minutes. The documents are corrected; these two texts are not.
-- Fix: Name "revert commit in `develop`" as the rollback and link to `projects/home/kubernetes/flux/README.md` (Rollback) for the emergency path. S.
-- Also reported as: INF1-16
-
 ## DOC1-03. `home-config` prefers the direct variable, while its documentation promises that the file wins
 
 - P2, bug, size S

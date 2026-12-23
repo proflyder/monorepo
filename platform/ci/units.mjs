@@ -211,9 +211,8 @@ export const config = {
       rollback: {
         kind: "flux-pins",
         note:
-          "Revert the `deploy/home-apps` commit that changed SCHEDULER_IMAGE; " +
-          "Flux applies the previous digest within 1-2m. For a windowed drill " +
-          "use `flux suspend kustomization app-ha-executors` plus deploy.sh.",
+          "Pin: SCHEDULER_IMAGE. After a schema migration the older binary needs " +
+          "the database copy from before it.",
         source: "DECISIONS 54/55 and projects/home/kubernetes/flux/README.md",
       },
       bazel: {
@@ -257,10 +256,7 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        note:
-          "Revert the `deploy/home-apps` commit that changed WAKEGRANT_IMAGE; " +
-          "Flux applies the previous digest within 1-2m. `suspend: true` plus a " +
-          "pins revert, never `kubectl rollout undo`.",
+        note: "Pin: WAKEGRANT_IMAGE.",
         source: "DECISIONS 54 and projects/home/kubernetes/flux/README.md",
       },
       bazel: {
@@ -295,9 +291,7 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        note:
-          "Stateless: revert the `deploy/home-apps` commit that changed " +
-          "INTERCOM_IMAGE and let Flux re-apply the previous digest.",
+        note: "Stateless. Pin: INTERCOM_IMAGE.",
         source: "DECISIONS 54 and projects/home/kubernetes/intercom/README.md",
       },
       bazel: {
@@ -338,9 +332,7 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        note:
-          "Stateless: revert the `deploy/home-apps` commit that changed " +
-          "PHONE_PUSH_IMAGE and let Flux re-apply the previous digest.",
+        note: "Stateless. Pin: PHONE_PUSH_IMAGE.",
         source: "DECISIONS 54 and projects/home/kubernetes/phone-push/README.md",
       },
       bazel: {
@@ -380,9 +372,7 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        note:
-          "Stateless: revert the `deploy/home-apps` commit that changed " +
-          "SECRETS_GATEWAY_IMAGE and let Flux re-apply the previous digest.",
+        note: "Stateless. Pin: SECRETS_GATEWAY_IMAGE.",
         source: "DECISIONS 54 and projects/home/kubernetes/secrets-gateway/README.md",
       },
       bazel: {
@@ -436,10 +426,7 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        note:
-          "Revert the `deploy/home-apps` commit that changed CURRENCY_BOT_IMAGE; " +
-          "Flux re-applies the previous digest. `cloudflared` is pinned by a " +
-          "reviewed versions.sh literal, so roll it back with a PR.",
+        note: "Pin: CURRENCY_BOT_IMAGE. `cloudflared` is pinned in Git.",
         source: "DECISIONS 54 and projects/home/kubernetes/currency-bot/README.md",
       },
       bazel: {
@@ -480,9 +467,7 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        note:
-          "Revert the `deploy/home-apps` commit that changed MCP_GATEWAY_IMAGE; " +
-          "Flux re-applies the previous digest and the catalog from git.",
+        note: "Pin: MCP_GATEWAY_IMAGE. The catalog comes from `develop`.",
         source: "projects/home/kubernetes/mcp-gateway/README.md (Rollback)",
       },
       bazel: {
@@ -526,10 +511,7 @@ export const config = {
       },
       rollback: {
         kind: "flux-pins",
-        note:
-          "Revert the `deploy/home-apps` commit that changed HA_BRIDGE_IMAGE / " +
-          "HA_CONTROL_IMAGE / HA_SCENARIO_IMAGE. Mode changes are a Git change " +
-          "plus `flux suspend kustomization app-ha-executors` for a drill.",
+        note: "Pins: HA_BRIDGE_IMAGE, HA_CONTROL_IMAGE, HA_SCENARIO_IMAGE.",
         source: "DECISIONS 54 and projects/home/kubernetes/scheduler/README.md",
       },
       bazel: {
@@ -817,10 +799,8 @@ export const config = {
       rollback: {
         kind: "flux-pins",
         note:
-          "Revert the `deploy/home-apps` commit that changed HA_CONFIG_SYNC_IMAGE; " +
-          "Flux re-applies the previous digest and the previous ha-voice file set " +
-          "within 1-2m. The agent and the SSH key on HAOS are unchanged by an " +
-          "image rollback.",
+          "Pin: HA_CONFIG_SYNC_IMAGE. The image carries the ha-voice file set; the " +
+          "agent and the SSH key on HAOS stay.",
         source: "projects/home/kubernetes/ha-config-sync/README.md (Rollback)",
       },
       bazel: {
@@ -920,8 +900,7 @@ export const config = {
         source: "docs/KUBERNETES-OPERATIONS.md (voice-proxy and health exporter autodeploy)",
         note:
           "Flux: `HelmRelease/runtime` uses upgrade.remediation.strategy " +
-          "rollback (smoke hook failure included). Manual emergency path: " +
-          "`helm rollback runtime <revision>` or a `deploy/home-apps` revert.",
+          "rollback (smoke hook failure included).",
       },
       python: {
         suites: ["projects/home-assistant/deploy"],
@@ -1263,9 +1242,8 @@ export const config = {
       rollback: {
         kind: "flux-pins",
         note:
-          "Revert the `deploy/home-apps` commit that changed AGENT_HOST_IMAGE; " +
-          "Flux re-applies the previous digest and the HelmRelease rolls back " +
-          "on a failed smoke hook. The PVC keeps sessions across rollbacks.",
+          "Pin: AGENT_HOST_IMAGE. The HelmRelease rolls back on a failed smoke " +
+          "hook. The PVC keeps sessions across rollbacks.",
         source: "projects/home/kubernetes/agent-host/README.md",
       },
       bazel: {

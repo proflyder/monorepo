@@ -215,11 +215,11 @@ test("ops: rollback plan for a deploy-state unit carries state dir and source", 
   assert.ok(text.includes("home_deploy state rollback"));
 });
 
-test("ops: the voice runtime rolls back by reverting its pins and never runs helm", () => {
+test("ops: the voice runtime rolls back by a revert in develop and never runs helm", () => {
   const unit = realUnits.find((candidate) => candidate.id === "voice-runtime");
   const text = rollbackPlanLines(unit).join("\n");
   assert.ok(text.includes("kind: flux-pins"));
-  assert.ok(text.includes("revert the pins commit"));
+  assert.ok(text.includes("a revert commit in `develop`"));
   assert.equal(rollbackCommand(unit), null);
 });
 
@@ -247,7 +247,7 @@ test("ops: forward-only units exit non-zero without executing", async () => {
   assert.ok(stderr.text().includes("forward-only"));
 });
 
-test("ops: flux-pins rollback prints the pins revert and never executes", async () => {
+test("ops: flux-pins rollback names the revert in develop and never executes", async () => {
   const spawn = fakeSpawn();
   const stdout = buffer();
   const code = await runRollback(["wakegrant", "--yes"], {
@@ -257,7 +257,8 @@ test("ops: flux-pins rollback prints the pins revert and never executes", async 
   });
   assert.equal(code, 0);
   assert.equal(spawn.calls.length, 0);
-  assert.ok(stdout.text().includes("deploy/home-apps"));
+  assert.ok(stdout.text().includes("a revert commit in `develop`"));
+  assert.ok(stdout.text().includes("flux/README.md (Rollback)"));
   assert.ok(stdout.text().includes("nothing was executed"));
 });
 

@@ -76,9 +76,9 @@ move. A restart-only change (`shell_commands.yaml`) is deferred while
 - Pause: set `SYNC_MODE=observe` (measure only) or `replicas: 0` in
   `manifests/deployment.yaml`, merge to `develop`, let Flux apply. Never
   `kubectl edit` the live Deployment: Flux reverts it.
-- Rollback an image: revert the `deploy/home-apps` commit that changed
-  `HA_CONFIG_SYNC_IMAGE`; Flux re-applies the previous digest and the previous
-  file set within 1–2 minutes. The agent and key on HAOS are unchanged.
+- Rollback: a revert commit in `develop`; emergency path with a pin
+  (`HA_CONFIG_SYNC_IMAGE`): [`../flux/README.md`](../flux/README.md#rollback).
+  The image carries the file set, so both return together. The agent and key on HAOS are unchanged.
 - Emergency manual delivery: copy the needed YAML through HA File
   Editor/Samba/SSH add-on and run Check configuration → Restart. The next
   cycle reasserts the repository state.

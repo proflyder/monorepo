@@ -354,10 +354,10 @@ export function rollbackPlanLines(unit) {
     lines.push(`  note: ${unit.rollbackNote}`);
   }
   if (unit.rollbackKind === "flux-pins") {
-    lines.push("  restores: the previous digest pinned in `deploy/home-apps`");
+    lines.push("  action: a revert commit in `develop` through a PR; Flux installs the new version.");
     lines.push(
-      "  action: revert the pins commit; Flux applies it within 1-2m " +
-        "(never `kubectl rollout undo`).",
+      "  emergency: pin the old digest by hand, see " +
+        "projects/home/kubernetes/flux/README.md (Rollback).",
     );
     return lines;
   }
@@ -408,7 +408,7 @@ export async function runRollback(argv, options = {}) {
     return 0;
   }
   if (unit.rollbackKind === "flux-pins") {
-    stdout.write("rollback: revert the deploy/home-apps pins commit; nothing was executed\n");
+    stdout.write("rollback: revert in develop; nothing was executed\n");
     return 0;
   }
   if (!rollbackCommand(unit)) {

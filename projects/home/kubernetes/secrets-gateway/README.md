@@ -66,8 +66,8 @@ Prerequisites: `mise run secrets:login` (operator token on the workstation) and
    stores the public key and device id, and sends a push. Delete the file
    afterwards.
 
-   Re-enrolling with a new code invalidates the old key as soon as it
-   succeeds. Revoke without the phone:
+   Creating a new code already removes the old device: until the new enrolment
+   succeeds no phone can confirm a step-up. Revoke without the phone:
 
    ```bash
    mise run admin:secrets-device-enroll -- --revoke
@@ -113,6 +113,6 @@ whether a phone is enrolled.
 - NetworkPolicy: ingress from Traefik, mcp-gateway and the node
   (port-forward); egress to OpenBao `:8200`, scheduler `:8098`, phone-push
   `:8095`, DNS `:53`. No internet.
-- Rollback: revert the `SECRETS_GATEWAY_IMAGE` pins commit or `flux suspend`
-  `app-secrets-gateway`. The device key stays in OpenBao; PVC
+- Rollback: a revert commit in `develop`; emergency path with a pin
+  (`SECRETS_GATEWAY_IMAGE`): [`../flux/README.md`](../flux/README.md#rollback). The device key stays in OpenBao; PVC
   `secrets-gateway-state` stays and Flux does not delete it.
