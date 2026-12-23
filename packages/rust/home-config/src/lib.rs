@@ -10,42 +10,54 @@ use thiserror::Error;
 pub enum ConfigError {
     #[error("{name}: {detail}")]
     Invalid { name: String, detail: String },
-    #[error("{name}: cannot read the secret file")]
-    SecretFile { name: String },
-    #[error("{name}: secret is empty")]
+    #[error("{name}_FILE: cannot read the secret file: {kind}")]
+    SecretFile {
+        name: String,
+        kind: std::io::ErrorKind,
+    },
+    #[error("{name}_FILE: secret is empty")]
     EmptySecret { name: String },
-    #[error("{name}: is required")]
+    #[error("{name} or {name}_FILE is required")]
     Missing { name: String },
 }
 
 pub fn secret_from_env(name: &str) -> Result<Secret, ConfigError> {
-    if let Some(path) = std::env::var_os(format!("{name}_FILE")) {
-        return secret_file(&path.to_string_lossy());
-    }
-    let Some(value) = std::env::var_os(name) else {
-        return Err(ConfigError::Missing {
-            name: name.to_owned(),
-        });
+    secret_from(
+        name,
+        &|key| std::env::var_os(key).map(|value| value.to_string_lossy().into_owned()),
+        &|path| std::fs::read(path),
+    )
+}
+
+pub fn secret_from(
+    name: &str,
+    getenv: &dyn Fn(&str) -> Option<String>,
+    read_file: &dyn Fn(&str) -> std::io::Result<Vec<u8>>,
+) -> Result<Secret, ConfigError> {
+    let set = |key: &str| {
+        getenv(key)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
     };
-    let value = value.to_string_lossy();
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
+    let Some(path) = set(&format!("{name}_FILE")) else {
+        return set(name)
+            .map(Secret::new)
+            .ok_or_else(|| ConfigError::Missing {
+                name: name.to_owned(),
+            });
+    };
+    let data = read_file(&path).map_err(|error| ConfigError::SecretFile {
+        name: name.to_owned(),
+        kind: error.kind(),
+    })?;
+    let text = String::from_utf8_lossy(&data);
+    let value = text.trim();
+    if value.is_empty() {
         return Err(ConfigError::EmptySecret {
             name: name.to_owned(),
         });
     }
-    Ok(Secret::new(trimmed))
-}
-
-pub fn secret_file(path: &str) -> Result<Secret, ConfigError> {
-    let name = path.to_owned();
-    let bytes = std::fs::read(path).map_err(|_| ConfigError::SecretFile { name: name.clone() })?;
-    let text = String::from_utf8_lossy(&bytes);
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Err(ConfigError::EmptySecret { name });
-    }
-    Ok(Secret::new(trimmed))
+    Ok(Secret::new(value))
 }
 
 pub fn parse_listen(value: &str) -> Result<SocketAddr, String> {
@@ -194,40 +206,86 @@ impl fmt::Display for LogLevel {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write as _;
-
     use super::*;
 
-    fn temp_file(contents: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "home-config-{}-{}.secret",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
-        let mut file = std::fs::File::create(&path).expect("create");
-        file.write_all(contents.as_bytes()).expect("write");
-        path
+    fn load(vars: &[(&str, &str)], file: std::io::Result<&str>) -> Result<Secret, ConfigError> {
+        let file = file.map_err(|error| error.kind());
+        secret_from(
+            "TOKEN",
+            &|key| {
+                vars.iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| (*value).to_owned())
+            },
+            &|path| {
+                assert_eq!(path, "/run/token");
+                file.map(|text| text.as_bytes().to_vec())
+                    .map_err(std::io::Error::from)
+            },
+        )
     }
 
     #[test]
-    fn secret_file_trims_and_rejects_empty() {
-        let path = temp_file("  hunter2\n");
-        let secret = secret_file(path.to_str().expect("path")).expect("secret");
-        assert_eq!(secret.expose(), "hunter2");
-        let _ = std::fs::remove_file(path);
+    fn a_mounted_file_wins_over_the_variable() {
+        let both = [("TOKEN", "from-env"), ("TOKEN_FILE", "/run/token")];
+        assert_eq!(
+            load(&both, Ok("  from-file\n")).expect("file").expose(),
+            "from-file"
+        );
+        assert_eq!(
+            load(&[("TOKEN", " from-env ")], Ok("unused"))
+                .expect("env")
+                .expose(),
+            "from-env"
+        );
+    }
 
-        let empty = temp_file(" \n");
+    #[test]
+    fn a_broken_file_never_falls_back_to_the_variable() {
+        let both = [("TOKEN", "from-env"), ("TOKEN_FILE", "/run/token")];
         assert!(matches!(
-            secret_file(empty.to_str().expect("path")),
+            load(&both, Ok(" \n")),
             Err(ConfigError::EmptySecret { .. })
         ));
-        let _ = std::fs::remove_file(empty);
+        let error = load(&both, Err(std::io::ErrorKind::PermissionDenied.into()))
+            .expect_err("unreadable file");
+        assert!(matches!(
+            error,
+            ConfigError::SecretFile {
+                kind: std::io::ErrorKind::PermissionDenied,
+                ..
+            }
+        ));
+        assert!(!error.to_string().contains("from-env"));
+    }
 
-        let error = secret_file("/definitely/not/a/secret").expect_err("missing file");
-        assert!(!format!("{error}").contains("hunter2"));
+    #[test]
+    fn blank_variables_count_as_unset() {
+        assert_eq!(
+            load(&[("TOKEN", "from-env"), ("TOKEN_FILE", " ")], Ok("unused"))
+                .expect("env")
+                .expose(),
+            "from-env"
+        );
+        for vars in [&[][..], &[("TOKEN", " ")][..]] {
+            assert!(matches!(
+                load(vars, Ok("unused")),
+                Err(ConfigError::Missing { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn the_process_environment_and_disk_are_the_default_source() {
+        let name = format!("HOME_CONFIG_TEST_{}", std::process::id());
+        let path = std::env::temp_dir().join(format!("{name}.secret"));
+        std::fs::write(&path, "from-disk\n").expect("write");
+        // SAFETY: the name is unique to this test, so no other test reads it.
+        unsafe { std::env::set_var(format!("{name}_FILE"), &path) };
+        let secret = secret_from_env(&name);
+        unsafe { std::env::remove_var(format!("{name}_FILE")) };
+        let _ = std::fs::remove_file(path);
+        assert_eq!(secret.expect("secret").expose(), "from-disk");
     }
 
     #[test]
@@ -273,47 +331,6 @@ mod tests {
         ] {
             assert!(parse_go_duration(text).is_err(), "{text:?} must fail");
         }
-    }
-
-    #[test]
-    fn a_mounted_file_wins_over_the_variable() {
-        let suffix = std::process::id();
-        let env_only = format!("HOME_CONFIG_TEST_ENV_ONLY_{suffix}");
-        let both = format!("HOME_CONFIG_TEST_BOTH_{suffix}");
-        let broken = format!("HOME_CONFIG_TEST_BROKEN_{suffix}");
-        let missing = format!("HOME_CONFIG_TEST_MISSING_{suffix}");
-        let path = temp_file("from-file\n");
-
-        // SAFETY: the names are unique per test, so no other test reads them.
-        unsafe {
-            for name in [&env_only, &both, &broken] {
-                std::env::set_var(name, "from-env");
-            }
-            std::env::set_var(format!("{both}_FILE"), &path);
-            std::env::set_var(format!("{broken}_FILE"), "/definitely/not/a/secret");
-        }
-
-        assert_eq!(
-            secret_from_env(&env_only).expect("env").expose(),
-            "from-env"
-        );
-        assert_eq!(secret_from_env(&both).expect("file").expose(), "from-file");
-        assert!(matches!(
-            secret_from_env(&broken),
-            Err(ConfigError::SecretFile { .. })
-        ));
-        assert!(matches!(
-            secret_from_env(&missing),
-            Err(ConfigError::Missing { .. })
-        ));
-
-        for name in [&env_only, &both, &broken] {
-            unsafe {
-                std::env::remove_var(name);
-                std::env::remove_var(format!("{name}_FILE"));
-            }
-        }
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]

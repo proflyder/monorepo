@@ -2,13 +2,6 @@
 
 Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` or `db64ffd4`; line numbers move, check them first.
 
-## DOC1-03. `home-config` prefers the direct variable, while its documentation promises that the file wins
-
-- P2, bug, size S
-- Where: `solutions/scheduler/crates/scheduler/src/config.rs:260`, `solutions/intercom/crates/intercom/src/config.rs:280`, `solutions/ha-bridge/crates/ha-bridge/src/config.rs:243`, `solutions/wakegrant/README.md:62`
-- Problem: `secret_from_env` now reads `NAME_FILE` first, so the crate and its README agree. Scheduler and intercom still have their own loaders that take the env value first, ha-bridge has its own file-first copy, and the wakegrant README still says that the direct value wins.
-- Fix: Move the three loaders to `secret_from_env` and correct the wakegrant README. S.
-
 ## DOC1-04. The wake word guide builds Pulsar with the version `v0.6`, which the updater treats as unknown
 
 - P2, docs, size S

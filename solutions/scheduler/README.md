@@ -401,7 +401,7 @@ schedule `kind`), `notifications` (history change) or `access` (token change);
 history); `originDeviceId` comes from the request's `Home-Device-Id` and that
 device gets no push. Delivery errors are only logged and never affect the RPC.
 
-The token is required; `SCHEDULER_TOKEN` wins over `SCHEDULER_TOKEN_FILE`. The
+The token is required; `SCHEDULER_TOKEN_FILE` wins over `SCHEDULER_TOKEN`. The
 timezone is never read from env; it comes in the `Time-Zone` header.
 `-healthcheck` and `-status` read the token from the file and never put it in
 argv. IANA tzdata is built into the binary for minimal hosts.
