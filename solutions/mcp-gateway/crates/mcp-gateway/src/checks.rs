@@ -360,19 +360,41 @@ mod tests {
 
     #[tokio::test]
     async fn tcp_and_template_checks_run() {
-        let app = Router::new()
-            .route("/api/template", axum::routing::post(|| async { "1.2.3" }))
-            .route("/api/states", get(|| async { "[]" }));
+        let app = Router::new().route(
+            "/api/template",
+            axum::routing::post(
+                |headers: http::HeaderMap,
+                 axum::Json(body): axum::Json<serde_json::Value>| async move {
+                    assert_eq!(headers["authorization"], "Bearer token");
+                    assert_eq!(body["template"], "{{ version }}");
+                    " 1.2.3\n"
+                },
+            ),
+        );
         let base = serve(app).await;
         let runner = Runner::new(&base, "token").expect("runner");
-        let tcp = Check {
-            check_type: catalog::CHECK_TCP.to_owned(),
-            host: "192.0.2.1".to_owned(),
-            port: 9,
+        let template = Check {
+            check_type: catalog::CHECK_HA_TEMPLATE.to_owned(),
+            template: "{{ version }}".to_owned(),
             ..Check::default()
         };
-        let result = runner.run("svc", &tcp, soon()).await;
-        assert!(!result.ok);
-        assert!(!result.error.is_empty());
+        let result = runner.run("ha", &template, soon()).await;
+        assert!(result.ok, "{}", result.error);
+        assert_eq!(result.value, "1.2.3");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let tcp = Check {
+            check_type: catalog::CHECK_TCP.to_owned(),
+            host: "127.0.0.1".to_owned(),
+            port: listener.local_addr().expect("address").port().into(),
+            ..Check::default()
+        };
+        assert!(runner.run("svc", &tcp, soon()).await.ok);
+        drop(listener);
+        let closed = runner.run("svc", &tcp, soon()).await;
+        assert!(!closed.ok);
+        assert!(!closed.error.is_empty());
     }
 }
