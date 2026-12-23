@@ -234,9 +234,7 @@ impl Controller {
                 let seq = self.session.start_announce();
                 self.settle_audio();
                 self.update_ui();
-                self.set_announce_speech(true);
-                let id = self.deps.player.play(Channel::Announce, vec![url]);
-                self.pending.insert(id, Pending::MediaAnnounce { seq });
+                self.play_announce(vec![url], Pending::MediaAnnounce { seq });
             } else {
                 if let Some(ss) = &self.deps.sendspin {
                     ss.yield_to_local();

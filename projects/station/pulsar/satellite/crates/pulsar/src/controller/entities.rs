@@ -734,9 +734,9 @@ impl Controller {
             .map_or("", |r| r.version().as_str())
     }
 
-    fn idle_for_update(&self) -> bool {
+    pub(super) fn idle_for_update(&self) -> bool {
         logic::idle_for_update(
-            self.session.phase(),
+            self.phase(),
             self.session.announcing(),
             self.timers_ha.ringing(),
             self.deps.player.state(Channel::Music),
@@ -789,6 +789,7 @@ impl Controller {
             self.install_failed();
             return;
         }
+        self.replaced_attempt = previous;
         self.entity.update_installing = true;
         self.deps.display.clock.set_updating(true);
         self.entity.update_progress = 0.0;
@@ -851,7 +852,7 @@ impl Controller {
                     Err(err) => {
                         error!("update to {version} failed: {err}");
                         if !err.fatal() {
-                            self.st.update_attempt.clear();
+                            self.st.update_attempt = std::mem::take(&mut self.replaced_attempt);
                             let _ = self.persist_now();
                         }
                         self.install_failed();

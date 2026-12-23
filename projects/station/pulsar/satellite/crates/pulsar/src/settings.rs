@@ -1,12 +1,12 @@
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::Write as _;
+use std::io::{ErrorKind, Write as _};
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 
 use pulsar_core::Timers;
 use pulsar_core::fmt::{g6, parse_f32_prefix};
-use tracing::warn;
+use tracing::{error, warn};
 
 pub const SAVE_DELAY_MS: u64 = 1000;
 
@@ -168,11 +168,9 @@ impl Settings {
         true
     }
 
-    pub fn load(&mut self, path: &Path) -> bool {
-        std::fs::read(path).is_ok_and(|text| {
-            self.parse(&text);
-            true
-        })
+    pub fn load(&mut self, path: &Path) -> std::io::Result<()> {
+        self.parse(&std::fs::read(path)?);
+        Ok(())
     }
 
     pub fn parse(&mut self, text: &[u8]) {
@@ -346,6 +344,7 @@ impl Settings {
 pub struct Store {
     path: PathBuf,
     values: Settings,
+    unread: bool,
     dirty: bool,
     timer: Timers<()>,
 }
@@ -353,10 +352,18 @@ pub struct Store {
 impl Store {
     pub fn load(path: PathBuf) -> Self {
         let mut values = Settings::default();
-        values.load(&path);
+        let unread = match values.load(&path) {
+            Ok(()) => false,
+            Err(e) if e.kind() == ErrorKind::NotFound => false,
+            Err(e) => {
+                error!("cannot read {}, using the defaults: {e}", path.display());
+                true
+            }
+        };
         Self {
             path,
             values,
+            unread,
             dirty: false,
             timer: Timers::new(),
         }
@@ -367,9 +374,19 @@ impl Store {
         Self {
             path,
             values,
+            unread: false,
             dirty: false,
             timer: Timers::new(),
         }
+    }
+
+    fn set_unread_file_aside(&mut self) {
+        let aside = self.path.with_extension("conf.unread");
+        match std::fs::rename(&self.path, &aside) {
+            Ok(()) => warn!("the unread settings are kept in {}", aside.display()),
+            Err(e) => warn!("cannot keep the unread settings: {e}"),
+        }
+        self.unread = false;
     }
 
     pub fn changed(&mut self) {
@@ -380,6 +397,9 @@ impl Store {
     #[must_use = "a write that must be on disk has to check it"]
     pub fn write_now(&mut self) -> bool {
         self.timer.cancel(());
+        if self.unread {
+            self.set_unread_file_aside();
+        }
         self.dirty = !self.values.save(&self.path);
         !self.dirty
     }

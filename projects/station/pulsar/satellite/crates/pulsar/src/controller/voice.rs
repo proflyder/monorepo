@@ -23,7 +23,7 @@ impl Controller {
     }
 
     pub(super) fn play_announce(&mut self, urls: Vec<String>, done: Pending) {
-        let speech = matches!(done, Pending::Tts { .. } | Pending::Announce { .. });
+        let speech = !matches!(done, Pending::Earcon { .. } | Pending::Ring);
         self.set_announce_speech(speech);
         pulsar_metrics::playback_started(done.playback_kind());
         let id = self.deps.player.play(Channel::Announce, urls);
@@ -868,7 +868,7 @@ impl Controller {
             || bluetooth_action.is_some()
             || (matches!(c, VoiceCommand::Louder | VoiceCommand::Quieter)
                 && self.bluetooth_playback().is_some());
-        if !logic::command_allowed(c, false, false, sounding, owns_music) {
+        if !logic::command_allowed(c, sounding, owns_music) {
             info!("voice command '{word}' ignored: not for this station");
             return;
         }

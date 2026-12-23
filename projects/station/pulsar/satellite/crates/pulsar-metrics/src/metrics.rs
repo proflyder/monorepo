@@ -454,7 +454,7 @@ impl Metrics {
         self.wake_threshold.set(threshold);
     }
 
-    pub(crate) fn render(&self, sample: &SystemSample) -> String {
+    pub fn render(&self, sample: &SystemSample) -> String {
         crate::render::render(self, sample)
     }
 }

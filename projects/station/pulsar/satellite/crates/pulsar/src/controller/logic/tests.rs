@@ -211,6 +211,7 @@ fn stt_stop_words() {
         "Алиса—стоп",
         "Яндекс – «стоп».",
         "Алиса, стоп, стоп",
+        "Рикардо, стоп",
     ] {
         assert!(stt_stop(text), "{text:?}");
     }
@@ -326,33 +327,12 @@ fn music_ownership() {
 fn command_permission() {
     use VoiceCommand::*;
     for c in [Stop, Pause, Resume, Louder, Quieter, Next, Prev] {
-        assert!(
-            command_allowed(c, true, false, false, false),
-            "{c:?} after the wake word"
-        );
-        assert!(
-            command_allowed(c, false, false, false, true),
-            "{c:?} with own music"
-        );
+        assert!(command_allowed(c, false, true), "{c:?} with own music");
+        assert_eq!(command_allowed(c, false, false), c == Stop, "{c:?} silent");
         assert_eq!(
-            command_allowed(c, false, false, false, false),
-            c == Stop,
-            "{c:?} silent"
-        );
-        assert_eq!(
-            command_allowed(c, false, false, true, false),
+            command_allowed(c, true, false),
             matches!(c, Stop | Louder | Quieter),
             "{c:?} sounding"
-        );
-        assert_eq!(
-            command_allowed(c, false, true, true, true),
-            c == Stop,
-            "{c:?} in a dialog"
-        );
-        assert_eq!(
-            command_allowed(c, false, true, false, false),
-            c == Stop,
-            "{c:?} in a silent dialog"
         );
     }
 }
@@ -444,7 +424,7 @@ fn idle_and_auto_update() {
         false,
         false
     ));
-    assert!(idle(
+    assert!(!idle(
         Phase::Idle,
         false,
         false,

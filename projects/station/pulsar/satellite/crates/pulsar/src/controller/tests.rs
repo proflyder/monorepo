@@ -10,15 +10,15 @@ use pulsar_bt::{BtAction, BtEvent, BtState, Playback};
 use pulsar_clock::{ClockFace, ClockMusicStyle};
 use pulsar_core::{MusicFrame, UiState};
 use pulsar_esphome::{
-    AnnounceRequest, ApiEvent, BinarySensorId, ButtonId, EventId, LightState, MediaState, NumberId,
-    SelectId, SensorId, SwitchId, TextId, TextSensorId, TimerEvent, TimerInfo, UpdateState,
-    VaEvent,
+    AnnounceRequest, ApiEvent, BinarySensorId, ButtonId, EventId, LightState, MediaCommandRequest,
+    MediaState, NumberId, SelectId, SensorId, SwitchId, TextId, TextSensorId, TimerEvent,
+    TimerInfo, UpdateCommand, UpdateState, VaEvent,
 };
 use pulsar_hw::{CaseColor, Effect, MusicStyle, Rgb, VoiceColor};
 use pulsar_media::{Channel, PlayId, PlayState};
 use pulsar_metrics::{EndedBy, PipelineResult, RunKind};
 use pulsar_sendspin::Transport;
-use pulsar_update::{Release, RequestId};
+use pulsar_update::{Release, RequestId, UpdateError, UpdateEvent, Version};
 use tokio::sync::mpsc::unbounded_channel;
 
 use super::listening::RunStart;
@@ -505,6 +505,8 @@ impl Clock for FakeClock {
     }
 }
 
+const INSTALL: RequestId = RequestId(7);
+
 struct FakeUpdater {
     rec: Rc<Rec>,
 }
@@ -524,7 +526,7 @@ impl Updater for FakeUpdater {
             release.version(),
             binary.display()
         ));
-        None
+        Some(INSTALL)
     }
 
     fn add_extra_asset(&self, name: &str, path: PathBuf) {
@@ -836,6 +838,108 @@ async fn stable_run_keeps_the_marker_of_another_release() {
     f.c.st.update_attempt = "v9.9.9".into();
     run_for(&mut f, Duration::from_secs(400)).await;
     assert_eq!(f.c.st.update_attempt, "v9.9.9");
+}
+
+fn checked_release(version: &str) -> UpdateEvent {
+    let version = Version::parse(version).unwrap();
+    UpdateEvent::Checked {
+        id: RequestId(1),
+        result: Ok(Release::new(
+            version,
+            String::new(),
+            String::new(),
+            Vec::new(),
+        )),
+    }
+}
+
+fn installs(f: &Fixture) -> usize {
+    let calls = f.calls();
+    calls
+        .iter()
+        .filter(|c| c.starts_with("updater.install"))
+        .count()
+}
+
+#[tokio::test]
+async fn an_automatic_update_waits_for_the_end_of_a_call() {
+    let mut f = controller();
+    assert!(f.c.idle_for_update());
+    f.c.call_active = true;
+    assert!(!f.c.idle_for_update());
+}
+
+#[tokio::test]
+async fn a_failed_install_puts_back_the_mark_of_a_rolled_back_release() {
+    for mark in ["v99.0.0", "v98.0.0", ""] {
+        let mut f = controller_after_update(mark);
+        f.c.on_updater(checked_release("v99.0.0"));
+        f.c.on_api(ApiEvent::Update(UpdateCommand::Install));
+        assert_eq!(installs(&f), 1);
+        assert_eq!(f.c.st.update_attempt, "v99.0.0");
+        f.c.on_updater(UpdateEvent::Installed {
+            id: INSTALL,
+            result: Err(UpdateError::Retry("connection reset".into())),
+        });
+        assert_eq!(f.c.st.update_attempt, mark);
+    }
+}
+
+#[tokio::test]
+async fn an_install_cut_short_by_the_exit_puts_back_the_mark() {
+    let mut f = controller_after_update("v99.0.0");
+    f.c.on_updater(checked_release("v99.0.0"));
+    f.c.on_api(ApiEvent::Update(UpdateCommand::Install));
+    f.c.settle_interrupted_update();
+    assert_eq!(f.c.st.update_attempt, "v99.0.0");
+}
+
+#[tokio::test]
+async fn a_media_announcement_counts_as_started() {
+    let started = || {
+        let text =
+            pulsar_metrics::global().render(&pulsar_metrics::system::SystemSample::default());
+        let line = text
+            .lines()
+            .find(|l| {
+                l.starts_with("pulsar_playback_started_total") && l.contains("media_announce")
+            })
+            .unwrap()
+            .to_owned();
+        line.rsplit(' ').next().unwrap().parse::<u64>().unwrap()
+    };
+    let before = started();
+    let mut f = controller();
+    f.c.on_api(ApiEvent::MediaCommand(MediaCommandRequest {
+        command: None,
+        volume: None,
+        media_url: Some("http://192.0.2.1/a.mp3".into()),
+        announcement: Some(true),
+    }));
+    assert!(started() > before);
+}
+
+#[tokio::test]
+async fn a_timer_rings_when_home_assistant_never_reports_its_end() {
+    let mut f = controller();
+    let info = TimerInfo {
+        event: TimerEvent::Started,
+        id: "a".into(),
+        name: "tea".into(),
+        total_seconds: 10,
+        seconds_left: 10,
+        is_active: true,
+    };
+    let past = pulsar_core::now_ms() - 60_000;
+    f.c.timers_ha.on_event(info.clone(), past);
+    f.c.on_timer(Tk::TimerTick);
+    assert!(f.c.timers_ha.ringing());
+    f.c.stop_timer_ring();
+    f.c.on_api(ApiEvent::Timer(TimerInfo {
+        event: TimerEvent::Finished,
+        ..info
+    }));
+    assert!(!f.c.timers_ha.ringing());
 }
 
 #[tokio::test]

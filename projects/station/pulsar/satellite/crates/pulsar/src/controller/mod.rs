@@ -244,6 +244,7 @@ pub struct Controller {
     pending_check: Option<pulsar_update::RequestId>,
     install_id: Option<pulsar_update::RequestId>,
     install_version: String,
+    replaced_attempt: String,
     sendspin_pairing_prompt: bool,
     run_metric: Option<RunMetric>,
     observe_stage: fn(pulsar_metrics::AssistantStage, f64),
@@ -376,6 +377,7 @@ impl Controller {
             pending_check: None,
             install_id: None,
             install_version: String::new(),
+            replaced_attempt: String::new(),
             sendspin_pairing_prompt: false,
             call_active: false,
             call_paused: None,
@@ -579,7 +581,7 @@ impl Controller {
                 "update to {}: cut short by the exit, not installed",
                 self.install_version
             );
-            self.st.update_attempt.clear();
+            self.st.update_attempt = std::mem::take(&mut self.replaced_attempt);
             self.persist();
         }
     }

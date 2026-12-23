@@ -238,27 +238,29 @@ pub fn command_of(word: &str) -> Option<VoiceCommand> {
     })
 }
 
-pub fn stt_stop(text: &str) -> bool {
-    let text = text.to_lowercase();
+fn phrase_after_name(text: &str) -> Vec<String> {
     let sep = |c: char| {
         c.is_whitespace()
             || c.is_ascii_punctuation()
             || matches!(c, '«' | '»' | '\u{2010}'..='\u{2027}' | '‹' | '›')
     };
+    let text = text.to_lowercase();
     let mut words = text.split(sep).filter(|w| !w.is_empty()).peekable();
-    words.next_if(|w| matches!(*w, "алиса" | "яндекс"));
-    words.peek().is_some() && words.all(|w| command_of(w) == Some(VoiceCommand::Stop))
+    words.next_if(|w| matches!(*w, "алиса" | "яндекс" | "рикардо"));
+    words.map(str::to_owned).collect()
+}
+
+pub fn stt_stop(text: &str) -> bool {
+    let words = phrase_after_name(text);
+    !words.is_empty()
+        && words
+            .iter()
+            .all(|w| command_of(w) == Some(VoiceCommand::Stop))
 }
 
 pub fn stt_bluetooth(text: &str) -> Option<bool> {
-    let text = text.to_lowercase();
-    let sep = |c: char| {
-        c.is_whitespace()
-            || c.is_ascii_punctuation()
-            || matches!(c, '«' | '»' | '\u{2010}'..='\u{2027}' | '‹' | '›')
-    };
-    let mut words = text.split(sep).filter(|w| !w.is_empty()).peekable();
-    words.next_if(|w| matches!(*w, "алиса" | "яндекс" | "рикардо"));
+    let words = phrase_after_name(text);
+    let mut words = words.iter().map(String::as_str);
     let on = match words.next()? {
         "включи" | "включить" => true,
         "выключи" | "выключить" | "отключи" | "отключить" => false,
@@ -303,19 +305,7 @@ pub fn owns_music(
         || (sendspin_connected && recent(sendspin_ended_since))
 }
 
-pub fn command_allowed(
-    c: VoiceCommand,
-    wake: bool,
-    in_dialog: bool,
-    sounding: bool,
-    owns_music: bool,
-) -> bool {
-    if wake {
-        return true;
-    }
-    if in_dialog {
-        return c == VoiceCommand::Stop;
-    }
+pub fn command_allowed(c: VoiceCommand, sounding: bool, owns_music: bool) -> bool {
     match c {
         VoiceCommand::Stop => true,
         VoiceCommand::Louder | VoiceCommand::Quieter => sounding || owns_music,
@@ -416,7 +406,7 @@ pub fn idle_for_update(
     phase == Phase::Idle
         && !announcing
         && !timer_ringing
-        && music != PlayState::Playing
+        && !matches!(music, PlayState::Playing | PlayState::Loading)
         && !sendspin_streaming
         && !bluetooth_playing
         && !zigbee_flashing
