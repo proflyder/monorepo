@@ -4,26 +4,18 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 ## DOC1-01. The documented app rollback is undone by image automation within about 10 minutes
 
-- P2, docs, size M
-- Where: `docs/OPERATIONS.md:201`, `docs/KUBERNETES-OPERATIONS.md:97`, `docs/GIT.md:128`, `docs/STATE.md:103`, `docs/DECISIONS.md:59`, `docs/DECISIONS.md:241`, `platform/ci/units.mjs:211`, `platform/mise-tasks/lib/ops.mjs:356`
-- Problem: These places tell the operator to revert the pins commit in `deploy/home-apps`, some with a suspend and resume of the app Kustomization. `ImageUpdateAutomation/home-app-pins` scans that branch every 10 minutes and writes the newest tag back, so the broken image returns (at once after `resume` if the scan already ran). `mise run rollback <unit>` prints the same incomplete plan during an incident.
-- Fix: Make "revert commit in `develop`" the only normal rollback. Describe the emergency path once, in `flux/README.md`, with the automation suspended first; link to it from the docs and correct the text in `units.mjs` and `ops.mjs`. M.
-- Also reported as: INF1-16
-
-## DOC1-02. The emergency freeze commands do not exist: `kubectl suspend` and `kubectl resume`
-
 - P2, docs, size S
-- Where: `docs/KUBERNETES-OPERATIONS.md:44`, `docs/KUBERNETES-OPERATIONS.md:45`, `projects/home/kubernetes/flux/README.md:189`, `projects/home/kubernetes/flux/README.md:190`, `projects/home/kubernetes/mcp-gateway/README.md:104`
-- Problem: kubectl has no `suspend` or `resume` command, so the documented freeze fails when it is needed. The alternative in the other docs, `flux suspend`, needs the `flux` CLI, which `mise.toml` does not install.
-- Fix: Add the `flux` CLI to `mise.toml` with a task that uses the same kubeconfig and tunnel as `mise run kubectl`, or document `kubectl patch ... --type=merge -p '{"spec":{"suspend":true}}'`. S.
-- Also reported as: INF1-17
+- Where: `platform/ci/units.mjs:211`, `platform/mise-tasks/lib/ops.mjs:356`
+- Problem: `mise run rollback <unit>` tells the operator to revert the pins commit in `deploy/home-apps`. `ImageUpdateAutomation/home-app-pins` writes the newest tag back within 10 minutes. The documents are corrected; these two texts are not.
+- Fix: Name "revert commit in `develop`" as the rollback and link to `projects/home/kubernetes/flux/README.md` (Rollback) for the emergency path. S.
+- Also reported as: INF1-16
 
 ## DOC1-03. `home-config` prefers the direct variable, while its documentation promises that the file wins
 
-- P2, bug, size M
-- Where: `packages/rust/home-config/src/lib.rs:21`, `packages/rust/README.md:44`, `solutions/scheduler/crates/scheduler/src/config.rs:260`, `solutions/intercom/crates/intercom/src/config.rs:280`, `solutions/ha-bridge/crates/ha-bridge/src/config.rs:243`
-- Problem: The README says a set `NAME_FILE` is authoritative, so a stale env value never replaces a mounted Secret. `secret_from_env` does the opposite: with both `NAME` and `NAME_FILE` set it returns `NAME` and never reads the file. Precedence also differs between services: wakegrant, scheduler and intercom use the env value first, ha-bridge the file first.
-- Fix: Make file-first the only behaviour of `secret_from_env`, delete `SecretPriority` and the two extra functions, and move the hand-written loaders of scheduler, intercom and ha-bridge to it. M.
+- P2, bug, size S
+- Where: `solutions/scheduler/crates/scheduler/src/config.rs:260`, `solutions/intercom/crates/intercom/src/config.rs:280`, `solutions/ha-bridge/crates/ha-bridge/src/config.rs:243`, `solutions/wakegrant/README.md:62`
+- Problem: `secret_from_env` now reads `NAME_FILE` first, so the crate and its README agree. Scheduler and intercom still have their own loaders that take the env value first, ha-bridge has its own file-first copy, and the wakegrant README still says that the direct value wins.
+- Fix: Move the three loaders to `secret_from_env` and correct the wakegrant README. S.
 
 ## DOC1-04. The wake word guide builds Pulsar with the version `v0.6`, which the updater treats as unknown
 

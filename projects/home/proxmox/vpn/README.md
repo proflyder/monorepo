@@ -105,7 +105,9 @@ python3 projects/home/proxmox/vpn/vpncerts.py list
 
 `issue` writes `secrets/home/vpn/clients/<user>-<device>.p12`, `.legacy.p12`
 (for clients that reject AES-256/SHA-256) and `.password`. `revoke` updates
-the CRL on the CT, runs `ocserv --test-config` and reloads. CI certificates:
+the CRL on the CT, runs `ocserv --test-config` and reloads. Repeat it with `--pve`
+if the push failed or `--pve` was missing: an already revoked certificate is
+pushed again. CI certificates:
 `issue ci --device pulsar --groups ci` and `issue ci --device android --groups
 ci` (also in OpenBao `secret/infra/vpn/clients/*`, see `docs/SECRETS.md`).
 
@@ -117,7 +119,8 @@ the group (`lan`/`full`) in the profile once.
 Nobody edits peers by hand; the scheduler (`vpn_peers`) is the source of
 truth. The app sends its public key to `POST /v1/vpn/profile` and the scheduler
 assigns an address. Every 30 s `wg-peer-sync` reads `GET /v1/vpn/peers` with a
-separate read-only bearer and applies `wg syncconf` without dropping sessions.
+separate read-only bearer and applies `wg syncconf` without dropping sessions; it
+does so on every run, so a failed apply is repeated.
 An invalid response (bad key, not `/32`, duplicates, HTTP error) is discarded
 and the last valid `/etc/wireguard/peers.json` stays, so a scheduler outage
 does not disconnect phones. Revoke with `POST /v1/vpn/profile/remove`; the

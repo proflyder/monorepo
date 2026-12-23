@@ -13,6 +13,7 @@ class FakeBw(s.Bw):
     def __init__(self):
         self.folders, self.items, self.calls, self.files = [], {}, [], {}
         self.seq = 0
+        self.broken = False
 
     def _id(self):
         self.seq += 1
@@ -35,6 +36,8 @@ class FakeBw(s.Bw):
         if cmd == ("create", "item"):
             item = dict(body, id=self._id(), attachments=[]); self.items[item["id"]] = item
             return json.dumps(item)
+        if cmd == ("get", "item"):
+            return json.dumps(self.items[args[2]])
         if cmd == ("edit", "item"):
             item = dict(body, id=args[2]); self.items[args[2]] = item
             return json.dumps(item)
@@ -43,6 +46,8 @@ class FakeBw(s.Bw):
             item["attachments"] = [a for a in item["attachments"] if a["id"] != args[2]]
             return ""
         if cmd == ("create", "attachment"):
+            if self.broken:
+                raise s.BwError("upload failed")
             path = pathlib.Path(args[3])
             item = self.items[args[5]]
             self.files[(args[5], path.name)] = path.read_text()
@@ -103,6 +108,52 @@ class Sync(unittest.TestCase):
         self.assertEqual(len(self.bw.items), before)
         big = next(i for i in self.bw.items.values() if i["name"] == "openbao:k8s/app/big")
         self.assertEqual(len(big["attachments"]), 1)
+
+    def test_a_failed_upload_is_repeated_on_the_next_run(self):
+        self.run_sync()
+        changed = json.loads(json.dumps(SNAPSHOT))
+        changed["k8s/app/big"]["blob"] = "c" * (s.FIELD_LIMIT + 5)
+        self.bw.broken = True
+        with self.assertRaises(s.BwError):
+            self.run_sync(changed)
+        self.bw.broken = False
+        self.assertEqual(self.run_sync(changed)["updated"], 1)
+        big = next(i for i in self.bw.items.values() if i["name"] == "openbao:k8s/app/big")
+        self.assertEqual([a["fileName"] for a in big["attachments"]], ["blob.txt"])
+        self.assertEqual(self.bw.files[(big["id"], "blob.txt")], "c" * (s.FIELD_LIMIT + 5))
+        self.assertEqual(self.run_sync(changed)["unchanged"], 3)
+
+    def test_an_item_that_lost_its_attachment_is_repaired(self):
+        self.run_sync()
+        big = next(i for i in self.bw.items.values() if i["name"] == "openbao:k8s/app/big")
+        big["attachments"] = []
+        self.assertEqual(self.run_sync()["updated"], 1)
+        self.assertEqual(self.run_sync()["unchanged"], 3)
+
+    def test_bootstrap_keeps_values_whose_file_is_missing(self):
+        init = json.dumps({"recovery_keys_b64": ["r1", "r2"], "pad": "x" * s.FIELD_LIMIT})
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp) / "openbao"
+            base.mkdir()
+            (base / "operator.token").write_text("old")
+            (base / "seal.key").write_bytes(b"\x00" * 32)
+            (base / "init.json").write_text(init)
+
+            def run():
+                boot = s.bootstrap(pathlib.Path(tmp), "https://vault.example.test")
+                return s.sync(self.bw, [boot], False, log=self.log.append)
+
+            self.assertEqual(run()["created"], 1)
+            (base / "init.json").unlink()
+            (base / "operator.token").write_text("new")
+            self.assertEqual(run()["updated"], 1)
+            self.assertEqual(run()["unchanged"], 1)
+        item = next(iter(self.bw.items.values()))
+        fields = {f["name"]: f["value"] for f in item["fields"]}
+        self.assertEqual(fields["recovery_key_2_b64"], "r2")
+        self.assertEqual(fields["operator_token"], "new")
+        self.assertEqual(len(item["fields"]), len(fields))
+        self.assertEqual([a["fileName"] for a in item["attachments"]], ["init_json.txt"])
 
     def test_removed_path_is_reported_not_deleted(self):
         self.run_sync()

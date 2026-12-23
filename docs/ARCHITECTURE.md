@@ -158,8 +158,8 @@ branch <type>/<name> → PR → ci.yml (wrapper) → _ci.yml (units.mjs, reusabl
   never joins the VPN, reads OpenBao or calls kubectl/helm. Roll back with a
   revert commit in `develop` (a new version with the old code), not
   `kubectl rollout undo`. A hand edit of a pin in `deploy/home-apps` is
-  overwritten by image automation on the next scan; `flux suspend` is the
-  emergency freeze.
+  overwritten by image automation on the next scan; the emergency freeze is in
+  `projects/home/kubernetes/flux/README.md` (Rollback).
 - `deploy-home` has only `plan`, `images` (`_unit-publish.yml`), `native`
   (`_native.yml`) plus `native-publish` (`_native-publish.yml`), `notify-flux`
   and `warm-*`. The manual `deploy-services.yml` (on `develop` only) calls the

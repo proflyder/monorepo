@@ -115,6 +115,11 @@ by `host,paths` by default, which would make each snapshot its own group and
 keep all of them; grouping by `host,tags` (`offsite,home`) applies the policy
 across runs. Snapshots from before this change are covered too.
 
+A run first removes `offsite-*` directories left by a killed run and calls
+`restic unlock`, which removes only stale locks. SIGTERM (the unit's
+`TimeoutStartSec`) ends the run as a failure with cleanup and metrics; one restic
+command may take at most 100 minutes, less than the unit's 2 hours.
+
 ## Restore on a fresh machine
 
 The offsite copy is useless without the restic password. Keep it outside the

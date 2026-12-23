@@ -42,10 +42,12 @@ spec:
               value=$(BAO_TOKEN="$token" bao kv get -field=probe secret/k8s/test)
               test "$value" = "ok-k8s"
               echo "read secret/k8s/test: ok"
-              if BAO_TOKEN="$token" bao kv get secret/ci/test >/dev/null 2>&1; then
-                echo "unexpected read of secret/ci/test" >&2
-                exit 1
-              fi
+              for path in secret/ci/test secret/infra/test; do
+                if BAO_TOKEN="$token" bao kv get "$path" >/dev/null 2>&1; then
+                  echo "unexpected read of $path" >&2
+                  exit 1
+                fi
+              done
               echo "denied outside secret/k8s/*: ok"
               if BAO_TOKEN="$token" bao kv put secret/k8s/write-probe probe=x >/dev/null 2>&1; then
                 echo "unexpected write to secret/k8s" >&2

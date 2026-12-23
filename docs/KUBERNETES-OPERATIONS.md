@@ -41,11 +41,12 @@ manual `kubectl apply` of a Flux object gets overwritten.
 mise run kubectl -- get kustomizations,helmreleases,gitrepositories -A
 mise run kubectl -- -n flux-system annotate kustomization flux-system \
   reconcile.fluxcd.io/requestedAt="$(date +%s)" --overwrite
-mise run kubectl -- -n flux-system suspend kustomization/<name>
-mise run kubectl -- -n flux-system resume kustomization/<name>
+mise run kubectl -- -n flux-system patch kustomization/<name> \
+  --type=merge -p '{"spec":{"suspend":true}}'
 ```
 
-Bootstrap, `flux-settings` keys and secrets:
+The last command freezes a unit; `"suspend":false` resumes it. Bootstrap,
+rollback, `flux-settings` keys and secrets:
 `projects/home/kubernetes/flux/README.md`.
 
 ## Runtime chart: storage and workloads
@@ -94,8 +95,7 @@ Unit `voice-runtime` (Bazel images `voice-proxy`, `health-exporter`,
    `ha-bridge-ha`.
 4. `remediation.strategy: rollback` restores the previous revision on failure.
 
-Rollback: revert the pins or the PR (plan: `mise run rollback voice-runtime
---dry-run`). Emergency path: `mise run helm -- -n home-assistant rollback
+Rollback: revert the PR in `develop`. Emergency path: `mise run helm -- -n home-assistant rollback
 runtime <revision>`.
 
 ## Observability
@@ -140,6 +140,6 @@ has not been done yet.
 ## Limits
 
 - One node, no HA control plane, no distributed storage.
-- The dead-man switch (`solutions/heartbeat`) only reports total Alertmanager
-  silence.
+- The dead-man switch (`solutions/heartbeat`) only reports that alerts do not
+  arrive (Alertmanager is silent or cannot deliver to the app chat), not why.
 - No full latency instrumentation of the voice pipeline.

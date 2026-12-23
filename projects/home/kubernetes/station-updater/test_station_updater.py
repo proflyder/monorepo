@@ -159,11 +159,103 @@ class Flow(unittest.TestCase):
         self.assertIn("v0.5.11", u.failed)
         self.assertEqual(u.tick("t"), "failed-before")
 
-    def test_offer_timeout_fails(self):
+    def test_a_release_that_is_not_offered_yet_is_tried_again(self):
         ha = FakeHa(offered="v0.5.10")
         u = updater(ha, FakeKube("v0.5.11"))
-        self.assertEqual(u.tick("t"), "failed")
+        self.assertEqual(u.tick("t"), "unfinished")
         self.assertFalse([c for c in ha.calls if c[1] == "install"])
+        self.assertEqual(u.failed, set())
+        ha.offered = "v0.5.11"
+        ha.on_install = lambda fake: setattr(fake, "installed", "v0.5.11")
+        self.assertEqual(u.tick("t"), "installed")
+
+    def test_a_station_that_keeps_the_old_version_is_failed(self):
+        u = updater(FakeHa(offered="v0.5.11"), FakeKube("v0.5.11"))
+        self.assertEqual(u.tick("t"), "failed")
+        self.assertEqual(u.failed, {"v0.5.11"})
+
+    def test_an_unavailable_station_after_the_install_is_failed(self):
+        ha = FakeHa(offered="v0.5.11")
+        ha.on_install = lambda fake: fake.__dict__.update(installed="v0.5.11", unavailable=True)
+        u = updater(ha, FakeKube("v0.5.11"))
+        self.assertEqual(u.tick("t"), "failed")
+
+    def outage(self, installed_during, until):
+        ha = FakeHa(offered="v0.5.11")
+        u = updater(ha, FakeKube("v0.5.11"))
+        original = ha.state
+        window = {}
+
+        def install(fake):
+            fake.installed = installed_during
+            window["start"] = u.clock()
+
+        def state(entity):
+            if "start" in window and window["start"] + 2 <= u.clock() < window["start"] + until:
+                raise su.UpdateError("Home Assistant is away")
+            return original(entity)
+
+        ha.on_install = install
+        ha.state = state
+        return ha, u
+
+    def test_a_short_home_assistant_outage_during_the_watch_is_ignored(self):
+        ha, u = self.outage("v0.5.11", 9)
+        self.assertEqual(u.tick("t"), "installed")
+        self.assertEqual(u.failed, set())
+
+    def test_a_long_home_assistant_outage_is_resumed_without_a_second_install(self):
+        ha, u = self.outage("v0.5.11", 40)
+        self.assertEqual(u.tick("t"), "unfinished")
+        self.assertEqual(u.failed, set())
+        u.clock.now += 100
+        self.assertEqual(u.tick("t"), "installed")
+        self.assertEqual(ha.motion, "192.0.2.5,192.0.2.6")
+        self.assertEqual(len([c for c in ha.calls if c[1] == "install"]), 1)
+
+    def test_an_outage_during_the_whole_install_is_not_a_failed_release(self):
+        ha, u = self.outage("v0.5.10", 200)
+        self.assertEqual(u.tick("t"), "unfinished")
+        self.assertEqual(u.failed, set())
+
+    def test_a_rejected_motion_list_is_not_a_failed_release(self):
+        ha = FakeHa(offered="v0.5.11")
+        ha.on_install = lambda fake: setattr(fake, "installed", "v0.5.11")
+        call = ha.call
+
+        def refuse(domain, service, payload):
+            if domain == "text":
+                raise TimeoutError("away")
+            call(domain, service, payload)
+
+        ha.call = refuse
+        u = updater(ha, FakeKube("v0.5.11"))
+        self.assertEqual(u.tick("t"), "unfinished")
+        self.assertEqual(u.failed, set())
+        ha.call = call
+        self.assertEqual(u.tick("t"), "installed")
+
+    def test_a_success_forgets_failed_versions_that_are_not_newer(self):
+        ha = FakeHa(offered="v0.5.11")
+        ha.on_install = lambda fake: setattr(fake, "installed", "v0.5.11")
+        kube = FakeKube("v0.5.11", stored={"v0.5.9", "v0.5.12"})
+        u = updater(ha, kube)
+        u.load_failed()
+        self.assertEqual(u.tick("t"), "installed")
+        self.assertEqual(su.decode_failed(kube.stored), {"v0.5.12"})
+        self.assertIn("station_updater_failed_versions 1", u.metrics.render())
+
+    def test_an_old_press_read_after_an_outage_is_not_a_new_press(self):
+        for first in ("unavailable", "unknown"):
+            with self.subTest(first=first):
+                ha = FakeHa()
+                pressed, ha.button = ha.button, first
+                u = updater(ha, FakeKube("v0.5.10", stored={"v0.5.11"}))
+                u.load_failed()
+                self.assertFalse(u.check_button("t0"))
+                ha.button = pressed
+                self.assertFalse(u.check_button("t1"))
+                self.assertEqual(u.failed, {"v0.5.11"})
 
     def test_button_press_requests_a_scan_and_clears_failures(self):
         ha = FakeHa()
@@ -194,7 +286,7 @@ class Offline(unittest.TestCase):
 
 class Persistence(unittest.TestCase):
     def test_failed_tags_survive_a_restart(self):
-        ha = FakeHa(offered="v0.5.10")
+        ha = FakeHa(offered="v0.5.11")
         kube = FakeKube("v0.5.11")
         first = updater(ha, kube)
         first.load_failed()
@@ -224,7 +316,7 @@ class Persistence(unittest.TestCase):
 
 class MetricsExport(unittest.TestCase):
     def test_install_failure_is_counted_and_listed(self):
-        ha = FakeHa(offered="v0.5.10")
+        ha = FakeHa(offered="v0.5.11")
         u = updater(ha, FakeKube("v0.5.11"))
         u.tick("t")
         text = u.metrics.render()

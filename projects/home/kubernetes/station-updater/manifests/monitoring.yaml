@@ -60,3 +60,15 @@ spec:
               Версии из `station_updater_failed_version` не ставятся повторно,
               пока не нажата кнопка `input_button.station_firmware_update`.
               Смотреть логи пода `station-updater` (`install-failed`).
+        - alert: StationFirmwareInstallUnfinished
+          expr: max(station_updater_last_outcome{outcome="unfinished"}) > 0
+          for: 30m
+          labels:
+            severity: warning
+            component: station
+          annotations:
+            summary: "station-updater не может закончить установку Pulsar"
+            description: >-
+              Home Assistant недоступен, не предлагает релиз или не принимает
+              motion allow list; попытки продолжаются. Смотреть логи пода
+              `station-updater` (`install-unfinished`).

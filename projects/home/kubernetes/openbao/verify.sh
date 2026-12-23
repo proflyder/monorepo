@@ -74,6 +74,8 @@ check "health initialized" "True" \
 check "health sealed" "False" \
   "$(printf '%s' "$health" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("sealed"))' 2>/dev/null || echo bad)"
 
+policy_token="${BAO_TOKEN:-}"
+token=""
 if [[ -r "$PASS_FILE" && -n "$HUMAN_USER" ]]; then
   password=$(tr -d '\r\n' <"$PASS_FILE")
   login=$(printf '%s' "{\"password\":\"$password\"}" | curl_host -X POST -d @- \
@@ -88,21 +90,27 @@ if [[ -r "$PASS_FILE" && -n "$HUMAN_USER" ]]; then
     check "admin denied sys/seal" "deny" "$seal_caps"
     ci_caps=$(printf '%s' "$caps" | python3 -c 'import json,sys; d=json.load(sys.stdin).get("data") or {}; v=d.get("secret/data/ci/test") or []; print(",".join(v.get("capabilities", []) if isinstance(v, dict) else v))' 2>/dev/null || echo "")
     if [[ "$ci_caps" == *read* ]]; then check "admin reads secret/ci" "read" "read"; else check "admin reads secret/ci" "read" "$ci_caps"; fi
-    curl_host -o /dev/null -X POST -H "X-Vault-Token: $token" \
-      "https://$HOST/v1/auth/token/revoke-self" || true
+    policy_token="${policy_token:-$token}"
   fi
 else
   echo "SKIP human login (need $PASS_FILE and $SECRETS_DIR/username)"
 fi
 
-for policy in k8s-read; do
-  body=$(curl_host "https://$HOST/v1/sys/policies/acl/$policy" || true)
-  if [[ "$body" == *'"write"'* || "$body" == *'"update"'* ]]; then
-    check "policy $policy write" "absent" "present"
+if [[ -n "$policy_token" ]]; then
+  if BAO_TOKEN="$policy_token" python3 "$ROOT/projects/home/kubernetes/openbao/configure.py" \
+    --addr "https://$HOST" --resolve-ip "$NODE_IP" --check-policies; then
+    check "live policies" "match" "match"
   else
-    check "policy $policy write" "absent" "absent"
+    check "live policies" "match" "different or unreadable"
   fi
-done
+else
+  echo "SKIP live policies (set BAO_TOKEN to a token that can read sys/policies/acl)"
+fi
+
+if [[ -n "$token" ]]; then
+  curl_host -o /dev/null -X POST -H "X-Vault-Token: $token" \
+    "https://$HOST/v1/auth/token/revoke-self" || true
+fi
 
 if [[ "$RUN_KUBERNETES" == 1 ]]; then
   source "$ROOT/projects/home/kubernetes/versions.sh"

@@ -4,61 +4,12 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Scope: `projects/home/**` except `projects/home/kubernetes/scheduler`, at `ec2d00fc`.
 
-## INF1-02. Failed delivery of alerts to the app chat is not reported as such
-
-- P2, bug, size M
-- Where: `K/observability/rules/prometheusrule-alertmanager.yaml:15`, `:17`, `:34`, `:36`, `:52`, `K/observability/manifests/external-secret-alertmanager-telegram.yaml:46-71`, `K/observability/test_prometheusrule.py:159-185`
-- Problem: Both delivery alerts exclude `integration="webhook"`, meaning the heartbeat. The only alert channel, `chat`, is now a webhook too, so the two rules can never fire. A broken chat webhook is counted by `HeartbeatPingFailing`, which blames the external heartbeat, and only after four failures in 30 minutes.
-- Fix: separate the receivers by the receiver label of the Alertmanager metrics (check that the pinned version exports it) and send chat failures through a path other than chat, for example by withholding the heartbeat. M
-
-## INF1-03. A missing backup of CT 103 never raises an alert
-
-- P2, bug, size S
-- Where: `K/observability/rules/prometheusrule-backups.yaml:27-29`, `projects/home/backup/pve/backup_metrics.py:141`, `K/observability/test_prometheusrule.py:99`
-- Problem: The `absent()` rule lists guests 100, 101 and 102. The nightly job also covers CT 103 (bb server, `docs/STATE.md:16`). The exporter emits a series only for a guest that has an archive, so if CT 103 leaves the job or its archives are gone, the series disappears and nothing fires.
-- Fix: add 103 to the rule and the test. Better, let the exporter emit 0 for every existing guest without an archive. S
-
-## INF1-04. The station updater marks a good release as failed when Home Assistant is away
-
-- P2, bug, size M
-- Where: `K/station-updater/station_updater.py:350`, `:384-401`, `:406-440`, `K/station-updater/README.md:17-19`
-- Problem: `watch_stability` treats a Home Assistant request error like an unavailable station. An outage over 30 s during the 90 s watch marks the installed version as failed. A long outage while waiting for the offer, or a failure to write the motion allow list, does the same. The README says only a rollback or an unavailable station does it.
-- Fix: do not count transport errors as station state, and add to the failed set only on a rollback or a station that Home Assistant itself reports as unavailable. M
-
-## INF1-05. The updater's failed set is kept too long and can be cleared by a restart
-
-- P2, bug, size S
-- Where: `K/station-updater/station_updater.py:423-466`, `K/station-updater/manifests/monitoring.yaml:51`
-- Problem: (a) A newer successful install does not remove older failed versions, so `StationFirmwareInstallFailed` stays on until someone presses the button. (b) If the first button read after a pod start is `unavailable`, that value becomes the baseline. The next read returns the old press time, which counts as a new press: the failed set is cleared and a rolled-back release is installed again.
-- Fix: drop versions not newer than the installed one after a success, and never store `unknown` or `unavailable` as the baseline. S
-
-## INF1-06. Vaultwarden sync reports an item as unchanged after its attachments were lost
-
-- P2, bug, size S
-- Where: `K/vaultwarden/sync_openbao.py:187-229`
-- Problem: The item is saved with its new `_digest`, the old attachments are deleted, and only then are the new ones uploaded. If an upload fails, the next run sees a matching digest and skips the item. Long values stay missing from the copy.
-- Fix: write the digest in a last edit after the uploads, or compare the attachment names as well. S
-
-## INF1-07. Vaultwarden sync removes the recovery keys from the bootstrap item
-
-- P2, bug, size S
-- Where: `K/vaultwarden/sync_openbao.py:96-118`, `K/vaultwarden/README.md:81-83`
-- Problem: `bootstrap()` runs when either `init.json` or `seal.key` is on disk and replaces the whole item. With only `seal.key` present, the recovery keys and the init JSON disappear from the copy. The README promises that missing files leave the item alone.
-- Fix: keep the existing value of every field whose source file is missing. S
-
 ## INF1-08. Changes to assistant prompts do not reach the running assistant
 
 - P2, bug, size M
 - Where: `K/agent-host/personal/kustomization.yaml:13-26`, `K/agent-host/work/kustomization.yaml:12-19`, `K/agent-host/chart/templates/deployment.yaml:22-27`, `solutions/agent-host/crates/agent-host/src/reload.rs:161-170`, `solutions/agent-host/crates/agent-host/src/cli_stream/mod.rs:58`
 - Problem: The persona, context and channel prompts are read once at start. `ConfigReload` compares only `agent.yaml`. The ConfigMap name has no hash and the pod template has no checksum, so a merge that changes only a prompt file is reported as deployed while the old text stays in use until an unrelated restart.
 - Fix: include the prompt and skill files in the revision that `ConfigReload` compares and restart when idle. M
-
-## INF1-09. App and Telegram prompts contradict the persona on alarms and timers
-
-- P2, bug, size S
-- Where: `K/agent-host/personal/instance/prompts/app.md:9`, `K/agent-host/personal/instance/prompts/telegram.md:9`, `K/agent-host/personal/instance/persona.md:3`, `K/agent-host/personal/instance/agent.yaml:83-96`, `:133`, `:140`
-- Problem: Both channel prompts end with "do not touch alarms and timers through MCP". The persona tells the model to set them only through the `infra` MCP tools, and both channels get the `time` toolset. The host joins the texts into one prompt, so the model may refuse a request it has the tools for.
-- Fix: delete the sentence from both files. S
 
 ## INF1-10. Every merge to develop upgrades both agent-host releases and runs a model turn
 
@@ -67,14 +18,6 @@ Scope: `projects/home/**` except `projects/home/kubernetes/scheduler`, at `ec2d0
 - Problem: `reconcileStrategy: Revision` on the monorepo GitRepository makes a new chart version for every commit, including changes unrelated to agent-host. Each one is a Helm upgrade for both instances with a post-upgrade smoke that asks for a chat completion. An unrelated merge can therefore end in a rollback when the smoke fails.
 - Evidence: plausible: follows from the manifests and Flux's documented behaviour of `Revision`. The Helm history was not checked.
 - Fix: use `ChartVersion` and raise the chart version when the chart changes, or give the chart its own source with an ignore list. M
-
-## INF1-11. The offsite backup leaves staging data and a restic lock after a kill
-
-- P2, bug, size S
-- Where: `projects/home/backup/offsite/offsite_backup.py:669-672`, `:767-776`, `:896-926`, `projects/home/backup/offsite/offsite-backup.service:12`
-- Problem: Staging is removed only by `finally` blocks, which do not run on the SIGTERM sent at `TimeoutStartSec=2h` or on power loss. No later run removes old `offsite-*` directories or calls `restic unlock`. The directories fill the disk, and a leftover exclusive lock can block `forget` and `prune`. The restic calls have no timeout of their own, so a stalled upload is what leads to the kill.
-- Evidence: confirmed by reading for the staging part. The lock effect is plausible, because restic ignores some stale locks.
-- Fix: remove old `offsite-*` directories at start, turn SIGTERM into an exception, give restic a timeout below the unit's, and run `restic unlock` first (it removes only stale locks). S
 
 ## INF1-12. The offsite backup hides the cause of an unexpected error
 

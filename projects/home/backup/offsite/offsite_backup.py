@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import ssl
 import struct
@@ -29,11 +30,16 @@ VAULTWARDEN_PVC = "_vaultwarden_vaultwarden-data"
 VAULTWARDEN_SKIP = ("db.sqlite3", "db.sqlite3-wal", "db.sqlite3-shm", "icon_cache", "tmp")
 FORBIDDEN_NAME = re.compile(r"(seal|recovery|\.key$)", re.IGNORECASE)
 OPENBAO_NAME = re.compile(r"openbao-(\d{8}T\d{6}Z)\.snap$")
+STAGING_PREFIX = "offsite-"
 UTC_TIMESTAMP = "%Y%m%dT%H%M%SZ"
 
 
 class BackupError(RuntimeError):
     pass
+
+
+def stop_on_sigterm(_signum: int, _frame: object) -> None:
+    raise BackupError("stopped by SIGTERM")
 
 
 @dataclass
@@ -54,6 +60,7 @@ class Config:
     bb_ssh_key_file: Path = Path("/etc/offsite-backup/bb_ssh_key")
     bb_ssh_known_hosts: Path = Path("/etc/offsite-backup/bb_known_hosts")
     bb_ssh_timeout: float = 900.0
+    restic_timeout: float = 6000.0
     ssh_bin: str = "ssh"
     gzip_bin: str = "gzip"
     max_source_age_hours: float = 36.0
@@ -669,7 +676,10 @@ def fetch_bb(cfg: Config, staging: Path, now: dt.datetime) -> FileRecord:
 def build_staging(cfg: Config, now: dt.datetime) -> tuple[Path, list[FileRecord], dict[str, float]]:
     cfg.staging_root.mkdir(parents=True, exist_ok=True)
     os.chmod(cfg.staging_root, 0o700)
-    staging = Path(tempfile.mkdtemp(prefix="offsite-", dir=cfg.staging_root))
+    for leftover in cfg.staging_root.glob(f"{STAGING_PREFIX}*"):
+        if leftover.is_dir() and not leftover.is_symlink():
+            shutil.rmtree(leftover, ignore_errors=True)
+    staging = Path(tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=cfg.staging_root))
     os.chmod(staging, 0o700)
     records: list[FileRecord] = []
     timestamps: dict[str, float] = {}
@@ -764,29 +774,25 @@ def restic_environment(cfg: Config) -> dict[str, str]:
     return env
 
 
-def restic_command(cfg: Config, args: list[str], step: str) -> None:
+def restic_command(cfg: Config, args: list[str], step: str) -> str:
     try:
         result = subprocess.run(
-            [cfg.restic_bin, *args], env=restic_environment(cfg), capture_output=True, text=True
+            [cfg.restic_bin, *args], env=restic_environment(cfg), capture_output=True, text=True,
+            timeout=cfg.restic_timeout,
         )
     except FileNotFoundError as exc:
         raise BackupError(f"{step}: restic is not installed") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise BackupError(f"{step} timed out after {cfg.restic_timeout:g} s") from exc
     if result.returncode != 0:
         raise BackupError(f"{step} failed with exit status {result.returncode}")
+    return result.stdout
 
 
 def restic_repo_bytes(cfg: Config) -> int:
+    output = restic_command(cfg, ["stats", "--mode", "raw-data", "--json"], "restic stats")
     try:
-        result = subprocess.run(
-            [cfg.restic_bin, "stats", "--mode", "raw-data", "--json"],
-            env=restic_environment(cfg), capture_output=True, text=True,
-        )
-    except FileNotFoundError as exc:
-        raise BackupError("restic stats: restic is not installed") from exc
-    if result.returncode != 0:
-        raise BackupError(f"restic stats failed with exit status {result.returncode}")
-    try:
-        return int(json.loads(result.stdout).get("total_size", 0))
+        return int(json.loads(output).get("total_size", 0))
     except (ValueError, AttributeError) as exc:
         raise BackupError("restic stats returned unexpected output") from exc
 
@@ -906,6 +912,7 @@ def execute(cfg: Config, now: dt.datetime) -> dict:
             raise BackupError(
                 f"staging is {total} bytes, above MAX_STAGING_BYTES={cfg.max_staging_bytes}; refusing upload"
             )
+        restic_command(cfg, ["unlock"], "restic unlock")
         restic_backup(cfg, staging)
         restic_maintenance(cfg, now)
         repo = restic_repo_bytes(cfg)
@@ -932,6 +939,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--env", default=str(DEFAULT_ENV), help="root-only env file")
     args = parser.parse_args(argv)
     now = dt.datetime.now(UTC)
+    signal.signal(signal.SIGTERM, stop_on_sigterm)
     values: dict[str, str] = {}
     try:
         values = parse_env_file(Path(args.env))

@@ -315,6 +315,15 @@ class AgentHostInstanceIsolationTests(unittest.TestCase):
             self.assertIsNotNone(block, kind)
             self.assertIn('capabilities = ["deny"]', block.group(1))
 
+    def test_shared_k8s_policy_names_only_k8s_paths(self):
+        paths = re.findall(r'path "([^"]+)"', configure.K8S_POLICY)
+        self.assertTrue(paths)
+        for path in paths:
+            self.assertRegex(path, r"^secret/(data|metadata)/k8s(/|$)")
+        granted = set(re.findall(r'"(\w+)"', "".join(
+            re.findall(r"capabilities = (\[.*?\])", configure.K8S_POLICY))))
+        self.assertEqual(granted, {"read", "list", "deny"})
+
     def test_instance_role_is_bound_to_its_namespace(self):
         roles = configure.agent_host_instance_roles()
         self.assertEqual(roles, {
@@ -416,6 +425,34 @@ class OperatorPolicyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LivePolicies(unittest.TestCase):
+    def check(self, answer):
+        expected = configure.policies(None)
+
+        class Live(Recorder):
+            def call(self, method, path, data=None):
+                return answer(path.rsplit("/", 1)[1], expected)
+
+        out = StringIO()
+        with redirect_stdout(out):
+            return configure.check_policies(Live(), expected), out.getvalue()
+
+    def test_equal_policies_pass(self):
+        ok, _ = self.check(lambda name, want: (200, {"data": {"policy": want[name]}}))
+        self.assertTrue(ok)
+
+    def test_a_different_policy_fails(self):
+        ok, out = self.check(lambda name, want: (200, {"data": {
+            "policy": want[name] + ('path "x" {}' if name == "k8s-read" else "")}}))
+        self.assertFalse(ok)
+        self.assertIn("FAIL policy k8s-read: differs", out)
+
+    def test_an_unreadable_policy_fails(self):
+        ok, out = self.check(lambda name, want: (403, {"errors": ["permission denied"]}))
+        self.assertFalse(ok)
+        self.assertIn("HTTP 403", out)
 
 
 class TotpState(unittest.TestCase):

@@ -103,11 +103,34 @@ The full URL is the repository secret `FLUX_RECEIVER_URL` (read it from
 
 ## Rollback
 
-Suspend `imageupdateautomation/home-app-pins` first (otherwise it writes the
-newest tag back), then `flux suspend` of the Kustomization plus a revert of
-the pins commit, never `kubectl rollout undo`. `suspend: true` is a rollback/drill lever, not a steady
-state. Do not delete a Kustomization: `prune: true` would remove the workload;
-app PVCs carry `kustomize.toolkit.fluxcd.io/prune: disabled` for that reason.
+The normal rollback is a revert commit in `develop` through a PR: the merge
+publishes a new version with the old code and Flux installs it. Never
+`kubectl rollout undo`.
+
+Emergency, when there is no time for a build: pin the old digest by hand. Suspend
+the image automation first, otherwise it writes the newest tag back within 10
+minutes.
+
+```bash
+mise run kubectl -- -n flux-system patch imageupdateautomation/home-app-pins \
+  --type=merge -p '{"spec":{"suspend":true}}'
+git fetch origin deploy/home-apps
+git log --oneline origin/deploy/home-apps -- pins/home-app-images.yaml
+```
+
+Revert the commit that changed the image on `deploy/home-apps` and push it; Flux
+applies it within 1-2 minutes. While the automation is suspended no app gets a new
+image. Merge the revert in `develop`, wait until its image is published and its
+`ImagePolicy` shows the new tag, then resume with the same command and
+`"suspend":false`.
+
+The same patch on `kustomization/<name>` freezes one unit (drills, manual work
+on its objects). A frozen unit does not take pins, so do not freeze it to roll it
+back. Suspension is not a steady state. The `flux` CLI is not installed; where a
+README says `flux suspend` or `flux resume`, it means this patch.
+
+Do not delete a Kustomization: `prune: true` would remove the workload; app PVCs
+carry `kustomize.toolkit.fluxcd.io/prune: disabled` for that reason.
 For the voice runtime, `HelmRelease/runtime` remediation rolls back a failed
 upgrade or smoke hook.
 
@@ -186,9 +209,9 @@ and the digest from `versions.sh`; Flux adopts it afterwards).
 mise run kubectl -- get kustomizations,helmreleases,gitrepositories -A
 mise run kubectl -- -n flux-system annotate kustomization flux-system \
   reconcile.fluxcd.io/requestedAt="$(date +%s)" --overwrite
-mise run kubectl -- -n flux-system suspend kustomization/vaultwarden
-mise run kubectl -- -n flux-system resume kustomization/vaultwarden
 ```
+
+Freeze one Kustomization: see "Rollback".
 
 New service: Kustomize directory without secret values (`${PLACEHOLDER}` +
 key in `flux-settings`/`flux-app-settings`), Kustomization CR under

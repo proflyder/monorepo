@@ -100,7 +100,7 @@ service works is in its module README.
 - A merge into `develop` runs `deploy-home`: job `images` builds and publishes
   `1.0.<N>` tags, Flux image automation commits digests to `deploy/home-apps`,
   Flux applies workloads from `develop`. CI has no inbound access to K3s;
-  rollback is a revert of the pins commit or `flux suspend`.
+  rollback is a revert commit in `develop`.
 - Images live in GHCR by digest (`ghcr.io/proflyder/<name>@sha256:…`), built by
   Bazel `rules_oci`/`rules_rust` (static musl, distroless).
 - CI computes native unit versions (Pulsar, logon provider;

@@ -48,7 +48,8 @@ Upgrade: take a snapshot, edit `versions.sh`, `mise run admin:openbao`, then
 `OnDelete`; auto-unseal does the rest.
 
 `bootstrap.sh` (once): `bao operator init -recovery-shares=5
--recovery-threshold=3`, `configure.py`, revoke the initial root token.
+-recovery-threshold=3`, `configure.py`, revoke the initial root token (if
+OpenBao does not confirm it, the token stays in `init.json` and the script fails).
 `configure.py` can be rerun with any admin token
 (`BAO_TOKEN=… ./configure.py --addr https://vault.<domain> --resolve-ip <node>`);
 it does not change existing passwords or entries. Role `deploy-station` and
@@ -145,7 +146,7 @@ but still created by `configure.py`; removing them is a separate owner task
 The chart enables `authDelegator` (`system:auth-delegator` for SA `openbao`).
 `mise run admin:openbao-verify -- --kubernetes` creates namespace
 `openbao-smoke` and a Job: login, read `secret/k8s/test`, denied on
-`secret/ci/test` and on writes.
+`secret/ci/test`, `secret/infra/test` and on writes.
 
 ## Backup and restore
 
@@ -176,6 +177,12 @@ consumers first). Local drill: `restore_drill.py`; order: `docs/REBUILD.md`
 mise run admin:openbao-verify -- --kubernetes
 python3 -m unittest discover -s projects/home/kubernetes/openbao -p 'test_*.py'
 ```
+
+`verify.sh` compares every live policy with `configure.py` when `BAO_TOKEN` holds
+an admin token (or the live human login worked) and fails on a difference or an
+unreadable policy; without a token it prints `SKIP`. The comparison alone:
+`BAO_TOKEN=… ./configure.py --addr https://vault.<domain> --resolve-ip <node>
+--check-policies`. After an edit of a policy, rerun `configure.py`.
 
 Expect `initialized=true`, `sealed=false`, `recovery_seal=true`,
 `storage_type=raft`; after deleting the pod it becomes Ready again without a

@@ -97,7 +97,7 @@ class ExternalSecretsContracts(unittest.TestCase):
         self.assertEqual(routes[1]["matchers"], ['alertname = "InfoInhibitor"'])
         self.assertEqual(routes[2]["receiver"], "chat")
         self.assertEqual(routes[2]["matchers"], ['severity =~ "warning|critical"'])
-        self.assertEqual(len(config["inhibit_rules"]), 3)
+        self.assertEqual(len(config["inhibit_rules"]), 4)
         receivers = {receiver["name"]: receiver for receiver in config["receivers"]}
         webhook = receivers["heartbeat"]["webhook_configs"][0]
         self.assertIs(webhook["send_resolved"], False)

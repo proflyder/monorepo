@@ -34,8 +34,8 @@ Facts: `STATE.md`; network and port access: `NETWORK.md`; OpenBao paths:
 - The `ci` group for GitHub Actions is isolated: pool `10.77.1.0/24`, a route to
   K3s only, no DNS; nftables `forward` allows only `tcp/443` and drops the
   rest. The K3s API, SSH, PVE, the station and other LAN addresses are
-  unreachable. Certificates `ci-pulsar` (`deploy-station`, to be revoked once
-  station-updater is verified) and `ci-android` (`android-distribute`) use it.
+  unreachable. Certificates `ci-pulsar` (unused, to be revoked: `PENDING.md`)
+  and `ci-android` (`android-distribute`) use it.
 - The server certificate is a public Let's Encrypt one renewed by certbot
   (DNS-01 Cloudflare).
 

@@ -96,7 +96,7 @@ class BackupRuleTests(unittest.TestCase):
             if rule["alert"] == "VzdumpBackupStale" and "absent(" in rule["expr"]
         ]
         self.assertEqual(len(absent), 1)
-        for vmid in ("100", "101", "102"):
+        for vmid in ("100", "101", "102", "103"):
             self.assertIn(f'vmid="{vmid}"', absent[0])
 
     def test_external_scrape_targets_are_substituted_from_secrets(self) -> None:
@@ -156,7 +156,7 @@ class AlertmanagerRuleTests(unittest.TestCase):
         names = {rule["alert"] for rule in self.rules}
         self.assertEqual(names, REQUIRED_ALERTMANAGER_ALERTS)
 
-    def test_default_alerts_keep_severity_and_runbook_but_exclude_webhook(self) -> None:
+    def test_default_alerts_keep_severity_and_runbook_but_exclude_heartbeat(self) -> None:
         by_name = {rule["alert"]: rule for rule in self.rules}
         expected = {
             "AlertmanagerFailedToSendAlerts": (
@@ -174,7 +174,8 @@ class AlertmanagerRuleTests(unittest.TestCase):
                 self.assertEqual(rule["labels"]["severity"], severity)
                 self.assertEqual(rule["annotations"]["runbook_url"], runbook)
                 self.assertEqual(rule["for"], "5m")
-                self.assertIn('integration!="webhook"', rule["expr"])
+                self.assertEqual(rule["expr"].count('receiver_name!="heartbeat"'), 2)
+                self.assertNotIn("integration", rule["expr"])
                 self.assertIn("alertmanager_notifications_failed_total", rule["expr"])
                 self.assertIn("alertmanager_notifications_total", rule["expr"])
 
@@ -182,12 +183,27 @@ class AlertmanagerRuleTests(unittest.TestCase):
         rule = next(r for r in self.rules if r["alert"] == "HeartbeatPingFailing")
         self.assertEqual(rule["labels"]["severity"], "warning")
         self.assertEqual(rule["for"], "10m")
-        self.assertIn('integration="webhook"', rule["expr"])
+        self.assertIn('receiver_name="heartbeat"', rule["expr"])
         self.assertIn("increase(", rule["expr"])
         self.assertIn("[30m]", rule["expr"])
         self.assertIn(">= 4", rule["expr"])
         self.assertTrue(rule["annotations"]["summary"].strip())
         self.assertTrue(rule["annotations"]["description"].strip())
+
+    def test_a_failed_chat_delivery_withholds_the_heartbeat(self) -> None:
+        values = yaml.safe_load(VALUES_FILE.read_text(encoding="utf-8"))
+        self.assertIn("receiver-name-in-metrics", values["alertmanager"]["enableFeatures"])
+        secret = yaml.safe_load(
+            (Path(__file__).with_name("manifests") / "external-secret-alertmanager-telegram.yaml")
+            .read_text(encoding="utf-8"))
+        config = yaml.safe_load(secret["spec"]["target"]["template"]["data"]["alertmanager.yaml"])
+        receivers = {r["name"] for r in config["receivers"]}
+        self.assertIn("heartbeat", receivers)
+        inhibited = [r for r in config["inhibit_rules"]
+                     if r["target_matchers"] == ['alertname = "Watchdog"']]
+        self.assertEqual(len(inhibited), 1)
+        for name in ("AlertmanagerFailedToSendAlerts", "AlertmanagerClusterFailedToSendAlerts"):
+            self.assertIn(name, inhibited[0]["source_matchers"][0])
 
     def test_default_chart_rules_are_disabled(self) -> None:
         values = yaml.safe_load(

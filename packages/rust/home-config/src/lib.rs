@@ -19,59 +19,22 @@ pub enum ConfigError {
 }
 
 pub fn secret_from_env(name: &str) -> Result<Secret, ConfigError> {
-    secret_from_env_with(name, SecretPriority::EnvFirst)
-}
-
-pub fn secret_from_env_file_first(name: &str) -> Result<Secret, ConfigError> {
-    secret_from_env_with(name, SecretPriority::FileFirst)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SecretPriority {
-    EnvFirst,
-    FileFirst,
-}
-
-pub fn secret_from_env_with(name: &str, priority: SecretPriority) -> Result<Secret, ConfigError> {
-    let env = std::env::var_os(name);
-    let file = std::env::var_os(format!("{name}_FILE"));
-    if priority == SecretPriority::FileFirst
-        && let Some(path) = &file
-    {
-        let path = path.to_string_lossy();
-        if path.trim().is_empty() {
-            return Err(ConfigError::SecretFile {
-                name: name.to_owned(),
-            });
-        }
-        return secret_file(&path).map_err(|error| match error {
-            ConfigError::Invalid { .. } => ConfigError::SecretFile {
-                name: name.to_owned(),
-            },
-            other => other,
+    if let Some(path) = std::env::var_os(format!("{name}_FILE")) {
+        return secret_file(&path.to_string_lossy());
+    }
+    let Some(value) = std::env::var_os(name) else {
+        return Err(ConfigError::Missing {
+            name: name.to_owned(),
+        });
+    };
+    let value = value.to_string_lossy();
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(ConfigError::EmptySecret {
+            name: name.to_owned(),
         });
     }
-    if let Some(value) = env {
-        let value = value.to_string_lossy();
-        let trimmed = value.trim();
-        if trimmed.is_empty() {
-            return Err(ConfigError::EmptySecret {
-                name: name.to_owned(),
-            });
-        }
-        return Ok(Secret::new(trimmed));
-    }
-    if let Some(path) = file {
-        return secret_file(&path.to_string_lossy()).map_err(|error| match error {
-            ConfigError::Invalid { .. } => ConfigError::SecretFile {
-                name: name.to_owned(),
-            },
-            other => other,
-        });
-    }
-    Err(ConfigError::Missing {
-        name: name.to_owned(),
-    })
+    Ok(Secret::new(trimmed))
 }
 
 pub fn secret_file(path: &str) -> Result<Secret, ConfigError> {
@@ -313,47 +276,38 @@ mod tests {
     }
 
     #[test]
-    fn secret_priority_can_prefer_the_mounted_file() {
+    fn a_mounted_file_wins_over_the_variable() {
         let suffix = std::process::id();
         let env_only = format!("HOME_CONFIG_TEST_ENV_ONLY_{suffix}");
-        let env_first = format!("HOME_CONFIG_TEST_ENV_FIRST_{suffix}");
-        let file_first = format!("HOME_CONFIG_TEST_FILE_FIRST_{suffix}");
+        let both = format!("HOME_CONFIG_TEST_BOTH_{suffix}");
+        let broken = format!("HOME_CONFIG_TEST_BROKEN_{suffix}");
+        let missing = format!("HOME_CONFIG_TEST_MISSING_{suffix}");
         let path = temp_file("from-file\n");
-        let path_text = path.to_str().expect("path").to_owned();
 
         // SAFETY: the names are unique per test, so no other test reads them.
         unsafe {
-            std::env::set_var(&env_only, "from-env");
-            std::env::set_var(&env_first, "from-env");
-            std::env::set_var(format!("{env_first}_FILE"), &path_text);
-            std::env::set_var(&file_first, "from-env");
-            std::env::set_var(format!("{file_first}_FILE"), &path_text);
+            for name in [&env_only, &both, &broken] {
+                std::env::set_var(name, "from-env");
+            }
+            std::env::set_var(format!("{both}_FILE"), &path);
+            std::env::set_var(format!("{broken}_FILE"), "/definitely/not/a/secret");
         }
 
         assert_eq!(
             secret_from_env(&env_only).expect("env").expose(),
             "from-env"
         );
-        assert_eq!(
-            secret_from_env(&env_first).expect("env first").expose(),
-            "from-env"
-        );
-        assert_eq!(
-            secret_from_env_file_first(&file_first)
-                .expect("file first")
-                .expose(),
-            "from-file"
-        );
-
-        unsafe {
-            std::env::set_var(format!("{file_first}_FILE"), "/definitely/not/a/secret");
-        }
+        assert_eq!(secret_from_env(&both).expect("file").expose(), "from-file");
         assert!(matches!(
-            secret_from_env_file_first(&file_first),
+            secret_from_env(&broken),
             Err(ConfigError::SecretFile { .. })
         ));
+        assert!(matches!(
+            secret_from_env(&missing),
+            Err(ConfigError::Missing { .. })
+        ));
 
-        for name in [&env_only, &env_first, &file_first] {
+        for name in [&env_only, &both, &broken] {
             unsafe {
                 std::env::remove_var(name);
                 std::env::remove_var(format!("{name}_FILE"));

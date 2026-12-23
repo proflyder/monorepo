@@ -62,7 +62,8 @@ address.
 
 ## Rollback
 
-Revert in `develop`; in an emergency, `flux suspend` the Kustomization.
+Revert in `develop`; to stop Flux in an emergency, freeze the Kustomization
+(`../flux/README.md`, Rollback).
 Deleting `platform-routes` removes the routes and leaves the applications; the
 direct LAN NodePorts (scheduler, control, Grafana) keep working. Delete DNS
 records separately.

@@ -10,6 +10,17 @@ improvements; P3 is acceptance and new work.
       verifies that new scripts and rest commands appear. After the next merge
       that adds a script, check that it works without a manual `script.reload`.
 
+- [ ] **Remove the unused station deploy access.** `station-updater` replaced it
+      (decision 77). Owner, in this order: check that the HA token in
+      `ci/deploy-station` differs from the one in
+      `k8s/home-assistant/station-updater` (else issue a new one first); revoke
+      the certificate `ci-pulsar` with `vpncerts.py revoke … --pve …`; delete the
+      OpenBao role `deploy-station`, policy `ci-station` and path
+      `ci/deploy-station`; delete the GitHub Environment `Station` and
+      `infra/ci/github-environment`, `infra/vpn/clients/ci-pulsar`. Then remove
+      the role and policy from `openbao/configure.py` and the rows from
+      `SECRETS.md` and `SECURITY.md`.
+
 ## P2: infrastructure checks and improvements
 
 - [ ] **`pulsar-motion:stream_test` was flaky on CI.**

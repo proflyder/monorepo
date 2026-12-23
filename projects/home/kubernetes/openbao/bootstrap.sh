@@ -92,9 +92,13 @@ OPENBAO_NODE_IP="$NODE_IP" BAO_TOKEN="$TOKEN" \
 if [[ -s "$INIT_FILE" ]]; then
   root=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("root_token") or "")' "$INIT_FILE")
   if [[ -n "$root" && "$root" == "$ROOT_TOKEN" ]]; then
-    curl -sS --max-time 20 --resolve "vault.$HOME_DOMAIN:443:$NODE_IP" \
+    code=$(curl -sS --max-time 20 --resolve "vault.$HOME_DOMAIN:443:$NODE_IP" \
       -X POST -H "X-Vault-Token: $root" \
-      -o /dev/null -w '' "$ADDR/v1/auth/token/revoke-self" || true
+      -o /dev/null -w '%{http_code}' "$ADDR/v1/auth/token/revoke-self") || true
+    if [[ "$code" != 204 ]]; then
+      echo "the initial root token was not revoked (HTTP ${code:-none}); it stays in $INIT_FILE, run this script again" >&2
+      exit 1
+    fi
     python3 - "$INIT_FILE" <<'PY'
 import json
 import sys

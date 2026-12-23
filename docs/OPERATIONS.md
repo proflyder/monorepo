@@ -198,9 +198,9 @@ mise run admin:ingress-verify
 `test:e2e` is live HA/BLE, read-only by default, and needs `HA_URL` and
 `HA_TOKEN`.
 
-App rollback is never `kubectl rollout undo`: `flux suspend` the Kustomization,
-revert the pins commit in `deploy/home-apps`, `resume` (`mise run rollback
-<unit>` prints the plan). `app-ha-executors` is one Kustomization for the
+App rollback is a revert commit in `develop`, never `kubectl rollout undo`; the
+emergency path with pins is in
+`projects/home/kubernetes/flux/README.md` (Rollback). `app-ha-executors` is one Kustomization for the
 scheduler, `ha-bridge`, `ha-control` and `ha-scenario`; modes and replicas are
 in Git, drills use `flux suspend` plus `deploy.sh` (scheduler README).
 `app-voice-runtime` is `HelmRelease/runtime` with `remediation.strategy:
@@ -234,6 +234,11 @@ mise run kubectl -- -n monitoring exec alertmanager-monitoring-alertmanager-0 -c
 
 After `GRACE_SECONDS` plus a cron tick the "home is silent" alert arrives; the
 first ping after the silence expires sends recovery.
+
+"Home is silent" also arrives when Alertmanager works but cannot deliver to the
+app chat: `AlertmanagerFailedToSendAlerts` inhibits `Watchdog`, because an alert
+about a broken chat cannot go through that chat. Check the Alertmanager log and
+`mcp-gateway` first.
 
 ## Station and Pulsar
 

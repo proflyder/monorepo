@@ -11,7 +11,7 @@ directory are in `secrets/NETWORK.md`.
 | `create-lxc.sh` | creates CT 103 (2 vCPU / 2048 MiB / 1024 swap / 16 GiB, `nesting=1`, host timezone, `onboot=1`); `--dry-run` prints `pct create`; leaves an existing CT alone |
 | `install-bb.sh` | inside the CT: packages, Node.js checked by SHA-256, user `bb`, linger, user bus check, backup timer, optional offsite and dispatch keys; does not enroll |
 | `bb-dispatch` | forced command of the SSH bridge to the `home-dispatcher` plugin |
-| `authorized-key.sh` | one restricted `authorized_keys` line per key, idempotent on the key body |
+| `authorized-key.sh` | one restricted `authorized_keys` line per key, a new source or command replaces the line of the same key |
 | `bb-db-backup.sh` | `sqlite3 .backup` + `integrity_check` and `bb server export` |
 | `user-instructions.md` | copy of `<BB_DATA_DIR>/AGENTS.md`, see below |
 
