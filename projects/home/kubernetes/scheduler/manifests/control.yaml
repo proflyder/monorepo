@@ -59,7 +59,7 @@ spec:
             - name: CONTROL_SCENARIO_LABEL
               value: scenario
             - name: CONTROL_TOGGLES
-              value: '[{"id":"toggle.komp_lock","title":"Блокировка","icon":"lock","state":"binary_sensor.komp_razblokirovan","on":"button.komp_lock","off":"button.komp_unlock","visibleWhen":{"entry":"switch.komp","state":"on"}}]'
+              value: '[{"id":"toggle.komp_lock","title":"Блокировка","icon":"lock","state":"binary_sensor.komp_razblokirovan","on":"button.komp_lock","off":"button.komp_unlock","visibleWhen":{"entry":"switch.komp","state":"on"}},{"id":"toggle.komp_light","title":"Подсветка","icon":"led-strip-variant","state":"switch.komp_light","onWhen":"on","on":"switch.komp_light","off":"switch.komp_light","visibleWhen":{"entry":"switch.komp","state":"on"}}]'
             - name: CONTROL_PLAYER_ENTITY
               value: media_player.iandeks_stantsiia_midi
             - name: CONTROL_MOTION_ADDRESS
