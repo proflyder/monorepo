@@ -21,7 +21,7 @@ Every run goes through `Watches::run_reserved`:
    `now + max_sleep`), dedup by `key`, cards into the delivery session,
    `notes` into state and log;
 7. errors: one owner message per error signature;
-8. write state: `runs`, `last_run`, `last_success`, `last_error`.
+8. change the current state, which may hold presses made during the turn: `runs`, `last_run`, `last_success`, `last_error`.
 
 A manual run differs in two ways only: it always polls (even during
 `sleep_until`) and it does not move the schedule anchor `last_scheduled`.

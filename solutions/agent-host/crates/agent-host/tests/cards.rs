@@ -1294,3 +1294,72 @@ async fn card_actions_are_served_under_v1_chat_and_hide_alerts() {
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(body["code"], "chat_not_found");
 }
+
+#[tokio::test]
+async fn owner_changes_made_during_a_run_survive_it() {
+    let harness = Harness::start().await;
+    harness
+        .deliver(json!([
+            reply_item("skipped"),
+            reply_item("edited"),
+            reply_item("asked")
+        ]))
+        .await;
+    let skipped = harness.card_message("watch-inbox", "Item skipped");
+    let edited = harness.card_message("watch-inbox", "Item edited");
+    let asked = harness.telegram_of(&harness.card_message("watch-inbox", "Item asked"));
+    let gate = Arc::new(tokio::sync::Notify::new());
+    harness.runner.script(FakeReply::After(
+        Arc::clone(&gate),
+        json!({ "items": [reply_item("fresh")] }).to_string(),
+    ));
+    let prompts = harness.runner.prompts().len();
+    let watches = Arc::clone(&harness.watches);
+    let run = tokio::spawn(async move { watches.run_now("inbox").await });
+    harness.wait_prompts(prompts + 1).await;
+
+    harness.act(&skipped.id, "reply-skip", None).await;
+    let (status, _) = harness
+        .act(
+            &edited.id,
+            "reply-edit",
+            Some(json!({ "text": "Next week." })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    harness.api.push(press("ask", asked, "watch:reply-edit"));
+    eventually(|| !harness.watches.state("inbox").edits.is_empty()).await;
+    gate.notify_one();
+    run.await.unwrap().unwrap();
+
+    let after = harness.watches.state("inbox");
+    assert!(after.closed_replies.contains("skipped"));
+    assert_eq!(
+        after.items["edited"].reply.clone().unwrap().draft,
+        "Next week."
+    );
+    assert!(!after.edits.is_empty());
+    assert!(after.items.contains_key("fresh"));
+}
+
+#[tokio::test]
+async fn buttons_on_a_follow_up_card_run_its_item() {
+    let harness = Harness::start().await;
+    let mut item = reply_item("p");
+    item["status"] = json!("pending");
+    harness.deliver(json!([item.clone()])).await;
+    let first = harness.telegram_of(&harness.card_message("watch-inbox", "Item p"));
+    item["status"] = json!("done");
+    harness.deliver(json!([item])).await;
+    let done = harness.telegram_of(&harness.card_message("watch-inbox", "Item p"));
+    assert_ne!(first, done);
+    assert!(harness.watches.card(done).is_some());
+    let prompts = harness.runner.prompts().len();
+    harness.api.push(press("p1", done, "watch:explain"));
+    harness.wait_prompts(prompts + 1).await;
+    assert!(
+        harness.runner.prompts()[prompts].contains("Explain this item in two sentences."),
+        "{:?}",
+        harness.runner.prompts()
+    );
+}

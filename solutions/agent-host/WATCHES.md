@@ -88,7 +88,8 @@ The run prompt is the task and a minimal envelope, no repeated docs:
   "links":[{"label":"...","url":"https://..."}],
   "status":"new|pending|done","followup_due":"RFC 3339, optional",
   "reply":{"target":"where to reply","label":"DM | #channel | thread in #channel","draft":"reply text"}}],
- "notes":"...","problems":[{"kind":"needs_auth|tool_missing|other","detail":"..."}],
+ "notes":"...","problems":[{"kind":"needs_auth|tool_missing|other",
+  "source":"server or site name","detail":"..."}],
  "cursor":"opaque string","sleep_until":"RFC 3339",
  "cache":{"<name>":{"value":<any JSON>,"expires_at":"RFC 3339"}}}
 ```
@@ -117,7 +118,8 @@ surrounding text is parsed from the first `{` to the last `}`.
 - Dedup by `key`: a seen key is never delivered again, even if returned.
 - `pending`: delivered once and tracked; next check at `followup_due`, else
   after `followup.after`. When the runner returns it as `done`, a short "done"
-  card replies to the original.
+  card replies to the original. Buttons and quotes work on every card of the
+  item, not only the first.
 - Pending longer than `stale_after`: removed from pending and escalated as a
   reply to the original card.
 - `notes` never go to chat or Telegram: see `last_notes` in `/health.watches`
@@ -127,6 +129,14 @@ State: `state_dir/watches/<id>.json` on the PVC (temp file + rename): run
 counters, last error, seen keys (up to 5000), pending, the last 300 items and
 their Telegram card ids, active escalations, `cache`, `cursor`,
 `sleep_until`, `last_tick`.
+
+The copy in memory is the truth and every change is written at once. A run
+applies its result to the current state after the model turn, so a draft edit,
+a skip or a send pressed during the run stays. If the file cannot be written,
+runs go on from memory and the owner gets one error; the changes are lost only
+if the process restarts before a write succeeds. A file that cannot be read is
+renamed to `<id>.json.damaged`, the watch starts from an empty state and the
+owner is told, because old items can come again.
 
 Scheduler: an interval counts from the previous scheduled run
 (`last_scheduled`; manual runs do not move it); cron is the next matching
@@ -238,7 +248,9 @@ write_tools:
 The owner gets a Telegram message and a session message for each distinct
 error: a runner error by kind, a timeout, a non-JSON answer, `needs-auth` or a
 failure of an MCP server whose tools are in `tools`/`connectors`, a denied
-tool, `problems` from the answer. The signature is kind plus subject; a
+tool, `problems` from the answer, a damaged or unwritable state file. The
+signature is kind plus subject (for `problems` the `source`, without case, so
+other wording of `detail` is the same error); a
 repeat in later runs is not sent. After a run without the error the signature
 is cleared and a new occurrence is reported again. MCP servers not in the
 instance's `mcp_servers` do not enter `LoginState`, so account connectors

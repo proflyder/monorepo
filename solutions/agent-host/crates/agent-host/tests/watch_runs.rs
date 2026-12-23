@@ -356,11 +356,11 @@ async fn a_manual_run_keeps_the_schedule() {
 #[tokio::test]
 async fn a_manual_run_on_old_state_keeps_the_previous_anchor() {
     let harness = Harness::start();
-    let mut state = harness.watches.state("digest");
-    state.last_run = Some(START - 5 * MINUTE);
-    state
-        .save(&harness.dir.path().join("watches/digest.json"))
-        .unwrap();
+    std::fs::write(
+        harness.dir.path().join("watches/digest.json"),
+        json!({ "last_run": START - 5 * MINUTE }).to_string(),
+    )
+    .unwrap();
     harness.reply(&json!({ "items": [] }));
     harness.watches.run_now("digest").await.unwrap();
     assert_eq!(
@@ -1042,4 +1042,63 @@ async fn adding_or_removing_a_session_redirect_restarts_on_reload() {
         harness.watches.config("second").unwrap().session(),
         "watch-digest"
     );
+}
+
+#[tokio::test]
+async fn a_state_that_cannot_be_saved_does_not_repeat_runs_or_cards() {
+    let harness = Harness::start();
+    std::fs::create_dir(harness.dir.path().join("watches/digest.json.tmp")).unwrap();
+    for _ in 0..2 {
+        harness.reply(&json!({ "items": [item("a", "new")] }));
+        harness.watches.run_scheduled("digest").await.unwrap();
+        assert_eq!(
+            harness.next_run(),
+            stamp(harness.clock.load(Ordering::SeqCst) + 30 * MINUTE)
+        );
+        harness.advance(30 * MINUTE);
+    }
+    assert_eq!(harness.recorder.cards.lock().unwrap().len(), 1);
+    let escalations = harness.recorder.escalations.lock().unwrap().clone();
+    assert_eq!(escalations.len(), 1, "{escalations:?}");
+    let start = text::STATE_UNSAVED_TEXT.split('{').next().unwrap();
+    assert!(escalations[0].contains(start), "{escalations:?}");
+}
+
+#[tokio::test]
+async fn a_damaged_state_file_is_kept_aside_and_reported_once() {
+    let harness = Harness::start();
+    let path = harness.dir.path().join("watches/digest.json");
+    std::fs::write(&path, "{\"runs\": 7, \"seen\": [").unwrap();
+    for _ in 0..2 {
+        harness.reply(&json!({ "items": [] }));
+        harness.watches.run_now("digest").await.unwrap();
+    }
+    assert_eq!(
+        std::fs::read_to_string(path.with_extension("json.damaged")).unwrap(),
+        "{\"runs\": 7, \"seen\": ["
+    );
+    let escalations = harness.recorder.escalations.lock().unwrap().clone();
+    assert_eq!(escalations.len(), 1, "{escalations:?}");
+    let start = text::STATE_DAMAGED_TEXT.split('{').next().unwrap();
+    assert!(escalations[0].contains(start), "{escalations:?}");
+    assert_eq!(harness.watches.state("digest").runs, 2);
+}
+
+#[tokio::test]
+async fn one_problem_in_other_words_is_reported_once() {
+    let harness = Harness::start();
+    for (source, detail) in [
+        ("calendar", "the calendar did not answer"),
+        ("Calendar", "no answer from the calendar for 10 s"),
+        ("mail", "no answer from mail"),
+    ] {
+        harness.reply(&json!({
+            "items": [],
+            "problems": [{ "kind": "other", "source": source, "detail": detail }],
+        }));
+        harness.watches.run_now("digest").await.unwrap();
+    }
+    let escalations = harness.recorder.escalations.lock().unwrap().clone();
+    assert_eq!(escalations.len(), 2, "{escalations:?}");
+    assert!(escalations[1].contains("no answer from mail"));
 }

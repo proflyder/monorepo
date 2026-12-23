@@ -16,6 +16,7 @@ const HOLD_LIMIT: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug)]
 pub enum FakeReply {
     Text(String),
+    After(Arc<tokio::sync::Notify>, String),
     Events(Vec<Event>),
     Hang,
     FailBeforeInit(String),
@@ -108,6 +109,10 @@ async fn scripted(
 ) {
     let events = match reply {
         FakeReply::Text(text) => vec![Event::Completed { text, usage: None }],
+        FakeReply::After(gate, text) => {
+            gate.notified().await;
+            vec![Event::Completed { text, usage: None }]
+        }
         FakeReply::Events(events) => events,
         FakeReply::FailBeforeInit(message) => vec![Event::failed(FailureKind::Agent, message)],
         FakeReply::Hang => {

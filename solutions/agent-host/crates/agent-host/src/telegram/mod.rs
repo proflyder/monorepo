@@ -395,7 +395,7 @@ impl crate::watch::Delivery for TelegramDelivery {
         message: i64,
         text: &'a str,
         view: &'a home_chat::model::Card,
-    ) -> crate::runner::BoxFuture<'a, ()> {
+    ) -> crate::runner::BoxFuture<'a, bool> {
         self.update_in(self.owner, message, text, view)
     }
 
@@ -417,7 +417,7 @@ impl crate::watch::Delivery for TelegramDelivery {
         message: i64,
         text: &'a str,
         view: &'a home_chat::model::Card,
-    ) -> crate::runner::BoxFuture<'a, ()> {
+    ) -> crate::runner::BoxFuture<'a, bool> {
         Box::pin(async move {
             let keyboard = action_keyboard(&crate::cards::pairs_of(view));
             let shown = crate::cards::telegram_text(text, view);
@@ -426,12 +426,13 @@ impl crate::watch::Delivery for TelegramDelivery {
                 [part] => self.client.edit_rich(chat, message, part, &keyboard).await,
                 _ => self.client.edit_keyboard(chat, message, &keyboard).await,
             };
-            if let Err(error) = edited {
+            if let Err(error) = &edited {
                 eprintln!(
                     "{}",
                     json!({ "event": "card_not_updated", "message": message, "error": error.to_string() })
                 );
             }
+            edited.is_ok()
         })
     }
 
