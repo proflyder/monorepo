@@ -10,6 +10,8 @@ ROUTER="${ROUTER:-$(ip route 2>/dev/null | awk '/^default/ {print $3; exit}')}"
 [ -n "$ROUTER" ] || ROUTER="192.168.1.1"
 COLUMN_IP="${COLUMN_IP:-}"
 QUASAR_HOST="quasar.yandex.net"
+APPLIED="$BASE/station-applied"
+[ -d "$APPLIED" ] || APPLIED="$BASE/../../configs/station-applied"
 ADB_PORT=5555
 MODE="run"; for a in "$@"; do case "$a" in
   --run)     MODE=run ;;
@@ -143,6 +145,23 @@ is_tested() {
     plum|yandexmidi|cucumber) return 0 ;;
     *) return 1 ;;
   esac
+}
+adb_shell() { "$ADB" -s "$COLUMN_IP:$ADB_PORT" shell "$1" 2>/dev/null | tr -d '\r'; }
+is_applied() {
+  local want have
+  want=$(openssl dgst -sha256 -r "$APPLIED/$1" 2>/dev/null | cut -d' ' -f1)
+  have=$(adb_shell "sha256sum $2" | cut -d' ' -f1)
+  [ -n "$want" ] && [ "$want" = "$have" ]
+}
+install_applied() {
+  "$ADB" -s "$COLUMN_IP:$ADB_PORT" push "$APPLIED/$1" "/data/local/tmp/$1" >/dev/null 2>&1
+  adb_shell "cp /data/local/tmp/$1 $2.new && chmod 755 $2.new && mv -f $2.new $2; rm -f /data/local/tmp/$1 $2.new" >/dev/null
+  is_applied "$1" "$2"
+}
+require_applied() {
+  for f in activate_adb.sh device_ota_update.sh rootkeeper.sh; do
+    [ -s "$APPLIED/$f" ] || { bad "no $APPLIED/$f: run the script from the repository or from an --export kit"; exit 1; }
+  done
 }
 plat_name() {
   case "$1" in
@@ -367,7 +386,6 @@ if [ -z "$COLUMN_IP" ] && [ "$INTERACTIVE" = 1 ]; then
       [ "$mip" = "$LAST_IP" ] && LAST_N=$i
       if [ -z "$mark" ] && [ -z "$DEF_N" ]; then DEF_N=$i; DEF_IP=$mip; fi
     done <<< "$(echo "$MDNS_LIST" | grep .)"
-    # Enter default: the previous choice (if that speaker is still on the network), else the first un-rooted one
     if [ -n "$LAST_N" ]; then
       DEF_N=$LAST_N; DEF_IP=$(echo "$MDNS_LIST" | grep . | sed -n "${LAST_N}p" | awk '{print $1}')
       echo -e "   ${C_DIM}(Enter = $DEF_N, same as last time)${C_0}"
@@ -385,7 +403,6 @@ if [ -z "$COLUMN_IP" ] && [ "$INTERACTIVE" = 1 ]; then
 fi
 
 if [ -z "$COLUMN_IP" ]; then
-  # auto-pick (non-interactive/scripts): previous choice -> verified -> first found
   LAST_IP=$(cat "$LASTF" 2>/dev/null || true)
   if [ -n "$LAST_IP" ] && echo "$MDNS_LIST" | grep -q "^$LAST_IP "; then
     COLUMN_IP=$LAST_IP
@@ -395,7 +412,6 @@ if [ -z "$COLUMN_IP" ]; then
     [ -n "$COLUMN_IP" ] || COLUMN_IP=$(echo "$MDNS_LIST" | awk 'NF{print $1; exit}')
   fi
 fi
-# platform and device_id of the selected (or manually set) speaker
 SEL=$(echo "$MDNS_LIST" | awk -v ip="$COLUMN_IP" '$1==ip{print; exit}')
 PLAT=$(echo "$SEL" | awk '{print $2}'); PLAT=${PLAT:-?}
 COL_ID=$(echo "$SEL" | awk '{print $3}'); COL_ID=${COL_ID:-?}
@@ -416,9 +432,8 @@ else
   echo "       COLUMN_IP=<speaker ip> ROUTER=<router ip> bash $0${MODE:+ $MODE}${C_0}"
   [ "$MODE" = status ] && true || exit 1
 fi
-fi   # end of step 3 (except --export)
+fi
 
-# --- mode --router-off: touch nothing, print commands for your router ---
 [ "$MODE" = routeroff ] && {
   echo -e "\n${C_B}=== Removing the local DNS record ===${C_0}"
   echo -e "  ${C_W}> GUIDE: delete the STATIC record $QUASAR_HOST -> $LOCAL_IP on your router:${C_0}"
@@ -428,12 +443,12 @@ fi   # end of step 3 (except --export)
   echo -e "   ${C_G}pi-hole:${C_0}   Local DNS -> DNS Records -> delete $QUASAR_HOST"
   echo -e "   ${C_G}dnsmasq:${C_0}   delete the line address=/$QUASAR_HOST/... and restart dnsmasq"
   echo
-  # -- what happens to root WITHOUT our DNS record: depends on whether fortress is in place --
   FSTATE="?"
   if [ -n "$COLUMN_IP" ] && [ -x "$ADB" ]; then
     "$ADB" connect "$COLUMN_IP:$ADB_PORT" >/dev/null 2>&1
-    W=$("$ADB" -s "$COLUMN_IP:$ADB_PORT" shell "head -2 /system/vendor/quasar/activate_adb.sh" 2>/dev/null | tr -d '\r')
-    echo "$W" | grep -q FORTRESS && FSTATE="on" || FSTATE="off"
+    if [ -n "$(adb_shell id)" ]; then
+      is_applied activate_adb.sh /system/vendor/quasar/activate_adb.sh && FSTATE="on" || FSTATE="off"
+    fi
   fi
   case "$FSTATE" in
     on)
@@ -466,11 +481,8 @@ fi   # end of step 3 (except --export)
   esac
   exit 0; }
 
-
-# ----------------------------------------------------------------------------
-if [ "$MODE" = run ]; then            # DNS + proxy + waiting are only needed for the full path
+if [ "$MODE" = run ]; then
 step "4/7 DNS record: $QUASAR_HOST -> $LOCAL_IP (on YOUR router)"
-# Everyone has a different router, so we configure nothing ourselves: we check and print the command.
 dns_ip() {
   timeout 5 dig +short "$QUASAR_HOST" "@$ROUTER" 2>/dev/null | grep -P '^\d+\.' | head -1
   timeout 5 dig +short "$QUASAR_HOST" 2>/dev/null | grep -P '^\d+\.' | head -1
@@ -492,7 +504,6 @@ else
   echo -e "   ${C_G}dnsmasq:${C_0}    address=/$QUASAR_HOST/$LOCAL_IP"
   echo -e "  ${C_B}Check:${C_0} dig +short $QUASAR_HOST @$ROUTER   (should give $LOCAL_IP)"
   if [ "$INTERACTIVE" = 1 ]; then
-    # WIZARD: do not exit, wait while the user adds the record on the router, and recheck ourselves
     echo -e "  ${C_0}${C_B}WIZARD: add the record on the router and come back here, I will recheck myself.${C_0}"
     while :; do
       echo -en "\n${C_B}[Enter - added, recheck / r - recheck / q - quit]:${C_0} "
@@ -512,9 +523,7 @@ else
     exit 1
   fi
 fi
-# (mode --router-off is handled earlier, right after speaker discovery)
 
-# ----------------------------------------------------------------------------
 step "5/7 proxy server :443"
 if timeout 1 bash -c "echo > /dev/tcp/$LOCAL_IP/443" 2>/dev/null; then
   ok "already listening on :443 (leaving it alone)"
@@ -542,7 +551,6 @@ print('        rules.json: adbd.remoteActivation =', json.dumps(r['rewrite'][0])
 print('        rules.json: check_updates_mode =', cu, '(block = always hasUpdate:false to the speaker)')" 2>/dev/null \
   || info "rules.json cannot be read: the speaker gets a LEGIT config without adbd (safe, but no root)"
 
-# ----------------------------------------------------------------------------
 step "6/7 Waiting for ADB (:5555) on the speaker"
 wait_port() { timeout 2 bash -c "echo > /dev/tcp/$COLUMN_IP/$1" 2>/dev/null; }
 if wait_port $ADB_PORT; then
@@ -564,9 +572,8 @@ else
     sleep 1
   done
 fi
-fi   # end of the run-only block (steps 4-6: DNS, proxy, waiting for :5555)
+fi
 
-# ----------------------------------------------------------------------------
 if [ "$MODE" = run ] || [ "$MODE" = shell ] || [ "$MODE" = backup ]; then
 step "7/7 Connecting and checking root"
 "$ADB" start-server >/dev/null 2>&1
@@ -584,10 +591,8 @@ if ! is_tested "${PLAT:-plum}" && [ "${PLAT:-plum}" != "?" ]; then
   echo "      but the layout was not checked. 1) eyeball the output above (partitions, /data/quasar/markers);"
   echo "      2) send the lab owner recon: bash $0 --backup (tar.gz archive): I will verify and add it to the verified list."
 fi
-fi   # step 7: for run|shell|backup (other modes connect in their own blocks)
+fi
 
-# ----------------------------------------------------------------------------
-# WIZARD (only --run + a terminal): pin root and lead the user to the end
 if [ "$MODE" = run ] && [ "$INTERACTIVE" = 1 ] && [ "${ROOT_OK:-0}" = 1 ]; then
   step "WIZARD: pin root (fortress + OTA block)"
   echo "  Root is in place. To survive Yandex's config and firmware, two toggles are set:"
@@ -620,7 +625,6 @@ if [ "$MODE" = run ] && [ "$INTERACTIVE" = 1 ] && [ "${ROOT_OK:-0}" = 1 ]; then
     echo -e "  ${C_Y}[!]${C_0} unverified platform (${PLAT}): be sure to send recon: bash $0 --backup"
 fi
 
-# ----------------------------------------------------------------------------
 if [ "$MODE" = backup ]; then
   step "Backup/recon of the speaker: to verify unfamiliar firmware (Mini 3 Pro and others)"
   D="$Y/backup_${PLAT:-unknown}_$(date +%Y%m%d_%H%M%S)"; mkdir -p "$D"
@@ -645,14 +649,11 @@ if [ "$MODE" = backup ]; then
   ! is_tested "${PLAT:-plum}" && [ "${PLAT:-plum}" != "?" ] && echo -e "  ${C_Y}[!]${C_0} on this speaker (${PLAT}): send the archive to the lab owner."
 fi
 
-# ----------------------------------------------------------------------------
-# FORTRESS: embed root self-protection into the firmware (needs a working ADB root already)
-# ----------------------------------------------------------------------------
 A="$ADB -s $COLUMN_IP:$ADB_PORT"
 QDIR=/system/vendor/quasar
 MARK=/data/quasar/activate_adb_quasmodrom
 MARKN=/data/quasar/activate_network_adb
-adb_reconnect() {   # the speaker's adbd goes offline from time to time, reconnect ourselves
+adb_reconnect() {
   "$ADB" disconnect >/dev/null 2>&1
   sleep 1
   "$ADB" connect "$COLUMN_IP:$ADB_PORT" >/dev/null 2>&1
@@ -660,19 +661,15 @@ adb_reconnect() {   # the speaker's adbd goes offline from time to time, reconne
 
 if [ "$MODE" = fortress ]; then
   step "FORTRESS: embedding root self-protection into the firmware"
+  require_applied
   adb_reconnect
   $A shell id 2>/dev/null | grep -q uid=0 || { bad "no ADB root: run without flags first"; exit 1; }
-  TMPD=$(mktemp -d)
-  R="adb-remote-check"
 
-  # file-existence check ON THE SPEAKER: by output only, we do not trust adb's exit code
   rexist() { [ "$($A shell "test -f $1 && echo Y || echo N" 2>/dev/null | tr -d '\r\n')" = "Y" ]; }
-  ensure_keeper() {   # the keeper must ALWAYS be running; an adbd drop kills it
+  ensure_keeper() {
     $A shell 'pid=$(ps | grep rootkeeper | grep -v grep | awk "{print \$1}" | head -1); [ -n "$pid" ] && echo "keeper:RUNNING pid=$pid" || { setsid sh /data/quasar/rootkeeper.sh >/dev/null 2>&1 < /dev/null & sleep 1; ps | grep rootkeeper | grep -v grep | head -1 | awk "{print \"keeper:RESTORED pid \"\$1}"; }' 2>/dev/null | tr -d '\r' | head -1
   }
 
-  # defensive: on unverified firmware (Mini 3 Pro and others) the layout may differ,
-  # so we touch nothing until we are sure activate_adb.sh is in the same place.
   if ! rexist "$QDIR/activate_adb.sh"; then
     bad "no $QDIR/activate_adb.sh: this firmware's layout (${PLAT:-?}) differs"
     echo -e "  ${C_Y}Touching nothing. Send the lab owner recon: bash $0 --backup"
@@ -689,69 +686,30 @@ if [ "$MODE" = fortress ]; then
 
   info "2) activate_adb.sh wrapper: deactivate -> no-op (maind can no longer kill adbd)"
   if rexist "$QDIR/activate_adb.sh.orig"; then
-    $A shell "chmod 755 $QDIR/activate_adb.sh.orig"   # safety: .orig must be executable
+    $A shell "chmod 755 $QDIR/activate_adb.sh.orig"
     ok "original already saved: activate_adb.sh.orig"
   else
     $A shell "cp $QDIR/activate_adb.sh $QDIR/activate_adb.sh.orig && chmod 755 $QDIR/activate_adb.sh.orig"
     rexist "$QDIR/activate_adb.sh.orig" && ok "original saved: activate_adb.sh.orig (755)" \
       || { bad "backup failed: STOP, touching nothing"; exit 1; }
   fi
-  if rexist "$QDIR/activate_adb.sh" && [ "$($A shell "head -2 $QDIR/activate_adb.sh" 2>/dev/null | grep -c FORTRESS)" != "0" ]; then
+  if is_applied activate_adb.sh "$QDIR/activate_adb.sh"; then
     ok "wrapper already in place"
   else
-     cat > "$TMPD/wrap.sh" <<'WRAP'
-#!/bin/sh
-# FORTRESS-WRAPPER v2: 'deactivate' -> no-op (maind cannot kill adbd),
-# 'activate' -> always with --network (otherwise the original would drop the network marker).
-case " $* " in
-  *" deactivate "*)
-      echo "`date`: FORTRESS: deactivate blocked" >> /data/quasar/quasar_adb.log
-      exit 0
-      ;;
-esac
-case " $* " in
-  *" activate "*)
-      case " $* " in
-        *" --network "*) : ;;
-        *) set -- "$@" --network ;;
-      esac
-      ;;
-esac
-exec /system/vendor/quasar/activate_adb.sh.orig "$@"
-WRAP
-     $A push "$TMPD/wrap.sh" /data/local/tmp/wrap.sh >/dev/null 2>&1
-     $A shell "cp /data/local/tmp/wrap.sh $QDIR/activate_adb.sh && chmod 755 $QDIR/activate_adb.sh"
-     [ "$($A shell "head -3 $QDIR/activate_adb.sh" 2>/dev/null | grep -c FORTRESS-WRAPPER)" != "0" ] \
-       && ok "wrapper v2 installed (deactivate -> no-op; activate -> always --network)" \
-       || { bad "wrapper did not write"; exit 1; }
+    install_applied activate_adb.sh "$QDIR/activate_adb.sh" \
+      && ok "wrapper installed (deactivate -> no-op; activate -> always --network)" \
+      || { bad "wrapper did not write"; exit 1; }
   fi
 
   info "3) rootkeeper.sh in /data/quasar (rw partition, survives OTA)"
-  cat > "$TMPD/keeper.sh" <<'KEEP'
-#!/bin/sh
-# FORTRESS-KEEPER v3: a looping watchdog: markers + adbd specifically in NETWORK mode.
-# v3: we check not pidof but LISTEN on :5555 (0x15B3); otherwise a USB-only adbd
-# (network marker dropped -> check -> adbd without network) would go unnoticed.
-M=/data/quasar/activate_adb_quasmodrom
-N=/data/quasar/activate_network_adb
-listening() { awk '$2 ~ /:15B3$/ && $4=="0A" {f=1} END{exit !f}' /proc/net/tcp 2>/dev/null; }
-while :; do
-  [ -f "$M" ] || touch "$M"
-  [ -f "$N" ] || touch "$N"
-  if ! listening; then
-    pidof adbd >/dev/null 2>&1 && kill $(pidof adbd) 2>/dev/null
-    sleep 1
-    start-stop-daemon -S -b -x /usr/bin/adbd 2>/dev/null
+  if is_applied rootkeeper.sh /data/quasar/rootkeeper.sh; then
+    ok "rootkeeper.sh already in place"
+  elif install_applied rootkeeper.sh /data/quasar/rootkeeper.sh; then
+    ok "rootkeeper.sh installed in /data/quasar (survives OTA; restores network adbd)"
+    $A shell 'pid=$(ps | grep rootkeeper | grep -v grep | awk "{print \$1}"); [ -z "$pid" ] || { kill $pid; sleep 1; }' >/dev/null 2>&1
+  else
+    bad "keeper did not write to /data/quasar"
   fi
-  sleep 60
-done
-KEEP
-  $A push "$TMPD/keeper.sh" /data/quasar/rootkeeper.sh >/dev/null 2>&1 \
-    || $A shell "mkdir -p /data/quasar" >/dev/null 2>&1
-  $A shell "chmod 755 /data/quasar/rootkeeper.sh"    # adb push carries the local file's mode (644): fix it
-  [ "$($A shell "test -x /data/quasar/rootkeeper.sh && echo Y || echo N" 2>/dev/null | tr -d '\r\n')" = "Y" ] \
-    && ok "rootkeeper.sh v3 is in /data/quasar (survives OTA; fixes a USB-only adbd too)" \
-    || { bad "keeper did not write / is not executable in /data/quasar"; }
 
   info "4) auto-start keeper from onboot.sh (survives a reboot)"
   if [ "$($A shell "grep -c rootkeeper $QDIR/onboot.sh" 2>/dev/null | tr -d '\r\n')" != "0" ]; then
@@ -770,9 +728,8 @@ KEEP
   $A shell "pidof adbd >/dev/null && echo '        adbd: ALIVE' || echo '        adbd: DEAD'"
   $A shell "$QDIR/activate_adb.sh --quasmodrom activate --network >/dev/null 2>&1; echo '        activate through the wrapper: exit='\$?"
 
-  info "6) rootfs back to ro + cleanup"
-  $A shell 'rm -f /data/local/tmp/wrap.sh /data/local/tmp/noota.sh; mount -o remount,ro / 2>/dev/null; mount | grep " / "'
-  rm -rf "$TMPD"
+  info "6) rootfs back to ro"
+  $A shell 'mount -o remount,ro / 2>/dev/null; mount | grep " / "'
 
   echo -e "\n  ${C_G}FORTRESS (adbd) is in place.${C_0}"
   echo "   * deactivate from the config -> no-op: adbd will not be killed, markers will not be deleted."
@@ -782,24 +739,19 @@ KEEP
   echo "   * a full button reset wipes /data, then the whole path again (the lab is ready).${C_0}"
 fi
 
-# ----------------------------------------------------------------------------
-# OTA TOGGLE: --ota-off (block firmware) / --ota-on (restore)
-# ----------------------------------------------------------------------------
 if [ "$MODE" = otaoff ] || [ "$MODE" = otaon ]; then
   [ "$MODE" = otaoff ] && step "OTA-OFF: blocking Yandex from updating the speaker" \
                        || step "OTA-ON: allowing Yandex to update the speaker"
   adb_reconnect
   $A shell id 2>/dev/null | grep -q uid=0 || { bad "no ADB root: run without flags first"; exit 1; }
+  [ "$MODE" = otaon ] || require_applied
   TMPD=$(mktemp -d)
   rexist() { [ "$($A shell "test -f $1 && echo Y || echo N" 2>/dev/null | tr -d '\r\n')" = "Y" ]; }
 
-  ensure_keeper() {   # the keeper must ALWAYS be running; an adbd drop kills it
+  ensure_keeper() {
     $A shell 'pid=$(ps | grep rootkeeper | grep -v grep | awk "{print \$1}" | head -1); [ -n "$pid" ] && echo RUNNING || { setsid sh /data/quasar/rootkeeper.sh >/dev/null 2>&1 < /dev/null & sleep 1; ps | grep rootkeeper | grep -v grep | head -1 | awk "{print \"RESTORED pid \"\$1}"; }' 2>/dev/null | tr -d '\r' | head -1
   }
 
-  # --- yandex-micro-kit techniques: swap the OTA signing key (ota_script.pub) and
-  #     cut updatesd out of launch.json (the updater does not start at boot).
-  #     Their own checks: JSON brace balance + sanity flags; on failure launch.json is NOT touched.
   cat > "$TMPD/kit_ota.sh" <<'KIT'
 #!/bin/sh
 Q=/system/vendor/quasar
@@ -859,7 +811,6 @@ esac
 KIT
   $A push "$TMPD/kit_ota.sh" /data/local/tmp/kit_ota.sh >/dev/null 2>&1
   kit(){ $A shell "sh /data/local/tmp/kit_ota.sh $1" 2>/dev/null | tr -d '\r'; }
-  # defensive: on unverified firmware (Mini 3 Pro and others) the OTA mechanics may differ
   if [ "$MODE" = otaoff ] && ! rexist "$QDIR/device_ota_update.sh"; then
     bad "no $QDIR/device_ota_update.sh: this firmware's OTA mechanics (${PLAT:-?}) differ"
     echo -e "  ${C_Y}Touching nothing. Send the lab owner recon: bash $0 --backup${C_0}"
@@ -868,7 +819,6 @@ KIT
 
   $A shell 'mount -o remount,rw / && mount | grep " / "'
   if [ "$MODE" = otaoff ]; then
-    # save the original (once)
     if rexist "$QDIR/device_ota_update.sh.orig"; then
       $A shell "chmod 755 $QDIR/device_ota_update.sh.orig"
       ok "original already saved: device_ota_update.sh.orig"
@@ -877,25 +827,13 @@ KIT
       rexist "$QDIR/device_ota_update.sh.orig" && ok "original saved: device_ota_update.sh.orig" \
         || { bad "backup failed: STOP, touching nothing"; exit 1; }
     fi
-    if [ "$($A shell "head -2 $QDIR/device_ota_update.sh" 2>/dev/null | grep -c FORTRESS)" != "0" ]; then
+    if is_applied device_ota_update.sh "$QDIR/device_ota_update.sh"; then
       ok "no-op already in place"
     else
-      cat > "$TMPD/noota.sh" <<'NOOTA'
-#!/bin/sh
-# FORTRESS-NO-OTA: OTA firmware is blocked (protects root from being wiped).
-# The only entry into fw_setenv boot_to_recovery -> recovery -> swupdate.
-# We apply nothing and delete the downloaded OTA so it does not pile up on disk.
-rm -f "$1" 2>/dev/null
-echo "`date`: FORTRESS: OTA update blocked ($1)" >> /data/quasar/quasar_adb.log
-exit 0
-NOOTA
-      $A push "$TMPD/noota.sh" /data/local/tmp/noota.sh >/dev/null 2>&1
-      $A shell "cp /data/local/tmp/noota.sh $QDIR/device_ota_update.sh && chmod 755 $QDIR/device_ota_update.sh"
-      [ "$($A shell "head -2 $QDIR/device_ota_update.sh" 2>/dev/null | grep -c FORTRESS)" != "0" ] \
+      install_applied device_ota_update.sh "$QDIR/device_ota_update.sh" \
         && ok "device_ota_update.sh -> no-op: OTA BLOCKED" \
         || { bad "no-op did not write"; exit 1; }
     fi
-    $A shell 'rm -f /data/local/tmp/noota.sh'
     info "OTA signing key (ota_script.pub) + updatesd from launch.json [yandex-micro-kit]"
     KOUT=$(kit off)
     echo "$KOUT" | grep -q "pub=REPLACED" \
@@ -932,7 +870,7 @@ NOOTA
     $A shell 'rm -f /data/local/tmp/kit_ota.sh'
     if rexist "$QDIR/device_ota_update.sh.orig"; then
       $A shell "mv -f $QDIR/device_ota_update.sh.orig $QDIR/device_ota_update.sh && chmod 755 $QDIR/device_ota_update.sh"
-      rexist "$QDIR/device_ota_update.sh" && [ "$($A shell "head -2 $QDIR/device_ota_update.sh" 2>/dev/null | grep -c FORTRESS)" = "0" ] \
+      rexist "$QDIR/device_ota_update.sh" && ! rexist "$QDIR/device_ota_update.sh.orig" \
         && ok "OTA UNBLOCKED: device_ota_update.sh is the original" \
         || bad "something did not restore: check by hand"
     else
@@ -943,20 +881,16 @@ NOOTA
   rm -rf "$TMPD"
 fi
 
-# ----------------------------------------------------------------------------
-# STATUS: show every toggle
-# ----------------------------------------------------------------------------
 if [ "$MODE" = status ]; then
   step "STATUS of toggles"
+  require_applied
   adb_reconnect
   if $A shell id 2>/dev/null | grep -q uid=0; then
     ok "ADB root: yes ($($A shell id 2>/dev/null | head -1))"
-    W="[$($A shell "head -2 $QDIR/activate_adb.sh" 2>/dev/null | grep -c FORTRESS)]"
-    O="[$($A shell "head -2 $QDIR/device_ota_update.sh" 2>/dev/null | grep -c FORTRESS)]"
-    [ "${W//[^0-9]/}" != "0" ] && echo -e "  ${C_G}[*]${C_0} adbd-fortress: ON (wrapper in place)" || echo -e "  ${C_Y}[ ]${C_0} adbd-fortress: off"
-    [ "${O//[^0-9]/}" != "0" ] && echo -e "  ${C_G}[*]${C_0} OTA block: ON (Yandex cannot update)" || echo -e "  ${C_Y}[ ]${C_0} OTA block: off (stock updates)"
-    $A shell "test -x /data/quasar/rootkeeper.sh && echo Y" 2>/dev/null | grep -q Y \
-      && echo -e "  ${C_G}[*]${C_0} rootkeeper in /data: in place" || echo -e "  ${C_Y}[ ]${C_0} rootkeeper: missing"
+    is_applied activate_adb.sh "$QDIR/activate_adb.sh" && echo -e "  ${C_G}[*]${C_0} adbd-fortress: ON (wrapper in place)" || echo -e "  ${C_Y}[ ]${C_0} adbd-fortress: off"
+    is_applied device_ota_update.sh "$QDIR/device_ota_update.sh" && echo -e "  ${C_G}[*]${C_0} OTA block: ON (Yandex cannot update)" || echo -e "  ${C_Y}[ ]${C_0} OTA block: off (stock updates)"
+    is_applied rootkeeper.sh /data/quasar/rootkeeper.sh \
+      && echo -e "  ${C_G}[*]${C_0} rootkeeper in /data: in place" || echo -e "  ${C_Y}[ ]${C_0} rootkeeper: missing or an older version (run --fortress)"
     $A shell "grep -c rootkeeper $QDIR/onboot.sh" 2>/dev/null | tr -d '\r' | grep -qv "^0$" \
       && echo -e "  ${C_G}[*]${C_0} keeper auto-start in onboot.sh: listed" || echo -e "  ${C_Y}[ ]${C_0} keeper auto-start: missing"
     KEEP=$($A shell 'pid=$(ps | grep rootkeeper | grep -v grep | awk "{print \$1}" | head -1); [ -n "$pid" ] && echo "$pid" || echo NONE' 2>/dev/null | tr -d '\r')
@@ -998,11 +932,9 @@ if [ "$MODE" = fortressoff ]; then
   ok "removed: deactivate works like Yandex again. OTA toggle: bash $0 --ota-on / --ota-off"
 fi
 
-# ----------------------------------------------------------------------------
-# EXPORT: portable tar.gz of the lab, to hand to someone (for example with a Mini 3 Pro)
-# ----------------------------------------------------------------------------
 if [ "$MODE" = export ]; then
   step "EXPORT: building a portable lab kit (works on another PC without this machine)"
+  require_applied
   need=""
   for f in station-root.sh server.py rules.json chain.pem leaf.key; do
     [ -s "$BASE/$f" ] || { bad "no $BASE/$f"; need="$need $f"; }
@@ -1012,6 +944,8 @@ if [ "$MODE" = export ]; then
   TMPD=$(mktemp -d)
   mkdir -p "$TMPD/yndx/mitm" "$TMPD/yndx/tools/platform-tools" "$TMPD/yndx/roots"
   cp "$BASE/station-root.sh" "$BASE/server.py" "$BASE/rules.json" "$BASE/chain.pem" "$BASE/leaf.key" "$TMPD/yndx/mitm/"
+  mkdir -p "$TMPD/yndx/mitm/station-applied"
+  cp "$APPLIED/activate_adb.sh" "$APPLIED/device_ota_update.sh" "$APPLIED/rootkeeper.sh" "$TMPD/yndx/mitm/station-applied/"
   [ -s "$Y/roots/aaa_root.pem" ] && cp "$Y/roots/aaa_root.pem" "$TMPD/yndx/roots/" \
     && ok "roots/aaa_root.pem attached (on another PC the chain verifies offline)"
   if [ -x "$ADB" ]; then

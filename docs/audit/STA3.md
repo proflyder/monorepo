@@ -20,27 +20,6 @@ Paths starting with `P/` are under `projects/station/pulsar/`, paths starting wi
 - Evidence: both handlers and their timings are confirmed in code. The conflict on the device is `plausible`: it needs a live check with both programs reading the button.
 - Fix: Make Pulsar the only owner of classic Bluetooth. Remove `ClassicBluetooth`, `Decision(4)` and `/bluetooth/*` from the gateway, and point the HA intents at the Pulsar switch. M
 
-## STA3-04. `station-root.sh --fortress` replaces the applied keeper with an older one
-
-- P2, bug, size M
-- Where: `projects/station/tools/quasar-root-kit/station-root.sh:732`, `projects/station/configs/station-applied/rootkeeper.sh:6`, `projects/station/README.md:76`
-- Problem: The option always overwrites `/data/quasar/rootkeeper.sh` with an embedded "keeper v3". That version does not restart `ble-gateway` and does not reapply `yandex-block.sh` and `egress-guard.sh`, which the applied keeper does every minute. The station README says these options match the current firmware, so running one as a repair silently removes supervision of the recovery channel and the egress guard.
-- Fix: Push the files from `configs/station-applied/` instead of embedded copies. M
-
-## STA3-05. Fortress checks report "off" for the files that are applied
-
-- P2, bug, size S
-- Where: `projects/station/scripts/station-status.sh:25`, `projects/station/scripts/station-status.sh:26`, `projects/station/tools/quasar-root-kit/station-root.sh:699`, `projects/station/tools/quasar-root-kit/station-root.sh:880`, `projects/station/tools/quasar-root-kit/station-root.sh:954`, `projects/station/configs/station-applied/device_ota_update.sh:3`, `projects/station/configs/station-applied/activate_adb.sh:4`
-- Problem: The checks search for the word `FORTRESS` in the first two or three lines. It used to be in a header comment. The comments are gone, and the word is now on line 3 of the OTA script and line 4 of the ADB wrapper. A protected speaker is reported as `ORIGINAL` or "off", which invites the operator to run the repair from STA3-04.
-- Fix: Compare the hash with the file in `station-applied/`, as `station-audit` does. S
-
-## STA3-06. `deconz_read.py` crashes on every start
-
-- P2, bug, size S
-- Where: `P/tools/deconz_read.py:79`, `P/docs/stations.md:41`, `P/docs/stations.md:52`
-- Problem: `main` calls `__doc__.splitlines()`, but the file has no docstring, so it raises `AttributeError` before parsing arguments. `stations.md` requires this script as the only allowed way to read deCONZ during a Zigbee check. Thirteen other station tools pass `description=__doc__`, which is harmless but leaves their `--help` without a description.
-- Fix: Use a literal description here and in the other tools; add a `--help` smoke test for each script. S
-
 ## STA3-08. The installer copies wake word models without their thresholds
 
 - P3, bug, size S
