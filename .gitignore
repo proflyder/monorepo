@@ -57,8 +57,6 @@ node_modules/
 .coverage
 .coverage.*
 *.cover
-reports/pairing-coverage.json
-reports/TEST-COVERAGE.md
 build/
 dist/
 .DS_Store

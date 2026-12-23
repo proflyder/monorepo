@@ -12,7 +12,16 @@ OPENBAO_PATH="k8s/home-assistant/ha-config-sync"
 
 DRY_RUN=0
 usage() {
-  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+  cat <<'EOF'
+usage: bootstrap.sh [--dry-run]
+
+Installs the ha-config-sync agent on HAOS: creates the SSH key and pins the host
+key in OpenBao when they are missing, copies the agent and restricts the key to it.
+
+  --dry-run  print the steps without changing HAOS or OpenBao
+
+HAOS_IP and NODE_LAN_IP default to the values in OpenBao.
+EOF
 }
 
 die() {

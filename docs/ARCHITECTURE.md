@@ -161,7 +161,7 @@ branch <type>/<name> → PR → ci.yml (wrapper) → _ci.yml (units.mjs, reusabl
   overwritten by image automation on the next scan; `flux suspend` is the
   emergency freeze.
 - `deploy-home` has only `plan`, `images` (`_unit-publish.yml`), `native`
-  (`_native.yml`) plus `native-publish` (`_native-publish.yml`), `notify-flux`
+  (`_native-release.yml`: build, then publish, per unit), `notify-flux`
   and `warm-*`. The manual `deploy-services.yml` (on `develop` only) calls the
   same reusables. PR CI only builds and tests and has no GHCR write access
   (decision 80). `station-updater` in the cluster updates the station. The VPN
@@ -190,7 +190,7 @@ PR CI (_native.yml): build aarch64/armhf with the computed version
    (platform/ci/version.mjs), radio, SHA256SUMS, --version check under qemu
 merge of a PR that touches Pulsar
    → deploy-home plan: unit pulsar → native
-   → native (_native.yml): same build → native-publish (_native-publish.yml) → publish-oci.sh →
+   → native (_native-release.yml): same build → publish (_native-publish.yml) → publish-oci.sh →
         ghcr.io/proflyder/pulsar-firmware:<version> and :latest (+ provenance)
    → notify-flux: Receiver deploy-now → ImageRepository pulsar-firmware
    → station-updater (Deployment in home-assistant): ImagePolicy pulsar-firmware

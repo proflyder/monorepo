@@ -1,0 +1,16 @@
+name: disk-cache-limit
+description: Wait until the idle Bazel server has collected garbage in the disk cache, stop it and fail when the cache is over its limit.
+
+inputs:
+  limit:
+    description: Limit passed to --experimental_disk_cache_gc_max_size by the last Bazel command, for example 4G
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Wait for the disk cache garbage collection
+      shell: bash
+      env:
+        LIMIT: ${{ inputs.limit }}
+      run: node "$GITHUB_WORKSPACE/platform/ci/disk_cache.mjs" "$LIMIT"
