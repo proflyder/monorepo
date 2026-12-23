@@ -10,6 +10,7 @@ import dev.proflyder.home.core.presentation.EditorDraftSession
 import dev.proflyder.home.core.testing.ScheduleFixtures.schedule
 import dev.proflyder.home.feature.alarms.AlarmEditorCompletion
 import dev.proflyder.home.feature.alarms.domain.SaveAlarm
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -86,6 +87,36 @@ class AlarmEditorViewModelTest {
         val viewModel = viewModel(SavedStateHandle(), alarmId = "a1")
         repository.delete("a1")
         assertEquals(AlarmEditorEvent.OpenRoute(Route.Back), viewModel.events.first())
+    }
+
+    @Test
+    fun aRestoredEditorClosesWhenItsAlarmIsDeletedElsewhere() = runTest {
+        val restored = viewModel(restoredState(), alarmId = "a1")
+        assertEquals("Run", restored.state.value.label)
+        repository.delete("a1")
+        assertEquals(AlarmEditorEvent.OpenRoute(Route.Back), restored.events.first())
+    }
+
+    @Test
+    fun aRestoredEditorClosesWhenItsAlarmWasDeletedWhileTheProcessWasDead() = runTest {
+        val saved = restoredState()
+        repository.delete("a1")
+        assertEquals(AlarmEditorEvent.OpenRoute(Route.Back), viewModel(saved, alarmId = "a1").events.first())
+    }
+
+    @Test
+    fun aPassedTimeIsScheduledForTomorrow() {
+        val viewModel = viewModel(SavedStateHandle())
+        viewModel.dispatch(AlarmEditorIntent.SetTime(hour = 7, minute = 0))
+        assertEquals(LocalDate.of(2026, 11, 27), viewModel.state.value.onceDate)
+        viewModel.dispatch(AlarmEditorIntent.Save)
+        assertEquals(null, viewModel.state.value.status.error)
+    }
+
+    private fun restoredState(): SavedStateHandle {
+        val saved = SavedStateHandle()
+        viewModel(saved, alarmId = "a1").dispatch(AlarmEditorIntent.SetLabel("Run"))
+        return SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) })
     }
 
     @Test

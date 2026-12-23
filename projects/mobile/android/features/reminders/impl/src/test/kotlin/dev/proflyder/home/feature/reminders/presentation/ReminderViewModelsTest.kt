@@ -17,6 +17,10 @@ import dev.proflyder.home.core.testing.ScheduleFixtures.schedule
 import dev.proflyder.home.feature.reminders.ReminderDraft
 import dev.proflyder.home.feature.reminders.ReminderEditorCompletion
 import dev.proflyder.home.feature.reminders.domain.SaveReminder
+import dev.proflyder.home.core.model.ConnectCode
+import dev.proflyder.home.core.navigation.Route
+import java.time.LocalDate
+import java.time.LocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -78,16 +82,40 @@ class ReminderViewModelsTest {
         assertEquals(null, repository["early"])
     }
 
+    @Test
+    fun aNewReminderStartsAtTheNextNineOClockAndFollowsThePickedTime() {
+        val viewModel = editor(SavedStateHandle(), null)
+        assertEquals(LocalDate.of(2026, 11, 21), viewModel.state.value.date)
+        viewModel.dispatch(ReminderEditorIntent.SetTime(hour = 23, minute = 0))
+        assertEquals(LocalDate.of(2026, 11, 20), viewModel.state.value.date)
+        viewModel.dispatch(ReminderEditorIntent.SetDate(LocalDate.of(2026, 11, 25)))
+        viewModel.dispatch(ReminderEditorIntent.SetTime(hour = 7, minute = 0))
+        assertEquals(LocalDate.of(2026, 11, 25), viewModel.state.value.date)
+    }
+
+    @Test
+    fun aRestoredEditorClosesWhenItsReminderWasDeletedWhileTheProcessWasDead() = runTest {
+        val saved = SavedStateHandle()
+        editor(saved, "early").dispatch(ReminderEditorIntent.SetLabel("Call"))
+        repository.delete("early")
+        remote.failure = RemoteFailure.Server(httpStatus = 404, code = ConnectCode.NOT_FOUND, message = "")
+        val restored = editor(SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) }), "early")
+        assertEquals(ReminderEditorEvent.OpenRoute(Route.Back), restored.events.first())
+    }
+
     private fun editor(state: SavedStateHandle, id: String?) = ReminderEditorViewModel(
         repository = repository,
         saveReminder = SaveReminder(repository),
         session = EditorDraftSession(state, "reminder", ReminderDraftCodec, ReminderEditorCompletion.entries) { "https://home" },
         reminderId = id,
+        now = { NOW },
     )
 
     private fun reminder(id: String, date: String, hour: Int) =
         schedule(id, hour = hour, kind = ScheduleKind.REMINDER, onceDate = date)
 }
+
+private val NOW: LocalDateTime = LocalDateTime.of(2026, 11, 20, 22, 0)
 
 internal class FakeReminderRemote(private var reminders: List<Schedule>) : ReminderRemote {
     var failure: RemoteFailure? = null

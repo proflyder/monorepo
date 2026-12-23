@@ -4,20 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths starting with `alarms/`, `reminders/`, `timers/`, `control/` or `system/` are relative to `projects/mobile/android/features/`, and `…` stands for `src/main/kotlin/dev/proflyder/home/feature`. Scheduler paths are relative to `solutions/scheduler/crates/scheduler/src/`.
 
-## AND3-02. One-shot alarms and reminders keep today's date when the chosen time has already passed
-
-- P2, bug, size M
-- Where: `alarms/api/…/alarms/AlarmEditorTime.kt:9`, `alarms/api/…/alarms/AlarmEditorDraft.kt:16`, `alarms/impl/…/alarms/presentation/AlarmEditorViewModel.kt:235`, `alarms/api/…/alarms/AlarmValidation.kt:29`, `reminders/impl/…/reminders/presentation/ReminderEditorViewModel.kt:44`, `reminders/api/…/reminders/ReminderValidation.kt:15`, `store/schedule.rs:158`
-- Problem: A new alarm opened at 23:30 defaults to 00:00 today, the "+60 min" button at 23:30 gives 00:30 today, and picking 07:00 at 22:00 stays on today. A new reminder defaults to 09:00 today, which is in the past for most of the day. Client validation compares only dates, so the server rejects the save and the user sees "The server rejected the request." with no hint about the date.
-- Fix: Make the helpers return a `LocalDateTime` and set the date with the time; move a past time to tomorrow unless the user picked the date; compare date and time in both validators and return `Field.DATE`. M.
-
-## AND3-07. An editor restored after process death does not follow its item
-
-- P2, bug, size S
-- Where: `alarms/impl/…/alarms/presentation/AlarmEditorViewModel.kt:140`, `reminders/impl/…/reminders/presentation/ReminderEditorViewModel.kt:118`
-- Problem: `start()` returns early when a draft was restored, so `closeWhenRemoved` is never registered. If the alarm or reminder is deleted on another device, or by the restored editor itself, the open editor stays on an item that no longer exists, and Save fails.
-- Fix: Register the observer before the restored check, and load the item so that `dropWhile { it == null }` can pass. S.
-
 ## AND3-08. The editor cannot recover from a revision conflict
 
 - P3, bug, size M

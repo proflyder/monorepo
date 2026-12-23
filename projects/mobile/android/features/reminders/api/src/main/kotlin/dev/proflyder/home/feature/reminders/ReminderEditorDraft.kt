@@ -6,9 +6,10 @@ data class ReminderEditorDraft(
     val existingId: String? = null,
     val existingRevision: Long? = null,
     val label: String = "",
-    val date: LocalDate = LocalDate.now(),
-    val hour: Int = 9,
-    val minute: Int = 0,
+    val date: LocalDate,
+    val datePicked: Boolean = false,
+    val hour: Int,
+    val minute: Int,
     val enabled: Boolean = true,
 )
 
@@ -17,6 +18,7 @@ object ReminderEditorDraftCodec {
     private const val KEY_EXISTING_REVISION = "reminder_existing_revision"
     private const val KEY_LABEL = "reminder_label"
     private const val KEY_DATE = "reminder_date"
+    private const val KEY_DATE_PICKED = "reminder_date_picked"
     private const val KEY_HOUR = "reminder_hour"
     private const val KEY_MINUTE = "reminder_minute"
     private const val KEY_ENABLED = "reminder_enabled"
@@ -26,6 +28,7 @@ object ReminderEditorDraftCodec {
         KEY_EXISTING_REVISION to draft.existingRevision,
         KEY_LABEL to draft.label,
         KEY_DATE to draft.date.toString(),
+        KEY_DATE_PICKED to draft.datePicked,
         KEY_HOUR to draft.hour,
         KEY_MINUTE to draft.minute,
         KEY_ENABLED to draft.enabled,
@@ -44,6 +47,7 @@ object ReminderEditorDraftCodec {
             existingRevision = (values[KEY_EXISTING_REVISION] as? Number)?.toLong(),
             label = values[KEY_LABEL] as? String ?: "",
             date = date,
+            datePicked = values[KEY_DATE_PICKED] as? Boolean ?: true,
             hour = hour,
             minute = minute,
             enabled = values[KEY_ENABLED] as? Boolean ?: true,
