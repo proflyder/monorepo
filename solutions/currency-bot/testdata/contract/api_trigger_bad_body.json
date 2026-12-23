@@ -1,0 +1,34 @@
+{
+  "name": "api_trigger_bad_body",
+  "description": "POST /api/trigger with a body that is not a trigger request is refused and nothing is sent.",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/trigger",
+        "headers": {
+          "Authorization": "Bearer test-api-key",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "chatId": 5
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "error": "Bad Request",
+          "errorCode": "BAD_REQUEST",
+          "message": "Invalid body: expected a JSON object with an optional chatId",
+          "path": "/api/trigger",
+          "service": "TriggerController.triggerCurrencyUpdate",
+          "status": 400,
+          "timestamp": "2026-10-31T12:00:00Z"
+        }
+      }
+    }
+  ]
+}

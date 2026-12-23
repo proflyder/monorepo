@@ -62,11 +62,12 @@ impl LogQuerier for home_clients::loki::Client {
     fn query<'a>(
         &'a self,
         selector: &'a str,
+        contains: &'a str,
         since: Duration,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<LogLine>, String>> {
         Box::pin(async move {
-            Self::query(self, selector, since, limit)
+            Self::query(self, selector, contains, since, limit)
                 .await
                 .map(|lines| {
                     lines
@@ -174,8 +175,9 @@ impl CheckRunner for crate::checks::Runner {
     fn run_all<'a>(
         &'a self,
         services: &'a [crate::domain::catalog::Service],
+        deadline: tokio::time::Instant,
     ) -> BoxFuture<'a, Vec<CheckResult>> {
-        Box::pin(async move { Self::run_all(self, services).await })
+        Box::pin(async move { Self::run_all(self, services, deadline).await })
     }
 }
 

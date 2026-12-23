@@ -8,6 +8,7 @@ import {
   DAY_MS,
   deployImagePackages,
   IMAGE_POLICIES_PATH,
+  indexChildren,
   PINS_BRANCH,
   PINS_PATH,
   formatPackageSummary,
@@ -15,6 +16,7 @@ import {
   main,
   pinnedDigests,
   planPackageCleanup,
+  planWithIndexes,
   policyLatestIds,
   runGithubScript,
 } from "./ghcr_cleanup.mjs";
@@ -239,7 +241,7 @@ test("referrers do not count toward the deploy window", () => {
   assert.equal(summary(plan)[20].action, "keep");
 });
 
-test("PROTECTED_DIGESTS keeps a version and its referrer", () => {
+test("a protected digest keeps a version and its referrer", () => {
   const protectedDigest = "sha256:238e0a0f3afe5f152e3d8b1de7a35452c016d68368e3bac24c5fde882869fca9";
   const plan = planPackageCleanup(
     [
@@ -337,11 +339,6 @@ test("the local CLI refuses to delete", () => {
   assert.throws(() => main(["--fixture", "unused.json", "--delete"]), /dry run only/);
   assert.throws(() => main([]), /--fixture is required/);
   assert.ok(fs.existsSync(path.join(HERE, "testdata", "ghcr-versions.json")));
-});
-
-test("no digest is protected by default once the exporter left the Python image", async () => {
-  const { PROTECTED_DIGESTS } = await import("./ghcr_cleanup.mjs");
-  assert.deepEqual(PROTECTED_DIGESTS, []);
 });
 
 test("digests pinned in deploy/home-apps are parsed per package", () => {
@@ -468,5 +465,54 @@ test("the workflow script protects pins and refuses to run without them", async 
   await assert.rejects(
     runGithubScript({ core, github: missing, context, env: { DRY_RUN: "true" }, policiesText }),
     /has no content/,
+  );
+});
+
+function registry(indexes) {
+  const requests = [];
+  const fetchImpl = async (url, { headers }) => {
+    requests.push({ url, authorization: headers.Authorization });
+    if (url.startsWith("https://ghcr.io/token?")) {
+      return { ok: true, json: async () => ({ token: "pull" }) };
+    }
+    const digest = url.split("/manifests/")[1];
+    const children = indexes[digest];
+    return children
+      ? { ok: true, json: async () => ({ manifests: children.map((child) => ({ digest: child })) }) }
+      : { ok: false, status: 502 };
+  };
+  return { fetchImpl, requests };
+}
+
+const attested = [
+  version(5, "2026-11-03T00:00:00Z", ["1.0.5"], DIGEST("5")),
+  version(1, "2026-09-01T00:00:00Z", ["1.0.1"], DIGEST("1")),
+  version(2, "2026-09-01T00:00:00Z", [REFERRER("1")], DIGEST("2")),
+  version(3, "2026-09-01T00:00:00Z", [], DIGEST("3")),
+  version(4, "2026-09-01T00:00:00Z", [], DIGEST("4")),
+];
+
+test("the untagged attestation behind a kept index is kept, other untagged versions go", async () => {
+  const { fetchImpl, requests } = registry({
+    [DIGEST("5")]: [],
+    [DIGEST("1")]: [],
+    [DIGEST("2")]: [DIGEST("3")],
+  });
+  const plan = await planWithIndexes(attested, { now: NOW }, (digests) =>
+    indexChildren({ fetchImpl, token: "t", owner: "o", packageName: "p", digests }),
+  );
+  assert.equal(summary(plan)[3].action, "keep");
+  assert.match(summary(plan)[3].reason, /listed by kept index sha256:2/);
+  assert.deepEqual(plan.delete.map((item) => item.id), [4]);
+  assert.ok(requests.slice(1).every((request) => request.authorization === "Bearer pull"));
+});
+
+test("an unreadable index stops the cleanup instead of deleting its attestation", async () => {
+  const { fetchImpl } = registry({});
+  await assert.rejects(
+    planWithIndexes(attested, { now: NOW }, (digests) =>
+      indexChildren({ fetchImpl, token: "t", owner: "o", packageName: "p", digests }),
+    ),
+    /HTTP 502/,
   );
 });

@@ -41,18 +41,11 @@ export class Unit {
         nativePublishScript: "",
         nativePublishAttestGlob: "",
         nativePublishRepository: "",
-        nativePublishTags: [],
         nativeBuild: "",
         nativeTest: "",
         nativeMacosTest: "",
         nativeArtifacts: [],
         nativeChecksums: "",
-        nativeToolchainName: "",
-        nativeToolchainVersion: "",
-        nativeToolchainUrl: "",
-        nativeToolchainSha256: "",
-        nativeToolchainRoot: "",
-        dependsOn: [],
         deployImages: [],
         deployWorkloads: [],
         deployBuilder: "bazel",
@@ -60,9 +53,6 @@ export class Unit {
         deployBazelImages: {},
         deployNamespace: "",
         rollbackKind: "",
-        rollbackStateDir: "",
-        rollbackNamespace: "",
-        rollbackRelease: "",
         rollbackInstruction: "",
         rollbackNote: "",
         rollbackSource: "",
@@ -125,7 +115,6 @@ export function normalizeConfig(data, label = "units") {
     const python = raw.python || {};
     const js = raw.js || {};
     const native = raw.native || {};
-    const nativeToolchain = native.toolchain || {};
     const deploy = raw.deploy || {};
     const rollback = raw.rollback || {};
     const bazelRoots = list(bazel.roots);
@@ -165,18 +154,11 @@ export function normalizeConfig(data, label = "units") {
       nativePublishScript: String(native.publish_script ?? ""),
       nativePublishAttestGlob: String(native.publish_attest_glob ?? ""),
       nativePublishRepository: String(native.publish_repository ?? ""),
-      nativePublishTags: list(native.publish_tags).map((tag) => String(tag)),
       nativeBuild: String(native.build ?? ""),
       nativeTest: String(native.test ?? ""),
       nativeMacosTest: String(native.macos_test ?? ""),
       nativeArtifacts: list(native.artifacts),
       nativeChecksums: String(native.checksums ?? ""),
-      nativeToolchainName: String(nativeToolchain.name ?? ""),
-      nativeToolchainVersion: String(nativeToolchain.version ?? ""),
-      nativeToolchainUrl: String(nativeToolchain.url ?? ""),
-      nativeToolchainSha256: String(nativeToolchain.sha256 ?? ""),
-      nativeToolchainRoot: String(nativeToolchain.root ?? ""),
-      dependsOn: list(raw.depends_on),
       deployImages: list(deploy.images),
       deployWorkloads: list(deploy.workloads),
       deployBuilder: String(deploy.builder ?? "bazel"),
@@ -184,9 +166,6 @@ export function normalizeConfig(data, label = "units") {
       deployBazelImages: normalizeImageMap(deploy.bazel_images),
       deployNamespace: String(deploy.namespace ?? ""),
       rollbackKind: String(rollback.kind ?? ""),
-      rollbackStateDir: String(rollback.state_dir ?? ""),
-      rollbackNamespace: String(rollback.namespace ?? ""),
-      rollbackRelease: String(rollback.release ?? ""),
       rollbackInstruction: String(rollback.instruction ?? ""),
       rollbackNote: String(rollback.note ?? ""),
       rollbackSource: String(rollback.source ?? ""),
@@ -311,6 +290,7 @@ export function resolveBase(root, requested) {
     try {
       return git(root, "rev-parse", "--verify", `${requested}^{commit}`).trim();
     } catch {
+      return null;
     }
   }
   for (const candidate of ["origin/develop", "develop"]) {
@@ -1804,25 +1784,6 @@ function invalidatedPlatforms(config, changed, deployOnly = false) {
   return hit;
 }
 
-function expandDependsOn(config, selected) {
-  const byId = new Map(config.units.map((unit) => [unit.id, unit]));
-  const seen = new Set();
-  const stack = [...selected];
-  while (stack.length) {
-    const unit = stack.pop();
-    if (seen.has(unit.id)) {
-      continue;
-    }
-    seen.add(unit.id);
-    for (const dep of unit.dependsOn) {
-      if (byId.has(dep)) {
-        stack.push(byId.get(dep));
-      }
-    }
-  }
-  return config.units.filter((unit) => seen.has(unit.id));
-}
-
 function labelUnderRoot(label, rootLabel) {
   return (
     label === rootLabel ||
@@ -1917,7 +1878,6 @@ function routePlatforms(
         }
       }
     }
-    bazelRoute.units = expandDependsOn(config, bazelRoute.units);
     routes[platform] = bazelRoute;
   }
 
@@ -1951,7 +1911,6 @@ function routePlatforms(
       );
     }
   }
-  pythonRoute.units = expandDependsOn(config, pythonRoute.units);
   routes.python = pythonRoute;
 
   const jsRoute = new PlatformRoute("js", "paths");
@@ -1963,7 +1922,6 @@ function routePlatforms(
       jsRoute.units.push(unit);
     }
   }
-  jsRoute.units = expandDependsOn(config, jsRoute.units);
   routes.js = jsRoute;
 
   const nativeRoute = new PlatformRoute("native", "paths");
@@ -1999,7 +1957,6 @@ function routePlatforms(
       );
     }
   }
-  nativeRoute.units = expandDependsOn(config, nativeRoute.units);
   routes.native = nativeRoute;
 
   routes.quality = new PlatformRoute("quality", "always", [...config.byPlatform("quality")]);
@@ -2177,9 +2134,9 @@ export function jsonDumps(value) {
   return JSON.stringify(value);
 }
 
-export function nativePublishSelected(unit, changed) {
-  if (!unit.nativePublish) {
-    return false;
+export function nativePublishSelected(unit, changed, everything = false) {
+  if (!unit.nativePublish || everything) {
+    return unit.nativePublish;
   }
   const releasePaths = unit.nativePublishWhen.length ? unit.nativePublishWhen : unit.paths;
   return changed.some((item) => pathMatches(item, releasePaths));
@@ -2274,22 +2231,20 @@ export function matrixEntries(route_, config) {
   const native = route_.routes.native.units.map((unit) => ({
     id: unit.id,
     kind: unit.nativeKind,
-    publish: nativePublishSelected(unit, route_.releaseChanged ?? route_.changed),
+    publish: nativePublishSelected(
+      unit,
+      route_.releaseChanged ?? route_.changed,
+      route_.everything,
+    ),
     publish_script: unit.nativePublishScript,
     publish_attest_glob: unit.nativePublishAttestGlob,
     publish_repository: unit.nativePublishRepository,
-    publish_tags: space(unit.nativePublishTags),
     workdir: unit.nativeWorkdir,
     build: unit.nativeBuild,
     test: unit.nativeTest,
     macos_test: unit.nativeMacosTest,
     artifacts: space(unit.nativeArtifacts),
     checksums: unit.nativeChecksums,
-    toolchain_name: unit.nativeToolchainName,
-    toolchain_version: unit.nativeToolchainVersion,
-    toolchain_url: unit.nativeToolchainUrl,
-    toolchain_sha256: unit.nativeToolchainSha256,
-    toolchain_root: unit.nativeToolchainRoot,
   }));
   return { android, bazel, unit: unit_, python, js, native };
 }
@@ -2305,14 +2260,10 @@ export function deployImageFields(unit) {
       bazel_images: "{}",
     };
   }
-  const imageList = [...unit.deployImages];
-  if (!imageList.includes("home-deploy")) {
-    imageList.push("home-deploy");
-  }
   return {
     images: space(unit.deployImages),
-    image_list: JSON.stringify(imageList),
-    image_count: imageList.length,
+    image_list: JSON.stringify(unit.deployImages),
+    image_count: unit.deployImages.length,
     builder: unit.deployBuilder,
     target_root: unit.deployTargetRoot,
     bazel_images: JSON.stringify(unit.deployBazelImages),
@@ -2496,6 +2447,7 @@ export async function compute(argv) {
     }
     result.deploySelected = new Set(config.units.map((unit) => unit.id));
     result.deployControl = true;
+    result.everything = true;
     result.changed = [];
     result.warnings.push("no base revision resolved; running every unit");
   }
@@ -2516,6 +2468,7 @@ export function githubOutputs(computed) {
     js_units: jsonDumps(entries.js),
     native_units: jsonDumps(entries.native),
     quality: "true",
+    everything: String(Boolean(result.everything)),
     docs_only: String(result.docsOnly),
     deploy_control: String(result.deployControl),
     android_distribute: String(result.androidDistribute),

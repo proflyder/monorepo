@@ -1,8 +1,8 @@
 # platform
 
 - `bazel/`: toolchains, platforms, CI downloader config ([README](bazel/README.md)).
-- `ci/`: unit map `units.mjs`, routing, the `ci-ok` gate, promotion, pins,
-  GHCR/Firebase cleanup, `safe-merge.mjs`.
+- `ci/`: unit map `units.mjs`, routing, the `ci-ok` gate, versions,
+  image builds, GHCR/Firebase cleanup, `safe-merge.mjs`.
 - `quality/`: repository audit, static checks, the no-comments rule
   ([README](quality/README.md)).
 - `deploy-rs/`: the `home-deploy` CLI ([README](deploy-rs/README.md));
@@ -41,7 +41,8 @@ CI and workflow rules: [`docs/TESTING.md`](../docs/TESTING.md); Git:
 - `workstation/run.sh`: the interpreter comes from `mise which`, so asdf/pyenv
   shims earlier in `PATH` cannot replace `python3`.
 - `workstation/with-kube-tunnel.sh`: the K3s API is closed to the LAN, so the
-  command runs inside an SSH tunnel on `127.0.0.1:16443`; an open tunnel is
-  reused.
+  command runs inside its own SSH tunnel. Each call takes a free local port and
+  a private copy of the kubeconfig that points at it, so parallel calls do not
+  close each other's connection.
 - `workstation/bin/vault`: fnox calls `vault`; `bao` is compatible for the KV
   operations it uses.

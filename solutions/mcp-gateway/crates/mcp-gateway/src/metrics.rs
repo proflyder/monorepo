@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use prometheus_client::encoding::EncodeLabelSet;
 use prometheus_client::encoding::text::encode;
-use prometheus_client::encoding::{EncodeLabelSet, EncodeLabelValue};
 use prometheus_client::metrics::counter::Counter;
 use prometheus_client::metrics::family::Family;
 use prometheus_client::metrics::histogram::Histogram;
@@ -175,9 +175,6 @@ impl Metrics {
 }
 
 pub type SharedMetrics = Arc<Metrics>;
-
-#[allow(dead_code)]
-fn _assert_label_value(_: impl EncodeLabelValue) {}
 
 #[cfg(test)]
 mod tests {

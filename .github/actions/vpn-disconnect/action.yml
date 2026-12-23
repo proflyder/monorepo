@@ -1,0 +1,25 @@
+name: vpn-disconnect
+description: Leave the VPN joined by vpn-connect and delete its credentials. Does nothing when there is no connection.
+
+runs:
+  using: composite
+  steps:
+    - name: Disconnect the VPN
+      shell: bash
+      run: |
+        set -uo pipefail
+        PID_FILE="$RUNNER_TEMP/openconnect.pid"
+        rm -f "$RUNNER_TEMP/ci/ci.p12" "$RUNNER_TEMP/ci/ci.pass"
+        if ! sudo test -s "$PID_FILE"; then
+          echo "no VPN connection"
+          exit 0
+        fi
+        pid="$(sudo cat "$PID_FILE")"
+        sudo kill "$pid" 2>/dev/null || true
+        for _ in $(seq 1 20); do
+          sudo kill -0 "$pid" 2>/dev/null || break
+          sleep 0.5
+        done
+        sudo kill -9 "$pid" 2>/dev/null || true
+        sudo rm -f "$PID_FILE" "$RUNNER_TEMP/openconnect.log"
+        echo "VPN disconnected"
