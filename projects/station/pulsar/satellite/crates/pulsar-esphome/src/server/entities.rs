@@ -6,8 +6,8 @@ use esphome_proto::pb::*;
 use prost::Message;
 
 use crate::types::{
-    BinarySensorId, EventId, LightState, MediaState, NumberId, SelectId, SensorId, SwitchId,
-    TextId, TextSensorId, UpdateState,
+    BinarySensorId, ButtonEvent, EventId, LightState, MediaState, NumberId, SelectId, SensorId,
+    SwitchId, TextId, TextSensorId, UpdateState,
 };
 
 use super::{ESPHOME_VERSION, PROJECT_NAME, Server};
@@ -52,7 +52,7 @@ pub enum Publish {
     Select(SelectId, String),
     TextSensor(TextSensorId, String),
     Light(LightState),
-    Event(EventId, String),
+    Button(ButtonEvent),
     Update(Box<UpdateState>),
 }
 
@@ -441,7 +441,7 @@ impl Server {
             ),
             Publish::Light(state) => (entity::key::LIGHT_RING, EntityState::Light(state)),
             Publish::Update(state) => (entity::key::UPDATE, EntityState::Update((*state).clone())),
-            Publish::Event(id, event_type) => return self.publish_event(id.key(), event_type),
+            Publish::Button(event) => return self.publish_button(event),
         };
         if !self.listed(key) {
             return;
@@ -452,13 +452,14 @@ impl Server {
         }
     }
 
-    fn publish_event(&mut self, key: EntityKey, event_type: String) {
+    fn publish_button(&mut self, event: ButtonEvent) {
+        let key = EventId::Button.key();
         if !self.states_on() || !self.listed(key) {
             return;
         }
         let m = EventResponse {
             key: Some(key.get()),
-            event_type: Some(event_type),
+            event_type: Some(event.name().to_owned()),
         };
         self.broadcast(msg::EVENT_RESP, &m.encode_to_vec());
     }

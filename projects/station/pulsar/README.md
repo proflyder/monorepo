@@ -102,7 +102,7 @@ Midi, Lite 2, Mini 2 and Mini 3. What the Mini has and lacks is in [Mini](#mini)
 | Action `led_show` | `esphome.<device>_led_show` (`effect`, `color`, `seconds`): briefly show an effect (or a solid color with an empty `effect`) in color `#RRGGBB` (empty means white) at full brightness over the lamp and light show; the speaker's transient cues (volume, assistant, timer, the brief microphone-switch cue) show over it; `seconds` ≤ 0 means 5 s, max 3600; empty `effect` and `color` clear the show |
 | Binary sensor "Hardware mic mute" | The hardware microphone switch on the case (none on the Mini): `on` means the microphones are off by the button. The latch cuts the microphone audio in hardware; software cannot turn them on. So after a button press only the button turns them back on, a hardware privacy guarantee; HA and the app show the reason |
 | Sensor "Illuminance" | Light sensor, lux |
-| Event "Button" | For automations: `volume_up`, `volume_down`, `action`, `action_long` (none on the Mini); `voice_previous` when "назад" was heard but Sendspin does not offer it |
+| Event "Button" | For automations: `volume_up`, `volume_down`, `action`, `action_long` (none on the Mini); `voice_previous` when "назад" was heard, Sendspin does not offer it and Home Assistant is connected |
 | Button "Restart" | Restart the daemon on the speaker |
 | Update "Firmware" | A new pulsar version from GHCR: "Install" in HA (see [Update from Home Assistant](#update-from-home-assistant)) |
 | Switch "Auto update" | Install new versions automatically (off by default) |

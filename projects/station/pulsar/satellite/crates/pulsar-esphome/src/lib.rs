@@ -16,8 +16,8 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 pub use error::SpawnError;
 pub use esphome_proto::entity::{
-    ActionId, BinarySensorId, ButtonId, Capabilities, EventId, NumberId, SelectId, SensorId,
-    SwitchId, TextId, TextSensorId,
+    ActionId, BinarySensorId, ButtonEvent, ButtonId, Capabilities, EventId, NumberId, SelectId,
+    SensorId, SwitchId, TextId, TextSensorId,
 };
 pub use server::{ESPHOME_VERSION, PROJECT_NAME, mac_plain, txt_records};
 pub use types::*;
@@ -143,8 +143,8 @@ impl ApiHandle {
         self.publish(Publish::Light(st.clone()));
     }
 
-    pub fn fire_event(&self, id: EventId, event_type: &str) {
-        self.publish(Publish::Event(id, event_type.to_owned()));
+    pub fn fire_button(&self, event: ButtonEvent) {
+        self.publish(Publish::Button(event));
     }
 
     pub fn publish_update(&self, st: &UpdateState) {

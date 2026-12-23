@@ -1,7 +1,7 @@
 use pulsar_clock::ClockMusicStyle;
 use pulsar_core::now_ms;
 use pulsar_esphome::{
-    ActionId, ApiEvent, BinarySensorId, ButtonId, EventId, LightState, NumberId, SelectId,
+    ActionId, ApiEvent, BinarySensorId, ButtonEvent, ButtonId, LightState, NumberId, SelectId,
     SensorId, SwitchId, TextId, TextSensorId, UpdateCommand, UpdateState,
 };
 use pulsar_hw::{Button, CaseColor, InputEvent, MusicStyle, Press, VoiceColor};
@@ -639,14 +639,11 @@ impl Controller {
                 let _ = self.persist_now();
             }
             InputEvent::Button(Button::Action, p) => {
-                self.deps.ha.fire_event(
-                    EventId::Button,
-                    if p == Press::Long {
-                        "action_long"
-                    } else {
-                        "action"
-                    },
-                );
+                self.deps.ha.fire_button(if p == Press::Long {
+                    ButtonEvent::ActionLong
+                } else {
+                    ButtonEvent::Action
+                });
                 if p == Press::Long {
                     return;
                 }
@@ -665,10 +662,11 @@ impl Controller {
             }
             InputEvent::Button(b, _) => {
                 let up = b == Button::VolumeUp;
-                self.deps.ha.fire_event(
-                    EventId::Button,
-                    if up { "volume_up" } else { "volume_down" },
-                );
+                self.deps.ha.fire_button(if up {
+                    ButtonEvent::VolumeUp
+                } else {
+                    ButtonEvent::VolumeDown
+                });
                 self.set_volume(
                     pulsar_core::volume::step_level(&self.model.volume, self.st.volume, up),
                     true,

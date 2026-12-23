@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use pulsar_audio::endpoint::{EndOfSpeech, EndpointPrior};
 use pulsar_bt::{BtAction, Playback};
 use pulsar_core::{ClockShot, UiState, now_ms};
-use pulsar_esphome::{AnnounceRequest, EventId, VaEvent};
+use pulsar_esphome::{AnnounceRequest, ButtonEvent, VaEvent};
 use pulsar_media::{Channel, PlayId, PlayState};
 use pulsar_metrics::{EndedBy, PipelineResult};
 use pulsar_sendspin::Transport;
@@ -740,7 +740,7 @@ impl Controller {
         self.publish_media();
     }
 
-    pub(super) fn update_commands(&mut self) {
+    pub(super) fn settle_commands(&mut self) {
         let music = self.music_playing();
         let paused = self.owns_music() || self.bluetooth_playback() == Some(Playback::Paused);
         if music {
@@ -752,12 +752,14 @@ impl Controller {
         }
         let resumable = paused && self.timers.is_set(Tk::ResumeWindow);
         let dialog = self.session.in_voice_request() || self.wake.is_claiming();
-        self.deps.frontend.set_commands(
-            !self.mic_muted()
-                && !self.call_active
-                && !dialog
-                && (music || self.sounding() || resumable),
-        );
+        let on = !self.mic_muted()
+            && !self.call_active
+            && !dialog
+            && (music || self.sounding() || resumable);
+        if self.commands != on {
+            self.commands = on;
+            self.deps.frontend.set_commands(on);
+        }
     }
 
     fn music_playing(&self) -> bool {
@@ -809,8 +811,13 @@ impl Controller {
             }
             MusicSource::Player => self.deps.player.resume(Channel::Music),
             MusicSource::Sendspin => {
-                if let Some(ss) = &self.deps.sendspin {
-                    ss.transport(Transport::Play);
+                let accepted = self
+                    .deps
+                    .sendspin
+                    .as_ref()
+                    .is_some_and(|ss| ss.transport(Transport::Play));
+                if !accepted {
+                    warn!("paused music was not resumed: the Sendspin server refused");
                 }
             }
         }
@@ -908,8 +915,12 @@ impl Controller {
                 {
                     self.deps.display.clock.play(shot);
                 } else if c == VoiceCommand::Prev {
+                    if !self.deps.ha.voice_subscribed() {
+                        info!("'{word}' ignored: Home Assistant is not connected");
+                        return;
+                    }
                     info!("'{word}' handed over to Home Assistant");
-                    self.deps.ha.fire_event(EventId::Button, "voice_previous");
+                    self.deps.ha.fire_button(ButtonEvent::VoicePrevious);
                     self.deps.display.clock.play(shot);
                 } else {
                     info!("'{word}' ignored: no Sendspin queue to skip in");

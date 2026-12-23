@@ -255,6 +255,7 @@ pub struct Controller {
     call_active: bool,
     call_paused: Option<media::MusicSource>,
     streaming: bool,
+    commands: bool,
     music_was_playing: bool,
     audio_start: u64,
     bt_starts: u64,
@@ -382,6 +383,7 @@ impl Controller {
             call_active: false,
             call_paused: None,
             streaming: false,
+            commands: false,
             audio_start: 0,
             bt_starts: 0,
             bt_connection: None,
@@ -457,6 +459,7 @@ impl Controller {
                 Trigger::Lux(ev) => self.on_lux_event(ev),
             }
             self.settle_audio();
+            self.settle_commands();
         };
         self.settle_interrupted_update();
         reason
@@ -601,7 +604,6 @@ impl Controller {
             Tk::ListenLimit => self.end_phrase(pulsar_metrics::EndedBy::Limit),
             Tk::ResumeWindow => {
                 info!("paused music: resume by voice now needs the wake word");
-                self.update_commands();
             }
             Tk::ThinkingCue => self.play_thinking_cue(),
             Tk::TimerTick => self.show_timers(),
@@ -747,7 +749,6 @@ impl Controller {
                 .as_ref()
                 .is_some_and(|bt| bt.state().pairing),
         );
-        self.update_commands();
         if self.call_active && self.deps.call.muted() != self.mic_muted() {
             self.deps.call.set_muted(self.mic_muted());
         }

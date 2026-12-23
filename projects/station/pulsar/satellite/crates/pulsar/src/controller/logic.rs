@@ -328,20 +328,33 @@ pub fn media_state(announcing: bool, music: PlayState, sendspin_streaming: bool)
     }
 }
 
-pub fn want_duck(
-    phase: Phase,
-    arbitrating: bool,
-    announcing: bool,
-    timer_ringing: bool,
-    closing_earcon: bool,
-    thinking_sound: bool,
-) -> bool {
-    phase != Phase::Idle
-        || arbitrating
-        || announcing
-        || timer_ringing
-        || closing_earcon
-        || thinking_sound
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioUse {
+    pub phase: Phase,
+    pub arbitrating: bool,
+    pub announcing: bool,
+    pub timer_ringing: bool,
+    pub closing_earcon: bool,
+    pub thinking_sound: bool,
+}
+
+impl AudioUse {
+    pub fn ducks_music(self) -> bool {
+        self.phase != Phase::Idle
+            || self.arbitrating
+            || self.announcing
+            || self.timer_ringing
+            || self.closing_earcon
+            || self.thinking_sound
+    }
+
+    pub fn leaves_room_for_click(self) -> bool {
+        matches!(self.phase, Phase::Idle | Phase::Processing)
+            && !self.arbitrating
+            && !self.announcing
+            && !self.timer_ringing
+            && !self.closing_earcon
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -368,22 +381,9 @@ pub fn wake_word_phrase(id: &str) -> &str {
     }
 }
 
-pub fn want_volume_click(
-    before: (f32, bool),
-    after: (f32, bool),
-    phase: Phase,
-    arbitrating: bool,
-    announcing: bool,
-    timer_ringing: bool,
-    closing_earcon: bool,
-) -> bool {
+pub fn volume_changed(before: (f32, bool), after: (f32, bool)) -> bool {
     let percent = |v: f32| (v * 100.0).round() as i32;
     (percent(before.0), before.1) != (percent(after.0), after.1)
-        && matches!(phase, Phase::Idle | Phase::Processing)
-        && !arbitrating
-        && !announcing
-        && !timer_ringing
-        && !closing_earcon
 }
 
 pub fn sw_mute_after_switch(on: bool, sw_muted: bool, hw_muted: bool) -> bool {

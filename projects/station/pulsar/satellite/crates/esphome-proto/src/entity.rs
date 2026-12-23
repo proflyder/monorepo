@@ -350,12 +350,33 @@ id_enum!(ActionId {
     Bluetooth = 4 => ACTION_BT,
 });
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonEvent {
+    Action,
+    ActionLong,
+    VolumeUp,
+    VolumeDown,
+    VoicePrevious,
+}
+
+impl ButtonEvent {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Action => "action",
+            Self::ActionLong => "action_long",
+            Self::VolumeUp => "volume_up",
+            Self::VolumeDown => "volume_down",
+            Self::VoicePrevious => "voice_previous",
+        }
+    }
+}
+
 const EVENT_TYPES: &[&str] = &[
-    "action",
-    "action_long",
-    "volume_up",
-    "volume_down",
-    "voice_previous",
+    ButtonEvent::Action.name(),
+    ButtonEvent::ActionLong.name(),
+    ButtonEvent::VolumeUp.name(),
+    ButtonEvent::VolumeDown.name(),
+    ButtonEvent::VoicePrevious.name(),
 ];
 const ACTION_CLOCK_TEXT_ARGS: &[(&str, u32)] =
     &[("text", SERVICE_ARG_STRING), ("seconds", SERVICE_ARG_INT)];

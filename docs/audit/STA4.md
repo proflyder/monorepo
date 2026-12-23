@@ -12,10 +12,10 @@ Read-only audit of `develop` at `db64ffd4`. Paths are relative to `projects/stat
 - Fix: drop timers HA does not report after a reconnect. S.
 - Open because: it needs a check of what HA sends to a satellite after a reconnect. If HA does not repeat its timers, this fix would drop valid ones.
 
-## STA4-13. State that is derived in many places, and contracts kept as strings and positional flags
+## STA4-13. A refused resume stays silent, and any end of a Sendspin stream counts as a pause
 
-- P3, design, size M
-- Where: `crates/pulsar/src/controller/voice.rs`, `media.rs`, `logic.rs`, `session.rs`, `call.rs`
-- Problem: `update_commands` also starts and stops the 10 minute resume window. Every end of a Sendspin stream counts as a pause. `music_resume` ignores a refusal, and «назад» shows its animation even when Home Assistant is not connected. `want_duck` and `want_volume_click` take rows of booleans, and button event names are plain strings in three files. All stage timings of a dialog are dropped when `IntentEnd` does not arrive.
-- Evidence: reported by the workers who changed this code for #626 and #627; found by reading, `plausible`
-- Fix: Compute commands from state at the end of event handling, next to `settle_audio`; use a struct for duck reasons and an enum for button events; return the result of a resume and hand a refusal to Home Assistant as for «назад». M
+- P3, design, size S
+- Where: `crates/pulsar/src/controller/voice.rs`, `crates/pulsar/src/controller/session.rs`
+- Problem: When the Sendspin server refuses to resume, the station only writes a warning to the log, while a refused «назад» (previous) goes to Home Assistant. A stream that ended because the queue ran out also opens the 10 minute window for «продолжи» (resume).
+- Fix: Add a `voice_resume` event with a Home Assistant automation like `station_voice_previous`, and take the reason of the stream end from Sendspin. S.
+- Open because: the first part needs the Home Assistant configuration to change together with the station, and the Sendspin client does not report why a stream ended.

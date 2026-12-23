@@ -361,38 +361,57 @@ fn media_player_state() {
     }
 }
 
+const QUIET: AudioUse = AudioUse {
+    phase: Phase::Idle,
+    arbitrating: false,
+    announcing: false,
+    timer_ringing: false,
+    closing_earcon: false,
+    thinking_sound: false,
+};
+
+fn in_phase(phase: Phase) -> AudioUse {
+    AudioUse { phase, ..QUIET }
+}
+
 #[test]
 fn ducking() {
-    assert!(!want_duck(Phase::Idle, false, false, false, false, false));
-    assert!(want_duck(Phase::Idle, false, false, false, false, true));
-    for phase in [Phase::Listening, Phase::Processing, Phase::Speaking] {
-        assert!(want_duck(phase, false, false, false, false, false));
+    assert!(!QUIET.ducks_music());
+    for phase in [
+        Phase::Listening,
+        Phase::Processing,
+        Phase::Speaking,
+        Phase::Call,
+    ] {
+        assert!(in_phase(phase).ducks_music(), "{phase:?}");
     }
-    assert!(want_duck(Phase::Idle, false, true, false, false, false));
-    assert!(want_duck(Phase::Idle, false, false, true, false, false));
-    assert!(want_duck(Phase::Idle, false, false, false, true, false));
-    assert!(want_duck(Phase::Idle, true, false, false, false, false));
+    let reasons: [fn(&mut AudioUse); 5] = [
+        |u| u.arbitrating = true,
+        |u| u.announcing = true,
+        |u| u.timer_ringing = true,
+        |u| u.closing_earcon = true,
+        |u| u.thinking_sound = true,
+    ];
+    for (i, set) in reasons.iter().enumerate() {
+        let mut audio = QUIET;
+        set(&mut audio);
+        assert!(audio.ducks_music(), "reason {i}");
+        assert_eq!(audio.leaves_room_for_click(), i == 4, "reason {i}");
+    }
 }
 
 #[test]
 fn volume_click_gating() {
-    let click =
-        |before, after, phase| want_volume_click(before, after, phase, false, false, false, false);
-    let step = ((0.15, false), (0.1, false));
     for phase in [Phase::Idle, Phase::Processing] {
-        assert!(click(step.0, step.1, phase), "{phase:?}");
+        assert!(in_phase(phase).leaves_room_for_click(), "{phase:?}");
     }
-    for phase in [Phase::Listening, Phase::Speaking] {
-        assert!(!click(step.0, step.1, phase), "{phase:?}");
+    for phase in [Phase::Listening, Phase::Speaking, Phase::Call] {
+        assert!(!in_phase(phase).leaves_room_for_click(), "{phase:?}");
     }
-    assert!(!click((1.0, false), (1.0, false), Phase::Idle));
-    assert!(!click((7.45e-9, false), (0.0, false), Phase::Idle));
-    assert!(click((0.0, true), (0.0, false), Phase::Idle));
-    let (b, a, idle) = (step.0, step.1, Phase::Idle);
-    assert!(!want_volume_click(b, a, idle, true, false, false, false));
-    assert!(!want_volume_click(b, a, idle, false, true, false, false));
-    assert!(!want_volume_click(b, a, idle, false, false, true, false));
-    assert!(!want_volume_click(b, a, idle, false, false, false, true));
+    assert!(volume_changed((0.15, false), (0.1, false)));
+    assert!(volume_changed((0.0, true), (0.0, false)));
+    assert!(!volume_changed((1.0, false), (1.0, false)));
+    assert!(!volume_changed((7.45e-9, false), (0.0, false)));
 }
 
 #[test]
