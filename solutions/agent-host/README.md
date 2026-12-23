@@ -808,7 +808,8 @@ tracks:
 - **`github`** closes tracks by PR state without a model. Before each `/sync`
   and each scheduled `refresh_watch` run, open tracks with a
   `github:owner/repo#N` source are checked over REST (at most 4 in parallel,
-  15 s timeout, no retries): merged → closed with a note; closed unmerged →
+  15 s timeout, no retries). A track with several PRs closes only when each of
+  them is finished: merged → closed with a note; closed unmerged →
   closed; a `waiting_me` track with an `owner_login` review that is
   `APPROVED` or `CHANGES_REQUESTED` (any time) or `COMMENTED` on the current
   head → closed as "review left". It never reopens tracks. A 404 (an issue,
@@ -872,7 +873,11 @@ worker's console (`src/tracks/worker.rs`).
   track is `in_progress` again. `waiting_input` (the worker waits for a bb
   confirmation) asks the owner to confirm in bb.
 - Done, review, failed or a deleted thread add a note, set `waiting_me` and
-  stop tracking; the worker button returns.
+  stop tracking; the worker button returns. An empty answer counts as finished
+  without a report.
+- Closing a track does not stop its worker: the card keeps only the stop
+  button. Later reports add notes and never change the status of a closed
+  track.
 - On each poll of an idle tracked root agent-host calls the plugin's
   `compact` with `bb.worker_compaction.context_percent`; the plugin checks
   idleness, pending interactions and the context measurement. Only roots

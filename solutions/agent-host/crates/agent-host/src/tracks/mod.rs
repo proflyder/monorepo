@@ -282,7 +282,7 @@ pub fn card_view(track: &Track, now: i64, actions: &[(String, String)]) -> home_
         ],
     );
     let next = track.next_step.trim();
-    let open = TrackStatus::OPEN.contains(&track.status);
+    let open = TrackStatus::OPEN.contains(&track.status) || !actions.is_empty();
     home_chat::model::Card {
         title: shown_title(track).to_owned(),
         meta: Some(meta),
@@ -440,7 +440,11 @@ impl Tracks {
 
     #[must_use]
     pub fn card_actions(&self, track: &Track) -> Vec<(String, String)> {
-        let mut actions = Self::actions(track);
+        let mut actions = if track.status == TrackStatus::Done {
+            Vec::new()
+        } else {
+            Self::actions(track)
+        };
         actions.extend(self.worker_actions(track));
         actions
     }
@@ -677,7 +681,14 @@ impl Tracks {
                 &track,
             ))),
             CLOSE_ACTION => {
-                self.store.close(&track.id, None, now).ok()?;
+                let closed = self.store.close(&track.id, None, now).ok()?;
+                let actions = self.worker_actions(&closed);
+                if !actions.is_empty() {
+                    return Some(Pressed::Swap {
+                        actions,
+                        note: Some(fill(text::CLOSED_WITH_WORKER_TEXT, &[("id", &track.id)])),
+                    });
+                }
                 Some(Pressed::Notice(fill(
                     text::CLOSED_TEXT,
                     &[("id", &track.id)],

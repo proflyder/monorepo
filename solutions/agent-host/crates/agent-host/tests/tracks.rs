@@ -1266,7 +1266,11 @@ async fn the_worker_button_offers_two_choices_and_starts_one_pinned_thread_with_
         .unwrap();
     assert!(matches!(offered.pressed, Some(Pressed::Swap { .. })));
     let ids = card_ids(&harness.chat, &message);
-    for choice in tracks::WORKER_CHOICES {
+    for choice in [
+        tracks::WORKER_START_ACTION,
+        tracks::WORKER_COMMENT_ACTION,
+        tracks::WORKER_CANCEL_ACTION,
+    ] {
         assert!(has(&ids, choice));
     }
     assert!(!has(&ids, tracks::WORKER_ACTION));
@@ -1591,6 +1595,56 @@ async fn a_done_worker_proposes_closing() {
         track.next_step,
         "Проверить итог воркера и закрыть трек: merged"
     );
+}
+
+#[tokio::test]
+async fn a_worker_that_ends_without_an_answer_is_finished() {
+    let (harness, bridge) = worker_harness(false);
+    started_worker(&harness).await;
+    bridge.set_result(json!({ "status": "idle", "completedSeq": 5, "tail": "" }));
+    assert_eq!(harness.tracks.watch_workers().await, 1);
+    let track = only_track(&harness);
+    assert_eq!(track.status, TrackStatus::WaitingMe);
+    assert_eq!(track.next_step, tracks::text::WORKER_SILENT_NEXT);
+    assert!(harness.tracks.store.active_worker(&track.id).is_none());
+}
+
+#[tokio::test]
+async fn a_closed_track_stays_closed_and_offers_to_stop_its_worker() {
+    let (harness, bridge) = worker_harness(false);
+    let message = started_worker(&harness).await;
+    let track = only_track(&harness).id;
+    let actions =
+        agent_host::cards::Actions::new(Arc::clone(&harness.host), Arc::clone(&harness.chat));
+    let target = || agent_host::cards::Target::Message(&message);
+    actions
+        .press(target(), tracks::CLOSE_ACTION, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        card_ids(&harness.chat, &message),
+        [tracks::WORKER_STOP_ACTION]
+    );
+
+    bridge.set_result(json!({
+        "status": "idle", "completedSeq": 12, "tail": "TRACK-ASK: Revert or patch?",
+    }));
+    harness.tracks.watch_workers().await;
+    let (status, note) = status_of(&harness, &track);
+    assert_eq!(status, TrackStatus::Done);
+    assert!(note.contains("Revert or patch?"), "{note}");
+    assert_eq!(
+        card_ids(&harness.chat, &latest_card(&harness.chat)),
+        [tracks::WORKER_STOP_ACTION]
+    );
+
+    actions
+        .press(target(), tracks::WORKER_STOP_ACTION, None)
+        .await
+        .unwrap();
+    assert_eq!(bridge.calls("stop").len(), 1);
+    assert!(card_ids(&harness.chat, &message).is_empty());
+    assert!(harness.tracks.store.active_worker(&track).is_none());
 }
 
 #[tokio::test]
@@ -2141,6 +2195,47 @@ async fn the_github_resolver_closes_tracks_from_pull_request_state() {
 
     let again = harness.tracks.resolve_github().await.unwrap();
     assert_eq!((again.checked, again.closed), (3, 0));
+}
+
+#[tokio::test]
+async fn a_track_with_two_pull_requests_closes_after_both_are_finished() {
+    let merged = || {
+        (
+            200,
+            json!({ "state": "closed", "merged": true, "merged_at": "2026-01-04T12:00:00Z", "head": { "sha": HEAD } }),
+            json!([]),
+        )
+    };
+    let github = FakeGithub::default();
+    {
+        let mut pulls = github.pulls.lock().unwrap();
+        pulls.insert(1, merged());
+        pulls.insert(2, (200, open_pull(), json!([])));
+    }
+    let harness = github_harness(&github).await;
+    let created = harness
+        .call(
+            "track_upsert",
+            json!({
+                "title": "Two parts",
+                "status": "waiting_others",
+                "links": [
+                    { "label": "API", "url": "https://github.com/example/repo/pull/1" },
+                    { "label": "App", "url": "https://github.com/example/repo/pull/2" },
+                ],
+            }),
+        )
+        .await;
+    let track = created["track"]["id"].as_str().unwrap().to_owned();
+
+    let run = harness.tracks.resolve_github().await.unwrap();
+    assert_eq!((run.checked, run.closed, run.errors), (1, 0, 0));
+    assert_ne!(status_of(&harness, &track).0, TrackStatus::Done);
+
+    github.pulls.lock().unwrap().insert(2, merged());
+    let run = harness.tracks.resolve_github().await.unwrap();
+    assert_eq!((run.checked, run.closed, run.errors), (1, 1, 0));
+    assert_eq!(status_of(&harness, &track).0, TrackStatus::Done);
 }
 
 #[tokio::test]
