@@ -64,10 +64,8 @@ curl -fsS "http://<node>:<CURRENCY_BOT_NODE_PORT>/api/latest" -H "Authorization:
 
 ## Rollback
 
-Revert the pins commit that changed `CURRENCY_BOT_IMAGE`; Flux re-applies the
-previous digest. `cloudflared` rolls back with a normal PR. For a drill:
-`flux suspend kustomization/app-currency-bot`, revert, resume. Do not delete
-the Kustomization (`prune: true` would remove the workload).
+A revert commit in `develop`, for `cloudflared` too; emergency path with a pin
+(`CURRENCY_BOT_IMAGE`): [`../flux/README.md`](../flux/README.md#rollback).
 
 Full removal loses history unless the PVC is backed up: suspend, delete the
 `currency-bot` Deployment and the PVC (keep `cloudflared` for Nexus). Never

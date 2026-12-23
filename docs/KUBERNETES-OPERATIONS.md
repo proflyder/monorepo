@@ -41,11 +41,12 @@ manual `kubectl apply` of a Flux object gets overwritten.
 mise run kubectl -- get kustomizations,helmreleases,gitrepositories -A
 mise run kubectl -- -n flux-system annotate kustomization flux-system \
   reconcile.fluxcd.io/requestedAt="$(date +%s)" --overwrite
-mise run kubectl -- -n flux-system suspend kustomization/<name>
-mise run kubectl -- -n flux-system resume kustomization/<name>
+mise run kubectl -- -n flux-system patch kustomization/<name> \
+  --type=merge -p '{"spec":{"suspend":true}}'
 ```
 
-Bootstrap, `flux-settings` keys and secrets:
+The last command freezes a unit; `"suspend":false` resumes it. Bootstrap,
+rollback, `flux-settings` keys and secrets:
 `projects/home/kubernetes/flux/README.md`.
 
 ## Runtime chart: storage and workloads
@@ -54,8 +55,9 @@ The chart `projects/home-assistant/deploy/chart` has two owners:
 
 - PV/PVC (the `storage` block of the private values) are applied by the admin
   with `projects/home/kubernetes/apply-runtime.sh` (`kubectl apply`, the only
-  way to change storage). They are cluster-scoped, `Retain`, and marked
-  `helm.sh/resource-policy: keep`.
+  way to change storage). The script stops there; `--bootstrap` also installs
+  the Helm release and is only for a cluster without Flux. The volumes are
+  cluster-scoped, `Retain`, and marked `helm.sh/resource-policy: keep`.
 - Everything else is `HelmRelease/runtime` (Flux, `targetNamespace:
   home-assistant`). `Secret/runtime-values` carries no `storage`, so Helm needs
   no PersistentVolume rights.
@@ -129,7 +131,7 @@ EndpointSlice; when its IP changes update `HAOS_ADDRESS` in `flux-settings`.
   Without the server token the datastore cannot be restored.
 - Take SQLite snapshots through the backup API and check `integrity_check`.
 - Images are public digest-pinned GHCR packages; if they are gone, see
-  "Rebuild and deploy services" in `OPERATIONS.md`.
+  "GHCR artifacts and CI releases" in `OPERATIONS.md`.
 - Full restore: rebuild Ubuntu/K3s, stop K3s, return data-dir/token/keys,
   return PVCs before Pods start, let Flux pull images by pins, check endpoints,
   HTTPS names, voice and music.
@@ -140,6 +142,6 @@ has not been done yet.
 ## Limits
 
 - One node, no HA control plane, no distributed storage.
-- The dead-man switch (`solutions/heartbeat`) only reports total Alertmanager
-  silence.
+- The dead-man switch (`solutions/heartbeat`) only reports that alerts do not
+  arrive (Alertmanager is silent or cannot deliver to the app chat), not why.
 - No full latency instrumentation of the voice pipeline.

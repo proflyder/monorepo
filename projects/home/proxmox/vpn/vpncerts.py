@@ -361,6 +361,16 @@ def _write_next_serial(ca_dir: Path, serial: str) -> None:
     (ca_dir / "serial").write_text(normalize_serial(serial) + "\n", encoding="utf-8")
 
 
+def _valid_replaced_serial(ca_dir: Path, archive: Path, ssl: Openssl) -> str:
+    if not archive.exists():
+        return ""
+    password = _read_password(archive.with_suffix(".password"))
+    pem = _p12_pem(ssl, archive, password)
+    output = ssl.run(["x509", "-noout", "-serial"], input_text=pem).stdout
+    serial = normalize_serial(output.split("=", 1)[-1])
+    return "" if _is_revoked(ca_dir, serial) else serial
+
+
 def issue(
     ca_dir: Path,
     clients_dir: Path,
@@ -389,6 +399,7 @@ def issue(
             if path.exists():
                 raise CertError(f"{path} already exists; use --force")
 
+    replaced = _valid_replaced_serial(ca_dir, modern, ssl)
     password = secrets.token_urlsafe(24)
     tmp = Path(tempfile.mkdtemp(prefix=".issue-", dir=ca_dir))
     try:
@@ -481,6 +492,7 @@ def issue(
         "user": user,
         "base": base,
         "serial": serial,
+        "replaced_serial": replaced,
         "expiry": asn1_time_to_date(expiry),
         "groups": ",".join(groups),
         "p12": str(modern),
@@ -489,15 +501,14 @@ def issue(
     }
 
 
-def _cert_file_for_target(target: str, ca_dir: Path, clients_dir: Path, ssl: Openssl) -> Path:
+def _cert_file_for_target(target: str, ca_dir: Path, work: Path, ssl: Openssl) -> Path:
     path = Path(target).expanduser()
     if path.exists():
         if path.suffix == ".p12" or path.suffix == ".pfx":
-            password = _read_password(path.with_suffix(".password"))
-            pem = _p12_pem(ssl, path, password)
-            cert = ca_dir / f".revoke-{secrets.token_hex(8)}.pem"
-            cert.write_text(pem, encoding="utf-8")
-            os.chmod(cert, 0o600)
+            base = path.name.removesuffix(path.suffix).removesuffix(".legacy")
+            password = _read_password(path.with_name(f"{base}.password"))
+            cert = work / "revoke.pem"
+            cert.write_text(_p12_pem(ssl, path, password), encoding="utf-8")
             return cert
         return path
 
@@ -521,20 +532,19 @@ def _cert_file_for_target(target: str, ca_dir: Path, clients_dir: Path, ssl: Ope
     raise CertError(f"serial not found in the database: {serial}")
 
 
-def revoke(ca_dir: Path, clients_dir: Path, target: str, ssl: Openssl) -> dict[str, str]:
+def _is_revoked(ca_dir: Path, serial: str) -> bool:
+    entries = parse_index((ca_dir / "index.txt").read_text(encoding="utf-8"))
+    return any(e["serial"] == serial and e["status"] == "R" for e in entries)
+
+
+def revoke(ca_dir: Path, target: str, ssl: Openssl) -> dict[str, str]:
     if not (ca_dir / CA_CERT).exists():
         raise CertError(f"client CA not initialized in {ca_dir}; run init-ca first")
-    cert = _cert_file_for_target(target, ca_dir, clients_dir, ssl)
-    serial = normalize_serial(ssl.x509_field(cert, "serial"))
-    ssl.run(
-        [
-            "ca",
-            "-config",
-            str(ca_dir / CA_CONF),
-            "-revoke",
-            str(cert),
-        ]
-    )
+    with tempfile.TemporaryDirectory(prefix=".revoke-", dir=ca_dir) as work:
+        cert = _cert_file_for_target(target, ca_dir, Path(work), ssl)
+        serial = normalize_serial(ssl.x509_field(cert, "serial"))
+        if not _is_revoked(ca_dir, serial):
+            ssl.run(["ca", "-config", str(ca_dir / CA_CONF), "-revoke", str(cert)])
     ssl.gen_crl(ca_dir)
     os.chmod(ca_dir / CA_CRL, 0o644)
     return {
@@ -690,10 +700,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"p12: {issued['p12']}")
             print(f"legacy p12: {issued['legacy_p12']}")
             print(f"import password file: {issued['password_file']}")
+            if issued["replaced_serial"]:
+                print(f"the previous certificate {issued['replaced_serial']} is still valid; "
+                      "after the device uses the new one, run:")
+                print(f"  vpncerts.py revoke {issued['replaced_serial']} --pve <host>")
             return 0
 
         if args.command == "revoke":
-            result = revoke(ca_dir, clients_dir, args.target, ssl)
+            result = revoke(ca_dir, args.target, ssl)
             pve = pve_from_args(args)
             if pve:
                 push_crl(pve, ca_dir)

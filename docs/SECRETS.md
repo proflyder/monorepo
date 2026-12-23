@@ -61,7 +61,7 @@ row here.
 | `infra/vaultwarden/admin` | Vaultwarden /admin password | owner |
 | `infra/vpn/client-ca` | ocserv client CA (key, cert, CRL, OpenSSL dir) | owner (vpncerts.py) |
 | `infra/vpn/clients/ci-android` | VPN client certificate for CI android-distribute (Environment `Android`) | owner |
-| `infra/vpn/clients/ci-pulsar` | VPN client certificate of the former CI deploy-station; revoke after station-updater is verified | owner |
+| `infra/vpn/clients/ci-pulsar` | VPN client certificate of the former CI deploy-station; to be revoked, see `PENDING.md` | owner |
 | `infra/vpn/clients/owner-phone` | VPN client certificate of the owner's phone | owner |
 | `infra/vpn/owner` | owner VPN login: password, TOTP seed and QR | owner |
 | `infra/vpn/wireguard` | WireGuard server key on CT 102 (`private_key`, `public_key`, `address`, `listen_port`) | owner (`install-wireguard.sh`) |
@@ -90,7 +90,7 @@ row here.
 | `k8s/home-assistant/ha-service-token` | HA long-lived token for the voice-proxy profile reads and announcements and for ha-config-sync | ESO → home-assistant (ha-service-token, ha-config-sync) |
 | `k8s/home-assistant/ha-config-sync` | HAOS forced-command agent key and pinned host key for ha-config-sync | ESO → home-assistant |
 | `k8s/home-assistant/chat-alerts` | bearer of the Alertmanager webhook into the app chat (mcp-gateway `/v1/chat/alerts`) | ESO → home-assistant (`mcp-gateway-chat-alerts`), monitoring (`alertmanager-telegram`) |
-| `k8s/home-assistant/intercom` | intercom signaling: phone bearer and station device token (created) | ESO → home-assistant |
+| `k8s/home-assistant/intercom` | intercom signaling: station device token; phones use their app token | ESO → home-assistant |
 | `k8s/home-assistant/mcp-gateway-auth` | MCP gateway bearer | ESO → home-assistant |
 | `k8s/home-assistant/mcp-gateway-bb-ssh` | SSH key + known_hosts for bb dispatch from the MCP gateway | ESO → home-assistant |
 | `k8s/home-assistant/mcp-gateway-voice` | voice tool bearer of the MCP gateway | ESO → home-assistant |

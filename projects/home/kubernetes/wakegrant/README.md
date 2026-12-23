@@ -50,8 +50,7 @@ mise run kubectl -- -n flux-system get kustomization app-wakegrant
 mise run kubectl -- -n flux-system get configmap home-app-images -o yaml \
   | grep WAKEGRANT_IMAGE
 
-# roll back to the previous digest: revert the pins commit
-#   (or freeze first: flux suspend kustomization app-wakegrant)
+# image history (rollback: ../flux/README.md, "Rollback")
 git log --oneline origin/deploy/home-apps -- pins/home-app-images.yaml
 
 # force a reconcile after a pins/manifest change
@@ -90,6 +89,4 @@ match; a 400 means the machine is missing from the `machines` Secret.
 python3 -m unittest discover -s projects/home/kubernetes/wakegrant -p 'test_*.py'
 ```
 
-The deploy tests are hermetic: a stub `kubectl` fails at the first cluster
-call, so only validation, rendering and manifest invariants are asserted. The
-protocol itself is tested in Rust (`solutions/wakegrant`).
+The tests read the manifests only and never call a cluster. The protocol itself is tested in Rust (`solutions/wakegrant`).

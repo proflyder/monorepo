@@ -12,6 +12,7 @@ DEPS = [
     "//packages/rust/bb-targets:bb_targets",
     "//packages/rust/forced-ssh:forced_ssh",
     "//packages/rust/home-chat:home_chat",
+    "//packages/rust/home-secret:home_secret",
     "//packages/rust/home-tls:home_tls",
     "@crates//:futures",
     "@crates//:jiff",

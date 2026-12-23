@@ -19,6 +19,7 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
 | `home-secret` | `Secret`/`Token` (zeroize, no value in `Debug`, constant-time compare); file tokens are unix only |
 | `home-app-auth` | app module catalogue, sha256 token snapshot ([README](home-app-auth/README.md)) |
 | `home-http` | axum bearer auth, `healthz`, limits, graceful `serve` |
+| `home-probe` | container healthcheck: loopback URL of a listen address, `GET` with a timeout that accepts only 200, exit code |
 | `home-config` | `clap` + env: secret from `NAME_FILE`/`NAME`, value bounds |
 | `home-sqlite` | `rusqlite` behind a single-writer thread, WAL, migrations via `schema_meta` |
 | `home-contracttest` | golden fixture runner for HTTP contracts ([README](home-contracttest/README.md)) |
@@ -26,7 +27,6 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
 | `home-worker` | lease, handle, ack loop with backoff over `home-proto` |
 | `home-ha` | Home Assistant REST client, `Transient`/`Permanent` errors |
 | `home-chat` | app chat as a library ([README](home-chat/README.md)) |
-| `home-clients` | read-only Prometheus, Alertmanager, Loki |
 | `home-telegram` | Telegram `sendMessage` with escaping and 4096-char splitting |
 | `home-tls` | system CA bundle for `reqwest` (decision 45) |
 | `forced-ssh` | one-exec SSH client for a forced command with pinned `known_hosts` |

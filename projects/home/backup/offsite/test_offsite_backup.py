@@ -12,12 +12,14 @@ from pathlib import Path
 import shutil
 import socket
 import socketserver
-import sys
 import sqlite3
 import struct
+import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -431,17 +433,80 @@ class OffsiteBackupTests(unittest.TestCase):
         failing = self.root / "restic-failing"
         failing.write_text(
             "#!/bin/sh\n"
-            "echo 's3://user:secret@example.invalid/bucket' >&2\n"
+            "echo 'Fatal: s3://user:se/cret@example.invalid/bucket key rclone-value: no space' >&2\n"
             "exit 1\n",
             encoding="utf-8",
         )
         failing.chmod(0o755)
-        cfg, _stub = self.config(RESTIC_BIN=str(failing))
+        cfg, _stub = self.config(RESTIC_BIN=str(failing), AWS_SECRET_ACCESS_KEY="rclone-value")
         with self.assertRaises(backup.BackupError) as raised:
             backup.execute(cfg, self.now)
-        self.assertNotIn("secret", str(raised.exception))
+        message = str(raised.exception)
+        for secret in ("cret", "user:", "rclone-value"):
+            self.assertNotIn(secret, message)
+        self.assertIn("Fatal: s3://***@example.invalid/bucket key ***: no space", message)
         metrics = self.metrics.read_text(encoding="utf-8")
         self.assertIn("home_offsite_backup_last_run_success 0", metrics)
+
+    def test_unexpected_error_names_its_type_and_place_but_not_its_text(self) -> None:
+        stderr = io.StringIO()
+        with patch.object(backup, "parse_env_file", side_effect=ValueError("private text")), \
+                patch.object(backup, "write_failure_metrics"), contextlib.redirect_stderr(stderr):
+            self.assertEqual(backup.main(["--env", "/nonexistent"]), 1)
+        self.assertIn("unexpected ValueError at ", stderr.getvalue())
+        self.assertIn("offsite_backup.py:", stderr.getvalue())
+        self.assertNotIn("private text", stderr.getvalue())
+
+    def test_stale_lock_and_old_staging_are_removed_first(self) -> None:
+        leftover = self.staging_root / "offsite-killed"
+        leftover.mkdir(parents=True)
+        (leftover / "data").write_text("old", encoding="utf-8")
+        cfg, _stub = self.config()
+        with patch.dict(os.environ, {"RESTIC_LOG": str(self.restic_log)}):
+            backup.execute(cfg, self.now)
+        self.assertEqual(self.restic_log.read_text(encoding="utf-8").splitlines()[0], "unlock")
+        self.assertEqual(list(self.staging_root.iterdir()), [])
+
+    def slow_restic(self) -> Path:
+        slow = self.root / "restic-slow"
+        slow.write_text('#!/bin/sh\n: > "$RESTIC_LOG"\nexec sleep 30\n', encoding="utf-8")
+        slow.chmod(0o755)
+        return slow
+
+    def test_a_stalled_restic_is_stopped(self) -> None:
+        cfg, _stub = self.config(RESTIC_BIN=str(self.slow_restic()))
+        cfg.restic_timeout = 0.5
+        with patch.dict(os.environ, {"RESTIC_LOG": str(self.restic_log)}):
+            with self.assertRaisesRegex(backup.BackupError, "timed out"):
+                backup.execute(cfg, self.now)
+        self.assertEqual(list(self.staging_root.iterdir()), [])
+
+    def test_sigterm_cleans_up_and_reports_a_failure(self) -> None:
+        cfg, _stub = self.config(RESTIC_BIN=str(self.slow_restic()), MAX_SOURCE_AGE_HOURS="1e9")
+        env = self.root / "env"
+        settings = {
+            "RESTIC_REPOSITORY": cfg.restic_repository, "RESTIC_PASSWORD_FILE": self.password,
+            "OFFSITE_METRICS_FILE": self.metrics, "OFFSITE_STATE_FILE": self.state_file,
+            "OFFSITE_STAGING_ROOT": self.staging_root, "OPENBAO_SNAPSHOT_DIR": self.openbao,
+            "K3S_STORAGE_DIR": self.storage, "HA_URL": cfg.ha_url, "HA_TOKEN_FILE": self.token,
+            "RESTIC_BIN": cfg.restic_bin, "MAX_SOURCE_AGE_HOURS": "1e9",
+        }
+        env.write_text("".join(f"{k}={v}\n" for k, v in settings.items()), encoding="utf-8")
+        process = subprocess.Popen(
+            [sys.executable, backup.__file__, "--env", str(env)],
+            env={**os.environ, "RESTIC_LOG": str(self.restic_log)},
+            stderr=subprocess.PIPE, text=True)
+        self.addCleanup(process.kill)
+        deadline = time.monotonic() + 20
+        while not self.restic_log.exists() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        process.terminate()
+        _, errors = process.communicate(timeout=20)
+        self.assertEqual(process.returncode, 1, errors)
+        self.assertIn("stopped by SIGTERM", errors)
+        self.assertEqual(list(self.staging_root.iterdir()), [])
+        self.assertIn("home_offsite_backup_last_run_success 0",
+                      self.metrics.read_text(encoding="utf-8"))
 
     def test_vaultwarden_db_is_online_copied_and_state_is_tarred(self) -> None:
         cfg, _stub = self.config()

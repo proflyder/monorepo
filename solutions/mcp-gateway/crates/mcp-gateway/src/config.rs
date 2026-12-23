@@ -250,21 +250,6 @@ impl Config {
         load_chat_files(&mut cfg, read_file)?;
         Ok(cfg)
     }
-
-    pub fn healthcheck_url(&self) -> Result<String, String> {
-        let (host, port) = self
-            .http_addr
-            .rsplit_once(':')
-            .ok_or_else(|| format!("invalid MCP_HTTP_ADDR: {:?}", self.http_addr))?;
-        let host = match host {
-            "" | "0.0.0.0" | "::" | "[::]" => "127.0.0.1",
-            other => other,
-        };
-        if port.is_empty() {
-            return Err(format!("invalid MCP_HTTP_ADDR: {:?}", self.http_addr));
-        }
-        Ok(format!("http://{host}:{port}"))
-    }
 }
 
 fn load_bb_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), String> {
@@ -674,29 +659,5 @@ mod tests {
         let without_app = [full[0], full[1], full[5]];
         let error = Config::load_from(&env(&without_app), &read).expect_err("no app api");
         assert!(error.contains("MCP_APP_API"), "{error}");
-    }
-
-    #[test]
-    fn healthcheck_url_uses_loopback_for_wildcards() {
-        let mut config = Config {
-            http_addr: ":8080".to_owned(),
-            ..Config::load_from(
-                &env(&[
-                    ("MCP_AUTH_TOKEN_FILE", "/t"),
-                    ("MCP_INFRA_CATALOG_FILE", "/c"),
-                ]),
-                &|_| Ok(b"t".to_vec()),
-            )
-            .expect("config")
-        };
-        assert_eq!(
-            config.healthcheck_url().expect("url"),
-            "http://127.0.0.1:8080"
-        );
-        config.http_addr = "0.0.0.0:9000".to_owned();
-        assert_eq!(
-            config.healthcheck_url().expect("url"),
-            "http://127.0.0.1:9000"
-        );
     }
 }

@@ -176,17 +176,6 @@ path "secret/metadata/k8s/*" {
 path "secret/metadata/k8s" {
   capabilities = ["list"]
 }
-# Owner workstation and infrastructure credentials (SSH keys, CAs, backup
-# passwords, admin kubeconfigs); catalogue — platform/workstation/catalog.json.
-path "secret/data/infra/*" {
-  capabilities = ["create", "read", "update", "patch"]
-}
-path "secret/metadata/infra/*" {
-  capabilities = ["read", "list"]
-}
-path "secret/metadata/infra" {
-  capabilities = ["list"]
-}
 """ + "".join(
     'path "secret/%s/k8s/agent-host-%s/*" {\n  capabilities = ["deny"]\n}\n' % (kind, instance)
     for instance in ISOLATED_AGENT_HOST_INSTANCES
@@ -237,6 +226,10 @@ path "sys/storage/raft/snapshot" {
 """
 
 
+def curl_quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 class Bao:
     def __init__(self, addr: str, token: str, resolve_ip: str | None) -> None:
         self.addr = addr.rstrip("/")
@@ -245,16 +238,18 @@ class Bao:
 
     def call(self, method: str, path: str, data: dict | None = None) -> tuple[int, object]:
         host = self.addr.split("://", 1)[1].split("/", 1)[0]
-        command = ["curl", "-sS", "--max-time", "20", "-X", method]
+        command = ["curl", "-sS", "--max-time", "20", "-X", method, "--config", "-"]
         if self.resolve_ip:
             command += ["--resolve", f"{host}:443:{self.resolve_ip}"]
+        config = []
         if self.token:
-            command += ["-H", "X-Vault-Token: " + self.token]
+            config.append("header = " + curl_quote("X-Vault-Token: " + self.token))
         if data is not None:
-            command += ["-H", "Content-Type: application/json",
-                        "--data-binary", json.dumps(data)]
+            config.append('header = "Content-Type: application/json"')
+            config.append("data-binary = " + curl_quote(json.dumps(data)))
         command += ["-w", "\n%{http_code}", self.addr + path]
-        result = subprocess.run(command, capture_output=True, text=True)
+        result = subprocess.run(command, input="\n".join(config) + "\n",
+                                capture_output=True, text=True)
         if result.returncode != 0:
             sys.exit(f"curl failed for {method} {path}: {result.stderr.strip()}")
         body, _, code = result.stdout.rpartition("\n")
@@ -317,6 +312,39 @@ def ensure_auth(bao: Bao, path: str, body: dict) -> bool:
         return False
     bao.expect("POST", f"/v1/sys/auth/{path}", body)
     return True
+
+
+def policies(station_repository: str | None) -> dict[str, str]:
+    station = {"ci-station": STATION_POLICY} if station_repository else {}
+    return {
+        "admin": ADMIN_POLICY,
+        "ci-android": CI_ANDROID_POLICY,
+        **station,
+        "k8s-read": K8S_POLICY,
+        "backup": BACKUP_POLICY,
+        "secrets-gateway": SECRETS_GATEWAY_POLICY,
+        "operator-kv": OPERATOR_KV_POLICY,
+        **{f"agent-host-{instance}-eso": agent_host_instance_policy(instance)
+           for instance in ISOLATED_AGENT_HOST_INSTANCES},
+    }
+
+
+def check_policies(bao: Bao, expected: dict[str, str]) -> bool:
+    matches = True
+    for name, policy in expected.items():
+        code, body = bao.call("GET", f"/v1/sys/policies/acl/{name}")
+        data = body.get("data") if isinstance(body, dict) else None
+        live = (data or {}).get("policy")
+        if code != 200 or not isinstance(live, str):
+            result = f"not readable (HTTP {code})"
+        elif live.strip() != policy.strip():
+            result = "differs from configure.py"
+        else:
+            print(f"OK   policy {name}")
+            continue
+        print(f"FAIL policy {name}: {result}")
+        matches = False
+    return matches
 
 
 def ensure_policy(bao: Bao, name: str, policy: str) -> None:
@@ -562,9 +590,16 @@ def main() -> None:
                              "policy (also OPENBAO_STATION_REPOSITORY)")
     parser.add_argument("--enforce-totp", action="store_true",
                         help="enforce TOTP for userpass (only after enrolment)")
+    parser.add_argument("--check-policies", action="store_true",
+                        help="only compare the live policies with this file; "
+                             "exit 1 on a difference")
     args = parser.parse_args()
     if not args.addr or not args.token:
         sys.exit("--addr and BAO_TOKEN (or --token) are required")
+    station_repository = (args.station_repository or "").strip() or None
+    if args.check_policies:
+        bao = Bao(args.addr, args.token, args.resolve_ip)
+        sys.exit(0 if check_policies(bao, policies(station_repository)) else 1)
     if not args.user:
         sys.exit("--user (or OPENBAO_USER) is required for the human login")
     if not args.repository:
@@ -577,20 +612,11 @@ def main() -> None:
         sys.exit("--audience must be the public https URL of OpenBao "
                  "(set OPENBAO_AUDIENCE when --addr is a local forward)")
     bao = Bao(args.addr, args.token, args.resolve_ip)
-    station_repository = (args.station_repository or "").strip() or None
 
     ensure_kv(bao)
     ensure_audit(bao)
-    ensure_policy(bao, "admin", ADMIN_POLICY)
-    ensure_policy(bao, "ci-android", CI_ANDROID_POLICY)
-    if station_repository:
-        ensure_policy(bao, "ci-station", STATION_POLICY)
-    ensure_policy(bao, "k8s-read", K8S_POLICY)
-    ensure_policy(bao, "backup", BACKUP_POLICY)
-    ensure_policy(bao, "secrets-gateway", SECRETS_GATEWAY_POLICY)
-    ensure_policy(bao, "operator-kv", OPERATOR_KV_POLICY)
-    for instance in ISOLATED_AGENT_HOST_INSTANCES:
-        ensure_policy(bao, f"agent-host-{instance}-eso", agent_host_instance_policy(instance))
+    for name, policy in policies(station_repository).items():
+        ensure_policy(bao, name, policy)
     ensure_userpass(bao, args.user)
     ensure_github(bao, audience, args.repository, station_repository)
     if not station_repository:

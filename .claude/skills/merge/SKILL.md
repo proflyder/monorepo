@@ -1,6 +1,6 @@
 ---
 name: merge
-description: Merges a pull request into develop through platform/ci/safe-merge.mjs so ci-ok covers the tree that lands and deploy-home can promote it. Use when asked to merge, land or ship a PR, or to merge several PRs in order. Not for opening PRs or deploying without a merge (use station-deploy for the speaker).
+description: Merges a pull request into develop through platform/ci/safe-merge.mjs so ci-ok covers the tree that lands, because deploy-home builds and deploys any merged tree. Use when asked to merge, land or ship a PR, or to merge several PRs in order. Not for opening PRs or deploying without a merge (use station-deploy for the speaker).
 ---
 
 # Merge

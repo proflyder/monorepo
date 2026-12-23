@@ -31,7 +31,7 @@ for argument in "$@"; do
   case "$argument" in
     --secrets) PUSH_SECRETS=1 ;;
     -h|--help) usage; exit 0 ;;
-    *) die "unknown argument: $argument (use --secrets or --help)" ;;
+    *) echo "unknown argument: $argument" >&2; usage >&2; exit 2 ;;
   esac
 done
 

@@ -33,14 +33,16 @@ Every Deployment/StatefulSet/DaemonSet in the cluster must be a catalog
 service or listed in `ignore_workloads`, otherwise the report flags it; the
 same invariant is checked statically by `KubernetesCatalogCoverageTests`
 (`platform/quality/test_static.py`, `mise run test:static`) for every
-manifest under `projects/home/kubernetes`.
+manifest under `projects/home/kubernetes`; `test_deploy.py` does the same for every
+HelmRelease.
 
 - ClusterRole `mcp-gateway-read`: `get/list` on pods, pods/log, events,
   services, workloads, replicasets, Flux kustomizations/helmreleases.
 - `mcp-gateway-restart` Roles: verb `patch` only, `resourceNames` equal to the
   restartable catalog workloads
   (`test_write_resource_names_equal_catalog_restartable_workloads`).
-- `kube-system`, `flux-system` read-only. The assistants have
+- `kube-system`, `flux-system` and the two `agent-host-*` namespaces are
+  read-only. The assistants have
   `automountServiceAccountToken: false`; cluster access goes only through this
   pod. The gateway never deletes, scales, execs or applies.
 
@@ -96,14 +98,13 @@ python3 -m unittest projects/home/kubernetes/mcp-gateway/test_deploy.py
 
 ## Rollback
 
-Revert the `deploy/home-apps` commit that changed `MCP_GATEWAY_IMAGE`; Flux
-re-applies the previous digest and the catalog from Git. For a drill, freeze
-first with `flux suspend kustomization app-mcp-gateway`, then resume after the
-revert. Do not delete the Kustomization (`prune: true` removes the workload).
-Full removal:
+A revert commit in `develop`, which also returns the catalog; emergency path with
+a pin (`MCP_GATEWAY_IMAGE`): [`../flux/README.md`](../flux/README.md#rollback).
+Do not delete the Kustomization (`prune: true` removes the workload). Full removal:
 
 ```bash
-flux suspend kustomization app-mcp-gateway
+mise run kubectl -- -n flux-system patch kustomization/app-mcp-gateway \
+  --type=merge -p '{"spec":{"suspend":true}}'
 mise run kubectl -- -n home-assistant delete deployment,service mcp-gateway
 mise run kubectl -- -n home-assistant get configmap -o name | grep mcp-gateway-catalog | xargs mise run kubectl -- -n home-assistant delete
 mise run kubectl -- -n home-assistant delete networkpolicy mcp-gateway-ingress mcp-gateway-egress

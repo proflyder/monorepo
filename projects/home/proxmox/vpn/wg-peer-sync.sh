@@ -56,11 +56,15 @@ if ((RENDER_ONLY == 0)); then
 fi
 
 render "$CACHE" >"$work/conf"
-if [[ -f $CONF ]] && cmp -s "$work/conf" "$CONF"; then
-  exit 0
+changed=0
+if ! cmp -s "$work/conf" "$CONF"; then
+  install -m 600 "$work/conf" "$CONF"
+  changed=1
 fi
-install -m 600 "$work/conf" "$CONF"
 if ((RENDER_ONLY == 0)) && ip link show "$WG_IFACE" >/dev/null 2>&1; then
-  wg syncconf "$WG_IFACE" <(wg-quick strip "$WG_IFACE")
-  echo "peers applied: $(jq '.peers | length' "$CACHE")"
+  wg-quick strip "$WG_IFACE" >"$work/stripped"
+  wg syncconf "$WG_IFACE" "$work/stripped"
+  if ((changed)); then
+    echo "peers applied: $(jq '.peers | length' "$CACHE")"
+  fi
 fi

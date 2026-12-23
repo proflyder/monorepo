@@ -7,7 +7,7 @@ API or binary and **no tie to a specific project, database or instance**.
 |---|---|---|
 | `scheduler/` | Rust (`crates/scheduler`) | durable scheduler: alarms, reminders and timers as conveniences, SQLite outbox and queues, leases/ack, Connect unary + gRPC-Web over HTTP/1.1 (no gRPC/h2c) |
 | `ha-bridge/` | Rust (`crates/ha-bridge`: `ha-bridge`, `ha-control`, `ha-scenario`) | executor adapter: leases `queue=home`, runs HA audio scripts, acks events; `ha-control` serves the Home catalog and queue `control`; `ha-scenario` runs queue `scenario` |
-| `currency-bot/` | Rust | kurs.kz rates into SQLite, alerts and API; Telegram webhook |
+| `currency-bot/` | Rust | kurs.kz rates into SQLite, Telegram alerts (outbound only) and API |
 | `mcp-gateway/` | Rust | MCP Streamable HTTP gateway: groups `infra.read`, `infra.fix`, `infra.report`, `bb.read`/`bb.act` and the voice route `/v1/voice/*`; service catalog from env |
 | `voice-proxy/` | Rust | OpenAI-compatible proxy between HA and the LLM: routing by voice profile, cancel guard, answers shaped for Piper TTS, late announcement queue, chat relay |
 | `wakegrant/` | Rust | one-time logon grants for a PC woken by HA (`packages/contracts/wakegrant`) |

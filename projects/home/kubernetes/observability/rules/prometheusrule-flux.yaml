@@ -46,7 +46,7 @@ spec:
               HelmRelease {{ $labels.name }} в flux-system держит Ready=False
               (chart {{ $labels.chart_name }} {{ $labels.revision }}) дольше
               15 минут (failed install/upgrade). Проверить
-              `mise run helm -- -n flux-system history {{ $labels.name }}` и
+              `mise run helm -- history` в namespace релиза (targetNamespace) и
               events helm-controller; откат — предыдущая ревизия или revert
               values-коммита.
 

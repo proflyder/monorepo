@@ -62,7 +62,7 @@ alloy:
       loki.process "privacy" {
         stage.cri {}
         stage.replace {
-          expression = "(?i)(?:bearer[ \t]+|(?:token|password|api_key|secret)[\"']?[ \t]*[:=][ \t]*[\"']?)([A-Za-z0-9._~+/=-]+)"
+          expression = "(?i)(?:bearer[ \t]+|(?:token|password|api_key|secret)\\\\*[\"']?[ \t]*[:=][ \t]*\\\\*[\"']?)([A-Za-z0-9._~+/=-]+)"
           replace = "[REDACTED]"
         }
         stage.replace {

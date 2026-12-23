@@ -4,6 +4,7 @@ defaultRules:
     AlertmanagerFailedToSendAlerts: true
     AlertmanagerClusterFailedToSendAlerts: true
 alertmanager:
+  enableFeatures: [receiver-name-in-metrics]
   alertmanagerSpec:
     replicas: 1
     configSecret: alertmanager-telegram

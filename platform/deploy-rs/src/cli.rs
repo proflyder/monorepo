@@ -278,13 +278,13 @@ fn run_assist_smoke(sub: &clap::ArgMatches, stdout: &mut dyn Write) -> Result<()
     let timeout = sub
         .get_one::<String>("timeout")
         .map_or(Ok(std::time::Duration::from_secs(150)), |value| {
-            parse_go_duration(value)
+            home_config::parse_go_duration(value)
         })
         .map_err(|error| Failure::new(format!("assist-smoke: {error}")))?;
     let retry_window = sub
         .get_one::<String>("retry-window")
         .map_or(Ok(std::time::Duration::from_secs(240)), |value| {
-            parse_go_duration(value)
+            home_config::parse_go_duration(value)
         })
         .map_err(|error| Failure::new(format!("assist-smoke: {error}")))?;
     let deadline = std::time::Instant::now() + retry_window;
@@ -300,49 +300,6 @@ fn run_assist_smoke(sub: &clap::ArgMatches, stdout: &mut dyn Write) -> Result<()
     } else {
         Err(Failure::code(code))
     }
-}
-
-fn parse_go_duration(value: &str) -> Result<std::time::Duration, String> {
-    let mut total = 0.0f64;
-    let mut rest = value.trim();
-    if rest.is_empty() {
-        return Err("time: invalid duration".to_string());
-    }
-    if let Some(stripped) = rest.strip_prefix('-') {
-        rest = stripped;
-    }
-    while !rest.is_empty() {
-        let number_end = rest
-            .find(|character: char| !character.is_ascii_digit() && character != '.')
-            .unwrap_or(rest.len());
-        if number_end == 0 {
-            return Err(format!("time: invalid duration {value:?}"));
-        }
-        let number = rest[..number_end]
-            .parse::<f64>()
-            .map_err(|_| format!("time: invalid duration {value:?}"))?;
-        rest = &rest[number_end..];
-        let (unit, scale) = if let Some(rest) = rest.strip_prefix("ms") {
-            (rest, 1e-3)
-        } else if let Some(rest) = rest.strip_prefix("ns") {
-            (rest, 1e-9)
-        } else if let Some(rest) = rest.strip_prefix("us") {
-            (rest, 1e-6)
-        } else if let Some(rest) = rest.strip_prefix("µs") {
-            (rest, 1e-6)
-        } else if let Some(rest) = rest.strip_prefix('s') {
-            (rest, 1.0)
-        } else if let Some(rest) = rest.strip_prefix('m') {
-            (rest, 60.0)
-        } else if let Some(rest) = rest.strip_prefix('h') {
-            (rest, 3600.0)
-        } else {
-            return Err(format!("time: invalid duration {value:?}"));
-        };
-        total += number * scale;
-        rest = unit;
-    }
-    Ok(std::time::Duration::from_secs_f64(total))
 }
 
 fn run_oci(matches: &clap::ArgMatches, stdout: &mut dyn Write) -> Result<(), Failure> {
@@ -725,6 +682,17 @@ mod tests {
             String::from_utf8(stdout).expect("stdout"),
             String::from_utf8(stderr).expect("stderr"),
         )
+    }
+
+    #[test]
+    fn assist_smoke_rejects_unusable_durations() {
+        for flag in ["--timeout", "--retry-window"] {
+            for value in ["-1s", "99999999999999999999h", "1.2.3s"] {
+                let (code, _, stderr) = execute(&["assist-smoke", &format!("{flag}={value}")]);
+                assert_eq!(code, 1, "{flag}={value}");
+                assert!(stderr.contains("assist-smoke: "), "{stderr}");
+            }
+        }
     }
 
     #[test]

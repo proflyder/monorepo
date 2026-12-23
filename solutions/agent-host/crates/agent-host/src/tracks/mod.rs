@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use home_chat::palette::{HeaderAction, HeaderActionKind, HeaderKind, SessionHeader, StatusCount};
 
 use home_chat::{Chat, SystemSession};
+use home_secret::Token;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -359,7 +360,7 @@ pub struct Tracks {
     pub store: TrackStore,
     host: Arc<Host>,
     chat: Arc<Chat>,
-    pub(crate) token: String,
+    pub(crate) token: Token,
     pub(crate) clock: Clock,
     delivery: Mutex<Option<Arc<dyn Delivery>>>,
     syncing: Arc<AtomicBool>,
@@ -412,7 +413,7 @@ impl Tracks {
             store,
             host,
             chat,
-            token,
+            token: Token::new(token),
             clock,
             delivery: Mutex::new(None),
             syncing: Arc::default(),

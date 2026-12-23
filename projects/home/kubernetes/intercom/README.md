@@ -27,8 +27,7 @@ The node filter `../scheduler/nft` restricts the NodePort (LAN/VPN and pod
 CIDR); reinstall it after a port or network change. The NodePort is the
 fallback when DNS or Traefik breaks.
 
-Rollback: revert the pins commit (if needed, first
-`flux suspend kustomization/app-intercom`). There is no manual deploy script.
+Rollback: `../flux/README.md`. There is no manual deploy script.
 
 ## Clients
 

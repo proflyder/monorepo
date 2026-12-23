@@ -12,6 +12,7 @@ use home_chat::model::{Card as CardView, CardReply, CardState};
 use home_chat::palette::{HeaderAction, HeaderActionKind, HeaderKind, SessionHeader};
 use home_chat::suggestions::Suggestion;
 use home_chat::{Chat, SystemSession};
+use home_secret::Token;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -270,7 +271,7 @@ pub struct Watches {
     routes: Mutex<HashMap<String, ChatStatus>>,
     running: Arc<Mutex<HashSet<String>>>,
     finished: Arc<tokio::sync::Notify>,
-    tool_token: Mutex<Option<String>>,
+    tool_token: Mutex<Option<Token>>,
 }
 
 struct Running {
@@ -727,11 +728,11 @@ impl Watches {
         *self
             .tool_token
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(token);
+            .unwrap_or_else(PoisonError::into_inner) = Some(Token::new(token));
     }
 
     #[must_use]
-    pub fn tool_token(&self) -> Option<String> {
+    pub fn tool_token(&self) -> Option<Token> {
         self.tool_token
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

@@ -12,7 +12,8 @@ Internet
   ├─ VPN 51820/udp ───► CT 102 vpn (WireGuard wg0): 10.77.2.0/24, like full;
   │      the scheduler issues peers (/v1/vpn/profile), the CT pulls /v1/vpn/peers
   └─ Cloudflare Tunnel ─► K3s cloudflared
-         only /repository/* is public → Nexus (read-only CI cache)
+         public: /repository/* → Nexus (read-only CI cache),
+                 /hook/<sha256> → Flux Receiver
   │
   ▼
 router/DNS 192.0.2.1
@@ -32,7 +33,7 @@ router/DNS 192.0.2.1
   intercom, agent-host (`agent-host-work`, `agent-host-personal`),
   currency-bot, Nexus, OpenBao/ESO and observability.
 - The VPN CT is the main entry from outside; the Cloudflare Tunnel exposes only
-  Nexus's read-only `/repository/*`.
+  the two routes listed in `NETWORK.md`.
 - The station is an ESPHome satellite of HA and a Sendspin player; `maind` is
   stopped.
 - The scheduler is the only owner of schedules and timers; `ha-bridge` executes
@@ -158,8 +159,8 @@ branch <type>/<name> → PR → ci.yml (wrapper) → _ci.yml (units.mjs, reusabl
   never joins the VPN, reads OpenBao or calls kubectl/helm. Roll back with a
   revert commit in `develop` (a new version with the old code), not
   `kubectl rollout undo`. A hand edit of a pin in `deploy/home-apps` is
-  overwritten by image automation on the next scan; `flux suspend` is the
-  emergency freeze.
+  overwritten by image automation on the next scan; the emergency freeze is in
+  `projects/home/kubernetes/flux/README.md` (Rollback).
 - `deploy-home` has only `plan`, `images` (`_unit-publish.yml`), `native`
   (`_native-release.yml`: build, then publish, per unit), `notify-flux`
   and `warm-*`. The manual `deploy-services.yml` (on `develop` only) calls the
@@ -226,8 +227,8 @@ merge of a PR that touches Pulsar
 ## Limits
 
 - One K3s node, no HA control plane or distributed storage.
-- No public HA, Grafana or OpenBao; LAN/VPN only, except the read-only Nexus
-  `/repository/*` through the Cloudflare Tunnel.
+- No public HA, Grafana or OpenBao; LAN/VPN only, except the tunnel routes in
+  `NETWORK.md`.
 - Offsite backup and the external dead-man switch are live; a verified disaster
   restore on clean hardware has not been done.
 - The bb API is not published: the home reaches it only through the plugin and

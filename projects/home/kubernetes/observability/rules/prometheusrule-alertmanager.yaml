@@ -12,9 +12,9 @@ spec:
         - alert: AlertmanagerFailedToSendAlerts
           expr: |-
             (
-              rate(alertmanager_notifications_failed_total{job="monitoring-alertmanager",container="alertmanager",namespace="monitoring",integration!="webhook"}[15m])
+              rate(alertmanager_notifications_failed_total{job="monitoring-alertmanager",container="alertmanager",namespace="monitoring",receiver_name!="heartbeat"}[15m])
             /
-              ignoring (reason) group_left rate(alertmanager_notifications_total{job="monitoring-alertmanager",container="alertmanager",namespace="monitoring",integration!="webhook"}[15m])
+              ignoring (reason) group_left rate(alertmanager_notifications_total{job="monitoring-alertmanager",container="alertmanager",namespace="monitoring",receiver_name!="heartbeat"}[15m])
             )
             > 0.01
           for: 5m
@@ -25,31 +25,31 @@ spec:
             description: >-
               Alertmanager {{ $labels.namespace }}/{{ $labels.pod }} не смог
               отправить {{ $value | humanizePercentage }} уведомлений в
-              {{ $labels.integration }} (heartbeat webhook исключён).
+              {{ $labels.receiver_name }} (heartbeat исключён).
             runbook_url: https://runbooks.prometheus-operator.dev/runbooks/alertmanager/alertmanagerfailedtosendalerts
 
         - alert: AlertmanagerClusterFailedToSendAlerts
           expr: |-
-            min by (namespace, service, integration) (
-              rate(alertmanager_notifications_failed_total{job="monitoring-alertmanager",container="alertmanager",namespace="monitoring", integration=~".*",integration!="webhook"}[15m])
+            min by (namespace, service, receiver_name) (
+              rate(alertmanager_notifications_failed_total{job="monitoring-alertmanager",container="alertmanager",namespace="monitoring", receiver_name!="heartbeat"}[15m])
             /
-              ignoring (reason) group_left rate(alertmanager_notifications_total{job="monitoring-alertmanager",container="alertmanager",namespace="monitoring", integration=~".*",integration!="webhook"}[15m]) > 0
+              ignoring (reason) group_left rate(alertmanager_notifications_total{job="monitoring-alertmanager",container="alertmanager",namespace="monitoring", receiver_name!="heartbeat"}[15m]) > 0
             )
             > 0.01
           for: 5m
           labels:
             severity: critical
           annotations:
-            summary: "Все Alertmanager не доставляют уведомления в интеграцию"
+            summary: "Все Alertmanager не доставляют уведомления получателю"
             description: >-
-              Минимальная доля неудачных уведомлений в {{ $labels.integration }}
+              Минимальная доля неудачных уведомлений в {{ $labels.receiver_name }}
               среди инстансов {{ $labels.namespace }}/{{ $labels.service }} —
-              {{ $value | humanizePercentage }} (heartbeat webhook исключён).
+              {{ $value | humanizePercentage }} (heartbeat исключён).
             runbook_url: https://runbooks.prometheus-operator.dev/runbooks/alertmanager/alertmanagerclusterfailedtosendalerts
 
         - alert: HeartbeatPingFailing
           expr: >-
-            increase(alertmanager_notifications_failed_total{job="monitoring-alertmanager",container="alertmanager",namespace="monitoring",integration="webhook"}[30m]) >= 4
+            increase(alertmanager_notifications_failed_total{job="monitoring-alertmanager",container="alertmanager",namespace="monitoring",receiver_name="heartbeat"}[30m]) >= 4
           for: 10m
           labels:
             severity: warning
