@@ -18,14 +18,6 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Problem: `<<< "$x"` is consumed one character at a time, so the lexer then sees `<< "$x"` as a heredoc with the tag `$x` and swallows the rest of the file. In YAML `run:` blocks indentation is replaced by spaces, so an `<<EOF` terminator never matches. Comments after either construct pass pre-commit, pre-push and `ci-ok`.
 - Fix: S. Skip `<<<` as one token, strip the block indentation before matching terminators, add both cases to the tests, then remove the comments that appear.
 
-## CI1-18. `sign-release.sh --help` prints source code
-
-- P3, bug, size S
-- Where: `platform/android/sign-release.sh:5`
-- Problem: `usage` prints lines 2 to 27 of the file, where the header comment used to be. After the comments were removed it prints the script body, also on wrong arguments, and never names the two arguments or the required variables. The same pattern is in eight scripts outside this scope, for example `projects/mobile/android/distribute.sh:33` and `projects/home/kubernetes/openbao/deploy.sh:15`.
-- Fix: S. Print a heredoc in each script.
-- Also reported as: AND1-18, AND5-19
-
 ## CI1-19. `mise run coverage` crashes without a private nested checkout and prints fixed results
 
 - P3, bug, size S
