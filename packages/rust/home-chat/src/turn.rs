@@ -1,7 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use home_app_auth::Module;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -36,14 +35,4 @@ pub trait TurnApi: Send + Sync {
         let _ = session;
         Box::pin(async {})
     }
-}
-
-pub trait ChatPush: Send + Sync {
-    fn notify_module<'a>(
-        &'a self,
-        module: Module,
-        title: &'a str,
-        body: &'a str,
-        deep_link: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<(), String>>;
 }

@@ -1520,11 +1520,13 @@ async fn abandoned_challenges_stop_counting_when_they_expire() {
     assert_eq!(later.err(), None);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_step_up_session_expires_after_five_minutes() {
     let harness = harness().await;
     let session = session(&harness).await;
+    tokio::time::pause();
     tokio::time::advance(Duration::from_secs(301)).await;
+    tokio::time::resume();
     let (status, _, body) = call(
         &harness.app,
         Method::POST,

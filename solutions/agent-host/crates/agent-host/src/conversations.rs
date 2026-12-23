@@ -674,7 +674,6 @@ pub fn start(
         turns,
         media,
         stt,
-        push: None,
         notify: home_chat::Notify::default(),
         speaker,
         alerts,

@@ -4,8 +4,7 @@ The app chat as a library: sessions, messages, attachments, voice messages with
 transcription (Wyoming), alerts, statuses, retry/stop, idempotency by
 `clientId`, and versioned SSE on `/v1/chat/events`. A pluggable `TurnApi` runs
 turns (agent-host provides its own `Host`). A message that deserves a push is
-marked for the gateway relay and, when `Options::push` is set, also sent through
-`ChatPush`.
+marked for the gateway relay, which sends it.
 
 ## Code notes
 
