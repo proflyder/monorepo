@@ -21,6 +21,7 @@ use home_chat::Chat;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+const RETRY: Duration = Duration::from_millis(50);
 const OWNER: i64 = 4242;
 const CHANNEL: i64 = -1_009_000_000_001;
 const GROUP: i64 = -1_009_000_000_777;
@@ -76,6 +77,7 @@ struct FakeApi {
     channel_refuses: AtomicBool,
     no_group: AtomicBool,
     group_missing: AtomicBool,
+    down: AtomicBool,
 }
 
 impl FakeApi {
@@ -115,6 +117,9 @@ async fn bot_api(
         .unwrap()
         .push((method.clone(), body.clone()));
     let chat = body["chat_id"].as_i64();
+    if api.down.load(Ordering::SeqCst) {
+        return refused("Bad Request: try later");
+    }
     match method.as_str() {
         "getChat" if chat == Some(GROUP) && api.group_missing.load(Ordering::SeqCst) => {
             refused("Bad Request: chat not found")
@@ -170,12 +175,13 @@ fn relay_for(
     copy_wait: Duration,
 ) -> (Arc<AlertRelay>, Arc<Threads>) {
     let threads = Threads::with_copy_wait(Arc::clone(client), Arc::clone(store), copy_wait);
-    let relay = AlertRelay::new(
+    let relay = AlertRelay::with_retry(
         Arc::clone(store),
         Arc::new(TelegramDelivery::new(Arc::clone(client), OWNER)) as Arc<dyn Delivery>,
         OWNER,
         target,
         Some(Arc::clone(&threads)),
+        RETRY,
     );
     (relay, threads)
 }
@@ -228,6 +234,17 @@ impl Harness {
     }
 
     async fn ingest(&mut self, status: &str, starts_at: &str, severity: &str) {
+        self.ingest_as(FINGERPRINT, status, starts_at, severity)
+            .await;
+    }
+
+    async fn ingest_as(
+        &mut self,
+        fingerprint: &str,
+        status: &str,
+        starts_at: &str,
+        severity: &str,
+    ) {
         let ends_at = if status == "resolved" {
             "2026-11-20T09:00:00Z"
         } else {
@@ -241,7 +258,7 @@ impl Harness {
                 "annotations": {"summary": "disk almost full", "runbook_url": "https://example.org/runbook"},
                 "startsAt": starts_at,
                 "endsAt": ends_at,
-                "fingerprint": FINGERPRINT
+                "fingerprint": fingerprint
             }]
         }))
         .unwrap();
@@ -440,40 +457,66 @@ async fn an_unreachable_channel_falls_back_to_the_owner_with_one_notice() {
 }
 
 #[tokio::test]
-async fn the_notice_returns_after_the_error_clears_and_comes_back() {
+async fn alerts_return_to_the_channel_and_a_new_failure_gives_a_new_notice() {
     let api = FakeApi::default();
     api.chat_missing.store(true, Ordering::SeqCst);
     let mut harness = Harness::start(api, Duration::from_millis(50)).await;
     harness.ingest("firing", FIRST, "warning").await;
-    assert_eq!(harness.api.sent_to(OWNER).len(), 2);
-    harness.api.chat_missing.store(false, Ordering::SeqCst);
-    assert_eq!(harness.relay.check().await, Some(CHANNEL));
-    harness.api.chat_missing.store(true, Ordering::SeqCst);
-    assert_eq!(harness.relay.check().await, None);
-    harness.api.reset();
-    let other: home_chat::alerts::Webhook = serde_json::from_value(json!({
-        "alerts": [{
-            "status": "firing",
-            "labels": {"alertname": "NodeDown", "severity": "critical"},
-            "startsAt": FIRST,
-            "endsAt": "0001-01-01T00:00:00Z",
-            "fingerprint": "0000000000000abc"
-        }]
-    }))
-    .unwrap();
-    assert_eq!(harness.chat.ingest(&other), 1);
-    harness.seen += 1;
-    let wanted = harness.seen;
-    harness
-        .handled
-        .wait_for(|count| *count >= wanted)
-        .await
-        .unwrap();
     assert_eq!(
         harness.api.sent_to(OWNER).len(),
         2,
-        "alert and a fresh notice"
+        "the alert and a notice"
     );
+    assert!(harness.api.sent_to(CHANNEL).is_empty());
+
+    harness.api.chat_missing.store(false, Ordering::SeqCst);
+    tokio::time::sleep(RETRY).await;
+    harness.api.reset();
+    harness.ingest_as("b", "firing", FIRST, "warning").await;
+    assert_eq!(harness.api.sent_to(CHANNEL).len(), 1);
+    assert!(harness.api.sent_to(OWNER).is_empty());
+    assert_eq!(harness.relay.status()["telegram_chat"]["ok"], true);
+
+    harness.api.channel_refuses.store(true, Ordering::SeqCst);
+    harness.api.reset();
+    harness.ingest_as("c", "firing", FIRST, "warning").await;
+    assert_eq!(
+        harness.api.sent_to(OWNER).len(),
+        2,
+        "the alert and a fresh notice"
+    );
+    tokio::time::sleep(RETRY).await;
+    harness.api.reset();
+    harness.ingest_as("d", "firing", FIRST, "warning").await;
+    assert_eq!(
+        harness.api.sent_to(OWNER).len(),
+        1,
+        "the same failure gives no second notice"
+    );
+}
+
+#[tokio::test]
+async fn an_update_telegram_refused_is_delivered_later() {
+    let mut harness = Harness::start(FakeApi::default(), Duration::from_millis(50)).await;
+    harness.ingest("firing", FIRST, "warning").await;
+    harness.api.down.store(true, Ordering::SeqCst);
+    harness.ingest("resolved", FIRST, "warning").await;
+    harness.api.down.store(false, Ordering::SeqCst);
+    harness.api.reset();
+    let resolved = |bodies: Vec<Value>| {
+        bodies
+            .iter()
+            .filter(|body| text_of(body).contains(RESOLVED_TEXT))
+            .count()
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while resolved(harness.api.sent_to(CHANNEL)) == 0 {
+        assert!(tokio::time::Instant::now() < deadline, "not delivered");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(harness.api.calls("editMessageText").len(), 1);
+    tokio::time::sleep(RETRY * 4).await;
+    assert_eq!(resolved(harness.api.sent_to(CHANNEL)), 1);
 }
 
 #[tokio::test]
