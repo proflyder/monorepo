@@ -14,18 +14,18 @@ README covers.
 mise run deploy scheduler --dry-run
 mise run deploy scheduler,ha-bridge --yes --watch
 mise run deploy:status scheduler --live
-mise run rollback scheduler --dry-run
+mise run rollback scheduler
 ```
 
 To pull the latest images right away: `gh workflow run deploy-now.yml`
 (`-f unit=...`) or a POST to the Flux Receiver (`flux/README.md`).
 
 `with-kube-tunnel.sh` refuses to run without an explicit `KUBECONFIG` and checks
-that its server is `https://127.0.0.1:16443`, so bare `kubectl` and
-`~/.kube/config` are never used. `--live` and `rollback --yes` take the admin
-kubeconfig from OpenBao through fnox (profile `kube`) and open the tunnel
-themselves. `rollback` exits non-zero for `forward-only` units and only prints
-the station command for `pulsar`.
+that its server is `https://127.0.0.1:16443` (the marker of the home kubeconfig;
+the tunnel itself uses a free port per call), so bare `kubectl` and
+`~/.kube/config` are never used. `--live` takes the admin kubeconfig from
+OpenBao through fnox (profile `kube`) and opens the tunnel itself. `rollback`
+only prints the plan and exits non-zero for `forward-only` units.
 
 Backups use the registry `platform/ops/backups.mjs`: `mise run backup:list`,
 `backup:status`, `backup:now <id>`, `backup:verify`. `backup:now` runs only the
@@ -339,10 +339,11 @@ publishes versioned artifacts (decision 79). Workflow map: `TESTING.md` (CI).
   publish or deploy it; otherwise the bytes would change without a version bump.
 - Honest rebuild: Actions, `deploy-services.yml` on `develop`. Group checkboxes
   are defined in `platform/ci/rebuild.mjs`; the `units` field takes exact ids.
-  `replace_artifacts` lets new native bytes replace a published version tag;
+  A native rebuild keeps the version of the unit's last change;
+  `replace_artifacts` lets the new bytes replace that tag;
   images get the current `develop` `1.0.<N>` tag again (Flux sees the new digest
   through `digestReflectionPolicy: Always`).
-- Only develop paths publish: `_unit-publish.yml` and `_native-publish.yml` are
+- Only develop paths publish: `_unit-publish.yml` and `_native-release.yml` are
   called from `_deploy-home.yml` and `deploy-services.yml`, and their publish
   jobs run under `github.ref == 'refs/heads/develop'`; PR CI has no
   `packages: write` or `attestations: write` (`publishPermissionProblems`,
@@ -380,6 +381,9 @@ the highest tag of each `ImagePolicy`
 `GHCR_CLEANUP_TOKEN` secret for deletion; `fad` needs the Firebase App
 Distribution Admin role on the service account and the OpenBao OIDC role
 `android-cleanup` (`configure.py`, applied by `mise run admin:openbao-bootstrap`).
+Attestations are untagged versions behind a `sha256-...` index, so the cleanup
+reads the kept indexes from the registry and keeps what they list; an unreadable
+index stops the run.
 
 ## Reboot
 

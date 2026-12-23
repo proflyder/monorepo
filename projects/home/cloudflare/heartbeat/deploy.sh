@@ -15,7 +15,16 @@ die() {
 }
 
 usage() {
-  sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  cat <<'EOF'
+usage: deploy.sh [--secrets]
+
+Deploys the heartbeat Worker, or with --secrets only updates its secrets
+(PING_TOKEN, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID).
+
+Environment files:
+  HEARTBEAT_ENV_FILE    default: secrets/home/heartbeat.env
+  CLOUDFLARE_ENV_FILE   default: secrets/home/cloudflare-workers.env
+EOF
 }
 
 for argument in "$@"; do

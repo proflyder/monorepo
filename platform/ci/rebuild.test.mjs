@@ -75,12 +75,11 @@ test("rebuild: image entries carry the fields _unit.yml needs", () => {
   const [entry] = plan.images;
   assert.equal(entry.id, "voice-runtime");
   assert.equal(entry.kind, "python");
-  assert.equal(entry.images, "voice-proxy health-exporter home-deploy");
-  assert.equal(entry.image_count, 3);
+  assert.equal(entry.images, "voice-proxy health-exporter");
+  assert.equal(entry.image_count, 2);
   assert.deepEqual(JSON.parse(entry.image_list), [
     "voice-proxy",
     "health-exporter",
-    "home-deploy",
   ]);
   assert.equal(entry.builder, "bazel");
   assert.equal(entry.optional_images, undefined);
@@ -102,7 +101,6 @@ test("rebuild: native entries carry the publish contract", () => {
   assert.equal(entry.kind, "pulsar");
   assert.equal(entry.workdir, "projects/station/pulsar");
   assert.equal(entry.publish_repository, "ghcr.io/proflyder/pulsar-firmware");
-  assert.equal(entry.publish_tags, "{version} latest");
   assert.equal(typeof entry.publish_script, "string");
 });
 

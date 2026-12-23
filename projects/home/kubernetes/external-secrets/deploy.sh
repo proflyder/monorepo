@@ -4,17 +4,30 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 # shellcheck source=platform/deploy/resolve.sh
 source "$ROOT/platform/deploy/resolve.sh"
 
-: "${KUBECONFIG:?Set KUBECONFIG to a private admin kubeconfig}"
-command -v kubectl >/dev/null || { echo "kubectl is required" >&2; exit 1; }
+usage() {
+  cat <<'EOF'
+usage: deploy.sh [--skip-secrets]
+
+Waits for the External Secrets Operator, then applies the application
+ExternalSecrets and waits until they are Ready.
+
+  --skip-secrets  only check the operator
+
+KUBECONFIG must point at a private admin kubeconfig.
+EOF
+}
 
 APPLY_SECRETS=1
 for arg in "$@"; do
   case "$arg" in
     --skip-secrets) APPLY_SECRETS=0 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
+
+: "${KUBECONFIG:?Set KUBECONFIG to a private admin kubeconfig}"
+command -v kubectl >/dev/null || { echo "kubectl is required" >&2; exit 1; }
 
 kubectl get crd externalsecrets.external-secrets.io >/dev/null
 kubectl -n external-secrets rollout status deployment/external-secrets --timeout=180s

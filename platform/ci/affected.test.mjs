@@ -296,11 +296,6 @@ function nativeUnit(overrides = {}) {
     nativeBuild: "./build.sh",
     nativeArtifacts: ["out/lib.dll"],
     nativeChecksums: "out/SHA256SUMS",
-    nativeToolchainName: "cross-toolchain",
-    nativeToolchainVersion: "1",
-    nativeToolchainUrl: "https://example.test/toolchain.tar.xz",
-    nativeToolchainSha256: "a".repeat(64),
-    nativeToolchainRoot: "toolchain-1",
     ...overrides,
   });
 }
@@ -334,16 +329,6 @@ test("native units: missing artifacts or checksums is rejected", () => {
 test("native units: artifact paths must stay inside workdir", () => {
   const problems = validateNative(nativeUnit({ nativeArtifacts: ["/etc/passwd"] }));
   assert.ok(problems.some((problem) => problem.includes("relative to workdir")), problems);
-});
-
-test("native units: toolchain digest must be sha256", () => {
-  const problems = validateNative(nativeUnit({ nativeToolchainSha256: "deadbeef" }));
-  assert.ok(problems.some((problem) => problem.includes("sha256")), problems);
-});
-
-test("native units: partial toolchain is rejected", () => {
-  const problems = validateNative(nativeUnit({ nativeToolchainRoot: "" }));
-  assert.ok(problems.some((problem) => problem.includes("toolchain needs")), problems);
 });
 
 test("github output: multiline summary is written as heredoc", () => {
@@ -400,18 +385,12 @@ test("real repo: a native provider change routes to its unit and is a release", 
       publish_script: "solutions/windows-logon-provider/publish-oci.sh",
       publish_attest_glob: "HomeKompLogon.dll",
       publish_repository: "ghcr.io/proflyder/windows-logon-provider",
-      publish_tags: "{version} sha-{commit12}",
       workdir: "solutions/windows-logon-provider",
       build: "./build.sh",
       test: "./run-tests.sh",
       macos_test: "",
       artifacts: "out/HomeKompLogon.dll out/cp-selftest.exe",
       checksums: "out/SHA256SUMS",
-      toolchain_name: "",
-      toolchain_version: "",
-      toolchain_url: "",
-      toolchain_sha256: "",
-      toolchain_root: "",
     },
   ]);
 });
@@ -450,18 +429,12 @@ test("real repo: pulsar change routes to the native pulsar unit", () => {
       publish_script: "projects/station/pulsar/publish-oci.sh",
       publish_attest_glob: "*",
       publish_repository: "ghcr.io/proflyder/pulsar-firmware",
-      publish_tags: "{version} latest",
       workdir: "projects/station/pulsar",
       build: "",
       test: "",
       macos_test: "",
       artifacts: "",
       checksums: "",
-      toolchain_name: "",
-      toolchain_version: "",
-      toolchain_url: "",
-      toolchain_sha256: "",
-      toolchain_root: "",
     },
   ]);
 });
@@ -843,13 +816,12 @@ test("deploy: a runtime chart change deploys the voice runtime with per-image pa
   const result = routeReal(["projects/home-assistant/deploy/chart/templates/voice-proxy.yaml"]);
   const entries = affected.deployEntries(result, config);
   assert.deepEqual(entries.map((entry) => entry.id), ["voice-runtime"]);
-  assert.equal(entries[0].images, "voice-proxy health-exporter home-deploy");
+  assert.equal(entries[0].images, "voice-proxy health-exporter");
   assert.equal(entries[0].builder, "bazel");
   assert.equal(entries[0].target_root, "");
   assert.deepEqual(JSON.parse(entries[0].bazel_images), {
     "voice-proxy": "//solutions/voice-proxy",
     "health-exporter": "//projects/home-assistant/deploy/health-exporter",
-    "home-deploy": "//projects/home/kubernetes/scheduler",
   });
 });
 
@@ -2456,3 +2428,48 @@ test("real repo: a bulb Android-only change selects only Android units", () => {
   assert.ok(route.android.includes("bulb-android"));
 });
 
+
+test("resolveBase: an explicit base that is gone gives no base instead of HEAD", () => {
+  assert.equal(affected.resolveBase(REPO, "1".repeat(40)), null);
+  assert.equal(affected.resolveBase(REPO, "0".repeat(40)), null);
+  assert.match(affected.resolveBase(REPO, "HEAD"), /^[0-9a-f]{40}$/);
+});
+
+test("release: a missing base publishes every native unit and every image", async () => {
+  const computed = await withAsyncDeps(
+    {
+      route: (config, changed, options) =>
+        affected.route(config, changed, { ...options, graph: { affectedRules: () => new Set() } }),
+    },
+    () => affected.compute(["--root", REPO, "--base", "1".repeat(40)]),
+  );
+  const outputs = affected.githubOutputs(computed);
+  assert.equal(outputs.everything, "true");
+  assert.deepEqual(
+    JSON.parse(outputs.native_units).filter((entry) => !entry.publish),
+    [],
+  );
+  assert.deepEqual(
+    JSON.parse(outputs.deploy_units).map((entry) => entry.id),
+    computed.config.units.filter((unit) => unit.deployImages.length).map((unit) => unit.id),
+  );
+});
+
+test("real repo: home-deploy is published by one unit, which its sources select", () => {
+  const config = affected.loadConfig();
+  const publishers = config.units.filter((unit) =>
+    JSON.parse(affected.deployImageFields(unit).image_list).includes("home-deploy"),
+  );
+  assert.deepEqual(publishers.map((unit) => unit.id), ["scheduler"]);
+  const result = routeReal(["platform/deploy-rs/src/main.rs"]);
+  assert.ok(affected.deployEntries(result, config).some((entry) => entry.id === "scheduler"));
+});
+
+test("real repo: the shared image definitions build the scheduler and ha-bridge images", () => {
+  const config = affected.loadConfig();
+  const result = routeReal(["projects/home/kubernetes/scheduler/BUILD.bazel"]);
+  const images = affected.deployEntries(result, config).flatMap((entry) => entry.images.split(" "));
+  for (const image of ["scheduler", "ha-bridge", "ha-control", "ha-scenario", "home-deploy"]) {
+    assert.ok(images.includes(image), image);
+  }
+});

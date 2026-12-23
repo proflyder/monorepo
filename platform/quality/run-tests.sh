@@ -2,37 +2,24 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
+status=0
 
 skip() {
   echo "SKIP: $*"
 }
 
-for suite in projects/home-assistant/ha-voice projects/home-assistant/deploy projects/home/proxmox projects/home/windows-pc solutions/code-index solutions/windows-logon-provider projects/home/kubernetes/openbao projects/home/kubernetes/vaultwarden platform/workstation projects/station/scripts projects/station/tools/voice-recorder projects/station/tools/wakeword-personalize projects/station/pulsar/tools; do
+echo "== Python and JS units, platform tests, static gate =="
+node platform/mise-tasks/lib/units-cli.mjs hermetic || status=1
+
+for suite in solutions/code-index projects/station/pulsar/tools; do
   echo "== Python: $suite =="
-  python3 -m unittest discover -s "$suite" -p 'test_*.py' -v
+  python3 -m unittest discover -s "$suite" -p 'test_*.py' -v || status=1
 done
-
-if command -v node >/dev/null 2>&1; then
-  echo "== Node: platform/ci and platform/quality =="
-  node --test platform/ci/*.test.mjs platform/quality/*.test.mjs
-else
-  skip "Node.js is not installed: platform CI/quality tests need node --test"
-fi
-
-echo "== Python: platform/quality static gate =="
-python3 -m unittest discover -s platform/quality -p 'test_static.py' -v
-
-if command -v node >/dev/null 2>&1; then
-  echo "== JS: solutions/heartbeat =="
-  node --test solutions/heartbeat/src/*.test.js
-else
-  skip "Node.js is not installed: solutions/heartbeat tests need node --test"
-fi
 
 if command -v cargo >/dev/null 2>&1; then
   echo "== Deploy tooling: home-deploy (Rust) =="
-  cargo build -p home-deploy
-  cargo test -p home-deploy
+  cargo build -p home-deploy || status=1
+  cargo test -p home-deploy || status=1
   HOME_DEPLOY="$ROOT/target/debug/home-deploy"
   export HOME_DEPLOY
 else
@@ -40,13 +27,17 @@ else
 fi
 
 echo "== Scheduler deployment: deploy control =="
-bash projects/home/kubernetes/scheduler/test_deploy_control.sh
+bash projects/home/kubernetes/scheduler/test_deploy_control.sh || status=1
 
 if [[ -d projects/station/resources/quasar-connect-bot ]]; then
   echo "== Python: quasar-connect-bot (nested checkout) =="
-  (cd projects/station/resources/quasar-connect-bot && python3 -m unittest discover -s tests -p 'test_*.py' -v)
+  (cd projects/station/resources/quasar-connect-bot && python3 -m unittest discover -s tests -p 'test_*.py' -v) || status=1
 else
   skip "quasar-connect-bot tests: projects/station/resources/quasar-connect-bot is not checked out"
 fi
 
+if [[ "$status" -ne 0 ]]; then
+  echo "HERMETIC TESTS FAILED" >&2
+  exit "$status"
+fi
 echo "ALL HERMETIC TESTS PASSED"

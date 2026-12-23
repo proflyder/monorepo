@@ -1,5 +1,5 @@
 {
-  "_comment": "Realistic GHCR container-package fixture for the cleanup dry run. Dates are relative to --now 2026-11-04T00:00:00Z. Deletes: stale tree-* and untagged versions, stale deploy versions beyond the five newest, referrers whose subject is deleted, and nothing protected by develop/semver/latest/newest/PROTECTED_DIGESTS.",
+  "_comment": "Realistic GHCR container-package fixture for the cleanup dry run. Dates are relative to --now 2026-11-04T00:00:00Z. Deletes: stale tree-* and untagged versions, stale deploy versions beyond the five newest, referrers whose subject is deleted, and nothing protected by develop/semver/latest/newest.",
   "packages": {
     "scheduler": [
       {
