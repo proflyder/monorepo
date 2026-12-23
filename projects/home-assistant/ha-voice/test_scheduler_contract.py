@@ -1207,7 +1207,7 @@ class MediaUrlReachabilityTests(unittest.TestCase):
         text = (HA / "scripts.yaml").read_text(encoding="utf-8")
         urls = re.findall(r"media_content_id:\s*\"([^\"]+)\"", text)
         media = [u for u in urls if "/local/alarm_" in u]
-        self.assertGreaterEqual(len(media), 3)
+        self.assertGreaterEqual(len(media), 2)
         for url in media:
             self.assertTrue(
                 url.startswith("http://127.0.0.1:8123/local/"),

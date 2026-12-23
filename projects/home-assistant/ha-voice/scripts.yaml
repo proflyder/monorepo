@@ -346,6 +346,25 @@ alarm_start:
       description: "Scheduler source kind supplied by ha-bridge"
       example: "alarm"
   sequence:
+    - if:
+        - condition: state
+          entity_id: input_boolean.alarm_ringing
+          state: "off"
+      then:
+        - service: input_text.set_value
+          target:
+            entity_id: input_text.alarm_previous_source
+          data:
+            value: "{{ state_attr('media_player.iandeks_stantsiia_midi', 'source') | default('', true) }}"
+          continue_on_error: true
+        - service: input_number.set_value
+          target:
+            entity_id: input_number.alarm_previous_volume
+          data:
+            value: "{{ state_attr('media_player.iandeks_stantsiia_midi', 'volume_level') | float(0.3) }}"
+        - service: "input_boolean.turn_{{ 'on' if is_state('media_player.iandeks_stantsiia_midi', 'playing') else 'off' }}"
+          target:
+            entity_id: input_boolean.alarm_music_was_playing
     - service: input_text.set_value
       target:
         entity_id: input_text.scheduler_active_schedule_id
@@ -373,37 +392,6 @@ alarm_start:
     - service: input_boolean.turn_on
       target:
         entity_id: input_boolean.alarm_ringing
-    - if:
-        - condition: template
-          value_template: "{{ states('input_text.alarm_previous_source') in ['', 'unknown', 'unavailable'] }}"
-      then:
-        - service: input_text.set_value
-          target:
-            entity_id: input_text.alarm_previous_source
-          data:
-            value: "{{ state_attr('media_player.iandeks_stantsiia_midi', 'source') | default('', true) }}"
-          continue_on_error: true
-        - choose:
-            - conditions:
-                - condition: state
-                  entity_id: media_player.iandeks_stantsiia_midi
-                  state: "playing"
-              sequence:
-                - service: input_boolean.turn_on
-                  target:
-                    entity_id: input_boolean.alarm_music_was_playing
-            - conditions:
-                - condition: template
-                  value_template: "{{ true }}"
-              sequence:
-                - service: input_boolean.turn_off
-                  target:
-                    entity_id: input_boolean.alarm_music_was_playing
-    - service: input_number.set_value
-      target:
-        entity_id: input_number.alarm_previous_volume
-      data:
-        value: "{{ state_attr('media_player.iandeks_stantsiia_midi', 'volume_level') | float(0.3) }}"
     - service: media_player.media_pause
       target:
         entity_id: media_player.iandeks_stantsiia_midi
@@ -424,29 +412,56 @@ alarm_start:
       target:
         entity_id: script.alarm_loop
 
-alarm_announce:
-  alias: "Alarm: chime and speak wake phrase"
-  mode: restart
+alarm_recover:
+  alias: "Alarm: continue or clear a ring after a Home Assistant restart"
+  description: >-
+    alarm_ringing survives a restart, alarm_loop does not. The ring continues
+    while the scheduler still reports this alarm as active or does not answer;
+    otherwise the ring is cleared without starting the music.
+  mode: single
   sequence:
-    - service: media_player.play_media
-      target:
-        entity_id: media_player.iandeks_stantsiia_midi_media_player
+    - condition: state
+      entity_id: input_boolean.alarm_ringing
+      state: "on"
+    - service: script.scheduler_list
       data:
-        media_content_id: "http://127.0.0.1:8123/local/alarm_chime.wav"
-        media_content_type: music
-      continue_on_error: true
-    - delay: "00:00:02"
-    - service: tts.speak
-      target:
-        entity_id: tts.piper
-      data:
-        media_player_entity_id: media_player.iandeks_stantsiia_midi_media_player
-        message: "Доброе утро. Пора вставать."
-        cache: true
-        language: ru
-        options:
-          voice: ru_puriso2-medium
-      continue_on_error: true
+        kind: "SCHEDULE_KIND_ALARM"
+        include_disabled: true
+      response_variable: recover_list
+    - variables:
+        recover_active: >-
+          {%- set ns = namespace(active=recover_list.status != 'ok') -%}
+          {%- for s in recover_list.schedules -%}
+            {%- if s.get('id', '') == (states('input_text.scheduler_active_schedule_id') | trim)
+                  and (s.get('activeOccurrenceUnix', '0') | int(0)) > 0
+                  and (s.get('activeUntilUnix', '0') | int(0)) > (now().timestamp() | int(0)) -%}
+              {%- set ns.active = true -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.active }}
+    - if:
+        - condition: template
+          value_template: "{{ recover_active }}"
+      then:
+        - wait_template: >-
+            {{ states('media_player.iandeks_stantsiia_midi_media_player')
+               not in ['unknown', 'unavailable'] }}
+          timeout: "00:02:00"
+          continue_on_timeout: true
+        - service: script.turn_on
+          target:
+            entity_id: script.alarm_ramp
+          data:
+            variables:
+              target: "{{ states('input_number.alarm_volume') | float(0.45) }}"
+        - service: script.turn_on
+          target:
+            entity_id: script.alarm_loop
+      else:
+        - service: input_boolean.turn_off
+          target:
+            entity_id: input_boolean.alarm_music_was_playing
+        - service: script.alarm_stop
 
 alarm_loop:
   alias: "Alarm: repeat ringtone"
@@ -603,7 +618,6 @@ alarm_stop:
         entity_id:
           - script.alarm_ramp
           - script.alarm_loop
-          - script.alarm_announce
     - service: media_player.media_stop
       target:
         entity_id: media_player.iandeks_stantsiia_midi

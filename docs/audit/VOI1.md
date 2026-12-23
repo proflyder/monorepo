@@ -6,34 +6,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 `CS` = `solutions/ha-config-sync/crates/ha-config-sync/src`. Home Assistant (HA) source was read at tag 2026.10.4;
 `docs/STATE.md` names 2026.11.0 as the running version.
 
-## VOI1-03. After an HA restart during a ring the alarm state is stuck and «стоп» cannot clear it
-
-- P2, bug, size S
-- Where: `HV/input_text.yaml` (`scheduler_active_*`, `initial: ""`), `HV/input_boolean.yaml` (`alarm_ringing`), `HV/scripts.yaml:567-597`, `HV/scripts.yaml:2056-2106`, `HV/scripts.yaml:2742-2811`
-- Problem: `alarm_ringing` is restored as `on`, but the active schedule and event ids come back empty and `alarm_loop` is not running. «Стоп» finds the alarm by its active window and stops it in the scheduler. Then `alarm_stop`, called by ha-bridge with ids, exits with `unknown_active_identity`, and the local check returns `other`, so the speaker says that another ring is active. The flag stays on. While it is on, `speak_text` is silent, the satellite watchdog is off, and config-sync restarts and the deploy preflight are blocked.
-- Fix: Remove `initial` from the four `scheduler_active_*` helpers so they are restored together with the flag, and add a `homeassistant: start` automation that resumes or clears the ring. S
-
-## VOI1-04. A station reconnect during a ring can stop the alarm
-
-- P2, bug, size S
-- Where: `HV/automations.yaml` (`alarm_button_stop`, compare `station_voice_previous`)
-- Problem: The automation fires on any state change of the button event entity and checks only `event_type == 'action'`. When the station reconnects, the entity goes from `unavailable` back to its last event. If that was an `action` click, an alarm that is ringing is stopped without anyone touching the speaker.
-- Fix: Add the same `from_state` conditions as in `station_voice_previous`, and a test for both automations. S
-
-## VOI1-05. A second alarm during a ring overwrites the volume to restore
-
-- P2, bug, size S
-- Where: `HV/scripts.yaml:376-406`
-- Problem: `alarm_start` saves the source and the "music was playing" flag only when no source is saved yet, but saves `alarm_previous_volume` every time. If a 7:00 alarm still rings when the 7:05 one fires, the saved volume is the alarm or ramp volume. After «стоп» the speaker stays at that volume.
-- Fix: Move the volume save inside the existing guard, and base the guard on `alarm_ringing` as it was before the call. S
-
-## VOI1-06. The satellite watchdog cuts off speech longer than 25 seconds
-
-- P2, workaround, size S
-- Where: `HV/automations.yaml` (`assist_satellite_responding_watchdog`), `HV/scripts.yaml:2143-2199`
-- Problem: The watchdog reloads the ESPHome config entry after 25 s in `responding`. HA holds the satellite in `responding` for the whole announcement, and `speak_text` accepts up to 500 characters, about 35 s of Russian speech. A long but healthy announcement ends with the integration reloaded in the middle.
-- Fix: Raise the threshold above the longest allowed speech, or trigger only when the station media player is not announcing. S
-
 ## VOI1-10. «Выключи комп» never offers to cancel, and «включи комп» does not stop a pending shutdown
 
 - P2, bug, size S

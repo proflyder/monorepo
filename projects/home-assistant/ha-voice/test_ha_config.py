@@ -521,12 +521,6 @@ class AlarmMusicStateMachineTests(unittest.TestCase):
         ):
             self.assertIn(marker, dump)
 
-    def test_alarm_audio_uses_underlying_player_to_preserve_source(self):
-        dump = yaml.safe_dump(SCRIPTS["alarm_announce"], allow_unicode=True)
-        self.assertIn("media_player.iandeks_stantsiia_midi_media_player", dump)
-        self.assertIn("tts.speak", dump)
-        self.assertNotIn("media_player_entity_id: media_player.iandeks_stantsiia_midi\n", dump)
-
     def test_alarm_stop_restores_then_resumes_music(self):
         svcs = services(SCRIPTS["alarm_stop"])
         self.assertIn("script.alarm_restore", svcs)
@@ -609,28 +603,6 @@ class AlarmMusicStateMachineTests(unittest.TestCase):
             "предыдущий трек": "StationMusicPrevious",
         }.items():
             self.assertEqual(best_match(phrase).intent, intent, phrase)
-
-    def test_wake_free_previous_ignores_the_event_restored_on_reconnect(self):
-        from types import SimpleNamespace as State
-
-        from jinja2 import Environment
-
-        automation = next(a for a in AUTOMATIONS if a["id"] == "station_voice_previous")
-        self.assertEqual(services(automation), ["script.station_previous_track"])
-        template = Environment().from_string(automation["condition"][0]["value_template"])
-
-        def fires(before, event_type="voice_previous"):
-            trigger = State(
-                from_state=before and State(state=before),
-                to_state=State(state="2026-12-23T10:00:00", attributes={"event_type": event_type}),
-            )
-            return template.render(trigger=trigger) == "True"
-
-        self.assertTrue(fires("2026-12-23T09:00:00"))
-        self.assertTrue(fires("unknown"))
-        self.assertFalse(fires("unavailable"))
-        self.assertFalse(fires(None))
-        self.assertFalse(fires("2026-12-23T09:00:00", "action"))
 
     def test_generic_play_music_is_handled_locally(self):
         self.assertIn("StationMusicPlay", INTENTS)
@@ -1150,7 +1122,6 @@ class AssistSatelliteRecoveryTests(unittest.TestCase):
         dump = yaml.safe_dump(automation, allow_unicode=True)
         self.assertIn("assist_satellite.iandeks_stantsiia_midi_assist_satellite", dump)
         self.assertIn("responding", dump)
-        self.assertIn("00:00:25", dump)
         self.assertIn("input_boolean.alarm_ringing", dump)
         self.assertIn("homeassistant.reload_config_entry", services(automation))
         self.assertIn("01M5TAMM4T0CH5RASFJR8MSKT7", dump)

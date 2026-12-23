@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import unittest
+from datetime import timedelta
+from types import SimpleNamespace as State
+
+from script_runner import NOW, Home
+from test_ha_config import AUTOMATIONS, HA, INTENTS, SCRIPTS, load_yaml
+
+PLAYER = "media_player.iandeks_stantsiia_midi"
+SPEAKER = "media_player.iandeks_stantsiia_midi_media_player"
+SATELLITE = "assist_satellite.iandeks_stantsiia_midi_assist_satellite"
+RINGING = "input_boolean.alarm_ringing"
+SCHEDULE_ID = "input_text.scheduler_active_schedule_id"
+EVENT_ID = "input_text.scheduler_active_event_id"
+PC = "binary_sensor.komp_v_seti"
+OFF_AT = "input_datetime.komp_off_requested"
+
+
+def automation(name: str) -> dict:
+    return next(item for item in AUTOMATIONS if item["id"] == name)
+
+
+class AlarmRingTests(unittest.TestCase):
+    def home(self, **states: str) -> Home:
+        return Home(
+            SCRIPTS,
+            {
+                RINGING: "off",
+                PLAYER: "playing",
+                SPEAKER: "idle",
+                "input_boolean.alarm_music_was_playing": "off",
+                "input_number.alarm_volume": "0.45",
+                "input_number.alarm_previous_volume": "0.3",
+                "input_text.alarm_previous_source": "",
+                SCHEDULE_ID: "",
+                EVENT_ID: "",
+                "input_text.scheduler_active_label": "",
+                "input_text.scheduler_active_kind": "",
+                **states,
+            },
+            {PLAYER: {"volume_level": 0.2, "source": "Spotify Connect"}},
+        )
+
+    def test_a_second_alarm_keeps_what_the_first_one_saved(self):
+        home = self.home()
+        home.run_script("alarm_start", {"source_id": "first", "event_id": "e1"})
+        home.states[PLAYER] = "paused"
+        home.run_script("alarm_start", {"source_id": "second", "event_id": "e2"})
+        self.assertEqual(home.states[SCHEDULE_ID], "second")
+        self.assertEqual(home.states["input_number.alarm_previous_volume"], "0.2")
+        self.assertEqual(home.states["input_boolean.alarm_music_was_playing"], "on")
+
+        home.run_script("alarm_stop", {"expected_source_id": "second", "expected_event_id": "e2"})
+        self.assertEqual(home.states[RINGING], "off")
+        self.assertEqual(home.attributes[PLAYER]["volume_level"], 0.2)
+        self.assertIn("media_player.media_play", home.services())
+
+    def test_a_player_without_a_source_does_not_lose_the_saved_volume(self):
+        home = self.home()
+        home.attributes[PLAYER] = {"volume_level": 0.2}
+        home.run_script("alarm_start", {"source_id": "first", "event_id": "e1"})
+        home.run_script("alarm_start", {"source_id": "second", "event_id": "e2"})
+        self.assertEqual(home.states["input_number.alarm_previous_volume"], "0.2")
+
+    def test_ring_state_survives_a_restart_as_a_whole(self):
+        texts = load_yaml(HA / "input_text.yaml")
+        numbers = load_yaml(HA / "input_number.yaml")
+        for name in (
+            "scheduler_active_schedule_id",
+            "scheduler_active_event_id",
+            "scheduler_active_label",
+            "scheduler_active_kind",
+            "alarm_previous_source",
+        ):
+            self.assertNotIn("initial", texts[name], name)
+        self.assertNotIn("initial", numbers["alarm_previous_volume"])
+
+    def restarted(self, listing: dict) -> Home:
+        home = self.home(**{RINGING: "on", SCHEDULE_ID: "s1", EVENT_ID: "e1",
+                            "input_boolean.alarm_music_was_playing": "on"})
+        home.responses["script.scheduler_list"] = listing
+        action = automation("alarm_recover_after_restart")
+        self.assertEqual(action["trigger"], [{"platform": "homeassistant", "event": "start"}])
+        home.run(action["condition"] + action["action"], {})
+        return home
+
+    @staticmethod
+    def listing(schedule_id: str, until: timedelta) -> dict:
+        return {
+            "status": "ok",
+            "schedules": [
+                {
+                    "id": schedule_id,
+                    "activeOccurrenceUnix": str(int(NOW.timestamp())),
+                    "activeUntilUnix": str(int((NOW + until).timestamp())),
+                }
+            ],
+        }
+
+    def started(self, home: Home) -> list[str]:
+        return [data["entity_id"] for service, data in home.calls if service == "script.turn_on"]
+
+    def test_a_ring_continues_after_a_restart(self):
+        for listing in (
+            self.listing("s1", timedelta(minutes=5)),
+            {"status": "error", "schedules": []},
+        ):
+            with self.subTest(status=listing["status"]):
+                home = self.restarted(listing)
+                self.assertEqual(self.started(home), ["script.alarm_ramp", "script.alarm_loop"])
+                self.assertEqual(home.states[RINGING], "on")
+                home.run_script("alarm_stop", {"expected_source_id": "s1", "expected_event_id": "e1"})
+                self.assertEqual(home.states[RINGING], "off")
+
+    def test_a_ring_that_ended_during_the_restart_is_cleared_silently(self):
+        for listing in (
+            self.listing("s1", timedelta(minutes=-5)),
+            self.listing("other", timedelta(minutes=5)),
+            {"status": "ok", "schedules": []},
+        ):
+            with self.subTest(listing=listing):
+                home = self.restarted(listing)
+                self.assertEqual(self.started(home), [])
+                self.assertEqual(home.states[RINGING], "off")
+                self.assertEqual(home.states[SCHEDULE_ID], "")
+                self.assertNotIn("media_player.media_play", home.services())
+
+    def test_button_automations_ignore_the_event_restored_on_reconnect(self):
+        for name, event in (("alarm_button_stop", "action"), ("station_voice_previous", "voice_previous")):
+            condition = automation(name)["condition"][0]["value_template"]
+            home = self.home()
+
+            def fires(before, event_type=event):
+                trigger = State(
+                    from_state=before and State(state=before),
+                    to_state=State(state="2026-12-23T10:00:00", attributes=State(event_type=event_type)),
+                )
+                return home.render(condition, {"trigger": trigger})
+
+            with self.subTest(automation=name):
+                self.assertTrue(fires("2026-12-23T09:00:00"))
+                self.assertTrue(fires("unknown"))
+                self.assertFalse(fires("unavailable"))
+                self.assertFalse(fires(None))
+                self.assertFalse(fires("2026-12-23T09:00:00", "other"))
+
+
+class WatchdogTests(unittest.TestCase):
+    def test_the_watchdog_outlasts_the_longest_allowed_speech(self):
+        trigger = automation("assist_satellite_responding_watchdog")["trigger"][0]
+        hours, minutes, seconds = (int(part) for part in trigger["for"].split(":"))
+        slowest_characters_per_second = 8
+        self.assertGreater(hours * 3600 + minutes * 60 + seconds, 500 / slowest_characters_per_second)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

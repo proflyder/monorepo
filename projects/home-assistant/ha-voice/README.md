@@ -105,8 +105,9 @@ Left to built-ins:
   keeps answers to 1 or 2 sentences / 180 characters and repairs garbled words.
 - voice-proxy (`:8643`) strips URLs, Markdown and quotes before Piper.
 - Automation `assist_satellite_responding_watchdog` reloads the ESPHome config
-  entry after 25 s if the satellite hangs in `responding` (only when no alarm
-  rings).
+  entry after 90 s if the satellite hangs in `responding` (only when no alarm
+  rings). The state lasts for the whole speech, and `speak_text` accepts 500
+  characters, so the window must stay longer than that.
 
 ## Station control
 
@@ -312,6 +313,13 @@ the bridge has not passed an id yet, they look for the active window
 (`activeOccurrenceUnix`/`activeUntilUnix`) and never guess when it is
 ambiguous.
 
+The ring state (`alarm_ringing`, `scheduler_active_*`, `alarm_previous_*`) has no
+`initial`, so HA restores it as a whole. `alarm_loop` does not survive a restart:
+automation `alarm_recover_after_restart` starts it again while the scheduler
+reports the alarm as active or does not answer, and clears the ring otherwise.
+`alarm_start` saves source, volume and playback only when nothing rings yet, so a
+second alarm does not overwrite them.
+
 The HA client speaks Connect JSON:
 
 ```text
@@ -454,6 +462,8 @@ Do not change the live Deployment with `kubectl`; Flux reverts it.
 python3 -m unittest discover -s projects/home-assistant/ha-voice -p 'test_*.py' -v
 ```
 
+`script_runner.py` executes the real script sequences and intents against fake
+states and services; `test_script_behaviour.py` uses it for whole flows.
 The tests never call live HA or the scheduler: Jinja renders with a fixed
 timezone and Connect responses are dictionaries. `test_custom_sentences.py`
 routes phrases through the real `custom_sentences/ru/*.yaml` (30+ time phrases
