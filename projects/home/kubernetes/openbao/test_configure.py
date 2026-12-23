@@ -231,8 +231,7 @@ class AndroidRole(unittest.TestCase):
                       configure.CI_ANDROID_POLICY)
         self.assertIn('path "secret/metadata/ci/android-distribute"',
                       configure.CI_ANDROID_POLICY)
-        for forbidden in ("ci/deploy-station", "ci/test",
-                          "k8s/", '"*"'):
+        for forbidden in ("ci/test", "k8s/", '"*"'):
             self.assertNotIn(forbidden, configure.CI_ANDROID_POLICY)
 
 

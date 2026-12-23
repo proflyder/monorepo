@@ -5,10 +5,6 @@
    "purpose": "Android: APK release signing key, passwords, alias and certificate; Firebase App Distribution",
    "consumer": "CI android-app (OIDC) + android-distribute (OIDC)"
   },
-  "ci/deploy-station": {
-   "purpose": "Pulsar rollout through HA (url, token, firmware entity, motion stream allow list)",
-   "consumer": "CI deploy-station (OIDC)"
-  },
   "ci/test": {
    "purpose": "smoke probe, not secret",
    "consumer": "CI auth smoke"
@@ -24,10 +20,6 @@
   "infra/certs/station-tls": {
    "purpose": "station TLS: eMudhra CA, quasar leaf and legacy MITM keys",
    "consumer": "owner"
-  },
-  "infra/ci/github-environment": {
-   "purpose": "values of the GitHub Environment Station (VPN p12, password)",
-   "consumer": "owner (GitHub settings)"
   },
   "infra/cloudflare/currency-bot-tunnel": {
    "purpose": "Cloudflare tunnel API token and tunnel metadata",
@@ -131,10 +123,6 @@
   },
   "infra/vpn/clients/ci-android": {
    "purpose": "VPN client certificate for CI android-distribute (GitHub Environment Android)",
-   "consumer": "owner"
-  },
-  "infra/vpn/clients/ci-pulsar": {
-   "purpose": "VPN client certificate for CI deploy-station",
    "consumer": "owner"
   },
   "infra/vpn/clients/owner-phone": {
@@ -488,42 +476,6 @@
    "encoding": "text"
   },
   {
-   "file": "ci/pulsar/VPN_CERT_P12_B64",
-   "path": "infra/ci/github-environment",
-   "field": "station_VPN_CERT_P12_B64",
-   "encoding": "text"
-  },
-  {
-   "file": "ci/pulsar/VPN_CERT_PASSWORD",
-   "path": "infra/ci/github-environment",
-   "field": "station_VPN_CERT_PASSWORD",
-   "encoding": "text"
-  },
-  {
-   "file": "ci/pulsar/entity_id",
-   "path": "ci/deploy-station",
-   "field": "entity_id",
-   "encoding": "text"
-  },
-  {
-   "file": "ci/pulsar/ha_token",
-   "path": "ci/deploy-station",
-   "field": "ha_token",
-   "encoding": "text"
-  },
-  {
-   "file": "ci/pulsar/ha_url",
-   "path": "ci/deploy-station",
-   "field": "ha_url",
-   "encoding": "text"
-  },
-  {
-   "file": "ci/pulsar/motion_allow",
-   "path": "ci/deploy-station",
-   "field": "motion_allow",
-   "encoding": "text"
-  },
-  {
    "file": "currency-bot/cloudflare-tunnel.env",
    "path": "infra/cloudflare/currency-bot-tunnel",
    "field": "cloudflare_tunnel_env",
@@ -743,24 +695,6 @@
    "file": "home/vpn/clients/ci-android.password",
    "path": "infra/vpn/clients/ci-android",
    "field": "password",
-   "encoding": "text+nl"
-  },
-  {
-   "file": "home/vpn/clients/ci-pulsar.legacy.p12",
-   "path": "infra/vpn/clients/ci-pulsar",
-   "field": "legacy_p12_b64",
-   "encoding": "b64"
-  },
-  {
-   "file": "home/vpn/clients/ci-pulsar.p12",
-   "path": "infra/ci/github-environment",
-   "field": "station_VPN_CERT_P12_B64",
-   "encoding": "b64"
-  },
-  {
-   "file": "home/vpn/clients/ci-pulsar.password",
-   "path": "infra/ci/github-environment",
-   "field": "station_VPN_CERT_PASSWORD",
    "encoding": "text+nl"
   },
   {

@@ -111,9 +111,8 @@ the CRL on the CT, runs `ocserv --test-config` and reloads. Repeat it with `--pv
 if the push failed or `--pve` was missing: an already revoked certificate is
 pushed again. Rotation: `issue --force` keeps the old certificate valid and
 prints its serial; install the new `.p12` on the device, then `revoke` that
-serial with `--pve`. CI certificates:
-`issue ci --device pulsar --groups ci` and `issue ci --device android --groups
-ci` (also in OpenBao `secret/infra/vpn/clients/*`, see `docs/SECRETS.md`).
+serial with `--pve`. CI certificate: `issue ci --device android --groups ci`
+(also in OpenBao `secret/infra/vpn/clients/*`, see `docs/SECRETS.md`).
 
 Cisco Secure Client: Diagnostics, Certificate Management, Import `.p12`; set
 the group (`lan`/`full`) in the profile once.

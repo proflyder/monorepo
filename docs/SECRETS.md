@@ -29,12 +29,10 @@ row here.
 | Path | What | Read by |
 |---|---|---|
 | `ci/android-distribute` | Android: APK release signing key, passwords, alias and certificate; Firebase App Distribution | CI android-distribute + android-cleanup (OIDC) |
-| `ci/deploy-station` | Pulsar rollout through HA (url, token, firmware entity, `motion_allow` — K3s node address for port 8929) | unused since station-updater; delete after it is verified |
 | `ci/test` | smoke probe, not secret | owner (negative-path check) |
 | `infra/backup/ha` | HA backup encryption key | owner (restore) |
 | `infra/backup/offsite` | restic offsite: env, password, rclone/GDrive OAuth, HA token | owner (offsite install/restore) |
 | `infra/certs/station-tls` | station TLS: eMudhra CA, quasar leaf and legacy MITM keys | owner |
-| `infra/ci/github-environment` | values of the GitHub Environment Station (VPN p12, password) | owner (GitHub settings) |
 | `infra/cloudflare/currency-bot-tunnel` | Cloudflare tunnel API token and tunnel metadata | owner |
 | `infra/cloudflare/vpn-dns` | Cloudflare DNS token (home records, OpenBao/Vaultwarden deploy) | owner deploy scripts |
 | `infra/cloudflare/workers` | Cloudflare Workers/KV token and heartbeat Worker env | owner deploy scripts |
@@ -61,7 +59,6 @@ row here.
 | `infra/vaultwarden/admin` | Vaultwarden /admin password | owner |
 | `infra/vpn/client-ca` | ocserv client CA (key, cert, CRL, OpenSSL dir) | owner (vpncerts.py) |
 | `infra/vpn/clients/ci-android` | VPN client certificate for CI android-distribute (Environment `Android`) | owner |
-| `infra/vpn/clients/ci-pulsar` | VPN client certificate of the former CI deploy-station; revoked 2026-12-24, delete | owner |
 | `infra/vpn/clients/owner-phone` | VPN client certificate of the owner's phone | owner |
 | `infra/vpn/owner` | owner VPN login: password, TOTP seed and QR | owner |
 | `infra/vpn/wireguard` | WireGuard server key on CT 102 (`private_key`, `public_key`, `address`, `listen_port`) | owner (`install-wireguard.sh`) |
@@ -71,7 +68,7 @@ row here.
 | `k8s/flux-system/git-deploy-key` | Flux GitRepository read-only deploy key and pinned github.com host key | ESO → flux-system (GitRepository) |
 | `k8s/flux-system/git-deploy-key-write` | Flux image automation deploy key with write access (`identity`, `known_hosts`), pushes only `deploy/home-apps` | ESO → flux-system (`flux-pins-write`) |
 | `k8s/flux-system/receiver-token` | token of the Flux Receiver `deploy-now` (field `token`) | ESO → flux-system (`flux-receiver-token`) |
-| `k8s/home-assistant/station-updater` | station updater: `ha_token`, `entity_id`, `motion_allow` (values of `ci/deploy-station`) | ESO → home-assistant (`station-updater`) |
+| `k8s/home-assistant/station-updater` | station updater: `ha_token`, `entity_id`, `motion_allow` | ESO → home-assistant (`station-updater`) |
 | `k8s/flux-system/app-settings` | non-secret app env for Flux postBuild (`PVE_IP`, `HAOS_IP`, `STATION_IP`, `VPN_CT_IP`, `BB_CT_IP`, NodePorts, `HA_URL`, bb project/thread ids; `CURRENCY_WEBHOOK_URL` is unused) | ESO → flux-system (`flux-app-settings`) |
 | `k8s/flux-system/runtime-values` | runtime HelmRelease private values without tokens (node, storage, STT/TTS and exporter workloads) | ESO → flux-system (runtime-values, valuesFrom) |
 | `k8s/flux-system/settings` | Flux deployment settings (`NEXUS_HOST`, `NEXUS_PUBLIC_HOST`, `NODE_LAN_IP`, `HOME_DOMAIN`, `LAN_CIDR`, `HAOS_ADDRESS`, `PVE_NODE_TARGET`) | ESO → flux-system (postBuild substitution) |

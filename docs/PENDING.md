@@ -10,12 +10,6 @@ improvements; P3 is acceptance and new work.
       verifies that new scripts and rest commands appear. After the next merge
       that adds a script, check that it works without a manual `script.reload`.
 
-- [ ] **Remove the unused station deploy access.** `station-updater` replaced it
-      (decision 77) and the code is gone. Owner: delete the OpenBao role
-      `deploy-station`, policy `ci-station` and path `ci/deploy-station`; delete
-      `infra/ci/github-environment` and `infra/vpn/clients/ci-pulsar`. Remove the
-      rows of these paths from `SECRETS.md` and both `catalog.json` files after
-      that.
 - [ ] **Fields that only the old `helm` manager owns.** Flux does not remove
       them. A stale `spec.configMaps` kept Alertmanager from starting after a
       restart on 2026-12-24 and was removed by hand. Next: list the managed
