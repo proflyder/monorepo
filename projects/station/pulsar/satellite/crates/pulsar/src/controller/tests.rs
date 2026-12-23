@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use pulsar_audio::Outcome;
+use pulsar_audio::endpoint::EndpointPrior;
 use pulsar_bt::{BtAction, BtEvent, BtState, Playback};
 use pulsar_clock::{ClockFace, ClockMusicStyle};
 use pulsar_core::{MusicFrame, UiState};
@@ -15,10 +16,12 @@ use pulsar_esphome::{
 };
 use pulsar_hw::{CaseColor, Effect, MusicStyle, Rgb, VoiceColor};
 use pulsar_media::{Channel, PlayId, PlayState};
+use pulsar_metrics::{EndedBy, PipelineResult, RunKind};
 use pulsar_sendspin::Transport;
 use pulsar_update::{Release, RequestId};
 use tokio::sync::mpsc::unbounded_channel;
 
+use super::listening::RunStart;
 use super::ports::{
     Arbiter, Bluetooth, Call, Clock, Display, Frontend, HaLink, Leds, Mdns, Mixer, Player, Radio,
     Sendspin, Updater,
@@ -1207,7 +1210,7 @@ async fn ha_timer_shows_rings_and_yields_to_speech() {
         "{calls:?}"
     );
     f.subscribed.set(true);
-    f.c.start_pipeline("", true, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Button);
     let mut data = HashMap::new();
     data.insert("url".to_owned(), "/a.mp3".to_owned());
     f.c.on_voice_event(VaEvent::RunStart, &data);
@@ -1623,16 +1626,12 @@ async fn local_endpoint_end_is_reported_through_the_frontend_path() {
     let mut f = controller();
     f.subscribed.set(true);
     f.c.local_endpointing = true;
-    let prior = pulsar_audio::endpoint::EndpointPrior {
-        noise_db: -60.0,
-        speech_db: -20.0,
-    };
-    f.c.start_pipeline("", false, &[], &[], Some(prior));
+    f.c.start_pipeline(&wake("alice", Some(WAKE_PRIOR)));
     f.calls();
     for _ in 0..6 {
         f.c.on_frontend(pulsar_audio::FrontendEvent::Audio(vec![10_000; 512]));
     }
-    for _ in 0..31 {
+    for _ in 0..44 {
         f.c.on_frontend(pulsar_audio::FrontendEvent::Audio(vec![0; 512]));
     }
     let calls = f.calls();
@@ -1640,11 +1639,218 @@ async fn local_endpoint_end_is_reported_through_the_frontend_path() {
     assert_eq!(f.c.session.phase(), super::logic::Phase::Processing);
 }
 
+fn wake(phrase: &str, prior: Option<EndpointPrior>) -> RunStart<'_> {
+    RunStart::Wake {
+        phrase,
+        preroll: &[],
+        live: &[],
+        prior,
+    }
+}
+
+const WAKE_PRIOR: EndpointPrior = EndpointPrior {
+    noise_db: -60.0,
+    speech_db: -20.0,
+};
+
+fn hear(f: &mut Fixture, sample: i16, blocks: usize) {
+    for _ in 0..blocks {
+        f.c.on_frontend(pulsar_audio::FrontendEvent::Audio(vec![sample; 512]));
+    }
+}
+
+fn audio_ended(f: &Fixture) -> bool {
+    f.calls().contains(&"ha.audio_end".to_owned())
+}
+
+type ListeningEnd = (RunKind, EndedBy, Option<f64>);
+
+thread_local! {
+    static ENDS: RefCell<Vec<ListeningEnd>> = const { RefCell::new(Vec::new()) };
+    static RESULTS: RefCell<Vec<PipelineResult>> = const { RefCell::new(Vec::new()) };
+}
+
+fn endpoint_controller(local: bool) -> Fixture {
+    let mut f = controller();
+    f.subscribed.set(true);
+    f.c.local_endpointing = local;
+    f.c.listening_ended = |run, by, delay| ENDS.with_borrow_mut(|ends| ends.push((run, by, delay)));
+    f.c.pipeline_finished = |result| RESULTS.with_borrow_mut(|results| results.push(result));
+    f
+}
+
+#[tokio::test]
+async fn a_follow_up_ends_on_the_level_of_the_last_wake_word() {
+    let mut f = endpoint_controller(true);
+    f.c.start_pipeline(&wake("alice", Some(WAKE_PRIOR)));
+    f.c.start_pipeline(&RunStart::Followup);
+    f.calls();
+    hear(&mut f, 3_000, 10);
+    hear(&mut f, 0, 43);
+    assert!(!audio_ended(&f));
+    hear(&mut f, 0, 1);
+    assert!(audio_ended(&f));
+    assert_eq!(
+        ENDS.take(),
+        [(RunKind::Followup, EndedBy::Local, Some(1.408))]
+    );
+}
+
+#[tokio::test]
+async fn a_gain_change_forgets_the_wake_level() {
+    let mut f = endpoint_controller(true);
+    f.c.start_pipeline(&wake("alice", Some(WAKE_PRIOR)));
+    f.c.on_api(ApiEvent::Number(NumberId::MicGain, 20.0));
+    f.c.start_pipeline(&RunStart::Button);
+    let (_, gate) = f.c.session.listening().expect("listening");
+    assert!(!gate.armed());
+}
+
+#[tokio::test]
+async fn without_a_wake_level_the_station_ends_only_what_ha_heard() {
+    let mut f = endpoint_controller(true);
+    f.c.start_pipeline(&RunStart::Button);
+    events(&mut f, &[VaEvent::RunStart, VaEvent::SttStart]);
+    f.calls();
+    hear(&mut f, 0, 20);
+    hear(&mut f, 3_000, 12);
+    f.c.on_voice_event(VaEvent::SttVadStart, &HashMap::new());
+    hear(&mut f, 3_000, 10);
+    hear(&mut f, 0, 44);
+    assert!(audio_ended(&f));
+    assert_eq!(
+        ENDS.take(),
+        [(RunKind::Button, EndedBy::Local, Some(1.408))]
+    );
+}
+
+#[tokio::test]
+async fn with_local_endpointing_off_only_ha_ends_the_phrase() {
+    let mut f = endpoint_controller(false);
+    f.c.start_pipeline(&wake("alice", Some(WAKE_PRIOR)));
+    assert!(!f.c.timers.is_set(Tk::ListenLimit));
+    f.calls();
+    hear(&mut f, 3_000, 10);
+    hear(&mut f, 0, 200);
+    assert!(!audio_ended(&f));
+    assert!(f.c.session.is_listening());
+    events(&mut f, &[VaEvent::RunStart, VaEvent::SttVadEnd]);
+    assert!(!f.c.session.is_listening());
+    assert_eq!(ENDS.take(), [(RunKind::Wake, EndedBy::Ha, Some(6.4))]);
+    f.c.start_pipeline(&RunStart::Conversation);
+    events(&mut f, &[VaEvent::RunStart, VaEvent::SttStart]);
+    assert!(!f.c.timers.is_set(Tk::FollowupWait));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_listening_limit_is_not_moved_by_events() {
+    let mut f = endpoint_controller(true);
+    f.c.start_pipeline(&wake("alice", None));
+    let started = tokio::time::Instant::now();
+    tokio::time::advance(Duration::from_secs(10)).await;
+    events(
+        &mut f,
+        &[VaEvent::RunStart, VaEvent::SttStart, VaEvent::SttVadStart],
+    );
+    while f.c.timers.next().await != Tk::ListenLimit {}
+    assert_eq!(started.elapsed().as_secs(), 15);
+    f.calls();
+    f.c.on_timer(Tk::ListenLimit);
+    assert!(audio_ended(&f));
+    assert_eq!(f.c.session.phase(), super::logic::Phase::Processing);
+    assert_eq!(ENDS.take(), [(RunKind::Wake, EndedBy::Limit, None)]);
+}
+
+#[tokio::test]
+async fn silence_after_start_conversation_closes_the_dialog() {
+    let mut f = endpoint_controller(true);
+    f.c.start_pipeline(&RunStart::Conversation);
+    events(&mut f, &[VaEvent::RunStart, VaEvent::SttStart]);
+    assert!(f.c.timers.is_set(Tk::FollowupWait));
+    f.c.on_timer(Tk::FollowupWait);
+    assert_eq!(f.c.session.phase(), super::logic::Phase::Idle);
+    assert!(!f.c.timers.is_set(Tk::ListenLimit));
+    assert_eq!(
+        ENDS.take(),
+        [(RunKind::Conversation, EndedBy::NoSpeech, None)]
+    );
+    assert_eq!(RESULTS.take(), [PipelineResult::Cancelled]);
+}
+
+#[tokio::test]
+async fn speech_heard_by_the_station_stops_the_silence_timer() {
+    let mut f = endpoint_controller(true);
+    f.c.start_pipeline(&wake("alice", Some(WAKE_PRIOR)));
+    f.c.start_pipeline(&RunStart::Conversation);
+    events(&mut f, &[VaEvent::RunStart, VaEvent::SttStart]);
+    hear(&mut f, 3_000, 4);
+    assert!(f.c.timers.is_set(Tk::FollowupWait));
+    hear(&mut f, 3_000, 1);
+    assert!(!f.c.timers.is_set(Tk::FollowupWait));
+}
+
+#[tokio::test]
+async fn runs_without_an_answer_are_counted_as_cancelled() {
+    let mut f = endpoint_controller(true);
+    f.c.start_pipeline(&wake("alice", None));
+    f.c.on_wake("alice", -12.0, vec![], None, None);
+    assert_eq!(RESULTS.take(), [PipelineResult::Cancelled], "replaced");
+    f.c.action_button();
+    assert_eq!(RESULTS.take(), [PipelineResult::Cancelled], "button");
+    assert_eq!(ENDS.take(), []);
+
+    f.c.start_pipeline(&RunStart::Button);
+    f.c.on_voice_event(VaEvent::RunStart, &HashMap::new());
+    f.c.on_voice_event(VaEvent::Error, &va(&[("code", "stt-no-text-recognized")]));
+    f.c.on_voice_event(VaEvent::RunEnd, &HashMap::new());
+    assert_eq!(RESULTS.take(), [PipelineResult::Cancelled], "no speech");
+    assert_eq!(ENDS.take(), [(RunKind::Button, EndedBy::Ha, None)]);
+
+    f.c.start_pipeline(&RunStart::Button);
+    f.c.voice_link_lost();
+    assert_eq!(RESULTS.take(), [PipelineResult::Error], "link lost");
+}
+
+#[tokio::test]
+async fn runs_that_ha_completes_are_counted_as_ok() {
+    let mut f = endpoint_controller(true);
+    f.c.start_pipeline(&RunStart::Button);
+    events(&mut f, &HEARD_BY_HA);
+    f.c.on_voice_event(VaEvent::RunEnd, &HashMap::new());
+    assert_eq!(RESULTS.take(), [PipelineResult::Ok], "no spoken answer");
+
+    f.c.start_pipeline(&RunStart::Button);
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    f.c.on_wake("alice", -12.0, vec![], None, None);
+    assert_eq!(RESULTS.take(), [PipelineResult::Ok], "answer interrupted");
+}
+
+#[tokio::test]
+async fn an_error_before_run_start_ends_the_dialog_at_once() {
+    let mut f = endpoint_controller(true);
+    f.c.start_pipeline(&RunStart::Button);
+    f.c.on_voice_event(VaEvent::Error, &va(&[("code", "pipeline-not-found")]));
+    assert_eq!(f.c.session.phase(), super::logic::Phase::Idle);
+    assert!(!f.c.timers.is_set(Tk::Watchdog));
+    assert!(f.c.timers.is_set(Tk::UiAfterError));
+    assert_eq!(RESULTS.take(), [PipelineResult::Error]);
+
+    f.c.start_pipeline(&RunStart::Button);
+    f.c.on_voice_event(VaEvent::RunStart, &HashMap::new());
+    f.c.start_pipeline(&RunStart::Button);
+    f.c.on_voice_event(VaEvent::Error, &va(&[("code", "stt-stream-failed")]));
+    assert!(
+        f.c.session.is_listening(),
+        "the error is the replaced run's"
+    );
+}
+
 #[tokio::test]
 async fn run_start_while_speaking_lets_the_next_answer_play() {
     let mut f = controller();
     f.subscribed.set(true);
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     let first = va(&[("url", "/a.mp3")]);
     f.c.on_voice_event(VaEvent::RunStart, &first);
     f.c.on_voice_event(VaEvent::TtsEnd, &first);
@@ -1668,7 +1874,7 @@ async fn run_start_while_speaking_lets_the_next_answer_play() {
 async fn run_end_after_a_reset_run_start_closes_the_dialog() {
     let mut f = controller();
     f.subscribed.set(true);
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     let data = va(&[("url", "/a.mp3")]);
     f.c.on_voice_event(VaEvent::RunStart, &data);
     f.c.on_voice_event(VaEvent::TtsEnd, &data);
@@ -1682,7 +1888,7 @@ async fn run_end_after_a_reset_run_start_closes_the_dialog() {
 async fn followup_continues_then_closes_its_window() {
     let mut f = controller();
     f.subscribed.set(true);
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     let data = va(&[("url", "/a.mp3")]);
     f.c.on_voice_event(VaEvent::RunStart, &data);
     f.c.on_voice_event(VaEvent::SttVadStart, &HashMap::new());
@@ -1713,7 +1919,7 @@ async fn followup_continues_then_closes_its_window() {
 async fn stt_stop_word_cancels_a_button_dialog_but_not_a_wake_dialog() {
     let mut f = controller();
     f.subscribed.set(true);
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     f.c.on_voice_event(VaEvent::RunStart, &HashMap::new());
     f.calls();
     f.c.on_voice_event(VaEvent::SttEnd, &va(&[("text", "стоп")]));
@@ -1726,7 +1932,7 @@ async fn stt_stop_word_cancels_a_button_dialog_but_not_a_wake_dialog() {
             .any(|c| c.starts_with("player.play Announce") && c.contains("cancel")),
         "{calls:?}"
     );
-    f.c.start_pipeline("alice", true, &[], &[], None);
+    f.c.start_pipeline(&wake("alice", None));
     f.c.on_voice_event(VaEvent::RunStart, &HashMap::new());
     f.calls();
     f.c.on_voice_event(VaEvent::SttEnd, &va(&[("text", "стоп")]));
@@ -1783,7 +1989,7 @@ async fn repeated_wake_replaces_the_pending_claim() {
 async fn watchdog_bounds_listening_and_processing() {
     let mut f = controller();
     f.subscribed.set(true);
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     assert_eq!(f.c.session.watchdog_ms(), Some(30_000));
     assert!(f.c.timers.is_set(Tk::Watchdog));
     f.c.on_voice_event(VaEvent::RunStart, &HashMap::new());
@@ -1803,7 +2009,7 @@ async fn announce_ducks_music_and_leaves_a_dialog_listening() {
     f.music.set(PlayState::Playing);
     f.streaming.set(true);
     f.subscribed.set(true);
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     f.calls();
     f.c.on_announce(AnnounceRequest {
         media_id: "/a.mp3".into(),
@@ -1905,7 +2111,7 @@ async fn mute_during_the_dialog_cancels_the_recorded_hit() {
 async fn ha_disconnect_mid_dialog_ends_it_and_stops_the_run() {
     let mut f = controller();
     f.subscribed.set(true);
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     f.c.on_voice_event(VaEvent::RunStart, &HashMap::new());
     f.calls();
     f.c.on_voice_subscribed(false);
@@ -2066,7 +2272,7 @@ fn answer_latency_is_once_per_wake_run_and_excludes_playback() {
 async fn wake_to_answer_is_sampled_at_tts_start() {
     let mut f = controller();
     f.subscribed.set(true);
-    f.c.start_pipeline("Рикардо", false, &[], &[], None);
+    f.c.start_pipeline(&wake("Рикардо", None));
     let started = f.c.run_metric.expect("pipeline run").started_ms;
     let mut data = HashMap::new();
     data.insert("url".to_owned(), "/a.mp3".to_owned());
@@ -2135,7 +2341,7 @@ const ANSWERED: [VaEvent; 3] = [VaEvent::TtsStart, VaEvent::TtsEnd, VaEvent::Run
 async fn stages_are_recorded_when_the_answer_has_played() {
     use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
     let mut f = staged_controller();
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     events(&mut f, &HEARD_BY_HA);
     events(&mut f, &ANSWERED);
     assert_eq!(recorded_stages(), []);
@@ -2148,13 +2354,9 @@ async fn stages_count_a_phrase_ended_by_the_station() {
     use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
     let mut f = staged_controller();
     f.c.local_endpointing = true;
-    let prior = pulsar_audio::endpoint::EndpointPrior {
-        noise_db: -60.0,
-        speech_db: -20.0,
-    };
-    f.c.start_pipeline("", false, &[], &[], Some(prior));
+    f.c.start_pipeline(&wake("alice", Some(WAKE_PRIOR)));
     events(&mut f, &[VaEvent::RunStart, VaEvent::SttStart]);
-    for level in [10_000; 6].into_iter().chain([0; 31]) {
+    for level in [10_000; 6].into_iter().chain([0; 44]) {
         f.c.on_frontend(pulsar_audio::FrontendEvent::Audio(vec![level; 512]));
     }
     assert!(f.calls().contains(&"ha.audio_end".to_owned()));
@@ -2171,7 +2373,7 @@ async fn stages_count_a_phrase_ended_by_the_station() {
 async fn stages_skip_stt_when_the_recognizer_ends_the_phrase() {
     use pulsar_metrics::AssistantStage::{Intent, Tts};
     let mut f = staged_controller();
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     events(
         &mut f,
         &[
@@ -2191,7 +2393,7 @@ async fn stages_skip_stt_when_the_recognizer_ends_the_phrase() {
 #[tokio::test]
 async fn stages_without_an_answer_keep_only_stt() {
     let mut f = staged_controller();
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     events(&mut f, &HEARD_BY_HA);
     events(&mut f, &[VaEvent::RunEnd]);
     assert_eq!(recorded_stages(), [pulsar_metrics::AssistantStage::Stt]);
@@ -2200,18 +2402,18 @@ async fn stages_without_an_answer_keep_only_stt() {
 #[tokio::test]
 async fn stages_of_failed_runs_are_dropped() {
     let mut f = staged_controller();
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     events(&mut f, &HEARD_BY_HA);
     f.c.on_voice_event(VaEvent::Error, &va(&[("code", "tts-failed")]));
     events(&mut f, &[VaEvent::RunEnd]);
     assert_eq!(recorded_stages(), []);
 
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     events(&mut f, &HEARD_BY_HA);
     f.c.on_timer(Tk::Watchdog);
     assert_eq!(recorded_stages(), []);
 
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     events(&mut f, &HEARD_BY_HA);
     events(&mut f, &ANSWERED);
     play_answer(&mut f, false);
@@ -2221,13 +2423,13 @@ async fn stages_of_failed_runs_are_dropped() {
 #[tokio::test]
 async fn stages_of_cancelled_runs_are_dropped() {
     let mut f = staged_controller();
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     events(&mut f, &HEARD_BY_HA);
     f.c.action_button();
     assert_eq!(f.c.session.phase(), super::logic::Phase::Idle);
     assert_eq!(recorded_stages(), []);
 
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     events(&mut f, &HEARD_BY_HA);
     events(&mut f, &ANSWERED);
     f.c.action_button();
@@ -2238,7 +2440,7 @@ async fn stages_of_cancelled_runs_are_dropped() {
 async fn stages_of_a_replaced_run_do_not_leak_into_the_next_one() {
     use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
     let mut f = staged_controller();
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     events(&mut f, &HEARD_BY_HA);
     events(&mut f, &ANSWERED);
     let replaced = answer_id(&f);
@@ -2261,7 +2463,7 @@ async fn stages_of_a_replaced_run_do_not_leak_into_the_next_one() {
 async fn stages_of_a_streamed_answer_end_the_intent_at_its_first_words() {
     use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
     let mut f = staged_controller();
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     events(&mut f, &HEARD_BY_HA[..6]);
     f.c.on_voice_event(
         VaEvent::IntentProgress,
@@ -2282,7 +2484,7 @@ async fn stages_of_a_streamed_answer_end_the_intent_at_its_first_words() {
 async fn stages_are_recorded_for_every_turn_of_a_conversation() {
     use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
     let mut f = staged_controller();
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     events(&mut f, &HEARD_BY_HA[..6]);
     f.c.on_voice_event(VaEvent::IntentEnd, &va(&[("continue_conversation", "1")]));
     events(&mut f, &ANSWERED);
@@ -2298,7 +2500,7 @@ async fn stages_are_recorded_for_every_turn_of_a_conversation() {
 #[tokio::test]
 async fn an_earcon_start_is_not_the_answer_start() {
     let mut f = staged_controller();
-    f.c.start_pipeline("", false, &[], &[], None);
+    f.c.start_pipeline(&RunStart::Followup);
     events(&mut f, &HEARD_BY_HA);
     events(&mut f, &ANSWERED);
     let before = f.c.run_metric.expect("run").stages;

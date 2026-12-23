@@ -262,10 +262,11 @@ above is also safe: before starting another binary the supervisor runs
 `ctl.sh bt-restore` and starts nothing on error (contract:
 `projects/station/pulsar/docs/bluetooth.md`).
 
-Local endpointing (experimental) is the key `local_endpointing=` in
+Local endpointing is the key `local_endpointing=` in
 `/data/pulsar/state.conf` (default `1`); it survives HA updates, `deploy.py`,
 rollback and reboot. To turn it off set `local_endpointing=0` with Pulsar
-stopped (`ctl.sh reload --stop`, edit, `ctl.sh reload`);
+stopped (`ctl.sh reload --stop`, edit, `ctl.sh reload`), and HA alone ends the
+phrase. What ended each run: `grep 'listening ended by'` in the Pulsar log.
 `PULSAR_LOCAL_ENDPOINTING=0`/`1` on the process overrides the file for one run.
 
 Returning to stock (`ctl.sh disable` or a crash loop) reopens

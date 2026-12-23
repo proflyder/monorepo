@@ -1,14 +1,15 @@
 use std::mem;
 
-use pulsar_audio::endpoint::EndpointRun;
+use pulsar_audio::endpoint::EndOfSpeech;
 use pulsar_esphome::VaEvent;
 use pulsar_media::PlayState;
+use pulsar_metrics::RunKind;
 
 use super::logic::{self, Followup, Phase, RunBinding};
 use super::{AnnounceId, DialogId, EarconSeq, LISTEN_TIMEOUT_MS, PROCESS_TIMEOUT_MS, WakeRecord};
 
 pub enum DialogPhase {
-    Listening { endpoint: Option<EndpointRun> },
+    Listening { gate: EndOfSpeech },
     Processing,
     Speaking { played: bool },
 }
@@ -16,7 +17,7 @@ pub enum DialogPhase {
 pub struct Dialog {
     phase: DialogPhase,
     started_ms: i64,
-    wake: bool,
+    run: RunKind,
     tts_url: String,
 }
 
@@ -86,7 +87,7 @@ impl Session {
     }
 
     pub fn wake_dialog(&self) -> bool {
-        self.dialog.as_ref().is_some_and(|d| d.wake)
+        self.dialog.as_ref().is_some_and(|d| d.run == RunKind::Wake)
     }
 
     pub fn listen_started_ms(&self) -> i64 {
@@ -117,6 +118,10 @@ impl Session {
         self.stop_sent
     }
 
+    pub fn run_active(&self) -> bool {
+        self.run.run_active
+    }
+
     pub fn no_run_follows(&mut self) {
         self.run.awaiting_run_start = false;
     }
@@ -133,15 +138,15 @@ impl Session {
         self.voice_run = run;
     }
 
-    pub fn begin(&mut self, now: i64, wake: bool, endpoint: Option<EndpointRun>) {
+    pub fn begin(&mut self, now: i64, run: RunKind, gate: EndOfSpeech) {
         self.current_id = self.current_id.next();
         self.stop_sent = false;
         self.followup = Followup::default();
         self.run.start();
         self.dialog = Some(Dialog {
-            phase: DialogPhase::Listening { endpoint },
+            phase: DialogPhase::Listening { gate },
             started_ms: now,
-            wake,
+            run,
             tts_url: String::new(),
         });
     }
@@ -157,35 +162,19 @@ impl Session {
         let Some(d) = &mut self.dialog else {
             return;
         };
-        if let DialogPhase::Listening { endpoint } = &mut d.phase {
-            if let Some(r) = endpoint {
-                r.cancel();
-            }
+        if matches!(d.phase, DialogPhase::Listening { .. }) {
             d.phase = DialogPhase::Processing;
         }
     }
 
-    pub fn endpoint(&self) -> Option<&EndpointRun> {
-        match self.dialog.as_ref().map(|d| &d.phase) {
-            Some(DialogPhase::Listening { endpoint }) => endpoint.as_ref(),
+    pub fn listening(&mut self) -> Option<(RunKind, &mut EndOfSpeech)> {
+        match self.dialog.as_mut() {
+            Some(Dialog {
+                phase: DialogPhase::Listening { gate },
+                run,
+                ..
+            }) => Some((*run, gate)),
             _ => None,
-        }
-    }
-
-    pub fn push_listen_level(&mut self, level_db: f32) {
-        if let Some(DialogPhase::Listening { endpoint: Some(r) }) =
-            self.dialog.as_mut().map(|d| &mut d.phase)
-        {
-            r.push(level_db, true);
-        }
-    }
-
-    pub fn take_endpoint_end(&mut self) -> bool {
-        match self.dialog.as_mut().map(|d| &mut d.phase) {
-            Some(DialogPhase::Listening { endpoint }) => {
-                endpoint.as_mut().is_some_and(EndpointRun::take_end)
-            }
-            _ => false,
         }
     }
 
@@ -249,10 +238,6 @@ impl Session {
 
     pub fn followup_window_ms(&self, seconds: u32) -> Option<u64> {
         self.followup.window_ms(seconds)
-    }
-
-    pub fn followup_silent(&self, code: &str) -> bool {
-        self.followup.silent(code)
     }
 
     pub fn reset_followup(&mut self) {
@@ -365,28 +350,16 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pulsar_audio::endpoint::EndpointPrior;
 
     #[test]
-    fn listening_reports_a_local_end_once_and_processing_gets_the_long_watchdog() {
-        let prior = EndpointPrior {
-            noise_db: -60.0,
-            speech_db: -20.0,
-        };
-        let run = EndpointRun::new(prior, &[], &[]).expect("thresholds");
+    fn processing_gets_the_long_watchdog() {
         let mut s = Session::default();
-        s.begin(0, false, Some(run));
+        s.begin(0, RunKind::Followup, EndOfSpeech::new(None));
         assert_eq!(s.phase(), Phase::Listening);
         assert_eq!(s.watchdog_ms(), Some(LISTEN_TIMEOUT_MS));
-        for _ in 0..6 {
-            s.push_listen_level(-25.0);
-        }
-        for _ in 0..31 {
-            s.push_listen_level(-60.0);
-        }
-        assert!(s.take_endpoint_end());
-        assert!(!s.take_endpoint_end(), "one graceful end per dialog");
+        assert!(s.listening().is_some());
         s.stop_listening();
+        assert!(s.listening().is_none());
         assert_eq!(s.phase(), Phase::Processing);
         assert_eq!(s.watchdog_ms(), Some(PROCESS_TIMEOUT_MS));
     }

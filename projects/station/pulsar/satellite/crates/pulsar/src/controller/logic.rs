@@ -504,13 +504,17 @@ impl Followup {
         }
     }
 
+    pub fn conversation() -> Self {
+        Self {
+            awaiting_speech: true,
+            timed: true,
+            ..Self::default()
+        }
+    }
+
     pub fn window_ms(&self, seconds: u32) -> Option<u64> {
         (self.awaiting_speech && self.timed && seconds > 0)
             .then(|| u64::from(seconds) * 1000 + FOLLOWUP_VAD_GRACE_MS)
-    }
-
-    pub fn silent(&self, code: &str) -> bool {
-        self.awaiting_speech && code == "stt-no-text-recognized"
     }
 
     pub fn awaiting_speech(&self) -> bool {
@@ -540,7 +544,8 @@ impl RunBinding {
             self.run_active = true;
             self.awaiting_run_start = false;
         } else if self.awaiting_run_start {
-            if ev != VaEvent::RunEnd || self.stale_run_end {
+            let refused = matches!(ev, VaEvent::RunEnd | VaEvent::Error);
+            if !refused || self.stale_run_end {
                 if ev == VaEvent::RunEnd {
                     self.stale_run_end = false;
                     self.run_active = false;

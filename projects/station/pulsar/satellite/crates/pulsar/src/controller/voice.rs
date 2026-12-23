@@ -1,18 +1,20 @@
 use std::collections::HashMap;
 
-use pulsar_audio::endpoint::{EndpointPrior, EndpointRun, pcm_level_db};
+use pulsar_audio::endpoint::{EndOfSpeech, EndpointPrior};
 use pulsar_bt::{BtAction, Playback};
 use pulsar_core::{ClockShot, UiState, now_ms};
 use pulsar_esphome::{AnnounceRequest, EventId, VaEvent};
 use pulsar_media::{Channel, PlayId, PlayState};
+use pulsar_metrics::{EndedBy, PipelineResult};
 use pulsar_sendspin::Transport;
 use tracing::{debug, info, warn};
 
 use super::earcons;
+use super::listening::{self, RunStart};
 use super::logic::{self, Phase, VoiceCommand};
 use super::stages::StageClock;
 use super::wake::{ClaimToken, Decision};
-use super::{Controller, Pending, RESUME_LISTEN_MS, RunMetric, Tk, WakeRecord};
+use super::{Controller, LISTEN_LIMIT_MS, Pending, RESUME_LISTEN_MS, RunMetric, Tk, WakeRecord};
 
 impl Controller {
     fn arbitration_on(&self) -> bool {
@@ -51,7 +53,7 @@ impl Controller {
                         && !self.timers_ha.ringing()
                         && !self.mic_muted()
                     {
-                        self.start_pipeline("", false, &[], &[], None);
+                        self.start_pipeline(&RunStart::Conversation);
                     }
                     self.end_announce();
                 }
@@ -90,6 +92,7 @@ impl Controller {
         self.session.reset_followup();
         self.session.drop_tts_report();
         if self.session.in_voice_request() {
+            self.run_result = Some(PipelineResult::Error);
             self.mark_wake_cancelled();
             self.finish_interaction();
         }
@@ -164,7 +167,12 @@ impl Controller {
             self.count_current_run();
         }
         self.session.set_record(rec);
-        self.start_pipeline(phrase, true, preroll, live, endpoint_prior);
+        self.start_pipeline(&RunStart::Wake {
+            phrase,
+            preroll,
+            live,
+            prior: endpoint_prior,
+        });
         if !self.session.is_listening() {
             self.mark_wake_cancelled();
             self.finish_wake_rec();
@@ -236,14 +244,7 @@ impl Controller {
         }
     }
 
-    pub(super) fn start_pipeline(
-        &mut self,
-        phrase: &str,
-        explicit: bool,
-        preroll: &[i16],
-        live: &[i16],
-        endpoint_prior: Option<EndpointPrior>,
-    ) {
+    pub(super) fn start_pipeline(&mut self, start: &RunStart<'_>) {
         self.drop_claim();
         self.timers.cancel(Tk::FollowupWait);
         if !self.deps.ha.voice_subscribed() {
@@ -253,32 +254,35 @@ impl Controller {
             self.timers.set(Tk::UiAfterNotSubscribed, 1500);
             return;
         }
+        let phrase = start.phrase();
+        let explicit = start.explicit();
         info!("starting voice pipeline (wake='{phrase}')");
         self.begin_thinking_request();
         let wake_sound = self.st.wake_sound
             && (explicit || !self.session.announcing() && !self.session.closing_earcon());
         self.wake.clear();
-        let endpoint = if self.local_endpointing {
-            endpoint_prior.and_then(|p| EndpointRun::new(p, preroll, live))
-        } else {
-            None
-        };
-        if let Some(r) = endpoint.as_ref() {
-            let p = r.prior();
-            let (on, off) = r.thresholds();
-            debug!(
-                "local endpointing: noise {:.1} dB, wake {:.1} dB, onset {:.1} dB, release {:.1} dB",
-                p.noise_db, p.speech_db, on, off
-            );
-        }
         let started = now_ms();
-        self.session.begin(started, !phrase.is_empty(), endpoint);
+        self.wake_level.remember(started, start.prior());
+        let mut gate = EndOfSpeech::new(self.wake_level.recent(started));
+        for pcm in start.recorded() {
+            gate.push(pcm, true);
+        }
+        if !gate.armed() {
+            info!("local end of speech: no recent wake level, waiting for HA to hear speech");
+        }
+        self.session.begin(started, start.kind(), gate);
+        if self.local_endpointing && matches!(start, RunStart::Conversation) {
+            self.session.set_followup(logic::Followup::conversation());
+        }
         self.run_metric = Some(RunMetric {
             started_ms: started,
             wake: !phrase.is_empty(),
             answer_started: false,
             stages: Some(StageClock::default()),
         });
+        if self.local_endpointing {
+            self.timers.set(Tk::ListenLimit, LISTEN_LIMIT_MS);
+        }
         self.run_result = None;
         self.update_duck();
         match logic::wake_cue(explicit, wake_sound) {
@@ -293,10 +297,7 @@ impl Controller {
         self.send_tts_report(false);
         let run = self.deps.ha.voice_request_start(phrase);
         self.session.set_voice_run(run);
-        for chunk in preroll.chunks(512) {
-            self.deps.ha.voice_send_audio(chunk.to_vec());
-        }
-        for chunk in live.chunks(512) {
+        for chunk in start.recorded().into_iter().flat_map(|pcm| pcm.chunks(512)) {
             self.deps.ha.voice_send_audio(chunk.to_vec());
         }
         self.deps.frontend.set_streaming(true);
@@ -304,40 +305,63 @@ impl Controller {
         self.update_ui();
     }
 
+    pub(super) fn end_listening(&mut self, by: EndedBy) {
+        self.report_listening(Some(by));
+        self.close_listening();
+    }
+
+    fn report_listening(&mut self, by: Option<EndedBy>) {
+        let Some((run, gate)) = self.session.listening() else {
+            return;
+        };
+        listening::log_end(run, by, gate);
+        let since_voice = gate.heard().since_voice_ms;
+        if let Some(by) = by {
+            (self.listening_ended)(run, by, since_voice.map(|ms| f64::from(ms) / 1000.0));
+        }
+    }
+
     fn stop_streaming(&mut self) {
+        self.report_listening(None);
+        self.close_listening();
+    }
+
+    fn close_listening(&mut self) {
         self.timers.cancel(Tk::FollowupWait);
+        self.timers.cancel(Tk::ListenLimit);
         self.session.stop_listening();
         self.deps.frontend.set_streaming(self.wake.is_claiming());
     }
 
     pub(super) fn on_listening_audio(&mut self, pcm: Vec<i16>) {
-        self.session.push_listen_level(pcm_level_db(&pcm));
-        self.deps.ha.voice_send_audio(pcm);
         let earcon = matches!(
             self.deps.player.state(Channel::Announce),
             PlayState::Playing | PlayState::Loading
         );
-        if !earcon && self.session.is_listening() && self.session.take_endpoint_end() {
-            self.send_endpoint_end();
+        let Some((_, gate)) = self.session.listening() else {
+            return;
+        };
+        let ended = gate.push(&pcm, earcon);
+        let speech = gate.speech();
+        self.deps.ha.voice_send_audio(pcm);
+        if !self.local_endpointing {
+            return;
+        }
+        if speech {
+            self.timers.cancel(Tk::FollowupWait);
+        }
+        if ended {
+            self.end_phrase(EndedBy::Local);
         }
     }
 
-    fn send_endpoint_end(&mut self) {
+    pub(super) fn end_phrase(&mut self, by: EndedBy) {
         if self.session.stop_sent() || !self.session.is_listening() {
             return;
         }
-        if let Some(r) = self.session.endpoint() {
-            let p = r.prior();
-            let (on, off) = r.thresholds();
-            info!(
-                "voice pipeline: local end (experimental), noise {:.1} dB, wake {:.1} dB, \
-                 onset {:.1} dB, release {:.1} dB",
-                p.noise_db, p.speech_db, on, off
-            );
-        }
         self.deps.ha.voice_send_audio_end();
         self.with_stages(StageClock::phrase_ended);
-        self.stop_streaming();
+        self.end_listening(by);
         self.arm_watchdog();
         self.update_ui();
     }
@@ -383,7 +407,7 @@ impl Controller {
         match ev {
             VaEvent::RunStart => self.session.set_tts_url(get(data, "url")),
             VaEvent::SttStart => self.on_stt_start(),
-            VaEvent::SttVadStart => self.timers.cancel(Tk::FollowupWait),
+            VaEvent::SttVadStart => self.on_ha_heard_speech(),
             VaEvent::SttVadEnd => self.finish_phrase(),
             VaEvent::SttEnd => self.on_stt_end(get(data, "text")),
             VaEvent::IntentStart => self.on_intent_start(),
@@ -397,9 +421,17 @@ impl Controller {
                 self.session.update_tts_url(get(data, "url"));
                 self.play_tts();
             }
-            VaEvent::Error => self.on_voice_error(data),
+            VaEvent::Error => {
+                self.on_voice_error(data);
+                if !self.session.run_active() {
+                    self.finish_interaction();
+                }
+            }
             VaEvent::RunEnd => {
                 self.stop_thinking_sound();
+                if !self.session.is_listening() {
+                    self.run_result.get_or_insert(PipelineResult::Ok);
+                }
                 self.stop_streaming();
                 if !self.session.tts_played() {
                     self.record_stages();
@@ -424,8 +456,15 @@ impl Controller {
         }
     }
 
+    fn on_ha_heard_speech(&mut self) {
+        self.timers.cancel(Tk::FollowupWait);
+        if let Some((_, gate)) = self.session.listening() {
+            gate.ha_heard_speech();
+        }
+    }
+
     fn finish_phrase(&mut self) {
-        self.stop_streaming();
+        self.end_listening(EndedBy::Ha);
         self.update_ui();
     }
 
@@ -441,6 +480,7 @@ impl Controller {
                 if on { "on" } else { "off" }
             );
             self.set_bluetooth(on);
+            self.run_result = Some(PipelineResult::Ok);
             return self.cancel_dialog();
         }
         if self.session.in_voice_request()
@@ -458,7 +498,7 @@ impl Controller {
 
     fn on_intent_start(&mut self) {
         if self.session.is_listening() {
-            self.stop_streaming();
+            self.end_listening(EndedBy::Ha);
         }
         self.start_thinking_sound();
         self.update_ui();
@@ -471,17 +511,16 @@ impl Controller {
         if code == "duplicate_wake_up_detected" {
             info!("pipeline: another satellite answers this wake word (HA duplicate wake-up)");
             self.session.record_arbiter_lost();
+            self.run_result = Some(PipelineResult::Cancelled);
             self.stop_streaming();
         } else if code == "stt-no-text-recognized" {
             info!("pipeline: no speech recognized, treating as cancel");
             self.session.record_stt("");
-            self.stop_streaming();
-        } else if self.session.followup_silent(code) {
-            info!("follow-up: nothing said, conversation ends");
-            self.stop_streaming();
+            self.run_result = Some(PipelineResult::Cancelled);
+            self.end_listening(EndedBy::Ha);
         } else {
             warn!("pipeline error: {} {}", code, get(data, "message"));
-            self.run_result = Some(pulsar_metrics::PipelineResult::Error);
+            self.run_result = Some(PipelineResult::Error);
             self.session.record_error();
             self.stop_streaming();
             self.error_shown = true;
@@ -497,6 +536,7 @@ impl Controller {
         };
         self.thinking_yields_to_answer();
         self.observe_answer_start();
+        self.run_result.get_or_insert(PipelineResult::Ok);
         self.with_stages(StageClock::answer_ready);
         self.update_ui();
         self.play_announce(vec![url], Pending::Tts { dialog });
@@ -514,7 +554,7 @@ impl Controller {
             self.timers_ha.ringing() || self.mic_muted(),
         ) {
             self.count_current_run();
-            self.start_pipeline("", false, &[], &[], None);
+            self.start_pipeline(&RunStart::Followup);
             if self.session.is_listening() {
                 self.session.set_followup(followup.next_turn());
             }
@@ -538,8 +578,10 @@ impl Controller {
 
     pub(super) fn finish_interaction(&mut self) {
         self.stop_thinking_sound();
+        self.report_listening(None);
         self.count_current_run();
         self.timers.cancel(Tk::FollowupWait);
+        self.timers.cancel(Tk::ListenLimit);
         if self.session.stop_due() {
             self.deps.ha.voice_request_stop();
             self.session.mark_stop_sent();
@@ -560,8 +602,7 @@ impl Controller {
     }
 
     pub(super) fn abort_dialog(&mut self, why: &str) {
-        self.run_result
-            .get_or_insert(pulsar_metrics::PipelineResult::Error);
+        self.run_result.get_or_insert(PipelineResult::Error);
         warn!("voice pipeline: {why}");
         self.error_shown = true;
         self.show_ui(UiState::Error);
@@ -623,12 +664,9 @@ impl Controller {
     }
 
     fn count_current_run(&mut self) {
-        let result = self
-            .run_result
-            .take()
-            .unwrap_or(pulsar_metrics::PipelineResult::Ok);
+        let result = self.run_result.take().unwrap_or(PipelineResult::Cancelled);
         if self.run_metric.take().is_some() {
-            pulsar_metrics::pipeline_finished(result);
+            (self.pipeline_finished)(result);
         }
     }
 
@@ -670,7 +708,7 @@ impl Controller {
             self.interrupt_speech();
             return self.finish_interaction();
         }
-        self.start_pipeline("", true, &[], &[], None);
+        self.start_pipeline(&RunStart::Button);
     }
 
     pub(super) fn on_announce(&mut self, req: AnnounceRequest) {

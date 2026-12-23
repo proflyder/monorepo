@@ -18,6 +18,7 @@ use super::ports::{CaptureSource, Clock, Detection, Detector, WakeStore};
 use super::processing::{Processing, ProcessingConfig};
 use super::{FrontendEvent, FrontendStats, lock};
 
+#[derive(Clone)]
 pub(super) struct Step {
     gain: Vec<f32>,
     omni: Vec<f32>,

@@ -1,7 +1,9 @@
 use std::fmt::Write as _;
 
 use crate::catalog;
-use crate::metrics::{AssistantStage, Histogram, Metrics, PipelineResult, PlaybackKind};
+use crate::metrics::{
+    AssistantStage, EndedBy, Histogram, Metrics, PipelineResult, PlaybackKind, RunKind,
+};
 use crate::system::SystemSample;
 
 fn escape(value: &str) -> String {
@@ -214,6 +216,36 @@ pub fn render(metrics: &Metrics, sample: &SystemSample) -> String {
             "pulsar_assistant_stage_seconds",
             &[("stage", label)],
             stage,
+        );
+    }
+    header(
+        &mut out,
+        "pulsar_assistant_endpoint_total",
+        "counter",
+        "Listening phases by run kind and what ended them.",
+    );
+    for (run, counters) in RunKind::LABELS.iter().zip(&metrics.endpoint) {
+        for (by, counter) in EndedBy::LABELS.iter().zip(counters) {
+            let _ = writeln!(
+                &mut out,
+                "pulsar_assistant_endpoint_total{} {}",
+                labels(&[("run", run), ("by", by)]),
+                counter.get()
+            );
+        }
+    }
+    header(
+        &mut out,
+        "pulsar_assistant_endpoint_delay_seconds",
+        "histogram",
+        "Last voice block heard by the station to the end of listening.",
+    );
+    for (by, delay) in EndedBy::LABELS.iter().zip(&metrics.endpoint_delay) {
+        histogram_series(
+            &mut out,
+            "pulsar_assistant_endpoint_delay_seconds",
+            &[("by", by)],
+            delay,
         );
     }
 
@@ -478,6 +510,7 @@ mod tests {
         assert!(text.contains("pulsar_assistant_requests_total{result=\"ok\"} 1"));
         assert!(text.contains("pulsar_assistant_requests_total{result=\"timeout\"} 1"));
         assert!(text.contains("pulsar_assistant_requests_total{result=\"error\"} 0"));
+        assert!(text.contains("pulsar_assistant_requests_total{result=\"cancelled\"} 0"));
         assert!(
             text.contains(
                 "pulsar_cpu_temperature_celsius{zone=\"thermal_zone0\",type=\"soc\"} 55.5"
@@ -525,6 +558,25 @@ mod tests {
             "_count{stage=\"intent\"} 0",
         ] {
             assert!(text.contains(&format!("{name}{line}\n")), "{line}\n{text}");
+        }
+    }
+
+    #[test]
+    fn listening_ends_are_counted_by_run_and_reason() {
+        let metrics = Metrics::new();
+        metrics.listening_ended(RunKind::Followup, EndedBy::Local, Some(1.408));
+        metrics.listening_ended(RunKind::Conversation, EndedBy::NoSpeech, None);
+        let text = render(&metrics, &sample());
+        for line in [
+            "total{run=\"followup\",by=\"local\"} 1",
+            "total{run=\"conversation\",by=\"no_speech\"} 1",
+            "total{run=\"wake\",by=\"ha\"} 0",
+            "delay_seconds_bucket{by=\"local\",le=\"1\"} 0",
+            "delay_seconds_bucket{by=\"local\",le=\"1.5\"} 1",
+            "delay_seconds_count{by=\"no_speech\"} 0",
+        ] {
+            let line = format!("pulsar_assistant_endpoint_{line}\n");
+            assert!(text.contains(&line), "{line}\n{text}");
         }
     }
 

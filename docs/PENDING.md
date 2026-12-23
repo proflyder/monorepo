@@ -91,10 +91,29 @@ improvements; P3 is acceptance and new work.
       the baseline was n=3 and the first syllable may be clipped. Next: a live
       check of «Рикардо, отмена», «который час», «сколько времени» and other
       phrases. Rollback: `pulsar.prev`.
-- [ ] **Local endpointing.** On by default and persistent (`state.conf`), but
-      thresholds are not calibrated. Next: a live check of «Рикардо, отмена»
-      and a repeat, normal pauses, continued conversation and the earcon; then
-      calibrate onset/release/trailing.
+- [ ] **Local endpointing: live test.** The rule was chosen on recordings mixed
+      with music and speech, not on the speaker. Under 10 minutes, volume and
+      music set by the owner, silence after each phrase:
+      1. Quiet room: three wake commands, three answers to a question, one of
+         them a single word.
+      2. Two phrases with a half-second pause in the middle.
+      3. A normal wake word, then a quietly spoken answer.
+      4. Own music with vocals: two wake commands, two follow-up answers.
+      5. Music or TV from another device: the same four.
+      6. No answer to a question: the dialog closes by itself.
+
+      Read the `listening ended by` lines. Accept if no phrase is cut and at
+      least 9 of 10 runs in parts 1 and 4 end within 1.6 s of the last voice.
+      Part 5 is information only. Rollback: `local_endpointing=0`.
+- [ ] **Earcon in the stream HA hears.** The wake sound goes to HA with the
+      microphone audio and may start its speech detector on silence. The station
+      ignores that audio, HA does not. Next: measure how often HA reports speech
+      during the earcon, then consider muting it; a fast command could lose its
+      start.
+- [ ] **Better input for the end of speech.** The detector uses VQE output 6
+      with the microphone gain. Next: record outputs 5 to 8 together in a probe
+      while music plays and check whether another one separates the owner from
+      the music better.
 - [ ] **Wake word v33.** The v32 ensemble (0.88/8) has been a stopgap since
       2026-12-18. Candidate v33 (one w192 network distilled from v32, 0.90/8)
       passes the offline bar on 3 of 4 seeds (`WAKE-WORD.md`). Next: the owner

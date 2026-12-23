@@ -2,6 +2,7 @@ mod bluetooth;
 mod call;
 mod earcons;
 mod entities;
+mod listening;
 mod logic;
 mod media;
 mod ports;
@@ -45,6 +46,7 @@ const RICARDO_MODEL: &str = "/data/pulsar/wakewords/ru_ricardo_mww.tflite";
 const WAKE_EVENTS_DIR: &str = "wake-events";
 
 const LISTEN_TIMEOUT_MS: u64 = 30_000;
+const LISTEN_LIMIT_MS: u64 = 15_000;
 const PROCESS_TIMEOUT_MS: u64 = 120_000;
 const RESUME_LISTEN_MS: u64 = 10 * 60_000;
 const UPDATE_FIRST_CHECK_MS: u64 = 60_000;
@@ -67,6 +69,7 @@ enum Tk {
     UiAfterError,
     Watchdog,
     FollowupWait,
+    ListenLimit,
     ResumeWindow,
     ThinkingCue,
     TimerTick,
@@ -235,6 +238,7 @@ pub struct Controller {
     wake: Arbitration,
     hw_mic_muted: bool,
     local_endpointing: bool,
+    wake_level: listening::WakeLevel,
     motion_access: pulsar_motion::SharedAccess,
     error_shown: bool,
     pending_check: Option<pulsar_update::RequestId>,
@@ -243,6 +247,8 @@ pub struct Controller {
     sendspin_pairing_prompt: bool,
     run_metric: Option<RunMetric>,
     observe_stage: fn(pulsar_metrics::AssistantStage, f64),
+    listening_ended: fn(pulsar_metrics::RunKind, pulsar_metrics::EndedBy, Option<f64>),
+    pipeline_finished: fn(pulsar_metrics::PipelineResult),
     run_result: Option<pulsar_metrics::PipelineResult>,
     call_started_ms: i64,
     call_active: bool,
@@ -356,11 +362,14 @@ impl Controller {
             wake: Arbitration::default(),
             run_metric: None,
             observe_stage: pulsar_metrics::observe_stage,
+            listening_ended: pulsar_metrics::listening_ended,
+            pipeline_finished: pulsar_metrics::pipeline_finished,
             run_result: None,
             call_started_ms: 0,
             music_was_playing: false,
             hw_mic_muted,
             local_endpointing,
+            wake_level: listening::WakeLevel::default(),
             motion_access,
             error_shown: false,
             pending_check: None,
@@ -581,8 +590,10 @@ impl Controller {
             }
             Tk::FollowupWait => {
                 info!("follow-up: no speech started, conversation ends");
+                self.end_listening(pulsar_metrics::EndedBy::NoSpeech);
                 self.finish_interaction();
             }
+            Tk::ListenLimit => self.end_phrase(pulsar_metrics::EndedBy::Limit),
             Tk::ResumeWindow => {
                 info!("paused music: resume by voice now needs the wake word");
                 self.update_commands();

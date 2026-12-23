@@ -634,6 +634,23 @@ off: set `local_endpointing=0` in `state.conf` with Pulsar stopped (`ctl.sh relo
 `ctl.sh reload`). The process variable `PULSAR_LOCAL_ENDPOINTING=1`/`0` overrides the file for one
 run.
 
+With it on, the station and HA both listen for the end of the phrase and the first one wins:
+
+- The level of the last wake word (at most 10 minutes old) is the reference for every kind of run:
+  wake word, follow-up, button and `start_conversation`. Without one the station waits until HA
+  hears speech and takes the level of that moment.
+- Sound above both the reference − 15 dB and the noise + 6 dB is voice. The phrase ends 1.4 s after
+  the last voice. Sound 15 to 25 dB below the reference may be a quiet ending, so it counts at half
+  speed, up to 2.8 s.
+- A phrase too quiet for these thresholds is left to HA.
+- Listening never lasts longer than 15 s, whatever events arrive. A dialog opened by
+  `start_conversation` closes after the follow-up time if nobody speaks.
+
+With it off, HA alone decides, and the 15 s limit and the `start_conversation` timeout are off too.
+The detector still runs for the log and the metrics. Each run logs one line: `listening ended by
+local|ha|limit|no_speech|abort, run wake|followup|button|conversation, last voice … ms ago,
+reference …, noise …`.
+
 Access to the music feature stream (port 8929) is the `motion_allow=` key in `state.conf`:
 comma-separated addresses, empty by default, which allows loopback only. The value is set by the
 deploy: `_station-deploy.yml` takes `motion_allow` from `secret/ci/deploy-station` and after install
@@ -714,7 +731,7 @@ Exported (all names prefixed `pulsar_`):
   mode, load average, SoC temperature (`/sys/class/thermal/thermal_zone*/temp`), RAM total/available
   (`/proc/meminfo`), disk `/data` and `/` (`statvfs`), uptime.
 - **HA link:** `pulsar_ha_connected`, `pulsar_ha_reconnects_total`.
-- **Assistant:** `pulsar_assistant_requests_total{result="ok|error|timeout"}`, histograms
+- **Assistant:** `pulsar_assistant_requests_total{result="ok|error|timeout|cancelled"}`, histograms
   `pulsar_assistant_wake_to_stt_seconds` (wake → STT start) and
   `pulsar_assistant_wake_to_answer_seconds` (wake → TTS playback start; the answer's own length is
   excluded, the count stops before the player starts, one sample per run), and
@@ -729,6 +746,14 @@ Exported (all names prefixed `pulsar_`):
   Stages cover runs with and without a wake word and are recorded only after the run completes; an
   error, a cancel, a replaced run or a failed playback records nothing. An empty answer leaves only
   `stt`.
+
+  `cancelled` is a run with no answer and no failure: replaced, cancelled, or without speech. An
+  answer interrupted while it plays is `ok`.
+
+  `pulsar_assistant_endpoint_total{run="wake|followup|button|conversation",by="local|ha|limit|no_speech"}`
+  counts what ended listening. `pulsar_assistant_endpoint_delay_seconds{by}` is the time from the
+  last voice the station heard to that end; a run where it heard none gives no sample. Runs aborted
+  while listening are in neither.
 - **Audio:** `pulsar_playback_started_total`/`_finished_total{kind,result}`,
   `pulsar_alsa_xruns_total`, `pulsar_mute{kind="hw|sw"}`, `pulsar_volume_ratio`.
 - **Calls:** `pulsar_call_active`, `pulsar_call_incoming_total`, `pulsar_call_ended_total`, the
@@ -901,10 +926,11 @@ is" and anything `--version`/`--help` prints are not here; read the code and the
 - `satellite/crates/pulsar-deconz/src/slip.rs` — deCONZ framing: SLIP (0xC0 ends a frame, 0xDB escapes) with a 16-bit two's complement checksum, LE, after the frame: `[command][seq][status][frame length LE16]...`.
 - `satellite/crates/pulsar-deconz/src/types.rs`
   - A count byte: lists never hold more than the radio's 32 clusters.
-- `satellite/crates/pulsar-dsp/src/endpoint.rs` — Experimental local end-of-utterance detector for the voice pipeline.
-  - Per-dialog detector. Feed pre-roll chunks with `post_wake = false`, then live chunks with `post_wake = true`. An end is only reported after sustained speech was seen after the wake word was handled.
-  - Live evidence must itself last: pre-roll may fill [`Self::above`] but never counts here; five live chunks from `Waiting` qualify exactly as five later ones do.
-  - The arbitration backlog can exceed the trailing-silence window on a delayed scheduler, so feed it through the same path: an end found there must not be lost.
+- `satellite/crates/pulsar-dsp/src/endpoint.rs` — Decides when the phrase has ended, one object per run. The caller feeds it exactly the PCM sent to HA; the reference must have the same microphone gain.
+  - `masked` audio (the pre-roll, chunks held during arbitration, anything while the earcon plays) only updates the noise estimate: it may hold the wake word or our own sound.
+  - The reference only rises. Following a quieter phrase down was tried on recordings: background sound pulled the reference with it, more runs hung and no fewer phrases were cut. The half-speed zone covers quiet endings instead.
+  - 1.4 s is the shortest silence that cut no phrase HA would have kept; 0.96 s cut quiet answers. The gain over HA is therefore in the long waits, not in the median.
+  - A voice near the owner's level (other people, a loud TV) still holds the phrase until HA or the 15 s limit.
 - `satellite/crates/pulsar-dsp/src/level.rs` — Signal levels in dBFS: the single place that turns the mean square into decibels and the single place that rounds to 0.1 dB (the station arbitration compares the `%.1f` string).
 - `satellite/crates/pulsar-dsp/src/ring.rs` — One ring buffer for every audio queue (capture FIFO, pre-roll, wake-event recording): old elements are evicted, so memory is bounded regardless of the reader's pace.
 - `satellite/crates/pulsar-esphome/src/key.rs`
@@ -1011,7 +1037,9 @@ is" and anything `--version`/`--help` prints are not here; read the code and the
   - The button's latch cuts the microphones in hardware: there is nothing to switch on, and HA must not stay "on" after asking for it.
   - Privacy: a mute must not be undone by a power cut right after it. A failed write is logged and stays pending; the mute itself is in effect either way.
   - An install that ended without a new binary, or never started: HA sees the update entity idle again, the clock shows the time.
+- `satellite/crates/pulsar/src/controller/listening.rs` — How a run starts and the level of the last wake word.
 - `satellite/crates/pulsar/src/controller/logic.rs`
+  - HA can refuse a request with an ERROR and no RUN_START. Such an error is ours only when no older run is still waiting for its RUN_END.
   - The volume to start with and whether it was migrated from `volume=` of an earlier build. `volume2=` is authoritative; `volume=` keeps the raw level of the pre-curve mapping (`from_legacy`), or of the stock curve for `volume_curve=2`.
 - `satellite/crates/pulsar/src/controller/logic/tests.rs`
   - A build whose version does not parse never updates itself.
@@ -1029,7 +1057,7 @@ is" and anything `--version`/`--help` prints are not here; read the code and the
   - The first latency sample is taken when playback starts; later TTS starts in the same run (a follow-up answer) must not add another.
 - `satellite/crates/pulsar/src/controller/voice.rs`
   - The wake word works as a stop word while ringing. A ringing station takes the turn so its neighbours do not start a dialog.
-  - Everything after the wake handling is live post-wake speech held during the decision; the detector must not treat it as pre-roll evidence.
+  - A run without an explicit result counts as `cancelled`; `ok` is set when an answer starts or HA ends a run that got past listening.
   - The cut answer's completion never closes its dialog (the id changes), so its sidecar gets the outcome here.
   - HA applies AnnounceFinished by forcing idle: an answer's report must not arrive over the new dialog's listening state.
   - Without a timeout a run HA never ends (lost connection, a hung agent) would leave the ring listening, the microphone streaming and the wake word ignored.

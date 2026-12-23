@@ -372,6 +372,7 @@ impl Controller {
                 };
                 self.st.mic_gain_db = db;
                 self.deps.frontend.set_mic_gain(db);
+                self.wake_level.forget();
                 self.deps.ha.publish_number(id, db as f32);
             }
         }
