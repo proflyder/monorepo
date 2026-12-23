@@ -148,14 +148,13 @@ pub fn target(station: &str, server: &str, token: &str) -> Option<Target> {
     let station = station.trim();
     let token = (!token.trim().is_empty()).then(|| token.trim().to_owned());
     if station.is_empty() {
-        let base = server.trim().trim_end_matches('/');
-        return base.starts_with("https://").then(|| Target {
+        return crate::server::base(server).map(|base| Target {
             url: format!("{base}{RELAY_PATH}{BANDS_QUERY}"),
             token,
         });
     }
     if station.starts_with("https://") {
-        let base = station.trim_end_matches('/');
+        let base = crate::server::base(station)?;
         let url = if base.ends_with(RELAY_PATH) || base.ends_with(DIRECT_PATH) {
             format!("{base}{BANDS_QUERY}")
         } else {
@@ -392,6 +391,10 @@ mod tests {
             })
         );
         assert_eq!(target("", "http://x", "t"), None);
+        assert_eq!(
+            target("", "http://localhost:8080", "t").unwrap().url,
+            "http://localhost:8080/v1/player/motion?bands=64"
+        );
         assert_eq!(
             target("192.0.2.7", "", "t"),
             Some(Target {

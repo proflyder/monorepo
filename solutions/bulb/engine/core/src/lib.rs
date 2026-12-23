@@ -20,6 +20,7 @@ pub mod platform;
 pub mod render;
 #[cfg(target_os = "macos")]
 pub mod saver;
+pub mod server;
 pub mod snapshot;
 pub mod stage;
 pub mod time;

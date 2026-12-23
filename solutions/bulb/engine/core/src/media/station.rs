@@ -96,8 +96,7 @@ pub fn sample(view: &PlayerView, state: Playback) -> Option<TimelineSample> {
 
 #[must_use]
 pub fn url(server: &str) -> Option<String> {
-    let base = server.trim().trim_end_matches('/');
-    (base.starts_with("https://") || base.starts_with("http://")).then(|| format!("{base}{PATH}"))
+    crate::server::base(server).map(|base| format!("{base}{PATH}"))
 }
 
 fn fetch(agent: &ureq::Agent, url: &str, token: Option<&str>) -> Result<PlayerView, String> {
@@ -265,9 +264,10 @@ mod tests {
             Some("https://home.example/v1/player")
         );
         assert_eq!(
-            url("http://192.0.2.1:8080").as_deref(),
-            Some("http://192.0.2.1:8080/v1/player")
+            url("http://127.0.0.1:8080").as_deref(),
+            Some("http://127.0.0.1:8080/v1/player")
         );
+        assert_eq!(url("http://192.0.2.1:8080"), None);
         assert_eq!(url(""), None);
         assert_eq!(url("ftp://x"), None);
     }
