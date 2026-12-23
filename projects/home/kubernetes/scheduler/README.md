@@ -71,6 +71,23 @@ HA_TOKEN_FILE=secrets/home/ha.token NODE_SSH=labuser@node \
 - `--control-execute` refuses while `GetStatus` reports pending/leased
   `control` events. Regression: `test_deploy_control.sh`.
 
+Code notes:
+
+- `--only ha-bridge` also rolls `ha-control` and `ha-scenario`: they share the
+  HA executor code. Every image is still resolved, because the manifests and
+  the preflight Job are rendered as one set and by digest.
+- The script must run on the bash 3.2 of macOS, so it has no associative arrays.
+- Images are pushed with crane, not `docker push`, which rewrites the manifest
+  and changes the digest. An image imported into containerd must carry that
+  digest as a name, because nothing is pulled.
+- Deployments are replaced, not patched: a patch keeps volumes an earlier manual
+  change added. Mode and replica count are carried over from the live object.
+- An `ExternalSecret` that is not Ready stops the run before any workload changes.
+- `GetStatus` always lists the default queues, so an empty list means a bad
+  answer and `--control-execute` refuses it.
+- Rollback markers (`.before.json`, `.absent`, `.applied`) belong to
+  `home-deploy state`.
+
 ## Network and auth
 
 - `scheduler` NodePort `SCHEDULER_NODE_PORT` (default 30098) and `ha-control`

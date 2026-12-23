@@ -1,10 +1,10 @@
-use rusqlite::{Connection, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension as _, Row, Transaction, params};
 
 use crate::domain::{
-    ErrorKind, Event, EventAction, EventState, Scenario, ScenarioDefinition, SourceKind,
-    canonical_scenario, default_queue, default_task_type, event_id, hash::sha1_hex, random_id,
-    resource_id, scenario_manual_key, schedule_control_stop_key, validate_id,
-    validate_idempotency_key, weekdays_text,
+    ErrorKind, Event, EventAction, EventState, Occurrence, Scenario, ScenarioDefinition,
+    ScenarioTrigger, SourceKind, canonical_scenario, default_queue, default_task_type, event_id,
+    hash::sha1_hex, random_id, resource_id, scenario_manual_key, schedule_control_stop_key,
+    validate_id, validate_idempotency_key, weekdays_text,
 };
 
 use super::event::{EventInsert, insert_event};
@@ -63,33 +63,6 @@ fn prepare_scenario(store: &Store, input: &Scenario) -> Result<Scenario, StoreEr
     Ok(out)
 }
 
-fn next_due_of(scenario: &Scenario, now_unix: i64) -> Result<i64, StoreError> {
-    if !scenario.enabled {
-        return Ok(0);
-    }
-    let mut next = 0;
-    for (_, time) in scenario.time_triggers() {
-        match time.rule().next(now_unix) {
-            Ok(Some(occurrence)) => {
-                next = if next == 0 {
-                    occurrence
-                } else {
-                    next.min(occurrence)
-                };
-            }
-            Ok(None) => {
-                return Err(StoreError::invalid(
-                    "one-shot date is in the past or does not exist",
-                ));
-            }
-            Err(error) => {
-                return Err(crate::domain::DomainError::invalid_rule(&error).into());
-            }
-        }
-    }
-    Ok(next)
-}
-
 fn next_due(connection: &Connection, scenario_id: &str) -> Result<i64, StoreError> {
     let sql = "SELECT payload_json, next_due_unix FROM schedules
         WHERE kind = ? AND deleted_unix = 0 AND enabled = 1 AND next_due_unix > 0";
@@ -131,6 +104,25 @@ fn load_scenario_schedules(
         .collect())
 }
 
+fn leased_fire_occurrence(
+    tx: &Transaction<'_>,
+    schedule_id: &str,
+) -> Result<Option<i64>, StoreError> {
+    Ok(tx
+        .query_row(
+            "SELECT occurrence_unix FROM events
+                WHERE source_id=? AND action=? AND state=?
+                ORDER BY occurrence_unix DESC LIMIT 1",
+            params![
+                schedule_id,
+                i64::from(EventAction::Fire.code()),
+                i64::from(EventState::Leased.code()),
+            ],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 fn remove_scenario_schedules(
     tx: &Transaction<'_>,
     scenario: &Scenario,
@@ -139,16 +131,18 @@ fn remove_scenario_schedules(
     ring_window: i64,
 ) -> Result<(), StoreError> {
     for schedule in load_scenario_schedules(tx, &scenario.id)? {
-        if let Some(occurrence) = schedule.occurrence_to_close(now_unix) {
+        let active = schedule.occurrence_to_close(now_unix).map(Occurrence::unix);
+        let running = leased_fire_occurrence(tx, &schedule.id)?;
+        if let Some(occurrence) = active.or(running) {
             insert_event(
                 tx,
                 EventInsert {
-                    dedupe_key: schedule_control_stop_key(&schedule.id, occurrence.unix(), 0),
+                    dedupe_key: schedule_control_stop_key(&schedule.id, occurrence, 0),
                     source_id: schedule.id.clone(),
                     source_kind: SourceKind::Scenario,
                     action: EventAction::Stop,
                     due_unix: now_unix,
-                    occurrence_unix: occurrence.unix(),
+                    occurrence_unix: occurrence,
                     label: schedule.label.clone(),
                     payload_json: schedule.payload_json.clone(),
                     state: EventState::Pending,
@@ -160,7 +154,7 @@ fn remove_scenario_schedules(
             close_occurrence(
                 tx,
                 &schedule,
-                occurrence.unix(),
+                occurrence,
                 DETAIL_RULE_CHANGED,
                 now_unix,
                 ring_window,
@@ -179,6 +173,7 @@ fn schedule_id(scenario_id: &str, trigger_index: usize) -> String {
 fn materialize_schedules(
     tx: &Transaction<'_>,
     scenario: &Scenario,
+    known: &[ScenarioTrigger],
     now_unix: i64,
     ring_window: i64,
     detail: &str,
@@ -189,6 +184,7 @@ fn materialize_schedules(
         let next = if scenario.enabled {
             match time.rule().next(now_unix) {
                 Ok(Some(next)) => next,
+                Ok(None) if known.contains(&scenario.triggers[index]) => 0,
                 Ok(None) => {
                     return Err(StoreError::invalid(
                         "one-shot date is in the past or does not exist",
@@ -201,7 +197,7 @@ fn materialize_schedules(
         } else {
             0
         };
-        if scenario.enabled {
+        if next > 0 {
             next_due = if next_due == 0 {
                 next
             } else {
@@ -228,7 +224,7 @@ fn materialize_schedules(
                 i64::from(rule.repeat.code()),
                 weekdays_text(&rule.weekdays),
                 next,
-                bool_to_int(scenario.enabled),
+                bool_to_int(next > 0),
                 payload,
                 1_i64,
                 now_unix,
@@ -305,12 +301,10 @@ impl Store {
     ) -> Result<Scenario, StoreError> {
         let mut prepared = prepare_scenario(self, input)?;
         validate_idempotency_key(idempotency_key)?;
-        let next = next_due_of(&prepared, now_unix)?;
         prepared.id = resource_id(now_unix.saturating_mul(1_000));
         prepared.revision = 1;
         prepared.created_unix = now_unix;
         prepared.updated_unix = now_unix;
-        prepared.next_due_unix = next;
         let body = prepared.body_json()?;
         let hash = sha1_hex(&canonical_scenario(&body, prepared.enabled));
         let key = idempotency_key.to_owned();
@@ -339,7 +333,7 @@ impl Store {
             }
             insert_scenario(tx, &row, &body)?;
             let next =
-                materialize_schedules(tx, &row, now_unix, ring_window, DETAIL_RULE_CHANGED)?;
+                materialize_schedules(tx, &row, &[], now_unix, ring_window, DETAIL_RULE_CHANGED)?;
             if !key.is_empty() {
                 tx.execute(
                     r"INSERT INTO idempotency (key, resource_kind, resource_id, request_hash, created_unix) VALUES (?,?,?,?,?)",
@@ -397,7 +391,6 @@ impl Store {
     ) -> Result<Scenario, StoreError> {
         validate_id(&input.id)?;
         let mut prepared = prepare_scenario(self, input)?;
-        let next = next_due_of(&prepared, now_unix)?;
         let ring_window = self.config().ring_window;
         self.with_tx(move |tx| {
             let existing = get_scenario_tx(tx, &prepared.id)?;
@@ -413,9 +406,14 @@ impl Store {
             prepared.revision = existing.revision + 1;
             prepared.created_unix = existing.created_unix;
             prepared.updated_unix = now_unix;
-            prepared.next_due_unix = next;
-            let next =
-                materialize_schedules(tx, &prepared, now_unix, ring_window, DETAIL_RULE_CHANGED)?;
+            let next = materialize_schedules(
+                tx,
+                &prepared,
+                &existing.triggers,
+                now_unix,
+                ring_window,
+                DETAIL_RULE_CHANGED,
+            )?;
             update_scenario_row(tx, &prepared)?;
             prepared.next_due_unix = next;
             Ok(prepared)
@@ -461,9 +459,14 @@ impl Store {
             current.enabled = enabled;
             current.revision += 1;
             current.updated_unix = now_unix;
-            current.next_due_unix = next_due_of(&current, now_unix)?;
-            let next =
-                materialize_schedules(tx, &current, now_unix, ring_window, DETAIL_RULE_CHANGED)?;
+            let next = materialize_schedules(
+                tx,
+                &current,
+                &current.triggers,
+                now_unix,
+                ring_window,
+                DETAIL_RULE_CHANGED,
+            )?;
             update_scenario_row(tx, &current)?;
             current.next_due_unix = next;
             Ok(current)
@@ -844,6 +847,159 @@ mod tests {
         assert_eq!(stop[0].task_type, "scenario.stop");
         assert_eq!(stop[0].occurrence_unix, fire_at);
         assert_eq!(stop[0].detail, DETAIL_RULE_CHANGED);
+    }
+
+    fn once(date: &str) -> ScenarioTrigger {
+        ScenarioTrigger::Time(ScenarioTimeTrigger {
+            timezone: "UTC".to_owned(),
+            at: WallTime {
+                hour: 7,
+                minute: 30,
+                second: 0,
+            },
+            repeat: Repeat::Once,
+            once_date: date.to_owned(),
+            weekdays: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn a_scenario_stays_editable_after_its_one_shot_trigger() {
+        let store = store();
+        let created = store
+            .create_scenario(
+                &Scenario {
+                    triggers: vec![once("2026-01-02")],
+                    ..scenario("once", true)
+                },
+                "",
+                BASE,
+            )
+            .expect("create");
+        let after = created.next_due_unix + 60;
+        store.tick(created.next_due_unix).expect("tick");
+
+        let renamed = store
+            .update_scenario(
+                &Scenario {
+                    label: "renamed".to_owned(),
+                    ..created.clone()
+                },
+                0,
+                after,
+            )
+            .expect("rename");
+        assert_eq!(renamed.next_due_unix, 0);
+        store
+            .set_scenario_enabled(&created.id, false, after)
+            .expect("disable");
+        let enabled = store
+            .set_scenario_enabled(&created.id, true, after)
+            .expect("enable");
+        assert!(enabled.enabled);
+        store.tick(after + 1).expect("tick");
+        let fires = store
+            .list_due_events("scenario-worker", 60, 50, "scenario", after + 1)
+            .expect("lease");
+        assert!(
+            fires.iter().all(|event| event.action == EventAction::Stop),
+            "an exhausted trigger must not fire again: {fires:?}"
+        );
+
+        let error = store
+            .update_scenario(
+                &Scenario {
+                    triggers: vec![once("2026-01-01")],
+                    ..created
+                },
+                0,
+                after,
+            )
+            .expect_err("a new date in the past");
+        assert!(error.to_string().contains("in the past"), "{error}");
+    }
+
+    #[test]
+    fn a_run_longer_than_the_ring_window_keeps_its_outcome() {
+        let store = store();
+        let created = store
+            .create_scenario(&scenario("long", true), "", BASE)
+            .expect("create");
+        let due = created.next_due_unix;
+        store.tick(due).expect("tick");
+        let fire = store
+            .list_due_events("scenario-worker", 3600, 50, "scenario", due)
+            .expect("lease")
+            .remove(0);
+        store.tick(due + 1200).expect("tick after the window");
+        let acked = store
+            .ack_event(
+                &fire.id,
+                "scenario-worker",
+                AckOutcome::Delivered,
+                "",
+                due + 1300,
+            )
+            .expect("ack");
+        assert_eq!(acked.state, EventState::Delivered);
+    }
+
+    #[test]
+    fn an_unfinished_lease_is_delivered_again_after_the_ring_window() {
+        let store = store();
+        let created = store
+            .create_scenario(&scenario("retry", true), "", BASE)
+            .expect("create");
+        let due = created.next_due_unix;
+        store.tick(due).expect("tick");
+        let fire = store
+            .list_due_events("scenario-worker", 1200, 50, "scenario", due)
+            .expect("lease")
+            .remove(0);
+        store.tick(due + 1000).expect("tick after the window");
+        store.tick(due + 1201).expect("tick after the lease");
+        let again = store
+            .list_due_events("scenario-worker", 1200, 50, "scenario", due + 1201)
+            .expect("lease again");
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].id, fire.id);
+    }
+
+    #[test]
+    fn a_scenario_nobody_took_is_skipped_after_the_ring_window() {
+        let store = store();
+        let created = store
+            .create_scenario(&scenario("stale", true), "", BASE)
+            .expect("create");
+        let due = created.next_due_unix;
+        store.tick(due).expect("tick");
+        store.tick(due + 1000).expect("tick after the window");
+        let events = store
+            .list_due_events("scenario-worker", 60, 50, "scenario", due + 1000)
+            .expect("lease");
+        assert!(events.is_empty(), "{events:?}");
+    }
+
+    #[test]
+    fn deleting_a_scenario_stops_a_run_longer_than_the_ring_window() {
+        let store = store();
+        let created = store
+            .create_scenario(&scenario("long", true), "", BASE)
+            .expect("create");
+        let due = created.next_due_unix;
+        store.tick(due).expect("tick");
+        store
+            .list_due_events("scenario-worker", 3600, 50, "scenario", due)
+            .expect("lease");
+        store.tick(due + 1200).expect("tick after the window");
+        store
+            .delete_scenario(&created.id, due + 1300)
+            .expect("delete");
+        let events = store
+            .list_due_events("scenario-worker", 60, 50, "scenario", due + 1300)
+            .expect("lease stop");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action, EventAction::Stop);
     }
 
     #[test]

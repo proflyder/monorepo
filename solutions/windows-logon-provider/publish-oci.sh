@@ -130,8 +130,6 @@ check_existing_tag() {
 
 push_artifact() {
   local destination="$1"
-  # `cd` keeps the layer names bare (HomeKompLogon.dll, ...) and the working
-  # directory outside the pushed file set.
   (
     cd "$(dirname "$CHECKSUMS")"
     oras push "$destination" \
@@ -150,7 +148,6 @@ push_artifact() {
 
 published_tags=""
 if [[ -n "$TAG" ]]; then
-  # Build-once PR path: exactly one tag, no release-tag side effects.
   if check_existing_tag "$TAG"; then
     echo "tag $TAG is already published with identical content; not rebuilding"
   else

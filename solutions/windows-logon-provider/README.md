@@ -164,7 +164,9 @@ ghcr.io/proflyder/windows-logon-provider:sha-<12 hex of the commit>
 Artifact type `application/vnd.<owner>.windows-logon-provider.v1`; files
 `HomeKompLogon.dll`, `cp-selftest.exe`, `SHA256SUMS`. A `<version>` tag is
 content-immutable: republishing with the same `SHA256SUMS` is a no-op, with a
-different one an error. Provenance attestations cover the artifact digest
+different one an error. With `--tag` (the pull request build)
+`publish-oci.sh` publishes that single tag and no release tags; it pushes from
+the artifact directory so the layer names have no path. Provenance attestations cover the artifact digest
 (`push-to-registry`) and the DLL file.
 
 The operator fetches by version or (preferred) digest; `oras` and an

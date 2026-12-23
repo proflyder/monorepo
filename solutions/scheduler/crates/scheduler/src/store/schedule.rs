@@ -7,7 +7,9 @@ use crate::domain::{
 };
 use crate::domain::{event as keys, resource_id};
 
-use super::event::{EventInsert, insert_event, skip_fire_events, skip_pending_fire_events};
+use super::event::{
+    EventInsert, insert_event, skip_events, skip_fire_events, skip_pending_fire_events,
+};
 use super::{
     QUEUE_TASKS, Store, StoreError, bool_to_int, kind_code, weekdays_from_text, weekdays_text,
 };
@@ -394,7 +396,7 @@ impl Store {
             current.next_due_unix = next;
             current.revision += 1;
             current.updated_unix = now_unix;
-            if enabled {
+            if enabled || current.snooze_until_unix > 0 {
                 if let Some(occurrence) = current.occurrence_to_close(now_unix) {
                     close_occurrence(
                         tx,
@@ -723,7 +725,15 @@ pub fn close_occurrence(
         return Ok(false);
     }
     if occurrence > 0 {
-        skip_fire_events(tx, &schedule.id, occurrence, now_unix, detail)?;
+        let include_leased = schedule.kind != ScheduleKind::Scenario;
+        skip_events(
+            tx,
+            &schedule.id,
+            occurrence,
+            now_unix,
+            detail,
+            include_leased,
+        )?;
         if schedule.kind == ScheduleKind::Alarm {
             insert_event(
                 tx,
@@ -868,6 +878,48 @@ mod tests {
             .expect("skip");
         assert!(skipped.next_due_unix > later);
         assert!(skipped.enabled);
+    }
+
+    #[test]
+    fn disabling_a_snoozed_alarm_cancels_the_snooze() {
+        let store = store();
+        let created = store
+            .create_schedule(&alarm(Repeat::Daily, true), "", BASE)
+            .expect("create");
+        store.tick(FIRST_DUE).expect("ring");
+        let (_, fire) = store
+            .snooze_schedule(&created.id, 5, FIRST_DUE + 10)
+            .expect("snooze");
+
+        let disabled = store
+            .set_schedule_enabled(&created.id, false, FIRST_DUE + 20)
+            .expect("disable");
+        assert!(!disabled.enabled);
+        assert_eq!(disabled.snooze_until_unix, 0);
+        assert_eq!(disabled.active_occurrence_unix, 0);
+
+        let later = FIRST_DUE + 400;
+        store.tick(later).expect("tick after the snooze");
+        let events = store
+            .list_due_events("ha-bridge", 60, 50, "home", later)
+            .expect("lease");
+        assert!(events.iter().all(|event| event.id != fire.id), "{events:?}");
+    }
+
+    #[test]
+    fn disabling_a_ringing_alarm_keeps_the_ring() {
+        let store = store();
+        let created = store
+            .create_schedule(&alarm(Repeat::Daily, true), "", BASE)
+            .expect("create");
+        store.tick(FIRST_DUE).expect("ring");
+        let disabled = store
+            .set_schedule_enabled(&created.id, false, FIRST_DUE + 20)
+            .expect("disable");
+        assert_eq!(disabled.active_occurrence_unix, FIRST_DUE);
+        store
+            .stop_schedule(&created.id, FIRST_DUE + 30)
+            .expect("the ring can still be stopped");
     }
 
     #[test]
