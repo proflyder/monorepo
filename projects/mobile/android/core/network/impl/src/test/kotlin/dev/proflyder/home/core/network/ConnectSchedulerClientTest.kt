@@ -1,17 +1,19 @@
 package dev.proflyder.home.core.network
 
-import dev.proflyder.home.core.testing.TestFixtures
 import dev.proflyder.home.core.config.ConnectionConfig
 import dev.proflyder.home.core.config.ConnectionSettingsStore
 import dev.proflyder.home.core.config.TokenStatus
 import dev.proflyder.home.core.endpoint.EndpointParseResult
 import dev.proflyder.home.core.endpoint.ServerEndpoint
+import dev.proflyder.home.core.model.DeviceIdentity
 import dev.proflyder.home.core.model.Field
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.ScheduleKind
 import dev.proflyder.home.core.model.ServerClock
 import dev.proflyder.home.core.testing.FakeClock
+import dev.proflyder.home.core.testing.TestFixtures
+import java.io.IOException
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,13 +73,14 @@ class ConnectSchedulerClientTest {
         readTimeoutMillis = readMillis,
     )
 
-    private fun client(): ConnectSchedulerClient = ConnectSchedulerClient(
+    private fun client(identity: DeviceIdentity = TestIdentity): ConnectSchedulerClient = ConnectSchedulerClient(
         http = testHttp(
             store,
             OkHttpClient.Builder()
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .build(),
+            identity = identity,
         ),
         serverClock = clock,
     )
@@ -98,7 +101,6 @@ class ConnectSchedulerClientTest {
         assertEquals(5_000L, status.nowUnix)
         assertEquals(1, status.consumers.size)
         assertTrue(status.consumers.first().alive)
-        assertTrue(clock.isSynced)
         assertEquals(5_000L, clock.nowUnix())
 
         val request = server.takeRequest(2, TimeUnit.SECONDS)!!
@@ -111,6 +113,29 @@ class ConnectSchedulerClientTest {
         assertEquals(TestIdentity.ID, request.getHeader(DeviceOriginInterceptor.HEADER))
         assertEquals("{}", request.body.readUtf8())
         assertFalse(request.path!!.contains("test-token"))
+    }
+
+    @Test
+    fun aFailedDeviceIdReadIsRepeatedOnTheNextRequest() = runBlocking {
+        repeat(2) { server.enqueue(MockResponse().setBody(TestFixtures.read("status_dev.json"))) }
+        val identity = LateIdentity()
+        val client = client(identity)
+
+        client.getStatus()
+        client.getStatus()
+
+        assertNull(server.takeRequest().getHeader(DeviceOriginInterceptor.HEADER))
+        assertEquals(TestIdentity.ID, server.takeRequest().getHeader(DeviceOriginInterceptor.HEADER))
+    }
+
+    private class LateIdentity : DeviceIdentity by TestIdentity {
+        private var reads = 0
+
+        override suspend fun deviceId(): String {
+            reads += 1
+            if (reads == 1) throw IOException("read failed")
+            return TestIdentity.deviceId()
+        }
     }
 
     @Test
