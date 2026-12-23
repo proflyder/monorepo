@@ -18,4 +18,6 @@ source root and package directories are left out; every file name is unique in t
 - P3, workaround, size S
 - Where: `A/features/push/impl LegacyNotificationHistoryCleanup.kt`, `DataStorePushRegistrationStore.kt` (`forgetManualName`)
 - Problem: two migrations that remove old preference keys run a DataStore edit on every process start and have no end date.
-- Fix: delete both, with the note in `A/README.md`, once the owner confirms that every installed phone has started a build with them. S
+- Fix: delete both, with the note in `A/README.md`, once the owner confirms that every installed phone has started a build with them.
+  The history cleanup was missing from the app graph until the PR that closed the rest of this
+  file, so count only builds made after it. S

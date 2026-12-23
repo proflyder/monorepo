@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 @SingleIn(AppScope::class)
 @ContributesIntoSet(AppScope::class, binding = binding<AppStartable>())
 @Inject
-internal class LegacyNotificationHistoryCleanup(
+class LegacyNotificationHistoryCleanup(
     private val dataStore: DataStore<Preferences>,
     private val scope: CoroutineScope,
 ) : AppStartable {

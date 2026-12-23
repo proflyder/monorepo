@@ -69,6 +69,8 @@ class AppGraphBindingsTest {
             "HomePushRegistrar",
             "FirebasePushTokenSource",
             "PushInbox",
+            "LegacyNotificationHistoryCleanup",
+            "StationMediaControls",
             "ChainVpnController",
             "AutoConnectCoordinator",
             "VpnStatusServiceStarter",
