@@ -12,13 +12,6 @@ Audited at `ec2d00fc`. Paths starting with `crates/` are relative to
 - Evidence: the latch is confirmed by reading; that a loaded model fails at run time is plausible, no such failure was found.
 - Fix: recreate or reset the detector with a delay (`RicardoWake::reset` exists and is unused), and export the failed state as a metric. M.
 
-## STA1-07. Call underruns are missing from the metric, and two playback log values are wrong
-
-- P3, bug, size S
-- Where: `crates/pulsar-playback/src/call.rs:232`, `crates/pulsar-playback/src/call.rs:281`, `crates/pulsar-playback/src/call.rs:291`, `crates/pulsar-playback/src/stats.rs:131`
-- Problem: `pulsar_call_underrun_total` and `xrun` grow only on a write error, but the writer calls `avail()` before every write, so an underrun is normally seen and recovered there and counts only as a general ALSA xrun. The debug line computes `written_frames * 1000` in `u32`, which wraps after 89 s of audio. `Stats` prints `min 44739242.6` ms when no delay was measured in the interval, and a unit test asserts that number.
-- Fix: count xruns in `handle`, use `played_ms()` in the log line, and omit min/max when there was no sample. S.
-
 ## STA1-08. Several tests cannot fail when the code breaks
 
 - P3, tests, size M
