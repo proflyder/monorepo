@@ -8,6 +8,7 @@ import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.feature.chat.ChatFixtures
 import dev.proflyder.home.feature.chat.data.AttachmentSource
+import dev.proflyder.home.feature.chat.data.ChatClock
 import dev.proflyder.home.feature.chat.data.ChatMedia
 import dev.proflyder.home.feature.chat.data.FakeChatClient
 import dev.proflyder.home.feature.chat.data.ConversationKey
@@ -329,6 +330,7 @@ class ChatViewModelsTest {
     private fun TestScope.conversation(sessionId: String = "s_k3s", now: Long = ChatFixtures.NOON, media: ChatMedia = NoMedia): ChatViewModel {
         val sessions = sessionsRepository()
         val repository = LiveChatRepository(sessionId, client, MemoryOutboxStore(), lifetime(), OpenGate)
+            .apply { clock = ChatClock(io = UnconfinedTestDispatcher(testScheduler)) }
         val sources = ConversationSources(ConversationKey(null, sessionId), repository, sessions, SessionActions(sessions) { forgotten += it.sessionId })
         return ChatViewModel(sources, media, SilentCapture, SilentPlayer, zone = { ZoneOffset.ofHours(5) }, now = { now })
     }
