@@ -300,7 +300,6 @@ def run(verbose: bool) -> None:
                     "BRIDGE_MAX_BACKOFF": "2s",
                     "BRIDGE_HA_TIMEOUT": "2s",
                     "BRIDGE_SCHEDULER_TIMEOUT": "2s",
-                    "BRIDGE_MAX_ATTEMPTS": "5",
                     "BRIDGE_ALARM_SCRIPT": "alarm_start",
                     "BRIDGE_ANNOUNCE_SCRIPT": "schedule_announce",
                     "BRIDGE_STOP_SCRIPT": "alarm_stop",

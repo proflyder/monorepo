@@ -10,6 +10,7 @@ use tokio::sync::Mutex;
 pub const FIND_TYPE: &str = "phone_find";
 pub const NOTIFY_TYPE: &str = "phone_notify";
 pub const SYNC_TYPE: &str = "sync";
+const FIND_TTL: &str = "60s";
 const RETRY_DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Debug, thiserror::Error)]
@@ -147,7 +148,7 @@ impl Message {
             Self::Find { reason } => json!({
                 "message": {
                     "token": token,
-                    "android": {"priority": "high"},
+                    "android": {"priority": "high", "ttl": FIND_TTL},
                     "data": {"type": FIND_TYPE, "reason": reason, "notificationId": record_id},
                 }
             }),
@@ -380,7 +381,10 @@ mod tests {
         .payload("token", "entry-1");
         let message = &payload["message"];
         assert!(message.get("notification").is_none());
-        assert_eq!(message["android"]["priority"], "high");
+        assert_eq!(
+            message["android"],
+            json!({"priority": "high", "ttl": "60s"})
+        );
         assert_eq!(message["data"]["type"], FIND_TYPE);
         assert_eq!(message["data"]["reason"], "Рикардо");
         assert_eq!(message["token"], "token");
@@ -416,7 +420,7 @@ mod tests {
         let message = &payload["message"];
         assert!(message.get("notification").is_none());
         assert!(message["android"].get("notification").is_none());
-        assert_eq!(message["android"]["priority"], "high");
+        assert_eq!(message["android"], json!({"priority": "high"}));
         assert_eq!(message["data"]["type"], NOTIFY_TYPE);
         assert_eq!(message["data"]["title"], "Дом");
         assert_eq!(message["data"]["body"], "Готово");

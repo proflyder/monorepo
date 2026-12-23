@@ -130,6 +130,9 @@
     <string name="scenarios_action_turn_off">Выключить</string>
     <string name="scenarios_action_set">Настроить</string>
     <string name="scenarios_action_speak">Сказать</string>
+    <string name="scenarios_action_press">Нажать</string>
+    <string name="scenarios_action_mute">Выключить звук</string>
+    <string name="scenarios_action_unmute">Включить звук</string>
 
     <string-array name="scenarios_day_short">
         <item>@string/scenarios_day_mon</item>

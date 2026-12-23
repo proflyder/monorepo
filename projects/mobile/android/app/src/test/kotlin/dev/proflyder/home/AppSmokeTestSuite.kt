@@ -7,6 +7,7 @@ import org.junit.runners.Suite
 @Suite.SuiteClasses(
     MainActivitySmokeTest::class,
     AppGraphBindingsTest::class,
+    AlarmPickerRecreationTest::class,
     ConnectionSettingsClearTest::class,
     BackupRulesTest::class,
 )

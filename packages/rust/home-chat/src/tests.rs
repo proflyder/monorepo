@@ -14,7 +14,7 @@ use super::media::{self, MediaStore, Pcm};
 use super::model::{ErrorKey, SendRequest, Status};
 use super::store::{Store, Update};
 use super::stt::{self, SpeechToText};
-use super::turn::{BoxFuture, ChatPush, Turn, TurnApi, TurnEvent};
+use super::turn::{BoxFuture, Turn, TurnApi, TurnEvent};
 use super::{Chat, Event, Options};
 
 const NOW: i64 = 1_795_129_665_000;
@@ -127,7 +127,6 @@ fn chat_with_media(
         turns,
         media,
         stt: Some(Arc::new(FixedStt("включи свет в гостиной"))),
-        push: None,
         notify: super::Notify::default(),
         speaker: None,
         alerts: None,
@@ -388,7 +387,6 @@ async fn a_restart_fails_interrupted_turns_and_resumes_pending_ones() {
         turns,
         media: None,
         stt: None,
-        push: None,
         notify: super::Notify::default(),
         speaker: None,
         alerts: None,
@@ -636,42 +634,15 @@ async fn the_wyoming_client_streams_audio_and_reads_the_transcript() {
     );
 }
 
-type SentPush = (String, String, String, Option<String>);
-
-#[derive(Default)]
-struct RecordingPush {
-    sent: Mutex<Vec<SentPush>>,
-}
-
-impl ChatPush for RecordingPush {
-    fn notify_module<'a>(
-        &'a self,
-        module: home_app_auth::Module,
-        title: &'a str,
-        body: &'a str,
-        deep_link: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<(), String>> {
-        self.sent.lock().expect("sent").push((
-            module.id().to_owned(),
-            title.to_owned(),
-            body.to_owned(),
-            deep_link.map(str::to_owned),
-        ));
-        Box::pin(async { Ok(()) })
-    }
-}
-
-fn alerting_chat(turns: Arc<ScriptedTurns>, push: Arc<RecordingPush>) -> Arc<Chat> {
+fn alerting_chat(turns: Arc<ScriptedTurns>) -> Arc<Chat> {
     Chat::start(Options {
         default_session: DEFAULT_SESSION.to_owned(),
         store: Arc::new(Store::in_memory().expect("store")),
         turns,
         media: None,
         stt: None,
-        push: Some(push),
         notify: super::Notify {
             zone: jiff::tz::TimeZone::get("Asia/Almaty").expect("zone"),
-            ..super::Notify::default()
         },
         speaker: None,
         alerts: None,
@@ -695,6 +666,10 @@ fn webhook(status: &str) -> Value {
     })
 }
 
+fn notified(chat: &Chat, id: &str) -> Option<i64> {
+    chat.store.notify_version(id).expect("read")
+}
+
 async fn settle_tasks() {
     for _ in 0..20 {
         tokio::task::yield_now().await;
@@ -702,12 +677,11 @@ async fn settle_tasks() {
 }
 
 #[tokio::test]
-async fn alerts_become_cards_that_resolve_in_place_and_push_once() {
-    let push = Arc::new(RecordingPush::default());
+async fn alerts_become_cards_that_resolve_in_place_and_notify_once() {
     let turns = ScriptedTurns::with(vec![vec![TurnEvent::Completed(
         "Разбираюсь: OOMKilled.".to_owned(),
     )]]);
-    let chat = alerting_chat(Arc::clone(&turns), Arc::clone(&push));
+    let chat = alerting_chat(Arc::clone(&turns));
     let alerts: Router = super::alerts_router(Arc::clone(&chat));
     let (status, body) = call(&alerts, "POST", "/v1/chat/alerts", Some(webhook("firing"))).await;
     assert_eq!(
@@ -757,36 +731,13 @@ async fn alerts_become_cards_that_resolve_in_place_and_push_once() {
     assert!(prompt.contains("🔎 a1b2c3d4e5f6"), "{prompt}");
     assert!(prompt.ends_with("Что случилось?"), "{prompt}");
 
-    settle_tasks().await;
-    let pushes = push.sent.lock().expect("sent").clone();
-    assert_eq!(
-        pushes,
-        vec![
-            (
-                "alerts".to_owned(),
-                "🔴 KubePodCrashLooping".to_owned(),
-                "scheduler перезапускается".to_owned(),
-                Some("home://chat/session/home-app/message/m_0001".to_owned())
-            ),
-            (
-                "chat".to_owned(),
-                "Рикардо".to_owned(),
-                "Разбираюсь: OOMKilled.".to_owned(),
-                Some(format!(
-                    "home://chat/session/home-app/message/{}",
-                    sent["reply"]["id"].as_str().expect("id")
-                ))
-            ),
-        ]
-    );
+    assert!(notified(&chat, "m_0001").is_some());
+    assert!(notified(&chat, sent["reply"]["id"].as_str().expect("id")).is_some());
 }
 
 #[tokio::test]
 async fn an_invalid_webhook_is_rejected() {
-    let chat = alerting_chat(
-        ScriptedTurns::with(vec![]),
-        Arc::new(RecordingPush::default()),
-    );
+    let chat = alerting_chat(ScriptedTurns::with(vec![]));
     let alerts: Router = super::alerts_router(chat);
     let (status, body) = call(
         &alerts,
@@ -812,7 +763,6 @@ async fn sessions_are_listed_newest_first_with_previews_and_route_turns() {
         turns: Arc::clone(&turns) as Arc<dyn TurnApi>,
         media: None,
         stt: None,
-        push: None,
         notify: super::Notify::default(),
         speaker: None,
         alerts: None,
@@ -1141,7 +1091,6 @@ fn chat_with_system(
         turns,
         media: None,
         stt: None,
-        push: None,
         notify: super::Notify::default(),
         speaker: Some(super::SystemSession {
             id: "speaker".to_owned(),
@@ -1486,9 +1435,8 @@ fn watch_session(chat: &Chat) {
 }
 
 #[tokio::test]
-async fn posted_watch_cards_reach_live_subscribers_and_push() {
-    let push = Arc::new(RecordingPush::default());
-    let chat = alerting_chat(ScriptedTurns::with(vec![]), Arc::clone(&push));
+async fn posted_watch_cards_reach_live_subscribers_and_notify() {
+    let chat = alerting_chat(ScriptedTurns::with(vec![]));
     watch_session(&chat);
     let mut events = chat.subscribe();
     let card = chat
@@ -1499,21 +1447,14 @@ async fn posted_watch_cards_reach_live_subscribers_and_push() {
         panic!("no live message");
     };
     assert_eq!(live.id, card.id);
-    let sent = push.sent.lock().expect("sent").clone();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].1, "Digest");
-    assert_eq!(
-        sent[0].3.as_deref(),
-        Some(format!("home://chat/session/watch-digest/message/{}", card.id).as_str())
-    );
+    assert_eq!(notified(&chat, &card.id), Some(card.version));
 }
 
 #[tokio::test]
-async fn pushes_carry_plain_text_and_cards_push_their_title() {
-    let push = Arc::new(RecordingPush::default());
-    let chat = alerting_chat(ScriptedTurns::with(vec![]), Arc::clone(&push));
+async fn the_push_body_is_plain_text_and_the_title_of_a_card() {
+    let chat = alerting_chat(ScriptedTurns::with(vec![]));
     watch_session(&chat);
-    chat.post_notified(
+    let text = chat.post_notified(
         "watch-digest",
         "**Дайджест 1 декабря 2026**\n\n- [Сборка](https://example.test/b) _готова_\n```\n…\n```",
     )
@@ -1523,16 +1464,11 @@ async fn pushes_carry_plain_text_and_cards_push_their_title() {
         body: "## Детали".to_owned(),
         ..crate::cards::Card::default()
     };
-    chat.post_card("watch-digest", "**сырой** текст", &card, true)
+    let card = chat
+        .post_card("watch-digest", "**сырой** текст", &card, true)
         .expect("card");
     settle_tasks().await;
-    let bodies: Vec<String> = push
-        .sent
-        .lock()
-        .expect("sent")
-        .iter()
-        .map(|sent| sent.2.clone())
-        .collect();
+    let bodies = [&text, &card].map(super::preview::push_body);
     assert_eq!(
         bodies,
         [
@@ -1543,9 +1479,8 @@ async fn pushes_carry_plain_text_and_cards_push_their_title() {
 }
 
 #[tokio::test]
-async fn an_external_turn_is_recorded_once_with_live_events_and_push() {
-    let push = Arc::new(RecordingPush::default());
-    let chat = alerting_chat(ScriptedTurns::with(vec![]), Arc::clone(&push));
+async fn an_external_turn_is_recorded_once_with_live_events_and_a_notification() {
+    let chat = alerting_chat(ScriptedTurns::with(vec![]));
     watch_session(&chat);
     let mut events = chat.subscribe();
     let (question, answer) = chat
@@ -1566,7 +1501,8 @@ async fn an_external_turn_is_recorded_once_with_live_events_and_push() {
     assert_eq!(seen.first().map(|(id, _)| id.clone()), Some(question.id));
     assert_eq!(seen.last(), Some(&(answer.id.clone(), Status::Done)));
     settle_tasks().await;
-    assert_eq!(push.sent.lock().expect("sent").len(), 1);
+    assert!(notified(&chat, &answer.id).is_some());
+    assert_eq!(notified(&chat, &again.0.id), None);
     assert_eq!(
         chat.record("missing", "api-2", "q", "a").unwrap_err(),
         ErrorKey::ChatSessionNotFound
@@ -2046,10 +1982,7 @@ async fn alert_count(app: &Router, hidden: bool) -> usize {
 
 #[tokio::test]
 async fn alerts_follow_the_caller_grant() {
-    let chat = alerting_chat(
-        ScriptedTurns::with(vec![]),
-        Arc::new(RecordingPush::default()),
-    );
+    let chat = alerting_chat(ScriptedTurns::with(vec![]));
     let alerts: Router = super::alerts_router(Arc::clone(&chat));
     call(&alerts, "POST", "/v1/chat/alerts", Some(webhook("firing"))).await;
     let app: Router = super::router(Arc::clone(&chat));
@@ -2120,9 +2053,8 @@ async fn only_announced_messages_carry_a_notify_version() {
         .post_card(DEFAULT_SESSION, "Build", &card, true)
         .expect("loud");
     let pressed = chat.update_card(&loud.id, None, &card).expect("pressed");
-    let notified = |id: &str| chat.store.notify_version(id).expect("read");
-    assert_eq!(notified(&quiet.id), None);
-    assert_eq!(notified(&loud.id), Some(loud.version));
+    assert_eq!(notified(&chat, &quiet.id), None);
+    assert_eq!(notified(&chat, &loud.id), Some(loud.version));
     assert!(pressed.version > loud.version);
 }
 
@@ -2155,10 +2087,7 @@ fn alert_times_use_the_system_zone_by_default() {
 
 #[tokio::test]
 async fn session_previews_follow_the_caller_grant() {
-    let chat = alerting_chat(
-        ScriptedTurns::with(vec![]),
-        Arc::new(RecordingPush::default()),
-    );
+    let chat = alerting_chat(ScriptedTurns::with(vec![]));
     let alerts: Router = super::alerts_router(Arc::clone(&chat));
     call(&alerts, "POST", "/v1/chat/alerts", Some(webhook("firing"))).await;
     let app: Router = super::router(Arc::clone(&chat));
@@ -2277,6 +2206,25 @@ async fn following_a_reply_ends_when_its_chat_is_deleted() {
         outcome.expect("the follower ends"),
         Err(ErrorKey::ChatInterrupted)
     );
+}
+
+#[tokio::test]
+async fn following_a_settled_reply_does_not_wait_for_another_event() {
+    let turns = ScriptedTurns::with(vec![vec![TurnEvent::Completed("Привет".to_owned())]]);
+    let chat = chat_with(Arc::new(Store::in_memory().expect("store")), turns);
+    let sent = chat.send(&request("c-1", "hi", None)).expect("send");
+    settled(&chat, &sent.reply.id).await;
+    let events = chat.subscribe();
+    chat.create_session(&super::model::CreateSession::default())
+        .expect("an unrelated event");
+    let reply = tokio::time::timeout(
+        Duration::from_secs(2),
+        chat.follow(events, &sent.reply.id, |_| {}),
+    )
+    .await
+    .expect("the follower ends")
+    .expect("reply");
+    assert_eq!(reply.text, "Привет");
 }
 
 #[tokio::test]

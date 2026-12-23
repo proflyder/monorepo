@@ -44,7 +44,7 @@ data class PagedState<T : Keyed>(
 }
 
 sealed interface PagingAction {
-    data class Refresh(val mode: RefreshMode) : PagingAction
+    data object Refresh : PagingAction
     data object Reload : PagingAction
     data object LoadMore : PagingAction
     data object Retry : PagingAction
@@ -61,7 +61,7 @@ data class PagingTransition<T : Keyed>(val state: PagedState<T>, val effect: Pag
 class PagingReducer(private val pageSize: Int = DEFAULT_PAGE_SIZE) {
     fun <T : Keyed> start(state: PagedState<T>, action: PagingAction, next: String?): PagingTransition<T> =
         when (action) {
-            is PagingAction.Refresh -> refresh(state)
+            PagingAction.Refresh -> refresh(state)
             PagingAction.Reload -> reload(state)
             PagingAction.LoadMore -> loadMore(state, next)
             PagingAction.Retry -> retry(state, next)
@@ -174,7 +174,7 @@ class PagedList<T : Keyed>(
     }
 
     private fun enqueueLocked(action: PagingAction) {
-        if (action is PagingAction.Refresh || (action == PagingAction.Reload && queued == null)) queued = action
+        if (action == PagingAction.Refresh || (action == PagingAction.Reload && queued == null)) queued = action
     }
 
     private suspend fun loadUntilCurrent(first: PagingEffect.Load) {

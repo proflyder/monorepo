@@ -68,8 +68,7 @@ service token.
 Consumers of the legacy app token («Мама») that stay as they are: HA
 `secrets.yaml` `scheduler_bearer` (`rest_command.scheduler_rpc`, app RPC only),
 old APKs, `secrets/home/scheduler.token` and the fnox profile `ingress`, the
-scenario seed and manual e2e. `ha-control -healthcheck` calls `/v1/catalog`
-with the legacy token (`CONTROL_TOKEN`).
+scenario seed and manual e2e.
 
 ## secrets-gateway first enable
 
@@ -299,7 +298,8 @@ once (`hassio.addon_restart`, `addon: d5369777_music_assistant`), not HA.
 
 ### Pulsar release and deploy
 
-Full procedure: `projects/station/pulsar/RICARDO.md`; versioning: decision 60.
+This is the full procedure; versioning: decision 60, update source:
+`projects/station/pulsar/RICARDO.md`.
 
 1. A normal PR, squash after a green `ci-ok`; never edit `VERSION` by hand. The
    PR only builds; the merge builds again and publishes

@@ -34,6 +34,7 @@ export class Unit {
         compileDirs: [],
         pythonDeployTool: false,
         jsTests: [],
+        jsTypecheck: "",
         nativeWorkdir: "",
         nativeKind: "script",
         nativePublish: true,
@@ -147,6 +148,7 @@ export function normalizeConfig(data, label = "units") {
       compileDirs: list(python.compile),
       pythonDeployTool: Boolean(python.deploy_tool),
       jsTests: list(js.tests),
+      jsTypecheck: String(js.typecheck ?? ""),
       nativeWorkdir: String(native.workdir ?? ""),
       nativeKind: String(native.kind ?? "script"),
       nativePublish: native.publish !== false,
@@ -2135,11 +2137,12 @@ export function jsonDumps(value) {
 }
 
 export function nativePublishSelected(unit, changed, everything = false) {
-  if (!unit.nativePublish || everything) {
-    return unit.nativePublish;
-  }
+  return unit.nativePublish && nativeOwnChange(unit, changed, everything);
+}
+
+export function nativeOwnChange(unit, changed, everything = false) {
   const releasePaths = unit.nativePublishWhen.length ? unit.nativePublishWhen : unit.paths;
-  return changed.some((item) => pathMatches(item, releasePaths));
+  return everything || changed.some((item) => pathMatches(item, releasePaths));
 }
 
 export function androidUniverse(config) {
@@ -2228,21 +2231,18 @@ export function matrixEntries(route_, config) {
     id: unit.id,
     tests: space(unit.jsTests),
   }));
+  const nativeChange = [route_.releaseChanged ?? route_.changed, route_.everything];
   const native = route_.routes.native.units.map((unit) => ({
     id: unit.id,
     kind: unit.nativeKind,
-    publish: nativePublishSelected(
-      unit,
-      route_.releaseChanged ?? route_.changed,
-      route_.everything,
-    ),
+    publish: nativePublishSelected(unit, ...nativeChange),
     publish_script: unit.nativePublishScript,
     publish_attest_glob: unit.nativePublishAttestGlob,
     publish_repository: unit.nativePublishRepository,
     workdir: unit.nativeWorkdir,
     build: unit.nativeBuild,
     test: unit.nativeTest,
-    macos_test: unit.nativeMacosTest,
+    macos_test: nativeOwnChange(unit, ...nativeChange) ? unit.nativeMacosTest : "",
     artifacts: space(unit.nativeArtifacts),
     checksums: unit.nativeChecksums,
   }));

@@ -90,9 +90,10 @@ the IP for a while.
 
 ## Client certificates
 
-CA: RSA 4096, 10 years. The CA key lives only on the workstation in
-`secrets/home/vpn/client-ca/`; the CT has only `client-ca.pem` and
-`client-ca.crl`. Client certificate: RSA 2048, 2 years, clientAuth,
+CA: RSA 4096, 10 years. The CA directory is stored in OpenBao as an archive
+(`infra/vpn/client-ca`); `secrets/home/vpn/client-ca/` is its working copy.
+`issue` and `revoke` change the directory, so write it back to OpenBao
+afterwards. The CT has only `client-ca.pem` and `client-ca.crl`. Client certificate: RSA 2048, 2 years, clientAuth,
 CN = user, OU = groups. In ocserv 1.3 a certificate works only as the primary
 method (`auth = "certificate"`); password + TOTP is `enable-auth` for clients
 without one.
@@ -110,9 +111,8 @@ the CRL on the CT, runs `ocserv --test-config` and reloads. Repeat it with `--pv
 if the push failed or `--pve` was missing: an already revoked certificate is
 pushed again. Rotation: `issue --force` keeps the old certificate valid and
 prints its serial; install the new `.p12` on the device, then `revoke` that
-serial with `--pve`. CI certificates:
-`issue ci --device pulsar --groups ci` and `issue ci --device android --groups
-ci` (also in OpenBao `secret/infra/vpn/clients/*`, see `docs/SECRETS.md`).
+serial with `--pve`. CI certificate: `issue ci --device android --groups ci`
+(also in OpenBao `secret/infra/vpn/clients/*`, see `docs/SECRETS.md`).
 
 Cisco Secure Client: Diagnostics, Certificate Management, Import `.p12`; set
 the group (`lan`/`full`) in the profile once.

@@ -419,7 +419,6 @@ fn instance_chat() -> Arc<home_chat::Chat> {
         turns: Arc::new(NoTurns),
         media: None,
         stt: None,
-        push: None,
         notify: home_chat::Notify::default(),
         speaker: None,
         alerts: None,

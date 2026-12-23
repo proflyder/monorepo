@@ -3,12 +3,8 @@ package dev.proflyder.home.feature.vpn.data
 import dev.proflyder.home.core.settings.SealedEntry
 import dev.proflyder.home.core.settings.SealedPreferences
 import dev.proflyder.home.core.settings.TokenCipher
-import dev.zacsweers.metro.AppScope
-import dev.zacsweers.metro.ContributesIntoSet
 import dev.zacsweers.metro.Inject
-import dev.zacsweers.metro.binding
 
-@ContributesIntoSet(AppScope::class, binding = binding<SealedPreferences>())
 @Inject
 internal class VpnSealedPreferences(box: VpnSecretBox) : SealedPreferences {
     override val cipher: TokenCipher = box.cipher

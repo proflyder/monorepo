@@ -16,10 +16,10 @@ import dev.proflyder.home.core.presentation.showNotice
 import dev.proflyder.home.core.presentation.EditorStatus
 import dev.proflyder.home.core.ui.injectedViewModels
 import dev.proflyder.home.core.ui.ContentInsets
+import dev.proflyder.home.core.ui.DatePickerHost
+import dev.proflyder.home.core.ui.TimePickerHost
 import dev.proflyder.home.core.ui.pinAboveKeyboard
 import dev.proflyder.home.core.ui.setVisible
-import dev.proflyder.home.core.ui.showDatePicker
-import dev.proflyder.home.core.ui.showTimePicker
 import dev.proflyder.home.core.ui.userMessage
 import dev.proflyder.home.feature.alarms.ALARM_QUICK_OFFSETS_MINUTES
 import dev.proflyder.home.feature.alarms.impl.R
@@ -41,7 +41,13 @@ internal class AlarmEditorFragment :
 
     private val route: AlarmEditorDestination? by destination(AlarmEditorDestination)
 
+    private lateinit var timePicker: TimePickerHost
+
+    private lateinit var datePicker: DatePickerHost
+
     override fun onScreenCreate(savedInstanceState: Bundle?) {
+        timePicker = TimePickerHost(childFragmentManager, "alarm_time") { hour, minute -> dispatch(AlarmEditorIntent.SetTime(hour, minute)) }
+        datePicker = DatePickerHost(childFragmentManager, "alarm_date") { dispatch(AlarmEditorIntent.SetDate(it)) }
         onResult(AlarmRepeatChosen) { AlarmEditorIntent.SetRepeat(it.repeat, it.days) }
         attach(actions, AlarmPrompts(this, actions::dispatch)::show)
     }
@@ -108,12 +114,8 @@ internal class AlarmEditorFragment :
 
     override fun onEvent(event: AlarmEditorEvent) {
         when (event) {
-            is AlarmEditorEvent.PickTime -> childFragmentManager.showTimePicker(event.hour, event.minute) { h, m ->
-                dispatch(AlarmEditorIntent.SetTime(h, m))
-            }
-            is AlarmEditorEvent.PickDate -> childFragmentManager.showDatePicker(event.selected, LocalDate.now()) {
-                dispatch(AlarmEditorIntent.SetDate(it))
-            }
+            is AlarmEditorEvent.PickTime -> timePicker.show(event.hour, event.minute)
+            is AlarmEditorEvent.PickDate -> datePicker.show(event.selected, LocalDate.now())
             is AlarmEditorEvent.PickRepeat -> openRepeatSheet(event.repeat, event.days)
             is AlarmEditorEvent.Completed -> complete(event.notice, event.countdown)
             is AlarmEditorEvent.OpenRoute -> navigate(event.route)

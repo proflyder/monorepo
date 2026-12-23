@@ -1,6 +1,6 @@
 # AND3. Android: alarms, control
 
-Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` or `db64ffd4`; line numbers move, check them first.
+Status: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` or `db64ffd4`; line numbers move, check them first.
 
 Paths starting with `alarms/`, `reminders/`, `timers/`, `control/` or `system/` are relative to `projects/mobile/android/features/`, and `…` stands for `src/main/kotlin/dev/proflyder/home/feature`. Scheduler paths are relative to `solutions/scheduler/crates/scheduler/src/`.
 

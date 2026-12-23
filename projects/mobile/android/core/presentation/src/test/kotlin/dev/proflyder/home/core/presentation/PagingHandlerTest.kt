@@ -4,7 +4,6 @@ import dev.proflyder.home.core.data.Page
 import dev.proflyder.home.core.data.PageRequest
 import dev.proflyder.home.core.data.PagedList
 import dev.proflyder.home.core.data.PagedSource
-import dev.proflyder.home.core.data.RefreshMode
 import dev.proflyder.home.core.model.Keyed
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
@@ -22,7 +21,7 @@ class PagingHandlerTest {
     fun pagingIntentsAreRoutedToTheList() = runTest {
         val handler = handler()
 
-        handler.dispatch(PagingIntent.Refresh(RefreshMode.HARD))
+        handler.dispatch(PagingIntent.Refresh)
         advanceUntilIdle()
 
         assertEquals(listOf("a", "b"), handler.state.value.items.map { it.key })
@@ -36,7 +35,7 @@ class PagingHandlerTest {
         )
         val handler = handler(source)
 
-        handler.dispatch(PagingIntent.Refresh(RefreshMode.HARD))
+        handler.dispatch(PagingIntent.Refresh)
         advanceUntilIdle()
         handler.dispatch(PagingIntent.Retry)
         advanceUntilIdle()
@@ -47,7 +46,7 @@ class PagingHandlerTest {
     @Test
     fun listItemRemoveAndUndoShareTheSameUndoWindow() = runTest {
         val handler = handler()
-        handler.dispatch(PagingIntent.Refresh(RefreshMode.HARD))
+        handler.dispatch(PagingIntent.Refresh)
         advanceUntilIdle()
 
         handler.dispatch(ListItemIntent.Remove("a"))

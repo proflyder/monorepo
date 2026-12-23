@@ -35,6 +35,20 @@ test("shell: $#, ${x#y}, quotes, heredocs and URLs are code", () => {
   assert.deepEqual(texts("a.sh", source), ["# real", "# tail"]);
 });
 
+test("shell: a here-string does not start a heredoc", () => {
+  assert.deepEqual(texts("a.sh", 'read -r a <<< "$x"\ncat <<<word\n# real\necho a # tail\n'), ["# real", "# tail"]);
+});
+
+test("yaml: an indented heredoc in a run block ends at its terminator", () => {
+  const source =
+    "steps:\n  - run: |\n      cat <<EOF\n      # data\n      EOF\n\n      echo a # tail\n      if b; then\n        # nested\n        c\n      fi\n";
+  assert.deepEqual(texts("w.yml", source), ["# tail", "# nested"]);
+  assert.equal(
+    stripComments(source, findComments("w.yml", source)),
+    "steps:\n  - run: |\n      cat <<EOF\n      # data\n      EOF\n\n      echo a\n      if b; then\n        c\n      fi\n",
+  );
+});
+
 test("yaml: quoted hashes, block scalars, embedded run scripts", () => {
   const source = 'a: "x # y"\nb: \'it\'\'s # z\'\nc: v#w\nd: it\'s # c1\nrun: |\n  echo "#" # c2\n  # c3\ndata: |\n  # literal\n';
   assert.deepEqual(texts("w.yml", source), ["# c1", "# c2", "# c3"]);

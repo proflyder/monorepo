@@ -55,9 +55,7 @@ data class Schedule(
     val payloadJson: String = "",
     val activeOccurrenceUnix: Long = 0,
     val activeUntilUnix: Long = 0,
-) {
-    val isSnoozed: Boolean get() = snoozeUntilUnix > 0
-}
+)
 
 data class Timer(
     val id: String,

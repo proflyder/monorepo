@@ -128,6 +128,9 @@
     <string name="scenarios_action_turn_off">Turn off</string>
     <string name="scenarios_action_set">Set</string>
     <string name="scenarios_action_speak">Speak</string>
+    <string name="scenarios_action_press">Press</string>
+    <string name="scenarios_action_mute">Mute</string>
+    <string name="scenarios_action_unmute">Unmute</string>
 
     <string-array name="scenarios_day_short">
         <item>@string/scenarios_day_mon</item>

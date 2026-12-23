@@ -37,7 +37,7 @@ tokens are never returned or logged; responses carry only counters.
 
 | Method | Purpose |
 |---|---|
-| `POST /v1/push/find` `{reason?, deviceId?}` | high-priority data-only message: the app rings loudly (`USAGE_ALARM`, bypasses DND, full-screen intent) until the found button or 60 s |
+| `POST /v1/push/find` `{reason?, deviceId?}` | high-priority data-only message with a TTL of 60 s, so an offline phone does not start ringing later: the app rings loudly (`USAGE_ALARM`, bypasses DND, full-screen intent) until the found button or 60 s |
 | `POST /v1/push/notify` `{title, body, deepLink?, data?, deviceId?, module?}` | plain notification (data-only): title, text, deep link and up to 8 `data` pairs (key up to 32, value up to 256 chars; reserved `type`, `title`, `body`, `notificationId`, `deepLink`, `module`); the app draws it in channel `home_notifications` in the theme colour |
 | `POST /v1/push/sync` `{entity, op, id?, originDeviceId?, targetDeviceId?}` | silent data-only message at normal priority: an entity changed, the app fetches it ([details](../../projects/home/kubernetes/phone-push/README.md)) |
 | `GET /v1/push/devices` | ids, names and platforms of registered phones, **no tokens**; the gateway matches names against them |

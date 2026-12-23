@@ -4,7 +4,6 @@ README.md  doc quoting functional Russian (wake word, token name, spoken refusal
 artifacts/wakeword/ricardo-v1/ricardo.yaml  wake-word name and grammar for the on-device model
 artifacts/wakeword/ricardo-v1/ru_ricardo_mww.json  wake-word name and grammar for the on-device model
 docs/ARCHITECTURE.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
-docs/AUDIT.md  doc quoting functional Russian (voice phrases, button and message texts), glossed in English
 docs/DECISIONS.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
 docs/OPERATIONS.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
 docs/PENDING.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English

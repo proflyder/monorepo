@@ -1,17 +1,10 @@
 # AND5. Android: app, music, calls, push
 
-Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` or `db64ffd4`; line numbers move, check them first.
+Status: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` or `db64ffd4`; line numbers move, check them first.
 
 Audited at `ec2d00fc`. Paths are shortened: `A/` is `projects/mobile/android/`, `K/` is
 `packages/kotlin/core/src/main/kotlin/dev/proflyder/home/core/`. For Kotlin files under `A/` the
 source root and package directories are left out; every file name is unique in the module.
-
-## AND5-10. The app does not resynchronise a call after the watch stream reconnects
-
-- P3, bug, size M
-- Where: `A/core/network/impl ConnectIntercomClient.kt` (`watch`), `A/features/call/impl CallManager.kt:59`
-- Problem: the server does not replay events, and it ends a call when an endpoint's last watch stream closes. The client reconnects silently and never reads the call state, so after a short network drop while ringing it shows "Ringing" until the 60 s watchdog, although the server ended the call.
-- Fix: call `GetCall` for the current call id after each reconnect and apply the result. `IntercomClient` in `A/core/network` has neither `GetCall` nor a sign that the stream reconnected, so start there: add both, then handle the event in `CallManager.onWatchEvent`. M
 
 ## AND5-21. One-off data cleanups still run on every start
 

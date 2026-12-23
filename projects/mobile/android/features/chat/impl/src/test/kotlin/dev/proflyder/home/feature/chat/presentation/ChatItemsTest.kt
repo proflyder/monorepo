@@ -76,10 +76,23 @@ class ChatItemsTest {
         assertEquals(ChatLink("s_1", null, "work"), ChatRoute.parse(ChatRoute.session("s_1", "work")))
         assertEquals(null, ChatRoute.parse("chat"))
         ChatFocus.request(ChatLink("s_1", "m_7"))
-        assertEquals(null, ChatFocus.peek("s_2"))
-        assertEquals("m_7", ChatFocus.peek("s_1"))
+        assertEquals(null, ChatFocus.peek("s_2", null))
+        assertEquals("m_7", ChatFocus.peek("s_1", null))
         ChatFocus.clear()
-        assertEquals(null, ChatFocus.peek("s_1"))
+        assertEquals(null, ChatFocus.peek("s_1", null))
+    }
+
+    @Test
+    fun theSameSessionOfAnotherAssistantIsNotFocused() {
+        ChatFocus.setVisibleSession("s_1", "work")
+        assertTrue(ChatFocus.isShowing(ChatLink("s_1", null, "work")))
+        assertTrue(ChatFocus.isShowing(ChatLink("s_1", null)))
+        assertEquals(false, ChatFocus.isShowing(ChatLink("s_1", null, "personal")))
+        ChatFocus.clearVisibleSession()
+        ChatFocus.request(ChatLink("s_1", "m_7", "personal"))
+        assertEquals(null, ChatFocus.peek("s_1", "work"))
+        assertEquals("m_7", ChatFocus.peek("s_1", "personal"))
+        ChatFocus.clear()
     }
 
     @Test

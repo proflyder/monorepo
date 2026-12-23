@@ -1,6 +1,6 @@
 # STA2. Station protocols and radio
 
-Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` or `db64ffd4`; line numbers move, check them first.
+Status: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` or `db64ffd4`; line numbers move, check them first.
 
 Audited at `origin/develop` = `ec2d00fc`. Paths starting with `crates/` are under `projects/station/pulsar/satellite/`; `docs/`, `README.md` and `radio/` without a prefix are under `projects/station/pulsar/`.
 

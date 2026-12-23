@@ -8,8 +8,8 @@ contract: `projects/station/pulsar/RICARDO.md`.
 
 - On-device microWakeWord. Since 2026-12-18 the active model is v33
   (`v33-w192-kd-s7-20261218`, SHA256 `d7161445…e2d481c65`), one w192 network
-  distilled from v32, threshold `0.90`, window `8`; see "One model instead of
-  the ensemble". Before it: the v32 ensemble (`v32-ens-v28-s1-20261218`, SHA256
+  distilled from v32, threshold `0.90`, window `8`; see "What works and
+  why". Before it: the v32 ensemble (`v32-ens-v28-s1-20261218`, SHA256
   `5a229186…3f376626c3`, `0.88`/`8`), a stopgap, and v28
   (`v28-station-scratch-sel14-20261112`, SHA256 `a039ed2d…e05efb6e`), `0.9`/`10`.
   Pulsar pre-roll is `PrerollRule::Fixed(8)`.

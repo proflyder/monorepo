@@ -826,8 +826,7 @@ badges are selectors in `render`.
 - Time and date pickers: a screen creates a `TimePickerHost` or
   `DatePickerHost` (`core/ui`) in `onScreenCreate` with its own tag. The host
   finds a picker the fragment manager restored after a recreation and listens
-  to it again; a picker opened with the one-shot `showTimePicker` /
-  `showDatePicker` loses its result there.
+  to it again.
 - Scenario form dialogs edit a form that is part of the editor state (draft,
   validation, process death), so they share the host editor's ViewModel through
   `hostScreenViewModels()` instead of returning a result.

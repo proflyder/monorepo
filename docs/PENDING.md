@@ -10,16 +10,12 @@ improvements; P3 is acceptance and new work.
       verifies that new scripts and rest commands appear. After the next merge
       that adds a script, check that it works without a manual `script.reload`.
 
-- [ ] **Remove the unused station deploy access.** `station-updater` replaced it
-      (decision 77). Owner, in this order: check that the HA token in
-      `ci/deploy-station` differs from the one in
-      `k8s/home-assistant/station-updater` (else issue a new one first); revoke
-      the certificate `ci-pulsar` with `vpncerts.py revoke … --pve …`; delete the
-      OpenBao role `deploy-station`, policy `ci-station` and path
-      `ci/deploy-station`; delete the GitHub Environment `Station` and
-      `infra/ci/github-environment`, `infra/vpn/clients/ci-pulsar`. Then remove
-      the role and policy from `openbao/configure.py` and the rows from
-      `SECRETS.md` and `SECURITY.md`.
+- [ ] **Fields that only the old `helm` manager owns.** Flux does not remove
+      them. A stale `spec.configMaps` kept Alertmanager from starting after a
+      restart on 2026-12-24 and was removed by hand. Next: list the managed
+      fields of the objects that were installed with `helm` before Flux and
+      remove what the charts no longer set. Only the heartbeat reports an
+      Alertmanager that does not start.
 
 ## P2: infrastructure checks and improvements
 
@@ -63,6 +59,23 @@ improvements; P3 is acceptance and new work.
       (`solutions/bulb/engine/README.md`, macOS signing), reinstall, and check
       that the permission survives the next reinstall.
 
+- [ ] **Volume claim `secrets-gateway-state`.** Nothing mounts it any more.
+      Owner: delete it in the cluster by hand.
+- [ ] **Rest of the audit.** Open findings are in [`AUDIT.md`](AUDIT.md). Three
+      wait for a decision by the owner: SRV2-12, AND3-19, AND5-21. APP2-06
+      (alert rules) and APP1-15 (GPU tests) can be done at any time.
+- [ ] **With the next change under `platform/deploy*`.** Such a change releases
+      every service image, so these wait for one: CI1-24, and `CURRENCY_WEBHOOK_URL`,
+      which `platform/deploy-rs/src/render.rs` renders and nobody reads.
+- [ ] **With the next Pulsar change.** Each merge there is a release, so these
+      wait: CI1-04, STA2-10, and `RICARDO.md`, which still describes the removed
+      `deploy-station` job.
+- [ ] **bb-home-dispatcher.** Status rows have no `idempotencyKey`, and a worker
+      start that was interrupted is marked as failed.
+- [ ] **Scheduler order and bulk enable.** Commands due in the same second run in
+      the order of their ID hash. Enabling many alarms at once is rejected when
+      one of them is in the past.
+
 ## P3: acceptance and new work
 
 ### Android: VPN home
@@ -91,6 +104,15 @@ improvements; P3 is acceptance and new work.
       `voice-proxy` before the answer; a finished agent answer may be announced
       twice if the HA call times out after it ran. Next: a request ID from HA
       to the chat store, if `voice_route` logs ever show a repeat.
+- [ ] **Home Assistant announcements during a call.** They play over the call.
+      Next: decide whether to hold them until the call ends.
+- [ ] **Intercom: lost client.** The server can take up to about 15 minutes to
+      notice a client that vanished without closing its stream.
+- [ ] **BLE gateway: raw Wi-Fi key.** A key of 64 hex digits is written in quotes,
+      so it is read as a passphrase. Write it without quotes.
+- [ ] **Timers and resume on the station.** A paused timer can stay on the clock
+      after a reconnect (STA4-08). A refused resume is only logged, and the end
+      of a Sendspin queue counts as a pause (STA4-13).
 - [ ] **Ducking at the wake word: live check.** With `nearest_answers` on, music
       now ducks when the claim starts. The setting is on on the home speaker: say
       the wake word over music and listen for the duck. The restore after a lost
@@ -236,6 +258,9 @@ Each stage is its own PR with its own checks; software facts are in
       release `1.4.62` (DLL `HomeKompLogon.dll`) is in GHCR. Next (owner):
       install per `solutions/windows-logon-provider/README.md` and check logon
       and unlock with a pass.
+- [ ] **Logon provider: abandoned requests.** The provider should withdraw a
+      request it no longer waits for. This needs a DLL change and a check on
+      Windows.
 - [ ] **Station loses the LAN after a reboot.** The router is online, but
       ARP/ADB/ESPHome are unreachable and BLE Wi-Fi times out; a cold power
       cycle fixes it. Next: collect read-only diagnostics

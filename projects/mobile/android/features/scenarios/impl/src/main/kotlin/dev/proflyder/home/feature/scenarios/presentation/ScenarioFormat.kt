@@ -2,6 +2,7 @@ package dev.proflyder.home.feature.scenarios.presentation
 
 import android.content.Context
 import dev.proflyder.home.core.designsystem.joinMeta
+import dev.proflyder.home.core.model.ControlAction
 import dev.proflyder.home.core.model.ControlEntry
 import dev.proflyder.home.core.model.Scenario
 import dev.proflyder.home.core.model.ScenarioCondition
@@ -140,13 +141,16 @@ internal object ScenarioFormat {
         entry.secondaryName?.takeIf { it != title }?.let { parts += it }
     }
 
-    fun actionLabel(context: Context, action: String): String = when (action) {
-        "run" -> context.getString(R.string.scenarios_action_run)
-        "turn_on" -> context.getString(R.string.scenarios_action_turn_on)
-        "turn_off" -> context.getString(R.string.scenarios_action_turn_off)
-        "set" -> context.getString(R.string.scenarios_action_set)
-        "speak" -> context.getString(R.string.scenarios_action_speak)
-        else -> action
+    fun actionLabel(context: Context, action: String): String = when (ControlAction.fromWire(action)) {
+        ControlAction.RUN -> context.getString(R.string.scenarios_action_run)
+        ControlAction.TURN_ON -> context.getString(R.string.scenarios_action_turn_on)
+        ControlAction.TURN_OFF -> context.getString(R.string.scenarios_action_turn_off)
+        ControlAction.SET -> context.getString(R.string.scenarios_action_set)
+        ControlAction.PRESS -> context.getString(R.string.scenarios_action_press)
+        ControlAction.SPEAK -> context.getString(R.string.scenarios_action_speak)
+        ControlAction.MUTE -> context.getString(R.string.scenarios_action_mute)
+        ControlAction.UNMUTE -> context.getString(R.string.scenarios_action_unmute)
+        null -> action
     }
 
     fun dayNames(context: Context, days: List<Int>): String {

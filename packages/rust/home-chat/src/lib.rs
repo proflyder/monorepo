@@ -39,13 +39,12 @@ use model::{
 use serde_json::{Value, json};
 use store::{NewTurn, Scope, Store, StoreError, Update};
 use stt::SpeechToText;
-use turn::{ChatPush, Turn, TurnApi, TurnEvent};
+use turn::{Turn, TurnApi, TurnEvent};
 
 pub const PERSIST_EVERY: Duration = Duration::from_secs(2);
 pub const KEEPALIVE: Duration = Duration::from_secs(15);
 pub const SNAPSHOT_LIMIT: usize = 500;
 pub const QUOTE_FOR_MODEL_CHARS: usize = 1500;
-pub const DEFAULT_ASSISTANT_TITLE: &str = "Рикардо";
 pub const APP_SESSION_PREFIX: &str = "app_";
 const EVENTS_CAPACITY: usize = 512;
 const UNUSED_MEDIA_MS: i64 = 24 * 60 * 60 * 1000;
@@ -82,7 +81,6 @@ pub struct Options {
     pub turns: Arc<dyn TurnApi>,
     pub media: Option<Arc<MediaStore>>,
     pub stt: Option<Arc<dyn SpeechToText>>,
-    pub push: Option<Arc<dyn ChatPush>>,
     pub notify: Notify,
     pub speaker: Option<SystemSession>,
     pub alerts: Option<SystemSession>,
@@ -98,14 +96,12 @@ pub struct SystemSession {
 
 #[derive(Debug, Clone)]
 pub struct Notify {
-    pub assistant_title: String,
     pub zone: jiff::tz::TimeZone,
 }
 
 impl Default for Notify {
     fn default() -> Self {
         Self {
-            assistant_title: DEFAULT_ASSISTANT_TITLE.to_owned(),
             zone: jiff::tz::TimeZone::system(),
         }
     }
@@ -114,7 +110,6 @@ impl Default for Notify {
 pub struct Chat {
     default_session: String,
     running: Mutex<HashMap<String, Arc<Signal>>>,
-    push: Option<Arc<dyn ChatPush>>,
     notify: Notify,
     store: Arc<Store>,
     turns: Arc<dyn TurnApi>,
@@ -167,7 +162,6 @@ impl Chat {
             turns: options.turns,
             media: options.media,
             stt: options.stt,
-            push: options.push,
             notify: options.notify,
             now: options.now,
             new_id: options.new_id,
@@ -295,7 +289,7 @@ impl Chat {
             .store
             .insert_card(session, &(self.new_id)(), text, Some(card), (self.now)())
             .map_err(storage_key)?;
-        self.publish_posted(session, &message, notify);
+        self.publish_posted(&message, notify);
         Ok(message)
     }
 
@@ -331,7 +325,7 @@ impl Chat {
                 .set_suggestions(&posted.id, suggestions, (self.now)())
                 .map_err(storage_key)?,
         };
-        self.publish_posted(session, &message, notify);
+        self.publish_posted(&message, notify);
         Ok(message)
     }
 
@@ -350,19 +344,12 @@ impl Chat {
         self.post_suggested(session, text, &[], true)
     }
 
-    fn publish_posted(&self, session: &str, message: &Message, notify: bool) {
+    fn publish_posted(&self, message: &Message, notify: bool) {
         if !notify {
             self.publish(Event::Message(Box::new(message.clone())));
             return;
         }
-        let title = self
-            .store
-            .session(session)
-            .ok()
-            .flatten()
-            .and_then(|stored| stored.title)
-            .unwrap_or_else(|| self.notify.assistant_title.clone());
-        self.publish_notified(Module::Chat, &title, message);
+        self.publish_notified(message);
     }
 
     pub fn record(
@@ -447,7 +434,7 @@ impl Chat {
         };
         let reply = self.store.update(reply_id, &update).map_err(storage_key)?;
         if reply.status == Status::Done {
-            self.publish_notified(Module::Chat, &self.notify.assistant_title, &reply);
+            self.publish_notified(&reply);
         } else {
             self.publish(Event::Message(Box::new(reply.clone())));
         }
@@ -480,10 +467,11 @@ impl Chat {
         mut on_delta: impl FnMut(&str) + Send,
     ) -> Result<Message, ErrorKey> {
         let reply = self.message(reply_id)?;
-        if events.is_empty() && reply.status.is_final() {
-            return Ok(reply);
-        }
+        let settled = reply.status.is_final();
         loop {
+            if settled && events.is_empty() {
+                return Ok(reply);
+            }
             match events.recv().await {
                 Ok(Event::Delta(delta)) if delta.id == reply_id => on_delta(&delta.text),
                 Ok(Event::Message(message))
@@ -738,7 +726,7 @@ impl Chat {
         ) {
             Ok((message, created)) => {
                 if created && card.status == alerts::AlertStatus::Firing {
-                    self.publish_notified(Module::Alerts, &card.push_title(), &message);
+                    self.publish_notified(&message);
                 } else {
                     self.publish(Event::Message(Box::new(message)));
                 }
@@ -751,32 +739,11 @@ impl Chat {
         }
     }
 
-    fn publish_notified(&self, module: Module, title: &str, message: &Message) {
+    fn publish_notified(&self, message: &Message) {
         if let Err(error) = self.store.mark_notified(&message.id) {
             tracing::warn!(%error, "chat: notification not stored");
         }
         self.publish(Event::Message(Box::new(message.clone())));
-        self.push_message(module, title, message);
-    }
-
-    fn push_message(&self, module: Module, title: &str, message: &Message) {
-        let Some(push) = self.push.clone() else {
-            return;
-        };
-        let title = preview::plain_preview(title);
-        let body = preview::push_body(message);
-        if body.is_empty() {
-            return;
-        }
-        let link = format!(
-            "home://chat/session/{}/message/{}",
-            message.session_id, message.id
-        );
-        tokio::spawn(async move {
-            if let Err(error) = push.notify_module(module, &title, &body, Some(&link)).await {
-                tracing::warn!(%error, "chat: push failed");
-            }
-        });
     }
 
     fn resolve(&self, ids: &[String]) -> Result<Vec<Attachment>, ErrorKey> {
@@ -1144,7 +1111,7 @@ impl Chat {
                 };
                 match self.store.update(reply_id, &update) {
                     Ok(reply) => {
-                        self.publish_notified(Module::Chat, &self.notify.assistant_title, &reply);
+                        self.publish_notified(&reply);
                     }
                     Err(error) => tracing::warn!(%error, "chat: update failed"),
                 }

@@ -52,8 +52,8 @@ decision changes, update this file and `STATE.md`.
     unattended reboots; the owner accepted the risk, no external KMS/HSM/TPM.
     The key is not in snapshots and is stored offsite separately. Humans use
     `userpass` with TOTP and an `admin` policy without `sys/seal`/`raw`/`rekey`;
-    CI uses GitHub OIDC only for the station (`deploy-station`, TTL at most
-    15 minutes) and Android; pods use Kubernetes auth (`secret/k8s/*`). The
+    CI uses GitHub OIDC only for Android (TTL at most 15 minutes); pods use
+    Kubernetes auth (`secret/k8s/*`). The
     root token is revoked; recovery keys are offline.
 19. **Git: PRs only, squash, `ci-ok`.** A merge runs `deploy-home` (build and
     publish versions) and Flux applies. Rollback is a revert of the PR, never

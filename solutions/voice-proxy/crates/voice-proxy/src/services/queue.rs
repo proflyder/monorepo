@@ -1,10 +1,9 @@
-use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use home_proto::v1::{AckOutcome as ProtoOutcome, EnqueueTaskRequest, ListDueEventsRequest};
+use home_proto::v1::EnqueueTaskRequest;
 use home_proto::{SchedulerClient, SchedulerError};
-use home_worker::{Ack, AckOutcome, Event, Handler, LeaseRequest, Outcome, Queue, QueueError};
+use home_worker::{Ack, Event, Handler, LeaseRequest, Outcome, Queue, QueueError, Release};
 
 use super::{HaAnnouncer, ProfileReader, TokenProvider};
 use crate::domain::announce::with_stale_prefix;
@@ -194,43 +193,23 @@ impl SchedulerQueue {
     pub fn new(access: Arc<SchedulerAccess>) -> Self {
         Self { access }
     }
+
+    fn inner(&self) -> Result<home_worker::SchedulerQueue, QueueError> {
+        Ok(home_worker::SchedulerQueue::new(self.access.client()?))
+    }
 }
 
 impl Queue for SchedulerQueue {
-    fn lease(
-        &self,
-        request: LeaseRequest,
-    ) -> impl Future<Output = Result<Vec<Event>, QueueError>> + Send {
-        let access = Arc::clone(&self.access);
-        async move {
-            let client = access.client()?;
-            let events = client
-                .list_due_events(ListDueEventsRequest {
-                    consumer_id: request.consumer_id,
-                    lease_seconds: request.lease_seconds,
-                    limit: request.limit,
-                    queue: request.queue,
-                    ..Default::default()
-                })
-                .await?;
-            Ok(events.into_iter().map(Event::from).collect())
-        }
+    async fn lease(&self, request: LeaseRequest) -> Result<Vec<Event>, QueueError> {
+        self.inner()?.lease(request).await
     }
 
-    fn ack(&self, ack: Ack) -> impl Future<Output = Result<(), QueueError>> + Send {
-        let access = Arc::clone(&self.access);
-        async move {
-            let client = access.client()?;
-            let outcome = match ack.outcome {
-                AckOutcome::Delivered => ProtoOutcome::ACK_OUTCOME_DELIVERED,
-                AckOutcome::Failed => ProtoOutcome::ACK_OUTCOME_FAILED,
-                AckOutcome::Skipped => ProtoOutcome::ACK_OUTCOME_SKIPPED,
-            };
-            client
-                .ack_event(&ack.event_id, &ack.consumer_id, outcome, &ack.detail)
-                .await?;
-            Ok(())
-        }
+    async fn ack(&self, ack: Ack) -> Result<(), QueueError> {
+        self.inner()?.ack(ack).await
+    }
+
+    async fn release(&self, release: Release) -> Result<(), QueueError> {
+        self.inner()?.release(release).await
     }
 }
 
@@ -333,6 +312,10 @@ impl Queue for AnnouncementQueue {
     async fn ack(&self, ack: Ack) -> Result<(), QueueError> {
         self.queue.ack(ack).await
     }
+
+    async fn release(&self, release: Release) -> Result<(), QueueError> {
+        self.queue.release(release).await
+    }
 }
 
 pub struct AnnouncementHandler {
@@ -411,7 +394,7 @@ mod tests {
     use axum::extract::{Path, State};
     use axum::routing::{get, post};
     use axum::{Json, Router};
-    use home_worker::{Action, Event, Handler as _, Outcome, Queue as _, Source};
+    use home_worker::{Action, Event, Handler as _, Outcome, Queue as _, Release, Source};
     use serde_json::{Value, json};
 
     use super::{
@@ -543,6 +526,43 @@ mod tests {
 
         *satellite.lock().expect("lock") = "idle";
         assert!(leases.ready().await);
+    }
+
+    #[tokio::test]
+    async fn a_released_event_goes_back_to_the_scheduler() {
+        let released = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&released);
+        let app = Router::new().route(
+            "/home.v1.SchedulerService/ReleaseEvent",
+            post(move |Json(body): Json<Value>| {
+                seen.lock().expect("lock").push(body);
+                async { Json(json!({})) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("address"));
+        tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+        let access = SchedulerAccess::new(
+            &base,
+            Duration::from_secs(2),
+            Arc::new(|| "token".to_owned()),
+        );
+        SchedulerQueue::new(Arc::new(access))
+            .release(Release {
+                event_id: "event".to_owned(),
+                consumer_id: "consumer".to_owned(),
+                retry_after_seconds: 4,
+                not_started: false,
+            })
+            .await
+            .expect("release");
+        let released = released.lock().expect("lock").clone();
+        assert_eq!(released.len(), 1);
+        assert_eq!(released[0]["eventId"], "event");
+        assert_eq!(released[0]["consumerId"], "consumer");
+        assert_eq!(released[0]["retryAfterSeconds"], 4);
     }
 
     #[tokio::test]

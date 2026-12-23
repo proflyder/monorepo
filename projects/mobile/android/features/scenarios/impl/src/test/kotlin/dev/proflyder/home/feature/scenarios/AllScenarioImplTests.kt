@@ -10,6 +10,7 @@ import org.junit.runners.Suite
     ScenarioEditorViewModelTest::class,
     ScenarioEditorDraftCodecTest::class,
     ScenariosViewModelTest::class,
+    ScenarioActionLabelTest::class,
     VolumeFormScreenshotTest::class,
 )
 class AllScenarioImplTests

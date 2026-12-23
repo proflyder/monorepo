@@ -26,7 +26,7 @@ class PagedListTest {
         )
         val list = list(source)
 
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         advanceUntilIdle()
         list.dispatch(PagingAction.LoadMore)
         advanceUntilIdle()
@@ -45,7 +45,7 @@ class PagedListTest {
         )
         val list = list(source)
 
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         advanceUntilIdle()
         assertEquals(LoadState.Failed(RemoteFailure.Offline("offline")), list.state.value.refresh)
 
@@ -65,7 +65,7 @@ class PagedListTest {
             Outcome.Success(Page(listOf(Row("fresh")) + first.map { it.copy(read = true) }, "20")),
         )
         val list = list(source)
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         advanceUntilIdle()
         list.dispatch(PagingAction.LoadMore)
         advanceUntilIdle()
@@ -88,11 +88,11 @@ class PagedListTest {
             Outcome.Success(Page(emptyList(), null)),
         )
         val list = list(source)
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         advanceUntilIdle()
 
         list.dispatch(PagingAction.Reload)
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         list.dispatch(PagingAction.Reload)
         advanceUntilIdle()
 
@@ -109,7 +109,7 @@ class PagedListTest {
             Outcome.Success(Page(rows("fresh", "a"), "next")),
         )
         val list = list(source)
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         advanceUntilIdle()
 
         list.dispatch(PagingAction.LoadMore)
@@ -126,7 +126,7 @@ class PagedListTest {
             Outcome.Success(Page(rows("b", "c"), null)),
         )
         val list = list(source)
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         advanceUntilIdle()
 
         assertTrue(list.hide("b"))
@@ -143,7 +143,7 @@ class PagedListTest {
             Outcome.Success(Page(rows("a", "c"), null)),
         )
         val list = list(source)
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         advanceUntilIdle()
 
         list.drop("a")
@@ -158,7 +158,7 @@ class PagedListTest {
     fun aHiddenItemComesBackAtItsPlace() = runTest {
         val source = FakeSource(Outcome.Success(Page(rows("a", "b", "c"), null)))
         val list = list(source)
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         advanceUntilIdle()
 
         list.hide("b")
@@ -171,7 +171,7 @@ class PagedListTest {
     fun anOptimisticUpdateRollsBackOnlyItsOwnItem() = runTest {
         val source = FakeSource(Outcome.Success(Page(rows("a", "c"), null)))
         val list = list(source)
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         advanceUntilIdle()
         val gate = CompletableDeferred<Outcome<Unit>>()
 
@@ -196,7 +196,7 @@ class PagedListTest {
             Outcome.Success(Page(rows("b"), null)),
         )
         val list = list(source)
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         advanceUntilIdle()
         val gate = CompletableDeferred<Outcome<Unit>>()
 
@@ -220,7 +220,7 @@ class PagedListTest {
             Outcome.Success(Page(rows("c"), null)),
         )
         val list = list(source)
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         advanceUntilIdle()
         val gate = CompletableDeferred<Outcome<Unit>>()
 
@@ -243,7 +243,7 @@ class PagedListTest {
     fun aFailedRemoveRevealsTheItemAgain() = runTest {
         val source = FakeSource(Outcome.Success(Page(rows("a", "b"), null)))
         val list = list(source)
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         advanceUntilIdle()
 
         val result = list.commit(ListEdit.Remove("a"), { Outcome.Failure(RemoteFailure.Offline("offline")) })
@@ -259,7 +259,7 @@ class PagedListTest {
             Outcome.Success(Page(rows("b", "c"), null)),
         )
         val list = list(source)
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         advanceUntilIdle()
 
         val result = list.commit(ListEdit.Remove("a"), { Outcome.Success(Unit) })

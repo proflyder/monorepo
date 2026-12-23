@@ -2,11 +2,13 @@ package dev.proflyder.home.feature.vpn
 
 import dev.proflyder.home.core.network.RouteCondition
 import dev.proflyder.home.core.runtime.AppStartable
+import dev.proflyder.home.core.settings.SealedPreferences
 import dev.proflyder.home.feature.vpn.connect.AutoConnectCoordinator
 import dev.proflyder.home.feature.vpn.connect.VpnRouteCondition
 import dev.proflyder.home.feature.vpn.data.DataStoreVpnSettingsStore
 import dev.proflyder.home.feature.vpn.data.RemoteVpnProfiles
 import dev.proflyder.home.feature.vpn.data.VpnProfileSync
+import dev.proflyder.home.feature.vpn.data.VpnSealedPreferences
 import dev.proflyder.home.feature.vpn.environment.AndroidNetworkEnvironment
 import dev.proflyder.home.feature.vpn.transport.SystemVpnStarts
 import dev.proflyder.home.feature.vpn.transport.VpnTransport
@@ -88,4 +90,8 @@ abstract class VpnBindings {
     @Binds
     @IntoSet
     internal abstract fun profileSyncStart(impl: VpnProfileSync): AppStartable
+
+    @Binds
+    @IntoSet
+    internal abstract fun sealed(impl: VpnSealedPreferences): SealedPreferences
 }

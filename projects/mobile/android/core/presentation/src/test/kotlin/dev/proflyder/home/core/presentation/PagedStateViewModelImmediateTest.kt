@@ -5,7 +5,6 @@ import dev.proflyder.home.core.data.PageRequest
 import dev.proflyder.home.core.data.PagedList
 import dev.proflyder.home.core.data.PagedSource
 import dev.proflyder.home.core.data.PagedState
-import dev.proflyder.home.core.data.RefreshMode
 import dev.proflyder.home.core.data.PagingAction
 import dev.proflyder.home.core.model.Keyed
 import dev.proflyder.home.core.model.Outcome
@@ -74,7 +73,7 @@ class PagedStateViewModelImmediateTest {
                     override suspend fun load(request: PageRequest) = Outcome.Success(Page(listOf(Row("a"), Row("b")), null))
                 },
             )
-            list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+            list.dispatch(PagingAction.Refresh)
             return list
         }
     }

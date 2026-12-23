@@ -52,9 +52,8 @@ Upgrade: take a snapshot, edit `versions.sh`, `mise run admin:openbao`, then
 OpenBao does not confirm it, the token stays in `init.json` and the script fails).
 `configure.py` can be rerun with any admin token
 (`BAO_TOKEN=… ./configure.py --addr https://vault.<domain> --resolve-ip <node>`);
-it does not change existing passwords or entries. Role `deploy-station` and
-policy `ci-station` are created only with
-`--station-repository <owner>/<repo>` (or `OPENBAO_STATION_REPOSITORY`).
+it does not change existing passwords or entries, and it does
+not delete a role or policy that is no longer in the file.
 
 ## Temporary root token (2.6+)
 
@@ -106,7 +105,6 @@ keys, root, then the same re-issue.
 | `github` | `android-distribute` | `ci-android` | PR CI: `environment=Android`, `ref=refs/pull/*/merge`, `event_name=pull_request`, `job_workflow_ref=…/_android-release.yml@refs/pull/*/merge` |
 | `github` | `android-release` | `ci-android` | manual release: `ref=refs/heads/develop`, `event_name=workflow_dispatch`, `_android-release.yml@refs/heads/develop` |
 | `github` | `android-cleanup` | `ci-android` | App Distribution cleanup: `ref=refs/heads/develop`, `event_name` in {`schedule`, `workflow_dispatch`}, `_cleanup.yml@refs/heads/develop` |
-| `github` | `deploy-station` | `ci-station` | `repository`, `environment=Station`, no `ref` claim |
 | `kubernetes` | `external-secrets` | `k8s-read` | SA `external-secrets/external-secrets` |
 | `kubernetes` | `k8s-smoke` | `k8s-read` | smoke Job |
 | `kubernetes` | `backup` | `backup` | snapshot CronJob |
@@ -116,10 +114,8 @@ keys, root, then the same re-issue.
   `clock_skew=60`, audience is the public OpenBao URL. The OIDC claim names the
   called reusable file, so renaming `_android-release.yml` or `_cleanup.yml`
   requires rerunning `configure.py`.
-- `deploy-station` has no `ref`: the GitHub Environment `Station` limits refs,
-  not the role.
-- `ci-android` reads exactly `secret/ci/android-distribute`; `ci-station`
-  reads exactly `secret/ci/deploy-station`; `k8s-read` reads `secret/k8s/*`;
+- `ci-android` reads exactly `secret/ci/android-distribute`;
+  `k8s-read` reads `secret/k8s/*`;
   `k8s-read` and `secrets-gateway` have `deny` on `secret/k8s/agent-host-<i>/*`;
   `agent-host-<i>-eso` reads `secret/k8s/agent-host-<i>/*` without `list`;
   `backup` has only `sys/storage/raft/snapshot`; `operator-kv` (the owner's
@@ -136,10 +132,7 @@ keys, root, then the same re-issue.
 
 The station firmware is installed by `station-updater` in K3s
 (`projects/home/kubernetes/station-updater`, decision 77), not by CI. Its HA
-token is `secret/k8s/home-assistant/station-updater` via ESO. Role
-`deploy-station`, policy `ci-station` and `secret/ci/deploy-station` are unused
-but still created by `configure.py`; removing them is a separate owner task
-(OpenBao admin).
+token is `secret/k8s/home-assistant/station-updater` via ESO.
 
 ## Kubernetes auth
 
