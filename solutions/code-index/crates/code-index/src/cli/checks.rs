@@ -6,7 +6,7 @@ use code_index_core::source::git;
 use code_index_core::{Segment, segment, text};
 
 use super::admin::{describe, megabytes};
-use super::print;
+use super::{VERSION, print};
 use crate::failure::{Failure, Result};
 use crate::home::{FileKind, Home, Lock, SegmentFile, copy_key, remove_if_present};
 use crate::indexer::{CopyState, WAIT, copies, lock_path, state};
@@ -111,7 +111,7 @@ pub(super) fn doctor(home: Result<Home>) -> Result<()> {
     let mut report = Diagnosis::default();
     report.ok(&format!(
         "code-index {}, segment format {}, word rules {}",
-        env!("CARGO_PKG_VERSION"),
+        VERSION,
         segment::FORMAT_VERSION,
         text::VERSION
     ));
