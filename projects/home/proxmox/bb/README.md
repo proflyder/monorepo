@@ -20,6 +20,7 @@ Node and template versions: `projects/home/proxmox/versions.sh`.
 ## 1. Create the CT and install
 
 ```bash
+ssh root@192.0.2.26 'mkdir -p /root/bb-setup'
 scp -r projects/home/proxmox/bb projects/home/proxmox/versions.sh \
   root@192.0.2.26:/root/bb-setup/
 ssh root@192.0.2.26 '/root/bb-setup/bb/create-lxc.sh \

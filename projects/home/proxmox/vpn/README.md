@@ -40,7 +40,8 @@ change nftables or restart ocserv inside the CT through `systemd-run` and read
 script.
 
 ```bash
-scp -r projects/home/proxmox/vpn root@192.0.2.26:/root/vpn-setup
+ssh root@192.0.2.26 'mkdir -p /root/vpn-setup'
+scp -r projects/home/proxmox/vpn root@192.0.2.26:/root/vpn-setup/
 ssh root@192.0.2.26 '/root/vpn-setup/vpn/create-lxc.sh \
   --ip 192.0.2.29 --gateway 192.0.2.1 --dns 192.0.2.1 --ssh-pubkey /root/.ssh/authorized_keys'
 ssh root@192.0.2.26 'pct push 102 /root/vpn-setup/vpn/install-ocserv.sh /root/install-ocserv.sh --perms 755'
@@ -107,7 +108,9 @@ python3 projects/home/proxmox/vpn/vpncerts.py list
 (for clients that reject AES-256/SHA-256) and `.password`. `revoke` updates
 the CRL on the CT, runs `ocserv --test-config` and reloads. Repeat it with `--pve`
 if the push failed or `--pve` was missing: an already revoked certificate is
-pushed again. CI certificates:
+pushed again. Rotation: `issue --force` keeps the old certificate valid and
+prints its serial; install the new `.p12` on the device, then `revoke` that
+serial with `--pve`. CI certificates:
 `issue ci --device pulsar --groups ci` and `issue ci --device android --groups
 ci` (also in OpenBao `secret/infra/vpn/clients/*`, see `docs/SECRETS.md`).
 
@@ -140,13 +143,14 @@ pct push 102 /root/vpn-setup/vpn/wg-peer-sync.sh /root/wg-peer-sync.sh --perms 7
 pct push 102 /root/vpn-setup/vpn/install-wireguard.sh /root/install-wireguard.sh --perms 755
 pct push 102 <tmp>/wg.key /root/wg.key --perms 600
 pct push 102 <tmp>/sync.token /root/sync.token --perms 600
-pct exec 102 -- systemd-run --unit=wg-install /root/install-wireguard.sh --address 10.77.2.1/24 \
+pct exec 102 -- systemd-run --wait --unit=wg-install /root/install-wireguard.sh --address 10.77.2.1/24 \
   --sync-url https://alarms.home.example.com/v1/vpn/peers \
   --private-key-file /root/wg.key --sync-token-file /root/sync.token
 pct exec 102 -- rm -f /root/wg.key /root/sync.token
 ```
 
-A rerun without the key files keeps the installed key and token. To test
+`--wait` matters: the installer reads the key files only after `apt-get`, and the
+last command deletes them. A rerun without the key files keeps the installed key and token. To test
 without a phone, run a `wgt0` client in a separate network namespace on PVE
 with `10.77.2.250/32` and a default route through the tunnel.
 

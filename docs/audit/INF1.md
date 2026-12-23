@@ -33,13 +33,6 @@ Scope: `projects/home/**` except `projects/home/kubernetes/scheduler`, at `ec2d0
 - Problem: Neither agent-host instance has an entry, so `infra_status` says nothing about them. The coverage test skips Helm charts and does not notice. The text the assistant reads is also old: the station has no metrics (a `station` scrape job exists at `K/observability/values/prometheus.yaml:88`), alerts go to Telegram (they go to the app chat), addresses come from `mcp-gateway.env`, and the tunnel serves the currency webhook (it serves Nexus and the Flux receiver).
 - Fix: add the two instances, extend the coverage test to Helm releases, and correct the texts. S
 
-## INF1-18. Installation steps for the VPN and bb containers fail when followed
-
-- P3, docs, size S
-- Where: `projects/home/proxmox/vpn/README.md:43`, `:138-143`, `projects/home/proxmox/vpn/install-wireguard.sh:62-82`, `projects/home/proxmox/bb/README.md:23-24`
-- Problem: (a) `scp -r .../vpn host:/root/vpn-setup` into a missing directory creates no nested `vpn/`, which the next commands expect. (b) The bb `scp` copies two sources into a directory that does not exist and fails. (c) The WireGuard steps start the installer with an asynchronous `systemd-run` and delete the key and token files at once, while the script reads them only after `apt-get`.
-- Fix: create the target directories first, and use `systemd-run --wait` or let the script delete the files. S
-
 ## INF1-19. Module READMEs describe behaviour that has changed
 
 - P3, docs, size S
