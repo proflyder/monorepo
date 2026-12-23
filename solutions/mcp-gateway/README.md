@@ -177,8 +177,9 @@ templates left: phrases go to the assistant, which calls these tools.
   (keeps repeat and label; `expectedRevision` guards the race),
   `alarm_snooze` (9 min) / `alarm_stop` (without id they find the ringing
   alarm).
-- `timer_set(seconds)` takes 1 to 604800; `timer_list`, `timer_cancel`,
-  `timer_pause`, `timer_resume` work without id when exactly one is active.
+- `timer_set(seconds)` takes 1 to 604800. Without an id `timer_cancel` needs
+  exactly one active timer, `timer_pause` exactly one running and
+  `timer_resume` exactly one paused.
 - `reminder_set(at, text)`, `reminder_list`: one-shot reminders. Texts and
   labels are limited to 200 bytes, the limit of the scheduler.
 

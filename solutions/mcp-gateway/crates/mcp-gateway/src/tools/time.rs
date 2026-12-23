@@ -5,7 +5,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::domain::time as time_domain;
-use crate::scheduler::{Schedule, SchedulerApi};
+use crate::scheduler::{Schedule, SchedulerApi, Timer};
 use crate::tools::{
     Annotations, BoxFuture, Deps, ToolGroup, ToolOutcome, ToolSpec, empty_schema, failure, respond,
 };
@@ -611,7 +611,7 @@ struct TimerDetail {
     human: String,
 }
 
-fn timer_detail(timer: &crate::scheduler::Timer, deps: &Deps) -> TimerDetail {
+fn timer_detail(timer: &Timer, deps: &Deps) -> TimerDetail {
     let remaining = if timer.state == "TIMER_STATE_RUNNING" && timer.due_unix > 0 {
         (timer.due_unix - deps.now().as_second()).max(0)
     } else {
@@ -698,7 +698,7 @@ async fn timer_list(deps: &Deps, arguments: Value) -> ToolOutcome {
             .take(4)
             .map(|timer| {
                 let detail = timer_detail(timer, deps);
-                if timer.state == "TIMER_STATE_PAUSED" {
+                if is_paused(timer) {
                     format!("{} на паузе, осталось {}", timer.label, detail.human)
                 } else {
                     format!("{}: {}", timer.label, detail.human)
@@ -745,7 +745,7 @@ async fn timer_cancel(deps: &Deps, arguments: Value) -> ToolOutcome {
             Some(json!({"cancelled": cancelled})),
         );
     }
-    let id = match timer_id(api, arguments).await {
+    let id = match timer_id(api, arguments, |_| true).await {
         Ok(Some(id)) => id,
         Ok(None) => {
             return failure(
@@ -768,7 +768,7 @@ async fn timer_pause_resume(deps: &Deps, arguments: Value, pause: bool) -> ToolO
     let Some(api) = deps.scheduler() else {
         return failure(SPEECH_SCHEDULER_MISSING, None::<Value>);
     };
-    let id = match timer_id(api, arguments).await {
+    let id = match timer_id(api, arguments, |timer| is_paused(timer) != pause).await {
         Ok(Some(id)) => id,
         Ok(None) => {
             return failure(
@@ -800,17 +800,24 @@ async fn timer_pause_resume(deps: &Deps, arguments: Value, pause: bool) -> ToolO
     }
 }
 
-async fn timer_id(api: &dyn SchedulerApi, arguments: Value) -> Result<Option<String>, ()> {
+fn is_paused(timer: &Timer) -> bool {
+    timer.state == "TIMER_STATE_PAUSED"
+}
+
+async fn timer_id(
+    api: &dyn SchedulerApi,
+    arguments: Value,
+    eligible: impl Fn(&Timer) -> bool,
+) -> Result<Option<String>, ()> {
     if let Some(id) = arguments.get("id").and_then(Value::as_str)
         && !id.trim().is_empty()
     {
         return Ok(Some(id.to_owned()));
     }
     let timers = api.list_timers(false).await.map_err(|_| ())?;
-    if timers.len() == 1 {
-        return Ok(Some(timers[0].id.clone()));
-    }
-    Ok(None)
+    let mut candidates = timers.into_iter().filter(eligible);
+    let only = candidates.next().filter(|_| candidates.next().is_none());
+    Ok(only.map(|timer| timer.id))
 }
 
 async fn reminder_set(deps: &Deps, arguments: Value) -> ToolOutcome {
@@ -1013,7 +1020,7 @@ mod tests {
     struct FakeScheduler {
         created: Mutex<Vec<Value>>,
         schedules: Mutex<Vec<Schedule>>,
-        timers: Mutex<Vec<crate::scheduler::Timer>>,
+        timers: Mutex<Vec<Timer>>,
         fail: Mutex<bool>,
     }
 
@@ -1024,6 +1031,16 @@ mod tests {
             } else {
                 Ok(())
             }
+        }
+        fn timer(&self, id: &str) -> Result<Timer, String> {
+            self.check()?;
+            self.timers
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|timer| timer.id == id)
+                .cloned()
+                .ok_or_else(|| "not found".to_owned())
         }
         fn schedule_from(request: &Value) -> Schedule {
             Schedule {
@@ -1157,10 +1174,10 @@ mod tests {
             label: &'a str,
             seconds: i64,
             _idempotency_key: &'a str,
-        ) -> BoxFuture<'a, Result<crate::scheduler::Timer, String>> {
+        ) -> BoxFuture<'a, Result<Timer, String>> {
             Box::pin(async move {
                 self.check()?;
-                Ok(crate::scheduler::Timer {
+                Ok(Timer {
                     id: "t1".to_owned(),
                     label: label.to_owned(),
                     duration_seconds: seconds,
@@ -1173,36 +1190,20 @@ mod tests {
         fn list_timers<'a>(
             &'a self,
             _include_finished: bool,
-        ) -> BoxFuture<'a, Result<Vec<crate::scheduler::Timer>, String>> {
+        ) -> BoxFuture<'a, Result<Vec<Timer>, String>> {
             Box::pin(async move {
                 self.check()?;
                 Ok(self.timers.lock().unwrap().clone())
             })
         }
-        fn cancel_timer<'a>(
-            &'a self,
-            _id: &'a str,
-        ) -> BoxFuture<'a, Result<crate::scheduler::Timer, String>> {
-            Box::pin(async move {
-                self.check()?;
-                Ok(crate::scheduler::Timer {
-                    id: "t1".to_owned(),
-                    label: "Таймер".to_owned(),
-                    ..crate::scheduler::Timer::default()
-                })
-            })
+        fn cancel_timer<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Timer, String>> {
+            Box::pin(async move { self.timer(id) })
         }
-        fn pause_timer<'a>(
-            &'a self,
-            _id: &'a str,
-        ) -> BoxFuture<'a, Result<crate::scheduler::Timer, String>> {
-            Box::pin(async move { self.check().map(|()| crate::scheduler::Timer::default()) })
+        fn pause_timer<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Timer, String>> {
+            Box::pin(async move { self.timer(id) })
         }
-        fn resume_timer<'a>(
-            &'a self,
-            _id: &'a str,
-        ) -> BoxFuture<'a, Result<crate::scheduler::Timer, String>> {
-            Box::pin(async move { self.check().map(|()| crate::scheduler::Timer::default()) })
+        fn resume_timer<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Timer, String>> {
+            Box::pin(async move { self.timer(id) })
         }
     }
 
@@ -1339,6 +1340,35 @@ mod tests {
             .expect("call");
         assert_eq!(outcome.speech, "Будильников нет.");
         assert!(fake.created.lock().unwrap().is_empty());
+    }
+
+    fn timer(id: &str, label: &str, state: &str) -> Timer {
+        Timer {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            state: state.to_owned(),
+            ..Timer::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn pause_and_resume_without_an_id_pick_the_timer_in_that_state() {
+        let fake = Arc::new(FakeScheduler::default());
+        *fake.timers.lock().unwrap() = vec![
+            timer("t1", "Пицца", "TIMER_STATE_RUNNING"),
+            timer("t2", "Чай", "TIMER_STATE_PAUSED"),
+        ];
+        let group = group(fake.clone());
+        let resumed = group.call("timer_resume", json!({})).await.expect("call");
+        assert!(resumed.speech.contains("«Чай»"), "{}", resumed.speech);
+        let paused = group.call("timer_pause", json!({})).await.expect("call");
+        assert!(paused.speech.contains("«Пицца»"), "{}", paused.speech);
+        let cancelled = group.call("timer_cancel", json!({})).await.expect("call");
+        assert!(
+            cancelled.speech.contains("Не понял"),
+            "{}",
+            cancelled.speech
+        );
     }
 
     #[tokio::test]

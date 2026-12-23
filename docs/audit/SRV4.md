@@ -11,13 +11,6 @@ Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/sr
 - Problem: agent-host passes `push: None`, and the gateway relay sends every push.
 - Fix: delete the field, the trait and the adapter together with the argument in agent-host. S.
 
-## SRV4-10. `timer_resume` without an id fails when another timer is running
-
-- P3, bug, size S
-- Where: `gw/tools/time.rs:802` (`timer_id`), `gw/tools/time.rs:192`, `gw/tools/time.rs:979`
-- Problem: The tool tells the model that the id may be omitted when exactly one timer is paused. The code counts all active timers. With one running and one paused, it answers that no paused timer was found.
-- Fix: filter by running for pause and by paused for resume. S.
-
 ## SRV4-11. "All" operations report success after a partial failure
 
 - P3, bug, size S
