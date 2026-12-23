@@ -42,13 +42,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 - Evidence: confirmed by name search. The Rust names were searched in the scope crates, the metrics and the script in the whole repository. The network files in `configs/` and the driver patch also look unused, but may be host reference copies (plausible).
 - Fix: Delete them, and import the contract constants in `mcp-gateway`. S
 
-## VOI1-26. voice-proxy has this home's entity names as defaults
-
-- P3, design, size S
-- Where: `VP/config.rs:17-28`
-- Problem: The reusable solution defaults to this speaker's satellite, media player and profile helper. `AGENTS.md` says solutions must not depend on a project, and the chart does not set these values, so a rename in HA breaks routing with no visible setting to change.
-- Fix: Make the entity ids required when routing is on, and set them in the chart. S
-
 ## VOI1-27. Documentation that no longer matches the code
 
 - P3, docs, size S

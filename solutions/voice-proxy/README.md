@@ -244,7 +244,7 @@ is **unset**, not when it is set to an empty string.
 | `VOICE_GATEWAY_URL` | — | mcp-gateway voice base URL (routing) |
 | `VOICE_GATEWAY_TOKEN_FILE` | — | Gateway token file |
 | `VOICE_GATEWAY_TOKEN` | — | Gateway token, inline fallback |
-| `VOICE_PROFILE_ENTITY` | `input_select.ricardo_voice_profile` | Profile `input_select` |
+| `VOICE_PROFILE_ENTITY` | — | Profile `input_select`, required for routing |
 | `VOICE_PROFILE_CACHE_MS` | `2000` | Successful-read cache TTL |
 | `VOICE_HA_TIMEOUT` | `3` | HA request timeout, seconds |
 | `VOICE_GATEWAY_TIMEOUT` | `5` | Gateway request timeout, seconds |
@@ -252,9 +252,9 @@ is **unset**, not when it is set to an empty string.
 | `VOICE_RESULT_RETRY` | `2` | Result retry pause, seconds |
 | `VOICE_RESULT_WAIT` | `25` | Result long-poll wait, seconds |
 | `VOICE_ANNOUNCE_MAX_CHARS` | `200` | Announcement truncation limit |
-| `VOICE_ANNOUNCE_SCRIPT` | `script.schedule_announce` | Statement announcement script |
-| `VOICE_SATELLITE` | `assist_satellite.iandeks_stantsiia_midi_assist_satellite` | Satellite entity |
-| `VOICE_MEDIA_PLAYER` | `media_player.iandeks_stantsiia_midi_media_player` | Media player idle gate |
+| `VOICE_ANNOUNCE_SCRIPT` | — | Statement announcement script, required for routing |
+| `VOICE_SATELLITE` | — | Satellite entity, required for routing |
+| `VOICE_MEDIA_PLAYER` | — | Media player idle gate, required for routing |
 | `VOICE_SCHEDULER_URL` | — | Scheduler base URL (durable queue) |
 | `VOICE_SCHEDULER_TOKEN_FILE` | — | Scheduler token file |
 | `VOICE_SCHEDULER_TOKEN` | — | Scheduler token, inline fallback |
