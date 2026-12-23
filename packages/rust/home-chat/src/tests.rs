@@ -1797,7 +1797,9 @@ fn suggestions_are_parsed_and_stripped_from_the_reply() {
     assert_eq!(visible_prefix("Ответ\n[[sugg"), "Ответ\n");
     assert_eq!(visible_prefix("Ответ\n[[suggest: a |"), "Ответ\n");
     assert_eq!(visible_prefix("Ответ ["), "Ответ ");
-    assert_eq!(visible_prefix("Ответ [ссылка]"), "Ответ [ссылка]");
+    for shown in ["Ответ [ссылка]", "if [[ -f x ]]; then", "a [[b", "[[su mm"] {
+        assert_eq!(visible_prefix(shown), shown);
+    }
     let decoded: Suggestion =
         serde_json::from_value(json!({"label": "x", "text": "y", "kind": "future", "extra": 1}))
             .expect("forward compatible");
@@ -2208,4 +2210,16 @@ async fn an_interrupted_api_turn_is_not_run_again_after_a_restart() {
         (Status::Failed, Some(ErrorKey::ChatInterrupted))
     );
     assert!(turns.seen.lock().expect("seen").is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_turn_keeps_text_with_double_brackets() {
+    let text = "if [[ -f x ]]; then echo ok";
+    let turns = ScriptedTurns::with(vec![vec![
+        TurnEvent::Delta(text.to_owned()),
+        TurnEvent::Failed(ErrorKey::ChatUpstreamFailed),
+    ]]);
+    let chat = chat_with(Arc::new(Store::in_memory().expect("store")), turns);
+    let sent = chat.send(&request("c-1", "hi", None)).expect("send");
+    assert_eq!(settled(&chat, &sent.reply.id).await.text, text);
 }

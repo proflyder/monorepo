@@ -32,13 +32,6 @@ Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/sr
 - Problem: Cancelling or deleting all alarms, or cancelling all timers, says everything was done if at least one call succeeded. If two of three alarms fail, the owner hears that all are off and one still rings.
 - Fix: compare the count with the total and name the ones left. S.
 
-## SRV4-13. Any `[[` in an answer stops live text and cuts it on stop or failure
-
-- P3, bug, size S
-- Where: `packages/rust/home-chat/src/suggestions.rs:93`, `packages/rust/home-chat/src/lib.rs` (`on_delta`, `finish_turn`)
-- Problem: `visible_prefix` hides everything after the last `[[`, not only after `[[suggest:`. An answer with a bash `[[ -f x ]]` test freezes at that point until the turn ends. If the turn fails, only the cut text is stored.
-- Fix: hold back only a prefix of `[[suggest:`. S.
-
 ## SRV4-14. An alert that was not stored is still acknowledged
 
 - P3, bug, size S
