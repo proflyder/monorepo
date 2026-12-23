@@ -18,7 +18,6 @@ pub struct Reader {
     event: String,
     data: Vec<String>,
     pending: VecDeque<Event>,
-    finished: bool,
 }
 
 impl Default for Reader {
@@ -35,7 +34,6 @@ impl Reader {
             event: "message".to_owned(),
             data: Vec::new(),
             pending: VecDeque::new(),
-            finished: false,
         }
     }
 
@@ -45,17 +43,11 @@ impl Reader {
     }
 
     pub fn finish(&mut self) -> Result<(), InvalidUtf8> {
-        self.finished = true;
         self.consume(true)
     }
 
     pub fn next_event(&mut self) -> Option<Event> {
         self.pending.pop_front()
-    }
-
-    #[must_use]
-    pub fn is_exhausted(&self) -> bool {
-        self.pending.is_empty() && self.finished && self.buffer.is_empty()
     }
 
     fn consume(&mut self, final_chunk: bool) -> Result<(), InvalidUtf8> {

@@ -91,20 +91,10 @@ impl Proxy {
             .with_state(Arc::clone(self))
     }
 
-    #[must_use]
-    pub fn upstream_base(&self) -> &str {
-        self.upstream.upstream.base()
-    }
-
     fn target(&self, profile: Option<Profile>) -> &Target {
         profile
             .and_then(|profile| self.targets.get(&profile))
             .unwrap_or(&self.upstream)
-    }
-
-    #[must_use]
-    pub fn cancel_count(&self) -> u64 {
-        self.cancel_count.load(Ordering::Relaxed)
     }
 }
 
@@ -193,7 +183,8 @@ impl Proxy {
                 .as_ref()
                 .and_then(ChatRequest::last_user_text)
                 .is_some_and(crate::domain::probe::is_smoke);
-            if let (Some(router), Some(parsed)) = (&self.router, &request_payload)
+            if !probe
+                && let (Some(router), Some(parsed)) = (&self.router, &request_payload)
                 && let Some(utterance) = parsed.last_user_text().map(str::to_owned)
             {
                 let chars = utterance.chars().count();
