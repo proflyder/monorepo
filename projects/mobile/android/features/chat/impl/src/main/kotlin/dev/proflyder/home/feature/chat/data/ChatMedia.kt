@@ -157,8 +157,9 @@ internal class AndroidChatMedia(
 }
 
 internal fun decodeThumbnail(file: File, targetWidth: Int): Bitmap? {
+    if (targetWidth <= 0) return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)
-    val sample = generateSequence(1) { it * 2 }.first { bounds.outWidth / it <= maxOf(targetWidth, 1) * 2 }
+    val sample = generateSequence(1) { it * 2 }.first { bounds.outWidth / it <= targetWidth * 2 }
     return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
 }

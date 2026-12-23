@@ -45,7 +45,9 @@ internal class FakeChatClient : ChatClient {
             ?: Outcome.Success(ChatAttachment("f_$name", ChatAttachmentKind.VOICE, mime, bytes.size.toLong(), name, 1000))
     }
 
-    override suspend fun download(id: String): Outcome<ByteArray> = Outcome.Success(ByteArray(0))
+    var download: Outcome<ByteArray> = Outcome.Success(ByteArray(0))
+
+    override suspend fun download(id: String): Outcome<ByteArray> = download
 
     val sentSessions = mutableListOf<String>()
 

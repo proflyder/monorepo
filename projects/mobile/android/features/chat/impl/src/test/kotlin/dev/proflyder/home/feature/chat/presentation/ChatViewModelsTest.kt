@@ -1,24 +1,17 @@
 package dev.proflyder.home.feature.chat.presentation
 
-import android.graphics.Bitmap
 import dev.proflyder.home.core.model.ChatEvent as WireEvent
 import dev.proflyder.home.core.model.ChatRole
 import dev.proflyder.home.core.model.ChatSessionPatch
 import dev.proflyder.home.core.model.ChatStatus
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.feature.chat.ChatFixtures
-import dev.proflyder.home.feature.chat.data.AttachmentSource
-import dev.proflyder.home.feature.chat.data.ChatMedia
 import dev.proflyder.home.feature.chat.data.FakeChatClient
 import dev.proflyder.home.feature.chat.data.LiveChatRepository
 import dev.proflyder.home.feature.chat.data.LiveChatSessionsRepository
-import dev.proflyder.home.feature.chat.data.LocalAttachment
-import dev.proflyder.home.feature.chat.data.MediaRef
 import dev.proflyder.home.feature.chat.data.MemoryOutboxStore
-import dev.proflyder.home.feature.chat.data.Prepared
 import dev.proflyder.home.feature.chat.data.SessionAction
 import dev.proflyder.home.feature.chat.data.SessionActions
-import dev.proflyder.home.feature.chat.data.VoiceCapture
 import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsEvent
 import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsIntent
 import dev.proflyder.home.feature.chat.presentation.sessions.ChatSessionsViewModel
@@ -33,13 +26,10 @@ import androidx.lifecycle.ViewModelStore
 import dev.proflyder.home.core.model.AssistantChoice
 import dev.proflyder.home.core.model.AssistantInstance
 import kotlinx.coroutines.CompletableDeferred
-import java.io.File
 import java.time.ZoneOffset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.flow
@@ -578,41 +568,5 @@ class ChatViewModelsTest {
         assertEquals(2, client.sentIds.size)
         assertTrue(client.runs.isEmpty())
         watcher.cancel()
-    }
-
-    private object OpenGate : dev.proflyder.home.core.network.RouteGate {
-        override suspend fun await() = Unit
-    }
-
-    private object NoMedia : ChatMedia {
-        override fun newVoiceFile(): File = File.createTempFile("voice", ".wav")
-
-        override suspend fun prepareImage(source: AttachmentSource): Prepared = Prepared.Rejected("chat_attachment_unsupported")
-
-        override suspend fun prepareFile(source: AttachmentSource): Prepared = Prepared.Rejected("chat_attachment_unsupported")
-
-        override suspend fun thumbnail(media: MediaRef, width: Int): Bitmap? = null
-
-        override suspend fun waveLevels(media: MediaRef, bars: Int): FloatArray? = null
-
-        override suspend fun localPath(media: MediaRef): String? = null
-    }
-
-    private object SilentCapture : VoiceCapture {
-        override fun start(scope: CoroutineScope): Boolean = false
-
-        override fun elapsedMillis(): Long = 0
-
-        override suspend fun stop(): LocalAttachment? = null
-
-        override fun cancel() = Unit
-    }
-
-    private object SilentPlayer : VoicePlayer {
-        override val playback: StateFlow<VoicePlayback?> = MutableStateFlow(null)
-
-        override fun toggle(scope: CoroutineScope, mediaKey: String, path: String) = Unit
-
-        override fun release() = Unit
     }
 }

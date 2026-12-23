@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
+import androidx.core.view.doOnLayout
 import androidx.core.view.updatePadding
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
@@ -286,6 +287,11 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
         showMessage(R.string.chat_copied)
     }
 
+    internal fun loadThumbnail(media: BubbleMedia, target: ImageView) {
+        target.tag = media.key
+        target.doOnLayout { if (target.tag == media.key) loadImage(media, target, target.width) }
+    }
+
     internal fun loadImage(media: BubbleMedia, target: ImageView, width: Int) {
         target.tag = media.key
         target.setImageDrawable(null)
@@ -332,7 +338,7 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
 
         override fun onImage(media: BubbleMedia) = openImage(media)
 
-        override fun bindImage(media: BubbleMedia, target: ImageView) = loadImage(media, target, target.layoutParams.width)
+        override fun bindImage(media: BubbleMedia, target: ImageView) = loadThumbnail(media, target)
 
         override fun bindWave(media: BubbleMedia, target: VoiceWaveView) = loadWave(media, target)
 

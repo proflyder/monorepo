@@ -10,13 +10,6 @@ Audited at `ec2d00fc`. Path prefixes used below:
 
 Nothing was built or run. "Confirmed" means confirmed by reading the whole path, callers and server side included.
 
-## AND2-01. Photos in the conversation are decoded to about 2 pixels wide
-
-- P1, bug, size S
-- Where: `CHAT/presentation/ChatFragment.kt:335`, `CHAT/data/ChatMedia.kt:159-164`, `projects/mobile/android/features/chat/impl/src/main/res/layout/item_chat_bubble.xml:70-73`
-- Problem: `bindImage` passes `target.layoutParams.width` as the thumbnail width. The view is `match_parent`, so the value is -1. `decodeThumbnail` turns it into a limit of 2 px and doubles the sample size until the width fits, so a 2048 px photo is decoded with `inSampleSize` 1024 and drawn as a coloured blur in the bubble. The full-screen dialog passes a real width and is fine.
-- Fix: S. Pass the measured width, or the display width when the view is not laid out yet, and reject non-positive widths in `decodeThumbnail`. Add a test that goes through the fragment callback.
-
 ## AND2-02. Conversations, queued messages and push links are not bound to an assistant instance
 
 - P2, design, size M
