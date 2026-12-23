@@ -1,7 +1,11 @@
+use std::future::Future;
+use std::sync::Arc;
+
 use axum::response::Response;
 use home_app_auth::Principal;
 
 use super::GatewayState;
+use super::detached::detached;
 use super::reply::{Rejection, openbao_error};
 use crate::audit::{Action, Event};
 use crate::openbao;
@@ -65,6 +69,41 @@ impl<'a> AuditScope<'a> {
     ) -> Rejection {
         self.record(version, outcome);
         response.into()
+    }
+
+    pub(super) async fn commit<F>(
+        &self,
+        failed_version: Option<u64>,
+        detail: Option<&'static str>,
+        write: F,
+    ) -> Result<u64, openbao::Error>
+    where
+        F: Future<Output = Result<u64, openbao::Error>> + Send + 'static,
+    {
+        let audit = Arc::clone(&self.state.audit);
+        let action = self.action;
+        let principal = self.principal.to_owned();
+        let path = self.path.map(str::to_owned);
+        let key = self.key.map(str::to_owned);
+        detached(async move {
+            let written = write.await;
+            let (version, outcome, detail) = match &written {
+                Ok(version) => (Some(*version), "ok", detail),
+                Err(openbao::Error::Conflict) => (failed_version, "conflict", None),
+                Err(_) => (failed_version, "error", None),
+            };
+            audit.record(&Event {
+                action,
+                principal: &principal,
+                path: path.as_deref(),
+                key: key.as_deref(),
+                version,
+                outcome,
+                detail,
+            });
+            written
+        })
+        .await
     }
 
     pub(super) fn openbao(&self, version: Option<u64>, failure: openbao::Error) -> Rejection {

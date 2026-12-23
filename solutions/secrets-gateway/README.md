@@ -165,6 +165,11 @@ state `/state/step-up.json`, device path
   `AuditScope` records action, principal, path and key once per request, and
   every refusal goes through `scope.reject(...)`, so audit and response always
   agree.
+- A change to OpenBao and its audit record run in a separate task that the
+  handler waits for (`scope.commit`, `detached`). A request timeout or a client
+  that leaves drops only the handler, so a change is never left unrecorded.
+- A revocation is recorded first and its marker cleared after. If clearing fails,
+  the next poll tries again without a second push.
 
 ## Build and tests
 

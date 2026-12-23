@@ -87,6 +87,7 @@ pub struct DeviceStore {
     limiter: Limiter,
     attestations: Mutex<HashMap<String, PendingChallenge>>,
     revoked_poll: Mutex<Option<Instant>>,
+    announced: Mutex<Option<String>>,
     roots: Roots,
     fixed_challenge: Option<String>,
 }
@@ -99,6 +100,18 @@ struct PendingChallenge {
 struct Record {
     data: BTreeMap<String, String>,
     version: u64,
+}
+
+pub struct Revocation {
+    device_id: String,
+    record: Record,
+}
+
+impl Revocation {
+    #[must_use]
+    pub fn device_id(&self) -> &str {
+        &self.device_id
+    }
 }
 
 impl DeviceStore {
@@ -120,6 +133,7 @@ impl DeviceStore {
             limiter: Limiter::new(),
             attestations: Mutex::new(HashMap::new()),
             revoked_poll: Mutex::new(None),
+            announced: Mutex::new(None),
             roots,
             fixed_challenge,
         }
@@ -135,7 +149,7 @@ impl DeviceStore {
         Ok(device_from(&record.data))
     }
 
-    pub async fn poll_revocation(&self, now: Instant) -> Result<Option<String>, Error> {
+    pub async fn pending_revocation(&self, now: Instant) -> Result<Option<Revocation>, Error> {
         {
             let mut polled = self
                 .revoked_poll
@@ -150,13 +164,25 @@ impl DeviceStore {
         let Some(device_id) = record.data.get("device_revoke_device_id").cloned() else {
             return Ok(None);
         };
-        let mut data = record.data;
+        Ok(Some(Revocation { device_id, record }))
+    }
+
+    pub fn announce(&self, revocation: &Revocation) -> bool {
+        self.announced
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(revocation.device_id.clone())
+            .is_none_or(|last| last != revocation.device_id)
+    }
+
+    pub async fn clear_revocation(&self, revocation: Revocation) -> Result<(), openbao::Error> {
+        let Record { mut data, version } = revocation.record;
         data.remove("device_revoke_device_id");
         data.remove("device_revoked_at");
-        match self.openbao.write(&self.path, &data, record.version).await {
-            Ok(_) => Ok(Some(device_id)),
-            Err(_) => Ok(None),
-        }
+        self.openbao
+            .write(&self.path, &data, version)
+            .await
+            .map(|_| ())
     }
 
     pub async fn key(&self) -> Result<Option<DeviceKey>, Error> {
