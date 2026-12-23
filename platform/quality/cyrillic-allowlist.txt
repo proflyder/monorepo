@@ -11,7 +11,6 @@ docs/PENDING.md  doc quoting functional Russian (wake word, token name, spoken r
 docs/STATE.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
 docs/WAKE-WORD.md  doc quoting functional Russian (wake word, token name, spoken refusals), glossed in English
 docs/audit/APP2.md  doc quoting functional Russian (voice phrases, button and message texts), glossed in English
-docs/audit/SRV1.md  doc quoting functional Russian (voice phrases, button and message texts), glossed in English
 docs/audit/STA4.md  doc quoting functional Russian (voice phrases, button and message texts), glossed in English
 packages/kotlin/core/src/test/kotlin/dev/proflyder/home/core/text/PlainTextFixtures.kt  tests over Russian plain-text rendering
 packages/rust/bb-targets/src/lib.rs  Russian voice grammar: case endings, aliases and tests over them
@@ -270,7 +269,6 @@ solutions/agent-host/WATCHES.md  doc quoting functional Russian markers and sess
 solutions/agent-host/config.home.example.yaml  command description shown to the Russian user
 solutions/agent-host/crates/agent-host/src/alert_relay.rs  Telegram and CLI bot text shown to the Russian owner
 solutions/agent-host/crates/agent-host/src/bb_tools.rs  Telegram and CLI bot text shown to the Russian owner
-solutions/agent-host/crates/agent-host/src/cards.rs  Telegram and CLI bot text shown to the Russian owner
 solutions/agent-host/crates/agent-host/src/cli_rpc/mod.rs  Telegram and CLI bot text shown to the Russian owner
 solutions/agent-host/crates/agent-host/src/cli_rpc/protocol.rs  Telegram and CLI bot text shown to the Russian owner
 solutions/agent-host/crates/agent-host/src/cli_stream/mod.rs  Telegram and CLI bot text shown to the Russian owner
