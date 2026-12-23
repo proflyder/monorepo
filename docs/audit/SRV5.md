@@ -25,13 +25,6 @@ Path prefixes used below: `SG` = `solutions/secrets-gateway/crates/secrets-gatew
 - Problem: only `consumed` is saved; `entries` is `#[serde(skip)]`. After a restart every old challenge is unknown and rejected anyway, so the file and its PVC add no replay protection, yet a failed write blocks step-up. `a_consumed_challenge_survives_a_restart` would pass with persistence removed.
 - Fix: S. Remove the file, `with_state`, the PVC and the test.
 
-## SRV5-07. phone-push reports a registry outage as success and drops transient failures
-
-- P3, bug, size M
-- Where: `PP/api.rs:191-200`, `PP/api.rs:208-227`
-- Problem: if the scheduler is unavailable, `deliver` returns 200 with zero devices, the same answer as "no phone registered". FCM 429, 5xx and 401 are not retried, so one transient error loses the notification. A token that FCM rejects as unregistered is counted in neither `sent` nor `failed`. Sends run one after another with a timeout of up to 10 s each, longer than the 5 s the secrets-gateway push client waits, and a disconnected caller cancels the remaining sends and the history rows.
-- Fix: M. Return 502 when the registry fails, retry once on 401, 429 and 5xx, send concurrently in a spawned task, and report unregistered tokens.
-
 ## SRV5-08. install.ps1 accepts account names that the provider rejects
 
 - P3, bug, size S
@@ -95,11 +88,3 @@ Path prefixes used below: `SG` = `solutions/secrets-gateway/crates/secrets-gatew
 - Where: `solutions/secrets-gateway/README.md:38`, `solutions/secrets-gateway/README.md:101-112`, `solutions/secrets-gateway/README.md:126`, `solutions/phone-push/README.md:39`, `solutions/phone-push/README.md:76`, `projects/home/kubernetes/phone-push/README.md:6`, `projects/home/kubernetes/phone-push/README.md:61`, `LP/README.md:255`, `projects/home/kubernetes/wakegrant/README.md:93`
 - Problem: secrets-gateway: the denylist omits `k8s/agent-host-work` and `k8s/agent-host-personal`, the challenge body omits `valueHash` (required for update), and "every request logs" is false for device status and issued challenges. phone-push: `/v1/push/sync` is missing from the solution README, "every message" is high priority although sync is `normal`, the reserved key `module` and the entity `access` are not listed, and secrets-gateway is missing from the callers. The logon provider log example shows `status=success`; the code writes a hex status. The wakegrant tests do not use a stub `kubectl`; they only read manifests.
 - Fix: S. Correct the lines.
-
-## SRV5-18. A phone-push test depends on fixed sleeps
-
-- P3, tests, size S
-- Where: `PP/api.rs:562`, `PP/api.rs:567`
-- Problem: `history_writes_do_not_block_the_caller` proves ordering with real sleeps of 1.2 s and 0.5 s. It adds that time to each run and can fail on a loaded CI runner.
-- Evidence: plausible. The sleeps are confirmed; a failure was not observed.
-- Fix: S. Hold the mock history response on a channel and assert that `remember_later` returns before it is released.

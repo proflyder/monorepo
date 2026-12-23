@@ -73,6 +73,16 @@ rust_test(
     ],
 )
 
+rust_test(
+    name = "api_tests",
+    size = "small",
+    srcs = ["tests/api.rs"],
+    compile_data = ["testdata/service-account.pem"],
+    edition = "2024",
+    lint_config = ":workspace_lints",
+    deps = LIB_DEPS + [":phone_push_lib"],
+)
+
 extract_cargo_lints(
     name = "workspace_lints",
     manifest = "Cargo.toml",
@@ -85,6 +95,7 @@ rustfmt_test(
     targets = [
         ":phone_push_lib",
         ":phone-push",
+        ":api_tests",
         ":sender_tests",
     ],
 )
@@ -95,6 +106,7 @@ rust_clippy_test(
     targets = [
         ":phone_push_lib",
         ":phone-push",
+        ":api_tests",
         ":sender_tests",
     ],
 )
