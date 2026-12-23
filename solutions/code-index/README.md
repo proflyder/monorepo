@@ -236,6 +236,8 @@ GHCR may create the package as private. Until it is made public once in the UI,
 - The macOS program is cross-built on Linux with zig, as it needs only libSystem.
   Zig's linker adds the ad-hoc signature that arm64 macOS requires. The macOS
   runner builds nothing.
+- `run-tests.sh` always sets a release version. Without one the program falls back to
+  the crate version, and the test that compares `doctor` with `--version` cannot fail.
 - `install.sh` does not use `curl --retry`: with curl 8.14.1 from macOS, `-f` together
   with `--retry` returned exit code 0 on HTTP 403 and 404.
 

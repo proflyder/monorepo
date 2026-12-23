@@ -92,7 +92,11 @@ fn wrong_calls_give_code_2_and_help_has_examples() {
     ] {
         lab.fails("shop", arguments, 2);
     }
-    assert_eq!(lab.ok("", &["--version"]), "code-index 0.1.0\n");
+    let version = option_env!("CODE_INDEX_VERSION").unwrap_or("0.1.0");
+    assert_eq!(
+        lab.ok("", &["--version"]),
+        format!("code-index {version}\n")
+    );
     for command in [
         "search",
         "project add",
@@ -280,6 +284,15 @@ fn links_in_the_data_directory_are_refused() {
         assert!(lab.fails("other", arguments, 4).contains("link"));
     }
     assert_eq!(lab.run("", &["doctor"]).code, 4);
+}
+
+#[test]
+fn doctor_prints_the_version_of_the_program() {
+    let lab = Lab::new();
+    let version = lab.ok("", &["--version"]);
+    let report = lab.ok("", &["doctor"]);
+    let expected = format!("{}, segment format", version.trim());
+    assert!(report.contains(&expected), "{version}{report}");
 }
 
 #[test]
