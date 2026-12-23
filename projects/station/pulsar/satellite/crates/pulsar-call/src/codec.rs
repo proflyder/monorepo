@@ -117,6 +117,20 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_packet_is_recovered_as_one_frame() {
+        let mut codec = OpusCodec::new().unwrap();
+        let tone: Vec<i16> = (0..FRAME_SAMPLES)
+            .map(|i| ((i as f32 * 0.05).sin() * 8_000.0) as i16)
+            .collect();
+        let packets: Vec<_> = (0..10).map(|_| codec.encode(&tone).unwrap()).collect();
+        for packet in &packets[..8] {
+            assert_eq!(codec.decode(packet).unwrap().len(), FRAME_SAMPLES);
+        }
+        assert_eq!(codec.decode_fec(&packets[9]).unwrap().len(), FRAME_SAMPLES);
+        assert_eq!(codec.decode(&packets[9]).unwrap().len(), FRAME_SAMPLES);
+    }
+
+    #[test]
     fn frames_come_out_at_a_20ms_cadence() {
         let mut up = Upsampler::new();
         up.push(&vec![0i16; UPLINK_CHUNK]);

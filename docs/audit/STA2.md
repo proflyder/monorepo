@@ -6,14 +6,6 @@ Audited at `origin/develop` = `ec2d00fc`. Paths starting with `crates/` are unde
 
 The Zigbee runtime is switched off in this fork (`FEATURES.zigbee = false`, `crates/pulsar/src/controller/wiring.rs:35`). The three Zigbee bugs (STA2-03, 04, 05) therefore cannot occur on the live speaker today. They are rated P3 for that reason and should be fixed before the flag is turned on.
 
-## STA2-01. The Pulsar docs send the reader to file headers and rustdoc that no longer exist, so two contracts are not written down
-
-- P2, docs, size M
-- Where: `docs/zigbee.md:18`, `docs/zigbee.md:22`, `docs/zigbee.md:58`, `docs/zigbee.md:131`, `docs/zigbee.md:138`, `docs/architecture.md:38`, `docs/architecture.md:124`, `docs/architecture.md:204`, `docs/architecture.md:479`, `docs/development.md:182`, `docs/hardware.md:117`, `docs/voice.md:79`
-- Problem: The no-comments rule removed the headers, but the links to them stayed. `zigbee.md:138` says the coordinator frame layouts are "only in the header comment of `coordinator.c`", and `development.md:182` says the supervisor contract "is the header of `supervise.sh`; it is not restated here". Both files now start directly with code. The byte layouts of the 0x0Axx/0x8Axx messages and the supervisor's exit-code and rollback contract can only be recovered by reading the source.
-- Fix: Write the coordinator and router frame tables into `docs/zigbee.md` and the supervisor contract into `docs/development.md`. Point the other links at the README code notes or remove them. M.
-- Also reported as: STA3-13
-
 ## STA2-02. The motion accept thread spins when `accept` keeps failing
 
 - P3, bug, size S

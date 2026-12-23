@@ -12,6 +12,7 @@ use tracing::{debug, info, warn};
 use super::earcons;
 use super::listening::{self, RunStart};
 use super::logic::{self, Phase, VoiceCommand};
+use super::media::MusicSource;
 use super::stages::StageClock;
 use super::wake::{ClaimToken, Decision};
 use super::{Controller, LISTEN_LIMIT_MS, Pending, RESUME_LISTEN_MS, RunMetric, Tk, WakeRecord};
@@ -42,14 +43,14 @@ impl Controller {
                 if !self.session.finish_earcon(seq) {
                     return;
                 }
-                self.update_duck();
+                self.settle_audio();
             }
             Pending::Announce { conv, seq } => {
                 self.deps.ha.voice_announce_finished(ok);
                 if self.session.finish_announce(seq) {
                     if ok
                         && conv
-                        && self.session.phase() == Phase::Idle
+                        && self.phase() == Phase::Idle
                         && !self.timers_ha.ringing()
                         && !self.mic_muted()
                     {
@@ -139,8 +140,7 @@ impl Controller {
             endpoint_prior,
             rec,
         );
-        self.deps.frontend.set_streaming(true);
-        self.update_duck();
+        self.settle_audio();
         self.update_ui();
     }
 
@@ -159,7 +159,9 @@ impl Controller {
             info!("wake word: replacing the active dialog");
             self.interrupt_speech();
             self.mark_wake_cancelled();
-            self.finish_interaction();
+            self.end_dialog();
+            self.error_shown = false;
+            self.arm_watchdog();
         } else if self.session.is_speaking() || self.session.announcing() {
             self.mark_wake_cancelled();
             self.finish_wake_rec();
@@ -196,9 +198,6 @@ impl Controller {
                 record,
             } => {
                 self.finish_wake(record);
-                if !self.session.is_listening() {
-                    self.deps.frontend.set_streaming(false);
-                }
                 info!(
                     "wake word: {} answers ({}{:.1} dB, ours {:.1} dB)",
                     best.station,
@@ -207,7 +206,7 @@ impl Controller {
                     level_db
                 );
                 self.wake.lost(now_ms());
-                self.update_duck();
+                self.settle_audio();
                 self.update_ui();
             }
             Decision::Won {
@@ -220,16 +219,13 @@ impl Controller {
             } => {
                 info!("wake word: this station answers ({peers} other station(s) heard it)");
                 self.answer_wake(&phrase, &preroll, &live, endpoint, record);
-                if !self.session.is_listening() {
-                    self.deps.frontend.set_streaming(false);
-                }
             }
         }
     }
 
     pub(super) fn cancel_arbitration(&mut self) {
         self.drop_claim();
-        self.update_duck();
+        self.settle_audio();
     }
 
     fn drop_claim(&mut self) {
@@ -239,16 +235,13 @@ impl Controller {
         let record = self.wake.cancel();
         self.finish_wake(record);
         self.deps.arbiter.cancel();
-        if !self.session.is_listening() {
-            self.deps.frontend.set_streaming(false);
-        }
     }
 
     pub(super) fn start_pipeline(&mut self, start: &RunStart<'_>) {
         self.drop_claim();
         self.timers.cancel(Tk::FollowupWait);
         if !self.deps.ha.voice_subscribed() {
-            self.update_duck();
+            self.settle_audio();
             warn!("wake ignored: Home Assistant voice assistant not subscribed");
             self.show_ui(UiState::Error);
             self.timers.set(Tk::UiAfterNotSubscribed, 1500);
@@ -284,7 +277,7 @@ impl Controller {
             self.timers.set(Tk::ListenLimit, LISTEN_LIMIT_MS);
         }
         self.run_result = None;
-        self.update_duck();
+        self.settle_audio();
         match logic::wake_cue(explicit, wake_sound) {
             logic::WakeCue::Keep => {}
             logic::WakeCue::Sound => {
@@ -300,7 +293,6 @@ impl Controller {
         for chunk in start.recorded().into_iter().flat_map(|pcm| pcm.chunks(512)) {
             self.deps.ha.voice_send_audio(chunk.to_vec());
         }
-        self.deps.frontend.set_streaming(true);
         self.arm_watchdog();
         self.update_ui();
     }
@@ -330,7 +322,7 @@ impl Controller {
         self.timers.cancel(Tk::FollowupWait);
         self.timers.cancel(Tk::ListenLimit);
         self.session.stop_listening();
-        self.deps.frontend.set_streaming(self.wake.is_claiming());
+        self.settle_audio();
     }
 
     pub(super) fn on_listening_audio(&mut self, pcm: Vec<i16>) {
@@ -576,7 +568,7 @@ impl Controller {
         self.deps.ha.voice_answer_finished(ok);
     }
 
-    pub(super) fn finish_interaction(&mut self) {
+    fn end_dialog(&mut self) {
         self.stop_thinking_sound();
         self.report_listening(None);
         self.count_current_run();
@@ -589,9 +581,12 @@ impl Controller {
         self.session.no_run_follows();
         self.send_tts_report(false);
         self.session.finish();
-        self.deps.frontend.set_streaming(self.wake.is_claiming());
         self.finish_wake_rec();
-        self.update_duck();
+    }
+
+    pub(super) fn finish_interaction(&mut self) {
+        self.end_dialog();
+        self.settle_audio();
         self.arm_watchdog();
         if self.error_shown {
             self.error_shown = false;
@@ -727,7 +722,7 @@ impl Controller {
         }
         urls.push(req.media_id);
         let seq = self.session.start_announce();
-        self.update_duck();
+        self.settle_audio();
         self.update_ui();
         self.publish_media();
         self.play_announce(
@@ -740,7 +735,7 @@ impl Controller {
     }
 
     pub(super) fn end_announce(&mut self) {
-        self.update_duck();
+        self.settle_audio();
         self.update_ui();
         self.publish_media();
     }
@@ -786,32 +781,46 @@ impl Controller {
         )
     }
 
-    pub(super) fn music_pause(&self) -> bool {
+    pub(super) fn music_pause(&self) -> Option<MusicSource> {
         if let Some(bt) = self.deps.bluetooth.as_ref().filter(|bt| bt.playing()) {
             bt.avr(BtAction::Pause);
-            return true;
+            return Some(MusicSource::Bluetooth);
         }
-        let mut paused = matches!(
+        let sendspin = self.deps.sendspin.as_ref().filter(|ss| ss.streaming());
+        if let Some(ss) = sendspin {
+            ss.transport(Transport::Pause);
+        }
+        if matches!(
             self.deps.player.state(Channel::Music),
             PlayState::Playing | PlayState::Loading
-        );
-        if paused {
+        ) {
             self.deps.player.pause(Channel::Music);
+            return Some(MusicSource::Player);
         }
-        if let Some(ss) = &self.deps.sendspin
-            && ss.streaming()
-        {
-            ss.transport(Transport::Pause);
-            paused = true;
-        }
-        paused
+        sendspin.map(|_| MusicSource::Sendspin)
     }
 
-    pub(super) fn music_resume(&self) {
+    pub(super) fn music_resume(&self, source: MusicSource) {
+        match source {
+            MusicSource::Bluetooth => {
+                if let Some(bt) = &self.deps.bluetooth {
+                    bt.avr(BtAction::Play);
+                }
+            }
+            MusicSource::Player => self.deps.player.resume(Channel::Music),
+            MusicSource::Sendspin => {
+                if let Some(ss) = &self.deps.sendspin {
+                    ss.transport(Transport::Play);
+                }
+            }
+        }
+    }
+
+    fn paused_source(&self) -> MusicSource {
         if self.deps.player.state(Channel::Music) == PlayState::Paused {
-            self.deps.player.resume(Channel::Music);
-        } else if let Some(ss) = &self.deps.sendspin {
-            ss.transport(Transport::Play);
+            MusicSource::Player
+        } else {
+            MusicSource::Sendspin
         }
     }
 
@@ -876,11 +885,11 @@ impl Controller {
         match c {
             VoiceCommand::Stop => self.stop_word(),
             VoiceCommand::Pause => {
-                if self.music_pause() {
+                if self.music_pause().is_some() {
                     self.deps.display.clock.play(ClockShot::Pause);
                 }
             }
-            VoiceCommand::Resume => self.music_resume(),
+            VoiceCommand::Resume => self.music_resume(self.paused_source()),
             VoiceCommand::Louder | VoiceCommand::Quieter => {
                 let up = c == VoiceCommand::Louder;
                 self.set_volume(pulsar_core::volume::step_alice(self.st.volume, up), true);
@@ -919,9 +928,9 @@ impl Controller {
         } else if self.session.announcing() {
             self.mark_wake_cancelled();
             self.interrupt_speech();
-            self.update_duck();
+            self.settle_audio();
             self.update_ui();
-        } else if self.music_pause() {
+        } else if self.music_pause().is_some() {
             self.deps.display.clock.play(ClockShot::Pause);
         }
     }

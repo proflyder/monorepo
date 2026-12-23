@@ -97,8 +97,20 @@ impl Policy {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MusicSource {
+    Bluetooth,
+    Player,
+    Sendspin,
+}
+
 impl Controller {
-    pub(super) fn update_duck(&mut self) {
+    pub(super) fn settle_audio(&mut self) {
+        let streaming = self.call_active || self.session.is_listening() || self.wake.is_claiming();
+        if self.streaming != streaming {
+            self.streaming = streaming;
+            self.deps.frontend.set_streaming(streaming);
+        }
         let want = logic::want_duck(
             self.phase(),
             self.wake.is_claiming(),
@@ -220,7 +232,7 @@ impl Controller {
         if let Some(url) = cmd.media_url {
             if cmd.announcement == Some(true) {
                 let seq = self.session.start_announce();
-                self.update_duck();
+                self.settle_audio();
                 self.update_ui();
                 self.set_announce_speech(true);
                 let id = self.deps.player.play(Channel::Announce, vec![url]);

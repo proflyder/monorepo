@@ -208,7 +208,7 @@ The main metric is confirmed FP per listening hour, separate from suspected
 
 ```bash
 bazel build -c opt --platforms=//platform/bazel/zig:armhf_linux \
-  --define=pulsar_version="$(tr -d '[:space:]' < projects/station/pulsar/VERSION)" \
+  --define=pulsar_version="$(node platform/ci/version.mjs --unit pulsar)" \
   //projects/station/pulsar/satellite:station_binary
 ```
 

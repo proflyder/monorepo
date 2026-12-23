@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths starting with `P/` are under `projects/station/pulsar/`, paths starting with `G/` are under `projects/station/ble-gateway/crates/ble-gateway/src/`.
 
-## STA3-01. Pulsar firmware cannot be republished: `--replace` is ignored, and a half-finished publish cannot be rerun
-
-- P2, bug, size S
-- Where: `P/publish-oci.sh:138`, `P/publish-oci.sh:147`, `.github/workflows/_native-publish.yml:112`, `.github/workflows/deploy-services.yml:191`
-- Problem: The workflow passes `--version` and optionally `--replace`. The `--version` branch never looks at the replace flag and exits when the tag exists, so "Rebuild and deploy services" with `replace_artifacts` always fails for `pulsar`. `docs/OPERATIONS.md` names that as the only fix for a broken published tag. If the push succeeds but `oras tag latest` or the attestation fails, a job rerun stops at the same check and `latest` keeps pointing at the old release until the next version.
-- Fix: Honour the flag in the version branch. On an existing tag with the same `SHA256SUMS`, skip the push but still move `latest` and return the digest. Delete the `--tag` branch (lines 109-133), which no caller uses. S
-
 ## STA3-02. BLE Wi-Fi recovery can advertise without a GATT service
 
 - P2, bug, size M

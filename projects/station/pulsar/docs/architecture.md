@@ -35,7 +35,7 @@ run with `--locked`) and `rust-toolchain.toml` are shared, at the monorepo root 
 | `pulsar-clock` | the clock actor, sysfs output and the light sensor; layers and animations are in `pulsar-ui` |
 | `pulsar-zbhci` | the Midi Zigbee radio transport: zbhci framing, the link and reset/boot (the tty is `home-linux`) |
 | `pulsar-deconz` | the deCONZ protocol: SLIP, parameters and the server for ZHA / Zigbee2MQTT |
-| `pulsar-zigbee` | the Midi Zigbee radio: roles, coordinator, router, flashing and service; the internal API is in the `src/lib.rs` module doc |
+| `pulsar-zigbee` | the Midi Zigbee radio: roles, coordinator, router, flashing and service |
 | `pulsar-bt` | incoming A2DP over the firmware's BlueZ and BlueALSA, a managed PCM output, AVRCP and taking over the stock player; [the Bluetooth contract](bluetooth.md) |
 | `pulsar-update` | the backend of the "Firmware" update entity in HA |
 | `pulsar-call` | calling the speaker as an intercom endpoint: the signaling client (Connect JSON), WebRTC on `str0m` (ICE/DTLS-SRTP), Opus, the jitter buffer; no model, HA or UI |
@@ -117,13 +117,16 @@ Normative for all crates; the code references the item numbers.
      `spawn`), its doc says so.
    - Events go through a `tokio::sync::mpsc::UnboundedReceiver<XEvent>`. The controller owns its state
      and selects events with `tokio::select!`; there are no re-entrant calls.
+   - Whether the microphone streams and whether the music is ducked follow from the controller's state:
+     `settle_audio()` computes both after every event and is the only caller of `set_streaming`. A
+     handler changes the state (the dialog, the claim, the call) and never switches the stream itself.
    - The answer to a request that can be cancelled or preempted (playback, arbitration, a voice run)
      carries the id returned by the handle method (for example `PlayId`); the controller ignores
      stale ids. For an update check and install the id only ties the answer to the request.
-3. Timers inside an actor are `pulsar_core::Timers<K>` (the key is the actor's enum); the firing
-   order is in the `pulsar-core/src/timers.rs` module doc. Keys of one snapshot fire in a row, with
-   no other events between them, only if `timers.next()` is the first branch of a `tokio::select!`
-   with `biased;`.
+3. Timers inside an actor are `pulsar_core::Timers<K>` (the key is the actor's enum). Keys that are
+   due together fire in the order they were last armed; a repeating key counts its next period from
+   the moment it fired. Keys of one snapshot fire in a row, with no other events between them, only
+   if `timers.next()` is the first branch of a `tokio::select!` with `biased;`.
 4. Blocking and realtime loops are separate named `std::thread`s (capture and VQE, the GLib main
    loop, the ANNOUNCE writer and its url reader, radio firmware writing; by the same rules, the sink
    callback on the sendspin-cpp thread). They send data out through an `UnboundedSender` and receive
@@ -201,7 +204,7 @@ with the C++ daemon:
 - Volume: `volume2=` is the volume on the stock curve, the main value; `volume=` is the same raw
   level on the former builds' curve, for the `.prev` binary. On software-volume models (Mini) `volume=`
   holds the normalized 0..1 volume itself, not a raw level.
-- A normal write is deferred (`persist()`, see the `pulsar/src/settings.rs` module doc). A new key
+- A normal write is deferred (`persist()`). A new key
   that must survive a restart, crash or binary swap right after a change is written through
   `persist_now()`.
 
@@ -476,7 +479,7 @@ unsaved until the next change or flush.
   sets `joining`, clears the error, sends steering, arms a 90 s timer and sends `Changed`. `leave()`:
   under the same conditions (Running, router, ready) it clears `joining` and the error, without
   `Changed`.
-- The internal API (link, coordinator, router, flasher) is in the crate's rustdoc.
+- The frames both firmwares exchange with the host are in [zigbee.md](zigbee.md#router).
 
 ### `pulsar-update`
 

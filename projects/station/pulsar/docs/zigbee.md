@@ -15,13 +15,9 @@ things are:
 - `../satellite/crates/pulsar-deconz/` — the deCONZ protocol: SLIP, checksum, parameters, the TCP
   server.
 - `../satellite/crates/pulsar-zigbee/` — orchestration: roles, coordinator, router, flasher, service.
-  The crate map and internal API are in the module doc of
-  [`lib.rs`](../satellite/crates/pulsar-zigbee/src/lib.rs).
+  The public types are re-exported in [`lib.rs`](../satellite/crates/pulsar-zigbee/src/lib.rs).
 - `../radio/` — pulsar's firmware on the Telink Zigbee SDK (the commit is pinned in
-  [`build.sh`](../radio/build.sh)), Apache-2.0 (see
-  [`common/board_cfg.h`](../radio/common/board_cfg.h)). Building: the header of
-  [`../radio/build.sh`](../radio/build.sh) (system requirements) and ["Build"](development.md#build)
-  (host tools). The Telink RISC-V toolchain is downloaded from a Wayback Machine snapshot of
+  [`build.sh`](../radio/build.sh)). Building: ["Build"](development.md#build). The Telink RISC-V toolchain is downloaded from a Wayback Machine snapshot of
   2025-05-02: wiki.telink-semi.cn now redirects to its home page instead of the archive. The content
   is verified against `TC_SHA256`, the same archive that used to be on the wiki.
 
@@ -54,8 +50,9 @@ pulsar's router and coordinator.
   not be parsed, the ACK carries type 0xFFFF.
 - All three firmwares answer 0x0900 with 0x8900
   `[version BE32][manufacturer BE16][image type BE16][size BE32]`. From this reply the host learns
-  which firmware is running. The shared messages of pulsar's firmwares (0x8907, 0x0900, ACK) are in
-  the header of [`radio/common/pulsar_hci.h`](../radio/common/pulsar_hci.h).
+  which firmware is running. Both pulsar firmwares also send
+  0x8907 with four zero bytes once after every start; the host treats it as a radio boot.
+- The ACK status of pulsar's firmwares: 0 accepted, 1 bad parameters, 2 unknown type, 3 busy.
 
 ## Yandex gateway firmware
 
@@ -127,18 +124,73 @@ The `state.conf` keys are a contract between versions. The file's general format
 
 ## Router
 
-The router (family 0x50) is a repeater in another network, for example Zigbee2MQTT or ZHA. The zbhci
-commands and firmware events are in the header of [`radio/router/router.c`](../radio/router/router.c),
-the host side in [`router.rs`](../satellite/crates/pulsar-zigbee/src/router.rs).
+The router (family 0x50) is a repeater in another network, for example Zigbee2MQTT or ZHA. The
+firmware is [`radio/router/router.c`](../radio/router/router.c), the host side
+[`router.rs`](../satellite/crates/pulsar-zigbee/src/router.rs).
+
+Multi-byte fields are big endian, the IEEE addresses included. Commands other than 0x0900 go to the
+SDK's own zbhci handler; the host uses three of them.
+
+| Type | Direction | Payload | Meaning |
+|---|---|---|---|
+| 0x0002 | host to radio | none | start network steering (join) |
+| 0x0005 | host to radio | none | leave the network and forget it |
+| 0x0045 | host to radio | none | ask for the network state |
+| 0x8045 | radio to host | network state, then `channel u8` | reply to 0x0045 |
+| 0x8906 | radio to host | network state | steering succeeded |
+| 0x8920 | radio to host | `event u8, status u8` | firmware event |
+
+The network state is 23 bytes: `device type u8, MAC capability u8, on a network u8, PAN ID u16,
+extended PAN ID [8], short address u16, IEEE address [8]`.
+
+Events: 1, the stack started (status 0 means it rejoined its saved network, 1 means it has none);
+2, steering failed (status is the SDK's BDB commissioning status); 3, the radio left the network
+(status of the leave confirm).
 
 ## Coordinator
 
 The coordinator (family 0x51) runs as an NCP: the stack and trust center run on the chip, and the
-host chooses the network and gets every APS frame. The commands are 0x0Axx / 0x8Axx, with multi-byte
-fields little endian. The frame layouts are only in the header comment of
-[`radio/coordinator/coordinator.c`](../radio/coordinator/coordinator.c), the host side in
+host chooses the network and gets every APS frame. The firmware is
+[`radio/coordinator/coordinator.c`](../radio/coordinator/coordinator.c), the host side
 [`coordinator.rs`](../satellite/crates/pulsar-zigbee/src/coordinator.rs). The deCONZ server port is
 in ["Ports and test mode"](architecture.md#ports-and-test-mode).
+
+Multi-byte fields are little endian, the IEEE addresses and extended PAN ID included. Only the ACK,
+0x0900 and 0x8900 keep the big-endian order of the shared framing.
+
+Commands from the host. Every one is acknowledged; the last column is what follows the ACK.
+
+| Type | Payload | Result |
+|---|---|---|
+| 0x0A00 get network | none | 0x8A00 |
+| 0x0A01 form network | `channel u8 (11..26), PAN ID u16, extended PAN ID [8], network key [16], IEEE address [8], frame counter u32, update id u8` | 0x8A00 at once and again when forming ends; busy on a network, while forming or scanning |
+| 0x0A02 erase network | none | the radio resets to factory state and sends 0x8907 |
+| 0x0A03 permit joining | `seconds u8` (0 closes, 255 leaves it open) | event 3 |
+| 0x0A04 endpoint | `endpoint u8, profile u16, device u16, version u8, n_in u8, in clusters u16[n_in], n_out u8, out clusters u16[n_out]` | none; `endpoint u8, 0xFF` removes it |
+| 0x0A05 change channel | `channel u8 (11..26), update id u8` | broadcast to the network, then 0x8A00 after the switch 10 s later; needs a network |
+| 0x0A06 energy scan | `channel mask u32, duration u8 (0..14)` | 0x8A06; busy during a scan or a pending channel change |
+| 0x0A10 APS data | `handle u8, mode u8, destination, profile u16, cluster u16, source endpoint u8, tx options u8, radius u8, length u8, data` | 0x8A10 with the same handle |
+
+- Form network: an all-zero key makes the radio choose one, an all-zero IEEE address (or the factory
+  one) restores the factory address, PAN ID 0xFFFF is random. The frame counter is only ever raised.
+- Endpoint: at most 32 clusters in total; the same endpoint number replaces the earlier descriptor.
+- APS data `mode`: 1 is a group (`destination` = `group u16`), 2 a short address (`address u16,
+  endpoint u8`), 3 an IEEE address (`address [8], endpoint u8`). At most 16 requests are in flight; a
+  request without a confirm frees its place after 60 s.
+
+Messages from the radio:
+
+| Type | Payload |
+|---|---|
+| 0x8A00 network state | `state u8 (0 none, 1 forming, 2 up), last BDB status u8, channel u8, PAN ID u16 (0xFFFF without a network), extended PAN ID [8], IEEE address [8], short address u16 (0xFFFE without a network), update id u8, network key [16], key sequence u8, frame counter u32` |
+| 0x8A06 energy scan result | `count u8`, then `channel u8, energy u8` for each scanned channel |
+| 0x8A10 APS confirm | `handle u8, APS status u8` |
+| 0x8A11 APS indication | `destination mode u8, destination u16, destination endpoint u8, source mode u8, source (u16, or [8] in mode 3), source endpoint u8, profile u16, cluster u16, LQI u8, RSSI i8, security u8, length u8, data` |
+| 0x8A20 event | `event u8`, then its fields |
+
+Events: 1, a device joined (`short address u16, IEEE address [8], parent IEEE address [8], join
+status u8`); 2, a device left (`IEEE address [8], rejoin u8`); 3, the join window changed
+(`seconds u8`).
 
 ## The libzb_coordinator.a stack
 

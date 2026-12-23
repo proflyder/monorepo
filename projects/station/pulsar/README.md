@@ -459,8 +459,13 @@ only bridges participants and carries no media.
   ("Alisa"/"Ricardo" and local commands) are off, and music and Sendspin are paused.
 - Microphone: the echo-cleaned VQE stream goes to the caller. The speaker mute (button or HA)
   silences only the uplink: the caller is still heard; the mute shows on the ring.
+- A call that arrives during a voice request or an answer ends it. A ringing timer goes quiet for the
+  call and rings again after it.
 - The case action button hangs up. The phone hanging up also ends the call.
-- After the call everything returns: spotters, music, the normal ring.
+- After the call everything returns: spotters, the normal ring, and the music, from the source that
+  was playing before the call.
+- A lost audio connection ends the call on the speaker and on the server. When the signaling
+  connection drops, the speaker reconnects after 1 s, then after longer pauses, up to 30 s.
 - Call audio is recorded nowhere; the logs hold only state events, no SDP or media.
 
 The call is enabled by provisioning, without editing `state.conf` (next to it, directory
@@ -834,6 +839,8 @@ is" and anything `--version`/`--help` prints are not here; read the code and the
   - The script is shared with other tooling and ends in an endless `while` loop: code after it never runs.
 - `publish-oci.sh`
   - Verify every layer against the uploaded SHA256SUMS before publishing, so a broken artifact never reaches the registry.
+  - Only a definitive "not found" means the version is free. Any other registry or auth error stops the job instead of risking an overwrite.
+  - A published version with the same SHA256SUMS is not pushed again, but `latest` still moves to it, so a job that failed halfway can be rerun.
 - `radio/ybl.c` — The `.ybl` container the Midi's radio bootloader takes (the format of `/system/vendor/quasar/zigbee/gateway.ybl`): the image as linked, whose header carries its size at 0x18, followed by the zlib CRC-32 of the image, LE.
 - `radio/common/board_cfg.h`
   - ZCL: the cluster modules are compiled because the stock zbhci command code refers to them.

@@ -594,3 +594,26 @@ fn probe_names_and_skips_unsupported_device() {
         "  192.0.2.11:5555: unknown Yandex device (station) — not supported yet, skipped\n"
     );
 }
+
+fn repo_with_version_script(script: &str) -> tempfile::TempDir {
+    let repo = tempfile::tempdir().unwrap();
+    let ci = repo.path().join("platform/ci");
+    std::fs::create_dir_all(&ci).unwrap();
+    std::fs::write(ci.join("version.mjs"), script).unwrap();
+    repo
+}
+
+#[test]
+fn a_source_build_takes_the_full_version_from_the_release_script() {
+    let repo = repo_with_version_script("[ \"$*\" = '--unit pulsar' ] && echo v0.6.74\n");
+    assert_eq!(source_version("sh", repo.path()), Ok("v0.6.74".to_string()));
+}
+
+#[test]
+fn a_source_build_stops_without_a_version() {
+    let failed = repo_with_version_script("echo 'shallow clone' >&2; exit 1\n");
+    assert!(source_version("sh", failed.path()).is_err_and(|e| e.contains("shallow clone")));
+    let silent = repo_with_version_script("exit 0\n");
+    assert!(source_version("sh", silent.path()).is_err());
+    assert!(source_version("no-such-node", silent.path()).is_err());
+}

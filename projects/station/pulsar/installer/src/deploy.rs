@@ -84,6 +84,25 @@ fn git_repo_root(root: &Path) -> PathBuf {
     }
 }
 
+fn source_version(node: &str, repo: &Path) -> Result<String, String> {
+    let out = Command::new(node)
+        .args(["platform/ci/version.mjs", "--unit", "pulsar"])
+        .current_dir(repo)
+        .output()
+        .map_err(|e| format!("cannot run {node} to compute the version: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "platform/ci/version.mjs: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if version.is_empty() {
+        return Err("platform/ci/version.mjs printed nothing".to_string());
+    }
+    Ok(version)
+}
+
 fn go_ext(name: &str) -> &str {
     name.rfind('.').map_or("", |i| &name[i..])
 }
@@ -100,14 +119,11 @@ pub fn build(root: &Path, ssh: bool, ui: &mut Ui) -> bool {
         ));
         false
     };
-    let mut version = String::from("unknown");
-    if let Ok(b) = std::fs::read_to_string(root.join("VERSION")) {
-        let v = b.trim();
-        if !v.is_empty() {
-            version = v.to_string();
-        }
-    }
     let repo = git_repo_root(root);
+    let version = match source_version("node", &repo) {
+        Ok(version) => version,
+        Err(e) => return fail(ui, &e),
+    };
     let Some(bazel) = crate::platformtools::bazel_tool() else {
         return fail(ui, &"bazel or bazelisk not found in PATH");
     };

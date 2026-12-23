@@ -1,4 +1,6 @@
-use connectrpc::client::ClientConfig;
+use std::time::Duration;
+
+use connectrpc::client::{CallOptions, ClientConfig};
 use connectrpc::{CodecFormat, ConnectError, Protocol};
 use home_proto::ReqwestTransport;
 use home_proto::v1::{
@@ -29,6 +31,7 @@ fn map_err(error: &ConnectError) -> SignalError {
 
 pub struct Signaling {
     client: IntercomServiceClient<ReqwestTransport>,
+    unary: CallOptions,
 }
 
 impl std::fmt::Debug for Signaling {
@@ -38,7 +41,7 @@ impl std::fmt::Debug for Signaling {
 }
 
 impl Signaling {
-    pub fn new(config: &CallConfig) -> Result<Self, SignalError> {
+    pub fn new(config: &CallConfig, unary_timeout: Duration) -> Result<Self, SignalError> {
         let uri: Uri = config
             .endpoint()
             .parse()
@@ -59,6 +62,7 @@ impl Signaling {
             );
         Ok(Self {
             client: IntercomServiceClient::new(transport, client_config),
+            unary: CallOptions::default().with_timeout(unary_timeout),
         })
     }
 
@@ -73,7 +77,7 @@ impl Signaling {
             ..Default::default()
         };
         self.client
-            .register_endpoint(request)
+            .register_endpoint_with_options(request, self.unary.clone())
             .await
             .map_err(|e| map_err(&e))?;
         Ok(())
@@ -90,10 +94,13 @@ impl Signaling {
 
     pub async fn answer(&self, call_id: &str) -> Result<(), SignalError> {
         self.client
-            .answer(AnswerRequest {
-                call_id: call_id.to_owned(),
-                ..Default::default()
-            })
+            .answer_with_options(
+                AnswerRequest {
+                    call_id: call_id.to_owned(),
+                    ..Default::default()
+                },
+                self.unary.clone(),
+            )
             .await
             .map_err(|e| map_err(&e))?;
         Ok(())
@@ -101,11 +108,14 @@ impl Signaling {
 
     pub async fn hangup(&self, call_id: &str, reason: HangupReason) -> Result<(), SignalError> {
         self.client
-            .hangup(HangupRequest {
-                call_id: call_id.to_owned(),
-                reason: reason_code(reason).into(),
-                ..Default::default()
-            })
+            .hangup_with_options(
+                HangupRequest {
+                    call_id: call_id.to_owned(),
+                    reason: reason_code(reason).into(),
+                    ..Default::default()
+                },
+                self.unary.clone(),
+            )
             .await
             .map_err(|e| map_err(&e))?;
         Ok(())
@@ -135,7 +145,7 @@ impl Signaling {
 
     async fn send(&self, request: SendSignalRequest) -> Result<(), SignalError> {
         self.client
-            .send_signal(request)
+            .send_signal_with_options(request, self.unary.clone())
             .await
             .map_err(|e| map_err(&e))?;
         Ok(())
@@ -144,7 +154,7 @@ impl Signaling {
     pub async fn ice_config(&self) -> Result<GetIceConfigResponse, SignalError> {
         let response = self
             .client
-            .get_ice_config(Default::default())
+            .get_ice_config_with_options(Default::default(), self.unary.clone())
             .await
             .map_err(|e| map_err(&e))?;
         Ok(response.into_owned())

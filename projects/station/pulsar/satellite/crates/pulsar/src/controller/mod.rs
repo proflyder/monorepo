@@ -252,7 +252,8 @@ pub struct Controller {
     run_result: Option<pulsar_metrics::PipelineResult>,
     call_started_ms: i64,
     call_active: bool,
-    call_paused_music: bool,
+    call_paused: Option<media::MusicSource>,
+    streaming: bool,
     music_was_playing: bool,
     audio_start: u64,
     bt_starts: u64,
@@ -377,7 +378,8 @@ impl Controller {
             install_version: String::new(),
             sendspin_pairing_prompt: false,
             call_active: false,
-            call_paused_music: false,
+            call_paused: None,
+            streaming: false,
             audio_start: 0,
             bt_starts: 0,
             bt_connection: None,
@@ -452,6 +454,7 @@ impl Controller {
                 Trigger::Call(ev) => self.on_call_event(ev),
                 Trigger::Lux(ev) => self.on_lux_event(ev),
             }
+            self.settle_audio();
         };
         self.settle_interrupted_update();
         reason
@@ -625,7 +628,7 @@ impl Controller {
             }
             PlayerEvent::Done { id, ok } => {
                 if self.thinking.complete(id, ok, &mut self.timers) {
-                    self.update_duck();
+                    self.settle_audio();
                     return;
                 }
                 if let Some(p) = self.pending.remove(&id) {
@@ -654,10 +657,11 @@ impl Controller {
             FrontendEvent::Audio(pcm) => {
                 if self.call_active {
                     self.deps.call.push_uplink(&pcm);
-                } else if self.session.is_listening() {
+                    return;
+                }
+                self.wake.push_audio(&pcm);
+                if self.session.is_listening() {
                     self.on_listening_audio(pcm);
-                } else {
-                    self.wake.push_audio(&pcm);
                 }
             }
             FrontendEvent::Music(f) => {
@@ -745,18 +749,15 @@ impl Controller {
         if self.call_active && self.deps.call.muted() != self.mic_muted() {
             self.deps.call.set_muted(self.mic_muted());
         }
-        let s = if self.timers_ha.ringing() {
-            UiState::TimerRing
-        } else {
-            match self.phase() {
-                logic::Phase::Listening => UiState::Listening,
-                logic::Phase::Processing => UiState::Thinking,
-                logic::Phase::Speaking => UiState::Speaking,
-                logic::Phase::Call => UiState::Call,
-                logic::Phase::Idle if self.wake.is_claiming() => UiState::Listening,
-                logic::Phase::Idle if self.session.announcing() => UiState::Speaking,
-                logic::Phase::Idle => UiState::Idle,
-            }
+        let s = match self.phase() {
+            logic::Phase::Call => UiState::Call,
+            _ if self.timers_ha.ringing() => UiState::TimerRing,
+            logic::Phase::Listening => UiState::Listening,
+            logic::Phase::Processing => UiState::Thinking,
+            logic::Phase::Speaking => UiState::Speaking,
+            logic::Phase::Idle if self.wake.is_claiming() => UiState::Listening,
+            logic::Phase::Idle if self.session.announcing() => UiState::Speaking,
+            logic::Phase::Idle => UiState::Idle,
         };
         self.show_ui(s);
     }
@@ -767,7 +768,9 @@ impl Controller {
     }
 
     fn update_detection(&self) {
-        self.deps.frontend.set_detection(!self.mic_muted());
+        self.deps
+            .frontend
+            .set_detection(!self.mic_muted() && !self.call_active);
     }
 }
 

@@ -1435,7 +1435,7 @@ async fn a_claim_during_a_duck_leaves_it_to_its_owner() {
     with_arbitration(&mut f);
     f.streaming.set(true);
     let seq = f.c.session.start_announce();
-    f.c.update_duck();
+    f.c.settle_audio();
     f.calls();
     f.c.on_wake("alice", -12.0, vec![0; 2], None, None);
     let id = f.c.wake.claim_id().unwrap();
@@ -2195,6 +2195,206 @@ async fn an_incoming_call_quiets_the_station_and_the_end_restores_it() {
         "{calls:?}"
     );
     assert!(calls.contains(&"leds.ui Idle".to_owned()), "{calls:?}");
+}
+
+fn incoming_call(f: &mut Fixture) {
+    f.c.on_call_event(Some(pulsar_call::CallEvent::Incoming {
+        caller: "phone".into(),
+    }));
+}
+
+fn streaming_changes(calls: &[String]) -> Vec<&str> {
+    calls
+        .iter()
+        .filter_map(|c| c.strip_prefix("frontend.streaming "))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_call_ends_the_dialog_and_keeps_its_microphone() {
+    for speaking in [false, true] {
+        let mut f = controller();
+        f.subscribed.set(true);
+        f.c.on_wake("ricardo", -12.0, vec![0; 2], None, Some("hit-1".into()));
+        f.c.on_voice_event(VaEvent::RunStart, &va(&[("url", "/a.mp3")]));
+        if speaking {
+            f.c.on_voice_event(VaEvent::TtsEnd, &va(&[("url", "/a.mp3")]));
+            assert!(f.c.session.is_speaking());
+        }
+        f.calls();
+        incoming_call(&mut f);
+        assert_eq!(f.c.session.phase(), super::logic::Phase::Idle);
+        let calls = f.calls();
+        assert!(calls.contains(&"ha.voice_stop".to_owned()), "{calls:?}");
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.starts_with("frontend.outcome hit-1 Cancelled")),
+            "{calls:?}"
+        );
+        assert!(!streaming_changes(&calls).contains(&"false"), "{calls:?}");
+        assert!(f.c.streaming);
+
+        f.c.on_voice_event(VaEvent::TtsEnd, &va(&[("url", "/late.mp3")]));
+        f.c.on_voice_event(VaEvent::RunEnd, &HashMap::new());
+        let calls = f.calls();
+        assert!(!calls.iter().any(|c| c.contains("late.mp3")), "{calls:?}");
+        assert!(f.c.streaming);
+        f.c.on_call_event(Some(pulsar_call::CallEvent::Ended));
+        assert!(!f.c.streaming);
+    }
+}
+
+#[tokio::test]
+async fn a_call_cancels_the_claim_and_keeps_its_microphone() {
+    let mut f = controller();
+    with_arbitration(&mut f);
+    f.c.on_wake("ricardo", -12.0, vec![0; 2], None, None);
+    let id = f.c.wake.claim_id().unwrap();
+    f.calls();
+    incoming_call(&mut f);
+    assert!(!f.c.wake.is_claiming());
+    f.c.on_arbiter_decided(id, true, &claim("station-a", false, -12.0), 0);
+    let calls = f.calls();
+    assert!(calls.contains(&"arbiter.cancel".to_owned()), "{calls:?}");
+    assert!(
+        !calls.iter().any(|c| c.starts_with("ha.voice_start")),
+        "{calls:?}"
+    );
+    assert!(streaming_changes(&calls).is_empty(), "{calls:?}");
+    assert!(f.c.streaming);
+}
+
+#[tokio::test]
+async fn a_timer_ring_waits_for_the_end_of_the_call() {
+    let mut f = controller();
+    let rings = |calls: &[String]| {
+        calls
+            .iter()
+            .filter(|c| c.starts_with("player.play Announce"))
+            .count()
+    };
+    let finished = TimerInfo {
+        event: TimerEvent::Finished,
+        id: "t".into(),
+        name: "tea".into(),
+        total_seconds: 1,
+        seconds_left: 0,
+        is_active: false,
+    };
+    f.c.on_timer_event(finished.clone());
+    f.calls();
+    incoming_call(&mut f);
+    let calls = f.calls();
+    assert_eq!(rings(&calls), 1, "only the call cue: {calls:?}");
+    assert!(calls.contains(&"leds.ui Call".to_owned()), "{calls:?}");
+    f.c.play_done(Pending::Ring, false);
+    f.c.on_timer(Tk::RingTick);
+    f.c.on_timer_event(finished);
+    let calls = f.calls();
+    assert_eq!(rings(&calls), 0, "{calls:?}");
+    f.c.on_call_event(Some(pulsar_call::CallEvent::Ended));
+    let calls = f.calls();
+    assert_eq!(rings(&calls), 1, "{calls:?}");
+    assert!(calls.contains(&"leds.ui TimerRing".to_owned()), "{calls:?}");
+}
+
+#[tokio::test]
+async fn an_announcement_during_a_call_starts_no_conversation() {
+    let mut f = controller();
+    f.subscribed.set(true);
+    incoming_call(&mut f);
+    let seq = f.c.session.start_announce();
+    f.calls();
+    f.c.play_done(Pending::Announce { conv: true, seq }, true);
+    let calls = f.calls();
+    assert!(
+        !calls.iter().any(|c| c.starts_with("ha.voice_start")),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn unmuting_during_a_call_leaves_the_spotter_off() {
+    let mut f = controller();
+    incoming_call(&mut f);
+    f.c.on_input(pulsar_hw::InputEvent::Mute(true));
+    f.calls();
+    f.c.on_input(pulsar_hw::InputEvent::Mute(false));
+    let calls = f.calls();
+    assert!(
+        !calls.contains(&"frontend.detection true".to_owned()),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_music_returns_to_full_volume_after_a_call() {
+    let mut f = controller();
+    f.streaming.set(true);
+    let full = f.c.media.music_gain(f.c.st.volume, false).to_string();
+    incoming_call(&mut f);
+    f.c.on_api(ApiEvent::Announce(AnnounceRequest {
+        media_id: "/a.mp3".into(),
+        text: "a".into(),
+        preannounce_media_id: String::new(),
+        start_conversation: false,
+    }));
+    let seq = f.c.session.announce_id().unwrap();
+    f.c.play_done(Pending::Announce { conv: false, seq }, true);
+    f.calls();
+    f.c.on_call_event(Some(pulsar_call::CallEvent::Ended));
+    assert_eq!(music_gains(&f.calls()), [full.as_str()]);
+}
+
+#[tokio::test]
+async fn the_end_of_a_call_resumes_the_phone_and_not_the_sendspin_queue() {
+    let mut f = controller_with_bluetooth();
+    f.connected.set(true);
+    {
+        let mut st = f.bt.borrow_mut();
+        st.enabled = true;
+        st.connection = Some(1);
+        st.admitted = true;
+        st.playback = Some(Playback::Playing);
+    }
+    incoming_call(&mut f);
+    f.bt.borrow_mut().playback = Some(Playback::Paused);
+    let calls = f.calls();
+    assert!(calls.contains(&"bt.avr Pause".to_owned()), "{calls:?}");
+    f.c.on_call_event(Some(pulsar_call::CallEvent::Ended));
+    let calls = f.calls();
+    assert!(calls.contains(&"bt.avr Play".to_owned()), "{calls:?}");
+    assert!(
+        !calls.iter().any(|c| c.starts_with("sendspin.transport")),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_second_wake_while_listening_keeps_the_words_said_during_the_claim() {
+    let mut f = controller();
+    with_arbitration(&mut f);
+    f.c.on_wake("ricardo", -12.0, vec![0; 4], None, None);
+    let first = f.c.wake.claim_id().unwrap();
+    f.c.on_arbiter_decided(first, true, &claim("station-a", false, -12.0), 0);
+    assert!(f.c.session.is_listening());
+    f.c.on_wake("ricardo", -12.0, vec![0; 5], None, None);
+    f.calls();
+    f.c.on_frontend(pulsar_audio::FrontendEvent::Audio(vec![9; 7]));
+    let second = f.c.wake.claim_id().unwrap();
+    f.c.on_arbiter_decided(second, true, &claim("station-a", false, -12.0), 0);
+    let calls = f.calls();
+    let start = calls
+        .iter()
+        .position(|c| c.starts_with("ha.voice_start 2"))
+        .unwrap();
+    let sent: Vec<_> = calls[start..]
+        .iter()
+        .filter(|c| c.starts_with("ha.audio "))
+        .collect();
+    assert_eq!(sent, ["ha.audio 5", "ha.audio 7"]);
+    assert!(streaming_changes(&calls).is_empty(), "{calls:?}");
 }
 
 #[tokio::test]

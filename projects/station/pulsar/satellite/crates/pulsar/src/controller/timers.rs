@@ -166,7 +166,7 @@ impl Controller {
         }
         if effects.finished && !self.timers_ha.ringing() {
             self.timers_ha.start_ring(now);
-            self.update_duck();
+            self.settle_audio();
             self.update_ui();
             self.ring_timer();
         }
@@ -182,7 +182,8 @@ impl Controller {
 
     pub(super) fn ring_timer(&mut self) {
         self.timers.cancel(Tk::RingTick);
-        let busy = self.session.announcing() || self.session.phase() == Phase::Speaking;
+        let busy =
+            self.session.announcing() || matches!(self.phase(), Phase::Speaking | Phase::Call);
         match self.timers_ha.ring(now_ms(), busy) {
             None | Some(RingStep::Yield) => {}
             Some(RingStep::Stop) => self.stop_timer_ring(),
@@ -203,7 +204,7 @@ impl Controller {
         self.timers_ha.stop_ring();
         self.timers.cancel(Tk::RingTick);
         self.interrupt_speech();
-        self.update_duck();
+        self.settle_audio();
         self.update_ui();
     }
 }

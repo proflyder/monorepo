@@ -76,9 +76,9 @@ must match everywhere, or stations reach different outcomes. Implementation:
     else `0`;
   - `<level>` is the [wake level](#wake-level) in `%.1f` format.
 
-  Field and length limits match the former C++ arbiter's `sscanf`, see the header of
-  [`wire.rs`](../satellite/crates/pulsar-arbiter/src/wire.rs) and
-  `satellite/crates/pulsar-arbiter/tests/golden/arbiter.txt`.
+  Field and length limits match the former C++ arbiter's `sscanf`: at most 127 bytes per datagram, 31
+  for `<name>` and 15 for `<wake>`; a claim with a level outside −100…0 is dropped. The golden cases
+  are in `satellite/crates/pulsar-arbiter/tests/golden/arbiter.txt`.
 - The decision is made 250 ms after one's own claim. Claims with the same `<wake>` received no
   earlier than 500 ms before ours count: another station may confirm the word before us.
 - A claim received more than 250 ms before ours wins at once: its station has already decided and is

@@ -4,34 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Read-only audit of `develop` at `db64ffd4`. Paths are relative to `projects/station/pulsar/satellite/`, except those starting with `docs/` or `README.md`, which are relative to `projects/station/pulsar/`.
 
-## STA4-01. An incoming call does not end the running dialog, and the call can lose its microphone
-
-- P2, bug, size M
-- Where: `crates/pulsar/src/controller/call.rs:15`, `crates/pulsar/src/controller/voice.rs:333`, `crates/pulsar/src/controller/voice.rs:592`, `crates/pulsar/src/controller/voice.rs:200`, `crates/pulsar/src/controller/voice.rs:224`, `crates/pulsar/src/controller/voice.rs:243`, `crates/pulsar/src/controller/timers.rs:161`, `crates/pulsar/src/controller/entities.rs:653`
-- Problem: `Incoming` turns streaming on but leaves the current dialog, wake claim and ring alone. When that dialog later ends, `finish_interaction` or `close_listening` calls `set_streaming(is_claiming())`, which is false, so the frontend stops sending audio and the other side hears nothing until the call ends. This happens when a call arrives while the speaker is talking (the call sound replaces the TTS, which ends the dialog) or listening (the 15 s limit or an HA error closes it). A late HA answer can also play over the call, and a ringing alarm keeps restarting during it while the action button hangs up the call instead of stopping the alarm.
-- Fix: end the dialog and the claim, and settle the ring, on `Incoming`. Compute streaming in one function from call, listening and claim state. Add tests for a call during listening, speaking, a claim and a ring. M.
-
-## STA4-02. Music can stay at 15 % volume after a call
-
-- P2, bug, size S
-- Where: `crates/pulsar/src/controller/call.rs:42`, `crates/pulsar/src/controller/media.rs:101`, `crates/pulsar/src/controller/mod.rs:695`
-- Problem: During a call the phase is `Call`, so any `update_duck` (an announcement, a timer, the end of the dialog from STA4-01) turns ducking on. The `Ended` handler resumes the music but does not recompute ducking, so the music plays at the ducked gain until the next voice event.
-- Fix: call `update_duck()` in the `Ended` branch after `call_active` is cleared, and add a test. S.
-
-## STA4-03. After a call, Bluetooth music does not resume and Music Assistant is told to play instead
-
-- P2, bug, size S
-- Where: `crates/pulsar/src/controller/voice.rs:789`, `crates/pulsar/src/controller/voice.rs:810`, `crates/pulsar/src/controller/call.rs:42`
-- Problem: `music_pause` pauses a playing phone over AVRCP and reports success, so the call remembers that it paused music. `music_resume` handles only the local player and Sendspin. The phone stays paused, and if Music Assistant is connected it gets a `play` command and may start an old queue.
-- Fix: store which source was paused and resume that one. S.
-
-## STA4-04. With "Nearest station answers" on, a second wake word during listening loses the start of the command
-
-- P2, bug, size S
-- Where: `crates/pulsar/src/controller/mod.rs:654`, `crates/pulsar/src/controller/voice.rs:213`
-- Problem: While the 250 ms arbitration claim is open, audio must be collected for the new request. If the session is already listening, the audio branch sends it to the old HA run and never to the claim. When the claim is won, the new run starts without the words spoken in that window. The README promises that they are kept, and `docs/PENDING.md` says the setting is on at home.
-- Fix: when a claim is open, push audio to it even while listening, and test that case. S.
-
 ## STA4-05. Auto update can restart the speaker during a call
 
 - P3, bug, size S
@@ -103,6 +75,6 @@ Read-only audit of `develop` at `db64ffd4`. Paths are relative to `projects/stat
 
 - P3, design, size M
 - Where: `crates/pulsar/src/controller/voice.rs`, `media.rs`, `logic.rs`, `session.rs`, `call.rs`
-- Problem: `set_streaming` is called by hand from many places, so an end of a call or a dialog can switch it off for the other one (see STA4-01). `drop_claim` leaves it to the caller to recompute ducking. `update_commands` also starts and stops the 10 minute resume window. Every end of a Sendspin stream counts as a pause. `music_resume` ignores a refusal, and «назад» shows its animation even when Home Assistant is not connected. `want_duck` and `want_volume_click` take rows of booleans, and button event names are plain strings in three files. All stage timings of a dialog are dropped when `IntentEnd` does not arrive.
+- Problem: `update_commands` also starts and stops the 10 minute resume window. Every end of a Sendspin stream counts as a pause. `music_resume` ignores a refusal, and «назад» shows its animation even when Home Assistant is not connected. `want_duck` and `want_volume_click` take rows of booleans, and button event names are plain strings in three files. All stage timings of a dialog are dropped when `IntentEnd` does not arrive.
 - Evidence: reported by the workers who changed this code for #626 and #627; found by reading, `plausible`
-- Fix: Compute streaming, ducking and commands from state in one place at the end of event handling; use a struct for duck reasons and an enum for button events; return the result of a resume and hand a refusal to Home Assistant as for «назад». M
+- Fix: Compute commands from state at the end of event handling, next to `settle_audio`; use a struct for duck reasons and an enum for button events; return the result of a resume and hand a refusal to Home Assistant as for «назад». M
