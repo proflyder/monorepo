@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Base: `develop` at `db64ffd4`. Short paths are relative to
 
-## SRV3-01. The connector check lets the turn without connectors run to its end, then runs the same request again
-
-- P2, bug, size S
-- Where: `src/host.rs:481`, `src/host.rs:488`, `src/host.rs:449`, `src/host.rs:503`, `tests/connectors.rs:50`
-- Problem: When `ToolsReported` lacks a required connector, `Gate::probe` calls `drain(stream)`, which waits for the terminal event. Only after that does `Gate::run` call `runner.cancel`, which has nothing left to cancel. The turn therefore does all its work without the connectors (up to `turn_timeout_ms`), its answer is thrown away, and the same input is sent again. Any side effect of the first turn can happen twice. `README.md` ("Account connector self-healing") promises that the turn is cancelled before the model works and that there is no blind turn.
-- Fix: Cancel before draining, in `probe`. Add a test whose first turn stays open after `ToolsReported` and must end as cancelled. S.
-
 ## SRV3-09. Voice failures hide the cause, and a failure after partial text is not spoken
 
 - P3, bug, size S

@@ -18,6 +18,7 @@ pub enum FakeReply {
     Text(String),
     After(Arc<tokio::sync::Notify>, String),
     Events(Vec<Event>),
+    Open(Vec<Event>),
     Hang,
     FailBeforeInit(String),
 }
@@ -114,6 +115,13 @@ async fn scripted(
             vec![Event::Completed { text, usage: None }]
         }
         FakeReply::Events(events) => events,
+        FakeReply::Open(events) => {
+            for event in events {
+                let _ = sender.send(event).await;
+            }
+            cancel.cancelled().await;
+            vec![Event::failed(FailureKind::Cancelled, "turn cancelled")]
+        }
         FakeReply::FailBeforeInit(message) => vec![Event::failed(FailureKind::Agent, message)],
         FakeReply::Hang => {
             cancel.cancelled().await;

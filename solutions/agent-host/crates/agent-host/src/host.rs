@@ -357,6 +357,7 @@ impl Forward {
                 self.login.mcp_status(server, *status);
             }
             Event::Completed { text, usage } => {
+                self.login.turn_completed();
                 if let Some(usage) = usage {
                     let _ = crate::compaction::record_context(
                         &self.store,
@@ -400,7 +401,7 @@ impl Gate {
         let mut stream = stream;
         let mut healed = false;
         loop {
-            let labels = match self.probe(stream).await {
+            let labels = match self.probe(&forward, stream).await {
                 Probe::Pass(held, rest) => {
                     if healed {
                         eprintln!("agent-host: connector_healed channel={}", self.channel);
@@ -410,7 +411,6 @@ impl Gate {
                 }
                 Probe::Missing(labels) => labels,
             };
-            let _ = forward.runner.cancel(forward.id.clone()).await;
             let retry = !healed && self.health.try_heal();
             eprintln!(
                 "agent-host: connector_missing channel={} groups={} heal={retry}",
@@ -442,13 +442,14 @@ impl Gate {
         }
     }
 
-    async fn probe(&self, mut stream: TurnStream) -> Probe {
+    async fn probe(&self, forward: &Forward, mut stream: TurnStream) -> Probe {
         let mut held = Vec::new();
         while let Some(event) = stream.next().await {
             let terminal = event.is_terminal();
             if let Event::ToolsReported { tools } = &event {
                 let missing = self.health.missing(&self.channel, tools);
                 if !missing.is_empty() {
+                    let _ = forward.runner.cancel(forward.id.clone()).await;
                     drain(stream).await;
                     return Probe::Missing(missing);
                 }
