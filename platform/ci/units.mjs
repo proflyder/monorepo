@@ -1074,6 +1074,27 @@ export const config = {
     },
 
     {
+      id: "home-admin-scripts",
+      platform: "python",
+      title: "projects/home/kubernetes (admin scripts, host firewalls)",
+      paths: [
+        "projects/home/kubernetes/test_*.py",
+        "projects/home/kubernetes/apply-runtime.sh",
+        "projects/home/kubernetes/cloudflare_dns.py",
+        "projects/home/kubernetes/currency-bot/nft/**",
+        "projects/home/kubernetes/external-secrets/deploy.sh",
+        "projects/home/kubernetes/ha-config-sync/bootstrap.sh",
+        "projects/home/kubernetes/openbao/deploy.sh",
+        "projects/home/kubernetes/openbao/verify.sh",
+        "projects/home/kubernetes/voice-firewall/**",
+        "projects/home/cloudflare/heartbeat/deploy.sh",
+      ],
+      python: {
+        suites: ["projects/home/kubernetes"],
+      },
+    },
+
+    {
       id: "kubernetes-ingress",
       platform: "python",
       title: "projects/home/kubernetes/ingress (Traefik/cert-manager templates)",

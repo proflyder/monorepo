@@ -3,7 +3,8 @@
 HAOS reaches the K3s voice
 proxy directly at `<K3S_VM_IP>:8643`. Because the proxy is not an
 authentication boundary, the K3s VM must allow only HAOS, the K3s node itself
-and loopback.
+and loopback. The last rule drops the port for every other source, IPv6
+included; `accept` ends only this chain, the later tables still apply.
 
 Copy the examples to the K3s VM, replace the two example addresses in
 `voice.nft`, then install:
