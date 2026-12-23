@@ -447,6 +447,32 @@ class IntentTests(unittest.TestCase):
         self.assertIn("выключи {light_target}", phrases)
         self.assertIn("погаси {light_target}", phrases)
 
+    def test_every_light_phrase_switches_the_light_it_names(self):
+        from test_custom_sentences import best_match
+
+        control = load_yaml(HA / "custom_sentences" / "ru" / "station_control.yaml")
+        labels = {
+            "light.yeelink_cn_827036414_bslamp2_s_2_light": "лампу",
+            "light.yeelink_cn_919937191_lamp22_s_2": "светильник",
+            "light.spalnia_lenta": "ленту",
+        }
+        for verb, spoken, intent, service in (
+            ("включи", "Включаю", "StationLightOn", "light.turn_on"),
+            ("выключи", "Выключаю", "StationLightOff", "light.turn_off"),
+        ):
+            action = INTENTS[intent]["action"]
+            self.assertEqual(services(action), [service])
+            call = next(step for step in action if step.get("service") == service)
+            for value in control["lists"]["light_target"]["values"]:
+                with self.subTest(intent=intent, phrase=value["in"]):
+                    match = best_match(f"{verb} {value['in']}")
+                    self.assertEqual(match.intent, intent)
+                    self.assertEqual(render(call["target"]["entity_id"], **match.slots), value["out"])
+                    self.assertEqual(
+                        render(INTENTS[intent]["speech"]["text"], **match.slots),
+                        f"{spoken} {labels[value['out']]}",
+                    )
+
     def test_music_resume_accepts_bare_continue(self):
         self.assertIn("media_player.media_play", services(INTENTS["StationMusicResume"]))
         phrases: set[str] = set()
