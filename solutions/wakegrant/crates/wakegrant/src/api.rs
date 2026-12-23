@@ -13,7 +13,6 @@ use home_http::{healthz, with_bearer, with_body_limit, with_timeout};
 use home_secret::Token;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tracing::{info, warn};
@@ -26,7 +25,7 @@ use crate::config::Keys;
 use crate::domain::{
     Clock, NonceStore, Purpose, RateLimiter, Waiters, validate_ttl, validate_wait,
 };
-use crate::store::{Grant, Store};
+use crate::store::{Grant, Store, StoreError};
 
 pub const MAX_BODY_BYTES: usize = 4 * 1024;
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
@@ -52,14 +51,6 @@ pub struct Options {
     pub clock: Arc<dyn Clock>,
 }
 
-#[derive(Debug, Error)]
-enum LongPollError {
-    #[error("too many concurrent waiters")]
-    TooManyWaiters,
-    #[error("storage error")]
-    Storage,
-}
-
 pub struct Service {
     keys: Keys,
     token: Token,
@@ -81,7 +72,7 @@ impl Service {
             max_ttl: options.max_ttl,
             clock: options.clock,
             nonces: NonceStore::new(),
-            limiter: RateLimiter::challenge(),
+            limiter: RateLimiter::per_minute(),
             waiters: Arc::new(Waiters::new()),
         }
     }
@@ -110,15 +101,13 @@ impl Service {
         self.clock.now()
     }
 
-    fn limit(&self, prefix: &str, machine: &str, ip: Option<IpAddr>, now: OffsetDateTime) -> bool {
+    fn allow_peer(&self, prefix: &str, ip: Option<IpAddr>, now: OffsetDateTime) -> bool {
         self.limiter.prune(now);
-        if !self
-            .limiter
-            .allow(&format!("{prefix}machine:{machine}"), now)
-        {
-            return false;
-        }
         ip.is_none_or(|ip| self.limiter.allow(&format!("{prefix}ip:{ip}"), now))
+    }
+
+    fn allow_machine_claim(&self, machine: &str, now: OffsetDateTime) -> bool {
+        self.limiter.allow(&format!("claim:machine:{machine}"), now)
     }
 
     fn log_outcome(&self, event: &str, machine: &str, outcome: &str, grant_id: &str) {
@@ -136,39 +125,25 @@ impl Service {
         machine: &str,
         purpose: Purpose,
         wait_seconds: u32,
-    ) -> Result<Option<String>, LongPollError> {
+    ) -> Result<Option<String>, StoreError> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(u64::from(wait_seconds));
-        loop {
-            let waiter = self
-                .waiters
-                .acquire(machine, purpose)
-                .ok_or(LongPollError::TooManyWaiters)?;
-            let notified = waiter.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-
-            match self
+        let waiter = self.waiters.replace(machine, purpose);
+        while waiter.is_current() {
+            let grant_id = self
                 .store
                 .consume_newest(machine, purpose, self.now())
-                .await
-            {
-                Ok(Some(grant_id)) => return Ok(Some(grant_id)),
-                Ok(None) => {}
-                Err(cause) => {
-                    warn!(%cause, "wakegrant storage error while waiting");
-                    return Err(LongPollError::Storage);
-                }
+                .await?;
+            if grant_id.is_some() {
+                return Ok(grant_id);
             }
-
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
+            if tokio::time::timeout_at(deadline, waiter.notified())
+                .await
+                .is_err()
+            {
                 return Ok(None);
             }
-            tokio::select! {
-                () = &mut notified => {}
-                () = tokio::time::sleep(remaining) => return Ok(None),
-            }
         }
+        Ok(None)
     }
 }
 
@@ -289,7 +264,7 @@ async fn handle_grant(State(service): State<Arc<Service>>, body: Bytes) -> Respo
             return error(StatusCode::INTERNAL_SERVER_ERROR);
         }
     };
-    service.waiters.broadcast(&request.machine, purpose);
+    service.waiters.wake(&request.machine, purpose);
     service.log_outcome("grant", &request.machine, "issued", &grant.id);
     let Ok(expires_at) = grant.expires_at.format(&Rfc3339) else {
         return error(StatusCode::INTERNAL_SERVER_ERROR);
@@ -318,7 +293,7 @@ async fn handle_challenge(
         service.log_outcome("challenge", &request.machine, "unknown-machine", "");
         return error(StatusCode::BAD_REQUEST);
     }
-    if !service.limit("challenge:", &request.machine, peer.0.0, now) {
+    if !service.allow_peer("challenge:", peer.0.0, now) {
         service.log_outcome("challenge", &request.machine, "rate-limited", "");
         return error(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -364,7 +339,7 @@ async fn handle_claim(
         service.log_outcome("claim", "", "unauthorized", "");
         return error(StatusCode::UNAUTHORIZED);
     };
-    if !service.limit("claim:", &request.machine, peer.0.0, now) {
+    if !service.allow_peer("claim:", peer.0.0, now) {
         service.log_outcome("claim", &request.machine, "rate-limited", "");
         return error(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -387,33 +362,27 @@ async fn handle_claim(
         service.log_outcome("claim", &request.machine, "bad-mac", "");
         return error(StatusCode::UNAUTHORIZED);
     }
+    if !service.allow_machine_claim(&request.machine, now) {
+        service.log_outcome("claim", &request.machine, "rate-limited", "");
+        return error(StatusCode::TOO_MANY_REQUESTS);
+    }
 
-    let grant_id = match service
-        .store
-        .consume_newest(&request.machine, purpose, now)
-        .await
-    {
+    let claimed = match wait {
+        Some(wait) => service.long_poll(&request.machine, purpose, wait).await,
+        None => {
+            service
+                .store
+                .consume_newest(&request.machine, purpose, now)
+                .await
+        }
+    };
+    let grant_id = match claimed {
         Ok(grant_id) => grant_id,
         Err(cause) => {
             warn!(%cause, "wakegrant storage error");
             service.log_outcome("claim", &request.machine, "storage-error", "");
             return error(StatusCode::INTERNAL_SERVER_ERROR);
         }
-    };
-    let grant_id = match (grant_id, wait) {
-        (Some(grant_id), _) => Some(grant_id),
-        (None, Some(wait)) => match service.long_poll(&request.machine, purpose, wait).await {
-            Ok(grant_id) => grant_id,
-            Err(LongPollError::TooManyWaiters) => {
-                service.log_outcome("claim", &request.machine, "too-many-waiters", "");
-                return error(StatusCode::TOO_MANY_REQUESTS);
-            }
-            Err(LongPollError::Storage) => {
-                service.log_outcome("claim", &request.machine, "storage-error", "");
-                return error(StatusCode::INTERNAL_SERVER_ERROR);
-            }
-        },
-        (None, None) => None,
     };
 
     if let Some(grant_id) = grant_id {

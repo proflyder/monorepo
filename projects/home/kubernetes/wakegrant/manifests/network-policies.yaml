@@ -1,0 +1,25 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wakegrant
+  namespace: home-assistant
+  labels:
+    app.kubernetes.io/name: wakegrant
+    app.kubernetes.io/part-of: home
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: wakegrant
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: ${NODE_LAN_IP}/32
+        - ipBlock:
+            cidr: ${LAN_CIDR}
+      ports:
+        - protocol: TCP
+          port: 8099
+  egress: []

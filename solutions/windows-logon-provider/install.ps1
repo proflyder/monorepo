@@ -82,6 +82,9 @@ Set-AclStrict -Path $DataDir -Arguments @(
 
 $StagingDir = Join-Path $DataDir 'staged'
 New-Item -ItemType Directory -Path $StagingDir -Force | Out-Null
+if ((Get-Item -LiteralPath $StagingDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "$StagingDir is a link; remove it and run install.ps1 again"
+}
 Set-AclStrict -Path $StagingDir -Arguments @(
     '/inheritance:r',
     '/grant:r', '*S-1-5-18:(OI)(CI)F',

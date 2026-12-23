@@ -861,12 +861,13 @@ class WakegrantApp(unittest.TestCase):
     def test_object_set_matches_the_ci_deploy(self):
         self.assertEqual(
             {d["kind"] for d in self.docs},
-            {"PersistentVolumeClaim", "Deployment", "Service", "ExternalSecret"},
+            {"PersistentVolumeClaim", "Deployment", "Service", "ExternalSecret", "NetworkPolicy"},
         )
 
     def test_only_pins_and_app_settings_variables_remain(self):
         left = set(re.findall(r"\$\{([A-Z_]+)\}", self.rendered))
-        self.assertEqual(left, {"WAKEGRANT_IMAGE", "BUILD_ID", "WAKE_GRANT_NODE_PORT"})
+        self.assertEqual(left, {"WAKEGRANT_IMAGE", "BUILD_ID", "WAKE_GRANT_NODE_PORT",
+                                "LAN_CIDR", "NODE_LAN_IP"})
         self.assertNotIn("ROLLOUT_ID", left)
         self.assertNotIn("WAKE_GRANT_IMAGE", left)
 

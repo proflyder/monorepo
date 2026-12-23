@@ -5,22 +5,16 @@ use tokio::sync::Notify;
 
 use super::Purpose;
 
-pub const MAX_WAITERS_PER_MACHINE: usize = 2;
-
-#[derive(Debug, Default)]
-struct Inner {
-    counts: HashMap<String, usize>,
-    queues: HashMap<(String, Purpose), Arc<Notify>>,
-}
+type Key = (String, Purpose);
 
 #[derive(Debug, Default)]
 pub struct Waiters {
-    inner: Mutex<Inner>,
+    current: Mutex<HashMap<Key, Arc<Notify>>>,
 }
 
 pub struct Waiter {
     waiters: Arc<Waiters>,
-    machine: String,
+    key: Key,
     notify: Arc<Notify>,
 }
 
@@ -30,92 +24,97 @@ impl Waiters {
         Self::default()
     }
 
-    #[allow(clippy::significant_drop_tightening)]
-    pub fn acquire(self: &Arc<Self>, machine: &str, purpose: Purpose) -> Option<Waiter> {
-        let mut inner = self.inner.lock().expect("waiter lock");
-        let count = inner.counts.get(machine).copied().unwrap_or(0);
-        if count >= MAX_WAITERS_PER_MACHINE {
-            return None;
-        }
-        inner.counts.insert(machine.to_owned(), count + 1);
-        let notify = Arc::clone(
-            inner
-                .queues
-                .entry((machine.to_owned(), purpose))
-                .or_insert_with(|| Arc::new(Notify::new())),
-        );
-        Some(Waiter {
-            waiters: Arc::clone(self),
-            machine: machine.to_owned(),
-            notify,
-        })
-    }
-
-    pub fn broadcast(&self, machine: &str, purpose: Purpose) {
-        let inner = self.inner.lock().expect("waiter lock");
-        if let Some(notify) = inner.queues.get(&(machine.to_owned(), purpose)) {
-            notify.notify_waiters();
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn counts_for(&self, machine: &str) -> usize {
-        self.inner
+    pub fn replace(self: &Arc<Self>, machine: &str, purpose: Purpose) -> Waiter {
+        let key = (machine.to_owned(), purpose);
+        let notify = Arc::new(Notify::new());
+        let previous = self
+            .current
             .lock()
             .expect("waiter lock")
-            .counts
-            .get(machine)
-            .copied()
-            .unwrap_or(0)
+            .insert(key.clone(), Arc::clone(&notify));
+        if let Some(previous) = previous {
+            previous.notify_one();
+        }
+        Waiter {
+            waiters: Arc::clone(self),
+            key,
+            notify,
+        }
+    }
+
+    pub fn wake(&self, machine: &str, purpose: Purpose) {
+        let current = self.current.lock().expect("waiter lock");
+        if let Some(notify) = current.get(&(machine.to_owned(), purpose)) {
+            notify.notify_one();
+        }
     }
 }
 
 impl Waiter {
-    pub fn notified(&self) -> tokio::sync::futures::Notified<'_> {
-        self.notify.notified()
+    pub async fn notified(&self) {
+        self.notify.notified().await;
+    }
+
+    #[must_use]
+    pub fn is_current(&self) -> bool {
+        self.waiters
+            .current
+            .lock()
+            .expect("waiter lock")
+            .get(&self.key)
+            .is_some_and(|notify| Arc::ptr_eq(notify, &self.notify))
     }
 }
 
 impl Drop for Waiter {
     fn drop(&mut self) {
-        let mut inner = self.waiters.inner.lock().expect("waiter lock");
-        if let Some(count) = inner.counts.get_mut(&self.machine) {
-            *count -= 1;
-            if *count == 0 {
-                inner.counts.remove(&self.machine);
-            }
+        let mut current = self.waiters.current.lock().expect("waiter lock");
+        if current
+            .get(&self.key)
+            .is_some_and(|notify| Arc::ptr_eq(notify, &self.notify))
+        {
+            current.remove(&self.key);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
-    #[tokio::test]
-    async fn waiters_are_capped_per_machine_and_woken_per_purpose() {
-        let waiters = Arc::new(Waiters::new());
-        let first = waiters.acquire("komp", Purpose::Unlock).expect("first");
-        let _second = waiters.acquire("komp", Purpose::Unlock).expect("second");
-        assert!(waiters.acquire("komp", Purpose::Logon).is_none());
-        assert_eq!(waiters.counts_for("komp"), 2);
+    async fn woken(waiter: &Waiter) -> bool {
+        tokio::time::timeout(Duration::from_millis(50), waiter.notified())
+            .await
+            .is_ok()
+    }
 
-        {
-            let notified = first.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            waiters.broadcast("komp", Purpose::Logon);
-            assert!(
-                tokio::time::timeout(std::time::Duration::from_millis(50), &mut notified)
-                    .await
-                    .is_err()
-            );
-            waiters.broadcast("komp", Purpose::Unlock);
-            tokio::time::timeout(std::time::Duration::from_secs(1), notified)
-                .await
-                .expect("woken");
-        }
-        drop(first);
-        assert_eq!(waiters.counts_for("komp"), 1);
+    #[tokio::test]
+    async fn a_waiter_is_woken_only_for_its_own_purpose() {
+        let waiters = Arc::new(Waiters::new());
+        let unlock = waiters.replace("komp", Purpose::Unlock);
+        waiters.wake("komp", Purpose::Logon);
+        assert!(!woken(&unlock).await);
+        waiters.wake("komp", Purpose::Unlock);
+        assert!(woken(&unlock).await);
+        assert!(unlock.is_current());
+    }
+
+    #[tokio::test]
+    async fn a_newer_waiter_replaces_the_older_one() {
+        let waiters = Arc::new(Waiters::new());
+        let older = waiters.replace("komp", Purpose::Unlock);
+        let logon = waiters.replace("komp", Purpose::Logon);
+        let newer = waiters.replace("komp", Purpose::Unlock);
+        assert!(woken(&older).await);
+        assert!(!older.is_current());
+        assert!(logon.is_current());
+        drop(older);
+        assert!(newer.is_current());
+        waiters.wake("komp", Purpose::Unlock);
+        assert!(woken(&newer).await);
+        drop(newer);
+        assert_eq!(waiters.current.lock().expect("lock").len(), 1);
     }
 }

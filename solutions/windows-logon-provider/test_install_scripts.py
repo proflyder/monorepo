@@ -305,6 +305,20 @@ class StagedUpdateTests(unittest.TestCase):
         self.assertIn("$actual -ne $expected", text)
         self.assertIn("^v?[0-9]+\\.[0-9]+\\.[0-9]+$", text)
 
+    def test_applier_works_only_on_an_admin_only_copy(self):
+        _, text = read_ps1("apply-staged.ps1")
+        _, installer = read_ps1("install.ps1")
+        self.assertIn(r"$WorkDir = 'C:\ProgramData\Home\KompLogon\apply'", text)
+        self.assertNotIn(r"KompLogon\apply'", installer)
+        self.assertIn("$staged = Join-Path $WorkDir $DllName", text)
+        for line in text.splitlines():
+            if "$StagingDir" in line:
+                self.assertNotRegex(line, r"Remove-Item|Set-Content|Add-Content|Redirect|New-Item|Move-Item")
+        copy = text.split("function Copy-Staged {", 1)[1].split("\n}\n", 1)[0]
+        self.assertLess(copy.index("Assert-NotLink -Path $StagingDir"), copy.index("Copy-Item"))
+        self.assertLess(copy.index("Assert-NotLink -Path $source"), copy.index("Copy-Item"))
+        self.assertLess(installer.index("$StagingDir is a link"), installer.index("Set-AclStrict -Path $StagingDir"))
+
     def test_applier_restores_the_previous_dll(self):
         _, text = read_ps1("apply-staged.ps1")
         self.assertIn("Move-Item -LiteralPath $installed -Destination $old", text)

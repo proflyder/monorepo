@@ -9,6 +9,7 @@ on the LAN, and an ESO-owned Secret. The protocol contract is
 Deployment wakegrant   1 replica, Recreate (single SQLite writer)
 PVC wakegrant-data     1Gi, storageClassName local-retain
 Service wakegrant      NodePort ${WAKE_GRANT_NODE_PORT} → 8099
+NetworkPolicy          ingress from the LAN and the node only, no egress
 Secret wakegrant       ESO ← secret/k8s/home-assistant/wakegrant
 ```
 

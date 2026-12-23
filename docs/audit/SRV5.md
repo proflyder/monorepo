@@ -18,13 +18,6 @@ Path prefixes used below: `SG` = `solutions/secrets-gateway/crates/secrets-gatew
 - Problem: the handler runs under a `TimeoutLayer` and is dropped on timeout or client disconnect. One mutation makes several OpenBao calls with a 10 s limit each, while the request limit is 15 s. If the drop lands after OpenBao accepted the change but before `scope.record`, the secret has changed with no audit line and no push, and the app sees an error. A revocation has the same gap: the marker is cleared before the event is recorded.
 - Fix: M. Run "write, then record" in a spawned task that the handler awaits, so dropping the handler does not cancel it. Clear the revocation marker after recording.
 
-## SRV5-03. An abandoned unlock long-poll can consume the grant meant for the current provider
-
-- P2, bug, size M
-- Where: `LP/crates/provider/src/worker.rs:381`, `WG/api.rs:134-172`, `WG/domain/waiter.rs:8`, `WG/domain/waiter.rs:54`
-- Problem: when the provider stops (`UnAdvise` or a scenario change), the worker stops listening but its claim request stays open for up to 25 s. If a new provider instance starts a claim and an unlock grant is issued in that window, `broadcast` wakes both waiters and either may take the grant. If the old one wins, the grant is spent and the PC stays locked with no error. Old requests also hold the 2 waiter slots per machine, so another claim gets 429 and backs off from 5 s.
-- Fix: M. Send a provider instance id with the claim and let a newer claim for the same machine and purpose replace the older waiter. This changes the contract in `packages/contracts/wakegrant/PROTOCOL.md`.
-
 ## SRV5-04. A new enrollment code disables the current phone at once, contrary to the README
 
 - P3, bug, size S

@@ -4,6 +4,7 @@ param(
     [string]$Image = 'ghcr.io/proflyder/windows-logon-provider',
     [string]$StagingDir = 'C:\ProgramData\Home\KompLogon\staged',
     [string]$InstallDir = 'C:\Program Files\Home\KompLogon',
+    [string]$WorkDir = 'C:\ProgramData\Home\KompLogon\apply',
     [string]$LogPath = 'C:\ProgramData\Home\KompLogon\update.log',
     [int]$NetworkWaitSeconds = 900,
     [int]$RetrySeconds = 15
@@ -29,6 +30,40 @@ function Write-Log {
 function Get-Sha256 {
     param([string]$Path)
     (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Assert-NotLink {
+    param([string]$Path)
+    if ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "$Path is a link"
+    }
+}
+
+function Remove-WorkDir {
+    if (Test-Path -LiteralPath $WorkDir) {
+        Remove-Item -LiteralPath $WorkDir -Recurse -Force
+    }
+}
+
+function Copy-Staged {
+    param([string[]]$Names)
+    Remove-WorkDir
+    New-Item -ItemType Directory -Path $WorkDir | Out-Null
+    Assert-NotLink -Path $StagingDir
+    foreach ($name in $Names) {
+        $source = Join-Path $StagingDir $name
+        Assert-NotLink -Path $source
+        Copy-Item -LiteralPath $source -Destination (Join-Path $WorkDir $name)
+    }
+}
+
+function Test-Installed {
+    param([string]$Tag, [string]$Sha256)
+    if (-not (Test-Path -LiteralPath $installedState) -or -not (Test-Path -LiteralPath $installed)) {
+        return $false
+    }
+    $recorded = Get-Content -LiteralPath $installedState -Raw | ConvertFrom-Json
+    return ($recorded.version -eq $Tag -and $recorded.sha256 -eq $Sha256 -and (Get-Sha256 -Path $installed) -eq $Sha256)
 }
 
 function Get-ChecksumFor {
@@ -101,18 +136,14 @@ function Assert-Provenance {
     if (-not (Test-Path -LiteralPath $verifier -PathType Leaf)) {
         throw "$verifier is missing; rerun install.ps1 to place the release verifier"
     }
-    $out = Join-Path $StagingDir 'verify.out'
-    $err = Join-Path $StagingDir 'verify.err'
-    try {
-        $process = Start-Process -FilePath $verifier -ArgumentList @('verify-release', "`"$Path`"", '--name', $Name) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
-        $detail = ((Get-Content -LiteralPath $out, $err -Raw -ErrorAction SilentlyContinue) -join ' ').Trim()
-        if ($process.ExitCode -ne 0) {
-            throw "$Name failed signed provenance verification (exit $($process.ExitCode)): $detail"
-        }
-        Write-Log "verified: $detail"
-    } finally {
-        Remove-Item -LiteralPath $out, $err -Force -ErrorAction SilentlyContinue
+    $out = Join-Path $WorkDir 'verify.out'
+    $err = Join-Path $WorkDir 'verify.err'
+    $process = Start-Process -FilePath $verifier -ArgumentList @('verify-release', "`"$Path`"", '--name', $Name) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+    $detail = ((Get-Content -LiteralPath $out, $err -Raw -ErrorAction SilentlyContinue) -join ' ').Trim()
+    if ($process.ExitCode -ne 0) {
+        throw "$Name failed signed provenance verification (exit $($process.ExitCode)): $detail"
     }
+    Write-Log "verified: $detail"
 }
 
 $installed = Join-Path $InstallDir $DllName
@@ -122,23 +153,27 @@ if (Test-Path -LiteralPath $old) {
     Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
 }
 
-$stateFile = Join-Path $StagingDir 'staged.json'
-$staged = Join-Path $StagingDir $DllName
-if (-not (Test-Path -LiteralPath $stateFile) -or -not (Test-Path -LiteralPath $staged)) {
+$StateName = 'staged.json'
+if (-not (Test-Path -LiteralPath (Join-Path $StagingDir $StateName)) -or -not (Test-Path -LiteralPath (Join-Path $StagingDir $DllName))) {
     exit 0
 }
 
 try {
+    Copy-Staged -Names $StateName, $DllName
+    $stateFile = Join-Path $WorkDir $StateName
+    $staged = Join-Path $WorkDir $DllName
     $state = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
     $tag = [string]$state.version
     if ($tag -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+$') {
         throw "staged version '$tag' is not a release tag"
     }
+    if (Test-Installed -Tag $tag -Sha256 (Get-Sha256 -Path $staged)) {
+        exit 0
+    }
     if (Test-Path -LiteralPath $installedState) {
         $current = [string](Get-Content -LiteralPath $installedState -Raw | ConvertFrom-Json).version
         if (Test-Downgrade -Staged $tag -Installed $current) {
-            Write-Log "refusing to downgrade $current to $tag; staged copy removed"
-            Remove-Item -LiteralPath $staged, $stateFile -Force
+            Write-Log "refusing to downgrade $current to $tag"
             exit 0
         }
     }
@@ -173,8 +208,9 @@ try {
         Write-Log "installed $tag ($expected); takes effect on the next logon screen"
     }
     @{ version = $tag; sha256 = $expected } | ConvertTo-Json | Set-Content -LiteralPath $installedState -Encoding utf8
-    Remove-Item -LiteralPath $staged, $stateFile -Force
 } catch {
     Write-Log "apply-staged failed: $($_.Exception.Message)"
     exit 1
+} finally {
+    Remove-WorkDir
 }
