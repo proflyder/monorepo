@@ -132,6 +132,33 @@ class BackupRuleTests(unittest.TestCase):
         self.assertEqual(server["root_url"], "https://grafana.${HOME_DOMAIN}/")
 
 
+class LogRedactionTests(unittest.TestCase):
+    def redact(self, line: str) -> str:
+        values = yaml.safe_load(
+            Path(__file__).with_name("values").joinpath("alloy.yaml").read_text())
+        content = values["alloy"]["configMap"]["content"]
+        expressions = re.findall(r'expression = ("(?:[^"\\]|\\.)*")\s+replace', content)
+        self.assertEqual(len(expressions), 2)
+        for literal in expressions:
+            line = re.sub(
+                json.loads(literal, strict=False),
+                lambda match: match.group(0).replace(match.group(1), "[REDACTED]"), line)
+        return line
+
+    def test_values_are_redacted_at_every_json_nesting_level(self) -> None:
+        line = json.dumps({"token": "abc123", "user": "alice"})
+        for _ in range(3):
+            redacted = self.redact(line)
+            self.assertNotIn("abc123", redacted)
+            self.assertIn("alice", redacted)
+            line = json.dumps({"message": line})
+
+    def test_plain_text_forms_are_redacted(self) -> None:
+        for line in ("Authorization: Bearer abc123", "password=abc123 user=alice",
+                     "api_key: 'abc123'"):
+            self.assertNotIn("abc123", self.redact(line))
+
+
 class AlertmanagerRuleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
