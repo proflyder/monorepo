@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import traceback
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -774,6 +775,23 @@ def restic_environment(cfg: Config) -> dict[str, str]:
     return env
 
 
+def restic_reason(cfg: Config, stderr: str) -> str:
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    reason = lines[-1]
+    for value in sorted(cfg.restic_env.values(), key=len, reverse=True):
+        if value:
+            reason = reason.replace(value, "***")
+    return ": " + re.sub(r"//\S+@", "//***@", reason)
+
+
+def error_location(exc: BaseException) -> str:
+    frames = traceback.extract_tb(exc.__traceback__)
+    return " <- ".join(
+        f"{Path(frame.filename).name}:{frame.lineno} {frame.name}" for frame in reversed(frames))
+
+
 def restic_command(cfg: Config, args: list[str], step: str) -> str:
     try:
         result = subprocess.run(
@@ -785,7 +803,8 @@ def restic_command(cfg: Config, args: list[str], step: str) -> str:
     except subprocess.TimeoutExpired as exc:
         raise BackupError(f"{step} timed out after {cfg.restic_timeout:g} s") from exc
     if result.returncode != 0:
-        raise BackupError(f"{step} failed with exit status {result.returncode}")
+        raise BackupError(
+            f"{step} failed with exit status {result.returncode}{restic_reason(cfg, result.stderr)}")
     return result.stdout
 
 
@@ -949,8 +968,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"offsite backup failed: {exc}", file=sys.stderr)
         write_failure_metrics(values, now)
         return 1
-    except Exception:
-        print("offsite backup failed: unexpected error (see system journal)", file=sys.stderr)
+    except Exception as exc:
+        print(f"offsite backup failed: unexpected {type(exc).__name__} at {error_location(exc)}",
+              file=sys.stderr)
         write_failure_metrics(values, now)
         return 1
     return 0

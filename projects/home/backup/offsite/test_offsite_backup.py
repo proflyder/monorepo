@@ -433,17 +433,29 @@ class OffsiteBackupTests(unittest.TestCase):
         failing = self.root / "restic-failing"
         failing.write_text(
             "#!/bin/sh\n"
-            "echo 's3://user:secret@example.invalid/bucket' >&2\n"
+            "echo 'Fatal: s3://user:se/cret@example.invalid/bucket key rclone-value: no space' >&2\n"
             "exit 1\n",
             encoding="utf-8",
         )
         failing.chmod(0o755)
-        cfg, _stub = self.config(RESTIC_BIN=str(failing))
+        cfg, _stub = self.config(RESTIC_BIN=str(failing), AWS_SECRET_ACCESS_KEY="rclone-value")
         with self.assertRaises(backup.BackupError) as raised:
             backup.execute(cfg, self.now)
-        self.assertNotIn("secret", str(raised.exception))
+        message = str(raised.exception)
+        for secret in ("cret", "user:", "rclone-value"):
+            self.assertNotIn(secret, message)
+        self.assertIn("Fatal: s3://***@example.invalid/bucket key ***: no space", message)
         metrics = self.metrics.read_text(encoding="utf-8")
         self.assertIn("home_offsite_backup_last_run_success 0", metrics)
+
+    def test_unexpected_error_names_its_type_and_place_but_not_its_text(self) -> None:
+        stderr = io.StringIO()
+        with patch.object(backup, "parse_env_file", side_effect=ValueError("private text")), \
+                patch.object(backup, "write_failure_metrics"), contextlib.redirect_stderr(stderr):
+            self.assertEqual(backup.main(["--env", "/nonexistent"]), 1)
+        self.assertIn("unexpected ValueError at ", stderr.getvalue())
+        self.assertIn("offsite_backup.py:", stderr.getvalue())
+        self.assertNotIn("private text", stderr.getvalue())
 
     def test_stale_lock_and_old_staging_are_removed_first(self) -> None:
         leftover = self.staging_root / "offsite-killed"

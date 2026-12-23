@@ -19,13 +19,6 @@ Scope: `projects/home/**` except `projects/home/kubernetes/scheduler`, at `ec2d0
 - Evidence: plausible: follows from the manifests and Flux's documented behaviour of `Revision`. The Helm history was not checked.
 - Fix: use `ChartVersion` and raise the chart version when the chart changes, or give the chart its own source with an ignore list. M
 
-## INF1-12. The offsite backup hides the cause of an unexpected error
-
-- P3, bug, size S
-- Where: `projects/home/backup/offsite/offsite_backup.py:944-945`, `:767-776`
-- Problem: The generic handler prints "unexpected error (see system journal)" but writes neither the exception type nor a traceback, so the journal has only that line. restic failures likewise report the exit status and drop stderr.
-- Fix: print the exception type and the traceback locations, and the last stderr line of restic with credentials masked. S
-
 ## INF1-14. Prometheus Operator logs are always empty in the infra tools
 
 - P3, bug, size S
