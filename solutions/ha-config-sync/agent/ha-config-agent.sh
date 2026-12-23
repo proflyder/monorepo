@@ -3,13 +3,14 @@
 set -eu
 set -f
 
-PROTOCOL_VERSION=1
+PROTOCOL_VERSION=2
 AGENT_NAME=ha-config-agent
 ROOT=${HA_CONFIG_AGENT_ROOT:-/mnt/data/supervisor/homeassistant}
 STATE=${HA_CONFIG_AGENT_STATE:-/mnt/data/ha-config-sync}
 STAGING=$STATE/staging
 BACKUPS=$STATE/backups
 LOCK=$STATE/lock
+PENDING=$STATE/pending
 MANAGED_PATH_PATTERN='^(custom_sentences/[a-z]{2}/)?[a-z0-9_]+\.yaml$'
 ALLOWED_FROM=${HA_CONFIG_AGENT_ALLOWED_FROM:-}
 
@@ -91,6 +92,13 @@ $1
 EOF
 }
 
+cleanup() {
+  rm -rf "$STAGING"
+  if [ -d "$LOCK.d" ]; then
+    rmdir "$LOCK.d" 2>/dev/null || true
+  fi
+}
+
 acquire_lock() {
   mkdir -p "$STATE"
   if command -v flock >/dev/null 2>&1; then
@@ -106,7 +114,29 @@ acquire_lock() {
     fi
     sleep 1
   done
-  trap 'rmdir "$LOCK.d" 2>/dev/null || true' EXIT HUP INT TERM
+}
+
+record_pending() {
+  if [ -f "$PENDING" ]; then
+    cp -p "$PENDING" "$backup/pending"
+    cat "$PENDING" >"$PENDING.new"
+  else
+    printf '%s\n' "$candidate" >"$PENDING.new"
+  fi
+  changed=0
+  while IFS= read -r path; do
+    target=$ROOT/$path
+    if [ -f "$target" ] && [ "$(hash_file "$target")" = "$(hash_file "$work/files/$path")" ]; then
+      continue
+    fi
+    changed=1
+    grep -qxF "$path" "$PENDING.new" || printf '%s\n' "$path" >>"$PENDING.new"
+  done <"$work/paths"
+  if [ "$changed" -eq 1 ]; then
+    mv "$PENDING.new" "$PENDING"
+  else
+    rm -f "$PENDING.new"
+  fi
 }
 
 apply_files() {
@@ -166,16 +196,17 @@ apply_files() {
       printf '%s\n' "$path" >>"$backup/absent"
     fi
   done <"$work/paths"
+  record_pending
 
   while IFS= read -r path; do
     target=$ROOT/$path
     mkdir -p "$(dirname "$target")"
     if ! mv "$work/files/$path" "$target"; then
+      unmoved=$path
       restore_backup "$candidate" || true
-      fail "move failed for $path"
+      fail "move failed for $unmoved"
     fi
   done <"$work/paths"
-  rm -rf "$work"
   printf '%s\n' "$candidate"
 }
 
@@ -202,7 +233,12 @@ restore_backup() {
       rm -f "$target"
     fi
   done <"$backup/paths"
-  rm -rf "$work"
+  if [ -f "$backup/pending" ]; then
+    cp -p "$backup/pending" "$PENDING.new"
+    mv "$PENDING.new" "$PENDING"
+  else
+    rm -f "$PENDING"
+  fi
 }
 
 prune_backups() {
@@ -252,6 +288,8 @@ fi
 
 check_source
 acquire_lock
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 case "$verb" in
   version)
@@ -269,6 +307,14 @@ case "$verb" in
   restore)
     [ -n "$arg" ] || fail "restore needs a backup id"
     restore_backup "$arg"
+    ;;
+  pending)
+    [ -z "$arg" ] || fail "pending takes no arguments"
+    [ ! -f "$PENDING" ] || cat "$PENDING"
+    ;;
+  activated)
+    [ -z "$arg" ] || fail "activated takes no arguments"
+    rm -f "$PENDING"
     ;;
   prune)
     [ -n "$arg" ] || fail "prune needs a keep count"

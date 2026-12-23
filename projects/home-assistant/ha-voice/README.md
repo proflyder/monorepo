@@ -15,7 +15,7 @@ assistant or the internet:
 | Family | Example | Handled by |
 |---|---|---|
 | Station | «включи блютуз», «включи гейтвей» | `rest_command` to the station HTTP `:8099` |
-| Volume | «громче», «громкость 3» | `media_player.volume_set` (3 becomes 0.3) |
+| Volume | «громче», «громкость 3», «громкость 25%» | `media_player.volume_set` (3 becomes 0.3, 25% becomes 0.25) |
 | Playback | «пауза», «продолжи», «следующий трек» | MA player of Pulsar, local next/previous |
 | Lights | «включи лампу», «светильник», «ленту» | local `StationLightOn/Off` |
 | Scenarios | «я сел работать», «блэкаут» | `script.scenario_run` with label «Сел работать» / «Блэкаут» |
@@ -35,6 +35,13 @@ mcp-gateway tools: first `time_now`, then `alarm_set` / `timer_set` /
 `reminder_set` with an absolute RFC3339 time. Only parameterless instant
 commands (stop, snooze) stay local, so they work when the assistant or the
 network is down.
+
+A local intent cannot keep the microphone open. When the assistant answers such
+a phrase with a question, `script.assistant_time_route` returns an empty text
+(no TTS) and `script.assistant_follow_up` asks the question through
+`assist_satellite.start_conversation`. It does so only while the satellite is
+`processing`, so a `conversation.process` call over HTTP never makes the station
+speak.
 
 The voice profile changes only free speech (personal or work instance); local
 household commands work in both. There is no auto-revert; HA restores the last
@@ -105,8 +112,9 @@ Left to built-ins:
   keeps answers to 1 or 2 sentences / 180 characters and repairs garbled words.
 - voice-proxy (`:8643`) strips URLs, Markdown and quotes before Piper.
 - Automation `assist_satellite_responding_watchdog` reloads the ESPHome config
-  entry after 25 s if the satellite hangs in `responding` (only when no alarm
-  rings).
+  entry after 90 s if the satellite hangs in `responding` (only when no alarm
+  rings). The state lasts for the whole speech, and `speak_text` accepts 500
+  characters, so the window must stay longer than that.
 
 ## Station control
 
@@ -135,7 +143,8 @@ Volume: `volume_mode=sync_spotify` plus Web API volume. The Spotify slider
 changes MA/Pulsar; voice volume changes MA/Pulsar and the Spotify app.
 `spotify_connect_set_volume` first runs a local `media_player.volume_set`,
 then the optional Spotify Web API call; a Spotify error (429, token) does not
-block the local volume. ASR aliases `грокость`/`громкасть` and
+block the local volume. A new command replaces one that still waits for Spotify
+(`mode: restart`). ASR aliases `грокость`/`громкасть` and
 `громкая стрима` map to 3.
 
 ```text
@@ -163,6 +172,8 @@ play song X
   (empty items skipped, the owner counts as author) and play as `context_uri`.
   `music_play_favorites` also defaults to Spotify and falls back to the MA
   playlist on `connect_fail`.
+- On the MA route `ok` means the player reported `playing` within 10 s; HA does not
+  pass on an error of `music_assistant.play_media`.
 - Connect keeps the source; MA switches to the MA queue. Do not mix them.
   Liked Songs on Connect goes Spotify Web API, Sendspin, Pulsar; token, URL and
   context are in `secrets.yaml`.
@@ -224,7 +235,9 @@ binary_sensor.komp_razblokirovan
                             command_line SSH status, every 30 s, only when the PC is up
                             device_class lock: on = unlocked
 switch.komp                 template switch, state = ping sensor
-  turn_on  → if off or shutting down:
+  turn_on  → shutdown requested < 60 s ago and the PC is up:
+               script.komp_cancel_shutdown, nothing else
+             otherwise, if off or shutting down:
                rest_command.wakegrant_issue (logon, best effort)
              → wake_on_lan.send_magic_packet (mac from !secret komp_mac)
   turn_off → script.komp_shutdown
@@ -238,7 +251,8 @@ button.komp_lock / komp_unlock → the scripts above
 ```
 
 ```text
-KompOn      sensor off, or shutdown requested < 5 min ago → switch.turn_on switch.komp
+KompOn      sensor on and shutdown requested < 60 s ago → switch.turn_on, "cancelled"
+            sensor off, or shutdown requested < 5 min ago → switch.turn_on, "turning on"
             otherwise "already on", no action
 KompOff     shutdown requested < 2 min ago → "already shutting down", no second SSH
             otherwise sensor on → script.komp_shutdown; sensor off → "already off"
@@ -250,8 +264,9 @@ KompStatus  sensor on and shutdown requested < 5 min ago → "shutting down"
 Ping stays `on` for 1 to 2 minutes after `shutdown /s /t 60`, so the sensor
 alone is not enough: `script.komp_shutdown` writes a timestamp to
 `input_datetime.komp_off_requested` before SSH, and the intents treat a recent
-request as "shutting down". That way "turn off" followed by "turn on" turns the
-PC back on instead of answering "already on". Voice power-on always goes
+request as "shutting down". "Turn on" within those 60 s cancels the shutdown;
+later it sends the wake packet to a PC that is going off. HA renders the speech
+after the action, so the intents decide first and speak the result of the action. Voice power-on always goes
 through `switch.komp.turn_on` so a wakegrant grant is issued. Cancel must come
 within 60 s; `shutdown /a` with nothing scheduled fails silently.
 
@@ -312,6 +327,13 @@ the bridge has not passed an id yet, they look for the active window
 (`activeOccurrenceUnix`/`activeUntilUnix`) and never guess when it is
 ambiguous.
 
+The ring state (`alarm_ringing`, `scheduler_active_*`, `alarm_previous_*`) has no
+`initial`, so HA restores it as a whole. `alarm_loop` does not survive a restart:
+automation `alarm_recover_after_restart` starts it again while the scheduler
+reports the alarm as active or does not answer, and clears the ring otherwise.
+`alarm_start` saves source, volume and playback only when nothing rings yet, so a
+second alarm does not overwrite them.
+
 The HA client speaks Connect JSON:
 
 ```text
@@ -331,8 +353,7 @@ Voice operations:
 - Create: the assistant through the mcp-gateway time tools (`alarm_set`,
   `timer_set`, `reminder_set`), which call `CreateSchedule`/`StartTimer` with
   `kind`, the IANA timezone from `MCP_TIMEZONE`, local `WallTime` and
-  `REPEAT_KIND_*`. The HA `schedule_*` scripts remain for Android and sound but
-  are hidden from the assistant (`deny_tools`).
+  `REPEAT_KIND_*`. HA has no scripts for this.
 - List, update, cancel, delete: `alarm_list`, `alarm_update`, `alarm_cancel`,
   `alarm_delete`, `timer_list`, `timer_cancel`.
 - Snooze: `SnoozeSchedule` (9 minutes); the scheduler sets STOP plus a delayed
@@ -347,13 +368,8 @@ Voice operations:
   active. With no ring and "not found" from the scheduler it stops only the
   music and says so. Speech distinguishes success, local stop, "no longer
   active" and API error.
-- Update: data from `ListSchedules`, then `UpdateSchedule` with
-  `expectedRevision`; on `ABORTED` it asks to repeat and never overwrites
-  blindly.
-- Idempotency: `CreateSchedule`/`StartTimer` get a key fixed once in
-  `variables` (`ha:alarm|timer|reminder:<timestamp with microseconds>-<random>`)
-  and reuse it only for the same request. HA does not expose `context` in
-  script `variables`, so the key cannot come from `context.id`.
+- Delete a note: an exact text wins, several matches delete nothing and are read
+  out; completed notes are ignored.
 
 The `/assistant-schedules` dashboard («Помощник», "Assistant") has no forms or
 editors for alarms, timers and reminders: they would be parallel writers. Those
@@ -376,9 +392,11 @@ Limits:
 ## HA configuration
 
 `input_text.scheduler_endpoint`, `currency_bot_endpoint`, `wakegrant_endpoint`
-and `komp_ssh_target` take `initial: !secret …`, not literals: `input_text`
-is not a restore entity and would fall back to the TEST-NET placeholder after a
-restart. Endpoints are LAN base URLs of the NodePorts without a path or
+and `komp_ssh_target` take `initial: !secret …`, not literals. HA restores a
+helper only when it has no `initial`, so state that must survive a restart (voice
+profile, music route, alarm volume, ring state) must not have one. On a new HA a
+select starts with its first option and a number with its minimum: set the alarm
+volume once. Endpoints are LAN base URLs of the NodePorts without a path or
 trailing slash (scheduler `30098`, wakegrant `30130`). Tokens come only from
 `!secret` bearers, never from speech, templates or docs.
 
@@ -390,6 +408,10 @@ scheduler_bearer: "Bearer <scheduler-token>"
 currency_bot_endpoint: "http://<k3s-node>:<CURRENCY_BOT_NODE_PORT>"
 currency_bot_bearer: "Bearer <currency-bot API_TOKEN>"
 station_control_bearer: "Bearer <control-token>"
+station_base_url: "http://<station>:8099"
+spotify_token_payload: "<form body that exchanges the refresh token for an access token>"
+spotify_play_url: "https://api.spotify.com/v1/me/player/play?device_id=<station device id>"
+spotify_liked_payload: "<JSON body that starts Liked Songs>"
 komp_mac: "AA:BB:CC:DD:EE:FF"
 komp_ssh_target: "<user>@<host>"
 komp_ping_command: "ping -c 1 -W 1 <host> >/dev/null 2>&1 && echo 1 || echo 0"
@@ -454,11 +476,13 @@ Do not change the live Deployment with `kubectl`; Flux reverts it.
 python3 -m unittest discover -s projects/home-assistant/ha-voice -p 'test_*.py' -v
 ```
 
+`script_runner.py` executes the real script sequences and intents against fake
+states and services; `test_script_behaviour.py` uses it for whole flows.
 The tests never call live HA or the scheduler: Jinja renders with a fixed
 timezone and Connect responses are dictionaries. `test_custom_sentences.py`
 routes phrases through the real `custom_sentences/ru/*.yaml` (30+ time phrases
 go to `StationTimeRoute*`, never to the built-in media search; ring commands
 stay local). `test_scheduler_contract.py` covers the Connect JSON contract and
-truthful speech. Live check: `../e2e/live_scheduler_voice.py`. A manual
+truthful speech. A manual
 smoke is `conversation.process` in HA with one phrase per family from the
 table above.
