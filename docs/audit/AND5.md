@@ -11,7 +11,7 @@ source root and package directories are left out; every file name is unique in t
 - P3, bug, size M
 - Where: `A/core/network/impl ConnectIntercomClient.kt` (`watch`), `A/features/call/impl CallManager.kt:59`
 - Problem: the server does not replay events, and it ends a call when an endpoint's last watch stream closes. The client reconnects silently and never reads the call state, so after a short network drop while ringing it shows "Ringing" until the 60 s watchdog, although the server ended the call.
-- Fix: call `GetCall` for the current call id after each reconnect and apply the result. M
+- Fix: call `GetCall` for the current call id after each reconnect and apply the result. `IntercomClient` in `A/core/network` has neither `GetCall` nor a sign that the stream reconnected, so start there: add both, then handle the event in `CallManager.onWatchEvent`. M
 
 ## AND5-18. The ABI check passes for an APK with no native libraries
 
@@ -30,9 +30,9 @@ source root and package directories are left out; every file name is unique in t
 ## AND5-21. One-off data cleanups still run on every start
 
 - P3, workaround, size S
-- Where: `A/features/push/impl LegacyNotificationHistoryCleanup.kt`, `DataStorePushRegistrationStore.kt:42`, `DataStorePushRegistrationStore.kt:64-67`
-- Problem: two migrations that remove old preference keys run a DataStore edit on every process start and have no end date. The first runs in a bare `scope.launch`, so an `IOException` from the disk is uncaught and crashes the app; the second handles it.
-- Fix: delete both once every installed phone runs a newer build. S
+- Where: `A/features/push/impl LegacyNotificationHistoryCleanup.kt`, `DataStorePushRegistrationStore.kt` (`forgetManualName`)
+- Problem: two migrations that remove old preference keys run a DataStore edit on every process start and have no end date.
+- Fix: delete both, with the note in `A/README.md`, once the owner confirms that every installed phone has started a build with them. S
 
 ## AND5-22. The Android README contradicts the build and the code
 
