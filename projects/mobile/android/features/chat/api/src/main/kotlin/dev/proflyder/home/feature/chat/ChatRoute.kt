@@ -39,10 +39,10 @@ object ChatRoute {
 
 object ChatFocus {
     private val pending = AtomicReference<ChatLink?>(null)
-    private val visibleSession = AtomicReference<String?>(null)
+    private val visibleSession = AtomicReference<ChatLink?>(null)
     private val listVisible = AtomicBoolean(false)
 
-    fun isShowing(sessionId: String?): Boolean = listVisible.get() || sessionId != null && visibleSession.get() == sessionId
+    fun isShowing(link: ChatLink): Boolean = listVisible.get() || visibleSession.get()?.isSameSession(link) == true
 
     fun request(link: ChatLink) {
         pending.set(link.takeIf { it.messageId != null })
@@ -50,13 +50,17 @@ object ChatFocus {
 
     fun clear() = pending.set(null)
 
-    fun peek(sessionId: String): String? = pending.get()?.takeIf { it.sessionId == sessionId }?.messageId
+    fun peek(sessionId: String, instance: String?): String? =
+        pending.get()?.takeIf { it.isSameSession(ChatLink(sessionId, null, instance)) }?.messageId
 
     fun setListVisible(value: Boolean) {
         listVisible.set(value)
     }
 
-    fun setVisibleSession(sessionId: String?) {
-        visibleSession.set(sessionId)
-    }
+    fun setVisibleSession(sessionId: String, instance: String?) = visibleSession.set(ChatLink(sessionId, null, instance))
+
+    fun clearVisibleSession() = visibleSession.set(null)
+
+    private fun ChatLink.isSameSession(other: ChatLink): Boolean =
+        sessionId != null && sessionId == other.sessionId && (instance == null || other.instance == null || instance == other.instance)
 }

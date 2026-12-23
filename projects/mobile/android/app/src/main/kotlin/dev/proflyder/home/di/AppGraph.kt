@@ -21,6 +21,7 @@ import dev.proflyder.home.core.runtime.AppStartable
 import dev.proflyder.home.core.runtime.IoDispatcher
 import dev.proflyder.home.core.settings.HomeDataStore
 import dev.proflyder.home.core.settings.KeystoreTokenCipher
+import dev.proflyder.home.core.settings.SealedPreferences
 import dev.proflyder.home.core.settings.TokenCipher
 import dev.proflyder.home.core.theme.AppearanceController
 import dev.zacsweers.metro.AppScope
@@ -41,6 +42,7 @@ import kotlinx.coroutines.plus
 interface AppGraph {
     val appearance: AppearanceController
     val startables: Set<AppStartable>
+    val sealedPreferences: Set<SealedPreferences>
 
     val viewModelFactory: ViewModelProvider.Factory
 

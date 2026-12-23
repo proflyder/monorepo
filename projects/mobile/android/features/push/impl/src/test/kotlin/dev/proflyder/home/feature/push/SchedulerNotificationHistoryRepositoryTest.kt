@@ -3,7 +3,6 @@ package dev.proflyder.home.feature.push
 import dev.proflyder.home.core.data.FeatureLifetime
 import dev.proflyder.home.core.data.LoadState
 import dev.proflyder.home.core.data.PagingAction
-import dev.proflyder.home.core.data.RefreshMode
 import dev.proflyder.home.core.data.SyncEntity
 import dev.proflyder.home.core.data.SyncOp
 import dev.proflyder.home.core.data.SyncSignal
@@ -76,7 +75,7 @@ class SchedulerNotificationHistoryRepositoryTest {
             advanceUntilIdle()
             repository.paged.hide("a")
 
-            repository.paged.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+            repository.paged.dispatch(PagingAction.Refresh)
             advanceUntilIdle()
 
             assertEquals(listOf("b"), repository.paged.state.value.items.map { it.key })
@@ -132,7 +131,7 @@ class SchedulerNotificationHistoryRepositoryTest {
             advanceUntilIdle()
 
             assertEquals(listOf("b"), repository.paged.state.value.items.map { it.key })
-            repository.paged.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+            repository.paged.dispatch(PagingAction.Refresh)
             advanceUntilIdle()
             assertFalse(repository.paged.state.value.items.any { it.key == "a" })
         }

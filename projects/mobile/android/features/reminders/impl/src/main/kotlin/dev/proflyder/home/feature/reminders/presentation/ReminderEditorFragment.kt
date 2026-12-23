@@ -7,11 +7,11 @@ import android.os.Bundle
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.presentation.ScreenFragment
 import dev.proflyder.home.core.presentation.EditorStatus
+import dev.proflyder.home.core.ui.DatePickerHost
+import dev.proflyder.home.core.ui.TimePickerHost
 import dev.proflyder.home.core.ui.injectedViewModels
 import dev.proflyder.home.core.ui.keepFocusedVisible
 import dev.proflyder.home.core.ui.setVisible
-import dev.proflyder.home.core.ui.showDatePicker
-import dev.proflyder.home.core.ui.showTimePicker
 import dev.proflyder.home.core.ui.userMessage
 import dev.proflyder.home.feature.reminders.ReminderEditorCompletion
 import dev.proflyder.home.feature.reminders.impl.R
@@ -23,6 +23,15 @@ internal class ReminderEditorFragment :
         FragmentReminderEditorBinding.Companion::inflate,
     ) {
     override val viewModel: ReminderEditorViewModel by injectedViewModels()
+
+    private lateinit var timePicker: TimePickerHost
+
+    private lateinit var datePicker: DatePickerHost
+
+    override fun onScreenCreate(savedInstanceState: Bundle?) {
+        timePicker = TimePickerHost(childFragmentManager, "reminder_time") { hour, minute -> dispatch(ReminderEditorIntent.SetTime(hour, minute)) }
+        datePicker = DatePickerHost(childFragmentManager, "reminder_date") { dispatch(ReminderEditorIntent.SetDate(it)) }
+    }
 
     override fun onViewReady(binding: FragmentReminderEditorBinding, savedInstanceState: Bundle?) {
         binding.root.keepFocusedVisible()
@@ -54,12 +63,8 @@ internal class ReminderEditorFragment :
 
     override fun onEvent(event: ReminderEditorEvent) {
         when (event) {
-            is ReminderEditorEvent.PickDate -> childFragmentManager.showDatePicker(event.selected, LocalDate.now()) {
-                dispatch(ReminderEditorIntent.SetDate(it))
-            }
-            is ReminderEditorEvent.PickTime -> childFragmentManager.showTimePicker(event.hour, event.minute) { h, m ->
-                dispatch(ReminderEditorIntent.SetTime(h, m))
-            }
+            is ReminderEditorEvent.PickDate -> datePicker.show(event.selected, LocalDate.now())
+            is ReminderEditorEvent.PickTime -> timePicker.show(event.hour, event.minute)
             ReminderEditorEvent.ConfirmDelete -> confirmDelete()
             is ReminderEditorEvent.Completed -> complete(event.completion)
             is ReminderEditorEvent.OpenRoute -> navigate(event.route)

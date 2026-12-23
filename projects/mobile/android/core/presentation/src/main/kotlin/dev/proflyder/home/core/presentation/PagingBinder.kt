@@ -4,7 +4,6 @@ import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import dev.proflyder.home.core.data.PagedState
-import dev.proflyder.home.core.data.RefreshMode
 import dev.proflyder.home.core.model.Keyed
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.ui.ListStateViews
@@ -25,7 +24,7 @@ class PagingBinder<T : Keyed>(
     init {
         recyclerView.adapter = ConcatAdapter(content, footer)
         recyclerView.loadMoreNearEnd { dispatch(PagingIntent.LoadMore) }
-        refreshLayout?.setOnRefreshListener { dispatch(PagingIntent.Refresh(RefreshMode.HARD)) }
+        refreshLayout?.setOnRefreshListener { dispatch(PagingIntent.Refresh) }
     }
 
     fun render(pages: PagedState<T>) {

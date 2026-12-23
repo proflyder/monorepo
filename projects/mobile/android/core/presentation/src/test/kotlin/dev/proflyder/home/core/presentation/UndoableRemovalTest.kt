@@ -5,7 +5,6 @@ import dev.proflyder.home.core.data.PagedList
 import dev.proflyder.home.core.data.PagedSource
 import dev.proflyder.home.core.data.PageRequest
 import dev.proflyder.home.core.data.PagingAction
-import dev.proflyder.home.core.data.RefreshMode
 import dev.proflyder.home.core.model.Keyed
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
@@ -94,7 +93,7 @@ class UndoableRemovalTest {
         val list = PagedList(this, object : PagedSource<Row> {
             override suspend fun load(request: PageRequest) = Outcome.Success(Page(listOf(Row("a"), Row("b")), null))
         })
-        list.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        list.dispatch(PagingAction.Refresh)
         advanceUntilIdle()
         return list
     }

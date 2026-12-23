@@ -17,7 +17,7 @@ class PagingHandler<T : Keyed>(
     fun dispatch(intent: PagingIntent) {
         list.dispatch(
             when (intent) {
-                is PagingIntent.Refresh -> PagingAction.Refresh(intent.mode)
+                PagingIntent.Refresh -> PagingAction.Refresh
                 PagingIntent.LoadMore -> PagingAction.LoadMore
                 PagingIntent.Retry -> PagingAction.Retry
             },

@@ -1,9 +1,7 @@
 package dev.proflyder.home.core.presentation
 
-import dev.proflyder.home.core.data.RefreshMode
-
 sealed interface PagingIntent {
-    data class Refresh(val mode: RefreshMode = RefreshMode.SOFT) : PagingIntent
+    data object Refresh : PagingIntent
 
     data object LoadMore : PagingIntent
 

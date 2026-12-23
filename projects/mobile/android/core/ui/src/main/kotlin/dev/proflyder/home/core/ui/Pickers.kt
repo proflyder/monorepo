@@ -45,12 +45,6 @@ class DatePickerHost(
     }
 }
 
-fun FragmentManager.showTimePicker(hour: Int, minute: Int, onPicked: (hour: Int, minute: Int) -> Unit) =
-    TimePickerHost(this, "time_picker", onPicked).show(hour, minute)
-
-fun FragmentManager.showDatePicker(selected: LocalDate, notBefore: LocalDate, onPicked: (LocalDate) -> Unit) =
-    DatePickerHost(this, "date_picker", onPicked).show(selected, notBefore)
-
 private fun timePicker(hour: Int, minute: Int): MaterialTimePicker = MaterialTimePicker.Builder()
     .setTimeFormat(TimeFormat.CLOCK_24H)
     .setHour(hour)

@@ -6,7 +6,6 @@ import dev.proflyder.home.core.data.PageRequest
 import dev.proflyder.home.core.data.PagedList
 import dev.proflyder.home.core.data.PagedSource
 import dev.proflyder.home.core.data.PagingAction
-import dev.proflyder.home.core.data.RefreshMode
 import dev.proflyder.home.core.model.NotificationHistory
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.feature.push.NotificationHistoryRepository
@@ -31,7 +30,7 @@ internal class FakeHistoryRepository(initial: List<NotificationHistory>) : Notif
     override val unread: StateFlow<Int> = mutableUnread
 
     init {
-        paged.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        paged.dispatch(PagingAction.Refresh)
     }
 
     override suspend fun setRead(entry: NotificationHistory, read: Boolean): Outcome<Unit> {
@@ -55,7 +54,7 @@ internal class FakeHistoryRepository(initial: List<NotificationHistory>) : Notif
     override suspend fun clear(): Outcome<Unit> {
         all = emptyList()
         mutableUnread.value = 0
-        paged.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        paged.dispatch(PagingAction.Refresh)
         return Outcome.Success(Unit)
     }
 }

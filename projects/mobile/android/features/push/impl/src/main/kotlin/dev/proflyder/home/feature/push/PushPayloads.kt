@@ -5,6 +5,7 @@ import dev.proflyder.home.core.data.SyncOp
 import dev.proflyder.home.core.data.SyncSignal
 import dev.proflyder.home.core.text.PlainText
 import dev.proflyder.home.feature.chat.ChatFocus
+import dev.proflyder.home.feature.chat.ChatLink
 import dev.proflyder.home.feature.chat.ChatRoute
 
 internal sealed interface PushMessage {
@@ -77,8 +78,8 @@ internal object PushPayloads {
 }
 
 internal object PushChatGate {
-    fun shouldSkip(message: PushMessage.Notify, showing: (String?) -> Boolean = ChatFocus::isShowing): Boolean {
+    fun shouldSkip(message: PushMessage.Notify, showing: (ChatLink) -> Boolean = ChatFocus::isShowing): Boolean {
         val link = message.deepLink?.route?.let(ChatRoute::parse) ?: return false
-        return showing(link.sessionId)
+        return showing(link)
     }
 }

@@ -139,11 +139,11 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
 
     override fun onStart() {
         super.onStart()
-        ChatFocus.setVisibleSession(viewModel.sessionId)
+        ChatFocus.setVisibleSession(viewModel.sessionId, viewModel.instance)
     }
 
     override fun onStop() {
-        ChatFocus.setVisibleSession(null)
+        ChatFocus.clearVisibleSession()
         super.onStop()
     }
 
@@ -169,7 +169,7 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
     }
 
     private fun afterSubmit(follow: Boolean) {
-        val requested = ChatFocus.peek(viewModel.sessionId)
+        val requested = ChatFocus.peek(viewModel.sessionId, viewModel.instance)
         val focused = requested?.let(::positionOf)
         when {
             focused != null -> layoutManager.scrollToPositionWithOffset(focused, 0).also { ChatFocus.clear() }

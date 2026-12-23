@@ -5,7 +5,6 @@ import dev.proflyder.home.core.data.PageRequest
 import dev.proflyder.home.core.data.PagedList
 import dev.proflyder.home.core.data.PagedSource
 import dev.proflyder.home.core.data.PagedState
-import dev.proflyder.home.core.data.RefreshMode
 import dev.proflyder.home.core.model.Keyed
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
@@ -38,7 +37,7 @@ class PagedStateViewModelTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val viewModel = viewModel()
 
-        viewModel.dispatch(PagingIntent.Refresh(RefreshMode.HARD))
+        viewModel.dispatch(PagingIntent.Refresh)
         advanceUntilIdle()
 
         assertEquals(listOf("a", "b"), viewModel.state.value.pages.items.map { it.key })
@@ -58,7 +57,7 @@ class PagedStateViewModelTest {
     fun listItemRemoveAndUndoAreStoredInTheScreenState() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val viewModel = viewModel()
-        viewModel.dispatch(PagingIntent.Refresh(RefreshMode.HARD))
+        viewModel.dispatch(PagingIntent.Refresh)
         advanceUntilIdle()
 
         viewModel.dispatch(ListItemIntent.Remove("a"))
@@ -77,7 +76,7 @@ class PagedStateViewModelTest {
         val viewModel = viewModel(commit = { Outcome.Failure(failure) })
         val events = mutableListOf<TestEvent>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.events.collect { events += it } }
-        viewModel.dispatch(PagingIntent.Refresh(RefreshMode.HARD))
+        viewModel.dispatch(PagingIntent.Refresh)
         advanceUntilIdle()
 
         viewModel.dispatch(ListItemIntent.Remove("a"))

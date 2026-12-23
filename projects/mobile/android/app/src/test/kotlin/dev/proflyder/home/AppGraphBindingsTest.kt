@@ -33,6 +33,14 @@ class AppGraphBindingsTest {
     }
 
     @Test
+    fun everySealedValueIsKnownToTheSweeperAndTheBackup() {
+        val app = RuntimeEnvironment.getApplication() as HomeApplication
+        val keys = app.graph.sealedPreferences.flatMap { group -> group.entries.map { it.key.name } }.toSet()
+        assertTrue(keys.toString(), keys.containsAll(setOf("vpn_wireguard_private_key", "vpn_ocserv_p12")))
+        assertEquals(3, keys.size)
+    }
+
+    @Test
     fun chromeAndDeepLinksAreContributedByFeatures() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         assertEquals(

@@ -1,5 +1,6 @@
 package dev.proflyder.home.feature.scenarios.presentation.dialog
 
+import android.os.Bundle
 import android.view.View
 import android.widget.CompoundButton
 import dev.proflyder.home.core.designsystem.LightParamsEditor
@@ -7,9 +8,9 @@ import dev.proflyder.home.core.designsystem.apply
 import dev.proflyder.home.core.model.RepeatKind
 import dev.proflyder.home.core.model.WallTime
 import dev.proflyder.home.core.presentation.SwitchBinder
+import dev.proflyder.home.core.ui.DatePickerHost
+import dev.proflyder.home.core.ui.TimePickerHost
 import dev.proflyder.home.core.ui.setVisible
-import dev.proflyder.home.core.ui.showDatePicker
-import dev.proflyder.home.core.ui.showTimePicker
 import dev.proflyder.home.feature.scenarios.impl.R
 import dev.proflyder.home.feature.scenarios.impl.databinding.DialogScenarioTimeTriggerBinding
 import dev.proflyder.home.feature.scenarios.impl.databinding.DialogScenarioTimeWindowBinding
@@ -24,7 +25,16 @@ internal class TimeTriggerFormDialog : ScenarioFormDialog<TimeTriggerForm>(TimeT
     private lateinit var repeats: Map<RepeatKind, SwitchBinder>
     private lateinit var days: List<SwitchBinder>
 
+    private lateinit var timePicker: TimePickerHost
+    private lateinit var datePicker: DatePickerHost
+
     override val titleRes: Int = R.string.scenarios_trigger_dialog_title
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        timePicker = TimePickerHost(parentFragmentManager, "trigger_time") { hour, minute -> edit { it.copy(at = WallTime(hour, minute)) } }
+        datePicker = DatePickerHost(parentFragmentManager, "trigger_date") { date -> edit { it.copy(onceDate = date) } }
+    }
 
     override fun createContent(): View {
         views = DialogScenarioTimeTriggerBinding.inflate(layoutInflater)
@@ -48,12 +58,12 @@ internal class TimeTriggerFormDialog : ScenarioFormDialog<TimeTriggerForm>(TimeT
 
     private fun pickTime() {
         val at = session.value.value?.at ?: return
-        parentFragmentManager.showTimePicker(at.hour, at.minute) { hour, minute -> edit { it.copy(at = WallTime(hour, minute)) } }
+        timePicker.show(at.hour, at.minute)
     }
 
     private fun pickDate() {
         val form = session.value.value ?: return
-        parentFragmentManager.showDatePicker(form.onceDate, form.today) { date -> edit { it.copy(onceDate = date) } }
+        datePicker.show(form.onceDate, form.today)
     }
 
     private fun repeatChips(): Map<RepeatKind, CompoundButton> = with(views) {
@@ -79,12 +89,21 @@ internal class TimeWindowFormDialog : ScenarioFormDialog<TimeWindowForm>(TimeWin
     private lateinit var views: DialogScenarioTimeWindowBinding
     private lateinit var days: List<SwitchBinder>
 
+    private lateinit var startPicker: TimePickerHost
+    private lateinit var endPicker: TimePickerHost
+
     override val titleRes: Int = R.string.scenarios_condition_window_dialog_title
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        startPicker = TimePickerHost(parentFragmentManager, "window_start") { hour, minute -> edit { it.copy(start = WallTime(hour, minute)) } }
+        endPicker = TimePickerHost(parentFragmentManager, "window_end") { hour, minute -> edit { it.copy(end = WallTime(hour, minute)) } }
+    }
 
     override fun createContent(): View {
         views = DialogScenarioTimeWindowBinding.inflate(layoutInflater)
-        views.windowStart.setOnClickListener { pick(TimeWindowForm::start) { form, at -> form.copy(start = at) } }
-        views.windowEnd.setOnClickListener { pick(TimeWindowForm::end) { form, at -> form.copy(end = at) } }
+        views.windowStart.setOnClickListener { startPicker.showAt(TimeWindowForm::start) }
+        views.windowEnd.setOnClickListener { endPicker.showAt(TimeWindowForm::end) }
         days = dayBinders(dayChips()) { day, checked -> edit { it.toggledDay(day, checked) } }
         return views.root
     }
@@ -95,9 +114,8 @@ internal class TimeWindowFormDialog : ScenarioFormDialog<TimeWindowForm>(TimeWin
         days.forEachIndexed { index, binder -> binder.render(index + 1 in value.weekdays) }
     }
 
-    private fun pick(read: (TimeWindowForm) -> WallTime, write: (TimeWindowForm, WallTime) -> TimeWindowForm) {
-        val at = session.value.value?.let(read) ?: return
-        parentFragmentManager.showTimePicker(at.hour, at.minute) { hour, minute -> edit { write(it, WallTime(hour, minute)) } }
+    private fun TimePickerHost.showAt(read: (TimeWindowForm) -> WallTime) {
+        session.value.value?.let(read)?.let { show(it.hour, it.minute) }
     }
 
     private fun dayChips(): List<CompoundButton> = with(views) {

@@ -12,7 +12,7 @@ class PagingReducerTest {
 
     @Test
     fun aRefreshStartsAFullPageLoad() {
-        val transition = reducer.start(state(), PagingAction.Refresh(RefreshMode.HARD), null)
+        val transition = reducer.start(state(), PagingAction.Refresh, null)
 
         assertEquals(LoadState.Loading, transition.state.refresh)
         assertEquals(PagingEffect.Load(PageRequest(null, 20), LoadMode.Reset), transition.effect)
@@ -20,7 +20,7 @@ class PagingReducerTest {
 
     @Test
     fun aRefreshWhileLoadingIsIgnored() {
-        val transition = reducer.start(state(refresh = LoadState.Loading), PagingAction.Refresh(RefreshMode.SOFT), null)
+        val transition = reducer.start(state(refresh = LoadState.Loading), PagingAction.Refresh, null)
 
         assertNull(transition.effect)
     }

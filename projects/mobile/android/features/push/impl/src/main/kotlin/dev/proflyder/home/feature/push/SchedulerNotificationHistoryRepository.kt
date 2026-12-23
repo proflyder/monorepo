@@ -6,7 +6,6 @@ import dev.proflyder.home.core.data.Page
 import dev.proflyder.home.core.data.PageRequest
 import dev.proflyder.home.core.data.PagedList
 import dev.proflyder.home.core.data.PagingAction
-import dev.proflyder.home.core.data.RefreshMode
 import dev.proflyder.home.core.data.SyncEntity
 import dev.proflyder.home.core.data.SyncOp
 import dev.proflyder.home.core.data.SyncSignal
@@ -43,7 +42,7 @@ internal class SchedulerNotificationHistoryRepository(
 
     init {
         follow(signals)
-        paged.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+        paged.dispatch(PagingAction.Refresh)
         scope.launch { refreshUnread() }
     }
 
@@ -85,7 +84,7 @@ internal class SchedulerNotificationHistoryRepository(
     override suspend fun clear(): Outcome<Unit> {
         val result = remote.clear()
         if (result is Outcome.Success) {
-            paged.dispatch(PagingAction.Refresh(RefreshMode.HARD))
+            paged.dispatch(PagingAction.Refresh)
             refreshUnread()
         }
         return result.map { }
