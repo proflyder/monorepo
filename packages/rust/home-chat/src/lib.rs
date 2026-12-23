@@ -462,10 +462,9 @@ impl Chat {
         reply_id: &str,
         mut on_delta: impl FnMut(&str) + Send,
     ) -> Result<Message, ErrorKey> {
-        if events.is_empty()
-            && let Some(done) = self.settled(reply_id)?
-        {
-            return Ok(done);
+        let reply = self.message(reply_id)?;
+        if events.is_empty() && reply.status.is_final() {
+            return Ok(reply);
         }
         loop {
             match events.recv().await {
@@ -475,10 +474,14 @@ impl Chat {
                 {
                     return Ok(*message);
                 }
+                Ok(Event::SessionRemoved(session)) if session == reply.session_id => {
+                    return Err(ErrorKey::ChatInterrupted);
+                }
                 Ok(_) => {}
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    if let Some(done) = self.settled(reply_id)? {
-                        return Ok(done);
+                    let current = self.message(reply_id)?;
+                    if current.status.is_final() {
+                        return Ok(current);
                     }
                 }
                 Err(broadcast::error::RecvError::Closed) => {
@@ -486,15 +489,6 @@ impl Chat {
                 }
             }
         }
-    }
-
-    fn settled(&self, reply_id: &str) -> Result<Option<Message>, ErrorKey> {
-        let message = self
-            .store
-            .get(reply_id)
-            .map_err(storage_key)?
-            .ok_or(ErrorKey::ChatNotFound)?;
-        Ok(message.status.is_final().then_some(message))
     }
 
     pub fn running_in(&self, session: &str) -> Vec<String> {

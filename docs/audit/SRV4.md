@@ -39,13 +39,6 @@ Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/sr
 - Problem: Text is escaped first and split later. When a single line is longer than the limit, the cut can land inside `&amp;`. The parts then contain broken HTML, so the message shows debris or Telegram refuses it, and the rest of the report is not sent.
 - Fix: split the raw text and escape each part, counting escaped length. S.
 
-## SRV4-16. A follower of a deleted chat waits without an end
-
-- P3, bug, size S
-- Where: `packages/rust/home-chat/src/lib.rs:459` (`follow`), `lib.rs:614` (`delete_session`)
-- Problem: `follow` ends only on a final message for its reply. When a chat is deleted during a turn, the row is gone, the status update fails, and no such event is published. The waiting task stays until the event channel overflows, and a Telegram message for that turn keeps its unfinished text.
-- Fix: end with `ChatInterrupted` on `SessionRemoved` for the reply's session. S.
-
 ## SRV4-17. Uploaded files that are never sent are kept forever
 
 - P3, design, size S

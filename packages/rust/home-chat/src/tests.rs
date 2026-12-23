@@ -2252,3 +2252,29 @@ async fn an_alert_that_was_not_stored_is_not_acknowledged() {
         (StatusCode::OK, json!(1))
     );
 }
+
+#[tokio::test]
+async fn following_a_reply_ends_when_its_chat_is_deleted() {
+    let turns = ScriptedTurns::with(vec![vec![TurnEvent::Delta(HANG.to_owned())]]);
+    let chat = chat_with(Arc::new(Store::in_memory().expect("store")), turns);
+    let session = chat
+        .create_session(&super::model::CreateSession::default())
+        .expect("session");
+    let events = chat.subscribe();
+    let sent = chat
+        .send(&in_session("c-1", &session.id, "hi"))
+        .expect("send");
+    let follow = tokio::time::timeout(
+        Duration::from_secs(2),
+        chat.follow(events, &sent.reply.id, |_| {}),
+    );
+    let delete = async {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        chat.delete_session(&session.id).expect("deleted");
+    };
+    let (outcome, ()) = tokio::join!(follow, delete);
+    assert_eq!(
+        outcome.expect("the follower ends"),
+        Err(ErrorKey::ChatInterrupted)
+    );
+}
