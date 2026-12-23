@@ -186,7 +186,7 @@ Cloudflare) issue and renew the wildcard `*.home.example.com`.
   (including the Traefik node in `hostNetwork`) and the pod CIDR.
 - The VPN group `ci` routes only to `192.0.2.27`; nft `forward` allows only
   `tcp/443` to Traefik for HA and the OpenBao API for GitHub OIDC
-  (`deploy-station`, `android-distribute`, `android-release`,
+  (`android-distribute`, `android-release`,
   `android-cleanup`). The old `6443` rule went away with the CI deploy.
 - `control` `/v1/system/hud` is read by the Bulb wallpaper on the LAN PC: same
   allow-list, an app token with module `system`, CORS on that path only. For the

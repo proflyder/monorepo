@@ -86,7 +86,7 @@ service works is in its module README.
   owner in Bitwarden and Vaultwarden, not on disk. Nightly raft snapshot to
   `/srv/k3s/volumes/openbao-backups`.
 - Auth: `userpass` with mandatory TOTP (humans), `jwt` `github` (roles
-  `deploy-station`, `android-distribute`, `android-release`,
+  `android-distribute`, `android-release`,
   `android-cleanup`), `kubernetes` (ESO and CronJobs). Each workstation has its
   own periodic `operator-kv` token.
 - ESO (`ClusterSecretStore/openbao`) creates app Secrets from `secret/k8s/*`.

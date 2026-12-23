@@ -1,6 +1,6 @@
 # CI1. CI, build and platform
 
-Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` or `db64ffd4`; line numbers move, check them first.
+Status: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` or `db64ffd4`; line numbers move, check them first.
 
 Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no Bazel build, workflow run or live system was used.
 
