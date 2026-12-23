@@ -119,8 +119,6 @@ channels:
       - mcp__home__StationReminder*
       - mcp__home__StationTimeRoute*
       - mcp__home__schedule_alarm_*
-      - mcp__home__schedule_timer_*
-      - mcp__home__schedule_reminder_*
       - mcp__home__alarm_*
     skills: []
     process: warm
