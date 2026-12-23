@@ -25,12 +25,17 @@ pub(super) async fn authorized(
     principal
         .require(Module::Secrets)
         .map_err(|denied| Rejection::from(forbidden(&denied)))?;
-    if let Ok(Some(device_id)) = state.device.poll_revocation(Instant::now()).await {
-        AuditScope::new(state, &principal, Action::DeviceRevoke).record_detail(
-            None,
-            "ok",
-            Some(&device_id),
-        );
+    if let Ok(Some(revocation)) = state.device.pending_revocation(Instant::now()).await {
+        if state.device.announce(&revocation) {
+            AuditScope::new(state, &principal, Action::DeviceRevoke).record_detail(
+                None,
+                "ok",
+                Some(revocation.device_id()),
+            );
+        }
+        if let Err(error) = state.device.clear_revocation(revocation).await {
+            tracing::warn!(%error, "revocation marker was not cleared");
+        }
     }
     Ok(principal)
 }

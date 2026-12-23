@@ -1,5 +1,6 @@
 mod audit_scope;
 mod catalog;
+mod detached;
 mod device;
 mod guard;
 mod reply;

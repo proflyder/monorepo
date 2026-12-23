@@ -5,6 +5,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use axum::{Json, Router};
@@ -182,6 +183,8 @@ struct FakeOpenBao {
     deleted: BTreeSet<u64>,
     requests: Vec<(String, String)>,
     reject_write: bool,
+    reject_device_writes: bool,
+    slow_writes: bool,
     policy: Policy,
     device: BTreeMap<String, String>,
     device_version: u64,
@@ -211,6 +214,8 @@ impl OpenBaoState {
                 deleted: BTreeSet::new(),
                 requests: Vec::new(),
                 reject_write: false,
+                reject_device_writes: false,
+                slow_writes: false,
                 policy: Policy::parse(POLICY),
                 device: BTreeMap::new(),
                 device_version: 0,
@@ -300,6 +305,18 @@ impl OpenBaoState {
 
     fn mark_deleted(&self, version: u64) {
         self.inner.lock().expect("lock").deleted.insert(version);
+    }
+
+    fn reject_device_writes(&self, reject: bool) {
+        self.inner.lock().expect("lock").reject_device_writes = reject;
+    }
+
+    fn slow_writes(&self) {
+        self.inner.lock().expect("lock").slow_writes = true;
+    }
+
+    fn writes_are_slow(&self) -> bool {
+        self.inner.lock().expect("lock").slow_writes
     }
 
     fn reject_next_write(&self) {
@@ -468,6 +485,9 @@ async fn data_write(
             .get("options")
             .and_then(|options| options.get("cas"))
             .and_then(Value::as_u64);
+        if inner.reject_device_writes {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
         if let Some(cas) = cas
             && cas != inner.device_version
         {
@@ -564,6 +584,19 @@ async fn destroy(State(state): State<OpenBaoState>, Path(path): Path<String>) ->
     StatusCode::NO_CONTENT.into_response()
 }
 
+async fn slow_answer(
+    State(state): State<OpenBaoState>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let read = request.method() == Method::GET;
+    let response = next.run(request).await;
+    if !read && state.writes_are_slow() {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    response
+}
+
 fn openbao_router(state: OpenBaoState) -> Router {
     Router::new()
         .route("/v1/auth/kubernetes/login", post(login))
@@ -575,6 +608,7 @@ fn openbao_router(state: OpenBaoState) -> Router {
             get(data_get).post(data_write).delete(data_delete),
         )
         .route("/v1/secret/destroy/{*path}", any(destroy))
+        .layer(from_fn_with_state(state.clone(), slow_answer))
         .with_state(state)
 }
 
@@ -613,6 +647,7 @@ fn push_router(state: PushState) -> Router {
 struct Harness {
     app: Router,
     openbao: OpenBaoState,
+    device: Arc<DeviceStore>,
     stepup: Arc<StepUp>,
     pushes: UnboundedReceiver<Value>,
     _token_file: tempfile::NamedTempFile,
@@ -715,7 +750,7 @@ async fn harness_with_challenge(challenge: Option<String>) -> Harness {
         openbao,
         catalog: Arc::new(catalog),
         deny: Arc::new(deny),
-        device,
+        device: Arc::clone(&device),
         stepup: Arc::clone(&stepup),
         audit: Arc::new(Auditor::new(push)),
         max_list_entries: 50,
@@ -724,6 +759,7 @@ async fn harness_with_challenge(challenge: Option<String>) -> Harness {
     Harness {
         app,
         openbao: openbao_state,
+        device,
         stepup,
         pushes,
         _token_file: token_file,
@@ -2386,6 +2422,134 @@ async fn a_revoked_device_is_announced_once() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(pushes(&mut harness.pushes).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_revocation_is_announced_once_even_if_its_marker_stays() {
+    let mut harness = harness().await;
+    harness.openbao.revoke_device();
+    harness.openbao.reject_device_writes(true);
+    let (status, _, _) = call(
+        &harness.app,
+        Method::GET,
+        "/v1/secrets",
+        Some(OWNER_TOKEN),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(pushes(&mut harness.pushes).await.len(), 1);
+
+    harness.openbao.reject_device_writes(false);
+    let later = Instant::now() + Duration::from_secs(31);
+    let pending = harness
+        .device
+        .pending_revocation(later)
+        .await
+        .expect("poll")
+        .expect("the marker is still there");
+    assert!(!harness.device.announce(&pending));
+    harness
+        .device
+        .clear_revocation(pending)
+        .await
+        .expect("clear");
+    assert!(
+        !harness
+            .openbao
+            .device()
+            .contains_key("device_revoke_device_id")
+    );
+}
+
+async fn assert_recorded_after_disconnect(
+    mut harness: Harness,
+    request: (Method, &str, Vec<(&str, &str)>, Option<Value>),
+    done: fn(&OpenBaoState) -> bool,
+    label: &str,
+) {
+    harness.openbao.slow_writes();
+    let (method, uri, headers, body) = request;
+    {
+        let request = call(&harness.app, method, uri, Some(OWNER_TOKEN), &headers, body);
+        let written = async {
+            while !done(&harness.openbao) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::select! {
+            _ = request => panic!("{uri} answered before the client left"),
+            () = written => {}
+        }
+    }
+    let push = tokio::time::timeout(Duration::from_secs(5), harness.pushes.recv())
+        .await
+        .expect("a push after the client left")
+        .expect("push");
+    let text = push["body"].as_str().unwrap_or_default();
+    assert!(text.starts_with(label), "{text}");
+}
+
+#[tokio::test]
+async fn a_change_is_recorded_when_the_client_leaves_before_the_answer() {
+    for (operation, method, uri, body, label) in [
+        (
+            json!({"action": "update", "path": "k8s/test", "key": "password", "cas": 2, "valueHash": value_hash("rotated")}),
+            Method::POST,
+            "/v1/secrets/update/k8s/test",
+            Some(json!({"key": "password", "value": "rotated", "cas": 2})),
+            "Обновление секрета: ",
+        ),
+        (
+            json!({"action": "rollback", "path": "k8s/test", "version": 1, "cas": 2}),
+            Method::POST,
+            "/v1/secrets/rollback/k8s/test",
+            Some(json!({"version": 1, "cas": 2})),
+            "Откат секрета: ",
+        ),
+        (
+            json!({"action": "delete", "path": "k8s/test", "version": 2, "cas": 2}),
+            Method::DELETE,
+            "/v1/secrets/k8s/test?cas=2&version=2",
+            None,
+            "Удаление последней версии: ",
+        ),
+    ] {
+        let harness = harness().await;
+        let (challenge, signature) = mutation(&harness, operation).await;
+        let headers = signed_headers(&challenge, &signature).to_vec();
+        assert_recorded_after_disconnect(
+            harness,
+            (method, uri, headers, body),
+            |openbao| openbao.current() == 3 || openbao.deleted(2),
+            label,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn an_enrollment_is_recorded_when_the_client_leaves_before_the_answer() {
+    let harness = harness().await;
+    harness.openbao.clear_device();
+    harness
+        .openbao
+        .set_enrollment(&enrollment_hash("ABCD2345EFGH"), unix_now() + 900);
+    let nonce = attestation(&harness.app, OWNER_TOKEN).await;
+    let body = json!({
+        "code": "ABCD2345EFGH",
+        "publicKey": public_key(&other_signing_key()),
+        "attestationChallenge": nonce,
+        "attestationChain": attestation_chain(ATTESTATION_LEAF_TWO),
+    });
+    assert_recorded_after_disconnect(
+        harness,
+        (Method::POST, "/v1/device/enroll", Vec::new(), Some(body)),
+        |openbao| openbao.device().contains_key("device_public_key"),
+        "Привязка телефона",
+    )
+    .await;
 }
 
 #[tokio::test]

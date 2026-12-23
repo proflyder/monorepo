@@ -2,11 +2,13 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use home_app_auth::Principal;
 use serde_json::json;
 use tokio::time::Instant;
 
 use super::GatewayState;
 use super::audit_scope::AuditScope;
+use super::detached::detached;
 use super::guard::authorized;
 use super::reply::{Rejection, Reply, error, no_store, rate_limited};
 use super::request::EnrollBody;
@@ -47,7 +49,11 @@ pub(super) async fn enroll(
     Json(body): Json<EnrollBody>,
 ) -> Reply {
     let principal = authorized(&state, &headers).await?;
-    let scope = AuditScope::new(&state, &principal, Action::Enroll);
+    detached(async move { enroll_device(&state, &principal, &body).await }).await
+}
+
+async fn enroll_device(state: &GatewayState, principal: &Principal, body: &EnrollBody) -> Reply {
+    let scope = AuditScope::new(state, principal, Action::Enroll);
     let enrollment = Enrollment {
         code: &body.code,
         public_key: &body.public_key,

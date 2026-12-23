@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Path prefixes used below: `SG` = `solutions/secrets-gateway/crates/secrets-gateway/src`, `WG` = `solutions/wakegrant/crates/wakegrant/src`, `PP` = `solutions/phone-push/crates/phone-push/src`, `LP` = `solutions/windows-logon-provider`.
 
-## SRV5-02. A timeout or disconnect after the OpenBao write loses the audit line and the push
-
-- P2, bug, size M
-- Where: `SG/app.rs:75`, `SG/api/secret.rs:140-147`, `SG/api/secret.rs:194-199`, `SG/api/secret.rs:247-250`, `SG/device.rs:156`, `SG/api/guard.rs:28`, `packages/rust/home-http/src/lib.rs:29`
-- Problem: the handler runs under a `TimeoutLayer` and is dropped on timeout or client disconnect. One mutation makes several OpenBao calls with a 10 s limit each, while the request limit is 15 s. If the drop lands after OpenBao accepted the change but before `scope.record`, the secret has changed with no audit line and no push, and the app sees an error. A revocation has the same gap: the marker is cleared before the event is recorded.
-- Fix: M. Run "write, then record" in a spawned task that the handler awaits, so dropping the handler does not cancel it. Clear the revocation marker after recording.
-
 ## SRV5-03. An abandoned unlock long-poll can consume the grant meant for the current provider
 
 - P2, bug, size M
