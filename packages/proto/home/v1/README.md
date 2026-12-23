@@ -1,7 +1,7 @@
 # home.v1 protobuf
 
 - `scheduler.proto`: `SchedulerService` (schedules, timers,
-  `ListDueEvents`/`AckEvent`, `EnqueueTask`/`CancelTask`, `GetStatus`).
+  `ListDueEvents`/`AckEvent`/`ReleaseEvent`, `EnqueueTask`/`CancelTask`, `GetStatus`).
 - `scenario.proto`: `ScenarioService`, scenario definitions and `RunScenario`
   into the `scenario` queue. `ha-scenario` executes them, not the scheduler.
 - `alarms.proto`: legacy `AlarmService`, a wire-compatible facade over

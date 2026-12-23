@@ -68,6 +68,7 @@
               "dueUnix": "1767268800",
               "id": "{{eventId}}",
               "leaseUntilUnix": "1767268860",
+              "maxAttempts": 2,
               "payloadJson": "{\"text\":\"hi\"}",
               "queue": "tasks",
               "sourceId": "<uuid>",

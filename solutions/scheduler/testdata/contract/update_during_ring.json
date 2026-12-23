@@ -127,6 +127,7 @@
               "id": "{{stopEventId}}",
               "label": "wake",
               "leaseUntilUnix": "1767339060",
+              "maxAttempts": 2,
               "occurrenceUnix": "1767339000",
               "payloadJson": "{}",
               "queue": "home",

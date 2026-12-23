@@ -5,7 +5,7 @@ use home_config::parse_go_duration;
 use home_secret::Token;
 use thiserror::Error;
 
-use crate::catalog::{Rules, ToggleRule, valid_entity};
+use crate::catalog::{Rules, StationEntities, ToggleRule, valid_entity};
 use crate::config::{base_url, bool_value, non_empty, token};
 
 pub const DEFAULT_QUEUE: &str = "control";
@@ -22,18 +22,17 @@ pub struct ControlConfig {
     pub scenario_label: String,
     pub profile_label: String,
     pub exclude: Vec<String>,
+    pub station: StationEntities,
     pub toggles: Vec<ToggleRule>,
     pub player_entity: Option<String>,
     pub motion_address: Option<String>,
     pub cache_ttl: Duration,
     pub listen: String,
-    pub control_token: Token,
     pub consumer_id: String,
     pub queue: String,
     pub execute: bool,
     pub batch_size: i32,
     pub lease_seconds: i32,
-    pub max_attempts: i32,
     pub poll_interval: Duration,
     pub max_backoff: Duration,
     pub ha_timeout: Duration,
@@ -59,7 +58,6 @@ impl std::fmt::Debug for ControlConfig {
             .field("execute", &self.execute)
             .field("batch_size", &self.batch_size)
             .field("lease_seconds", &self.lease_seconds)
-            .field("max_attempts", &self.max_attempts)
             .field("poll_interval", &self.poll_interval)
             .field("max_backoff", &self.max_backoff)
             .field("ha_timeout", &self.ha_timeout)
@@ -112,18 +110,10 @@ impl ControlConfig {
             .ok_or(ControlConfigError::TokenRequired {
                 name: "SCHEDULER_SERVICE_TOKEN",
             })?;
-        let control_token = require_token(getenv, read_file, "CONTROL_TOKEN")?;
 
         let ha_ca_file = non_empty(getenv("HA_CA_FILE")).map(PathBuf::from);
         let scheduler_ca_file = non_empty(getenv("SCHEDULER_CA_FILE")).map(PathBuf::from);
 
-        if non_empty(getenv("CONTROL_LABEL")).is_some() {
-            return Err(ControlConfigError::Invalid(
-                "CONTROL_LABEL was removed; label scenario scripts with the HA label \
-                 \"scenario\" (or set CONTROL_SCENARIO_LABEL to another label id)"
-                    .to_owned(),
-            ));
-        }
         let scenario_label =
             non_empty(getenv("CONTROL_SCENARIO_LABEL")).unwrap_or_else(|| "scenario".to_owned());
         let profile_label = non_empty(getenv("CONTROL_PROFILE_LABEL"))
@@ -135,10 +125,12 @@ impl ControlConfig {
             .filter(|value| !value.is_empty())
             .map(str::to_owned)
             .collect::<Vec<_>>();
+        let station = StationEntities::load(getenv).map_err(ControlConfigError::Invalid)?;
         Rules {
             scenario_label: scenario_label.clone(),
             profile_label: profile_label.clone(),
             exclude: exclude.clone(),
+            station: station.clone(),
         }
         .validate()
         .map_err(|error| {
@@ -234,18 +226,17 @@ impl ControlConfig {
             scenario_label,
             profile_label,
             exclude,
+            station,
             toggles,
             player_entity,
             motion_address,
             cache_ttl,
             listen,
-            control_token,
             consumer_id,
             queue,
             execute,
             batch_size: 10,
             lease_seconds: 300,
-            max_attempts: 10,
             poll_interval,
             max_backoff,
             ha_timeout,
@@ -259,6 +250,7 @@ impl ControlConfig {
             scenario_label: self.scenario_label.clone(),
             profile_label: self.profile_label.clone(),
             exclude: self.exclude.clone(),
+            station: self.station.clone(),
         }
     }
 
@@ -385,7 +377,6 @@ mod tests {
                 "http://192.0.2.27:8098/home.v1.SchedulerService",
             ),
             ("SCHEDULER_SERVICE_TOKEN", "s"),
-            ("CONTROL_TOKEN", "c"),
             ("CONTROL_CONSUMER_ID", "ha-control-home"),
         ]
     }
@@ -402,7 +393,6 @@ mod tests {
         assert_eq!(config.scheduler_url, "http://192.0.2.27:8098");
         assert_eq!(config.batch_size, 10);
         assert_eq!(config.lease_seconds, 300);
-        assert_eq!(config.max_attempts, 10);
         assert_eq!(config.poll_interval, Duration::from_millis(500));
         assert_eq!(config.max_backoff, Duration::from_secs(120));
         assert_eq!(config.cache_ttl, Duration::from_secs(3));
@@ -412,14 +402,13 @@ mod tests {
     #[test]
     fn every_rejected_environment_matches_the_go_loader() {
         for mutate in [
-            ("no control token", "CONTROL_TOKEN", None),
             ("bad label", "CONTROL_SCENARIO_LABEL", Some("My Label")),
             (
                 "bad profile",
                 "CONTROL_PROFILE_LABEL",
                 Some("Voice Profile"),
             ),
-            ("legacy label", "CONTROL_LABEL", Some("phone")),
+            ("bad speak script", "HA_SPEAK_SCRIPT", Some("light.lamp")),
             ("bad exclude", "CONTROL_EXCLUDE", Some("[")),
             ("home queue", "CONTROL_QUEUE", Some("home")),
             ("tasks queue", "CONTROL_QUEUE", Some("tasks")),
@@ -483,16 +472,16 @@ mod tests {
     }
 
     #[test]
-    fn token_file_wins_and_is_required() {
+    fn token_file_wins() {
         let mut values = base();
-        values.push(("CONTROL_TOKEN", "env-secret"));
-        values.push(("CONTROL_TOKEN_FILE", "/run/token"));
+        values.push(("HA_TOKEN", "env-secret"));
+        values.push(("HA_TOKEN_FILE", "/run/token"));
         let config = ControlConfig::load_from(&env(&values), &|path| {
             assert_eq!(path, "/run/token");
             Ok(b" file-secret \n".to_vec())
         })
         .expect("load");
-        assert_eq!(config.control_token.expose(), "file-secret");
+        assert_eq!(config.ha_token.expose(), "file-secret");
     }
 
     #[test]

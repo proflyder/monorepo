@@ -1,20 +1,19 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Context as _;
-use home_runtime::{Supervisor, shutdown_signal};
+use home_runtime::Supervisor;
 use home_telemetry::TelemetryBuilder;
-use home_worker::{LeaseRequest, SchedulerQueue, Worker, WorkerConfig};
+use home_worker::{Heartbeat, LeaseRequest, SchedulerQueue, Worker, WorkerConfig};
 use tracing::{info, warn};
 
 use crate::bridge::{Bridge, HaClient};
+use crate::clients::{self, presence};
 use crate::config::Config;
-use crate::health::scheduler_client;
 use crate::ledger::Ledger;
+use crate::lifecycle;
 
+pub const NAME: &str = "ha-bridge";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub async fn run() -> anyhow::Result<()> {
     let offset = home_telemetry::local_offset();
@@ -37,9 +36,19 @@ async fn execute(config: Arc<Config>) -> anyhow::Result<()> {
     log_configuration(&config);
     info!(version = VERSION, queue = %config.queue, "executor starting");
 
-    let scheduler =
-        scheduler_client(&config, config.scheduler_timeout).context("scheduler client")?;
-    let ha = build_ha(&config)?;
+    let scheduler = clients::scheduler(
+        &config.scheduler_url,
+        &config.scheduler_token,
+        config.scheduler_timeout,
+        config.scheduler_ca_file.as_deref(),
+    )
+    .context("scheduler client")?;
+    let ha = clients::home_assistant(
+        &config.ha_url,
+        &config.ha_token,
+        config.ha_timeout,
+        config.ha_ca_file.as_deref(),
+    )?;
     let ledger = open_ledger(&config)?;
 
     let bridge = Bridge::new(Arc::clone(&config), ha, Arc::new(ledger));
@@ -57,33 +66,33 @@ async fn execute(config: Arc<Config>) -> anyhow::Result<()> {
             retry_min: config.poll_interval,
             retry_max: config.max_backoff,
         },
-    );
+    )
+    .with_heartbeat(Heartbeat::new(lifecycle::heartbeat_path(NAME)));
 
     let supervisor = Supervisor::new();
     let cancel = supervisor.token();
     let worker_cancel = cancel.clone();
-    supervisor.spawn("executor", async move {
+    let ended = lifecycle::spawn_worker(&supervisor, "executor", async move {
         worker.run(worker_cancel).await;
     });
 
-    shutdown_signal().await;
-    info!(queue = %config.queue, "shutdown requested");
-    let unfinished = supervisor.shutdown(SHUTDOWN_TIMEOUT).await;
-    if !unfinished.is_empty() {
-        warn!(
-            ?unfinished,
-            "tasks did not stop before the shutdown timeout"
-        );
-    }
+    let result = lifecycle::until_shutdown(&ended).await;
+    lifecycle::stop(&supervisor).await;
     info!("ha-bridge stopped");
-    Ok(())
+    result
 }
 
 async fn describe(config: &Config) -> anyhow::Result<()> {
     log_configuration(config);
     info!("dry-run: no events will be leased, executed or acknowledged");
 
-    let client = scheduler_client(config, config.scheduler_timeout).context("scheduler client")?;
+    let client = clients::scheduler(
+        &config.scheduler_url,
+        &config.scheduler_token,
+        config.scheduler_timeout,
+        config.scheduler_ca_file.as_deref(),
+    )
+    .context("scheduler client")?;
     let status = client.get_status().await.context("read scheduler status")?;
     info!(
         version = %status.version,
@@ -116,7 +125,12 @@ async fn describe(config: &Config) -> anyhow::Result<()> {
     if config.ha_token.expose().is_empty() {
         warn!("HA token not configured; skipping Home Assistant reachability probe");
     } else {
-        let ha = build_ha(config)?;
+        let ha = clients::home_assistant(
+            &config.ha_url,
+            &config.ha_token,
+            config.ha_timeout,
+            config.ha_ca_file.as_deref(),
+        )?;
         ha.ping().await.context("home assistant reachability")?;
         info!(
             alarm_script = %config.alarm_script,
@@ -128,17 +142,6 @@ async fn describe(config: &Config) -> anyhow::Result<()> {
 
     info!("dry-run finished: no scheduler events were leased or acknowledged");
     Ok(())
-}
-
-fn build_ha(config: &Config) -> anyhow::Result<Arc<home_ha::Client>> {
-    let token = config.ha_token.clone();
-    let client = match &config.ha_ca_file {
-        Some(path) => {
-            home_ha::Client::new_with_ca_file(&config.ha_url, token, config.ha_timeout, path)
-        }
-        None => home_ha::Client::new(&config.ha_url, token, config.ha_timeout),
-    };
-    Ok(Arc::new(client.context("Home Assistant client")?))
 }
 
 fn open_ledger(config: &Config) -> anyhow::Result<Ledger> {
@@ -174,14 +177,6 @@ fn log_configuration(config: &Config) {
         ha_token = presence(&config.ha_token),
         "ha-bridge configuration"
     );
-}
-
-fn presence(token: &home_secret::Token) -> &'static str {
-    if token.expose().is_empty() {
-        "unset"
-    } else {
-        "set"
-    }
 }
 
 #[cfg(test)]

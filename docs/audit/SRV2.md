@@ -4,41 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Base: `develop` at `ec2d00fc`. Short paths: `sched/` = `solutions/scheduler/crates/scheduler/src/`, `bridge/` = `solutions/ha-bridge/crates/ha-bridge/src/`, `k8s/` = `projects/home/kubernetes/scheduler/`.
 
-## SRV2-01. A one-second Home Assistant failure delays an alarm, timer or phone command by the whole lease
-
-- P2, bug, size M
-- Where: `packages/rust/home-worker/src/lib.rs:247`, `packages/rust/home-worker/src/lib.rs:257`, `bridge/bridge.rs:226`, `bridge/control.rs:154`, `bridge/control_config.rs:247`, `k8s/manifests/bridge.yaml:73`, `k8s/manifests/scenario.yaml:73`
-- Problem: On a transient error the handler returns `Outcome::Retry` and the worker just moves on. The event stays leased until the lease ends: 300 s for ha-bridge and ha-control, 3600 s for ha-scenario. If HA fails for one second when an alarm is due, the sound starts about five minutes late. A failed ack also drops the rest of the leased batch for the same time.
-- Fix: Add a release/nack RPC with a short retry delay and call it on `Retry` and for the unprocessed rest of a batch. M.
-
-## SRV2-02. ha-control can replay an old command after a newer one
-
-- P2, bug, size M
-- Where: `bridge/control.rs:148-169`, `bridge/control_config.rs:247`, `sched/store/event.rs:185-215`
-- Problem: A command whose HA call times out is retried after 300 s, up to the scheduler's five attempts, although HA may have applied it. Commands have no expiry and are not checked against newer ones. Example: "lamp on" times out but works, the user turns the lamp off, and five minutes later it turns on by itself. Button presses and spoken phrases repeat the same way.
-- Fix: Give commands a short expiry, skip a retry when a newer command exists for the same entry, and do not retry non-idempotent actions after an ambiguous timeout. M; do it together with SRV2-01.
-
-## SRV2-04. A stale or partial catalog turns a temporary HA outage into a permanent failure
-
-- P2, bug, size M
-- Where: `bridge/discovery.rs:313-322`, `bridge/scenario/executor.rs:380-381`, `bridge/discovery.rs:129-138`, `bridge/control.rs:87-91`
-- Problem: When HA is down, discovery returns the last catalog with `states_ok=false`. The scenario executor ignores that flag, marks the run as started, fails its first step and acks FAILED, so there is no retry. The README promises a retry when HA is unavailable. Similarly, if only the label template call fails, all scripts vanish from the cached catalog and commands for them fail permanently as "not in the catalog".
-- Fix: Return `Retry` before the first step when `states_ok` is false. When a sub-query fails, keep the previous catalog and mark it stale. S-M.
-
-## SRV2-10. A dead worker task leaves the executor pod healthy, while a scheduler outage restarts healthy executors
-
-- P2, design, size M
-- Where: `bridge/app.rs:62-69`, `bridge/control_health.rs:56`, `bridge/scenario_app.rs`, `packages/rust/home-runtime`, `k8s/manifests/{bridge,control,scenario}.yaml`
-- Problem: The executors wait only for a stop signal, and the supervisor does not report a panicked task. The bridge and scenario probes run a separate process that asks the scheduler for status; the control probe is a static `/healthz`. If the worker dies, the pod stays green and alarms are not delivered. Conversely, a scheduler outage of over five minutes makes the liveness probe restart ha-scenario and interrupts running delays.
-- Fix: Exit the process when the worker task ends unexpectedly, and base liveness on a local worker heartbeat, with scheduler reachability only in readiness. M.
-
-## SRV2-11. ha-bridge and ha-control never log failed leases or acks
-
-- P3, bug, size S
-- Where: `packages/rust/home-worker/src/lib.rs:202`, `packages/rust/home-worker/src/lib.rs:253-257`
-- Problem: Lease errors are bound to `_error` and ack errors only stop the batch. With a wrong service token or an unreachable scheduler, the pod idles with nothing in its log.
-- Fix: Log both errors with `tracing`, only when the state changes or at a limited rate. S.
-
 ## SRV2-12. Recurring times are converted with a fixed January offset
 
 - P3, bug, size M
@@ -46,26 +11,12 @@ Base: `develop` at `ec2d00fc`. Short paths: `sched/` = `solutions/scheduler/crat
 - Problem: Local time is converted through a reference week in January 2026. In a zone with summer time, a daily 07:00 alarm created in July fires at 08:00 from its first day. The README leaves DST to the client, but the client sends local time and a zone, so it cannot correct this. The home zone has no DST, so today this affects only reuse and travel.
 - Fix: Store local time with the zone and compute each run with tzdb; use literal expected timestamps in the test. If DST stays unsupported, reject such zones. M.
 
-## SRV2-13. Executor attempt limits are above the scheduler's and never apply
-
-- P3, bug, size S
-- Where: `sched/config.rs:17`, `sched/store/event.rs:185-215`, `bridge/config.rs:155-161`, `bridge/scenario_config.rs:14`
-- Problem: The executors give up after 10 attempts, but the scheduler fails an event after 5, and the manifests do not change that. History then shows "lease attempts exhausted" instead of the HA error, and the README's 10 attempts are wrong.
-- Fix: Keep one limit in the scheduler, pass it with the lease and remove the executor settings. S.
-
-## SRV2-14. The ha-bridge solution contains this home's entity ids and time zone
-
-- P3, design, size S
-- Where: `bridge/catalog/volume.rs:5-7`, `bridge/catalog/mod.rs:49-50`, `bridge/scenario_config.rs:11`
-- Problem: The speaker's volume entity ids, `script.speak_text` and the home time zone are constants in a reusable solution. `docs/MONOREPO.md` says solutions do not hold project details. The player entity is already configured through `CONTROL_PLAYER_ENTITY`.
-- Fix: Move these values to environment variables set in the project's manifests. S.
-
-## SRV2-15. ha-control requires the legacy app token only for its own healthcheck command
+## SRV2-15. The ha-control manifest still mounts the legacy app token
 
 - P3, workaround, size S
-- Where: `bridge/control_config.rs:115-120`, `bridge/control_health.rs:56`, `k8s/deploy.sh`
-- Problem: `CONTROL_TOKEN` is mandatory at startup but used only by `ha-control -healthcheck`, which only `deploy.sh` calls. Kubernetes probes use `/healthz`. Removing the legacy token would stop ha-control from starting. The `CONTROL_LABEL` guard is a similar leftover.
-- Fix: Use the service token or `/healthz` in the healthcheck, then remove `CONTROL_TOKEN` and `CONTROL_LABEL`. S.
+- Where: `k8s/manifests/control.yaml`
+- Problem: ha-control no longer reads `CONTROL_TOKEN`, but images built before that change do not start without it, and manifests reach the cluster before new images.
+- Fix: Once the new image is pinned, remove `CONTROL_TOKEN_FILE` and the `token` key from the manifest. S.
 
 ## SRV2-16. The skip-occurrence code and test cover a state that cannot occur
 

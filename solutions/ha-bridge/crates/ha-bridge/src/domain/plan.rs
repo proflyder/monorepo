@@ -154,6 +154,7 @@ mod tests {
             action,
             source,
             attempts: 0,
+            max_attempts: 10,
             due_unix: 0,
             occurrence_unix: 0,
             lease_until_unix: 0,

@@ -174,7 +174,11 @@ with `kind=SCENARIO` is `INVALID_ARGUMENT`.
   repeated tick, redelivery and restart return the same id.
 - `ListDueEvents` leases events (`lease_seconds`, default 60) and bumps
   `attempts`; an expired lease returns to `PENDING`, and after
-  `SCHEDULER_EVENT_MAX_ATTEMPTS` the event is `FAILED`.
+  `SCHEDULER_EVENT_MAX_ATTEMPTS` the event is `FAILED`. Every leased event
+  carries this limit as `max_attempts`, so executors need no limit of their own.
+- `ReleaseEvent` gives a leased event back early: it returns to `PENDING` after
+  `retry_after_seconds`. `not_started` also gives back the attempt, for events an
+  executor leased but never touched.
 - The first `AckEvent` needs `LEASED`, the exact `consumer_id` and an unexpired
   lease; an invalid ack does not count as a consumer heartbeat. Terminal
   replays are idempotent.
@@ -256,7 +260,7 @@ The device name is the name of the app token the phone registered with:
 registration takes it from the token and ignores `deviceName` in the body, and
 reads substitute the active token's current name, so renaming a token shows up
 at once. Rows without an active token keep the stored name. The phone reads
-its own name from `GET /v1/access/me`.
+its own name from `GET /v1/me`.
 
 ### Notification history (`/v1/push/history`)
 
@@ -390,7 +394,7 @@ SCHEDULER_EVENT_RETENTION_SECONDS=2592000
 SCHEDULER_MAX_TIMERS=64
 SCHEDULER_MAX_TIMER_SECONDS=604800
 SCHEDULER_MAX_PAYLOAD_BYTES=16384
-SCHEDULER_EVENT_MAX_ATTEMPTS=5
+SCHEDULER_EVENT_MAX_ATTEMPTS=10
 SCHEDULER_TICK_MS=1000
 SCHEDULER_CONSUMERS=ha-bridge,android       (optional allowlist)
 SCENARIO_EXECUTION=false
@@ -408,7 +412,7 @@ schedule `kind`), `notifications` (history change) or `access` (token change);
 history); `originDeviceId` comes from the request's `Home-Device-Id` and that
 device gets no push. Delivery errors are only logged and never affect the RPC.
 
-The token is required; `SCHEDULER_TOKEN` wins over `SCHEDULER_TOKEN_FILE`. The
+The token is required; `SCHEDULER_TOKEN_FILE` wins over `SCHEDULER_TOKEN`. The
 timezone is never read from env; it comes in the `Time-Zone` header.
 `-healthcheck` and `-status` read the token from the file and never put it in
 argv. IANA tzdata is built into the binary for minimal hosts.

@@ -315,7 +315,7 @@ impl Default for Config {
             max_timers: 64,
             max_timer_duration: 7 * 24 * 60 * 60,
             max_payload_bytes: 16 * 1024,
-            max_attempts: 5,
+            max_attempts: 10,
             default_snooze_minutes: 9,
             event_retention: 30 * 24 * 60 * 60,
             consumer_liveness: 90,

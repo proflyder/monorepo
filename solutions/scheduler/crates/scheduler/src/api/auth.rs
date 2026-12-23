@@ -167,6 +167,7 @@ const RPC_MODULES: &[(&str, Option<Module>)] = &[
     ("home.v1.SchedulerService/GetStatus", Some(Module::Base)),
     ("home.v1.SchedulerService/ListDueEvents", None),
     ("home.v1.SchedulerService/AckEvent", None),
+    ("home.v1.SchedulerService/ReleaseEvent", None),
     ("home.v1.SchedulerService/EnqueueTask", Some(Module::Home)),
     ("home.v1.SchedulerService/CancelTask", Some(Module::Home)),
     (
@@ -475,10 +476,12 @@ mod tests {
             method_module("/home.v1.SchedulerService/ListDueEvents"),
             Some(None)
         );
-        assert_eq!(
-            method_module("/home.v1.SchedulerService/AckEvent"),
-            Some(None)
-        );
+        for method in ["AckEvent", "ReleaseEvent"] {
+            assert_eq!(
+                method_module(&format!("/home.v1.SchedulerService/{method}")),
+                Some(None)
+            );
+        }
         assert_eq!(
             method_module("/home.v1.SchedulerService/GetStatus"),
             Some(Some(home_app_auth::Module::Base))

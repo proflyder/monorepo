@@ -65,6 +65,7 @@
     "event": {
       "action": "EVENT_ACTION_FIRE",
       "attempts": 9,
+      "maxAttempts": 10,
       "id": "evt-alarm",
       "label": "Wake up",
       "queue": "home",
@@ -88,6 +89,7 @@
     "event": {
       "action": "EVENT_ACTION_FIRE",
       "attempts": 10,
+      "maxAttempts": 10,
       "id": "evt-alarm",
       "label": "Wake up",
       "queue": "home",
@@ -112,6 +114,7 @@
     "event": {
       "action": "EVENT_ACTION_FIRE",
       "attempts": 10,
+      "maxAttempts": 10,
       "id": "evt-alarm",
       "label": "Wake up",
       "queue": "home",

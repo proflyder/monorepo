@@ -111,7 +111,8 @@ bodies are never logged.
 - Outbox: `ListDueEvents` leases events (`lease_seconds`); an expired lease
   comes back with the same id; after the attempt limit the event is `FAILED`.
   The first `AckEvent` needs `LEASED`, the exact `consumer_id` and an unexpired
-  lease.
+  lease. `ReleaseEvent` has the same conditions and returns the event early;
+  a leased event carries the limit as `max_attempts`.
 - Queues: alarm/reminder/timer conveniences go to `home` with
   `task_type=alarm.fire|reminder.fire|timer.fire` (`.stop` for control).
   Generic `EnqueueTask` goes to `tasks` (default) or the named queue

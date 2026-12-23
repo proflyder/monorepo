@@ -100,13 +100,19 @@ pub fn router(source: Arc<dyn CatalogSource>, access: Arc<AccessClient>) -> Rout
     let state = AppState { source, access };
     Router::new()
         .route("/v1/catalog", get(catalog))
-        .route("/healthz", get(healthz))
         .with_state(state)
 }
 
-#[allow(clippy::unused_async)]
-async fn healthz() -> StatusCode {
-    StatusCode::NO_CONTENT
+pub fn health_router(is_alive: impl Fn() -> bool + Clone + Send + Sync + 'static) -> Router {
+    let healthz = move || {
+        let status = if is_alive() {
+            StatusCode::NO_CONTENT
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
+        };
+        std::future::ready(status)
+    };
+    Router::new().route("/healthz", get(healthz))
 }
 
 async fn catalog(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -260,72 +266,10 @@ pub fn module_forbidden(forbidden: Forbidden) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use std::future::Future;
 
     use super::*;
-    use crate::catalog::{LightInput, Raw, Rules, build};
-    use crate::discovery::{DiscoveryError, Snapshot};
+    use crate::catalog::{Raw, Rules, build};
     use home_app_auth::{AccessSnapshot, Modules, TokenRecord, sha256_hex};
-
-    struct Source {
-        snapshot: Result<Snapshot, DiscoveryError>,
-    }
-
-    impl CatalogSource for Source {
-        fn get(
-            &self,
-        ) -> std::pin::Pin<Box<dyn Future<Output = Result<Snapshot, DiscoveryError>> + Send + '_>>
-        {
-            Box::pin(async move { self.snapshot.clone() })
-        }
-    }
-
-    fn source(states_ok: bool) -> Arc<dyn CatalogSource> {
-        let entries = build(
-            &[
-                Raw {
-                    entity: "switch.voice_profile".to_owned(),
-                    state: "off".to_owned(),
-                    name: "Voice profile".to_owned(),
-                    profile: true,
-                    ..Raw::default()
-                },
-                Raw {
-                    entity: "scene.focus".to_owned(),
-                    state: "x".to_owned(),
-                    name: "Focus".to_owned(),
-                    icon: "mdi:laptop".to_owned(),
-                    ..Raw::default()
-                },
-                Raw {
-                    entity: "light.lamp".to_owned(),
-                    state: "on".to_owned(),
-                    name: "Lamp".to_owned(),
-                    room: "Bedroom".to_owned(),
-                    light: Some(
-                        Light::new(LightInput {
-                            color_modes: vec!["brightness".to_owned()],
-                            brightness: -1,
-                            ..LightInput::default()
-                        })
-                        .expect("light"),
-                    ),
-                    ..Raw::default()
-                },
-            ],
-            &Rules {
-                scenario_label: "scenario".to_owned(),
-                profile_label: "voice_profile".to_owned(),
-                exclude: Vec::new(),
-            },
-        );
-        Arc::new(Source {
-            snapshot: Ok(Snapshot {
-                catalog: Arc::new(Catalog::new(entries)),
-                states_ok,
-            }),
-        })
-    }
 
     #[test]
     fn the_home_module_is_required_for_the_catalog() {
@@ -363,10 +307,23 @@ mod tests {
         assert!(access.cache().authenticate_token("wrong").is_none());
     }
 
-    #[test]
-    fn source_is_read_only_and_states_ok_is_carried() {
-        let snapshot = source(false);
-        let _ = snapshot;
+    #[tokio::test]
+    async fn healthz_follows_the_worker() {
+        use tower::ServiceExt as _;
+
+        for (alive, status) in [
+            (true, StatusCode::NO_CONTENT),
+            (false, StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            let request = axum::http::Request::get("/healthz")
+                .body(axum::body::Body::empty())
+                .expect("request");
+            let response = health_router(move || alive)
+                .oneshot(request)
+                .await
+                .expect("response");
+            assert_eq!(response.status(), status);
+        }
     }
 
     #[test]
@@ -394,6 +351,7 @@ mod tests {
                 scenario_label: "scenario".to_owned(),
                 profile_label: "voice_profile".to_owned(),
                 exclude: Vec::new(),
+                station: crate::catalog::test_station(),
             },
         );
         let body = catalog_body(&Catalog::new(entries), true);
@@ -427,6 +385,7 @@ mod tests {
                 scenario_label: "scenario".to_owned(),
                 profile_label: "voice_profile".to_owned(),
                 exclude: Vec::new(),
+                station: crate::catalog::test_station(),
             },
         );
         let body = catalog_body(&Catalog::new(entries), true);
@@ -462,6 +421,7 @@ mod tests {
                 scenario_label: "scenario".to_owned(),
                 profile_label: "voice_profile".to_owned(),
                 exclude: Vec::new(),
+                station: crate::catalog::test_station(),
             },
         );
         let body = catalog_body(&Catalog::new(entries), true);
@@ -478,7 +438,7 @@ mod tests {
     fn volume_entries_carry_a_level_and_mute_flag() {
         let entries = build(
             &[Raw {
-                entity: "media_player.iandeks_stantsiia_midi_media_player".to_owned(),
+                entity: "media_player.station".to_owned(),
                 state: "playing".to_owned(),
                 volume_level: Some(0.45),
                 volume_muted: true,
@@ -490,6 +450,7 @@ mod tests {
                 scenario_label: "scenario".to_owned(),
                 profile_label: "voice_profile".to_owned(),
                 exclude: Vec::new(),
+                station: crate::catalog::test_station(),
             },
         );
         let body = catalog_body(&Catalog::new(entries), true);

@@ -2,9 +2,13 @@ use std::future::Future;
 
 use buffa::Enumeration;
 use home_proto::SchedulerClient;
-use home_proto::v1::{AckOutcome, DueEvent, EventAction, ListDueEventsRequest, SourceKind};
+use home_proto::v1::{
+    AckOutcome, DueEvent, EventAction, ListDueEventsRequest, ReleaseEventRequest, SourceKind,
+};
 
-use super::{Ack, AckOutcome as Outcome, Action, Event, LeaseRequest, Queue, QueueError, Source};
+use super::{
+    Ack, AckOutcome as Outcome, Action, Event, LeaseRequest, Queue, QueueError, Release, Source,
+};
 
 #[derive(Debug, Clone)]
 pub struct SchedulerQueue {
@@ -52,6 +56,22 @@ impl Queue for SchedulerQueue {
             Ok(())
         }
     }
+
+    fn release(&self, release: Release) -> impl Future<Output = Result<(), QueueError>> + Send {
+        let client = self.client.clone();
+        async move {
+            client
+                .release_event(ReleaseEventRequest {
+                    event_id: release.event_id,
+                    consumer_id: release.consumer_id,
+                    retry_after_seconds: release.retry_after_seconds,
+                    not_started: release.not_started,
+                    ..Default::default()
+                })
+                .await?;
+            Ok(())
+        }
+    }
 }
 
 fn outcome_of(outcome: Outcome) -> AckOutcome {
@@ -74,6 +94,7 @@ impl From<DueEvent> for Event {
             action: action_of(&event.action),
             source: source_of(event.source_kind.to_i32()),
             attempts: event.attempts,
+            max_attempts: event.max_attempts,
             due_unix: event.due_unix,
             occurrence_unix: event.occurrence_unix,
             lease_until_unix: event.lease_until_unix,
@@ -123,6 +144,7 @@ mod tests {
             action: EnumValue::Known(EventAction::EVENT_ACTION_STOP),
             source_kind: EnumValue::Known(SourceKind::SOURCE_KIND_ALARM),
             attempts: 2,
+            max_attempts: 10,
             due_unix: 10,
             occurrence_unix: 9,
             lease_until_unix: 20,
@@ -135,6 +157,7 @@ mod tests {
         assert_eq!(event.action, Action::Stop);
         assert_eq!(event.source, Source::Alarm);
         assert_eq!(event.attempts, 2);
+        assert_eq!(event.max_attempts, 10);
         assert_eq!(event.lease_until_unix, 20);
     }
 

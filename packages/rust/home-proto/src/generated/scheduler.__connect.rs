@@ -134,6 +134,14 @@ pub type OwnedAckEventRequestView = ::buffa::view::OwnedView<
 pub type OwnedAckEventResponseView = ::buffa::view::OwnedView<
     __buffa::view::AckEventResponseView<'static>,
 >;
+///Shorthand for `OwnedView<ReleaseEventRequestView<'static>>`.
+pub type OwnedReleaseEventRequestView = ::buffa::view::OwnedView<
+    __buffa::view::ReleaseEventRequestView<'static>,
+>;
+///Shorthand for `OwnedView<ReleaseEventResponseView<'static>>`.
+pub type OwnedReleaseEventResponseView = ::buffa::view::OwnedView<
+    __buffa::view::ReleaseEventResponseView<'static>,
+>;
 ///Shorthand for `OwnedView<EnqueueTaskRequestView<'static>>`.
 pub type OwnedEnqueueTaskRequestView = ::buffa::view::OwnedView<
     __buffa::view::EnqueueTaskRequestView<'static>,
@@ -704,6 +712,38 @@ for ::buffa::view::OwnedView<__buffa::view::AckEventResponseView<'static>> {
         )
     }
 }
+impl ::connectrpc::Encodable<ReleaseEventResponse>
+for __buffa::view::ReleaseEventResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<ReleaseEventResponse>
+for ::buffa::view::OwnedView<__buffa::view::ReleaseEventResponseView<'static>> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+    /// An `OwnedView` still holds the buffer it was decoded from, so
+    /// its large fields can be handed to the response body by
+    /// reference count instead of copied. The bare view impl above
+    /// cannot do this: it has borrows but no buffer to name.
+    fn encode_segments(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::connectrpc::EncodedBody, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body_segments(
+            self.reborrow(),
+            self.bytes(),
+            codec,
+        )
+    }
+}
 impl ::connectrpc::Encodable<EnqueueTaskResponse>
 for __buffa::view::EnqueueTaskResponseView<'_> {
     fn encode(
@@ -901,6 +941,12 @@ pub const SCHEDULER_SERVICE_LIST_DUE_EVENTS_SPEC: ::connectrpc::Spec = ::connect
 /// Static [`Spec`](::connectrpc::Spec) for the `AckEvent` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const SCHEDULER_SERVICE_ACK_EVENT_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/home.v1.SchedulerService/AckEvent",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the `ReleaseEvent` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
+pub const SCHEDULER_SERVICE_RELEASE_EVENT_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/home.v1.SchedulerService/ReleaseEvent",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
@@ -1281,6 +1327,24 @@ pub trait SchedulerService: Send + Sync + 'static {
     ) -> impl ::std::future::Future<
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<AckEventResponse> + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Handle the ReleaseEvent RPC.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn release_event<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<'_, ReleaseEventRequest>,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<ReleaseEventResponse> + Send + use<'a, Self>,
         >,
     > + Send;
     /// Handle the EnqueueTask RPC.
@@ -1796,6 +1860,31 @@ impl<S: SchedulerService> SchedulerServiceExt for S {
             .with_spec(SCHEDULER_SERVICE_ACK_EVENT_SPEC)
             .route_view(
                 SCHEDULER_SERVICE_SERVICE_NAME,
+                "ReleaseEvent",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            __buffa::view::ReleaseEventRequestView<'static>,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                ReleaseEventRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.release_event(ctx, sreq)
+                                .await?
+                                .encode::<ReleaseEventResponse>(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(SCHEDULER_SERVICE_RELEASE_EVENT_SPEC)
+            .route_view(
+                SCHEDULER_SERVICE_SERVICE_NAME,
                 "EnqueueTask",
                 {
                     let svc = ::std::sync::Arc::clone(&self);
@@ -2023,6 +2112,12 @@ impl<T: SchedulerService> ::connectrpc::Dispatcher for SchedulerServiceServer<T>
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(SCHEDULER_SERVICE_ACK_EVENT_SPEC),
+                )
+            }
+            "ReleaseEvent" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(SCHEDULER_SERVICE_RELEASE_EVENT_SPEC),
                 )
             }
             "EnqueueTask" => {
@@ -2352,6 +2447,24 @@ impl<T: SchedulerService> ::connectrpc::Dispatcher for SchedulerServiceServer<T>
                         AckEventRequest,
                     >::from_parts(&req, &body);
                     svc.ack_event(ctx, req).await?.encode::<AckEventResponse>(format)
+                })
+            }
+            "ReleaseEvent" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        ReleaseEventRequest,
+                    >(request.encoded()?, format)?;
+                    let req: __buffa::view::ReleaseEventRequestView<'_> = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                        ctx.decode_options(),
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        ReleaseEventRequest,
+                    >::from_parts(&req, &body);
+                    svc.release_event(ctx, req)
+                        .await?
+                        .encode::<ReleaseEventResponse>(format)
                 })
             }
             "EnqueueTask" => {
@@ -3163,6 +3276,43 @@ where
                 &self.transport,
                 &self.config,
                 SCHEDULER_SERVICE_ACK_EVENT_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the ReleaseEvent RPC. Sends a request to /home.v1.SchedulerService/ReleaseEvent.
+    pub async fn release_event(
+        &self,
+        request: ReleaseEventRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<__buffa::view::ReleaseEventResponseView<'static>>,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.release_event_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the ReleaseEvent RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn release_event_with_options(
+        &self,
+        request: ReleaseEventRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<__buffa::view::ReleaseEventResponseView<'static>>,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                SCHEDULER_SERVICE_RELEASE_EVENT_SPEC
                     .with_origin(::connectrpc::SpecOrigin::Client),
                 request,
                 options,

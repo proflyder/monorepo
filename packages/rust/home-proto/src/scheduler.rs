@@ -8,7 +8,7 @@ use http::Uri;
 use crate::transport::ReqwestTransport;
 use crate::v1::{
     AckEventRequest, AckOutcome, DueEvent, EnqueueTaskRequest, GetStatusRequest, GetStatusResponse,
-    ListDueEventsRequest, SchedulerServiceClient,
+    ListDueEventsRequest, ReleaseEventRequest, SchedulerServiceClient,
 };
 
 const MAX_ACK_DETAIL: usize = 1024;
@@ -142,6 +142,22 @@ impl SchedulerClient {
         Ok(response.into_owned().events)
     }
 
+    pub async fn release_event(
+        &self,
+        request: ReleaseEventRequest,
+    ) -> Result<DueEvent, SchedulerError> {
+        let response = self
+            .inner
+            .release_event(request)
+            .await
+            .map_err(|error| self.map_error(&error))?;
+        Ok(response
+            .into_owned()
+            .event
+            .into_option()
+            .unwrap_or_default())
+    }
+
     pub async fn ack_event(
         &self,
         event_id: &str,
@@ -258,7 +274,7 @@ mod tests {
             json!({"event": event_json()})
         } else if path.ends_with("/ListDueEvents") {
             json!({"events": [event_json()]})
-        } else if path.ends_with("/AckEvent") {
+        } else if path.ends_with("/AckEvent") || path.ends_with("/ReleaseEvent") {
             json!({"event": event_json()})
         } else if path.ends_with("/GetStatus") {
             json!({"version": "test", "nowUnix": "1730000000", "ready": true})

@@ -37,6 +37,7 @@ mod tests {
             action: Action::Stop,
             source: Source::Alarm,
             attempts: 0,
+            max_attempts: 10,
             due_unix: due,
             occurrence_unix: occurrence,
             lease_until_unix: 0,

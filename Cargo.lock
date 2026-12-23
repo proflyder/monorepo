@@ -2448,10 +2448,12 @@ version = "0.1.0"
 dependencies = [
  "backon",
  "buffa",
+ "futures-util",
  "home-proto",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "tracing",
 ]
 
 [[package]]
