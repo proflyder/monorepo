@@ -33,4 +33,3 @@ pub const UPLINK_CHUNK: usize = 512;
 pub const RING_MS: u64 = 1200;
 pub const JITTER_MIN_MS: u32 = 40;
 pub const JITTER_MAX_MS: u32 = 100;
-pub const JITTER_GIVEUP_MS: u32 = 400;

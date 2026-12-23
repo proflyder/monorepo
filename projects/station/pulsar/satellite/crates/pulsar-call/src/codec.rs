@@ -109,11 +109,18 @@ mod tests {
     #[test]
     fn a_constant_signal_stays_constant_through_the_upsampler() {
         let mut up = Upsampler::new();
+        up.push(&vec![1000i16; UPLINK_CHUNK]);
+        while up.take_frame().is_some() {}
         for _ in 0..100 {
             up.push(&vec![1000i16; UPLINK_CHUNK]);
-            while up.take_frame().is_some() {}
+            while let Some(frame) = up.take_frame() {
+                assert!(
+                    frame.iter().all(|s| (999..=1000).contains(s)),
+                    "{:?}",
+                    frame.iter().find(|s| !(999..=1000).contains(*s))
+                );
+            }
         }
-        assert!(up.buffered() < FRAME_SAMPLES);
     }
 
     #[test]

@@ -12,13 +12,6 @@ Audited at `ec2d00fc`. Paths starting with `crates/` are relative to
 - Evidence: the latch is confirmed by reading; that a loaded model fails at run time is plausible, no such failure was found.
 - Fix: recreate or reset the detector with a delay (`RicardoWake::reset` exists and is unused), and export the failed state as a metric. M.
 
-## STA1-08. Several tests cannot fail when the code breaks
-
-- P3, tests, size M
-- Where: `crates/pulsar-playback/src/call.rs:372`, `crates/pulsar-call/src/service.rs:765`, `crates/pulsar-call/src/jitter.rs:297`, `crates/pulsar-call/src/codec.rs:110`
-- Problem: `a_mono_sample_is_written_to_both_channels` builds the stereo buffer inside the test and never calls the writer. `the_fake_downlink_records_pcm_and_flushes` tests only the fake. `a_starved_stream_stops_after_the_giveup_window` passes without the give-up branch, because an empty buffer returns `None` either way. `a_constant_signal_stays_constant_through_the_upsampler` discards every frame and checks only the leftover length. The call writer loop itself has no test, because it takes the concrete `AlsaDevice`.
-- Fix: make `writer` generic over `PcmDevice` and test it with `FakeDevice`, assert sample values in the upsampler test, and delete the fake's test. M.
-
 ## STA1-09. Unused code, including a speaker "unmute" that would mute
 
 - P3, dead-code, size S
