@@ -41,18 +41,11 @@ export class Unit {
         nativePublishScript: "",
         nativePublishAttestGlob: "",
         nativePublishRepository: "",
-        nativePublishTags: [],
         nativeBuild: "",
         nativeTest: "",
         nativeMacosTest: "",
         nativeArtifacts: [],
         nativeChecksums: "",
-        nativeToolchainName: "",
-        nativeToolchainVersion: "",
-        nativeToolchainUrl: "",
-        nativeToolchainSha256: "",
-        nativeToolchainRoot: "",
-        dependsOn: [],
         deployImages: [],
         deployWorkloads: [],
         deployBuilder: "bazel",
@@ -60,9 +53,6 @@ export class Unit {
         deployBazelImages: {},
         deployNamespace: "",
         rollbackKind: "",
-        rollbackStateDir: "",
-        rollbackNamespace: "",
-        rollbackRelease: "",
         rollbackInstruction: "",
         rollbackNote: "",
         rollbackSource: "",
@@ -125,7 +115,6 @@ export function normalizeConfig(data, label = "units") {
     const python = raw.python || {};
     const js = raw.js || {};
     const native = raw.native || {};
-    const nativeToolchain = native.toolchain || {};
     const deploy = raw.deploy || {};
     const rollback = raw.rollback || {};
     const bazelRoots = list(bazel.roots);
@@ -165,18 +154,11 @@ export function normalizeConfig(data, label = "units") {
       nativePublishScript: String(native.publish_script ?? ""),
       nativePublishAttestGlob: String(native.publish_attest_glob ?? ""),
       nativePublishRepository: String(native.publish_repository ?? ""),
-      nativePublishTags: list(native.publish_tags).map((tag) => String(tag)),
       nativeBuild: String(native.build ?? ""),
       nativeTest: String(native.test ?? ""),
       nativeMacosTest: String(native.macos_test ?? ""),
       nativeArtifacts: list(native.artifacts),
       nativeChecksums: String(native.checksums ?? ""),
-      nativeToolchainName: String(nativeToolchain.name ?? ""),
-      nativeToolchainVersion: String(nativeToolchain.version ?? ""),
-      nativeToolchainUrl: String(nativeToolchain.url ?? ""),
-      nativeToolchainSha256: String(nativeToolchain.sha256 ?? ""),
-      nativeToolchainRoot: String(nativeToolchain.root ?? ""),
-      dependsOn: list(raw.depends_on),
       deployImages: list(deploy.images),
       deployWorkloads: list(deploy.workloads),
       deployBuilder: String(deploy.builder ?? "bazel"),
@@ -184,9 +166,6 @@ export function normalizeConfig(data, label = "units") {
       deployBazelImages: normalizeImageMap(deploy.bazel_images),
       deployNamespace: String(deploy.namespace ?? ""),
       rollbackKind: String(rollback.kind ?? ""),
-      rollbackStateDir: String(rollback.state_dir ?? ""),
-      rollbackNamespace: String(rollback.namespace ?? ""),
-      rollbackRelease: String(rollback.release ?? ""),
       rollbackInstruction: String(rollback.instruction ?? ""),
       rollbackNote: String(rollback.note ?? ""),
       rollbackSource: String(rollback.source ?? ""),
@@ -1805,25 +1784,6 @@ function invalidatedPlatforms(config, changed, deployOnly = false) {
   return hit;
 }
 
-function expandDependsOn(config, selected) {
-  const byId = new Map(config.units.map((unit) => [unit.id, unit]));
-  const seen = new Set();
-  const stack = [...selected];
-  while (stack.length) {
-    const unit = stack.pop();
-    if (seen.has(unit.id)) {
-      continue;
-    }
-    seen.add(unit.id);
-    for (const dep of unit.dependsOn) {
-      if (byId.has(dep)) {
-        stack.push(byId.get(dep));
-      }
-    }
-  }
-  return config.units.filter((unit) => seen.has(unit.id));
-}
-
 function labelUnderRoot(label, rootLabel) {
   return (
     label === rootLabel ||
@@ -1918,7 +1878,6 @@ function routePlatforms(
         }
       }
     }
-    bazelRoute.units = expandDependsOn(config, bazelRoute.units);
     routes[platform] = bazelRoute;
   }
 
@@ -1952,7 +1911,6 @@ function routePlatforms(
       );
     }
   }
-  pythonRoute.units = expandDependsOn(config, pythonRoute.units);
   routes.python = pythonRoute;
 
   const jsRoute = new PlatformRoute("js", "paths");
@@ -1964,7 +1922,6 @@ function routePlatforms(
       jsRoute.units.push(unit);
     }
   }
-  jsRoute.units = expandDependsOn(config, jsRoute.units);
   routes.js = jsRoute;
 
   const nativeRoute = new PlatformRoute("native", "paths");
@@ -2000,7 +1957,6 @@ function routePlatforms(
       );
     }
   }
-  nativeRoute.units = expandDependsOn(config, nativeRoute.units);
   routes.native = nativeRoute;
 
   routes.quality = new PlatformRoute("quality", "always", [...config.byPlatform("quality")]);
@@ -2283,18 +2239,12 @@ export function matrixEntries(route_, config) {
     publish_script: unit.nativePublishScript,
     publish_attest_glob: unit.nativePublishAttestGlob,
     publish_repository: unit.nativePublishRepository,
-    publish_tags: space(unit.nativePublishTags),
     workdir: unit.nativeWorkdir,
     build: unit.nativeBuild,
     test: unit.nativeTest,
     macos_test: unit.nativeMacosTest,
     artifacts: space(unit.nativeArtifacts),
     checksums: unit.nativeChecksums,
-    toolchain_name: unit.nativeToolchainName,
-    toolchain_version: unit.nativeToolchainVersion,
-    toolchain_url: unit.nativeToolchainUrl,
-    toolchain_sha256: unit.nativeToolchainSha256,
-    toolchain_root: unit.nativeToolchainRoot,
   }));
   return { android, bazel, unit: unit_, python, js, native };
 }

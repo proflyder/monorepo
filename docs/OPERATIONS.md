@@ -14,7 +14,7 @@ README covers.
 mise run deploy scheduler --dry-run
 mise run deploy scheduler,ha-bridge --yes --watch
 mise run deploy:status scheduler --live
-mise run rollback scheduler --dry-run
+mise run rollback scheduler
 ```
 
 To pull the latest images right away: `gh workflow run deploy-now.yml`
@@ -23,10 +23,9 @@ To pull the latest images right away: `gh workflow run deploy-now.yml`
 `with-kube-tunnel.sh` refuses to run without an explicit `KUBECONFIG` and checks
 that its server is `https://127.0.0.1:16443` (the marker of the home kubeconfig;
 the tunnel itself uses a free port per call), so bare `kubectl` and
-`~/.kube/config` are never used. `--live` and `rollback --yes` take the admin
-kubeconfig from OpenBao through fnox (profile `kube`) and open the tunnel
-themselves. `rollback` exits non-zero for `forward-only` units and only prints
-the station command for `pulsar`.
+`~/.kube/config` are never used. `--live` takes the admin kubeconfig from
+OpenBao through fnox (profile `kube`) and opens the tunnel itself. `rollback`
+only prints the plan and exits non-zero for `forward-only` units.
 
 Backups use the registry `platform/ops/backups.mjs`: `mise run backup:list`,
 `backup:status`, `backup:now <id>`, `backup:verify`. `backup:now` runs only the

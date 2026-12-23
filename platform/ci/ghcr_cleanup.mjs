@@ -21,12 +21,10 @@ export const PROTECTED_TAGS = [
   /^[0-9a-f]{7,39}$/,
   /^v?\d+\.\d+\.\d+(?:[-+].*)?$/,
 ];
-export const PROTECTED_DIGESTS = [];
 export const PINS_BRANCH = "deploy/home-apps";
 export const PINS_PATH = "pins/home-app-images.yaml";
 export const IMAGE_POLICIES_PATH = "projects/home/kubernetes/flux/image-automation/policies/images.yaml";
 const PINNED_IMAGE = /ghcr\.io\/[A-Za-z0-9_.-]+\/([A-Za-z0-9_.-]+)(?::[A-Za-z0-9_][A-Za-z0-9_.-]*)?@(sha256:[0-9a-f]{64})/g;
-export const EXCLUDED_PACKAGES = new Set();
 
 function packageName(repository) {
   return String(repository || "").split("/").filter(Boolean).pop() || "";
@@ -36,12 +34,12 @@ export function deployImagePackages(unitsConfig = config) {
   const names = [];
   for (const unit of unitsConfig.units || []) {
     for (const image of unit.deploy?.images || []) {
-      if (!names.includes(image) && !EXCLUDED_PACKAGES.has(image)) {
+      if (!names.includes(image)) {
         names.push(image);
       }
     }
     const native = packageName(unit.native?.publish_repository);
-    if (native && !names.includes(native) && !EXCLUDED_PACKAGES.has(native)) {
+    if (native && !names.includes(native)) {
       names.push(native);
     }
   }
@@ -205,7 +203,7 @@ export function planPackageCleanup(
   {
     now = Date.now(),
     keepDays = KEEP_DAYS,
-    protectedDigests = PROTECTED_DIGESTS,
+    protectedDigests = [],
     policyPatterns = [],
   } = {},
 ) {
@@ -501,7 +499,7 @@ export async function runGithubScript({
       throw error;
     }
     const plan = planPackageCleanup(versions, {
-      protectedDigests: [...PROTECTED_DIGESTS, ...(pins.get(packageName) || [])],
+      protectedDigests: pins.get(packageName) || [],
       policyPatterns: policies.get(packageName) || [],
     });
     core.info(

@@ -70,7 +70,7 @@ read -r -a image_list <<< "$images"
 
 push_bazel_image() {
   local image=$1 target=$2 digest=$3 repo=$4
-  platform/ci/push-image.sh bazel \
+  platform/ci/push-image.sh \
     --repository "$repo" \
     --target "$target" \
     --digest "$digest" \

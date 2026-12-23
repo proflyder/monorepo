@@ -239,7 +239,7 @@ test("referrers do not count toward the deploy window", () => {
   assert.equal(summary(plan)[20].action, "keep");
 });
 
-test("PROTECTED_DIGESTS keeps a version and its referrer", () => {
+test("a protected digest keeps a version and its referrer", () => {
   const protectedDigest = "sha256:238e0a0f3afe5f152e3d8b1de7a35452c016d68368e3bac24c5fde882869fca9";
   const plan = planPackageCleanup(
     [
@@ -337,11 +337,6 @@ test("the local CLI refuses to delete", () => {
   assert.throws(() => main(["--fixture", "unused.json", "--delete"]), /dry run only/);
   assert.throws(() => main([]), /--fixture is required/);
   assert.ok(fs.existsSync(path.join(HERE, "testdata", "ghcr-versions.json")));
-});
-
-test("no digest is protected by default once the exporter left the Python image", async () => {
-  const { PROTECTED_DIGESTS } = await import("./ghcr_cleanup.mjs");
-  assert.deepEqual(PROTECTED_DIGESTS, []);
 });
 
 test("digests pinned in deploy/home-apps are parsed per package", () => {

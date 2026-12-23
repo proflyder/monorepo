@@ -254,8 +254,7 @@ What is affected:
 - `Cargo.lock`/`crate-universe.lock` are compared structurally; changed crates
   map to Bazel rdeps. `packages/rust/**` selects only units whose targets are
   affected.
-- python: `paths` (plus `depends_on`); `voice-runtime` also the rdeps of its
-  images. native: `paths` plus the rdeps of its roots.
+- python: `paths`; `voice-runtime` also the rdeps of its images. native: `paths` plus the rdeps of its roots.
 - An affected label belongs to the deepest routing root: targets
   `//solutions/bulb/engine` and `//solutions/bulb/android` do not select unit
   `bulb` with root `//solutions/bulb`. A unit's `paths` do not cover nested
@@ -295,8 +294,8 @@ with the release key, distributes it, and uploads the signed APK as artifact
 Maven part of `MODULE.bazel`).
 
 `platform/ci/check_units.mjs` (`mise run ci:units`) fails on: duplicate ids,
-empty or too broad `paths`; an android unit without roots or targets; a broken
-`depends_on`; a deploy unit that does not own the `BUILD.bazel` of its images; a
+empty or too broad `paths`; an android unit without roots or targets; a
+deploy unit that does not own the `BUILD.bazel` of its images; a
 python suite without `test_*.py`; a tracked
 `*.rs`/`*.py`/`*.kt`/`*.js`/`*.mjs`/`*.sh`/`*.bzl`/`BUILD.bazel` that belongs
 to no unit; a GHCR write without login; a caller granting fewer permissions than

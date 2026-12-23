@@ -101,7 +101,6 @@ test("rebuild: native entries carry the publish contract", () => {
   assert.equal(entry.kind, "pulsar");
   assert.equal(entry.workdir, "projects/station/pulsar");
   assert.equal(entry.publish_repository, "ghcr.io/proflyder/pulsar-firmware");
-  assert.equal(entry.publish_tags, "{version} latest");
   assert.equal(typeof entry.publish_script, "string");
 });
 

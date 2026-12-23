@@ -296,11 +296,6 @@ function nativeUnit(overrides = {}) {
     nativeBuild: "./build.sh",
     nativeArtifacts: ["out/lib.dll"],
     nativeChecksums: "out/SHA256SUMS",
-    nativeToolchainName: "cross-toolchain",
-    nativeToolchainVersion: "1",
-    nativeToolchainUrl: "https://example.test/toolchain.tar.xz",
-    nativeToolchainSha256: "a".repeat(64),
-    nativeToolchainRoot: "toolchain-1",
     ...overrides,
   });
 }
@@ -334,16 +329,6 @@ test("native units: missing artifacts or checksums is rejected", () => {
 test("native units: artifact paths must stay inside workdir", () => {
   const problems = validateNative(nativeUnit({ nativeArtifacts: ["/etc/passwd"] }));
   assert.ok(problems.some((problem) => problem.includes("relative to workdir")), problems);
-});
-
-test("native units: toolchain digest must be sha256", () => {
-  const problems = validateNative(nativeUnit({ nativeToolchainSha256: "deadbeef" }));
-  assert.ok(problems.some((problem) => problem.includes("sha256")), problems);
-});
-
-test("native units: partial toolchain is rejected", () => {
-  const problems = validateNative(nativeUnit({ nativeToolchainRoot: "" }));
-  assert.ok(problems.some((problem) => problem.includes("toolchain needs")), problems);
 });
 
 test("github output: multiline summary is written as heredoc", () => {
@@ -400,18 +385,12 @@ test("real repo: a native provider change routes to its unit and is a release", 
       publish_script: "solutions/windows-logon-provider/publish-oci.sh",
       publish_attest_glob: "HomeKompLogon.dll",
       publish_repository: "ghcr.io/proflyder/windows-logon-provider",
-      publish_tags: "{version} sha-{commit12}",
       workdir: "solutions/windows-logon-provider",
       build: "./build.sh",
       test: "./run-tests.sh",
       macos_test: "",
       artifacts: "out/HomeKompLogon.dll out/cp-selftest.exe",
       checksums: "out/SHA256SUMS",
-      toolchain_name: "",
-      toolchain_version: "",
-      toolchain_url: "",
-      toolchain_sha256: "",
-      toolchain_root: "",
     },
   ]);
 });
@@ -450,18 +429,12 @@ test("real repo: pulsar change routes to the native pulsar unit", () => {
       publish_script: "projects/station/pulsar/publish-oci.sh",
       publish_attest_glob: "*",
       publish_repository: "ghcr.io/proflyder/pulsar-firmware",
-      publish_tags: "{version} latest",
       workdir: "projects/station/pulsar",
       build: "",
       test: "",
       macos_test: "",
       artifacts: "",
       checksums: "",
-      toolchain_name: "",
-      toolchain_version: "",
-      toolchain_url: "",
-      toolchain_sha256: "",
-      toolchain_root: "",
     },
   ]);
 });

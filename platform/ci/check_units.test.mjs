@@ -229,23 +229,6 @@ test("check_units: forward-only rollback needs a note", () => {
   assert.ok(problems.some((problem) => problem.includes("forward-only needs a note")));
 });
 
-test("check_units: deploy-state rollback needs state_dir and namespace", () => {
-  const config = new affected.Config({
-    units: [
-      new affected.Unit({
-        id: "state",
-        platform: "quality",
-        paths: ["a/**"],
-        rollbackKind: "deploy-state",
-      }),
-    ],
-    invalidations: [],
-  });
-  const problems = checkUnits.validateSchema(config, process.cwd());
-  assert.ok(problems.some((problem) => problem.includes("deploy-state needs state_dir")));
-  assert.ok(problems.some((problem) => problem.includes("deploy-state needs namespace")));
-});
-
 test("check_units: committed rollback blocks are documented and valid", () => {
   const config = affected.loadConfig();
   const withRollback = config.units.filter((unit) => unit.rollbackKind);

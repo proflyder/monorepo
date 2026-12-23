@@ -315,21 +315,14 @@ export function statusKubectlCommand(unit, kubeconfig) {
 }
 
 export function parseRollback(argv) {
-  const result = { unit: "", yes: false, dryRun: false };
-  for (const arg of argv) {
-    if (arg === "--yes" || arg === "-y") {
-      result.yes = true;
-    } else if (arg === "--dry-run") {
-      result.dryRun = true;
-    } else if (arg.startsWith("-")) {
-      throw new Error(`rollback: unknown flag '${arg}'`);
-    } else if (result.unit) {
-      throw new Error("rollback: exactly one unit");
-    } else {
-      result.unit = arg;
-    }
+  const flag = argv.find((arg) => arg.startsWith("-"));
+  if (flag) {
+    throw new Error(`rollback: unknown flag '${flag}'`);
   }
-  return result;
+  if (argv.length > 1) {
+    throw new Error("rollback: exactly one unit");
+  }
+  return argv[0] ?? "";
 }
 
 export function findRollbackUnit(list, id) {
@@ -343,26 +336,6 @@ export function findRollbackUnit(list, id) {
   return unit;
 }
 
-export function rollbackCommand(unit) {
-  const stateDir = unit.rollbackStateDir;
-  switch (unit.rollbackKind) {
-    case "deploy-state": {
-      const script =
-        `set -euo pipefail; source "${path.join(ROOT, "platform/deploy/resolve.sh")}"; ` +
-        `home_deploy state rollback --state-dir "${stateDir}" ` +
-        `--namespace "${unit.rollbackNamespace}"`;
-      return { command: "bash", args: ["-c", script] };
-    }
-    case "helm":
-      return {
-        command: "helm",
-        args: ["--namespace", unit.rollbackNamespace, "rollback", unit.rollbackRelease],
-      };
-    default:
-      return null;
-  }
-}
-
 export function rollbackPlanLines(unit) {
   const lines = [`rollback ${unit.id} (${unit.title})`];
   if (!unit.rollbackKind) {
@@ -372,22 +345,17 @@ export function rollbackPlanLines(unit) {
   }
   lines.push(`  kind: ${unit.rollbackKind}`);
   lines.push(`  source: ${unit.rollbackSource || "platform/ci/units.mjs"}`);
-  if (unit.rollbackKind === "deploy-state") {
-    lines.push(`  restores: Deployments ${unit.deployWorkloads.join(", ")} in namespace ${unit.deployNamespace}`);
-    lines.push(`  state: ${unit.rollbackStateDir}`);
-  }
-  if (unit.rollbackKind === "helm") {
-    lines.push(`  restores: Helm release ${unit.rollbackRelease} in namespace ${unit.rollbackNamespace}`);
-    lines.push("  action: HelmRelease remediation rolls back to the previous revision");
-  }
   if (unit.rollbackNote) {
     lines.push(`  note: ${unit.rollbackNote}`);
   }
   if (unit.rollbackKind === "flux-pins") {
-    lines.push("  restores: the previous digest pinned in `deploy/home-apps`");
     lines.push(
-      "  action: revert the pins commit; Flux applies it within 1-2m " +
-        "(never `kubectl rollout undo`).",
+      "  action: revert the commit in `develop` with a PR; deploy-home publishes the " +
+        "images and Flux applies them (never `kubectl rollout undo`).",
+    );
+    lines.push(
+      "  emergency: projects/home/kubernetes/flux/README.md (Rollback); suspend image " +
+        "automation first, or it writes the newest tag back.",
     );
     return lines;
   }
@@ -395,36 +363,24 @@ export function rollbackPlanLines(unit) {
     lines.push("  action: none — fix forward with the previous commit.");
     return lines;
   }
-  if (unit.rollbackKind === "pulsar") {
-    lines.push("  action: on-device only; run this on the station (never automatically):");
-    lines.push(`    ${unit.rollbackInstruction}`);
-    return lines;
-  }
-  const command = rollbackCommand(unit);
-  if (command) {
-    lines.push(`  command: ${formatCommand(command)}`);
-  }
+  lines.push("  action: on-device only; run this on the station (never automatically):");
+  lines.push(`    ${unit.rollbackInstruction}`);
   return lines;
 }
 
-export async function runRollback(argv, options = {}) {
-  const spawn = options.spawn ?? defaultExec;
+export function runRollback(argv, options = {}) {
   const stdout = options.stdout ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
-  const env = options.env ?? process.env;
 
-  let parsed;
   let unit;
   try {
-    parsed = parseRollback(argv);
-    unit = findRollbackUnit(options.units ?? units(), parsed.unit);
+    unit = findRollbackUnit(options.units ?? units(), parseRollback(argv));
   } catch (error) {
     stderr.write(`${error.message}\n`);
     return 2;
   }
 
   stdout.write(`${rollbackPlanLines(unit).join("\n")}\n`);
-
   if (!unit.rollbackKind) {
     stderr.write(`rollback: ${unit.id} has no documented rollback; fix forward\n`);
     return 1;
@@ -433,30 +389,7 @@ export async function runRollback(argv, options = {}) {
     stderr.write(`rollback: ${unit.id} is forward-only\n`);
     return 1;
   }
-  if (unit.rollbackKind === "pulsar") {
-    stdout.write("rollback: station rollback is manual; nothing was executed\n");
-    return 0;
-  }
-  if (unit.rollbackKind === "flux-pins") {
-    stdout.write("rollback: revert the deploy/home-apps pins commit; nothing was executed\n");
-    return 0;
-  }
-  if (!rollbackCommand(unit)) {
-    stdout.write("rollback: manual action only; nothing was executed\n");
-    return 0;
-  }
-  if (parsed.dryRun) {
-    stdout.write("dry-run: nothing executed\n");
-    return 0;
-  }
-  if (!parsed.yes) {
-    stderr.write("rollback: pass --yes to execute the command above\n");
-    return 1;
-  }
-
-  const command = rollbackCommand(unit);
-  const result = spawn(command.command, command.args, { env, keepStdio: true });
-  return result.status ?? 1;
+  return 0;
 }
 
 export function statusPlanLines(list, parsed, env = process.env) {

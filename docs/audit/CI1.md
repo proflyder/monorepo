@@ -26,13 +26,6 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Evidence: confirmed for the duplication; plausible for the pid file, which needs a check against the installed `openconnect` version.
 - Fix: M. Make one composite action for connect and one for disconnect.
 
-## CI1-23. Leftovers of removed mechanisms in the CI code
-
-- P3, dead-code, size M
-- Where: `platform/ci/affected.mjs:1807`, `platform/ci/affected.mjs:174`, `platform/ci/affected.mjs:2281`, `platform/ci/push-image.sh:75`, `platform/ci/ghcr_cleanup.mjs:29`, `platform/mise-tasks/lib/ops.mjs:319`
-- Problem: Nothing uses the following: `depends_on` and `expandDependsOn` (no unit sets it); the `native.toolchain` fields; the `publish_tags` matrix field (no workflow reads it); the `docker` mode of `push-image.sh`; the empty `EXCLUDED_PACKAGES` and `PROTECTED_DIGESTS`; the rollback kinds `deploy-state` and `helm`, so the execution branch of `mise run rollback` cannot be reached. Tests and validation keep all of this alive.
-- Fix: M. Delete the fields, branches and their tests.
-
 ## CI1-24. Outdated text about pins, promotion and Go
 
 - P3, docs, size S

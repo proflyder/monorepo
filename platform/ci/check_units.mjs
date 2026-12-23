@@ -27,8 +27,6 @@ export const KNOWN_PLATFORMS = new Set([
 export const MAX_UNIT_IMAGES = 4;
 
 export const ROLLBACK_KINDS = new Set([
-  "deploy-state",
-  "helm",
   "pulsar",
   "flux-pins",
   "forward-only",
@@ -125,11 +123,6 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
         problems.push(`${prefix}: path pattern '${pattern}' is too broad`);
       }
     }
-    for (const dep of unit.dependsOn) {
-      if (!ids.includes(dep)) {
-        problems.push(`${prefix}: depends_on unknown unit '${dep}'`);
-      }
-    }
     if (unit.deployImages.length && !unit.deployWorkloads.length) {
       problems.push(`${prefix}: deploy.images without deploy.workloads`);
     }
@@ -154,22 +147,6 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
       }
       if (unit.rollbackKind === "forward-only" && !unit.rollbackNote) {
         problems.push(`${prefix}: rollback.kind forward-only needs a note explaining the fix`);
-      }
-      if (unit.rollbackKind === "deploy-state") {
-        if (!unit.rollbackStateDir) {
-          problems.push(`${prefix}: rollback.kind deploy-state needs state_dir`);
-        }
-        if (!unit.rollbackNamespace) {
-          problems.push(`${prefix}: rollback.kind deploy-state needs namespace`);
-        }
-      }
-      if (unit.rollbackKind === "helm") {
-        if (!unit.rollbackRelease) {
-          problems.push(`${prefix}: rollback.kind ${unit.rollbackKind} needs release`);
-        }
-        if (!unit.rollbackNamespace) {
-          problems.push(`${prefix}: rollback.kind ${unit.rollbackKind} needs namespace`);
-        }
       }
       if (unit.rollbackKind === "pulsar" && !unit.rollbackInstruction) {
         problems.push(`${prefix}: rollback.kind pulsar needs the documented instruction`);
@@ -300,33 +277,11 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
               `'${unit.nativePublishRepository}'`,
           );
         }
-        if (!unit.nativePublishTags.length) {
-          problems.push(`${prefix}: publish_script requires publish_tags`);
-        }
       }
       for (const pattern of unit.nativePublishWhen) {
         if (pattern === "*" || pattern === "**" || pattern === "**/*") {
           problems.push(`${prefix}: publish_when pattern '${pattern}' is too broad`);
         }
-      }
-      const toolchain = [
-        unit.nativeToolchainName,
-        unit.nativeToolchainVersion,
-        unit.nativeToolchainUrl,
-        unit.nativeToolchainSha256,
-        unit.nativeToolchainRoot,
-      ];
-      if (toolchain.some(Boolean) && !toolchain.every(Boolean)) {
-        problems.push(
-          `${prefix}: native toolchain needs name, version, url, ` +
-            "sha256 and root",
-        );
-      }
-      if (unit.nativeToolchainSha256 && !/^[0-9a-f]{64}$/.test(unit.nativeToolchainSha256)) {
-        problems.push(`${prefix}: native toolchain sha256 must be 64 lowercase hex chars`);
-      }
-      if (unit.nativeToolchainUrl && !unit.nativeToolchainUrl.startsWith("https://")) {
-        problems.push(`${prefix}: native toolchain url must be https`);
       }
     }
   }
