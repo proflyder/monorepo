@@ -171,7 +171,7 @@ service works is in its module README.
 ## Scheduler and Android
 
 - scheduler (`solutions/scheduler`): SQLite on PVC `scheduler-data`, schema
-  v11, stores UTC only, the client zone comes in the `Time-Zone` header. App
+  v12, stores UTC only, the client zone comes in the `Time-Zone` header. App
   access uses modules `base/home/scenarios/alarms_timers/intercom_call/
   notifications/chat/vpn/system/infra_reports/alerts/secrets/admin` (tokens in
   `app_tokens`, sha256 only; `secrets` and `admin` are owner-only). There is one

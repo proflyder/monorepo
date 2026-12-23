@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
-use connectrpc::{ConnectError, RequestContext, Response, ServiceRequest, ServiceResult};
+use connectrpc::{
+    ConnectError, ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult,
+};
 use home_app_auth::{Forbidden, Module, Principal};
 use home_proto::v1 as proto;
 use home_sqlite::SqliteError;
 use proto::ScenarioService;
 use proto::SchedulerService;
 
-use crate::domain::{Clock, SyncChange, SyncEntity, SyncOp};
+use crate::domain::{Clock, ScheduleKind, SyncChange, SyncEntity, SyncOp};
 use crate::store::{Store, StoreError};
 use crate::sync::{self, Announcement, NoSync, SyncSink};
 
@@ -33,6 +35,21 @@ fn app_task_allowed(
     );
     Err(ConnectError::permission_denied(
         Forbidden::Module(Module::Home).body(),
+    ))
+}
+
+fn task_schedule_allowed(ctx: &RequestContext) -> bool {
+    ctx.extensions()
+        .get::<Principal>()
+        .is_none_or(|principal| principal.owner)
+}
+
+fn check_schedule_kind(ctx: &RequestContext, kind: ScheduleKind) -> Result<(), ConnectError> {
+    if kind != ScheduleKind::Task || task_schedule_allowed(ctx) {
+        return Ok(());
+    }
+    Err(ConnectError::permission_denied(
+        Forbidden::Module(Module::Admin).body(),
     ))
 }
 
@@ -123,6 +140,26 @@ impl Service {
         });
     }
 
+    async fn check_schedule_access(
+        &self,
+        ctx: &RequestContext,
+        id: &str,
+    ) -> Result<(), ConnectError> {
+        if task_schedule_allowed(ctx) {
+            return Ok(());
+        }
+        let id = id.to_owned();
+        match self.store_call(move |store| store.get_schedule(&id)).await {
+            Ok(schedule) => check_schedule_kind(ctx, schedule.kind),
+            Err(error)
+                if matches!(error.code, ErrorCode::NotFound | ErrorCode::InvalidArgument) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub async fn delete_schedule_synced(
         &self,
         ctx: &RequestContext,
@@ -201,6 +238,7 @@ impl SchedulerService for Service {
         let message = request.to_owned_message();
         let schedule =
             create_view_to_schedule(&message, &zone).map_err(|error| rule_error(&error))?;
+        check_schedule_kind(&ctx, schedule.kind)?;
         let now = self.now_unix();
         let key = message.idempotency_key.clone();
         let created = self
@@ -227,6 +265,7 @@ impl SchedulerService for Service {
         let schedule = self
             .store_call(move |store| store.get_schedule(&id))
             .await?;
+        check_schedule_kind(&ctx, schedule.kind)?;
         response(proto::GetScheduleResponse {
             schedule: schedule_to_proto(&schedule, &zone).into(),
             ..proto::GetScheduleResponse::default()
@@ -241,6 +280,7 @@ impl SchedulerService for Service {
     {
         let zone = super::zone::ClientZone::from_request(&ctx)?;
         let kind = super::convert::schedule_kind(request.kind.to_i32());
+        check_schedule_kind(&ctx, kind)?;
         let include_disabled = request.include_disabled;
         let schedules = self
             .store_call(move |store| store.list_schedules(include_disabled, kind))
@@ -275,6 +315,7 @@ impl SchedulerService for Service {
             ));
         }
         let schedule = view_to_schedule(view, &zone).map_err(|error| rule_error(&error))?;
+        self.check_schedule_access(&ctx, &schedule.id).await?;
         let expected_revision = message.expected_revision;
         let now = self.now_unix();
         let updated = self
@@ -296,6 +337,7 @@ impl SchedulerService for Service {
         request: ServiceRequest<'_, proto::DeleteScheduleRequest>,
     ) -> ServiceResult<impl connectrpc::Encodable<proto::DeleteScheduleResponse> + Send + use<'a>>
     {
+        self.check_schedule_access(&ctx, request.id).await?;
         let deleted = self
             .delete_schedule_synced(&ctx, request.id.to_owned())
             .await?;
@@ -312,6 +354,7 @@ impl SchedulerService for Service {
     ) -> ServiceResult<impl connectrpc::Encodable<proto::SetScheduleEnabledResponse> + Send + use<'a>>
     {
         let zone = super::zone::ClientZone::from_request(&ctx)?;
+        self.check_schedule_access(&ctx, request.id).await?;
         let id = request.id.to_owned();
         let enabled = request.enabled;
         let now = self.now_unix();
@@ -335,6 +378,7 @@ impl SchedulerService for Service {
     ) -> ServiceResult<impl connectrpc::Encodable<proto::SnoozeScheduleResponse> + Send + use<'a>>
     {
         let zone = super::zone::ClientZone::from_request(&ctx)?;
+        self.check_schedule_access(&ctx, request.id).await?;
         let id = request.id.to_owned();
         let minutes = request.minutes;
         let now = self.now_unix();
@@ -359,6 +403,7 @@ impl SchedulerService for Service {
     ) -> ServiceResult<impl connectrpc::Encodable<proto::StopScheduleResponse> + Send + use<'a>>
     {
         let zone = super::zone::ClientZone::from_request(&ctx)?;
+        self.check_schedule_access(&ctx, request.id).await?;
         let id = request.id.to_owned();
         let now = self.now_unix();
         let schedule = self
@@ -382,6 +427,7 @@ impl SchedulerService for Service {
         impl connectrpc::Encodable<proto::SkipScheduleOccurrenceResponse> + Send + use<'a>,
     > {
         let zone = super::zone::ClientZone::from_request(&ctx)?;
+        self.check_schedule_access(&ctx, request.id).await?;
         let id = request.id.to_owned();
         let now = self.now_unix();
         let schedule = self

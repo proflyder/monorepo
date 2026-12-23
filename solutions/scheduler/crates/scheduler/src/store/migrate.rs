@@ -37,7 +37,9 @@ fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
             snooze_until_unix INTEGER NOT NULL DEFAULT 0,
             snooze_count INTEGER NOT NULL DEFAULT 0,
             active_occurrence_unix INTEGER NOT NULL DEFAULT 0,
-            active_until_unix INTEGER NOT NULL DEFAULT 0
+            active_until_unix INTEGER NOT NULL DEFAULT 0,
+            task_type TEXT NOT NULL DEFAULT '',
+            queue TEXT NOT NULL DEFAULT ''
         )",
     )?;
     for row in &legacy {

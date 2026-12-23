@@ -3,18 +3,20 @@ use rusqlite::{Row, Transaction, params};
 use crate::domain::{
     ErrorKind, Repeat, Schedule, ScheduleKind, WallTime, hash::sha1_hex, validate_id,
     validate_idempotency_key, validate_label, validate_payload, validate_reminder_repeat,
-    validate_schedule_kind,
+    validate_schedule_kind, validate_task_schedule,
 };
 use crate::domain::{event as keys, resource_id};
 
-use super::event::{EventInsert, insert_event, skip_fire_events};
-use super::{Store, StoreError, bool_to_int, kind_code, weekdays_from_text, weekdays_text};
+use super::event::{EventInsert, insert_event, skip_fire_events, skip_pending_fire_events};
+use super::{
+    QUEUE_TASKS, Store, StoreError, bool_to_int, kind_code, weekdays_from_text, weekdays_text,
+};
 use crate::domain::Event;
 
 pub const SCHEDULE_COLS: &str = "id, kind, label, at_hour, at_minute, at_second, once_unix,
 	repeat_kind, weekdays, next_due_unix, enabled, payload_json, revision,
 	created_unix, updated_unix, deleted_unix, last_fired_unix, snooze_until_unix,
-	snooze_count, active_occurrence_unix, active_until_unix";
+	snooze_count, active_occurrence_unix, active_until_unix, task_type, queue";
 
 pub const DETAIL_RING_WINDOW_EXPIRED: &str = "ring_window_expired";
 pub const DETAIL_RULE_CHANGED: &str = "rule_changed";
@@ -48,6 +50,8 @@ pub fn scan_schedule(row: &Row<'_>) -> rusqlite::Result<Schedule> {
         snooze_count: row.get(18)?,
         active_occurrence_unix: row.get(19)?,
         active_until_unix: row.get(20)?,
+        task_type: row.get(21)?,
+        queue: row.get(22)?,
     })
 }
 
@@ -84,6 +88,8 @@ fn prepare_schedule(store: &Store, input: &Schedule) -> Result<Schedule, StoreEr
         enabled: input.enabled,
         payload_json: input.payload_json.clone(),
         at: input.at,
+        task_type: input.task_type.clone(),
+        queue: input.queue.clone(),
         ..Schedule::default()
     };
     validate_label(&out.label)?;
@@ -92,6 +98,10 @@ fn prepare_schedule(store: &Store, input: &Schedule) -> Result<Schedule, StoreEr
         out.at = WallTime::default();
     }
     validate_reminder_repeat(out.kind, out.repeat)?;
+    if out.kind == ScheduleKind::Task && out.queue.trim().is_empty() {
+        QUEUE_TASKS.clone_into(&mut out.queue);
+    }
+    validate_task_schedule(out.kind, out.repeat, &out.task_type, &out.queue)?;
     if out.payload_json.is_empty() {
         "{}".clone_into(&mut out.payload_json);
     }
@@ -174,7 +184,7 @@ impl Store {
                     })?;
                     return Ok(schedule);
             }
-            let sql = format!("INSERT INTO schedules ({SCHEDULE_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+            let sql = format!("INSERT INTO schedules ({SCHEDULE_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
             tx.execute(
                 &sql,
                 params![
@@ -199,6 +209,8 @@ impl Store {
                     row.snooze_count,
                     row.active_occurrence_unix,
                     row.active_until_unix,
+                    row.task_type,
+                    row.queue,
                 ],
             )?;
             if !key.is_empty() {
@@ -240,8 +252,9 @@ impl Store {
                 query.push_str(" AND enabled = 1");
             }
             if kind == ScheduleKind::Unspecified {
-                query.push_str(" AND kind != ?");
+                query.push_str(" AND kind NOT IN (?, ?)");
                 values.push(Box::new(kind_code(ScheduleKind::Scenario)));
+                values.push(Box::new(kind_code(ScheduleKind::Task)));
             } else {
                 query.push_str(" AND kind = ?");
                 values.push(Box::new(kind_code(kind)));
@@ -273,6 +286,13 @@ impl Store {
             if prepared.kind == ScheduleKind::Scenario {
                 return Err(StoreError::invalid(
                     "scenario schedules are created through ScenarioService",
+                ));
+            }
+            if prepared.kind != existing.kind
+                && (prepared.kind == ScheduleKind::Task || existing.kind == ScheduleKind::Task)
+            {
+                return Err(StoreError::invalid(
+                    "schedule kind cannot change to or from SCHEDULE_KIND_TASK",
                 ));
             }
             if expected_revision != 0 && expected_revision != existing.revision {
@@ -316,7 +336,8 @@ impl Store {
                     kind=?, label=?, at_hour=?, at_minute=?, at_second=?, once_unix=?,
                     repeat_kind=?, weekdays=?, next_due_unix=?, enabled=?, payload_json=?,
                     revision=?, updated_unix=?, last_fired_unix=?, snooze_until_unix=?,
-                    snooze_count=?, active_occurrence_unix=?, active_until_unix=?
+                    snooze_count=?, active_occurrence_unix=?, active_until_unix=?,
+                    task_type=?, queue=?
                     WHERE id=? AND deleted_unix=0",
                 params![
                     kind_code(prepared.kind),
@@ -337,6 +358,8 @@ impl Store {
                     prepared.snooze_count,
                     prepared.active_occurrence_unix,
                     prepared.active_until_unix,
+                    prepared.task_type,
+                    prepared.queue,
                     prepared.id,
                 ],
             )?;
@@ -498,7 +521,11 @@ impl Store {
                     },
                 )?;
             }
-            skip_fire_events(tx, &schedule.id, 0, now_unix, "deleted")?;
+            if schedule.kind == ScheduleKind::Task {
+                skip_pending_fire_events(tx, &schedule.id, now_unix, "deleted")?;
+            } else {
+                skip_fire_events(tx, &schedule.id, 0, now_unix, "deleted")?;
+            }
             tx.execute(
                 "UPDATE schedules SET deleted_unix=?, enabled=0, next_due_unix=0,
                     revision=revision+1, updated_unix=?, active_occurrence_unix=0, active_until_unix=0,

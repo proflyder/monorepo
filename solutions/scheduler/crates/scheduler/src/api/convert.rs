@@ -27,6 +27,7 @@ pub fn proto_schedule_kind(kind: ScheduleKind) -> proto::ScheduleKind {
         ScheduleKind::Alarm => proto::ScheduleKind::SCHEDULE_KIND_ALARM,
         ScheduleKind::Reminder => proto::ScheduleKind::SCHEDULE_KIND_REMINDER,
         ScheduleKind::Scenario => proto::ScheduleKind::SCHEDULE_KIND_SCENARIO,
+        ScheduleKind::Task => proto::ScheduleKind::SCHEDULE_KIND_TASK,
         ScheduleKind::Unspecified => proto::ScheduleKind::SCHEDULE_KIND_UNSPECIFIED,
     }
 }
@@ -125,6 +126,8 @@ pub fn schedule_to_proto(schedule: &Schedule, zone: &ClientZone) -> proto::Sched
         payload_json: schedule.payload_json.clone(),
         active_occurrence_unix: schedule.active_occurrence_unix,
         active_until_unix: schedule.active_until_unix,
+        task_type: schedule.task_type.clone(),
+        queue: schedule.queue.clone(),
         ..proto::Schedule::default()
     }
 }
@@ -205,6 +208,8 @@ pub fn view_to_schedule(
         snooze_count: view.snooze_count,
         active_occurrence_unix: view.active_occurrence_unix,
         active_until_unix: view.active_until_unix,
+        task_type: view.task_type.clone(),
+        queue: view.queue.clone(),
         ..Schedule::default()
     })
 }
@@ -235,6 +240,8 @@ pub fn create_view_to_schedule(
         weekdays,
         enabled: view.enabled,
         payload_json: view.payload_json.to_owned(),
+        task_type: view.task_type.clone(),
+        queue: view.queue.clone(),
         ..Schedule::default()
     })
 }

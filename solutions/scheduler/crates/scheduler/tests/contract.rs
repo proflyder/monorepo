@@ -48,7 +48,7 @@ async fn golden_contract_fixtures() {
     )
     .await
     .expect("contract fixtures");
-    assert_eq!(passed, 24);
+    assert_eq!(passed, 25);
 }
 
 fn new_router(scenario: &str) -> axum::Router {
@@ -165,7 +165,7 @@ fn before_step(scenario: &str, step: usize) {
             7 => tick(1_767_425_400),
             _ => {}
         },
-        "stop_after_delivered" | "update_during_ring" => {
+        "stop_after_delivered" | "update_during_ring" | "task_schedule_lifecycle" => {
             if step == 2 {
                 tick(1_767_339_000);
             }

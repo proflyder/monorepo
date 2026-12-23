@@ -82,7 +82,7 @@
           ],
           "ready": true,
           "scenarioStoreSupported": true,
-          "schemaVersion": 11,
+          "schemaVersion": 12,
           "version": "test"
         }
       }

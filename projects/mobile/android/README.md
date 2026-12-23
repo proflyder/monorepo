@@ -92,8 +92,9 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   snackbar. The panel has no stop or cancel action for agents.
 - Push over FCM: ordinary notifications with a `home://` deep link and the
   loud find-phone ring. Built-in VPN home (WireGuard, OpenConnect hand-off).
-- No offline cache and no generic task UI. `EnqueueTask` is one-shot; the
-  phone only queues, the server executors (`ha-control`, `ha-scenario`) run.
+- No offline cache and no generic task UI. The phone only
+  queues one-shot `EnqueueTask` runs; the server executors (`ha-control`,
+  `ha-scenario`) run them.
 
 - **Music**: the station `media_player` through ha-control `/v1/player*`
   (`features/music`). `HttpMusicPlayer` polls every 1 s in the foreground while

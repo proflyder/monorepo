@@ -30,8 +30,8 @@ API or binary and **no tie to a specific project, database or instance**.
   SQLite files, ports, tokens and timezones.
 - Alarm, reminder and timer are conveniences over durable scheduling and
   queues, not separate schedulers.
-- Generic `EnqueueTask` is a real one-shot queue; recurring generic tasks and
-  event-trigger rules are future work.
+- Generic `EnqueueTask` is a real one-shot queue; `SCHEDULE_KIND_TASK` schedules
+  feed the same queue on a recurrence. Event-trigger rules are future work.
 - An executor leases only its own queues: HA bridge `home`, `ha-control`
   `control`, `ha-scenario` `scenario`, voice-proxy
   `voice-work`/`voice-personal`, generic workers `tasks`.

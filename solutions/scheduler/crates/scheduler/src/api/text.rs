@@ -62,6 +62,15 @@ fn detail_key(detail: &str) -> Option<LocalizedText> {
         }
         "unsupported schedule kind" => localized("scheduler.error.unsupported_schedule_kind"),
         "reminders must use REPEAT_KIND_ONCE" => localized("scheduler.error.reminder_repeat"),
+        "task schedules must recur; use EnqueueTask for a single run" => {
+            localized("scheduler.error.task_repeat")
+        }
+        "task_type and queue are only valid for SCHEDULE_KIND_TASK" => {
+            localized("scheduler.error.task_fields")
+        }
+        "schedule kind cannot change to or from SCHEDULE_KIND_TASK" => {
+            localized("scheduler.error.task_kind_fixed")
+        }
         "payload_json must be valid JSON" => localized("scheduler.error.invalid_json"),
         "scenario body is not serializable" => {
             localized("scheduler.error.scenario_not_serializable")

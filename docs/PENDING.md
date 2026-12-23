@@ -80,11 +80,9 @@ improvements; P3 is acceptance and new work.
       twice if the HA call times out after it ran. Next: a request ID from HA
       to the chat store, if `voice_route` logs ever show a repeat.
 - [ ] **Ducking at the wake word: live check.** With `nearest_answers` on, music
-      now ducks when the claim starts. Turn the setting on, say the wake word
-      over music and listen for the duck and the restore after a lost claim.
-- [ ] **`code-index doctor` prints the crate version.** It shows `0.1.0` while
-      `code-index --version` shows the release. Next: use `VERSION` from
-      `cli.rs` in `cli/checks.rs` with the next change of the tool.
+      now ducks when the claim starts. The setting is on on the home speaker: say
+      the wake word over music and listen for the duck. The restore after a lost
+      claim needs a second speaker.
 - [ ] **Acceptance of `v0.5.1020` (upstream `v0.6.2`).** Check the HA switches
       "Wake sound" and "Clock colon blink" (keys 42/43) and, live, «Рикардо,
       стоп» in a wake word dialogue (goes to HA) and from the button (cancels
@@ -202,8 +200,9 @@ Each stage is its own PR with its own checks; software facts are in
       and soft delete on a real OpenBao path.
 - [ ] **Android acceptance.** The other screens on a real device; then decide
       on an offline cache and a generic task UI.
-- [ ] **Recurring generic task schedules.** `EnqueueTask` is one-shot. Next: add
-      `SCHEDULE_KIND_TASK` and recurrence tests.
+- [ ] **Recurring generic tasks, live check.** Next: after the deploy migrates
+      the scheduler database to schema v12, create a `SCHEDULE_KIND_TASK`
+      schedule in a test queue and check that one occurrence is leased and acked.
 
 ### Infrastructure
 

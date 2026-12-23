@@ -33,7 +33,7 @@ pub use validation::{
     MAX_TASK_DELAY_SECONDS, format_go_duration, validate_detail, validate_duration,
     validate_event_id, validate_id, validate_idempotency_key, validate_label, validate_payload,
     validate_queue, validate_reminder_repeat, validate_run_at, validate_schedule_kind,
-    validate_task_type,
+    validate_task_schedule, validate_task_type,
 };
 
 #[cfg(test)]

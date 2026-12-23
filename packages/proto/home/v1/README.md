@@ -31,7 +31,9 @@ The `proto_library` in `BUILD.bazel` is the schema for descriptor tooling.
 ## Contract notes
 
 - `ListSchedules` with `SCHEDULE_KIND_UNSPECIFIED` does not return
-  `SCHEDULE_KIND_SCENARIO` rows; they appear only when that kind is requested.
+  `SCHEDULE_KIND_SCENARIO` or `SCHEDULE_KIND_TASK` rows; they appear only when
+  that kind is requested, so older clients never list a kind they do not know.
+- `task_type` and `queue` on a schedule are valid only for `SCHEDULE_KIND_TASK`.
 - `RunScenario` works on a disabled scenario too: `enabled` only gates the
   automatic time triggers.
 - `GetStatus.ready` is true only after a recent successful tick; a stale
