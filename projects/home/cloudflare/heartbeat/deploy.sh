@@ -15,14 +15,23 @@ die() {
 }
 
 usage() {
-  sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  cat <<'EOF'
+Usage: deploy.sh [--secrets]
+
+Deploys the heartbeat Worker with wrangler. Values come from
+secrets/home/heartbeat.env (HEARTBEAT_ENV_FILE) and
+secrets/home/cloudflare-workers.env (CLOUDFLARE_ENV_FILE).
+
+  --secrets   update the Worker secrets instead of deploying the code
+  -h, --help  show this text
+EOF
 }
 
 for argument in "$@"; do
   case "$argument" in
     --secrets) PUSH_SECRETS=1 ;;
     -h|--help) usage; exit 0 ;;
-    *) die "unknown argument: $argument (use --secrets or --help)" ;;
+    *) echo "unknown argument: $argument" >&2; usage >&2; exit 2 ;;
   esac
 done
 

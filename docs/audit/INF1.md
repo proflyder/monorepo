@@ -26,13 +26,6 @@ Scope: `projects/home/**` except `projects/home/kubernetes/scheduler`, at `ec2d0
 - Problem: The generic handler prints "unexpected error (see system journal)" but writes neither the exception type nor a traceback, so the journal has only that line. restic failures likewise report the exit status and drop stderr.
 - Fix: print the exception type and the traceback locations, and the last stderr line of restic with credentials masked. S
 
-## INF1-13. `apply-runtime.sh` upgrades a release that Flux owns
-
-- P3, design, size S
-- Where: `K/apply-runtime.sh:31`, `K/README.md:35-43`, `docs/KUBERNETES-OPERATIONS.md:52-68`
-- Problem: The documents describe the script as the way to apply storage with `kubectl apply`. It then also runs `helm upgrade --install runtime` on the release that belongs to `HelmRelease/runtime`. A storage change can so deploy workloads from the local checkout, and the two owners compete for the release.
-- Fix: stop after storage by default and keep the Helm step behind an explicit bootstrap flag. S
-
 ## INF1-14. Prometheus Operator logs are always empty in the infra tools
 
 - P3, bug, size S
@@ -61,13 +54,6 @@ Scope: `projects/home/**` except `projects/home/kubernetes/scheduler`, at `ec2d0
 - Problem: agent-host: the digest runs at 20:00 with links in its points, while the README says 09:00 with links only in `links`; the API also accepts mcp-gateway and the node, not only smoke pods. wakegrant: the described stub `kubectl` tests are gone. secrets-gateway: the old device is dropped when the new code is created (`device_enroll.py:70-81`), before enrolment succeeds. flux: `app-station-updater` is missing from the table, and `nexus` does not depend on `platform`. The Flux alert tells the operator to run `helm history` in `flux-system`, but releases are stored in their target namespaces. `K/README.md` says the VPN reaches the K3s API, while the management firewall admits only node and pod addresses.
 - Evidence: confirmed by comparing each statement with the code. The VPN item is plausible: it relies on the masquerading described in the network docs.
 - Fix: correct each statement. S
-
-## INF1-20. `--help` prints source code or needs credentials, and a DNS script fails silently
-
-- P3, bug, size S
-- Where: `K/cloudflare_dns.py:63`, `K/external-secrets/deploy.sh:14`, `K/openbao/deploy.sh:15`, `K/openbao/verify.sh:11`, `K/ha-config-sync/bootstrap.sh:15`, `K/currency-bot/nft/apply.sh:15`, `projects/home/cloudflare/heartbeat/deploy.sh:18`
-- Problem: `cloudflare_dns.py` without arguments prints nothing and exits 0, because it raises `SystemExit(__doc__)` and the module has no docstring. The shell scripts print fixed line ranges that used to hold comments and now hold code. `openbao/deploy.sh --help` stops earlier with a request for `KUBECONFIG`.
-- Fix: put a real usage text in each script, handle `--help` before the environment checks, and exit 2 on missing arguments. S
 
 ## INF1-21. Unused version pins and one-off migration scripts remain
 

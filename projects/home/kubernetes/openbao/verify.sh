@@ -2,16 +2,30 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 
-: "${KUBECONFIG:?Set KUBECONFIG to a private admin kubeconfig}"
+usage() {
+  cat <<'EOF'
+Usage: verify.sh [--kubernetes]
+
+Checks a deployed OpenBao: DNS, HTTPS, certificate, seal state, the human login
+and the live policies. Needs KUBECONFIG and HOME_DOMAIN (from
+secrets/home/ingress.env or INGRESS_PRIVATE_ENV). BAO_TOKEN, when set, reads the
+policies instead of the human login. Exit 1 when a check fails.
+
+  --kubernetes  also run the Kubernetes auth probe Job in the cluster
+  -h, --help    show this text
+EOF
+}
 
 RUN_KUBERNETES=0
 for arg in "$@"; do
   case "$arg" in
     --kubernetes) RUN_KUBERNETES=1 ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
+
+: "${KUBECONFIG:?Set KUBECONFIG to a private admin kubeconfig}"
 
 PRIVATE_ENV="${INGRESS_PRIVATE_ENV:-$ROOT/secrets/home/ingress.env}"
 if [[ -f "$PRIVATE_ENV" ]]; then

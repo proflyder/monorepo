@@ -55,8 +55,9 @@ The chart `projects/home-assistant/deploy/chart` has two owners:
 
 - PV/PVC (the `storage` block of the private values) are applied by the admin
   with `projects/home/kubernetes/apply-runtime.sh` (`kubectl apply`, the only
-  way to change storage). They are cluster-scoped, `Retain`, and marked
-  `helm.sh/resource-policy: keep`.
+  way to change storage). The script stops there; `--bootstrap` also installs
+  the Helm release and is only for a cluster without Flux. The volumes are
+  cluster-scoped, `Retain`, and marked `helm.sh/resource-policy: keep`.
 - Everything else is `HelmRelease/runtime` (Flux, `targetNamespace:
   home-assistant`). `Secret/runtime-values` carries no `storage`, so Helm needs
   no PersistentVolume rights.

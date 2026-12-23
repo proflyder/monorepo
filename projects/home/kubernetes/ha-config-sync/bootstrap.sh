@@ -12,7 +12,17 @@ OPENBAO_PATH="k8s/home-assistant/ha-config-sync"
 
 DRY_RUN=0
 usage() {
-  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+  cat <<'EOF'
+Usage: bootstrap.sh [--dry-run]
+
+Creates the SSH key of ha-config-sync in OpenBao if it is missing, pins the HAOS
+host key, installs the forced-command agent on HAOS and writes its
+authorized_keys line. Safe to run again. Needs the SSH config and host keys from
+`mise run secrets:pull`.
+
+  --dry-run   print the steps, change nothing
+  -h, --help  show this text
+EOF
 }
 
 die() {
@@ -24,7 +34,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     -h|--help) usage; exit 0 ;;
-    *) die "unknown argument: $1 (supported: --dry-run)" ;;
+    *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
   shift
 done

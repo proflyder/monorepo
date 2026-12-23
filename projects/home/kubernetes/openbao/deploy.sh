@@ -4,18 +4,32 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 # shellcheck disable=SC1091
 source "$ROOT/projects/home/kubernetes/versions.sh"
 
-: "${KUBECONFIG:?Set KUBECONFIG to a private admin kubeconfig}"
-command -v helm >/dev/null || { echo "helm is required" >&2; exit 1; }
-command -v kubectl >/dev/null || { echo "kubectl is required" >&2; exit 1; }
+usage() {
+  cat <<'EOF'
+Usage: deploy.sh [--skip-dns]
+
+Installs or upgrades OpenBao with Helm and sets the DNS record of its host. The
+steps are in projects/home/kubernetes/openbao/README.md. Needs KUBECONFIG,
+kubectl, helm and HOME_DOMAIN (from secrets/home/ingress.env or
+INGRESS_PRIVATE_ENV).
+
+  --skip-dns  leave the Cloudflare DNS record alone
+  -h, --help  show this text
+EOF
+}
 
 SKIP_DNS=0
 for arg in "$@"; do
   case "$arg" in
     --skip-dns) SKIP_DNS=1 ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
+
+: "${KUBECONFIG:?Set KUBECONFIG to a private admin kubeconfig}"
+command -v helm >/dev/null || { echo "helm is required" >&2; exit 1; }
+command -v kubectl >/dev/null || { echo "kubectl is required" >&2; exit 1; }
 
 PRIVATE_ENV="${INGRESS_PRIVATE_ENV:-$ROOT/secrets/home/ingress.env}"
 if [[ -f "$PRIVATE_ENV" ]]; then
