@@ -60,7 +60,7 @@ exits with code 3. Never register projects yourself.
 | Docs in English; Russian only as runtime text (UI, voice grammar, prompts, TTS, fixtures, wake word), explained in English | `mise run lint:cyrillic` + allowlist |
 | Docs hold only what code cannot: why, invariants, contracts, where things live, runbooks, hardware facts, traps, open work, decisions. No file walkthroughs, struct mirrors, `--help` copies or history | advisory |
 | One canonical place per fact; link instead of copying. Load `human-writing` before writing | advisory |
-| `STATE.md` current facts, `OPERATIONS.md` commands, `PENDING.md` open work only, `DECISIONS.md` decisions in force; no finished plans, one-off research, audits or reports in the tree | advisory |
+| `STATE.md` current facts, `OPERATIONS.md` commands, `PENDING.md` open work only, `DECISIONS.md` decisions in force; `AUDIT.md` open audit findings, closed in the PR that fixes them; no finished plans, one-off research, audits or reports in the tree | advisory |
 | `artifacts/wakeword/ricardo-v1/` versions the compact model and metadata; station builds stay on disk outside Git | `.gitignore` |
 | Unit/component tests next to the code; E2E in `projects/<project>/e2e/`; no root tests dir; shared checks in `platform/quality/` | `mise run ci:units` (every file routed) |
 | Skills: name + description (<=450 chars, "Use when/before"), links resolve; `CLAUDE.md` is only `@AGENTS.md`; this file under 200 lines | `mise run lint:agents`, `_quality.yml` |

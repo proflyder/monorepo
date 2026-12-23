@@ -6,10 +6,6 @@ improvements; P3 is acceptance and new work.
 
 ## P1: security and reliability
 
-- [ ] **Flux picks up develop right after a merge: live check.** The
-      `deploy-now` Receiver now lists GitRepository `flux-system`, and
-      `notify-flux` runs after every merge. After a config-only merge check that
-      `flux-system` moves to the merge revision without the 10 min poll.
 - [ ] **ha-config-sync reload: live check.** Since #587 it logs every reload and
       verifies that new scripts and rest commands appear. After the next merge
       that adds a script, check that it works without a manual `script.reload`.
@@ -28,9 +24,6 @@ improvements; P3 is acceptance and new work.
 - [ ] **Built-in HA intents: live check.** #587 closed the Russian collisions for
       music, volume and timers in the templates. Say a few of those phrases to
       the speaker and check that our intents answer.
-- [ ] **Deploy smoke stays out of live sessions: live check.** Since #587 it runs
-      in a throwaway session. After the next runtime deploy check that
-      «Представься» ("introduce yourself") is not in the speaker history.
 - [ ] **agent-host-personal: refused egress to `*.oaiusercontent.com`.** The log
       shows one burst at the start of a CLI session: seven regional hosts, all
       refused in the same millisecond. Turns succeed, so the allowlist stays
@@ -43,9 +36,9 @@ improvements; P3 is acceptance and new work.
       forward `51820/udp` on the router (`projects/home/proxmox/vpn/README.md`),
       then check that `wg-peer-sync` gets no 404 (`journalctl -u wg-peer-sync`)
       and connect from the phone over mobile data.
-- [ ] **`gh` and CLI agent login on CT 103.** Needed only for agents that run
-      on the bb server itself; threads on the Mac work without it. Log in `gh`
-      and the CLI agent as user `bb` before the first such run.
+- [ ] **CLI agent login on CT 103.** `gh` is logged in. The CLI agent is not, and
+      is needed only for agents that run on the bb server itself. Next: log it in
+      as user `bb` before the first such run.
 - [ ] **Bulb.app keeps the system audio permission: live check.** #592 signs it
       with a local certificate. Create the certificate on the Mac
       (`solutions/bulb/engine/README.md`, macOS signing), reinstall, and check
@@ -114,13 +107,10 @@ improvements; P3 is acceptance and new work.
       with the microphone gain. Next: record outputs 5 to 8 together in a probe
       while music plays and check whether another one separates the owner from
       the music better.
-- [ ] **Wake word v33.** The v32 ensemble (0.88/8) has been a stopgap since
-      2026-12-18. Candidate v33 (one w192 network distilled from v32, 0.90/8)
-      passes the offline bar on 3 of 4 seeds (`WAKE-WORD.md`). Next: the owner
-      installs it with `deploy.py --profile
-      projects/station/configs/wakeword-v33.json`, then measure Pulsar CPU and
-      check live. Rollback: `wakeword-personal.json` (v32), then
-      `wakeword-v28.json`.
+- [ ] **Wake word v33: CPU and live acceptance.** The speaker has run v33 (one w192
+      network distilled from v32, 0.90/8) since 2026-12-18. Next: measure Pulsar
+      CPU and compare misses and false hits with v32. Rollback:
+      `wakeword-personal.json` (v32), then `wakeword-v28.json`.
 - [ ] **Two-stage verifier.** Try a second stage over the wake word on
       confirmed false hits; compare FP/h and recall without worsening current
       acceptance.
@@ -219,9 +209,6 @@ Each stage is its own PR with its own checks; software facts are in
       and soft delete on a real OpenBao path.
 - [ ] **Android acceptance.** The other screens on a real device; then decide
       on an offline cache and a generic task UI.
-- [ ] **Recurring generic tasks, live check.** Next: after the deploy migrates
-      the scheduler database to schema v12, create a `SCHEDULE_KIND_TASK`
-      schedule in a test queue and check that one occurrence is leased and acked.
 
 ### Infrastructure
 

@@ -6,20 +6,19 @@ contract: `projects/station/pulsar/RICARDO.md`.
 
 ## Model
 
-- On-device microWakeWord. Since 2026-12-18 the active model is the v32
-  ensemble (`v32-ens-v28-s1-20261218`, SHA256 `5a229186…3f376626c3`), threshold
-  `0.88`, window `8`, installed as a stopgap. Before it: v28
+- On-device microWakeWord. Since 2026-12-18 the active model is v33
+  (`v33-w192-kd-s7-20261218`, SHA256 `d7161445…e2d481c65`), one w192 network
+  distilled from v32, threshold `0.90`, window `8`; see "One model instead of
+  the ensemble". Before it: the v32 ensemble (`v32-ens-v28-s1-20261218`, SHA256
+  `5a229186…3f376626c3`, `0.88`/`8`), a stopgap, and v28
   (`v28-station-scratch-sel14-20261112`, SHA256 `a039ed2d…e05efb6e`), `0.9`/`10`.
   Pulsar pre-roll is `PrerollRule::Fixed(8)`.
-- Next candidate: v33 (`v33-w192-kd-s7-20261218`, SHA256 `d7161445…e2d481c65`,
-  profile `wakeword-v33.json`), one w192 network distilled from v32, `0.90`/`8`.
-  Not installed; see "One model instead of the ensemble" and `PENDING.md`.
-- The active profile is `projects/station/configs/wakeword-personal.json`
+- The active profile is `projects/station/configs/wakeword-v33.json`
   (SHA256 and the model path in the private registry). Weights and provenance
   live in `local-data/wakeword/model-registry/ricardo/` (link
   `local-data/model-registry/ricardo/`), outside Git; `active.json` is the last
   install, `index.json` the version list.
-- Rollback chain: `wakeword-v28.json`, `wakeword-v27.json`, `wakeword-v24.json`
+- Rollback chain: `wakeword-personal.json` (v32), `wakeword-v28.json`, `wakeword-v27.json`, `wakeword-v24.json`
   (best known reference), `wakeword-v22.json`, `wakeword-baseline.json` (the
   original v1; the model itself is in `artifacts/wakeword/ricardo-v1/`).
 - A model-only install is not acceptance: `active.json` keeps
