@@ -1,5 +1,5 @@
 {
-  "checksum": "e4db6a845cc70b64228e5efdd523391239073f346234334f62ada13d9d196c6a",
+  "checksum": "995e0c39645c9365ca7daa943d041a176ee03702427328896aa2048ee60531a2",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -9572,14 +9572,6 @@
             "target": "jiff"
           },
           {
-            "id": "reqwest 0.13.5",
-            "target": "reqwest"
-          },
-          {
-            "id": "rustls 0.23.46",
-            "target": "rustls"
-          },
-          {
             "id": "serde 1.0.229",
             "target": "serde"
           },
@@ -10894,6 +10886,10 @@
             "target": "axum"
           },
           {
+            "id": "sha2 0.11.1",
+            "target": "sha2"
+          },
+          {
             "id": "tempfile 3.27.0",
             "target": "tempfile"
           },
@@ -11009,10 +11005,6 @@
           {
             "id": "tokio 1.54.1",
             "target": "tokio"
-          },
-          {
-            "id": "tracing 0.1.44",
-            "target": "tracing"
           }
         ],
         "edition": "2024"
@@ -11187,6 +11179,10 @@
             "target": "buffa"
           },
           {
+            "id": "futures-util 0.3.34",
+            "target": "futures_util"
+          },
+          {
             "id": "thiserror 2.0.21",
             "target": "thiserror"
           },
@@ -11197,6 +11193,10 @@
           {
             "id": "tokio-util 0.7.20",
             "target": "tokio_util"
+          },
+          {
+            "id": "tracing 0.1.44",
+            "target": "tracing"
           }
         ],
         "edition": "2024"
@@ -12524,10 +12524,6 @@
           {
             "id": "reqwest 0.13.5",
             "target": "reqwest"
-          },
-          {
-            "id": "rustls 0.23.46",
-            "target": "rustls"
           },
           {
             "id": "serde_json 1.0.154",
@@ -23860,10 +23856,6 @@
           {
             "id": "rusqlite 0.41.1",
             "target": "rusqlite"
-          },
-          {
-            "id": "rustls 0.23.46",
-            "target": "rustls"
           },
           {
             "id": "serde 1.0.229",
