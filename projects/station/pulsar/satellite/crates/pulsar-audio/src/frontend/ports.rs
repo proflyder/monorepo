@@ -11,6 +11,7 @@ pub(super) trait CaptureSource: Send {
 
 pub(super) trait Detector: Send {
     fn feed(&mut self, pcm: &[i16]) -> Result<Detection, DetectorError>;
+    fn reset(&mut self) -> Result<(), DetectorError>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

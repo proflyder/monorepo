@@ -43,6 +43,15 @@ pub(super) struct ProcessingConfig {
     pub(super) custom: bool,
 }
 
+const DETECTOR_RETRY_MS: i64 = 30_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DetectorHealth {
+    Ready,
+    Missing,
+    Failed { retry_at: i64 },
+}
+
 pub(super) struct Processing<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> {
     engine: E,
     detector: Option<D>,
@@ -60,7 +69,7 @@ pub(super) struct Processing<E: WakeEngine, D: Detector, S: WakeStore, C: Clock>
     music: bool,
     recording: bool,
     wake_missed: bool,
-    custom_failed: bool,
+    detector_health: DetectorHealth,
     input: Vec<i16>,
     mics: Vec<f32>,
     spk: Vec<f32>,
@@ -117,7 +126,7 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
             music: false,
             recording: true,
             wake_missed: false,
-            custom_failed: false,
+            detector_health: DetectorHealth::Ready,
             input: vec![0i16; capture_chunk * nch],
             mics: vec![0f32; capture_chunk * mic_ch.len()],
             spk: vec![0f32; capture_chunk * spk_ch.len()],
@@ -143,6 +152,7 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
 
     pub(super) fn process_chunk(&mut self, input: &[i16]) -> Vec<FrontendEvent> {
         self.drain_commands();
+        self.retry_detector();
         let mut events = Vec::new();
         self.split_channels(input);
         self.music_chunk(&mut events);
@@ -171,6 +181,32 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
             }
         }
         events
+    }
+
+    fn retry_detector(&mut self) {
+        let DetectorHealth::Failed { retry_at } = self.detector_health else {
+            return;
+        };
+        let now = self.clock.mono_ms();
+        if !self.custom || now < retry_at {
+            return;
+        }
+        let Some(detector) = self.detector.as_mut() else {
+            return;
+        };
+        match detector.reset() {
+            Ok(()) => {
+                info!("Ricardo wake word: detector restarted");
+                self.detector_health = DetectorHealth::Ready;
+                pulsar_metrics::set_wake_detector_failed(false);
+            }
+            Err(e) => {
+                error!("Ricardo wake word: {e}");
+                self.detector_health = DetectorHealth::Failed {
+                    retry_at: now + DETECTOR_RETRY_MS,
+                };
+            }
+        }
     }
 
     fn split_channels(&mut self, input: &[i16]) {
@@ -240,7 +276,8 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
             }
             None => slot,
         };
-        if custom_active && detecting && !self.custom_failed {
+        let mut failure = None;
+        if custom_active && detecting && self.detector_health == DetectorHealth::Ready {
             out.feeding = true;
             match self.detector.as_mut().map(|d| d.feed(detector_slot)) {
                 Some(Ok(Detection { hit: true, score })) => {
@@ -255,20 +292,26 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
                     out.mean = (score >= 0.0).then_some(score);
                 }
                 Some(Err(e)) => {
-                    self.custom_failed = true;
                     error!("Ricardo wake word: {e}");
+                    failure = Some(DetectorHealth::Failed {
+                        retry_at: self.clock.mono_ms() + DETECTOR_RETRY_MS,
+                    });
                 }
                 None => {
-                    self.custom_failed = true;
                     error!("Ricardo wake word: detector is not loaded");
+                    failure = Some(DetectorHealth::Missing);
                 }
             }
+        }
+        if let Some(health) = failure {
+            self.detector_health = health;
+            pulsar_metrics::set_wake_detector_failed(true);
         }
         let recording = self.store.is_some()
             && self.recording
             && custom_active
             && detecting
-            && !self.custom_failed;
+            && self.detector_health == DetectorHealth::Ready;
         if recording {
             let now = self.clock.mono_ms();
             let utc = self.clock.utc_ms();
@@ -410,6 +453,13 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
     }
 }
 
+#[cfg(test)]
+impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> {
+    pub(super) fn detector_mut(&mut self) -> Option<&mut D> {
+        self.detector.as_mut()
+    }
+}
+
 pub(super) fn processing_thread<E, D, S, C>(
     mut p: Processing<E, D, S, C>,
     running: &AtomicBool,
@@ -467,6 +517,7 @@ mod tests {
     use crate::engine::Spotted;
     use crate::frontend::state::FrontendState;
     use crate::frontend::test_support::*;
+    use crate::ricardo::DetectorError;
     use pulsar_dsp::endpoint::EndOfSpeech;
     use pulsar_dsp::{Ring, to_s16_slice};
     use pulsar_model::{WakePreroll, profile_from_compatible};
@@ -709,6 +760,34 @@ mod tests {
         assert_eq!(hit, Some(0.93));
         assert!(dry_run);
         assert_eq!(log.listens, [(32, true), (32, true)]);
+    }
+
+    #[test]
+    fn a_failed_detector_is_restarted_after_a_delay() {
+        let (mut h, _log, clock) = harness(
+            ScriptedEngine::new(steps(8, 0.0)),
+            vec![],
+            vec![
+                Err(DetectorError::Disabled),
+                Ok(Detection {
+                    hit: true,
+                    score: 0.9,
+                }),
+            ],
+            None,
+            true,
+        );
+        h.script_resets(vec![Err(DetectorError::ResetFailed), Ok(())]);
+        process(&mut h, 0);
+        clock.advance(DETECTOR_RETRY_MS - 1);
+        process(&mut h, 0);
+        assert_eq!(h.fed(), 1);
+        clock.advance(1);
+        assert!(wake_of(&process(&mut h, 0)).is_none());
+        process(&mut h, 0);
+        assert_eq!(h.fed(), 1);
+        clock.advance(DETECTOR_RETRY_MS);
+        assert!(wake_of(&process(&mut h, 0)).is_some());
     }
 
     #[test]

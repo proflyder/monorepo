@@ -766,7 +766,9 @@ Exported (all names prefixed `pulsar_`):
   `pulsar_call_packets_lost_total`, `pulsar_call_underrun_total`, `pulsar_call_overflow_total`.
 - **Wake word:** `pulsar_wake_detections_total`, `pulsar_wake_near_total` (rejected by threshold),
   `pulsar_wake_miss_total`, `pulsar_wake_labels_total{label="false|missed"}`, the histogram
-  `pulsar_wake_score`, `pulsar_wake_threshold`, `pulsar_wake_model_info{model,version}`.
+  `pulsar_wake_score`, `pulsar_wake_threshold`, `pulsar_wake_model_info{model,version}`,
+  `pulsar_wake_detector_failed` (1 while the detector is missing or failed; a failed one is
+  restarted every 30 s).
 
 Counters and histograms are atomic (`Relaxed`); the audio stream and call never block or allocate on
 them. The full name catalog is `satellite/crates/pulsar-metrics/src/catalog.rs`; the test

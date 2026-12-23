@@ -295,7 +295,8 @@ unsaved until the next change or flush.
   pre-roll from the shared ring (for the id `ricardo`, 8 chunks, 256 ms: the minimal front cut on
   which three real commands recognized exactly in the 2026-10-30 sweep on v27/Midi, n=3; empirical,
   not a guarantee for other commands). Without the model or `libtflite.so` the detector logs an error
-  and gives no wake events; the rest of the front-end does not crash.
+  and gives no wake events; the rest of the front-end does not crash. A loaded detector that fails is
+  restarted after 30 s.
 - `stats()` / `frame()` / `set_raw_tap()` are only for `frontend_probe`: thread counters, the audio
   chunk size and raw capture for `--record`. The capture format is set by
   `pulsar_model::CaptureFormat` (`S16`, or `S32 { shift }` — S32_LE with right-justified 24 bits, Mini:

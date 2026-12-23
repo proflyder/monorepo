@@ -36,6 +36,10 @@ pub fn set_wake_model(model: &str, version: &str) {
     global().set_wake_model(model, version);
 }
 
+pub fn set_wake_detector_failed(failed: bool) {
+    global().set_wake_detector_failed(failed);
+}
+
 pub fn set_wake_threshold(threshold: f64) {
     global().set_wake_threshold(threshold);
 }

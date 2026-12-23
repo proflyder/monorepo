@@ -282,6 +282,7 @@ pub struct Metrics {
     pub(crate) wake_labels: [Counter; 2],
     pub(crate) wake_score: Histogram,
     pub(crate) wake_threshold: Gauge,
+    pub(crate) wake_detector_failed: Gauge,
 }
 
 impl Metrics {
@@ -326,6 +327,7 @@ impl Metrics {
             wake_labels: [const { Counter::new() }; 2],
             wake_score: Histogram::new(&SCORE_BOUNDS),
             wake_threshold: Gauge::new(),
+            wake_detector_failed: Gauge::new(),
         }
     }
 
@@ -448,6 +450,10 @@ impl Metrics {
 
     pub fn observe_wake_score(&self, score: f64) {
         self.wake_score.observe(score);
+    }
+
+    pub fn set_wake_detector_failed(&self, failed: bool) {
+        self.wake_detector_failed.set(f64::from(u8::from(failed)));
     }
 
     pub fn set_wake_threshold(&self, threshold: f64) {
