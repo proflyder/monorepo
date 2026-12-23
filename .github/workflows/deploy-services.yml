@@ -128,8 +128,8 @@ jobs:
       NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}
 
   notify-flux:
-    needs: [select, build-images, publish-native]
-    if: ${{ !cancelled() && (needs.build-images.result != 'skipped' || needs.publish-native.result != 'skipped') }}
+    needs: [select, build-images, native]
+    if: ${{ !cancelled() && (needs.build-images.result != 'skipped' || needs.native.result != 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -143,36 +143,10 @@ jobs:
           url: ${{ secrets.FLUX_RECEIVER_URL }}
           reason: rebuild
 
-  build-native:
+  native:
+    name: native / ${{ matrix.id }}
     needs: select
-    if: needs.select.outputs.native_units != '[]'
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.select.outputs.native_units) }}
-    uses: ./.github/workflows/_native.yml
-    with:
-      unit: ${{ matrix.id }}
-      kind: ${{ matrix.kind }}
-      workdir: ${{ matrix.workdir }}
-      build: ${{ matrix.build }}
-      test: ${{ matrix.test }}
-      artifacts: ${{ matrix.artifacts }}
-      checksums: ${{ matrix.checksums }}
-      save_cache: true
-    secrets:
-      NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}
-
-  publish-native:
-    name: publish native / ${{ matrix.id }}
-    needs: [select, build-native]
-    if: >-
-      github.ref == 'refs/heads/develop' &&
-      needs.build-native.result == 'success' &&
-      needs.select.outputs.native_units != '[]' &&
-      needs.select.outputs.native_units != ''
+    if: needs.select.outputs.native_units != '[]' && needs.select.outputs.native_units != ''
     permissions:
       contents: read
       packages: write
@@ -182,10 +156,18 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.select.outputs.native_units) }}
-    uses: ./.github/workflows/_native-publish.yml
+    uses: ./.github/workflows/_native-release.yml
     with:
       unit: ${{ matrix.id }}
+      kind: ${{ matrix.kind }}
+      workdir: ${{ matrix.workdir }}
+      build: ${{ matrix.build }}
+      test: ${{ matrix.test }}
+      artifacts: ${{ matrix.artifacts }}
+      checksums: ${{ matrix.checksums }}
       publish_repository: ${{ matrix.publish_repository }}
       publish_script: ${{ matrix.publish_script }}
       publish_attest_glob: ${{ matrix.publish_attest_glob }}
       replace_artifact: ${{ inputs.replace_artifacts }}
+    secrets:
+      NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}

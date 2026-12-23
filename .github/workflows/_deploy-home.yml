@@ -242,6 +242,7 @@ jobs:
     outputs:
       image_units: ${{ steps.select.outputs.image_units }}
       native_units: ${{ steps.select.outputs.native_units }}
+      everything: ${{ steps.route.outputs.everything }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -282,6 +283,7 @@ jobs:
             const natives = JSON.parse(outputs.native_units || '[]')
               .filter((entry) => entry.publish !== false)
               .map((entry) => entry.id);
+            core.setOutput('everything', outputs.everything);
             core.setOutput('ids', [...new Set([...images, ...natives])].join(','));
 
       - name: Describe the release matrix
@@ -330,11 +332,14 @@ jobs:
     if: needs.plan.outputs.native_units != '[]' && needs.plan.outputs.native_units != ''
     permissions:
       contents: read
+      packages: write
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.native_units) }}
-    uses: ./.github/workflows/_native.yml
+    uses: ./.github/workflows/_native-release.yml
     with:
       unit: ${{ matrix.id }}
       kind: ${{ matrix.kind }}
@@ -343,37 +348,16 @@ jobs:
       test: ${{ matrix.test }}
       artifacts: ${{ matrix.artifacts }}
       checksums: ${{ matrix.checksums }}
-      save_cache: true
-    secrets:
-      NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}
-
-  native-publish:
-    name: publish native / ${{ matrix.id }}
-    needs: [plan, native]
-    if: >-
-      github.ref == 'refs/heads/develop' &&
-      needs.native.result == 'success' &&
-      needs.plan.outputs.native_units != '[]' &&
-      needs.plan.outputs.native_units != ''
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-      attestations: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.native_units) }}
-    uses: ./.github/workflows/_native-publish.yml
-    with:
-      unit: ${{ matrix.id }}
       publish_repository: ${{ matrix.publish_repository }}
       publish_script: ${{ matrix.publish_script }}
       publish_attest_glob: ${{ matrix.publish_attest_glob }}
+      only_missing: ${{ needs.plan.outputs.everything == 'true' }}
+    secrets:
+      NEXUS_CI_PASSWORD: ${{ secrets.NEXUS_CI_PASSWORD }}
 
   notify-flux:
     name: notify flux
-    needs: [images, native, native-publish]
+    needs: [images, native]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -391,7 +375,7 @@ jobs:
 
   report:
     name: deploy report
-    needs: [plan, images, native, native-publish, notify-flux]
+    needs: [plan, images, native, notify-flux]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

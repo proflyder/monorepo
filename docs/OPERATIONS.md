@@ -339,10 +339,11 @@ publishes versioned artifacts (decision 79). Workflow map: `TESTING.md` (CI).
   publish or deploy it; otherwise the bytes would change without a version bump.
 - Honest rebuild: Actions, `deploy-services.yml` on `develop`. Group checkboxes
   are defined in `platform/ci/rebuild.mjs`; the `units` field takes exact ids.
-  `replace_artifacts` lets new native bytes replace a published version tag;
+  A native rebuild keeps the version of the unit's last change;
+  `replace_artifacts` lets the new bytes replace that tag;
   images get the current `develop` `1.0.<N>` tag again (Flux sees the new digest
   through `digestReflectionPolicy: Always`).
-- Only develop paths publish: `_unit-publish.yml` and `_native-publish.yml` are
+- Only develop paths publish: `_unit-publish.yml` and `_native-release.yml` are
   called from `_deploy-home.yml` and `deploy-services.yml`, and their publish
   jobs run under `github.ref == 'refs/heads/develop'`; PR CI has no
   `packages: write` or `attestations: write` (`publishPermissionProblems`,

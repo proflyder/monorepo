@@ -90,7 +90,12 @@ test("check_units: a bazel unit names one package or a package per image", () =>
     problem.includes("unknown deploy.builder"),
   ));
   assert.deepEqual(validate({ deployBazelImages: { a: "//x", b: "//y" } }), []);
-  assert.deepEqual(validate({ deployTargetRoot: "//x" }), []);
+  assert.deepEqual(validate({ deployTargetRoot: "//solutions/x" }), []);
+  assert.ok(
+    validate({ deployTargetRoot: "//elsewhere" }).some((problem) =>
+      problem.includes("do not own elsewhere/BUILD.bazel"),
+    ),
+  );
 });
 
 
@@ -102,6 +107,18 @@ function workflowFixture(files) {
   }
   return root;
 }
+
+test("workflows: a native unit is published by its own build, with the released version", () => {
+  const read = (name) => fs.readFileSync(path.join(process.cwd(), ".github/workflows", name), "utf8");
+  for (const name of ["_deploy-home.yml", "deploy-services.yml"]) {
+    const text = read(name);
+    assert.match(text, /uses: \.\/\.github\/workflows\/_native-release\.yml/, name);
+    assert.doesNotMatch(text, /_native(-publish)?\.yml/, name);
+  }
+  const release = read("_native-release.yml");
+  assert.match(release, /released: true/);
+  assert.match(release, /version: \$\{\{ needs\.build\.outputs\.version \}\}/);
+});
 
 test("check_units: a job that promotes without a login is rejected", () => {
   const root = workflowFixture({

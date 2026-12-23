@@ -22,8 +22,11 @@ the mutating and audio tests. The audio test sets a short low-volume alarm,
 says stop and resumes; teardown restores source and volume. CI and quality
 checks run on Node 20+ (`node --test`) without npm dependencies.
 
-Python tests use stdlib `unittest`. `platform/quality/run-tests.sh` sets the
-directories: `python3 -m unittest discover -s <dir> -p 'test_*.py'`. `-s` puts
+`mise run test` runs `platform/quality/run-tests.sh`: the suites of every Python
+and JS unit in `units.mjs`, the platform tests, the `home-deploy` cargo tests and
+the deploy control test. Bazel and native units are not included.
+
+Python tests use stdlib `unittest`: `python3 -m unittest discover -s <dir> -p 'test_*.py'`. `-s` puts
 the directory on `sys.path` and tests import their neighbour module by name, so
 running one file from the root fails on import. That is expected; run it like
 this:
@@ -150,9 +153,9 @@ Reasons: `DECISIONS.md` 36, 49 to 51, 54, 59.
 | `pull_request` to `develop` | `ci.yml` (publishes `ci-ok`) | `_ci.yml` |
 | `workflow_dispatch` (all units) | `ci-manual.yml` | `_ci.yml` |
 | `workflow_dispatch` (Android release) | `android-release.yml` | `_android.yml` + `_android-release.yml` |
-| `push` to `develop` | `deploy-home.yml` | `_deploy-home.yml`, then `_unit-publish.yml`, `_native.yml` + `_native-publish.yml` |
+| `push` to `develop` | `deploy-home.yml` | `_deploy-home.yml`, then `_unit-publish.yml`, `_native-release.yml` (`_native.yml`, then `_native-publish.yml`) |
 | `workflow_dispatch` (Flux now) | `deploy-now.yml` | composite `flux-receiver` |
-| `workflow_dispatch` (rebuild, `develop` only) | `deploy-services.yml` | `_unit-publish.yml`, `_native.yml` + `_native-publish.yml` |
+| `workflow_dispatch` (rebuild, `develop` only) | `deploy-services.yml` | `_unit-publish.yml`, `_native-release.yml` |
 | `schedule` (cleanup) | `cleanup.yml` | `_cleanup.yml` |
 | `workflow_dispatch` (cleanup, dry run) | `cleanup-manual.yml` | `_cleanup.yml` |
 
@@ -239,8 +242,9 @@ Workflows run the same `mise run test|build <unit>` as a workstation.
 | unit publish | `_unit-publish.yml` | develop only: build and push `1.0.<N>` images plus attestation (`packages`/`attestations: write`) |
 | python | `_python.yml` | all affected Python units in one job |
 | js | `_js.yml` | `node --test`, no npm |
-| native | `_native.yml` | cross build, `SHA256SUMS`, artifact; publishes nothing. In PR CI `macos_test` of a unit runs on the built artifact on a macOS runner (`code-index-release`); a merge skips it, because a missing macOS runner would hold up publishing of every native unit |
-| native publish | `_native-publish.yml` | develop only: `publish-oci.sh` with version tags from the same run's artifact, plus attestation |
+| native | `_native.yml` | cross build, `SHA256SUMS`, artifact; publishes nothing. In PR CI `macos_test` of a unit runs on the built artifact on a macOS runner (`code-index-release`); a merge skips it, because a missing macOS runner would hold up its publishing |
+| native release | `_native-release.yml` | develop only: `_native.yml`, then `_native-publish.yml` for one unit, so a failed unit does not block the others |
+| native publish | `_native-publish.yml` | called by `_native-release.yml`: `publish-oci.sh` with version tags from the same run's artifact, plus attestation |
 | quality | `_quality.yml` | audit, lint:comments, static (including the manifest workload/catalogue check and the Flux namespace gate), ci:units, test:ci, shellcheck, actionlint, Gitleaks, in parallel, always; fails listing every failure |
 
 What is affected:
@@ -293,7 +297,8 @@ Maven part of `MODULE.bazel`).
 
 `platform/ci/check_units.mjs` (`mise run ci:units`) fails on: duplicate ids,
 empty or too broad `paths`; an android unit without roots or targets; a broken
-`depends_on`; a python suite without `test_*.py`; a tracked
+`depends_on`; a deploy unit that does not own the `BUILD.bazel` of its images; a
+python suite without `test_*.py`; a tracked
 `*.rs`/`*.py`/`*.kt`/`*.js`/`*.mjs`/`*.sh`/`*.bzl`/`BUILD.bazel` that belongs
 to no unit; a GHCR write without login; a caller granting fewer permissions than
 its reusable; a `_ci.yml` job missing from the `needs` of job `gate` (except
@@ -313,6 +318,18 @@ sets `cache_save`, `mlugg/setup-zig` `use-cache`, `setup-bazel` `cache-save`.
 `develop` and are exempt. One exception cannot be turned off: on a miss
 `setup-zig` always saves the compiler tarball (`setup-zig-tarball-*`, about
 50 MB, one key per version); once `develop` has saved it, PRs only read it.
+Native jobs have no Bazel disk cache: the `warm` caches leave no room for it in
+the limit, so only the repository cache is restored.
+
+Traps in the CI scripts:
+
+- `setup-bazel` leaves `~/.bazelrc` without a trailing newline, so every action
+  that appends to it starts with `\n`.
+- `upload-artifact` drops the common parent directory of the files, so
+  `SHA256SUMS` holds names relative to that directory.
+- `build-images.sh` builds `home-deploy` for the same platform as the images to
+  keep one Bazel analysis, and `push-image.sh` compares the pushed digest with
+  the built one.
 
 ### Required check and release
 
@@ -321,10 +338,10 @@ every dependent job is `success` or legitimately `skipped`
 (`platform/ci/ci_gate.mjs`; the `gate` step summary lists every job). PR CI
 publishes nothing. `deploy-home` on push to `develop`: `plan` routes
 `github.event.before..sha` (`affected.mjs`; an unknown base or routing error
-selects every unit) and describes the matrix through `rebuild.mjs`; `images`
+selects every unit, and native versions already in the registry are skipped) and describes the matrix through `rebuild.mjs`; `images`
 (`_unit-publish.yml`) builds the affected images and publishes `1.0.<N>` with
-provenance; `native` and `native-publish` build the native units whose own paths
-(`publish_when`, else `paths`) changed and publish version tags; `notify-flux`
+provenance; `native` (`_native-release.yml`) builds and publishes each native unit
+whose own paths (`publish_when`, else `paths`) changed; `notify-flux`
 calls the Receiver. Flux image automation writes images to `deploy/home-apps`
 and `station-updater` updates the station (decisions 54, 76, 77, 79).
 `deploy-home` has no concurrency group: each merge builds its own set, versions

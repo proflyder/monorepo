@@ -41,7 +41,12 @@ function fakeSpawn(responses = {}) {
   const spawn = (command, args, options = {}) => {
     calls.push({ command, args, options });
     const key = args.slice(0, 2).join(" ");
-    const answer = responses[key] ?? { status: 0, stdout: "", stderr: "" };
+    const response = responses[key];
+    const answer = Array.isArray(response)
+      ? response.length > 1
+        ? response.shift()
+        : response[0]
+      : (response ?? {});
     return { status: 0, stdout: "", stderr: "", ...answer };
   };
   spawn.calls = calls;
@@ -137,18 +142,20 @@ test("ops: deploy --dry-run prints the command and never dispatches", async () =
 
 test("ops: deploy --yes dispatches and resolves the run id", async () => {
   const spawn = fakeSpawn({
-    "run list": {
-      status: 0,
-      stdout: JSON.stringify([
-        { databaseId: 42, status: "queued", conclusion: null, url: "https://example.invalid/42" },
-      ]),
-    },
+    "run list": [
+      { stdout: "[]" },
+      {
+        stdout: JSON.stringify([
+          { databaseId: 42, status: "queued", conclusion: null, url: "https://example.invalid/42" },
+        ]),
+      },
+    ],
   });
   const stdout = buffer();
   const code = await runDeploy(["scheduler", "--yes"], { spawn, stdout, stderr: buffer() });
   assert.equal(code, 0);
-  assert.equal(spawn.calls[0].command, "gh");
-  assert.deepEqual(spawn.calls[0].args.slice(0, 3), [
+  assert.equal(spawn.calls[1].command, "gh");
+  assert.deepEqual(spawn.calls[1].args.slice(0, 3), [
     "workflow",
     "run",
     "deploy-now.yml",
@@ -170,18 +177,42 @@ test("ops: deploy without --yes and a non-interactive confirm does not dispatch"
   assert.ok(stderr.text().includes("not confirmed"));
 });
 
-test("ops: deploy --watch watches the found run", async () => {
+test("ops: deploy --watch waits for the dispatched run, not the previous one", async () => {
+  const previous = {
+    stdout: JSON.stringify([{ databaseId: 6, status: "completed", conclusion: "success" }]),
+  };
   const spawn = fakeSpawn({
-    "run list": { status: 0, stdout: JSON.stringify([{ databaseId: 7, status: "in_progress" }]) },
-    "run watch": { status: 0 },
+    "run list": [
+      previous,
+      previous,
+      { status: 1, stderr: "HTTP 502" },
+      { stdout: JSON.stringify([{ databaseId: 7, status: "in_progress" }]) },
+    ],
   });
   const code = await runDeploy(["scheduler", "--yes", "--watch"], {
     spawn,
+    sleep: async () => {},
     stdout: buffer(),
     stderr: buffer(),
   });
   assert.equal(code, 0);
   assert.deepEqual(spawn.calls.at(-1).args, ["run", "watch", "7", "--exit-status"]);
+});
+
+test("ops: deploy fails when the dispatched run never appears", async () => {
+  const spawn = fakeSpawn({
+    "run list": { stdout: JSON.stringify([{ databaseId: 6, status: "completed", conclusion: "success" }]) },
+  });
+  const stderr = buffer();
+  const code = await runDeploy(["scheduler", "--yes", "--watch"], {
+    spawn,
+    sleep: async () => {},
+    stdout: buffer(),
+    stderr,
+  });
+  assert.equal(code, 1);
+  assert.match(stderr.text(), /could not find the dispatched run/);
+  assert.ok(!spawn.calls.some((call) => call.args[1] === "watch"));
 });
 
 test("ops: every unit with a rollback kind has the fields its kind needs", () => {

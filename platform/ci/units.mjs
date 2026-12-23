@@ -198,6 +198,7 @@ export const config = {
       paths: [
         "solutions/scheduler/**",
         "packages/proto/**",
+        "projects/home/kubernetes/scheduler/BUILD.bazel",
         "platform/deploy/**",
         "platform/deploy-rs/**",
       ],
@@ -514,6 +515,7 @@ export const config = {
       paths: [
         "solutions/ha-bridge/**",
         "packages/proto/**",
+        "projects/home/kubernetes/scheduler/BUILD.bazel",
         "platform/deploy/**",
         "platform/deploy-rs/**",
       ],

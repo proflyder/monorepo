@@ -2456,3 +2456,38 @@ test("real repo: a bulb Android-only change selects only Android units", () => {
   assert.ok(route.android.includes("bulb-android"));
 });
 
+
+test("resolveBase: an explicit base that is gone gives no base instead of HEAD", () => {
+  assert.equal(affected.resolveBase(REPO, "1".repeat(40)), null);
+  assert.equal(affected.resolveBase(REPO, "0".repeat(40)), null);
+  assert.match(affected.resolveBase(REPO, "HEAD"), /^[0-9a-f]{40}$/);
+});
+
+test("release: a missing base publishes every native unit and every image", async () => {
+  const computed = await withAsyncDeps(
+    {
+      route: (config, changed, options) =>
+        affected.route(config, changed, { ...options, graph: { affectedRules: () => new Set() } }),
+    },
+    () => affected.compute(["--root", REPO, "--base", "1".repeat(40)]),
+  );
+  const outputs = affected.githubOutputs(computed);
+  assert.equal(outputs.everything, "true");
+  assert.deepEqual(
+    JSON.parse(outputs.native_units).filter((entry) => !entry.publish),
+    [],
+  );
+  assert.deepEqual(
+    JSON.parse(outputs.deploy_units).map((entry) => entry.id),
+    computed.config.units.filter((unit) => unit.deployImages.length).map((unit) => unit.id),
+  );
+});
+
+test("real repo: the shared image definitions build the scheduler and ha-bridge images", () => {
+  const config = affected.loadConfig();
+  const result = routeReal(["projects/home/kubernetes/scheduler/BUILD.bazel"]);
+  const images = affected.deployEntries(result, config).flatMap((entry) => entry.images.split(" "));
+  for (const image of ["scheduler", "ha-bridge", "ha-control", "ha-scenario", "home-deploy"]) {
+    assert.ok(images.includes(image), image);
+  }
+});

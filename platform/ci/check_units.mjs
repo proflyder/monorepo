@@ -192,6 +192,10 @@ export function validateSchema(config, root = DEFAULT_ROOT) {
       if (!bazelImages.length && !unit.deployTargetRoot.startsWith("//")) {
         problems.push(`${prefix}: deploy.target_root must be a Bazel package (//pkg)`);
       }
+      const imageBuild = `${unit.deployTargetRoot.slice(2)}/BUILD.bazel`;
+      if (unit.deployTargetRoot && !pathMatches(imageBuild, unit.paths)) {
+        problems.push(`${prefix}: paths do not own ${imageBuild}, which defines the unit's images`);
+      }
       const unmapped = bazelImages.length
         ? unit.deployImages.filter((image) => !unit.deployBazelImages[image])
         : [];

@@ -311,6 +311,7 @@ export function resolveBase(root, requested) {
     try {
       return git(root, "rev-parse", "--verify", `${requested}^{commit}`).trim();
     } catch {
+      return null;
     }
   }
   for (const candidate of ["origin/develop", "develop"]) {
@@ -2177,9 +2178,9 @@ export function jsonDumps(value) {
   return JSON.stringify(value);
 }
 
-export function nativePublishSelected(unit, changed) {
-  if (!unit.nativePublish) {
-    return false;
+export function nativePublishSelected(unit, changed, everything = false) {
+  if (!unit.nativePublish || everything) {
+    return unit.nativePublish;
   }
   const releasePaths = unit.nativePublishWhen.length ? unit.nativePublishWhen : unit.paths;
   return changed.some((item) => pathMatches(item, releasePaths));
@@ -2274,7 +2275,11 @@ export function matrixEntries(route_, config) {
   const native = route_.routes.native.units.map((unit) => ({
     id: unit.id,
     kind: unit.nativeKind,
-    publish: nativePublishSelected(unit, route_.releaseChanged ?? route_.changed),
+    publish: nativePublishSelected(
+      unit,
+      route_.releaseChanged ?? route_.changed,
+      route_.everything,
+    ),
     publish_script: unit.nativePublishScript,
     publish_attest_glob: unit.nativePublishAttestGlob,
     publish_repository: unit.nativePublishRepository,
@@ -2496,6 +2501,7 @@ export async function compute(argv) {
     }
     result.deploySelected = new Set(config.units.map((unit) => unit.id));
     result.deployControl = true;
+    result.everything = true;
     result.changed = [];
     result.warnings.push("no base revision resolved; running every unit");
   }
@@ -2516,6 +2522,7 @@ export function githubOutputs(computed) {
     js_units: jsonDumps(entries.js),
     native_units: jsonDumps(entries.native),
     quality: "true",
+    everything: String(Boolean(result.everything)),
     docs_only: String(result.docsOnly),
     deploy_control: String(result.deployControl),
     android_distribute: String(result.androidDistribute),

@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 
@@ -174,10 +175,31 @@ export function latestRun(spawn, env) {
     { env },
   );
   if (result.status !== 0) {
-    return null;
+    throw new Error((result.stderr || "gh run list failed").trim());
   }
   const runs = JSON.parse(result.stdout || "[]");
   return runs.length ? runs[0] : null;
+}
+
+export const RUN_LOOKUP_ATTEMPTS = 30;
+export const RUN_LOOKUP_DELAY_MS = 2000;
+
+async function runAfter(previousId, { spawn, env, sleep }) {
+  for (let attempt = 0; attempt < RUN_LOOKUP_ATTEMPTS; attempt += 1) {
+    if (attempt) {
+      await sleep(RUN_LOOKUP_DELAY_MS);
+    }
+    let run;
+    try {
+      run = latestRun(spawn, env);
+    } catch {
+      continue;
+    }
+    if (run?.databaseId > previousId) {
+      return run;
+    }
+  }
+  return null;
 }
 
 export async function runDeploy(argv, options = {}) {
@@ -186,6 +208,7 @@ export async function runDeploy(argv, options = {}) {
   const stderr = options.stderr ?? process.stderr;
   const env = options.env ?? process.env;
   const confirm = options.confirm ?? ((question) => defaultConfirm(question));
+  const sleep = options.sleep ?? delay;
 
   let parsed;
   let selected;
@@ -211,17 +234,24 @@ export async function runDeploy(argv, options = {}) {
     }
   }
 
+  let previousId;
+  try {
+    previousId = latestRun(spawn, env)?.databaseId ?? 0;
+  } catch (error) {
+    stderr.write(`deploy: cannot list runs, not dispatching: ${error.message}\n`);
+    return 1;
+  }
   const command = deployCommand(plan);
   const dispatched = spawn(command.command, command.args, { env });
   if (dispatched.status !== 0) {
     stderr.write((dispatched.stderr || `${command.command} failed\n`).trimEnd() + "\n");
     return dispatched.status ?? 1;
   }
-  stdout.write("dispatched deploy-home\n");
+  stdout.write(`dispatched ${WORKFLOW}\n`);
 
-  const run = latestRun(spawn, env);
+  const run = await runAfter(previousId, { spawn, env, sleep });
   if (!run) {
-    stderr.write("deploy: could not find the dispatched run (check `gh run list --workflow deploy-home.yml`)\n");
+    stderr.write(`deploy: could not find the dispatched run (check \`gh run list --workflow ${WORKFLOW}\`)\n`);
     return 1;
   }
   const state = run.conclusion ? ` (${run.conclusion})` : "";
