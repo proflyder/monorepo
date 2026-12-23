@@ -144,7 +144,9 @@ bodies are never logged.
 Rust stubs (`connectrpc-build` + `buffa`) are committed in
 `packages/rust/home-proto/src/generated`, so `cargo`/`bazel build` need no
 protoc. Regenerate with `mise exec -- packages/rust/home-proto/generate.sh`
-(protoc from `mise.toml`); `--check` verifies. Android uses typed
+(protoc from `mise.toml`); `--check` verifies. The script records the hashes
+of the proto files, and a `home-proto` test fails when a proto file changes
+without regeneration. Android uses typed
 kotlinx.serialization DTOs (`WireDtos.kt` in
 `projects/mobile/android/core/network/impl`) over Retrofit Connect JSON
 clients. `packages/proto/home/v1/BUILD.bazel` keeps the `proto_library` as the

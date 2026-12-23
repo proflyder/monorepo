@@ -28,12 +28,17 @@ rust_test(
     name = "unit_tests",
     size = "small",
     crate = ":home_proto",
-    compile_data = ["testdata/test-ca.pem"],
+    compile_data = [
+        "src/generated/sources.sha256",
+        "testdata/test-ca.pem",
+        "//packages/proto/home/v1:protos",
+    ],
     edition = "2024",
     lint_config = ":workspace_lints",
     tags = ["no_rustfmt"],
     deps = DEPS + [
         "@crates//:axum",
+        "@crates//:sha2",
         "@crates//:tempfile",
         "@crates//:tokio",
     ],
