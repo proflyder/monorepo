@@ -177,9 +177,6 @@ internal data class EventDto(val id: String = "")
 internal data class DeleteResponseDto(val deleted: Boolean = false)
 
 @Serializable
-internal data class SchedulerStatusResponseDto(val status: SchedulerStatusDto = SchedulerStatusDto())
-
-@Serializable
 internal data class ScheduleResponseDto(val schedule: ScheduleDto)
 
 @Serializable
@@ -479,6 +476,9 @@ internal data class SendSignalRequestDto(
     val iceCandidate: IceCandidateDto? = null,
     val iceEnd: EmptyBody? = null,
 )
+
+@Serializable
+internal data class EndOfStreamDto(val error: ConnectErrorDto? = null)
 
 @Serializable
 internal data class CallResponseDto(val call: CallDto)
