@@ -6,13 +6,6 @@ Audited at `ec2d00fc`. Paths are shortened: `A/` is `projects/mobile/android/`, 
 `packages/kotlin/core/src/main/kotlin/dev/proflyder/home/core/`. For Kotlin files under `A/` the
 source root and package directories are left out; every file name is unique in the module.
 
-## AND5-02. Tapping a Secrets notification on a cold start opens the app without opening the secret
-
-- P2, bug, size M
-- Where: `A/core/navigation DeepLinkResolver.kt:15-20`, `A/core/navigation NotificationTargets.kt:14`, `A/app MainActivity.kt:102`
-- Problem: `MainActivity.onCreate` resolves the link once, against the current access state. In a new process that state is `Unknown`, `owner` is then false, and an owner-only target (Secrets, Assistant) resolves to null. `PushDeepLinkSource` has already removed the extras, and nothing retries when `/v1/me` answers, so the link is lost.
-- Fix: keep an owner-only link pending while access is `Unknown` and resolve it on the first `Ready` state. M
-
 ## AND5-03. A new ordinary notification replaces the previous unread one
 
 - P2, bug, size S
@@ -90,14 +83,6 @@ source root and package directories are left out; every file name is unique in t
 - Where: `A/features/music/impl MiniPlayerViewModel.kt` (`send`)
 - Problem: the result of `player.send` is ignored. When the command fails, the button switches optimistically and then switches back after the next poll, with no message.
 - Fix: emit the failure as an event and show the app's usual notice. S
-
-## AND5-16. A restored activity may open its old notification link again
-
-- P3, bug, size S
-- Where: `A/app MainActivity.kt:102`
-- Problem: `onCreate` opens the link even when `savedInstanceState` is present. Removing the extras changes only the process's copy of the intent, so after Android kills and restores the process the original extras return and the old link replaces the screen the user was on.
-- Evidence: plausible. `IntentToken` is stored in preferences, so the old token still matches; the restore was not run on a device.
-- Fix: open the link in `onCreate` only when `savedInstanceState` is null, once pending links from AND5-02 are saved. S
 
 ## AND5-18. The ABI check passes for an APK with no native libraries
 

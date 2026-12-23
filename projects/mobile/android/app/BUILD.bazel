@@ -182,6 +182,7 @@ home_android_local_test(
         "dev.proflyder.home.ChatAttachMenuTest",
         "dev.proflyder.home.FabStyleScreenshotTest",
         "dev.proflyder.home.ChromeInsetsTest",
+        "dev.proflyder.home.PendingLinksTest",
         "dev.proflyder.home.ScreenInsetsScreenshotTest",
         "dev.proflyder.home.HomeFabActivityTest",
         "dev.proflyder.home.KeyScreensScreenshotTest",
