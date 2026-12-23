@@ -76,9 +76,18 @@ class ScreenInsetsScreenshotTest(private val screen: InsetScreen) {
         idle(activity)
         confirmScreenLock(activity)
         settle(activity)
+        awaitContent(activity)
         screenView(activity).verticalList()?.let { seed(it, activity) }
         settle(activity)
         return activity
+    }
+
+    private fun awaitContent(activity: MainActivity) {
+        val deadline = System.nanoTime() + CONTENT_TIMEOUT_NANOS
+        while (contentTop(screenView(activity)) == Int.MAX_VALUE && System.nanoTime() < deadline) {
+            Thread.sleep(CONTENT_POLL_MILLIS)
+            settle(activity)
+        }
     }
 
     private fun confirmScreenLock(activity: MainActivity) {
@@ -211,5 +220,7 @@ private const val LIGHT = "w411dp-h891dp-notnight-xxhdpi"
 private const val WIDTH_DP = 411
 private const val HEIGHT_DP = 891
 private const val SETTLE_PASSES = 3
+private const val CONTENT_TIMEOUT_NANOS = 10_000_000_000L
+private const val CONTENT_POLL_MILLIS = 20L
 private const val PNG_QUALITY = 100
 private val DAYS = listOf("Today", "Yesterday", "November 22", "November 21")
