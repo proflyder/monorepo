@@ -42,7 +42,7 @@ ru_puriso2-medium}`. The alarm keeps the ESPHome endpoint
 
 Set the pipeline back to `tts_language: ru_RU`, `tts_voice:
 ru_RU-irina-medium`, set `PIPER_VOICE=ru_RU-irina-medium` in the private values
-and restart Piper. In `alarm_announce` remove the new `language/options` or set
+and restart Piper. In `schedule_announce` remove the new `language/options` or set
 Irina with `ru_RU` explicitly, then reload scripts. Keep the Irina weights.
 Check a local intent through TTS and the satellite's final state.
 

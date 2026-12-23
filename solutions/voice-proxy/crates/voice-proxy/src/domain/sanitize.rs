@@ -37,7 +37,8 @@ struct Patterns {
     md_link: Regex,
     bare_url: Regex,
     md_line_prefix: Regex,
-    md_marks: Regex,
+    numbered_line: Regex,
+    code_marks: Regex,
     empty_parens: Regex,
     run_of_space: Regex,
     truncated_link: Regex,
@@ -60,10 +61,10 @@ impl Patterns {
             citation: citation.expect("static regex"),
             md_link: Regex::new(r"\[([^\]]+)\]\(https?://[^)]+\)").expect("static regex"),
             bare_url: Regex::new(&format!("https?://{not_space}+")).expect("static regex"),
-            md_line_prefix: multi(format!(
-                r"^{space}*(?:#{{1,6}}{space}*|[-*+]{space}+|\d+[.)]{space}+)"
-            )),
-            md_marks: Regex::new(r"[*_`~]+").expect("static regex"),
+            md_line_prefix: multi(format!(r"^{space}*(?:#{{1,6}}{space}*|[-*+]{space}+)")),
+            numbered_line: Regex::new(&format!(r"^{space}*\d{{1,2}}[.)]{space}+"))
+                .expect("static regex"),
+            code_marks: Regex::new(r"[`~]+").expect("static regex"),
             empty_parens: Regex::new(&format!(r"\({space}*\)")).expect("static regex"),
             run_of_space: Regex::new(&format!("{space}+")).expect("static regex"),
             truncated_link: Regex::new(r"\[[^\]]*$|\[[^\]]+\]\([^)]*$").expect("static regex"),
@@ -91,11 +92,58 @@ pub fn sanitize_text(text: &str) -> String {
         let text = p.md_link.replace_all(&text, "$1");
         let text = p.bare_url.replace_all(&text, "");
         let text = p.md_line_prefix.replace_all(&text, "");
-        let text = p.md_marks.replace_all(&text, "");
+        let text = strip_list_numbers(&text, &p.numbered_line);
+        let text = p.code_marks.replace_all(&text, "");
+        let text = strip_emphasis(&text);
         let text = p.empty_parens.replace_all(&text, "");
         let text = p.run_of_space.replace_all(&text, " ");
         trim_space(&text).to_owned()
     })
+}
+
+fn strip_list_numbers(text: &str, numbered: &Regex) -> String {
+    let lines: Vec<(&str, usize)> = text
+        .split('\n')
+        .filter(|line| !trim_space(line).is_empty())
+        .map(|line| (line, numbered.find(line).map_or(0, |found| found.end())))
+        .collect();
+    let in_list = |index: usize| lines.get(index).is_some_and(|(_, prefix)| *prefix > 0);
+    lines
+        .iter()
+        .enumerate()
+        .map(|(index, (line, prefix))| {
+            if in_list(index + 1) || index.checked_sub(1).is_some_and(in_list) {
+                &line[*prefix..]
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn strip_emphasis(text: &str) -> String {
+    let is_mark = |r: char| r == '*' || r == '_';
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(is_mark) {
+        let (before, marked) = rest.split_at(start);
+        let after = marked.trim_start_matches(is_mark);
+        let marks = &marked[..marked.len() - after.len()];
+        out.push_str(before);
+        let previous = out.chars().next_back();
+        let next = after.chars().next();
+        let inside_word = marks.len() == 1
+            && previous.is_some_and(|r| r.is_alphanumeric() || r == ')')
+            && next.is_some_and(|r| r.is_alphanumeric() || r == '(');
+        let standalone = previous.is_some_and(is_space) && next.is_some_and(is_space);
+        if inside_word || standalone {
+            out.push_str(marks);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 pub fn sanitize_chat_payload(payload: &mut serde_json::Value) {
@@ -200,6 +248,7 @@ fn boundary_end(text: &str) -> usize {
                 index += 1;
             }
             '.' | '!' | '?' | '…' => {
+                let number = is_line_number(&text[end..index]);
                 while index < text.len() {
                     let next = text[index..].chars().next().expect("in-bounds char");
                     if !matches!(next, '.' | '!' | '?' | '…') {
@@ -209,7 +258,7 @@ fn boundary_end(text: &str) -> usize {
                 }
                 if index < text.len() {
                     let next = text[index..].chars().next().expect("in-bounds char");
-                    if is_space(next) && brackets == 0 && parens == 0 {
+                    if is_space(next) && brackets == 0 && parens == 0 && !number {
                         end = index;
                     }
                 }
@@ -218,6 +267,12 @@ fn boundary_end(text: &str) -> usize {
         }
     }
     end
+}
+
+fn is_line_number(text: &str) -> bool {
+    let line = text.rsplit('\n').next().unwrap_or(text);
+    let line = trim_space(line);
+    !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn url_scheme_len(text: &str) -> Option<usize> {
@@ -340,6 +395,48 @@ mod tests {
         assert_eq!(sanitize_text("пустые () скобки"), "пустые скобки");
         assert_eq!(sanitize_text("  много\t\n пробелов  "), "много пробелов");
         assert_eq!(sanitize_text(""), "");
+    }
+
+    #[test]
+    fn numbers_that_carry_meaning_are_spoken() {
+        for text in [
+            "1945. Война закончилась в мае.",
+            "7. Столько будет в сумме.",
+            "Ответ такой.\n7. Столько будет в сумме.",
+        ] {
+            assert_eq!(sanitize_text(text), collapse_space(text));
+            let mut sanitizer = StreamingSanitizer::new();
+            let mut out = String::new();
+            for ch in text.chars() {
+                out.push_str(&sanitizer.feed(&ch.to_string(), false).expect("feed"));
+            }
+            out.push_str(&sanitizer.feed("", true).expect("final"));
+            assert_eq!(out, collapse_space(text));
+        }
+        assert_eq!(
+            sanitize_text("Купи:\n1. Молоко\n2) Хлеб\n\n3. Сыр"),
+            "Купи: Молоко Хлеб Сыр"
+        );
+    }
+
+    #[test]
+    fn a_line_number_is_not_a_sentence_of_its_own() {
+        let mut sanitizer = StreamingSanitizer::new();
+        assert_eq!(sanitizer.feed("1945. Война", false).expect("feed"), "");
+    }
+
+    #[test]
+    fn only_emphasis_marks_are_removed() {
+        assert_eq!(sanitize_text("2*3=6"), "2*3=6");
+        assert_eq!(sanitize_text("2 * 3 = 6"), "2 * 3 = 6");
+        assert_eq!(sanitize_text("2*(3+1)=8"), "2*(3+1)=8");
+        assert_eq!(sanitize_text("файл my_file"), "файл my_file");
+        assert_eq!(
+            sanitize_text("*курсив* и _тоже_, **да**."),
+            "курсив и тоже, да."
+        );
+        assert_eq!(sanitize_text("***всё***: __вот__"), "всё: вот");
+        assert_eq!(sanitize_text("**Важно."), "Важно.");
     }
 
     #[test]

@@ -9,6 +9,15 @@ use crate::domain::clock::Clock;
 use crate::domain::profile::{Profile, map_state};
 use crate::domain::sanitize::ends_with_question;
 
+pub const CONVERSATION_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Call {
+    Done,
+    Unknown,
+    Refused,
+}
+
 pub struct HaAccess {
     base_url: String,
     timeout: Duration,
@@ -34,6 +43,11 @@ impl HaAccess {
             token,
             cache: Mutex::new(None),
         }
+    }
+
+    #[must_use]
+    pub fn with_timeout(&self, timeout: Duration) -> Self {
+        Self::new(&self.base_url, timeout, Arc::clone(&self.token))
     }
 
     fn client(&self) -> Option<Client> {
@@ -79,11 +93,15 @@ impl HaAccess {
         domain: &str,
         service: &str,
         data: Map<String, Value>,
-    ) -> bool {
+    ) -> Call {
         let Some(client) = self.client() else {
-            return false;
+            return Call::Refused;
         };
-        client.call_service(domain, service, data).await.is_ok()
+        match client.call_service(domain, service, data).await {
+            Ok(()) => Call::Done,
+            Err(error) if error.may_have_been_received() => Call::Unknown,
+            Err(_) => Call::Refused,
+        }
     }
 
     pub async fn call_script(&self, script: &str, variables: Map<String, Value>) -> bool {
@@ -161,6 +179,7 @@ impl ProfileReader {
 #[derive(Debug, Clone)]
 pub struct HaAnnouncer {
     access: Arc<HaAccess>,
+    conversations: Arc<HaAccess>,
     script: String,
     satellite: String,
 }
@@ -172,18 +191,26 @@ impl HaAnnouncer {
         script: impl Into<String>,
         satellite: impl Into<String>,
     ) -> Self {
+        let conversations = Arc::new(access.with_timeout(CONVERSATION_TIMEOUT));
         Self {
             access,
+            conversations,
             script: script.into(),
             satellite: satellite.into(),
         }
+    }
+
+    #[must_use]
+    pub fn with_conversation_timeout(mut self, timeout: Duration) -> Self {
+        self.conversations = Arc::new(self.access.with_timeout(timeout));
+        self
     }
 
     pub async fn announce(&self, text: &str) -> (bool, bool) {
         if text.is_empty() {
             return (false, false);
         }
-        if ends_with_question(text) && self.start_conversation(text).await {
+        if ends_with_question(text) && self.start_conversation(text).await != Call::Refused {
             return (true, true);
         }
         (self.via_script(text).await, false)
@@ -199,9 +226,9 @@ impl HaAnnouncer {
         self.access.call_script(&self.script, variables).await
     }
 
-    pub async fn start_conversation(&self, text: &str) -> bool {
+    pub async fn start_conversation(&self, text: &str) -> Call {
         if self.satellite.is_empty() {
-            return false;
+            return Call::Refused;
         }
         let data = json!({
             "entity_id": self.satellite,
@@ -209,9 +236,9 @@ impl HaAnnouncer {
             "preannounce": false,
         });
         let Some(object) = data.as_object().cloned() else {
-            return false;
+            return Call::Refused;
         };
-        self.access
+        self.conversations
             .call_service("assist_satellite", "start_conversation", object)
             .await
     }
@@ -326,6 +353,55 @@ mod tests {
         assert_eq!(calls[1].1["entity_id"], "assist.satellite");
         assert_eq!(calls[1].1["start_message"], "Продолжить?");
         assert_eq!(calls[1].1["preannounce"], false);
+    }
+
+    async fn ask_with_a_slow_satellite(
+        speech: Duration,
+        conversation_timeout: Option<Duration>,
+    ) -> ((bool, bool), usize) {
+        let calls = Calls::default();
+        let app = Router::new()
+            .route("/api/services/script/turn_on", post(service))
+            .route(
+                "/api/services/assist_satellite/start_conversation",
+                post(move || async move {
+                    tokio::time::sleep(speech).await;
+                    StatusCode::OK
+                }),
+            )
+            .with_state(calls.clone());
+        let base = serve(app).await;
+        let access = Arc::new(HaAccess::new(
+            &base,
+            Duration::from_millis(100),
+            Arc::new(|| "token".to_owned()),
+        ));
+        let mut announcer = HaAnnouncer::new(access, "script.announce", "assist.satellite");
+        if let Some(timeout) = conversation_timeout {
+            announcer = announcer.with_conversation_timeout(timeout);
+        }
+        let result = announcer.announce("Продолжить?").await;
+        let scripts = calls.0.lock().expect("lock").len();
+        (result, scripts)
+    }
+
+    #[tokio::test]
+    async fn a_question_longer_than_the_request_timeout_is_spoken_once() {
+        let speech = Duration::from_millis(400);
+        assert_eq!(
+            ask_with_a_slow_satellite(speech, None).await,
+            ((true, true), 0)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_question_with_an_unknown_outcome_is_not_repeated() {
+        let speech = Duration::from_secs(5);
+        let timeout = Some(Duration::from_millis(100));
+        assert_eq!(
+            ask_with_a_slow_satellite(speech, timeout).await,
+            ((true, true), 0)
+        );
     }
 
     #[tokio::test]
