@@ -55,13 +55,6 @@ Scope: `projects/home/**` except `projects/home/kubernetes/scheduler`, at `ec2d0
 - Evidence: confirmed by comparing each statement with the code. The VPN item is plausible: it relies on the masquerading described in the network docs.
 - Fix: correct each statement. S
 
-## INF1-21. Unused version pins and one-off migration scripts remain
-
-- P3, dead-code, size S
-- Where: `K/versions.sh:1-5`, `projects/home/proxmox/versions.sh:1-6`, `projects/home/proxmox/backup-before-install.py`, `projects/home/proxmox/test_backup.py`, `projects/home/proxmox/bootstrap-wifi-mapping.sh`
-- Problem: Nothing reads the K3S, HAOS, PVE, Matter and Music Assistant pins, nor the Terraform, provider, HAOS and Ubuntu pins of the Proxmox file. The latter repeat literals in `terraform/main.tf`, so an edit of the pin changes nothing. The two scripts are marked "unused in operation" in the README and have no caller except their test.
-- Fix: delete the unread pins and the scripts with their test. S
-
 ## INF1-22. The Flux variable test accepts variables that Flux does not provide
 
 - P3, tests, size S

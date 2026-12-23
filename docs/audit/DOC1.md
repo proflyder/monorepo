@@ -46,13 +46,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 - Problem: Three hand-written constant-time comparisons duplicate `home_secret::Token::ct_eq`, which uses `subtle`. These services keep the expected token as a plain string or bytes at that point, so they also lose the redacted `Debug` and the zeroing on drop. A change to token checks has to be made in four places.
 - Fix: Store the tokens as `home_secret::Token` and compare with `ct_eq`. Keep each service's own 401 body. S.
 
-## DOC1-08. The version manifest that STATE.md points to is partly unused and out of date
-
-- P3, dead-code, size S
-- Where: `projects/home/kubernetes/versions.sh:1`, `docs/STATE.md:42`, `docs/STATE.md:66`
-- Problem: `versions.sh` says Music Assistant `2.10.8` and Matter `9.2.0`; STATE.md says `2.10.9` and `9.3.0`. Nothing reads `K3S_VERSION`, `HAOS_VERSION`, `PVE_VERSION`, `MATTER_ADDON_VERSION`, `MUSIC_ASSISTANT_ADDON_VERSION` or the `VOICE_PROXY_IMAGE` digest from this file, so no check notices the drift. A second `HAOS_VERSION` is in `projects/home/proxmox/versions.sh`.
-- Fix: Delete the six variables from the Kubernetes file and keep these versions only in STATE.md. S.
-
 ## DOC1-09. The merge documentation still describes promotion of PR artifacts
 
 - P3, docs, size S
