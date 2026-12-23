@@ -1,6 +1,7 @@
-use super::plan::{self, ChangeLog, Monitor, Rect, Status};
+use super::plan::{self, Monitor, Rect, Status};
 use super::{DesktopHost, gpu};
 use crate::engine::{Engine, ViewId};
+use crate::logfile::ChangeLog;
 use crate::pacing::{Cadence, FrameMeter};
 use crate::render::{pick_format, surface_usage};
 use crate::stage::Viewport;

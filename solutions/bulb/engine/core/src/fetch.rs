@@ -2,8 +2,9 @@ use crate::config::Config;
 use crate::geo::{Cached, Location};
 use crate::hud::data::Snapshot;
 use crate::hud::format::{Link, POLL_SECS};
+use crate::logfile::ChangeLog;
 use std::fmt::Write;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -133,7 +134,7 @@ pub fn agent() -> ureq::Agent {
 #[derive(Clone)]
 pub struct Shared {
     link: Arc<Mutex<Link>>,
-    generation: Arc<AtomicU64>,
+    failures: Arc<Mutex<ChangeLog>>,
 }
 
 impl Shared {
@@ -144,7 +145,7 @@ impl Shared {
                 configured,
                 ..Link::default()
             })),
-            generation: Arc::new(AtomicU64::new(0)),
+            failures: Arc::default(),
         }
     }
 
@@ -153,12 +154,25 @@ impl Shared {
         self.link.lock().map(|l| l.clone()).unwrap_or_default()
     }
 
-    #[must_use]
-    pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::Acquire)
+    fn news(&self, result: &anyhow::Result<Snapshot>) -> Option<String> {
+        let failed = self.link().failed;
+        let mut failures = self.failures.lock().ok()?;
+        match result {
+            Err(e) => {
+                let line = format!("HUD poll: {e:#}");
+                failures.fresh(&line).then_some(line)
+            }
+            Ok(_) => {
+                *failures = ChangeLog::default();
+                failed.then(|| "HUD poll: recovered".to_owned())
+            }
+        }
     }
 
     pub fn record(&self, result: anyhow::Result<Snapshot>, at: f64) {
+        if let Some(line) = self.news(&result) {
+            crate::logfile::info(&line);
+        }
         if let Ok(mut link) = self.link.lock() {
             match result {
                 Ok(data) => {
@@ -169,14 +183,12 @@ impl Shared {
                 Err(_) => link.failed = true,
             }
         }
-        self.generation.fetch_add(1, Ordering::AcqRel);
     }
 }
 
 pub struct Poller {
     pub shared: Shared,
     stop: Arc<AtomicBool>,
-    paused: Arc<AtomicBool>,
 }
 
 impl Poller {
@@ -187,9 +199,8 @@ impl Poller {
         let configured = url.is_some() && !token.is_empty();
         let shared = Shared::new(configured);
         let stop = Arc::new(AtomicBool::new(false));
-        let paused = Arc::new(AtomicBool::new(false));
         if configured && wanted(config) {
-            let (s, st, p) = (shared.clone(), stop.clone(), paused.clone());
+            let (s, st) = (shared.clone(), stop.clone());
             let config = config.clone();
             std::thread::Builder::new()
                 .name("bulb-hud".into())
@@ -197,17 +208,8 @@ impl Poller {
                     let mut location = Location::default();
                     let agent = agent();
                     while !st.load(Ordering::Relaxed) {
-                        let running = !p.load(Ordering::Relaxed);
-                        let url = running
-                            .then(|| {
-                                poll_endpoint(
-                                    &config,
-                                    &mut location,
-                                    unix_now(),
-                                    crate::geo::locate,
-                                )
-                            })
-                            .flatten();
+                        let url =
+                            poll_endpoint(&config, &mut location, unix_now(), crate::geo::locate);
                         if let Some(url) = url {
                             s.record(fetch_once(&agent, &url, &token), unix_now());
                         }
@@ -221,15 +223,7 @@ impl Poller {
                 })
                 .ok();
         }
-        Self {
-            shared,
-            stop,
-            paused,
-        }
-    }
-
-    pub fn set_paused(&self, paused: bool) {
-        self.paused.store(paused, Ordering::Relaxed);
+        Self { shared, stop }
     }
 }
 
@@ -346,9 +340,28 @@ mod tests {
         let link = shared.link();
         assert_eq!(link.ok_at, Some(5.));
         assert!(!link.failed);
-        assert_eq!(shared.generation(), 1);
         shared.record(Err(anyhow::anyhow!("x")), 6.);
         let link = shared.link();
         assert!(link.failed && link.data.is_some());
+    }
+
+    #[test]
+    fn a_failing_poll_is_reported_once_per_error_and_once_on_recovery() {
+        let shared = Shared::new(true);
+        let healthy = || Snapshot::parse(include_bytes!("../testdata/hud-healthy.json"));
+        let poll = |result: anyhow::Result<Snapshot>| {
+            let line = shared.news(&result);
+            shared.record(result, 1.);
+            line
+        };
+        assert_eq!(poll(healthy()), None);
+        let failure = |text: &'static str| Err(anyhow::anyhow!(text));
+        let first = shared.news(&failure("http status: 401"));
+        assert_eq!(first.as_deref(), Some("HUD poll: http status: 401"));
+        shared.record(failure("http status: 401"), 2.);
+        assert_eq!(poll(failure("http status: 401")), None);
+        assert!(poll(failure("timeout: global")).is_some());
+        assert_eq!(poll(healthy()).as_deref(), Some("HUD poll: recovered"));
+        assert_eq!(poll(healthy()), None);
     }
 }

@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths are relative to `solutions/bulb/` unless they start with another top-level directory.
 
-## APP1-14. HUD connection errors are never written to the log
-
-- P3, bug, size S
-- Where: `engine/core/src/fetch.rs:163`
-- Problem: `record` replaces the error with `failed = true`. A wrong token, a TLS error, a changed response format and a dead server all look like "link lost", and the log has nothing to tell them apart. `media/station.rs` logs the same kind of failure.
-- Fix: log the first error and each change through the existing `ChangeLog` pattern, without the URL query. S
-
 ## APP1-15. Three Bazel tests never run in CI, and GPU tests pass without testing anything
 
 - P3, tests, size M

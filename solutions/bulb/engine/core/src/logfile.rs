@@ -126,9 +126,33 @@ pub fn say(message: &str) {
     write("INFO", message);
 }
 
+#[derive(Debug, Default)]
+pub struct ChangeLog {
+    last: Option<String>,
+}
+
+impl ChangeLog {
+    pub fn fresh(&mut self, line: &str) -> bool {
+        if self.last.as_deref() == Some(line) {
+            return false;
+        }
+        self.last = Some(line.to_owned());
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_line_is_logged_once() {
+        let mut log = ChangeLog::default();
+        assert!(log.fresh("wallpaper on 1 screen(s)"));
+        assert!(!log.fresh("wallpaper on 1 screen(s)"));
+        assert!(log.fresh("wallpaper on 2 screen(s)"));
+        assert!(log.fresh("wallpaper on 1 screen(s)"));
+    }
 
     #[test]
     fn line_has_level_pid_and_indented_continuation() {
