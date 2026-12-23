@@ -17,4 +17,4 @@ Base: `develop` at `ec2d00fc`. Short paths: `sched/` = `solutions/scheduler/crat
 - P3, workaround, size S
 - Where: `k8s/manifests/control.yaml`
 - Problem: ha-control no longer reads `CONTROL_TOKEN`, but images built before that change do not start without it, and manifests reach the cluster before new images.
-- Fix: Once the new image is pinned, remove `CONTROL_TOKEN_FILE` and the `token` key from the manifest. S.
+- Fix: Once the new image is pinned, remove `CONTROL_TOKEN_FILE` and the `token` key from the manifest, and the entry in `ENV_KEPT_FOR_PINNED_IMAGE` (`platform/quality/test_static.py`). S.
