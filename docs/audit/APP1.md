@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths are relative to `solutions/bulb/` unless they start with another top-level directory.
 
-## APP1-02. Scene motion becomes choppy and then stops after hours of uptime because phases and time are `f32`
-
-- P2, bug, size M
-- Where: `src/lib.rs:289`, `src/lib.rs:291`, `src/lib.rs:296`, `src/lib.rs:106`, `engine/core/src/engine.rs:291`, `src/ffi.rs:265`, `web/engine.js:153`
-- Problem: flow phases `current[7]` and `current[12]` grow without wrapping, and every step adds a small `f32` increment. Once the increment is below half the spacing of `f32` values at that phase, the addition does nothing. Scene time has the same problem: `t * 100 - tick` loses the fraction between ticks. A wallpaper process runs for days, so the drop stops moving when no music plays and moves in jumps when it does.
-- Fix: keep phases and time in `f64` inside `Scene`, pass the tick fraction to `sample` instead of absolute seconds, and wrap phases before writing the snapshot. The shaders use several frequencies of `t`, so wrap at a common period or accumulate one phase per frequency. Add a test that starts from a large tick. M
-
 ## APP1-03. macOS system audio is started once and never recovers from a failure
 
 - P2, bug, size M

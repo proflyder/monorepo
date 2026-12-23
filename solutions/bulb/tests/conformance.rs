@@ -75,9 +75,7 @@ fn scene_rows(ops: &[Op]) -> Vec<Vec<f32>> {
         }
         tick += 1;
         if tick.is_multiple_of(EVERY) {
-            rows.push(row(
-                &scene.sample((u64::from(tick) * 10_000) as f32 * 1e-6, 1.)
-            ));
+            rows.push(row(&scene.sample(f64::from(tick) * 0.01, 1.)));
         }
     }
     rows

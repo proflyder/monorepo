@@ -38,7 +38,7 @@ fn independent_views_skip_frames() {
         let v = bulb::fixture(i);
         s.push(v);
         other.push(v);
-        let t = i as f32 / 100.;
+        let t = f64::from(i) / 100.;
         let a = s.sample(t, 16. / 9.);
         assert!(a.iter().all(|v| v.is_finite()));
         if i % 7 != 0 {
@@ -94,12 +94,12 @@ fn level_curve_is_bounded_and_interpolated() {
     let v = [0.8, 0.5, 0.3, 1., 0.5, 0.5, 0., 0., 0., 0.];
     let mut tick = 0;
     for gain in [1., 0.5, 0.25, 0., 1.] {
-        let mut last = s.sample(tick as f32 * 0.01, 1.)[2];
+        let mut last = s.sample(f64::from(tick) * 0.01, 1.)[2];
         for _ in 0..500 {
             tick += 1;
             s.push_level(v, gain);
-            let current = s.sample(tick as f32 * 0.01, 1.)[2];
-            let half = s.sample((tick as f32 - 0.5) * 0.01, 1.)[2];
+            let current = s.sample(f64::from(tick) * 0.01, 1.)[2];
+            let half = s.sample((f64::from(tick) - 0.5) * 0.01, 1.)[2];
             assert!((0.01..=1.0).contains(&current));
             assert!((current - last).abs() < 0.080);
             assert!((half - (last + current) * 0.5).abs() < 0.0001);

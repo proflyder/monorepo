@@ -288,9 +288,9 @@ impl Engine {
         self.feed.live_ticks
     }
 
-    fn scene_time(&self, now: f64) -> f32 {
-        let fraction = self.clock.fraction(now);
-        ((self.ticks.max(1) - 1) as f32 + fraction) * 0.01
+    fn scene_time(&self, now: f64) -> f64 {
+        let fraction = f64::from(self.clock.fraction(now));
+        ((self.ticks.max(1) - 1) as f64 + fraction) * 0.01
     }
 
     #[must_use]

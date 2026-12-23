@@ -221,10 +221,13 @@ impl Ambient {
         let phase = (self.seed % 360) as f32 / 360. * TAU;
         let section = 0.2 + (self.seed % 4) as f32 / 3. * 0.8;
         let tone = 0.3 + (self.seed / 4 % 360) as f32 / 360. * 0.4;
-        let seconds = tick as f32 / 100.;
+        let turn = |period: f32| {
+            let turns = f64::from(tick) / 100. / f64::from(period);
+            TAU * turns.fract() as f32
+        };
         let e = self.energy;
-        let band = |period: f32| sat(e * (0.6 + 0.4 * (TAU * seconds / period + phase).sin()));
-        let flux = sat((TAU * seconds / PERIODS[1] + phase).cos().abs() * e);
+        let band = |period: f32| sat(e * (0.6 + 0.4 * (turn(period) + phase).sin()));
+        let flux = sat((turn(PERIODS[1]) + phase).cos().abs() * e);
         let announce = if self.announced { 0. } else { section };
         self.announced = true;
         [

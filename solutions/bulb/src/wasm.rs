@@ -191,7 +191,7 @@ pub extern "C" fn gain() -> f32 {
     ENGINE.with(|e| e.borrow().scene.gain())
 }
 #[no_mangle]
-pub extern "C" fn sample(t: f32, aspect: f32, script: bool) -> u32 {
+pub extern "C" fn sample(t: f64, aspect: f32, script: bool) -> u32 {
     ENGINE.with(|e| {
         let mut s = e.borrow_mut();
         s.uniforms = if script {

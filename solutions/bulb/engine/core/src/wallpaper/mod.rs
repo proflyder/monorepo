@@ -59,7 +59,7 @@ impl Signal {
 pub struct FrameContext<'a> {
     pub viewport: Viewport,
     pub now: f64,
-    pub scene_time: f32,
+    pub scene_time: f64,
     pub signal: &'a Signal,
     pub progress: Option<f32>,
 }

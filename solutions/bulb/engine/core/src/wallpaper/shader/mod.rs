@@ -39,7 +39,7 @@ pub fn shader_uniform(frame: &FrameContext, accent: [f32; 3]) -> ShaderUniform {
             s.beat,
             if s.live { 1. } else { 0. },
             frame.progress.map_or(-1., |p| p.clamp(0., 1.)),
-            frame.scene_time,
+            frame.scene_time as f32,
         ],
         accent: [accent[0], accent[1], accent[2], 1.],
         bands,
