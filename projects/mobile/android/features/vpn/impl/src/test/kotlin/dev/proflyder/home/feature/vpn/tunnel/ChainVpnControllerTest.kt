@@ -14,10 +14,12 @@ import dev.proflyder.home.feature.vpn.VpnConnectProblem
 import dev.proflyder.home.feature.vpn.VpnConnection
 import dev.proflyder.home.feature.vpn.VpnSamples
 import dev.proflyder.home.feature.vpn.transport.VpnTransportChain
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -100,6 +102,49 @@ class ChainVpnControllerTest {
         assertEquals(VpnConnection.Disconnected, vpn.connection.value)
         assertEquals(1, silent.requests.size)
         assertEquals(1, silent.downs)
+    }
+
+    @Test
+    fun aDisconnectWhileTheTunnelStartsTakesItDown() = runTest {
+        val slow = FakeTransport("primary", order = 0, handshake = Handshake.ANSWERS)
+        slow.starting = CompletableDeferred()
+        val vpn = controller(backgroundScope, listOf(slow), profileWith("primary"))
+        vpn.connect()
+        runCurrent()
+        assertEquals(1, slow.requests.size)
+        vpn.disconnect()
+        runCurrent()
+        assertEquals(1, slow.downs)
+        assertEquals(VpnConnection.Disconnected, vpn.connection.value)
+    }
+
+    @Test
+    fun aTunnelDroppedByTheSystemIsReportedAndCanStartAgain() = runTest {
+        val primary = FakeTransport("primary", order = 0, handshake = Handshake.ANSWERS)
+        val vpn = controller(backgroundScope, listOf(primary), profileWith("primary"))
+        vpn.connect()
+        runCurrent()
+        primary.dropBySystem()
+        runCurrent()
+        assertEquals(VpnConnection.Disconnected, vpn.connection.value)
+        vpn.connect()
+        runCurrent()
+        assertEquals(2, primary.requests.size)
+    }
+
+    @Test
+    fun aLaunchSettlesOnConnectionOnFailureAndWhenAlreadyConnected() = runTest {
+        val primary = FakeTransport("primary", order = 0, handshake = Handshake.ANSWERS)
+        val vpn = controller(backgroundScope, listOf(primary), profileWith("primary"))
+        vpn.launchAndSettle(ConnectOrigin.USER)
+        assertEquals(VpnConnection.Connected(primary.info, FakeClock.wallMillis(), verified = true), vpn.connection.value)
+        vpn.launchAndSettle(ConnectOrigin.USER)
+        assertEquals(1, primary.requests.size)
+
+        val noProfile = controller(backgroundScope, listOf(primary), FakeProfiles(null))
+        noProfile.launchAndSettle(ConnectOrigin.USER)
+        assertEquals(VpnConnection.Failed(VpnConnectProblem.NO_PROFILE), noProfile.connection.value)
+        assertEquals(0L, currentTime)
     }
 
     @Test

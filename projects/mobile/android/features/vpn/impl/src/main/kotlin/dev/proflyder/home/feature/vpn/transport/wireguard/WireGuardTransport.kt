@@ -10,6 +10,7 @@ import dev.proflyder.home.core.runtime.IoDispatcher
 import dev.proflyder.home.core.runtime.tickerFlow
 import dev.proflyder.home.feature.vpn.VpnTraffic
 import dev.proflyder.home.feature.vpn.VpnTransportInfo
+import dev.proflyder.home.feature.vpn.data.StoredKey
 import dev.proflyder.home.feature.vpn.data.VpnKeyVault
 import dev.proflyder.home.feature.vpn.impl.R
 import dev.proflyder.home.feature.vpn.transport.TransportStatus
@@ -25,7 +26,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -46,7 +46,7 @@ internal class WireGuardTransport(
     private val backend: GoBackend by lazy { GoBackend(context.applicationContext) }
     private val stats: WireGuardStatsSource = GoBackendUapi { backend }
     private val tunnel = HomeTunnel()
-    private val running = MutableStateFlow(false)
+    private val running = tunnel.running
 
     override val info = VpnTransportInfo(ID, R.string.vpn_protocol_wireguard, external = false)
 
@@ -54,7 +54,7 @@ internal class WireGuardTransport(
 
     override val needsSystemPermission: Boolean = true
 
-    override val handshakeTimeout: Duration = HANDSHAKE_TIMEOUT
+    override val handshakeTimeout: Duration get() = HANDSHAKE_TIMEOUT + keys.peerSyncRemaining()
 
     override val status: Flow<TransportStatus> = running
         .flatMapLatest { up -> statusWhile(up) }
@@ -79,7 +79,7 @@ internal class WireGuardTransport(
 
     private suspend fun start(request: TunnelRequest): Boolean {
         val settings = WireGuardSettings.of(request.settings) ?: return false
-        val key = keys.keyPair().privateKey.toBase64()
+        val key = (keys.stored() as? StoredKey.Ready)?.pair?.privateKey?.toBase64() ?: return false
         val text = WireGuardConfigText.render(settings, key, request.route, request.atHome)
         return suspendRunCatching { backend.setState(tunnel, Tunnel.State.UP, Config.parse(text.byteInputStream())) }
             .onSuccess { running.value = true }
@@ -106,15 +106,8 @@ internal class WireGuardTransport(
         false -> flowOf(null)
     }
 
-    private class HomeTunnel : Tunnel {
-        override fun getName(): String = NAME
-
-        override fun onStateChange(newState: Tunnel.State) = Unit
-    }
-
     companion object {
         val ID = VpnProtocolId("wireguard")
-        private const val NAME = "home"
         private val HANDSHAKE_TIMEOUT = 10.seconds
         private val HANDSHAKE_POLL = 500.milliseconds
         private val TRAFFIC_TICK = 1.seconds

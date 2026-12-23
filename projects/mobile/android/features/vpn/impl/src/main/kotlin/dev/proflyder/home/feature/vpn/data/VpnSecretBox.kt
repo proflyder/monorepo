@@ -7,13 +7,17 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 
 @SingleIn(AppScope::class)
-@Inject
-internal class VpnSecretBox {
-    val cipher: TokenCipher by lazy { KeystoreTokenCipher(ALIAS) }
+internal class VpnSecretBox(create: () -> TokenCipher) {
+    @Inject
+    constructor() : this({ KeystoreTokenCipher(ALIAS) })
+
+    val cipher: TokenCipher by lazy(create)
 
     fun seal(plaintext: String): String = cipher.encrypt(plaintext)
 
     fun open(sealed: String?): String? = sealed?.let(cipher::decrypt)
+
+    fun lost(sealed: String): Boolean = cipher.isUndecryptable(sealed)
 
     private companion object {
         const val ALIAS = "dev.proflyder.home.vpn.secrets.v1"

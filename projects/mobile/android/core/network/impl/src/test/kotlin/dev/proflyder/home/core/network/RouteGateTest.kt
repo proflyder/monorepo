@@ -13,7 +13,7 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RouteGateTest {
-    private class Condition(initial: Boolean) : RouteCondition {
+    private class Condition(initial: Boolean, override val tunnel: Boolean = false) : RouteCondition {
         override val ready = MutableStateFlow(initial)
     }
 
@@ -28,6 +28,18 @@ class RouteGateTest {
         runCurrent()
         assertTrue(waiting.isCompleted)
         assertEquals(0L, currentTime)
+    }
+
+    @Test
+    fun aCallOutsideTheTunnelWaitsForTheNetworkButNotForTheTunnel() = runTest {
+        val network = Condition(false)
+        val gate = ConditionRouteGate(setOf(network, Condition(false, tunnel = true)))
+        val waiting = async { gate.awaitOutsideTunnel() }
+        runCurrent()
+        assertFalse(waiting.isCompleted)
+        network.ready.value = true
+        runCurrent()
+        assertTrue(waiting.isCompleted)
     }
 
     @Test

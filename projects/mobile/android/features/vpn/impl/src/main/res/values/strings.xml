@@ -73,6 +73,7 @@
     <string name="vpn_problem_limit">The VPN device limit is reached.</string>
     <string name="vpn_problem_unavailable">VPN is not configured on the server.</string>
     <string name="vpn_problem_server">Server error.</string>
+    <string name="vpn_problem_key">The phone could not read or save its VPN key. Try again.</string>
     <string name="vpn_reissue">Reissue</string>
     <string name="vpn_forget">Forget device</string>
     <string name="vpn_reissued">Profile reissued</string>

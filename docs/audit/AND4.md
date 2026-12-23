@@ -5,56 +5,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 Paths are relative to `projects/mobile/android/` unless they start at the
 repository root. `K` stands for `src/main/kotlin/dev/proflyder/home/feature`.
 
-## AND4-01. When Android stops the WireGuard service, the app keeps showing "Connected" and never reconnects
-
-- P2, bug, size S
-- Where: `features/vpn/impl/K/vpn/transport/wireguard/WireGuardTransport.kt:94`, `features/vpn/impl/K/vpn/transport/wireguard/WireGuardTransport.kt:109`, `features/vpn/impl/K/vpn/tunnel/ChainVpnController.kt:205`
-- Problem: Turning the VPN off in system settings, or starting another VPN app, destroys the `VpnService`. The library reports this through `Tunnel.onStateChange(DOWN)`, but `HomeTunnel.onStateChange` is `Unit`, `running` changes only in our own `up()`/`down()`, and the status flow stops polling after the first handshake. The screen, tile, toolbar and foreground notification then stay "Connected", and auto-connect stays idle with `TUNNEL_ACTIVE` until the user toggles the VPN off and on.
-- Evidence: confirmed by reading, including the `GoBackend.VpnService.onDestroy` source of the pinned `tunnel:1.0.20230706`. The status flow has no other path to `Down`. Plausible extra trigger, not checked: `restart()` calls `down()` (asynchronous `stopSelf`) and then `up()` at once, so a late `onDestroy` could kill the new tunnel just as silently.
-- Fix: set `running.value = false` from `onStateChange(DOWN)`, and add a controller test where the transport goes down by itself. S.
-
-## AND4-02. The WireGuard private key is replaced before the server accepts it, so a failed reissue breaks the VPN permanently
-
-- P2, bug, size M
-- Where: `features/vpn/impl/K/vpn/data/RemoteVpnProfiles.kt:79`, `features/vpn/impl/K/vpn/data/RemoteVpnProfiles.kt:69`, `features/vpn/impl/K/vpn/data/VpnKeyVault.kt:21`, `features/vpn/impl/K/vpn/transport/wireguard/WireGuardTransport.kt:82`
-- Problem: "Reissue" calls `keys.rotate()`, which overwrites the stored key, and only then `api.register`. If the request fails, the old profile stays in DataStore next to a key the server does not know. After a process restart that profile is restored as `Ready`, `ensure()` returns it without registering, and every handshake fails, at home too, until the user presses "Reissue" again with the server reachable. `keyPair()` has the same effect: any `null` from decryption, including a transient Keystore error, silently creates a new unregistered key, although the README says transient errors keep the value.
-- Fix: register a candidate key and save it together with the profile in one DataStore edit after success; generate a key only when none is stored or it is permanently undecryptable; store the public key with the profile and re-register on a mismatch. M.
-
-## AND4-03. A disconnect while the tunnel is starting leaves the tunnel up and shows "Disconnected"
-
-- P2, bug, size S
-- Where: `features/vpn/impl/K/vpn/tunnel/ChainVpnController.kt:136`, `features/vpn/impl/K/vpn/tunnel/ChainVpnController.kt:164`, `features/vpn/impl/K/vpn/tunnel/ChainVpnController.kt:169`
-- Problem: `active` is assigned only after `transport.up()` returns. If the user taps "Disconnect" during `up()`, `cancelAndJoin` waits for the blocking `setState(UP)` to finish, `withContext` then throws cancellation, `active` is still null, and `stop()` skips `down()`. The phone keeps routing through a tunnel that the app reports as off, and "Connect" followed by "Disconnect" is needed to stop it. The window is the service start plus endpoint DNS, which the library retries for up to about 10 s.
-- Fix: record the active transport before calling `up()`, or call `down()` in a non-cancellable cleanup when `up()` is cancelled; add a fake whose `up()` suspends. S.
-
-## AND4-04. Connecting without a ready profile blocks every request of the app for up to 20 s, including the request for that profile
-
-- P2, bug, size M
-- Where: `features/vpn/impl/K/vpn/connect/AutoConnectCoordinator.kt:127`, `features/vpn/impl/K/vpn/connect/HomeRoute.kt:20`, `core/network/impl/src/main/kotlin/dev/proflyder/home/core/network/OutcomeCallAdapterFactory.kt:59`
-- Problem: `connectAndWait` sets the route to `CONNECTING` and waits for the `Connecting` state. Before that state the controller calls `profiles.ensure()`, whose HTTP call waits in `RouteGate` for the route to become `READY`, so the two wait for each other until the 20 s timeout. A toolbar connect after "Forget device", or after a failed profile request, therefore freezes all requests behind the "Connecting to home" banner. An immediate failure such as `NO_PROFILE` never passes through `Connecting` either, so it also holds the gate for the full 20 s.
-- Fix: exempt the VPN profile call from the VPN route condition, and end the wait on the result of the launched command instead of on observing `Connecting`. M.
-
-## AND4-05. A new WireGuard key is tried for 10 s, but the server applies it only within 30 s
-
-- P2, bug, size S
-- Where: `features/vpn/impl/K/vpn/presentation/VpnProfileActions.kt:19`, `features/vpn/impl/K/vpn/transport/wireguard/WireGuardTransport.kt:118`, `projects/home/proxmox/vpn/README.md:117`
-- Problem: "Reissue" reconnects immediately after the scheduler stores the key, but `wg-peer-sync` copies peers to the VPN server every 30 s. When the next sync is more than 10 s away, the handshake times out, the tunnel is dropped and the user sees "WireGuard did not answer" with an OpenConnect offer, although the profile is valid. A first registration followed at once by a connect has the same race.
-- Fix: allow a longer handshake timeout (above the sync period) for the first attempt with a newly registered key. S.
-
-## AND4-06. The phone never refreshes a saved VPN profile, so server-side changes do not reach it
-
-- P2, bug, size S
-- Where: `features/vpn/impl/K/vpn/data/RemoteVpnProfiles.kt:50`, `features/vpn/impl/K/vpn/data/VpnProfileSync.kt:21`, `solutions/scheduler/crates/scheduler/src/api/vpn.rs:184`
-- Problem: `VpnProfileSync` and every connect call `ensure()`, which returns the cached profile whenever it is `Ready`. A changed endpoint, server key, DNS or route list in the scheduler settings, or a peer deleted with its token, stays unknown to the phone. The VPN then stops working away from home until the user reissues the profile by hand.
-- Fix: on activation with the server reachable, register the existing key again in the background and replace the cached profile; keep the cached one on failure. S.
-
-## AND4-07. The fallback state shows a "Disconnect" button that connects
-
-- P2, bug, size S
-- Where: `features/vpn/impl/K/vpn/presentation/VpnFragment.kt:169`, `features/vpn/impl/K/vpn/presentation/VpnViewModel.kt:116`
-- Problem: For `FallbackRequired`, `toggleText` returns "Disconnect", but `toggle()` checks only `isActive`, which is false in that state, and calls `commands.connect()`. The user who wants to dismiss the failed attempt starts another 10 s attempt and returns to the same state. The VPN screen has no way to leave it.
-- Fix: decide the label and the action in one place, and send `disconnect()` for `FallbackRequired`. S.
-
 ## AND4-08. Biometric prompts crash on Android 9, and step-up also crashes on Android 10
 
 - P2, bug, size S
@@ -149,9 +99,9 @@ repository root. `K` stands for `src/main/kotlin/dev/proflyder/home/feature`.
 ## AND4-21. The riskiest code in the group has no behavioural tests
 
 - P3, tests, size M
-- Where: `features/connection/impl/BUILD.bazel`, `features/vpn/impl/src/test/kotlin/dev/proflyder/home/feature/vpn/AllVpnImplTests.kt`, `features/vpn/impl/src/test/kotlin/dev/proflyder/home/feature/vpn/Fakes.kt:153`
-- Problem: `connection/impl` has no test target at all, although it saves and removes the bearer token. In VPN, `RemoteVpnProfiles`, `VpnKeyVault`, `VpnCertificateStore`, `VpnViewModel` and `VpnStatusService` have no tests, and the fakes return at once, so they hide the ordering problems in AND4-03 and AND4-04.
-- Fix: add ViewModel and repository tests with a fake API and an in-memory DataStore, and fakes that can suspend. M.
+- Where: `features/connection/impl/BUILD.bazel`, `features/vpn/impl/src/test/kotlin/dev/proflyder/home/feature/vpn/AllVpnImplTests.kt`
+- Problem: `connection/impl` has no test target at all, although it saves and removes the bearer token. In VPN, `VpnCertificateStore` and `VpnStatusService` have no tests.
+- Fix: add tests with an in-memory DataStore. M.
 
 ## AND4-22. The Android README contradicts the code in four places
 

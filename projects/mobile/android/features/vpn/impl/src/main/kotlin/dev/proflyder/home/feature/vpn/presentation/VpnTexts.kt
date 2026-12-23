@@ -90,6 +90,7 @@ internal object VpnTexts {
         VpnProfileProblem.LIMIT -> R.string.vpn_problem_limit
         VpnProfileProblem.UNAVAILABLE -> R.string.vpn_problem_unavailable
         VpnProfileProblem.SERVER -> R.string.vpn_problem_server
+        VpnProfileProblem.KEY -> R.string.vpn_problem_key
     }
 
     private const val MILLIS_IN_SECOND = 1_000L

@@ -73,6 +73,7 @@
     <string name="vpn_problem_limit">Достигнут лимит устройств VPN.</string>
     <string name="vpn_problem_unavailable">VPN не настроен на сервере.</string>
     <string name="vpn_problem_server">Ошибка сервера.</string>
+    <string name="vpn_problem_key">Телефон не смог прочитать или сохранить ключ VPN. Попробуйте ещё раз.</string>
     <string name="vpn_reissue">Перевыпустить профиль</string>
     <string name="vpn_forget">Забыть устройство</string>
     <string name="vpn_reissued">Профиль перевыпущен</string>

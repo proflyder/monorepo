@@ -446,7 +446,7 @@ downloaded track library: music is the station's player, streamed state only.
 |---|---|---|---|---|---|
 | Server endpoints, timeouts | Firebase Remote Config cache | none | no | no | fetched again on start |
 | Access token | DataStore `home_prefs` `bearer_token_ciphertext` | AES-GCM, Keystore `dev.proflyder.home.connection.token.v1` | ciphertext rides in the file, the key does not; swept on start | no | enter it again in Connection |
-| WireGuard private key, cached VPN profile | `vpn_wireguard_private_key`, `vpn_profile` | Keystore `dev.proflyder.home.vpn.secrets.v1` | swept on start | no | new key pair and profile registered with the server automatically on the next connect |
+| WireGuard key pair, cached VPN profile | `vpn_wireguard_private_key`, `vpn_wireguard_public_key`, `vpn_profile` | Keystore `dev.proflyder.home.vpn.secrets.v1` | swept on start | no | new key pair and profile registered with the server automatically on the next connect |
 | OpenConnect client certificate | `vpn_ocserv_p12`, `vpn_certificate_name` | same Keystore key | swept on start | no | import the `.p12` again |
 | Secrets step-up key | Android Keystore P-256 (StrongBox), aliases in `home_secrets_device` SharedPreferences | non-exportable | never | no | Bind again with a one-time code |
 | Internal intent token | `home_internal_intent` SharedPreferences | none | no | no | regenerated |
@@ -687,6 +687,9 @@ badges are selectors in `render`.
   A retry of an `@Idempotent` call waits for the gate again, and reopening
   the gate after a tunnel switch evicts the OkHttp connection pool
   (`ConnectionHealth`), so a refresh right after VPN up/down succeeds.
+- The VPN profile request (`@OutsideTunnel`) skips the VPN condition of the
+  gate: connecting may need that profile first. While a connect command runs,
+  other requests wait until it settles (connected, failed or skipped).
 - VPN auto-connect yields to the user: a manual on/off (toolbar, tile, VPN
   screen, notification) is stored in `UserVpnIntent` (one `StateFlow`, bound
   to the physical networks it was made on). While it holds, the policy does
@@ -969,6 +972,18 @@ navigate by route string, not by an impl destination.
   optimisation. `apk_runtime_closure` lists `RecordTag` as optional; nothing
   may touch `Statistics`. `TransportProtocolsTest` breaks if the private
   members are renamed.
+- **VPN key and profile.** A WireGuard key is saved together with its profile,
+  in one DataStore write and only after the server has accepted it, so a failed
+  reissue leaves the old pair working. A new key is generated only when none is
+  stored or the stored one is permanently unreadable. The cached profile is
+  registered again with the same key when the app is in the foreground and the
+  server is in reach (home network or a connected VPN), at most once an hour;
+  the running tunnel takes the changes on its next start. For 35 s after a new
+  key is registered the handshake timeout grows by the remaining time, because
+  `wg-peer-sync` copies peers to the VPN server every 30 s.
+- **VPN stopped by Android.** Turning the VPN off in system settings or
+  starting another VPN app ends the tunnel through `HomeTunnel.onStateChange`;
+  the app shows "Disconnected" and auto-connect decides again.
 - **VPN routing.** The home router does not hairpin UDP, so at home WireGuard
   uses `peer.lanEndpoint`. Home detection needs no location permission: the
   scheduler host must resolve to a private address on a non-VPN network and

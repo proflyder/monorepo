@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -63,6 +64,23 @@ class VpnProfileClientTest {
         assertEquals("lan", profile.settingsOf(VpnProtocolId("ocserv"))!!.json["splitGroup"]!!.jsonPrimitive.content)
         assertEquals("Pixel", profile.deviceName)
         assertEquals(1_795_100_100L, profile.updatedUnix)
+    }
+
+    @Test
+    fun registrationDoesNotWaitForTheTunnelItIsNeededFor() = runBlocking {
+        server.enqueue(MockResponse().setBody(fixture("profile")))
+        val tunnelDown = object : RouteCondition {
+            override val ready = MutableStateFlow(false)
+            override val tunnel = true
+        }
+        val http = testHttp(
+            Store(ConnectionConfig(endpoint = endpoint(), bearerToken = "tok-1")),
+            gate = ConditionRouteGate(setOf(tunnelDown)),
+        )
+
+        val outcome = withTimeout(5_000) { HttpVpnProfileClient(http).register("dev-1", "pub-key", "Pixel") }
+
+        assertTrue(outcome is Outcome.Success)
     }
 
     @Test

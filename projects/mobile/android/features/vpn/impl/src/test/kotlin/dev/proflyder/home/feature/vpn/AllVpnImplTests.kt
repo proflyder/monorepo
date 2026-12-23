@@ -3,13 +3,17 @@ package dev.proflyder.home.feature.vpn
 import dev.proflyder.home.feature.vpn.connect.AutoConnectCoordinatorTest
 import dev.proflyder.home.feature.vpn.connect.AutoConnectPolicyTest
 import dev.proflyder.home.feature.vpn.connect.VpnRouteConditionTest
+import dev.proflyder.home.feature.vpn.data.RemoteVpnProfilesTest
 import dev.proflyder.home.feature.vpn.data.StoredVpnProfileTest
 import dev.proflyder.home.feature.vpn.data.VpnProblemsTest
+import dev.proflyder.home.feature.vpn.data.VpnProfileSyncTest
 import dev.proflyder.home.feature.vpn.environment.EnvironmentClassifierTest
 import dev.proflyder.home.feature.vpn.environment.EnvironmentRulesTest
 import dev.proflyder.home.feature.vpn.environment.HomeProbeTest
 import dev.proflyder.home.feature.vpn.presentation.VpnScreenshotTest
 import dev.proflyder.home.feature.vpn.presentation.VpnToolbarScreenshotTest
+import dev.proflyder.home.feature.vpn.presentation.VpnViewModelTest
+import dev.proflyder.home.feature.vpn.transport.HomeTunnelTest
 import dev.proflyder.home.feature.vpn.transport.TransportProtocolsTest
 import dev.proflyder.home.feature.vpn.tunnel.ChainVpnControllerTest
 import dev.proflyder.home.feature.vpn.tunnel.VpnNotificationIntentTest
@@ -31,5 +35,9 @@ import org.junit.runners.Suite
     ChainVpnControllerTest::class,
     VpnNotificationIntentTest::class,
     VpnProblemsTest::class,
+    RemoteVpnProfilesTest::class,
+    VpnProfileSyncTest::class,
+    VpnViewModelTest::class,
+    HomeTunnelTest::class,
 )
 class AllVpnImplTests

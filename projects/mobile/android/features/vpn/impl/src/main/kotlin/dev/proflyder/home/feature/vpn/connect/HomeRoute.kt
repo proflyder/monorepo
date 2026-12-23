@@ -24,9 +24,11 @@ internal fun routeOpen(route: HomeRoute, connection: VpnConnection, switching: B
 internal class VpnRouteCondition(
     private val coordinator: Lazy<AutoConnectCoordinator>,
     private val controller: Lazy<VpnController>,
-    private val tunnel: Lazy<TunnelSwitch>,
+    private val switch: Lazy<TunnelSwitch>,
 ) : RouteCondition {
+    override val tunnel: Boolean = true
+
     override val ready: Flow<Boolean> = flow {
-        emitAll(combine(coordinator.value.route, controller.value.connection, tunnel.value.switching, ::routeOpen))
+        emitAll(combine(coordinator.value.route, controller.value.connection, switch.value.switching, ::routeOpen))
     }.distinctUntilChanged()
 }
