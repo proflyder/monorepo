@@ -32,13 +32,6 @@ Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/sr
 - Problem: Cancelling or deleting all alarms, or cancelling all timers, says everything was done if at least one call succeeded. If two of three alarms fail, the owner hears that all are off and one still rings.
 - Fix: compare the count with the total and name the ones left. S.
 
-## SRV4-14. An alert that was not stored is still acknowledged
-
-- P3, bug, size S
-- Where: `packages/rust/home-chat/src/lib.rs:713` (`ingest_card`), `lib.rs:1332` (`alert_webhook`)
-- Problem: On a storage error the webhook answers 200 with a lower `accepted` count. Alertmanager treats that as delivered and does not retry. Alerts after the 50th in one group are dropped without a log line.
-- Fix: return 503 when a card was not stored (the write is idempotent by key) and log the dropped count. S.
-
 ## SRV4-15. Telegram reports can be cut inside an HTML entity
 
 - P3, bug, size S

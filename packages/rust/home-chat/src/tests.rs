@@ -2223,3 +2223,32 @@ async fn a_failed_turn_keeps_text_with_double_brackets() {
     let sent = chat.send(&request("c-1", "hi", None)).expect("send");
     assert_eq!(settled(&chat, &sent.reply.id).await.text, text);
 }
+
+#[tokio::test]
+async fn an_alert_that_was_not_stored_is_not_acknowledged() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("chat.sqlite");
+    let store = Arc::new(Store::open(&path).expect("store"));
+    let chat = chat_with(store, ScriptedTurns::with(vec![]));
+    let alerts: Router = super::alerts_router(Arc::clone(&chat));
+    let raw = rusqlite::Connection::open(&path).expect("raw");
+    raw.execute_batch(
+        "CREATE TRIGGER refuse BEFORE INSERT ON chat_messages BEGIN SELECT RAISE(ABORT, 'full'); END",
+    )
+    .expect("trigger");
+    let deliver = || call(&alerts, "POST", "/v1/chat/alerts", Some(webhook("firing")));
+    let (refused, body) = deliver().await;
+    assert_eq!(
+        (refused, body["code"].clone()),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!("chat_storage_failed")
+        )
+    );
+    raw.execute_batch("DROP TRIGGER refuse").expect("drop");
+    let (stored, body) = deliver().await;
+    assert_eq!(
+        (stored, body["accepted"].clone()),
+        (StatusCode::OK, json!(1))
+    );
+}

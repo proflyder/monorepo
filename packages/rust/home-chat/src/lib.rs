@@ -706,11 +706,12 @@ impl Chat {
     }
 
     pub fn ingest(&self, webhook: &alerts::Webhook) -> usize {
+        let dropped = webhook.alerts.len().saturating_sub(alerts::MAX_ALERTS);
+        if dropped > 0 {
+            tracing::warn!(dropped, "chat: too many alerts in one group");
+        }
         webhook
-            .alerts
-            .iter()
-            .take(alerts::MAX_ALERTS)
-            .filter_map(alerts::WebhookAlert::card)
+            .cards()
             .filter(|card| self.ingest_card(card))
             .count()
     }
@@ -1335,7 +1336,12 @@ async fn alert_webhook(State(chat): State<Arc<Chat>>, body: axum::body::Bytes) -
                 &json!({"code": "chat_alert_invalid"}),
             )
         },
-        |webhook| json(StatusCode::OK, &json!({"accepted": chat.ingest(&webhook)})),
+        |webhook| match chat.ingest(&webhook) {
+            accepted if accepted == webhook.cards().count() => {
+                json(StatusCode::OK, &json!({"accepted": accepted}))
+            }
+            _ => error_response(ErrorKey::ChatStorageFailed),
+        },
     )
 }
 

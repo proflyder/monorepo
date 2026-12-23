@@ -134,6 +134,15 @@ const OBJECT_LABELS: [&str; 6] = [
     "instance",
 ];
 
+impl Webhook {
+    pub fn cards(&self) -> impl Iterator<Item = AlertCard> + '_ {
+        self.alerts
+            .iter()
+            .take(MAX_ALERTS)
+            .filter_map(WebhookAlert::card)
+    }
+}
+
 impl WebhookAlert {
     #[must_use]
     pub fn card(&self) -> Option<AlertCard> {
