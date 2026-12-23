@@ -41,8 +41,7 @@ home_deploy() {
 
   if [[ "${DEPLOY_NO_BUILD:-0}" == "1" ]]; then
     echo "DEPLOY_NO_BUILD=1: refusing to build/run home-deploy from source in this" >&2
-    echo "checkout; deploy-home must pass HOME_DEPLOY extracted from the promoted" >&2
-    echo "ghcr.io/proflyder/home-deploy image (DECISIONS 36)" >&2
+    echo "checkout; set HOME_DEPLOY to a built binary" >&2
     return 127
   fi
 

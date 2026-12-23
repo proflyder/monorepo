@@ -1,8 +1,8 @@
 # platform
 
 - `bazel/`: toolchains, platforms, CI downloader config ([README](bazel/README.md)).
-- `ci/`: unit map `units.mjs`, routing, the `ci-ok` gate, promotion, pins,
-  GHCR/Firebase cleanup, `safe-merge.mjs`.
+- `ci/`: unit map `units.mjs`, routing, the `ci-ok` gate, versions,
+  image builds, GHCR/Firebase cleanup, `safe-merge.mjs`.
 - `quality/`: repository audit, static checks, the no-comments rule
   ([README](quality/README.md)).
 - `deploy-rs/`: the `home-deploy` CLI ([README](deploy-rs/README.md));

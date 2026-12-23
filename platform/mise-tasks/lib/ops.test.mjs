@@ -83,8 +83,8 @@ test("ops: resolveDeployUnits expands all", () => {
 });
 
 test("ops: resolveDeployUnits rejects unknown, non-dispatchable and `all` mixed", () => {
-  assert.throws(() => resolveDeployUnits(realUnits, ["nope"]), /not a deploy-home dispatch target/);
-  assert.throws(() => resolveDeployUnits(realUnits, ["logon-provider"]), /not a deploy-home dispatch target/);
+  assert.throws(() => resolveDeployUnits(realUnits, ["nope"]), /not a deployable unit/);
+  assert.throws(() => resolveDeployUnits(realUnits, ["logon-provider"]), /not a deployable unit/);
   assert.throws(() => resolveDeployUnits(realUnits, ["all", "scheduler"]), /cannot be combined/);
   assert.throws(() => resolveDeployUnits(realUnits, []), /at least one unit/);
 });

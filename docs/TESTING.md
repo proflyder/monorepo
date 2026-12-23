@@ -254,7 +254,8 @@ What is affected:
 - `Cargo.lock`/`crate-universe.lock` are compared structurally; changed crates
   map to Bazel rdeps. `packages/rust/**` selects only units whose targets are
   affected.
-- python: `paths`; `voice-runtime` also the rdeps of its images. native: `paths` plus the rdeps of its roots.
+- python: `paths`; `voice-runtime` also the rdeps of its images. native: `paths`
+  plus the rdeps of its roots.
 - An affected label belongs to the deepest routing root: targets
   `//solutions/bulb/engine` and `//solutions/bulb/android` do not select unit
   `bulb` with root `//solutions/bulb`. A unit's `paths` do not cover nested

@@ -21,8 +21,9 @@ routing: `TESTING.md`; service deploy:
 Branch from a fresh `origin/develop` (or a `git worktree`), commit, push the
 branch (the pre-push guard runs), open a PR to `develop`. After a green `ci-ok`
 merge with `mise run pr:merge <N>`; the branch is deleted. A merge into
-`develop` makes `deploy-home` pin the digests of the affected units, Flux
-applies them, and `warm-android`/`warm-rust` warm the caches for PRs.
+`develop` makes `deploy-home` build and publish the affected units, Flux image
+automation pins the new versions and Flux applies them. `warm-android` and
+`warm-rust` warm the caches for PRs.
 
 - One logical change is one branch and one PR.
 - The PR title becomes the squash commit message: imperative, English, like the
@@ -66,9 +67,9 @@ after each merge and waits for all of them at the end. Each event is one line
 `#<N> ...`; exit code 1 if anything was skipped.
 
 Why not a manual `gh pr merge`: `ci-ok` checks the PR tree, and a squash onto a
-moved `develop` produces a tree CI never saw, so `deploy-home` fails closed for
-the affected units. The ruleset is not strict, so only the base check right
-before merge closes the race.
+moved `develop` produces a tree CI never saw. `deploy-home` does not check that:
+it releases whatever lands (decision 79). The ruleset is not strict, so only the
+base check right before merge closes the race.
 
 ## GitHub protection
 

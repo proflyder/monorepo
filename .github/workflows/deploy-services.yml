@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
       scheduler:
-        description: scheduler (scheduler/dev images plus the related ha-bridge/ha-control)
+        description: scheduler (scheduler, home-deploy)
         type: boolean
         default: false
       ha_bridge:

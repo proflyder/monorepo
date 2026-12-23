@@ -58,7 +58,7 @@ export function resolveDeployUnits(list, rawArgs) {
   if (unknown.length) {
     const known = targets.map((unit) => unit.id).sort();
     throw new Error(
-      `deploy: not a deploy-home dispatch target: ${unknown.join(", ")}.\n` +
+      `deploy: not a deployable unit: ${unknown.join(", ")}.\n` +
         `Deployable units: ${known.join(", ")}.\n` +
         "Native release units other than `pulsar` are published only by a push to develop.",
     );
@@ -227,7 +227,7 @@ export async function runDeploy(argv, options = {}) {
     return 0;
   }
   if (!parsed.yes) {
-    const approved = await confirm("Dispatch deploy-home? [y/N] ");
+    const approved = await confirm("Dispatch deploy-now? [y/N] ");
     if (!approved) {
       stderr.write("deploy: not confirmed (pass --yes for a non-interactive run)\n");
       return 1;
@@ -500,9 +500,9 @@ export async function runStatus(argv, options = {}) {
 
 const USAGE = `Usage: ops.mjs <command>
 
-  deploy <unit...|all> [--mode M] [--yes] [--dry-run] [--watch]
+  deploy <unit...|all> [--yes] [--dry-run] [--watch]
   deploy-status [unit] [--live] [--limit N]
-  rollback <unit> [--yes] [--dry-run]
+  rollback <unit>
 `;
 
 export async function main(argv = process.argv.slice(2)) {

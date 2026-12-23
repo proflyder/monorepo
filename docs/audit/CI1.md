@@ -26,13 +26,6 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Evidence: confirmed for the duplication; plausible for the pid file, which needs a check against the installed `openconnect` version.
 - Fix: M. Make one composite action for connect and one for disconnect.
 
-## CI1-24. Outdated text about pins, promotion and Go
-
-- P3, docs, size S
-- Where: `docs/GIT.md:24`, `docs/GIT.md:66`, `platform/README.md:4`, `platform/mise-tasks/test.sh:2`, `platform/mise-tasks/build.sh:2`, `platform/deploy/resolve.sh:43`, `platform/mise-tasks/lib/ops.mjs:207`, `platform/mise-tasks/lib/ops.mjs:540`, `.github/workflows/deploy-services.yml:11`
-- Problem: `GIT.md` says `deploy-home` pins digests and "fails closed" on an unseen tree; since decision 79 it publishes versioned images and Flux pins them, so an unseen tree is released. The platform README lists promotion and pins. Task descriptions mention Go. `ops.mjs` says it dispatches `deploy-home` when it starts `deploy-now`, and its usage lists a `--mode` flag that is rejected. The `scheduler` checkbox claims to include ha-bridge images but selects only `scheduler`.
-- Fix: S. Correct the texts. The `GIT.md` one matters most, because it promises a protection that is gone.
-
 ## CI1-25. Two mise versions are pinned across the workflows
 
 - P3, design, size S
