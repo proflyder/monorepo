@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
 use crate::catalog;
-use crate::metrics::{Histogram, Metrics, PipelineResult, PlaybackKind};
+use crate::metrics::{AssistantStage, Histogram, Metrics, PipelineResult, PlaybackKind};
 use crate::system::SystemSample;
 
 fn escape(value: &str) -> String {
@@ -48,16 +48,21 @@ fn info(out: &mut String, name: &str, pairs: &[(&str, &str)]) {
 
 fn histogram(out: &mut String, name: &str, help: &str, h: &Histogram) {
     header(out, name, "histogram", help);
+    histogram_series(out, name, &[], h);
+}
+
+fn histogram_series(out: &mut String, name: &str, pairs: &[(&str, &str)], h: &Histogram) {
     for (bound, count) in h.buckets() {
         let le = if bound.is_infinite() {
             "+Inf".to_owned()
         } else {
             bound.to_string()
         };
-        let _ = writeln!(out, "{name}_bucket{} {count}", labels(&[("le", &le)]));
+        let bucket = labels(&[pairs, &[("le", &le)]].concat());
+        let _ = writeln!(out, "{name}_bucket{bucket} {count}");
     }
-    let _ = writeln!(out, "{name}_sum {}", h.sum());
-    let _ = writeln!(out, "{name}_count {}", h.count());
+    let _ = writeln!(out, "{name}_sum{} {}", labels(pairs), h.sum());
+    let _ = writeln!(out, "{name}_count{} {}", labels(pairs), h.count());
 }
 
 pub fn render(metrics: &Metrics, sample: &SystemSample) -> String {
@@ -197,6 +202,20 @@ pub fn render(metrics: &Metrics, sample: &SystemSample) -> String {
         "Wake word to the start of TTS playback (playback duration excluded).",
         &metrics.wake_to_answer,
     );
+    header(
+        &mut out,
+        "pulsar_assistant_stage_seconds",
+        "histogram",
+        "Completed voice pipeline runs split by stage.",
+    );
+    for (label, stage) in AssistantStage::LABELS.iter().zip(&metrics.stages) {
+        histogram_series(
+            &mut out,
+            "pulsar_assistant_stage_seconds",
+            &[("stage", label)],
+            stage,
+        );
+    }
 
     header(
         &mut out,
@@ -486,6 +505,27 @@ mod tests {
         assert!(text.contains("pulsar_wake_score_bucket{le=\"0.99\"} 3"));
         assert!(text.contains("pulsar_wake_score_count 3"));
         assert!(text.contains("pulsar_wake_score_sum 1.15"));
+    }
+
+    #[test]
+    fn assistant_stages_share_one_labelled_histogram() {
+        let metrics = Metrics::new();
+        metrics.observe_stage(AssistantStage::Stt, 0.4);
+        metrics.observe_stage(AssistantStage::Tts, 45.0);
+        metrics.observe_stage(AssistantStage::Intent, -1.0);
+        let text = render(&metrics, &sample());
+        let name = "pulsar_assistant_stage_seconds";
+        assert_eq!(text.matches(&format!("# TYPE {name} histogram")).count(), 1);
+        for line in [
+            "_bucket{stage=\"stt\",le=\"0.3\"} 0",
+            "_bucket{stage=\"stt\",le=\"0.5\"} 1",
+            "_bucket{stage=\"tts\",le=\"30\"} 0",
+            "_bucket{stage=\"tts\",le=\"+Inf\"} 1",
+            "_sum{stage=\"stt\"} 0.4",
+            "_count{stage=\"intent\"} 0",
+        ] {
+            assert!(text.contains(&format!("{name}{line}\n")), "{line}\n{text}");
+        }
     }
 
     #[test]

@@ -4,12 +4,13 @@ use pulsar_audio::endpoint::{EndpointPrior, EndpointRun, pcm_level_db};
 use pulsar_bt::{BtAction, Playback};
 use pulsar_core::{ClockShot, UiState, now_ms};
 use pulsar_esphome::{AnnounceRequest, EventId, VaEvent};
-use pulsar_media::{Channel, PlayState};
+use pulsar_media::{Channel, PlayId, PlayState};
 use pulsar_sendspin::Transport;
 use tracing::{debug, info, warn};
 
 use super::earcons;
 use super::logic::{self, Phase, VoiceCommand};
+use super::stages::StageClock;
 use super::wake::{ClaimToken, Decision};
 use super::{Controller, Pending, RESUME_LISTEN_MS, RunMetric, Tk, WakeRecord};
 
@@ -276,6 +277,7 @@ impl Controller {
             started_ms: started,
             wake: !phrase.is_empty(),
             answer_started: false,
+            stages: Some(StageClock::default()),
         });
         self.run_result = None;
         self.update_duck();
@@ -334,6 +336,7 @@ impl Controller {
             );
         }
         self.deps.ha.voice_send_audio_end();
+        self.with_stages(StageClock::phrase_ended);
         self.stop_streaming();
         self.arm_watchdog();
         self.update_ui();
@@ -372,6 +375,7 @@ impl Controller {
             debug!("voice event {code}: dialog already ended, ignored");
             return;
         }
+        self.with_stages(|stages, now| stages.on_event(ev, now));
         self.session.followup_on_event(
             ev,
             data.get("continue_conversation").is_some_and(|v| v == "1"),
@@ -398,6 +402,7 @@ impl Controller {
                 self.stop_thinking_sound();
                 self.stop_streaming();
                 if !self.session.tts_played() {
+                    self.record_stages();
                     self.finish_interaction();
                 }
             }
@@ -460,6 +465,7 @@ impl Controller {
     }
 
     fn on_voice_error(&mut self, data: &HashMap<String, String>) {
+        let _ = self.take_stages();
         self.stop_thinking_sound();
         let code = get(data, "code");
         if code == "duplicate_wake_up_detected" {
@@ -491,12 +497,16 @@ impl Controller {
         };
         self.thinking_yields_to_answer();
         self.observe_answer_start();
+        self.with_stages(StageClock::answer_ready);
         self.update_ui();
         self.play_announce(vec![url], Pending::Tts { dialog });
     }
 
     fn tts_finished(&mut self, ok: bool) {
         self.send_tts_report(ok);
+        if ok {
+            self.record_stages();
+        }
         let followup = self.session.followup();
         if followup.should_continue(
             ok,
@@ -583,6 +593,32 @@ impl Controller {
             .and_then(|run| run.answer_latency(now))
         {
             pulsar_metrics::observe_wake_to_answer(latency);
+        }
+    }
+
+    fn with_stages(&mut self, update: impl FnOnce(&mut StageClock, i64)) {
+        if let Some(stages) = self.run_metric.as_mut().and_then(|run| run.stages.as_mut()) {
+            update(stages, now_ms());
+        }
+    }
+
+    fn take_stages(&mut self) -> Option<StageClock> {
+        self.run_metric.as_mut()?.stages.take()
+    }
+
+    fn record_stages(&mut self) {
+        if let Some(stages) = self.take_stages() {
+            for (stage, seconds) in stages.finished() {
+                (self.observe_stage)(stage, seconds);
+            }
+        }
+    }
+
+    pub(super) fn on_announce_started(&mut self, id: PlayId) {
+        if let Some(Pending::Tts { dialog }) = self.pending.get(&id)
+            && *dialog == self.session.current_id()
+        {
+            self.with_stages(StageClock::playback_started);
         }
     }
 

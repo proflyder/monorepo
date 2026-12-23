@@ -717,7 +717,18 @@ Exported (all names prefixed `pulsar_`):
 - **Assistant:** `pulsar_assistant_requests_total{result="ok|error|timeout"}`, histograms
   `pulsar_assistant_wake_to_stt_seconds` (wake → STT start) and
   `pulsar_assistant_wake_to_answer_seconds` (wake → TTS playback start; the answer's own length is
-  excluded, the count stops before the player starts, one sample per run).
+  excluded, the count stops before the player starts, one sample per run), and
+  `pulsar_assistant_stage_seconds{stage="stt|intent|tts"}`, the same wait split by stage:
+  - `stt`: end of the phrase → recognized text. The end is the station's own endpoint or HA's
+    STT_VAD_END, whichever is first. Without either (a recognizer that decides the end itself) the
+    stage is skipped.
+  - `intent`: INTENT_START → the answer can start (streaming begins, or TTS_END).
+  - `tts`: that moment → the first audio is ready for the output. HA sends TTS_START and TTS_END
+    before synthesis, so their difference says nothing about TTS.
+
+  Stages cover runs with and without a wake word and are recorded only after the run completes; an
+  error, a cancel, a replaced run or a failed playback records nothing. An empty answer leaves only
+  `stt`.
 - **Audio:** `pulsar_playback_started_total`/`_finished_total{kind,result}`,
   `pulsar_alsa_xruns_total`, `pulsar_mute{kind="hw|sw"}`, `pulsar_volume_ratio`.
 - **Calls:** `pulsar_call_active`, `pulsar_call_incoming_total`, `pulsar_call_ended_total`, the
@@ -1011,6 +1022,9 @@ is" and anything `--version`/`--help` prints are not here; read the code and the
 - `satellite/crates/pulsar/src/controller/mod.rs` — The controller owns its state and every service handle; the services report through channels, which `run` serves one event at a time (no re-entrant hooks as in C++).
   - Updates: releases of this fork on GHCR, never upstream. The first check waits for the network after boot; auto_update stays off by default, so a custom binary is not replaced silently.
   - Wake→TTS-start latency, once per wake run. `None` for a run opened without a wake word and for every TTS start after the first; playback time is deliberately excluded.
+- `satellite/crates/pulsar/src/controller/stages.rs` — Stage times of one run.
+  - STT_VAD_END counts only after STT_VAD_START: a recognizer that ends the phrase itself sends it alone, after the result, and the stage would read as zero.
+  - The station's own end can come before RUN_START, so RUN_START clears the times only when a previous run already got further.
 - `satellite/crates/pulsar/src/controller/tests.rs`
   - The first latency sample is taken when playback starts; later TTS starts in the same run (a follow-up answer) must not add another.
 - `satellite/crates/pulsar/src/controller/voice.rs`

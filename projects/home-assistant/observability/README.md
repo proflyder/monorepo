@@ -42,4 +42,5 @@ webhook timeout, and the standard Alertmanager delivery alerts exclude
 
 Applications need no native `/metrics`: the health exporter collects TCP
 availability, and node-exporter, kubelet and kube-state-metrics cover host and
-container state. STT/TTS/LLM latency is not instrumented (`docs/PENDING.md`).
+container state. The speaker measures STT, assistant and TTS latency
+(`pulsar_assistant_stage_seconds`, `projects/station/pulsar/README.md`).

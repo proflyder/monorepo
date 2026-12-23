@@ -2049,6 +2049,7 @@ fn answer_latency_is_once_per_wake_run_and_excludes_playback() {
         started_ms: 1_000,
         wake: true,
         answer_started: false,
+        stages: None,
     };
     assert_eq!(wake.answer_latency(3_500), Some(2.5));
     assert_eq!(wake.answer_latency(20_000), None);
@@ -2056,6 +2057,7 @@ fn answer_latency_is_once_per_wake_run_and_excludes_playback() {
         started_ms: 1_000,
         wake: false,
         answer_started: false,
+        stages: None,
     };
     assert_eq!(button.answer_latency(1_500), None);
 }
@@ -2081,6 +2083,227 @@ async fn wake_to_answer_is_sampled_at_tts_start() {
         "sample is taken when TTS playback starts"
     );
     assert_eq!(run.started_ms, started);
+}
+
+thread_local! {
+    static STAGES: RefCell<Vec<pulsar_metrics::AssistantStage>> = const { RefCell::new(Vec::new()) };
+}
+
+fn recorded_stages() -> Vec<pulsar_metrics::AssistantStage> {
+    STAGES.take()
+}
+
+fn staged_controller() -> Fixture {
+    let mut f = controller();
+    f.subscribed.set(true);
+    f.c.observe_stage = |stage, _| STAGES.with_borrow_mut(|stages| stages.push(stage));
+    f
+}
+
+fn events(f: &mut Fixture, list: &[VaEvent]) {
+    for ev in list {
+        f.c.on_voice_event(*ev, &va(&[("url", "/a.mp3")]));
+    }
+}
+
+fn answer_id(f: &Fixture) -> PlayId {
+    *f.c.pending
+        .iter()
+        .find(|(_, p)| matches!(p, Pending::Tts { .. }))
+        .expect("answer playback")
+        .0
+}
+
+fn play_answer(f: &mut Fixture, ok: bool) {
+    let id = answer_id(f);
+    f.c.on_player(pulsar_media::PlayerEvent::AnnounceStarted { id });
+    f.c.on_player(pulsar_media::PlayerEvent::Done { id, ok });
+}
+
+const HEARD_BY_HA: [VaEvent; 7] = [
+    VaEvent::RunStart,
+    VaEvent::SttStart,
+    VaEvent::SttVadStart,
+    VaEvent::SttVadEnd,
+    VaEvent::SttEnd,
+    VaEvent::IntentStart,
+    VaEvent::IntentEnd,
+];
+const ANSWERED: [VaEvent; 3] = [VaEvent::TtsStart, VaEvent::TtsEnd, VaEvent::RunEnd];
+
+#[tokio::test]
+async fn stages_are_recorded_when_the_answer_has_played() {
+    use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    assert_eq!(recorded_stages(), []);
+    play_answer(&mut f, true);
+    assert_eq!(recorded_stages(), [Stt, Intent, Tts]);
+}
+
+#[tokio::test]
+async fn stages_count_a_phrase_ended_by_the_station() {
+    use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
+    let mut f = staged_controller();
+    f.c.local_endpointing = true;
+    let prior = pulsar_audio::endpoint::EndpointPrior {
+        noise_db: -60.0,
+        speech_db: -20.0,
+    };
+    f.c.start_pipeline("", false, &[], &[], Some(prior));
+    events(&mut f, &[VaEvent::RunStart, VaEvent::SttStart]);
+    for level in [10_000; 6].into_iter().chain([0; 31]) {
+        f.c.on_frontend(pulsar_audio::FrontendEvent::Audio(vec![level; 512]));
+    }
+    assert!(f.calls().contains(&"ha.audio_end".to_owned()));
+    events(
+        &mut f,
+        &[VaEvent::SttEnd, VaEvent::IntentStart, VaEvent::IntentEnd],
+    );
+    events(&mut f, &ANSWERED);
+    play_answer(&mut f, true);
+    assert_eq!(recorded_stages(), [Stt, Intent, Tts]);
+}
+
+#[tokio::test]
+async fn stages_skip_stt_when_the_recognizer_ends_the_phrase() {
+    use pulsar_metrics::AssistantStage::{Intent, Tts};
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(
+        &mut f,
+        &[
+            VaEvent::RunStart,
+            VaEvent::SttStart,
+            VaEvent::SttVadEnd,
+            VaEvent::SttEnd,
+            VaEvent::IntentStart,
+            VaEvent::IntentEnd,
+        ],
+    );
+    events(&mut f, &ANSWERED);
+    play_answer(&mut f, true);
+    assert_eq!(recorded_stages(), [Intent, Tts]);
+}
+
+#[tokio::test]
+async fn stages_without_an_answer_keep_only_stt() {
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &[VaEvent::RunEnd]);
+    assert_eq!(recorded_stages(), [pulsar_metrics::AssistantStage::Stt]);
+}
+
+#[tokio::test]
+async fn stages_of_failed_runs_are_dropped() {
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    f.c.on_voice_event(VaEvent::Error, &va(&[("code", "tts-failed")]));
+    events(&mut f, &[VaEvent::RunEnd]);
+    assert_eq!(recorded_stages(), []);
+
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    f.c.on_timer(Tk::Watchdog);
+    assert_eq!(recorded_stages(), []);
+
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    play_answer(&mut f, false);
+    assert_eq!(recorded_stages(), []);
+}
+
+#[tokio::test]
+async fn stages_of_cancelled_runs_are_dropped() {
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    f.c.action_button();
+    assert_eq!(f.c.session.phase(), super::logic::Phase::Idle);
+    assert_eq!(recorded_stages(), []);
+
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    f.c.action_button();
+    assert_eq!(recorded_stages(), []);
+}
+
+#[tokio::test]
+async fn stages_of_a_replaced_run_do_not_leak_into_the_next_one() {
+    use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    let replaced = answer_id(&f);
+    f.c.on_wake("alice", -12.0, vec![7; 4], None, None);
+    f.c.on_player(pulsar_media::PlayerEvent::AnnounceStarted { id: replaced });
+    f.c.on_player(pulsar_media::PlayerEvent::Done {
+        id: replaced,
+        ok: false,
+    });
+    assert_eq!(recorded_stages(), []);
+    let fresh = f.c.run_metric.expect("new run").stages;
+    assert_eq!(fresh, Some(super::stages::StageClock::default()));
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    play_answer(&mut f, true);
+    assert_eq!(recorded_stages(), [Stt, Intent, Tts]);
+}
+
+#[tokio::test]
+async fn stages_of_a_streamed_answer_end_the_intent_at_its_first_words() {
+    use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA[..6]);
+    f.c.on_voice_event(
+        VaEvent::IntentProgress,
+        &va(&[("tts_start_streaming", "1")]),
+    );
+    let id = answer_id(&f);
+    f.c.on_player(pulsar_media::PlayerEvent::AnnounceStarted { id });
+    let streamed = f.c.run_metric.expect("run").stages;
+    std::thread::sleep(Duration::from_millis(5));
+    events(&mut f, &ANSWERED[..2]);
+    assert_eq!(f.c.run_metric.expect("run").stages, streamed);
+    events(&mut f, &[VaEvent::IntentEnd, VaEvent::RunEnd]);
+    f.c.on_player(pulsar_media::PlayerEvent::Done { id, ok: true });
+    assert_eq!(recorded_stages(), [Stt, Intent, Tts]);
+}
+
+#[tokio::test]
+async fn stages_are_recorded_for_every_turn_of_a_conversation() {
+    use pulsar_metrics::AssistantStage::{Intent, Stt, Tts};
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA[..6]);
+    f.c.on_voice_event(VaEvent::IntentEnd, &va(&[("continue_conversation", "1")]));
+    events(&mut f, &ANSWERED);
+    play_answer(&mut f, true);
+    assert_eq!(recorded_stages(), [Stt, Intent, Tts]);
+    assert!(f.c.session.is_listening());
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    play_answer(&mut f, true);
+    assert_eq!(recorded_stages(), [Stt, Intent, Tts]);
+}
+
+#[tokio::test]
+async fn an_earcon_start_is_not_the_answer_start() {
+    let mut f = staged_controller();
+    f.c.start_pipeline("", false, &[], &[], None);
+    events(&mut f, &HEARD_BY_HA);
+    events(&mut f, &ANSWERED);
+    let before = f.c.run_metric.expect("run").stages;
+    f.c.on_player(pulsar_media::PlayerEvent::AnnounceStarted { id: PlayId(999) });
+    assert_eq!(f.c.run_metric.expect("run").stages, before);
 }
 
 #[tokio::test]

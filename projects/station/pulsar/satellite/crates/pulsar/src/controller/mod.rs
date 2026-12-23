@@ -6,6 +6,7 @@ mod logic;
 mod media;
 mod ports;
 mod session;
+mod stages;
 mod thinking;
 mod timers;
 mod voice;
@@ -201,6 +202,7 @@ struct RunMetric {
     started_ms: i64,
     wake: bool,
     answer_started: bool,
+    stages: Option<stages::StageClock>,
 }
 
 impl RunMetric {
@@ -240,6 +242,7 @@ pub struct Controller {
     install_version: String,
     sendspin_pairing_prompt: bool,
     run_metric: Option<RunMetric>,
+    observe_stage: fn(pulsar_metrics::AssistantStage, f64),
     run_result: Option<pulsar_metrics::PipelineResult>,
     call_started_ms: i64,
     call_active: bool,
@@ -352,6 +355,7 @@ impl Controller {
             session: Session::default(),
             wake: Arbitration::default(),
             run_metric: None,
+            observe_stage: pulsar_metrics::observe_stage,
             run_result: None,
             call_started_ms: 0,
             music_was_playing: false,
@@ -601,6 +605,7 @@ impl Controller {
                 self.local_music_takes_audio(order);
                 self.publish_media();
             }
+            PlayerEvent::AnnounceStarted { id } => self.on_announce_started(id),
             PlayerEvent::State(ch, s) => {
                 if ch == Channel::Music {
                     self.session.on_music_state(s, now_ms());

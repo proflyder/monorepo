@@ -216,8 +216,10 @@ Each stage is its own PR with its own checks; software facts are in
       cycle fixes it. Next: collect read-only diagnostics
       (`projects/station/scripts/NETWORK-DIAGNOSTIC.md`); do not change the
       firmware without them.
-- [ ] **Voice pipeline latency instrumentation.** Wake to answer before TTS
-      start is measured (#301); there is no STT/intent/TTS breakdown yet.
+- [ ] **Voice stage latency: live check.** Pulsar exports
+      `pulsar_assistant_stage_seconds` by STT, intent and TTS. Next: after the
+      release reaches the speaker, ask one question and check that all three
+      stages appear in Prometheus and on the "Колонка — Pulsar" dashboard.
 - [ ] **Secure Boot PK `DO NOT TRUST - AMI Test PK`.** Decide only with
       physical access and a plan.
 - [ ] **Midi factory/recovery image and raw dump.** Agree on a read-only dump
