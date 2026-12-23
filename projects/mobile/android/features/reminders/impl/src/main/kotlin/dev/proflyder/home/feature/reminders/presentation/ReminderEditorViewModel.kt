@@ -5,13 +5,14 @@ import dev.proflyder.home.core.navigation.destination
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import dev.proflyder.home.core.config.ConnectionSettingsStore
-import dev.proflyder.home.core.model.ConnectCode
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.RepeatKind
 import dev.proflyder.home.core.model.Schedule
 import dev.proflyder.home.core.model.ScheduleKind
 import dev.proflyder.home.core.model.WallTime
+import dev.proflyder.home.core.model.isNotFound
+import dev.proflyder.home.core.model.isRevisionConflict
 import dev.proflyder.home.core.presentation.viewModel
 import dev.proflyder.home.feature.reminders.di.RemindersFeatureScope
 import dev.proflyder.home.feature.reminders.di.RemindersGraph
@@ -53,6 +54,7 @@ internal data class ReminderEditorUiState(
     val minute: Int,
     val enabled: Boolean = true,
     val status: EditorStatus = EditorStatus(),
+    val conflict: Boolean = false,
     val editing: Boolean = false,
 )
 
@@ -90,6 +92,7 @@ internal class ReminderEditorViewModel(
     private val saveReminder: SaveReminder,
     private val session: ReminderDraftSession,
     private val reminderId: String?,
+    private val rearm: Boolean = false,
     private val now: () -> LocalDateTime = LocalDateTime::now,
 ) : StateViewModel<ReminderEditorUiState, ReminderEditorIntent, ReminderEditorEvent>(
     session.restored?.toUiState() ?: newReminder(now()).copy(editing = reminderId != null),
@@ -140,8 +143,7 @@ internal class ReminderEditorViewModel(
 
     private fun confirmExists(id: String) {
         launch {
-            val failure = (repository.load(id) as? Outcome.Failure)?.failure as? RemoteFailure.Server
-            if (failure?.code == ConnectCode.NOT_FOUND) emit(ReminderEditorEvent.OpenRoute(Route.Back))
+            if (repository.load(id).failureOrNull()?.isNotFound() == true) emit(ReminderEditorEvent.OpenRoute(Route.Back))
         }
     }
 
@@ -165,7 +167,7 @@ internal class ReminderEditorViewModel(
     }
 
     private fun loaded(reminder: Schedule) {
-        updateState { reminder.toUiState() }
+        updateState { reminder.toUiState().let { if (rearm) it.rearmed(now()) else it } }
         session.persist(currentState.toEditorDraft())
     }
 
@@ -178,14 +180,20 @@ internal class ReminderEditorViewModel(
         val current = currentState
         if (current.status.saving) return
         val draft = current.toDraft()
-        updateState { copy(status = status.savingStarted()) }
+        updateState { copy(status = status.savingStarted(), conflict = false) }
         launch {
             val result = session.submit(draft.takeIf { current.existing == null }) { key ->
                 saveReminder(current.existing, draft, key, now())
             }
-            if (result is Outcome.Success) updateState { copy(existing = result.value) }
-            finish(result, ReminderEditorCompletion.SAVED)
+            onSaved(current.existing, result)
         }
+    }
+
+    private suspend fun onSaved(existing: Schedule?, result: Outcome<Schedule>) {
+        val conflict = result.failureOrNull()?.takeIf { it.isRevisionConflict() }
+        if (conflict != null && existing != null) return adoptLatest(existing.id, conflict)
+        if (result is Outcome.Success) updateState { copy(existing = result.value) }
+        finish(result, ReminderEditorCompletion.SAVED)
     }
 
     private fun delete() {
@@ -193,6 +201,15 @@ internal class ReminderEditorViewModel(
         if (currentState.status.saving) return
         updateState { copy(status = status.savingStarted()) }
         launch { finish(repository.delete(existing.id), ReminderEditorCompletion.DELETED) }
+    }
+
+    private suspend fun adoptLatest(id: String, conflict: RemoteFailure) {
+        val latest = repository.load(id)
+        if (latest.failureOrNull()?.isNotFound() == true) emit(ReminderEditorEvent.OpenRoute(Route.Back))
+        updateState {
+            copy(existing = latest.getOrNull() ?: existing, status = status.settled(conflict), conflict = latest is Outcome.Success)
+        }
+        session.persist(currentState.toEditorDraft())
     }
 
     private fun finish(result: Outcome<*>, completion: ReminderEditorCompletion) {
@@ -212,15 +229,18 @@ class ReminderEditorViewModelSource internal constructor(
     private val scope: RemindersFeatureScope,
     private val settings: ConnectionSettingsStore,
 ) : SavedStateViewModelFactory {
-    override fun create(savedState: SavedStateHandle): ViewModel = scope.viewModel { graph -> build(graph, savedState) }
+    override fun create(savedState: SavedStateHandle): ViewModel = scope.viewModel { graph ->
+        build(graph, savedState, savedState.destination(ReminderEditorDestination))
+    }
 
-    private fun build(graph: RemindersGraph, savedState: SavedStateHandle) = ReminderEditorViewModel(
+    private fun build(graph: RemindersGraph, savedState: SavedStateHandle, destination: ReminderEditorDestination?) = ReminderEditorViewModel(
         repository = graph.repository,
         saveReminder = graph.saveReminder,
         session = EditorDraftSession(savedState, KEY_PREFIX, ReminderDraftCodec, ReminderEditorCompletion.entries) {
             settings.config.value.endpoint?.baseUrl().orEmpty()
         },
-        reminderId = savedState.destination(ReminderEditorDestination)?.reminderId,
+        reminderId = destination?.reminderId,
+        rearm = destination?.rearm == true,
     )
 
     private companion object {
@@ -238,6 +258,11 @@ internal fun ReminderEditorUiState.withTime(now: LocalDateTime, hour: Int, minut
     val next = nextReminderDate(now, LocalTime.of(hour, minute))
     return copy(hour = hour, minute = minute, date = if (datePicked) date else next)
 }
+
+internal fun ReminderEditorUiState.isPast(now: LocalDateTime): Boolean = !date.atTime(hour, minute).isAfter(now)
+
+internal fun ReminderEditorUiState.rearmed(now: LocalDateTime): ReminderEditorUiState =
+    copy(enabled = true, date = nextReminderDate(now, LocalTime.of(hour, minute)), datePicked = false)
 
 internal fun ReminderEditorUiState.toDraft(): ReminderDraft =
     ReminderDraft(label = label, date = date, hour = hour, minute = minute, enabled = enabled)

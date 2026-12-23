@@ -20,6 +20,7 @@ import dev.zacsweers.metro.ClassKey
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
+import java.time.LocalDateTime
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -46,6 +47,7 @@ internal sealed interface RemindersEvent {
 
 internal class RemindersViewModel(
     private val repository: ReminderRepository,
+    private val now: () -> LocalDateTime = LocalDateTime::now,
 ) : StateViewModel<RemindersUiState, RemindersIntent, RemindersEvent>(RemindersUiState()) {
     private val actions = ExclusiveActions(viewModelScope) { emit(RemindersEvent.Failure(it)) }
 
@@ -54,8 +56,14 @@ internal class RemindersViewModel(
         repository.backgroundFailures().onEach { emit(RemindersEvent.Failure(it)) }.launchIn(viewModelScope)
     }
 
-    private fun openEditor(id: String?) {
-        emit(RemindersEvent.OpenRoute(Route.Screen(ReminderEditorDestination(id))))
+    private fun openEditor(id: String?, rearm: Boolean = false) {
+        emit(RemindersEvent.OpenRoute(Route.Screen(ReminderEditorDestination(id, rearm))))
+    }
+
+    private fun toggle(id: String, enabled: Boolean) {
+        val past = repository[id]?.let { it.toUiState().isPast(now()) } == true
+        if (enabled && past) return openEditor(id, rearm = true)
+        actions.run(id, { repository.setEnabled(id, enabled) }) { }
     }
 
     override fun handle(intent: RemindersIntent) {
@@ -63,7 +71,7 @@ internal class RemindersViewModel(
             is RemindersIntent.Refresh -> repository.refresh(intent.mode)
             RemindersIntent.Add -> openEditor(null)
             is RemindersIntent.Open -> openEditor(intent.id)
-            is RemindersIntent.Toggle -> actions.run(intent.id, { repository.setEnabled(intent.id, intent.enabled) }) { }
+            is RemindersIntent.Toggle -> toggle(intent.id, intent.enabled)
             is RemindersIntent.RequestDelete -> emit(RemindersEvent.ConfirmDelete(intent.id))
             is RemindersIntent.Delete -> actions.run(intent.id, { repository.delete(intent.id) }) { }
         }

@@ -48,6 +48,7 @@
     <string name="alarms_day_sun">Вс</string>
     <string name="alarms_today">сегодня %1$s</string>
     <string name="alarms_tomorrow">завтра %1$s</string>
+    <string name="alarms_editor_conflict">Будильник изменился, пока вы его редактировали. Ваши правки сохранены: нажмите «Сохранить» ещё раз, чтобы применить их.</string>
     <string name="alarms_saved">Будильник сохранён</string>
     <string name="alarms_deleted">Будильник удалён</string>
     <string name="alarms_restore_failed">Будильник не восстановлен. %1$s</string>

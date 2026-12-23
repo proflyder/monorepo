@@ -48,6 +48,7 @@
     <string name="alarms_day_sun">Sun</string>
     <string name="alarms_today">today %1$s</string>
     <string name="alarms_tomorrow">tomorrow %1$s</string>
+    <string name="alarms_editor_conflict">This alarm changed while you were editing. Your changes are kept: save again to apply them.</string>
     <string name="alarms_saved">Alarm saved</string>
     <string name="alarms_deleted">Alarm deleted</string>
     <string name="alarms_restore_failed">Alarm not restored. %1$s</string>

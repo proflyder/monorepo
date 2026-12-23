@@ -47,8 +47,11 @@ internal class FakeAlarmRemote(var alarms: List<Schedule> = emptyList()) : Alarm
         return Outcome.Success(alarm)
     }
 
-    override suspend fun update(existing: Schedule, draft: AlarmDraft): Outcome<Schedule> =
-        Outcome.Success(existing.copy(label = draft.label))
+    override suspend fun update(existing: Schedule, draft: AlarmDraft): Outcome<Schedule> {
+        val current = alarms.first { it.id == existing.id }
+        if (existing.revision != current.revision) return Outcome.Failure(RemoteFailure.Server(409, ConnectCode.ABORTED, ""))
+        return Outcome.Success(existing.withAlarmDraft(draft).copy(revision = existing.revision + 1))
+    }
 
     override suspend fun setEnabled(id: String, enabled: Boolean): Outcome<Schedule> {
         toggleGate?.await()

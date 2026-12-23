@@ -55,6 +55,24 @@ class AlarmsActionsViewModelTest {
     }
 
     @Test
+    fun enablingAPastAlarmOpensTheEditorInsteadOfAskingTheServer() = runTest {
+        remote.alarms = listOf(schedule("old", repeat = RepeatKind.ONCE, onceDate = "2020-01-01").copy(enabled = false))
+        remote.failure = null
+        val actions = actions()
+        actions.dispatch(AlarmActionIntent.Toggle("old", enabled = true))
+        assertEquals(AlarmActionEvent.Rearm("old"), actions.events.first())
+        assertFalse(checkNotNull(repository["old"]).enabled)
+    }
+
+    @Test
+    fun refreshingTheHostReloadsTheHomeSection() {
+        val section = UpcomingAlarmsViewModel(repository, SnoozeAlarm(repository), RestoreAlarm(repository), ServerClock(FakeClock()))
+        val calls = remote.listCalls
+        section.dispatch(UpcomingAlarmsIntent.Refresh)
+        assertEquals(calls + 1, remote.listCalls)
+    }
+
+    @Test
     fun aFailedToggleRollsTheStoreBack() = runTest {
         val actions = actions()
         remote.failure = RemoteFailure.Timeout

@@ -7,6 +7,9 @@ import dev.proflyder.home.core.designsystem.R as DesignR
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.Schedule
+import dev.proflyder.home.core.navigation.Route
+import dev.proflyder.home.core.navigation.open
+import dev.proflyder.home.core.navigation.requireNavigator
 import dev.proflyder.home.core.presentation.DeliveredWhenStarted
 import dev.proflyder.home.core.presentation.ExclusiveActions
 import dev.proflyder.home.core.presentation.FlowKey
@@ -16,6 +19,7 @@ import dev.proflyder.home.core.presentation.viewModel
 import dev.proflyder.home.core.ui.BaseFragment
 import dev.proflyder.home.core.ui.ViewModelSource
 import dev.proflyder.home.feature.alarms.AlarmDisableChoice
+import dev.proflyder.home.feature.alarms.AlarmEditorDestination
 import dev.proflyder.home.feature.alarms.AlarmRepository
 import dev.proflyder.home.feature.alarms.alarmDisableChoice
 import dev.proflyder.home.feature.alarms.di.AlarmsFeatureScope
@@ -28,6 +32,7 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.proflyder.home.core.ui.Notices
+import dev.proflyder.home.feature.alarms.isPastOneShot
 import dev.proflyder.home.feature.alarms.nextTrigger
 import java.time.Instant
 import java.time.ZoneId
@@ -53,6 +58,7 @@ internal sealed interface AlarmActionIntent {
 internal sealed interface AlarmActionEvent {
     data class AskDisable(val id: String) : AlarmActionEvent
     data class ConfirmDelete(val id: String) : AlarmActionEvent
+    data class Rearm(val id: String) : AlarmActionEvent
     data class Failure(val failure: RemoteFailure) : AlarmActionEvent, DeliveredWhenStarted
     data class Scheduled(val now: Instant, val trigger: Instant) : AlarmActionEvent, DeliveredWhenStarted
 }
@@ -87,6 +93,7 @@ internal class AlarmActions(
     private fun toggle(id: String, enabled: Boolean) {
         val alarm = repository[id] ?: return
         when {
+            enabled && alarm.isPastOneShot(now(), zone()) -> emit(AlarmActionEvent.Rearm(id))
             enabled -> runner.run(id, { repository.setEnabled(id, true) }, ::announce)
             alarmDisableChoice(alarm) == AlarmDisableChoice.DISABLE -> run(id) { repository.setEnabled(it, false) }
             else -> emit(AlarmActionEvent.AskDisable(id))
@@ -152,6 +159,8 @@ internal class AlarmPrompts(
         when (event) {
             is AlarmActionEvent.AskDisable -> askDisable(event.id)
             is AlarmActionEvent.ConfirmDelete -> confirmDelete(event.id)
+            is AlarmActionEvent.Rearm ->
+                fragment.requireNavigator().open(Route.Screen(AlarmEditorDestination(event.id, rearm = true)))
             is AlarmActionEvent.Failure -> fragment.showFailure(event.failure)
             is AlarmActionEvent.Scheduled -> Notices.show(
                 fragment.requireView(),

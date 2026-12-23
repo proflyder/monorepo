@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths starting with `alarms/`, `reminders/`, `timers/`, `control/` or `system/` are relative to `projects/mobile/android/features/`, and `…` stands for `src/main/kotlin/dev/proflyder/home/feature`. Scheduler paths are relative to `solutions/scheduler/crates/scheduler/src/`.
 
-## AND3-08. The editor cannot recover from a revision conflict
-
-- P3, bug, size M
-- Where: `alarms/impl/…/alarms/presentation/AlarmEditorViewModel.kt:180`, `reminders/impl/…/reminders/presentation/ReminderEditorViewModel.kt:159`
-- Problem: The editor keeps the item it loaded first and sends that revision on every save. If the alarm rings, or another device changes it while the editor is open, each Save returns a conflict. The message says "Reload and try again", but the editor has no reload, so the user must leave and lose the edits.
-- Fix: On a conflict fetch the item, take its new revision, keep the user's fields and offer Save again. M.
-
 ## AND3-09. A failure of one system endpoint hides Access, Secrets and Assistant
 
 - P3, bug, size M
@@ -24,13 +17,6 @@ Paths starting with `alarms/`, `reminders/`, `timers/`, `control/` or `system/` 
 - Where: `control/impl/…/control/data/CatalogRepository.kt:143`, `control/impl/…/control/presentation/ControlListRenderer.kt:55`, `system/impl/…/system/data/PollingSystemRepository.kt`, `system/impl/…/system/presentation/SystemViewModel.kt` (`publish`)
 - Problem: Every 30 s poll sets `loading = true`, and both screens bind the pull-to-refresh spinner to it. In control the spinner can also appear for each of up to eight follow-up refreshes after a command. On the system screens each failed poll also shows a new failure notice, so an unreachable gateway produces one every 30 s.
 - Fix: Mark refreshes requested by the user separately, and drive the spinner and the notice only from those. S.
-
-## AND3-12. A past one-shot item cannot be re-enabled, or edited while disabled
-
-- P3, bug, size S
-- Where: `alarms/impl/…/alarms/presentation/AlarmActions.kt:87`, `alarms/api/…/alarms/AlarmValidation.kt:29`, `reminders/api/…/reminders/ReminderValidation.kt:15`, `store/schedule.rs:389`
-- Problem: Switching on an alarm whose date has passed always fails with "The server rejected the request." Renaming the same alarm while it is disabled is refused by the client because of the date, although the server accepts a disabled past item.
-- Fix: Validate the date only for enabled drafts; on enabling a past alarm open the editor with the next valid date. S.
 
 ## AND3-13. A device command that is queued but never executed is not reported
 

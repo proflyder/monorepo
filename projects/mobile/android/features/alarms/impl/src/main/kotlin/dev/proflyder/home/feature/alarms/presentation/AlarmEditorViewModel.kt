@@ -13,13 +13,14 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.take
 import dev.proflyder.home.core.config.ConnectionSettingsStore
-import dev.proflyder.home.core.model.ConnectCode
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.RepeatKind
 import dev.proflyder.home.core.model.Schedule
 import dev.proflyder.home.core.model.ScheduleKind
 import dev.proflyder.home.core.model.WallTime
+import dev.proflyder.home.core.model.isNotFound
+import dev.proflyder.home.core.model.isRevisionConflict
 import dev.proflyder.home.core.presentation.EditorDraftCodec
 import dev.proflyder.home.core.presentation.EditorDraftSession
 import dev.proflyder.home.core.presentation.EditorStatus
@@ -62,6 +63,7 @@ internal data class AlarmEditorUiState(
     val onceDate: LocalDate? = null,
     val datePicked: Boolean = false,
     val status: EditorStatus = EditorStatus(),
+    val conflict: Boolean = false,
     val editing: Boolean = false,
 )
 
@@ -103,6 +105,7 @@ internal class AlarmEditorViewModel(
     private val session: AlarmDraftSession,
     private val defaultLabel: String,
     private val alarmId: String?,
+    private val rearm: Boolean = false,
     private val now: () -> Instant = Instant::now,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) : StateViewModel<AlarmEditorUiState, AlarmEditorIntent, AlarmEditorEvent>(
@@ -165,8 +168,7 @@ internal class AlarmEditorViewModel(
 
     private fun confirmExists(id: String) {
         launch {
-            val failure = (repository.load(id) as? Outcome.Failure)?.failure as? RemoteFailure.Server
-            if (failure?.code == ConnectCode.NOT_FOUND) emit(AlarmEditorEvent.OpenRoute(Route.Back))
+            if (repository.load(id).failureOrNull()?.isNotFound() == true) emit(AlarmEditorEvent.OpenRoute(Route.Back))
         }
     }
 
@@ -190,7 +192,7 @@ internal class AlarmEditorViewModel(
     }
 
     private fun loaded(alarm: Schedule) {
-        updateState { alarm.toUiState() }
+        updateState { alarm.toUiState().let { if (rearm) it.rearmed(localNow()) else it } }
         session.persist(currentState.toEditorDraft())
     }
 
@@ -203,7 +205,7 @@ internal class AlarmEditorViewModel(
         val current = currentState
         if (current.status.saving) return
         val draft = current.toAlarmDraft()
-        updateState { copy(status = status.savingStarted()) }
+        updateState { copy(status = status.savingStarted(), conflict = false) }
         launch { submit(current.existing, draft) }
     }
 
@@ -211,9 +213,20 @@ internal class AlarmEditorViewModel(
         val result = session.submit(draft.takeIf { existing == null }) { key ->
             saveAlarm(existing, draft, key, defaultLabel, localNow())
         }
+        val conflict = result.failureOrNull()?.takeIf { it.isRevisionConflict() }
+        if (conflict != null && existing != null) return adoptLatest(existing.id, conflict)
         val created = (result as? Outcome.Success)?.value?.id?.takeIf { existing == null }
         if (result is Outcome.Success) updateState { copy(existing = result.value) }
         finish(result, AlarmEditorCompletion.SAVED, created)
+    }
+
+    private suspend fun adoptLatest(id: String, conflict: RemoteFailure) {
+        val latest = repository.load(id)
+        if (latest.failureOrNull()?.isNotFound() == true) emit(AlarmEditorEvent.OpenRoute(Route.Back))
+        updateState {
+            copy(existing = latest.getOrNull() ?: existing, status = status.settled(conflict), conflict = latest is Outcome.Success)
+        }
+        session.persist(currentState.toEditorDraft())
     }
 
     private fun finish(result: Outcome<*>, completion: AlarmEditorCompletion, created: String? = null) {
@@ -244,16 +257,19 @@ class AlarmEditorViewModelSource internal constructor(
     private val settings: ConnectionSettingsStore,
     private val context: Context,
 ) : SavedStateViewModelFactory {
-    override fun create(savedState: SavedStateHandle): ViewModel = scope.viewModel { graph -> build(graph, savedState) }
+    override fun create(savedState: SavedStateHandle): ViewModel = scope.viewModel { graph ->
+        build(graph, savedState, savedState.destination(AlarmEditorDestination))
+    }
 
-    private fun build(graph: AlarmsGraph, savedState: SavedStateHandle) = AlarmEditorViewModel(
+    private fun build(graph: AlarmsGraph, savedState: SavedStateHandle, destination: AlarmEditorDestination?) = AlarmEditorViewModel(
         repository = graph.repository,
         saveAlarm = graph.saveAlarm,
         session = EditorDraftSession(savedState, KEY_PREFIX, AlarmDraftCodec, AlarmEditorCompletion.entries) {
             settings.config.value.endpoint?.baseUrl().orEmpty()
         },
         defaultLabel = context.getString(R.string.alarms_label_default),
-        alarmId = savedState.destination(AlarmEditorDestination)?.alarmId,
+        alarmId = destination?.alarmId,
+        rearm = destination?.rearm == true,
     )
 
     private companion object {
@@ -270,6 +286,9 @@ internal fun AlarmEditorUiState.withTime(now: LocalDateTime, hour: Int, minute: 
     val next = nextAlarmDate(now, LocalTime.of(hour, minute))
     return copy(hour = hour, minute = minute, onceDate = if (repeat == RepeatKind.ONCE && !datePicked) next else onceDate)
 }
+
+internal fun AlarmEditorUiState.rearmed(now: LocalDateTime): AlarmEditorUiState =
+    copy(enabled = true, onceDate = nextAlarmDate(now, LocalTime.of(hour, minute)), datePicked = false)
 
 internal fun AlarmEditorUiState.withQuickOffset(now: LocalDateTime, offsetMinutes: Int): AlarmEditorUiState {
     val start = quickOffsetTime(now, offsetMinutes)
