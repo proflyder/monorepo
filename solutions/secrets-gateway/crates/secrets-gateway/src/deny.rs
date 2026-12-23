@@ -51,11 +51,6 @@ impl Deny {
             .iter()
             .any(|prefix| prefix_matches(&lowered, prefix))
     }
-
-    #[must_use]
-    pub fn prefixes(&self) -> &[String] {
-        &self.prefixes
-    }
 }
 
 fn prefix_matches(path: &str, prefix: &str) -> bool {

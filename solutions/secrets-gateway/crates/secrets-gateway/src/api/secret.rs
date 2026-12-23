@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use super::audit_scope::AuditScope;
 use super::guard::{authorized, require_mutation, resolve};
-use super::reply::{Rejection, Reply, conflict, error, no_store, write_error};
+use super::reply::{Rejection, Reply, conflict, error, no_store, openbao_error};
 use super::request::{DeleteQuery, RevealBody, RollbackBody, UpdateBody};
 use super::validate::{audit_key, header_value, sha256_hex, valid_key};
 use super::{GatewayState, MAX_VALUE_BYTES, STEP_UP_SESSION_HEADER};
@@ -141,10 +141,13 @@ pub(super) async fn update(
         Err(failure) => return Err(scope.openbao(cas, failure)),
     };
     data.insert(body.key.clone(), body.value);
-    let version = scope
+    let written = scope
         .commit(cas, None, write(&state, &path, data, body.cas))
-        .await
-        .map_err(|failure| write_error(failure, current))?;
+        .await;
+    let version = match written {
+        Ok(version) => version,
+        Err(failure) => return Err(change_error(&state, &path, failure, current).await),
+    };
     Ok(no_store(
         json!({"path": path, "version": version, "key": body.key}),
     ))
@@ -190,14 +193,19 @@ pub(super) async fn rollback(
         .read(&path, source_version)
         .await
         .map_err(fail)?;
-    let version = scope
+    let written = scope
         .commit(
             source_version,
             Some("rollback"),
             write(&state, &path, secret.data, body.cas),
         )
-        .await
-        .map_err(|failure| write_error(failure, meta.current_version))?;
+        .await;
+    let version = match written {
+        Ok(version) => version,
+        Err(failure) => {
+            return Err(change_error(&state, &path, failure, meta.current_version).await);
+        }
+    };
     Ok(no_store(json!({
         "path": path,
         "fromVersion": body.version,
@@ -245,12 +253,14 @@ pub(super) async fn delete_latest(
     }
     let openbao = Arc::clone(&state.openbao);
     let target = path.clone();
-    scope
+    let deleted = scope
         .commit(Some(current), None, async move {
             openbao.delete_latest(&target).await.map(|()| current)
         })
-        .await
-        .map_err(|failure| write_error(failure, current))?;
+        .await;
+    if let Err(failure) = deleted {
+        return Err(change_error(&state, &path, failure, current).await);
+    }
     Ok(no_store(json!({
         "path": path,
         "deleted": true,
@@ -267,6 +277,23 @@ fn write(
     let openbao = Arc::clone(&state.openbao);
     let path = path.to_owned();
     async move { openbao.write(&path, &data, cas).await }
+}
+
+async fn change_error(
+    state: &GatewayState,
+    path: &str,
+    failure: openbao::Error,
+    seen: u64,
+) -> Rejection {
+    if !matches!(failure, openbao::Error::Conflict) {
+        return openbao_error(failure).into();
+    }
+    let current = state
+        .openbao
+        .metadata(path)
+        .await
+        .map_or(seen, |meta| meta.current_version);
+    conflict(current).into()
 }
 
 async fn current_metadata(

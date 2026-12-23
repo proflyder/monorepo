@@ -64,13 +64,6 @@ pub(super) fn forbidden(forbidden: &Forbidden) -> Response {
     response
 }
 
-pub(super) fn write_error(failure: openbao::Error, current_version: u64) -> Rejection {
-    match failure {
-        openbao::Error::Conflict => conflict(current_version).into(),
-        other => openbao_error(other).into(),
-    }
-}
-
 pub(super) fn openbao_error(failure: openbao::Error) -> Response {
     match failure {
         openbao::Error::NotFound => error(StatusCode::NOT_FOUND, "not_found"),

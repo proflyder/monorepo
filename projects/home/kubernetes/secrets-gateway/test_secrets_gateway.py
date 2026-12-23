@@ -53,7 +53,6 @@ class Manifests(unittest.TestCase):
         accounts = [doc for doc in docs if doc["kind"] == "ServiceAccount"]
         deployments = [doc for doc in docs if doc["kind"] == "Deployment"]
         services = [doc for doc in docs if doc["kind"] == "Service"]
-        volumes = [doc for doc in docs if doc["kind"] == "PersistentVolumeClaim"]
         self.assertEqual(len(accounts), 1)
         self.assertEqual(accounts[0]["metadata"]["name"], "secrets-gateway")
         deployment = deployments[0]
@@ -86,12 +85,9 @@ class Manifests(unittest.TestCase):
                          "/etc/secrets-gateway/catalog.json")
         self.assertEqual(env["SECRETS_GATEWAY_DENY_FILE"],
                          "/etc/secrets-gateway/deny.json")
-        self.assertEqual(env["SECRETS_GATEWAY_STATE_FILE"],
-                         "/state/step-up.json")
         self.assertEqual(services[0]["spec"]["type"], "ClusterIP")
         self.assertEqual(services[0]["spec"]["ports"][0]["port"], 8096)
-        self.assertEqual(len(volumes), 1)
-        self.assertEqual(volumes[0]["metadata"]["name"], "secrets-gateway-state")
+        self.assertFalse([doc for doc in docs if doc["kind"] == "PersistentVolumeClaim"])
 
     def test_external_secret_reads_only_the_service_token(self):
         docs = documents("external-secrets.yaml")
@@ -129,11 +125,10 @@ class Manifests(unittest.TestCase):
         self.assertIn("kubernetes.io/metadata.name: openbao", rendered)
         self.assertNotIn("443", rendered)
 
-    def test_kustomization_patches_the_image_and_keeps_state(self):
+    def test_kustomization_patches_the_image(self):
         text = (HERE / "manifests" / "kustomization.yaml").read_text()
         self.assertIn("${SECRETS_GATEWAY_IMAGE}", text)
         self.assertIn("value: ${SECRETS_GATEWAY_IMAGE}", text)
-        self.assertIn("secrets-gateway-state", text)
 
 
 class Policy(unittest.TestCase):

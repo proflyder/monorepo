@@ -14,7 +14,11 @@ const MIN_CHAIN_CERTIFICATES: usize = 2;
 const MAX_CHAIN_CERTIFICATES: usize = 8;
 const SECURITY_LEVEL_TEE: u32 = 1;
 const SECURITY_LEVEL_STRONGBOX: u32 = 2;
+const NO_AUTH_REQUIRED_TAG: u32 = 503;
+const USER_AUTH_TYPE_TAG: u32 = 504;
+const ORIGIN_TAG: u32 = 702;
 const ROOT_OF_TRUST_TAG: u32 = 704;
+const ORIGIN_GENERATED: u32 = 0;
 
 const GOOGLE_RSA_ROOT: &str = "-----BEGIN CERTIFICATE-----
 MIIFHDCCAwSgAwIBAgIJAPHBcqaZ6vUdMA0GCSqGSIb3DQEBCwUAMBsxGTAXBgNV
@@ -92,6 +96,10 @@ pub enum Error {
     Encoding,
     #[error("verified boot is not verified and locked")]
     VerifiedBoot,
+    #[error("the key does not require user authentication")]
+    UserAuthentication,
+    #[error("the key was not generated in secure hardware")]
+    Origin,
 }
 
 pub struct Roots {
@@ -133,9 +141,16 @@ pub struct Attestation {
 
 struct KeyDescription {
     security_level: u32,
+    keymint_security_level: u32,
     challenge: Vec<u8>,
-    verified_boot: String,
+    enforced: Enforced,
+}
+
+struct Enforced {
+    verified_boot: &'static str,
     device_locked: bool,
+    user_authentication: bool,
+    generated: bool,
 }
 
 pub fn verify(
@@ -228,20 +243,30 @@ fn verify_chain(
     {
         return Err(Error::Challenge);
     }
-    if !matches!(
+    if ![
         description.security_level,
-        SECURITY_LEVEL_TEE | SECURITY_LEVEL_STRONGBOX
-    ) {
+        description.keymint_security_level,
+    ]
+    .iter()
+    .all(|level| matches!(*level, SECURITY_LEVEL_TEE | SECURITY_LEVEL_STRONGBOX))
+    {
         return Err(Error::SecurityLevel);
     }
-    if !description.device_locked || description.verified_boot != "verified" {
+    let enforced = &description.enforced;
+    if !enforced.device_locked || enforced.verified_boot != "verified" {
         tracing::warn!(
             security_level = description.security_level,
-            verified_boot = %description.verified_boot,
-            device_locked = description.device_locked,
+            verified_boot = enforced.verified_boot,
+            device_locked = enforced.device_locked,
             "key attestation rejected an unverified boot state"
         );
         return Err(Error::VerifiedBoot);
+    }
+    if !enforced.user_authentication {
+        return Err(Error::UserAuthentication);
+    }
+    if !enforced.generated {
+        return Err(Error::Origin);
     }
     let mut hasher = Sha256::new();
     for der in &ders {
@@ -250,11 +275,11 @@ fn verify_chain(
     }
     hasher.update(description.challenge);
     hasher.update(description.security_level.to_be_bytes());
-    hasher.update([u8::from(description.device_locked)]);
+    hasher.update([u8::from(enforced.device_locked)]);
     Ok(Attestation {
         security_level: description.security_level,
-        verified_boot: description.verified_boot,
-        device_locked: description.device_locked,
+        verified_boot: enforced.verified_boot.to_owned(),
+        device_locked: enforced.device_locked,
         fingerprint: hex::encode(hasher.finalize()),
     })
 }
@@ -352,12 +377,12 @@ fn key_description(value: &[u8]) -> Result<KeyDescription, Error> {
         .as_enumerated()
         .map_err(|_| Error::Extension)?
         .0;
-    let _keymaster_version = items
+    let _keymint_version = items
         .next()
         .ok_or(Error::Extension)?
         .as_u32()
         .map_err(|_| Error::Extension)?;
-    let _keymaster_level = items
+    let keymint_security_level = items
         .next()
         .ok_or(Error::Extension)?
         .as_enumerated()
@@ -372,44 +397,68 @@ fn key_description(value: &[u8]) -> Result<KeyDescription, Error> {
         .to_vec();
     let _unique_id = items.next().ok_or(Error::Extension)?;
     let _software = items.next().ok_or(Error::Extension)?;
-    let tee_item = items.next().ok_or(Error::Extension)?;
-    let tee = tee_item.as_sequence().map_err(|_| Error::Extension)?;
-    let mut verified_boot = "unknown".to_owned();
-    let mut device_locked = false;
-    for item in children(&tee)? {
-        if item.tag() != Tag(ROOT_OF_TRUST_TAG) {
-            continue;
-        }
-        let (_, inner) = Any::from_der(item.as_bytes()).map_err(|_| Error::Extension)?;
-        let trust = inner.as_sequence().map_err(|_| Error::Extension)?;
-        let parts = children(&trust)?;
-        let mut parts = parts.into_iter();
-        let _boot_key = parts.next().ok_or(Error::Extension)?;
-        device_locked = parts
-            .next()
-            .ok_or(Error::Extension)?
-            .as_bool()
-            .map_err(|_| Error::Extension)?;
-        let state = parts
-            .next()
-            .ok_or(Error::Extension)?
-            .as_enumerated()
-            .map_err(|_| Error::Extension)?
-            .0;
-        verified_boot = match state {
-            0 => String::from("verified"),
-            1 => String::from("self_signed"),
-            2 => String::from("unverified"),
-            3 => String::from("failed"),
-            _ => String::from("unknown"),
-        };
-    }
+    let hardware = items.next().ok_or(Error::Extension)?;
     Ok(KeyDescription {
         security_level,
+        keymint_security_level,
         challenge,
-        verified_boot,
-        device_locked,
+        enforced: hardware_enforced(&hardware)?,
     })
+}
+
+fn hardware_enforced(list: &Any<'_>) -> Result<Enforced, Error> {
+    let list = list.as_sequence().map_err(|_| Error::Extension)?;
+    let mut enforced = Enforced {
+        verified_boot: "unknown",
+        device_locked: false,
+        user_authentication: false,
+        generated: false,
+    };
+    let mut authentication_waived = false;
+    for item in children(&list)? {
+        match item.tag() {
+            Tag(NO_AUTH_REQUIRED_TAG) => authentication_waived = true,
+            Tag(USER_AUTH_TYPE_TAG) => enforced.user_authentication = tagged_integer(&item)? != 0,
+            Tag(ORIGIN_TAG) => enforced.generated = tagged_integer(&item)? == ORIGIN_GENERATED,
+            Tag(ROOT_OF_TRUST_TAG) => {
+                (enforced.device_locked, enforced.verified_boot) = root_of_trust(&item)?;
+            }
+            _ => {}
+        }
+    }
+    enforced.user_authentication &= !authentication_waived;
+    Ok(enforced)
+}
+
+fn tagged_integer(item: &Any<'_>) -> Result<u32, Error> {
+    let (_, inner) = Any::from_der(item.as_bytes()).map_err(|_| Error::Extension)?;
+    inner.as_u32().map_err(|_| Error::Extension)
+}
+
+fn root_of_trust(item: &Any<'_>) -> Result<(bool, &'static str), Error> {
+    let (_, inner) = Any::from_der(item.as_bytes()).map_err(|_| Error::Extension)?;
+    let trust = inner.as_sequence().map_err(|_| Error::Extension)?;
+    let mut parts = children(&trust)?.into_iter();
+    let _boot_key = parts.next().ok_or(Error::Extension)?;
+    let device_locked = parts
+        .next()
+        .ok_or(Error::Extension)?
+        .as_bool()
+        .map_err(|_| Error::Extension)?;
+    let state = parts
+        .next()
+        .ok_or(Error::Extension)?
+        .as_enumerated()
+        .map_err(|_| Error::Extension)?
+        .0;
+    let verified_boot = match state {
+        0 => "verified",
+        1 => "self_signed",
+        2 => "unverified",
+        3 => "failed",
+        _ => "unknown",
+    };
+    Ok((device_locked, verified_boot))
 }
 
 #[cfg(test)]

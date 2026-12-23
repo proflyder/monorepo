@@ -1,9 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use base64::Engine as _;
-use base64::engine::general_purpose::{URL_SAFE_NO_PAD, URL_SAFE_NO_PAD_INDIFFERENT};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD_INDIFFERENT;
 use p256::ecdsa::VerifyingKey;
 use p256::pkcs8::DecodePublicKey;
 use serde::Serialize;
@@ -16,14 +15,12 @@ use crate::attestation::{self, Roots};
 use crate::limiter::Limiter;
 use crate::openbao::{self, OpenBao};
 
-pub const DEVICE_PATH: &str = "k8s/home-assistant/secrets-gateway-device";
 pub const ENROLLMENT_TTL_SECONDS: u64 = 900;
 pub const ATTESTATION_TTL_SECONDS: u64 = 900;
 pub const MAX_PUBLIC_KEY_BYTES: usize = 512;
 pub const MAX_ENROLLMENT_CODE_CHARS: usize = 64;
 pub const MIN_ENROLLMENT_CODE_CHARS: usize = 8;
 const MAX_ATTESTATIONS: usize = 32;
-const REVOCATION_POLL: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum Error {
@@ -86,7 +83,6 @@ pub struct DeviceStore {
     path: String,
     limiter: Limiter,
     attestations: Mutex<HashMap<String, PendingChallenge>>,
-    revoked_poll: Mutex<Option<Instant>>,
     announced: Mutex<Option<String>>,
     roots: Roots,
     fixed_challenge: Option<String>,
@@ -132,7 +128,6 @@ impl DeviceStore {
             path: path.to_owned(),
             limiter: Limiter::new(),
             attestations: Mutex::new(HashMap::new()),
-            revoked_poll: Mutex::new(None),
             announced: Mutex::new(None),
             roots,
             fixed_challenge,
@@ -149,17 +144,7 @@ impl DeviceStore {
         Ok(device_from(&record.data))
     }
 
-    pub async fn pending_revocation(&self, now: Instant) -> Result<Option<Revocation>, Error> {
-        {
-            let mut polled = self
-                .revoked_poll
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if polled.is_some_and(|last| now.duration_since(last) < REVOCATION_POLL) {
-                return Ok(None);
-            }
-            *polled = Some(now);
-        }
+    pub async fn pending_revocation(&self) -> Result<Option<Revocation>, Error> {
         let record = self.record().await?;
         let Some(device_id) = record.data.get("device_revoke_device_id").cloned() else {
             return Ok(None);
@@ -442,16 +427,6 @@ fn map_write(error: openbao::Error) -> Error {
         openbao::Error::NotFound => Error::EnrollmentClosed,
         _ => Error::Unavailable,
     }
-}
-
-#[must_use]
-pub fn encode_base64(bytes: &[u8]) -> String {
-    URL_SAFE_NO_PAD.encode(bytes)
-}
-
-#[must_use]
-pub fn decode_base64(value: &str) -> Option<Vec<u8>> {
-    URL_SAFE_NO_PAD_INDIFFERENT.decode(value).ok()
 }
 
 #[cfg(test)]

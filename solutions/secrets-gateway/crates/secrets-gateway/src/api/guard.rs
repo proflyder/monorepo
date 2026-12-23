@@ -7,9 +7,8 @@ use super::audit_scope::AuditScope;
 use super::reply::{Rejection, error, forbidden, rate_limited};
 use super::validate::header_value;
 use super::{GatewayState, STEP_UP_CHALLENGE_HEADER, STEP_UP_SIGNATURE_HEADER};
-use crate::audit::Action;
 use crate::path;
-use crate::stepup::{Failure, Operation, now_unix};
+use crate::stepup::{Failure, Operation};
 
 pub(super) async fn authorized(
     state: &GatewayState,
@@ -25,18 +24,6 @@ pub(super) async fn authorized(
     principal
         .require(Module::Secrets)
         .map_err(|denied| Rejection::from(forbidden(&denied)))?;
-    if let Ok(Some(revocation)) = state.device.pending_revocation(Instant::now()).await {
-        if state.device.announce(&revocation) {
-            AuditScope::new(state, &principal, Action::DeviceRevoke).record_detail(
-                None,
-                "ok",
-                Some(revocation.device_id()),
-            );
-        }
-        if let Err(error) = state.device.clear_revocation(revocation).await {
-            tracing::warn!(%error, "revocation marker was not cleared");
-        }
-    }
     Ok(principal)
 }
 
@@ -86,7 +73,6 @@ pub(super) async fn require_mutation(
             operation,
             challenge,
             signature,
-            now_unix(),
             Instant::now(),
         )
         .await

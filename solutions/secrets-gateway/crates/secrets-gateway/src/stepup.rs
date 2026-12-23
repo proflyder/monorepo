@@ -1,13 +1,10 @@
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD_INDIFFERENT;
 use p256::ecdsa::{Signature, signature::Verifier};
-use serde::{Deserialize, Serialize};
-use thiserror::Error;
 use tokio::time::Instant;
 
 use crate::device::{DeviceKey, DeviceStore};
@@ -20,12 +17,6 @@ pub const MAX_CHALLENGES_PER_PRINCIPAL: usize = 8;
 const MAX_SESSIONS: usize = 1024;
 const MAX_SIGNATURE_CHARS: usize = 512;
 
-#[derive(Debug, Error)]
-pub enum Error {
-    #[error("state: {0}")]
-    State(#[from] std::io::Error),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
     Invalid,
@@ -35,8 +26,7 @@ pub enum Failure {
     State,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
     Session,
     Update,
@@ -103,7 +93,6 @@ pub struct StepUp {
     sessions: Mutex<HashMap<String, Session>>,
     challenges: Mutex<Challenges>,
     limiter: Limiter,
-    state_path: PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -127,34 +116,16 @@ struct ChallengeRecord {
     fingerprint: String,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct Challenges {
-    #[serde(default)]
-    consumed: BTreeMap<String, u64>,
-    #[serde(skip)]
-    entries: BTreeMap<String, ChallengeRecord>,
-}
+type Challenges = BTreeMap<String, ChallengeRecord>;
 
 impl StepUp {
     pub fn new(device: Arc<DeviceStore>) -> Self {
         Self {
             device,
             sessions: Mutex::new(HashMap::new()),
-            challenges: Mutex::new(Challenges::default()),
+            challenges: Mutex::new(Challenges::new()),
             limiter: Limiter::new(),
-            state_path: PathBuf::new(),
         }
-    }
-
-    pub fn with_state(device: Arc<DeviceStore>, path: &Path) -> Result<Self, Error> {
-        let challenges = read_challenges(path)?;
-        Ok(Self {
-            device,
-            sessions: Mutex::new(HashMap::new()),
-            challenges: Mutex::new(challenges),
-            limiter: Limiter::new(),
-            state_path: path.to_owned(),
-        })
     }
 
     pub async fn issue(
@@ -181,21 +152,17 @@ impl StepUp {
             .challenges
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        challenges.consumed.retain(|_, expires| *expires > now_unix);
-        challenges.entries.retain(|_, item| item.expires_at > now);
+        challenges.retain(|_, item| item.expires_at > now);
         let per_principal = challenges
-            .entries
             .values()
             .filter(|item| item.principal == principal)
             .count();
-        if challenges.entries.len() >= MAX_CHALLENGES
-            || per_principal >= MAX_CHALLENGES_PER_PRINCIPAL
-        {
+        if challenges.len() >= MAX_CHALLENGES || per_principal >= MAX_CHALLENGES_PER_PRINCIPAL {
             return Err(Failure::RateLimited {
                 retry_after: CHALLENGE_TTL_SECONDS,
             });
         }
-        challenges.entries.insert(
+        challenges.insert(
             challenge.clone(),
             ChallengeRecord {
                 principal: principal.to_owned(),
@@ -210,7 +177,6 @@ impl StepUp {
                 fingerprint: key.fingerprint,
             },
         );
-        write_challenges(&self.state_path, &challenges).map_err(|_| Failure::State)?;
         drop(challenges);
         Ok(ChallengeView {
             challenge,
@@ -224,10 +190,9 @@ impl StepUp {
         principal: &str,
         challenge: &str,
         signature: &str,
-        now_unix: u64,
         now: Instant,
     ) -> Result<(String, u64), Failure> {
-        let record = self.consume(principal, Purpose::Session, challenge, now_unix, now, None)?;
+        let record = self.consume(principal, Purpose::Session, challenge, now, None)?;
         let key = self.device.key().await.map_err(|_| Failure::State)?;
         let Some(key) = key else {
             return Err(Failure::NotEnrolled);
@@ -299,17 +264,9 @@ impl StepUp {
         expected: &Operation,
         challenge: &str,
         signature: &str,
-        now_unix: u64,
         now: Instant,
     ) -> Result<(), Failure> {
-        let record = self.consume(
-            principal,
-            expected.purpose,
-            challenge,
-            now_unix,
-            now,
-            Some(expected),
-        )?;
+        let record = self.consume(principal, expected.purpose, challenge, now, Some(expected))?;
         let key = self.device.key().await.map_err(|_| Failure::State)?;
         let Some(key) = key else {
             return Err(Failure::NotEnrolled);
@@ -328,7 +285,6 @@ impl StepUp {
         principal: &str,
         purpose: Purpose,
         challenge: &str,
-        now_unix: u64,
         now: Instant,
         expected: Option<&Operation>,
     ) -> Result<ChallengeRecord, Failure> {
@@ -336,18 +292,9 @@ impl StepUp {
             .challenges
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        challenges.consumed.retain(|_, expires| *expires > now_unix);
-        if challenges.consumed.contains_key(challenge) {
-            return Err(Failure::Invalid);
-        }
-        let Some(record) = challenges.entries.remove(challenge) else {
-            return Err(Failure::Invalid);
-        };
-        challenges
-            .consumed
-            .insert(challenge.to_owned(), now_unix + CHALLENGE_TTL_SECONDS);
-        write_challenges(&self.state_path, &challenges).map_err(|_| Failure::State)?;
+        let removed = challenges.remove(challenge);
         drop(challenges);
+        let record = removed.ok_or(Failure::Invalid)?;
         if record.expires_at <= now {
             return Err(Failure::Expired);
         }
@@ -424,31 +371,6 @@ pub fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs())
-}
-
-fn read_challenges(path: &Path) -> Result<Challenges, Error> {
-    match std::fs::read_to_string(path) {
-        Ok(text) if text.trim().is_empty() => Ok(Challenges::default()),
-        Ok(text) => serde_json::from_str(&text).map_err(|_| {
-            Error::State(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "step-up state is not JSON",
-            ))
-        }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Challenges::default()),
-        Err(error) => Err(Error::State(error)),
-    }
-}
-
-fn write_challenges(path: &Path, challenges: &Challenges) -> std::io::Result<()> {
-    if path.as_os_str().is_empty() {
-        return Ok(());
-    }
-    let body = serde_json::to_vec(challenges)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    let temporary = path.with_extension("tmp");
-    std::fs::write(&temporary, body)?;
-    std::fs::rename(temporary, path)
 }
 
 #[cfg(test)]
@@ -532,7 +454,7 @@ mod tests {
         assert!(!verify_signature("payload", "", &device));
         assert!(!verify_signature(
             "payload",
-            &crate::device::encode_base64(encoded.as_bytes()),
+            &URL_SAFE_NO_PAD_INDIFFERENT.encode(encoded.as_bytes()),
             &device
         ));
     }
@@ -541,42 +463,15 @@ mod tests {
     fn an_expired_challenge_is_rejected() {
         let stepup = StepUp::new(device_store());
         let now = Instant::now();
-        stepup.challenges.lock().expect("lock").entries.insert(
+        stepup.challenges.lock().expect("lock").insert(
             "expired".to_owned(),
             challenge(now - Duration::from_secs(1)),
         );
         assert_eq!(
             stepup
-                .consume("owner", Purpose::Session, "expired", 0, now, None)
+                .consume("owner", Purpose::Session, "expired", now, None)
                 .err(),
             Some(Failure::Expired)
-        );
-    }
-
-    #[test]
-    fn a_consumed_challenge_survives_a_restart() {
-        let directory = tempfile::tempdir().expect("tempdir");
-        let path = directory.path().join("step-up.json");
-        let now = Instant::now();
-        let first = StepUp::with_state(device_store(), &path).expect("step-up");
-        first
-            .challenges
-            .lock()
-            .expect("lock")
-            .entries
-            .insert("once".to_owned(), challenge(now + Duration::from_secs(60)));
-        assert!(
-            first
-                .consume("owner", Purpose::Session, "once", 1_000, now, None)
-                .is_ok()
-        );
-        drop(first);
-        let restarted = StepUp::with_state(device_store(), &path).expect("step-up");
-        assert_eq!(
-            restarted
-                .consume("owner", Purpose::Session, "once", 1_000, now, None)
-                .err(),
-            Some(Failure::Invalid)
         );
     }
 }

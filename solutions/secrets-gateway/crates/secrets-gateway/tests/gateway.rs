@@ -23,10 +23,12 @@ use secrets_gateway::api::{
 use secrets_gateway::attestation::{Attestation, Error as AttestationError, Roots};
 use secrets_gateway::audit::{Auditor, PushClient};
 use secrets_gateway::catalog::Catalog;
+use secrets_gateway::config::DEFAULT_DEVICE_PATH;
 use secrets_gateway::deny::Deny;
 use secrets_gateway::device::{self, DeviceStore};
 use secrets_gateway::health;
 use secrets_gateway::openbao::OpenBao;
+use secrets_gateway::revocation;
 use secrets_gateway::stepup::{
     CHALLENGE_TTL_SECONDS, Failure, MAX_CHALLENGES_PER_PRINCIPAL, Operation, StepUp,
 };
@@ -47,6 +49,13 @@ const ATTESTATION_INTERMEDIATE: &str = include_str!("fixtures/attestation/inter.
 const ATTESTATION_LEAF_ONE: &str = include_str!("fixtures/attestation/leaf1.pem");
 const ATTESTATION_LEAF_TWO: &str = include_str!("fixtures/attestation/leaf2.pem");
 const ATTESTATION_LEAF_SOFTWARE: &str = include_str!("fixtures/attestation/leaf-software.pem");
+const ATTESTATION_LEAF_SOFTWARE_KEYMINT: &str =
+    include_str!("fixtures/attestation/leaf-software-keymint.pem");
+const ATTESTATION_LEAF_NO_USER_AUTH: &str =
+    include_str!("fixtures/attestation/leaf-no-user-auth.pem");
+const ATTESTATION_LEAF_AUTH_NOT_REQUIRED: &str =
+    include_str!("fixtures/attestation/leaf-auth-not-required.pem");
+const ATTESTATION_LEAF_IMPORTED: &str = include_str!("fixtures/attestation/leaf-imported.pem");
 const ATTESTATION_LEAF_UNVERIFIED: &str = include_str!("fixtures/attestation/leaf-unverified.pem");
 const ATTESTATION_LEAF_UNLOCKED: &str = include_str!("fixtures/attestation/leaf-unlocked.pem");
 const ATTESTATION_LEAF_NO_TRUST: &str = include_str!("fixtures/attestation/leaf-no-rot.pem");
@@ -434,7 +443,7 @@ async fn data_get(
     if !state.allow(&Method::GET, &full) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if path == device::DEVICE_PATH {
+    if path == DEFAULT_DEVICE_PATH {
         let inner = state.inner.lock().expect("lock");
         if inner.device_version == 0 {
             return StatusCode::NOT_FOUND.into_response();
@@ -479,7 +488,7 @@ async fn data_write(
     if !state.allow(&Method::POST, &full) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if path == device::DEVICE_PATH {
+    if path == DEFAULT_DEVICE_PATH {
         let mut inner = state.inner.lock().expect("lock");
         let cas = body
             .get("options")
@@ -521,6 +530,9 @@ async fn data_write(
     let mut inner = state.inner.lock().expect("lock");
     if inner.reject_write {
         inner.reject_write = false;
+        inner.current += 1;
+        let version = inner.current;
+        inner.versions.insert(version, BTreeMap::new());
         return (
             StatusCode::BAD_REQUEST,
             r#"{"errors":["check-and-set parameter did not match the current version"]}"#,
@@ -648,6 +660,7 @@ struct Harness {
     app: Router,
     openbao: OpenBaoState,
     device: Arc<DeviceStore>,
+    audit: Arc<Auditor>,
     stepup: Arc<StepUp>,
     pushes: UnboundedReceiver<Value>,
     _token_file: tempfile::NamedTempFile,
@@ -662,6 +675,14 @@ async fn serve(app: Router) -> String {
         let _ = axum::serve(listener, app).await;
     });
     format!("http://{address}")
+}
+
+impl Harness {
+    async fn announce_revocation(&self) {
+        revocation::announce(&self.device, &self.audit)
+            .await
+            .expect("revocation check");
+    }
 }
 
 async fn harness() -> Harness {
@@ -738,13 +759,14 @@ async fn harness_with_challenge(challenge: Option<String>) -> Harness {
     );
     let device = Arc::new(DeviceStore::with_roots(
         Arc::clone(&openbao),
-        device::DEVICE_PATH,
+        DEFAULT_DEVICE_PATH,
         test_roots(),
         challenge,
     ));
     let push = PushClient::new(&push_url, Token::new(SERVICE_TOKEN), Duration::from_secs(5))
         .expect("push");
     let stepup = Arc::new(StepUp::new(Arc::clone(&device)));
+    let audit = Arc::new(Auditor::new(push));
     let state = GatewayState {
         access: AccessClient::fixed(snapshot),
         openbao,
@@ -752,7 +774,7 @@ async fn harness_with_challenge(challenge: Option<String>) -> Harness {
         deny: Arc::new(deny),
         device: Arc::clone(&device),
         stepup: Arc::clone(&stepup),
-        audit: Arc::new(Auditor::new(push)),
+        audit: Arc::clone(&audit),
         max_list_entries: 50,
     };
     let app = api::router(state.clone()).merge(health::router(state));
@@ -760,6 +782,7 @@ async fn harness_with_challenge(challenge: Option<String>) -> Harness {
         app,
         openbao: openbao_state,
         device,
+        audit,
         stepup,
         pushes,
         _token_file: token_file,
@@ -1001,6 +1024,23 @@ fn the_negative_attestation_fixtures_are_rejected() {
     assert_eq!(
         verify_fixture(ATTESTATION_LEAF_UNLOCKED, now),
         Err(AttestationError::VerifiedBoot)
+    );
+    assert_eq!(
+        verify_fixture(ATTESTATION_LEAF_SOFTWARE_KEYMINT, now),
+        Err(AttestationError::SecurityLevel)
+    );
+    for leaf in [
+        ATTESTATION_LEAF_NO_USER_AUTH,
+        ATTESTATION_LEAF_AUTH_NOT_REQUIRED,
+    ] {
+        assert_eq!(
+            verify_fixture(leaf, now),
+            Err(AttestationError::UserAuthentication)
+        );
+    }
+    assert_eq!(
+        verify_fixture(ATTESTATION_LEAF_IMPORTED, now),
+        Err(AttestationError::Origin)
     );
     assert!(verify_fixture(ATTESTATION_LEAF_NO_TRUST, now).is_err());
     assert!(verify_fixture(ATTESTATION_LEAF_MALFORMED, now).is_err());
@@ -1730,7 +1770,8 @@ async fn an_openbao_cas_race_is_reported_as_conflict() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"], "conflict");
-    assert_eq!(harness.openbao.current(), 2);
+    assert_eq!(body["currentVersion"], 3);
+    assert_eq!(harness.openbao.current(), 3);
 }
 
 #[tokio::test]
@@ -1818,7 +1859,7 @@ async fn the_device_state_path_is_hidden_and_forbidden() {
     assert!(
         !entries
             .iter()
-            .any(|entry| entry["path"] == device::DEVICE_PATH)
+            .any(|entry| entry["path"] == DEFAULT_DEVICE_PATH)
     );
     let (status, _, body) = call(
         &harness.app,
@@ -2383,16 +2424,7 @@ fn unix_now() -> u64 {
 async fn a_revoked_device_is_announced_once() {
     let mut harness = harness().await;
     harness.openbao.revoke_device();
-    let (status, _, body) = call(
-        &harness.app,
-        Method::GET,
-        "/v1/secrets",
-        Some(OWNER_TOKEN),
-        &[],
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    harness.announce_revocation().await;
     let received = pushes(&mut harness.pushes).await;
     assert_eq!(received.len(), 1, "{received:?}");
     assert_eq!(received[0]["data"]["entity"], "secrets");
@@ -2411,16 +2443,7 @@ async fn a_revoked_device_is_announced_once() {
             .contains_key("device_revoke_device_id")
     );
 
-    let (status, _, _) = call(
-        &harness.app,
-        Method::GET,
-        "/v1/secrets",
-        Some(OWNER_TOKEN),
-        &[],
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    harness.announce_revocation().await;
     assert!(pushes(&mut harness.pushes).await.is_empty());
 }
 
@@ -2429,32 +2452,12 @@ async fn a_revocation_is_announced_once_even_if_its_marker_stays() {
     let mut harness = harness().await;
     harness.openbao.revoke_device();
     harness.openbao.reject_device_writes(true);
-    let (status, _, _) = call(
-        &harness.app,
-        Method::GET,
-        "/v1/secrets",
-        Some(OWNER_TOKEN),
-        &[],
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    harness.announce_revocation().await;
     assert_eq!(pushes(&mut harness.pushes).await.len(), 1);
 
     harness.openbao.reject_device_writes(false);
-    let later = Instant::now() + Duration::from_secs(31);
-    let pending = harness
-        .device
-        .pending_revocation(later)
-        .await
-        .expect("poll")
-        .expect("the marker is still there");
-    assert!(!harness.device.announce(&pending));
-    harness
-        .device
-        .clear_revocation(pending)
-        .await
-        .expect("clear");
+    harness.announce_revocation().await;
+    assert!(pushes(&mut harness.pushes).await.is_empty());
     assert!(
         !harness
             .openbao

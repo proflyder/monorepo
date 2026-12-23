@@ -102,8 +102,8 @@ path `secret/k8s/home-assistant/secrets-gateway` (TOTP is no longer used).
 
 The Secret must hold only `service_token`; the pod runs as SA `secrets-gateway`
 with projected audience `secrets-gateway` (`automountServiceAccountToken:
-false`) and no root/operator token. PVC `secrets-gateway-state` stores only used
-step-up nonces (60 s). `--revoke` deletes the key from OpenBao; the service reads
+false`) and no root/operator token. The service keeps no
+state on disk. `--revoke` deletes the key from OpenBao; the service reads
 it on every request, so revocation works without a restart. The route
 `secrets.<HOME_DOMAIN>` uses Traefik and wildcard TLS; the DNS record is created
 once by hand. Checks and rollback:

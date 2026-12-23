@@ -7,7 +7,6 @@ pub const DEFAULT_LISTEN: &str = "0.0.0.0:8096";
 pub const DEFAULT_OPENBAO_URL: &str = "http://openbao.openbao.svc:8200";
 pub const DEFAULT_OPENBAO_ROLE: &str = "secrets-gateway";
 pub const DEFAULT_SA_TOKEN: &str = "/var/run/secrets/tokens/token";
-pub const DEFAULT_STATE_FILE: &str = "/state/step-up.json";
 pub const DEFAULT_DEVICE_PATH: &str = "k8s/home-assistant/secrets-gateway-device";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const DEFAULT_MAX_LIST_ENTRIES: usize = 200;
@@ -23,7 +22,6 @@ pub struct Config {
     pub sa_token_file: String,
     pub catalog_file: String,
     pub deny_file: String,
-    pub state_file: String,
     pub device_path: String,
     pub phone_push_url: String,
     pub phone_push_token: Token,
@@ -41,7 +39,6 @@ impl std::fmt::Debug for Config {
             .field("openbao_role", &self.openbao_role)
             .field("catalog_file", &self.catalog_file)
             .field("deny_file", &self.deny_file)
-            .field("state_file", &self.state_file)
             .field("device_path", &self.device_path)
             .field("phone_push_url", &self.phone_push_url)
             .field("timeout", &self.timeout)
@@ -87,8 +84,6 @@ impl Config {
             .ok_or(ConfigError::Required("SECRETS_GATEWAY_CATALOG_FILE"))?;
         let deny_file = value(getenv, "SECRETS_GATEWAY_DENY_FILE")
             .ok_or(ConfigError::Required("SECRETS_GATEWAY_DENY_FILE"))?;
-        let state_file = value(getenv, "SECRETS_GATEWAY_STATE_FILE")
-            .unwrap_or_else(|| DEFAULT_STATE_FILE.to_owned());
         let device_path = value(getenv, "SECRETS_GATEWAY_DEVICE_PATH")
             .unwrap_or_else(|| DEFAULT_DEVICE_PATH.to_owned());
         let phone_push_url = value(getenv, "SECRETS_GATEWAY_PHONE_PUSH_URL")
@@ -123,28 +118,12 @@ impl Config {
             sa_token_file,
             catalog_file,
             deny_file,
-            state_file,
             device_path,
             phone_push_url: phone_push_url.trim_end_matches('/').to_owned(),
             phone_push_token,
             timeout,
             max_list_entries,
         })
-    }
-
-    pub fn healthcheck_url(&self) -> Result<String, String> {
-        let (host, port) = self
-            .listen
-            .rsplit_once(':')
-            .ok_or_else(|| format!("invalid SECRETS_GATEWAY_LISTEN: {:?}", self.listen))?;
-        let host = match host {
-            "" | "0.0.0.0" | "::" | "[::]" => "127.0.0.1",
-            other => other,
-        };
-        if port.is_empty() {
-            return Err(format!("invalid SECRETS_GATEWAY_LISTEN: {:?}", self.listen));
-        }
-        Ok(format!("http://{host}:{port}"))
     }
 }
 
@@ -236,7 +215,6 @@ mod tests {
         assert_eq!(config.max_list_entries, 100);
         assert_eq!(config.catalog_file, "/catalog");
         assert_eq!(config.deny_file, "/deny");
-        assert_eq!(config.state_file, DEFAULT_STATE_FILE);
         assert_eq!(config.device_path, DEFAULT_DEVICE_PATH);
         assert_eq!(config.sa_token_file, "/sa");
         assert!(config.service_token.ct_eq("secret"));
