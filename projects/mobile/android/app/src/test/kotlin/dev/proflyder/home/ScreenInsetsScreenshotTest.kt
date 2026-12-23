@@ -1,5 +1,7 @@
 package dev.proflyder.home
 
+import android.app.Activity
+import android.app.KeyguardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.ColorDrawable
@@ -9,7 +11,10 @@ import android.widget.ProgressBar
 import androidx.annotation.DimenRes
 import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.RecyclerView
+import dev.proflyder.home.core.designsystem.R as DesignR
 import dev.proflyder.home.core.designsystem.glass.GlassScreenHeader
+import dev.proflyder.home.feature.control.impl.R as ControlR
+import dev.proflyder.home.feature.settings.impl.R as SettingsR
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -20,9 +25,6 @@ import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import dev.proflyder.home.core.designsystem.R as DesignR
-import dev.proflyder.home.feature.control.impl.R as ControlR
-import dev.proflyder.home.feature.settings.impl.R as SettingsR
 
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = DARK)
@@ -68,13 +70,20 @@ class ScreenInsetsScreenshotTest(private val screen: InsetScreen) {
 
     private fun open(): MainActivity {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
         idle(activity)
         screen.open(activity)
         idle(activity)
+        confirmScreenLock(activity)
         settle(activity)
         screenView(activity).verticalList()?.let { seed(it, activity) }
         settle(activity)
         return activity
+    }
+
+    private fun confirmScreenLock(activity: MainActivity) {
+        val shadow = shadowOf(activity)
+        shadow.nextStartedActivityForResult?.let { shadow.receiveResult(it.intent, Activity.RESULT_OK, null) }
     }
 
     private fun seed(list: RecyclerView, activity: MainActivity) {
