@@ -7,6 +7,7 @@ Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/sr
 ## SRV4-02. The in-process push path of home-chat has no production user
 
 - P3, dead-code, size S
-- Where: `packages/rust/home-chat/src/turn.rs` (`ChatPush`), `packages/rust/home-chat/src/lib.rs` (`Options::push`, `push_message`), `gw/push.rs` (`ChatPushAdapter`), `solutions/agent-host/crates/agent-host/src/conversations.rs` (`start`)
+- Where: `packages/rust/home-chat/src/turn.rs` (`ChatPush`), `packages/rust/home-chat/src/lib.rs` (`Options::push`, `push_message`), `solutions/agent-host/crates/agent-host/src/conversations.rs` (`start`)
 - Problem: agent-host passes `push: None`, and the gateway relay sends every push.
-- Fix: delete the field, the trait and the adapter together with the argument in agent-host. S.
+- Fix: delete the field and the trait together with the argument in agent-host. S.
+- Left open: the gateway adapter is deleted. The rest needs the same change in agent-host, which sets the field.
