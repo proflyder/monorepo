@@ -27,14 +27,6 @@ The Zigbee runtime is switched off in this fork (`FEATURES.zigbee = false`, `cra
 - Problem: The 60 s retry is armed only when the radio did not identify itself. If the tty cannot be opened (at start, after a flash, or on the retry itself) or the deCONZ port is taken, the service enters `Failed` and stays there until Pulsar restarts, even if the cause is gone a second later.
 - Fix: Arm the retry in `fail()` for I/O causes and keep only "the radio does not take this firmware" final. S.
 
-## STA2-06. Motion frames are sent too early when one PCM write is larger than 12 KB
-
-- P3, bug, size S
-- Where: `crates/pulsar-motion/src/tap.rs:173`, `crates/pulsar-motion/src/hub.rs:150`
-- Problem: `feed` splits the PCM into 12 288-byte pieces and gives every piece the same `due` time. The analysis restarts its clock at `chunk.due` for each piece, so frames of the second and later pieces are released together instead of 10 ms apart. The visualization then runs ahead of the sound by up to 64 ms per piece (48 kHz, 16-bit stereo).
-- Evidence: plausible. The timing error follows from the code, and the unit test for split writes uses a zero delay and checks only sizes. Missing: the real size of one `audio_write` from sendspin-cpp, whose source is not in the tree. With writes of 12 288 bytes or less there is no effect.
-- Fix: Advance `due` by the duration of each piece (the format is in `Shared`) and test it with two pieces. S.
-
 ## STA2-10. Four golden files of `pulsar-esphome` are read by nothing, and a fifth is a diverging copy
 
 - P3, dead-code, size S
