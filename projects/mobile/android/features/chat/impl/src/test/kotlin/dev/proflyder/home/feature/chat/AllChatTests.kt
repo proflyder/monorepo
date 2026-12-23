@@ -14,6 +14,9 @@ import dev.proflyder.home.feature.chat.presentation.ChatScrollTest
 import dev.proflyder.home.feature.chat.presentation.ChatSearchBackTest
 import dev.proflyder.home.feature.chat.presentation.PreviewTextTest
 import dev.proflyder.home.feature.chat.presentation.SwipeReplyMathTest
+import dev.proflyder.home.feature.chat.data.AndroidChatMediaTest
+import dev.proflyder.home.feature.chat.presentation.ChatTextsTest
+import dev.proflyder.home.feature.chat.presentation.ChatVoicePlayerTest
 import org.junit.runner.RunWith
 import org.junit.runners.Suite
 
@@ -22,6 +25,9 @@ import org.junit.runners.Suite
     ChatTimelineTest::class,
     OutboxCodecTest::class,
     ChatRepositoryTest::class,
+    AndroidChatMediaTest::class,
+    ChatTextsTest::class,
+    ChatVoicePlayerTest::class,
     ChatItemsTest::class,
     ChatCardsTest::class,
     ChatImageFragmentTest::class,

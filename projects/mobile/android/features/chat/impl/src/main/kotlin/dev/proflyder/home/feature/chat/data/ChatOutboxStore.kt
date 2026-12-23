@@ -90,6 +90,15 @@ internal object OutboxCodec {
         .filter { it.clientId.isNotEmpty() }
 }
 
+internal suspend fun DataStore<Preferences>.queuedChatFiles(): Set<String> = data.first().asMap()
+    .filterKeys { it.name.startsWith(OUTBOX_KEY) }
+    .values
+    .flatMap { OutboxCodec.decode(it as? String) }
+    .flatMap { it.attachments }
+    .mapTo(HashSet()) { it.path }
+
+private const val OUTBOX_KEY = "chat_outbox"
+
 internal class DataStoreChatOutboxStore(
     private val dataStore: DataStore<Preferences>,
     sessionId: String,
@@ -113,10 +122,8 @@ internal class DataStoreChatOutboxStore(
     }
 
     private companion object {
-        const val LEGACY_KEY = "chat_outbox"
-
         fun outboxKey(sessionId: String) = stringPreferencesKey(
-            if (sessionId == ChatSessions.LEGACY_ID) LEGACY_KEY else "${LEGACY_KEY}_$sessionId",
+            if (sessionId == ChatSessions.LEGACY_ID) OUTBOX_KEY else "${OUTBOX_KEY}_$sessionId",
         )
     }
 }

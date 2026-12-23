@@ -103,4 +103,17 @@
     <string name="chat_header_action_run">Запустить сейчас</string>
     <string name="chat_palette_detail">%1$s · %2$s</string>
     <string name="chat_suggestions">Предложенные ответы</string>
+    <string name="chat_error_chat_attachment_too_large">Файл слишком большой.</string>
+    <string name="chat_error_chat_attachment_unsupported">Такой тип файла не поддерживается.</string>
+    <string name="chat_error_chat_attachment_not_found">Вложения больше нет на сервере.</string>
+    <string name="chat_error_chat_attachment_missing">Прикреплённого файла больше нет на телефоне.</string>
+    <string name="chat_error_chat_attachment_unreadable">Не удалось прочитать файл.</string>
+    <string name="chat_error_chat_too_many_attachments">В сообщении может быть до 4 вложений.</string>
+    <string name="chat_error_chat_voice_format">Сервер не смог прочитать голосовое сообщение.</string>
+    <string name="chat_error_chat_voice_playback">Не удалось воспроизвести голосовое сообщение.</string>
+    <string name="chat_error_chat_stt_failed">Не удалось распознать голосовое сообщение.</string>
+    <string name="chat_error_chat_session_protected">Этот чат нельзя изменить.</string>
+    <string name="chat_error_chat_card_not_found">Карточка больше недоступна.</string>
+    <string name="chat_error_chat_action_unknown">Это действие больше недоступно.</string>
+    <string name="chat_error_chat_action_failed">Не удалось выполнить действие.</string>
 </resources>

@@ -123,12 +123,17 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
 
     override fun onEvent(event: ChatEvent) {
         when (event) {
-            is ChatEvent.Failure -> showFailure(event.failure)
+            is ChatEvent.Failure -> showChatFailure(event.failure)
             is ChatEvent.Rejected -> showError(chatErrorText(event.key))
             ChatEvent.Closed, ChatEvent.ShowSessions -> navigate(Route.Back)
             is ChatEvent.Open -> navigate(Route.Screen(ChatConversationDestination(event.sessionId)))
             ChatEvent.WatchBusy -> showMessage(R.string.chat_header_busy)
         }
+    }
+
+    private fun showChatFailure(failure: RemoteFailure) {
+        val known = (failure as? RemoteFailure.Server)?.let { knownChatError(it.reason) }
+        if (known != null) showError(known) else showFailure(failure)
     }
 
     override fun onStart() {

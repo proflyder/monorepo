@@ -7,6 +7,8 @@ import dev.proflyder.home.core.model.ChatStatus
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.feature.chat.ChatFixtures
+import dev.proflyder.home.feature.chat.data.AttachmentSource
+import dev.proflyder.home.feature.chat.data.ChatMedia
 import dev.proflyder.home.feature.chat.data.FakeChatClient
 import dev.proflyder.home.feature.chat.data.LiveChatRepository
 import dev.proflyder.home.feature.chat.data.LiveChatSessionsRepository
@@ -288,11 +290,11 @@ class ChatViewModelsTest {
         assertEquals(RemoteFailure.Timeout, listStatus(model.state.value).failure)
     }
 
-    private fun TestScope.conversation(sessionId: String = "s_k3s", now: Long = ChatFixtures.NOON): ChatViewModel {
+    private fun TestScope.conversation(sessionId: String = "s_k3s", now: Long = ChatFixtures.NOON, media: ChatMedia = NoMedia): ChatViewModel {
         val sessions = sessionsRepository()
         val repository = LiveChatRepository(sessionId, client, MemoryOutboxStore(), lifetime(), OpenGate)
         val sources = ConversationSources(sessionId, repository, sessions, SessionActions(sessions) { forgotten += it })
-        return ChatViewModel(sources, NoMedia, SilentCapture, SilentPlayer, zone = { ZoneOffset.ofHours(5) }, now = { now })
+        return ChatViewModel(sources, media, SilentCapture, SilentPlayer, zone = { ZoneOffset.ofHours(5) }, now = { now })
     }
 
     @Test
@@ -500,6 +502,19 @@ class ChatViewModelsTest {
         model.dispatch(ChatIntent.InputChanged("/s"))
         advanceUntilIdle()
         assertEquals(listOf("/sync"), model.state.value.palette.map { it.title })
+    }
+
+    @Test
+    fun aFifthAttachmentIsRefusedAndTheFirstFourStay() = runTest {
+        val media = PreparedMedia()
+        val model = conversation(media = media)
+        val events = mutableListOf<ChatEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.events.collect { events += it } }
+        repeat(5) { model.dispatch(ChatIntent.AttachImage(AttachmentSource("p$it"))) }
+        advanceUntilIdle()
+        assertEquals(listOf("p0", "p1", "p2", "p3"), model.state.value.pending.map { it.path })
+        assertEquals(listOf<ChatEvent>(ChatEvent.Rejected("chat_too_many_attachments")), events)
+        assertEquals(listOf("p4"), media.discarded)
     }
 
     @Test

@@ -1,6 +1,7 @@
 package dev.proflyder.home.feature.chat.presentation
 
 import android.graphics.Bitmap
+import dev.proflyder.home.core.model.ChatAttachmentKind
 import dev.proflyder.home.core.network.RouteGate
 import dev.proflyder.home.feature.chat.data.AttachmentSource
 import dev.proflyder.home.feature.chat.data.ChatMedia
@@ -29,6 +30,19 @@ internal object NoMedia : ChatMedia {
     override suspend fun waveLevels(media: MediaRef, bars: Int): FloatArray? = null
 
     override suspend fun localPath(media: MediaRef): String? = null
+
+    override suspend fun discard(attachment: LocalAttachment) = Unit
+}
+
+internal class PreparedMedia : ChatMedia by NoMedia {
+    val discarded = mutableListOf<String>()
+
+    override suspend fun prepareImage(source: AttachmentSource): Prepared =
+        Prepared.Ready(LocalAttachment(source.uri, ChatAttachmentKind.IMAGE, "image/jpeg", source.uri, 1))
+
+    override suspend fun discard(attachment: LocalAttachment) {
+        discarded += attachment.path
+    }
 }
 
 internal object SilentCapture : VoiceCapture {
@@ -44,7 +58,7 @@ internal object SilentCapture : VoiceCapture {
 internal object SilentPlayer : VoicePlayer {
     override val playback: StateFlow<VoicePlayback?> = MutableStateFlow(null)
 
-    override fun toggle(scope: CoroutineScope, mediaKey: String, path: String) = Unit
+    override fun toggle(scope: CoroutineScope, mediaKey: String, path: String): Boolean = true
 
     override fun release() = Unit
 }

@@ -34,6 +34,7 @@ import dev.proflyder.home.feature.chat.data.LIVE_STOP_MILLIS
 import dev.proflyder.home.feature.chat.data.LocalAttachment
 import dev.proflyder.home.feature.chat.data.MediaRef
 import dev.proflyder.home.feature.chat.data.Prepared
+import dev.proflyder.home.feature.chat.data.REJECT_TOO_MANY
 import dev.proflyder.home.feature.chat.data.VoiceCapture
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
@@ -73,6 +74,8 @@ internal data class ChatUiState(
     val header: SessionHeaderView? = null,
 ) {
     val canSend: Boolean get() = draft.isNotBlank() || editing == null && pending.isNotEmpty()
+
+    val attached: Int get() = pending.size + stash?.pending.orEmpty().size
 
     fun startEdit(edit: CardEdit, quote: ChatQuote, text: String): ChatUiState = copy(
         draft = text,
@@ -263,12 +266,23 @@ internal class ChatViewModel(
         when (intent) {
             is ChatIntent.AttachImage -> launch { accept(media.prepareImage(intent.source)) }
             is ChatIntent.AttachFile -> launch { accept(media.prepareFile(intent.source)) }
-            is ChatIntent.RemovePending -> updateState { copy(pending = pending.filterNot { it.path == intent.path }) }
+            is ChatIntent.RemovePending -> removePending(intent.path)
             ChatIntent.StartRecording -> if (recording.start()) player.release()
             is ChatIntent.FinishRecording -> finishRecording(intent.send)
-            is ChatIntent.ToggleVoice -> launch { media.localPath(intent.media.ref)?.let { player.toggle(viewModelScope, intent.media.key, it) } }
+            is ChatIntent.ToggleVoice -> launch { playVoice(intent.media) }
             else -> Unit
         }
+    }
+
+    private suspend fun playVoice(voice: BubbleMedia) {
+        val played = media.localPath(voice.ref)?.let { player.toggle(viewModelScope, voice.key, it) }
+        if (played != true) emit(ChatEvent.Rejected(REJECT_PLAYBACK))
+    }
+
+    private fun removePending(path: String) {
+        val removed = currentState.pending.firstOrNull { it.path == path } ?: return
+        updateState { copy(pending = pending - removed) }
+        launch { media.discard(removed) }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -374,9 +388,19 @@ internal class ChatViewModel(
 
     private fun accept(prepared: Prepared) {
         when (prepared) {
-            is Prepared.Ready -> updateState { copy(pending = (pending + prepared.attachment).takeLast(MAX_PENDING)) }
+            is Prepared.Ready -> attach(prepared.attachment)
             is Prepared.Rejected -> emit(ChatEvent.Rejected(prepared.key))
         }
+    }
+
+    private fun attach(attachment: LocalAttachment) {
+        if (currentState.attached >= MAX_PENDING) return refuse(attachment)
+        updateState { copy(pending = pending + attachment) }
+    }
+
+    private fun refuse(attachment: LocalAttachment) {
+        emit(ChatEvent.Rejected(REJECT_TOO_MANY))
+        launch { media.discard(attachment) }
     }
 
     private fun replyTo(bubble: ChatItem.Bubble) {
@@ -416,6 +440,8 @@ internal class ChatViewModel(
         const val WORKER_ANSWER_ACTION = "track-worker-answer"
     }
 }
+
+internal const val REJECT_PLAYBACK = "chat_voice_playback"
 
 internal val BubbleMedia.ref: MediaRef get() = MediaRef(id, path)
 

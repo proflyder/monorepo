@@ -28,48 +28,12 @@ Nothing was built or run. "Confirmed" means confirmed by reading the whole path,
 - Problem: The list stream connects with a "live only" cursor, session events have no replay, and `connectEvents` refreshes only if the list was never loaded. A session created, renamed or deleted elsewhere during a gap stays wrong after the reconnect until some new message triggers a refresh or the user pulls to refresh.
 - Fix: S. Refresh the list on every reconnect.
 
-## AND2-09. The app sends several attachments but shows only the first of each kind
-
-- P2, bug, size M
-- Where: `CHAT/presentation/ChatAdapter.kt:337-351`, `CHAT/presentation/ChatViewModel.kt:356`
-- Problem: Up to four attachments can be sent in one message, but the bubble picks `firstOrNull` per kind, so three photos appear as one and the others cannot be opened. Adding a fifth attachment silently drops the first through `takeLast`.
-- Fix: M. Render a list or grid of attachments and tell the user when the limit is reached.
-
-## AND2-10. Photo orientation is lost before upload
-
-- P2, bug, size S
-- Where: `CHAT/data/ChatMedia.kt:88-94`, `CHAT/data/ChatMedia.kt:133-140`
-- Problem: Images are decoded with `BitmapFactory`, which ignores the EXIF orientation, and saved as a new JPEG without EXIF. Portrait photos from cameras that store rotation as a tag reach the assistant and the chat sideways.
-- Fix: S. Decode with `ImageDecoder`, which applies orientation, or read the tag and rotate.
-
-## AND2-11. Unreadable documents and broken audio files crash the app
-
-- P2, bug, size S
-- Where: `CHAT/data/ChatMedia.kt:76-80`, `CHAT/data/ChatMedia.kt:112-140`, `CHAT/presentation/ChatVoicePlayer.kt:41-51`
-- Problem: `openInputStream`, `MediaPlayer.setDataSource` and `prepare` throw for a vanished document or a damaged file, and they run in `viewModelScope` with no catch and no exception handler. Downloads are written directly to their final name, so a process killed during the write leaves a partial file that is treated as cached forever: every play of that voice message then fails.
-- Evidence: plausible. The missing catch and the non-atomic write are confirmed by reading; the crash was not reproduced.
-- Fix: S. Return `Prepared.Rejected` or a playback failure through `runCatching`, and download to a temporary name followed by a rename.
-
 ## AND2-12. The session stream stays open while the app is in the background
 
 - P2, performance, size S
 - Where: `CHAT/presentation/ChatViewModel.kt:135`, `CHAT/presentation/sessions/ChatSessionsViewModel.kt:76`, `CHAT/data/ChatSessionsRepository.kt:154-162`
 - Problem: Both view models collect the session flow in `viewModelScope`, so `WhileSubscribed` never stops it while the view model exists. In the background the app keeps the connection and, after each burst of messages, makes two list requests. The message timeline next to it already uses `whileObserved`.
 - Fix: S. Collect the session flow through `whileObserved`, together with AND2-06 so that returning refreshes the list.
-
-## AND2-13. Attachment errors are shown as "message was not delivered"
-
-- P3, bug, size S
-- Where: `projects/mobile/android/features/chat/impl/src/main/kotlin/dev/proflyder/home/feature/chat/presentation/ChatTexts.kt:15-32`, `CHAT/data/ChatRepository.kt:59-66`
-- Problem: The text map has no entry for `chat_attachment_too_large`, `chat_attachment_unsupported`, `chat_attachment_not_found`, `chat_attachment_missing`, `chat_too_many_attachments`, `chat_voice_format` or the card action errors. Picking a file that is too large gives a generic delivery error with no reason.
-- Fix: S. Add the strings and a test that every known server key has its own text.
-
-## AND2-14. Chat media files and outbox keys are never deleted
-
-- P3, bug, size S
-- Where: `CHAT/data/ChatMedia.kt:51-80`, `CHAT/data/ChatOutboxStore.kt:102-108`
-- Problem: Prepared photos, voice files and downloads stay in `files/chat-media` after delivery, discard, removal from the composer or session deletion. The outbox writes `[]` for every session ever used, and those keys go into backups and exports. Both only grow.
-- Fix: S. Delete local files on delivery and discard, keep downloads in the cache directory with a size limit, and remove the key when the queue is empty.
 
 ## AND2-16. A link to an old message does not scroll to it and may cause a later jump
 

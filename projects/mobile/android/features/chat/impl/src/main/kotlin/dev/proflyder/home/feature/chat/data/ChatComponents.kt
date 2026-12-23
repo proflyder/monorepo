@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import dev.proflyder.home.core.network.AssistantSwitch
 import dev.proflyder.home.core.network.ChatClient
 import dev.proflyder.home.core.network.RouteGate
+import dev.proflyder.home.core.operation.suspendRunCatching
 import dev.proflyder.home.feature.chat.presentation.search.ChatSearch
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 
 @SingleIn(AppScope::class)
 @Inject
@@ -40,7 +42,14 @@ class ChatComponents(
         instance.drop(1).onEach { closeAll() }.launchIn(scope)
     }
 
-    internal val media: ChatMedia = AndroidChatMedia(context, client)
+    private val files = AndroidChatMedia(context, client)
+
+    internal val media: ChatMedia = files
+
+    init {
+        val started = System.currentTimeMillis()
+        scope.launch { suspendRunCatching { files.sweep(dataStore.queuedChatFiles(), started) } }
+    }
 
     internal val sessionActions: SessionActions = SessionActions(sessions, ::forget)
 
