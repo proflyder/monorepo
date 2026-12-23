@@ -271,8 +271,8 @@ adb install -r bazel-bin/projects/mobile/android/app/app.apk
   SDK reads those strings by name at runtime, so Lint cannot see their use.
 - **detekt**: `detekt.yml` plus the first-party
   `home-rules` plug-in in `platform/android/detekt-rules`. There is no
-  baseline; every finding fails. It reads the tests from the same `MODULE_TESTS`
-  list in `BUILD.bazel` as `android_tests`, so a new module test joins both.
+  baseline; every finding fails. It takes the module tests from the
+  `android_tests` suite, so a test added there is checked too.
 
   | Rule | Enforces |
   | --- | --- |
