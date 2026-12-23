@@ -361,6 +361,16 @@ def _write_next_serial(ca_dir: Path, serial: str) -> None:
     (ca_dir / "serial").write_text(normalize_serial(serial) + "\n", encoding="utf-8")
 
 
+def _valid_replaced_serial(ca_dir: Path, archive: Path, ssl: Openssl) -> str:
+    if not archive.exists():
+        return ""
+    password = _read_password(archive.with_suffix(".password"))
+    pem = _p12_pem(ssl, archive, password)
+    output = ssl.run(["x509", "-noout", "-serial"], input_text=pem).stdout
+    serial = normalize_serial(output.split("=", 1)[-1])
+    return "" if _is_revoked(ca_dir, serial) else serial
+
+
 def issue(
     ca_dir: Path,
     clients_dir: Path,
@@ -389,6 +399,7 @@ def issue(
             if path.exists():
                 raise CertError(f"{path} already exists; use --force")
 
+    replaced = _valid_replaced_serial(ca_dir, modern, ssl)
     password = secrets.token_urlsafe(24)
     tmp = Path(tempfile.mkdtemp(prefix=".issue-", dir=ca_dir))
     try:
@@ -481,6 +492,7 @@ def issue(
         "user": user,
         "base": base,
         "serial": serial,
+        "replaced_serial": replaced,
         "expiry": asn1_time_to_date(expiry),
         "groups": ",".join(groups),
         "p12": str(modern),
@@ -688,6 +700,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"p12: {issued['p12']}")
             print(f"legacy p12: {issued['legacy_p12']}")
             print(f"import password file: {issued['password_file']}")
+            if issued["replaced_serial"]:
+                print(f"the previous certificate {issued['replaced_serial']} is still valid; "
+                      "after the device uses the new one, run:")
+                print(f"  vpncerts.py revoke {issued['replaced_serial']} --pve <host>")
             return 0
 
         if args.command == "revoke":

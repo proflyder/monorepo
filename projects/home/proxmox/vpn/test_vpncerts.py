@@ -205,6 +205,20 @@ class LocalCaTest(unittest.TestCase):
             text=True, capture_output=True, check=True).stdout
         self.assertEqual(text.count(f"Serial Number: {issued['serial']}"), 1)
 
+    def test_a_replaced_certificate_is_named_until_it_is_revoked(self):
+        self._init()
+        first = vpncerts.issue(self.ca, self.clients, "bob", "laptop", self.ssl)
+        self.assertEqual(first["replaced_serial"], "")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(vpncerts.main(
+                ["issue", "bob", "--device", "laptop", "--force", "--ca-dir", str(self.ca),
+                 "--clients-dir", str(self.clients)]), 0)
+        self.assertIn(f"revoke {first['serial']}", output.getvalue())
+        vpncerts.revoke(self.ca, str(self.clients / "bob-laptop.p12"), self.ssl)
+        third = vpncerts.issue(self.ca, self.clients, "bob", "laptop", self.ssl, force=True)
+        self.assertEqual(third["replaced_serial"], "")
+
     def test_revoke_unknown_serial_fails(self):
         self._init()
         with self.assertRaises(vpncerts.CertError):
