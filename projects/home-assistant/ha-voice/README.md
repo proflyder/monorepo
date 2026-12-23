@@ -225,7 +225,9 @@ binary_sensor.komp_razblokirovan
                             command_line SSH status, every 30 s, only when the PC is up
                             device_class lock: on = unlocked
 switch.komp                 template switch, state = ping sensor
-  turn_on  → if off or shutting down:
+  turn_on  → shutdown requested < 60 s ago and the PC is up:
+               script.komp_cancel_shutdown, nothing else
+             otherwise, if off or shutting down:
                rest_command.wakegrant_issue (logon, best effort)
              → wake_on_lan.send_magic_packet (mac from !secret komp_mac)
   turn_off → script.komp_shutdown
@@ -239,7 +241,8 @@ button.komp_lock / komp_unlock → the scripts above
 ```
 
 ```text
-KompOn      sensor off, or shutdown requested < 5 min ago → switch.turn_on switch.komp
+KompOn      sensor on and shutdown requested < 60 s ago → switch.turn_on, "cancelled"
+            sensor off, or shutdown requested < 5 min ago → switch.turn_on, "turning on"
             otherwise "already on", no action
 KompOff     shutdown requested < 2 min ago → "already shutting down", no second SSH
             otherwise sensor on → script.komp_shutdown; sensor off → "already off"
@@ -251,8 +254,9 @@ KompStatus  sensor on and shutdown requested < 5 min ago → "shutting down"
 Ping stays `on` for 1 to 2 minutes after `shutdown /s /t 60`, so the sensor
 alone is not enough: `script.komp_shutdown` writes a timestamp to
 `input_datetime.komp_off_requested` before SSH, and the intents treat a recent
-request as "shutting down". That way "turn off" followed by "turn on" turns the
-PC back on instead of answering "already on". Voice power-on always goes
+request as "shutting down". "Turn on" within those 60 s cancels the shutdown;
+later it sends the wake packet to a PC that is going off. HA renders the speech
+after the action, so the intents decide first and speak the result of the action. Voice power-on always goes
 through `switch.komp.turn_on` so a wakegrant grant is issued. Cancel must come
 within 60 s; `shutdown /a` with nothing scheduled fails silently.
 

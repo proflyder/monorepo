@@ -6,13 +6,6 @@ Path shorthand: `HV` = `projects/home-assistant/ha-voice`, `VP` = `solutions/voi
 `CS` = `solutions/ha-config-sync/crates/ha-config-sync/src`. Home Assistant (HA) source was read at tag 2026.10.4;
 `docs/STATE.md` names 2026.11.0 as the running version.
 
-## VOI1-10. «Выключи комп» never offers to cancel, and «включи комп» does not stop a pending shutdown
-
-- P2, bug, size S
-- Where: `HV/intent_scripts.yaml:520-572`, `HV/scripts.yaml:98-120`, `HV/templates.yaml:26-42`, `HV/README.md` (Komp section)
-- Problem: HA runs the action before it renders the speech. `KompOff` has just written `komp_off_requested`, so the answer is always «Комп уже выключается.» and the cancel hint is never spoken. `KompOn` within the 60 s delay only sends Wake-on-LAN to a PC that is still running; the scheduled shutdown goes ahead and the PC stays off, although the speech says it is being switched on. The README says that "turn off" then "turn on" turns the PC back on.
-- Fix: Return the result from the action and use `action_response` in the speech. In `switch.komp.turn_on`, call `script.komp_cancel_shutdown` when a shutdown was requested less than 60 s ago. S
-
 ## VOI1-12. «Удали заметку» deletes every match and reports success even when nothing matched
 
 - P2, bug, size S

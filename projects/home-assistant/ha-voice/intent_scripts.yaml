@@ -490,10 +490,10 @@ StationNoteDelete:
 KompOn:
   speech:
     text: >-
-      {% set off_at = states('input_datetime.komp_off_requested') %}
-      {% set going_off = off_at not in ['', 'unknown', 'unavailable', 'None']
-         and (as_timestamp(now()) - as_timestamp(off_at)) < 300 %}
-      {% if is_state('binary_sensor.komp_v_seti', 'on') and not going_off %}
+      {% set result = action_response.get('result') if action_response is mapping else 'starting' %}
+      {% if result == 'cancelled' %}
+      Отменил выключение компа.
+      {% elif result == 'already_on' %}
       Комп уже включён.
       {% else %}
       Включаю комп. Он загрузится примерно за минуту.
@@ -501,45 +501,52 @@ KompOn:
   action:
     - variables:
         off_requested_at: "{{ states('input_datetime.komp_off_requested') }}"
-        komp_going_off: >-
-          {{ off_requested_at not in ['', 'unknown', 'unavailable', 'None']
-             and (as_timestamp(now()) - as_timestamp(off_requested_at)) < 300 }}
+        off_age: >-
+          {{ (as_timestamp(now()) - as_timestamp(off_requested_at))
+             if off_requested_at not in ['', 'unknown', 'unavailable', 'None'] else 86400 }}
+        komp_result: >-
+          {{ {'result': 'starting' if not is_state('binary_sensor.komp_v_seti', 'on')
+              else ('cancelled' if off_age < 60
+                    else ('starting' if off_age < 300 else 'already_on'))} }}
     - if:
         - condition: template
-          value_template: >-
-            {{ komp_going_off
-               or not is_state('binary_sensor.komp_v_seti', 'on') }}
+          value_template: "{{ komp_result.result != 'already_on' }}"
       then:
         - service: switch.turn_on
           target:
             entity_id: switch.komp
+    - stop: "komp_on"
+      response_variable: komp_result
 
 KompOff:
   speech:
     text: >-
-      {% set off_at = states('input_datetime.komp_off_requested') %}
-      {% set pending = off_at not in ['', 'unknown', 'unavailable', 'None']
-         and (as_timestamp(now()) - as_timestamp(off_at)) < 120 %}
-      {% if pending %}
+      {% set result = action_response.get('result') if action_response is mapping else '' %}
+      {% if result == 'pending' %}
       Комп уже выключается.
-      {% elif is_state('binary_sensor.komp_v_seti', 'on') %}
+      {% elif result == 'requested' %}
       Выключу комп через минуту. Скажите «отмени выключение компа», если передумали.
-      {% else %}
+      {% elif result == 'already_off' %}
       Комп уже выключен.
+      {% else %}
+      Не удалось выключить комп.
       {% endif %}
   action:
     - variables:
         off_requested_at: "{{ states('input_datetime.komp_off_requested') }}"
-        komp_off_pending: >-
-          {{ off_requested_at not in ['', 'unknown', 'unavailable', 'None']
-             and (as_timestamp(now()) - as_timestamp(off_requested_at)) < 120 }}
+        off_age: >-
+          {{ (as_timestamp(now()) - as_timestamp(off_requested_at))
+             if off_requested_at not in ['', 'unknown', 'unavailable', 'None'] else 86400 }}
+        komp_result: >-
+          {{ {'result': 'pending' if off_age < 120
+              else ('requested' if is_state('binary_sensor.komp_v_seti', 'on') else 'already_off')} }}
     - if:
         - condition: template
-          value_template: >-
-            {{ not komp_off_pending
-               and is_state('binary_sensor.komp_v_seti', 'on') }}
+          value_template: "{{ komp_result.result == 'requested' }}"
       then:
         - service: script.komp_shutdown
+    - stop: "komp_off"
+      response_variable: komp_result
 
 KompCancelOff:
   speech:

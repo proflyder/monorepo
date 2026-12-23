@@ -1636,12 +1636,13 @@ class KompPowerTests(unittest.TestCase):
         self.assertEqual(switch["state"], "{{ is_state('binary_sensor.komp_v_seti', 'on') }}")
 
         self.assertEqual(services(switch["turn_on"]),
-                         ["rest_command.wakegrant_issue", "wake_on_lan.send_magic_packet"])
+                         ["script.komp_cancel_shutdown", "rest_command.wakegrant_issue",
+                          "wake_on_lan.send_magic_packet"])
         on_dump = yaml.safe_dump(switch["turn_on"], allow_unicode=True)
         self.assertIn(self.BINARY_SENSOR, on_dump)
         self.assertIn("continue_on_error: true", on_dump)
         wol = next(
-            item for item in switch["turn_on"]
+            item for item in _walk(switch["turn_on"])
             if item.get("service") == "wake_on_lan.send_magic_packet"
         )
         mac = wol["data"]["mac"]
@@ -1796,31 +1797,13 @@ class KompPowerTests(unittest.TestCase):
         self.assertEqual(services(INTENTS["KompStatus"]), [])
 
     def test_speech_matches_the_confirmed_wording(self):
-        on = INTENTS["KompOn"]["speech"]["text"]
-        off = INTENTS["KompOff"]["speech"]["text"]
         status = INTENTS["KompStatus"]["speech"]["text"]
-
-        starting = "Включаю комп. Он загрузится примерно за минуту."
-        self.assertEqual(self._render(on, False), starting)
-        self.assertEqual(self._render(on, True), "Комп уже включён.")
-        self.assertEqual(self._render(on, True, off_requested_seconds=120), starting)
-        self.assertEqual(self._render(on, True, off_requested_seconds=600), "Комп уже включён.")
 
         self.assertEqual(self._render(status, True), "Комп включён.")
         self.assertEqual(self._render(status, False), "Комп выключен.")
         self.assertEqual(self._render(status, True, off_requested_seconds=60), "Комп выключается.")
         self.assertEqual(self._render(status, True, off_requested_seconds=600), "Комп включён.")
 
-        self.assertEqual(self._render(off, False), "Комп уже выключен.")
-        self.assertEqual(
-            self._render(off, True),
-            "Выключу комп через минуту. Скажите «отмени выключение компа», если передумали.",
-        )
-        self.assertEqual(self._render(off, True, off_requested_seconds=30), "Комп уже выключается.")
-        self.assertEqual(
-            self._render(off, True, off_requested_seconds=180),
-            "Выключу комп через минуту. Скажите «отмени выключение компа», если передумали.",
-        )
         self.assertEqual(
             self._render(INTENTS["KompCancelOff"]["speech"]["text"], False),
             "Отменил выключение компа.",

@@ -156,6 +156,64 @@ class RestoredHelperTests(unittest.TestCase):
         self.assertNotIn("initial", load_yaml(HA / "input_number.yaml")["alarm_volume"])
 
 
+class KompTests(unittest.TestCase):
+    def home(self, online: bool, off_age: int | None = None) -> Home:
+        off_at = "unknown" if off_age is None else (NOW - timedelta(seconds=off_age)).strftime("%Y-%m-%d %H:%M:%S")
+        home = Home(
+            SCRIPTS,
+            {PC: "on" if online else "off", OFF_AT: off_at, "input_text.komp_ssh_target": "user@host"},
+        )
+        switch = next(
+            entity
+            for item in load_yaml(HA / "templates.yaml")
+            for entity in item.get("switch", [])
+            if entity["unique_id"] == "komp"
+        )
+        home.effects["switch.turn_on"] = lambda _: home.run(switch["turn_on"], {})
+        return home
+
+    def test_turning_off_offers_to_cancel_once(self):
+        home = self.home(online=True)
+        self.assertEqual(
+            home.intent(INTENTS["KompOff"]),
+            "Выключу комп через минуту. Скажите «отмени выключение компа», если передумали.",
+        )
+        self.assertEqual(home.intent(INTENTS["KompOff"]), "Комп уже выключается.")
+        self.assertEqual(home.services().count("shell_command.komp_shutdown"), 1)
+        self.assertEqual(self.home(online=False).intent(INTENTS["KompOff"]), "Комп уже выключен.")
+        self.assertEqual(
+            self.home(online=True, off_age=180).intent(INTENTS["KompOff"]),
+            "Выключу комп через минуту. Скажите «отмени выключение компа», если передумали.",
+        )
+
+    def test_turning_on_cancels_a_shutdown_that_has_not_started(self):
+        home = self.home(online=True)
+        home.intent(INTENTS["KompOff"])
+        self.assertEqual(home.intent(INTENTS["KompOn"]), "Отменил выключение компа.")
+        self.assertIn("shell_command.komp_cancel_shutdown", home.services())
+        self.assertNotIn("wake_on_lan.send_magic_packet", home.services())
+        self.assertNotIn("rest_command.wakegrant_issue", home.services())
+        self.assertEqual(home.intent(INTENTS["KompOn"]), "Комп уже включён.")
+
+    def test_turning_on_wakes_a_pc_that_is_off_or_going_off(self):
+        for online, off_age in ((False, None), (False, 30), (True, 120)):
+            with self.subTest(online=online, off_age=off_age):
+                home = self.home(online, off_age)
+                self.assertEqual(
+                    home.intent(INTENTS["KompOn"]), "Включаю комп. Он загрузится примерно за минуту."
+                )
+                self.assertEqual(
+                    home.services(),
+                    ["switch.turn_on", "rest_command.wakegrant_issue", "wake_on_lan.send_magic_packet"],
+                )
+
+    def test_a_running_pc_is_left_alone(self):
+        for off_age in (None, 600):
+            home = self.home(True, off_age)
+            self.assertEqual(home.intent(INTENTS["KompOn"]), "Комп уже включён.")
+            self.assertEqual(home.calls, [])
+
+
 class WatchdogTests(unittest.TestCase):
     def test_the_watchdog_outlasts_the_longest_allowed_speech(self):
         trigger = automation("assist_satellite_responding_watchdog")["trigger"][0]
