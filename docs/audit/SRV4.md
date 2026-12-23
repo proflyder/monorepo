@@ -11,13 +11,6 @@ Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/sr
 - Problem: agent-host passes `push: None`, and the gateway relay sends every push.
 - Fix: delete the field, the trait and the adapter together with the argument in agent-host. S.
 
-## SRV4-09. The push relay breaks Cyrillic text and hides failed connections
-
-- P3, bug, size S
-- Where: `gw/shared_chat/relay.rs` (`follow`)
-- Problem: Each network chunk is decoded on its own with `from_utf8_lossy`. A letter split between two chunks becomes replacement characters in the push. The response status is not checked, so a 401 or 500 on the event stream looks like a normal end: the relay reconnects every 5 s and logs nothing.
-- Fix: buffer bytes in `SseParser` and decode whole frames; return an error for a non-success status. S.
-
 ## SRV4-10. `timer_resume` without an id fails when another timer is running
 
 - P3, bug, size S

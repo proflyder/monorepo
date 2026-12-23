@@ -130,6 +130,7 @@ impl PushRelay {
             .bearer_auth(&self.token)
             .send()
             .await
+            .and_then(reqwest::Response::error_for_status)
             .map_err(|error| format!("cursor: {}", error.without_url()))?;
         let page: serde_json::Value =
             serde_json::from_str(&response.text().await.unwrap_or_default())
@@ -139,7 +140,7 @@ impl PushRelay {
             .ok_or_else(|| "cursor: missing".to_owned())
     }
 
-    async fn follow(&self, progress: &mut Option<Progress>) -> Result<(), String> {
+    pub(super) async fn follow(&self, progress: &mut Option<Progress>) -> Result<(), String> {
         let progress = match progress {
             Some(progress) => progress,
             None => progress.insert(Progress::starting_at(self.current_cursor().await?)),
@@ -151,6 +152,7 @@ impl PushRelay {
             .bearer_auth(&self.token)
             .send()
             .await
+            .and_then(reqwest::Response::error_for_status)
             .map_err(|error| format!("events: {}", error.without_url()))?;
         let mut parser = SseParser::default();
         while let Some(chunk) = response
@@ -158,7 +160,7 @@ impl PushRelay {
             .await
             .map_err(|error| format!("events: {}", error.without_url()))?
         {
-            for (name, data) in parser.push(&String::from_utf8_lossy(&chunk)) {
+            for (name, data) in parser.push(&chunk) {
                 self.on_event(&name, &data, progress);
             }
         }

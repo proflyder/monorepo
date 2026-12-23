@@ -510,3 +510,80 @@ async fn the_relay_pushes_firing_alerts_and_announced_messages_once() {
         format!("home://chat/session/main/message/{}?instance=work", last.id)
     );
 }
+
+async fn relay_to(events: axum::routing::MethodRouter, push: Arc<RecordingPush>) -> PushRelay {
+    let app = Router::new()
+        .route(
+            "/v1/chat/messages",
+            axum::routing::get(|| async { "{\"cursor\":0}" }),
+        )
+        .route("/v1/chat/events", events);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    PushRelay::new(
+        &Upstream {
+            url,
+            token: "work-key".to_owned(),
+        },
+        "work".to_owned(),
+        "Рабочий".to_owned(),
+        push,
+    )
+    .expect("relay")
+}
+
+#[tokio::test]
+async fn the_relay_keeps_a_letter_split_between_two_chunks() {
+    let message = instance_chat()
+        .post_notified("main", "Привет, мир")
+        .expect("message");
+    let event = home_chat::model::MessageEvent {
+        notify_version: Some(message.version),
+        message,
+    };
+    let frame = format!(
+        "event: message\r\ndata: {}\r\n\r\n",
+        serde_json::to_string(&event).expect("json")
+    );
+    let middle_of_a_letter = frame.find("Привет").expect("text") + 1;
+    let between_line_ends = frame.len() - 1;
+    let events = axum::routing::get(move || async move {
+        let bytes = frame.into_bytes();
+        let chunks = [
+            bytes[..middle_of_a_letter].to_vec(),
+            bytes[middle_of_a_letter..between_line_ends].to_vec(),
+            bytes[between_line_ends..].to_vec(),
+        ];
+        Body::from_stream(futures::StreamExt::then(
+            futures::stream::iter(chunks),
+            |chunk| async move {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                Ok::<_, std::io::Error>(chunk)
+            },
+        ))
+    });
+    let push = Arc::new(RecordingPush::default());
+    let relay = relay_to(events, Arc::clone(&push)).await;
+    relay.follow(&mut None).await.expect("stream ends");
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while push.0.lock().expect("pushes").is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("pushed");
+    assert_eq!(push.0.lock().expect("pushes")[0].2, "Привет, мир");
+}
+
+#[tokio::test]
+async fn the_relay_reports_a_refused_event_stream() {
+    let refused = axum::routing::get(|| async { StatusCode::UNAUTHORIZED });
+    let relay = relay_to(refused, Arc::new(RecordingPush::default())).await;
+    let reason = relay.follow(&mut None).await.expect_err("refused");
+    assert!(reason.starts_with("events: "), "{reason}");
+    assert!(reason.contains("401"), "{reason}");
+    assert!(!reason.contains("127.0.0.1"), "{reason}");
+}
