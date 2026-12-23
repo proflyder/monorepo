@@ -781,10 +781,22 @@ class MediaUrlReachabilityTests(unittest.TestCase):
         text = (HA / "scripts.yaml").read_text(encoding="utf-8")
         self.assertNotIn("192.0.2.", text)
 
+    def test_bluetooth_phrases_use_the_pulsar_switch(self) -> None:
+        intents = (HA / "intent_scripts.yaml").read_text(encoding="utf-8")
+        for intent, service in (("On", "turn_on"), ("Off", "turn_off")):
+            body = intents.split(f"StationBluetooth{intent}:", 1)[1]
+            body = re.split(r"(?m)^\w", body, maxsplit=1)[0]
+            self.assertIn(f"service: switch.{service}", body)
+            self.assertIn(
+                "entity_id: switch.iandeks_stantsiia_midi_bluetooth_speaker", body
+            )
+        rest = (HA / "rest_commands.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("/bluetooth/", rest)
+
     def test_station_control_base_is_not_test_net(self) -> None:
         rest = (HA / "rest_commands.yaml").read_text(encoding="utf-8")
         self.assertNotIn("192.0.2.", rest)
-        for path in ("gateway/on", "gateway/off", "bluetooth/on", "bluetooth/off"):
+        for path in ("gateway/on", "gateway/off"):
             self.assertIn(
                 f"states('input_text.station_base_url')"
                 f" | trim | regex_replace('/+$', '') }}}}/{path}",

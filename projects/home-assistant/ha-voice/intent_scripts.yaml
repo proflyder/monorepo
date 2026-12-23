@@ -69,12 +69,16 @@ StationBluetoothOn:
   speech:
     text: "Включаю Bluetooth"
   action:
-    - service: rest_command.station_bluetooth_on
+    - service: switch.turn_on
+      target:
+        entity_id: switch.iandeks_stantsiia_midi_bluetooth_speaker
 StationBluetoothOff:
   speech:
     text: "Выключаю Bluetooth"
   action:
-    - service: rest_command.station_bluetooth_off
+    - service: switch.turn_off
+      target:
+        entity_id: switch.iandeks_stantsiia_midi_bluetooth_speaker
 StationGatewayOn:
   speech:
     text: "Открываю окно настройки"
