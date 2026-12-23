@@ -81,9 +81,8 @@ The active occurrence is stored on the schedule (`active_occurrence_unix`,
   `FIRE` (same occurrence, `snooze_seq+1`);
 - `StopSchedule` queues an immediate `STOP` and cancels pending triggers;
 - `SkipScheduleOccurrence` moves a recurring schedule to the next occurrence
-  without disabling it: the pending `FIRE` of the skipped occurrence becomes
-  `SKIPPED` (`detail=skipped`) and the active occurrence closes; one-shot and
-  disabled schedules are rejected;
+  without disabling it; a ring that has already started is not touched (use
+  `StopSchedule`). One-shot and disabled schedules are rejected;
 - `CancelTimer` on a fired timer cancels its undelivered `FIRE`;
 - a second `Stop` in the same window is idempotent (same STOP event);
 - `Snooze` after `Stop` is `FAILED_PRECONDITION`;
@@ -193,8 +192,9 @@ with `kind=SCENARIO` is `INVALID_ARGUMENT`.
   failure.
 - `GetStatus` shows the server clock, backlog, known queues, consumer liveness,
   `ready` and the last tick error. It never claims the sound was heard.
-- `SCHEDULER_EVENT_RETENTION_SECONDS` purges only terminal events and old
-  idempotency keys.
+- `SCHEDULER_EVENT_RETENTION_SECONDS` purges terminal events, old
+  idempotency keys, deleted schedules and finished timers. Revoked app tokens
+  stay: the row stops the seed file from bringing the token back.
 
 ### Recurring generic tasks
 

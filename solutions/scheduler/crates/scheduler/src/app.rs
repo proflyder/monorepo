@@ -90,8 +90,15 @@ pub async fn run() -> anyhow::Result<()> {
                 tokio::select! {
                     () = access_cancel.cancelled() => break,
                     _ = tick.tick() => {
-                        if let Ok(snapshot) = access_store.access_snapshot() {
-                            access_cache.replace(snapshot);
+                        let store = Arc::clone(&access_store);
+                        match tokio::task::spawn_blocking(move || store.access_snapshot()).await {
+                            Ok(Ok(snapshot)) => access_cache.replace(snapshot),
+                            Ok(Err(error)) => {
+                                tracing::error!(%error, "could not reload application tokens");
+                            }
+                            Err(error) => {
+                                tracing::error!(%error, "application token reload panicked");
+                            }
                         }
                     }
                 }

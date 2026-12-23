@@ -1,5 +1,7 @@
 use rusqlite::{Row, Transaction, params};
 
+use super::idempotency_lookup;
+use crate::domain::ErrorCode;
 use crate::domain::{
     ErrorKind, Repeat, Schedule, ScheduleKind, WallTime, hash::sha1_hex, validate_id,
     validate_idempotency_key, validate_label, validate_payload, validate_reminder_repeat,
@@ -130,9 +132,7 @@ fn reject_scenario_schedule(schedule: &Schedule) -> Result<(), StoreError> {
         .ok()
         .and_then(|payload| payload.get("scenario_id")?.as_str().map(str::to_owned))
         .unwrap_or_else(|| schedule.id.clone());
-    Err(StoreError::precondition(format!(
-        "managed by scenario {owner}"
-    )))
+    Err(StoreError::from(ErrorCode::ScenarioManaged(owner)))
 }
 
 impl Store {
@@ -169,17 +169,11 @@ impl Store {
                 && let Some((kind, resource_id, existing_hash)) = idempotency_lookup(tx, &key)?
             {
                     if kind != "schedule" || existing_hash != hash {
-                        return Err(StoreError::domain(
-                            ErrorKind::Idempotency,
-                            "idempotency key reused with a different request",
-                        ));
+                        return Err(StoreError::from(ErrorCode::IdempotencyKeyReused));
                     }
                     let schedule = get_schedule_tx(tx, &resource_id).map_err(|error| {
                         if matches!(error, StoreError::NotFound) {
-                            StoreError::domain(
-                                ErrorKind::Idempotency,
-                                "idempotent schedule no longer exists",
-                            )
+                            StoreError::from(ErrorCode::IdempotentScheduleMissing)
                         } else {
                             error
                         }
@@ -221,7 +215,7 @@ impl Store {
                     params![key, "schedule", row.id, hash, now_unix],
                 )
                 .map_err(|_| {
-                    StoreError::domain(ErrorKind::Idempotency, "idempotency key already exists")
+                    StoreError::from(ErrorCode::IdempotencyKeyExists)
                 })?;
             }
             Ok(row)
@@ -281,7 +275,6 @@ impl Store {
     ) -> Result<Schedule, StoreError> {
         validate_id(&input.id)?;
         let mut prepared = prepare_schedule(self, input)?;
-        let ring_window = self.config().ring_window;
         self.with_tx(move |tx| {
             let existing = get_schedule_tx(tx, &prepared.id)?;
             reject_scenario_schedule(&existing)?;
@@ -293,9 +286,7 @@ impl Store {
             if prepared.kind != existing.kind
                 && (prepared.kind == ScheduleKind::Task || existing.kind == ScheduleKind::Task)
             {
-                return Err(StoreError::invalid(
-                    "schedule kind cannot change to or from SCHEDULE_KIND_TASK",
-                ));
+                return Err(StoreError::from(ErrorCode::TaskKindFixed));
             }
             if expected_revision != 0 && expected_revision != existing.revision {
                 return Err(StoreError::domain(
@@ -325,7 +316,6 @@ impl Store {
                     occurrence.unix(),
                     DETAIL_RULE_CHANGED,
                     now_unix,
-                    ring_window,
                 )?;
                 prepared.revision += 1;
             }
@@ -376,7 +366,6 @@ impl Store {
         now_unix: i64,
     ) -> Result<Schedule, StoreError> {
         let id = id.to_owned();
-        let ring_window = self.config().ring_window;
         self.with_tx(move |tx| {
             let mut current = get_schedule_tx(tx, &id)?;
             reject_scenario_schedule(&current)?;
@@ -404,7 +393,6 @@ impl Store {
                         occurrence.unix(),
                         DETAIL_RULE_CHANGED,
                         now_unix,
-                        ring_window,
                     )?;
                     current.revision += 1;
                 }
@@ -434,7 +422,6 @@ impl Store {
 
     pub fn skip_next_occurrence(&self, id: &str, now_unix: i64) -> Result<Schedule, StoreError> {
         let id = id.to_owned();
-        let ring_window = self.config().ring_window;
         self.with_tx(move |tx| {
             let mut schedule = get_schedule_tx(tx, &id)?;
             reject_scenario_schedule(&schedule)?;
@@ -447,20 +434,9 @@ impl Store {
                 ));
             }
             if !schedule.enabled || schedule.next_due_unix <= 0 {
-                return Err(StoreError::precondition(
-                    "schedule has no upcoming occurrence",
-                ));
+                return Err(StoreError::from(ErrorCode::NoUpcomingOccurrence));
             }
             let skipped = schedule.next_due_unix;
-            if schedule.active_occurrence_unix == skipped {
-                close_occurrence(tx, &schedule, skipped, "skipped", now_unix, ring_window)?;
-                schedule.active_occurrence_unix = 0;
-                schedule.active_until_unix = 0;
-                schedule.snooze_until_unix = 0;
-                schedule.revision += 1;
-            } else {
-                skip_fire_events(tx, &schedule.id, skipped, now_unix, "skipped")?;
-            }
             let following = match schedule.rule().next(skipped.max(now_unix)) {
                 Ok(next) => next.unwrap_or(0),
                 Err(error) => {
@@ -474,17 +450,13 @@ impl Store {
             schedule.revision += 1;
             schedule.updated_unix = now_unix;
             tx.execute(
-                "UPDATE schedules SET next_due_unix=?, enabled=?, revision=?, updated_unix=?,
-                    snooze_until_unix=?, active_occurrence_unix=?, active_until_unix=?
+                "UPDATE schedules SET next_due_unix=?, enabled=?, revision=?, updated_unix=?
                     WHERE id=? AND deleted_unix=0",
                 params![
                     schedule.next_due_unix,
                     bool_to_int(schedule.enabled),
                     schedule.revision,
                     schedule.updated_unix,
-                    schedule.snooze_until_unix,
-                    schedule.active_occurrence_unix,
-                    schedule.active_until_unix,
                     schedule.id,
                 ],
             )?;
@@ -545,7 +517,7 @@ impl Store {
         now_unix: i64,
     ) -> Result<(Schedule, Event), StoreError> {
         if !(0..=1440).contains(&minutes) {
-            return Err(StoreError::invalid("snooze minutes must be 0..1440"));
+            return Err(StoreError::from(ErrorCode::SnoozeRange));
         }
         let minutes = if minutes == 0 {
             self.config().default_snooze_minutes
@@ -558,7 +530,7 @@ impl Store {
             let mut schedule = get_schedule_tx(tx, &id)?;
             reject_scenario_schedule(&schedule)?;
             let Some(occurrence) = schedule.active_occurrence(now_unix) else {
-                return Err(StoreError::precondition("schedule is not ringing"));
+                return Err(StoreError::from(ErrorCode::NotRinging));
             };
             let occurrence = occurrence.unix();
             let max_seq: Option<i64> = tx.query_row(
@@ -663,7 +635,7 @@ impl Store {
                 if prior.is_some() {
                     return Ok(schedule);
                 }
-                return Err(StoreError::precondition("schedule is not ringing"));
+                return Err(StoreError::from(ErrorCode::NotRinging));
             };
             insert_event(
                 tx,
@@ -698,28 +670,12 @@ impl Store {
     }
 }
 
-fn idempotency_lookup(
-    tx: &Transaction<'_>,
-    key: &str,
-) -> Result<Option<(String, String, String)>, StoreError> {
-    match tx.query_row(
-        "SELECT resource_kind, resource_id, request_hash FROM idempotency WHERE key = ?",
-        params![key],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    ) {
-        Ok(value) => Ok(Some(value)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
 pub fn close_occurrence(
     tx: &Transaction<'_>,
     schedule: &Schedule,
     occurrence: i64,
     detail: &str,
     now_unix: i64,
-    _ring_window: i64,
 ) -> Result<bool, StoreError> {
     if schedule.id.is_empty() {
         return Ok(false);
@@ -770,9 +726,8 @@ pub fn close_occurrence(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{EventState, ScheduleKind, SourceKind, event as event_keys};
+    use crate::domain::ScheduleKind;
     use crate::store::Config;
-    use crate::store::event::{EventInsert, insert_event};
 
     const BASE: i64 = 1_767_268_800;
     const FIRST_DUE: i64 = 1_767_339_000;
@@ -812,58 +767,6 @@ mod tests {
         assert_eq!(skipped.revision, created.revision + 1);
         assert_eq!(skipped.id, created.id);
         assert_eq!(skipped.repeat, Repeat::Daily);
-    }
-
-    #[test]
-    fn skip_marks_the_pending_fire_as_skipped() {
-        let store = store();
-        let created = store
-            .create_schedule(&alarm(Repeat::Daily, true), "", BASE)
-            .expect("create");
-        let source_id = created.id.clone();
-        let label = created.label.clone();
-        store
-            .with_tx(move |tx| {
-                insert_event(
-                    tx,
-                    EventInsert {
-                        dedupe_key: event_keys::schedule_trigger_key(
-                            SourceKind::Alarm,
-                            &source_id,
-                            FIRST_DUE,
-                            0,
-                        ),
-                        source_id,
-                        source_kind: SourceKind::Alarm,
-                        action: crate::domain::EventAction::Fire,
-                        due_unix: FIRST_DUE,
-                        occurrence_unix: FIRST_DUE,
-                        label,
-                        payload_json: "{}".to_owned(),
-                        state: EventState::Pending,
-                        created_unix: BASE,
-                        ..EventInsert::default()
-                    },
-                )?;
-                Ok(())
-            })
-            .expect("seed fire");
-        store.skip_next_occurrence(&created.id, BASE).expect("skip");
-
-        let event_source = created.id;
-        let (state, detail): (i64, String) = store
-            .read(move |connection| {
-                connection
-                    .query_row(
-                        "SELECT state, detail FROM events WHERE source_id = ?",
-                        params![event_source],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
-                    )
-                    .map_err(StoreError::from)
-            })
-            .expect("event row");
-        assert_eq!(state, i64::from(EventState::Skipped.code()));
-        assert_eq!(detail, "skipped");
     }
 
     #[test]

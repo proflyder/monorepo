@@ -38,11 +38,6 @@ impl ScenarioError {
     }
 
     #[must_use]
-    pub fn is_permanent(&self) -> bool {
-        !self.is_transient()
-    }
-
-    #[must_use]
     pub fn is_not_found(&self) -> bool {
         matches!(
             self,
@@ -296,7 +291,7 @@ mod tests {
         let client = client(&format!("http://{address}"));
         let error = client.get_scenario("sc_1").await.expect_err("401");
         assert!(matches!(error, ScenarioError::Rpc { .. }));
-        assert!(error.is_permanent());
+        assert!(!error.is_transient());
         assert!(!error.to_string().contains("sched-token"));
     }
 

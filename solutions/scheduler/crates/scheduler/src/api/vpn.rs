@@ -7,9 +7,11 @@ use axum::response::{IntoResponse, Response};
 use home_app_auth::Module;
 use serde::{Deserialize, Serialize};
 
-use crate::store::{Store, StoreError, VpnPeer, VpnPeerInput, VpnPool, vpn_key_is_valid};
+use crate::domain::ErrorKind;
+use crate::store::{Store, VpnPeer, VpnPeerInput, VpnPool, vpn_key_is_valid};
 
 use super::auth::{AccessAuth, BearerAuth, error_response};
+use super::store_call::{blocking, error, store_call, store_error};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -176,11 +178,6 @@ struct RemovedResponse {
     removed: bool,
 }
 
-#[derive(Debug, Serialize)]
-struct ErrorResponse {
-    error: &'static str,
-}
-
 fn profile_view(settings: &VpnSettings, peer: &VpnPeer) -> ProfileView {
     let file = &settings.file;
     ProfileView {
@@ -231,7 +228,7 @@ pub async fn register(
     };
     let pool = settings.pool;
     let now = super::now_unix();
-    let result = blocking(Arc::clone(&state.store), move |store| {
+    let result = store_call(Arc::clone(&state.store), move |store| {
         store.register_vpn_peer_for(pool, &input, &principal.id, principal.owner, now)
     })
     .await;
@@ -240,7 +237,10 @@ pub async fn register(
             profile: profile_view(&settings, &peer),
         })
         .into_response(),
-        Err(response) => *response,
+        Err(failure) if failure.kind() == Some(ErrorKind::Precondition) => {
+            error(StatusCode::CONFLICT, "public key belongs to another device")
+        }
+        Err(failure) => store_error(&failure),
     }
 }
 
@@ -307,41 +307,6 @@ pub async fn peers(State(state): State<VpnState>, headers: HeaderMap) -> Respons
         .into_response(),
         Err(response) => *response,
     }
-}
-
-async fn blocking<T, F>(store: Arc<Store>, call: F) -> Result<T, Box<Response>>
-where
-    T: Send + 'static,
-    F: FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
-{
-    match tokio::task::spawn_blocking(move || call(&store)).await {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(failure)) => Err(Box::new(store_error(&failure))),
-        Err(_) => Err(Box::new(error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal error",
-        ))),
-    }
-}
-
-fn store_error(failure: &StoreError) -> Response {
-    match failure.kind() {
-        Some(crate::domain::ErrorKind::InvalidArgument) => {
-            error(StatusCode::BAD_REQUEST, "invalid argument")
-        }
-        Some(crate::domain::ErrorKind::Precondition) => {
-            error(StatusCode::CONFLICT, "public key belongs to another device")
-        }
-        Some(crate::domain::ErrorKind::LimitExceeded) => {
-            error(StatusCode::TOO_MANY_REQUESTS, "limit exceeded")
-        }
-        Some(crate::domain::ErrorKind::NotFound) => error(StatusCode::NOT_FOUND, "not found"),
-        _ => error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
-    }
-}
-
-fn error(status: StatusCode, message: &'static str) -> Response {
-    (status, Json(ErrorResponse { error: message })).into_response()
 }
 
 #[cfg(test)]

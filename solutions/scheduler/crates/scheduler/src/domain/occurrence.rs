@@ -44,12 +44,6 @@ impl RingWindow {
                 .then_some(Occurrence::new(self.active_occurrence_unix))
         })
     }
-
-    #[must_use]
-    pub fn is_open(&self, now_unix: i64) -> bool {
-        self.active_occurrence_unix > 0
-            && (self.active_until_unix > now_unix || self.snooze_until_unix > now_unix)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

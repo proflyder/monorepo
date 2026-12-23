@@ -7,9 +7,10 @@ use axum::response::{IntoResponse, Response};
 use home_app_auth::AccessCache;
 use serde::{Deserialize, Serialize};
 
-use crate::store::{DeviceScope, PushDevice, PushDeviceInput, Store, StoreError};
+use crate::store::{DeviceScope, PushDevice, PushDeviceInput, Store};
 
 use super::auth::{AccessAuth, Caller, error_response};
+use super::store_call::{blocking, error};
 
 #[derive(Clone, Debug)]
 pub struct PushState {
@@ -92,11 +93,6 @@ struct DevicesResponse {
 #[derive(Debug, Serialize)]
 struct RemovedResponse {
     removed: bool,
-}
-
-#[derive(Debug, Serialize)]
-struct ErrorResponse {
-    error: &'static str,
 }
 
 fn forbidden_response(forbidden: home_app_auth::Forbidden) -> Response {
@@ -240,39 +236,6 @@ pub async fn remove(
         Ok(removed) => Json(RemovedResponse { removed }).into_response(),
         Err(response) => *response,
     }
-}
-
-async fn blocking<T, F>(store: Arc<Store>, call: F) -> Result<T, Box<Response>>
-where
-    T: Send + 'static,
-    F: FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
-{
-    match tokio::task::spawn_blocking(move || call(&store)).await {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(error)) => Err(Box::new(store_error(&error))),
-        Err(_) => Err(Box::new(error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal error",
-        ))),
-    }
-}
-
-fn store_error(failure: &StoreError) -> Response {
-    match failure.kind() {
-        Some(crate::domain::ErrorKind::InvalidArgument) => {
-            error(StatusCode::BAD_REQUEST, "invalid argument")
-        }
-        Some(crate::domain::ErrorKind::LimitExceeded) => {
-            error(StatusCode::TOO_MANY_REQUESTS, "limit exceeded")
-        }
-        Some(crate::domain::ErrorKind::NotFound) => error(StatusCode::NOT_FOUND, "not found"),
-        Some(crate::domain::ErrorKind::Precondition) => error(StatusCode::CONFLICT, "conflict"),
-        _ => error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
-    }
-}
-
-fn error(status: StatusCode, message: &'static str) -> Response {
-    (status, Json(ErrorResponse { error: message })).into_response()
 }
 
 #[cfg(test)]

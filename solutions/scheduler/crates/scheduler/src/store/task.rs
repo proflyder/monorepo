@@ -1,5 +1,7 @@
 use rusqlite::{OptionalExtension, params};
 
+use super::idempotency_lookup;
+use crate::domain::ErrorCode;
 use crate::domain::{
     AckOutcome, ErrorKind, Event, EventAction, EventState, MAX_TASK_DELAY_SECONDS, SourceKind,
     canonical_task, hash::sha1_hex, resource_id, task_dedupe_key, validate_event_id,
@@ -59,10 +61,7 @@ impl Store {
                 && let Some((kind, resource_id, existing_hash)) = idempotency_lookup(tx, &key)?
             {
                     if kind != "task" || existing_hash != hash {
-                        return Err(StoreError::domain(
-                            ErrorKind::Idempotency,
-                            "idempotency key reused with a different request",
-                        ));
+                        return Err(StoreError::from(ErrorCode::IdempotencyKeyReused));
                     }
                     let sql = format!("SELECT {EVENT_COLS} FROM events WHERE id=?");
                     return match tx.query_row(&sql, params![resource_id], scan_event) {
@@ -98,7 +97,7 @@ impl Store {
                     params![key, "task", event.id, hash, now_unix],
                 )
                 .map_err(|_| {
-                    StoreError::domain(ErrorKind::Idempotency, "idempotency key already exists")
+                    StoreError::from(ErrorCode::IdempotencyKeyExists)
                 })?;
             }
             Ok(event)
@@ -117,18 +116,14 @@ impl Store {
             };
             let event = row.event;
             if event.source_kind != SourceKind::Task {
-                return Err(StoreError::precondition(
-                    "only task events can be cancelled; use StopSchedule",
-                ));
+                return Err(StoreError::from(ErrorCode::TaskCancelOnly));
             }
             match event.state {
                 EventState::Delivered | EventState::Failed | EventState::Skipped => {
                     return Ok(event);
                 }
                 EventState::Leased => {
-                    return Err(StoreError::precondition(
-                        "task is already leased by an executor",
-                    ));
+                    return Err(StoreError::from(ErrorCode::TaskLeased));
                 }
                 _ => {}
             }
@@ -145,20 +140,5 @@ impl Store {
             let sql = format!("SELECT {EVENT_COLS} FROM events WHERE id=?");
             Ok(tx.query_row(&sql, params![event_id], scan_event)?.event)
         })
-    }
-}
-
-fn idempotency_lookup(
-    tx: &rusqlite::Transaction<'_>,
-    key: &str,
-) -> Result<Option<(String, String, String)>, StoreError> {
-    match tx.query_row(
-        "SELECT resource_kind, resource_id, request_hash FROM idempotency WHERE key = ?",
-        params![key],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    ) {
-        Ok(value) => Ok(Some(value)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(error) => Err(error.into()),
     }
 }

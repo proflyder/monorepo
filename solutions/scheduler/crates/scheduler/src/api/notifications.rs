@@ -8,11 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::{SyncChange, SyncOp};
 use crate::store::{
-    DEFAULT_HISTORY_LIMIT, Notification, NotificationInput, NotificationPage, Store, StoreError,
+    DEFAULT_HISTORY_LIMIT, Notification, NotificationInput, NotificationPage, Store,
 };
 use crate::sync::{Announcement, SyncSink};
 
 use super::auth::{AccessAuth, Caller, error_response};
+use super::store_call::{blocking, error};
 
 pub const DEVICE_HEADER: &str = "home-device-id";
 const MAX_DEVICE_ID_CHARS: usize = 128;
@@ -124,11 +125,6 @@ struct RemovedResponse {
 #[derive(Debug, Serialize)]
 struct RemovedCountResponse {
     removed: usize,
-}
-
-#[derive(Debug, Serialize)]
-struct ErrorResponse {
-    error: &'static str,
 }
 
 fn caller(auth: &AccessAuth, headers: &HeaderMap) -> Result<Caller, Box<Response>> {
@@ -438,39 +434,6 @@ fn announce(
         origin,
         target,
     });
-}
-
-async fn blocking<T, F>(store: Arc<Store>, call: F) -> Result<T, Box<Response>>
-where
-    T: Send + 'static,
-    F: FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
-{
-    match tokio::task::spawn_blocking(move || call(&store)).await {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(failure)) => Err(Box::new(store_error(&failure))),
-        Err(_) => Err(Box::new(error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal error",
-        ))),
-    }
-}
-
-fn store_error(failure: &StoreError) -> Response {
-    match failure.kind() {
-        Some(crate::domain::ErrorKind::InvalidArgument) => {
-            error(StatusCode::BAD_REQUEST, "invalid argument")
-        }
-        Some(crate::domain::ErrorKind::LimitExceeded) => {
-            error(StatusCode::TOO_MANY_REQUESTS, "limit exceeded")
-        }
-        Some(crate::domain::ErrorKind::NotFound) => error(StatusCode::NOT_FOUND, "not found"),
-        Some(crate::domain::ErrorKind::Precondition) => error(StatusCode::CONFLICT, "conflict"),
-        _ => error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
-    }
-}
-
-fn error(status: StatusCode, message: &'static str) -> Response {
-    (status, Json(ErrorResponse { error: message })).into_response()
 }
 
 #[cfg(test)]

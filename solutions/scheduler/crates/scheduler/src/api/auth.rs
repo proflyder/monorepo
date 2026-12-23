@@ -43,20 +43,6 @@ impl BearerAuth {
     }
 }
 
-#[async_trait]
-impl Interceptor for BearerAuth {
-    async fn intercept_unary(
-        &self,
-        request: UnaryRequest,
-        next: Next<'_>,
-    ) -> Result<UnaryResponse, ConnectError> {
-        if !self.matches(request.ctx.header(AUTHORIZATION)) {
-            return Err(ConnectError::unauthenticated("unauthenticated"));
-        }
-        next.run(request).await
-    }
-}
-
 #[derive(Clone)]
 pub struct AccessAuth {
     cache: AccessCache,

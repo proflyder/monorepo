@@ -1,5 +1,7 @@
 use rusqlite::{Row, Transaction, params};
 
+use super::idempotency_lookup;
+use crate::domain::ErrorCode;
 use crate::domain::{
     EventAction, EventState, SourceKind, Timer, TimerState, canonical_timer, hash::sha1_hex,
     resource_id, validate_duration, validate_id, validate_idempotency_key, validate_label,
@@ -38,21 +40,6 @@ fn get_timer_tx(tx: &Transaction<'_>, id: &str) -> Result<Timer, StoreError> {
     }
 }
 
-fn idempotency_lookup(
-    tx: &Transaction<'_>,
-    key: &str,
-) -> Result<Option<(String, String, String)>, StoreError> {
-    match tx.query_row(
-        "SELECT resource_kind, resource_id, request_hash FROM idempotency WHERE key = ?",
-        params![key],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    ) {
-        Ok(value) => Ok(Some(value)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
 impl Store {
     pub fn start_timer(
         &self,
@@ -86,17 +73,11 @@ impl Store {
                 && let Some((kind, resource_id, existing_hash)) = idempotency_lookup(tx, &key)?
             {
                     if kind != "timer" || existing_hash != hash {
-                        return Err(StoreError::domain(
-                            crate::domain::ErrorKind::Idempotency,
-                            "idempotency key reused with a different request",
-                        ));
+                        return Err(StoreError::from(ErrorCode::IdempotencyKeyReused));
                     }
                     let timer = get_timer_tx(tx, &resource_id).map_err(|error| {
                         if matches!(error, StoreError::NotFound) {
-                            StoreError::domain(
-                                crate::domain::ErrorKind::Idempotency,
-                                "idempotent timer no longer exists",
-                            )
+                            StoreError::from(ErrorCode::IdempotentTimerMissing)
                         } else {
                             error
                         }
@@ -112,9 +93,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if active >= max_timers {
-                return Err(StoreError::limit(format!(
-                    "at most {max_timers} active timers"
-                )));
+                return Err(StoreError::from(ErrorCode::TimerLimit(max_timers)));
             }
             tx.execute(
                 &format!("INSERT INTO timers ({TIMER_COLS}) VALUES (?,?,?,?,?,?,?,?,?)"),
@@ -136,10 +115,7 @@ impl Store {
                     params![key, "timer", row.id, hash, now_unix],
                 )
                 .map_err(|_| {
-                    StoreError::domain(
-                        crate::domain::ErrorKind::Idempotency,
-                        "idempotency key already exists",
-                    )
+                    StoreError::from(ErrorCode::IdempotencyKeyExists)
                 })?;
             }
             Ok(row)
@@ -184,9 +160,8 @@ impl Store {
                 TimerState::Paused => return Ok(timer),
                 TimerState::Running => {}
                 other => {
-                    return Err(StoreError::precondition(format!(
-                        "timer is {}",
-                        other.lowercase_name()
+                    return Err(StoreError::from(ErrorCode::TimerNotActive(
+                        other.lowercase_name(),
                     )));
                 }
             }
@@ -219,9 +194,8 @@ impl Store {
                 TimerState::Running => return Ok(timer),
                 TimerState::Paused => {}
                 other => {
-                    return Err(StoreError::precondition(format!(
-                        "timer is {}",
-                        other.lowercase_name()
+                    return Err(StoreError::from(ErrorCode::TimerNotActive(
+                        other.lowercase_name(),
                     )));
                 }
             }
@@ -276,9 +250,8 @@ impl Store {
                 }
                 TimerState::Running | TimerState::Paused => {}
                 other => {
-                    return Err(StoreError::precondition(format!(
-                        "timer is {}",
-                        other.lowercase_name()
+                    return Err(StoreError::from(ErrorCode::TimerNotActive(
+                        other.lowercase_name(),
                     )));
                 }
             }

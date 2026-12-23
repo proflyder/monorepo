@@ -38,7 +38,7 @@ impl Store {
                 leases_released: release_expired_leases(tx, now_unix, cfg.max_attempts)?,
                 ..TickStats::default()
             };
-            expire_ring_windows(tx, now_unix, cfg.ring_window, &mut stats)?;
+            expire_ring_windows(tx, now_unix, &mut stats)?;
             activate_snoozes(tx, now_unix, cfg.ring_window, &mut stats)?;
             for _ in 0..MAX_TICK_BATCHES {
                 let sql = format!(
@@ -134,7 +134,6 @@ impl Store {
 fn expire_ring_windows(
     tx: &Transaction<'_>,
     now_unix: i64,
-    ring_window: i64,
     stats: &mut TickStats,
 ) -> Result<(), StoreError> {
     for _ in 0..MAX_TICK_BATCHES {
@@ -159,7 +158,6 @@ fn expire_ring_windows(
                 schedule.active_occurrence_unix,
                 DETAIL_RING_WINDOW_EXPIRED,
                 now_unix,
-                ring_window,
             )?;
             if closed {
                 stats.expired += 1;

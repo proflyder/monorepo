@@ -1,5 +1,6 @@
 use rusqlite::{Row, Transaction, params};
 
+use crate::domain::ErrorCode;
 use crate::domain::{
     AckOutcome, Event, EventAction, EventState, SourceKind, default_queue, default_task_type,
     event_id, validate_detail, validate_event_id, validate_queue,
@@ -83,7 +84,7 @@ fn select_event(tx: &Transaction<'_>, id: &str) -> Result<EventRow, StoreError> 
 
 pub fn insert_event(tx: &Transaction<'_>, mut input: EventInsert) -> Result<Event, StoreError> {
     if input.dedupe_key.is_empty() {
-        return Err(StoreError::invalid("empty dedupe key"));
+        return Err(StoreError::from(ErrorCode::EmptyDedupeKey));
     }
     if input.queue.is_empty() {
         default_queue(input.source_kind).clone_into(&mut input.queue);
@@ -249,15 +250,13 @@ fn validate_consumer(consumer_id: &str) -> Result<(), StoreError> {
 
 fn require_active_lease(row: &EventRow, consumer: &str, now_unix: i64) -> Result<(), StoreError> {
     if row.event.state != EventState::Leased {
-        return Err(StoreError::precondition("event is not leased"));
+        return Err(StoreError::from(ErrorCode::NotLeased));
     }
     if row.lease_owner != consumer {
-        return Err(StoreError::precondition(
-            "event is leased by another consumer",
-        ));
+        return Err(StoreError::from(ErrorCode::LeasedByOther));
     }
     if row.event.lease_until_unix <= now_unix {
-        return Err(StoreError::precondition("lease has expired"));
+        return Err(StoreError::from(ErrorCode::LeaseExpired));
     }
     Ok(())
 }
@@ -288,7 +287,7 @@ impl Store {
         let limit = if limit == 0 {
             50
         } else if !(0..=200).contains(&limit) {
-            return Err(StoreError::invalid("limit must be 1..200"));
+            return Err(StoreError::from(ErrorCode::LimitRange));
         } else {
             limit
         };

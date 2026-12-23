@@ -41,11 +41,6 @@ impl SchedulerError {
             ),
         }
     }
-
-    #[must_use]
-    pub fn is_permanent(&self) -> bool {
-        !self.is_transient()
-    }
 }
 
 #[derive(Clone)]
@@ -408,7 +403,7 @@ mod tests {
         .expect("client");
         let error = client.get_status().await.expect_err("401");
         assert!(matches!(error, SchedulerError::Rpc { .. }));
-        assert!(error.is_permanent());
+        assert!(!error.is_transient());
         assert!(!error.to_string().contains("sched-token"));
     }
 
@@ -449,7 +444,7 @@ mod tests {
         )
         .expect_err("bad CA");
         assert!(matches!(error, SchedulerError::Certificate));
-        assert!(error.is_permanent());
+        assert!(!error.is_transient());
         let error = SchedulerClient::new_with_ca_file(
             "http://127.0.0.1:1",
             Token::new("sched-token"),

@@ -1,5 +1,9 @@
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension as _, Row, Transaction, params};
 
+use super::idempotency_lookup;
+use crate::domain::ErrorCode;
 use crate::domain::{
     ErrorKind, Event, EventAction, EventState, Occurrence, Scenario, ScenarioDefinition,
     ScenarioTrigger, SourceKind, canonical_scenario, default_queue, default_task_type, event_id,
@@ -39,7 +43,7 @@ fn get_scenario_tx(tx: &Transaction<'_>, id: &str) -> Result<Scenario, StoreErro
     let sql = format!("SELECT {SCENARIO_COLS} FROM scenarios WHERE id = ?");
     match tx.query_row(&sql, params![id], scan_scenario) {
         Ok(mut scenario) => {
-            scenario.next_due_unix = next_due(tx, &scenario.id)?;
+            scenario.next_due_unix = next_due_by_scenario(tx)?.remove(&scenario.id).unwrap_or(0);
             Ok(scenario)
         }
         Err(rusqlite::Error::QueryReturnedNoRows) => Err(StoreError::NotFound),
@@ -63,7 +67,7 @@ fn prepare_scenario(store: &Store, input: &Scenario) -> Result<Scenario, StoreEr
     Ok(out)
 }
 
-fn next_due(connection: &Connection, scenario_id: &str) -> Result<i64, StoreError> {
+fn next_due_by_scenario(connection: &Connection) -> Result<HashMap<String, i64>, StoreError> {
     let sql = "SELECT payload_json, next_due_unix FROM schedules
         WHERE kind = ? AND deleted_unix = 0 AND enabled = 1 AND next_due_unix > 0";
     let mut statement = connection.prepare(sql)?;
@@ -71,11 +75,13 @@ fn next_due(connection: &Connection, scenario_id: &str) -> Result<i64, StoreErro
         params![kind_code(crate::domain::ScheduleKind::Scenario)],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
     )?;
-    let mut next = 0;
+    let mut next = HashMap::new();
     for row in rows {
         let (payload, due) = row?;
-        if scenario_id_of(&payload).as_deref() == Some(scenario_id) {
-            next = if next == 0 { due } else { next.min(due) };
+        if let Some(id) = scenario_id_of(&payload) {
+            next.entry(id)
+                .and_modify(|known: &mut i64| *known = due.min(*known))
+                .or_insert(due);
         }
     }
     Ok(next)
@@ -128,7 +134,6 @@ fn remove_scenario_schedules(
     scenario: &Scenario,
     detail: &str,
     now_unix: i64,
-    ring_window: i64,
 ) -> Result<(), StoreError> {
     for schedule in load_scenario_schedules(tx, &scenario.id)? {
         let active = schedule.occurrence_to_close(now_unix).map(Occurrence::unix);
@@ -151,14 +156,7 @@ fn remove_scenario_schedules(
                     ..EventInsert::default()
                 },
             )?;
-            close_occurrence(
-                tx,
-                &schedule,
-                occurrence,
-                DETAIL_RULE_CHANGED,
-                now_unix,
-                ring_window,
-            )?;
+            close_occurrence(tx, &schedule, occurrence, DETAIL_RULE_CHANGED, now_unix)?;
         }
         super::event::skip_fire_events(tx, &schedule.id, 0, now_unix, detail)?;
         tx.execute("DELETE FROM schedules WHERE id = ?", params![schedule.id])?;
@@ -175,10 +173,9 @@ fn materialize_schedules(
     scenario: &Scenario,
     known: &[ScenarioTrigger],
     now_unix: i64,
-    ring_window: i64,
     detail: &str,
 ) -> Result<i64, StoreError> {
-    remove_scenario_schedules(tx, scenario, detail, now_unix, ring_window)?;
+    remove_scenario_schedules(tx, scenario, detail, now_unix)?;
     let mut next_due = 0;
     for (index, time) in scenario.time_triggers() {
         let next = if scenario.enabled {
@@ -277,21 +274,6 @@ fn update_scenario_row(tx: &Transaction<'_>, scenario: &Scenario) -> Result<(), 
     Ok(())
 }
 
-fn idempotency_lookup(
-    tx: &Transaction<'_>,
-    key: &str,
-) -> Result<Option<(String, String, String)>, StoreError> {
-    match tx.query_row(
-        "SELECT resource_kind, resource_id, request_hash FROM idempotency WHERE key = ?",
-        params![key],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    ) {
-        Ok(value) => Ok(Some(value)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
 impl Store {
     pub fn create_scenario(
         &self,
@@ -308,17 +290,13 @@ impl Store {
         let body = prepared.body_json()?;
         let hash = sha1_hex(&canonical_scenario(&body, prepared.enabled));
         let key = idempotency_key.to_owned();
-        let ring_window = self.config().ring_window;
         let row = prepared;
         self.with_tx(move |tx| {
             if !key.is_empty()
                 && let Some((kind, resource_id, existing_hash)) = idempotency_lookup(tx, &key)?
             {
                 if kind != "scenario" || existing_hash != hash {
-                    return Err(StoreError::domain(
-                        ErrorKind::Idempotency,
-                        "idempotency key reused with a different request",
-                    ));
+                    return Err(StoreError::from(ErrorCode::IdempotencyKeyReused));
                 }
                 return get_scenario_tx(tx, &resource_id).map_err(|error| {
                     if matches!(error, StoreError::NotFound) {
@@ -333,14 +311,14 @@ impl Store {
             }
             insert_scenario(tx, &row, &body)?;
             let next =
-                materialize_schedules(tx, &row, &[], now_unix, ring_window, DETAIL_RULE_CHANGED)?;
+                materialize_schedules(tx, &row, &[], now_unix, DETAIL_RULE_CHANGED)?;
             if !key.is_empty() {
                 tx.execute(
                     r"INSERT INTO idempotency (key, resource_kind, resource_id, request_hash, created_unix) VALUES (?,?,?,?,?)",
                     params![key, "scenario", row.id, hash, now_unix],
                 )
                 .map_err(|_| {
-                    StoreError::domain(ErrorKind::Idempotency, "idempotency key already exists")
+                    StoreError::from(ErrorCode::IdempotencyKeyExists)
                 })?;
             }
             let mut created = row;
@@ -356,7 +334,9 @@ impl Store {
             let sql = format!("SELECT {SCENARIO_COLS} FROM scenarios WHERE id = ?");
             match connection.query_row(&sql, params![id], scan_scenario) {
                 Ok(mut scenario) => {
-                    scenario.next_due_unix = next_due(connection, &scenario.id)?;
+                    scenario.next_due_unix = next_due_by_scenario(connection)?
+                        .remove(&scenario.id)
+                        .unwrap_or(0);
                     Ok(scenario)
                 }
                 Err(rusqlite::Error::QueryReturnedNoRows) => Err(StoreError::NotFound),
@@ -376,8 +356,9 @@ impl Store {
             let mut scenarios = statement
                 .query_map([], scan_scenario)?
                 .collect::<Result<Vec<_>, _>>()?;
+            let mut next = next_due_by_scenario(connection)?;
             for scenario in &mut scenarios {
-                scenario.next_due_unix = next_due(connection, &scenario.id)?;
+                scenario.next_due_unix = next.remove(&scenario.id).unwrap_or(0);
             }
             Ok(scenarios)
         })
@@ -391,7 +372,6 @@ impl Store {
     ) -> Result<Scenario, StoreError> {
         validate_id(&input.id)?;
         let mut prepared = prepare_scenario(self, input)?;
-        let ring_window = self.config().ring_window;
         self.with_tx(move |tx| {
             let existing = get_scenario_tx(tx, &prepared.id)?;
             if expected_revision != 0 && expected_revision != existing.revision {
@@ -411,7 +391,6 @@ impl Store {
                 &prepared,
                 &existing.triggers,
                 now_unix,
-                ring_window,
                 DETAIL_RULE_CHANGED,
             )?;
             update_scenario_row(tx, &prepared)?;
@@ -422,7 +401,6 @@ impl Store {
 
     pub fn delete_scenario(&self, id: &str, now_unix: i64) -> Result<bool, StoreError> {
         validate_id(id)?;
-        let ring_window = self.config().ring_window;
         let id = id.to_owned();
         self.with_tx(move |tx| {
             let scenario = match get_scenario_tx(tx, &id) {
@@ -430,13 +408,7 @@ impl Store {
                 Err(StoreError::NotFound) => return Ok(false),
                 Err(error) => return Err(error),
             };
-            remove_scenario_schedules(
-                tx,
-                &scenario,
-                DETAIL_SCENARIO_DELETED,
-                now_unix,
-                ring_window,
-            )?;
+            remove_scenario_schedules(tx, &scenario, DETAIL_SCENARIO_DELETED, now_unix)?;
             tx.execute("DELETE FROM scenarios WHERE id = ?", params![scenario.id])?;
             Ok(true)
         })
@@ -449,7 +421,6 @@ impl Store {
         now_unix: i64,
     ) -> Result<Scenario, StoreError> {
         validate_id(id)?;
-        let ring_window = self.config().ring_window;
         let id = id.to_owned();
         self.with_tx(move |tx| {
             let mut current = get_scenario_tx(tx, &id)?;
@@ -464,7 +435,6 @@ impl Store {
                 &current,
                 &current.triggers,
                 now_unix,
-                ring_window,
                 DETAIL_RULE_CHANGED,
             )?;
             update_scenario_row(tx, &current)?;
@@ -490,10 +460,7 @@ impl Store {
                 && let Some((kind, resource_id, existing_hash)) = idempotency_lookup(tx, &key)?
             {
                 if kind != "scenario_run" || existing_hash != hash {
-                    return Err(StoreError::domain(
-                        ErrorKind::Idempotency,
-                        "idempotency key reused with a different request",
-                    ));
+                    return Err(StoreError::from(ErrorCode::IdempotencyKeyReused));
                 }
                 let sql = format!("SELECT {} FROM events WHERE id=?", super::event::EVENT_COLS);
                 return match tx.query_row(&sql, params![resource_id], super::event::scan_event) {
@@ -534,7 +501,7 @@ impl Store {
                     params![key, "scenario_run", event.id, hash, now_unix],
                 )
                 .map_err(|_| {
-                    StoreError::domain(ErrorKind::Idempotency, "idempotency key already exists")
+                    StoreError::from(ErrorCode::IdempotencyKeyExists)
                 })?;
             }
             Ok(event)

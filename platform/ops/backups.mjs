@@ -173,7 +173,7 @@ export const TARGETS = [
   },
   {
     id: "scheduler-db",
-    title: "Scheduler SQLite + ha-bridge ledger (quiesced backup.sh)",
+    title: "Scheduler SQLite + executor ledgers (quiesced backup.sh)",
     schedule: "manual/on demand; offsite-restic copies it daily",
     where: "workstation, kubectl + admin kubeconfig",
     status: null,

@@ -1,6 +1,7 @@
 use home_proto::v1 as proto;
 
 use crate::domain::DomainError;
+use crate::domain::ErrorCode;
 use crate::domain::rule::{local_to_utc, utc_to_local, validate_local_rule};
 use crate::domain::{
     AckOutcome, Event, EventAction, EventState, Repeat, Scenario, ScenarioCondition, ScenarioStep,
@@ -221,7 +222,7 @@ pub fn create_view_to_schedule(
     let kind = schedule_kind(view.kind.to_i32());
     let repeat = repeat_kind(view.repeat.to_i32());
     if kind == ScheduleKind::Reminder && repeat != Repeat::Once {
-        return Err(DomainError::invalid("reminders must use REPEAT_KIND_ONCE"));
+        return Err(DomainError::from(ErrorCode::ReminderRepeat));
     }
     let (at, stored_repeat, once_unix, weekdays) = stored_rule(
         view.repeat.to_i32(),

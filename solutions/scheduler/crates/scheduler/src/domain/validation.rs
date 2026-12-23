@@ -1,6 +1,7 @@
 use std::fmt;
 use std::fmt::Write as _;
 
+use crate::domain::error_code::ErrorCode;
 use crate::domain::rule::{Repeat, RuleError};
 use crate::domain::schedule::ScheduleKind;
 
@@ -33,6 +34,7 @@ impl ErrorKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DomainError {
     kind: ErrorKind,
+    code: Option<ErrorCode>,
     detail: String,
 }
 
@@ -41,6 +43,7 @@ impl DomainError {
     pub fn new(kind: ErrorKind, detail: impl Into<String>) -> Self {
         Self {
             kind,
+            code: None,
             detail: detail.into(),
         }
     }
@@ -52,12 +55,7 @@ impl DomainError {
 
     #[must_use]
     pub fn invalid_rule(error: &RuleError) -> Self {
-        Self::invalid(error.to_string())
-    }
-
-    #[must_use]
-    pub fn not_found(detail: impl Into<String>) -> Self {
-        Self::new(ErrorKind::NotFound, detail)
+        Self::from(ErrorCode::InvalidScheduleRule(error.to_string()))
     }
 
     #[must_use]
@@ -76,8 +74,18 @@ impl DomainError {
     }
 
     #[must_use]
-    pub fn detail(&self) -> &str {
-        &self.detail
+    pub const fn code(&self) -> Option<&ErrorCode> {
+        self.code.as_ref()
+    }
+}
+
+impl From<ErrorCode> for DomainError {
+    fn from(code: ErrorCode) -> Self {
+        Self {
+            kind: code.kind(),
+            detail: code.to_string(),
+            code: Some(code),
+        }
     }
 }
 
@@ -99,31 +107,29 @@ pub const MAX_TASK_DELAY_SECONDS: i64 = 10 * 365 * 24 * 60 * 60;
 
 pub fn validate_label(label: &str) -> Result<(), DomainError> {
     if label.len() > MAX_LABEL_BYTES {
-        return Err(DomainError::invalid(format!(
-            "label exceeds {MAX_LABEL_BYTES} bytes"
-        )));
+        return Err(DomainError::from(ErrorCode::LabelTooLong(MAX_LABEL_BYTES)));
     }
     Ok(())
 }
 
 pub fn validate_id(id: &str) -> Result<(), DomainError> {
     if id.trim().is_empty() {
-        return Err(DomainError::invalid("id is required"));
+        return Err(DomainError::from(ErrorCode::IdRequired));
     }
     Ok(())
 }
 
 pub fn validate_event_id(event_id: &str) -> Result<(), DomainError> {
     if event_id.trim().is_empty() {
-        return Err(DomainError::invalid("event_id is required"));
+        return Err(DomainError::from(ErrorCode::EventIdRequired));
     }
     Ok(())
 }
 
 pub fn validate_idempotency_key(key: &str) -> Result<(), DomainError> {
     if key.len() > MAX_IDEMPOTENCY_KEY_BYTES {
-        return Err(DomainError::invalid(format!(
-            "idempotency key exceeds {MAX_IDEMPOTENCY_KEY_BYTES} bytes"
+        return Err(DomainError::from(ErrorCode::IdempotencyKeyTooLong(
+            MAX_IDEMPOTENCY_KEY_BYTES,
         )));
     }
     Ok(())
@@ -131,12 +137,12 @@ pub fn validate_idempotency_key(key: &str) -> Result<(), DomainError> {
 
 pub fn validate_payload(payload_json: &str, max_payload_bytes: usize) -> Result<(), DomainError> {
     if payload_json.len() > max_payload_bytes {
-        return Err(DomainError::invalid(format!(
-            "payload exceeds {max_payload_bytes} bytes"
+        return Err(DomainError::from(ErrorCode::PayloadTooLarge(
+            max_payload_bytes,
         )));
     }
     if serde_json::from_str::<serde_json::Value>(payload_json).is_err() {
-        return Err(DomainError::invalid("payload_json must be valid JSON"));
+        return Err(DomainError::from(ErrorCode::InvalidJson));
     }
     Ok(())
 }
@@ -177,12 +183,11 @@ pub fn validate_queue(queue: &str) -> Result<(), DomainError> {
 
 pub fn validate_duration(duration_seconds: i64, max_seconds: i64) -> Result<(), DomainError> {
     if duration_seconds <= 0 {
-        return Err(DomainError::invalid("duration_seconds must be positive"));
+        return Err(DomainError::from(ErrorCode::DurationNotPositive));
     }
     if duration_seconds > max_seconds {
-        return Err(DomainError::invalid(format!(
-            "duration exceeds {}",
-            format_go_duration(max_seconds)
+        return Err(DomainError::from(ErrorCode::DurationTooLong(
+            format_go_duration(max_seconds),
         )));
     }
     Ok(())
@@ -202,9 +207,8 @@ pub fn validate_run_at(
         run_at_unix
     };
     if due > now_unix.saturating_add(max_delay_seconds) {
-        return Err(DomainError::invalid(format!(
-            "run_at_unix is more than {} ahead",
-            format_go_duration(max_delay_seconds)
+        return Err(DomainError::from(ErrorCode::RunAtTooFar(
+            format_go_duration(max_delay_seconds),
         )));
     }
     Ok(due)
@@ -212,8 +216,8 @@ pub fn validate_run_at(
 
 pub fn validate_detail(detail: &str) -> Result<(), DomainError> {
     if detail.len() > MAX_DETAIL_BYTES {
-        return Err(DomainError::invalid(format!(
-            "detail exceeds {MAX_DETAIL_BYTES} bytes"
+        return Err(DomainError::from(ErrorCode::DetailTooLong(
+            MAX_DETAIL_BYTES,
         )));
     }
     Ok(())
@@ -225,13 +229,13 @@ pub fn validate_schedule_kind(kind: ScheduleKind) -> Result<(), DomainError> {
         | ScheduleKind::Reminder
         | ScheduleKind::Scenario
         | ScheduleKind::Task => Ok(()),
-        ScheduleKind::Unspecified => Err(DomainError::invalid("unsupported schedule kind")),
+        ScheduleKind::Unspecified => Err(DomainError::from(ErrorCode::UnsupportedScheduleKind)),
     }
 }
 
 pub fn validate_reminder_repeat(kind: ScheduleKind, repeat: Repeat) -> Result<(), DomainError> {
     if kind == ScheduleKind::Reminder && repeat != Repeat::Once {
-        return Err(DomainError::invalid("reminders must use REPEAT_KIND_ONCE"));
+        return Err(DomainError::from(ErrorCode::ReminderRepeat));
     }
     Ok(())
 }
@@ -246,14 +250,10 @@ pub fn validate_task_schedule(
         if task_type.is_empty() && queue.is_empty() {
             return Ok(());
         }
-        return Err(DomainError::invalid(
-            "task_type and queue are only valid for SCHEDULE_KIND_TASK",
-        ));
+        return Err(DomainError::from(ErrorCode::TaskFields));
     }
     if repeat == Repeat::Once {
-        return Err(DomainError::invalid(
-            "task schedules must recur; use EnqueueTask for a single run",
-        ));
+        return Err(DomainError::from(ErrorCode::TaskRepeat));
     }
     validate_task_type(task_type)?;
     validate_queue(queue)

@@ -7,7 +7,6 @@ DEPS = [
     "@crates//:rusqlite",
     "@crates//:thiserror",
     "@crates//:tokio",
-    "@crates//:tracing",
 ]
 
 rust_library(

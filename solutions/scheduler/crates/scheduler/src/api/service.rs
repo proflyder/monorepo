@@ -5,7 +5,6 @@ use connectrpc::{
 };
 use home_app_auth::{Forbidden, Module, Principal};
 use home_proto::v1 as proto;
-use home_sqlite::SqliteError;
 use proto::ScenarioService;
 use proto::SchedulerService;
 
@@ -211,10 +210,8 @@ impl Service {
         T: Send + 'static,
         F: FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
     {
-        let store = Arc::clone(&self.store);
-        tokio::task::spawn_blocking(move || call(&store))
+        super::store_call::store_call(Arc::clone(&self.store), call)
             .await
-            .map_err(|_| ConnectError::from(StoreError::Sqlite(SqliteError::Panicked)))?
             .map_err(ConnectError::from)
     }
 }
