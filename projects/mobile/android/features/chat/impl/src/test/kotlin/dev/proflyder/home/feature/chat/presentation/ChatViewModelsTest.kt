@@ -4,6 +4,7 @@ import dev.proflyder.home.core.model.ChatEvent as WireEvent
 import dev.proflyder.home.core.model.ChatRole
 import dev.proflyder.home.core.model.ChatSessionPatch
 import dev.proflyder.home.core.model.ChatStatus
+import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.feature.chat.ChatFixtures
 import dev.proflyder.home.feature.chat.data.FakeChatClient
@@ -443,12 +444,62 @@ class ChatViewModelsTest {
         val card = model.card("r1")
         model.dispatch(ChatIntent.CardAction(card, card.card.actions.first { it.id == "reply-edit" }))
         model.dispatch(ChatIntent.CancelReply)
+        assertEquals("", model.state.value.draft)
         model.dispatch(ChatIntent.InputChanged("обычное сообщение"))
         model.dispatch(ChatIntent.Send)
         advanceUntilIdle()
         assertTrue(client.acted.isEmpty())
         assertEquals(1, client.sentIds.size)
         watcher.cancel()
+    }
+
+    @Test
+    fun aFailedCardReplyKeepsItsTextAndASuccessfulOneBringsTheDraftBack() = runTest {
+        client.actResult = { _, _, _ -> Outcome.Failure(RemoteFailure.Timeout) }
+        val model = cardConversation()
+        val watcher = backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        model.dispatch(ChatIntent.InputChanged("черновик"))
+        val card = model.card("w1")
+        model.dispatch(ChatIntent.CardAction(card, card.card.actions.first { it.id == "track-worker-comment" }))
+        assertEquals(false, model.state.value.canSend)
+        model.dispatch(ChatIntent.InputChanged("Начни с логов"))
+        model.dispatch(ChatIntent.Send)
+        advanceUntilIdle()
+        assertEquals("Начни с логов", model.state.value.draft)
+        assertEquals(CardEdit("w1", "track-worker-comment"), model.state.value.editing)
+        client.actResult = { _, _, _ -> Outcome.Success(ChatFixtures.card("w1", 23, ChatFixtures.workerChoicesCard)) }
+        model.dispatch(ChatIntent.Send)
+        advanceUntilIdle()
+        assertEquals("черновик", model.state.value.draft)
+        assertNull(model.state.value.editing)
+        watcher.cancel()
+    }
+
+    @Test
+    fun cancellingACardReplyRestoresTheUnsentDraft() = runTest {
+        val model = cardConversation()
+        val watcher = backgroundScope.launch { model.state.collect { } }
+        advanceUntilIdle()
+        model.dispatch(ChatIntent.InputChanged("черновик"))
+        val card = model.card("r1")
+        model.dispatch(ChatIntent.CardAction(card, card.card.actions.first { it.id == "reply-edit" }))
+        model.dispatch(ChatIntent.CancelReply)
+        assertEquals("черновик", model.state.value.draft)
+        assertNull(model.state.value.replyTo)
+        watcher.cancel()
+    }
+
+    @Test
+    fun thePaletteLoadsAgainAfterAFailedRequest() = runTest {
+        client.commands = Outcome.Failure(RemoteFailure.Timeout)
+        val model = conversation()
+        model.dispatch(ChatIntent.InputChanged("/"))
+        advanceUntilIdle()
+        client.commands = Outcome.Success(ChatFixtures.commands)
+        model.dispatch(ChatIntent.InputChanged("/s"))
+        advanceUntilIdle()
+        assertEquals(listOf("/sync"), model.state.value.palette.map { it.title })
     }
 
     @Test

@@ -51,6 +51,7 @@ internal const val LIVE_STOP_MILLIS = 5_000L
 internal const val FAILURE_UNAUTHORIZED = "chat_unauthorized"
 internal const val FAILURE_NOT_SENT = "chat_not_sent"
 
+private const val HTTP_NOT_FOUND = 404
 private const val HTTP_REQUEST_TIMEOUT = 408
 private const val HTTP_TOO_MANY_REQUESTS = 429
 private val CLIENT_ERRORS = 400..499
@@ -96,7 +97,7 @@ internal interface ChatRepository {
 
     suspend fun act(messageId: String, action: String, text: String? = null): Outcome<Unit>
 
-    suspend fun commands(): List<ChatCommand>
+    suspend fun commands(): Outcome<List<ChatCommand>>
 
     suspend fun runWatch(): Outcome<ChatRunResult>
 }
@@ -183,9 +184,10 @@ internal class LiveChatRepository(
             is Outcome.Failure -> result
         }
 
-    override suspend fun commands(): List<ChatCommand> = when (val result = client.commands(sessionId)) {
-        is Outcome.Success -> result.value
-        is Outcome.Failure -> emptyList()
+    override suspend fun commands(): Outcome<List<ChatCommand>> {
+        val result = client.commands(sessionId)
+        val unsupported = ((result as? Outcome.Failure)?.failure as? RemoteFailure.Server)?.httpStatus == HTTP_NOT_FOUND
+        return if (unsupported) Outcome.Success(emptyList()) else result
     }
 
     override suspend fun runWatch(): Outcome<ChatRunResult> = client.runSessionWatch(sessionId)

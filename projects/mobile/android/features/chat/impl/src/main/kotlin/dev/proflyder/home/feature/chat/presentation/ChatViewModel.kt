@@ -67,12 +67,35 @@ internal data class ChatUiState(
     val activeTool: String? = null,
     val stoppableReplyId: String? = null,
     val editing: CardEdit? = null,
+    val stash: ComposerStash? = null,
     val commands: List<ChatCommand>? = null,
     val palette: List<PaletteEntry> = emptyList(),
     val header: SessionHeaderView? = null,
 ) {
-    val canSend: Boolean get() = draft.isNotBlank() || pending.isNotEmpty()
+    val canSend: Boolean get() = draft.isNotBlank() || editing == null && pending.isNotEmpty()
+
+    fun startEdit(edit: CardEdit, quote: ChatQuote, text: String): ChatUiState = copy(
+        draft = text,
+        replyTo = quote,
+        pending = emptyList(),
+        palette = emptyList(),
+        editing = edit,
+        stash = stash ?: ComposerStash(draft, replyTo, pending),
+    )
+
+    fun closeEdit(): ChatUiState = when (stash) {
+        null -> this
+        else -> copy(
+            draft = stash.draft,
+            replyTo = stash.replyTo,
+            pending = stash.pending + pending,
+            editing = null,
+            stash = null,
+        )
+    }
 }
+
+internal data class ComposerStash(val draft: String, val replyTo: ChatQuote?, val pending: List<LocalAttachment>)
 
 internal data class CardEdit(val messageId: String, val action: String)
 
@@ -127,6 +150,7 @@ internal class ChatViewModel(
     private val repository: ChatRepository = sources.repository
     private val acting = MutableStateFlow(emptySet<String>())
     private val requested = MutableStateFlow(false)
+    private var loadingCommands = false
     val sessionId: String get() = sources.sessionId
 
     init {
@@ -142,7 +166,7 @@ internal class ChatViewModel(
             ChatIntent.Refresh -> launch { report(repository.refresh()) }
             ChatIntent.LoadOlder -> if (currentState.hasMore) launch { repository.loadOlder() }
             is ChatIntent.ReplyTo -> replyTo(intent.bubble)
-            ChatIntent.CancelReply -> updateState { copy(replyTo = null, editing = null) }
+            ChatIntent.CancelReply -> updateState { if (editing != null) closeEdit() else copy(replyTo = null) }
             is ChatIntent.Retry -> retry(intent.bubble)
             is ChatIntent.Discard -> discard(intent.bubble)
             ChatIntent.Stop -> stop()
@@ -166,17 +190,22 @@ internal class ChatViewModel(
     }
 
     private fun onInput(text: String) {
-        updateState { copy(draft = text, palette = ChatPalette.entries(text, commands.orEmpty(), now(), zone())) }
+        updateState { copy(draft = text, palette = paletteFor(text, commands)) }
         if (ChatPalette.opens(text) && currentState.commands == null) loadCommands()
     }
 
+    private fun ChatUiState.paletteFor(text: String, commands: List<ChatCommand>?): List<PaletteEntry> =
+        if (editing != null) emptyList() else ChatPalette.entries(text, commands.orEmpty(), now(), zone())
+
     private fun loadCommands() {
-        updateState { copy(commands = emptyList()) }
-        launch { onCommands(repository.commands()) }
+        if (loadingCommands) return
+        loadingCommands = true
+        launch { onCommands(repository.commands()) }.invokeOnCompletion { loadingCommands = false }
     }
 
-    private fun onCommands(commands: List<ChatCommand>) = updateState {
-        copy(commands = commands, palette = ChatPalette.entries(draft, commands, now(), zone()))
+    private fun onCommands(loaded: Outcome<List<ChatCommand>>) {
+        val commands = (loaded as? Outcome.Success)?.value ?: return
+        updateState { copy(commands = commands, palette = paletteFor(draft, commands)) }
     }
 
     private fun pick(entry: PaletteEntry) {
@@ -210,7 +239,7 @@ internal class ChatViewModel(
     private fun onHeaderAction(action: ChatHeaderAction) {
         when {
             action.kind == ChatHeaderActionKind.RUN && action.watchId != null -> runWatch()
-            else -> action.command?.let(::sendCommand)
+            else -> action.command?.let { repository.send(it, null) }
         }
     }
 
@@ -296,9 +325,10 @@ internal class ChatViewModel(
     }
 
     private fun sendEdit(edit: CardEdit, text: String) {
-        updateState { copy(draft = "", replyTo = null, editing = null) }
-        perform(edit.messageId, edit.action, text.trim())
+        perform(edit.messageId, edit.action, text.trim()) { finishEdit(edit) }
     }
+
+    private fun finishEdit(edit: CardEdit) = updateState { if (editing == edit) closeEdit() else this }
 
     private fun onCardAction(card: ChatItem.Card, action: ChatCardAction) {
         if (!card.enabled) return
@@ -311,34 +341,25 @@ internal class ChatViewModel(
 
     private fun editCard(card: ChatItem.Card, action: ChatCardAction) {
         val draft = card.card.reply?.draft ?: return
-        updateState {
-            copy(
-                draft = draft,
-                replyTo = ChatQuote(card.messageId, ChatRole.ASSISTANT, draft),
-                editing = CardEdit(card.messageId, action.id),
-                pending = emptyList(),
-            )
-        }
+        val quote = ChatQuote(card.messageId, ChatRole.ASSISTANT, draft)
+        updateState { startEdit(CardEdit(card.messageId, action.id), quote, draft) }
     }
 
     private fun commentCard(card: ChatItem.Card, action: ChatCardAction) {
-        updateState {
-            copy(
-                draft = "",
-                replyTo = ChatQuote(card.messageId, ChatRole.ASSISTANT, card.card.title),
-                editing = CardEdit(card.messageId, action.id),
-                pending = emptyList(),
-            )
-        }
+        val quote = ChatQuote(card.messageId, ChatRole.ASSISTANT, card.card.title)
+        updateState { startEdit(CardEdit(card.messageId, action.id), quote, "") }
     }
 
-    private fun perform(messageId: String, action: String, text: String?) {
+    private fun perform(messageId: String, action: String, text: String?, onDone: () -> Unit = {}) {
         if (messageId in acting.value) return
         acting.update { it + messageId }
-        launch {
-            report(repository.act(messageId, action, text))
-            acting.update { it - messageId }
-        }
+        launch { finishAction(messageId, repository.act(messageId, action, text), onDone) }
+    }
+
+    private fun finishAction(messageId: String, outcome: Outcome<Unit>, onDone: () -> Unit) {
+        acting.update { it - messageId }
+        if (outcome is Outcome.Success) onDone()
+        report(outcome)
     }
 
     private fun finishRecording(send: Boolean) {
@@ -348,7 +369,7 @@ internal class ChatViewModel(
 
     private fun sendVoice(voice: LocalAttachment) {
         repository.send("", currentState.replyTo, listOf(voice))
-        updateState { copy(replyTo = null) }
+        updateState { if (editing != null) closeEdit() else copy(replyTo = null) }
     }
 
     private fun accept(prepared: Prepared) {
@@ -360,7 +381,8 @@ internal class ChatViewModel(
 
     private fun replyTo(bubble: ChatItem.Bubble) {
         val id = bubble.messageId ?: return
-        updateState { copy(replyTo = ChatQuote(id, if (bubble.mine) ChatRole.USER else ChatRole.ASSISTANT, bubble.text), editing = null) }
+        val quote = ChatQuote(id, if (bubble.mine) ChatRole.USER else ChatRole.ASSISTANT, bubble.text)
+        updateState { closeEdit().copy(replyTo = quote) }
     }
 
     private fun retry(bubble: ChatItem.Bubble) {

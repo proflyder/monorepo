@@ -28,13 +28,6 @@ Nothing was built or run. "Confirmed" means confirmed by reading the whole path,
 - Problem: The list stream connects with a "live only" cursor, session events have no replay, and `connectEvents` refreshes only if the list was never loaded. A session created, renamed or deleted elsewhere during a gap stays wrong after the reconnect until some new message triggers a refresh or the user pulls to refresh.
 - Fix: S. Refresh the list on every reconnect.
 
-## AND2-08. Text typed for a card reply is lost when the action fails
-
-- P2, bug, size S
-- Where: `CHAT/presentation/ChatViewModel.kt:290-342`
-- Problem: `sendEdit` clears the composer before calling `perform`. If the request fails the user sees a snackbar and the text is gone; if another action on that card is running, `perform` returns without a message and the text is gone too. Opening a card edit also overwrites an unsent draft and its attachments. While editing, an attachment makes `canSend` true with blank text, so an empty comment is sent and the attachment is ignored.
-- Fix: S. Clear the draft only on success, restore the previous draft on cancel, and require text while `editing` is set.
-
 ## AND2-09. The app sends several attachments but shows only the first of each kind
 
 - P2, bug, size M
@@ -77,13 +70,6 @@ Nothing was built or run. "Confirmed" means confirmed by reading the whole path,
 - Where: `CHAT/data/ChatMedia.kt:51-80`, `CHAT/data/ChatOutboxStore.kt:102-108`
 - Problem: Prepared photos, voice files and downloads stay in `files/chat-media` after delivery, discard, removal from the composer or session deletion. The outbox writes `[]` for every session ever used, and those keys go into backups and exports. Both only grow.
 - Fix: S. Delete local files on delivery and discard, keep downloads in the cache directory with a size limit, and remove the key when the queue is empty.
-
-## AND2-15. The command palette stays empty after one failed load
-
-- P3, bug, size S
-- Where: `CHAT/presentation/ChatViewModel.kt:168-176`, `CHAT/data/ChatRepository.kt:184-187`
-- Problem: A failed request becomes an empty list, and `commands` is then not null, so typing `/` never loads it again in that conversation screen.
-- Fix: S. Return an `Outcome` and leave `commands` null on failure.
 
 ## AND2-16. A link to an old message does not scroll to it and may cause a later jump
 
