@@ -180,6 +180,8 @@ templates left: phrases go to the assistant, which calls these tools.
 - `timer_set(seconds)` takes 1 to 604800. Without an id `timer_cancel` needs
   exactly one active timer, `timer_pause` exactly one running and
   `timer_resume` exactly one paused.
+- `alarm_cancel`, `alarm_delete` and `timer_cancel` with `all=true` say how many
+  were done and name the ones left when the scheduler refused some.
 - `reminder_set(at, text)`, `reminder_list`: one-shot reminders. Texts and
   labels are limited to 200 bytes, the limit of the scheduler.
 

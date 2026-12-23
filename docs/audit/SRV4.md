@@ -11,13 +11,6 @@ Base: `db64ffd4`. `gw/` below means `solutions/mcp-gateway/crates/mcp-gateway/sr
 - Problem: agent-host passes `push: None`, and the gateway relay sends every push.
 - Fix: delete the field, the trait and the adapter together with the argument in agent-host. S.
 
-## SRV4-11. "All" operations report success after a partial failure
-
-- P3, bug, size S
-- Where: `gw/tools/time.rs:432`, `gw/tools/time.rs:475`, `gw/tools/time.rs:743`
-- Problem: Cancelling or deleting all alarms, or cancelling all timers, says everything was done if at least one call succeeded. If two of three alarms fail, the owner hears that all are off and one still rings.
-- Fix: compare the count with the total and name the ones left. S.
-
 ## SRV4-18. A server error with a body over the logging cap is returned broken
 
 - P3, bug, size S

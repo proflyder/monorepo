@@ -405,6 +405,22 @@ async fn alarm_list(deps: &Deps, arguments: Value) -> ToolOutcome {
     )
 }
 
+fn all_outcome(key: &str, verb: &str, noun: &str, total: usize, left: &[&str]) -> ToolOutcome {
+    let done = total - left.len();
+    if done == 0 {
+        return failure(SPEECH_SCHEDULER_FAILED, None::<Value>);
+    }
+    let names: Vec<String> = left.iter().map(|label| format!("«{label}»")).collect();
+    let speech = match names.is_empty() {
+        true => format!("{verb} все {noun}ы."),
+        false => format!(
+            "{verb} {noun}ы: {done} из {total}. Не получилось: {}.",
+            names.join(", ")
+        ),
+    };
+    respond(speech, Some(json!({(key): done, "left": left})))
+}
+
 async fn alarm_cancel(deps: &Deps, arguments: Value) -> ToolOutcome {
     let Some(api) = deps.scheduler() else {
         return failure(SPEECH_SCHEDULER_MISSING, None::<Value>);
@@ -420,19 +436,13 @@ async fn alarm_cancel(deps: &Deps, arguments: Value) -> ToolOutcome {
         if schedules.is_empty() {
             return respond("Будильников нет.", Some(json!({"changed": 0})));
         }
-        let mut changed = 0;
+        let mut left = Vec::new();
         for schedule in &schedules {
-            if api.set_schedule_enabled(&schedule.id, false).await.is_ok() {
-                changed += 1;
+            if api.set_schedule_enabled(&schedule.id, false).await.is_err() {
+                left.push(schedule.label.as_str());
             }
         }
-        if changed == 0 {
-            return failure(SPEECH_SCHEDULER_FAILED, None::<Value>);
-        }
-        return respond(
-            "Выключил все будильники.",
-            Some(json!({"changed": changed})),
-        );
+        return all_outcome("changed", "Выключил", "будильник", schedules.len(), &left);
     }
     let Some(id) = arguments.get("id").and_then(Value::as_str) else {
         return failure(
@@ -464,16 +474,13 @@ async fn alarm_delete(deps: &Deps, arguments: Value) -> ToolOutcome {
         if schedules.is_empty() {
             return respond("Будильников нет.", Some(json!({"deleted": 0})));
         }
-        let mut deleted = 0;
+        let mut left = Vec::new();
         for schedule in &schedules {
-            if api.delete_schedule(&schedule.id).await.is_ok() {
-                deleted += 1;
+            if api.delete_schedule(&schedule.id).await.is_err() {
+                left.push(schedule.label.as_str());
             }
         }
-        if deleted == 0 {
-            return failure(SPEECH_SCHEDULER_FAILED, None::<Value>);
-        }
-        return respond("Удалил все будильники.", Some(json!({"deleted": deleted})));
+        return all_outcome("deleted", "Удалил", "будильник", schedules.len(), &left);
     }
     let Some(id) = arguments.get("id").and_then(Value::as_str) else {
         return failure(
@@ -731,19 +738,13 @@ async fn timer_cancel(deps: &Deps, arguments: Value) -> ToolOutcome {
         if timers.is_empty() {
             return respond("Активных таймеров нет.", Some(json!({"cancelled": 0})));
         }
-        let mut cancelled = 0;
+        let mut left = Vec::new();
         for timer in &timers {
-            if api.cancel_timer(&timer.id).await.is_ok() {
-                cancelled += 1;
+            if api.cancel_timer(&timer.id).await.is_err() {
+                left.push(timer.label.as_str());
             }
         }
-        if cancelled == 0 {
-            return failure(SPEECH_SCHEDULER_FAILED, None::<Value>);
-        }
-        return respond(
-            "Отменил все таймеры.",
-            Some(json!({"cancelled": cancelled})),
-        );
+        return all_outcome("cancelled", "Отменил", "таймер", timers.len(), &left);
     }
     let id = match timer_id(api, arguments, |_| true).await {
         Ok(Some(id)) => id,
@@ -1022,6 +1023,7 @@ mod tests {
         schedules: Mutex<Vec<Schedule>>,
         timers: Mutex<Vec<Timer>>,
         fail: Mutex<bool>,
+        broken: &'static str,
     }
 
     impl FakeScheduler {
@@ -1032,8 +1034,15 @@ mod tests {
                 Ok(())
             }
         }
-        fn timer(&self, id: &str) -> Result<Timer, String> {
+        fn check_id(&self, id: &str) -> Result<(), String> {
             self.check()?;
+            match id == self.broken {
+                true => Err("conflict".to_owned()),
+                false => Ok(()),
+            }
+        }
+        fn timer(&self, id: &str) -> Result<Timer, String> {
+            self.check_id(id)?;
             self.timers
                 .lock()
                 .unwrap()
@@ -1116,20 +1125,23 @@ mod tests {
                 Ok(updated)
             })
         }
-        fn delete_schedule<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, Result<(), String>> {
+        fn delete_schedule<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), String>> {
             Box::pin(async move {
-                self.check()?;
-                self.schedules.lock().unwrap().clear();
+                self.check_id(id)?;
+                self.schedules
+                    .lock()
+                    .unwrap()
+                    .retain(|schedule| schedule.id != id);
                 Ok(())
             })
         }
         fn set_schedule_enabled<'a>(
             &'a self,
-            _id: &'a str,
+            id: &'a str,
             enabled: bool,
         ) -> BoxFuture<'a, Result<Schedule, String>> {
             Box::pin(async move {
-                self.check()?;
+                self.check_id(id)?;
                 let mut schedule = self
                     .schedules
                     .lock()
@@ -1369,6 +1381,50 @@ mod tests {
             "{}",
             cancelled.speech
         );
+    }
+
+    #[tokio::test]
+    async fn acting_on_all_names_what_was_left() {
+        let alarm = |id: &str, label: &str| Schedule {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            kind: KIND_ALARM.to_owned(),
+            ..Schedule::default()
+        };
+        for (broken, tool, key) in [
+            ("b", "alarm_cancel", "changed"),
+            ("b", "alarm_delete", "deleted"),
+            ("b", "timer_cancel", "cancelled"),
+            ("", "alarm_cancel", "changed"),
+            ("", "alarm_delete", "deleted"),
+            ("", "timer_cancel", "cancelled"),
+        ] {
+            let fake = Arc::new(FakeScheduler {
+                broken,
+                ..FakeScheduler::default()
+            });
+            *fake.schedules.lock().unwrap() =
+                vec![alarm("a", "Утро"), alarm("b", "Работа"), alarm("c", "Сон")];
+            *fake.timers.lock().unwrap() = vec![
+                timer("a", "Чай", "TIMER_STATE_RUNNING"),
+                timer("b", "Работа", "TIMER_STATE_RUNNING"),
+                timer("c", "Пицца", "TIMER_STATE_PAUSED"),
+            ];
+            let outcome = group(fake.clone())
+                .call(tool, json!({"all": true}))
+                .await
+                .expect("call");
+            let data: Value =
+                serde_json::from_str(outcome.details.as_deref().expect("details")).expect("json");
+            if broken.is_empty() {
+                assert_eq!(data[key], 3, "{tool}");
+                assert!(outcome.speech.contains("все"), "{}", outcome.speech);
+                continue;
+            }
+            assert_eq!(data[key], 2, "{tool}");
+            assert!(outcome.speech.contains("2 из 3"), "{}", outcome.speech);
+            assert!(outcome.speech.contains("«Работа»"), "{}", outcome.speech);
+        }
     }
 
     #[tokio::test]
