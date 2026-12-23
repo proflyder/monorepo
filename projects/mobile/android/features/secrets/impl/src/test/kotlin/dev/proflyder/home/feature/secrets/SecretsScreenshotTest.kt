@@ -3,14 +3,15 @@ package dev.proflyder.home.feature.secrets
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.drawable.RippleDrawable
 import android.view.LayoutInflater
 import android.view.View
-import android.graphics.drawable.RippleDrawable
 import android.widget.FrameLayout
 import androidx.appcompat.view.ContextThemeWrapper
 import com.google.android.material.color.MaterialColors
 import dev.proflyder.home.core.designsystem.list.addFullWidthRows
 import dev.proflyder.home.core.model.SecretVersion
+import dev.proflyder.home.core.testing.TestFixtures
 import dev.proflyder.home.feature.secrets.impl.databinding.DialogSecretStepupBinding
 import dev.proflyder.home.feature.secrets.impl.databinding.FragmentSecretPathBinding
 import dev.proflyder.home.feature.secrets.impl.databinding.FragmentSecretsCatalogBinding
@@ -64,7 +65,7 @@ class SecretsScreenshotTest {
                 ),
             ),
         )
-        binding.secretsCatalogSearch.setText("k8s")
+        binding.secretsCatalogSearch.setText(QUERY)
         binding.secretsCatalogProgress.visibility = View.GONE
         shadowOf(android.os.Looper.getMainLooper()).idle()
 
@@ -173,7 +174,7 @@ class SecretsScreenshotTest {
                 keyRows(
                     listOf("token", "endpoint"),
                     revealedKey = "token".takeIf { revealedJson },
-                    revealedValue = JSON_VALUE.takeIf { revealedJson },
+                    revealedValue = TestFixtures.read("secret_value_push.json").takeIf { revealedJson },
                     version = 3,
                     revealingKey = null,
                 ),
@@ -215,7 +216,7 @@ class SecretsScreenshotTest {
         binding.secretsDeviceStatus.text = context.getString(
             dev.proflyder.home.feature.secrets.impl.R.string.secrets_device_not_enrolled,
         )
-        binding.secretsDeviceCode.setText("ABCD2345EFGH")
+        binding.secretsDeviceCode.setText(CODE)
         binding.secretsDeviceBind.isEnabled = true
         shadowOf(android.os.Looper.getMainLooper()).idle()
 
@@ -273,6 +274,7 @@ class SecretsScreenshotTest {
     private fun exactly(size: Int): Int = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
 
     private companion object {
-        const val JSON_VALUE = "{\n  \"user\": \"svc-push\",\n  \"token\": \"t0k3n\",\n  \"scopes\": [\"send\", \"read\"]\n}"
+        const val QUERY = "k8s"
+        const val CODE = "ABCD2345EFGH"
     }
 }

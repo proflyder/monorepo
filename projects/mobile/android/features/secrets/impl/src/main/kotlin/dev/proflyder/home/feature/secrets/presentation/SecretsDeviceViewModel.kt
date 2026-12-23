@@ -1,16 +1,23 @@
 package dev.proflyder.home.feature.secrets.presentation
 
 import androidx.lifecycle.ViewModel
+import dev.proflyder.home.core.model.DeviceEnrollment
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.presentation.StateViewModel
+import dev.proflyder.home.core.presentation.viewModel
+import dev.proflyder.home.core.runtime.IoDispatcher
 import dev.proflyder.home.core.ui.ViewModelSource
 import dev.proflyder.home.feature.secrets.SecretsRepository
+import dev.proflyder.home.feature.secrets.data.SecretsUnlockSession
+import dev.proflyder.home.feature.secrets.di.SecretsFeatureScope
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
 
 internal data class SecretsDeviceUiState(
     val loading: Boolean = true,
@@ -30,20 +37,18 @@ internal sealed interface SecretsDeviceIntent {
     data class Code(val value: String) : SecretsDeviceIntent
     data object Bind : SecretsDeviceIntent
     data object Rebind : SecretsDeviceIntent
-    data class KeyReady(val material: DeviceKeyMaterial) : SecretsDeviceIntent
-    data class KeyFailed(val reason: DeviceSignatureFailure) : SecretsDeviceIntent
 }
 
 internal sealed interface SecretsDeviceEvent {
-    data class CreateKey(val challenge: String) : SecretsDeviceEvent
-    data class ReconcileKey(val serverPublicKey: String?) : SecretsDeviceEvent
     data object Bound : SecretsDeviceEvent
     data class Problem(val problem: SecretProblem) : SecretsDeviceEvent
 }
 
-@Inject
 internal class SecretsDeviceViewModel(
     private val repository: SecretsRepository,
+    val unlock: SecretsUnlockSession,
+    private val signer: SecretsDeviceSigner,
+    private val io: CoroutineDispatcher,
 ) : StateViewModel<SecretsDeviceUiState, SecretsDeviceIntent, SecretsDeviceEvent>(SecretsDeviceUiState()) {
     private var material: DeviceKeyMaterial? = null
     private var attestation: String? = null
@@ -60,35 +65,31 @@ internal class SecretsDeviceViewModel(
             }
             SecretsDeviceIntent.Bind -> bind()
             SecretsDeviceIntent.Rebind -> rebind()
-            is SecretsDeviceIntent.KeyReady -> keyReady(intent.material)
-            is SecretsDeviceIntent.KeyFailed -> keyFailed(intent.reason)
         }
     }
 
     private fun start() {
         updateState { copy(loading = true, failure = null, problem = null) }
         launch {
+            unlock.awaitUnlocked()
             when (val device = repository.device()) {
-                is Outcome.Success -> {
-                    updateState {
-                        copy(
-                            loading = false,
-                            enrolled = device.value.enrolled,
-                            deviceId = device.value.deviceId,
-                            enrolledAt = device.value.enrolledAt,
-                        )
-                    }
-                    when {
-                        !device.value.enrolled -> requestKey()
-                        device.value.publicKey != null -> emit(
-                            SecretsDeviceEvent.ReconcileKey(device.value.publicKey),
-                        )
-                    }
-                }
+                is Outcome.Success -> deviceLoaded(device.value)
                 is Outcome.Failure -> updateState { copy(loading = false, failure = device.failure) }
             }
         }
     }
+
+    private suspend fun deviceLoaded(device: DeviceEnrollment) {
+        updateState { copy(loading = false).with(device) }
+        when {
+            !signer.isSupported() -> keyFailed(DeviceSignatureFailure.UNSUPPORTED)
+            !device.enrolled -> requestKey()
+            device.publicKey != null -> withContext(io) { signer.reconcileEnrollmentKey(device.publicKey) }
+        }
+    }
+
+    private fun SecretsDeviceUiState.with(device: DeviceEnrollment): SecretsDeviceUiState =
+        copy(enrolled = device.enrolled, deviceId = device.deviceId, enrolledAt = device.enrolledAt)
 
     private fun rebind() {
         if (!currentState.enrolled || currentState.rebinding || currentState.busy) return
@@ -103,23 +104,27 @@ internal class SecretsDeviceViewModel(
                 failure = null,
             )
         }
-        requestKey()
+        launch { requestKey() }
     }
 
-    private fun requestKey() {
-        launch {
-            when (val challenge = repository.deviceChallenge()) {
-                is Outcome.Success -> {
-                    attestation = challenge.value.challenge
-                    emit(SecretsDeviceEvent.CreateKey(challenge.value.challenge))
-                }
-                is Outcome.Failure -> {
-                    val problem = secretProblem(challenge.failure)
-                    updateState { copy(problem = problem, rebinding = false) }
-                    emit(SecretsDeviceEvent.Problem(problem))
-                }
-            }
+    private suspend fun requestKey() {
+        when (val challenge = repository.deviceChallenge()) {
+            is Outcome.Success -> createKey(challenge.value.challenge)
+            is Outcome.Failure -> challengeFailed(secretProblem(challenge.failure))
         }
+    }
+
+    private suspend fun createKey(challenge: String) {
+        attestation = challenge
+        when (val result = withContext(io) { signer.createEnrollmentKey(challenge) }) {
+            is DeviceKeyResult.Ready -> keyReady(result.material)
+            is DeviceKeyResult.Failed -> keyFailed(result.reason)
+        }
+    }
+
+    private fun challengeFailed(problem: SecretProblem) {
+        updateState { copy(problem = problem, rebinding = false) }
+        emit(SecretsDeviceEvent.Problem(problem))
     }
 
     private fun bind() {
@@ -137,24 +142,18 @@ internal class SecretsDeviceViewModel(
             when (
                 val result = repository.enroll(state.code, material.publicKey, attestation, material.attestationChain)
             ) {
-                is Outcome.Success -> {
-                    updateState {
-                        copy(
-                            busy = false,
-                            enrolled = result.value.enrolled,
-                            deviceId = result.value.deviceId,
-                            enrolledAt = result.value.enrolledAt,
-                            code = "",
-                            rebinding = false,
-                        )
-                    }
-                    emit(SecretsDeviceEvent.Bound)
-                }
+                is Outcome.Success -> bound(result.value)
                 is Outcome.Failure -> updateState {
                     copy(busy = false, problem = secretProblem(result.failure))
                 }
             }
         }
+    }
+
+    private suspend fun bound(device: DeviceEnrollment) {
+        withContext(io) { signer.promoteEnrollmentKey() }
+        updateState { copy(busy = false, code = "", rebinding = false).with(device) }
+        emit(SecretsDeviceEvent.Bound)
     }
 
     private fun keyReady(material: DeviceKeyMaterial) {
@@ -173,7 +172,10 @@ internal class SecretsDeviceViewModel(
 @ClassKey(SecretsDeviceViewModel::class)
 @Inject
 class SecretsDeviceViewModelSource internal constructor(
-    private val viewModel: () -> SecretsDeviceViewModel,
+    private val scope: SecretsFeatureScope,
+    private val unlock: SecretsUnlockSession,
+    private val signer: SecretsDeviceSigner,
+    @IoDispatcher private val io: CoroutineDispatcher,
 ) : ViewModelSource {
-    override fun create(): ViewModel = viewModel()
+    override fun create(): ViewModel = scope.viewModel { SecretsDeviceViewModel(it.repository, unlock, signer, io) }
 }

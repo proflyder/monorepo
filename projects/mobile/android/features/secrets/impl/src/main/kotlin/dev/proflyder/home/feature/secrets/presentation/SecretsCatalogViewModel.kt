@@ -7,10 +7,12 @@ import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.SecretEntry
 import dev.proflyder.home.core.presentation.StateViewModel
+import dev.proflyder.home.core.presentation.viewModel
 import dev.proflyder.home.core.ui.ViewModelSource
 import dev.proflyder.home.feature.secrets.SecretsCatalogState
 import dev.proflyder.home.feature.secrets.SecretsRepository
 import dev.proflyder.home.feature.secrets.data.SecretsUnlockSession
+import dev.proflyder.home.feature.secrets.di.SecretsFeatureScope
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
 import dev.zacsweers.metro.ContributesIntoMap
@@ -31,7 +33,6 @@ internal data class SecretsCatalogUiState(
     val truncated: Boolean = false,
     val failure: RemoteFailure? = null,
     val locked: Boolean = true,
-    val unlocking: Boolean = false,
     val device: DeviceEnrollment? = null,
 ) {
     val deviceNotEnrolled: Boolean get() = !locked && device?.enrolled == false
@@ -42,23 +43,19 @@ internal data class SecretsCatalogUiState(
 internal sealed interface SecretsCatalogIntent {
     data object Refresh : SecretsCatalogIntent
     data object RefreshDevice : SecretsCatalogIntent
-    data object RequestAccess : SecretsCatalogIntent
-    data class AuthenticationFinished(val granted: Boolean) : SecretsCatalogIntent
     data class Query(val value: String) : SecretsCatalogIntent
     data class Open(val entry: SecretEntry) : SecretsCatalogIntent
     data object OpenDevice : SecretsCatalogIntent
 }
 
 internal sealed interface SecretsCatalogEvent {
-    data object RequestAuthentication : SecretsCatalogEvent
     data class OpenPath(val path: String) : SecretsCatalogEvent
     data object OpenDevice : SecretsCatalogEvent
 }
 
-@Inject
 internal class SecretsCatalogViewModel(
     private val repository: SecretsRepository,
-    private val unlock: SecretsUnlockSession,
+    val unlock: SecretsUnlockSession,
 ) : StateViewModel<SecretsCatalogUiState, SecretsCatalogIntent, SecretsCatalogEvent>(SecretsCatalogUiState()) {
     private var requested = false
     private var deviceJob: Job? = null
@@ -75,29 +72,10 @@ internal class SecretsCatalogViewModel(
         when (intent) {
             SecretsCatalogIntent.Refresh -> refreshAll()
             SecretsCatalogIntent.RefreshDevice -> refreshDevice()
-            SecretsCatalogIntent.RequestAccess -> requestAccess()
-            is SecretsCatalogIntent.AuthenticationFinished -> finishAuthentication(intent.granted)
             is SecretsCatalogIntent.Query -> updateQuery(intent.value)
             is SecretsCatalogIntent.Open -> emit(SecretsCatalogEvent.OpenPath(intent.entry.path))
             SecretsCatalogIntent.OpenDevice -> emit(SecretsCatalogEvent.OpenDevice)
         }
-    }
-
-    private fun requestAccess() {
-        if (!currentState.locked) return
-        updateState { copy(unlocking = true) }
-        emit(SecretsCatalogEvent.RequestAuthentication)
-    }
-
-    private fun finishAuthentication(granted: Boolean) {
-        if (!granted) {
-            updateState { copy(unlocking = false) }
-            return
-        }
-        updateState { copy(unlocking = false) }
-        unlock.unlock()
-        refreshOnce()
-        refreshDevice()
     }
 
     private fun refreshAll() {
@@ -144,6 +122,7 @@ internal class SecretsCatalogViewModel(
         if (requested) return
         requested = true
         repository.refresh()
+        refreshDevice()
     }
 
     private fun group(entries: List<SecretEntry>, query: String): List<SecretsCatalogGroup> =
@@ -157,7 +136,8 @@ internal class SecretsCatalogViewModel(
 @ClassKey(SecretsCatalogViewModel::class)
 @Inject
 class SecretsCatalogViewModelSource internal constructor(
-    private val viewModel: () -> SecretsCatalogViewModel,
+    private val scope: SecretsFeatureScope,
+    private val unlock: SecretsUnlockSession,
 ) : ViewModelSource {
-    override fun create(): ViewModel = viewModel()
+    override fun create(): ViewModel = scope.viewModel { SecretsCatalogViewModel(it.repository, unlock) }
 }

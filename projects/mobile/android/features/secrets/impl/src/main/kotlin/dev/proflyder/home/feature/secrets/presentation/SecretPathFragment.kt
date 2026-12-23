@@ -14,10 +14,12 @@ import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.core.navigation.destination
 import dev.proflyder.home.core.presentation.screenViewModel
 import dev.proflyder.home.core.ui.SensitiveClipboard
+import dev.proflyder.home.core.ui.hideFromCapture
 import dev.proflyder.home.core.ui.setVisible
 import dev.proflyder.home.core.ui.setupPullToRefresh
 import dev.proflyder.home.core.ui.userMessage
 import dev.proflyder.home.feature.secrets.SecretsPathDestination
+import dev.proflyder.home.feature.secrets.data.SecretsUnlockSession
 import dev.proflyder.home.feature.secrets.impl.R
 import dev.proflyder.home.feature.secrets.impl.databinding.DialogSecretEditBinding
 import dev.proflyder.home.feature.secrets.impl.databinding.DialogSecretStepupBinding
@@ -32,6 +34,8 @@ internal class SecretPathFragment :
         FragmentSecretPathBinding.Companion::inflate,
     ) {
     override val viewModel: SecretPathViewModel by screenViewModel()
+
+    override val unlock: SecretsUnlockSession get() = viewModel.unlock
 
     private val route: SecretsPathDestination? by destination(SecretsPathDestination)
 
@@ -65,7 +69,7 @@ internal class SecretPathFragment :
         route?.path?.let { dispatch(SecretPathIntent.SetPath(it)) }
     }
 
-    override fun onViewReady(binding: FragmentSecretPathBinding, savedInstanceState: Bundle?) {
+    override fun onSecretsViewReady(binding: FragmentSecretPathBinding) {
         binding.secretPathList.adapter = adapter
         binding.secretPathList.addFullWidthRows()
         binding.secretPathRefresh.setupPullToRefresh(binding.secretPathList) {
@@ -206,6 +210,7 @@ internal class SecretPathFragment :
                 dispatch(SecretPathIntent.EditSubmit)
             }
         }
+        dialog.hideFromCapture()
         dialog.show()
         activeDialog = dialog
         activeTag = DialogTag.EDIT

@@ -12,7 +12,7 @@ import org.junit.runners.Suite
     SecretsCatalogViewModelTest::class,
     SecretPathViewModelTest::class,
     SecretsDeviceViewModelTest::class,
-    RemoteSecretsRepositoryTest::class,
+    StoreSecretsRepositoryTest::class,
     SecretsScreenSecureTest::class,
     SecretsScreenshotTest::class,
     SecretValueTextTest::class,

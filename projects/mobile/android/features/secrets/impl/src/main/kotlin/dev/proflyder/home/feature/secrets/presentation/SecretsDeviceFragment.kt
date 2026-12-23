@@ -1,20 +1,16 @@
 package dev.proflyder.home.feature.secrets.presentation
 
-import android.os.Bundle
 import android.text.format.DateFormat
 import androidx.core.widget.doAfterTextChanged
-import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.proflyder.home.core.navigation.Route
 import dev.proflyder.home.core.presentation.screenViewModel
 import dev.proflyder.home.core.ui.setVisible
 import dev.proflyder.home.core.ui.userMessage
+import dev.proflyder.home.feature.secrets.data.SecretsUnlockSession
 import dev.proflyder.home.feature.secrets.impl.R
 import dev.proflyder.home.feature.secrets.impl.databinding.FragmentSecretsDeviceBinding
 import java.util.Date
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal class SecretsDeviceFragment :
     SecretsScreenFragment<FragmentSecretsDeviceBinding, SecretsDeviceUiState, SecretsDeviceIntent, SecretsDeviceEvent>(
@@ -22,23 +18,20 @@ internal class SecretsDeviceFragment :
     ) {
     override val viewModel: SecretsDeviceViewModel by screenViewModel()
 
-    private val signer by lazy { deviceSigner(requireContext().applicationContext) }
+    override val unlock: SecretsUnlockSession get() = viewModel.unlock
 
-    override fun onViewReady(binding: FragmentSecretsDeviceBinding, savedInstanceState: Bundle?) {
+    override fun onSecretsViewReady(binding: FragmentSecretsDeviceBinding) {
         binding.secretsDeviceCode.doAfterTextChanged { text ->
             dispatch(SecretsDeviceIntent.Code(text?.toString().orEmpty()))
         }
         binding.secretsDeviceBind.setOnClickListener { dispatch(SecretsDeviceIntent.Bind) }
         binding.secretsDeviceRebind.setOnClickListener { confirmRebind() }
         binding.secretsDeviceRetry.setOnClickListener { dispatch(SecretsDeviceIntent.Refresh) }
-        if (!signer.isSupported()) {
-            dispatch(SecretsDeviceIntent.KeyFailed(DeviceSignatureFailure.UNSUPPORTED))
-        }
         render(::formStatus, ::renderForm)
+        render({ it.loading || it.busy }) { binding.secretsDeviceProgress.setVisible(it) }
         render(::bindStatus) { bind ->
             binding.secretsDeviceBind.isEnabled = bind.enabled
             binding.secretsDeviceCode.isEnabled = !bind.busy
-            binding.secretsDeviceProgress.setVisible(bind.busy)
         }
         render({ it.problem }) { problem ->
             binding.secretsDeviceMessage.text = problem?.let { secretProblemText(requireContext(), it) }.orEmpty()
@@ -62,7 +55,6 @@ internal class SecretsDeviceFragment :
     )
 
     private fun renderForm(status: DeviceStatus) = with(binding) {
-        secretsDeviceProgress.setVisible(status.loading)
         secretsDeviceError.setVisible(!status.loading && status.failure != null)
         secretsDeviceErrorText.text = status.failure?.userMessage(requireContext()).orEmpty()
         val setup = !status.loading && (!status.enrolled || status.rebinding)
@@ -100,30 +92,12 @@ internal class SecretsDeviceFragment :
 
     override fun onEvent(event: SecretsDeviceEvent) {
         when (event) {
-            is SecretsDeviceEvent.CreateKey -> createKey(event.challenge)
-            is SecretsDeviceEvent.ReconcileKey -> signer.reconcileEnrollmentKey(event.serverPublicKey)
             SecretsDeviceEvent.Bound -> {
-                signer.promoteEnrollmentKey()
                 showMessage(R.string.secrets_device_bound)
                 navigate(Route.Back)
             }
             is SecretsDeviceEvent.Problem -> showError(secretProblemText(requireContext(), event.problem))
         }
-    }
-
-    private fun createKey(challenge: String) {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val result = withContext(Dispatchers.Default) { signer.createEnrollmentKey(challenge) }
-            when (result) {
-                is DeviceKeyResult.Ready -> dispatch(SecretsDeviceIntent.KeyReady(result.material))
-                is DeviceKeyResult.Failed -> dispatch(SecretsDeviceIntent.KeyFailed(result.reason))
-            }
-        }
-    }
-
-    override fun onDestroy() {
-        signer.cancel()
-        super.onDestroy()
     }
 }
 
