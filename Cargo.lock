@@ -573,6 +573,7 @@ dependencies = [
  "anyhow",
  "bulb",
  "bytemuck",
+ "naga",
  "serde",
  "wallpaper-engine",
  "wgpu",

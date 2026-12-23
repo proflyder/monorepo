@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths are relative to `solutions/bulb/` unless they start with another top-level directory.
 
-## APP1-05. GLSL for Android and the web wallpaper is copied by hand, the spill shader has no generator, and CI checks neither
-
-- P2, design, size M
-- Where: `build.cjs:6`, `android.ps1:11`, `wallpaper/build.cjs:86`, `android/src/main/assets/bulb/spill.frag`, `platform/ci/units.mjs:753`
-- Problem: `shaders/*.wgsl` is the source, and the GLSL in `android/src/main/assets/bulb/` is a committed copy. README tells to rebuild and copy it from `dist/`, but `build.cjs` generates only tide and ribbon, so following the instruction leaves `spill.vert` and `spill.frag` stale. No test compares the two, and a change in `shaders/**` does not trigger the `bulb-android` unit. A shader fix reaches the native engine while the phone keeps the old picture with green CI.
-- Fix: generate all three shaders in one Bazel rule with the pinned `naga` crate and use its output in the Android assets, or add a test that regenerates and compares. Add `solutions/bulb/shaders/**` to the unit paths. M
-
 ## APP1-07. An invalid shader in a hot-reloaded package can crash the engine instead of keeping the old version
 
 - P2, bug, size S

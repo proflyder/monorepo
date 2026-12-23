@@ -18,5 +18,8 @@ serde = { workspace = true }
 wallpaper-engine = { path = "../../core" }
 wgpu = { version = "=31.0.1", default-features = false, features = ["metal", "vulkan", "dx12", "wgsl", "std"] }
 
+[dev-dependencies]
+naga = { version = "=31.0.1", features = ["glsl-out", "wgsl-in"] }
+
 [lints]
 workspace = true
