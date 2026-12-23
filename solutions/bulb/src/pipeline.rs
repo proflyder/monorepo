@@ -81,7 +81,14 @@ pub struct Conditioner {
     flux: f32,
     since_impact: u32,
     since_accent: u32,
+    since_frame: u32,
     pulse: f32,
+}
+
+pub const MAX_FRAME_TICKS: u32 = 4;
+
+fn over(rate: f32, ticks: u32) -> f32 {
+    1. - (1. - rate).powi(ticks as i32)
 }
 
 impl Default for Conditioner {
@@ -93,6 +100,7 @@ impl Default for Conditioner {
             flux: 0.,
             since_impact: u32::MAX / 2,
             since_accent: u32::MAX / 2,
+            since_frame: 0,
             pulse: 0.,
         }
     }
@@ -101,6 +109,8 @@ impl Default for Conditioner {
 impl Conditioner {
     pub fn apply(&mut self, input: [f32; 10], tune: &Tuning) -> [f32; 10] {
         let v = input.map(clean);
+        let ticks = (self.since_frame + 1).min(MAX_FRAME_TICKS);
+        self.since_frame = 0;
         let envelope = (v[0] + v[1] + v[2] + v[3]) * 0.25;
         let desired = if envelope > tune.agc_gate {
             (tune.agc_target / envelope).clamp(1., tune.agc_max_gain)
@@ -112,7 +122,7 @@ impl Conditioner {
         } else {
             tune.agc_release
         };
-        self.gain += (desired - self.gain) * rate;
+        self.gain += (desired - self.gain) * over(rate, ticks);
         let mut out = v;
         for i in [0, 1, 2, 3, 6] {
             out[i] = soft(v[i] * self.gain, tune.knee);
@@ -136,7 +146,7 @@ impl Conditioner {
         } else {
             tune.beat_floor_fall
         };
-        self.floor += (low - self.floor) * floor_rate;
+        self.floor += (low - self.floor) * over(floor_rate, ticks);
         let air_rise = (out[2] - self.air).max(0.);
         let flux_rise = (out[6] - self.flux).max(0.);
         let lively = (air_rise > tune.accent_air_rise && out[2] > tune.accent_air_floor)
@@ -165,6 +175,7 @@ impl Conditioner {
         self.pulse *= tune.pulse_decay;
         self.since_impact = self.since_impact.saturating_add(1);
         self.since_accent = self.since_accent.saturating_add(1);
+        self.since_frame = self.since_frame.saturating_add(1);
     }
 }
 
@@ -255,4 +266,44 @@ pub fn fade_weight(held: u32) -> f32 {
     }
     let x = sat((held - HOLD_TICKS) as f32 / FADE_TICKS as f32);
     x * x * (3. - 2. * x)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gain_follows_the_music_at_the_same_speed_for_every_frame_rate() {
+        let quiet = [0.02; 10];
+        let gain_after = |frame_every: u32, ticks: u32| {
+            let mut c = Conditioner::default();
+            for tick in 1..=ticks {
+                if tick % frame_every == 0 {
+                    c.apply(quiet, &TUNING);
+                } else {
+                    c.relax(&TUNING);
+                }
+            }
+            c.gain
+        };
+        for ticks in [12, 30, 60] {
+            let station = gain_after(1, ticks);
+            let capture = gain_after(3, ticks);
+            assert!(
+                (station - capture).abs() < 0.01 * station,
+                "{ticks} ticks: {station} {capture}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_long_pause_counts_as_a_short_one() {
+        let mut c = Conditioner::default();
+        for _ in 0..5_000 {
+            c.relax(&TUNING);
+        }
+        c.apply([0.02; 10], &TUNING);
+        assert!(c.gain < 1. + 14. * over(TUNING.agc_attack, MAX_FRAME_TICKS) + 1e-3);
+        assert!(c.gain > 1.);
+    }
 }

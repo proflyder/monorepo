@@ -4,13 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths are relative to `solutions/bulb/` unless they start with another top-level directory.
 
-## APP1-08. Local audio adapts about three times slower than the constants say
-
-- P3, bug, size S
-- Where: `src/pipeline.rs:102`, `src/pipeline.rs:164`, `engine/core/src/feed.rs:147`, `wallpaper/wallpaper.js:239`
-- Problem: AGC attack, release and the beat floor were converted from per-frame values at 30 Hz to per-tick values at 100 Hz. System audio still delivers about 30 spectra per second, and on ticks without one only `relax` runs, which leaves gain and floor alone. The conversion is therefore applied to an input that still arrives at 30 Hz, and gain follows a quiet or loud track about three times slower than `DESIGN.md` describes. The station, at 100 Hz, behaves as designed, so the same music looks different by source.
-- Fix: scale the rates by the ticks passed since the last frame, then re-bless the spectrum fixture. S
-
 ## APP1-09. A healthy release can be rolled back and rejected forever after three short runs
 
 - P3, bug, size S
