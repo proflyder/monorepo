@@ -101,6 +101,7 @@ internal sealed interface ChatIntent {
     data object Send : ChatIntent
     data object Refresh : ChatIntent
     data object LoadOlder : ChatIntent
+    data class Reveal(val messageId: String) : ChatIntent
     data class ReplyTo(val bubble: ChatItem.Bubble) : ChatIntent
     data object CancelReply : ChatIntent
     data class Retry(val bubble: ChatItem.Bubble) : ChatIntent
@@ -126,6 +127,7 @@ internal sealed interface ChatEvent {
     data class Open(val sessionId: String) : ChatEvent
     data object ShowSessions : ChatEvent
     data object WatchBusy : ChatEvent
+    data object FocusLost : ChatEvent
 }
 
 internal class ConversationSources(
@@ -148,6 +150,7 @@ internal class ChatViewModel(
     private val acting = MutableStateFlow(emptySet<String>())
     private val requested = MutableStateFlow(false)
     private var loadingCommands = false
+    private var revealing = false
     val sessionId: String get() = sources.sessionId
 
     init {
@@ -180,10 +183,17 @@ internal class ChatViewModel(
     private fun handleInteractive(intent: ChatIntent) {
         when (intent) {
             is ChatIntent.PickCommand -> pick(intent.entry)
+            is ChatIntent.Reveal -> reveal(intent.messageId)
             is ChatIntent.Suggest -> repository.send(intent.suggestion.text, null)
             is ChatIntent.HeaderAction -> onHeaderAction(intent.action)
             else -> handleMedia(intent)
         }
+    }
+
+    private fun reveal(messageId: String) {
+        if (revealing || !currentState.loaded) return
+        revealing = true
+        launch { if (!repository.loadBackTo(messageId)) emit(ChatEvent.FocusLost) }.invokeOnCompletion { revealing = false }
     }
 
     private fun onInput(text: String) {

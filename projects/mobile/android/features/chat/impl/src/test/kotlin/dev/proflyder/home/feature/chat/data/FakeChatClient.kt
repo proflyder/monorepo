@@ -33,7 +33,10 @@ internal class FakeChatClient : ChatClient {
     var currentInstance: () -> String? = { null }
     val createdIn = mutableListOf<String?>()
 
-    override suspend fun page(sessionId: String, before: Long?, limit: Int): Outcome<ChatPage> = page.also { pagedSessions += sessionId }
+    override suspend fun page(sessionId: String, before: Long?, limit: Int): Outcome<ChatPage> =
+        (before?.let { olderPages.removeFirstOrNull() } ?: page).also { pagedSessions += sessionId }
+
+    val olderPages = ArrayDeque<Outcome<ChatPage>>()
 
     val uploads = mutableListOf<String>()
     val sentAttachments = mutableListOf<List<String>>()

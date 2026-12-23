@@ -208,6 +208,20 @@ class ChatRepositoryTest {
     }
 
     @Test
+    fun olderPagesLoadUntilTheLinkedMessageIsFound() = runTest {
+        fun older(seq: Long, more: Boolean) =
+            Outcome.Success(ChatPage(listOf(ChatFixtures.message("a$seq", seq, ChatRole.ASSISTANT, "Готово")), hasMore = more, cursor = 9))
+        client.page = older(9, more = true)
+        client.olderPages += listOf(older(8, more = true), older(7, more = true), older(6, more = false))
+        val repository = repository()
+        repository.refresh()
+        assertTrue(repository.loadBackTo("a7"))
+        assertEquals(listOf("a7", "a8", "a9"), repository.snapshot.messages.map { it.id })
+        assertEquals(false, repository.loadBackTo("a1"))
+        assertEquals(false, repository.snapshot.hasMore)
+    }
+
+    @Test
     fun theLiveStreamRunsOnlyWhileTheTimelineIsObserved() = runTest {
         val cancelled = CompletableDeferred<Unit>()
         val message = ChatFixtures.message("a1", 1, ChatRole.ASSISTANT, "Готово")

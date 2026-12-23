@@ -66,7 +66,7 @@ class ChatFeatureEntry : FeatureEntry {
     }
 
     override fun deepLink(path: RoutePath): Destination? {
-        ChatRoute.parse(path.value)?.messageId?.let(ChatFocus::request)
+        ChatRoute.parse(path.value)?.let(ChatFocus::request)
         return parse(path)
     }
 

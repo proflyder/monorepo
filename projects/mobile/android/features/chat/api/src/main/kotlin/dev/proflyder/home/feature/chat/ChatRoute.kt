@@ -13,8 +13,6 @@ object ChatRoute {
     const val MESSAGE: String = "message"
     const val LEGACY_SESSION_ID: String = "home-app"
 
-    fun isChat(route: String): Boolean = route == ROOT || route.startsWith("$ROOT/")
-
     fun session(sessionId: String): String = "$ROOT/$SESSION/$sessionId"
 
     fun parse(route: String): ChatLink? {
@@ -30,21 +28,19 @@ object ChatRoute {
 }
 
 object ChatFocus {
-    private val pending = AtomicReference<String?>(null)
+    private val pending = AtomicReference<ChatLink?>(null)
     private val visibleSession = AtomicReference<String?>(null)
     private val listVisible = AtomicBoolean(false)
 
-    val isVisible: Boolean get() = listVisible.get() || visibleSession.get() != null
-
     fun isShowing(sessionId: String?): Boolean = listVisible.get() || sessionId != null && visibleSession.get() == sessionId
 
-    fun request(messageId: String) {
-        pending.set(messageId)
+    fun request(link: ChatLink) {
+        pending.set(link.takeIf { it.messageId != null })
     }
 
-    fun take(): String? = pending.getAndSet(null)
+    fun clear() = pending.set(null)
 
-    fun peek(): String? = pending.get()
+    fun peek(sessionId: String): String? = pending.get()?.takeIf { it.sessionId == sessionId }?.messageId
 
     fun setListVisible(value: Boolean) {
         listVisible.set(value)

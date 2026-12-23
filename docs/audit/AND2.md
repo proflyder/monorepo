@@ -21,30 +21,9 @@ Nothing was built or run. "Confirmed" means confirmed by reading the whole path,
 - Evidence: confirmed by reading. Plausible addition: on a cold start from a push the saved selection may not be restored yet, because only the pager and assistant panel view models call `assistants.refresh()`; the back stack created for the link was not traced.
 - Fix: M. Make the instance part of the conversation identity: repository key, outbox key, request argument instead of an ambient header, and a segment in the push link. Cancel a repository's own scope when it is dropped. Migrate old outbox keys to the default instance.
 
-## AND2-16. A link to an old message does not scroll to it and may cause a later jump
-
-- P3, bug, size S
-- Where: `CHAT/presentation/ChatFragment.kt:164-175`
-- Problem: The requested message is looked up only among loaded items. If it is older than the first page of 50, older pages are not loaded, the list stays at the end, and the request remains in the global `ChatFocus` until that message appears during later scrolling, when the list jumps.
-- Fix: S. Load older pages until the id is found or history ends, then clear the request.
-
-## AND2-17. Links at the end of a sentence include the punctuation
-
-- P3, bug, size S
-- Where: `CHAT/presentation/ChatMarkdown.kt:155`
-- Problem: `https?://[^\s)]+` keeps a trailing dot, comma or quote, so "see https://example.org/a." opens a wrong address.
-- Fix: S. Trim trailing punctuation from the match.
-
 ## AND2-18. The scenario editor and use cases do not follow the shared design
 
 - P3, design, size M
 - Where: `SCEN/domain/ScenarioSaveSession.kt:17-53`, `SCEN/presentation/editor/SavedEditorState.kt:11`, `SCEN/domain/ScenarioUseCases.kt:32-56`, `projects/mobile/android/README.md:832`
 - Problem: The README says editors share `EditorDraftSession`, and alarms and reminders do, but scenarios have their own copy of the draft and idempotency key logic, so a fix in one place misses the other. `SetScenarioEnabled`, `DeleteScenario`, `RunScenario` and `LoadScenarioCatalog` only forward a call, which decision 63 rules out, and `ScenarioUseCasesTest.simpleDelegationsPreserveTheirArguments` tests only that forwarding.
 - Fix: M. Move the editor to `EditorDraftSession`, delete the four forwarding classes and their test.
-
-## AND2-19. Unused chat route helpers
-
-- P3, dead-code, size S
-- Where: `projects/mobile/android/features/chat/api/src/main/kotlin/dev/proflyder/home/feature/chat/ChatRoute.kt:16`, `projects/mobile/android/features/chat/api/src/main/kotlin/dev/proflyder/home/feature/chat/ChatRoute.kt:37`
-- Problem: `ChatRoute.isChat` is called only from a test and `ChatFocus.isVisible` from nowhere.
-- Fix: S. Delete both and the test case.

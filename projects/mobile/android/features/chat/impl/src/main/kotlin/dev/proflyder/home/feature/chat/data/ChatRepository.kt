@@ -85,6 +85,8 @@ internal interface ChatRepository {
 
     suspend fun loadOlder()
 
+    suspend fun loadBackTo(messageId: String): Boolean
+
     fun send(text: String, replyTo: ChatQuote?, attachments: List<LocalAttachment> = emptyList())
 
     fun retryOutgoing(clientId: String)
@@ -113,6 +115,7 @@ internal class LiveChatRepository(
 
     private val state = MutableStateFlow(ChatTimeline())
     private val flushLock = Mutex()
+    private val olderLock = Mutex()
     private val restoreLock = Mutex()
     private var restored = false
 
@@ -136,14 +139,22 @@ internal class LiveChatRepository(
     }
 
     override suspend fun loadOlder() {
-        val current = state.value
-        val oldest = current.oldestSeq ?: return
-        if (!current.hasMore || current.loadingOlder) return
-        state.update { it.copy(loadingOlder = true) }
-        when (val page = client.page(sessionId, before = oldest, limit = CHAT_PAGE_SIZE)) {
-            is Outcome.Success -> state.update { it.withOlder(page.value) }
-            is Outcome.Failure -> state.update { it.copy(loadingOlder = false) }
+        if (!olderLock.isLocked) olderLock.withLock { loadOlderPage() }
+    }
+
+    override suspend fun loadBackTo(messageId: String): Boolean = olderLock.withLock {
+        while (state.value.messages.none { it.id == messageId }) {
+            if (!loadOlderPage()) return false
         }
+        true
+    }
+
+    private suspend fun loadOlderPage(): Boolean {
+        val oldest = state.value.takeIf { it.hasMore }?.oldestSeq ?: return false
+        state.update { it.copy(loadingOlder = true) }
+        val page = client.page(sessionId, before = oldest, limit = CHAT_PAGE_SIZE)
+        state.update { if (page is Outcome.Success) it.withOlder(page.value) else it.copy(loadingOlder = false) }
+        return page is Outcome.Success
     }
 
     override fun send(text: String, replyTo: ChatQuote?, attachments: List<LocalAttachment>) {

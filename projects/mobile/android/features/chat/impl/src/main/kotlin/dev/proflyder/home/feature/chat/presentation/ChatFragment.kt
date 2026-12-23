@@ -127,6 +127,7 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
             is ChatEvent.Rejected -> showError(chatErrorText(event.key))
             ChatEvent.Closed, ChatEvent.ShowSessions -> navigate(Route.Back)
             is ChatEvent.Open -> navigate(Route.Screen(ChatConversationDestination(event.sessionId)))
+            ChatEvent.FocusLost -> ChatFocus.clear()
             ChatEvent.WatchBusy -> showMessage(R.string.chat_header_busy)
         }
     }
@@ -168,9 +169,11 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
     }
 
     private fun afterSubmit(follow: Boolean) {
-        val focused = ChatFocus.peek()?.let(::positionOf)
+        val requested = ChatFocus.peek(viewModel.sessionId)
+        val focused = requested?.let(::positionOf)
         when {
-            focused != null -> layoutManager.scrollToPositionWithOffset(focused, 0).also { ChatFocus.take() }
+            focused != null -> layoutManager.scrollToPositionWithOffset(focused, 0).also { ChatFocus.clear() }
+            requested != null -> dispatch(ChatIntent.Reveal(requested)).also { if (follow) scrollToEnd(smooth = false) }
             follow -> scrollToEnd(smooth = false)
             else -> Unit
         }
