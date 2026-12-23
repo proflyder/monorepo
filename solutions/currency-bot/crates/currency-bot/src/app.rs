@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::domain::clock::{Clock, SystemClock};
 use crate::domain::schedule::{next_hourly, next_weekly};
 use crate::metrics::Metrics;
-use crate::pipeline::Pipeline;
+use crate::pipeline::{Pipeline, Run};
 use crate::sources::kurs::Kurs;
 use crate::store::Store;
 use crate::telegram::TelegramSender;
@@ -21,7 +21,6 @@ use home_config::LogLevel;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
-const JOB_HOURLY: &str = "hourly";
 const JOB_CLEANUP: &str = "cleanup";
 
 pub async fn run() -> anyhow::Result<()> {
@@ -39,16 +38,17 @@ pub async fn run() -> anyhow::Result<()> {
         TelegramSender::new(&config.telegram_api, config.bot_token.clone())
             .map_err(anyhow::Error::msg)?,
     );
+    let supervisor = Supervisor::new();
+    let cancel = supervisor.token();
     let pipeline = Arc::new(Pipeline {
         source: kurs,
         store: Arc::clone(&store),
         sender: Arc::clone(&sender) as Arc<dyn crate::pipeline::MessageSender>,
         metrics: Arc::clone(&metrics),
         clock: Arc::new(SystemClock),
+        stop: cancel.clone(),
     });
 
-    let supervisor = Supervisor::new();
-    let cancel = supervisor.token();
     let state = Arc::new(ApiState {
         token: config.api_token.clone(),
         default_chat: config.chat_id.clone(),
@@ -166,11 +166,11 @@ async fn hourly_job(
         }
         tracing::info!(
             event = "job_started",
-            job = JOB_HOURLY,
+            job = Run::Hourly.job(),
             "hourly job started"
         );
-        if let Err(error) = pipeline.run(JOB_HOURLY, &chat_id, false, true).await {
-            tracing::error!(event = "job_failed", job = JOB_HOURLY, error = %error, "hourly job failed");
+        if let Err(error) = pipeline.run(Run::Hourly, &chat_id).await {
+            tracing::error!(event = "job_failed", job = Run::Hourly.job(), error = %error, "hourly job failed");
         }
     }
 }
@@ -201,7 +201,7 @@ async fn cleanup_job(
         metrics.inc_job_run(JOB_CLEANUP);
         let retention =
             Duration::from_secs(u64::try_from(retention_days.max(0)).unwrap_or(0) * 24 * 60 * 60);
-        match store.clean_old_records(retention, SystemClock.now()) {
+        match store.clean_old_records(retention, SystemClock.now()).await {
             Ok(removed) => tracing::info!(
                 event = "cleanup_completed",
                 job = JOB_CLEANUP,

@@ -4,26 +4,13 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 "Run" in the evidence means the real `lib/dispatcher.js` was called with a small fake SDK, or the installed `code-index` 0.2.47 was used. Everything else is confirmed by reading the code and its callers.
 
-## APP2-04. The HOUR alert often compares with a rate from two hours ago
-
-- P2, bug, size S
-- Where: `currency-bot/crates/currency-bot/src/pipeline.rs:112-136`, `:69-82`; `store/mod.rs:152-164`
-- Problem: a record gets the time when the fetch finished, and the baseline must be at least 3600 s older than the current finish time. If this hour's fetch finishes at 12:00:01.0 and the previous one finished at 11:00:01.4, the previous record is 0.4 s too young and the 10:00 record is used. The message still says «за час» ("in an hour"), so a two-hour change can trigger an hourly alert. Any hour whose fetch finishes earlier after the minute than the last one is affected. DAY, WEEK and MONTH shift by one record too, which matters less.
-- Fix: store the scheduled slot as the record time, or allow a few minutes of tolerance in the cutoff. Add a test with two different fetch durations. S.
-
-## APP2-05. One Telegram message gives the same rate opposite labels
-
-- P2, bug, size S
-- Where: `currency-bot/crates/currency-bot/src/domain/message.rs:11-31`, `:73-81`; `domain/model.rs:87-92`
-- Problem: the header prints `sell` as «Покупка» (purchase) and `buy` as «Продажа» (sale), which the README calls deliberate. Alert lines below use the uninverted names, so `sell` is «продажа». A reader sees 487.20 as the purchase rate at the top and as the sale rate in the alert.
-- Fix: use one label mapping for the header and the alerts, and update the frozen vectors. S.
-
 ## APP2-06. Nobody is told when the currency bot stops getting rates
 
 - P2, design, size S
 - Where: `currency-bot/crates/currency-bot/src/app.rs:172-174`; `projects/home/kubernetes/observability/rules/`; `projects/home/kubernetes/currency-bot/manifests/servicemonitor.yaml`
 - Problem: the hourly job sends a message only when a threshold fires. If kurs.kz changes its page or blocks the bot, every run fails, the pod stays ready and the channel is silent, exactly as on a day with calm rates.
 - Fix: add a rule for several failed hourly runs in a row, and one for no successful run in 3 hours. S.
+- Left open: only the rules are missing. The bot already exports `currency_bot_job_runs_total` and `currency_bot_job_failures_total` with `job="hourly"`, which is enough for both. The rules directory belongs to the observability scope.
 
 ## APP2-07. `bb profiles providers` accepts a broken list and can block the profile
 
@@ -52,34 +39,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 - Where: `platform/ci/units.mjs:1214-1222`; `bb-profiles/server.ts`; `bb-profiles/app.tsx`
 - Problem: the CI unit runs only `tests/policy.test.js`. The 730 lines of `server.ts` (env isolation, dispatch hook, CLI) and all of `app.tsx` can break and still pass. APP2-07, 08 and 09 are all in the untested file.
 - Fix: add `tsc --noEmit` to the unit and a test that registers the plugin with a fake `bb` object. M.
-
-## APP2-17. A failed currency fetch or Telegram send is not retried
-
-- P3, design, size S
-- Where: `currency-bot/crates/currency-bot/src/app.rs:158-175`; `pipeline.rs:112`, `:151-156`; `packages/rust/home-telegram/src/lib.rs:67`
-- Problem: one timeout loses the record for that hour, and the next HOUR alert compares with an older one. If Telegram fails, the alert is dropped; the next run compares with a newer baseline and may not fire again. The shared client already tells transient errors apart, but the bot does not use that.
-- Fix: retry the fetch and transient Telegram errors two or three times within the same hour. S.
-
-## APP2-18. SQLite calls block async worker threads
-
-- P3, performance, size M
-- Where: `currency-bot/crates/currency-bot/src/store/mod.rs:54-84`; `packages/rust/home-sqlite/src/lib.rs:83-123`
-- Problem: `Store` puts the async database handle behind a `Mutex` and uses `call_blocking` from HTTP handlers and jobs. A slow query, such as the full history, holds a runtime thread, and all other database calls, including readiness, wait for the mutex. `save_record` also counts the whole table on each insert and the caller ignores the number.
-- Fix: make `Store` methods async over `Db::call`, and remove the mutex and the count. M.
-
-## APP2-19. Currency tests do not cover what the README says
-
-- P3, tests, size S
-- Where: `currency-bot/crates/currency-bot/src/sources/kurs.rs:78-81`; `telegram.rs:37-43`; `currency-bot/README.md` ("Build and test", "Shared bot token")
-- Problem: `oversized_body_is_rejected_by_the_cap` only compares a constant with itself, so it passes if the cap is removed. No test runs the kurs.kz client, so non-2xx and size handling are untested, although the README says fake servers cover kurs.kz. The check for forbidden Telegram methods lists five files plus `telegram.rs`, while the README says any production source.
-- Fix: test the client against a local server (200, 500, redirect, oversized body) and scan all files in `src`. S.
-
-## APP2-20. Leftover code and stale docs in the currency bot
-
-- P3, dead-code, size S
-- Where: `currency-bot/crates/currency-bot/src/api/mod.rs:46-60`; `sources/kurs.rs:7`; `domain/model.rs:241`; `store/mod.rs:110`, `:248`; `api/history.rs:266-275`; `currency-bot/testdata/store/schema_v1.sql:2`; `currency-bot/README.md` (metrics table)
-- Problem: `AlwaysReady`, `NeverReady`, `count_records` and `count_sent_alerts` are used only by tests; `kurs::DEFAULT_URL` is unused; `SentAlert.sent_at` is set but never stored. The schema file names a Go generator that no longer exists. The README omits the job label `render` and the `chatId` field of `/api/trigger`, which falls back to the default chat when the JSON is malformed.
-- Fix: move the helpers under `cfg(test)`, delete the unused items, correct the docs, and return 400 for malformed JSON. S.
 
 ## APP2-21. The profile switcher can do nothing and hides its errors
 

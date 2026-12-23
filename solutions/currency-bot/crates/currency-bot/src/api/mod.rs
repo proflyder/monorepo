@@ -39,23 +39,7 @@ impl StoreReadiness {
 impl Readiness for StoreReadiness {
     fn check(&self) -> BoxFuture<'static, Result<(), String>> {
         let store = Arc::clone(&self.store);
-        Box::pin(async move { store.ping().map_err(|error| error.to_string()) })
-    }
-}
-
-pub struct AlwaysReady;
-
-impl Readiness for AlwaysReady {
-    fn check(&self) -> BoxFuture<'static, Result<(), String>> {
-        Box::pin(async { Ok(()) })
-    }
-}
-
-pub struct NeverReady;
-
-impl Readiness for NeverReady {
-    fn check(&self) -> BoxFuture<'static, Result<(), String>> {
-        Box::pin(async { Err("database is unavailable".to_owned()) })
+        Box::pin(async move { store.ping().await.map_err(|error| error.to_string()) })
     }
 }
 

@@ -4,8 +4,6 @@ use crate::domain::model::Rates;
 use crate::domain::rates;
 use crate::pipeline::{BoxFuture, RatesSource};
 
-pub const DEFAULT_URL: &str = "https://kurs.kz";
-
 pub const MAX_RESPONSE_BYTES: usize = 10 << 20;
 
 #[derive(Debug, Clone)]
@@ -73,10 +71,55 @@ async fn read_capped(response: reqwest::Response) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use axum::Router;
+    use axum::routing::get;
+    use http::{StatusCode, header};
 
-    #[test]
-    fn oversized_body_is_rejected_by_the_cap() {
-        assert_eq!(MAX_RESPONSE_BYTES, 10 * 1024 * 1024);
+    use super::*;
+    use crate::testdata;
+
+    async fn fetch(status: StatusCode, body: String) -> Result<Rates, String> {
+        let app = Router::new().route(
+            "/",
+            get(move || async move { (status, [(header::LOCATION, "/elsewhere")], body) }),
+        );
+        let app = app.route("/elsewhere", get(|| async { page() }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let result = Kurs::new(format!("http://{address}/"))
+            .expect("client")
+            .fetch_rates()
+            .await;
+        server.abort();
+        result
+    }
+
+    fn page() -> String {
+        std::fs::read_to_string(testdata::dir().join("rates").join("kurskz.html"))
+            .expect("kurskz.html")
+    }
+
+    #[tokio::test]
+    async fn a_page_with_rates_is_parsed() {
+        let got = fetch(StatusCode::OK, page()).await.expect("rates");
+        assert_eq!(got, rates::parse(&page()).expect("fixture"));
+    }
+
+    #[tokio::test]
+    async fn an_error_status_and_a_redirect_are_refused() {
+        for status in [StatusCode::INTERNAL_SERVER_ERROR, StatusCode::FOUND] {
+            let error = fetch(status, page()).await.expect_err("status");
+            assert!(error.contains(&status.as_u16().to_string()), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_oversized_body_is_refused() {
+        let body = page() + &" ".repeat(MAX_RESPONSE_BYTES);
+        let error = fetch(StatusCode::OK, body).await.expect_err("size");
+        assert!(error.contains("exceeds"), "{error}");
     }
 }
