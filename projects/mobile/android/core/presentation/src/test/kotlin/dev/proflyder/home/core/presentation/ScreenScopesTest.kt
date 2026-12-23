@@ -181,8 +181,10 @@ class FlowScreen : Fragment(), FlowMember {
     }
 }
 
+@Suppress("UNUSED_PARAMETER")
 private fun inflateHost(inflater: LayoutInflater, parent: ViewGroup?, attach: Boolean): ProbeViewBinding =
     ProbeViewBinding(FrameLayout(inflater.context).apply { id = HostScreen.SLOT_ID })
 
+@Suppress("UNUSED_PARAMETER")
 private fun inflateSection(inflater: LayoutInflater, parent: ViewGroup?, attach: Boolean): ProbeViewBinding =
     ProbeViewBinding(TextView(inflater.context))

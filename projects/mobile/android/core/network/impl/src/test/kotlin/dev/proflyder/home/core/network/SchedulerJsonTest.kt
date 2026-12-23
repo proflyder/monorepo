@@ -1,24 +1,20 @@
 package dev.proflyder.home.core.network
 
-import dev.proflyder.home.core.testing.TestFixtures
 import dev.proflyder.home.core.model.RepeatKind
 import dev.proflyder.home.core.model.ScheduleKind
 import dev.proflyder.home.core.model.TimerState
-import kotlinx.serialization.json.Json
+import dev.proflyder.home.core.testing.TestFixtures
+import kotlinx.serialization.KSerializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SchedulerJsonTest {
-    private val json = Json { ignoreUnknownKeys = true }
+    private fun <T> decode(type: KSerializer<T>, fixture: String): T = NetworkJson.decodeFromString(type, TestFixtures.read(fixture))
 
     @Test
     fun parsesInt64FromStringsAndNumbers() {
-        val timer = SchedulerJson.parseTimer(
-            json.parseToJsonElement(
-                TestFixtures.read("timer_paused.json"),
-            ),
-        )
+        val timer = decode(TimerDto.serializer(), "timer_paused.json").toDomain()
         assertEquals(3600L, timer.durationSeconds)
         assertEquals(12L, timer.remainingSeconds)
         assertEquals(99L, timer.dueUnix)
@@ -28,18 +24,14 @@ class SchedulerJsonTest {
 
     @Test
     fun unknownEnumsFallBackToUnspecified() {
-        val schedule = SchedulerJson.parseSchedule(
-            json.parseToJsonElement(
-                TestFixtures.read("schedule_future.json"),
-            ),
-        )
+        val schedule = decode(ScheduleDto.serializer(), "schedule_future.json").toDomain()
         assertEquals(ScheduleKind.UNSPECIFIED, schedule.kind)
         assertEquals(RepeatKind.UNSPECIFIED, schedule.repeat)
     }
 
     @Test
     fun missingWallTimeParsesAsMidnightNotAsCrash() {
-        val schedule = SchedulerJson.parseSchedule(json.parseToJsonElement(TestFixtures.read("schedule_minimal.json")))
+        val schedule = decode(ScheduleDto.serializer(), "schedule_minimal.json").toDomain()
         assertEquals(0, schedule.at.hour)
         assertEquals(0, schedule.at.minute)
         assertEquals("", schedule.label)
@@ -47,22 +39,14 @@ class SchedulerJsonTest {
 
     @Test
     fun parsesActiveOccurrenceFieldsFromAddendum() {
-        val schedule = SchedulerJson.parseSchedule(
-            json.parseToJsonElement(
-                TestFixtures.read("schedule_active.json"),
-            ),
-        )
+        val schedule = decode(ScheduleDto.serializer(), "schedule_active.json").toDomain()
         assertEquals(111L, schedule.activeOccurrenceUnix)
         assertEquals(222L, schedule.activeUntilUnix)
     }
 
     @Test
     fun statusParsesQueueAndConsumerFieldsTolerantly() {
-        val status = SchedulerJson.parseStatus(
-            json.parseToJsonElement(
-                TestFixtures.read("status_dev.json"),
-            ),
-        )
+        val status = decode(SchedulerStatusDto.serializer(), "status_dev.json").toDomain()
         assertEquals("dev", status.version)
         assertEquals(3, status.schemaVersion)
         assertEquals(1000L, status.nowUnix)

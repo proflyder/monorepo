@@ -82,16 +82,6 @@ class EntityStore<K : Any, V : Any>(
 
     fun remove(key: K) = write { confirmed - key to listOf(key) }
 
-    fun replaceAll(values: List<V>) {
-        synchronized(lock) { replaceLocked(values) }
-    }
-
-    private fun replaceLocked(values: List<V>) {
-        confirmed = values.associateByTo(LinkedHashMap(), keyOf)
-        writes.clear()
-        publish()
-    }
-
     suspend fun <T> commit(request: suspend () -> Outcome<T>, settle: EntityStore<K, V>.(T) -> Unit): Outcome<T> =
         request().also { result -> if (result is Outcome.Success) settle(result.value) }
 
@@ -116,7 +106,7 @@ class EntityStore<K : Any, V : Any>(
 
     private fun merge(fetched: List<V>, since: Long) {
         synchronized(lock) { mergeLocked(fetched, since) }
-        mutableLoad.update { it.after(LoadStep.Loaded(Unit)) }
+        mutableLoad.update { it.after(LoadStep.Loaded) }
     }
 
     private fun mergeLocked(fetched: List<V>, since: Long) {
@@ -176,8 +166,6 @@ private class WriteJournal<K : Any> {
     fun forget(until: Long) {
         stamps.entries.removeAll { it.value <= until }
     }
-
-    fun clear() = stamps.clear()
 }
 
 fun EntitySource<*, *>.backgroundFailures(): Flow<RemoteFailure> = load

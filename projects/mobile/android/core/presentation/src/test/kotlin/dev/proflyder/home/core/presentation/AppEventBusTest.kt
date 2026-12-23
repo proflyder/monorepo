@@ -14,13 +14,13 @@ class AppEventBusTest {
     private data object ThemeChanged : AppEvent
 
     @Test
-    fun subscribersReceiveOnlyTheirTypedEvents() = runTest(UnconfinedTestDispatcher()) {
+    fun subscribersReceiveEventsInOrder() = runTest(UnconfinedTestDispatcher()) {
         val bus: AppEventBus = SharedFlowAppEventBus()
-        val received = mutableListOf<ScheduleChanged>()
-        backgroundScope.launch { bus.eventsOf<ScheduleChanged>().collect { received += it } }
+        val received = mutableListOf<AppEvent>()
+        backgroundScope.launch { bus.events.collect { received += it } }
         bus.publish(ScheduleChanged("alarm-1"))
         bus.publish(ThemeChanged)
         bus.publish(ScheduleChanged("timer-2"))
-        assertEquals(listOf(ScheduleChanged("alarm-1"), ScheduleChanged("timer-2")), received)
+        assertEquals(listOf(ScheduleChanged("alarm-1"), ThemeChanged, ScheduleChanged("timer-2")), received)
     }
 }

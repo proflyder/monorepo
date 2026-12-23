@@ -22,7 +22,9 @@ class EntityStoreTest {
     private var gate: CompletableDeferred<Unit>? = null
     private val failure = RemoteFailure.Timeout
 
-    private fun TestScope.store(fails: Boolean = false) = EntityStore(
+    private var fails = false
+
+    private fun TestScope.store() = EntityStore(
         scope = TestScope(UnconfinedTestDispatcher(testScheduler)),
         keyOf = Item::id,
         order = compareBy(Item::rank),
@@ -43,8 +45,9 @@ class EntityStoreTest {
 
     @Test
     fun aFailedRefreshKeepsTheEntitiesAndReportsTheFailure() = runTest {
-        val store = store(fails = true)
-        store.replaceAll(remote)
+        val store = store()
+        store.refresh(RefreshMode.SOFT)
+        fails = true
         store.refresh(RefreshMode.SOFT)
         assertEquals(2, store.items.value.size)
         assertEquals(failure, store.load.value.failure)
@@ -53,7 +56,7 @@ class EntityStoreTest {
     @Test
     fun upsertAndRemoveChangeOneEntityAndKeepOrder() = runTest {
         val store = store()
-        store.replaceAll(remote)
+        store.refresh(RefreshMode.SOFT)
         store.upsert(Item("c", 0))
         store.remove("b")
         assertEquals(listOf("c", "a"), store.items.value.map { it.id })
@@ -62,7 +65,7 @@ class EntityStoreTest {
     @Test
     fun anOptimisticChangeIsVisibleAtOnceAndSettlesWithTheServerAnswer() = runTest {
         val store = store()
-        store.replaceAll(remote)
+        store.refresh(RefreshMode.SOFT)
         val answer = CompletableDeferred<Outcome<Item>>()
         val job = launch(UnconfinedTestDispatcher(testScheduler)) { store.optimistic({ it - "a" }, { answer.await() }) { upsert(it) } }
         assertNull(store["a"])
@@ -74,7 +77,7 @@ class EntityStoreTest {
     @Test
     fun aFailedOptimisticChangeRollsBack() = runTest {
         val store = store()
-        store.replaceAll(remote)
+        store.refresh(RefreshMode.SOFT)
         val result = store.optimistic({ it - "a" }, { Outcome.Failure(failure) }) { remove("a") }
         assertTrue(result is Outcome.Failure)
         assertEquals(listOf("a", "b"), store.items.value.map { it.id })
@@ -83,7 +86,7 @@ class EntityStoreTest {
     @Test
     fun aBackgroundSyncKeepsLocalWritesMadeWhileItWasInFlight() = runTest {
         val store = store()
-        store.replaceAll(remote)
+        store.refresh(RefreshMode.SOFT)
         gate = CompletableDeferred()
         store.refresh(RefreshMode.SOFT)
         store.upsert(Item("a", 9))
@@ -117,7 +120,7 @@ class EntityStoreTest {
     @Test
     fun observeEmitsOneEntity() = runTest {
         val store = store()
-        store.replaceAll(remote)
+        store.refresh(RefreshMode.SOFT)
         val seen = mutableListOf<Item?>()
         val job = launch(UnconfinedTestDispatcher(testScheduler)) { store.observe("a").collect { seen += it } }
         store.upsert(Item("b", 7))

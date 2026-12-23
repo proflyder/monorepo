@@ -9,7 +9,6 @@ import dev.proflyder.home.core.model.SchedulerStatus
 import dev.proflyder.home.core.model.Timer
 import dev.proflyder.home.core.model.TimerState
 import dev.proflyder.home.core.model.WallTime
-import kotlinx.serialization.json.JsonElement
 
 internal object SchedulerJson {
     const val SERVICE = "home.v1.SchedulerService"
@@ -43,15 +42,6 @@ internal object SchedulerJson {
             ),
             expectedRevision = expectedRevision,
         )
-
-    fun parseSchedule(element: JsonElement): Schedule =
-        NetworkJson.decodeFromJsonElement(ScheduleDto.serializer(), element).toDomain()
-
-    fun parseTimer(element: JsonElement): Timer =
-        NetworkJson.decodeFromJsonElement(TimerDto.serializer(), element).toDomain()
-
-    fun parseStatus(element: JsonElement): SchedulerStatus =
-        NetworkJson.decodeFromJsonElement(SchedulerStatusDto.serializer(), element).toDomain()
 }
 
 internal fun ScheduleDto.toDomain(): Schedule = Schedule(

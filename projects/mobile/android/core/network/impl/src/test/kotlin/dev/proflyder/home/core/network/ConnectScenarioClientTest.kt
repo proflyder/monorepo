@@ -1,6 +1,5 @@
 package dev.proflyder.home.core.network
 
-import dev.proflyder.home.core.testing.TestFixtures
 import dev.proflyder.home.core.config.ConnectionConfig
 import dev.proflyder.home.core.config.ConnectionSettingsStore
 import dev.proflyder.home.core.config.TokenStatus
@@ -10,16 +9,19 @@ import dev.proflyder.home.core.model.ConnectCode
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.RepeatKind
+import dev.proflyder.home.core.model.Scenario
 import dev.proflyder.home.core.model.ScenarioDraft
 import dev.proflyder.home.core.model.ScenarioStep
 import dev.proflyder.home.core.model.ScenarioTrigger
 import dev.proflyder.home.core.model.TimeTrigger
 import dev.proflyder.home.core.model.WallTime
+import dev.proflyder.home.core.testing.TestFixtures
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -118,7 +120,7 @@ class ConnectScenarioClientTest {
     @Test
     fun updateSendsExpectedRevisionAsString() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(200).setBody(scenarioJson()))
-        val parsed = ScenarioJson.parseScenario(
+        val parsed = parseScenario(
             json.parseToJsonElement(scenarioJson()).jsonObject.getValue("scenario"),
         )
         assertTrue(client().updateScenario(parsed.copy(label = "New"), expectedRevision = 3) is Outcome.Success)
@@ -150,7 +152,7 @@ class ConnectScenarioClientTest {
                 .setBody(TestFixtures.read("error_aborted.json")),
         )
         val failure = client().updateScenario(
-            ScenarioJson.parseScenario(json.parseToJsonElement(scenarioJson()).jsonObject.getValue("scenario")),
+            parseScenario(json.parseToJsonElement(scenarioJson()).jsonObject.getValue("scenario")),
             2,
         ).failureOrNull()
         assertEquals(ConnectCode.ABORTED, (failure as RemoteFailure.Server).code)
@@ -202,3 +204,6 @@ class ConnectScenarioClientTest {
 
     }
 }
+
+private fun parseScenario(element: JsonElement): Scenario =
+    NetworkJson.decodeFromJsonElement(ScenarioDto.serializer(), element).toDomain()

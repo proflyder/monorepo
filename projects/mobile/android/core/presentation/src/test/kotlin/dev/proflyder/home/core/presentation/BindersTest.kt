@@ -52,7 +52,8 @@ class BindersTest {
         val intents = mutableListOf<String>()
         val binder = TextBinder(view) { intents += it }
         binder.render("milk")
-        view.setText("bread")
+        val typed = "bread"
+        view.setText(typed)
         binder.render("bread")
         assertEquals(listOf("bread"), intents)
         assertEquals("bread", view.text.toString())

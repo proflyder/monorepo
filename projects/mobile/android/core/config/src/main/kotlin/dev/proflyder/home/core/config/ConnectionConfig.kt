@@ -20,16 +20,10 @@ data class ConnectionConfig(
     val isConfigured: Boolean get() = endpoint != null
     val isIntercomConfigured: Boolean
         get() = intercomEndpoint != null && isTokenValid(bearerToken)
-    val isSecretsConfigured: Boolean
-        get() = secretsEndpoint != null && isTokenValid(bearerToken)
     val hasToken: Boolean get() = isTokenValid(bearerToken)
 
-    fun validatedForStorage(): Outcome<ConnectionConfig> = validatedBy(STORAGE_RULES)
-
-    fun validated(): Outcome<ConnectionConfig> = validatedBy(STORAGE_RULES + REQUEST_RULES)
-
-    private fun validatedBy(rules: List<ValidationRule>): Outcome<ConnectionConfig> =
-        rules.firstOrNull { !it.accepts(this) }
+    fun validated(): Outcome<ConnectionConfig> =
+        RULES.firstOrNull { !it.accepts(this) }
             ?.let { Outcome.Failure(RemoteFailure.Validation(it.field)) }
             ?: Outcome.Success(this)
 
@@ -57,14 +51,12 @@ data class ConnectionConfig(
 
         private val TIMEOUT_RANGE = MIN_TIMEOUT_MILLIS..MAX_TIMEOUT_MILLIS
 
-        private val STORAGE_RULES = listOf(
+        private val RULES = listOf(
             ValidationRule(Field.ENDPOINT) { it.endpoint != null },
             ValidationRule(Field.TIMEOUT) { it.connectTimeoutMillis in TIMEOUT_RANGE },
             ValidationRule(Field.TIMEOUT) { it.readTimeoutMillis in TIMEOUT_RANGE },
-            ValidationRule(Field.TOKEN) { it.bearerToken == null || isTokenValid(it.bearerToken) },
+            ValidationRule(Field.TOKEN) { isTokenValid(it.bearerToken) },
         )
-
-        private val REQUEST_RULES = listOf(ValidationRule(Field.TOKEN) { isTokenValid(it.bearerToken) })
     }
 }
 

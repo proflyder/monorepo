@@ -47,10 +47,6 @@ open class StickyHeadersLayoutManager : GridLayoutManager {
         listeners.add(listener)
     }
 
-    fun removeStickyHeaderListener(listener: StickyHeaderListener) {
-        listeners.remove(listener)
-    }
-
     override fun onAttachedToWindow(view: RecyclerView) {
         super.onAttachedToWindow(view)
         list = view
@@ -116,10 +112,6 @@ open class StickyHeadersLayoutManager : GridLayoutManager {
         recycler: RecyclerView.Recycler,
         state: RecyclerView.State,
     ): View? = withoutSticky { super.onFocusSearchFailed(focused, direction, recycler, state) }
-
-    fun refreshSticky() {
-        sticky?.let { placeSticky(it, edge()) }
-    }
 
     private fun revealTarget(recycler: RecyclerView.Recycler, state: RecyclerView.State) {
         val target = pendingTarget

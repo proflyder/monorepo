@@ -4,20 +4,16 @@ import dev.proflyder.home.core.model.ControlAction
 import dev.proflyder.home.core.model.ControlCatalog
 import dev.proflyder.home.core.model.ControlEntry
 import dev.proflyder.home.core.model.ControlKind
-import dev.proflyder.home.core.model.VisibleWhen
 import dev.proflyder.home.core.model.ControlRole
 import dev.proflyder.home.core.model.LightControls
 import dev.proflyder.home.core.model.Outcome
+import dev.proflyder.home.core.model.PowerState
+import dev.proflyder.home.core.model.VisibleWhen
+import dev.proflyder.home.core.model.VolumeControls
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
-import dev.proflyder.home.core.model.PowerState
-import dev.proflyder.home.core.model.VolumeControls
-import kotlinx.serialization.json.JsonElement
-
-internal fun parseControlCatalog(element: JsonElement): ControlCatalog =
-    NetworkJson.decodeFromJsonElement(ControlCatalogDto.serializer(), element).toDomain()
 
 internal fun ControlCatalogDto.toDomain(): ControlCatalog = ControlCatalog(
     entries = entries.map { it.toDomain() },
