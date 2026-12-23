@@ -4,6 +4,7 @@ import dev.proflyder.home.core.config.ConnectionSettingsStore
 import dev.proflyder.home.core.model.Clock
 import dev.proflyder.home.core.model.ControlAction
 import dev.proflyder.home.core.model.ControlCatalog
+import dev.proflyder.home.core.model.ControlEntry
 import dev.proflyder.home.core.model.ControlKind
 import dev.proflyder.home.core.model.LightAdjust
 import dev.proflyder.home.core.model.Outcome
@@ -20,9 +21,13 @@ import kotlin.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -45,6 +50,8 @@ internal class CatalogRepository(
     private val triggers = RefreshTriggers(foreground, policy.period)
 
     companion object {
+        private const val UNANSWERED_BUFFER = 8
+
         fun create(
             settings: ConnectionSettingsStore,
             foreground: AppForeground,
@@ -72,7 +79,11 @@ internal class CatalogRepository(
         .combine(optimistic.expectations) { state, expected -> state.withOverlay(expected) }
         .stateIn(scope, SharingStarted.WhileSubscribed(policy.stopTimeout.inWholeMilliseconds), ControlCatalogState())
 
-    override fun refresh() = triggers.request()
+    private val ignored = MutableSharedFlow<ControlEntry>(extraBufferCapacity = UNANSWERED_BUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    override val unanswered: Flow<ControlEntry> = ignored.asSharedFlow()
+
+    override fun refresh() = triggers.requestByUser()
 
     override suspend fun send(entryId: String, action: ControlAction): Outcome<Unit> {
         val payload = ControlTaskPayloads.commandPayload(entryId, action)
@@ -123,7 +134,7 @@ internal class CatalogRepository(
 
     private fun rollback(entryId: String) {
         optimistic.drop(entryId)
-        refresh()
+        triggers.request()
     }
 
     private fun settle(entryId: String, steps: List<Duration>, untilSettled: Boolean) {
@@ -134,20 +145,38 @@ internal class CatalogRepository(
         for (step in steps) {
             delay(step)
             if (untilSettled && !optimistic.isPending(entryId)) return
-            refresh()
+            triggers.request()
         }
+        if (untilSettled) checkExpired(entryId, steps.fold(Duration.ZERO, Duration::plus))
+    }
+
+    private suspend fun checkExpired(entryId: String, waited: Duration) {
+        delay((policy.expectationTtl - waited).coerceAtLeast(Duration.ZERO) + policy.expiryMargin)
+        if (optimistic.isPending(entryId)) triggers.request()
     }
 
     private fun catalogWhen(configured: Boolean): Flow<ControlCatalogState> = when (configured) {
         true -> triggers.ticks
-            .transform { emit(null); emit(fetch()) }
-            .runningFold(ControlCatalogState(), ControlCatalogState::after)
+            .transform { reload() }
+            .runningFold(ControlCatalogState()) { state, change -> change(state) }
         false -> flowOf(ControlCatalogState(configured = false, loading = false))
+    }
+
+    private suspend fun FlowCollector<(ControlCatalogState) -> ControlCatalogState>.reload() {
+        val byUser = triggers.takeUserRequest()
+        emit { state -> state.started(byUser) }
+        val result = fetch()
+        emit { state -> state.finished(result) }
     }
 
     private suspend fun fetch(): Outcome<ControlCatalog> = catalogClient.fetch()
         .map { catalog -> catalog.copy(entries = catalog.entries.filter { it.kind != ControlKind.OTHER }) }
-        .also { result -> result.getOrNull()?.let { optimistic.settle(it.entries) } }
+        .also { result -> result.getOrNull()?.let(::settleExpectations) }
+
+    private fun settleExpectations(catalog: ControlCatalog) {
+        val silent = optimistic.settle(catalog.entries)
+        if (catalog.statesOk) silent.forEach(ignored::tryEmit)
+    }
 
     private fun ControlCatalogState.withOverlay(expected: Map<String, TimedExpectation>): ControlCatalogState =
         copy(catalog = catalog?.let { it.copy(entries = optimistic.overlay(it.entries, expected)) })
@@ -160,8 +189,13 @@ internal class CatalogRepository(
     ).map { }
 }
 
-internal fun ControlCatalogState.after(result: Outcome<ControlCatalog>?): ControlCatalogState = when (result) {
-    null -> copy(configured = true, loading = true)
-    is Outcome.Success -> copy(configured = true, loading = false, catalog = result.value, failure = null)
-    is Outcome.Failure -> copy(configured = true, loading = false, failure = result.failure)
+private fun ControlCatalogState.started(byUser: Boolean): ControlCatalogState =
+    copy(configured = true, loading = true, refreshing = refreshing || byUser)
+
+private fun ControlCatalogState.finished(result: Outcome<ControlCatalog>): ControlCatalogState {
+    val idle = copy(configured = true, loading = false, refreshing = false)
+    return when (result) {
+        is Outcome.Success -> idle.copy(catalog = result.value, failure = null)
+        is Outcome.Failure -> idle.copy(failure = result.failure)
+    }
 }

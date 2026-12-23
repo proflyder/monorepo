@@ -5,7 +5,6 @@ import dev.proflyder.home.core.model.ChatSession
 import dev.proflyder.home.core.model.ChatSessionPatch
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
-import dev.proflyder.home.core.network.ChatClient
 import dev.proflyder.home.core.network.StreamUnauthorizedException
 import dev.proflyder.home.core.runtime.Backoff
 import dev.proflyder.home.core.runtime.reconnecting
@@ -17,7 +16,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -28,9 +26,9 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.update
 
@@ -69,21 +67,21 @@ internal fun List<ChatSession>.ordered(): List<ChatSession> =
     )
 
 internal interface ChatSessionsRepository {
-    val sessions: StateFlow<SessionsSnapshot>
-
     fun sessionsOf(instance: String?): Flow<SessionsSnapshot>
 
-    suspend fun refresh(): Outcome<Unit>
+    fun session(key: ConversationKey): Flow<ChatSession>
 
-    suspend fun create(): Outcome<ChatSession>
+    suspend fun refresh(instance: String?): Outcome<Unit>
 
-    suspend fun update(id: String, patch: ChatSessionPatch): Outcome<ChatSession>
+    suspend fun create(instance: String?): Outcome<ChatSession>
 
-    suspend fun delete(id: String): Outcome<Unit>
+    suspend fun update(key: ConversationKey, patch: ChatSessionPatch): Outcome<ChatSession>
+
+    suspend fun delete(key: ConversationKey): Outcome<Unit>
 }
 
 internal class LiveChatSessionsRepository(
-    private val client: ChatClient,
+    private val clients: InstanceClients,
     private val scope: CoroutineScope,
     private val instance: Flow<String?> = flowOf(null),
     private val currentInstance: () -> String? = { null },
@@ -95,31 +93,27 @@ internal class LiveChatSessionsRepository(
         instanceUpdates().shareIn(scope, SharingStarted.WhileSubscribed(LIVE_STOP_MILLIS))
     }
 
-    override val sessions: StateFlow<SessionsSnapshot> by lazy {
-        merge(currentSnapshots(), live).stateIn(scope, SharingStarted.WhileSubscribed(LIVE_STOP_MILLIS), snapshotOf(currentInstance()))
-    }
-
     override fun sessionsOf(instance: String?): Flow<SessionsSnapshot> =
         merge(snapshots.map { it[instance] ?: SessionsSnapshot() }.distinctUntilChanged(), live)
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private fun currentSnapshots(): Flow<SessionsSnapshot> = instance.distinctUntilChanged().flatMapLatest { id -> snapshots.map { it[id] ?: SessionsSnapshot() } }
+    override fun session(key: ConversationKey): Flow<ChatSession> =
+        merge(sessionsOf(key.instance), loadUnselected(key.instance)).mapNotNull { it.find(key.sessionId) }.distinctUntilChanged()
+
+    private fun loadUnselected(instance: String?): Flow<Nothing> = flow {
+        if (instance != currentInstance()) refresh(instance)
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun instanceUpdates(): Flow<Nothing> = instance.distinctUntilChanged().flatMapLatest { liveUpdates() }
-
-    private fun snapshotOf(id: String?): SessionsSnapshot = snapshots.value[id] ?: SessionsSnapshot()
+    private fun instanceUpdates(): Flow<Nothing> = instance.distinctUntilChanged().flatMapLatest(::liveUpdates)
 
     private fun updateSnapshot(id: String?, change: (SessionsSnapshot) -> SessionsSnapshot) {
         snapshots.update { it + (id to change(it[id] ?: SessionsSnapshot())) }
     }
 
-    override suspend fun refresh(): Outcome<Unit> = refreshInto(currentInstance())
-
-    private suspend fun refreshInto(target: String?): Outcome<Unit> = coroutineScope {
-        val active = async { client.sessions(archived = false) }
-        val archived = async { client.sessions(archived = true) }
-        combineLists(target, active.await(), archived.await())
+    override suspend fun refresh(instance: String?): Outcome<Unit> = coroutineScope {
+        val active = async { clients.of(instance).sessions(archived = false) }
+        val archived = async { clients.of(instance).sessions(archived = true) }
+        combineLists(instance, active.await(), archived.await())
     }
 
     private fun combineLists(
@@ -135,41 +129,41 @@ internal class LiveChatSessionsRepository(
         return Outcome.Success(Unit)
     }
 
-    override suspend fun create(): Outcome<ChatSession> = client.createSession(title = null).also(::remember)
+    override suspend fun create(instance: String?): Outcome<ChatSession> =
+        clients.of(instance).createSession(title = null).also { remember(instance, it) }
 
-    override suspend fun update(id: String, patch: ChatSessionPatch): Outcome<ChatSession> =
-        client.patchSession(id, patch).also(::remember)
+    override suspend fun update(key: ConversationKey, patch: ChatSessionPatch): Outcome<ChatSession> =
+        clients.of(key.instance).patchSession(key.sessionId, patch).also { remember(key.instance, it) }
 
-    override suspend fun delete(id: String): Outcome<Unit> = client.deleteSession(id).also { result ->
-        if (result is Outcome.Success) updateCurrent { it.without(id) }
-    }
+    override suspend fun delete(key: ConversationKey): Outcome<Unit> =
+        clients.of(key.instance).deleteSession(key.sessionId).also { result ->
+            if (result is Outcome.Success) updateSnapshot(key.instance) { it.without(key.sessionId) }
+        }
 
-    private fun updateCurrent(change: (SessionsSnapshot) -> SessionsSnapshot) = updateSnapshot(currentInstance(), change)
-
-    private fun remember(result: Outcome<ChatSession>) {
-        if (result is Outcome.Success) updateCurrent { it.with(result.value) }
+    private fun remember(instance: String?, result: Outcome<ChatSession>) {
+        if (result is Outcome.Success) updateSnapshot(instance) { it.with(result.value) }
     }
 
     @OptIn(FlowPreview::class)
-    private fun liveUpdates(): Flow<Nothing> {
-        val events = flow { emitAll(connectEvents()) }
+    private fun liveUpdates(instance: String?): Flow<Nothing> {
+        val events = flow { emitAll(connectEvents(instance)) }
             .reconnecting(backoff) { it !is StreamUnauthorizedException }
             .catch { if (it !is StreamUnauthorizedException) throw it }
-            .onEach(::applySession)
+            .onEach { applySession(instance, it) }
         return events.filter { it is ChatEvent.Upsert }
             .debounce(ChatSessions.REFRESH_DEBOUNCE_MILLIS)
-            .transform { refresh() }
+            .transform { refresh(instance) }
     }
 
-    private suspend fun connectEvents(): Flow<ChatEvent> {
-        if (!snapshotOf(currentInstance()).loaded) refresh()
-        return client.events(sessionId = null, after = ChatSessions.LIVE_ONLY_CURSOR)
+    private suspend fun connectEvents(instance: String?): Flow<ChatEvent> {
+        refresh(instance)
+        return clients.of(instance).events(sessionId = null, after = ChatSessions.LIVE_ONLY_CURSOR)
     }
 
-    private fun applySession(event: ChatEvent) {
+    private fun applySession(instance: String?, event: ChatEvent) {
         when (event) {
-            is ChatEvent.SessionChanged -> updateCurrent { it.with(event.session) }
-            is ChatEvent.SessionRemoved -> updateCurrent { it.without(event.id) }
+            is ChatEvent.SessionChanged -> updateSnapshot(instance) { it.with(event.session) }
+            is ChatEvent.SessionRemoved -> updateSnapshot(instance) { it.without(event.id) }
             is ChatEvent.Upsert, is ChatEvent.Delta, is ChatEvent.Tool, is ChatEvent.HeaderChanged -> Unit
         }
     }

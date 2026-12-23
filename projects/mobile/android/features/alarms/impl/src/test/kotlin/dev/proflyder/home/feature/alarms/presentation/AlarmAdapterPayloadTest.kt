@@ -76,11 +76,11 @@ class AlarmAdapterPayloadTest {
         assertEquals("Gym", label.text.toString())
     }
 
-    private fun recycler(): RecyclerView {
+    private fun recycler(wallSeconds: () -> Long = { 0 }): RecyclerView {
         val context = ContextThemeWrapper(RuntimeEnvironment.getApplication(), com.google.android.material.R.style.Theme_Material3_DayNight)
         val list = RecyclerView(context)
         list.layoutManager = LinearLayoutManager(context)
-        list.adapter = AlarmAdapter(AlarmAdapterCallback({}) {})
+        list.adapter = AlarmAdapter(AlarmAdapterCallback({}) {}, wallSeconds)
         list.measure(exactly(1080), exactly(2400))
         list.layout(0, 0, 1080, 2400)
         return list
@@ -101,6 +101,23 @@ class AlarmAdapterPayloadTest {
     }
 
     private fun exactly(size: Int): Int = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
+
+    @Test
+    fun theMinuteTickHidesTheRingActionsWhenTheWindowEnds() {
+        var now = 60L
+        val list = recycler { now }
+        val adapter = list.adapter as AlarmAdapter
+        submit(list, AlarmRow(alarm.copy(activeOccurrenceUnix = 50, activeUntilUnix = 100), selected = false, selectionMode = false))
+        val actions = list.findViewHolderForAdapterPosition(0)!!.itemView.findViewById<View>(R.id.alarm_actions)
+        assertEquals(View.VISIBLE, actions.visibility)
+        adapter.tick(1)
+        now = 120
+        adapter.tick(2)
+        list.measure(exactly(1080), exactly(2400))
+        list.layout(0, 0, 1080, 2400)
+        idle()
+        assertEquals(View.GONE, actions.visibility)
+    }
 
     private companion object {
         const val MARKER = "marker"

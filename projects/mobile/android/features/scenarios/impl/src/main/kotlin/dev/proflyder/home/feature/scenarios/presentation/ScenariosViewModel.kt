@@ -18,8 +18,6 @@ import dev.proflyder.home.feature.scenarios.di.ScenariosFeatureScope
 import dev.proflyder.home.core.data.RefreshMode
 import dev.proflyder.home.core.presentation.StateViewModel
 import dev.proflyder.home.core.ui.ViewModelSource
-import dev.proflyder.home.feature.scenarios.domain.RunScenario
-import dev.proflyder.home.feature.scenarios.domain.SetScenarioEnabled
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ClassKey
 import dev.zacsweers.metro.ContributesIntoMap
@@ -65,8 +63,6 @@ internal sealed interface ScenariosEvent {
 
 internal class ScenariosViewModel(
     private val repository: ScenarioRepository,
-    private val setScenarioEnabled: SetScenarioEnabled,
-    private val runScenario: RunScenario,
     private val favorites: FavoritePreferences,
 ) : StateViewModel<ScenariosUiState, ScenariosIntent, ScenariosEvent>(ScenariosUiState()) {
 
@@ -100,12 +96,12 @@ internal class ScenariosViewModel(
     }
 
     private fun setEnabled(scenario: Scenario, enabled: Boolean) = act {
-        val result = setScenarioEnabled(scenario.id, enabled)
+        val result = repository.setEnabled(scenario.id, enabled)
         if (result is Outcome.Failure) emit(ScenariosEvent.Failure(result.failure))
     }
 
     private fun run(scenario: Scenario) = act {
-        when (val result = runScenario(scenario.id, UUID.randomUUID().toString())) {
+        when (val result = repository.run(scenario.id, UUID.randomUUID().toString())) {
             is Outcome.Success -> emit(ScenariosEvent.Queued(scenario.label))
             is Outcome.Failure -> emit(ScenariosEvent.Failure(result.failure))
         }
@@ -134,7 +130,7 @@ class ScenariosViewModelSource internal constructor(
     private val favorites: FavoritePreferences,
 ) : ViewModelSource {
     override fun create(): ViewModel = scope.viewModel { graph ->
-        ScenariosViewModel(graph.repository, graph.setScenarioEnabled, graph.runScenario, favorites)
+        ScenariosViewModel(graph.repository, favorites)
     }
 }
 

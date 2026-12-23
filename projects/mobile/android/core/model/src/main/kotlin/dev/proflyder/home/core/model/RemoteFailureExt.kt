@@ -15,3 +15,7 @@ fun RemoteFailure.isTransientNetwork(): Boolean = when (this) {
     RemoteFailure.RemoteConfig,
     -> false
 }
+
+fun RemoteFailure.isRevisionConflict(): Boolean = this is RemoteFailure.Server && code == ConnectCode.ABORTED
+
+fun RemoteFailure.isNotFound(): Boolean = this is RemoteFailure.Server && code == ConnectCode.NOT_FOUND

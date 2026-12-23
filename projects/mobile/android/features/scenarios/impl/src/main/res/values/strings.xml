@@ -62,6 +62,7 @@
     <string name="scenarios_param_color">color %1$d° / %2$d%%</string>
     <string name="scenarios_param_transition">transition %1$s s</string>
     <string name="scenarios_param_text">“%1$s”</string>
+    <string name="scenarios_param_volume">volume %1$d%%</string>
     <plurals name="scenarios_speak_counter">
         <item quantity="one">%1$d character left</item>
         <item quantity="other">%1$d characters left</item>
@@ -139,6 +140,8 @@
     </string-array>
 
     <string name="scenarios_light_dialog_title">Light parameters</string>
+    <string name="scenarios_volume_dialog_title">Volume</string>
+    <string name="scenarios_volume_percent">%1$d%%</string>
 
     <string name="scenarios_conflict_title">Changed on the server</string>
     <string name="scenarios_conflict_message">Another client saved a newer version of this scenario. Reload it? Local edits will be discarded.</string>

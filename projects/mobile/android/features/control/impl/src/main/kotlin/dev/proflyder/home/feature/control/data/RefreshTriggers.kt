@@ -2,6 +2,7 @@ package dev.proflyder.home.feature.control.data
 
 import dev.proflyder.home.core.runtime.AppForeground
 import dev.proflyder.home.core.runtime.tickerFlow
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,9 +27,18 @@ internal class RefreshTriggers(foreground: AppForeground, period: Duration) {
         .distinctUntilChanged()
         .flatMapLatest { visible -> if (visible) tickerFlow(period) else emptyFlow() }
 
+    private val asked = AtomicBoolean(false)
+
     val ticks: Flow<Unit> = merge(whileForeground, requests).conflate()
 
     fun request() {
         requests.tryEmit(Unit)
     }
+
+    fun requestByUser() {
+        asked.set(true)
+        request()
+    }
+
+    fun takeUserRequest(): Boolean = asked.getAndSet(false)
 }

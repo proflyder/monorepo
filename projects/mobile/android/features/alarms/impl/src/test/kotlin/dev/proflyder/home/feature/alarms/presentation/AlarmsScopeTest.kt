@@ -6,6 +6,7 @@ import dev.proflyder.home.core.data.RefCountedScope
 import dev.proflyder.home.core.presentation.viewModel
 import dev.proflyder.home.core.testing.ScheduleFixtures.schedule
 import dev.proflyder.home.feature.alarms.data.StoreAlarmRepository
+import dev.proflyder.home.feature.alarms.domain.RestoreAlarm
 import dev.proflyder.home.feature.alarms.domain.SnoozeAlarm
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +44,7 @@ class AlarmsScopeTest {
         val listStore = ViewModelStore()
         val sectionStore = ViewModelStore()
         val list = scope.viewModel { AlarmsViewModel(it) }.also { listStore.put("list", it) }
-        val section = scope.viewModel { UpcomingAlarmsViewModel(it, SnoozeAlarm(it), dev.proflyder.home.core.model.ServerClock(dev.proflyder.home.core.testing.FakeClock())) }
+        val section = scope.viewModel { UpcomingAlarmsViewModel(it, SnoozeAlarm(it), RestoreAlarm(it), dev.proflyder.home.core.model.ServerClock(dev.proflyder.home.core.testing.FakeClock())) }
             .also { sectionStore.put("section", it) }
         host.runCurrent()
         assertEquals(2, scope.owners)

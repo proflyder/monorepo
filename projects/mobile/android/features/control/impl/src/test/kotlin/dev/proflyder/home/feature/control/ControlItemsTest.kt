@@ -73,7 +73,6 @@ class ControlItemsTest {
         filterNot { it is ControlItem.Filters }.map {
             when (it) {
                 is ControlItem.Header -> "# ${it.title}" + (it.summary?.let { s -> " ($s)" } ?: "")
-                is ControlItem.Scenario -> "S ${it.entry.id}"
                 is ControlItem.Device -> "D ${it.entry.id}"
                 is ControlItem.DeviceGroup ->
                     "G ${it.title} expanded=${it.expanded}" +

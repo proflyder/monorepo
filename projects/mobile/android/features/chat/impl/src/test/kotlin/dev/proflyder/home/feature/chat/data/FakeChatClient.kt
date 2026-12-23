@@ -14,6 +14,7 @@ import dev.proflyder.home.core.model.ChatSent
 import dev.proflyder.home.core.model.ChatStatus
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.network.ChatClient
+import dev.proflyder.home.core.network.ChatClients
 import dev.proflyder.home.core.network.ChatSendRequest
 import dev.proflyder.home.core.model.ChatSession
 import dev.proflyder.home.core.model.ChatSessionPatch
@@ -22,6 +23,12 @@ import dev.proflyder.home.feature.chat.ChatFixtures
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+
+internal fun ChatClient.everywhere(): InstanceClients = InstanceClients(this, FixedClients(this))
+
+private class FixedClients(private val client: ChatClient) : ChatClients {
+    override fun forInstance(instance: String): ChatClient = client
+}
 
 internal class FakeChatClient : ChatClient {
     var page: Outcome<ChatPage> = Outcome.Success(ChatPage(emptyList(), hasMore = false, cursor = 0))
@@ -33,7 +40,10 @@ internal class FakeChatClient : ChatClient {
     var currentInstance: () -> String? = { null }
     val createdIn = mutableListOf<String?>()
 
-    override suspend fun page(sessionId: String, before: Long?, limit: Int): Outcome<ChatPage> = page.also { pagedSessions += sessionId }
+    override suspend fun page(sessionId: String, before: Long?, limit: Int): Outcome<ChatPage> =
+        (before?.let { olderPages.removeFirstOrNull() } ?: page).also { pagedSessions += sessionId }
+
+    val olderPages = ArrayDeque<Outcome<ChatPage>>()
 
     val uploads = mutableListOf<String>()
     val sentAttachments = mutableListOf<List<String>>()
@@ -45,7 +55,9 @@ internal class FakeChatClient : ChatClient {
             ?: Outcome.Success(ChatAttachment("f_$name", ChatAttachmentKind.VOICE, mime, bytes.size.toLong(), name, 1000))
     }
 
-    override suspend fun download(id: String): Outcome<ByteArray> = Outcome.Success(ByteArray(0))
+    var download: Outcome<ByteArray> = Outcome.Success(ByteArray(0))
+
+    override suspend fun download(id: String): Outcome<ByteArray> = download
 
     val sentSessions = mutableListOf<String>()
 
@@ -64,8 +76,11 @@ internal class FakeChatClient : ChatClient {
 
     val streamedSessions = mutableListOf<String?>()
 
+    val streamedAfter = mutableListOf<Long>()
+
     override fun events(sessionId: String?, after: Long): Flow<ChatEvent> = events.also {
         streams++
+        streamedAfter += after
         streamedSessions += sessionId
     }
 

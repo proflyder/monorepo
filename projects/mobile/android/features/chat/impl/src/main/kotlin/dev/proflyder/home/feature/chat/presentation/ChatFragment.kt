@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
+import androidx.core.view.doOnLayout
 import androidx.core.view.updatePadding
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
@@ -122,12 +123,18 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
 
     override fun onEvent(event: ChatEvent) {
         when (event) {
-            is ChatEvent.Failure -> showFailure(event.failure)
+            is ChatEvent.Failure -> showChatFailure(event.failure)
             is ChatEvent.Rejected -> showError(chatErrorText(event.key))
             ChatEvent.Closed, ChatEvent.ShowSessions -> navigate(Route.Back)
-            is ChatEvent.Open -> navigate(Route.Screen(ChatConversationDestination(event.sessionId)))
+            is ChatEvent.Open -> navigate(Route.Screen(ChatConversationDestination(event.sessionId, viewModel.instance)))
+            ChatEvent.FocusLost -> ChatFocus.clear()
             ChatEvent.WatchBusy -> showMessage(R.string.chat_header_busy)
         }
+    }
+
+    private fun showChatFailure(failure: RemoteFailure) {
+        val known = (failure as? RemoteFailure.Server)?.let { knownChatError(it.reason) }
+        if (known != null) showError(known) else showFailure(failure)
     }
 
     override fun onStart() {
@@ -162,9 +169,11 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
     }
 
     private fun afterSubmit(follow: Boolean) {
-        val focused = ChatFocus.peek()?.let(::positionOf)
+        val requested = ChatFocus.peek(viewModel.sessionId)
+        val focused = requested?.let(::positionOf)
         when {
-            focused != null -> layoutManager.scrollToPositionWithOffset(focused, 0).also { ChatFocus.take() }
+            focused != null -> layoutManager.scrollToPositionWithOffset(focused, 0).also { ChatFocus.clear() }
+            requested != null -> dispatch(ChatIntent.Reveal(requested)).also { if (follow) scrollToEnd(smooth = false) }
             follow -> scrollToEnd(smooth = false)
             else -> Unit
         }
@@ -286,6 +295,11 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
         showMessage(R.string.chat_copied)
     }
 
+    internal fun loadThumbnail(media: BubbleMedia, target: ImageView) {
+        target.tag = media.key
+        target.doOnLayout { if (target.tag == media.key) loadImage(media, target, target.width) }
+    }
+
     internal fun loadImage(media: BubbleMedia, target: ImageView, width: Int) {
         target.tag = media.key
         target.setImageDrawable(null)
@@ -332,7 +346,7 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
 
         override fun onImage(media: BubbleMedia) = openImage(media)
 
-        override fun bindImage(media: BubbleMedia, target: ImageView) = loadImage(media, target, target.layoutParams.width)
+        override fun bindImage(media: BubbleMedia, target: ImageView) = loadThumbnail(media, target)
 
         override fun bindWave(media: BubbleMedia, target: VoiceWaveView) = loadWave(media, target)
 

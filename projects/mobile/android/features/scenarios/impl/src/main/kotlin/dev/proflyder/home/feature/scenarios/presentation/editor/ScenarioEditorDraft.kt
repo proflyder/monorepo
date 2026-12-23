@@ -9,6 +9,8 @@ import dev.proflyder.home.core.model.ScenarioTrigger
 import dev.proflyder.home.core.model.TimeTrigger
 import dev.proflyder.home.core.model.WallTime
 import dev.proflyder.home.core.model.LocalJson
+import dev.proflyder.home.core.presentation.EditorDraftCodec
+import dev.proflyder.home.core.presentation.EditorDraftSession
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -37,16 +39,19 @@ internal data class ScenarioEditorDraft(
             steps.any { !it.isSupported }
 }
 
-internal object ScenarioEditorDraftCodec {
+internal enum class ScenarioEditorCompletion { SAVED, DELETED }
+
+internal typealias ScenarioDraftSession = EditorDraftSession<ScenarioEditorDraft, ScenarioDraft, ScenarioEditorCompletion>
+
+internal object ScenarioEditorDraftCodec : EditorDraftCodec<ScenarioEditorDraft> {
     private const val KEY_DRAFT = "scenario_draft"
 
-    fun toMap(draft: ScenarioEditorDraft): Map<String, Any?> =
-        mapOf(KEY_DRAFT to encode(draft))
+    override fun encode(draft: ScenarioEditorDraft): Map<String, Any?> = mapOf(KEY_DRAFT to encodeJson(draft))
 
-    fun fromMap(values: Map<String, Any?>): ScenarioEditorDraft? {
+    override fun decode(values: Map<String, Any?>): ScenarioEditorDraft? {
         val raw = values[KEY_DRAFT] as? String ?: return null
         return runCatching {
-            decode(LocalJson.parseToJsonElement(raw).jsonObject)
+            decodeJson(LocalJson.parseToJsonElement(raw).jsonObject)
         }.getOrElse { null }
     }
 
@@ -62,7 +67,7 @@ internal object ScenarioEditorDraftCodec {
         steps = scenario.steps,
     )
 
-    private fun encode(draft: ScenarioEditorDraft): String = buildJsonObject {
+    private fun encodeJson(draft: ScenarioEditorDraft): String = buildJsonObject {
         putBasicFields(draft)
         put("triggers", buildJsonArray { draft.triggers.forEach { add(encodeTrigger(it)) } })
         put("conditions", buildJsonArray { draft.conditions.forEach { add(encodeCondition(it)) } })
@@ -140,7 +145,7 @@ internal object ScenarioEditorDraftCodec {
         }
     }
 
-    private fun decode(obj: JsonObject): ScenarioEditorDraft = ScenarioEditorDraft(
+    private fun decodeJson(obj: JsonObject): ScenarioEditorDraft = ScenarioEditorDraft(
         existingId = obj.stringOrNull("existingId"),
         existingRevision = obj["existingRevision"]?.jsonPrimitive?.contentOrNull?.toLongOrNull(),
         label = obj.stringOrNull("label").orEmpty(),

@@ -8,6 +8,7 @@ internal data class ControlRefreshPolicy(
     val period: Duration = 30.seconds,
     val stopTimeout: Duration = 5.seconds,
     val expectationTtl: Duration = 15.seconds,
+    val expiryMargin: Duration = 100.milliseconds,
     val powerSettle: List<Duration> = List(POWER_SETTLE_STEPS) { SETTLE_STEP },
     val volumeSettle: List<Duration> = listOf(SETTLE_STEP),
     val pressSettle: List<Duration> = listOf(Duration.ZERO, PRESS_SETTLE),

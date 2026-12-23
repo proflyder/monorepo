@@ -3,8 +3,8 @@ package dev.proflyder.home.feature.control.presentation
 import android.content.Context
 import android.view.KeyEvent
 import android.view.LayoutInflater
+import android.view.View
 import com.google.android.material.bottomsheet.BottomSheetDialog
-import com.google.android.material.slider.Slider
 import dev.proflyder.home.core.model.ControlEntry
 import dev.proflyder.home.core.ui.setVisible
 import dev.proflyder.home.feature.control.impl.R
@@ -13,16 +13,18 @@ import kotlin.math.roundToInt
 
 internal class VolumeSheet(
     context: Context,
-    private val entry: ControlEntry,
-    private val announceEntry: ControlEntry?,
+    private var entry: ControlEntry,
+    private var announceEntry: ControlEntry?,
     private val onLevel: (ControlEntry, Int) -> Unit,
     private val onMuted: (ControlEntry, Boolean) -> Unit,
 ) {
     private val dialog = BottomSheetDialog(context)
     private val views = SheetVolumeBinding.inflate(LayoutInflater.from(context))
-    private var level = snap(entry.volume?.level ?: 0)
-    private var muted = entry.volume?.muted ?: false
-    private val announceLevel = snap(announceEntry?.volume?.level ?: 0)
+    private val touch = SheetTouch()
+    private val keys = DelayedSend { onLevel(entry, level) }
+    private var level = 0
+
+    private val muted: Boolean get() = entry.volume?.muted ?: false
 
     init {
         dialog.setContentView(views.root)
@@ -30,51 +32,52 @@ internal class VolumeSheet(
         setupMain()
         setupAnnounce()
         dialog.setOnKeyListener { _, keyCode, event -> onHardwareKey(keyCode, event) }
+        dialog.setOnDismissListener { keys.flush() }
+        show(entry, announceEntry)
     }
+
+    internal val content: View get() = views.root
 
     fun show() = dialog.show()
 
     fun dismiss() = dialog.dismiss()
 
-    private fun setupMain() {
-        views.volumeMainSlider.value = level.coerceIn(0, 100).toFloat()
+    fun render(entries: List<ControlEntry>) {
+        if (touch.active || keys.waiting) return
+        val fresh = entries.firstOrNull { it.id == entry.id } ?: return
+        show(fresh, announceEntry?.let { old -> entries.firstOrNull { it.id == old.id } ?: old })
+    }
+
+    private fun show(main: ControlEntry, announce: ControlEntry?) {
+        entry = main
+        announceEntry = announce
+        level = snap(main.volume?.level ?: 0)
+        views.volumeMainSlider.value = level.toFloat()
+        views.volumeAnnounceSlider.value = snap(announce?.volume?.level ?: 0).toFloat()
+        showMute()
         showMainValue()
-        syncMute()
+        showAnnouncePercent(views.volumeAnnounceSlider.value)
+    }
+
+    private fun setupMain() {
         views.volumeMainSlider.addOnChangeListener { _, value, fromUser ->
             if (fromUser) showMainPercent(value)
         }
-        views.volumeMainSlider.onRelease { sendLevel(entry, it) }
-        views.volumeMute.setOnClickListener { toggleMute() }
+        touch.bind(views.volumeMainSlider) { onLevel(entry, it.roundToInt()) }
+        views.volumeMute.setOnClickListener { onMuted(entry, !muted) }
     }
 
     private fun setupAnnounce() {
         views.volumeAnnounceGroup.setVisible(announceEntry != null)
-        announceEntry ?: return
-        views.volumeAnnounceSlider.value = announceLevel.coerceIn(0, 100).toFloat()
-        views.volumeAnnounceValue.text = percent(announceLevel)
         views.volumeAnnounceSlider.addOnChangeListener { _, value, _ -> showAnnouncePercent(value) }
-        views.volumeAnnounceSlider.onRelease { sendLevel(announceEntry, it) }
+        touch.bind(views.volumeAnnounceSlider) { value -> announceEntry?.let { onLevel(it, value.roundToInt()) } }
     }
 
-    private fun sendLevel(target: ControlEntry, value: Float) {
-        val next = value.roundToInt().coerceIn(0, 100)
-        onLevel(target, next)
-    }
-
-    private fun toggleMute() {
-        muted = !muted
-        onMuted(entry, muted)
-        syncMute()
-    }
-
-    private fun syncMute() {
-        views.volumeMute.setImageResource(
-            if (muted) R.drawable.control_ic_volume_off else R.drawable.control_ic_volume_up,
-        )
+    private fun showMute() {
+        views.volumeMute.setImageResource(if (muted) R.drawable.control_ic_volume_off else R.drawable.control_ic_volume_up)
         views.volumeMute.contentDescription = views.root.context.getString(
             if (muted) R.string.control_volume_unmute else R.string.control_volume_mute,
         )
-        showMainValue()
     }
 
     private fun showMainValue() {
@@ -106,23 +109,16 @@ internal class VolumeSheet(
     }
 
     private fun applyHardwareStep(step: Int) {
-        level = (level + step).coerceIn(0, 100)
+        level = (level + step).coerceIn(0, MAX)
         views.volumeMainSlider.value = level.toFloat()
         showMainValue()
-        onLevel(entry, level)
-    }
-
-    private fun Slider.onRelease(action: (Float) -> Unit) {
-        addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
-            override fun onStartTrackingTouch(slider: Slider) = Unit
-
-            override fun onStopTrackingTouch(slider: Slider) = action(slider.value)
-        })
+        keys.schedule()
     }
 
     private companion object {
         const val STEP = 5
+        const val MAX = 100
 
-        fun snap(value: Int): Int = (value / STEP.toDouble()).roundToInt().coerceIn(0, 20) * STEP
+        fun snap(value: Int): Int = (value / STEP.toDouble()).roundToInt().coerceIn(0, MAX / STEP) * STEP
     }
 }

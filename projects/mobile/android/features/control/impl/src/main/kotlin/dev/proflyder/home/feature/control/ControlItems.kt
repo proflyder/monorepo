@@ -19,10 +19,6 @@ internal sealed interface ControlItem {
         override val key: String get() = "header:$section"
     }
 
-    data class Scenario(val entry: ControlEntry, val busy: Boolean) : ControlItem {
-        override val key: String get() = "entry:${entry.id}"
-    }
-
     data class Device(val entry: ControlEntry, val busy: Boolean, val statesKnown: Boolean) : ControlItem {
         override val key: String get() = "entry:${entry.id}"
     }
@@ -32,7 +28,6 @@ internal sealed interface ControlItem {
         val title: String,
         val primary: List<Row>,
         val settings: List<Row>,
-        val actions: List<Row> = emptyList(),
         val expanded: Boolean,
         val statesKnown: Boolean,
         val mainId: String? = null,
@@ -308,7 +303,6 @@ internal object ControlItems {
                         ControlItem.DeviceGroup.Row(entry, it.id in pending)
                     },
                     settings = settings.map { ControlItem.DeviceGroup.Row(it, it.id in pending) },
-                    actions = emptyList(),
                     expanded = deviceId in expandedDevices,
                     statesKnown = statesOk,
                     mainId = mainId,

@@ -7,19 +7,19 @@ import dev.proflyder.home.core.model.WallTime
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class AlarmCardModeTest {
+class AlarmPhaseTest {
     private val now = 1_800_000_000L
 
     @Test
     fun idleAlarmHasNoActions() {
-        assertEquals(AlarmCardMode.IDLE, alarmCardMode(alarm(), now))
+        assertEquals(AlarmPhase.IDLE, alarmPhase(alarm(), now))
     }
 
     @Test
     fun liveOccurrenceHasActions() {
         assertEquals(
-            AlarmCardMode.ACTIVE,
-            alarmCardMode(
+            AlarmPhase.RINGING,
+            alarmPhase(
                 alarm(activeOccurrence = now, activeUntil = now + 60),
                 now,
             ),
@@ -29,8 +29,8 @@ class AlarmCardModeTest {
     @Test
     fun expiredOccurrenceReturnsToIdle() {
         assertEquals(
-            AlarmCardMode.IDLE,
-            alarmCardMode(
+            AlarmPhase.IDLE,
+            alarmPhase(
                 alarm(activeOccurrence = now, activeUntil = now - 1),
                 now,
             ),
@@ -38,18 +38,18 @@ class AlarmCardModeTest {
     }
 
     @Test
-    fun snoozedAlarmKeepsActions() {
-        assertEquals(
-            AlarmCardMode.ACTIVE,
-            alarmCardMode(alarm(snoozeUntil = now + 300), now),
-        )
+    fun aSnoozeWinsOverTheRingWindowTheServerMovesPastIt() {
+        val snoozed = alarm(activeOccurrence = now - 60, activeUntil = now + 900, snoozeUntil = now + 300)
+        assertEquals(AlarmPhase.SNOOZED, alarmPhase(snoozed, now))
+        assertEquals(AlarmPhase.RINGING, alarmPhase(snoozed, now + 300))
+        assertEquals(AlarmPhase.IDLE, alarmPhase(snoozed, now + 900))
     }
 
     @Test
     fun openEndedOccurrenceHasActions() {
         assertEquals(
-            AlarmCardMode.ACTIVE,
-            alarmCardMode(alarm(activeOccurrence = now, activeUntil = 0), now),
+            AlarmPhase.RINGING,
+            alarmPhase(alarm(activeOccurrence = now, activeUntil = 0), now),
         )
     }
 

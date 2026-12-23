@@ -124,11 +124,7 @@ internal class AlarmAdapter(
             }
             if (AlarmAspect.ENABLED in aspects) renderEnabled(item, animate = true)
             if (AlarmAspect.SELECTION in aspects) renderSelection(item)
-            if (AlarmAspect.CLOCK in aspects) renderSummary(item)
-        }
-
-        private fun renderSummary(item: AlarmRow) {
-            binding.alarmSummary.text = AlarmFormat.summary(binding.root.context, item.alarm, wallSeconds())
+            if (AlarmAspect.CLOCK in aspects) bindAlarmClock(binding, item.alarm, wallSeconds(), !item.selectionMode)
         }
 
         private fun renderEnabled(item: AlarmRow, animate: Boolean) {

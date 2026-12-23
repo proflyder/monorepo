@@ -27,9 +27,12 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   list per instance; the same pill tabs on the assistant panel overview),
   shown only with more than one instance. The choice lives in
   `SelectedAssistant`, survives restarts (`AssistantSelectionStore`, DataStore)
-  and an OkHttp interceptor sends it as `X-Assistant-Instance` on `/v1/chat/*`
-  and `/v1/assistant/*`. The sessions repository caches one snapshot per
-  instance; a page loads when its instance becomes selected.
+  and an OkHttp interceptor sends it as `X-Assistant-Instance` on
+  `/v1/assistant/*` and on requests that name no instance. The sessions
+  repository caches one snapshot per instance; a page loads when its instance
+  becomes selected. An open conversation keeps the instance it was opened from:
+  its route, event stream and outbox are keyed by instance and session,
+  so switching the pills never redirects a message.
 - Chat list pull-to-refresh: the spinner follows an explicit `refreshing`
   state that clears when the refresh job completes for any reason (success,
   failure, exception, cancellation); a failed pull shows a snackbar.
@@ -444,11 +447,11 @@ downloaded track library: music is the station's player, streamed state only.
 | Internal intent token | `home_internal_intent` SharedPreferences | none | no | no | regenerated |
 | VPN settings (route, auto-connect, on open, auth mode) | DataStore | none | yes | yes | restored |
 | Appearance, assistant instance, favorites, control filter | DataStore | none | yes | yes | restored |
-| Unsent chat messages (`chat_outbox_*`) | DataStore | none | yes | yes | restored and resent |
+| Unsent chat messages (`chat_outbox/<instance>/<session>`; older `chat_outbox*` keys move to the default instance) | DataStore | none | yes | yes | restored and resent |
 | Device id `push_device_id` | DataStore | none | yes | yes | same device on the server |
 | FCM token and registration bookkeeping | DataStore `push_*` | none | in the file | no | FCM issues a new token, the app registers again |
 | Update check time | DataStore | none | in the file | no | checks again |
-| Chat media | `files/chat-media` | none | no | no | downloaded again on demand; unsent local voice files are lost |
+| Chat media | `files/chat-media` for unsent files, `cache/chat-media` (64 MiB) for downloads | none | no | no | downloaded again on demand; unsent photos, files and voice are lost |
 | Launcher icon alias | PackageManager component state | none | no | no | default icon until the theme is reapplied |
 
 Auto Backup (`allowBackup`, `restoreAnyVersion`, `backup_rules.xml` for API
@@ -795,6 +798,8 @@ badges are selectors in `render`.
   contract live in that feature's api (`UpcomingAlarmsSection :
   ScreenSectionKey`), the fragment is contributed as `ScreenSection` from impl.
   The home screen shows the alarms section next to the control ViewModel.
+  `refreshSections()` passes the host's pull-to-refresh to
+  `SectionFragment.onHostRefresh`.
 - Flow ViewModels: a fragment that is a `FlowMember` gets `by
   flowViewModel()` — one instance for every screen and sheet of the flow, kept
   while any of them is alive (also on the back stack) and cleared when the
@@ -832,7 +837,14 @@ badges are selectors in `render`.
 - Editors share `EditorDraftSession`: draft, the create idempotency key bound
   to the endpoint, and a completion that survives process death, in
   `SavedStateHandle`. A request that may have reached the server is retried
-  with the same key.
+  with the same key. When an alarm or reminder changed on the server meanwhile,
+  the editor takes the new revision, keeps the user's fields and asks to save
+  again.
+- A polled screen separates `refreshing` (asked by the user) from `loading`:
+  only the former drives the spinner and the failure notice.
+- A device command that the server queued but nobody executed is reported:
+  when the expected state expires, control reads the catalogue once more and
+  says that the device did not respond if nothing changed.
 - Navigation is typed: a destination owns its route and `RouteCodec`, the
   router passes Parcelable `RouteArgs`, a ViewModel emits `OpenRoute`.
   Deep links (push, notification history) go through `NotificationTargets`,
@@ -1046,7 +1058,8 @@ light the badge with old history.
 The history row and the system notification share `NotificationTargets`
 (`core/navigation`): the stored `deepLink` is normalized (`home://` optional)
 and resolved through `FeatureRegistry`. `chat/session/<session>/message/<id>` opens that
-conversation with the message focused (legacy `chat/message/<id>` maps to
+conversation with the message focused, `?instance=<id>` selects the assistant
+instance (legacy `chat/message/<id>` maps to
 `home-app`), `alarms`/`timers`/`reminders` and `time/<section>` select
 the Time tab on that section, and `secrets`/`secrets/path/<path>` open System →
 Secrets; the gateway writes the audited path into the deep link. The target is

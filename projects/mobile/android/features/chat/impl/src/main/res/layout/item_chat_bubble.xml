@@ -67,14 +67,11 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <ImageView
-                android:id="@+id/chat_image"
+            <LinearLayout
+                android:id="@+id/chat_images"
                 android:layout_width="match_parent"
-                android:layout_height="200dp"
-                android:layout_marginBottom="4dp"
-                android:background="@android:color/transparent"
-                android:contentDescription="@string/chat_open_image"
-                android:scaleType="centerCrop"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
                 android:visibility="gone" />
 
             <LinearLayout
@@ -112,28 +109,11 @@
             </LinearLayout>
 
             <LinearLayout
-                android:id="@+id/chat_file"
-                tools:ignore="UseCompoundDrawables"
+                android:id="@+id/chat_files"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:visibility="gone">
-
-                <ImageView
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/chat_ic_file" />
-
-                <TextView
-                    android:id="@+id/chat_file_name"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:maxLines="2"
-                    android:textAppearance="?attr/textAppearanceBodyMedium" />
-            </LinearLayout>
+                android:orientation="vertical"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/chat_transcript"

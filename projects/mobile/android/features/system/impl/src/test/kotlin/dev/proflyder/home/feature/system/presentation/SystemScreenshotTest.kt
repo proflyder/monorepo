@@ -12,6 +12,7 @@ import org.robolectric.RuntimeEnvironment
 import com.google.android.material.color.MaterialColors
 import dev.proflyder.home.core.model.SystemSnapshot
 import dev.proflyder.home.feature.system.SystemFixtures
+import dev.proflyder.home.feature.system.SystemState
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -61,7 +62,7 @@ class SystemScreenshotTest {
     private fun health(snapshot: SystemSnapshot): (SystemRows) -> List<SystemRow> = { it.health(snapshot) }
 
     private fun overview(snapshot: SystemSnapshot): (SystemRows) -> List<SystemRow> =
-        { it.overview(snapshot, SystemLinks(access = true, secrets = true)) }
+        { it.overview(SystemState(loading = false, snapshot = snapshot), SystemLinks(access = true, secrets = true)) }
 
     @Test
     fun overviewTab() {
@@ -93,6 +94,12 @@ class SystemScreenshotTest {
     fun healthWithoutSources() {
         val list = render("system-health-no-data", health(SystemFixtures.empty))
         assertEquals(5, list.adapter?.itemCount)
+    }
+
+    @Test
+    fun healthWithoutTheCluster() {
+        val list = render("system-health-partial", health(SystemFixtures.snapshot.copy(cluster = null)))
+        assertEquals(7, list.adapter?.itemCount)
     }
 
     @Test

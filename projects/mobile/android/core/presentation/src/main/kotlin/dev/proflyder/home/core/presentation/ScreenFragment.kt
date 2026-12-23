@@ -77,12 +77,17 @@ abstract class ScreenFragment<VB : ViewBinding, S : Any, I : Any, E : Any>(
         val fragment = requireContext().screenSections().create(key) ?: return
         childFragmentManager.beginTransaction().replace(slot, fragment, key.id).commit()
     }
+
+    protected fun refreshSections() =
+        childFragmentManager.fragments.filterIsInstance<SectionFragment<*, *, *, *>>().forEach { it.onHostRefresh() }
 }
 
 abstract class SectionFragment<VB : ViewBinding, S : Any, I : Any, E : Any>(
     inflateBinding: (LayoutInflater, ViewGroup?, Boolean) -> VB,
 ) : StateFragment<VB, S, I, E>(inflateBinding) {
     final override val ownsWindowInsets: Boolean = false
+
+    open fun onHostRefresh() = Unit
 }
 
 inline fun <reified VM : ViewModel> Fragment.screenViewModel(): Lazy<VM> =

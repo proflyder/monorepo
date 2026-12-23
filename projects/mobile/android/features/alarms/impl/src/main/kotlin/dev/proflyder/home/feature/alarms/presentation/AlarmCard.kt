@@ -6,15 +6,13 @@ import dev.proflyder.home.core.ui.setVisible
 import dev.proflyder.home.feature.alarms.impl.R
 import dev.proflyder.home.feature.alarms.impl.databinding.ItemAlarmBinding
 
-internal enum class AlarmCardMode { IDLE, ACTIVE }
+internal enum class AlarmPhase { IDLE, RINGING, SNOOZED }
 
-internal fun isAlarmRinging(schedule: Schedule, nowUnix: Long): Boolean =
-    schedule.activeOccurrenceUnix > 0 &&
-        (schedule.activeUntilUnix <= 0 || schedule.activeUntilUnix > nowUnix)
-
-internal fun alarmCardMode(schedule: Schedule, nowUnix: Long): AlarmCardMode = when {
-    schedule.isSnoozed || isAlarmRinging(schedule, nowUnix) -> AlarmCardMode.ACTIVE
-    else -> AlarmCardMode.IDLE
+internal fun alarmPhase(schedule: Schedule, nowUnix: Long): AlarmPhase = when {
+    schedule.snoozeUntilUnix > nowUnix -> AlarmPhase.SNOOZED
+    schedule.activeOccurrenceUnix <= 0 -> AlarmPhase.IDLE
+    schedule.activeUntilUnix <= 0 || schedule.activeUntilUnix > nowUnix -> AlarmPhase.RINGING
+    else -> AlarmPhase.IDLE
 }
 
 internal data class AlarmSelectionActions(
@@ -43,14 +41,16 @@ internal fun bindAlarmCard(
 ) {
     binding.alarmTime.text = AlarmFormat.time(schedule)
     binding.alarmLabel.text = schedule.label.ifBlank { context.getString(R.string.alarms_label_default) }
-    binding.alarmSummary.text = AlarmFormat.summary(context, schedule, nowUnix)
     binding.alarmEnabled.setVisible(actionsAllowed)
     binding.alarmDelete.setVisible(actionsAllowed)
     binding.alarmSelectionIndicator.setVisible(!actionsAllowed)
     binding.alarmSelectionCheck.setImageResource(
         if (selected) R.drawable.alarms_ic_selection_on else R.drawable.alarms_ic_selection_off,
     )
-    binding.alarmActions.setVisible(
-        actionsAllowed && alarmCardMode(schedule, nowUnix) == AlarmCardMode.ACTIVE,
-    )
+    bindAlarmClock(binding, schedule, nowUnix, actionsAllowed)
+}
+
+internal fun bindAlarmClock(binding: ItemAlarmBinding, schedule: Schedule, nowUnix: Long, actionsAllowed: Boolean) {
+    binding.alarmSummary.text = AlarmFormat.summary(binding.root.context, schedule, nowUnix)
+    binding.alarmActions.setVisible(actionsAllowed && alarmPhase(schedule, nowUnix) != AlarmPhase.IDLE)
 }

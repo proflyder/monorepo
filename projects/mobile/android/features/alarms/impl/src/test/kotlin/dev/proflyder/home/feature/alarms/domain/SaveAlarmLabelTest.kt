@@ -13,11 +13,13 @@ import dev.proflyder.home.feature.alarms.data.AlarmRemote
 import dev.proflyder.home.feature.alarms.data.StoreAlarmRepository
 import dev.proflyder.home.feature.alarms.presentation.testLifetime
 import kotlinx.coroutines.runBlocking
+import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SaveAlarmLabelTest {
     private val defaultLabel = "Будильник"
+    private val now = LocalDateTime.of(2026, 11, 8, 14, 20)
 
     private fun draft(label: String) = AlarmDraft(
         label = label,
@@ -50,8 +52,8 @@ class SaveAlarmLabelTest {
     @Test
     fun emptyAndWhitespaceLabelsAreSentWithTheDefault() = runBlocking {
         val repository = RecordingRemote()
-        repository.saving()(null, draft(""), "k", defaultLabel)
-        repository.saving()(existing(), draft("   "), "", defaultLabel)
+        repository.saving()(null, draft(""), "k", defaultLabel, now)
+        repository.saving()(existing(), draft("   "), "", defaultLabel, now)
         assertEquals(listOf("Будильник"), repository.created)
         assertEquals(listOf("Будильник"), repository.updated)
     }
@@ -59,8 +61,8 @@ class SaveAlarmLabelTest {
     @Test
     fun typedLabelIsSentUnchangedOnCreateAndUpdate() = runBlocking {
         val repository = RecordingRemote()
-        repository.saving()(null, draft("Gym"), "k", defaultLabel)
-        repository.saving()(existing(), draft("Gym"), "", defaultLabel)
+        repository.saving()(null, draft("Gym"), "k", defaultLabel, now)
+        repository.saving()(existing(), draft("Gym"), "", defaultLabel, now)
         assertEquals(listOf("Gym"), repository.created)
         assertEquals(listOf("Gym"), repository.updated)
     }

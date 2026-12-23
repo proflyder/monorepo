@@ -3,6 +3,7 @@ package dev.proflyder.home.feature.alarms.presentation
 import dev.proflyder.home.core.presentation.bindSwitch
 import dev.proflyder.home.core.presentation.bindText
 import android.os.Bundle
+import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.model.RepeatKind
 import dev.proflyder.home.core.presentation.RouteNotice
 import dev.proflyder.home.core.navigation.destination
@@ -21,6 +22,7 @@ import dev.proflyder.home.core.ui.showDatePicker
 import dev.proflyder.home.core.ui.showTimePicker
 import dev.proflyder.home.core.ui.userMessage
 import dev.proflyder.home.feature.alarms.ALARM_QUICK_OFFSETS_MINUTES
+import dev.proflyder.home.feature.alarms.impl.R
 import dev.proflyder.home.feature.alarms.impl.databinding.FragmentAlarmEditorBinding
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -58,6 +60,7 @@ internal class AlarmEditorFragment :
         render(AlarmEditorUiState::onceDate, ::renderDate)
         render(AlarmEditorUiState::editing) { binding.alarmEditorDelete.setVisible(it) }
         render(AlarmEditorUiState::status, ::renderStatus)
+        render({ it.status.error to it.conflict }) { (failure, conflict) -> renderError(failure, conflict) }
     }
 
     private fun bindClicks(binding: FragmentAlarmEditorBinding) {
@@ -96,8 +99,11 @@ internal class AlarmEditorFragment :
         alarmEditorSave.isEnabled = status.idle
         alarmEditorDelete.isEnabled = status.idle
         alarmEditorProgress.setVisible(status.busy)
-        alarmEditorError.setVisible(status.error != null)
-        alarmEditorError.text = status.error?.userMessage(requireContext())
+    }
+
+    private fun renderError(failure: RemoteFailure?, conflict: Boolean) = with(binding) {
+        alarmEditorError.setVisible(failure != null)
+        alarmEditorError.text = if (conflict) getString(R.string.alarms_editor_conflict) else failure?.userMessage(requireContext())
     }
 
     override fun onEvent(event: AlarmEditorEvent) {

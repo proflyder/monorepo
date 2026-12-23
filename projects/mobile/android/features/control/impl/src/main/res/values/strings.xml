@@ -14,6 +14,7 @@
     <string name="control_empty">Nothing to control yet. Home Assistant exposes no lights, switches or scenes to the app.</string>
     <string name="control_not_configured">Set the home control address in Connection to see your scenarios and devices.</string>
     <string name="control_states_unknown">Home Assistant is not reachable, so device states are unknown.</string>
+    <string name="control_no_response">%1$s did not respond</string>
     <string name="control_scenario_queued">Sent: %1$s</string>
     <string name="control_state_on">On</string>
     <string name="control_state_off">Off</string>
