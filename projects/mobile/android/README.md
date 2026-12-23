@@ -28,7 +28,9 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   shown only with more than one instance. The choice lives in
   `SelectedAssistant`, survives restarts (`AssistantSelectionStore`, DataStore)
   and an OkHttp interceptor sends it as `X-Assistant-Instance` on `/v1/chat/*`
-  and `/v1/assistant/*`. The sessions repository caches one snapshot per
+  and `/v1/assistant/*`. A caller that belongs to one instance whatever is
+  selected takes its `ChatClient` from `ChatClients.forInstance(id)`; an explicit
+  instance on a request always wins over the selection. The sessions repository caches one snapshot per
   instance; a page loads when its instance becomes selected.
 - Chat list pull-to-refresh: the spinner follows an explicit `refreshing`
   state that clears when the refresh job completes for any reason (success,
@@ -39,7 +41,9 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
 - Access follows the token: the app reads `GET /v1/me` on start, when the
   bearer token changes, on the Access screen's pull-to-refresh, after a
   `SyncSignal.Stale` foreground return (the 5-minute staleness window) and at
-  most once per 3 seconds after a `403 module_forbidden`. It hides tabs,
+  most once per 3 seconds after a `403 module_forbidden`, and when the server
+  address changes. While nothing is known yet, a transient failure is retried
+  with a growing delay (up to 30 s) in the foreground. It hides tabs,
   settings rows, quick tiles, toolbar actions and the action menu whose module
   the token lacks. Besides the HTTP body `{"error":"module_forbidden"}` that
   refresh also accepts the Connect `home.v1.ModuleForbidden` detail, and the
@@ -72,8 +76,12 @@ a typed router. Device acceptance and open work: [STATE](../../../docs/STATE.md)
   and re-bind/revoke are explicit. A tapped value re-masks after 30 s; copying
   goes through the shared `core/ui` `SensitiveClipboard` (also used for a newly
   created access token), which marks the clip sensitive and clears it after
-  30 s. `SensitiveClipboard.forProcess` runs the clear on the process
-  lifecycle scope, so leaving or recreating the screen does not cancel it. Every secrets screen
+  30 s, or when the app next comes to the foreground if the phone slept through
+  that moment. `SensitiveClipboard.forProcess` runs the clear on the process
+  lifecycle scope, so leaving or recreating the screen does not cancel it.
+  Android hides the clipboard from an app without focus, so when the clip
+  cannot be read it is cleared anyway: something the user copied elsewhere in
+  those 30 s may go with it. A clip that is readable and different is kept. Every secrets screen
   sets `FLAG_SECURE`, secrets notifications use `VISIBILITY_SECRET` so paths
   stay off the lock screen, the client is excluded from network inspection and
   values are never cached on disk.
@@ -668,7 +676,8 @@ badges are selectors in `render`.
 - Features and `app` depend on `core/network/api`; `app` links
   `core/network/impl` so Metro sees its contributions. `HomeHttp` is the only
   Retrofit/OkHttp factory: redirects off (a bearer never follows a
-  `Location`), only `@Idempotent` calls are retried, streams (chat SSE,
+  `Location`), only `@Idempotent` calls are retried (OkHttp's own connection retry is off,
+  because it would repeat a command the server has already read), streams (chat SSE,
   intercom `Watch`) have no read timeout and no inspection interceptors.
   A DNS or connection-establishment failure is retried for about 2 s
   (three attempts) before it becomes `RemoteFailure.Offline`, so a lookup that
@@ -785,6 +794,11 @@ badges are selectors in `render`.
   `OptionsResult`/`WheelResult` keys. `AppEventBus` carries only signals
   between features that share no repository; "data changed" events are not
   used.
+- Time and date pickers: a screen creates a `TimePickerHost` or
+  `DatePickerHost` (`core/ui`) in `onScreenCreate` with its own tag. The host
+  finds a picker the fragment manager restored after a recreation and listens
+  to it again; a picker opened with the one-shot `showTimePicker` /
+  `showDatePicker` loses its result there.
 - Scenario form dialogs edit a form that is part of the editor state (draft,
   validation, process death), so they share the host editor's ViewModel through
   `hostScreenViewModels()` instead of returning a result.
@@ -820,7 +834,8 @@ badges are selectors in `render`.
   mutation goes through the repository and updates the store from the server
   answer (`commit`); toggles and deletes are `optimistic` and roll back on
   failure; a background sync merges and keeps local writes made while it was in
-  flight. Lists, editors and the home screen subscribe to the store; an editor
+  flight. A refresh requested during a running fetch (store or paged list) is
+  remembered and runs once more when that fetch ends. Lists, editors and the home screen subscribe to the store; an editor
   closes itself when its entity disappears. `LatestLauncher` makes the last
   request win.
 - Long server lists use the reusable paging stack; see `Paged lists` below.

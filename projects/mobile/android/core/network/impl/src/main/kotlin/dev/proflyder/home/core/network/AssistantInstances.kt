@@ -16,7 +16,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import okhttp3.Call
 import okhttp3.Interceptor
+import okhttp3.Request
 import okhttp3.Response
 import retrofit2.http.GET
 
@@ -104,11 +106,17 @@ class LiveAssistantSwitch(
     }
 }
 
+internal fun Request.forInstance(id: String?): Request =
+    id?.let { newBuilder().header(AssistantInstanceInterceptor.HEADER, it).build() } ?: this
+
+internal fun Call.Factory.forInstance(id: String?): Call.Factory =
+    if (id == null) this else Call.Factory { request -> newCall(request.forInstance(id)) }
+
 internal class AssistantInstanceInterceptor(private val selected: () -> String?) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val id = selected()?.takeIf { request.url.encodedPath.isAssistantPath() }
-        return chain.proceed(id?.let { request.newBuilder().header(HEADER, it).build() } ?: request)
+        if (request.header(HEADER) != null || !request.url.encodedPath.isAssistantPath()) return chain.proceed(request)
+        return chain.proceed(request.forInstance(selected()))
     }
 
     private fun String.isAssistantPath(): Boolean = ASSISTANT_PATHS.any(::startsWith)

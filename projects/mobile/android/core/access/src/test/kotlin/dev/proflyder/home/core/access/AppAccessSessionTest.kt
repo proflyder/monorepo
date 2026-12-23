@@ -4,6 +4,8 @@ import dev.proflyder.home.core.config.ConnectionConfig
 import dev.proflyder.home.core.config.ConnectionSettingsStore
 import dev.proflyder.home.core.config.TokenStatus
 import dev.proflyder.home.core.data.SyncSignal
+import dev.proflyder.home.core.endpoint.EndpointParseResult
+import dev.proflyder.home.core.endpoint.ServerEndpoint
 import dev.proflyder.home.core.model.AccessToken
 import dev.proflyder.home.core.model.AppAccess
 import dev.proflyder.home.core.model.AppModule
@@ -12,6 +14,8 @@ import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import dev.proflyder.home.core.network.AccessApi
 import dev.proflyder.home.core.runtime.AppActivation
+import dev.proflyder.home.core.runtime.AppForeground
+import dev.proflyder.home.core.runtime.ForegroundState
 import dev.proflyder.home.core.testing.FakeClock
 import dev.proflyder.home.core.testing.FakeSyncSignals
 import kotlinx.coroutines.CompletableDeferred
@@ -21,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -39,6 +44,10 @@ class AppAccessSessionTest {
 
         fun setToken(token: String?) {
             mutable.value = mutable.value.copy(bearerToken = token)
+        }
+
+        fun setEndpoint(url: String) {
+            mutable.value = mutable.value.copy(endpoint = (ServerEndpoint.parse(url) as EndpointParseResult.Valid).endpoint)
         }
     }
 
@@ -89,7 +98,12 @@ class AppAccessSessionTest {
         clock: FakeClock,
         scope: kotlinx.coroutines.CoroutineScope,
         activation: AppActivation = FakeActivation(),
-    ): AppAccessSession = AppAccessSession(api, settings, signals, activation, clock, scope)
+        foreground: AppForeground = FakeForeground(true),
+    ): AppAccessSession = AppAccessSession(api, settings, signals, activation, foreground, clock, scope)
+
+    private class FakeForeground(foreground: Boolean) : AppForeground {
+        override val state = MutableStateFlow(ForegroundState(foreground, 0))
+    }
 
     private class FakeActivation(active: Boolean = true) : AppActivation {
         override val active = MutableStateFlow(active)
@@ -158,6 +172,50 @@ class AppAccessSessionTest {
         val fresh = session(FakeApi(), FakeSettings(null), FakeSyncSignals(), FakeClock(), backgroundScope)
         assertEquals(AppAccessState.Unknown, fresh.state.value)
         assertTrue(fresh.state.value.allows(AppModule.ADMIN))
+    }
+
+    @Test
+    fun aFailedFirstMeIsRetriedInForegroundUntilItSucceeds() = runTest(UnconfinedTestDispatcher()) {
+        val api = FakeApi()
+        val foreground = FakeForeground(false)
+        val session = session(
+            api, FakeSettings("owner-token"), FakeSyncSignals(), FakeClock(), backgroundScope, foreground = foreground,
+        )
+        repeat(2) { api.results.add(Outcome.Failure(RemoteFailure.Offline("down"))) }
+
+        session.start()
+        advanceTimeBy(60_000)
+        assertEquals(1, api.calls)
+
+        foreground.state.value = ForegroundState(true, 0)
+        assertEquals(2, api.calls)
+        assertEquals(AppAccessState.Unknown, session.state.value)
+
+        advanceTimeBy(60_000)
+        assertEquals(3, api.calls)
+        assertEquals(FakeApi.access, (session.state.value as AppAccessState.Ready).access)
+    }
+
+    @Test
+    fun aRejectedTokenIsNotRetried() = runTest(UnconfinedTestDispatcher()) {
+        val api = FakeApi().apply { next = Outcome.Failure(RemoteFailure.Unauthorized) }
+        session(api, FakeSettings("bad"), FakeSyncSignals(), FakeClock(), backgroundScope).start()
+        advanceTimeBy(120_000)
+        assertEquals(1, api.calls)
+    }
+
+    @Test
+    fun anEndpointThatArrivesLaterLoadsMeAtOnce() = runTest(UnconfinedTestDispatcher()) {
+        val api = FakeApi()
+        val settings = FakeSettings("owner-token")
+        val session = session(api, settings, FakeSyncSignals(), FakeClock(), backgroundScope)
+        api.results.add(Outcome.Failure(RemoteFailure.NotConfigured))
+
+        session.start()
+        assertEquals(AppAccessState.Unknown, session.state.value)
+
+        settings.setEndpoint("https://home.example.test")
+        assertEquals(FakeApi.access, (session.state.value as AppAccessState.Ready).access)
     }
 
     @Test

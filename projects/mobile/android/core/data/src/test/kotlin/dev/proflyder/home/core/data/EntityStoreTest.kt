@@ -95,6 +95,26 @@ class EntityStoreTest {
     }
 
     @Test
+    fun aRefreshRequestedDuringASyncFetchesTheNewerState() = runTest {
+        var fetches = 0
+        val first = CompletableDeferred<Unit>()
+        suspend fun fetch(): Outcome<List<Item>> {
+            val seen = remote
+            fetches += 1
+            if (fetches == 1) first.await()
+            return Outcome.Success(seen)
+        }
+        val store = EntityStore(scope = TestScope(UnconfinedTestDispatcher(testScheduler)), keyOf = Item::id, fetch = ::fetch)
+        store.refresh(RefreshMode.SOFT)
+        remote = listOf(Item("new", 1))
+        store.refresh(RefreshMode.SOFT)
+        store.refresh(RefreshMode.SOFT)
+        first.complete(Unit)
+        assertEquals(listOf("new"), store.items.value.map { it.id })
+        assertEquals(2, fetches)
+    }
+
+    @Test
     fun observeEmitsOneEntity() = runTest {
         val store = store()
         store.replaceAll(remote)

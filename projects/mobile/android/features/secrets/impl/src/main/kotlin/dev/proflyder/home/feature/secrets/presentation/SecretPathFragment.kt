@@ -24,9 +24,8 @@ import dev.proflyder.home.feature.secrets.impl.databinding.DialogSecretStepupBin
 import dev.proflyder.home.feature.secrets.impl.databinding.FragmentSecretPathBinding
 import java.time.Instant
 import java.util.Date
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 
 internal class SecretPathFragment :
     SecretsScreenFragment<FragmentSecretPathBinding, SecretPathUiState, SecretPathIntent, SecretPathEvent>(
@@ -60,7 +59,6 @@ internal class SecretPathFragment :
     private var activeConfirm: SecretAction? = null
     private var stepUpBinding: DialogSecretStepupBinding? = null
     private var editBinding: DialogSecretEditBinding? = null
-    private var notice: Job? = null
 
     override fun onScreenCreate(savedInstanceState: Bundle?) {
         super.onScreenCreate(savedInstanceState)
@@ -77,6 +75,9 @@ internal class SecretPathFragment :
         render(::rows) { rows -> adapter.submitList(rows) }
         render({ it.dialog }) { dialog -> renderDialog(dialog) }
         render(::status, ::renderStatus)
+        clipboard.cleared
+            .onEach { showMessage(R.string.secrets_copied_cleared) }
+            .launchIn(viewLifecycleOwner.lifecycleScope)
     }
 
     private fun rows(state: SecretPathUiState): List<SecretPathRow> {
@@ -261,11 +262,6 @@ internal class SecretPathFragment :
 
     private fun copy(value: String) {
         clipboard.copy(value)
-        notice?.cancel()
-        notice = lifecycleScope.launch {
-            delay(CLIPBOARD_NOTICE_MILLIS)
-            showMessage(R.string.secrets_copied_cleared)
-        }
         showMessage(R.string.secrets_copied)
     }
 
@@ -284,14 +280,9 @@ internal class SecretPathFragment :
     }
 
     override fun onDestroy() {
-        notice?.cancel()
         signer.cancel()
         dismissDialog()
         super.onDestroy()
-    }
-
-    private companion object {
-        const val CLIPBOARD_NOTICE_MILLIS = 30_000L
     }
 }
 

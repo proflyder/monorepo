@@ -53,9 +53,11 @@ internal data class UpdatedTokenDto(val access: AccessTokenDto = AccessTokenDto(
 internal data class RevokedTokenDto(val revoked: Boolean = false)
 
 internal interface AccessHttpApi {
+    @Idempotent
     @GET("v1/me")
     suspend fun me(): Outcome<MeDto>
 
+    @Idempotent
     @GET("v1/access/tokens")
     suspend fun tokens(): Outcome<AccessTokensDto>
 

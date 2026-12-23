@@ -4,6 +4,7 @@ import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.model.RemoteFailure
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 interface EntitySource<K : Any, V : Any> : Refreshable {
@@ -38,6 +40,7 @@ class EntityStore<K : Any, V : Any>(
     private val overlays = mutableListOf<Overlay<K, V>>()
     private val writes = WriteJournal<K>()
     private var syncing: Job? = null
+    private var refreshAgain = false
 
     private val mutableEntities = MutableStateFlow<Map<K, V>>(emptyMap())
     private val mutableItems = MutableStateFlow<List<V>>(emptyList())
@@ -48,10 +51,31 @@ class EntityStore<K : Any, V : Any>(
     override val load: StateFlow<ListLoadState> = mutableLoad.asStateFlow()
 
     override fun refresh(mode: RefreshMode) {
-        if (mode == RefreshMode.SOFT && syncing?.isActive == true) return
+        synchronized(lock) { refreshLocked(mode) }
+    }
+
+    private fun refreshLocked(mode: RefreshMode) {
+        val running = syncing?.isActive == true
+        refreshAgain = running && mode == RefreshMode.SOFT
+        if (refreshAgain) return
         mutableLoad.update { it.after(LoadStep.Started(mode)) }
         syncing?.cancel()
-        syncing = scope.launch { sync(writes.mark()) }
+        syncing = scope.launch { syncUntilCurrent() }
+    }
+
+    private suspend fun syncUntilCurrent() {
+        val job = currentCoroutineContext().job
+        do {
+            sync(synchronized(lock) { writes.mark() })
+        } while (synchronized(lock) { anotherRoundLocked(job) })
+    }
+
+    private fun anotherRoundLocked(job: Job): Boolean {
+        if (!job.isActive) return false
+        val again = refreshAgain
+        refreshAgain = false
+        if (!again) syncing = null
+        return again
     }
 
     fun upsert(value: V) = write { confirmed + (keyOf(value) to value) to listOf(keyOf(value)) }

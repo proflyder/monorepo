@@ -75,6 +75,26 @@ class ChatClientTest {
         "event: ${item.getValue("event").jsonPrimitive.content}\ndata: ${item.getValue("data")}\n\n"
 
     @Test
+    fun anInstanceClientOverridesTheSelectedAssistant() = runBlocking {
+        val selected = SelectedAssistant().apply { set("personal") }
+        val http = testHttp(
+            Store(ConnectionConfig(controlEndpoint = endpoint(), bearerToken = "tok-1")),
+            assistant = selected,
+        )
+        val work = HttpChatClients(http).forInstance("work")
+        server.enqueue(MockResponse().setBody(fixture("page")))
+        server.enqueue(MockResponse().setBody(sseFromFixture()))
+        server.enqueue(MockResponse().setBody(fixture("page")))
+
+        work.page("speaker", before = null, limit = 3)
+        work.events("speaker", 0).toList()
+        HttpChatClient(http).page("speaker", before = null, limit = 3)
+
+        val sent = List(3) { server.takeRequest().getHeader(AssistantInstanceInterceptor.HEADER) }
+        assertEquals(listOf("work", "work", "personal"), sent)
+    }
+
+    @Test
     fun pageMapsMessagesQuotesAndCursor() = runBlocking {
         server.enqueue(MockResponse().setBody(fixture("page")))
         val page = (client().page("home-app", before = null, limit = 3) as Outcome.Success).value

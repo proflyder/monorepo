@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -49,6 +50,18 @@ class PlayerClientTest {
 
     private fun fixture(name: String): String =
         checkNotNull(javaClass.getResource("/fixtures/player/$name.json")).readText()
+
+    @Test
+    fun aCommandIsSentOnceWhenTheReusedConnectionDies() = runBlocking {
+        val client = client()
+        server.enqueue(MockResponse().setBody("{}"))
+        client.send(PlayerCommand.Next)
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        server.enqueue(MockResponse().setBody("{}"))
+
+        assertTrue(client.send(PlayerCommand.Next) is Outcome.Failure)
+        assertEquals(2, server.requestCount)
+    }
 
     @Test
     fun stateMapsThePlayerAndAdvancesThePositionToServerTime() = runBlocking {
