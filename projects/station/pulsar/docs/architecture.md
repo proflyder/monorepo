@@ -437,12 +437,12 @@ unsaved until the next change or flush.
 - Up to 4 listeners; the real consumer is one — `ha-control` (`/v1/player/motion`). The relay breaks
   the stream after 4 s with no bytes (the station sends idle once a second), and the app does the same
   and reconnects.
-- Cost: `motion_bench` is 27 µs per step on an Apple M (0.27% of a core); the estimate for the
+- Cost: `pulsar --motion-bench` is 27 µs per step on an Apple M (0.27% of a core); the estimate for the
   station's Cortex-A53 is x10-15: 0.3-0.4 ms per step, 3-4% of one core, only while the Music screen is
   open. The spectrum bands add 0.45 µs per step on an Apple M (+1.8% to the analysis, within
-  `motion_bench` noise), and on the A53 ≈5-7 µs, that is ≈0.05-0.07% of a core: the FFT is not
-  repeated, only a pass over ~680 bins and 64 logarithms. To measure on the station without a separate
-  binary: `/data/pulsar/pulsar --motion-bench [seconds]` prints the time per step and the core share at
+  benchmark noise), and on the A53 ≈5-7 µs, that is ≈0.05-0.07% of a core: the FFT is not
+  repeated, only a pass over ~680 bins and 64 logarithms. To measure on the station:
+  `/data/pulsar/pulsar --motion-bench [seconds]` prints the time per step and the core share at
   the same nice.
 
 ### `pulsar-sendspin`

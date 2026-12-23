@@ -191,43 +191,6 @@ pub enum EntityKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EntityKindTag {
-    MediaPlayer,
-    Switch,
-    BinarySensor,
-    Sensor,
-    Number,
-    Light,
-    Event,
-    Button,
-    TextSensor,
-    Text,
-    Select,
-    Update,
-    Action,
-}
-
-impl EntityKind {
-    pub fn tag(self) -> EntityKindTag {
-        match self {
-            Self::MediaPlayer => EntityKindTag::MediaPlayer,
-            Self::Switch { .. } => EntityKindTag::Switch,
-            Self::BinarySensor { .. } => EntityKindTag::BinarySensor,
-            Self::Sensor { .. } => EntityKindTag::Sensor,
-            Self::Number { .. } => EntityKindTag::Number,
-            Self::Light => EntityKindTag::Light,
-            Self::Event { .. } => EntityKindTag::Event,
-            Self::Button { .. } => EntityKindTag::Button,
-            Self::TextSensor { .. } => EntityKindTag::TextSensor,
-            Self::Text { .. } => EntityKindTag::Text,
-            Self::Select { .. } => EntityKindTag::Select,
-            Self::Update => EntityKindTag::Update,
-            Self::Action { .. } => EntityKindTag::Action,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Capability {
     Always,
     Clock,
