@@ -24,13 +24,16 @@ Example configs: `config.example.yaml` (work instance, cli-stream) and
 The `Runner` trait (`src/runner.rs`) has `capabilities`, `start`, `resume`,
 `session`, `turn`, `cancel`, `commands`, `command`, `shutdown`. Invariants:
 
-- Exactly one terminal event per turn (`Completed` or `Failed{kind}`); the
-  sum of `TextDelta`s equals the final text. Failure kinds: `rate_limited`,
+- Exactly one terminal event per turn (`Completed` or `Failed{kind}`). The
+  final text is the last agent message. `TextDelta`s carry every message of the
+  turn, so with text before a tool call their sum is longer. Failure kinds: `rate_limited`,
   `auth`, `agent`, `crash`, `timeout`, `cancelled`, `protocol`. No automatic
   retries.
 - A second turn on the same session waits for the first one and for its CLI
   process to exit (up to `turn_timeout_ms` + `cancel_grace_ms`), then `Busy`.
 - `command` occupies the session like a turn.
+- `forget` drops what the runner keeps for a deleted session: the table entry
+  and the warm process. A session with a turn in flight goes when the turn ends.
 - `generation` supports rotation: a new session of the same conversation is
   `generation + 1`.
 - `TurnInput.quoted` (e.g. a Telegram alert) is rendered at the start of the
@@ -274,8 +277,12 @@ whole history. The shell keeps a continuation key (UUIDv5 of the history plus
 the last answer); a request with the same history continues the same session
 and warm process, and only the new message goes to the CLI. Otherwise a new
 session starts and prior messages go into the first turn as text. Completion
-sessions are listed with `source=api_server`. A turn error is returned as the
-answer text; the non-stream response also carries `agent_failure.kind`.
+sessions are listed with `source=api_server` and deleted after 30 days without
+a turn. A turn error is returned as the answer text; the non-stream response
+also carries `agent_failure: {kind, message}`. Owner-facing failure texts have
+one table, `FailureKind::text`, used by completions, the speaker, the app
+stream and Telegram. The shared chat stores only an error key, so the kind of
+the last 64 failed turns is kept in memory (`src/failures.rs`).
 
 `system_message` in `chat/stream` is ignored: the channel prompt comes from
 config. Images in messages are not passed yet.
@@ -346,7 +353,8 @@ start and deleted like any other. All voice of the instance
 (`POST /v1/chat/completions` from voice-proxy and HA) is written into it: only
 the last user message goes into the turn, the caller's `system` and history
 are ignored (prompt and tools come from `chat.speaker.channel`, default
-`api.completions_channel`, with its warm process and `reply_budget_ms`).
+`api.completions_channel`, with its warm process). A failure after the first
+words is spoken as one more sentence.
 Writing to this session from the app or Telegram uses the same voice channel.
 
 Long history stays out of the voice turn: after `context_turns` turns the
@@ -354,7 +362,10 @@ next one opens a new CLI session (generation + 1, key `speaker-g<N>`) and its
 first message is a short recap of the last `context_turns` exchanges, each
 line cut to 300 chars. The recap is built without a model call to save the
 answer budget. The CLI session therefore always holds between `context_turns`
-and `2 × context_turns` exchanges; the full history stays in the chat.
+and `2 × context_turns` exchanges; the full history stays in the chat. A CLI
+session that was never established, for example because the first turn after a
+rotation failed, gets the recap again. The previous generation is deleted after
+the first completed turn of the new one.
 
 A request with the `x-agent-host-probe` header (smoke) bypasses the speaker
 session: a real turn on `api.completions_channel` in a separate `chat_*`
@@ -621,7 +632,9 @@ no turn running, idle for at least `idle`, whose last turn context
 window. Compaction uses the runner's own mechanism (`Runner::compact`) and
 only for established sessions; nothing is written to the store or channels.
 The context counter is reset after compaction, so a session compacts again
-only after new turns. `/health` has a `compaction` block.
+only after new turns. A session whose compaction failed is tried again after
+2, 4, 8 … intervals, at most a day apart (`postponed`). Deleting a session
+deletes its counters. `/health` has a `compaction` block.
 
 The window is never guessed. Sources in order:
 
@@ -870,8 +883,8 @@ workspace needs git), the static agent-host binary, and the CLI agent at
 `MODULE.bazel` (`http_file agent_cli_linux_amd64` with `sha256`). User 65532.
 
 `agent-host smoke --url <api> --key-env <VAR>`: `GET /health` and a short
-chat completion, retried within `--retry-window-s`. An agent error text
-counts as failure. With `login: required` the turn is skipped and smoke
+chat completion, retried within `--retry-window-s`. A reply with
+`agent_failure` counts as failure. With `login: required` the turn is skipped and smoke
 passes with a warning. A provider rate limit (`agent_failure.kind:
 rate_limited`) passes at once as `smoke_degraded` (`reason: provider_quota`).
 Auth errors, a CLI crash, an empty answer and an unreachable `/health` fail.
@@ -887,8 +900,9 @@ native.
   reach the CLI.
 - The process runs in its own group (`process_group(0)`) and cancel signals
   go to the whole group: the CLI starts MCP subprocesses.
-- `TurnGuard` clears the active-turn flag on `Drop`, before the terminal
-  event is sent, so the client can start the next turn at once.
+- `TurnGuard` clears the active-turn flag on `Drop`. cli-rpc drops it before
+  the terminal event is sent. cli-stream sends the event first and drops it
+  when the process has exited, so the next turn waits for that exit.
 - A session is `established` once the CLI sent `init` or `result`
   (cli-stream) or returned a thread id (cli-rpc). New vs resume depends on it,
   so a failed first turn without `init` is retried as new.
@@ -898,8 +912,9 @@ native.
   already in use". Only an `established` handle is resumed; a deleted store
   row (watch runs delete theirs) means a new id. The deterministic
   `SessionId::derive` is only for `agent-host turn`.
-- A client disconnecting from SSE cancels the turn; the history is still
-  written to the end of the turn.
+- A client that disconnects from `/v1/chat/completions` cancels the turn. For
+  `/api/sessions/{id}/chat/stream` and the speaker session the turn goes on, and
+  its answer is written to the history.
 - `main` checks `AGENT_HOST_ASKPASS` before parsing args: as askpass the
   binary is called by git with the prompt text instead of a subcommand.
 - The built-in `bb` and `tracks` servers are marked `builtin` (not readable

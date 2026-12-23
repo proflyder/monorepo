@@ -356,13 +356,13 @@ impl Shared {
         let mut args = channel.args.clone();
         let mut complete = true;
         for server in &channel.servers {
-            let tools = match self.server_tools(channel, server).await {
-                Ok(tools) => tools,
-                Err(ToolsUnknown) => {
+            let tools = self
+                .server_tools(channel, server)
+                .await
+                .unwrap_or_else(|ToolsUnknown| {
                     complete = false;
                     Some(Vec::new())
-                }
-            };
+                });
             let mut vars = server.vars.clone();
             vars.insert("server_tools", policy::server_tools_value(tools.as_deref()));
             args.extend(process::expand(&self.mcp_server_args, &vars));
@@ -573,16 +573,17 @@ impl Shared {
         let mut pooled = self.pool.take(&id).await;
         let (mut agent, thread, turn_id) = loop {
             let reused = pooled.is_some();
-            let mut agent = match pooled.take() {
-                Some(agent) => agent,
-                None => tokio::select! {
+            let mut agent = if let Some(agent) = pooled.take() {
+                agent
+            } else {
+                tokio::select! {
                     biased;
                     () = cancel.cancelled() => return cancelled(),
                     opened = self.open(channel, guard, deadline) => match opened {
                         Ok(agent) => agent,
                         Err(event) => return event,
                     },
-                },
+                }
             };
             if cancel.is_cancelled() {
                 self.release(channel, id, agent).await;
@@ -970,6 +971,13 @@ impl Runner for CliRpcRunner {
 
     fn cancel(&self, id: SessionId) -> BoxFuture<'_, Result<bool, RunnerError>> {
         Box::pin(async move { self.sessions.cancel(&id) })
+    }
+
+    fn forget(&self, id: SessionId) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.sessions.forget(&id);
+            self.shared.pool.discard(&id).await;
+        })
     }
 
     fn shutdown(&self) -> BoxFuture<'_, ()> {

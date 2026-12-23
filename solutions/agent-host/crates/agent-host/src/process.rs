@@ -321,6 +321,13 @@ impl WarmPool {
         }
     }
 
+    pub async fn discard(&self, id: &crate::runner::SessionId) {
+        let process = self.processes.lock().await.remove(id);
+        if let Some(process) = process {
+            process.stop(self.grace).await;
+        }
+    }
+
     pub async fn take(&self, id: &crate::runner::SessionId) -> Option<AgentProcess> {
         let mut process = self.processes.lock().await.remove(id)?;
         if matches!(process.child.try_wait(), Ok(None)) {

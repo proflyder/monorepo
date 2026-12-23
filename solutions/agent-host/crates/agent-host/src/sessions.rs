@@ -9,6 +9,7 @@ use crate::runner::{RunnerError, SessionHandle, SessionId, SessionSpec};
 struct Entry {
     handle: SessionHandle,
     active: Option<CancellationToken>,
+    forgotten: bool,
 }
 
 #[derive(Default)]
@@ -50,9 +51,14 @@ impl TurnGuard {
 
 impl Drop for TurnGuard {
     fn drop(&mut self) {
-        if let Some(entry) = self.table.lock().get_mut(&self.handle.id) {
+        let mut entries = self.table.lock();
+        if let Some(entry) = entries.get_mut(&self.handle.id) {
             entry.active = None;
+            if entry.forgotten {
+                entries.remove(&self.handle.id);
+            }
         }
+        drop(entries);
         self.table.released.notify_waiters();
     }
 }
@@ -80,6 +86,7 @@ impl SessionTable {
             Entry {
                 handle: handle.clone(),
                 active: None,
+                forgotten: false,
             },
         );
         drop(entries);
@@ -92,6 +99,7 @@ impl SessionTable {
             .or_insert(Entry {
                 handle,
                 active: None,
+                forgotten: false,
             })
             .handle
             .clone()
@@ -137,6 +145,17 @@ impl SessionTable {
                     }
                 }
                 other => return other,
+            }
+        }
+    }
+
+    pub fn forget(&self, id: &SessionId) {
+        let mut entries = self.lock();
+        if let Some(entry) = entries.get_mut(id) {
+            if entry.active.is_some() {
+                entry.forgotten = true;
+            } else {
+                entries.remove(id);
             }
         }
     }
@@ -187,10 +206,14 @@ mod tests {
         assert!(!queued.is_finished());
         drop(running);
         assert!(queued.await.expect("queued"));
-        let _held = table.begin_turn(&handle.id).expect("free again");
+        let held = table.begin_turn(&handle.id).expect("free again");
         assert!(matches!(
             table.queue_turn(&handle.id, Duration::ZERO).await,
             Err(RunnerError::Busy(_))
         ));
+        table.forget(&handle.id);
+        assert!(table.get(&handle.id).is_some());
+        drop(held);
+        assert!(table.get(&handle.id).is_none());
     }
 }

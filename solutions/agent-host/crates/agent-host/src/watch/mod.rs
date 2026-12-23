@@ -1311,7 +1311,7 @@ impl Watches {
             Ok(events) => events,
             Err(HostError::Busy(_)) => return None,
             Err(error) => {
-                let _removed = self.host.store.delete(&session);
+                let _removed = self.host.delete_session(&session);
                 return Some((
                     None,
                     vec![Failure::new(
@@ -1374,7 +1374,7 @@ impl Watches {
                 &format!("{}s", limit.as_secs()),
             ));
         }
-        let _removed = self.host.store.delete(&session);
+        let _removed = self.host.delete_session(&session);
         let Some(reply) = reply else {
             return Some((None, failures));
         };

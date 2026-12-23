@@ -38,6 +38,7 @@ pub struct Host {
     pub threads: std::sync::OnceLock<Arc<crate::threads::Threads>>,
     pub bb: std::sync::OnceLock<Arc<crate::bb_tools::BbTools>>,
     pub connectors: Arc<ConnectorHealth>,
+    pub failures: crate::failures::Failures,
     active: Arc<Mutex<HashSet<String>>>,
     released: Arc<Notify>,
 }
@@ -75,6 +76,7 @@ impl Host {
             alerts: std::sync::OnceLock::new(),
             threads: std::sync::OnceLock::new(),
             bb: std::sync::OnceLock::new(),
+            failures: crate::failures::Failures::default(),
             active: Arc::default(),
             released: Arc::default(),
         }
@@ -297,6 +299,36 @@ impl Host {
             Ok(text) => Ok(text),
             Err(RunnerError::Busy(_)) => Err(HostError::Busy(session.to_owned())),
             Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn delete_session(&self, session: &str) -> Result<bool, StoreError> {
+        let id = self.runner_session(session);
+        let deleted = self.store.delete(session)?;
+        if let Some(id) = id {
+            let runner = Arc::clone(&self.runner);
+            tokio::spawn(async move { runner.forget(id).await });
+        }
+        Ok(deleted)
+    }
+
+    pub fn expire_sessions(&self, pattern: &str, before: f64) {
+        let expired = self.store.inactive(pattern, before).unwrap_or_default();
+        for session in expired.iter().filter(|session| !self.is_active(session)) {
+            let _ = self.delete_session(session);
+        }
+    }
+
+    pub fn delete_generations(&self, session: &str, current: &str) {
+        let generations = self
+            .store
+            .inactive(&format!("{session}-g*"), f64::MAX)
+            .unwrap_or_default();
+        for old in std::iter::once(session.to_owned())
+            .chain(generations)
+            .filter(|old| old != current && !self.is_active(old))
+        {
+            let _ = self.delete_session(&old);
         }
     }
 

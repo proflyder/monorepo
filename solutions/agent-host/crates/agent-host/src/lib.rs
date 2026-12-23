@@ -12,6 +12,7 @@ pub mod connectors;
 pub mod contract;
 pub mod conversations;
 pub mod egress;
+pub mod failures;
 pub mod fake;
 pub mod helpers;
 pub mod host;

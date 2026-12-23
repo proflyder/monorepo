@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use home_chat::Chat;
-use home_chat::model::{ErrorKey, Message, SendRequest, SendResponse, Session, Status};
+use home_chat::model::{ErrorKey, Message, SendRequest, SendResponse, Session};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -13,8 +13,9 @@ use tokio_util::sync::CancellationToken;
 
 pub use client::{TelegramClient, TelegramError};
 
-use crate::api::chat_failure_text;
+use crate::FailureKind;
 use crate::cards::Pressing;
+use crate::conversations::{key_failure, settled};
 use crate::host::Host;
 use crate::login::{AuthAlert, FlowOutput, LoginFlow};
 use crate::runner::QuotedMessage;
@@ -1084,7 +1085,7 @@ impl TelegramBot {
                 self.activate(chat, &created.id);
                 self.say(chat, NEW_TEXT).await;
             }
-            Err(key) => self.say(chat, &chat_failure_text(key)).await,
+            Err(key) => self.say(chat, key_failure(key).text()).await,
         }
     }
 
@@ -1142,7 +1143,7 @@ impl TelegramBot {
         }
         let session = match self.active_or_new(chat) {
             Ok(session) => session,
-            Err(key) => return self.say(chat, &chat_failure_text(key)).await,
+            Err(key) => return self.say(chat, key_failure(key).text()).await,
         };
         if let Some((name, args)) = split_command(&text).filter(|(name, _)| {
             self.options
@@ -1203,13 +1204,14 @@ impl TelegramBot {
         let reply = match send() {
             Ok(sent) => sent.reply,
             Err(key) => {
-                self.say(chat, &chat_failure_text(key)).await;
+                self.say(chat, key_failure(key).text()).await;
                 return None;
             }
         };
         let (updates, received) = mpsc::unbounded_channel();
         let follower = Arc::clone(&self.chat);
         let followed = reply.id.clone();
+        let host = Arc::clone(&self.host);
         tokio::spawn(async move {
             let deltas = updates.clone();
             let reply = follower
@@ -1217,7 +1219,7 @@ impl TelegramBot {
                     let _sent = deltas.send(Update::Delta(delta.to_owned()));
                 })
                 .await;
-            let _sent = updates.send(Update::Final(Box::new(reply)));
+            let _sent = updates.send(Update::Final(Box::new(settled(&host, reply))));
         });
         let shown = Reply {
             client: Arc::clone(&self.client),
@@ -1327,20 +1329,19 @@ async fn send_parts(client: &TelegramClient, chat: i64, text: &str) {
 
 enum Update {
     Delta(String),
-    Final(Box<Result<Message, ErrorKey>>),
+    Final(Box<Result<Message, FailureKind>>),
 }
 
-fn final_text(reply: Result<Message, ErrorKey>, buffer: &str) -> String {
+fn final_text(reply: Result<Message, FailureKind>, buffer: &str) -> String {
     let failure = match reply {
-        Ok(message) if message.status == Status::Done && message.text.trim().is_empty() => {
+        Ok(message) if message.text.trim().is_empty() => {
             return EMPTY_TEXT.to_owned();
         }
-        Ok(message) if message.status == Status::Done => return message.text,
-        Ok(message) => chat_failure_text(message.error.unwrap_or(ErrorKey::ChatUpstreamFailed)),
-        Err(key) => chat_failure_text(key),
+        Ok(message) => return message.text,
+        Err(kind) => kind.text(),
     };
     if buffer.trim().is_empty() {
-        return failure;
+        return failure.to_owned();
     }
     format!("{buffer}\n\n{failure}")
 }
@@ -1466,7 +1467,7 @@ async fn stream_reply(
             }
             None => {
                 break (
-                    final_text(Err(ErrorKey::ChatInterrupted), &buffer),
+                    final_text(Err(FailureKind::Agent), &buffer),
                     Value::Array(Vec::new()),
                 );
             }

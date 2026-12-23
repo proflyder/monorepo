@@ -574,6 +574,13 @@ impl Runner for CliStreamRunner {
         Box::pin(async move { self.sessions.cancel(&id) })
     }
 
+    fn forget(&self, id: SessionId) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.sessions.forget(&id);
+            self.shared.warm.discard(&id).await;
+        })
+    }
+
     fn shutdown(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             self.sessions.cancel_all();

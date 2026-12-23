@@ -11,7 +11,7 @@ pub struct StreamParser {
     pub native_session: Option<String>,
     saw_partial_text: bool,
     tools: HashMap<String, String>,
-    context: Option<u64>,
+    context: Option<std::num::NonZeroU64>,
     failure: Option<FailureKind>,
 }
 
@@ -154,14 +154,13 @@ fn content(value: &Value) -> impl Iterator<Item = &Value> {
         .flatten()
 }
 
-fn context_tokens(usage: &Value) -> Option<u64> {
+fn context_tokens(usage: &Value) -> Option<std::num::NonZeroU64> {
     let counters = [
         "input_tokens",
         "cache_read_input_tokens",
         "cache_creation_input_tokens",
     ];
-    let total: u64 = counters.iter().filter_map(|key| usage[*key].as_u64()).sum();
-    (total > 0).then_some(total)
+    std::num::NonZeroU64::new(counters.iter().filter_map(|key| usage[*key].as_u64()).sum())
 }
 
 fn reported_failure(error: &str) -> Option<FailureKind> {

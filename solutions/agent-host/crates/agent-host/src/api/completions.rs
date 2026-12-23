@@ -8,10 +8,12 @@ use uuid::Uuid;
 
 use super::{Shared, error, sse};
 use crate::host::HostError;
-use crate::runner::{Event, FailureKind, TurnInput, Usage};
+use crate::runner::{Event, TurnInput, Usage};
 use crate::store::content_text;
 
 const COMPLETION_SOURCE: &str = "api_server";
+const COMPLETION_IDS: &str = "chat_*";
+const COMPLETION_SECONDS: f64 = 30.0 * 24.0 * 3600.0;
 const PREFIX_NAMESPACE: Uuid = Uuid::from_u128(0x2b7d_51c0_8e4f_4a3b_9d61_07c2_e5a8_f314);
 
 #[derive(Debug, Deserialize)]
@@ -55,25 +57,6 @@ fn transcript(prior: &[(String, String)], last: &str) -> String {
     }
     parts.push(last.to_owned());
     parts.join("\n\n")
-}
-
-#[must_use]
-pub fn failure_text(kind: FailureKind, message: &str) -> String {
-    match kind {
-        FailureKind::RateLimited => "The agent usage limit is reached; try again later.".to_owned(),
-        FailureKind::Auth => {
-            "The agent is not signed in; the owner has to run agent-host login in the pod."
-                .to_owned()
-        }
-        FailureKind::Timeout => "The agent did not answer in time.".to_owned(),
-        FailureKind::Cancelled => "The request was cancelled.".to_owned(),
-        FailureKind::Agent | FailureKind::Crash | FailureKind::Protocol => {
-            format!(
-                "The agent failed: {}",
-                message.lines().next().unwrap_or_default()
-            )
-        }
-    }
 }
 
 pub(super) fn chunk(
@@ -132,7 +115,14 @@ pub async fn chat_completions(
             created: crate::store::now() as i64,
             model: request.model.unwrap_or_else(|| state.api.model_id.clone()),
         };
-        return super::speaker::speak(chat, completion, last_text, request.stream).await;
+        return super::speaker::speak(
+            std::sync::Arc::clone(&state.host),
+            chat,
+            completion,
+            last_text,
+            request.stream,
+        )
+        .await;
     }
     let probing = headers.contains_key(super::speaker::PROBE_HEADER);
     let prior = &messages[..messages.len() - 1];
@@ -145,6 +135,9 @@ pub async fn chat_completions(
     let (session, input) = if let Some(session) = continued {
         (session, last_text.clone())
     } else {
+        state
+            .host
+            .expire_sessions(COMPLETION_IDS, crate::store::now() - COMPLETION_SECONDS);
         let session = format!("chat_{}", Uuid::new_v4().simple());
         if let Err(failure) = store.create(&session, COMPLETION_SOURCE, None) {
             return error(
@@ -156,7 +149,7 @@ pub async fn chat_completions(
         (session, transcript(prior, &last_text))
     };
     let probe = probing.then(|| ProbeSession {
-        store: std::sync::Arc::clone(store),
+        host: std::sync::Arc::clone(&state.host),
         session: session.clone(),
     });
     let user_content = request
@@ -217,8 +210,8 @@ pub async fn chat_completions(
                     break;
                 }
                 Event::Failed { kind, message } => {
-                    text = failure_text(kind, &message);
-                    failure = Some(kind);
+                    kind.text().clone_into(&mut text);
+                    failure = Some(json!({ "kind": kind, "message": message }));
                     break;
                 }
                 _ => {}
@@ -232,8 +225,8 @@ pub async fn chat_completions(
             "choices": [{ "index": 0, "message": { "role": "assistant", "content": text }, "finish_reason": "stop" }],
             "usage": usage_json(usage.as_ref()),
         });
-        if let Some(kind) = failure {
-            body["agent_failure"] = json!({ "kind": kind });
+        if let Some(failure) = failure {
+            body["agent_failure"] = failure;
         }
         drop(probe);
         return Json(body).into_response();
@@ -261,7 +254,7 @@ pub async fn chat_completions(
                     remember(&text);
                     text
                 }
-                Event::Failed { kind, message } => failure_text(kind, &message),
+                Event::Failed { kind, .. } => kind.text().to_owned(),
                 _ => continue,
             };
             if !content.is_empty()
@@ -289,13 +282,13 @@ pub async fn chat_completions(
 }
 
 struct ProbeSession {
-    store: std::sync::Arc<crate::store::Store>,
+    host: std::sync::Arc<crate::host::Host>,
     session: String,
 }
 
 impl Drop for ProbeSession {
     fn drop(&mut self) {
-        let _ = self.store.delete(&self.session);
+        let _ = self.host.delete_session(&self.session);
     }
 }
 

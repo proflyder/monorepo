@@ -13,7 +13,7 @@ use agent_host::telegram::{
     LOGIN_TEXT, NEW_TEXT, SWITCHED_TEXT, TelegramBot, TelegramClient, VOICE_TEXT, fill,
     menu_commands,
 };
-use agent_host::{InstanceConfig, Runner};
+use agent_host::{FailureKind, InstanceConfig, Runner};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::routing::post;
@@ -360,7 +360,7 @@ async fn cancel_stops_the_answer_and_later_turns_wait_in_the_queue() {
         harness.api.texts()
     );
     harness.owner_text("/cancel");
-    harness.wait_text("The request was cancelled.").await;
+    harness.wait_text(FailureKind::Cancelled.text()).await;
     harness
         .wait_until("the queued turn", || {
             harness

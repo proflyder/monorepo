@@ -150,6 +150,13 @@ impl Store {
 
     fn with(connection: Connection) -> Result<Self, StoreError> {
         connection.execute_batch(SCHEMA)?;
+        for prefix in crate::compaction::SESSION_KEYS {
+            connection.execute(
+                "DELETE FROM settings WHERE key GLOB ?1 || '.*'
+                 AND substr(key, length(?1) + 2) NOT IN (SELECT id FROM sessions)",
+                params![prefix],
+            )?;
+        }
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -224,10 +231,28 @@ impl Store {
     }
 
     pub fn delete(&self, id: &str) -> Result<bool, StoreError> {
-        Ok(self
-            .lock()
-            .execute("DELETE FROM sessions WHERE id = ?1", params![id])?
-            > 0)
+        let mut connection = self.lock();
+        let transaction = connection.transaction()?;
+        for prefix in crate::compaction::SESSION_KEYS {
+            transaction.execute(
+                "DELETE FROM settings WHERE key = ?1 || '.' || ?2",
+                params![prefix, id],
+            )?;
+        }
+        let deleted = transaction.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
+        transaction.commit()?;
+        drop(connection);
+        Ok(deleted > 0)
+    }
+
+    pub fn inactive(&self, pattern: &str, before: f64) -> Result<Vec<String>, StoreError> {
+        let connection = self.lock();
+        let ids = connection
+            .prepare("SELECT id FROM sessions WHERE id GLOB ?1 AND last_active < ?2")?
+            .query_map(params![pattern, before], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(connection);
+        Ok(ids)
     }
 
     pub fn append(
@@ -494,5 +519,38 @@ mod tests {
             ),
             "a\n\nb"
         );
+    }
+
+    #[test]
+    fn deleted_sessions_take_their_settings_and_old_ones_can_be_listed() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let store = Store::open(file.path()).unwrap();
+        store.create("chat_1", "api_server", None).unwrap();
+        store.create("app_1", "api_server", None).unwrap();
+        for prefix in crate::compaction::SESSION_KEYS {
+            store.set_setting(&format!("{prefix}.chat_1"), "1").unwrap();
+            store.set_setting(&format!("{prefix}.gone"), "1").unwrap();
+        }
+        assert_eq!(store.inactive("chat_*", f64::MAX).unwrap(), ["chat_1"]);
+        assert!(store.inactive("chat_*", 1.0).unwrap().is_empty());
+        let left = |store: &Store, session: &str| {
+            crate::compaction::SESSION_KEYS
+                .iter()
+                .filter(|prefix| {
+                    store
+                        .setting(&format!("{prefix}.{session}"))
+                        .unwrap()
+                        .is_some()
+                })
+                .count()
+        };
+        assert!(store.delete("chat_1").unwrap());
+        assert_eq!(left(&store, "chat_1"), 0);
+        store.create("chat_2", "api_server", None).unwrap();
+        store.set_setting("compaction.context.chat_2", "1").unwrap();
+        drop(store);
+        let store = Store::open(file.path()).unwrap();
+        assert_eq!(left(&store, "gone"), 0);
+        assert_eq!(left(&store, "chat_2"), 1);
     }
 }

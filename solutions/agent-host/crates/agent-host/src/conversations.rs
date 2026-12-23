@@ -10,7 +10,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::config::InstanceConfig;
-use crate::host::{Host, HostError};
+use crate::host::Host;
 use crate::runner::{Event, FailureKind, TurnInput};
 use crate::store::{QueuedTurn, StoreError};
 
@@ -18,8 +18,6 @@ pub const SPEAKER_SESSION: &str = "speaker";
 pub const ALERTS_SESSION: &str = "home-app";
 const DEFAULT_SESSION: &str = "main";
 const APP_SOURCE: &str = "app";
-const BUSY_RETRY: Duration = Duration::from_millis(200);
-const BUSY_ATTEMPTS: u32 = 600;
 const RECAP_CHARS: usize = 300;
 const RUN_COMMAND: &str = "/run";
 
@@ -104,6 +102,7 @@ struct Planned {
     channel: String,
     turn_channel: Option<String>,
     text: String,
+    opens_window: bool,
 }
 
 impl HostTurns {
@@ -151,33 +150,52 @@ impl HostTurns {
             turn_channel,
             ..self.plan(turn.session, text)
         };
+        let reply = self
+            .running(turn.session)
+            .ok()
+            .and_then(|replies| replies.into_iter().next());
+        let failed = |kind| {
+            if let Some(reply) = &reply {
+                self.host.failures.note(reply, kind);
+            }
+        };
         let completed = match self.start(&planned).await {
-            Ok(events) if rendered => forward_rendered(events, &sink).await,
-            Ok(events) => forward(events, &sink).await,
+            Ok(events) => forward(events, &sink, rendered, failed).await,
             Err(key) => {
                 let _sent = sink.send(TurnEvent::Failed(key)).await;
                 false
             }
         };
+        if completed && planned.opens_window {
+            self.host
+                .delete_generations(turn.session, &planned.host_session);
+        }
         if let Some(client_id) = client_id.filter(|_| completed) {
             let _forgotten = self.host.store.forget_turn(&client_id);
         }
     }
 
-    fn queued(&self, session: &str) -> Result<Option<(String, QueuedTurn)>, ErrorKey> {
+    fn running(&self, session: &str) -> Result<Vec<String>, ErrorKey> {
+        let mut running = Vec::new();
         for reply_id in self
             .history
             .unfinished_in(session)
             .map_err(storage_failed)?
         {
-            let running = self
+            if self
                 .history
                 .get(&reply_id)
                 .map_err(storage_failed)?
-                .is_some_and(|reply| reply.status == Status::Streaming);
-            if !running {
-                continue;
+                .is_some_and(|reply| reply.status == Status::Streaming)
+            {
+                running.push(reply_id);
             }
+        }
+        Ok(running)
+    }
+
+    fn queued(&self, session: &str) -> Result<Option<(String, QueuedTurn)>, ErrorKey> {
+        for reply_id in self.running(session)? {
             let Some(client_id) = self
                 .history
                 .request_of(&reply_id)
@@ -220,6 +238,7 @@ impl HostTurns {
                     .clone(),
                 turn_channel: None,
                 text,
+                opens_window: false,
             },
         }
     }
@@ -230,17 +249,29 @@ impl HostTurns {
             || self.prompt_changed(&window.host_session(session), &route.channel);
         let next = window.advance(rotate);
         next.save(&self.host, session);
-        let text = if rotate {
+        let host_session = next.host_session(session);
+        let opens_window = !self.established(&host_session);
+        let text = if opens_window {
             format!("{}{text}", self.recap(session, route.context_turns))
         } else {
             text
         };
         Planned {
-            host_session: next.host_session(session),
+            host_session,
             channel: route.channel.clone(),
             turn_channel: None,
             text,
+            opens_window,
         }
+    }
+
+    fn established(&self, host_session: &str) -> bool {
+        self.host
+            .store
+            .handle(host_session)
+            .ok()
+            .flatten()
+            .is_some_and(|handle| handle.established)
     }
 
     fn prompt_changed(&self, host_session: &str, channel: &str) -> bool {
@@ -279,22 +310,14 @@ impl HostTurns {
             Err(_) => return Err(ErrorKey::ChatStorageFailed),
         }
         let content = Value::String(planned.text.clone());
-        for _ in 0..BUSY_ATTEMPTS {
-            let input = TurnInput {
-                channel: planned.turn_channel.clone(),
-                ..TurnInput::text(planned.text.clone())
-            };
-            match self
-                .host
-                .turn(&planned.host_session, &planned.channel, input, &content)
-                .await
-            {
-                Ok(events) => return Ok(events),
-                Err(HostError::Busy(_)) => tokio::time::sleep(BUSY_RETRY).await,
-                Err(_) => return Err(ErrorKey::ChatUpstreamUnavailable),
-            }
-        }
-        Err(ErrorKey::ChatUpstreamUnavailable)
+        let input = TurnInput {
+            channel: planned.turn_channel.clone(),
+            ..TurnInput::text(planned.text.clone())
+        };
+        self.host
+            .turn(&planned.host_session, &planned.channel, input, &content)
+            .await
+            .map_err(|_| ErrorKey::ChatUpstreamUnavailable)
     }
 }
 
@@ -351,8 +374,7 @@ impl TurnApi for HostTurns {
         Box::pin(async move {
             self.host.cancel(session).await;
             self.host
-                .store
-                .delete(session)
+                .delete_session(session)
                 .map(|_| ())
                 .map_err(|_| ErrorKey::ChatStorageFailed)
         })
@@ -471,31 +493,23 @@ fn storage_failed<E>(_: E) -> ErrorKey {
     ErrorKey::ChatStorageFailed
 }
 
-async fn forward(mut events: mpsc::Receiver<Event>, sink: &mpsc::Sender<TurnEvent>) -> bool {
-    let mut completed = false;
-    while let Some(event) = events.recv().await {
-        let Some(mapped) = turn_event(event) else {
-            continue;
-        };
-        completed = matches!(mapped, TurnEvent::Completed(_));
-        if sink.send(mapped).await.is_err() {
-            return completed;
-        }
-    }
-    completed
-}
-
-async fn forward_rendered(
+async fn forward(
     mut events: mpsc::Receiver<Event>,
     sink: &mpsc::Sender<TurnEvent>,
+    rendered: bool,
+    failed: impl Fn(FailureKind) + Send,
 ) -> bool {
     let mut completed = false;
     while let Some(event) = events.recv().await {
         let mapped = match event {
-            Event::Completed { text, .. } => {
+            Event::Completed { text, .. } if rendered => {
                 Some(TurnEvent::Completed(crate::watch::render_reply(&text)))
             }
-            Event::TextDelta { .. } => None,
+            Event::TextDelta { .. } if rendered => None,
+            Event::Failed { kind, .. } => {
+                failed(kind);
+                Some(TurnEvent::Failed(failure_key(kind)))
+            }
             other => turn_event(other),
         };
         let Some(mapped) = mapped else {
@@ -530,6 +544,26 @@ pub const fn failure_key(kind: FailureKind) -> ErrorKey {
         | FailureKind::Crash
         | FailureKind::Protocol => ErrorKey::ChatUpstreamFailed,
     }
+}
+
+#[must_use]
+pub const fn key_failure(key: ErrorKey) -> FailureKind {
+    match key {
+        ErrorKey::ChatStopped => FailureKind::Cancelled,
+        ErrorKey::ChatUpstreamUnavailable => FailureKind::Timeout,
+        _ => FailureKind::Agent,
+    }
+}
+
+pub fn settled(host: &Host, reply: Result<Message, ErrorKey>) -> Result<Message, FailureKind> {
+    let message = reply.map_err(key_failure)?;
+    if message.status == Status::Done {
+        return Ok(message);
+    }
+    Err(host
+        .failures
+        .of(&message.id)
+        .unwrap_or_else(|| key_failure(message.error.unwrap_or(ErrorKey::ChatUpstreamFailed))))
 }
 
 pub struct ChatPaths {

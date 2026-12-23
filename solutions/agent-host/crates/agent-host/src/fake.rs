@@ -29,6 +29,7 @@ pub struct FakeRunner {
     prompts: Mutex<Vec<String>>,
     channels: Mutex<Vec<String>>,
     compacted: Mutex<Vec<SessionId>>,
+    refuse_compaction: std::sync::atomic::AtomicBool,
     prompt: Mutex<Option<String>>,
     recycled: std::sync::atomic::AtomicUsize,
 }
@@ -42,6 +43,7 @@ impl FakeRunner {
             prompts: Mutex::default(),
             channels: Mutex::default(),
             compacted: Mutex::default(),
+            refuse_compaction: std::sync::atomic::AtomicBool::new(false),
             prompt: Mutex::default(),
             recycled: std::sync::atomic::AtomicUsize::new(0),
         })
@@ -49,6 +51,11 @@ impl FakeRunner {
 
     pub fn set_prompt_fingerprint(&self, fingerprint: &str) {
         *self.prompt.lock().unwrap_or_else(PoisonError::into_inner) = Some(fingerprint.to_owned());
+    }
+
+    pub fn refuse_compaction(&self, refuse: bool) {
+        self.refuse_compaction
+            .store(refuse, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn fingerprint(&self) -> Option<String> {
@@ -180,6 +187,12 @@ impl Runner for FakeRunner {
     fn compact(&self, id: SessionId) -> BoxFuture<'_, Result<(), RunnerError>> {
         Box::pin(async move {
             let _guard = self.sessions.begin_turn(&id)?;
+            if self
+                .refuse_compaction
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(RunnerError::Command("refused".to_owned()));
+            }
             self.compacted
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -298,6 +311,10 @@ impl Runner for FakeRunner {
 
     fn cancel(&self, id: SessionId) -> BoxFuture<'_, Result<bool, RunnerError>> {
         Box::pin(async move { self.sessions.cancel(&id) })
+    }
+
+    fn forget(&self, id: SessionId) -> BoxFuture<'_, ()> {
+        Box::pin(async move { self.sessions.forget(&id) })
     }
 
     fn shutdown(&self) -> BoxFuture<'_, ()> {
