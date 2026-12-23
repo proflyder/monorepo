@@ -8,6 +8,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use bb_targets::{BbTargets, MAX_PROMPT_BYTES, Project};
+use home_secret::Token;
 use serde_json::{Value, json};
 
 use crate::config::{
@@ -70,7 +71,7 @@ pub struct BbTools {
     bridge: Arc<dyn Bridge>,
     defaults: BbDefaults,
     locked: bool,
-    token: String,
+    token: Token,
     names: BbTargets,
 }
 
@@ -131,7 +132,7 @@ impl BbTools {
             bridge,
             defaults,
             locked,
-            token,
+            token: Token::new(token),
             names: BbTargets::default(),
         })
     }
@@ -704,19 +705,12 @@ fn start_tool(locked: bool) -> Value {
     })
 }
 
-pub fn authorized(headers: &HeaderMap, token: &str) -> bool {
+pub fn authorized(headers: &HeaderMap, token: &Token) -> bool {
     headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
-        .is_some_and(|given| {
-            given.len() == token.len()
-                && given
-                    .bytes()
-                    .zip(token.bytes())
-                    .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-                    == 0
-        })
+        .is_some_and(|given| token.ct_eq(given))
 }
 
 async fn handle(

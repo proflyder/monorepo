@@ -14,6 +14,7 @@ use axum::middleware::{self, Next};
 use axum::response::IntoResponse;
 use axum::routing::{any, any_service, get};
 use home_app_auth::{AccessClient, Module};
+use home_secret::Token;
 use http_body_util::BodyExt as _;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -58,7 +59,7 @@ pub struct ChatAlerts {
 
 #[derive(Clone)]
 struct Auth {
-    token: String,
+    token: Token,
     realm: &'static str,
 }
 
@@ -77,7 +78,7 @@ pub fn router(options: Options) -> Router {
         .route("/mcp", any_service(McpService { inner: service }))
         .route_layer(middleware::from_fn_with_state(
             Auth {
-                token: options.auth_token,
+                token: Token::new(options.auth_token),
                 realm: MCP_REALM,
             },
             require_bearer,
@@ -100,7 +101,7 @@ pub fn router(options: Options) -> Router {
             .unwrap_or_else(|| Router::new().route("/v1/voice/{*rest}", any(voice_stub)));
         let voice = voice.route_layer(middleware::from_fn_with_state(
             Auth {
-                token,
+                token: Token::new(token),
                 realm: VOICE_REALM,
             },
             require_bearer,
@@ -112,7 +113,7 @@ pub fn router(options: Options) -> Router {
         let alerts = crate::shared_chat::proxy::alerts_router(proxy).route_layer(
             middleware::from_fn_with_state(
                 Auth {
-                    token,
+                    token: Token::new(token),
                     realm: ALERTS_REALM,
                 },
                 require_bearer,
@@ -279,7 +280,7 @@ async fn require_bearer(
         .and_then(|value| value.strip_prefix("Bearer "))
         .map(str::trim)
         .unwrap_or_default();
-    if presented.is_empty() || !constant_time_eq(presented, &auth.token) {
+    if presented.is_empty() || !auth.token.ct_eq(presented) {
         tracing::warn!(
             path = %request.uri().path(),
             realm = auth.realm,
@@ -296,19 +297,6 @@ async fn require_bearer(
             .expect("valid response");
     }
     next.run(request).await
-}
-
-fn constant_time_eq(left: &str, right: &str) -> bool {
-    let left = left.as_bytes();
-    let right = right.as_bytes();
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut difference = 0u8;
-    for (a, b) in left.iter().zip(right) {
-        difference |= a ^ b;
-    }
-    difference == 0
 }
 
 async fn observe(

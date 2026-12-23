@@ -15,6 +15,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use home_secret::Token;
 use serde_json::{Value, json};
 
 use crate::config::ApiConfig;
@@ -30,7 +31,7 @@ pub struct ApiState {
     pub host: Arc<Host>,
     pub api: ApiConfig,
     pub chat: Option<Arc<home_chat::Chat>>,
-    key: String,
+    key: Token,
 }
 
 pub type Shared = Arc<ApiState>;
@@ -47,7 +48,7 @@ impl ApiState {
             host,
             api,
             chat: None,
-            key,
+            key: Token::new(key),
         })
     }
 
@@ -62,7 +63,7 @@ impl ApiState {
             host,
             api,
             chat: Some(chat),
-            key,
+            key: Token::new(key),
         })
     }
 }
@@ -133,18 +134,9 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .map(str::trim)
 }
 
-fn same(left: &[u8], right: &[u8]) -> bool {
-    left.len() == right.len()
-        && left
-            .iter()
-            .zip(right)
-            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-            == 0
-}
-
 async fn authorize(State(state): State<Shared>, request: Request, next: Next) -> Response {
     match bearer(request.headers()) {
-        Some(token) if same(token.as_bytes(), state.key.as_bytes()) => next.run(request).await,
+        Some(token) if state.key.ct_eq(token) => next.run(request).await,
         _ => error(
             StatusCode::UNAUTHORIZED,
             "Invalid API key",

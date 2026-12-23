@@ -10,13 +10,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 - Fix: Use `version.mjs` in the guide (or link to `RICARDO.md`) and in the installer build. S.
 - Also reported as: STA3-07
 
-## DOC1-07. Bearer comparison is written by hand in mcp-gateway and twice in agent-host
-
-- P3, design, size S
-- Where: `solutions/mcp-gateway/crates/mcp-gateway/src/server.rs:301`, `solutions/agent-host/crates/agent-host/src/api/mod.rs:136`, `solutions/agent-host/crates/agent-host/src/bb_tools.rs:707`
-- Problem: Three hand-written constant-time comparisons duplicate `home_secret::Token::ct_eq`, which uses `subtle`. These services keep the expected token as a plain string or bytes at that point, so they also lose the redacted `Debug` and the zeroing on drop. A change to token checks has to be made in four places.
-- Fix: Store the tokens as `home_secret::Token` and compare with `ct_eq`. Keep each service's own 401 body. S.
-
 ## DOC1-13. The wake word guide refers to a section that does not exist
 
 - P3, docs, size S
