@@ -64,6 +64,10 @@ curl_host() {
   curl -sS --max-time 15 --resolve "$HOST:443:$NODE_IP" "$@"
 }
 
+token_config() {
+  printf 'header = "X-Vault-Token: %s"\n' "$1"
+}
+
 resolved=$(dig +short A "$HOST" @harmony.ns.cloudflare.com | tail -1)
 check "dns $HOST" "$NODE_IP" "${resolved:-none}"
 
@@ -97,8 +101,9 @@ if [[ -r "$PASS_FILE" && -n "$HUMAN_USER" ]]; then
   token=$(printf '%s' "$login" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("auth") or {}).get("client_token") or "")' 2>/dev/null || echo "")
   check "human userpass login" "ok" "$([[ -n "$token" ]] && echo ok || echo bad)"
   if [[ -n "$token" ]]; then
-    caps=$(printf '%s' '{"paths":["sys/seal","sys/raw/foo","secret/data/ci/test"]}' \
-      | curl_host -X POST -H "X-Vault-Token: $token" -d @- \
+    caps=$(token_config "$token" \
+      | curl_host --config - -X POST \
+        -d '{"paths":["sys/seal","sys/raw/foo","secret/data/ci/test"]}' \
         "https://$HOST/v1/sys/capabilities-self")
     seal_caps=$(printf '%s' "$caps" | python3 -c 'import json,sys; d=json.load(sys.stdin).get("data") or {}; v=d.get("sys/seal") or []; print(",".join(v.get("capabilities", []) if isinstance(v, dict) else v))' 2>/dev/null || echo "")
     check "admin denied sys/seal" "deny" "$seal_caps"
@@ -122,7 +127,7 @@ else
 fi
 
 if [[ -n "$token" ]]; then
-  curl_host -o /dev/null -X POST -H "X-Vault-Token: $token" \
+  token_config "$token" | curl_host --config - -o /dev/null -X POST \
     "https://$HOST/v1/auth/token/revoke-self" || true
 fi
 

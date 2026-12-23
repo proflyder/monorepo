@@ -226,6 +226,10 @@ path "sys/storage/raft/snapshot" {
 """
 
 
+def curl_quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 class Bao:
     def __init__(self, addr: str, token: str, resolve_ip: str | None) -> None:
         self.addr = addr.rstrip("/")
@@ -234,16 +238,18 @@ class Bao:
 
     def call(self, method: str, path: str, data: dict | None = None) -> tuple[int, object]:
         host = self.addr.split("://", 1)[1].split("/", 1)[0]
-        command = ["curl", "-sS", "--max-time", "20", "-X", method]
+        command = ["curl", "-sS", "--max-time", "20", "-X", method, "--config", "-"]
         if self.resolve_ip:
             command += ["--resolve", f"{host}:443:{self.resolve_ip}"]
+        config = []
         if self.token:
-            command += ["-H", "X-Vault-Token: " + self.token]
+            config.append("header = " + curl_quote("X-Vault-Token: " + self.token))
         if data is not None:
-            command += ["-H", "Content-Type: application/json",
-                        "--data-binary", json.dumps(data)]
+            config.append('header = "Content-Type: application/json"')
+            config.append("data-binary = " + curl_quote(json.dumps(data)))
         command += ["-w", "\n%{http_code}", self.addr + path]
-        result = subprocess.run(command, capture_output=True, text=True)
+        result = subprocess.run(command, input="\n".join(config) + "\n",
+                                capture_output=True, text=True)
         if result.returncode != 0:
             sys.exit(f"curl failed for {method} {path}: {result.stderr.strip()}")
         body, _, code = result.stdout.rpartition("\n")

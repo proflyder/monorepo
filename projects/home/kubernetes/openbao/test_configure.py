@@ -1,8 +1,11 @@
+import json
 import os
 import sys
 import re
+import threading
 import unittest
 from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 from pathlib import Path
 from unittest import mock
@@ -37,6 +40,36 @@ class Recorder:
 
     def paths(self):
         return [path for _, path, _ in self.calls]
+
+
+class BaoTransport(unittest.TestCase):
+    def test_the_request_arrives_and_the_command_line_has_no_values(self):
+        received = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers["Content-Length"])
+                received.update(token=self.headers["X-Vault-Token"],
+                                body=json.loads(self.rfile.read(length)))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"ok": true}')
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.handle_request, daemon=True).start()
+        body = {"password": 'quote " slash \\ line\nend \u0434'}
+        run = configure.subprocess.run
+        with mock.patch.object(configure.subprocess, "run", side_effect=run) as spawned:
+            bao = configure.Bao(f"http://127.0.0.1:{server.server_port}", "test-token", None)
+            self.assertEqual(bao.call("POST", "/v1/x", body), (200, {"ok": True}))
+        self.assertEqual(received, {"token": "test-token", "body": body})
+        argv = " ".join(spawned.call_args.args[0])
+        self.assertNotIn("test-token", argv)
+        self.assertNotIn("password", argv)
 
 
 class StationRole(unittest.TestCase):

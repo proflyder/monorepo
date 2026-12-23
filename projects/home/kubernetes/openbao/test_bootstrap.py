@@ -40,8 +40,11 @@ class RootTokenRevocation(unittest.TestCase):
             capture_output=True, text=True)
 
     def test_confirmed_revocation_removes_the_token(self):
-        self.tool("curl", "printf 204")
+        self.tool("curl", f'echo "$*" > "{self.root}/argv"; '
+                          f'cat > "{self.root}/stdin"; printf 204')
         result = self.run_bootstrap()
+        self.assertNotIn("test-root", (self.root / "argv").read_text())
+        self.assertIn('header = "X-Vault-Token: test-root"', (self.root / "stdin").read_text())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(self.init.read_text()), {"root_token_revoked": True})
 
