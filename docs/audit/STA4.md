@@ -12,18 +12,6 @@ Read-only audit of `develop` at `db64ffd4`. Paths are relative to `projects/stat
 - Fix: drop timers HA does not report after a reconnect. S.
 - Open because: it needs a check of what HA sends to a satellite after a reconnect. If HA does not repeat its timers, this fix would drop valid ones.
 
-## STA4-12. The voice and architecture docs describe older code
-
-- P3, docs, size S
-- Where: `docs/voice.md:74`, `docs/architecture.md:105`, `docs/architecture.md:206`, `docs/architecture.md:229`, `docs/architecture.md:329`, `README.md`
-- Problem:
-  - `voice.md` lists `alisa` and `yandex` as wake ids and leaves out `ricardo`; the README does the same for activation phrases.
-  - `architecture.md` names `arb_audio`, which no longer exists, and says `spawn` returns `Result<_, String>`, while services return typed errors.
-  - It gives the `persist_now()` rule for new keys twice, and its list of settings saved at once lacks Bluetooth, wake recording and dry run.
-  - The README entity table lacks "Thinking sound", "Voice color" and the wake event entities.
-- Problem: 
-- Fix: correct these places and remove the duplicate rule. S.
-
 ## STA4-13. State that is derived in many places, and contracts kept as strings and positional flags
 
 - P3, design, size M

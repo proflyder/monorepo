@@ -74,7 +74,7 @@ Midi, Lite 2, Mini 2 and Mini 3. What the Mini has and lacks is in [Mini](#mini)
 
 | Entity | What it does |
 |---|---|
-| Assist satellite | Voice assistant: activation phrases "Alisa" / "Yandex", timers, announcements (`assist_satellite.announce`), dialog continuation |
+| Assist satellite | Voice assistant: activation phrases "Ricardo" (default) / "Alisa" / "Yandex", timers, announcements (`assist_satellite.announce`), dialog continuation |
 | Media player | Media and TTS playback, volume, mute (full silence: music, answers, announcements and speaker sounds); on a network drop the stream reconnects (3 attempts) from the same point; visible in Music Assistant through the "Home Assistant" provider |
 | Switch "Microphones" | Microphones: on means the speaker listens, off means it does not (mute from HA or by the case button). The entity was formerly "Mute microphones" with the opposite polarity. "Off" sets the HA mute, "on" clears it unless the button mute is active. While the button holds the mute, "on" from HA has no effect: the speaker reports "off" at once. If the microphones are off only from HA, the mute button must be pressed twice: the first press enables the button mute, the second clears it and the HA mute too (Mini: see [Mini](#mini)) |
 | Switch "Clock on display" | Clock on the front panel |
@@ -94,6 +94,10 @@ Midi, Lite 2, Mini 2 and Mini 3. What the Mini has and lacks is in [Mini](#mini)
 | Number "Microphone gain" | Gain applied to the request audio before sending to HA, 0-40 dB in steps of 1, default 34 (the former level; on Midi and Lite 2 output 9 = output 6 x 50), so an update does not change the STT stream. HA receives the stock main recognition channel (`VQE_OMNI`); on Mini 1, where the gained channel clips, set 0. Takes effect at once, clearing the pre-roll on change; persisted across restarts |
 | Number "Follow-up duration" | How long to wait for the next utterance when HA continues the conversation after an answer: 0-10 s, default 10; 0 means do not listen for a continuation |
 | Switch "Voice indication" | Show "listening / thinking / answering" on the ring and clock (error and timer ring are always shown) |
+| Select "Voice color" | Color of the listening and answering ring: Violet (stock) or Blue |
+| Select "Thinking sound" | A looped cue while the assistant thinks: Off (default), Triplet, Knock, Bamboo, Radar, Pixel, Rise |
+| Switch "Wake: запись событий" (record wake events) | Keeps audio of wake word events for the training data set ([RICARDO.md](RICARDO.md)) |
+| Switch "Wake: тестовый режим (без ответа)" (dry run) | The wake word is detected and recorded, but the speaker does not answer |
 | Select "Case color" | Color correction for the case fabric (stock-firmware matrices from `/system/vendor/quasar/ledconfigs`); None means no correction; if there are no matrices (the Mini has none, and on some Mini 2 firmware the directory is empty), the entity is not published, on any model |
 | Action `led_show` | `esphome.<device>_led_show` (`effect`, `color`, `seconds`): briefly show an effect (or a solid color with an empty `effect`) in color `#RRGGBB` (empty means white) at full brightness over the lamp and light show; the speaker's transient cues (volume, assistant, timer, the brief microphone-switch cue) show over it; `seconds` ≤ 0 means 5 s, max 3600; empty `effect` and `color` clear the show |
 | Binary sensor "Hardware mic mute" | The hardware microphone switch on the case (none on the Mini): `on` means the microphones are off by the button. The latch cuts the microphone audio in hardware; software cannot turn them on. So after a button press only the button turns them back on, a hardware privacy guarantee; HA and the app show the reason |
@@ -846,7 +850,7 @@ is" and anything `--version`/`--help` prints are not here; read the code and the
   - APS data: requests in flight are matched to their confirm by (source endpoint, APS counter). The stack confirms only to endpoint 0 and registered endpoints.
   - A Zigbee 3.0 trust center may require a joined device to replace the global link key within 15 s and drop it otherwise; Zigbee 1.2 devices (e.g. Xiaomi) never do. deCONZ does not require it either. BDB restores its default on every init (start, erase).
 - `radio/router/app_cfg.h` — The endpoint has Basic and Identify servers only: the router forwards, it has no application.
-- `satellite/crates/esphome-proto/api.proto` — Vendored reference copy of ESPHome's Native API schema, not compiled: the messages this server uses are written by hand in src/proto.rs (no protoc at build time).
+- `satellite/crates/esphome-proto/api.proto` — Vendored reference copy of ESPHome's Native API schema, not compiled: the messages this server uses are written by hand in src/pb/mod.rs, their numbers in src/pb/msg.rs (no protoc at build time).
   - Password authentication is removed in ESPHome 2026.1.0; these messages are kept for documentation but not processed. Use Noise encryption instead.
   - DeviceInfoResponse max_data_length values: name = 31, friendly_name = 120, mac_address = 17. Older peers that do not send the disconnect reason report DISCONNECT_REASON_UNSPECIFIED (0).
   - Only the subscribed client may change the tap mode; any other caller is refused with PORT_IN_USE, PROTOCOL with NOT_SUPPORTED when the port has no protocol-aware tap.

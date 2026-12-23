@@ -42,27 +42,6 @@ The Zigbee runtime is switched off in this fork (`FEATURES.zigbee = false`, `cra
 - Evidence: plausible. The timing error follows from the code, and the unit test for split writes uses a zero delay and checks only sizes. Missing: the real size of one `audio_write` from sendspin-cpp, whose source is not in the tree. With writes of 12 288 bytes or less there is no effect.
 - Fix: Advance `due` by the duration of each piece (the format is in `Shared`) and test it with two pieces. S.
 
-## STA2-07. The README describes a motion allow-list deploy path that was removed
-
-- P3, docs, size S
-- Where: `README.md:639`
-- Problem: It says `_station-deploy.yml` takes `motion_allow` from `secret/ci/deploy-station` and writes it into HA. That workflow does not exist; `station-updater` in K3s does this from `secret/k8s/home-assistant/station-updater`. Someone changing the address by this text would edit a secret nothing reads.
-- Fix: Describe `station-updater` and link its README. S.
-
-## STA2-08. The port-offset section gives the wrong number of ports
-
-- P3, docs, size S
-- Where: `docs/architecture.md:508`
-- Problem: It lists five base ports, then says the offset is added to "all four". The code shifts six: the metrics port 9101 is missing from the list.
-- Fix: Add 9101 and drop the count. S.
-
-## STA2-09. The README code note for `api.proto` names a file that does not exist
-
-- P3, docs, size S
-- Where: `README.md:821`
-- Problem: It says the hand-written messages are in `src/proto.rs`. They are in `src/pb/mod.rs`, with the message numbers in `src/pb/msg.rs`.
-- Fix: Correct the path. S.
-
 ## STA2-10. Four golden files of `pulsar-esphome` are read by nothing, and a fifth is a diverging copy
 
 - P3, dead-code, size S

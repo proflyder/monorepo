@@ -29,9 +29,8 @@ builds again and publishes `ghcr.io/proflyder/pulsar-firmware:<version>` and
 computes the version; `VERSION` holds only major.minor. `station-updater` in
 K3s installs the release through the HA updater
 (`projects/home/kubernetes/station-updater`). No GitHub Releases or tags.
-Procedure: `docs/OPERATIONS.md` and the "Releases and deploy" section of
-`pulsar/RICARDO.md`. Rollback happens only on the speaker (`pulsar.prev` +
-`ctl.sh reload`).
+Procedure: `docs/OPERATIONS.md`. Rollback happens only on the speaker
+(`pulsar.prev` + `ctl.sh reload`).
 
 ## Scripts
 

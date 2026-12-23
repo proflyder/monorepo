@@ -71,7 +71,7 @@ must match everywhere, or stations reach different outcomes. Implementation:
   `pulsar-wake/1 <name> <wake> <busy> <level>` in a UDP broadcast to `255.255.255.255:6054`, three
   copies 40 ms apart (a Wi-Fi broadcast goes without ACK or retries).
   - `<name>` is the ESPHome device name (for example `yandex-midi-xxxxxx`);
-  - `<wake>` is the wake-word model id (`alisa`, `yandex`);
+  - `<wake>` is the wake-word model id (`ricardo`, `alisa`, `yandex`);
   - `<busy>` is `1` if the station is busy (speaking, playing an announcement, ringing a timer),
     else `0`;
   - `<level>` is the [wake level](#wake-level) in `%.1f` format.
