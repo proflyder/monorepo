@@ -10,13 +10,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 - Fix: Use `version.mjs` in the guide (or link to `RICARDO.md`) and in the installer build. S.
 - Also reported as: STA3-07
 
-## DOC1-05. `home-deploy` has its own Go duration parser that accepts negative values and panics on large ones
-
-- P3, bug, size S
-- Where: `platform/deploy-rs/src/cli.rs:305`, `packages/rust/home-config/src/lib.rs:101`
-- Problem: `parse_go_duration` exists twice. The copy in `home-deploy` drops a leading minus (`-5m` becomes 5 minutes) and panics on an overflow instead of returning an error. The shared version rejects both.
-- Fix: Delete the copy and call `home_config::parse_go_duration`. S.
-
 ## DOC1-07. Bearer comparison is written by hand in mcp-gateway and twice in agent-host
 
 - P3, design, size S
