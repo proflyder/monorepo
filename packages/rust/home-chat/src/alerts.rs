@@ -44,6 +44,24 @@ impl AlertCard {
     }
 
     #[must_use]
+    pub fn push_title(&self) -> String {
+        let icon = match self.severity.as_str() {
+            "critical" => "🔴",
+            _ => "🟠",
+        };
+        format!("{icon} {}", self.name)
+    }
+
+    #[must_use]
+    pub fn headline(&self) -> &str {
+        if self.summary.is_empty() {
+            &self.name
+        } else {
+            &self.summary
+        }
+    }
+
+    #[must_use]
     pub fn text(&self, zone: &TimeZone) -> String {
         let mut out = String::new();
         let icon = match (self.status, self.severity.as_str()) {
@@ -52,12 +70,7 @@ impl AlertCard {
             (AlertStatus::Firing, _) => "🟠",
         };
         let _ = writeln!(out, "{icon} {} · {}", self.name, self.severity);
-        let headline = if self.summary.is_empty() {
-            &self.name
-        } else {
-            &self.summary
-        };
-        let _ = writeln!(out, "▸ {headline}");
+        let _ = writeln!(out, "▸ {}", self.headline());
         if !self.description.is_empty() {
             let _ = writeln!(out, "{}", self.description);
         }
@@ -120,6 +133,15 @@ const OBJECT_LABELS: [&str; 6] = [
     "pod",
     "instance",
 ];
+
+impl Webhook {
+    pub fn cards(&self) -> impl Iterator<Item = AlertCard> + '_ {
+        self.alerts
+            .iter()
+            .take(MAX_ALERTS)
+            .filter_map(WebhookAlert::card)
+    }
+}
 
 impl WebhookAlert {
     #[must_use]

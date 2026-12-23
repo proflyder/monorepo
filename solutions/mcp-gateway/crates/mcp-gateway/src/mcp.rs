@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rmcp::ErrorData as McpError;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    InitializeResult, JsonObject, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
+    InitializeResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
     ProtocolVersion, ReadResourceRequestParams, ReadResourceResult, Resource, ResourceContents,
     ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
@@ -239,9 +239,4 @@ impl ServerHandler for GatewayHandler {
         }
         Ok(ReadResourceResult::new(vec![contents]).into())
     }
-}
-
-#[allow(dead_code)]
-fn _empty_schema() -> JsonObject {
-    JsonObject::new()
 }

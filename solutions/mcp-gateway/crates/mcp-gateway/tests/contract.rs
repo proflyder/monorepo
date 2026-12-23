@@ -249,6 +249,7 @@ impl LogQuerier for FakeLoki {
     fn query<'a>(
         &'a self,
         _selector: &'a str,
+        contains: &'a str,
         _since: std::time::Duration,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<LogLine>, String>> {
@@ -257,6 +258,8 @@ impl LogQuerier for FakeLoki {
                 return Err(error);
             }
             let mut lines = self.lines.lock().expect("loki").clone();
+            let contains = contains.to_lowercase();
+            lines.retain(|line| line.text.to_lowercase().contains(&contains));
             if limit > 0 && lines.len() > limit {
                 lines.truncate(limit);
             }
@@ -366,17 +369,23 @@ impl KubeApi for FakeKube {
         namespace: &'a str,
         pod: &'a str,
         container: &'a str,
-        _tail_lines: usize,
+        tail_lines: usize,
         _since: std::time::Duration,
     ) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
-            Ok(self
+            let key = kube_key(namespace, pod, container);
+            if let Some(error) = self.errors.lock().expect("kube").get(&key) {
+                return Err(error.clone());
+            }
+            let log = self
                 .logs
                 .lock()
                 .expect("kube")
-                .get(&kube_key(namespace, pod, container))
+                .get(&key)
                 .cloned()
-                .unwrap_or_default())
+                .unwrap_or_default();
+            let lines: Vec<&str> = log.lines().collect();
+            Ok(lines[lines.len().saturating_sub(tail_lines)..].join("\n"))
         })
     }
 
@@ -418,6 +427,7 @@ impl CheckRunner for FakeChecks {
     fn run_all<'a>(
         &'a self,
         services: &'a [Service],
+        _deadline: tokio::time::Instant,
     ) -> BoxFuture<'a, Vec<mcp_gateway::domain::status::CheckResult>> {
         Box::pin(async move {
             let by_service = self.by_service.lock().expect("checks");
@@ -1453,4 +1463,117 @@ async fn a_confirmed_spawn_sends_the_task_with_the_worker_rules() {
     assert_eq!(spawns.len(), 1);
     assert_eq!(spawns[0].prompt, "почини тесты\n\nПравила: без деплоя.");
     assert_eq!(spawns[0].title, "Голос: почини тесты");
+}
+
+struct Hanging;
+
+impl PromQuerier for Hanging {
+    fn query<'a>(
+        &'a self,
+        _promql: &'a str,
+        _limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Sample>, String>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+impl AlertLister for Hanging {
+    fn active<'a>(&'a self, _limit: usize) -> BoxFuture<'a, Result<Vec<Alert>, String>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+fn pod_world() -> Arc<World> {
+    let world = new_world();
+    seed("", &world);
+    world
+}
+
+#[tokio::test]
+async fn status_and_report_end_at_their_timeout_with_partial_results() {
+    let world = pod_world();
+    let mut deps = build_deps(
+        Arc::new(Catalog::parse(CONTRACT_CATALOG).expect("catalog")),
+        &world,
+    );
+    {
+        let deps = Arc::get_mut(&mut deps).expect("single owner");
+        deps.prom = Some(Arc::new(Hanging));
+        deps.alerts = Some(Arc::new(Hanging));
+        deps.status_timeout = std::time::Duration::from_millis(200);
+        deps.report_timeout = std::time::Duration::from_millis(200);
+    }
+    let group = ReadGroup::new(deps);
+    let started = std::time::Instant::now();
+    let status = group
+        .call("infra_status", serde_json::json!({}))
+        .await
+        .expect("status");
+    let report = group
+        .call("infra_report", serde_json::json!({}))
+        .await
+        .expect("report");
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    let details = status.structured()["details"].clone();
+    assert_eq!(details["partial"], true);
+    assert!(details["errors"].to_string().contains("алерты: timeout"));
+    let healthy = details["workloads"]
+        .as_array()
+        .expect("workloads")
+        .iter()
+        .filter(|workload| workload["healthy"] == true)
+        .count();
+    assert_eq!(healthy, 3);
+    let report = report.structured()["details"].clone();
+    assert!(report.to_string().contains("алерты: timeout"));
+}
+
+#[tokio::test]
+async fn a_pod_log_search_covers_more_than_the_last_lines_and_keeps_the_newest_matches() {
+    let world = pod_world();
+    let key = kube_key("home", "scheduler-1", "scheduler");
+    let mut log = "ERROR 0\nERROR 1\nERROR 2\n".to_owned();
+    log.push_str(&"tick ok\n".repeat(200));
+    world
+        .kube
+        .logs
+        .lock()
+        .expect("kube")
+        .insert(key.clone(), log);
+    world
+        .kube
+        .pods
+        .lock()
+        .expect("kube")
+        .get_mut("home")
+        .expect("pods")
+        .truncate(1);
+    let group = ReadGroup::new(build_deps(
+        Arc::new(Catalog::parse(CONTRACT_CATALOG).expect("catalog")),
+        &world,
+    ));
+    let search = || {
+        group.call(
+            "infra_logs",
+            serde_json::json!({"name": "scheduler", "grep": "error", "limit": 2}),
+        )
+    };
+    let found = search().await.expect("logs");
+    let details = found.structured()["details"].clone();
+    assert_eq!(details["lines"], 2);
+    let text = details["text"].as_str().expect("text");
+    assert!(!text.contains("ERROR 0") && text.contains("ERROR 1") && text.contains("ERROR 2"));
+
+    world
+        .kube
+        .errors
+        .lock()
+        .expect("kube")
+        .insert(key, "HTTP 500".to_owned());
+    let failed = search().await.expect("logs");
+    assert!(
+        failed.speech.contains("Не удалось прочитать"),
+        "{}",
+        failed.speech
+    );
 }

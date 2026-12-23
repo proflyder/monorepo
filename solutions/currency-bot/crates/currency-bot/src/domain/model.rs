@@ -84,10 +84,10 @@ impl RateType {
     }
 
     #[must_use]
-    pub const fn display_name(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
-            Self::Buy => "покупка",
-            Self::Sell => "продажа",
+            Self::Buy => "Продажа",
+            Self::Sell => "Покупка",
         }
     }
 }
@@ -238,5 +238,4 @@ pub struct SentAlert {
     pub direction: Direction,
     pub rate_at_alert: f64,
     pub change_percent: f64,
-    pub sent_at: Option<Timestamp>,
 }

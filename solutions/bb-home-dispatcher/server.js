@@ -1,5 +1,5 @@
 import { CLIENT_HEADER, CLIENT_PATTERN, parseClients, scopeOf } from "./lib/clients.js";
-import { createDispatcher } from "./lib/dispatcher.js";
+import { createDispatcher, DEFAULT_DISPATCHER_REMINDER } from "./lib/dispatcher.js";
 import { normalizeError } from "./lib/errors.js";
 import { verifySignature } from "./lib/hmac.js";
 import {
@@ -71,9 +71,7 @@ export default async function plugin(bb) {
     dispatcherReminder: {
       type: "string",
       label: "Role reminder appended once after each successful compaction",
-      default:
-        "Напоминание: ты рабочий голосовой диспетчер; отвечай коротко по-русски и заканчивай строкой 🔊 с 1–2 фразами для озвучивания. " +
-        "Если ждёшь ответа владельца, 🔊-строка заканчивается вопросом со знаком «?»; если ответ не нужен — без вопросительного знака в конце.",
+      default: DEFAULT_DISPATCHER_REMINDER,
       experimental_schema: standardSchema((value) =>
         typeof value === "string" && value.length <= 1000
           ? { value: value.trim() }

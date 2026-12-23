@@ -1,6 +1,6 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
 
 use home_sqlite::{Db, Migration, SqliteError};
 use jiff::Timestamp;
@@ -52,7 +52,7 @@ pub enum StoreError {
 }
 
 pub struct Store {
-    db: Mutex<Db>,
+    db: Db,
 }
 
 impl fmt::Debug for Store {
@@ -64,35 +64,33 @@ impl fmt::Debug for Store {
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         let db = Db::open(path, MIGRATIONS)?;
-        Ok(Self { db: Mutex::new(db) })
+        Ok(Self { db })
     }
 
     pub fn open_in_memory() -> Result<Self, StoreError> {
         let db = Db::open_in_memory(MIGRATIONS)?;
-        Ok(Self { db: Mutex::new(db) })
+        Ok(Self { db })
     }
 
-    fn call<T>(
+    async fn call<T>(
         &self,
         query: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
     ) -> Result<T, StoreError>
     where
         T: Send + 'static,
     {
-        let guard = self.db.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.call_blocking(query).map_err(StoreError::from)
+        self.db.call(query).await.map_err(StoreError::from)
     }
 
-    pub fn ping(&self) -> Result<(), StoreError> {
-        self.call(|connection| connection.query_row("SELECT 1", [], |_| Ok(())))
+    pub async fn ping(&self) -> Result<(), StoreError> {
+        self.db.ping().await.map_err(StoreError::from)
     }
 
     pub fn shutdown(self) -> Result<(), StoreError> {
-        let db = self.db.into_inner().unwrap_or_else(PoisonError::into_inner);
-        db.shutdown().map_err(StoreError::from)
+        self.db.shutdown().map_err(StoreError::from)
     }
 
-    pub fn save_record(&self, record: &Record) -> Result<usize, StoreError> {
+    pub async fn save_record(&self, record: &Record) -> Result<(), StoreError> {
         let timestamp = record.timestamp.as_millisecond();
         let usd_buy = record.rates.usd_to_kzt.buy;
         let usd_sell = record.rates.usd_to_kzt.sell;
@@ -103,15 +101,18 @@ impl Store {
                 "INSERT INTO currency_history(timestamp, usd_buy, usd_sell, rub_buy, rub_sell) VALUES(?,?,?,?,?)",
                 params![timestamp, usd_buy, usd_sell, rub_buy, rub_sell],
             )?;
-            count(connection, "currency_history")
+            Ok(())
         })
+        .await
     }
 
-    pub fn count_records(&self) -> Result<usize, StoreError> {
+    #[cfg(test)]
+    pub async fn count_records(&self) -> Result<usize, StoreError> {
         self.call(|connection| count(connection, "currency_history"))
+            .await
     }
 
-    pub fn all_records(&self) -> Result<Vec<Record>, StoreError> {
+    pub async fn all_records(&self) -> Result<Vec<Record>, StoreError> {
         self.call(|connection| {
             let sql =
                 format!("SELECT {RECORD_COLUMNS} FROM currency_history ORDER BY timestamp DESC");
@@ -119,9 +120,10 @@ impl Store {
             let rows = statement.query_map([], scan_record)?;
             rows.collect()
         })
+        .await
     }
 
-    pub fn records_by_date_range(
+    pub async fn records_by_date_range(
         &self,
         from: Timestamp,
         to: Timestamp,
@@ -136,9 +138,10 @@ impl Store {
             let rows = statement.query_map(params![from, to], scan_record)?;
             rows.collect()
         })
+        .await
     }
 
-    pub fn latest_record(&self) -> Result<Record, StoreError> {
+    pub async fn latest_record(&self) -> Result<Record, StoreError> {
         self.call(|connection| {
             let sql = format!(
                 "SELECT {RECORD_COLUMNS} FROM currency_history ORDER BY timestamp DESC LIMIT 1"
@@ -146,10 +149,11 @@ impl Store {
             let record = connection.query_row(&sql, [], scan_record).optional()?;
             record.ok_or_else(|| rusqlite::Error::QueryReturnedNoRows)
         })
+        .await
         .map_err(map_not_found)
     }
 
-    pub fn record_before(&self, cutoff: Timestamp) -> Result<Record, StoreError> {
+    pub async fn record_before(&self, cutoff: Timestamp) -> Result<Record, StoreError> {
         let cutoff = cutoff.as_millisecond();
         self.call(move |connection| {
             let sql = format!(
@@ -160,14 +164,16 @@ impl Store {
                 .optional()?;
             record.ok_or_else(|| rusqlite::Error::QueryReturnedNoRows)
         })
+        .await
         .map_err(map_not_found)
     }
 
-    pub fn delete_all(&self) -> Result<usize, StoreError> {
+    pub async fn delete_all(&self) -> Result<usize, StoreError> {
         self.call(|connection| connection.execute("DELETE FROM currency_history", []))
+            .await
     }
 
-    pub fn clean_old_records(
+    pub async fn clean_old_records(
         &self,
         retention: std::time::Duration,
         now: Timestamp,
@@ -180,36 +186,38 @@ impl Store {
                 params![cutoff],
             )
         })
+        .await
     }
 
-    pub fn get_sent_alert(&self, key: &AlertKey) -> Result<Option<SentAlert>, StoreError> {
-        let pair = key.pair.as_str();
-        let rate_type = key.rate_type.as_str();
-        let period = key.period.clone();
-        self.call(move |connection| {
-            let row = connection
-                .query_row(
-                    "SELECT pair, period, rate_type, level, direction, rate_at_alert, change_percent
-                     FROM sent_alerts WHERE pair = ? AND period = ? AND rate_type = ?",
-                    params![pair, period, rate_type],
-                    |row| {
-                        Ok(StoredAlert {
-                            pair: row.get::<_, String>(0)?,
-                            period: row.get::<_, String>(1)?,
-                            rate_type: row.get::<_, String>(2)?,
-                            level: row.get::<_, String>(3)?,
-                            direction: row.get::<_, String>(4)?,
-                            rate_at_alert: row.get::<_, f64>(5)?,
-                            change_percent: row.get::<_, f64>(6)?,
-                        })
-                    },
-                )
-                .optional()?;
-            Ok(row.and_then(StoredAlert::into_sent))
+    pub async fn sent_alerts(&self) -> Result<HashMap<AlertKey, SentAlert>, StoreError> {
+        self.call(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT pair, period, rate_type, level, direction, rate_at_alert, change_percent
+                 FROM sent_alerts",
+            )?;
+            let rows = statement.query_map([], |row| {
+                Ok(StoredAlert {
+                    pair: row.get(0)?,
+                    period: row.get(1)?,
+                    rate_type: row.get(2)?,
+                    level: row.get(3)?,
+                    direction: row.get(4)?,
+                    rate_at_alert: row.get(5)?,
+                    change_percent: row.get(6)?,
+                })
+            })?;
+            let mut sent = HashMap::new();
+            for row in rows {
+                if let Some(alert) = row?.into_sent() {
+                    sent.insert(alert.key.clone(), alert);
+                }
+            }
+            Ok(sent)
         })
+        .await
     }
 
-    pub fn record_sent_alert(&self, alert: &SentAlert) -> Result<(), StoreError> {
+    pub async fn record_sent_alert(&self, alert: &SentAlert) -> Result<(), StoreError> {
         let pair = alert.key.pair.as_str().to_owned();
         let period = alert.key.period.clone();
         let rate_type = alert.key.rate_type.as_str().to_owned();
@@ -230,9 +238,10 @@ impl Store {
             )?;
             transaction.commit()
         })
+        .await
     }
 
-    pub fn clear_sent_alert(&self, key: &AlertKey) -> Result<(), StoreError> {
+    pub async fn clear_sent_alert(&self, key: &AlertKey) -> Result<(), StoreError> {
         let pair = key.pair.as_str().to_owned();
         let period = key.period.clone();
         let rate_type = key.rate_type.as_str().to_owned();
@@ -243,10 +252,13 @@ impl Store {
             )?;
             Ok(())
         })
+        .await
     }
 
-    pub fn count_sent_alerts(&self) -> Result<usize, StoreError> {
+    #[cfg(test)]
+    pub async fn count_sent_alerts(&self) -> Result<usize, StoreError> {
         self.call(|connection| count(connection, "sent_alerts"))
+            .await
     }
 }
 
@@ -259,6 +271,7 @@ fn map_not_found(error: StoreError) -> StoreError {
     }
 }
 
+#[cfg(test)]
 fn count(connection: &Connection, table: &str) -> rusqlite::Result<usize> {
     let value: i64 = connection.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
         row.get(0)
@@ -315,7 +328,6 @@ impl StoredAlert {
             direction: Direction::parse(&self.direction)?,
             rate_at_alert: self.rate_at_alert,
             change_percent: self.change_percent,
-            sent_at: None,
         })
     }
 }

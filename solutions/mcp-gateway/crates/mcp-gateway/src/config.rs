@@ -241,7 +241,7 @@ impl Config {
 
         cfg.app_api = app_api_flag(getenv)?;
         validate_groups(&cfg)?;
-        load_telegram_files(&mut cfg, getenv, read_file)?;
+        load_telegram_files(&mut cfg, read_file)?;
         load_ha_files(&mut cfg, read_file)?;
         load_scheduler_files(&mut cfg, read_file)?;
         load_push_files(&mut cfg, read_file)?;
@@ -411,12 +411,10 @@ fn load_ha_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), Strin
 
 fn validate_groups(cfg: &Config) -> Result<(), String> {
     let mut need_catalog = false;
-    let mut need_report = false;
     for name in &cfg.groups {
         match name.as_str() {
             "infra.read" | "infra.fix" => need_catalog = true,
             "infra.report" => {
-                need_report = true;
                 if cfg.telegram_token_file.is_empty() || cfg.telegram_chat_file.is_empty() {
                     return Err(
                         "group infra.report requires TELEGRAM_BOT_TOKEN_FILE and TELEGRAM_CHAT_ID_FILE"
@@ -431,18 +429,10 @@ fn validate_groups(cfg: &Config) -> Result<(), String> {
     if need_catalog && cfg.catalog_file.is_empty() {
         return Err("MCP_INFRA_CATALOG_FILE is required for group infra.read/infra.fix".to_owned());
     }
-    if need_report && cfg.telegram_token_file.is_empty() {
-        return Err("TELEGRAM_BOT_TOKEN_FILE is required for group infra.report".to_owned());
-    }
     Ok(())
 }
 
-fn load_telegram_files(
-    cfg: &mut Config,
-    getenv: &Getenv<'_>,
-    read_file: &ReadFile<'_>,
-) -> Result<(), String> {
-    let _ = getenv;
+fn load_telegram_files(cfg: &mut Config, read_file: &ReadFile<'_>) -> Result<(), String> {
     if !cfg.groups.iter().any(|name| name == "infra.report") {
         return Ok(());
     }

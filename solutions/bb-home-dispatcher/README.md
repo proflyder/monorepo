@@ -154,7 +154,9 @@ status, `updatedAt` and `runtimeSeconds` (from the last `turn/started` for
 active threads, otherwise `null`). `waiting` means an idle thread has a
 pending interaction (waits for the owner). With `recentHours` the result keeps
 busy threads (running or waiting) and those updated within the window. Busy
-threads come first, then by `updatedAt`.
+threads come first, then by `updatedAt`. Without the `profiles` plugin an owner
+request with no filter still answers, with `profile: null`; a profile filter or
+a client request gets `profiles_unavailable`.
 
 Each thread has `compact` for debugging: `turnsSinceCompaction`,
 `lastCompactionAt`, `lastCompactionReason` (`turns`/`context`; `nightly` only
@@ -195,8 +197,9 @@ question.
 
 Idempotency: a retry with the same key and parameters returns the same
 `threadId` with `idempotent: true`; the same key with different parameters is
-`idempotency_conflict`. Concurrent requests with one key are serialised in
-process.
+`idempotency_conflict`. All spawns run one at a time, so parallel requests
+cannot pass `workerLimit`. Without a stored record the plugin looks for a thread
+with the same key in `pluginMetadata` before it creates one.
 
 ### `send`
 
@@ -208,6 +211,17 @@ if the turn has started, `delivery`, `compactFirst`, `compactTrigger`
 (`turns`/`context` or `null`) and `reminder: true` if the role reminder was
 added. The compaction decision is made before sending; the counter is saved
 only after `threads.send` succeeds.
+
+If the cursor cannot be read, nothing is sent and the answer is `send_failed`.
+After delivery the idempotency record is stored first. Later storage or event
+errors are only logged, so a retry never delivers the text again; `requestSeq`
+is `null` when the turn request was not seen.
+
+### Stored records
+
+`idem:*` records hold a SHA-256 of the parameters, not the text, and are
+deleted after 7 days. `thread:*` and `compact:*` go when bb says the thread is
+deleted. The cleanup runs at most once a day, on a `spawn` or `send`.
 
 ### Auto compaction
 
@@ -225,10 +239,11 @@ There is no nightly schedule.
 - **Reminder.** After a successful compaction exactly one next message gets
   `dispatcherReminder`. With `compactFirst` the compaction runs before that
   same message, so the reminder goes on it.
-- **While compacting**, a new prompt is sent with `mode: "queue"` so it does not
-  cut into the compaction turn; if `thread/compacted` does not arrive within
-  15 minutes the wait is dropped. A 10-minute cooldown after a fresh
-  compaction stops a stale context measurement from triggering another one.
+- **After method `compact`**, a new prompt is sent with `mode: "queue"` so it
+  does not cut into the compaction turn, and it carries the reminder. If
+  `thread/compacted` does not arrive within 15 minutes the wait is dropped.
+- **Cooldown.** For 10 minutes after a compaction neither `send` nor `compact`
+  starts another one, because the context measurement can be stale.
 
 ### `stop`
 
@@ -243,8 +258,8 @@ only; for a client, with the profile check. Without `threads.stop` in the SDK:
 `{ threadId, atContextPercent }` (1 to 100), same rights as `stop`. If the
 thread is idle (`idle`/`error`, no pending interaction) and `threads.context`
 is at or above the threshold, calls `threads.compact`. Returns `compacted`,
-`reason` (`requested`, `busy`, `below_threshold`, `no_usage`, `refused`,
-`gone`) and `contextPercent`.
+`reason` (`requested`, `pending`, `cooldown`, `busy`, `below_threshold`,
+`no_usage`, `refused`, `gone`) and `contextPercent`.
 
 ### `turn_result`
 
