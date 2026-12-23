@@ -193,8 +193,7 @@ bazel test //packages/rust/... //projects/station/ble-gateway/...
 the toolchain is hermetic zig + `rules_rust` from the root `MODULE.bazel`.
 
 Replacing it on the speaker and recording `deployed_sha256`:
-[`docs/STATION-SOFTWARE.md`](../../../docs/STATION-SOFTWARE.md), "BLE gateway
-update".
+[`docs/STATION-SOFTWARE.md`](../../../docs/STATION-SOFTWARE.md#updating-the-ble-gateway).
 
 ## `bletest`
 

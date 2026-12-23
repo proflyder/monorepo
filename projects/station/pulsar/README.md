@@ -605,12 +605,8 @@ Zigbee SDK and toolchain (sha256-checked) and writes `radio/out/zigbee-coordinat
 `radio/out/zigbee-router.ybl`; the installer copies them to the Midi if built. The release archives
 already include them.
 
-pulsar lives in the monorepo: a PR to `develop` builds both architectures and the Zigbee module
-firmware through GitHub Actions and publishes `ghcr.io/proflyder/pulsar-firmware:tree-<hash>` with
-provenance. A merge to `develop` with a new `VERSION` only promotes that digest to the `<VERSION>`
-and `:latest` tags (`pulsar-<arch>.bin`, `zigbee-*.ybl`, `SHA256SUMS`); after approval in the
-`Station` Environment, `deploy-station` rolls it out through Home Assistant; there is no rebuild.
-GitHub Releases and tags are unused; the `.debug` files stay workflow artifacts for crash reports.
+CI builds and releases pulsar from the monorepo: [docs/development.md](docs/development.md#ci-and-releases).
+The `.debug` files stay workflow artifacts for crash reports.
 
 ## Control
 
@@ -657,12 +653,11 @@ local|ha|limit|no_speech|abort, run wake|followup|button|conversation, last voic
 reference …, noise …`.
 
 Access to the music feature stream (port 8929) and the metrics (port 9101) is the `motion_allow=` key in `state.conf`:
-comma-separated addresses, empty by default, which allows loopback only. The value is set by the
-deploy: `_station-deploy.yml` takes `motion_allow` from `secret/ci/deploy-station` and after install
-writes it into the HA text entity `..._motion_allow_list` of the same device as the update entity
-(found via `/api/template`) (`ha_firmware_deploy.py --motion-allow`), then waits for the station to
-report the same value. The list applies to new connections at once, without a restart. The process
-variable `PULSAR_MOTION_ALLOW` overrides the file for one run.
+comma-separated addresses, empty by default, which allows loopback only. `station-updater`
+([README](../../home/kubernetes/station-updater/README.md)) writes it into the HA text entity
+`..._motion_allow_list` of the same device as the update entity and waits for the station to report
+the same value. The list applies to new connections at once, without a restart. The process variable
+`PULSAR_MOTION_ALLOW` overrides the file for one run.
 
 ### API encryption
 
