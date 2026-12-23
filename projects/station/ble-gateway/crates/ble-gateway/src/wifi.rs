@@ -256,10 +256,6 @@ impl WpaClient {
         self.expect_ok("SAVE_CONFIG").await
     }
 
-    pub async fn reconnect(&self) -> Result<(), WpaError> {
-        self.expect_ok("RECONNECT").await
-    }
-
     pub async fn test_wpa(&self) -> Result<String, WpaError> {
         let id = self.add_network().await?;
         let result = async {
@@ -327,7 +323,7 @@ impl Gateway {
             }
         };
         if let Err(code) = self.configure(id, ssid, psk).await {
-            self.rollback(id, old).await;
+            self.rollback(id, old, &prior).await;
             return Err(code);
         }
         let mut state = "UNKNOWN".to_string();
@@ -341,8 +337,7 @@ impl Gateway {
         }
         if state != STATE_COMPLETED {
             warn!(%state, "new network did not connect; rolling back");
-            self.rollback(id, old).await;
-            self.re_enable(&prior).await;
+            self.rollback(id, old, &prior).await;
             return Err("TIMEOUT");
         }
         self.re_enable(&prior).await;
@@ -382,18 +377,20 @@ impl Gateway {
         })
     }
 
-    async fn rollback(&self, id: i32, old: Option<i32>) {
+    async fn rollback(&self, id: i32, old: Option<i32>, prior: &[i32]) {
         if id >= 0
             && let Err(error) = self.wpa.remove_network(id).await
         {
             warn!(%error, id, "remove_network");
         }
-        let Some(old) = old else {
-            return info!("no previous network to restore");
-        };
-        if let Err(error) = self.wpa.select_network(old).await {
-            warn!(%error, id = old, "restore old network");
+        if let Some(old) = old {
+            if let Err(error) = self.wpa.select_network(old).await {
+                warn!(%error, id = old, "restore old network");
+            }
+        } else {
+            info!("no previous network to restore");
         }
+        self.re_enable(prior).await;
     }
 
     async fn re_enable(&self, ids: &[i32]) {
@@ -557,7 +554,7 @@ mod tests {
         let gateway = TestGateway::new("wpa-set-fail", move |command| {
             sink.lock().expect("commands").push(command.to_string());
             match command {
-                "LIST_NETWORKS" => "0\tHome\tany\t[CURRENT]".to_string(),
+                "LIST_NETWORKS" => "0\tHome\tany\t[CURRENT]\n1\tFallback\tany".to_string(),
                 "ADD_NETWORK" => "7".to_string(),
                 command if command.starts_with("SET_NETWORK 7 psk") => "FAIL".to_string(),
                 _ => "OK".to_string(),
@@ -567,7 +564,9 @@ mod tests {
         assert_eq!(gateway.gateway.status(), Status::error("SET_NETWORK"));
         let commands = commands.lock().expect("commands");
         assert!(commands.iter().any(|c| c == "REMOVE_NETWORK 7"));
-        assert!(commands.iter().any(|c| c == "SELECT_NETWORK 0"));
+        let selected = commands.iter().position(|c| c == "SELECT_NETWORK 0");
+        let fallback = commands.iter().position(|c| c == "ENABLE_NETWORK 1");
+        assert!(selected.is_some() && selected < fallback, "{commands:?}");
     }
 
     #[tokio::test(start_paused = true)]

@@ -75,10 +75,6 @@ impl Session {
         &self.proto
     }
 
-    pub fn handshake_done(&self) -> bool {
-        self.proto == Proto::Noise && !self.noise.in_handshake()
-    }
-
     pub fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) -> Feed {
         let mut feed = Feed::default();
         let mut pos = 0;

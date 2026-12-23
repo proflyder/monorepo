@@ -10,7 +10,7 @@ use pulsar_dsp::level::{
     LEVEL_CHUNKS, LEVEL_SAMPLES, LevelHistory, level_db, pcm_mean_square, percentile_db,
 };
 use pulsar_dsp::{Ring, SpectrumAnalyzer, to_s16_scaled, to_s16_slice};
-use pulsar_model::{Capture as CaptureLayout, Preroll, PrerollRule};
+use pulsar_model::{Capture as CaptureLayout, Preroll};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{error, info, warn};
 
@@ -43,6 +43,15 @@ pub(super) struct ProcessingConfig {
     pub(super) custom: bool,
 }
 
+const DETECTOR_RETRY_MS: i64 = 30_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DetectorHealth {
+    Ready,
+    Missing,
+    Failed { retry_at: i64 },
+}
+
 pub(super) struct Processing<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> {
     engine: E,
     detector: Option<D>,
@@ -60,7 +69,7 @@ pub(super) struct Processing<E: WakeEngine, D: Detector, S: WakeStore, C: Clock>
     music: bool,
     recording: bool,
     wake_missed: bool,
-    custom_failed: bool,
+    detector_health: DetectorHealth,
     input: Vec<i16>,
     mics: Vec<f32>,
     spk: Vec<f32>,
@@ -117,7 +126,7 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
             music: false,
             recording: true,
             wake_missed: false,
-            custom_failed: false,
+            detector_health: DetectorHealth::Ready,
             input: vec![0i16; capture_chunk * nch],
             mics: vec![0f32; capture_chunk * mic_ch.len()],
             spk: vec![0f32; capture_chunk * spk_ch.len()],
@@ -143,6 +152,7 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
 
     pub(super) fn process_chunk(&mut self, input: &[i16]) -> Vec<FrontendEvent> {
         self.drain_commands();
+        self.retry_detector();
         let mut events = Vec::new();
         self.split_channels(input);
         self.music_chunk(&mut events);
@@ -171,6 +181,32 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
             }
         }
         events
+    }
+
+    fn retry_detector(&mut self) {
+        let DetectorHealth::Failed { retry_at } = self.detector_health else {
+            return;
+        };
+        let now = self.clock.mono_ms();
+        if !self.custom || now < retry_at {
+            return;
+        }
+        let Some(detector) = self.detector.as_mut() else {
+            return;
+        };
+        match detector.reset() {
+            Ok(()) => {
+                info!("Ricardo wake word: detector restarted");
+                self.detector_health = DetectorHealth::Ready;
+                pulsar_metrics::set_wake_detector_failed(false);
+            }
+            Err(e) => {
+                error!("Ricardo wake word: {e}");
+                self.detector_health = DetectorHealth::Failed {
+                    retry_at: now + DETECTOR_RETRY_MS,
+                };
+            }
+        }
     }
 
     fn split_channels(&mut self, input: &[i16]) {
@@ -240,7 +276,8 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
             }
             None => slot,
         };
-        if custom_active && detecting && !self.custom_failed {
+        let mut failure = None;
+        if custom_active && detecting && self.detector_health == DetectorHealth::Ready {
             out.feeding = true;
             match self.detector.as_mut().map(|d| d.feed(detector_slot)) {
                 Some(Ok(Detection { hit: true, score })) => {
@@ -255,20 +292,26 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
                     out.mean = (score >= 0.0).then_some(score);
                 }
                 Some(Err(e)) => {
-                    self.custom_failed = true;
                     error!("Ricardo wake word: {e}");
+                    failure = Some(DetectorHealth::Failed {
+                        retry_at: self.clock.mono_ms() + DETECTOR_RETRY_MS,
+                    });
                 }
                 None => {
-                    self.custom_failed = true;
                     error!("Ricardo wake word: detector is not loaded");
+                    failure = Some(DetectorHealth::Missing);
                 }
             }
+        }
+        if let Some(health) = failure {
+            self.detector_health = health;
+            pulsar_metrics::set_wake_detector_failed(true);
         }
         let recording = self.store.is_some()
             && self.recording
             && custom_active
             && detecting
-            && !self.custom_failed;
+            && self.detector_health == DetectorHealth::Ready;
         if recording {
             let now = self.clock.mono_ms();
             let utc = self.clock.utc_ms();
@@ -302,8 +345,7 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
         let level = self.level_hist.level().as_f32();
         let speech_end = self.level_hist.speech_end(self.frame);
         let endpoint_prior = endpoint_prior(&self.gain_hist, self.gain_filled);
-        let rule = self.preroll_rule("ricardo");
-        let n = preroll_chunks(rule, None).min(self.ring.chunks());
+        let n = self.preroll_chunks("ricardo").min(self.ring.chunks());
         let preroll = self.ring.tail(n);
         info!(
             "Ricardo wake word detected (probability {score:.3}); \
@@ -338,8 +380,9 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
         let level = self.level_hist.level().as_f32();
         let speech_end = self.level_hist.speech_end(self.frame);
         let endpoint_prior = endpoint_prior(&self.gain_hist, self.gain_filled);
-        let rule = self.preroll_rule(self.engine.wake_id());
-        let n = preroll_chunks(rule, self.first_stage_age).min(self.ring.chunks());
+        let n = self
+            .preroll_chunks(self.engine.wake_id())
+            .min(self.ring.chunks());
         let preroll = self.ring.tail(n);
         info!(
             "wake timing: first_stage={} speech_end={} preroll={}",
@@ -395,22 +438,25 @@ impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> 
         }
     }
 
-    fn preroll_rule(&self, stock_id: &str) -> Option<PrerollRule> {
-        if !self.preroll_on {
-            return None;
-        }
+    fn preroll_chunks(&self, stock_id: &str) -> usize {
         let id = if self.custom { "ricardo" } else { stock_id };
-        self.preroll?
-            .rules
-            .iter()
-            .find(|p| p.id == id)
-            .map(|p| p.rule)
+        self.preroll
+            .filter(|_| self.preroll_on)
+            .and_then(|p| p.rules.iter().find(|rule| rule.id == id))
+            .map_or(0, |rule| rule.chunks as usize)
     }
 
     fn reset_gain_window(&mut self) {
         self.gain_hist = [0.0; LEVEL_CHUNKS];
         self.gain_pos = 0;
         self.gain_filled = 0;
+    }
+}
+
+#[cfg(test)]
+impl<E: WakeEngine, D: Detector, S: WakeStore, C: Clock> Processing<E, D, S, C> {
+    pub(super) fn detector_mut(&mut self) -> Option<&mut D> {
+        self.detector.as_mut()
     }
 }
 
@@ -454,17 +500,6 @@ fn endpoint_prior(hist: &[f32; LEVEL_CHUNKS], filled: usize) -> Option<EndpointP
     })
 }
 
-fn preroll_chunks(rule: Option<PrerollRule>, first_stage_age: Option<usize>) -> usize {
-    match (rule, first_stage_age) {
-        (None, _) => 0,
-        (Some(PrerollRule::Fixed(n)), _) => n as usize,
-        (Some(PrerollRule::FirstStage { offset, .. }), Some(a)) => {
-            (a as i64 + i64::from(offset)).max(0) as usize
-        }
-        (Some(PrerollRule::FirstStage { fallback, .. }), None) => fallback as usize,
-    }
-}
-
 struct Chunks(Option<usize>);
 
 impl std::fmt::Display for Chunks {
@@ -482,6 +517,7 @@ mod tests {
     use crate::engine::Spotted;
     use crate::frontend::state::FrontendState;
     use crate::frontend::test_support::*;
+    use crate::ricardo::DetectorError;
     use pulsar_dsp::endpoint::EndOfSpeech;
     use pulsar_dsp::{Ring, to_s16_slice};
     use pulsar_model::{WakePreroll, profile_from_compatible};
@@ -727,6 +763,34 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_detector_is_restarted_after_a_delay() {
+        let (mut h, _log, clock) = harness(
+            ScriptedEngine::new(steps(8, 0.0)),
+            vec![],
+            vec![
+                Err(DetectorError::Disabled),
+                Ok(Detection {
+                    hit: true,
+                    score: 0.9,
+                }),
+            ],
+            None,
+            true,
+        );
+        h.script_resets(vec![Err(DetectorError::ResetFailed), Ok(())]);
+        process(&mut h, 0);
+        clock.advance(DETECTOR_RETRY_MS - 1);
+        process(&mut h, 0);
+        assert_eq!(h.fed(), 1);
+        clock.advance(1);
+        assert!(wake_of(&process(&mut h, 0)).is_none());
+        process(&mut h, 0);
+        assert_eq!(h.fed(), 1);
+        clock.advance(DETECTOR_RETRY_MS);
+        assert!(wake_of(&process(&mut h, 0)).is_some());
+    }
+
+    #[test]
     fn missed_button_reaches_the_store_only_while_recording() {
         let (mut h, log, _clock) = harness(
             ScriptedEngine::new(steps(2, 0.0)),
@@ -748,58 +812,41 @@ mod tests {
     }
 
     #[test]
-    fn switching_model_and_detector_drops_the_old_preroll_anchor() {
+    fn each_detector_takes_the_preroll_of_its_wake_word() {
         static RULES: &[WakePreroll] = &[
             WakePreroll {
                 id: "alisa",
-                rule: PrerollRule::FirstStage {
-                    offset: 0,
-                    fallback: 3,
-                },
+                chunks: 3,
             },
             WakePreroll {
                 id: "ricardo",
-                rule: PrerollRule::Fixed(8),
+                chunks: 8,
             },
         ];
         static PREROLL: Preroll = Preroll { rules: RULES };
 
-        let mut spotted = vec![
-            Spotted {
-                phrases: vec![],
-                stage: Stage::FirstStageHit,
-            },
-            Spotted::default(),
-            Spotted::default(),
-            Spotted::default(),
-            Spotted {
-                phrases: vec!["алиса".into()],
-                stage: Stage::None,
-            },
-            Spotted {
-                phrases: vec!["алиса".into()],
-                stage: Stage::None,
-            },
-        ];
         let (mut h, _log, _clock) = harness(
             ScriptedEngine::new(indexed_steps(40)),
-            std::mem::take(&mut spotted),
+            vec![
+                Spotted::default(),
+                Spotted::default(),
+                Spotted::default(),
+                Spotted {
+                    phrases: vec!["алиса".into()],
+                    stage: Stage::None,
+                },
+            ],
             miss_then_hit(32, 0.95),
             Some(&PREROLL),
             false,
         );
         let mut first = None;
-        for _ in 0..5 {
+        for _ in 0..4 {
             if let Some(w) = wake_of(&process(&mut h, 0)) {
                 first = Some(w);
             }
         }
-        assert_eq!(first.unwrap().1.len(), 4 * 512);
-
-        h.cmd
-            .send(FrontendCmd::SetModel(Some(PathBuf::from("/models/alisa"))))
-            .unwrap();
-        assert_eq!(wake_of(&process(&mut h, 0)).unwrap().1.len(), 3 * 512);
+        assert_eq!(first.unwrap().1.len(), 3 * 512);
 
         h.cmd.send(FrontendCmd::SetCustomWake(true)).unwrap();
         let mut custom = None;
@@ -809,18 +856,6 @@ mod tests {
             }
         }
         assert_eq!(custom.unwrap().1.len(), 8 * 512);
-    }
-
-    #[test]
-    fn preroll_length_per_rule() {
-        let first = |offset, fallback| Some(PrerollRule::FirstStage { offset, fallback });
-        assert_eq!(preroll_chunks(None, Some(5)), 0);
-        assert_eq!(preroll_chunks(Some(PrerollRule::Fixed(7)), None), 7);
-        assert_eq!(preroll_chunks(Some(PrerollRule::Fixed(7)), Some(2)), 7);
-        assert_eq!(preroll_chunks(first(3, 9), Some(4)), 7);
-        assert_eq!(preroll_chunks(first(-3, 9), Some(4)), 1);
-        assert_eq!(preroll_chunks(first(-3, 9), Some(2)), 0);
-        assert_eq!(preroll_chunks(first(-3, 9), None), 9);
     }
 
     #[test]
@@ -835,10 +870,7 @@ mod tests {
             FixedClock::new(),
             true,
         );
-        assert_eq!(
-            h.processing.preroll_rule("alisa"),
-            Some(PrerollRule::Fixed(8))
-        );
+        assert_eq!(h.processing.preroll_chunks("alisa"), 8);
         let h = harness_with(
             &midi.audio.capture,
             midi.wake_preroll.as_ref(),
@@ -848,10 +880,7 @@ mod tests {
             FixedClock::new(),
             false,
         );
-        assert_eq!(
-            h.processing.preroll_rule("alisa"),
-            Some(PrerollRule::Fixed(2))
-        );
+        assert_eq!(h.processing.preroll_chunks("alisa"), 2);
     }
 
     #[test]
@@ -874,7 +903,7 @@ mod tests {
             FixedClock::new(),
             true,
         );
-        let n = preroll_chunks(h.processing.preroll_rule("ricardo"), None);
+        let n = h.processing.preroll_chunks("ricardo");
         assert_eq!(n, 8);
         let preroll = ring.tail(n);
         assert_eq!(preroll.len(), n * FRAME);
@@ -896,7 +925,7 @@ mod tests {
             true,
         );
         h.processing.apply(FrontendCmd::SetPreroll(false));
-        assert_eq!(h.processing.preroll_rule("ricardo"), None);
+        assert_eq!(h.processing.preroll_chunks("ricardo"), 0);
         let mut ring = Ring::new(512, PREROLL_SAMPLES);
         ring.push_chunk(&[16384; 512]);
         assert!(ring.tail(0).is_empty());

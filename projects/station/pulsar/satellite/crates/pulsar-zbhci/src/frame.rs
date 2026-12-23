@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
-use tokio_util::bytes::{Buf, BufMut, BytesMut};
-use tokio_util::codec::{Decoder, Encoder};
+use tokio_util::bytes::{Buf, BytesMut};
+use tokio_util::codec::Decoder;
 
 pub const ACK: u16 = 0x8000;
 pub const BOOT_IND: u16 = 0x8907;
@@ -82,15 +82,6 @@ impl Decoder for FrameCodec {
         });
         src.advance(used);
         Ok(self.ready.pop_front())
-    }
-}
-
-impl Encoder<Frame> for FrameCodec {
-    type Error = std::io::Error;
-
-    fn encode(&mut self, frame: Frame, dst: &mut BytesMut) -> Result<(), std::io::Error> {
-        dst.put_slice(&build_frame(frame.ty, &frame.payload));
-        Ok(())
     }
 }
 

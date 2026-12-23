@@ -6,9 +6,9 @@ package(default_visibility = ["//visibility:public"])
 LINUX = ["@platforms//os:linux"]
 
 DEPS = [
+    "//projects/station/pulsar/satellite/crates/pulsar-core:pulsar_core",
     "//packages/rust/home-linux:home_linux",
     "//projects/station/pulsar/satellite/crates/pulsar-zbhci:pulsar_zbhci",
-    "@crates//:libc",
     "@crates//:socket2",
     "@crates//:tokio",
     "@crates//:tokio-util",

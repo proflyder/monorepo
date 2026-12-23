@@ -101,10 +101,6 @@ impl LevelHistory {
         }
     }
 
-    pub fn values(&self) -> &[f32; LEVEL_CHUNKS] {
-        &self.values
-    }
-
     pub fn level(&self) -> LevelDb {
         level_db(&self.values)
     }
@@ -163,14 +159,14 @@ mod tests {
             let samples: Vec<f32> = (0..LEVEL_SAMPLES)
                 .map(|i| ((block * 17 + i * 3) % 97) as f32 / 128.0)
                 .collect();
-            let before = mini3.values().map(f32::to_bits);
+            let before = mini3.values.map(f32::to_bits);
             mini3.push(&samples[..256]);
-            assert_eq!(mini3.values().map(f32::to_bits), before);
+            assert_eq!(mini3.values.map(f32::to_bits), before);
             mini3.push(&samples[256..]);
             full.push(&samples);
             old[block % LEVEL_CHUNKS] = mean_square(&samples);
-            assert_eq!(full.values().map(f32::to_bits), old.map(f32::to_bits));
-            assert_eq!(mini3.values().map(f32::to_bits), old.map(f32::to_bits));
+            assert_eq!(full.values.map(f32::to_bits), old.map(f32::to_bits));
+            assert_eq!(mini3.values.map(f32::to_bits), old.map(f32::to_bits));
             assert_eq!(mini3.pos, full.pos);
             assert_eq!(mini3.level(), level_db(&old));
         }

@@ -141,7 +141,6 @@ impl AlsaDevice {
             pcm: playback.pcm,
             gates: pulsar_alsa::OutputGates {
                 amp_enable_paths: playback.amp_enable_paths,
-                spk_mute_ctl: playback.spk_mute_ctl,
             },
         })
     }

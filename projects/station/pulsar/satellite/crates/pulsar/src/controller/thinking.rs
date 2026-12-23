@@ -146,12 +146,12 @@ impl Controller {
         if preview {
             self.try_thinking_cue(Cue::Preview);
         }
-        self.update_duck();
+        self.settle_audio();
     }
 
     pub(super) fn play_thinking_cue(&mut self) {
         self.try_thinking_cue(Cue::Tick);
-        self.update_duck();
+        self.settle_audio();
     }
 
     fn try_thinking_cue(&mut self, cue: Cue) {
@@ -173,20 +173,20 @@ impl Controller {
     pub(super) fn interrupt_thinking_cue(&mut self) {
         if let Some(id) = self.thinking.playback.take() {
             self.deps.player.stop_announce(id);
-            self.update_duck();
+            self.settle_audio();
         }
     }
 
     pub(super) fn stop_thinking_sound(&mut self) {
         if let Some(id) = self.thinking.disarm(&mut self.timers) {
             self.deps.player.stop_announce(id);
-            self.update_duck();
+            self.settle_audio();
         }
     }
 
     pub(super) fn thinking_yields_to_answer(&mut self) {
         self.thinking.disarm(&mut self.timers);
-        self.update_duck();
+        self.settle_audio();
     }
 }
 

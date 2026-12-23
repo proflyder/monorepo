@@ -55,19 +55,9 @@ EOC
   log "hosts block added"
 fi
 
-if grep -q 'ntp.yantp.net' /etc/chrony.conf 2>/dev/null; then
+if [ -f /data/quasar/chrony.conf ] && grep -q 'ntp.yantp.net' /etc/chrony.conf 2>/dev/null; then
   mount -o remount,rw / 2>/dev/null
-  cat > /etc/chrony.conf <<'EOC'
-# Google NTP instead of Yandex ntp.yantp.net
-server 216.239.35.0 iburst
-server 216.239.35.4 iburst
-server 216.239.35.8 iburst
-server 216.239.35.12 iburst
-
-driftfile /var/lib/chrony/drift
-makestep 1.0 3
-rtcsync
-EOC
+  cp /data/quasar/chrony.conf /etc/chrony.conf
   sync
   mount -o remount,ro / 2>/dev/null
   /etc/init.d/S49chrony restart >/dev/null 2>&1

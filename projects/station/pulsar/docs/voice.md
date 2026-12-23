@@ -71,14 +71,14 @@ must match everywhere, or stations reach different outcomes. Implementation:
   `pulsar-wake/1 <name> <wake> <busy> <level>` in a UDP broadcast to `255.255.255.255:6054`, three
   copies 40 ms apart (a Wi-Fi broadcast goes without ACK or retries).
   - `<name>` is the ESPHome device name (for example `yandex-midi-xxxxxx`);
-  - `<wake>` is the wake-word model id (`alisa`, `yandex`);
+  - `<wake>` is the wake-word model id (`ricardo`, `alisa`, `yandex`);
   - `<busy>` is `1` if the station is busy (speaking, playing an announcement, ringing a timer),
     else `0`;
   - `<level>` is the [wake level](#wake-level) in `%.1f` format.
 
-  Field and length limits match the former C++ arbiter's `sscanf`, see the header of
-  [`wire.rs`](../satellite/crates/pulsar-arbiter/src/wire.rs) and
-  `satellite/crates/pulsar-arbiter/tests/golden/arbiter.txt`.
+  Field and length limits match the former C++ arbiter's `sscanf`: at most 127 bytes per datagram, 31
+  for `<name>` and 15 for `<wake>`; a claim with a level outside −100…0 is dropped. The golden cases
+  are in `satellite/crates/pulsar-arbiter/tests/golden/arbiter.txt`.
 - The decision is made 250 ms after one's own claim. Claims with the same `<wake>` received no
   earlier than 500 ms before ours count: another station may confirm the word before us.
 - A claim received more than 250 ms before ours wins at once: its station has already decided and is

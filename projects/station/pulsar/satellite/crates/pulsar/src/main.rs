@@ -99,7 +99,8 @@ fn main() -> ExitCode {
             "pulsar {VERSION} running on {} ({})",
             model.identity.model_name, model.identity.codename
         );
-        ctl.run().await;
+        let reason = ctl.run().await;
+        info!("stopping: {reason:?}");
         if supervisor_restarts(&restart_marker) {
             ctl.promise_sendspin_restart();
         }

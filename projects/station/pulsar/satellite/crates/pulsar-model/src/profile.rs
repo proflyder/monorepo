@@ -27,7 +27,6 @@ pub struct Capture {
 pub struct Playback {
     pub pcm: &'static str,
     pub alsa: Option<Alsa>,
-    pub spk_mute_ctl: Option<&'static str>,
     pub amp_enable_paths: &'static [&'static str],
 }
 
@@ -159,13 +158,7 @@ pub struct Preroll {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WakePreroll {
     pub id: &'static str,
-    pub rule: PrerollRule,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PrerollRule {
-    FirstStage { offset: i32, fallback: u32 },
-    Fixed(u32),
+    pub chunks: u32,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -186,15 +179,15 @@ const CUCUMBER_PREROLL: Preroll = Preroll {
     rules: &[
         WakePreroll {
             id: "alisa",
-            rule: PrerollRule::Fixed(2),
+            chunks: 2,
         },
         WakePreroll {
             id: "yandex",
-            rule: PrerollRule::Fixed(2),
+            chunks: 2,
         },
         WakePreroll {
             id: "ricardo",
-            rule: PrerollRule::Fixed(8),
+            chunks: 8,
         },
     ],
 };
@@ -202,11 +195,11 @@ const PLUM_PREROLL: Preroll = Preroll {
     rules: &[
         WakePreroll {
             id: "alisa",
-            rule: PrerollRule::Fixed(3),
+            chunks: 3,
         },
         WakePreroll {
             id: "yandex",
-            rule: PrerollRule::Fixed(4),
+            chunks: 4,
         },
     ],
 };
@@ -214,11 +207,11 @@ const BERGAMOT_PREROLL: Preroll = Preroll {
     rules: &[
         WakePreroll {
             id: "alisa",
-            rule: PrerollRule::Fixed(3),
+            chunks: 3,
         },
         WakePreroll {
             id: "yandex",
-            rule: PrerollRule::Fixed(8),
+            chunks: 8,
         },
     ],
 };
@@ -287,7 +280,6 @@ pub static MIDI: DeviceProfile = DeviceProfile {
         playback: Playback {
             pcm: "speakers",
             alsa: None,
-            spk_mute_ctl: None,
             amp_enable_paths: &[],
         },
     },
@@ -369,7 +361,6 @@ pub static LITE2: DeviceProfile = DeviceProfile {
         playback: Playback {
             pcm: "speakers",
             alsa: None,
-            spk_mute_ctl: None,
             amp_enable_paths: &[],
         },
     },
@@ -435,7 +426,6 @@ pub static MINI2: DeviceProfile = DeviceProfile {
         playback: Playback {
             pcm: "default",
             alsa: None,
-            spk_mute_ctl: None,
             amp_enable_paths: &[],
         },
     },
@@ -500,7 +490,6 @@ pub static MINI: DeviceProfile = DeviceProfile {
                 config: "/data/pulsar/asound.conf",
                 lib: "/system/vendor/quasar/libs/libasound.so.2",
             }),
-            spk_mute_ctl: None,
             amp_enable_paths: &["/sys/class/tdm_state/amp_table"],
         },
     },
@@ -556,7 +545,6 @@ pub static MINI3: DeviceProfile = DeviceProfile {
         playback: Playback {
             pcm: "speakers",
             alsa: None,
-            spk_mute_ctl: None,
             amp_enable_paths: &[],
         },
     },
@@ -684,22 +672,21 @@ mod tests {
     #[test]
     fn playback_layouts_per_model() {
         let want = [
-            (&MIDI, "speakers", None, None, 0usize),
-            (&LITE2, "speakers", None, None, 0),
-            (&MINI2, "default", None, None, 0),
-            (&MINI, "mini", Some("/data/pulsar/asound.conf"), None, 1),
-            (&MINI3, "speakers", None, None, 0),
+            (&MIDI, "speakers", None, 0usize),
+            (&LITE2, "speakers", None, 0),
+            (&MINI2, "default", None, 0),
+            (&MINI, "mini", Some("/data/pulsar/asound.conf"), 1),
+            (&MINI3, "speakers", None, 0),
         ];
-        for (p, pcm, config, mute, amps) in want {
+        for (p, pcm, config, amps) in want {
             let pb = &p.audio.playback;
             assert_eq!(
                 (
                     pb.pcm,
                     pb.alsa.as_ref().map(|a| a.config),
-                    pb.spk_mute_ctl,
                     pb.amp_enable_paths.len()
                 ),
-                (pcm, config, mute, amps),
+                (pcm, config, amps),
                 "{}",
                 p.identity.codename
             );

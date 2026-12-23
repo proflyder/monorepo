@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -28,6 +29,12 @@ class DeployProfileTests(unittest.TestCase):
             self.assertEqual(json.loads((base / "model.json").read_text()), original)
             (base / "model.tflite").write_bytes(b"changed")
             with self.assertRaises(ValueError): deploy.payload(profile, root)
+
+    def test_the_recorder_lock_is_the_one_the_recorder_takes(self):
+        session = Path(__file__).parents[1] / "voice-recorder/session.sh"
+        taken = re.search(r"^mkdir (/tmp/\S+\.lock)", session.read_text(), re.M)
+        self.assertEqual(deploy.RECORDER_LOCK, taken[1])
+        self.assertNotIn("recorder.lock", Path(deploy.__file__).read_text().replace(deploy.RECORDER_LOCK, ""))
 
     def test_rejects_models_outside_registry(self):
         with self.assertRaises(ValueError):

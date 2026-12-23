@@ -97,18 +97,33 @@ impl Policy {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MusicSource {
+    Bluetooth,
+    Player,
+    Sendspin,
+}
+
 impl Controller {
-    pub(super) fn update_duck(&mut self) {
-        let want = logic::want_duck(
-            self.phase(),
-            self.wake.is_claiming(),
-            self.session.announcing(),
-            self.timers_ha.ringing(),
-            self.session.closing_earcon(),
-            self.thinking.is_playing(),
-        );
-        if self.media.set_ducked(want) {
+    pub(super) fn settle_audio(&mut self) {
+        let streaming = self.call_active || self.session.is_listening() || self.wake.is_claiming();
+        if self.streaming != streaming {
+            self.streaming = streaming;
+            self.deps.frontend.set_streaming(streaming);
+        }
+        if self.media.set_ducked(self.audio_use().ducks_music()) {
             self.apply_gains();
+        }
+    }
+
+    fn audio_use(&self) -> logic::AudioUse {
+        logic::AudioUse {
+            phase: self.phase(),
+            arbitrating: self.wake.is_claiming(),
+            announcing: self.session.announcing(),
+            timer_ringing: self.timers_ha.ringing(),
+            closing_earcon: self.session.closing_earcon(),
+            thinking_sound: self.thinking.is_playing(),
         }
     }
 
@@ -172,15 +187,9 @@ impl Controller {
     }
 
     fn volume_click(&mut self, before: (f32, bool)) {
-        if !logic::want_volume_click(
-            before,
-            (self.st.volume, self.st.muted),
-            self.session.phase(),
-            self.wake.is_claiming(),
-            self.session.announcing(),
-            self.timers_ha.ringing(),
-            self.session.closing_earcon(),
-        ) {
+        if !logic::volume_changed(before, (self.st.volume, self.st.muted))
+            || !self.audio_use().leaves_room_for_click()
+        {
             return;
         }
         self.set_announce_speech(false);
@@ -198,7 +207,6 @@ impl Controller {
         );
         self.deps.ha.publish_media(s, self.st.volume, self.st.muted);
         self.update_music();
-        self.update_commands();
     }
 
     pub(super) fn update_music(&self) {
@@ -220,11 +228,9 @@ impl Controller {
         if let Some(url) = cmd.media_url {
             if cmd.announcement == Some(true) {
                 let seq = self.session.start_announce();
-                self.update_duck();
+                self.settle_audio();
                 self.update_ui();
-                self.set_announce_speech(true);
-                let id = self.deps.player.play(Channel::Announce, vec![url]);
-                self.pending.insert(id, Pending::MediaAnnounce { seq });
+                self.play_announce(vec![url], Pending::MediaAnnounce { seq });
             } else {
                 if let Some(ss) = &self.deps.sendspin {
                     ss.yield_to_local();

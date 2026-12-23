@@ -30,10 +30,6 @@ pub fn get_be32(p: &[u8]) -> u32 {
     u32::from_be_bytes([p[0], p[1], p[2], p[3]])
 }
 
-pub fn get_be64(p: &[u8]) -> u64 {
-    u64::from(get_be32(p)) << 32 | u64::from(get_be32(&p[4..]))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,6 +51,5 @@ mod tests {
         assert_eq!(get_le64(&v[6..]), 0x0011_2233_4455_6677);
         assert_eq!(get_be16(&v), 0x3412);
         assert_eq!(get_be32(&v[2..]), 0xEFCD_AB89);
-        assert_eq!(get_be64(&v[6..]), 0x7766_5544_3322_1100);
     }
 }
