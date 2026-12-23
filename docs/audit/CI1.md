@@ -25,13 +25,6 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Problem: `warm-android` restores `bazel-repo-android-*` but never saves it. Only a manual run on `develop` does. After a change to `MODULE.bazel.lock` or `maven_install.json` every Android job downloads the difference again until someone starts such a run. `warm-rust` saves its cache.
 - Fix: S. Add the same save and prune steps to `warm-android`.
 
-## CI1-14. Release reports leave out some failures
-
-- P3, bug, size S
-- Where: `.github/workflows/_native.yml:139`, `.github/workflows/_native.yml:397`
-- Problem: The test step is `continue-on-error` and the report step has no `if: always()`. When the build fails too, the report is skipped and the failed test shows as a passed step.
-- Fix: S. Add `if: always()` on both report steps.
-
 ## CI1-15. The fast path of `pr:merge` ignores several global inputs
 
 - P3, design, size S

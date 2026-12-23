@@ -148,6 +148,7 @@ jobs:
         run: bash -eu -o pipefail -c "$BUILD_COMMAND"
 
       - name: Report the test and build results
+        if: always()
         env:
           STEPS: ${{ toJSON(steps) }}
           UNIT: ${{ inputs.unit }}
@@ -395,6 +396,7 @@ jobs:
           build windows-amd64 .exe --platforms=//platform/bazel/windows:x86_64_windows
 
       - name: Report the test and build results
+        if: always()
         env:
           STEPS: ${{ toJSON(steps) }}
         run: >-
