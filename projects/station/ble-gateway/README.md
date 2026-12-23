@@ -36,8 +36,8 @@ a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
 3. Open service `a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d`.
 4. Write the Wi-Fi name (UTF-8) to `SSID`.
 5. Write the password (UTF-8) to `PSK`.
-6. Write the token from `/data/quasar/ble-gateway/token` to `Token` (6 digits;
-   file `0600`, do not publish).
+6. Write the token from `/data/quasar/ble-gateway/token` to `Token` (12 digits,
+   6 on a speaker set up earlier; file `0600`, do not publish).
 7. Write `1` to `Commit`.
 8. Read `Status`:
    - `CONNECTING`: trying;
@@ -79,7 +79,11 @@ ignored.
 - If `wlan0` is not `COMPLETED` for more than 20 seconds, BLE turns on by
   itself.
 - After a successful connection and with no manual window, it turns off.
-- After an error it stays on for a retry.
+- After an error it stays on for a retry. After the third wrong token the window
+  closes and opens by itself no sooner than 15 minutes later; three presses, a
+  5-second hold or `/gateway/on` open it at once.
+- Closing the window and a successful setup clear the written SSID, PSK and
+  token.
 - An open manual window is restored after a `bluetoothd` restart.
 - While a Wi-Fi apply is in flight, an auto tick does not start a second apply.
 

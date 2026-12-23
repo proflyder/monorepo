@@ -19,6 +19,9 @@ use crate::gatt::{Ble, BluezBus};
 use crate::status::Status;
 use crate::wifi::{WpaClient, validate_wifi};
 
+pub const TOKEN_DIGITS: usize = 12;
+const TOKEN_ATTEMPTS: u32 = 3;
+
 #[derive(Debug, Clone)]
 pub struct Timings {
     pub auto_tick: Duration,
@@ -27,6 +30,7 @@ pub struct Timings {
     pub wifi_poll_interval: Duration,
     pub wifi_post_connect_delay: Duration,
     pub manual_window: Duration,
+    pub token_pause: Duration,
     pub hold_window: Duration,
     pub press_max: Duration,
     pub press_group: Duration,
@@ -41,11 +45,18 @@ impl Default for Timings {
             wifi_poll_interval: Duration::from_millis(500),
             wifi_post_connect_delay: Duration::from_secs(3),
             manual_window: Duration::from_secs(15 * 60),
+            token_pause: Duration::from_secs(15 * 60),
             hold_window: Duration::from_secs(5),
             press_max: Duration::from_millis(400),
             press_group: Duration::from_millis(1500),
         }
     }
+}
+
+#[derive(Default)]
+struct TokenGuard {
+    failures: u32,
+    paused_until: Option<Instant>,
 }
 
 pub struct Gateway {
@@ -58,6 +69,7 @@ pub struct Gateway {
     status_tx: watch::Sender<Status>,
     manual_until: Mutex<Option<Instant>>,
     disconnected_since: Mutex<Option<Instant>>,
+    token_guard: Mutex<TokenGuard>,
     pub(crate) applying: AtomicBool,
     ble_lock: AsyncMutex<()>,
     commit_lock: AsyncMutex<()>,
@@ -82,6 +94,7 @@ impl Gateway {
             status_tx: watch::channel(Status::Idle).0,
             manual_until: Mutex::new(None),
             disconnected_since: Mutex::new(None),
+            token_guard: Mutex::default(),
             applying: AtomicBool::new(false),
             ble_lock: AsyncMutex::new(()),
             commit_lock: AsyncMutex::new(()),
@@ -184,6 +197,7 @@ impl Gateway {
     pub async fn disable_ble(&self) {
         let _guard = self.ble_lock.lock().await;
         self.ble.disable().await;
+        self.credentials.clear();
         self.set_status(Status::Idle);
     }
 
@@ -194,12 +208,47 @@ impl Gateway {
         }
     }
 
+    fn setup_paused(&self) -> bool {
+        self.token_guard.lock().is_ok_and(|guard| {
+            guard
+                .paused_until
+                .is_some_and(|until| until > Instant::now())
+        })
+    }
+
+    fn reset_token_guard(&self) {
+        if let Ok(mut guard) = self.token_guard.lock() {
+            *guard = TokenGuard::default();
+        }
+    }
+
+    async fn reject_token(&self) {
+        warn!("commit rejected: bad token");
+        let paused = self.token_guard.lock().is_ok_and(|mut guard| {
+            guard.failures += 1;
+            let paused = guard.failures >= TOKEN_ATTEMPTS;
+            if paused {
+                *guard = TokenGuard {
+                    failures: 0,
+                    paused_until: Some(Instant::now() + self.timings.token_pause),
+                };
+            }
+            paused
+        });
+        if paused {
+            warn!("too many bad tokens; setup window closed");
+            self.close_manual().await;
+        }
+        self.set_status(Status::error("BAD_TOKEN"));
+    }
+
     async fn set_manual(&self, open: bool) {
         match self.manual_until.lock() {
             Ok(mut until) => *until = open.then(|| Instant::now() + self.timings.manual_window),
             Err(error) => warn!(%error, "manual window lock poisoned"),
         }
         if open {
+            self.reset_token_guard();
             if let Err(error) = self.enable_ble().await {
                 warn!(%error, "enable BLE for manual window");
             }
@@ -227,15 +276,19 @@ impl Gateway {
             return self.set_status(Status::error("EMPTY_COMMIT"));
         }
         if command == b"CANCEL" {
-            return self.disable_ble().await;
+            return self.close_manual().await;
+        }
+        if self.setup_paused() {
+            warn!("commit rejected: setup is paused");
+            return self.set_status(Status::error("BAD_TOKEN"));
         }
         let snapshot = self.credentials.snapshot();
         let ssid = trim_bytes(&snapshot.ssid).to_vec();
         let psk = trim_bytes(&snapshot.psk).to_vec();
         if !self.token.ct_eq(trim_bytes(&snapshot.token)) {
-            warn!("commit rejected: bad token");
-            return self.set_status(Status::error("BAD_TOKEN"));
+            return self.reject_token().await;
         }
+        self.reset_token_guard();
         if let Err(code) = validate_wifi(&ssid, &psk) {
             warn!(code, "commit rejected: invalid Wi-Fi credentials");
             return self.set_status(Status::error(code));
@@ -247,6 +300,9 @@ impl Gateway {
             &String::from_utf8_lossy(&psk),
         )
         .await;
+        if self.status() == Status::Connected {
+            self.credentials.clear();
+        }
     }
 
     pub async fn run_commits(
@@ -319,7 +375,7 @@ impl Gateway {
             if connected && !manual && self.ble.advertising() {
                 self.disable_ble().await;
             }
-            if (down || manual)
+            if ((down && !self.setup_paused()) || manual)
                 && !self.ble.advertising()
                 && let Err(error) = self.enable_ble().await
             {
@@ -345,7 +401,7 @@ pub fn normalize_token(value: &str) -> Option<String> {
     let digits: String = value
         .chars()
         .filter(char::is_ascii_digit)
-        .take(12)
+        .take(TOKEN_DIGITS)
         .collect();
     (!digits.is_empty()).then_some(digits)
 }
@@ -435,6 +491,80 @@ mod tests {
         gateway.credentials.set_all(b"Home", b"", b"123456");
         gateway.handle_commit(b"1").await;
         assert_eq!(gateway.status(), Status::error("EMPTY_PSK"));
+    }
+
+    async fn try_token(gateway: &Arc<Gateway>, token: &[u8]) -> Status {
+        gateway.credentials.set_all(b"Home", b"password123", token);
+        gateway.handle_commit(b"1").await;
+        gateway.status()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn three_bad_tokens_close_the_window_until_the_owner_opens_it() {
+        let context = TestGateway::new("token-attempts", |command| match command {
+            "STATUS" => "wpa_state=COMPLETED".to_string(),
+            "ADD_NETWORK" => "7".to_string(),
+            _ => "OK".to_string(),
+        });
+        let gateway = &context.gateway;
+        gateway.open_manual().await;
+        for _ in 0..2 {
+            assert_eq!(
+                try_token(gateway, b"000000").await,
+                Status::error("BAD_TOKEN")
+            );
+            assert!(gateway.ble.advertising());
+        }
+        assert_eq!(
+            try_token(gateway, b"000000").await,
+            Status::error("BAD_TOKEN")
+        );
+        assert!(!gateway.ble.advertising());
+        assert!(!gateway.is_manual());
+        assert_eq!(
+            try_token(gateway, b"123456").await,
+            Status::error("BAD_TOKEN")
+        );
+        gateway.open_manual().await;
+        assert_eq!(try_token(gateway, b"123456").await, Status::Connected);
+        assert!(
+            gateway.credentials.snapshot() == crate::credentials::CredentialSnapshot::default()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_window_reopens_by_itself_only_after_the_pause() {
+        let context = TestGateway::new_auto("token-pause", Duration::from_secs(5), |_| {
+            "wpa_state=SCANNING".to_string()
+        });
+        let gateway = context.gateway.clone();
+        let auto = tokio::spawn(gateway.clone().auto_loop(CancellationToken::new()));
+        let opened = |gateway: Arc<Gateway>| async move {
+            let start = Instant::now();
+            while !gateway.ble.advertising() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            start.elapsed()
+        };
+        assert!(opened(gateway.clone()).await < Duration::from_secs(60));
+        for _ in 0..TOKEN_ATTEMPTS {
+            try_token(&gateway, b"000000").await;
+        }
+        assert!(!gateway.ble.advertising());
+        assert!(opened(gateway.clone()).await >= gateway.timings.token_pause);
+        auto.abort();
+    }
+
+    #[tokio::test]
+    async fn closing_the_window_forgets_the_written_credentials() {
+        let context = TestGateway::new("forget", |_| "OK".to_string());
+        let gateway = &context.gateway;
+        gateway.open_manual().await;
+        gateway.credentials.set_all(b"Home", b"password123", b"1");
+        gateway.close_manual().await;
+        assert!(
+            gateway.credentials.snapshot() == crate::credentials::CredentialSnapshot::default()
+        );
     }
 
     #[tokio::test]
