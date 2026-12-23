@@ -35,6 +35,14 @@ improvements; P3 is acceptance and new work.
 - [ ] **Built-in HA intents: live check.** #587 closed the Russian collisions for
       music, volume and timers in the templates. Say a few of those phrases to
       the speaker and check that our intents answer.
+- [ ] **Voice path leftovers.**
+      - `script.reload` from `ha-config-sync` during a ring stops `alarm_loop`,
+        and the alarm goes silent. The alarm guard should cover script reloads,
+        not only restarts.
+      - If the announce script call times out, the phrase can be spoken twice.
+      - HA does not report `announcing` for this player, so the idle check on
+        that state never matches.
+      - List item numbers in a streamed answer can be spoken.
 - [ ] **agent-host-personal: refused egress to `*.oaiusercontent.com`.** The log
       shows one burst at the start of a CLI session: seven regional hosts, all
       refused in the same millisecond. Turns succeed, so the allowlist stays
