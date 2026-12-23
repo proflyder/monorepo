@@ -1461,29 +1461,137 @@ async fn without_nearest_answers_the_duck_starts_with_the_dialog() {
     assert_eq!(music_gains(&calls).len(), 1);
 }
 
-#[tokio::test]
-async fn resume_is_heard_while_own_music_is_paused() {
-    let last_commands = |calls: &[String]| {
-        calls
-            .iter()
-            .rev()
-            .find_map(|c| c.strip_prefix("frontend.commands ").map(str::to_owned))
-    };
+fn spotter(f: &Fixture) -> Option<bool> {
+    f.calls()
+        .iter()
+        .rev()
+        .find_map(|c| c.strip_prefix("frontend.commands ")?.parse().ok())
+}
+
+fn play_then_pause(f: &mut Fixture) {
+    f.connected.set(true);
+    f.streaming.set(true);
+    f.c.on_sendspin(pulsar_sendspin::SendspinEvent::Stream(true));
+    f.streaming.set(false);
+    f.c.on_sendspin(pulsar_sendspin::SendspinEvent::Stream(false));
+}
+
+async fn resume_window_closes_within(f: &mut Fixture, seconds: u64) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+    let mut closed = false;
+    while let Ok(key) = tokio::time::timeout_at(deadline, f.c.timers.next()).await {
+        if key == Tk::ResumeWindow {
+            f.c.on_timer(key);
+            closed = true;
+        }
+    }
+    closed
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_resume_is_accepted_while_the_music_is_paused() {
     let mut f = controller();
     f.c.update_commands();
-    assert_eq!(last_commands(&f.calls()).as_deref(), Some("false"));
-    f.connected.set(true);
-    f.c.on_sendspin(pulsar_sendspin::SendspinEvent::Stream(false));
-    assert_eq!(last_commands(&f.calls()).as_deref(), Some("true"));
-    f.c.on_command("продолжи");
-    let calls = f.calls();
-    assert!(
-        calls.contains(&"sendspin.transport Play".to_owned()),
-        "{calls:?}"
-    );
+    assert_eq!(spotter(&f), Some(false));
+    play_then_pause(&mut f);
+    assert_eq!(spotter(&f), Some(true));
+    for word in [
+        "дальше",
+        "следующий",
+        "назад",
+        "громче",
+        "тише",
+        "пауза",
+        "стоп",
+        "хватит",
+    ] {
+        f.c.on_command(word);
+        assert_eq!(f.calls(), Vec::<String>::new(), "{word}");
+    }
+    for word in ["продолжи", "играй"] {
+        f.c.on_command(word);
+        assert_eq!(f.calls(), ["sendspin.transport Play"], "{word}");
+    }
     f.c.call_active = true;
     f.c.update_commands();
-    assert_eq!(last_commands(&f.calls()).as_deref(), Some("false"));
+    assert_eq!(spotter(&f), Some(false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_spotter_switches_off_ten_minutes_after_the_pause() {
+    let mut f = controller();
+    play_then_pause(&mut f);
+    assert!(!resume_window_closes_within(&mut f, 9 * 60).await);
+    f.c.publish_media();
+    let seq = f.c.session.start_announce();
+    f.c.publish_media();
+    f.c.play_done(Pending::MediaAnnounce { seq }, true);
+    assert_eq!(spotter(&f), Some(true));
+    assert!(resume_window_closes_within(&mut f, 61).await);
+    assert_eq!(spotter(&f), Some(false));
+    f.c.publish_media();
+    assert_eq!(spotter(&f), Some(false), "an update does not reopen it");
+    f.c.on_command("продолжи");
+    assert_eq!(f.calls(), Vec::<String>::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_pause_restarts_the_resume_window() {
+    let mut f = controller();
+    play_then_pause(&mut f);
+    assert!(!resume_window_closes_within(&mut f, 9 * 60).await);
+    play_then_pause(&mut f);
+    assert!(!resume_window_closes_within(&mut f, 9 * 60).await);
+    f.c.publish_media();
+    assert_eq!(spotter(&f), Some(true));
+    assert!(resume_window_closes_within(&mut f, super::RESUME_LISTEN_MS / 1000 + 1).await);
+    assert_eq!(spotter(&f), Some(false));
+    play_then_pause(&mut f);
+    assert_eq!(spotter(&f), Some(true));
+}
+
+#[tokio::test(start_paused = true)]
+async fn playback_keeps_every_command_without_a_time_limit() {
+    let mut f = controller();
+    play_then_pause(&mut f);
+    f.streaming.set(true);
+    f.c.on_sendspin(pulsar_sendspin::SendspinEvent::Stream(true));
+    assert!(!f.c.timers.is_set(Tk::ResumeWindow));
+    assert!(!resume_window_closes_within(&mut f, 3600).await);
+    f.c.publish_media();
+    assert_eq!(spotter(&f), Some(true));
+    f.c.on_command("дальше");
+    assert!(f.calls().contains(&"sendspin.transport Next".to_owned()));
+    f.c.on_command("громче");
+    assert!(f.calls().iter().any(|c| c.starts_with("mixer.volume")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_paused_phone_has_the_same_resume_window() {
+    let mut f = controller_with_bluetooth();
+    let changed = || BtEvent::Changed {
+        connection: Some(1),
+    };
+    {
+        let mut st = f.bt.borrow_mut();
+        st.enabled = true;
+        st.connection = Some(1);
+        st.admitted = true;
+        st.starts = pulsar_core::audio_start_order();
+        st.playback = Some(Playback::Playing);
+    }
+    f.c.on_bluetooth(changed());
+    f.bt.borrow_mut().playback = Some(Playback::Paused);
+    f.c.on_bluetooth(changed());
+    assert_eq!(spotter(&f), Some(true));
+    f.c.on_command("дальше");
+    assert_eq!(f.calls(), Vec::<String>::new());
+    f.c.on_command("продолжи");
+    assert_eq!(f.calls(), ["bt.avr Play"]);
+    assert!(resume_window_closes_within(&mut f, super::RESUME_LISTEN_MS / 1000 + 1).await);
+    assert_eq!(spotter(&f), Some(false));
+    f.c.on_command("продолжи");
+    assert_eq!(f.calls(), Vec::<String>::new());
 }
 
 #[tokio::test]

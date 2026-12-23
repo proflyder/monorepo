@@ -11,7 +11,7 @@ use tracing::{debug, info, warn};
 use super::earcons;
 use super::logic::{self, Phase, VoiceCommand};
 use super::wake::{ClaimToken, Decision};
-use super::{Controller, Pending, RunMetric, Tk, WakeRecord};
+use super::{Controller, Pending, RESUME_LISTEN_MS, RunMetric, Tk, WakeRecord};
 
 impl Controller {
     fn arbitration_on(&self) -> bool {
@@ -671,20 +671,36 @@ impl Controller {
         self.publish_media();
     }
 
-    pub(super) fn update_commands(&self) {
-        let playing = matches!(
+    pub(super) fn update_commands(&mut self) {
+        let music = self.music_playing();
+        let paused = self.owns_music() || self.bluetooth_playback() == Some(Playback::Paused);
+        if music {
+            self.music_was_playing = true;
+            self.timers.cancel(Tk::ResumeWindow);
+        } else if paused && self.music_was_playing {
+            self.music_was_playing = false;
+            self.timers.set(Tk::ResumeWindow, RESUME_LISTEN_MS);
+        }
+        let resumable = paused && self.timers.is_set(Tk::ResumeWindow);
+        let dialog = self.session.in_voice_request() || self.wake.is_claiming();
+        self.deps.frontend.set_commands(
+            !self.mic_muted()
+                && !self.call_active
+                && !dialog
+                && (music || self.sounding() || resumable),
+        );
+    }
+
+    fn music_playing(&self) -> bool {
+        matches!(
             self.deps.player.state(Channel::Music),
             PlayState::Playing | PlayState::Loading
         ) || self.sendspin_streaming()
             || self.bluetooth_playing()
-            || self.session.announcing()
-            || self.timers_ha.ringing()
-            || self.session.is_speaking();
-        let paused = self.owns_music() || self.bluetooth_playback() == Some(Playback::Paused);
-        let dialog = self.session.in_voice_request() || self.wake.is_claiming();
-        self.deps
-            .frontend
-            .set_commands(!self.mic_muted() && !self.call_active && (playing || paused) && !dialog);
+    }
+
+    fn sounding(&self) -> bool {
+        self.session.is_speaking() || self.session.announcing() || self.timers_ha.ringing()
     }
 
     fn owns_music(&self) -> bool {
@@ -750,8 +766,12 @@ impl Controller {
             );
             return;
         }
-        let sounding =
-            self.session.is_speaking() || self.session.announcing() || self.timers_ha.ringing();
+        let sounding = self.sounding();
+        let resumes = c == VoiceCommand::Resume && self.timers.is_set(Tk::ResumeWindow);
+        if !sounding && !self.music_playing() && !resumes {
+            debug!("voice command '{word}' ignored: nothing is playing");
+            return;
+        }
         let local_music = self.owns_music();
         let bluetooth_action = match c {
             VoiceCommand::Pause => Some(BtAction::Pause),

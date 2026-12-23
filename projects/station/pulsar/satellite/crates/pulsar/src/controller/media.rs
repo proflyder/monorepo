@@ -190,7 +190,7 @@ impl Controller {
         );
     }
 
-    pub(super) fn publish_media(&self) {
+    pub(super) fn publish_media(&mut self) {
         let s = logic::media_state(
             self.session.announcing(),
             self.deps.player.state(Channel::Music),

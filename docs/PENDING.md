@@ -109,8 +109,8 @@ improvements; P3 is acceptance and new work.
       acceptance.
 - [ ] **Wake-free commands: live check.** Pause music and say «продолжи»
       ("continue"): the spotter now also runs while the speaker's music is
-      paused. Watch for false resumes from speech in the room, up to 2 hours
-      after a pause. Say «назад» ("back") on both the MA and Spotify Connect
+      paused, for 10 minutes. Watch for false resumes from speech in the room
+      in that time, and check that «продолжи» does nothing after it. Say «назад» ("back") on both the MA and Spotify Connect
       routes. MA 2.10.8 and 2.10.9 sources offer `previous` over Sendspin, so
       the old failure is unexplained. The log shows whether the command was
       `sent` or `handed over to Home Assistant`; if it is `sent` and the track

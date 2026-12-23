@@ -45,6 +45,7 @@ const WAKE_EVENTS_DIR: &str = "wake-events";
 
 const LISTEN_TIMEOUT_MS: u64 = 30_000;
 const PROCESS_TIMEOUT_MS: u64 = 120_000;
+const RESUME_LISTEN_MS: u64 = 10 * 60_000;
 const UPDATE_FIRST_CHECK_MS: u64 = 60_000;
 const UPDATE_CHECK_PERIOD_MS: u64 = 6 * 3_600_000;
 const UPDATE_IDLE_RETRY_MS: u64 = 10 * 60_000;
@@ -65,6 +66,7 @@ enum Tk {
     UiAfterError,
     Watchdog,
     FollowupWait,
+    ResumeWindow,
     ThinkingCue,
     TimerTick,
     RingTick,
@@ -242,6 +244,7 @@ pub struct Controller {
     call_started_ms: i64,
     call_active: bool,
     call_paused_music: bool,
+    music_was_playing: bool,
     audio_start: u64,
     bt_starts: u64,
     bt_connection: Option<u64>,
@@ -351,6 +354,7 @@ impl Controller {
             run_metric: None,
             run_result: None,
             call_started_ms: 0,
+            music_was_playing: false,
             hw_mic_muted,
             local_endpointing,
             motion_access,
@@ -574,6 +578,10 @@ impl Controller {
             Tk::FollowupWait => {
                 info!("follow-up: no speech started, conversation ends");
                 self.finish_interaction();
+            }
+            Tk::ResumeWindow => {
+                info!("paused music: resume by voice now needs the wake word");
+                self.update_commands();
             }
             Tk::ThinkingCue => self.play_thinking_cue(),
             Tk::TimerTick => self.show_timers(),

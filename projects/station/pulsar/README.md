@@ -153,16 +153,17 @@ are. The "Clock on display" switch turns everything off except the Sendspin pair
 ### Local voice commands
 
 The command model listens while something is playing: music, an assistant answer, an announcement
-or a timer ring, and also while this speaker's music is paused, so "продолжи" works. In other
-silence, without "Alisa", commands are not recognized. During a dialog with HA
+or a timer ring. For 10 minutes after a pause (this speaker's music or the Bluetooth phone) it also
+listens, but only "продолжи" and "играй" work. In other silence, without "Alisa", commands are not
+recognized. During a dialog with HA
 the command spotter is off, so every word, including "стоп" and "хватит", goes to Home Assistant:
 "Рикардо, стоп" turns off an alarm ring and resumes music through HA (see [RICARDO.md](RICARDO.md)),
 rather than pausing locally. The "first 2.5 s after Alisa" window that opens any command upstream is
 absent in the fork: upstream does not disable the spotter during a dialog, the fork does. If HA has
 already recognized a request and started it, what is done is not rolled back. Without "Alisa" the
 speakers do not agree who runs a command, so each runs only its own: "стоп" and "хватит" everywhere;
-"громче" and "тише" if the speaker is sounding (music, answer, announcement, timer) or its music is
-paused; "пауза", "продолжи", "дальше", "назад" only for its own music. Paused music (or music
+"громче" and "тише" if the speaker is sounding (music, answer, announcement, timer); "пауза",
+"продолжи", "дальше", "назад" only for its own music. Paused music (or music
 stopped in Music Assistant) stays this speaker's for 2 hours. (The command words are functional
 Russian recognized by the firmware model.)
 
