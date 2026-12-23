@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use home_config::parse_duration_seconds;
-use home_secret::Secret;
+use home_secret::{LoadError, Secret, Token};
 use thiserror::Error;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8099";
@@ -55,8 +55,8 @@ pub struct Config {
     pub phone: EndpointConfig,
     pub station: EndpointConfig,
     pub access_url: String,
-    pub service_token: Secret,
-    pub station_token: Secret,
+    pub service_token: Token,
+    pub station_token: Token,
     pub ring_timeout: Duration,
     pub connect_timeout: Duration,
     pub ended_retention: Duration,
@@ -101,14 +101,7 @@ impl Config {
     ) -> Result<Self, ConfigError> {
         let listen =
             first(getenv, &["INTERCOM_LISTEN"]).unwrap_or_else(|| DEFAULT_LISTEN.to_owned());
-        let station_token = load_token(
-            getenv,
-            read_file,
-            &["INTERCOM_STATION_TOKEN"],
-            &["INTERCOM_STATION_TOKEN_FILE"],
-            ConfigError::StationTokenRequired,
-            ConfigError::StationTokenFile,
-        )?;
+        let station_token = load_station_token(getenv, read_file)?;
         let access_url = first(getenv, &["INTERCOM_ACCESS_URL"])
             .ok_or_else(|| ConfigError::Invalid("INTERCOM_ACCESS_URL is required".into()))?;
         let service_token = load_service_token(getenv, read_file)?;
@@ -280,53 +273,27 @@ fn endpoint_id(value: &str, key: &str) -> Result<String, ConfigError> {
 fn load_service_token(
     getenv: &dyn Fn(&str) -> Option<String>,
     read_file: &dyn Fn(&str) -> std::io::Result<Vec<u8>>,
-) -> Result<Secret, ConfigError> {
-    if let Some(token) = first(getenv, &["INTERCOM_SERVICE_TOKEN"]) {
-        return Ok(Secret::new(token));
-    }
-    let Some(path) = first(getenv, &["INTERCOM_SERVICE_TOKEN_FILE"]) else {
-        return Err(ConfigError::Invalid(
-            "INTERCOM_SERVICE_TOKEN_FILE is required".into(),
-        ));
+) -> Result<Token, ConfigError> {
+    let problem = match home_secret::load("INTERCOM_SERVICE_TOKEN", getenv, read_file) {
+        Ok(Some(token)) => return Ok(token),
+        Ok(None) => " is required",
+        Err(LoadError::Empty) => " is empty",
+        Err(LoadError::Read(_)) => ": cannot read file",
     };
-    match read_file(&path) {
-        Ok(data) => {
-            let token = String::from_utf8_lossy(&data);
-            let token = token.trim();
-            if token.is_empty() {
-                return Err(ConfigError::Invalid(
-                    "INTERCOM_SERVICE_TOKEN_FILE is empty".into(),
-                ));
-            }
-            Ok(Secret::new(token))
-        }
-        Err(_) => Err(ConfigError::Invalid(
-            "INTERCOM_SERVICE_TOKEN_FILE: cannot read file".into(),
-        )),
-    }
+    Err(ConfigError::Invalid(format!(
+        "INTERCOM_SERVICE_TOKEN_FILE{problem}"
+    )))
 }
 
-fn load_token(
+fn load_station_token(
     getenv: &dyn Fn(&str) -> Option<String>,
     read_file: &dyn Fn(&str) -> std::io::Result<Vec<u8>>,
-    direct_keys: &[&str],
-    file_keys: &[&str],
-    required: ConfigError,
-    unreadable: ConfigError,
-) -> Result<Secret, ConfigError> {
-    if let Some(token) = first(getenv, direct_keys) {
-        return Ok(Secret::new(token));
+) -> Result<Token, ConfigError> {
+    match home_secret::load("INTERCOM_STATION_TOKEN", getenv, read_file) {
+        Ok(Some(token)) => Ok(token),
+        Ok(None) | Err(LoadError::Empty) => Err(ConfigError::StationTokenRequired),
+        Err(LoadError::Read(_)) => Err(ConfigError::StationTokenFile),
     }
-    let Some(path) = first(getenv, file_keys) else {
-        return Err(required);
-    };
-    let data = read_file(&path).map_err(|_| unreadable)?;
-    let token = String::from_utf8_lossy(&data);
-    let token = token.trim();
-    if token.is_empty() {
-        return Err(required);
-    }
-    Ok(Secret::new(token))
 }
 
 fn first(getenv: &dyn Fn(&str) -> Option<String>, keys: &[&str]) -> Option<String> {
@@ -416,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn token_files_are_trimmed_and_direct_values_win() {
+    fn token_files_are_trimmed_and_win_over_direct_values() {
         let config = Config::load_from(
             &|key| match key {
                 "INTERCOM_SERVICE_TOKEN_FILE" => Some("/run/service".to_owned()),
@@ -443,7 +410,7 @@ mod tests {
             &|_| Ok(b"file".to_vec()),
         )
         .expect("load");
-        assert_eq!(config.service_token.expose(), "direct");
+        assert_eq!(config.service_token.expose(), "file");
     }
 
     #[test]

@@ -16,7 +16,7 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
 | `home-runtime` | `shutdown_signal()` and `Supervisor` (`spawn` for `Send`, `spawn_local` for `!Send`; `shutdown(timeout)` returns the tasks that did not finish) |
 | `home-actor` | `Handle<C>` and `channel()`, an actor command channel |
 | `home-linux` | errno text without `(os error N)`, sysfs, the station kernel ABI (fb, i2c, evdev, tty) over `rustix` |
-| `home-secret` | `Secret`/`Token` (zeroize, no value in `Debug`, constant-time compare); file tokens are unix only |
+| `home-secret` | `Secret`/`Token` (zeroize, no value in `Debug`, constant-time compare); file tokens are unix only; `load` reads `NAME_FILE` or `NAME`, and a set file wins |
 | `home-app-auth` | app module catalogue, sha256 token snapshot ([README](home-app-auth/README.md)) |
 | `home-http` | axum bearer auth, `healthz`, limits, graceful `serve` |
 | `home-config` | `clap` + env: secret from `NAME_FILE`/`NAME`, value bounds |
@@ -52,7 +52,11 @@ Shared core of first-party Rust: crates with two or more consumers (decisions
   typo in a deploy must be an error.
 - `home-worker`: an unknown wire value of action is not treated as FIRE; the
   handler decides. The loop never returns an error; queue failures retry with
-  backoff.
+  backoff and are logged once per change of state.
+- `home-worker`: a `Retry` and the unhandled rest of a batch are released, not
+  left to the lease. `Handler::concurrent` runs an event beside the loop (long
+  scenario runs); the rest is sequential. `Heartbeat` is a file the loop touches,
+  so a probe can tell a dead worker from an unreachable queue.
 - `home-runtime`: servers spawn one task per connection, so finished handles
   do not accumulate.
 - `forced-ssh`: stderr is discarded; errors carry no keys, command name or

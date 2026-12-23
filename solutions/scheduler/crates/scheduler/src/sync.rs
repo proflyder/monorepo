@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use home_secret::Secret;
+use home_secret::Token;
 use serde_json::json;
 
 use crate::domain::SyncChange;
@@ -58,7 +58,7 @@ impl SyncSink for MemorySync {
 pub struct PushSync {
     client: reqwest::Client,
     url: String,
-    token: Secret,
+    token: Token,
 }
 
 impl std::fmt::Debug for PushSync {
@@ -71,7 +71,7 @@ impl std::fmt::Debug for PushSync {
 }
 
 impl PushSync {
-    pub fn new(base_url: &str, token: Secret) -> Result<Self, String> {
+    pub fn new(base_url: &str, token: Token) -> Result<Self, String> {
         let _already_installed = rustls::crypto::ring::default_provider().install_default();
         let client = reqwest::Client::builder()
             .timeout(TIMEOUT)
@@ -200,7 +200,7 @@ mod tests {
         let address = listener.local_addr().expect("address");
         tokio::spawn(async move { axum::serve(listener, app).await });
         let sync =
-            PushSync::new(&format!("http://{address}/"), Secret::new("shared")).expect("client");
+            PushSync::new(&format!("http://{address}/"), Token::new("shared")).expect("client");
         let announcement = Announcement {
             change: SyncChange::upsert(SyncEntity::Alarms, "a-1"),
             origin: None,

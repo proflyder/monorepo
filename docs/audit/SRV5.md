@@ -4,7 +4,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Path prefixes used below: `SG` = `solutions/secrets-gateway/crates/secrets-gateway/src`, `WG` = `solutions/wakegrant/crates/wakegrant/src`, `PP` = `solutions/phone-push/crates/phone-push/src`, `LP` = `solutions/windows-logon-provider`.
 
-
 ## SRV5-04. A new enrollment code disables the current phone at once, contrary to the README
 
 - P3, bug, size S
@@ -75,14 +74,6 @@ Path prefixes used below: `SG` = `solutions/secrets-gateway/crates/secrets-gatew
 - Where: `SG/api/secret.rs:143`, `SG/api/secret.rs:185`
 - Problem: when another writer commits between the metadata read and the write, the 409 body carries the version read earlier, which equals the `cas` the client just sent. A client that retries with `currentVersion` conflicts again.
 - Fix: S. Read the metadata again before building the conflict reply.
-
-## SRV5-14. load_or_create replaces a secret on any read error
-
-- P3, bug, size S
-- Where: `packages/rust/home-secret/src/lib.rs:108-120`, `packages/rust/home-secret/src/lib.rs:151`
-- Problem: every read failure, not only "file not found", leads to a new secret written over the old one. The write truncates in place, so a power cut can leave an empty file, which the next start replaces as well. For the BLE gateway this would invalidate a paired credential.
-- Evidence: plausible. The code path is confirmed; a read error followed by a successful write was not reproduced.
-- Fix: S. Generate only on `NotFound`, return other errors, and write through a temporary file and rename.
 
 ## SRV5-15. Unused code in five modules
 

@@ -43,7 +43,7 @@ pub async fn run() -> anyhow::Result<()> {
     let auth = TokenAuth::new(
         access.clone(),
         &config.phone.id,
-        home_secret::Token::new(config.station_token.expose()),
+        config.station_token.clone(),
         &config.station.id,
     );
     let router = api::router(api, auth);
