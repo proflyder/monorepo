@@ -420,125 +420,47 @@ impl Server {
     }
 
     pub(super) fn publish(&mut self, p: Publish) {
-        let on = self.states_on();
-        match p {
-            Publish::Media(state, volume, muted) => {
-                self.states.insert(
-                    entity::key::MEDIA,
-                    EntityState::Media {
-                        state,
-                        volume: clamp01(volume),
-                        muted,
-                    },
-                );
-                if on {
-                    self.send_state(entity::key::MEDIA, None);
-                }
-            }
-            Publish::Switch(id, value) => {
-                let key = id.key();
-                if !self.listed(key) {
-                    return;
-                }
-                self.states
-                    .insert(key, EntityState::Bool { has: true, value });
-                if on {
-                    self.send_state(key, None);
-                }
-            }
-            Publish::BinarySensor(id, value) => {
-                let key = id.key();
-                if !self.listed(key) {
-                    return;
-                }
-                self.states
-                    .insert(key, EntityState::Bool { has: true, value });
-                if on {
-                    self.send_state(key, None);
-                }
-            }
-            Publish::Sensor(id, value) => {
-                let key = id.key();
-                if !self.listed(key) {
-                    return;
-                }
-                self.states
-                    .insert(key, EntityState::Float { has: true, value });
-                if on {
-                    self.send_state(key, None);
-                }
-            }
-            Publish::Number(id, value) => {
-                let key = id.key();
-                if !self.listed(key) {
-                    return;
-                }
-                self.states
-                    .insert(key, EntityState::Float { has: true, value });
-                if on {
-                    self.send_state(key, None);
-                }
-            }
-            Publish::Text(id, value) => {
-                let key = id.key();
-                if !self.listed(key) {
-                    return;
-                }
-                self.states
-                    .insert(key, EntityState::Text { has: true, value });
-                if on {
-                    self.send_state(key, None);
-                }
-            }
-            Publish::Select(id, value) => {
-                let key = id.key();
-                if !self.listed(key) {
-                    return;
-                }
-                self.states
-                    .insert(key, EntityState::Text { has: true, value });
-                if on {
-                    self.send_state(key, None);
-                }
-            }
-            Publish::TextSensor(id, value) => {
-                let key = id.key();
-                if !self.listed(key) {
-                    return;
-                }
-                self.states
-                    .insert(key, EntityState::Text { has: true, value });
-                if on {
-                    self.send_state(key, None);
-                }
-            }
-            Publish::Light(state) => {
-                let key = entity::key::LIGHT_RING;
-                self.states.insert(key, EntityState::Light(state));
-                if on {
-                    self.send_state(key, None);
-                }
-            }
-            Publish::Event(id, event_type) => {
-                let key = id.key();
-                if !on || !self.listed(key) {
-                    return;
-                }
-                let m = EventResponse {
-                    key: Some(key.get()),
-                    event_type: Some(event_type),
-                };
-                self.broadcast(msg::EVENT_RESP, &m.encode_to_vec());
-            }
-            Publish::Update(state) => {
-                let key = entity::key::UPDATE;
-                self.states
-                    .insert(key, EntityState::Update((*state).clone()));
-                if on {
-                    self.send_state(key, None);
-                }
-            }
+        let flag = |value| EntityState::Bool { has: true, value };
+        let number = |value| EntityState::Float { has: true, value };
+        let text = |value| EntityState::Text { has: true, value };
+        let (key, state) = match p {
+            Publish::Switch(id, value) => (id.key(), flag(value)),
+            Publish::BinarySensor(id, value) => (id.key(), flag(value)),
+            Publish::Sensor(id, value) => (id.key(), number(value)),
+            Publish::Number(id, value) => (id.key(), number(value)),
+            Publish::Text(id, value) => (id.key(), text(value)),
+            Publish::Select(id, value) => (id.key(), text(value)),
+            Publish::TextSensor(id, value) => (id.key(), text(value)),
+            Publish::Media(state, volume, muted) => (
+                entity::key::MEDIA,
+                EntityState::Media {
+                    state,
+                    volume: clamp01(volume),
+                    muted,
+                },
+            ),
+            Publish::Light(state) => (entity::key::LIGHT_RING, EntityState::Light(state)),
+            Publish::Update(state) => (entity::key::UPDATE, EntityState::Update((*state).clone())),
+            Publish::Event(id, event_type) => return self.publish_event(id.key(), event_type),
+        };
+        if !self.listed(key) {
+            return;
         }
+        self.states.insert(key, state);
+        if self.states_on() {
+            self.send_state(key, None);
+        }
+    }
+
+    fn publish_event(&mut self, key: EntityKey, event_type: String) {
+        if !self.states_on() || !self.listed(key) {
+            return;
+        }
+        let m = EventResponse {
+            key: Some(key.get()),
+            event_type: Some(event_type),
+        };
+        self.broadcast(msg::EVENT_RESP, &m.encode_to_vec());
     }
 
     fn listed(&self, key: EntityKey) -> bool {
