@@ -309,15 +309,20 @@ its reusable; a `_ci.yml` job missing from the `needs` of job `gate` (except
 Only `develop` writes Actions caches (decisions 49, 81); otherwise PR writes
 evict the `warm` caches from the 10 GB limit. After writing, `deploy-home`
 deletes older entries of the same key family (`bazel-android-<os>-shared-`,
-`bazel-rust-<os>-warm-`, `bazel-repo-rust-<os>-`) through
-`.github/actions/cache-prune` and logs the deleted list. In workflows that PR CI
-calls, `actions/cache` is forbidden (only `actions/cache/restore` and
+`bazel-rust-<os>-warm-`, `bazel-repo-android-<os>-`, `bazel-repo-rust-<os>-`)
+through `.github/actions/cache-prune` and logs the deleted list. In workflows
+that PR CI calls, `actions/cache` is forbidden (only `actions/cache/restore` and
 `actions/cache/save` with `if:` on `save_cache` or `develop`); `jdx/mise-action`
 sets `cache_save`, `mlugg/setup-zig` `use-cache`, `setup-bazel` `cache-save`.
 `_deploy-home.yml`, `_unit-publish.yml` and `_native-publish.yml` run only from
 `develop` and are exempt. One exception cannot be turned off: on a miss
 `setup-zig` always saves the compiler tarball (`setup-zig-tarball-*`, about
 50 MB, one key per version); once `develop` has saved it, PRs only read it.
+`warm-android` keeps its disk cache under 4 GB and `warm-rust` under 8 GB
+(measured uncompressed; Actions stores them compressed). Bazel collects garbage
+only in an idle server, so both pass `gc_idle_delay=0s` and
+`.github/actions/disk-cache-limit` waits for the collector before it stops the
+server; a cache still over the limit fails the job.
 Native jobs have no Bazel disk cache: the `warm` caches leave no room for it in
 the limit, so only the repository cache is restored.
 

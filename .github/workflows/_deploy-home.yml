@@ -24,6 +24,8 @@ jobs:
     permissions:
       contents: read
       actions: write
+    env:
+      DISK_CACHE_LIMIT: 4G
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -56,7 +58,6 @@ jobs:
         id: bazel-repo
         with:
           key: bazel-repo-android-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelversion', 'projects/mobile/android/maven_install.json') }}
-          restore-prefix: bazel-repo-android-${{ runner.os }}-
 
       - uses: ./.github/actions/nexus-cache
         with:
@@ -71,8 +72,6 @@ jobs:
             bazel-android-${{ runner.os }}-shared-
 
       - name: Warm the Android Bazel caches
-        env:
-          DISK_CACHE_LIMIT: 4G
         run: |
           set -euo pipefail
           select_targets() {
@@ -97,51 +96,9 @@ jobs:
           bazel build --config=android --keep_going "${gc_flags[@]}" "${build_targets[@]}"
           bazel test --config=android --keep_going "${gc_flags[@]}" "${test_targets[@]}" --test_output=errors
 
-      - name: Collect garbage in the Bazel disk cache
-        env:
-          DISK_CACHE_LIMIT_BYTES: "4294967296"
-        run: |
-          set -euo pipefail
-          cache=~/.cache/bazel-disk
-          disk_cache_bytes() {
-            local errors output status
-            errors="$(mktemp)"
-            status=0
-            output="$(LC_ALL=C du -sb "$cache" 2>"$errors")" || status=$?
-            if [ "$status" -gt 1 ]; then
-              echo "::error title=Android disk cache::du failed with status $status" >&2
-              cat "$errors" >&2
-              rm -f "$errors"
-              return 1
-            fi
-            if [ "$status" -eq 1 ] && grep -vqE "^du: cannot access '.*': No such file or directory$" "$errors"; then
-              echo "::error title=Android disk cache::du reported an error other than a vanished cache entry" >&2
-              cat "$errors" >&2
-              rm -f "$errors"
-              return 1
-            fi
-            rm -f "$errors"
-            if [ -z "$output" ]; then
-              echo "::error title=Android disk cache::du printed no total for $cache" >&2
-              return 1
-            fi
-            printf '%s\n' "$output" | cut -f1
-          }
-          du -sh "$cache" || true
-          for _ in $(seq 1 60); do
-            size="$(disk_cache_bytes)"
-            if [ "$size" -le "$DISK_CACHE_LIMIT_BYTES" ]; then
-              break
-            fi
-            sleep 5
-          done
-          bazel shutdown
-          du -sh "$cache" || true
-          size="$(disk_cache_bytes)"
-          if [ "$size" -gt "$DISK_CACHE_LIMIT_BYTES" ]; then
-            echo "::error title=Android disk cache::$size bytes after GC, limit $DISK_CACHE_LIMIT_BYTES"
-            exit 1
-          fi
+      - uses: ./.github/actions/disk-cache-limit
+        with:
+          limit: ${{ env.DISK_CACHE_LIMIT }}
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -154,12 +111,27 @@ jobs:
           key: bazel-android-${{ runner.os }}-shared-${{ hashFiles('MODULE.bazel.lock', '.bazelversion', 'projects/mobile/android/maven_install.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
           token: ${{ github.token }}
 
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: steps.bazel-repo.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/bazel-repo/content_addressable
+          key: bazel-repo-android-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelversion', 'projects/mobile/android/maven_install.json') }}
+
+      - uses: ./.github/actions/cache-prune
+        if: steps.bazel-repo.outputs.cache-hit != 'true'
+        with:
+          family: bazel-repo-android-${{ runner.os }}-
+          key: bazel-repo-android-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelversion', 'projects/mobile/android/maven_install.json') }}
+          token: ${{ github.token }}
+
   warm-rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
       actions: write
+    env:
+      DISK_CACHE_LIMIT: 8G
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -205,10 +177,13 @@ jobs:
           bazel build --keep_going \
             --platforms=//platform/bazel:linux_amd64 \
             "${rust_targets[@]}" \
-            --experimental_disk_cache_gc_max_size=3G
+            "--experimental_disk_cache_gc_max_size=$DISK_CACHE_LIMIT" \
+            --experimental_disk_cache_gc_max_age=7d \
+            --experimental_disk_cache_gc_idle_delay=0s
 
-      - name: Stop the Bazel server
-        run: bazel shutdown
+      - uses: ./.github/actions/disk-cache-limit
+        with:
+          limit: ${{ env.DISK_CACHE_LIMIT }}
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

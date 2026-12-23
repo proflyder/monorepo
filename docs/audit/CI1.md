@@ -18,13 +18,6 @@ Audited at `ec2d00fc`. "Ran" in Evidence means the code was executed locally; no
 - Problem: `<<< "$x"` is consumed one character at a time, so the lexer then sees `<< "$x"` as a heredoc with the tag `$x` and swallows the rest of the file. In YAML `run:` blocks indentation is replaced by spaces, so an `<<EOF` terminator never matches. Comments after either construct pass pre-commit, pre-push and `ci-ok`.
 - Fix: S. Skip `<<<` as one token, strip the block indentation before matching terminators, add both cases to the tests, then remove the comments that appear.
 
-## CI1-13. The repository cache for Android is not refreshed by merges
-
-- P3, performance, size S
-- Where: `.github/workflows/_deploy-home.yml:58`, `.github/workflows/_android.yml:269`
-- Problem: `warm-android` restores `bazel-repo-android-*` but never saves it. Only a manual run on `develop` does. After a change to `MODULE.bazel.lock` or `maven_install.json` every Android job downloads the difference again until someone starts such a run. `warm-rust` saves its cache.
-- Fix: S. Add the same save and prune steps to `warm-android`.
-
 ## CI1-15. The fast path of `pr:merge` ignores several global inputs
 
 - P3, design, size S
