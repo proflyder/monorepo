@@ -18,9 +18,7 @@ import dev.proflyder.home.feature.timers.impl.databinding.ItemTimerBinding
 internal data class TimerRow(
     val timer: Timer,
     val remainingSeconds: Long,
-) {
-    val expired: Boolean get() = timer.state == TimerState.RUNNING && remainingSeconds == 0L
-}
+)
 
 internal enum class TimerAspect { REMAINING, TIMER }
 

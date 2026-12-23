@@ -9,14 +9,15 @@ import dev.proflyder.home.core.data.RefreshMode
 import dev.proflyder.home.core.data.loadedItems
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.runningFold
 
 internal class ControlScreenSources(
     dependencies: ControlScreenDependencies,
     private val favorites: ControlFavorites,
     private val tiles: QuickTileLauncher,
+    private val visible: Flow<Boolean>,
 ) {
     private val repository = dependencies.repository
     private val preferences = dependencies.preferences
@@ -32,16 +33,13 @@ internal class ControlScreenSources(
     }
 
     fun loadFailures(): Flow<RemoteFailure> = repository.catalog
-        .map { state -> state.failure?.takeIf { state.entries.isNotEmpty() } }
-        .distinctUntilChanged()
-        .filterNotNull()
+        .runningFold(ControlCatalogState() to ControlCatalogState()) { (_, previous), next -> previous to next }
+        .mapNotNull { (previous, next) ->
+            next.failure?.takeIf { previous.refreshing && !next.refreshing && next.entries.isNotEmpty() }
+        }
 
     fun refresh() {
         repository.refresh()
-        refreshHub()
-    }
-
-    fun refreshHub() {
         listOf(hub.timers, hub.reminders, hub.scenarios).forEach { it.refresh(RefreshMode.SOFT) }
     }
 
@@ -49,7 +47,7 @@ internal class ControlScreenSources(
         val scenarios = hub.scenarios.loadedItems()
         return combine(
             repository.catalog,
-            hubViews.of(hub.timers.items, hub.reminders.items),
+            hubViews.of(hub.timers.items, hub.reminders.items, visible),
             scenarios,
             favorites.resolved(repository.catalog, scenarios),
             preferences.filter.map { it ?: ControlFilter.All },

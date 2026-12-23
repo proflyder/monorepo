@@ -14,12 +14,15 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 internal class HubViews(private val clock: ServerClock) {
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun of(timers: Flow<List<Timer>>, reminders: Flow<List<Schedule>>): Flow<HubView> =
-        combine(timers, reminders, ::Pair).flatMapLatest { (running, planned) -> ticking(running, planned) }
+    fun of(timers: Flow<List<Timer>>, reminders: Flow<List<Schedule>>, visible: Flow<Boolean>): Flow<HubView> =
+        combine(timers, reminders, visible, ::Triple).flatMapLatest { (running, planned, shown) ->
+            if (shown) ticking(running, planned) else flowOf(view(running, planned, clock.nowUnix()))
+        }
 
     private fun ticking(timers: List<Timer>, reminders: List<Schedule>): Flow<HubView> {
         val counting = timers.any { it.state == TimerState.RUNNING }

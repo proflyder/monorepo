@@ -54,12 +54,13 @@ internal class ControlViewModel(
     private val hub = HubCommands(dependencies.hub.timers)
     private val preferences = dependencies.preferences
     private val layout = ControlLayoutState()
-    private val sources = ControlScreenSources(dependencies, favorites, tiles)
+    private val sources = ControlScreenSources(dependencies, favorites, tiles, visibility.visible)
 
     init {
         publish(currentState.copy(provided = tiles.tiles))
         launch { dependencies.access.state.collect { updateState { copy(provided = tiles.tiles) } } }
         launch { sources.state(devices.pendingEntries, devices.pendingScenarios, layout.state).collect(::publish) }
+        launch { dependencies.repository.unanswered.collect { emit(ControlEvent.Notice(ControlNotice.NoResponse(it))) } }
         launch { sources.loadFailures().collect { emit(ControlEvent.Failure(it)) } }
     }
 

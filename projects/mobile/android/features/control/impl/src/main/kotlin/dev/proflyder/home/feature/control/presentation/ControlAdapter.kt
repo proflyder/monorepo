@@ -15,7 +15,6 @@ import dev.proflyder.home.feature.control.impl.databinding.ItemControlDeviceGrou
 import dev.proflyder.home.feature.control.impl.databinding.ItemControlFiltersBinding
 import dev.proflyder.home.feature.control.impl.databinding.ItemControlHeaderBinding
 import dev.proflyder.home.feature.control.impl.databinding.ItemControlHubBinding
-import dev.proflyder.home.feature.control.impl.databinding.ItemControlScenarioBinding
 
 internal class ControlAdapterCallback(
     val dispatch: (ControlIntent) -> Unit,
@@ -40,7 +39,6 @@ internal class ControlAdapter(
     override fun onCreateHolder(inflater: LayoutInflater, parent: ViewGroup, viewType: Int): ControlHolder =
         when (ControlViewType.entries[viewType]) {
             ControlViewType.HEADER -> HeaderHolder(ItemControlHeaderBinding.inflate(inflater, parent, false), callback)
-            ControlViewType.SCENARIO -> ScenarioHolder(ItemControlScenarioBinding.inflate(inflater, parent, false), callback)
             ControlViewType.DEVICE -> DeviceHolder(ItemControlDeviceBinding.inflate(inflater, parent, false), callback)
             ControlViewType.GROUP -> DeviceGroupHolder(ItemControlDeviceGroupBinding.inflate(inflater, parent, false), callback)
             ControlViewType.HUB -> HubHolder(ItemControlHubBinding.inflate(inflater, parent, false), callback)
@@ -50,7 +48,6 @@ internal class ControlAdapter(
 
 internal enum class ControlViewType {
     HEADER,
-    SCENARIO,
     DEVICE,
     GROUP,
     HUB,
@@ -60,7 +57,6 @@ internal enum class ControlViewType {
     companion object {
         fun of(item: ControlItem): ControlViewType = when (item) {
             is ControlItem.Header -> HEADER
-            is ControlItem.Scenario -> SCENARIO
             is ControlItem.Device -> DEVICE
             is ControlItem.DeviceGroup -> GROUP
             is ControlItem.Hub -> HUB

@@ -4,44 +4,10 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 
 Paths starting with `alarms/`, `reminders/`, `timers/`, `control/` or `system/` are relative to `projects/mobile/android/features/`, and `…` stands for `src/main/kotlin/dev/proflyder/home/feature`. Scheduler paths are relative to `solutions/scheduler/crates/scheduler/src/`.
 
-## AND3-10. Background polling shows the refresh spinner and repeats errors
-
-- P3, bug, size S
-- Where: `control/impl/…/control/data/CatalogRepository.kt:143`, `control/impl/…/control/presentation/ControlListRenderer.kt:55`, `system/impl/…/system/data/PollingSystemRepository.kt`, `system/impl/…/system/presentation/SystemViewModel.kt` (`publish`)
-- Problem: Every 30 s poll sets `loading = true`, and both screens bind the pull-to-refresh spinner to it. In control the spinner can also appear for each of up to eight follow-up refreshes after a command. On the system screens each failed poll also shows a new failure notice, so an unreachable gateway produces one every 30 s.
-- Fix: Mark refreshes requested by the user separately, and drive the spinner and the notice only from those. S.
-
-## AND3-13. A device command that is queued but never executed is not reported
-
-- P3, design, size M
-- Where: `control/impl/…/control/data/CatalogRepository.kt` (`command`, `followUp`), `control/impl/…/control/data/ControlRefreshPolicy.kt:10`
-- Problem: Success means only that the scheduler stored the task. If the executor is down, the switch shows the requested state, follow-up refreshes end after 12 s, and the next poll after the 15 s limit moves it back with no message.
-- Fix: When an expectation expires unmet, refresh once and emit a "device did not respond" event. M.
-
-## AND3-16. The control hub ticks every second while Home is hidden
-
-- P3, performance, size S
-- Where: `control/impl/…/control/presentation/ControlScreenSources.kt:91`
-- Problem: While a timer runs, the ViewModel rebuilds the hub and the whole control state every second, also when another tab is open. The Android README says tickers use `visibility.visible`.
-- Fix: Switch the ticker on screen visibility, as the README describes. S.
-
-## AND3-17. Dead code in control, alarms and timers
-
-- P3, dead-code, size S
-- Where: `control/impl/…/control/presentation/ScenarioHolder.kt:8`, `control/impl/…/control/presentation/ControlTaps.kt:38`, `control/impl/…/control/presentation/ControlTaps.kt:25`, `control/impl/…/control/ControlItems.kt:311`, `control/impl/…/control/presentation/DeviceGroupHolder.kt:35`, `alarms/impl/…/alarms/presentation/DefaultAlarmLabel.kt:8`, `timers/impl/…/timers/presentation/TimerAdapter.kt:22`
-- Problem: No production code creates `ControlItem.Scenario`, so its holder, layout, view type, tap branch and `DeviceCommand.Run` are unused. `TapTarget.Tile` is created only in tests. `DeviceGroup.actions` is always `emptyList()`, so its view is never shown. `DefaultAlarmLabel` and `TimerRow.expired` have no callers.
-- Fix: Delete the listed code and the tests that only build it. S.
-
-## AND3-18. Control has seven pass-through use cases that decision 63 forbids
-
-- P3, design, size S
-- Where: `control/impl/…/control/domain/ControlUseCases.kt:9`
-- Problem: Every class in the file forwards one call to `ControlRepository`. Decision 63 says a use case exists only when it adds a rule and that there are no pass-through wrappers.
-- Fix: Call the repository from `DeviceCommands` and delete the file. S.
-
 ## AND3-19. Default favourites are chosen by the names of the owner's scenarios
 
 - P3, workaround, size M
 - Where: `control/impl/src/main/res/values/control_favorites.xml:3`, `control/impl/…/control/presentation/ControlFavorites.kt:33`
 - Problem: The app matches scenario labels against four fixed strings in two languages. After a rename, a fresh install silently has no default scenario favourites.
 - Fix: Mark default favourites in the scenario data on the server, or drop the scenario defaults. M.
+- Open, needs a decision by the owner: should the server mark the default scenarios (a new field in the scenario contract), or should a fresh install start with device favourites only?

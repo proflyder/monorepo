@@ -188,7 +188,6 @@ projects/mobile/android/features/control/impl/src/main/res/values/control_favori
 projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/ControlItemsTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/HomeHubTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/data/ControlTaskPayloadsTest.kt  tests asserting Russian Android UI behaviour
-projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/domain/SpeakOnStationTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/presentation/ControlPullToRefreshTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/presentation/ControlRowsTest.kt  tests asserting Russian Android UI behaviour
 projects/mobile/android/features/control/impl/src/test/kotlin/dev/proflyder/home/feature/control/presentation/DeviceStateScreenshotTest.kt  tests asserting Russian Android UI behaviour

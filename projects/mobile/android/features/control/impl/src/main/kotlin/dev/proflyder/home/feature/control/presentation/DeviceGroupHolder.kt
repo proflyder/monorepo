@@ -32,8 +32,6 @@ internal class DeviceGroupHolder(
         views.controlGroupPrimary.setVisible(layout.rows.isNotEmpty())
         syncRows(views.controlGroupPrimary, layout.rows, group.statesKnown)
         syncTiles(views.controlGroupTiles, layout.tiles, group.statesKnown, visible = layout.tiles.isNotEmpty())
-        syncRows(views.controlGroupActions, group.actions, group.statesKnown)
-        views.controlGroupActions.setVisible(group.actions.isNotEmpty())
         bindSettings(group, layout)
     }
 
@@ -99,7 +97,7 @@ internal data class GroupLayout(
 ) {
     companion object {
         fun of(group: ControlItem.DeviceGroup): GroupLayout {
-            val controls = group.primary.size + group.settings.size + group.actions.size
+            val controls = group.primary.size + group.settings.size
             val (tiles, rows) = group.primary.partition {
                 it.entry.isCompactTile(controls, isMain = it.entry.id == group.mainId)
             }

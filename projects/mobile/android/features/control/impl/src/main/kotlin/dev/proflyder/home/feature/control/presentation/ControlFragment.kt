@@ -43,6 +43,7 @@ internal class ControlFragment :
         binding.controlRetry.setOnClickListener { dispatch(ControlIntent.Refresh) }
         binding.controlOpenConnection.setOnClickListener { dispatch(ControlIntent.OpenConnection) }
         render(::controlListInputOf, list::render)
+        render(ControlUiState::entries, dialogs::render)
         render({ it.speedDial to it.layout.dialOpen }) { (items, open) -> renderDial(dial, items, open) }
     }
 

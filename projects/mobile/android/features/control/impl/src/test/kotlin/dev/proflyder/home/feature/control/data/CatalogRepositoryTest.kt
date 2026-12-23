@@ -22,6 +22,7 @@ import dev.proflyder.home.core.testing.FakeClock
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -52,12 +53,16 @@ class CatalogRepositoryTest {
         override suspend fun updateToken(bearerToken: String?): Outcome<Unit> = Outcome.Success(Unit)
     }
 
-    private class FakeCatalog(var entries: List<ControlEntry>) : ControlCatalogClient {
+    private class FakeCatalog(
+        var entries: List<ControlEntry>,
+        private val open: MutableStateFlow<Boolean> = MutableStateFlow(true),
+    ) : ControlCatalogClient {
         var fetches = 0
         var failure: RemoteFailure? = null
 
         override suspend fun fetch(): Outcome<ControlCatalog> {
             fetches++
+            open.first { it }
             return failure?.let { Outcome.Failure(it) } ?: Outcome.Success(ControlCatalog(entries, statesOk = true))
         }
     }
@@ -77,12 +82,13 @@ class CatalogRepositoryTest {
         catalog: FakeCatalog,
         foreground: FakeForeground = FakeForeground(visible = true),
         configured: Boolean = true,
+        optimistic: OptimisticDeviceState = OptimisticDeviceState(FakeClock(), ttlNanos = Long.MAX_VALUE / 2),
     ) = CatalogRepository(
         settings = FakeSettings(configured),
         foreground = foreground,
         catalogClient = catalog,
         scheduler = scheduler,
-        optimistic = OptimisticDeviceState(FakeClock(), ttlNanos = Long.MAX_VALUE / 2),
+        optimistic = optimistic,
         policy = ControlRefreshPolicy(),
         scope = backgroundScope,
     )
@@ -179,6 +185,45 @@ class CatalogRepositoryTest {
         runCurrent()
         assertEquals(listOf(lamp), repository.catalog.value.entries)
         assertEquals(RemoteFailure.Timeout, repository.catalog.value.failure)
+    }
+
+    @Test
+    fun onlyAUserRefreshIsMarkedAsOne() = runTest {
+        val gate = MutableStateFlow(false)
+        val catalog = FakeCatalog(listOf(lamp), gate)
+        val repository = repository(catalog)
+        backgroundScope.launch { repository.catalog.collect {} }
+        runCurrent()
+        assertTrue(repository.catalog.value.loading)
+        assertFalse(repository.catalog.value.refreshing)
+        gate.value = true
+        runCurrent()
+        gate.value = false
+        repository.refresh()
+        runCurrent()
+        assertTrue(repository.catalog.value.refreshing)
+        gate.value = true
+        runCurrent()
+        assertFalse(repository.catalog.value.refreshing)
+    }
+
+    @Test
+    fun aCommandThatIsNeverExecutedIsReportedOnce() = runTest {
+        val clock = FakeClock()
+        val ttl = ControlRefreshPolicy().expectationTtl
+        val catalog = FakeCatalog(listOf(lamp))
+        val repository = repository(catalog, optimistic = OptimisticDeviceState(clock, ttl.inWholeNanoseconds))
+        val unanswered = mutableListOf<ControlEntry>()
+        backgroundScope.launch { repository.catalog.collect {} }
+        backgroundScope.launch { repository.unanswered.collect(unanswered::add) }
+        runCurrent()
+        repository.send(lamp.id, ControlAction.TURN_ON)
+        advanceTimeBy(ttl.inWholeMilliseconds)
+        assertEquals(emptyList<ControlEntry>(), unanswered)
+        clock.advanceMillis(ttl.inWholeMilliseconds + 1)
+        advanceTimeBy(1_000)
+        assertEquals(listOf(lamp), unanswered)
+        assertEquals(PowerState.OFF, repository.catalog.value.entries.single().power)
     }
 
     private companion object {

@@ -14,6 +14,7 @@
     <string name="control_empty">Пока нечем управлять. Home Assistant не отдаёт приложению свет, выключатели или сцены.</string>
     <string name="control_not_configured">Укажите адрес домашнего управления в «Подключении», чтобы увидеть сценарии и устройства.</string>
     <string name="control_states_unknown">Home Assistant недоступен, поэтому состояния устройств неизвестны.</string>
+    <string name="control_no_response">Нет ответа: %1$s</string>
     <string name="control_scenario_queued">Отправлено: %1$s</string>
     <string name="control_state_on">Вкл</string>
     <string name="control_state_off">Выкл</string>
