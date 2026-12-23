@@ -142,7 +142,14 @@ sh_test(
 sh_test(
     name = "apk_abi_test",
     srcs = ["//platform/android:apk_abi_test.sh"],
-    args = ["$(location :app.apk)"],
+    args = [
+        "$(location :app.apk)",
+        "libbulb_bridge.so",
+        "libjingle_peerconnection_so.so",
+        "libwg-go.so",
+        "libwg-quick.so",
+        "libwg.so",
+    ],
     data = [":app.apk"],
 )
 
