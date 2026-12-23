@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pulsar_core::now_ms;
 use pulsar_esphome::{TimerEvent, TimerInfo};
-use tracing::info;
+use tracing::{info, warn};
 
 use super::earcons;
 use super::logic::{self, HaTimer, Phase};
@@ -10,6 +10,7 @@ use super::ports::Display;
 use super::{Controller, Pending, Tk};
 
 pub const TIMER_RING_MAX_MS: i64 = 15 * 60 * 1000;
+const HA_FINISH_GRACE_MS: i64 = 5000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RingStep {
@@ -69,6 +70,7 @@ pub struct TimerEffects {
 #[derive(Debug, Default)]
 pub struct HaTimers {
     timers: BTreeMap<String, HaTimer>,
+    rung_without_ha: BTreeSet<String>,
     shown_timer: String,
     shown: HaTimer,
     ring: Ring,
@@ -103,10 +105,34 @@ impl HaTimers {
             }
             TimerEvent::Finished => {
                 self.timers.remove(&t.id);
-                effects.finished = true;
+                effects.finished = !self.rung_without_ha.remove(&t.id);
             }
         }
         effects
+    }
+
+    pub fn take_overdue(&mut self, now: i64) -> bool {
+        let overdue = |t: &HaTimer| t.active && now >= t.end_ms + HA_FINISH_GRACE_MS;
+        let ids: Vec<String> = self
+            .timers
+            .iter()
+            .filter(|(_, t)| overdue(t))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &ids {
+            self.timers.remove(id);
+        }
+        let found = !ids.is_empty();
+        self.rung_without_ha.extend(ids);
+        found
+    }
+
+    fn overdue_in(&self, now: i64) -> Option<u64> {
+        self.timers
+            .values()
+            .filter(|t| t.active)
+            .map(|t| (t.end_ms + HA_FINISH_GRACE_MS - now).max(0) as u64)
+            .min()
     }
 
     pub fn show(&mut self, display: &Display, now: i64) -> Option<u64> {
@@ -164,25 +190,39 @@ impl Controller {
         if effects.started {
             self.deps.display.leds.show_timer_started();
         }
-        if effects.finished && !self.timers_ha.ringing() {
-            self.timers_ha.start_ring(now);
-            self.update_duck();
-            self.update_ui();
-            self.ring_timer();
+        if effects.finished {
+            self.start_timer_ring(now);
         }
         self.show_timers();
     }
 
+    fn start_timer_ring(&mut self, now: i64) {
+        if self.timers_ha.ringing() {
+            return;
+        }
+        self.timers_ha.start_ring(now);
+        self.settle_audio();
+        self.update_ui();
+        self.ring_timer();
+    }
+
     pub(super) fn show_timers(&mut self) {
         self.timers.cancel(Tk::TimerTick);
-        if let Some(ms) = self.timers_ha.show(&self.deps.display, now_ms()) {
+        let now = now_ms();
+        if self.timers_ha.take_overdue(now) {
+            warn!("timer ended without an event from Home Assistant");
+            self.start_timer_ring(now);
+        }
+        let end = self.timers_ha.show(&self.deps.display, now);
+        if let Some(ms) = end.into_iter().chain(self.timers_ha.overdue_in(now)).min() {
             self.timers.set(Tk::TimerTick, ms);
         }
     }
 
     pub(super) fn ring_timer(&mut self) {
         self.timers.cancel(Tk::RingTick);
-        let busy = self.session.announcing() || self.session.phase() == Phase::Speaking;
+        let busy =
+            self.session.announcing() || matches!(self.phase(), Phase::Speaking | Phase::Call);
         match self.timers_ha.ring(now_ms(), busy) {
             None | Some(RingStep::Yield) => {}
             Some(RingStep::Stop) => self.stop_timer_ring(),
@@ -203,7 +243,7 @@ impl Controller {
         self.timers_ha.stop_ring();
         self.timers.cancel(Tk::RingTick);
         self.interrupt_speech();
-        self.update_duck();
+        self.settle_audio();
         self.update_ui();
     }
 }
@@ -242,6 +282,20 @@ mod tests {
         let e = t.on_event(timer(TimerEvent::Finished, "a", 0, false), now);
         assert!(e.finished);
         assert!(t.timers.is_empty());
+    }
+
+    #[test]
+    fn a_timer_ha_never_finishes_is_overdue_once() {
+        let mut t = HaTimers::new();
+        t.on_event(timer(TimerEvent::Started, "a", 10, true), 0);
+        t.on_event(timer(TimerEvent::Started, "paused", 1, false), 0);
+        assert_eq!(t.overdue_in(0), Some(15_000));
+        assert!(!t.take_overdue(14_999));
+        assert!(t.take_overdue(15_000));
+        assert!(!t.take_overdue(20_000));
+        assert_eq!(t.overdue_in(20_000), None);
+        let late = t.on_event(timer(TimerEvent::Finished, "a", 0, false), 21_000);
+        assert!(!late.finished);
     }
 
     #[test]

@@ -10,15 +10,15 @@ use pulsar_bt::{BtAction, BtEvent, BtState, Playback};
 use pulsar_clock::{ClockFace, ClockMusicStyle};
 use pulsar_core::{MusicFrame, UiState};
 use pulsar_esphome::{
-    AnnounceRequest, ApiEvent, BinarySensorId, ButtonId, EventId, LightState, MediaState, NumberId,
-    SelectId, SensorId, SwitchId, TextId, TextSensorId, TimerEvent, TimerInfo, UpdateState,
-    VaEvent,
+    AnnounceRequest, ApiEvent, BinarySensorId, ButtonEvent, ButtonId, LightState,
+    MediaCommandRequest, MediaState, NumberId, SelectId, SensorId, SwitchId, TextId, TextSensorId,
+    TimerEvent, TimerInfo, UpdateCommand, UpdateState, VaEvent,
 };
 use pulsar_hw::{CaseColor, Effect, MusicStyle, Rgb, VoiceColor};
 use pulsar_media::{Channel, PlayId, PlayState};
 use pulsar_metrics::{EndedBy, PipelineResult, RunKind};
 use pulsar_sendspin::Transport;
-use pulsar_update::{Release, RequestId};
+use pulsar_update::{Release, RequestId, UpdateError, UpdateEvent, Version};
 use tokio::sync::mpsc::unbounded_channel;
 
 use super::listening::RunStart;
@@ -240,8 +240,8 @@ impl HaLink for FakeHa {
         self.rec.push(format!("publish_light {st:?}"));
     }
 
-    fn fire_event(&self, id: EventId, event_type: &str) {
-        self.rec.push(format!("fire_event {id:?} '{event_type}'"));
+    fn fire_button(&self, event: ButtonEvent) {
+        self.rec.push(format!("fire_button {event:?}"));
     }
 
     fn publish_update(&self, st: &UpdateState) {
@@ -505,6 +505,8 @@ impl Clock for FakeClock {
     }
 }
 
+const INSTALL: RequestId = RequestId(7);
+
 struct FakeUpdater {
     rec: Rc<Rec>,
 }
@@ -524,7 +526,7 @@ impl Updater for FakeUpdater {
             release.version(),
             binary.display()
         ));
-        None
+        Some(INSTALL)
     }
 
     fn add_extra_asset(&self, name: &str, path: PathBuf) {
@@ -836,6 +838,108 @@ async fn stable_run_keeps_the_marker_of_another_release() {
     f.c.st.update_attempt = "v9.9.9".into();
     run_for(&mut f, Duration::from_secs(400)).await;
     assert_eq!(f.c.st.update_attempt, "v9.9.9");
+}
+
+fn checked_release(version: &str) -> UpdateEvent {
+    let version = Version::parse(version).unwrap();
+    UpdateEvent::Checked {
+        id: RequestId(1),
+        result: Ok(Release::new(
+            version,
+            String::new(),
+            String::new(),
+            Vec::new(),
+        )),
+    }
+}
+
+fn installs(f: &Fixture) -> usize {
+    let calls = f.calls();
+    calls
+        .iter()
+        .filter(|c| c.starts_with("updater.install"))
+        .count()
+}
+
+#[tokio::test]
+async fn an_automatic_update_waits_for_the_end_of_a_call() {
+    let mut f = controller();
+    assert!(f.c.idle_for_update());
+    f.c.call_active = true;
+    assert!(!f.c.idle_for_update());
+}
+
+#[tokio::test]
+async fn a_failed_install_puts_back_the_mark_of_a_rolled_back_release() {
+    for mark in ["v99.0.0", "v98.0.0", ""] {
+        let mut f = controller_after_update(mark);
+        f.c.on_updater(checked_release("v99.0.0"));
+        f.c.on_api(ApiEvent::Update(UpdateCommand::Install));
+        assert_eq!(installs(&f), 1);
+        assert_eq!(f.c.st.update_attempt, "v99.0.0");
+        f.c.on_updater(UpdateEvent::Installed {
+            id: INSTALL,
+            result: Err(UpdateError::Retry("connection reset".into())),
+        });
+        assert_eq!(f.c.st.update_attempt, mark);
+    }
+}
+
+#[tokio::test]
+async fn an_install_cut_short_by_the_exit_puts_back_the_mark() {
+    let mut f = controller_after_update("v99.0.0");
+    f.c.on_updater(checked_release("v99.0.0"));
+    f.c.on_api(ApiEvent::Update(UpdateCommand::Install));
+    f.c.settle_interrupted_update();
+    assert_eq!(f.c.st.update_attempt, "v99.0.0");
+}
+
+#[tokio::test]
+async fn a_media_announcement_counts_as_started() {
+    let started = || {
+        let text =
+            pulsar_metrics::global().render(&pulsar_metrics::system::SystemSample::default());
+        let line = text
+            .lines()
+            .find(|l| {
+                l.starts_with("pulsar_playback_started_total") && l.contains("media_announce")
+            })
+            .unwrap()
+            .to_owned();
+        line.rsplit(' ').next().unwrap().parse::<u64>().unwrap()
+    };
+    let before = started();
+    let mut f = controller();
+    f.c.on_api(ApiEvent::MediaCommand(MediaCommandRequest {
+        command: None,
+        volume: None,
+        media_url: Some("http://192.0.2.1/a.mp3".into()),
+        announcement: Some(true),
+    }));
+    assert!(started() > before);
+}
+
+#[tokio::test]
+async fn a_timer_rings_when_home_assistant_never_reports_its_end() {
+    let mut f = controller();
+    let info = TimerInfo {
+        event: TimerEvent::Started,
+        id: "a".into(),
+        name: "tea".into(),
+        total_seconds: 10,
+        seconds_left: 10,
+        is_active: true,
+    };
+    let past = pulsar_core::now_ms() - 60_000;
+    f.c.timers_ha.on_event(info.clone(), past);
+    f.c.on_timer(Tk::TimerTick);
+    assert!(f.c.timers_ha.ringing());
+    f.c.stop_timer_ring();
+    f.c.on_api(ApiEvent::Timer(TimerInfo {
+        event: TimerEvent::Finished,
+        ..info
+    }));
+    assert!(!f.c.timers_ha.ringing());
 }
 
 #[tokio::test]
@@ -1339,8 +1443,9 @@ async fn claim_shows_listening_and_holds_the_command_spotter_during_music() {
     let mut f = controller();
     with_arbitration(&mut f);
     f.music.set(PlayState::Playing);
-    f.calls();
+    assert!(spotter(&mut f));
     f.c.on_wake("alice", -12.0, vec![0; 2], None, None);
+    f.c.settle_commands();
     let calls = f.calls();
     assert!(calls.contains(&"leds.ui Listening".to_owned()), "{calls:?}");
     assert!(
@@ -1435,7 +1540,7 @@ async fn a_claim_during_a_duck_leaves_it_to_its_owner() {
     with_arbitration(&mut f);
     f.streaming.set(true);
     let seq = f.c.session.start_announce();
-    f.c.update_duck();
+    f.c.settle_audio();
     f.calls();
     f.c.on_wake("alice", -12.0, vec![0; 2], None, None);
     let id = f.c.wake.claim_id().unwrap();
@@ -1464,19 +1569,20 @@ async fn without_nearest_answers_the_duck_starts_with_the_dialog() {
     assert_eq!(music_gains(&calls).len(), 1);
 }
 
-fn spotter(f: &Fixture) -> Option<bool> {
-    f.calls()
-        .iter()
-        .rev()
-        .find_map(|c| c.strip_prefix("frontend.commands ")?.parse().ok())
+fn spotter(f: &mut Fixture) -> bool {
+    f.c.settle_commands();
+    f.calls();
+    f.c.commands
 }
 
 fn play_then_pause(f: &mut Fixture) {
     f.connected.set(true);
     f.streaming.set(true);
     f.c.on_sendspin(pulsar_sendspin::SendspinEvent::Stream(true));
+    f.c.settle_commands();
     f.streaming.set(false);
     f.c.on_sendspin(pulsar_sendspin::SendspinEvent::Stream(false));
+    f.c.settle_commands();
 }
 
 async fn resume_window_closes_within(f: &mut Fixture, seconds: u64) -> bool {
@@ -1492,12 +1598,39 @@ async fn resume_window_closes_within(f: &mut Fixture, seconds: u64) -> bool {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_event_loop_switches_the_spotter_with_the_music() {
+    let mut f = controller();
+    f.music.set(PlayState::Playing);
+    f.c.timers.set(Tk::TimerTick, 1);
+    run_for(&mut f, Duration::from_millis(5)).await;
+    let on = "frontend.commands true".to_owned();
+    assert_eq!(f.calls().iter().filter(|c| **c == on).count(), 1);
+    f.music.set(PlayState::Idle);
+    f.c.timers.set(Tk::TimerTick, 1);
+    run_for(&mut f, Duration::from_millis(5)).await;
+    assert!(f.calls().contains(&"frontend.commands false".to_owned()));
+}
+
+#[tokio::test]
+async fn a_volume_key_does_not_click_during_a_call() {
+    for (in_call, clicks) in [(false, 1), (true, 0)] {
+        let mut f = controller();
+        f.c.call_active = in_call;
+        let volume = f.c.st.volume;
+        f.calls();
+        f.c.set_volume(volume + 0.2, true);
+        let played = f.calls();
+        let played = played.iter().filter(|c| c.starts_with("player.play"));
+        assert_eq!(played.count(), clicks, "in call: {in_call}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn only_resume_is_accepted_while_the_music_is_paused() {
     let mut f = controller();
-    f.c.update_commands();
-    assert_eq!(spotter(&f), Some(false));
+    assert!(!spotter(&mut f));
     play_then_pause(&mut f);
-    assert_eq!(spotter(&f), Some(true));
+    assert!(spotter(&mut f));
     for word in [
         "дальше",
         "следующий",
@@ -1516,8 +1649,7 @@ async fn only_resume_is_accepted_while_the_music_is_paused() {
         assert_eq!(f.calls(), ["sendspin.transport Play"], "{word}");
     }
     f.c.call_active = true;
-    f.c.update_commands();
-    assert_eq!(spotter(&f), Some(false));
+    assert!(!spotter(&mut f));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1529,11 +1661,11 @@ async fn the_spotter_switches_off_ten_minutes_after_the_pause() {
     let seq = f.c.session.start_announce();
     f.c.publish_media();
     f.c.play_done(Pending::MediaAnnounce { seq }, true);
-    assert_eq!(spotter(&f), Some(true));
+    assert!(spotter(&mut f));
     assert!(resume_window_closes_within(&mut f, 61).await);
-    assert_eq!(spotter(&f), Some(false));
+    assert!(!spotter(&mut f));
     f.c.publish_media();
-    assert_eq!(spotter(&f), Some(false), "an update does not reopen it");
+    assert!(!spotter(&mut f), "an update does not reopen it");
     f.c.on_command("продолжи");
     assert_eq!(f.calls(), Vec::<String>::new());
 }
@@ -1546,11 +1678,11 @@ async fn a_second_pause_restarts_the_resume_window() {
     play_then_pause(&mut f);
     assert!(!resume_window_closes_within(&mut f, 9 * 60).await);
     f.c.publish_media();
-    assert_eq!(spotter(&f), Some(true));
+    assert!(spotter(&mut f));
     assert!(resume_window_closes_within(&mut f, super::RESUME_LISTEN_MS / 1000 + 1).await);
-    assert_eq!(spotter(&f), Some(false));
+    assert!(!spotter(&mut f));
     play_then_pause(&mut f);
-    assert_eq!(spotter(&f), Some(true));
+    assert!(spotter(&mut f));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1559,10 +1691,11 @@ async fn playback_keeps_every_command_without_a_time_limit() {
     play_then_pause(&mut f);
     f.streaming.set(true);
     f.c.on_sendspin(pulsar_sendspin::SendspinEvent::Stream(true));
+    f.c.settle_commands();
     assert!(!f.c.timers.is_set(Tk::ResumeWindow));
     assert!(!resume_window_closes_within(&mut f, 3600).await);
     f.c.publish_media();
-    assert_eq!(spotter(&f), Some(true));
+    assert!(spotter(&mut f));
     f.c.on_command("дальше");
     assert!(f.calls().contains(&"sendspin.transport Next".to_owned()));
     f.c.on_command("громче");
@@ -1584,22 +1717,23 @@ async fn a_paused_phone_has_the_same_resume_window() {
         st.playback = Some(Playback::Playing);
     }
     f.c.on_bluetooth(changed());
+    f.c.settle_commands();
     f.bt.borrow_mut().playback = Some(Playback::Paused);
     f.c.on_bluetooth(changed());
-    assert_eq!(spotter(&f), Some(true));
+    assert!(spotter(&mut f));
     f.c.on_command("дальше");
     assert_eq!(f.calls(), Vec::<String>::new());
     f.c.on_command("продолжи");
     assert_eq!(f.calls(), ["bt.avr Play"]);
     assert!(resume_window_closes_within(&mut f, super::RESUME_LISTEN_MS / 1000 + 1).await);
-    assert_eq!(spotter(&f), Some(false));
+    assert!(!spotter(&mut f));
     f.c.on_command("продолжи");
     assert_eq!(f.calls(), Vec::<String>::new());
 }
 
 #[tokio::test]
 async fn a_refused_previous_is_handed_to_home_assistant() {
-    let handed = "fire_event Button 'voice_previous'".to_owned();
+    let handed = "fire_button VoicePrevious".to_owned();
     let mut f = controller();
     f.streaming.set(true);
     f.calls();
@@ -1612,11 +1746,14 @@ async fn a_refused_previous_is_handed_to_home_assistant() {
     assert!(!calls.contains(&handed), "{calls:?}");
     f.offers.set(false);
     f.c.on_command("назад");
+    assert_eq!(f.calls(), ["sendspin.transport Previous"]);
+    f.subscribed.set(true);
+    f.c.on_command("назад");
     assert!(f.calls().contains(&handed));
     f.c.on_command("дальше");
     let calls = f.calls();
     assert!(
-        !calls.iter().any(|c| c.starts_with("fire_event")),
+        !calls.iter().any(|c| c.starts_with("fire_button")),
         "{calls:?}"
     );
 }
@@ -2195,6 +2332,206 @@ async fn an_incoming_call_quiets_the_station_and_the_end_restores_it() {
         "{calls:?}"
     );
     assert!(calls.contains(&"leds.ui Idle".to_owned()), "{calls:?}");
+}
+
+fn incoming_call(f: &mut Fixture) {
+    f.c.on_call_event(Some(pulsar_call::CallEvent::Incoming {
+        caller: "phone".into(),
+    }));
+}
+
+fn streaming_changes(calls: &[String]) -> Vec<&str> {
+    calls
+        .iter()
+        .filter_map(|c| c.strip_prefix("frontend.streaming "))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_call_ends_the_dialog_and_keeps_its_microphone() {
+    for speaking in [false, true] {
+        let mut f = controller();
+        f.subscribed.set(true);
+        f.c.on_wake("ricardo", -12.0, vec![0; 2], None, Some("hit-1".into()));
+        f.c.on_voice_event(VaEvent::RunStart, &va(&[("url", "/a.mp3")]));
+        if speaking {
+            f.c.on_voice_event(VaEvent::TtsEnd, &va(&[("url", "/a.mp3")]));
+            assert!(f.c.session.is_speaking());
+        }
+        f.calls();
+        incoming_call(&mut f);
+        assert_eq!(f.c.session.phase(), super::logic::Phase::Idle);
+        let calls = f.calls();
+        assert!(calls.contains(&"ha.voice_stop".to_owned()), "{calls:?}");
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.starts_with("frontend.outcome hit-1 Cancelled")),
+            "{calls:?}"
+        );
+        assert!(!streaming_changes(&calls).contains(&"false"), "{calls:?}");
+        assert!(f.c.streaming);
+
+        f.c.on_voice_event(VaEvent::TtsEnd, &va(&[("url", "/late.mp3")]));
+        f.c.on_voice_event(VaEvent::RunEnd, &HashMap::new());
+        let calls = f.calls();
+        assert!(!calls.iter().any(|c| c.contains("late.mp3")), "{calls:?}");
+        assert!(f.c.streaming);
+        f.c.on_call_event(Some(pulsar_call::CallEvent::Ended));
+        assert!(!f.c.streaming);
+    }
+}
+
+#[tokio::test]
+async fn a_call_cancels_the_claim_and_keeps_its_microphone() {
+    let mut f = controller();
+    with_arbitration(&mut f);
+    f.c.on_wake("ricardo", -12.0, vec![0; 2], None, None);
+    let id = f.c.wake.claim_id().unwrap();
+    f.calls();
+    incoming_call(&mut f);
+    assert!(!f.c.wake.is_claiming());
+    f.c.on_arbiter_decided(id, true, &claim("station-a", false, -12.0), 0);
+    let calls = f.calls();
+    assert!(calls.contains(&"arbiter.cancel".to_owned()), "{calls:?}");
+    assert!(
+        !calls.iter().any(|c| c.starts_with("ha.voice_start")),
+        "{calls:?}"
+    );
+    assert!(streaming_changes(&calls).is_empty(), "{calls:?}");
+    assert!(f.c.streaming);
+}
+
+#[tokio::test]
+async fn a_timer_ring_waits_for_the_end_of_the_call() {
+    let mut f = controller();
+    let rings = |calls: &[String]| {
+        calls
+            .iter()
+            .filter(|c| c.starts_with("player.play Announce"))
+            .count()
+    };
+    let finished = TimerInfo {
+        event: TimerEvent::Finished,
+        id: "t".into(),
+        name: "tea".into(),
+        total_seconds: 1,
+        seconds_left: 0,
+        is_active: false,
+    };
+    f.c.on_timer_event(finished.clone());
+    f.calls();
+    incoming_call(&mut f);
+    let calls = f.calls();
+    assert_eq!(rings(&calls), 1, "only the call cue: {calls:?}");
+    assert!(calls.contains(&"leds.ui Call".to_owned()), "{calls:?}");
+    f.c.play_done(Pending::Ring, false);
+    f.c.on_timer(Tk::RingTick);
+    f.c.on_timer_event(finished);
+    let calls = f.calls();
+    assert_eq!(rings(&calls), 0, "{calls:?}");
+    f.c.on_call_event(Some(pulsar_call::CallEvent::Ended));
+    let calls = f.calls();
+    assert_eq!(rings(&calls), 1, "{calls:?}");
+    assert!(calls.contains(&"leds.ui TimerRing".to_owned()), "{calls:?}");
+}
+
+#[tokio::test]
+async fn an_announcement_during_a_call_starts_no_conversation() {
+    let mut f = controller();
+    f.subscribed.set(true);
+    incoming_call(&mut f);
+    let seq = f.c.session.start_announce();
+    f.calls();
+    f.c.play_done(Pending::Announce { conv: true, seq }, true);
+    let calls = f.calls();
+    assert!(
+        !calls.iter().any(|c| c.starts_with("ha.voice_start")),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn unmuting_during_a_call_leaves_the_spotter_off() {
+    let mut f = controller();
+    incoming_call(&mut f);
+    f.c.on_input(pulsar_hw::InputEvent::Mute(true));
+    f.calls();
+    f.c.on_input(pulsar_hw::InputEvent::Mute(false));
+    let calls = f.calls();
+    assert!(
+        !calls.contains(&"frontend.detection true".to_owned()),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_music_returns_to_full_volume_after_a_call() {
+    let mut f = controller();
+    f.streaming.set(true);
+    let full = f.c.media.music_gain(f.c.st.volume, false).to_string();
+    incoming_call(&mut f);
+    f.c.on_api(ApiEvent::Announce(AnnounceRequest {
+        media_id: "/a.mp3".into(),
+        text: "a".into(),
+        preannounce_media_id: String::new(),
+        start_conversation: false,
+    }));
+    let seq = f.c.session.announce_id().unwrap();
+    f.c.play_done(Pending::Announce { conv: false, seq }, true);
+    f.calls();
+    f.c.on_call_event(Some(pulsar_call::CallEvent::Ended));
+    assert_eq!(music_gains(&f.calls()), [full.as_str()]);
+}
+
+#[tokio::test]
+async fn the_end_of_a_call_resumes_the_phone_and_not_the_sendspin_queue() {
+    let mut f = controller_with_bluetooth();
+    f.connected.set(true);
+    {
+        let mut st = f.bt.borrow_mut();
+        st.enabled = true;
+        st.connection = Some(1);
+        st.admitted = true;
+        st.playback = Some(Playback::Playing);
+    }
+    incoming_call(&mut f);
+    f.bt.borrow_mut().playback = Some(Playback::Paused);
+    let calls = f.calls();
+    assert!(calls.contains(&"bt.avr Pause".to_owned()), "{calls:?}");
+    f.c.on_call_event(Some(pulsar_call::CallEvent::Ended));
+    let calls = f.calls();
+    assert!(calls.contains(&"bt.avr Play".to_owned()), "{calls:?}");
+    assert!(
+        !calls.iter().any(|c| c.starts_with("sendspin.transport")),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_second_wake_while_listening_keeps_the_words_said_during_the_claim() {
+    let mut f = controller();
+    with_arbitration(&mut f);
+    f.c.on_wake("ricardo", -12.0, vec![0; 4], None, None);
+    let first = f.c.wake.claim_id().unwrap();
+    f.c.on_arbiter_decided(first, true, &claim("station-a", false, -12.0), 0);
+    assert!(f.c.session.is_listening());
+    f.c.on_wake("ricardo", -12.0, vec![0; 5], None, None);
+    f.calls();
+    f.c.on_frontend(pulsar_audio::FrontendEvent::Audio(vec![9; 7]));
+    let second = f.c.wake.claim_id().unwrap();
+    f.c.on_arbiter_decided(second, true, &claim("station-a", false, -12.0), 0);
+    let calls = f.calls();
+    let start = calls
+        .iter()
+        .position(|c| c.starts_with("ha.voice_start 2"))
+        .unwrap();
+    let sent: Vec<_> = calls[start..]
+        .iter()
+        .filter(|c| c.starts_with("ha.audio "))
+        .collect();
+    assert_eq!(sent, ["ha.audio 5", "ha.audio 7"]);
+    assert!(streaming_changes(&calls).is_empty(), "{calls:?}");
 }
 
 #[tokio::test]

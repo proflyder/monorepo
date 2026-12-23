@@ -579,7 +579,7 @@ async fn states_go_to_subscribers_and_zigbee_entities_need_modes() {
             p.hello("HA").await;
             event(&mut rx).await;
             h.publish_switch(SwitchId::Microphones, true);
-            h.fire_event(EventId::Button, "action");
+            h.fire_button(ButtonEvent::Action);
             assert!(p.sync().await.is_empty());
             let keys = list_keys(&mut p).await;
             assert!(!keys.contains(&key::SELECT_ZIGBEE_MODE.get()));
@@ -601,7 +601,7 @@ async fn states_go_to_subscribers_and_zigbee_entities_need_modes() {
             );
             h.publish_text_sensor(TextSensorId::Zigbee, "x");
             h.publish_sensor(SensorId::Illuminance, 12.5);
-            h.fire_event(EventId::Button, "action_long");
+            h.fire_button(ButtonEvent::ActionLong);
             h.publish_update(&UpdateState {
                 current_version: "v1".into(),
                 latest_version: "v2".into(),
@@ -739,7 +739,7 @@ async fn mini_has_no_clock_lux_mute_case_or_button_entities() {
             h.publish_select(SelectId::CaseColor, "None");
             h.publish_binary_sensor(BinarySensorId::HwMicMute, false);
             h.publish_sensor(SensorId::Illuminance, 12.5);
-            h.fire_event(EventId::Button, "action");
+            h.fire_button(ButtonEvent::Action);
             assert!(p.sync().await.is_empty());
             h.publish_number(NumberId::LedSpeed, 2.0);
             let got = p.sync().await;

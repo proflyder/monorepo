@@ -58,13 +58,32 @@ struct Shared {
     stop: AtomicBool,
     rate: u32,
     capacity: usize,
-    written_frames: AtomicU32,
+    written_frames: AtomicU64,
     partial: AtomicU64,
     overflow: AtomicU64,
     xrun: AtomicU64,
 }
 
 impl Shared {
+    fn new(rate: u32, capacity: usize) -> Arc<Self> {
+        Arc::new(Self {
+            queue: Mutex::new(VecDeque::new()),
+            doorbell: Condvar::new(),
+            flush_epoch: AtomicU32::new(0),
+            stop: AtomicBool::new(false),
+            rate,
+            capacity,
+            written_frames: AtomicU64::new(0),
+            partial: AtomicU64::new(0),
+            overflow: AtomicU64::new(0),
+            xrun: AtomicU64::new(0),
+        })
+    }
+
+    fn played_ms(&self) -> u64 {
+        self.written_frames.load(Ordering::Relaxed) * 1000 / u64::from(self.rate)
+    }
+
     fn lock(&self) -> MutexGuard<'_, VecDeque<i16>> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -78,18 +97,7 @@ pub struct CallOut {
 impl CallOut {
     pub fn spawn(playback: &'static Playback, tuning: CallTuning) -> Option<Self> {
         let rate = 48_000;
-        let shared = Arc::new(Shared {
-            queue: Mutex::new(VecDeque::new()),
-            doorbell: Condvar::new(),
-            flush_epoch: AtomicU32::new(0),
-            stop: AtomicBool::new(false),
-            rate,
-            capacity: frames(rate, tuning.queue_ms),
-            written_frames: AtomicU32::new(0),
-            partial: AtomicU64::new(0),
-            overflow: AtomicU64::new(0),
-            xrun: AtomicU64::new(0),
-        });
+        let shared = Shared::new(rate, frames(rate, tuning.queue_ms));
         let worker = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
             .name("call-out".into())
@@ -148,8 +156,7 @@ impl CallOut {
 
     #[must_use]
     pub fn played_ms(&self) -> u64 {
-        u64::from(self.shared.written_frames.load(Ordering::Relaxed)) * 1000
-            / u64::from(self.shared.rate)
+        self.shared.played_ms()
     }
 }
 
@@ -166,7 +173,7 @@ impl Drop for CallOut {
     clippy::needless_pass_by_value,
     reason = "the thread owns the Arc; a reference cannot move into a 'static thread"
 )]
-fn writer(shared: Arc<Shared>, mut device: AlsaDevice, tuning: CallTuning) {
+fn writer<D: PcmDevice>(shared: Arc<Shared>, mut device: D, tuning: CallTuning) {
     let req = PcmRequest {
         format: Format::S16Le,
         channels: CHANNELS,
@@ -232,7 +239,7 @@ fn writer(shared: Arc<Shared>, mut device: AlsaDevice, tuning: CallTuning) {
         let avail = match device.avail() {
             Ok(a) => a.min(open.period_frames),
             Err(error) => {
-                if !handle(&mut device, error) {
+                if !handle(&shared, &mut device, error) {
                     info = None;
                 }
                 continue;
@@ -270,16 +277,13 @@ fn writer(shared: Arc<Shared>, mut device: AlsaDevice, tuning: CallTuning) {
         match device.write(&buffer, to_write) {
             Ok(written) => {
                 if taken > 0 {
-                    let _ = shared.written_frames.fetch_add(
-                        u32::try_from(written).unwrap_or(u32::MAX),
-                        Ordering::Relaxed,
-                    );
+                    shared
+                        .written_frames
+                        .fetch_add(written as u64, Ordering::Relaxed);
                 }
             }
             Err(error) => {
-                shared.xrun.fetch_add(1, Ordering::Relaxed);
-                pulsar_metrics::call_underrun();
-                if !handle(&mut device, error) {
+                if !handle(&shared, &mut device, error) {
                     info = None;
                 }
             }
@@ -288,7 +292,7 @@ fn writer(shared: Arc<Shared>, mut device: AlsaDevice, tuning: CallTuning) {
             last_report = Instant::now();
             debug!(
                 "call: output {} ms played, queue {} samples",
-                shared.written_frames.load(Ordering::Relaxed) * 1000 / shared.rate,
+                shared.played_ms(),
                 shared.lock().len()
             );
         }
@@ -296,12 +300,14 @@ fn writer(shared: Arc<Shared>, mut device: AlsaDevice, tuning: CallTuning) {
     device.close();
 }
 
-fn handle(device: &mut AlsaDevice, error: crate::PcmError) -> bool {
+fn handle(shared: &Shared, device: &mut impl PcmDevice, error: crate::PcmError) -> bool {
     let mut xruns = 0;
     match recover(device, error, &mut xruns) {
         Recovery::Retry => true,
         Recovery::Underrun | Recovery::Suspend => {
-            warn!("call: output recovered ({xruns} xrun)");
+            let total = shared.xrun.fetch_add(1, Ordering::Relaxed) + 1;
+            pulsar_metrics::call_underrun();
+            warn!("call: output recovered ({total} xrun)");
             true
         }
         Recovery::Fatal(e) => {
@@ -314,94 +320,81 @@ fn handle(device: &mut AlsaDevice, error: crate::PcmError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{PcmDevice, PcmError, PcmInfo};
+    use crate::{FakeDevice, PcmError, Step};
 
-    struct TestDevice {
-        buffer: usize,
-        queued: usize,
-        received: Vec<u8>,
-        period: usize,
-    }
+    const RATE: u32 = 48_000;
 
-    impl PcmDevice for TestDevice {
-        fn name(&self) -> &'static str {
-            "test"
+    fn play(device: FakeDevice, pcm: &[i16], done: impl Fn(&CallOut) -> bool) -> CallStats {
+        let shared = Shared::new(RATE, frames(RATE, CallTuning::CALL.queue_ms));
+        let worker = Arc::clone(&shared);
+        let out = CallOut {
+            shared,
+            thread: Some(std::thread::spawn(move || {
+                writer(worker, device, CallTuning::CALL);
+            })),
+        };
+        out.write(pcm);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done(&out) {
+            assert!(Instant::now() < deadline, "the writer did not finish");
+            std::thread::sleep(Duration::from_millis(1));
         }
-        fn is_open(&self) -> bool {
-            true
-        }
-        fn open(&mut self, _req: &PcmRequest) -> Result<PcmInfo, PcmError> {
-            Ok(PcmInfo {
-                rate: 48_000,
-                period_frames: self.period,
-                buffer_frames: self.buffer,
-            })
-        }
-        fn info(&self) -> Option<PcmInfo> {
-            None
-        }
-        fn write(&mut self, data: &[u8], frames: usize) -> Result<usize, PcmError> {
-            let n = frames.min(self.buffer - self.queued);
-            self.received.extend_from_slice(&data[..n * FRAME_BYTES]);
-            self.queued += n;
-            Ok(n)
-        }
-        fn avail(&mut self) -> Result<usize, PcmError> {
-            Ok(self.buffer - self.queued)
-        }
-        fn delay(&mut self) -> Result<i64, PcmError> {
-            Ok(self.queued as i64)
-        }
-        fn wait(&mut self, _ms: i32) -> Result<bool, PcmError> {
-            Ok(true)
-        }
-        fn resume(&mut self) -> Result<(), PcmError> {
-            Ok(())
-        }
-        fn prepare(&mut self) -> Result<(), PcmError> {
-            Ok(())
-        }
-        fn drop_frames(&mut self) -> Result<(), PcmError> {
-            self.queued = 0;
-            Ok(())
-        }
-        fn close(&mut self) {}
+        out.stats()
     }
 
     #[test]
     fn a_mono_sample_is_written_to_both_channels() {
-        let mut dev = TestDevice {
-            buffer: 480,
-            queued: 0,
-            received: Vec::new(),
-            period: 240,
-        };
-        let avail = dev.avail().unwrap();
-        let mut buffer = vec![0u8; avail * FRAME_BYTES];
-        let sample: i16 = 0x1234;
-        let bytes = sample.to_le_bytes();
-        buffer[0] = bytes[0];
-        buffer[1] = bytes[1];
-        buffer[2] = bytes[0];
-        buffer[3] = bytes[1];
-        dev.write(&buffer, avail).unwrap();
-        assert_eq!(&dev.received[..4], &buffer[..4]);
+        let device = FakeDevice::new(4800, 240);
+        let received = Arc::clone(&device.received);
+        let pcm: Vec<i16> = (0..1200).map(|i| i * 7 - 4000).collect();
+        let stats = play(device, &pcm, |out| out.played_ms() == 25);
+        let received = received.lock().unwrap().clone();
+        let stereo: Vec<i16> = received
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes(*b))
+            .collect();
+        let expected: Vec<i16> = pcm.iter().flat_map(|&s| [s, s]).collect();
+        assert_eq!(&stereo[..expected.len()], expected);
+        assert_eq!((stats.written_ms, stats.xrun), (25, 0));
+    }
+
+    #[test]
+    fn an_underrun_is_counted_wherever_the_writer_meets_it() {
+        for step in [Step::Avail, Step::Write] {
+            let mut device = FakeDevice::new(4800, 240);
+            let code = -libc::EPIPE;
+            match step {
+                Step::Avail => device.fail_avail = Some(code),
+                _ => device.fail_write = Some(code),
+            }
+            let stats = play(device, &[1; 2400], |out| out.queued_ms() == 0);
+            assert_eq!(stats.xrun, 1, "{step:?}");
+        }
+    }
+
+    #[test]
+    fn a_fatal_error_is_not_an_underrun() {
+        let shared = Shared::new(RATE, 0);
+        let mut device = FakeDevice::new(4800, 240);
+        let error = PcmError::new(Step::Avail, -libc::ENODEV);
+        assert!(!handle(&shared, &mut device, error));
+        assert_eq!(shared.xrun.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn played_time_does_not_wrap_in_a_long_call() {
+        let shared = Shared::new(RATE, 0);
+        shared
+            .written_frames
+            .store(u64::from(u32::MAX) + 48_000, Ordering::Relaxed);
+        assert_eq!(shared.played_ms(), 89_479_485);
     }
 
     #[test]
     fn the_queue_is_bounded_and_drops_the_oldest() {
-        let shared = Arc::new(Shared {
-            queue: Mutex::new(VecDeque::new()),
-            doorbell: Condvar::new(),
-            flush_epoch: AtomicU32::new(0),
-            stop: AtomicBool::new(false),
-            rate: 48_000,
-            capacity: frames(48_000, CallTuning::CALL.queue_ms),
-            written_frames: AtomicU32::new(0),
-            partial: AtomicU64::new(0),
-            overflow: AtomicU64::new(0),
-            xrun: AtomicU64::new(0),
-        });
+        let shared = Shared::new(48_000, frames(48_000, CallTuning::CALL.queue_ms));
         let out = CallOut {
             shared: Arc::clone(&shared),
             thread: None,
@@ -414,18 +407,7 @@ mod tests {
 
     #[test]
     fn drift_drops_one_frame_instead_of_the_whole_queue() {
-        let shared = Arc::new(Shared {
-            queue: Mutex::new(VecDeque::new()),
-            doorbell: Condvar::new(),
-            flush_epoch: AtomicU32::new(0),
-            stop: AtomicBool::new(false),
-            rate: 48_000,
-            capacity: 3 * 960,
-            written_frames: AtomicU32::new(0),
-            partial: AtomicU64::new(0),
-            overflow: AtomicU64::new(0),
-            xrun: AtomicU64::new(0),
-        });
+        let shared = Shared::new(48_000, 3 * 960);
         let out = CallOut {
             shared: Arc::clone(&shared),
             thread: None,
@@ -445,18 +427,7 @@ mod tests {
 
     #[test]
     fn flush_clears_the_queue_and_bumps_the_epoch() {
-        let shared = Arc::new(Shared {
-            queue: Mutex::new(VecDeque::new()),
-            doorbell: Condvar::new(),
-            flush_epoch: AtomicU32::new(0),
-            stop: AtomicBool::new(false),
-            rate: 48_000,
-            capacity: frames(48_000, CallTuning::CALL.queue_ms),
-            written_frames: AtomicU32::new(0),
-            partial: AtomicU64::new(0),
-            overflow: AtomicU64::new(0),
-            xrun: AtomicU64::new(0),
-        });
+        let shared = Shared::new(48_000, frames(48_000, CallTuning::CALL.queue_ms));
         let out = CallOut {
             shared: Arc::clone(&shared),
             thread: None,

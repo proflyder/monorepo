@@ -83,6 +83,23 @@ Arguments (for scripts): `--run --status --fortress --fortress-off --ota-off --o
    neither remove adbd by config nor update the firmware over OTA.
 5. Remove the DNS record and shut down the proxy: root and the protection live on the speaker.
 
+## Code notes
+
+- `--fortress`, `--ota-off` and `--status` use the files of
+  `projects/station/configs/station-applied/`; `--export` puts them into the archive next to the
+  script. A file counts as installed when its sha256 matches.
+- Checks on the speaker print a word and the script reads that word: an old `adbd` returns no exit
+  status.
+- `.orig` files stay in `/system/vendor/quasar` and stay executable, because the applied
+  `activate_adb.sh` calls its original.
+- `adb push` keeps the mode of the local file, so the mode is set again on the speaker.
+- The running keeper is stopped before the new one starts; a shell reads its script while it runs.
+- The keeper looks for a listener on port 5555: `adbd` can be alive without one.
+- `device_ota_update.sh` is the only entry that installs an update, so a no-op there blocks every
+  path. The swapped key and the removed `updatesd` task are extra layers. `launch.json` is
+  replaced only if its brackets still balance after the edit.
+- On firmware with an unknown layout the script changes nothing and asks for `--backup`.
+
 ## Security
 
 - The proxy sees syncd traffic (including the speaker's OAuth token) in `mitm.log` — **do not publish

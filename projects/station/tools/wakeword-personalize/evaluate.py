@@ -66,7 +66,7 @@ def replay(model, pcm, cutoff=.9, window=10):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Measure recall and false accepts of a model on a manifest")
     parser.add_argument("--model", required=True, type=Path)
     parser.add_argument("--recordings", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)

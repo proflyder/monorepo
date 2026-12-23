@@ -255,11 +255,7 @@ impl Server {
     }
 
     fn on_accept_error(&mut self, e: &io::Error) {
-        let exhausted = matches!(
-            e.raw_os_error(),
-            Some(libc::EMFILE | libc::ENFILE | libc::ENOBUFS | libc::ENOMEM)
-        );
-        if !exhausted {
+        if !pulsar_core::net::accept_exhausted(e) {
             return;
         }
         if !self.accept_failing {

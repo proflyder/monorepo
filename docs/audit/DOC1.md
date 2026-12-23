@@ -25,14 +25,6 @@ Status and order: [`AUDIT.md`](../AUDIT.md). Found on 2026-12-23 at `ec2d00fc` o
 - Problem: The README says a set `NAME_FILE` is authoritative, so a stale env value never replaces a mounted Secret. `secret_from_env` does the opposite: with both `NAME` and `NAME_FILE` set it returns `NAME` and never reads the file. Precedence also differs between services: wakegrant, scheduler and intercom use the env value first, ha-bridge the file first.
 - Fix: Make file-first the only behaviour of `secret_from_env`, delete `SecretPriority` and the two extra functions, and move the hand-written loaders of scheduler, intercom and ha-bridge to it. M.
 
-## DOC1-04. The wake word guide builds Pulsar with the version `v0.6`, which the updater treats as unknown
-
-- P2, docs, size S
-- Where: `docs/WAKE-WORD.md:212`, `projects/station/pulsar/installer/src/deploy.rs:104`
-- Problem: Since decision 60 `VERSION` holds only `major.minor`, but the guide passes that file as `pulsar_version`. The binary reports `v0.6`, `station-updater` cannot parse it and decides `install`, so a hand-installed test build is replaced by the latest release. The local build path of `pulsar-install` reads the same file and has the same result.
-- Fix: Use `version.mjs` in the guide (or link to `RICARDO.md`) and in the installer build. S.
-- Also reported as: STA3-07
-
 ## DOC1-05. `home-deploy` has its own Go duration parser that accepts negative values and panics on large ones
 
 - P3, bug, size S

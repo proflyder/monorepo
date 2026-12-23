@@ -11,6 +11,6 @@ pub use detect::{
 };
 pub use profile::{
     ALL, Alsa, Audio, Capture, CaptureFormat, ClockPanel, DeviceProfile, Earcons, Identity, Input,
-    LedBackend, Leds, LightSensor, MuteSwitch, Playback, Preroll, PrerollRule, StripLayout,
-    VolumeCurve, VolumePoint, WakePreroll, ZigbeeRadio,
+    LedBackend, Leds, LightSensor, MuteSwitch, Playback, Preroll, StripLayout, VolumeCurve,
+    VolumePoint, WakePreroll, ZigbeeRadio,
 };

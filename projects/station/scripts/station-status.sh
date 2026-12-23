@@ -4,6 +4,10 @@ set -u
 IP="${STATION_IP:-192.0.2.13}"
 ADB="${ADB:-adb}"
 S="$IP:5555"
+APPLIED="$(cd "$(dirname "${BASH_SOURCE[0]}")/../configs/station-applied" && pwd)" || exit 1
+applied_hash() { openssl dgst -sha256 -r "$APPLIED/$1" | cut -d' ' -f1; }
+OTA_HASH="$(applied_hash device_ota_update.sh)"
+WRAPPER_HASH="$(applied_hash activate_adb.sh)"
 echo "== date =="; date
 echo "== mac ip =="; ipconfig getifaddr en0 2>/dev/null || true
 echo "== station ports =="
@@ -12,7 +16,8 @@ nc -z -G 2 "$IP" 5555 2>/dev/null && echo "5555 open" || echo "5555 closed"
 
 "$ADB" connect "$S" >/dev/null 2>&1 || true
 if "$ADB" -s "$S" shell id 2>/dev/null | grep -q uid=0; then
-  "$ADB" -s "$S" shell '
+  "$ADB" -s "$S" shell "ota_hash=$OTA_HASH; wrapper_hash=$WRAPPER_HASH;"'
+    applied() { [ "$(sha256sum "$1" | cut -d" " -f1)" = "$2" ]; };
     echo "== station ==";
     echo -n "version: "; cat /system/vendor/quasar/version_full; echo;
     echo -n "uptime: "; uptime;
@@ -22,8 +27,8 @@ if "$ADB" -s "$S" shell id 2>/dev/null | grep -q uid=0; then
     echo -n "updatesd: "; ps | grep updatesd | grep -v grep || echo none;
     echo "markers:"; ls -la /data/quasar/ 2>/dev/null | grep -i activate;
     echo -n "ota key: "; cmp -s /system/vendor/quasar/ota_script.pub /system/vendor/quasar/ota_script.pub.orig && echo ORIGINAL || echo REPLACED;
-    echo -n "ota applier: "; head -2 /system/vendor/quasar/device_ota_update.sh | grep -q FORTRESS && echo BLOCKED || echo ORIGINAL;
-    echo -n "adb wrapper: "; head -3 /system/vendor/quasar/activate_adb.sh | grep -q FORTRESS && echo FORTRESS || echo ORIGINAL;
+    echo -n "ota applier: "; applied /system/vendor/quasar/device_ota_update.sh "$ota_hash" && echo BLOCKED || echo "NOT THE APPLIED FILE";
+    echo -n "adb wrapper: "; applied /system/vendor/quasar/activate_adb.sh "$wrapper_hash" && echo FORTRESS || echo "NOT THE APPLIED FILE";
     echo -n "launch updatesd: "; grep -c updatesd /system/vendor/quasar/launch.json;
     echo -n "egress guard: "; iptables -C OUTPUT -j EGRESS_GUARD 2>/dev/null && echo ON || echo OFF;
     echo -n "egress drop pkts: "; iptables -L EGRESS_GUARD -v -n 2>/dev/null | awk "/DROP/ {print \$1}";

@@ -15,6 +15,7 @@ const EVENT_JOIN_FAILED: u8 = 2;
 const EVENT_LEFT: u8 = 3;
 const JOIN_TIMEOUT_MS: u64 = 90_000;
 const AFTER_LEAVE_MS: u64 = 1000;
+const INFO_RETRY_MS: u64 = 5000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct State {
@@ -31,6 +32,7 @@ pub struct State {
 enum Timer {
     Join,
     NwkInfo(u64),
+    NwkInfoRetry,
 }
 
 pub struct Wake(WakeKind);
@@ -112,8 +114,8 @@ impl Router {
                 self.st.error = "no network joined".into();
                 true
             }
-            WakeKind::Timer(Timer::NwkInfo(_)) => {
-                self.link.send(NWK_INFO_REQ, &[], None);
+            WakeKind::Timer(Timer::NwkInfo(_) | Timer::NwkInfoRetry) => {
+                self.ask_info();
                 false
             }
         }
@@ -143,7 +145,12 @@ impl Router {
 
     fn on_boot(&mut self) {
         self.st.ready = false;
+        self.ask_info();
+    }
+
+    fn ask_info(&mut self) {
         self.link.send(NWK_INFO_REQ, &[], None);
+        self.timers.set(Timer::NwkInfoRetry, INFO_RETRY_MS);
     }
 
     fn on_frame(&mut self, ty: u16, p: &[u8]) -> bool {
@@ -151,6 +158,9 @@ impl Router {
             NWK_INFO_RSP | JOINED => {
                 if p.len() < 23 {
                     return false;
+                }
+                if ty == NWK_INFO_RSP {
+                    self.timers.cancel(Timer::NwkInfoRetry);
                 }
                 self.st.ready = true;
                 self.st.joined = p[2] != 0;
@@ -168,7 +178,7 @@ impl Router {
                         "zigbee router: joined PAN 0x{:04x} as 0x{:04x}",
                         self.st.pan, self.st.nwk
                     );
-                    self.link.send(NWK_INFO_REQ, &[], None);
+                    self.ask_info();
                     return false;
                 }
                 true
@@ -187,7 +197,7 @@ impl Router {
                         info!("zigbee router: left the network");
                         self.st.joined = false;
                     }
-                    EVENT_STARTED => self.link.send(NWK_INFO_REQ, &[], None),
+                    EVENT_STARTED => self.ask_info(),
                     _ => {}
                 }
                 true
@@ -378,5 +388,28 @@ mod tests {
         r.step_name("boot-ready");
         r.inject(0x8045, &info(1, 0x1A62, 0x4F21, Some(15))).await;
         assert_golden(include_str!("../tests/golden/router.txt"), &r.out);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn network_info_is_asked_for_until_it_arrives() {
+        let (mut link, radio) = link_pair(&absent_lines());
+        assert_eq!(link.next().await, LinkEvent::Boot);
+        let mut r = Run {
+            router: Router::new(link),
+            radio,
+            acks: Default::default(),
+            out: String::new(),
+        };
+        r.router.start();
+        r.settle().await;
+        for _ in 0..2 {
+            r.advance(INFO_RETRY_MS).await;
+        }
+        assert_eq!(r.out, "send 0045 -\n".repeat(3));
+        r.inject(0x8045, &info(0, 0xFFFF, 0xFFFE, Some(11))).await;
+        assert!(r.router.state().ready);
+        r.out.clear();
+        r.advance(3 * INFO_RETRY_MS).await;
+        assert_eq!(r.out, "");
     }
 }

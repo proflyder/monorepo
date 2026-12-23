@@ -114,9 +114,9 @@ has no such aliases, and the current ABI there is under the plain names.
 A stuck dmix lock: if a process is killed during playback, every later player is silent until the
 lock is cleared (`supervise.sh` clears it before each daemon start), otherwise until a reboot. The
 cause is the dmix of the firmware's alsa-lib: the shm segment stays with a client count that nobody
-will decrement again. The mechanism is described in detail in the header of
-[`../satellite/deploy/supervise.sh`](../satellite/deploy/supervise.sh); there it is written for Midi
-and Lite 2.
+will decrement again. The clearing is `clear_dmix` in
+[`../satellite/deploy/supervise.sh`](../satellite/deploy/supervise.sh): it removes a segment only when
+no process is attached to it, and the semaphore only when no segment is in use.
 
 IPC keys:
 

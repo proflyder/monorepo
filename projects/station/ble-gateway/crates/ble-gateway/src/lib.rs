@@ -1,4 +1,3 @@
-pub mod bluetooth;
 pub mod button;
 pub mod cli;
 pub mod control;

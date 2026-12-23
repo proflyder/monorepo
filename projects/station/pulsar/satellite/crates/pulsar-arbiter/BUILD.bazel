@@ -15,11 +15,6 @@ DEPS = [
     "//projects/station/pulsar/satellite/crates/pulsar-core:pulsar_core",
 ]
 
-PROBE_DEPS = DEPS + [
-    "@crates//:tracing-subscriber",
-    "//projects/station/pulsar/satellite/crates/pulsar-mdns:pulsar_mdns",
-]
-
 rust_library(
     name = "pulsar_arbiter",
     srcs = glob(

@@ -346,15 +346,9 @@ impl Pcm {
     }
 }
 
-pub fn set_mixer_integer(name: &str, values: &[i64]) -> Result<(), AlsaError> {
-    let ctl = Ctl::open("hw:0")?;
-    ctl.write_integers(name, values)
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct OutputGates {
     pub amp_enable_paths: &'static [&'static str],
-    pub spk_mute_ctl: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -368,11 +362,6 @@ pub fn enable_output(gates: &OutputGates) {
         if !home_linux::write_file(path, "1\n") {
             tracing::warn!("amp: cannot write '{path}'");
         }
-    }
-    if let Some(ctl) = gates.spk_mute_ctl
-        && let Err(e) = set_mixer_integer(ctl, &[1])
-    {
-        tracing::warn!("spk: cannot unmute '{ctl}': {e}");
     }
 }
 
