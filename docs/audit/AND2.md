@@ -21,26 +21,12 @@ Nothing was built or run. "Confirmed" means confirmed by reading the whole path,
 - Evidence: confirmed by reading. Plausible addition: on a cold start from a push the saved selection may not be restored yet, because only the pager and assistant panel view models call `assistants.refresh()`; the back stack created for the link was not traced.
 - Fix: M. Make the instance part of the conversation identity: repository key, outbox key, request argument instead of an ambient header, and a segment in the push link. Cancel a repository's own scope when it is dropped. Migrate old outbox keys to the default instance.
 
-## AND2-05. A REST response moves the event cursor past updates the stream has not delivered
-
-- P2, bug, size S
-- Where: `CHAT/data/ChatTimeline.kt:75`, `CHAT/data/ChatRepository.kt:196-207`, `packages/rust/home-chat/src/store.rs:261-285`
-- Problem: `upsert` raises the cursor to the version of any message, including results of send, retry, stop and act. Versions are global and the server replays only `version > after`. If the stream is down while a reply finishes as version 10 and a send then returns version 11, the reconnect asks for events after 11. The finished reply never arrives and the bubble stays in the typing state until the screen is refreshed or the repository is recreated.
-- Fix: S. Advance the cursor only from pages and stream events, not from REST results. Add a test with a dropped stream and a send.
-
 ## AND2-06. The chat list misses changes that happen while its stream is reconnecting
 
 - P2, bug, size S
 - Where: `CHAT/data/ChatSessionsRepository.kt:154-167`
 - Problem: The list stream connects with a "live only" cursor, session events have no replay, and `connectEvents` refreshes only if the list was never loaded. A session created, renamed or deleted elsewhere during a gap stays wrong after the reconnect until some new message triggers a refresh or the user pulls to refresh.
 - Fix: S. Refresh the list on every reconnect.
-
-## AND2-07. A message to a deleted session is retried forever
-
-- P2, bug, size S
-- Where: `CHAT/data/ChatRepository.kt:54-70`, `CHAT/data/ChatRepository.kt:222-228`, `CHAT/data/ChatComponents.kt:51-53`
-- Problem: `chat_session_not_found` is not in `PERMANENT_SEND_CODES`, so the 404 counts as a temporary failure. The bubble stays queued, the loop repeats with backoff for the life of the process, and later messages in that queue are blocked. Deleting a session only removes the repository from the map and does not stop its loop. Any other unknown 4xx code behaves the same way.
-- Fix: S. Treat 4xx codes other than timeout and rate limit as permanent, and cancel the drain and delete the outbox key when the session is deleted.
 
 ## AND2-08. Text typed for a card reply is lost when the action fails
 

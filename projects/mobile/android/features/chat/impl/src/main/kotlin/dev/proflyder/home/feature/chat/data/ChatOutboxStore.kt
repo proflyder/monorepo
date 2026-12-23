@@ -1,6 +1,7 @@
 package dev.proflyder.home.feature.chat.data
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -101,10 +102,14 @@ internal class DataStoreChatOutboxStore(
 
     override suspend fun save(records: List<OutgoingRecord>) {
         suspendRunCatching {
-            dataStore.edit { it[key] = OutboxCodec.encode(records) }
+            dataStore.edit { it.write(records) }
         }.onFailure { failure ->
             if (failure !is IOException) throw failure
         }
+    }
+
+    private fun MutablePreferences.write(records: List<OutgoingRecord>) {
+        if (records.isEmpty()) remove(key) else set(key, OutboxCodec.encode(records))
     }
 
     private companion object {

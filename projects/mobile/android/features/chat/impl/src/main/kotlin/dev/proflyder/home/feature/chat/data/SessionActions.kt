@@ -10,7 +10,7 @@ internal sealed interface SessionAction {
     data class Delete(val id: String) : SessionAction
 }
 
-internal class SessionActions(private val sessions: ChatSessionsRepository, private val forget: (String) -> Unit) {
+internal class SessionActions(private val sessions: ChatSessionsRepository, private val forget: suspend (String) -> Unit) {
     suspend fun perform(action: SessionAction): Outcome<Unit> = when (action) {
         is SessionAction.Rename -> patch(action.id, ChatSessionPatch(title = action.title.trim()))
         is SessionAction.Pin -> patch(action.id, ChatSessionPatch(pinned = action.pinned))

@@ -66,8 +66,11 @@ internal class FakeChatClient : ChatClient {
 
     val streamedSessions = mutableListOf<String?>()
 
+    val streamedAfter = mutableListOf<Long>()
+
     override fun events(sessionId: String?, after: Long): Flow<ChatEvent> = events.also {
         streams++
+        streamedAfter += after
         streamedSessions += sessionId
     }
 

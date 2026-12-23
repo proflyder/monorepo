@@ -28,7 +28,7 @@ class ChatComponents(
     internal val assistants: AssistantSwitch,
     context: Context,
 ) {
-    private val conversations = ConcurrentHashMap<String, ChatRepository>()
+    private val conversations = ConcurrentHashMap<String, OpenConversation>()
 
     private val instance = assistants.choice.map { it.selectedId }.distinctUntilChanged()
 
@@ -37,18 +37,26 @@ class ChatComponents(
     internal val sessions: ChatSessionsRepository = LiveChatSessionsRepository(client, scope, instance, currentInstance = { assistants.choice.value.selectedId })
 
     init {
-        instance.drop(1).onEach { conversations.clear() }.launchIn(scope)
+        instance.drop(1).onEach { closeAll() }.launchIn(scope)
     }
 
     internal val media: ChatMedia = AndroidChatMedia(context, client)
 
     internal val sessionActions: SessionActions = SessionActions(sessions, ::forget)
 
-    internal fun repository(sessionId: String): ChatRepository = conversations.getOrPut(sessionId) {
-        LiveChatRepository(sessionId, client, DataStoreChatOutboxStore(dataStore, sessionId), scope, routeGate)
+    internal fun repository(sessionId: String): ChatRepository = conversation(sessionId).repository
+
+    private fun conversation(sessionId: String): OpenConversation = conversations.getOrPut(sessionId) {
+        OpenConversation(scope) { LiveChatRepository(sessionId, client, DataStoreChatOutboxStore(dataStore, sessionId), it, routeGate) }
     }
 
-    private fun forget(sessionId: String) {
+    private fun closeAll() {
+        conversations.values.forEach { it.close() }
+        conversations.clear()
+    }
+
+    private suspend fun forget(sessionId: String) {
+        conversation(sessionId).delete()
         conversations.remove(sessionId)
     }
 }
