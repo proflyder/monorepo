@@ -23,7 +23,7 @@ import dev.proflyder.home.feature.chat.ChatRoute
 import dev.proflyder.home.feature.chat.data.ChatSessionsRepository
 import dev.proflyder.home.feature.chat.data.SessionAction
 import dev.proflyder.home.feature.chat.data.SessionActions
-import dev.proflyder.home.feature.chat.data.SessionsSnapshot
+import dev.proflyder.home.feature.chat.data.ConversationKey
 import dev.proflyder.home.feature.chat.data.AttachmentSource
 import dev.proflyder.home.feature.chat.data.AudioVoiceRecorder
 import dev.proflyder.home.feature.chat.data.ChatComponents
@@ -131,7 +131,7 @@ internal sealed interface ChatEvent {
 }
 
 internal class ConversationSources(
-    val sessionId: String,
+    val key: ConversationKey,
     val repository: ChatRepository,
     val sessions: ChatSessionsRepository,
     val actions: SessionActions,
@@ -151,11 +151,12 @@ internal class ChatViewModel(
     private val requested = MutableStateFlow(false)
     private var loadingCommands = false
     private var revealing = false
-    val sessionId: String get() = sources.sessionId
+    val sessionId: String get() = sources.key.sessionId
+    val instance: String? get() = sources.key.instance
 
     init {
         viewModelScope.whileObserved(mutableState.subscriptionCount, ::timelineState)
-        viewModelScope.whileObserved(mutableState.subscriptionCount) { sources.sessions.sessions.map(::onSessions) }
+        viewModelScope.whileObserved(mutableState.subscriptionCount) { sources.sessions.session(sources.key).map(::onSession) }
         recording.state.onEach(::onRecording).launchIn(viewModelScope)
     }
 
@@ -226,7 +227,7 @@ internal class ChatViewModel(
     private fun runLocal(command: LocalCommand) {
         updateState { copy(draft = "", palette = emptyList()) }
         when (command) {
-            LocalCommand.NEW_CHAT -> launch { opened(sources.sessions.create()) }
+            LocalCommand.NEW_CHAT -> launch { opened(sources.sessions.create(instance)) }
             LocalCommand.CHATS -> emit(ChatEvent.ShowSessions)
         }
     }
@@ -303,9 +304,7 @@ internal class ChatViewModel(
         )
     }
 
-    private fun onSessions(snapshot: SessionsSnapshot) {
-        snapshot.find(sources.sessionId)?.let { updateState { copy(session = it) } }
-    }
+    private fun onSession(session: ChatSession) = updateState { copy(session = session) }
 
     private fun stop() {
         val id = currentState.stoppableReplyId ?: return
@@ -313,7 +312,7 @@ internal class ChatViewModel(
     }
 
     private fun act(action: SessionAction) {
-        launch { acted(action, sources.actions.perform(action)) }
+        launch { acted(action, sources.actions.perform(instance, action)) }
     }
 
     private fun acted(action: SessionAction, outcome: Outcome<Unit>) {
@@ -448,8 +447,13 @@ class ChatViewModelSource internal constructor(
     private val components: ChatComponents,
 ) : SavedStateViewModelFactory {
     override fun create(savedState: SavedStateHandle): ViewModel {
-        val sessionId = savedState.destination(ChatConversationDestination)?.sessionId ?: ChatRoute.LEGACY_SESSION_ID
-        val sources = ConversationSources(sessionId, components.repository(sessionId), components.sessions, components.sessionActions)
-        return ChatViewModel(sources, components.media, AudioVoiceRecorder(components.media::newVoiceFile), ChatVoicePlayer())
+        val destination = savedState.destination(ChatConversationDestination)
+        val key = ConversationKey(
+            instance = destination?.instance ?: components.selectedInstance,
+            sessionId = destination?.sessionId ?: ChatRoute.LEGACY_SESSION_ID,
+        )
+        val sources = ConversationSources(key, components.repository(key), components.sessions, components.sessionActions)
+        val media = components.media(key.instance)
+        return ChatViewModel(sources, media, AudioVoiceRecorder(media::newVoiceFile), ChatVoicePlayer())
     }
 }

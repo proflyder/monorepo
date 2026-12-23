@@ -99,15 +99,29 @@ internal suspend fun DataStore<Preferences>.queuedChatFiles(): Set<String> = dat
 
 private const val OUTBOX_KEY = "chat_outbox"
 
+internal data class OutboxOwner(val instance: String?, val default: Boolean)
+
 internal class DataStoreChatOutboxStore(
     private val dataStore: DataStore<Preferences>,
-    sessionId: String,
+    private val sessionId: String,
+    private val owner: () -> OutboxOwner,
 ) : ChatOutboxStore {
-    private val key = outboxKey(sessionId)
+    private val sharedKey = stringPreferencesKey(
+        if (sessionId == ChatSessions.LEGACY_ID) OUTBOX_KEY else "${OUTBOX_KEY}_$sessionId",
+    )
+    private var adopted = false
 
-    override suspend fun load(): List<OutgoingRecord> = suspendRunCatching {
-        OutboxCodec.decode(dataStore.data.first()[key])
-    }.getOrElse { emptyList() }
+    private fun key(): Preferences.Key<String> =
+        owner().instance?.let { stringPreferencesKey("$OUTBOX_KEY/$it/$sessionId") } ?: sharedKey
+
+    override suspend fun load(): List<OutgoingRecord> = suspendRunCatching { decode(dataStore.data.first()) }
+        .getOrElse { emptyList() }
+
+    private fun decode(saved: Preferences): List<OutgoingRecord> {
+        adopted = owner().default
+        val shared = if (adopted) OutboxCodec.decode(saved[sharedKey]) else emptyList()
+        return (shared + OutboxCodec.decode(saved[key()])).distinctBy { it.clientId }
+    }
 
     override suspend fun save(records: List<OutgoingRecord>) {
         suspendRunCatching {
@@ -118,12 +132,8 @@ internal class DataStoreChatOutboxStore(
     }
 
     private fun MutablePreferences.write(records: List<OutgoingRecord>) {
+        if (adopted) remove(sharedKey)
+        val key = key()
         if (records.isEmpty()) remove(key) else set(key, OutboxCodec.encode(records))
-    }
-
-    private companion object {
-        fun outboxKey(sessionId: String) = stringPreferencesKey(
-            if (sessionId == ChatSessions.LEGACY_ID) OUTBOX_KEY else "${OUTBOX_KEY}_$sessionId",
-        )
     }
 }

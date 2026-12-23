@@ -18,6 +18,7 @@ internal data class StreamRequest(
     val path: String,
     val accept: String,
     val body: ByteArray? = null,
+    val instance: String? = null,
 )
 
 internal fun interface StreamDecoder<T> {
@@ -29,6 +30,7 @@ internal fun StreamRequest.toOkHttp(baseUrl: String): Request = Request.Builder(
     .header("Accept", accept)
     .apply { if (body == null) get() else post(body.toRequestBody(accept.toMediaType())) }
     .build()
+    .forInstance(instance)
 
 internal suspend fun <T> Call.readStream(decoder: StreamDecoder<T>, emit: suspend (T) -> Unit) {
     val cancellation = currentCoroutineContext().job.invokeOnCompletion { cancel() }

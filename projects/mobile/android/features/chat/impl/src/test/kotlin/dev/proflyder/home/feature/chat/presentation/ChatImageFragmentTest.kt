@@ -18,6 +18,8 @@ import dev.proflyder.home.core.theme.AppThemes
 import dev.proflyder.home.feature.chat.ChatFixtures
 import dev.proflyder.home.feature.chat.data.AndroidChatMedia
 import dev.proflyder.home.feature.chat.data.FakeChatClient
+import dev.proflyder.home.feature.chat.data.ConversationKey
+import dev.proflyder.home.feature.chat.data.everywhere
 import dev.proflyder.home.feature.chat.data.LiveChatRepository
 import dev.proflyder.home.feature.chat.data.LiveChatSessionsRepository
 import dev.proflyder.home.feature.chat.data.MemoryOutboxStore
@@ -75,9 +77,9 @@ class ChatImageFragmentTest {
 
     private fun conversation(app: ChatTestApplication): ChatViewModel {
         val scope = CoroutineScope(Dispatchers.Main)
-        val sessions = LiveChatSessionsRepository(client, scope)
+        val sessions = LiveChatSessionsRepository(client.everywhere(), scope)
         val repository = LiveChatRepository(SESSION, client, MemoryOutboxStore(), scope, OpenGate)
-        val sources = ConversationSources(SESSION, repository, sessions, SessionActions(sessions) { })
+        val sources = ConversationSources(ConversationKey(null, SESSION), repository, sessions, SessionActions(sessions) { })
         return ChatViewModel(sources, AndroidChatMedia(app, client), SilentCapture, SilentPlayer)
     }
 

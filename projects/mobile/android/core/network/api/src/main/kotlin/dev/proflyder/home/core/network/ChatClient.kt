@@ -21,6 +21,10 @@ data class ChatSendRequest(
     val attachments: List<String> = emptyList(),
 )
 
+interface ChatClients {
+    fun forInstance(instance: String): ChatClient
+}
+
 interface ChatClient {
     suspend fun page(sessionId: String, before: Long?, limit: Int): Outcome<ChatPage>
 

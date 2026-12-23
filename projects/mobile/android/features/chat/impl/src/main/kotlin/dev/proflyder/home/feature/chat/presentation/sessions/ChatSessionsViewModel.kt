@@ -63,8 +63,9 @@ internal class ChatSessionsViewModel(
     private val repository: ChatSessionsRepository,
     private val actions: SessionActions,
     query: Flow<String>,
-    page: ChatSessionsPage,
+    private val page: ChatSessionsPage,
 ) : StateViewModel<ChatSessionsUiState, ChatSessionsIntent, ChatSessionsEvent>(ChatSessionsUiState(archived = page.archived)) {
+    val instance: String? get() = page.instance
     private var refreshJob: Job? = null
     private var announceFailure = false
 
@@ -77,7 +78,7 @@ internal class ChatSessionsViewModel(
         when (intent) {
             ChatSessionsIntent.Refresh -> pullToRefresh()
             ChatSessionsIntent.Retry -> refresh()
-            is ChatSessionsIntent.Act -> launch { report(actions.perform(intent.action)) }
+            is ChatSessionsIntent.Act -> launch { report(actions.perform(instance, intent.action)) }
         }
     }
 
@@ -101,7 +102,7 @@ internal class ChatSessionsViewModel(
         refreshJob = launch { reportRefresh(fetch()) }.also { it.invokeOnCompletion { refreshFinished() } }
     }
 
-    private suspend fun fetch(): Outcome<Unit> = suspendRunCatching { repository.refresh() }
+    private suspend fun fetch(): Outcome<Unit> = suspendRunCatching { repository.refresh(instance) }
         .getOrElse { Outcome.Failure(RemoteFailure.ProtocolFailure(it.message.orEmpty())) }
 
     private fun refreshFinished() {
@@ -132,7 +133,7 @@ class ChatSessionsViewModelSource internal constructor(
         query = components.search.query,
         page = ChatSessionsPage(
             archived = savedState.destination(ChatSessionsDestination)?.archived == true,
-            instance = savedState.get<String>(ChatSessionsPages.KEY_INSTANCE) ?: components.assistants.choice.value.selectedId,
+            instance = savedState.get<String>(ChatSessionsPages.KEY_INSTANCE) ?: components.selectedInstance,
         ),
     )
 }

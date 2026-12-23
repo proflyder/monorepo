@@ -535,8 +535,17 @@ internal class ChatSseReader {
 @SingleIn(AppScope::class)
 @ContributesBinding(AppScope::class)
 @Inject
-class HttpChatClient(private val http: HomeHttp) : ChatClient {
-    private val api: ChatApi by lazy { http.rest(ChatApi::class, Target.Control) }
+class HttpChatClients(private val http: HomeHttp) : ChatClients {
+    override fun forInstance(instance: String): ChatClient = InstanceChatClient(http, instance)
+}
+
+@SingleIn(AppScope::class)
+@ContributesBinding(AppScope::class)
+@Inject
+class HttpChatClient(http: HomeHttp) : ChatClient by InstanceChatClient(http, instance = null)
+
+private class InstanceChatClient(private val http: HomeHttp, private val instance: String?) : ChatClient {
+    private val api: ChatApi by lazy { http.rest(ChatApi::class, Target.Control, instance = instance) }
 
     override suspend fun page(sessionId: String, before: Long?, limit: Int): Outcome<ChatPage> =
         api.page(sessionId, before, limit).mapResult { it.toDomain() }
@@ -582,7 +591,7 @@ class HttpChatClient(private val http: HomeHttp) : ChatClient {
         api.runSessionWatch(sessionId, EmptyBody).toRunResult()
 
     override fun events(sessionId: String?, after: Long): Flow<ChatEvent> =
-        http.stream(Target.Control, StreamRequest(eventsPath(sessionId, after), EVENT_STREAM), ChatSseDecoder)
+        http.stream(Target.Control, StreamRequest(eventsPath(sessionId, after), EVENT_STREAM, instance = instance), ChatSseDecoder)
 
     private fun eventsPath(sessionId: String?, after: Long): String {
         val session = sessionId?.let { "&session=${java.net.URLEncoder.encode(it, Charsets.UTF_8.name())}" }.orEmpty()

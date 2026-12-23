@@ -42,9 +42,9 @@ class HomeHttp(
         BoundedResponseConverterFactory(NetworkJson.asConverterFactory(JSON_MEDIA_TYPE), JSON_MEDIA_TYPE)
     }
 
-    internal fun <T : Any> rest(api: KClass<T>, target: Target, inspected: Boolean = true): T = Retrofit.Builder()
+    internal fun <T : Any> rest(api: KClass<T>, target: Target, inspected: Boolean = true, instance: String? = null): T = Retrofit.Builder()
         .baseUrl(PLACEHOLDER_BASE_URL)
-        .client(client(target, streaming = false, inspected = inspected))
+        .callFactory(client(target, streaming = false, inspected = inspected).forInstance(instance))
         .addConverterFactory(converters)
         .addCallAdapterFactory(callAdapters)
         .build()

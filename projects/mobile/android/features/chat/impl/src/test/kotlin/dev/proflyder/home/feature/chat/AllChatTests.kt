@@ -17,6 +17,7 @@ import dev.proflyder.home.feature.chat.presentation.SwipeReplyMathTest
 import dev.proflyder.home.feature.chat.data.AndroidChatMediaTest
 import dev.proflyder.home.feature.chat.presentation.ChatTextsTest
 import dev.proflyder.home.feature.chat.presentation.ChatVoicePlayerTest
+import dev.proflyder.home.feature.chat.data.ChatComponentsTest
 import org.junit.runner.RunWith
 import org.junit.runners.Suite
 
@@ -27,6 +28,7 @@ import org.junit.runners.Suite
     ChatRepositoryTest::class,
     AndroidChatMediaTest::class,
     ChatTextsTest::class,
+    ChatComponentsTest::class,
     ChatVoicePlayerTest::class,
     ChatItemsTest::class,
     ChatCardsTest::class,

@@ -10,17 +10,6 @@ Audited at `ec2d00fc`. Path prefixes used below:
 
 Nothing was built or run. "Confirmed" means confirmed by reading the whole path, callers and server side included.
 
-## AND2-02. Conversations, queued messages and push links are not bound to an assistant instance
-
-- P2, design, size M
-- Where: `NET/AssistantInstances.kt:107-112`, `CHAT/data/ChatComponents.kt:39-49`, `CHAT/data/ChatRepository.kt:222-246`, `CHAT/data/ChatOutboxStore.kt:92-115`, `solutions/mcp-gateway/crates/mcp-gateway/src/shared_chat/relay.rs:37-40`
-- Problem: The instance header is taken from the current selection when each request goes out. Three wrong results follow.
-  1. Queue a message offline, switch from personal to work, go online: the old repository keeps draining in the app scope and sends the text to the other assistant. `conversations.clear()` does not stop it.
-  2. The outbox key holds only the session id, and both instances have a session called `speaker`, so a queue saved under one instance is restored and sent under the other. This breaks the separation of decision 72.
-  3. A push link is `home://chat/session/<id>/message/<id>` with no instance, though the relay runs per instance. Tapping a push from the instance that is not selected opens a session the selected one does not have.
-- Evidence: confirmed by reading. Plausible addition: on a cold start from a push the saved selection may not be restored yet, because only the pager and assistant panel view models call `assistants.refresh()`; the back stack created for the link was not traced.
-- Fix: M. Make the instance part of the conversation identity: repository key, outbox key, request argument instead of an ambient header, and a segment in the push link. Cancel a repository's own scope when it is dropped. Migrate old outbox keys to the default instance.
-
 ## AND2-18. The scenario editor and use cases do not follow the shared design
 
 - P3, design, size M

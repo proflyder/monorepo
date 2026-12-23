@@ -10,6 +10,8 @@ import dev.proflyder.home.feature.chat.ChatFixtures
 import dev.proflyder.home.feature.chat.data.AttachmentSource
 import dev.proflyder.home.feature.chat.data.ChatMedia
 import dev.proflyder.home.feature.chat.data.FakeChatClient
+import dev.proflyder.home.feature.chat.data.ConversationKey
+import dev.proflyder.home.feature.chat.data.everywhere
 import dev.proflyder.home.feature.chat.data.LIVE_STOP_MILLIS
 import dev.proflyder.home.feature.chat.data.LiveChatRepository
 import dev.proflyder.home.feature.chat.data.LiveChatSessionsRepository
@@ -76,7 +78,7 @@ class ChatViewModelsTest {
     private val search = ChatSearch()
 
     private fun TestScope.sessionsRepository() =
-        LiveChatSessionsRepository(client, lifetime(), switch.choice.map { it.selectedId }, currentInstance = { switch.choice.value.selectedId })
+        LiveChatSessionsRepository(client.everywhere(), lifetime(), switch.choice.map { it.selectedId }, currentInstance = { switch.choice.value.selectedId })
 
     private fun TestScope.listModel(
         archived: Boolean = false,
@@ -84,7 +86,7 @@ class ChatViewModelsTest {
         repository: LiveChatSessionsRepository = sessionsRepository(),
     ): ChatSessionsViewModel = ChatSessionsViewModel(
         repository,
-        SessionActions(repository) { forgotten += it },
+        SessionActions(repository) { forgotten += it.sessionId },
         search.query,
         ChatSessionsPage(archived, instance),
     ).also { model -> backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect { } } }
@@ -103,7 +105,7 @@ class ChatViewModelsTest {
         assertEquals(1, closed.size)
         client.sessions.removeAll { it.id == "s_trip" }
         backgroundScope.launch { model.state.collect { } }
-        advanceUntilIdle()
+        advanceTimeBy(1_000)
         assertEquals(4, model.state.value.sessions.size)
     }
 
@@ -327,7 +329,7 @@ class ChatViewModelsTest {
     private fun TestScope.conversation(sessionId: String = "s_k3s", now: Long = ChatFixtures.NOON, media: ChatMedia = NoMedia): ChatViewModel {
         val sessions = sessionsRepository()
         val repository = LiveChatRepository(sessionId, client, MemoryOutboxStore(), lifetime(), OpenGate)
-        val sources = ConversationSources(sessionId, repository, sessions, SessionActions(sessions) { forgotten += it })
+        val sources = ConversationSources(ConversationKey(null, sessionId), repository, sessions, SessionActions(sessions) { forgotten += it.sessionId })
         return ChatViewModel(sources, media, SilentCapture, SilentPlayer, zone = { ZoneOffset.ofHours(5) }, now = { now })
     }
 

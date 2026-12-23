@@ -14,6 +14,7 @@ import dev.proflyder.home.core.model.ChatSent
 import dev.proflyder.home.core.model.ChatStatus
 import dev.proflyder.home.core.model.Outcome
 import dev.proflyder.home.core.network.ChatClient
+import dev.proflyder.home.core.network.ChatClients
 import dev.proflyder.home.core.network.ChatSendRequest
 import dev.proflyder.home.core.model.ChatSession
 import dev.proflyder.home.core.model.ChatSessionPatch
@@ -22,6 +23,12 @@ import dev.proflyder.home.feature.chat.ChatFixtures
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+
+internal fun ChatClient.everywhere(): InstanceClients = InstanceClients(this, FixedClients(this))
+
+private class FixedClients(private val client: ChatClient) : ChatClients {
+    override fun forInstance(instance: String): ChatClient = client
+}
 
 internal class FakeChatClient : ChatClient {
     var page: Outcome<ChatPage> = Outcome.Success(ChatPage(emptyList(), hasMore = false, cursor = 0))

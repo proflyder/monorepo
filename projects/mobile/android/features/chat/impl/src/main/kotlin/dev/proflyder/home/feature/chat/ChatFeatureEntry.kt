@@ -30,13 +30,13 @@ internal data class ChatSessionsDestination(val archived: Boolean) : Destination
     }
 }
 
-internal data class ChatConversationDestination(val sessionId: String) : Destination {
+internal data class ChatConversationDestination(val sessionId: String, val instance: String?) : Destination {
     override val featureId: String = ChatRoute.FEATURE_ID
-    override val route: String = ChatRoute.session(sessionId)
+    override val route: String = ChatRoute.session(sessionId, instance)
 
     companion object : RouteCodec<ChatConversationDestination> {
         override fun decode(path: RoutePath): ChatConversationDestination? =
-            ChatRoute.parse(path.value)?.sessionId?.let(::ChatConversationDestination)
+            ChatRoute.parse(path.value)?.let { link -> link.sessionId?.let { ChatConversationDestination(it, link.instance) } }
     }
 }
 

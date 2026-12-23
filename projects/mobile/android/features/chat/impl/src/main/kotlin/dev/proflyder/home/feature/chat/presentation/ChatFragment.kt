@@ -126,7 +126,7 @@ internal class ChatFragment : ScreenFragment<FragmentChatBinding, ChatUiState, C
             is ChatEvent.Failure -> showChatFailure(event.failure)
             is ChatEvent.Rejected -> showError(chatErrorText(event.key))
             ChatEvent.Closed, ChatEvent.ShowSessions -> navigate(Route.Back)
-            is ChatEvent.Open -> navigate(Route.Screen(ChatConversationDestination(event.sessionId)))
+            is ChatEvent.Open -> navigate(Route.Screen(ChatConversationDestination(event.sessionId, viewModel.instance)))
             ChatEvent.FocusLost -> ChatFocus.clear()
             ChatEvent.WatchBusy -> showMessage(R.string.chat_header_busy)
         }
